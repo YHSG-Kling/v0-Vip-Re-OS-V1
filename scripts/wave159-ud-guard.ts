@@ -334,10 +334,12 @@ async function main() {
     const out = detail ? detail({ ...base, daysSinceStart: 3, certified: false }) : ""
     check("C0 POSITIVE CONTROL — the bare-day finder flags the pass-6 row and passes a named one",
       /· day \d+ ·/.test("0% complete · day 1 · just started Dec 21, 2026") && !/· day \d+ ·/.test("0% complete · curriculum day 1 of 7 · just started Dec 21, 2026 (3 days ago)"))
+    // PIN MOVED (wave 159 round QZ pass 12, lane AD): "curriculum day N of 7 · just started" is "lesson N of 7 · started <date>" —
+    // the number counts lessons, and "day 1" beside "4 days ago" contradicted itself. The rule (named unit, how long ago) is unchanged.
     check("C1 NEGATIVE (red before: \"0% complete · day 1 · just started Dec 21, 2026\" on Dec 24) — the row names the curriculum day and how long ago the start was",
-      out === "0% complete · curriculum day 1 of 7 · just started Dec 21, 2026 (3 days ago)" && !/· day \d+ ·/.test(out), out || absent("onboardingRowDetail"))
+      out === "0% complete · lesson 1 of 7 · started Dec 21, 2026 (3 days ago)" && !/· (curriculum )?day \d+ /.test(out), out || absent("onboardingRowDetail"))
     check("C1 NEGATIVE — started today says \"today\"; a curriculum day past the curriculum is not printed \"of 7\"",
-      !!detail && detail({ ...base, daysSinceStart: 0 }).endsWith("(today)") && /curriculum day 9 ·/.test(detail({ ...base, currentDay: 9, daysSinceStart: 1 })))
+      !!detail && detail({ ...base, daysSinceStart: 0 }).endsWith("(today)") && /lesson 9 ·/.test(detail({ ...base, currentDay: 9, daysSinceStart: 1 })))
     const writer = stripComments(raw("lib/kernel/agent-onboarding.ts"))
     const loopBound = Number(/for\s*\(\s*let\s+day\s*=\s*1\s*;\s*day\s*<=\s*(\d+)\s*;/.exec(writer)?.[1] ?? NaN)
     const capBound = Number(/nextCurrentDay:\s*(\d+)\s*\}/.exec(writer)?.[1] ?? NaN)
@@ -353,7 +355,7 @@ async function main() {
     const start = (fixtureDb?.agent_onboarding ?? []).find((o) => o.brokerage_id === FX.EMPTY_TENANT)?.start_date
     const expectAgo = start ? Math.round((Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()) - Date.parse(`${start}T00:00:00Z`)) / 86_400_000) : NaN
     check("C4 NEGATIVE (rendered over the real fixture's empty tenant; red before: \"day 1 · just started\") — Ari Lund's row names the curriculum day and how many days ago the start was",
-      new RegExp(`Ari Lund\\s+0% complete · curriculum day 1 of 7 · just started [A-Z][a-z]{2} \\d{1,2}, \\d{4} \\(${expectAgo} days ago\\)`).test(emptyText), { ari, expectAgo })
+      new RegExp(`Ari Lund\\s+0% complete · lesson 1 of 7 · started [A-Z][a-z]{2} \\d{1,2}, \\d{4} \\(${expectAgo} days ago\\)`).test(emptyText), { ari, expectAgo })
     const seats = (fixtureDb?.agent_onboarding ?? []).filter((o) => o.status === "in_progress" && !o.certified_at && (o.completion_percentage ?? 0) === 0)
     const seatAgents = seats.map((o) => (fixtureDb?.agents ?? []).find((a) => a.id === o.agent_id))
     check("C5 NEGATIVE / FIXTURE (red before: the empty tenant's day-1 agent carried agents.onboarding_status \"completed\" — certified at 0% on day 1) — a fresh day-1 record sits beside the seat flow's \"not_started\"",

@@ -42,6 +42,11 @@ interface Props {
   agentUserId: string
   mode: { mode: "showingtime" | "manual"; credentialId?: string }
   onUpdate: (showings: any[]) => void
+  /** The ONE showing whose "Collect Feedback" is the page's primary button (null = another action is primary). Omitted: the
+   *  first completed showing with no feedback (firstShowingNeedingFeedback). */
+  primaryFeedbackId?: string | null
+  /** Told when a feedback request was created, so the page can move its primary button on. */
+  onFeedbackRequested?: (showingId: string) => void
 }
 
 /** The fields of a getContacts row the picker prints. `id` is contacts.id (the PK createShowing reads), not contact_id. */
@@ -96,7 +101,12 @@ export function ShowingContactPicker({ contacts, error, query, selected, onQuery
   )
 }
 
-export default function ConfirmedShowingsList({ showings, listing, brokerageId, agentUserId, mode, onUpdate }: Props) {
+/** PURE — the first completed showing that still needs feedback collected (not already requested): the page's next step. */
+export function firstShowingNeedingFeedback(showings: readonly any[], requested: ReadonlySet<string> = new Set()): string | null {
+  return showings.find((s) => s?.status === "completed" && !(Array.isArray(s.showing_feedback) ? s.showing_feedback.length : s.showing_feedback) && !requested.has(s.id))?.id ?? null
+}
+
+export default function ConfirmedShowingsList({ showings, listing, brokerageId, agentUserId, mode, onUpdate, primaryFeedbackId, onFeedbackRequested }: Props) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [dialog, setDialog] = useState<"complete" | "reschedule" | "decline" | "cancel" | null>(null)
   const [cancelError, setCancelError] = useState<string | null>(null)
@@ -174,6 +184,7 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
       const res = await aiCollectShowingFeedback(showingId)
       if (res.success) {
         setFeedbackRequested(prev => new Set([...prev, showingId]))
+        onFeedbackRequested?.(showingId)
         setFeedbackError(prev => { const next = { ...prev }; delete next[showingId]; return next })
       } else {
         setFeedbackError(prev => ({ ...prev, [showingId]: String((res as { error?: string | null }).error ?? "The feedback request was not created.") }))
@@ -261,6 +272,8 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
     })
   }
 
+  const primaryId = primaryFeedbackId !== undefined ? primaryFeedbackId : firstShowingNeedingFeedback(showings, feedbackRequested)
+
   if (showings.length === 0) {
     return (
       <div className="px-6 py-8 text-center text-sm text-muted-foreground">
@@ -282,10 +295,9 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
             : s.scheduled_date
               ? `${s.scheduled_date}${s.scheduled_time ? ` · ${s.scheduled_time}` : ""}`
               : "Time not recorded"
-          const hasFeedback = Array.isArray(s.showing_feedback) ? s.showing_feedback.length > 0 : !!s.showing_feedback
           // The next step on a completed showing with no feedback is to collect it — the filled button (the Feedback
-          // Summary card points at it); everywhere else it stays an outline action.
-          const feedbackIsNextStep = s.status === "completed" && !hasFeedback && !feedbackRequested.has(s.id)
+          // Summary card points at it), ONE per page; everywhere else it stays an outline action.
+          const feedbackIsNextStep = s.id === primaryId
 
           return (
             <li key={s.id} className="flex flex-col gap-2 px-6 py-4">
@@ -305,7 +317,7 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
                         {agentFormId !== s.id && (
                           <>
                             {" · "}
-                            <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => setAgentFormId(s.id)} data-add-buyer-agent="">
+                            <button type="button" className="inline-flex min-h-11 items-center font-medium text-primary underline-offset-2 hover:underline sm:min-h-0" onClick={() => setAgentFormId(s.id)} data-add-buyer-agent="">
                               Add buyer&apos;s agent
                             </button>
                           </>

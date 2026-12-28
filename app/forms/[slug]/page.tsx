@@ -5,7 +5,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { notFound } from 'next/navigation'
 import FormRenderer from './FormRenderer'
 import { siteBrandColor, tenantMarkFrom, tenantPageMetadata } from "@/lib/platform/product-brand"
-import { BrokerageBrand } from "@/app/components/portal/HomeCover"
+import { BrokerageBrand, EqualHousingFooter } from "@/app/components/portal/HomeCover"
 import { tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 
 interface PageProps {
@@ -65,7 +65,7 @@ export default async function FormPage({ params }: PageProps) {
   const siteHref = officeRow?.slug && !officeRow.deleted_at && officeRow.status !== 'archived' ? tenantWebsitePath(officeRow.slug) : null
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="flex min-h-screen flex-col bg-background">
       {/* Whose form this is — the same name the consent words carry. */}
       {branded && (
         <header className="border-b border-border bg-white shadow-sm" style={{ borderTopColor: brand.color, borderTopWidth: 4 }} data-form-brand>
@@ -74,7 +74,7 @@ export default async function FormPage({ params }: PageProps) {
           </div>
         </header>
       )}
-    <main className="flex justify-center p-4 sm:p-6">
+    <main className="flex flex-1 justify-center p-4 sm:p-6">
       <div className="w-full max-w-lg">
         <h1 className="text-2xl font-semibold text-foreground mb-2 text-balance">{form.name}</h1>
         <div className="mb-6 space-y-1 text-sm text-muted-foreground" data-form-reply-line>
@@ -92,6 +92,7 @@ export default async function FormPage({ params }: PageProps) {
         <FormRenderer form={form} consentBrandName={consentBrandName} brandColor={brand.isSet ? brand.color : undefined} />
       </div>
     </main>
+      <EqualHousingFooter brokerageName={replier ?? officeRow?.name} />
     </div>
   )
 }

@@ -188,7 +188,7 @@ export function OnboardingOperationsPanel({ brokerageId, stats }: OnboardingOper
                         )}
                       </div>
                       <Badge variant="outline" className="text-xs">
-                        Day {record.current_day || 1}
+                        Lesson {record.current_day || 1}
                       </Badge>
                     </div>
                     <div className="flex items-center gap-2 mb-2">

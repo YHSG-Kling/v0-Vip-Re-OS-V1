@@ -247,7 +247,7 @@ export default async function AdminAgentDetailPage({ params }: PageProps) {
                    dashboard.onboarding.status === 'paused' ? 'Paused' : 'In Progress'}
                 </Badge>
                 <p className="text-sm text-muted-foreground">
-                  Day {dashboard.onboarding.current_day} of 7
+                  Lesson {dashboard.onboarding.current_day} of 7
                 </p>
                 <p className="text-sm text-muted-foreground mt-1">
                   Started {formatDate(dashboard.onboarding.start_date)}
@@ -386,7 +386,7 @@ export default async function AdminAgentDetailPage({ params }: PageProps) {
                   <CardHeader className="pb-2">
                     <div className="flex items-center justify-between">
                       <CardTitle className="text-lg flex items-center gap-2">
-                        Day {day}
+                        Lesson {day}
                         {dayCompleted && (
                           <Badge className="bg-green-100 text-green-700">
                             <Check className="h-3 w-3 mr-1" />

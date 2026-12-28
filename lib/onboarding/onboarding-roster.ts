@@ -28,10 +28,11 @@ import { pluralize } from "@/lib/utils"
 /** An onboarding is stalled after this many days with no completed step. */
 export const STALL_AFTER_DAYS = 7
 
-/** How many curriculum days the onboarding has. agent_onboarding.current_day is a CURRICULUM day, not a calendar day: the step
- *  writer (lib/kernel/agent-onboarding.ts computeProgress) sets it to the first of days 1–7 that still has a required step open,
- *  and caps it at 7. The roster says "curriculum day N of 7" with this number (wave 159 round QZ, lane UD — "day 1" beside
- *  "started Dec 21" on Dec 24 read as a calendar day); test:wave159-ud holds it equal to computeProgress's bound. */
+/** How many curriculum LESSONS the onboarding has. agent_onboarding.current_day (and each step's day_number) is a lesson number,
+ *  not a calendar day: the step writer (lib/kernel/agent-onboarding.ts computeProgress) sets it to the first of 1–7 that still has
+ *  a required step open, caps it at 7 and gates nothing by time, so each agent works at their own pace. Every surface says
+ *  "lesson N of 7" (wave 159 round QZ pass 12, lane AD: "7-day curriculum" sat beside 60 "days to finish", and "curriculum day 1
+ *  … 4 days ago" contradicted itself). test:wave159-ud holds this equal to computeProgress's bound. */
 export const ONBOARDING_CURRICULUM_DAYS = 7
 
 /** THE certification exam's passing score. certifyAgent (app/actions/ai-agent-onboarding.ts) refuses below it and the certify door
@@ -177,9 +178,9 @@ export function isAwaitingCertification(row: Pick<OnboardingRosterRow, "status" 
 const ago = (days: number | null | undefined): string | null =>
   days === null || days === undefined || days < 0 ? null : days === 0 ? "today" : `${pluralize(days, "day")} ago`
 
-/** PURE — one roster row in words (wave 159 round QZ, lanes TF and UD): progress, the curriculum day the agent is on, the dates
- *  that say where they stand, and — once finished — whether they are certified, which is the step after finishing. A day-1
- *  agent reads "just started", not "stalled"; "day N" names the CURRICULUM day, and a start date says how long ago it was. */
+/** PURE — one roster row in words (wave 159 round QZ, lanes TF, UD and AD): progress, the lesson the agent is on, the dates that
+ *  say where they stand, and — once finished — whether they are certified, which is the step after finishing. A new agent reads
+ *  "started <date> (N days ago)", not "stalled"; "lesson N" is the curriculum lesson, never a calendar day. */
 export function onboardingRowDetail(
   row: Pick<OnboardingRosterRow, "status" | "percentComplete" | "currentDay" | "isStalled" | "daysSinceLastActivity" | "lastActivityAt" | "startedAt" | "finishedAt">
     & Partial<Pick<OnboardingRosterRow, "certified" | "daysSinceStart">>,
@@ -197,8 +198,8 @@ export function onboardingRowDetail(
     ].filter(Boolean).join(" · ")
   }
   const day = row.currentDay >= 1 && row.currentDay <= ONBOARDING_CURRICULUM_DAYS
-    ? `curriculum day ${row.currentDay} of ${ONBOARDING_CURRICULUM_DAYS}`
-    : `curriculum day ${row.currentDay}`
+    ? `lesson ${row.currentDay} of ${ONBOARDING_CURRICULUM_DAYS}`
+    : `lesson ${row.currentDay}`
   const head = `${row.percentComplete}% complete · ${day}`
   const tail = row.certified === true ? " · certified" : ""
   if (row.status === "paused") return `${head} · paused${started ? ` · started ${started}` : ""}${tail}`
@@ -209,7 +210,7 @@ export function onboardingRowDetail(
   }
   if (!row.lastActivityAt) {
     const when = ago(row.daysSinceStart)
-    return `${head} · just started${started ? ` ${started}` : ""}${started && when ? ` (${when})` : ""}${tail}`
+    return `${head} · ${started ? `started ${started}${when ? ` (${when})` : ""}` : "just started"}${tail}`
   }
   return `${head} · last step ${shortDate(row.lastActivityAt) ?? "recently"}${tail}`
 }

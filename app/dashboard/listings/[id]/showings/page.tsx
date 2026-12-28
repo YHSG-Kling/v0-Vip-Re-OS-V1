@@ -94,9 +94,11 @@ export default async function ShowingsPage({ params }: Props) {
       initialShowings={showings.showings ?? []}
       analytics={analytics}
       feedbackCards={feedbackCards}
+      // With no AI model the card is only a setup line — it folds into the page's setup note.
+      setupNote={aiConfigured ? undefined : <ShowingIntelligenceCard result={null} listingId={listingId} aiConfigured={false} viewerIsTenantAdmin={viewerIsTenantAdmin} />}
       intelligence={
         <>
-          <ShowingIntelligenceCard result={insightsResult} listingId={listingId} windowDays={30} aiConfigured={aiConfigured} viewerIsTenantAdmin={viewerIsTenantAdmin} />
+          {aiConfigured && <ShowingIntelligenceCard result={insightsResult} listingId={listingId} windowDays={30} aiConfigured={aiConfigured} viewerIsTenantAdmin={viewerIsTenantAdmin} />}
           {/* On-demand seller sentiment. The action behind it re-checks the
               caller's brokerage against the listing's; this page has already done
               the same, but the gate lives in the action, not here. It needs no AI
