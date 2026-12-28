@@ -1071,7 +1071,9 @@ export default function PersonaPropertiesDashboard({
           {capRateBadge && <div className="absolute top-3 left-3 shadow-md rounded-full">{capRateBadge}</div>}
           {(marketBadge || statusBadge) && <div className="absolute top-3 right-3 flex flex-col items-end gap-1">{marketBadge}{statusBadge}</div>}
         </HomeCover>
-        <CardContent className="p-4 space-y-3">
+        {/* Pass 12 rescore 3: the body fills the card and the action row (below) sits on its floor, so cards side by side in a
+            row line their buttons up — at 1280 the three rows sat at different heights with 150 px of blank under one. */}
+        <CardContent className="flex flex-1 flex-col p-4 space-y-3">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <p className="text-xl font-bold">${(property.list_price || property.price || 0).toLocaleString()}</p>
@@ -1176,7 +1178,7 @@ export default function PersonaPropertiesDashboard({
             </div>
           )}
 
-          <div className="flex gap-2 pt-2">
+          <div className="mt-auto flex gap-2 pt-2" data-home-card-actions="">
             {market?.underContract ? (
               // The lead action on a home under contract is the conversation with the agent (above). The showing request is not
               // removed — requestShowing has no status gate (app/actions/showings.ts) and the home's own page still offers it.
@@ -1573,7 +1575,9 @@ export default function PersonaPropertiesDashboard({
                   <Sparkles className="w-6 h-6 text-primary" />
                 </div>
                 <div>
-                  <h3 className="font-semibold">AI Property Matches</h3>
+                  {/* Pass 12 rescore 3: the heading names what the cards ARE (the buyer's saved homes, matchHomes) — "AI Property
+                      Matches" sat over saved homes while the saved searches below reported matches of their own. */}
+                  <h3 className="font-semibold">Your saved homes</h3>
                   <p className="text-sm text-muted-foreground">
                     {matchHomes.length > 0
                       ? `${matchHomes.length} saved ${matchHomes.length === 1 ? "home" : "homes"}, each checked against your budget and areas.${matchHomes.some((p: any) => !homeFitForBuyer({ price: p.list_price ?? p.price, city: p.city }, criteria).withinCriteria) ? " A home inside them gets a fit score; one outside them says why instead." : " Each is scored for how well it fits."}${underContractCount > 0 ? ` ${underContractCount === matchHomes.length ? (underContractCount === 1 ? "It is" : "All of them are") : `${underContractCount} of them ${underContractCount === 1 ? "is" : "are"}`} under contract — ${underContractCount === 1 ? "its card says" : "each card says"} so.` : ""}`

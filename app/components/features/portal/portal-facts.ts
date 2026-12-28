@@ -207,7 +207,8 @@ export interface HomeFit {
   outsideAreas: boolean
   /** True when nothing the buyer told us rules the home out — only then may a stored fit score read as a fit. */
   withinCriteria: boolean
-  /** What rules the home out, in plain words ("Over your budget by $118k", "Outside your areas"); [] when nothing does. */
+  /** What rules the home out, in plain words ("Over your budget by $118k", "$198k over “Port Wren 3-bed under $560k”",
+   *  "Outside your areas"); [] when nothing does. */
   notes: string[]
   /** The fit score the page may SHOW: the stored score while the home is inside the buyer's criteria, else null. */
   score: number | null
@@ -254,7 +255,20 @@ export function homeFitForBuyer(
       if (nearest.maxPrice !== null) areaBudgetNote = `${compactUsd(price - nearest.maxPrice)} over ${searchLabel(nearest.name)}`
     }
   }
-  const notes = [overBudgetBy !== null ? `Over your budget by ${compactUsd(overBudgetBy)}` : null, areaBudgetNote, outsideAreas ? "Outside your areas" : null].filter((n): n is string => !!n)
+  // Above the overall ceiling (pass 12 rescore 3): with MORE THAN ONE saved search that ceiling is the union's top, which
+  // may be another town's search — "Over your budget by $118k" on a Port Wren home measured it against a $640k search for
+  // Larkhaven Beach only, while the card beside it measured against "Port Wren 3-bed under $560k". So the yardstick is
+  // named: the highest-capped search that names the home's city when there is one (the same rule as areaBudgetNote), else
+  // the highest saved-search price, said as such. One search, or a learned budget, is the buyer's budget and keeps the words.
+  let overNote: string | null = overBudgetBy !== null ? `Over your budget by ${compactUsd(overBudgetBy)}` : null
+  if (overBudgetBy !== null && price !== null && max !== null && searches.length > 1) {
+    const naming = searches.filter((s) => s.maxPrice !== null && city !== "" && s.cities.some((c) => cityKey(c) === cityKey(city)))
+    const nearest = [...naming].sort((a, b) => (b.maxPrice ?? 0) - (a.maxPrice ?? 0))[0]
+    overNote = nearest?.maxPrice != null
+      ? `${compactUsd(price - nearest.maxPrice)} over ${searchLabel(nearest.name)}`
+      : `${compactUsd(overBudgetBy)} over your highest saved-search price (${compactUsd(max)})`
+  }
+  const notes = [overNote, areaBudgetNote, outsideAreas ? "Outside your areas" : null].filter((n): n is string => !!n)
   const withinCriteria = notes.length === 0
   const reasons = withinCriteria
     ? [known ? `In ${city}, one of your areas` : null, budgetReason].filter((r): r is string => !!r)

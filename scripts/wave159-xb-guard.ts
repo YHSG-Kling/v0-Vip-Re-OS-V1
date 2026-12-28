@@ -293,7 +293,8 @@ async function main() {
       /data-market-status="pending"[^>]*>\s*Under contract/.test(tide) && /data-under-contract-note=""/.test(tide) && askLink(tide) && !visible(tide).includes(verb),
       visible(tide).slice(0, 400))
     check("B7 POSITIVE CONTROL — the still-listed home keeps its showing request and says nothing about a contract", visible(lantern).includes(verb) && !/Under contract|data-under-contract/.test(lantern), visible(lantern).slice(0, 300))
-    const banner = visible(html).match(/AI Property Matches.{0,400}/)?.[0] ?? ""
+    // WORDING MOVED (pass 12 rescore 3): the heading the banner sits under is "Your saved homes" (was "AI Property Matches").
+    const banner = visible(html).match(/Your saved homes.{0,400}/)?.[0] ?? ""
     // WORDING MOVED (pass 12 rescore, 2026-12-28): with a home outside the buyer's budget or areas on screen (342 Lantern Point,
     // no score) "2 homes, each scored" was false; the banner now says the homes matched, which ones get a fit score, and that the
     // others say why — and never "each scored" or "Each is scored" while one of them shows none.
@@ -313,7 +314,7 @@ async function main() {
     const withSlot = DASH.default ? render(h(DASH.default, { ...props, compareSlot: SLOT })) : ""
     const slotAt = withSlot.indexOf("data-xb-compare-slot"), lastCardAt = withSlot.lastIndexOf("342 Lantern Point Road"), searchesAt = withSlot.indexOf("Your Saved Searches")
     check("B7 NEGATIVE (red at base: the page drew it above the tabs) — the compare card sits UNDER the matched homes and above the saved searches",
-      slotAt > -1 && lastCardAt > -1 && slotAt > withSlot.indexOf("AI Property Matches") && slotAt > withSlot.indexOf("data-under-contract-note") && slotAt < searchesAt, { slotAt, lastCardAt, searchesAt })
+      slotAt > -1 && lastCardAt > -1 && slotAt > withSlot.indexOf("Your saved homes") && slotAt > withSlot.indexOf("data-under-contract-note") && slotAt < searchesAt, { slotAt, lastCardAt, searchesAt })
     const lux = DASH.default ? render(h(DASH.default, { ...props, persona: "luxury_buyer", compareSlot: SLOT })) : ""
     check("B7 POSITIVE — a persona with no matches tab still gets the compare card (above the tabs, as before): nothing is hidden",
       lux.includes("data-xb-compare-slot") && lux.indexOf("data-xb-compare-slot") < lux.indexOf('role="tablist"'), { at: lux.indexOf("data-xb-compare-slot"), tabs: lux.indexOf('role="tablist"') })
