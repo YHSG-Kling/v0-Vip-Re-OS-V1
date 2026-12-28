@@ -1561,7 +1561,9 @@ export default function PersonaPropertiesDashboard({
         <TabsContent value="matches" className="space-y-6">
 
           {/* AI Recommendation Banner. WAVE 159 round QZ (lane FE): "we're analyzing properties for you" stayed above the
-              finished results; with results on screen the banner says what they are instead. */}
+              finished results; with results on screen the banner says what they are instead. Pass 12 rescore: these cards are the
+              buyer's SAVED homes (matchHomes = savedProperties), not what a saved search found — "3 homes matched to your saved
+              searches" sat above searches counting 2 and 6 new matches, each of which opens its own last check's homes. */}
           {/* Lane FQ3: one accent (the brand's primary), the homes the buyer passed on left out (a dismissed home sat first in
               the compare row), and the score said to be withheld where a home falls outside the buyer's own criteria. */}
           <Card className="border-primary/20 py-0">
@@ -1574,7 +1576,7 @@ export default function PersonaPropertiesDashboard({
                   <h3 className="font-semibold">AI Property Matches</h3>
                   <p className="text-sm text-muted-foreground">
                     {matchHomes.length > 0
-                      ? `${matchHomes.length} ${matchHomes.length === 1 ? "home" : "homes"} matched to your saved searches and preferences.${matchHomes.some((p: any) => !homeFitForBuyer({ price: p.list_price ?? p.price, city: p.city }, criteria).withinCriteria) ? " A home inside your budget and areas gets a fit score; one outside them says why instead." : " Each is scored for how well it fits."}${underContractCount > 0 ? ` ${underContractCount === matchHomes.length ? (underContractCount === 1 ? "It is" : "All of them are") : `${underContractCount} of them ${underContractCount === 1 ? "is" : "are"}`} under contract — ${underContractCount === 1 ? "its card says" : "each card says"} so.` : ""}`
+                      ? `${matchHomes.length} saved ${matchHomes.length === 1 ? "home" : "homes"}, each checked against your budget and areas.${matchHomes.some((p: any) => !homeFitForBuyer({ price: p.list_price ?? p.price, city: p.city }, criteria).withinCriteria) ? " A home inside them gets a fit score; one outside them says why instead." : " Each is scored for how well it fits."}${underContractCount > 0 ? ` ${underContractCount === matchHomes.length ? (underContractCount === 1 ? "It is" : "All of them are") : `${underContractCount} of them ${underContractCount === 1 ? "is" : "are"}`} under contract — ${underContractCount === 1 ? "its card says" : "each card says"} so.` : ""}`
                       : "Based on your search history and preferences, we're analyzing properties for you."}
                   </p>
                 </div>
