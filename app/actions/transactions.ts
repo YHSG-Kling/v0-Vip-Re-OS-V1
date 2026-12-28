@@ -585,7 +585,7 @@ export async function getDealContingencies(transactionId: string): Promise<
     .eq("id", transactionId).eq("brokerage_id", gate.brokerageId).maybeSingle()
   if (error) return { ok: false, error: `The contingencies could not be read: ${error.message}` }
   if (!data) return { ok: false, error: "Transaction not found" }
-  const row = data as Record<string, unknown>
+  const row = data as unknown as Record<string, unknown>
   return { ok: true, states: dealContingencyStates(row), label: underContractLabel(row), live: isInEscrow(String(row.status ?? "")) }
 }
 

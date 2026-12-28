@@ -109,7 +109,7 @@ export async function resolveSellerContext(
       if (dealError) {
         console.error("[resolveSellerContext] the seller's deal read was refused:", dealError.message)
         dealUnavailable = true
-      } else rows = (transactions ?? []) as typeof rows
+      } else rows = (transactions ?? []) as unknown as typeof rows
     } catch (e) {
       // Fail closed: a gate or read that could not run is "unknown", said on the page — never "no offer yet".
       console.error("[resolveSellerContext] the seller's deal read could not run:", (e as Error)?.message ?? e)
