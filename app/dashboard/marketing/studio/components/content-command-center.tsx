@@ -234,18 +234,87 @@ function MediaTile({ r }: { r: CatalogRow }) {
  *  viewer's and the rest are named, the line now LEADS with the same total as the chip and step 04, says how many are the viewer's
  *  to decide (`yours` — the pieces in the viewer's approval queue, pendingApprovalsForViewer), and names the others as the others,
  *  each with who decides it (elsewhereDecider — the door's own rule). The other readings are unchanged. */
-function decisionsEmptyLine(awaitingApproval: number, yours?: number | null, elsewhere?: ReadonlyArray<{ title: string; decider: string | null }>): string {
+/*  ROUND QZ PASS 12 (lane AA — the owner, 2026-12-26: "an agent can approve their video script"; the card told the agent "3 pieces
+ *  are awaiting approval — 2 are yours to decide" and named the third, the agent's OWN script, as decided by "its agent"). `yours`
+ *  and `elsewhere` now come from approvalTally — each piece counted by the decision its OWN door makes for this seat — and `where`
+ *  (when it accounts for every piece of the viewer's) says where each is decided: in Approvals, from its story here, or in the video
+ *  library, by name. Without `where` every reading is unchanged. */
+function decisionsEmptyLine(awaitingApproval: number, yours?: number | null, elsewhere?: ReadonlyArray<{ title: string; decider: string | null }>, where?: ApprovalWhere): string {
   if (awaitingApproval <= 0) return "Nothing is waiting on your decision."
   if (yours === null) return `${awaitingApproval} ${awaitingApproval === 1 ? "piece is" : "pieces are"} awaiting approval.`
   const mine = Math.min(Math.max(0, yours ?? 0), awaitingApproval), rest = awaitingApproval - mine
   const named = rest > 0 && elsewhere && elsewhere.length === rest ? namedElsewhere(elsewhere) : null
+  const placed = mine > 0 && where && where.approvals + where.story + where.videoLibrary.length === mine ? placesWords(where) : null
   if (mine > 0 && named && elsewhere) {
     const others = rest === 1 ? `The other one, “${elsewhere[0].title}”, ${elsewhere[0].decider ?? "is with its approver"}.` : `Of the other ${rest}: ${named}`
-    return `${awaitingApproval} pieces are awaiting approval — ${mine} ${mine === 1 ? "is" : "are"} yours to decide. ${others}`
+    return `${awaitingApproval} pieces are awaiting approval — ${mine} ${mine === 1 ? "is" : "are"} yours to decide${placed ? `: ${placed}` : ""}. ${others}`
   }
-  if (mine > 0) return `${mine} ${mine === 1 ? "piece is" : "pieces are"} waiting for your approval.${rest > 0 ? ` ${rest} more ${rest === 1 ? "is with its approver" : "are with their approver"}.` : ""}`
+  if (mine > 0) return `${mine} ${mine === 1 ? "piece is" : "pieces are"} waiting for your approval${placed ? ` — ${placed}` : ""}.${rest > 0 ? ` ${rest} more ${rest === 1 ? "is with its approver" : "are with their approver"}.` : ""}`
   if (named) return `Nothing is waiting on your decision. ${named}`
   return `Nothing is waiting on your decision — ${awaitingApproval} ${awaitingApproval === 1 ? "piece is with its approver" : "pieces are with their approver"}.`
+}
+/** How many of the viewer's waiting pieces are decided where (lane AA): on the Approvals page, from their story on this page, or in
+ *  the video library (by title — a script has no other door). */
+type ApprovalWhere = { approvals: number; story: number; videoLibrary: string[] }
+/** "2 in Approvals and 1 in the video library (“…”)" — each place the viewer decides a piece, with its count */
+function placesWords(w: ApprovalWhere): string {
+  const quoted = (t: string[]) => (t.length <= 2 ? t.map((x) => `“${x}”`).join(" and ") : `“${t[0]}”, “${t[1]}” and ${t.length - 2} more`)
+  const parts = [
+    w.approvals > 0 ? `${w.approvals} in Approvals` : null,
+    w.story > 0 ? `${w.story} here, from ${w.story === 1 ? "its" : "each one's"} story` : null,
+    w.videoLibrary.length > 0 ? `${w.videoLibrary.length} in the video library (${quoted(w.videoLibrary)})` : null,
+  ].filter((p): p is string => !!p)
+  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : (parts[0] ?? "")
+}
+/** What the card says of a waiting piece its door refuses this seat: the "Who can approve?" rules below say who decides it. */
+const DECIDED_BY_SOMEONE_ELSE = "is someone else's to decide"
+/** PURE — THE CARD'S COUNT (wave 159 round QZ pass 12, lane AA). Each waiting piece is counted by the decision its OWN door makes for
+ *  this seat (CatalogRow.decision — lib/marketing/content-catalog.ts catalogPieceDecision: THE ONE function decideContentPieceApproval
+ *  for a newsletter, blog post, podcast episode, mailer or ad; the video library's decideVideoScriptApproval for a script; the R7
+ *  content authority for a marketing asset), never by which list happens to hold it. A piece whose door this screen asks no rule of
+ *  falls back to the Approvals page's own list (the viewer's queue — the list form of the same reach rule): yours there, in
+ *  Approvals; anyone else's otherwise. Until that queue is read (undefined) or when it could not be (null), such a piece makes the
+ *  count unknown (`yours: null` — the card then claims neither). */
+function approvalTally(rows: ReadonlyArray<Pick<CatalogRow, "title" | "sourceType" | "sourceId" | "lifecycle" | "decision">>, queueIds: ReadonlySet<string> | null | undefined): { yours: number | null; where: ApprovalWhere; elsewhere: Array<{ title: string; decider: string | null }> } {
+  const where: ApprovalWhere = { approvals: 0, story: 0, videoLibrary: [] }
+  const elsewhere: Array<{ title: string; decider: string | null }> = []
+  let yours = 0, unknown = false
+  for (const r of rows) {
+    if (r.lifecycle.stage !== "awaiting_approval") continue
+    const d = r.decision
+    if (d && d.mine) {
+      yours++
+      if (d.places.includes("approvals")) where.approvals++
+      else if (d.places.includes("video_library")) where.videoLibrary.push(r.title)
+      else where.story++
+    } else if (d) elsewhere.push({ title: r.title, decider: DECIDED_BY_SOMEONE_ELSE })
+    else if (!queueIds) unknown = true
+    else if (queueIds.has(r.sourceId)) { yours++; where.approvals++ }
+    else elsewhere.push({ title: r.title, decider: elsewhereDecider(r) })
+  }
+  return { yours: unknown ? null : yours, where, elsewhere }
+}
+const VIDEO_LIBRARY_HREF = "/dashboard/videos/library"
+/** PURE — what a waiting piece's story says about deciding it (wave 159 round QZ pass 12, lane AA — the panel said "It is in your
+ *  approval queue — you decide it there" above its own working Approve and Reject). From the same decision as the card: where the
+ *  viewer decides it — "here or in Approvals" only when this panel offers its Approve (the door the reader asked), the Approvals page
+ *  alone, or the video library — or, for a piece its door refuses the seat, that door's own reason. A piece with no decision falls
+ *  back to the viewer's queue, and to elsewhereDecider. Null when nothing is waiting or nothing can be said. */
+function storyDecision(r: Pick<CatalogRow, "title" | "sourceType" | "sourceId" | "lifecycle" | "decision" | "actions">, queueIds: ReadonlySet<string> | null): { kind: "here_or_approvals" | "approvals" | "video_library" | "here" | "elsewhere"; text: string; link: { href: string; label: string } | null } | null {
+  if (r.lifecycle.stage !== "awaiting_approval") return null
+  const d = r.decision
+  const offered = r.actions.some((a) => a.kind === "approve")
+  const approvals = { href: "/approvals", label: "Review it in Approvals" }
+  if (d && d.mine) {
+    const here = d.places.includes("story") && offered
+    if (d.places.includes("approvals")) return here ? { kind: "here_or_approvals", text: "You can decide this here or in Approvals.", link: approvals } : { kind: "approvals", text: "You decide this in Approvals.", link: approvals }
+    if (d.places.includes("video_library")) return { kind: "video_library", text: "You decide this in the video library.", link: { href: VIDEO_LIBRARY_HREF, label: "Open the video library" } }
+    return here ? { kind: "here", text: "You can decide this here.", link: null } : null
+  }
+  if (d) return { kind: "elsewhere", text: d.reason, link: null }
+  if (queueIds?.has(r.sourceId)) return offered ? { kind: "here_or_approvals", text: "You can decide this here or in Approvals.", link: approvals } : { kind: "approvals", text: "You decide this in Approvals.", link: approvals }
+  const decider = queueIds ? elsewhereDecider(r) : null
+  return decider ? { kind: "elsewhere", text: `This piece ${decider}.`, link: null } : null
 }
 /** the pieces with someone else, by title (two at most, then a count), each with who decides it when its door says */
 function namedElsewhere(list: ReadonlyArray<{ title: string; decider: string | null }>): string {
@@ -263,8 +332,12 @@ function namedElsewhere(list: ReadonlyArray<{ title: string; decider: string | n
  *  script's own agent (an agent seat — its writer, or the agent it is filed under: lib/kernel/approval-authority.ts
  *  scriptSelfApprovalVerdict), except a script whose text carries a hard fair-housing finding, and, as before, the roster with reach
  *  over the agent; any other writer still asks someone over them. The sentence follows the door. */
+/*  ROUND QZ PASS 12 (lane AA — reviewer: the card's one run-on sentence carried every approver rule). Who else may approve a script,
+ *  and the fair-housing exception, moved into the "Who can approve?" rules (APPROVAL_RULE_LINE); the card names only where a script
+ *  is decided. It is said only of a script this screen could not ask its door about — every other script is counted by that door's
+ *  own decision (approvalTally). */
 function elsewhereDecider(r: Pick<CatalogRow, "sourceType">): string | null {
-  if (r.sourceType === "video_scripts_library") return "is a video script: its agent approves it in the video library, and so can a team lead or broker over that agent, or the compliance officer — someone over the agent when its words carry a fair-housing problem"
+  if (r.sourceType === "video_scripts_library") return "is a video script, decided in the video library"
   return null
 }
 /** PURE — the source ids in the viewer's approval queue (/api/approvals/pending items carry a prefixed id, "nl:<id>", "acv:<id>"…,
@@ -305,7 +378,15 @@ function catalogView(chosen: View | null, rows: ReadonlyArray<Pick<CatalogRow, "
  *  the writer, and never the writer — see elsewhereDecider). */
 /*  ROUND QZ PASS 11 (lane YF — the owner, 2026-12-26: "an agent can approve their video script"): the video-script exception now
  *  says what that door enforces — the agent approves their own script there, unless its words carry a fair-housing problem. */
-const APPROVAL_RULE_LINE = "The agent who made a piece can approve it, and so can a team lead or broker over that agent — a video script in the video library, where a script whose words carry a fair-housing problem goes to someone over its agent. The first decision counts, unless your brokerage's publication policy reserves that kind of piece for a broker."
+/*  ROUND QZ PASS 12 (lane AA — the brief: the who-else-can-approve rules, the fair-housing exception included, belong here in plain
+ *  sentences, not in the card's count). One sentence per rule, each the rule its door enforces: the reach rule (lib/auth/agent-work-
+ *  oversight.ts assertOverseesAgentWork — the piece's agent, a team lead over the team, a broker over the office); the compliance
+ *  officer's recorded decision on the Approvals page for the kinds it lists (lib/kernel/approval-authority.ts complianceDecisionPointer,
+ *  approvalsPageListsPiece) and at the video library's door (decideVideoScriptApproval); a script with a hard fair-housing finding,
+ *  never approved by its own agent while it stands (scriptFairHousingHold / SCRIPT_FAIR_HOUSING_REVISE: someone over them, or the
+ *  agent changes the flagged wording and approves the new version); the first decision, and the publication policy
+ *  (decideContentPieceApproval → requirePublishApprover). */
+const APPROVAL_RULE_LINE = "The agent who made a piece can approve it, and so can a team lead or broker over that agent. A compliance officer decides a newsletter, blog post, podcast episode or ad on the Approvals page, and a video script in the video library. A script whose words carry a fair-housing problem goes to someone over its agent — or its agent changes the flagged wording and approves the new version. The first decision counts, unless your brokerage's publication policy reserves that kind of piece for a broker."
 /** PURE — the piece the story opens on before anyone chooses (round QZ pass 7, lane UC — reviewer: at 1440 the side column held only
  *  "Choose a piece to see its story" over ~1,100 px of blank): the first piece awaiting approval in list order, else the first piece;
  *  a secured piece is never opened unasked. Null when there is nothing to open. */
@@ -346,7 +427,12 @@ const QUEUE_DECIDED_SOURCES: ReadonlySet<string> = new Set(["newsletter_campaign
 /** PURE — what the story lists as not available (round QZ pass 8, lane VA). A piece of a queue-decided source that IS in the viewer's
  *  approval queue is the viewer's to decide in Approvals, so the panel's "approving from this panel is for a broker or admin" is not
  *  said beside "It is in your approval queue". Every other refusal stands, and nothing is offered that the door would refuse. */
-function storyBlocked(r: Pick<CatalogRow, "blocked" | "sourceType" | "sourceId" | "lifecycle">, queueIds: ReadonlySet<string> | null): CatalogRow["blocked"] {
+/*  ROUND QZ PASS 12 (lane AA): a piece that carries its door's decision (CatalogRow.decision) is said ONCE, by storyDecision — where
+ *  the viewer decides it (a compliance officer's "decided on the Approvals page" refusal of this panel is not also listed), or the
+ *  door's reason it is not theirs (not repeated under "Not available"). A piece without one keeps the rule above. */
+function storyBlocked(r: Pick<CatalogRow, "blocked" | "sourceType" | "sourceId" | "lifecycle" | "decision">, queueIds: ReadonlySet<string> | null): CatalogRow["blocked"] {
+  const d = r.lifecycle.stage === "awaiting_approval" ? r.decision : null
+  if (d) return d.mine ? r.blocked.filter((b) => b.kind !== "approve") : r.blocked.filter((b) => !(b.kind === "approve" && b.reason === d.reason))
   const decidedInQueue = r.lifecycle.stage === "awaiting_approval" && !!queueIds?.has(r.sourceId) && QUEUE_DECIDED_SOURCES.has(r.sourceType)
   return decidedInQueue ? r.blocked.filter((b) => b.kind !== "approve") : r.blocked
 }
@@ -355,8 +441,8 @@ function storyBlocked(r: Pick<CatalogRow, "blocked" | "sourceType" | "sourceId" 
 function approvalsLinkClass(createOpen: boolean): string {
   return createOpen ? "border border-border bg-card text-foreground hover:bg-muted" : "bg-primary text-primary-foreground hover:bg-primary/90"
 }
-/** @proofSeam test:wave159-fd, test:wave159-fq2, test:wave159-uc and test:wave159-va drive these on fixture rows; their production caller is ContentCommandCenter below. */
-export const contentCommandCenterProofSeam = { decisionsEmptyLine, queueSourceIds, studioIsEmpty, catalogView, handedOffStep, mediaCaption, MediaTile, groupKey, previewBeyondTitle, openingPiece, outcomeStep, APPROVAL_RULE_LINE, elsewhereDecider, storyFacts, chainLine, approvalsLinkClass, storyBlocked, QUEUE_DECIDED_SOURCES }
+/** @proofSeam test:wave159-fd, test:wave159-fq2, test:wave159-uc, test:wave159-va and test:wave159-aa drive these on fixture rows; their production caller is ContentCommandCenter below. */
+export const contentCommandCenterProofSeam = { decisionsEmptyLine, queueSourceIds, studioIsEmpty, catalogView, handedOffStep, mediaCaption, MediaTile, groupKey, previewBeyondTitle, openingPiece, outcomeStep, APPROVAL_RULE_LINE, elsewhereDecider, storyFacts, chainLine, approvalsLinkClass, storyBlocked, QUEUE_DECIDED_SOURCES, approvalTally, storyDecision }
 
 export default function ContentCommandCenter({ initialGallery = null, onNewCampaign, onEmptyChange, createPanel: createPanelNode = null }: {
   initialGallery?: { purpose: string | null; listingId: string | null } | null
@@ -481,9 +567,11 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
   const stripStages = stages.filter((s) => (stageCount.get(s.stage) ?? 0) > 0 || stage === s.stage)
   // round QZ (lane FD): step 04's count IS the one the decisions card states (same rows, same filter) — read from `flow`
   const awaitingShown = flow.find((f) => f.n === "04")?.count ?? 0
-  const yoursShown = queueIds ? shown.filter((r) => r.lifecycle.stage === "awaiting_approval" && queueIds.has(r.sourceId)).length : null
-  // round QZ pass 8 (lane VA): the awaiting pieces the viewer's queue does NOT hold, by title, with who decides each (elsewhereDecider)
-  const elsewhere = queueIds ? shown.filter((r) => r.lifecycle.stage === "awaiting_approval" && !queueIds.has(r.sourceId)).map((r) => ({ title: r.title, decider: elsewhereDecider(r) })) : undefined
+  // round QZ pass 12 (lane AA): how many of those pieces are the viewer's, and where each is decided — by the decision each piece's
+  // OWN door makes for this seat (approvalTally), the viewer's queue only for a piece whose door this screen asks no rule of.
+  // TOMBSTONE: `yoursShown` (the awaiting pieces found in the viewer's queue) and `elsewhere` (the ones it did not hold) — lane TA's
+  // and lane VA's — merged onto approvalTally above, which keeps both readings for a piece that carries no decision.
+  const tally = approvalTally(shown, queueIds)
   const empty = studioIsEmpty({ loaded, error, total: rows.length, query })
   // the work waiting on the viewer leads the tab only once a reading exists: never over an error, a first load or the one empty state
   const ready = !error && !(loading && rows.length === 0) && !empty
@@ -548,7 +636,9 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
 
   const canLink = !!selected && !selected.secured && !!linkable?.linkableSources.includes(selected.sourceType as ContentSourceTable)
   const budget = selected?.campaign ? linkable?.campaigns.find((c) => c.id === selected.campaign!.id) ?? null : null
-  const facts = selected ? storyFacts(selected, budget, selected.lifecycle.stage === "awaiting_approval" && !!queueIds?.has(selected.sourceId)) : null
+  // round QZ pass 12 (lane AA): the story says where the viewer decides a waiting piece from the same decision as the card
+  const said = selected ? storyDecision(selected, queueIds ?? null) : null
+  const facts = selected ? storyFacts(selected, budget, !!said && said.kind !== "elsewhere") : null
 
   return (
     <div className="space-y-6">
@@ -596,18 +686,25 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
           <h3 id="ccc-decisions" className="text-lg font-semibold text-foreground">Approval and next steps</h3>
           {decisions.length === 0 ? (
             <>
-              <p className="mt-3 text-sm text-muted-foreground" data-ccc-decisions-line="">{decisionsEmptyLine(awaitingShown, queueIds === undefined ? null : yoursShown, elsewhere)}</p>
+              <p className="mt-3 text-sm text-muted-foreground" data-ccc-decisions-line="">{decisionsEmptyLine(awaitingShown, tally.yours, tally.elsewhere, tally.where)}</p>
               {/* round QZ pass 11 (lane YA — reviewer: two dense paragraphs of approval rules above the button): the rule is not legal
                   text, so it waits behind "Who can approve?" — the same words, one tap away. */}
               {awaitingShown > 0 ? <details className="mt-1 text-xs text-muted-foreground" data-ccc-approval-rules=""><summary className={`inline-flex min-h-touch cursor-pointer items-center gap-1 font-medium text-foreground ${focusRing}`}><ChevronDown className="h-3.5 w-3.5" aria-hidden />Who can approve?</summary><p className="pb-1" data-ccc-approval-rule="">{APPROVAL_RULE_LINE}</p></details> : null}
               {/* round QZ pass 7 (lane UC — reviewer, 1440: the link touched the button, 0 px apart): one wrapping row with a 16 px gap
                   between the two targets (12 px between rows when they wrap at 390) */}
-              {yoursShown || firstDraft ? (
+              {tally.where.approvals || tally.where.videoLibrary.length || firstDraft ? (
                 <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-3" data-ccc-next-row="">
-                  {yoursShown ? (
+                  {tally.where.approvals ? (
                     // round QZ pass 8 (lane VA): a secondary button while a Create form is open (approvalsLinkClass)
                     <a href="/approvals" data-ccc-your-approvals="" data-create-open={createOpen ? "" : undefined} className={`inline-flex min-h-touch items-center gap-1.5 rounded-md px-4 text-sm font-medium ${approvalsLinkClass(createOpen)} ${focusRing}`}>
-                      Review {yoursShown === 1 ? "it" : "them"} in Approvals<ArrowRight className="h-4 w-4" aria-hidden />
+                      Review {tally.where.approvals === 1 ? "it" : "them"} in Approvals<ArrowRight className="h-4 w-4" aria-hidden />
+                    </a>
+                  ) : null}
+                  {/* round QZ pass 12 (lane AA): a script of the viewer's is decided in the video library — its one door — so the card
+                      links there too; the filled look only when there is no Approvals link beside it (one filled call to action) */}
+                  {tally.where.videoLibrary.length ? (
+                    <a href={VIDEO_LIBRARY_HREF} data-ccc-video-library="" className={tally.where.approvals ? `inline-flex min-h-touch items-center gap-1 text-sm font-medium text-primary underline underline-offset-2 ${focusRing}` : `inline-flex min-h-touch items-center gap-1.5 rounded-md px-4 text-sm font-medium ${approvalsLinkClass(createOpen)} ${focusRing}`}>
+                      Open the video library<ArrowRight className="h-4 w-4" aria-hidden />
                     </a>
                   ) : null}
                   {firstDraft ? (
@@ -821,13 +918,18 @@ export default function ContentCommandCenter({ initialGallery = null, onNewCampa
                   {/* round QZ pass 8 (lane VA — reviewer T2: "It is in your approval queue" sat over "Not available — approving from
                       this panel is for a broker or admin"): for a piece the viewer decides in Approvals, that is the one thing said
                       (storyBlocked drops the panel's own refusal); a piece someone else decides names who (elsewhereDecider). */}
-                  {selected.lifecycle.stage === "awaiting_approval" && queueIds?.has(selected.sourceId) ? (
-                    <p className="text-sm" data-ccc-story-queue="">
-                      It is in your approval queue — you decide it there.{" "}
-                      <a href="/approvals" className={`inline-flex min-h-touch items-center gap-1 font-medium text-primary underline underline-offset-2 ${focusRing}`}>Review it in Approvals<ArrowRight className="h-3.5 w-3.5" aria-hidden /></a>
+                  {/* ROUND QZ PASS 12 (lane AA — the panel said "It is in your approval queue — you decide it there" above its own
+                      working Approve and Reject): what the story says about deciding a waiting piece is storyDecision — from the same
+                      decision as the card — so it reads "You can decide this here or in Approvals" exactly when this panel offers the
+                      door's Approve, and names the video library for a script. TOMBSTONE: the queue-only line and the elsewhereDecider
+                      line that stood here merged onto storyDecision, which keeps both for a piece without a decision. */}
+                  {said && said.kind !== "elsewhere" ? (
+                    <p className="text-sm" data-ccc-story-queue="" data-ccc-story-decide={said.kind}>
+                      {said.text}
+                      {said.link ? <>{" "}<a href={said.link.href} className={`inline-flex min-h-touch items-center gap-1 font-medium text-primary underline underline-offset-2 ${focusRing}`}>{said.link.label}<ArrowRight className="h-3.5 w-3.5" aria-hidden /></a></> : null}
                     </p>
-                  ) : selected.lifecycle.stage === "awaiting_approval" && queueIds && elsewhereDecider(selected) ? (
-                    <p className="text-sm" data-ccc-story-elsewhere="">This piece {elsewhereDecider(selected)}.</p>
+                  ) : said ? (
+                    <p className="text-sm" data-ccc-story-elsewhere="">{said.text}</p>
                   ) : null}
                   {selected.design ? (
                     <Button type="button" className="min-h-touch" onClick={() => setDesignOpen({ id: selected.sourceId })}>
