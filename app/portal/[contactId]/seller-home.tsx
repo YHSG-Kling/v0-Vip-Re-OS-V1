@@ -54,9 +54,15 @@ import { sellerListingStage } from "@/lib/portal/seller-context-presentation"
 // WAVE 159 round QZ (lane FE, measured on the running app): the seller home led with a glossary, and its "Your plan to sell,
 // step by step — what you need to do next" named no next step for the seller. Each stage now carries ONE "Next for you" line
 // (`forYou`), shown directly under the listing status card at the top of the page.
+// Lane AB (the reviewer: "Next for you" has no action of its own): a stage whose line asks the seller to watch or do something
+// on a portal page carries that page as its `action`. The portal calendar lists the deal's client-visible milestones and
+// deadlines AND the documents waiting on the seller (app/portal/[contactId]/calendar/page.tsx: transaction_milestones,
+// transaction_deadlines, client_documents pending_signature / action_required) — both halves of the escrow line. A stage whose
+// line says nothing is needed (pre-listing, active) carries no button.
+type SellerNextAction = { label: string; page: "calendar" | "documents" }
 const SELLER_STAGE_MEANING: Record<
   string,
-  { headline: string; whatMeans: string; whatNext: string; responsible: string; forYou: string }
+  { headline: string; whatMeans: string; whatNext: string; responsible: string; forYou: string; action?: SellerNextAction }
 > = {
   pre_listing: {
     headline: "Getting Your Home Ready",
@@ -86,6 +92,7 @@ const SELLER_STAGE_MEANING: Record<
       "Your agent and the transaction team are working through the contract milestones.",
     responsible: "Your agent and the transaction team",
     forYou: "Watch for the inspection and appraisal dates, and answer your agent's document requests quickly.",
+    action: { label: "See your dates and requests", page: "calendar" },
   },
   under_contract: {
     headline: "You Have an Accepted Offer!",
@@ -95,6 +102,7 @@ const SELLER_STAGE_MEANING: Record<
       "Your agent and the transaction team are working through the contract milestones.",
     responsible: "Your agent and the transaction team",
     forYou: "Watch for the inspection and appraisal dates, and answer your agent's document requests quickly.",
+    action: { label: "See your dates and requests", page: "calendar" },
   },
   closed: {
     headline: "Congratulations — Sold!",
@@ -104,6 +112,7 @@ const SELLER_STAGE_MEANING: Record<
       "Your agent will follow up. You're now a valued lifetime customer.",
     responsible: "Completed",
     forYou: "Keep your closing statement with your tax records.",
+    action: { label: "Open your documents", page: "documents" },
   },
 }
 
@@ -233,7 +242,11 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
   const vendorError = vendorData.error ?? null
 
   // Computed values
-  const unreadMessageCount = messages.filter((m: any) => m.direction === "inbound" && !m.read_at).length
+  // The agent's unread messages to this seller: client_portal_messages.direction is "agent_to_client" | "client_to_agent" (the
+  // CHECK, scripts/check-vocabularies.ts), and markMessagesRead stamps read_at when the seller opens Messages
+  // (app/actions/portal-messages.ts). This read "inbound", a spelling no writer stores, so the Messages card's count was always 0
+  // (wave 159 round QZ, lane AB — §6, one vocabulary).
+  const unreadMessageCount = messages.filter((m: any) => m.direction === "agent_to_client" && !m.read_at).length
 
   // Days on market — THE one reader (portal-facts.ts listingMarketLine), the same one the status card prints beside its date
   // line, so this tile can never show a count that the card above it does not (null when no live date is known).
@@ -263,7 +276,7 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
   // "accepted offer, off the active market": lib/listings/listing-status-sync.ts). The request card then offers no price review
   // (wave 159 round QZ, lane YA).
   const acceptedOffer = SELLER_ACCEPTED_OFFER_STAGES.has(listingStatus)
-  const stageMeaning = SELLER_STAGE_MEANING[listingStatus] ?? {
+  const stageMeaning: (typeof SELLER_STAGE_MEANING)[string] = SELLER_STAGE_MEANING[listingStatus] ?? {
     headline: "Your Listing",
     whatMeans: "Your agent is managing your listing and working to get you the best result.",
     whatNext: "Check in with your agent for the latest updates.",
@@ -285,7 +298,10 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
   const feedbackUnavailable = !!dashboard.feedbackUnavailable
   const offersUnavailable = !!offerSummary?.unavailable
   // With an accepted offer in escrow, "nothing new yet in offers" would read as "no offer" beside the accepted one (lane XB).
-  const quietSections = [!hasFeedback && !feedbackUnavailable && "showing feedback", !hasOffers && !offersUnavailable && !inEscrow && "offers", !hasMessages && !messagesUnavailable && "messages"].filter(Boolean) as string[]
+  // "messages with your agent" (lane AB): what this line measured is the Messages thread with the agent (client_portal_messages,
+  // read above) — not the AI assistant's chat, whose own unread replies the chat launcher counts and names in words
+  // (PortalAIAssistant.tsx assistantUnreadLabel). A bare "messages" sat beside the launcher's count and read as the same thing.
+  const quietSections = [!hasFeedback && !feedbackUnavailable && "showing feedback", !hasOffers && !offersUnavailable && !inEscrow && "offers", !hasMessages && !messagesUnavailable && "messages with your agent"].filter(Boolean) as string[]
   // A refused showings read hides the activity strip (it shows only once there is a showing to count) — so it is named here,
   // never left looking like "no showings yet" (FP2 residual: getShowingStats now says `unavailable`).
   const showingsUnavailable = !!showingStats?.unavailable
@@ -300,8 +316,14 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
   // reviewer read an empty third column at 1440 beside "Seller Resources | Your Listing Team".
   const rowCols = (n: number) => (n >= 3 ? "md:grid-cols-2 lg:grid-cols-3" : n === 2 ? "md:grid-cols-2" : "")
   const mainCount = [hasFeedback, hasOffers, hasMarketPosition].filter(Boolean).length
-  const bottomCount = 1 + [hasMessages, showVendorAssignments].filter(Boolean).length
+  // TOMBSTONE (lane AB): `bottomCount` sized the bottom row by counting the vendor toolkit as always drawn — but the toolkit decides
+  // for itself (it draws nothing when no recommended pro is left), so the row now lays out by the cards it actually holds (an
+  // auto-fit grid, below), the rule rowCols states for the main row.
   const showFeedbackLink = hasFeedback || showingStats.total > 0
+  // The pros already ON this deal (vendor_assignments, getSellerVendors). They show once, with their status, under "Active Vendor
+  // Team"; the recommendations card leaves them out (lane AB — the reviewer read Harborline Lending and Keystone Title & Escrow in
+  // both adjacent cards). A refused assignments read leaves nothing out.
+  const engagedVendorIds = vendorError ? [] : (vendorAssignments.map((va: any) => va.vendor?.id).filter(Boolean) as string[])
 
   return (
     <div className="space-y-6">
@@ -332,9 +354,20 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
               {sellerStageCtx.whatMeans}
             </p>
           </div>
-          <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900" data-next-for-you="">
-            <span className="font-semibold">Next for you:</span> {sellerStageCtx.forYou}
-          </p>
+          <div className="flex flex-col gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900 sm:flex-row sm:items-center sm:justify-between sm:gap-4" data-next-for-you="">
+            <p>
+              <span className="font-semibold">Next for you:</span> {sellerStageCtx.forYou}
+            </p>
+            {/* The stage's own action, when its line asks for one (SELLER_STAGE_MEANING `action`, lane AB). */}
+            {sellerStageCtx.action && (
+              <Button size="sm" variant="outline" asChild className="h-auto min-h-touch shrink-0 self-start whitespace-normal border-emerald-300 bg-background text-emerald-900 hover:bg-emerald-100 sm:min-h-8 sm:self-auto">
+                <Link href={`/portal/${contactId}/${sellerStageCtx.action.page}`} data-next-for-you-action="">
+                  {sellerStageCtx.action.label}
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Link>
+              </Button>
+            )}
+          </div>
           <div className="border-t pt-3 space-y-2">
             <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
               What Happens Next
@@ -566,8 +599,9 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
         className="gap-0"
       />
 
-      {/* Bottom Row */}
-      <div className={`grid gap-6 ${rowCols(bottomCount)}`.trim()}>
+      {/* Bottom Row — auto-fit: as many equal columns as cards actually render (each at least 18rem), so one card spans the row and
+          two split it, whatever the vendor toolkit decides to draw (lane AB; the same rule as rowCols above). */}
+      <div className="grid gap-6 md:grid-cols-[repeat(auto-fit,minmax(18rem,1fr))]" data-seller-bottom-row="">
         {/* 8. MESSAGES PREVIEW — only when there is a message (owner ruling above) */}
         {hasMessages && (
         <Card>
@@ -576,8 +610,9 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
               <CardTitle className="text-base flex items-center gap-2">
                 <MessageSquare className="h-4 w-4" />
                 Messages
+                {/* The count in words: unread messages from the agent (lane AB). */}
                 {unreadMessageCount > 0 && (
-                  <Badge variant="destructive" className="ml-1">{unreadMessageCount}</Badge>
+                  <Badge variant="destructive" className="ml-1" data-unread-agent-messages={unreadMessageCount}>{unreadMessageCount} new</Badge>
                 )}
               </CardTitle>
               <Button variant="ghost" size="sm" asChild>
@@ -614,7 +649,8 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
                   once it is (portal-facts.ts sellerVendorTeam). */}
         {/* The page's ONE stage (sellerListingStage above), not the listing row's own status: with an accepted offer in escrow the
             row can still read "active", and the card said "while your home is on the market" (lane YA). */}
-        <ContactVendorToolkitCard contactId={contactId} portalView="seller" listingStatus={listingStatus} className="gap-0" />
+        {/* excludeVendorIds: a pro already on this deal is shown once, under "Active Vendor Team" with its status (lane AB). */}
+        <ContactVendorToolkitCard contactId={contactId} portalView="seller" listingStatus={listingStatus} className="gap-0" excludeVendorIds={engagedVendorIds} />
 
         {/* 10b. ACTIVE VENDOR ASSIGNMENTS — pros already engaged on this
                   listing/transaction (assignment-status focused). Shown when
@@ -684,12 +720,18 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
                 </Link>
               </Button>
             )}
-            <Button variant="outline" asChild>
-              <Link href={`/portal/${contactId}/messages`}>
-                <MessageSquare className="h-4 w-4 mr-2" />
-                Message your agent
-              </Link>
-            </Button>
+            {/* With an accepted offer the "Questions about your sale" card above is the page's one door to Messages — the survivor is
+                its "Ask about the contract or closing" link, app/portal/[contactId]/components/ClientActionCard.tsx:164; this link said
+                the same thing again a screen lower (lane AB — the reviewer counted four places to ask). Otherwise the request card holds
+                no Messages link, so it stays. */}
+            {!acceptedOffer && (
+              <Button variant="outline" asChild>
+                <Link href={`/portal/${contactId}/messages`}>
+                  <MessageSquare className="h-4 w-4 mr-2" />
+                  Message your agent
+                </Link>
+              </Button>
+            )}
             <Button variant="outline" asChild>
               <Link href={`/portal/${contactId}/documents`}>
                 <FileText className="h-4 w-4 mr-2" />

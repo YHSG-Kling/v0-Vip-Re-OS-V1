@@ -378,6 +378,8 @@ export function listingMarketLine(listing: (MlsLiveDateColumns & { listing_date?
 
 /** The vocabulary's own "Transaction" group (lender, title, attorney, inspector, appraiser, surveyor) — never "prep pros". */
 const TRANSACTION_CATEGORIES: ReadonlySet<string> = new Set(VENDOR_CATEGORY_GROUPS.find((g) => g.label === "Transaction")?.categories ?? [])
+/** The vocabulary's own "Listing prep & marketing" group (stager, photographer, videographer, drone, 3D tour, interior design). */
+const LISTING_PREP_CATEGORIES: ReadonlySet<string> = new Set(VENDOR_CATEGORY_GROUPS.find((g) => g.label === "Listing prep & marketing")?.categories ?? [])
 
 /** Listing statuses before the home is on the market (or with no listing yet). */
 const PRE_MARKET_STATUSES: ReadonlySet<string> = new Set(["pre_listing", "draft", "listing_signed", "coming_soon", "preparing", "prep"]) // wave 159 QZ, lane YD: "listing_signed" is what the lifecycle writes when the listing agreement is signed (lib/listings/listing-status-sync.ts STATUS_AT_LISTING_AGREEMENT_SIGNED), before coming_soon — pre-market, so the prep team, not "while your home is on the market"
@@ -406,13 +408,17 @@ export function sellerVendorTeam<V extends { category?: string | null }>(listing
       vendors: vendors.filter((v) => !TRANSACTION_CATEGORIES.has(String(v.category ?? "").trim().toLowerCase())),
     }
   }
+  // With an accepted offer the marketing is done: the card says it is the team "through inspections, the appraisal and closing",
+  // so the vocabulary's own "Listing prep & marketing" group (stager, photographer, videographer…) leaves it (lane AB — the
+  // reviewer's capture recommended a photographer to a seller in escrow under that sentence).
+  const accepted = SELLER_ACCEPTED_OFFER_STAGES.has(s)
   return {
     title: "Your Listing Team",
-    description: SELLER_ACCEPTED_OFFER_STAGES.has(s)
+    description: accepted
       ? "Pros your agent recommends now that you have an accepted offer — through inspections, the appraisal and closing."
       : "Pros your agent recommends while your home is on the market and through closing.",
     stage: "sale",
-    vendors,
+    vendors: accepted ? vendors.filter((v) => !LISTING_PREP_CATEGORIES.has(String(v.category ?? "").trim().toLowerCase())) : vendors,
   }
 }
 

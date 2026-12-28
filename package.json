@@ -1481,6 +1481,7 @@
     "test:wave159-yn": "tsx scripts/wave159-yn-guard.ts",
     "test:wave159-yh": "tsx scripts/wave159-yh-guard.ts",
     "test:wave159-yj": "tsx scripts/wave159-yj-guard.ts",
+    "test:wave159-ab": "tsx scripts/wave159-ab-guard.ts",
     "test:wave159-xe": "tsx scripts/wave159-xe-guard.ts",
     "test:wave159-xc": "tsx scripts/wave159-xc-guard.ts",
     "test:wave159-xb": "tsx scripts/wave159-xb-guard.ts",

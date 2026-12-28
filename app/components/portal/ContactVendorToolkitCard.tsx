@@ -53,6 +53,10 @@ interface Props {
   /** Extra classes for the card (the seller home passes "gap-0": the header's pb-3 plus the card's gap-6 drew a ~36 px empty
    *  band between the title and the pros — wave 159 round QZ, lane XB). */
   className?: string
+  /** vendors.id of pros already ON the contact's deal (the seller home passes its vendor_assignments): they show once, with their
+   *  status, on the caller's own "Active Vendor Team" card, so this recommendations card leaves them out (wave 159 round QZ,
+   *  lane AB). Nothing passed → nothing left out. */
+  excludeVendorIds?: readonly string[]
 }
 
 type Headline = {
@@ -83,7 +87,7 @@ const HEADLINES: Record<Props["portalView"], Headline> = {
   },
 }
 
-export async function ContactVendorToolkitCard({ contactId, portalView, compact, limit, listingStatus, className }: Props) {
+export async function ContactVendorToolkitCard({ contactId, portalView, compact, limit, listingStatus, className, excludeVendorIds }: Props) {
   const supabase = await createClient()
   const TOP_N = limit ?? 6
 
@@ -118,13 +122,15 @@ export async function ContactVendorToolkitCard({ contactId, portalView, compact,
     transactionStatus:  txnStatus,
   })
 
-  const vendors = await resolveContactVendors(supabase, {
+  const resolved = await resolveContactVendors(supabase, {
     contactId,
     brokerageId:  contact.brokerage_id ?? null,
     teamId:       contact.team_id ?? null,
     stage,
     audienceTags,
   })
+  const engaged = new Set(excludeVendorIds ?? [])
+  const vendors = engaged.size ? resolved.filter((v) => !engaged.has(v.id)) : resolved
 
   // The seller's card is titled by the listing's stage, and the prep team holds prep pros only (sellerVendorTeam).
   const team = portalView === "seller" ? sellerVendorTeam(listingStatus ?? null, vendors) : null

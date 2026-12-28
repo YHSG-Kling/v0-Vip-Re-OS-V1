@@ -4,7 +4,7 @@ import { useState } from "react"
 import { Video, Phone, X, MessageSquare } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import { toast } from "sonner"
-import PortalAIAssistant, { PORTAL_ASSISTANT_OPEN_EVENT } from "./PortalAIAssistant"
+import PortalAIAssistant, { PORTAL_ASSISTANT_OPEN_EVENT, assistantUnreadLabel } from "./PortalAIAssistant"
 import { AgentsWidget } from "@/app/components/features/ai-avatar-chat/AgentsWidget"
 
 interface Contact {
@@ -98,6 +98,8 @@ export function CallMeBackButton({ contactId, agentFirstName }: { contactId: str
  * FR-D's 8 px move did not clear it). On a phone the closed launcher is this button beside the bell, and nothing floats over the
  * page; from sm up it is hidden and the floating button is unchanged. It opens the SAME assistant (PortalAIAssistant listens for
  * PORTAL_ASSISTANT_OPEN_EVENT), so the layout renders it only together with a PortalChatLauncher told `headerDock`.
+ * It carries no count (lane AB): a bare number on a chat icon read as unread Messages. An unread assistant reply is said in words
+ * by the floating AssistantClosedButton (PortalAIAssistant.tsx), which shows at every width while one is unread.
  */
 export function PortalAssistantHeaderButton() {
   return (
@@ -129,6 +131,11 @@ export default function PortalChatLauncher({
   // fallbackNotice once. Never a dead closed overlay.
   const [textFailoverSignal, setTextFailoverSignal] = useState<number | undefined>(undefined)
   const [textFailoverNotice, setTextFailoverNotice] = useState<string | null>(null)
+  // The assistant's unread replies (PortalAIAssistant's one count). While one is unread its labelled button shows at every width,
+  // in the corner the "Live" button takes below sm — so the Live button then keeps its place above it (lane AB). "Is the labelled
+  // button drawn" is assistantUnreadLabel's rule, read here rather than restated.
+  const [assistantUnread, setAssistantUnread] = useState(0)
+  const liveInCorner = headerDock && !assistantUnreadLabel(assistantUnread)
 
   return (
     <>
@@ -144,13 +151,14 @@ export default function PortalChatLauncher({
         openSignal={textFailoverSignal}
         fallbackNotice={textFailoverNotice}
         dockedBelowSm={headerDock}
+        onUnreadChange={setAssistantUnread}
       />
 
       {/* The "Live: <agent>" button above the chat FAB — only when the agent's video twin is ready (the gate in the layout).
           "Call me back" LEFT this stack (lane FQ3): it now sits beside "Your agent: …" in the portal header — the survivor is
           CallMeBackButton above, rendered by app/portal/[contactId]/layout.tsx. */}
       {agentHasDIDAvatar && !liveAgentOpen && (
-        <div data-floating-launcher="" className={`fixed right-6 z-50 flex flex-col items-end gap-2 ${headerDock ? "bottom-4 sm:bottom-24" : "bottom-24"}`}>
+        <div data-floating-launcher="" className={`fixed right-6 z-50 flex flex-col items-end gap-2 ${liveInCorner ? "bottom-4 sm:bottom-24" : "bottom-24"}`}>
           <button
             onClick={() => setLiveAgentOpen(true)}
             className="flex items-center gap-2 bg-background border shadow-md rounded-full px-3 py-2 text-sm hover:bg-muted transition-colors"
