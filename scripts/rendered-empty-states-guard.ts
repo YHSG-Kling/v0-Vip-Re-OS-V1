@@ -355,7 +355,27 @@ async function main() {
   check("P1 at least 40 list components actually mounted (the harness is not blind)", mounted >= 40, `${mounted}`)
   check("P1 no list component renders an empty SHELL on empty input", results.BLANK.length === 0, results.BLANK.join(", "))
   check(`P1 NO_SENTENCE ratchet ≤ ${baseline.no_sentence}`, results.NO_SENTENCE.length <= baseline.no_sentence, `${results.NO_SENTENCE.length}`)
-  check(`P1 SELF_HIDING ratchet ≤ ${baseline.self_hiding}`, results.SELF_HIDING.length <= baseline.self_hiding, `${results.SELF_HIDING.length}`)
+  // OWNER-RULED SELF-HIDES (2026-12-28). A self-hide the OWNER asked for is not the growth this ratchet stops, so it is published
+  // apart, by name and ruling, and the ratchet holds every other self-hide at the measured 33. The ratchet is not raised: the 34th
+  // hide is counted below, and an entry that stops hiding fails (a stale exemption is removed, not kept).
+  const OWNER_RULED_SELF_HIDING: Record<string, { ruling: string; firstStep: { props: Record<string, unknown>; says: RegExp } }> = {
+    "app/dashboard/agent/components/agent-next-best-actions.tsx": {
+      ruling: "owner, wave 159 round QZ pass 6 (lane TA, edb14378f): \"if there is nothing new, then dont show those sections\" — on the agent home, Today's focus and the Action Queue answer for the gap",
+      // The one empty card the ruling keeps: a brand-new account (no contacts) is offered its first step.
+      firstStep: { props: { briefingActions: [], dealsAtRisk: [], upcomingShowings: [], actionPlans: [], bookSize: { contacts: 0, activeDeals: 0 } }, says: /Add your first contact/ },
+    },
+  }
+  const ruledHides = results.SELF_HIDING.filter((f) => f in OWNER_RULED_SELF_HIDING)
+  const unruledHides = results.SELF_HIDING.filter((f) => !(f in OWNER_RULED_SELF_HIDING))
+  for (const f of ruledHides) console.log(`    OWNER-RULED  ${f} — ${OWNER_RULED_SELF_HIDING[f].ruling}`)
+  check(`P1 SELF_HIDING ratchet ≤ ${baseline.self_hiding} (owner-ruled hides published apart: ${ruledHides.length} of ${results.SELF_HIDING.length})`, unruledHides.length <= baseline.self_hiding, `${unruledHides.length}`)
+  const staleRulings = Object.keys(OWNER_RULED_SELF_HIDING).filter((f) => !results.SELF_HIDING.includes(f))
+  check("P1 every owner-ruled self-hide still hides on empty input (a stale exemption fails rather than sits)", staleRulings.length === 0, staleRulings.join(", "))
+  for (const [f, r] of Object.entries(OWNER_RULED_SELF_HIDING)) {
+    const c = candidates.find((x) => rel(x.abs) === f)
+    const shown = c ? await renderFile(c.abs, c.exportName, r.firstStep.props) : null
+    check(`P1 POSITIVE CONTROL the owner-ruled hide keeps the card its ruling keeps — ${f}`, !!shown && shown.verdict !== "SELF_HIDING" && r.firstStep.says.test(shown.text), shown ? shown.text.slice(0, 160) : "not mounted")
+  }
   check("P1 UNMOUNTABLE is a minority of the population (blind spot bounded)", results.UNMOUNTABLE.length < candidates.length / 2, `${results.UNMOUNTABLE.length}/${candidates.length}`)
 
   // ── P2 static subtree census (server-rendered lists) ──────────────────────

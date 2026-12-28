@@ -287,9 +287,13 @@ async function main() {
       // The header: the row that holds the card title, and the title element itself.
       const head = /<div class="([^"]*)"><div data-slot="card-title" class="([^"]*)">(?:(?!<\/div>)[\s\S])*?Behavior Patterns/.exec(bh)
       const inv = decode(/<a\b[^>]*data-pattern-action="investigate"[^>]*>/.exec(bh)?.[0] ?? "")
+      // WORDING MOVED (2026-12-28): the no-break left the flex title for its two-word label (d92bf8f5f, test:ui-wiring-census
+      // NOWRAP_FLEX_ROW refuses it on a flex row). The rule is unchanged — the title's words never break — so either place holds it.
+      const titleNoBreak = !!head && (/\bwhitespace-nowrap\b/.test(head[2]) || /<span class="[^"]*\bwhitespace-nowrap\b[^"]*">Behavior Patterns<\/span>/.test(bh))
       check("I6 POSITIVE CONTROL the finder reads the header row and the Investigate link on both trees", !!head && inv.length > 0, bh.slice(0, 400))
+      check("I6 POSITIVE CONTROL the no-break finder refuses a title whose words may break", !/\bwhitespace-nowrap\b/.test("flex items-center gap-2 text-base") && !/<span class="[^"]*\bwhitespace-nowrap\b[^"]*">Behavior Patterns<\/span>/.test('<span class="text-sm">Behavior Patterns</span>'))
       check("I6 NEGATIVE (red at base: the title squeezed onto two lines and Investigate wrapping alone at 390) — the header row wraps, the title never breaks; Investigate is a full-width target on a phone and sits at the row's end from sm",
-        !!head && /\bflex-wrap\b/.test(head[1]) && /\bwhitespace-nowrap\b/.test(head[2])
+        !!head && /\bflex-wrap\b/.test(head[1]) && titleNoBreak
           && /\bw-full\b/.test(inv) && /\bsm:w-auto\b/.test(inv) && /\bsm:ml-auto\b/.test(inv) && count(bh, /data-pattern-action="investigate"/) === 1,
         { row: head?.[1], title: head?.[2], inv })
     } else check("I6 the patterns panel loads", false, BP.__err)
