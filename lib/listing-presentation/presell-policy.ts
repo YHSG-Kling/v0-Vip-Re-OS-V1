@@ -675,6 +675,8 @@ export interface PresentationListingRow {
   city: string | null
   status?: string | null
   seller_contact_id?: string | null
+  /** agents.id of the listing agent (NOT users.id — CLAUDE.md §3: cross via agents.user_id) */
+  agent_id?: string | null
   primary_photo_url?: string | null
   photos?: unknown
 }
@@ -689,16 +691,19 @@ function presentationStreetKey(line: string | null | undefined): string | null {
   return words.length >= 2 && /^\d/.test(words[0]) ? words.join(" ") : null
 }
 
-/** PURE. The ONE listing a presentation's address names: its first comma segment is the street line; when two listings share it,
- *  the second segment (the city) decides; anything but exactly one is null. */
+/** PURE. The ONE listing a presentation's address names: its first comma segment is the street line, and when the address names a
+ *  city (its second segment) the listing must sit in THAT city — a lone street match in another city is a different home, never this
+ *  one (Vercel review on 7a0297fef: "123 Main St, Springfield" linked the brokerage's only "123 Main St", in Shelbyville, and its
+ *  seller). A listing with no city on record cannot confirm a named city, so it is no match. With no city named, the street line
+ *  must name exactly one listing. Anything but exactly one is null. */
 /** @proofSeam scripts/wave159-tb-guard.ts drives it on fixture listings; production caller: this module's presentation lookup. */
 export function matchPresentationListing<T extends PresentationListingRow>(rows: readonly T[], propertyAddress: string | null | undefined): T | null {
   const [street, city] = String(propertyAddress ?? "").split(",").map((s) => s.trim())
   const key = presentationStreetKey(street)
   if (!key) return null
   const same = rows.filter((r) => presentationStreetKey(r.address) === key)
-  if (same.length === 1) return same[0]
-  const inCity = city ? same.filter((r) => (r.city ?? "").trim().toLowerCase() === city.toLowerCase()) : []
+  if (!city) return same.length === 1 ? same[0] : null
+  const inCity = same.filter((r) => (r.city ?? "").trim().toLowerCase() === city.toLowerCase())
   return inCity.length === 1 ? inCity[0] : null
 }
 
@@ -738,13 +743,14 @@ export async function loadPresentationListing(
   const number = /^\s*(\d+)\b/.exec(String(pres.property_address ?? ""))?.[1]
   if (!brokerageId || !number) return { ok: true, listing: null, seller: null }
   const { data, error } = await db.from("listings")
-    .select("id, address, city, status, seller_contact_id, primary_photo_url, photos")
+    .select("id, address, city, status, seller_contact_id, agent_id, primary_photo_url, photos")
     .eq("brokerage_id", brokerageId).is("deleted_at", null).ilike("address", `${number} %`).limit(25)
   if (error) return { ok: false, reason: `the listing could not be read (${error.message})` }
   const listing = matchPresentationListing((data ?? []) as PresentationListingRow[], pres.property_address)
   const sellerId = listing?.seller_contact_id ?? null
   if (!listing || !sellerId) return { ok: true, listing, seller: null }
-  const { data: c } = await db.from("contacts").select("id, first_name, last_name").eq("id", sellerId).eq("brokerage_id", brokerageId).maybeSingle()
+  const { data: c, error: cErr } = await db.from("contacts").select("id, first_name, last_name").eq("id", sellerId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (cErr) return { ok: false, reason: `the seller could not be read (${cErr.message})` }
   const name = c ? [c.first_name, c.last_name].map((v: unknown) => (typeof v === "string" ? v.trim() : "")).filter(Boolean).join(" ") || null : null
   return { ok: true, listing, seller: { id: sellerId, name } }
 }

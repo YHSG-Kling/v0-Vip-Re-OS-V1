@@ -89,6 +89,18 @@ export async function linkPresentationToListingSeller(presentationId: string): P
   const facts = await loadPresentationListing(svc, { brokerage_id: me.brokerage_id, property_address: pres.property_address ?? null })
   if (!facts.ok) return { success: false, error: `Nothing was changed: ${facts.reason}.` }
   if (!facts.listing || !facts.seller) return { success: false, error: "No listing with a seller on record matches this presentation's address." }
+  // WHOSE seller (Vercel review on 7a0297fef): the lookup above runs on the service client, so it sees every listing in the tenant —
+  // and an agent presenting an address that names ANOTHER agent's listing would attach that agent's seller (and be told the name).
+  // Agents see their own contacts only (CLAUDE.md §5), so a non-admin may link a seller only from a listing that is THEIRS:
+  // listings.agent_id is agents.id, crossed from the session user through agents.user_id (CLAUDE.md §3). Fail closed on a refused read.
+  if (!TENANT_ADMIN_USER_TYPES.has(String(me.user_type ?? "").toLowerCase())) {
+    const { data: mine, error: mineErr } = await svc.from("agents").select("id").eq("user_id", user.id).eq("brokerage_id", me.brokerage_id)
+    if (mineErr) return { success: false, error: "Your agent record could not be read — nothing was changed." }
+    const myAgentIds = new Set(((mine ?? []) as Array<{ id: string }>).map((a) => a.id))
+    if (!facts.listing.agent_id || !myAgentIds.has(facts.listing.agent_id)) {
+      return { success: false, error: "That listing belongs to another agent — ask a brokerage admin to link its seller." }
+    }
+  }
 
   // EVIDENCE (architectural law 5; test:os-coverage-ledger found this door unledgered, 2026-12-25): pointing a presentation at a
   // seller decides who may receive its private link, so the write runs inside the action ledger — who linked it, which listing's
