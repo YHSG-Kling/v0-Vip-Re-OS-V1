@@ -1841,7 +1841,8 @@ async function main() {
       && /\.is\('contact_id', null\)/.test(stripComments(src("lib/contact-pipeline/contact-capture.ts")).slice(stripComments(src("lib/contact-pipeline/contact-capture.ts")).indexOf("export async function findOpenLeadsForPerson(")))
       && src("app/api/voice/twilio/inbound/route.ts").includes("lead_id: leadId")
       && src("app/api/voice/twilio/turn/route.ts").includes("maybeRoutePostCall")
-      && src("app/api/voice/twilio/turn/route.ts").includes('entityType: (call as any).contact_id ? "contact" : "lead"')
+      // WORDING MOVED (wave 160 F1): the turn route writes the pair with `as const`; a contact-only entity still fails this.
+      && /entityType: \(call as any\)\.contact_id \? "contact"(?: as const)? : "lead"/.test(src("app/api/voice/twilio/turn/route.ts"))
       && src("app/api/voice/twilio/status/route.ts").includes("routeLeadCallIntent")
       && src("app/api/voice/twilio/status/route.ts").includes('.select("id, lead_id")')            // transition-gated, no double-fire
       && src("lib/ai-isa/lead-call-intent.ts").includes("classifyAndRouteInbound"))

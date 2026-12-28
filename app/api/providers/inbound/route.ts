@@ -504,11 +504,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // High-confidence matches suppress the channel immediately and automatically.
   // Medium-confidence creates a high-priority agent review suggestion.
   const messageText = inbound.text ?? inbound.subject ?? ""
+  // Wave 160 F1: the writer's result is READ — a refused high-confidence STOP is raised to a person, never honoured.
+  let optOutRefusal: string | null = null
   if (messageText) {
     const optOutCheck = detectOptOutIntent(messageText)
 
     if (optOutCheck.isOptOut && optOutCheck.confidence === "high" && !smsChainOptOut) {
-      await processOptOutFromVerifiedInbound({
+      const written = await processOptOutFromVerifiedInbound({
         entityType,
         entityId,
         channel: optOutCheck.channel,
@@ -517,10 +519,15 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         source: inbound.providerType === "twilio" ? "inbound_sms" : "inbound_email",
         rawMessage: messageText,
         brokerageId: inbound.brokerageId,
-      }).catch((err) => {
-        console.error("[InboundRouter] processOptOutFromVerifiedInbound failed (non-blocking):", err)
-      })
-    } else if (optOutCheck.isOptOut && optOutCheck.confidence === "medium") {
+      }).catch((err) => ({ success: false as const, error: err instanceof Error ? err.message : String(err) }))
+      if (!written.success) {
+        optOutRefusal = written.error ?? "refused"
+        console.error(`[InboundRouter] opt-out NOT recorded for ${entityType} ${entityId}: ${optOutRefusal}`)
+        const { recordBestEffortLoss } = await import("@/lib/kernel/write-sentinel")
+        await recordBestEffortLoss(supabase, { table: entityType === "contact" ? "contacts" : "leads", flow: "inbound_opt_out_refused", brokerageId: inbound.brokerageId, reason: "NOT tolerable: a person asked to stop and it was not written — a person must record it" }, optOutRefusal)
+      }
+    }
+    if (optOutRefusal || (optOutCheck.isOptOut && optOutCheck.confidence === "medium")) {
       // A MEDIUM-confidence opt-out needs a human to confirm + suppress — failing to action it means
       // we keep messaging someone who may have opted out (TCPA exposure). Previously this row carried
       // NO brokerage_id / agent_id / user_id (the "no brokerage_id column" comment was wrong — it
@@ -568,8 +575,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
             user_id: r.id,
             brokerage_id: inbound.brokerageId,
             type: "opt_out_review_required",
-            title: "Possible opt-out needs review",
-            body: `A ${optOutCheck.channel} message may be an opt-out: "${messageText.slice(0, 160)}". Confirm and suppress if needed.`,
+            title: optOutRefusal ? "An opt-out was NOT recorded" : "Possible opt-out needs review",
+            body: optOutRefusal ? `A ${optOutCheck.channel} opt-out could not be written: "${messageText.slice(0, 160)}". Record it by hand before anyone contacts this person.` : `A ${optOutCheck.channel} message may be an opt-out: "${messageText.slice(0, 160)}". Confirm and suppress if needed.`,
             entity_type: entityType ?? "contact",
             entity_id: entityId ?? null,
             priority: "high",
@@ -678,7 +685,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   // ── Step 9: Return success ──────────────────────────────────────────────────
-  return NextResponse.json({ linked: true, entityType, entityId, ...(senderAuth ? { sender_auth: senderAuth } : {}) })
+  return NextResponse.json({ linked: true, entityType, entityId, ...(senderAuth ? { sender_auth: senderAuth } : {}), ...(optOutRefusal ? { opt_out_recorded: false } : {}) })
 }
 
 /** The provider's own authentication evidence for an inbound email, in the shapes each one posts: SendGrid Inbound Parse

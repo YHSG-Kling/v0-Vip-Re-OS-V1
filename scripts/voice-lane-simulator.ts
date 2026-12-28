@@ -363,8 +363,9 @@ console.log("\n── SOURCE: wiring ──")
     && outboundLib.indexOf("runOutboundCallGates") < outboundLib.indexOf("placeCall("))
   check("OUTBOUND: that stack still contains the TCPA chokepoint + the vendor budget ceiling",
     OUTBOUND_CALL_GATE_ORDER.includes("tcpa") && OUTBOUND_CALL_GATE_ORDER.includes("vendor_budget"))
+  // WORDING MOVED (wave 160 F1): "Enable" spoke the voicemail under the greeting; the old value now fails this.
   check("OUTBOUND: machine detection + status callback registered at dial time",
-    /machineDetection:\s*"Enable"/.test(outboundLib) && outboundLib.includes("/api/voice/twilio/status"))
+    /machineDetection:\s*"DetectMessageEnd"/.test(outboundLib) && outboundLib.includes("/api/voice/twilio/status"))
   const outboundRoute = src("app/api/voice/twilio/outbound/route.ts")
   check("OUTBOUND answer webhook: signature-validated; machine → HONEST voicemail + ledger closed; human → the shared turn loop",
     outboundRoute.includes("validateTwilioSignature") && outboundRoute.includes("composeVoicemailMessage") && outboundRoute.includes("twimlGatherTurn"))

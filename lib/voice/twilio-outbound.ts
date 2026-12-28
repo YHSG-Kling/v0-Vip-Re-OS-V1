@@ -272,7 +272,9 @@ async function placeOutboundAiCallUnledgered(svc: any, params: PlaceOutboundPara
     from: fromNumber,
     url: `${base}/api/voice/twilio/outbound`,
     method: "POST",
-    machineDetection: "Enable",
+    // Twilio AMD: DetectMessageEnd answers 'human'/'fax'/'unknown' at once, and for a machine only AFTER the greeting ends
+    // (machine_end_beep|silence|other) — so the voicemail's AI identification is not spoken under the greeting.
+    machineDetection: "DetectMessageEnd",
     statusCallback: `${base}/api/voice/twilio/status`,
     statusCallbackMethod: "POST",
     ...(recParams.Record === "true"

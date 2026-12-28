@@ -87,17 +87,28 @@ export async function POST(request: NextRequest) {
     const opt = detectOptOutIntent(req.utterance)
     if (opt.isOptOut && opt.confidence === "high") {
       const ack = "Understood — I've recorded that, and we won't call again. Sorry to have bothered you. Goodbye."
+      // The secret-verified door's writer (wave 146) — not the "use server" action. Wave 160 F1b: the result is READ,
+      // and a refused (or thrown) write is never closed or counted as honoured.
+      const { processOptOutFromVerifiedInbound, raiseSpokenOptOutNotRecorded, OPT_OUT_NOT_RECORDED_LINE, OPT_OUT_HANGUP_LINE } = await import("@/lib/ai-isa/opt-out-writer")
+      // Leads are NOT contacts — the opt-out lands on the right entity class.
+      const entity = { entityType: (call as any).contact_id ? "contact" as const : "lead" as const, entityId: ((call as any).contact_id ?? (call as any).lead_id) as string }
+      let refusal: string | null = null
       try {
-        // The secret-verified door's writer (wave 146) — not the "use server" action.
-        const { processOptOutFromVerifiedInbound } = await import("@/lib/ai-isa/opt-out-writer")
-        await processOptOutFromVerifiedInbound({
-          // Leads are NOT contacts — the opt-out lands on the right entity class.
-          entityType: (call as any).contact_id ? "contact" : "lead",
-          entityId: (call as any).contact_id ?? (call as any).lead_id,
-          channel: opt.channel === "all" ? "all" : "phone",
+        const result = await processOptOutFromVerifiedInbound({
+          ...entity, channel: opt.channel === "all" ? "all" : "phone",
           source: "inbound_call", rawMessage: req.utterance.slice(0, 300), brokerageId: ctx.brokerageId,
         })
-      } catch { /* the hangup still honors the request */ }
+        if (!result.success) refusal = result.error ?? "refused"
+      } catch (e) { refusal = e instanceof Error ? e.message : String(e) }
+      if (refusal) {
+        await raiseSpokenOptOutNotRecorded(svc, { ...entity, brokerageId: ctx.brokerageId, callId: (call as any).id, agentUserId: ctx.agentUserId ?? null, error: refusal })
+        const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
+        const creds = ctx.forwardNumber ? await resolveTenantTwilioCreds(svc, ctx.brokerageId) : null
+        const transferred = creds && ctx.forwardNumber ? await redirectLiveCallToDial(req.callSid, OPT_OUT_NOT_RECORDED_LINE, ctx.forwardNumber, creds) : false
+        const heard = appendTranscript(transcript, req.utterance, transferred ? OPT_OUT_NOT_RECORDED_LINE : OPT_OUT_HANGUP_LINE)
+        await sentinelWrite(svc, svc.from("voice_calls").update({ status: "completed", outcome: transferred ? "transferred" : "completed", ended_at: new Date().toISOString(), transcription: heard }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_transcript", reason: "a live call must keep answering; a lost transcript write is ledgered" })
+        return json(transferred ? { say: "", endSession: true, transferred } : { say: OPT_OUT_HANGUP_LINE, endSession: true })
+      }
       await sentinelWrite(svc, svc.from("voice_calls").update({ status: "completed", outcome: "opt_out", ended_at: new Date().toISOString(), transcription: appendTranscript(transcript, req.utterance, ack) }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_opt_out_close", reason: "the opt-out is recorded on the suppression rails above; the call-row close is ledgered if lost" })
       return json({ say: ack, endSession: true })
     }

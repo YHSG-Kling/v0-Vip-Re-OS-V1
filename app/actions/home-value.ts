@@ -7,7 +7,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { KernelEvent } from "@/lib/kernel/events"
 // Wave 148 (lane 148B): THE one intake door (C8) + the one consent component's server contract (C15). The separate portal
 // invite import (createPortalInviteForContact) is gone — the invite is captureContact's.
-import { captureContact, captureConsentedContact, consentGrantsFromComponent, resolveConsentBrand } from "@/lib/contact-pipeline/contact-capture"
+import { captureContact, captureConsentedContact, consentGrantsFromComponent, legacyBoxPhoneConsent, resolveConsentBrand } from "@/lib/contact-pipeline/contact-capture"
 import { CONTACT_SOURCE_HOME_VALUE } from "@/lib/campaigns/contact-sources"
 import { autoEnrollContact } from "@/lib/campaign-sequences/auto-enroll"
 import { pushPortalValueCard } from "@/lib/kernel/portal-value"
@@ -363,8 +363,9 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
     } else {
       // A pre-148 cached client: the bare box with the door's legacy wording (the text the old form displayed). Recorded
       // with that wording and a legacy version label — never upgraded into a C15 record it was not.
-      consents = [{ family: "phone", given: tcpaConsent === true, text: HOME_VALUE_LEGACY_CONSENT_TEXT, textVersion: "home_value_tool:legacy", purposes: ["home_valuation", "requested_information"] }]
-      consentEvidence = { consent_component: "legacy_box", client_text_matched: typeof tcpaConsentText === "string" && tcpaConsentText.trim() === HOME_VALUE_LEGACY_CONSENT_TEXT }
+      const legacy = legacyBoxPhoneConsent(tcpaConsent, tcpaConsentText, HOME_VALUE_LEGACY_CONSENT_TEXT)
+      consents = [{ family: "phone", given: legacy.given, text: HOME_VALUE_LEGACY_CONSENT_TEXT, textVersion: "home_value_tool:legacy", purposes: ["home_valuation", "requested_information"] }]
+      consentEvidence = { consent_component: "legacy_box", client_text_matched: legacy.textMatched }
     }
     const phoneConsented = consents.some((g) => g.family === "phone" && g.given)
     const sellTimeline = HOME_VALUE_TIMELINE[String(qualificationData?.sellTimeline ?? "")] ?? null
@@ -506,7 +507,7 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
           description: `${propertyAddress}, ${city}, ${state}`,
           notes: JSON.stringify({
             email,
-            phone: tcpaConsent ? phone : null,
+            phone: phoneConsented ? phone : null,
             sell_timeline: qualificationData?.sellTimeline ?? null,
             motivation: qualificationData?.motivation ?? null,
             valuation_request_id: valuationRequest.id,

@@ -1,5 +1,6 @@
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from '@/lib/supabase/service'
+import { recordStopEverywhere } from '@/lib/ai-isa/opt-out-writer'
 import { isLeadHandedOff, isLeadSuppressed } from '@/lib/lead-pipeline/lead-lifecycle'
 
 // Inbound-email orchestration lives in app/actions/ai-isa/handle-inbound-email.ts
@@ -33,9 +34,9 @@ export function detectNegativeIntent(body: string): boolean {
 export interface HaltEngagementResult {
   /** True when a negative intent was detected and the halt path ran. */
   halted: boolean
-  /** Set when the CONTACT-side suppression write was REFUSED. `halted` is still
-   *  true (the intent was detected and everything else ran) but the contact row
-   *  does NOT carry the DNC flags, so no caller may report the opt-out as done. */
+  /** Set when ANY suppression write (lead or linked contact) was REFUSED. `halted`
+   *  is still true (the intent was detected and everything else ran) but the stop
+   *  is not fully on record, so no caller may report the opt-out as done. */
   contactSuppressionError?: string
 }
 
@@ -54,57 +55,29 @@ export async function haltEngagementForNegativeReply(params: {
   leadId: string
   body: string
   brokerageId: string
-}): Promise<HaltEngagementResult> {
+}, deps: Parameters<typeof recordStopEverywhere>[3] = {}): Promise<HaltEngagementResult> {
   if (!detectNegativeIntent(params.body)) return { halted: false }
 
-  const supabase = createServiceClient()
+  const supabase = deps.client ?? createServiceClient()
 
-  // Set call_stop_flag and dnc on the lead — prevents any future AI outreach.
-  //
-  // This used to also write lifecycle_state: 'do_not_contact', which the column's
-  // CHECK does not admit. supabase-js reports a rejected update in { error }
-  // instead of throwing, and the result was discarded — so the WHOLE update was
-  // lost, call_stop_flag included. A lead who asked to be left alone was not
-  // marked as having asked. Suppression belongs on the flags; lifecycle_state has
-  // no value for it and is not a suppression column.
-  const { error: suppressError } = await supabase
+  // THE STOP, through THE ONE opt-out writer (lib/ai-isa/opt-out-writer.ts): the lead and its linked contact get the
+  // channel opt-outs, the suppression-list rows and the withdrawn-consent record — not a bare dnc_status that a registry
+  // re-scrub could erase (wave 160 F1a). TOMBSTONE: the hand-written leads/contacts dnc_status updates stood here.
+  const stop = await recordStopEverywhere(supabase, params.brokerageId, {
+    entityType: 'lead', entityId: params.leadId, source: 'inbound_email', rawMessage: params.body.slice(0, 500),
+  }, deps)
+
+  // The two LEAD-only flags the writer does not carry. This used to also write lifecycle_state: 'do_not_contact', which
+  // the column's CHECK does not admit, so the whole update was refused and lost.
+  const { data: flagged, error: suppressError } = await supabase
     .from('leads')
-    .update({
-      call_stop_flag: true,
-      dnc_status: true,
-      ai_isa_owner: false,
-      updated_at: new Date().toISOString(),
-    })
+    .update({ call_stop_flag: true, ai_isa_owner: false, updated_at: new Date().toISOString() })
     .eq('id', params.leadId)
-  if (suppressError) {
-    console.error('[haltEngagementForNegativeReply] lead suppression failed:', suppressError)
-  }
-
-  // If a contact record is linked, set dnc_status too
-  const { data: lead } = await supabase
-    .from('leads')
-    .select('contact_id')
-    .eq('id', params.leadId)
-    .maybeSingle()
-
-  let contactSuppressionError: string | undefined
-  if (lead?.contact_id) {
-    const { error: contactSuppressError } = await supabase
-      .from('contacts')
-      .update({
-        dnc_status: true,
-        isa_reengage_allowed: false,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', lead.contact_id)
-    if (contactSuppressError) {
-      contactSuppressionError = contactSuppressError.message
-      console.error(
-        `[haltEngagementForNegativeReply] contact suppression REFUSED for contact ${lead.contact_id}:`,
-        contactSuppressError.message,
-      )
-    }
-  }
+    .eq('brokerage_id', params.brokerageId)
+    .select('id')
+  const flagError = suppressError?.message ?? (flagged?.length ? undefined : 'lead stop flag matched no row')
+  const contactSuppressionError = [stop.error, flagError].filter(Boolean).join(' | ') || undefined
+  if (contactSuppressionError) console.error('[haltEngagementForNegativeReply] suppression REFUSED:', contactSuppressionError)
 
   // Log an activity so the agent sees this clearly in the timeline.
   // The comment below records that this row was FK-rejected and "was never
