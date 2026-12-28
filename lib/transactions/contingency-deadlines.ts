@@ -244,7 +244,7 @@ export async function readListingContractFacts(
       .order("created_at", { ascending: false })
     if (error) return { byListing: {}, error: error.message }
     const byListing: Record<string, DealContingencyFacts> = {}
-    for (const r of (data ?? []) as DealContingencyFacts[]) {
+    for (const r of (data ?? []) as unknown as DealContingencyFacts[]) {
       const id = String(r.listing_id ?? "")
       if (id && !byListing[id]) byListing[id] = r
     }
@@ -286,7 +286,7 @@ export async function recordContingencyRemoval(
       .eq("id", input.transactionId).eq("brokerage_id", input.brokerageId).maybeSingle()
     if (error) return { ok: false, error: `the deal could not be read: ${error.message}` }
     if (!row) return { ok: false, error: "Transaction not found in your brokerage" }
-    const facts = row as DealContingencyFacts
+    const facts = row as unknown as DealContingencyFacts
     if (!isInEscrow(String(facts.status ?? ""))) return { ok: false, error: "This deal is not under contract, so no contingency removal is recorded on it." }
     const now = (input.now ?? new Date()).toISOString()
     const before = dealContingencyStates(facts, now.slice(0, 10)).find((s) => s.kind === spec.kind)!

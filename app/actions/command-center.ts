@@ -25,6 +25,10 @@ const TABLE: Record<AgentQueue, "marketing_agent_actions" | "asset_manager_actio
   asset:     "asset_manager_actions",
   ads:       "ad_manager_actions",
 }
+/** One of the three agent-action queues (TABLE's keys). Every other queue is decided by its own door before this point; a queue
+ *  that is none of them is refused rather than read from an undefined table (fail closed: an exported server action takes any
+ *  string). */
+const isAgentQueue = (q: unknown): q is AgentQueue => typeof q === "string" && Object.prototype.hasOwnProperty.call(TABLE, q)
 
 /** Resolve the acting user and confirm they may approve agent actions. */
 async function requireApprover(): Promise<{ userId: string; brokerageId: string; isSuperadmin: boolean; role: string } | { error: string }> {
@@ -610,6 +614,7 @@ export async function approveAgentAction(params: { queue: Queue; actionId: strin
   // WAVE 156 (156M, round 3): a send the sink HELD for a person — approving releases it CARRYING the approval's decision.
   if (params.queue === "held_send") return heldSendDecision("approve", params.actionId, actor, params.editedBody)
 
+  if (!isAgentQueue(params.queue)) return { ok: false, error: "This item cannot be decided here." }
   const scope = await loadScopedAction(params.queue, params.actionId, actor.brokerageId, actor.isSuperadmin)
   if ("error" in scope) return { ok: false, error: scope.error }
 
@@ -644,6 +649,7 @@ export async function rejectAgentAction(params: { queue: Queue; actionId: string
   }
   if (params.queue === "held_send") return heldSendDecision("decline", params.actionId, actor)
 
+  if (!isAgentQueue(params.queue)) return { ok: false, error: "This item cannot be decided here." }
   const scope = await loadScopedAction(params.queue, params.actionId, actor.brokerageId, actor.isSuperadmin)
   if ("error" in scope) return { ok: false, error: scope.error }
 

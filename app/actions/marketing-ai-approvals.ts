@@ -283,7 +283,7 @@ export async function approveMarketingAssetAction(
   const { data: row, error: rowErr } = await svc.from(table).select(script ? "brokerage_id, agent_id, created_by, script_content" : "brokerage_id").eq("id", id).maybeSingle()
   if (rowErr) return { ok: false, error: "The item could not be read — nothing was approved." }
   if (!row) return { ok: false, error: "Not found" }
-  if ((row as { brokerage_id: string | null }).brokerage_id !== auth.brokerageId) return { ok: false, error: "Forbidden" }
+  if ((row as unknown as { brokerage_id: string | null }).brokerage_id !== auth.brokerageId) return { ok: false, error: "Forbidden" }
 
   // OI-P7-8 (wave 159 round QZ pass 11, lane YF): a video script's writer is judged HERE by the same rule the video library asks
   // (lib/kernel/approval-authority.ts scriptSelfApprovalVerdict) — its own agent approves it unless its text carries a hard
@@ -293,7 +293,7 @@ export async function approveMarketingAssetAction(
   if (script) {
     const authority = await import("@/lib/kernel/approval-authority")
     const { scriptHardFairHousingFlags } = await import("@/lib/video/script-compliance")
-    const r = row as { agent_id: string | null; created_by: string | null; script_content: string | null }
+    const r = row as unknown as { agent_id: string | null; created_by: string | null; script_content: string | null }
     const text = String(r.script_content ?? "")
     const verdict = await authority.scriptSelfApprovalVerdict(svc, {
       brokerageId: auth.brokerageId, userId: auth.userId, userType: auth.userType,
