@@ -182,7 +182,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
             name="first_name"
             required
             placeholder="Jane"
-            className="h-11 sm:h-9 text-sm bg-white border-gray-300"
+            className="h-11 sm:h-9 text-sm bg-white border-input"
           />
         </div>
         <div>
@@ -194,7 +194,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
             name="last_name"
             required
             placeholder="Smith"
-            className="h-11 sm:h-9 text-sm bg-white border-gray-300"
+            className="h-11 sm:h-9 text-sm bg-white border-input"
           />
         </div>
       </div>
@@ -209,7 +209,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           type="email"
           required
           placeholder="jane@email.com"
-          className="h-11 sm:h-9 text-sm bg-white border-gray-300"
+          className="h-11 sm:h-9 text-sm bg-white border-input"
         />
       </div>
 
@@ -222,7 +222,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           name="phone"
           type="tel"
           placeholder="(555) 000-0000"
-          className="h-11 sm:h-9 text-sm bg-white border-gray-300"
+          className="h-11 sm:h-9 text-sm bg-white border-input"
         />
       </div>
 
@@ -238,7 +238,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           name="preferred_date"
           type="datetime-local"
           required
-          className="h-11 sm:h-9 text-sm bg-white border-gray-300"
+          className="h-11 sm:h-9 text-sm bg-white border-input"
         />
       </div>
 
@@ -251,7 +251,7 @@ export function PublicShowingForm({ listingId, sessionToken }: Props) {
           name="notes"
           rows={2}
           placeholder="Any special requests or questions?"
-          className="text-sm bg-white border-gray-300 resize-none"
+          className="text-sm bg-white border-input resize-none"
         />
       </div>
 

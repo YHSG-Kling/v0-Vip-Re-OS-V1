@@ -10,7 +10,7 @@ import {
 import { ProfileLeadCaptureForm } from "./profile-lead-capture-form"
 import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
 import { listingPhotoUrl, readableTextOn, siteBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata, type TenantMark } from "@/lib/platform/product-brand"
-import { BrokerageBrand, HomeCover } from "@/app/components/portal/HomeCover"
+import { BrokerageBrand, EqualHousingFooter, HomeCover } from "@/app/components/portal/HomeCover"
 import { tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { readListingContractFacts, underContractLabel } from "@/lib/transactions/contingency-deadlines"
 
@@ -615,11 +615,7 @@ export default async function AgentPublicProfilePage({
           white footer on the page's grey, so every capture ended in a ~96 px grey band holding only the bubble. The footer and
           the launcher share one white ground now; the launcher is still mounted after the footer and still last. */}
       <div className="bg-white" data-agent-page-end="">
-        <footer className="border-t bg-white">
-          <div className="max-w-5xl mx-auto px-6 py-4 text-xs text-gray-600 text-center">
-            Equal Housing Opportunity. Real estate services provided by {profile.brokerageName ?? "the listed brokerage"}.
-          </div>
-        </footer>
+        <EqualHousingFooter brokerageName={profile.brokerageName} />
 
         {/* LIVE AI — the agent's OWN assistant answers here (tier rule:
             agent site/call → agent identity; cascade falls back team →

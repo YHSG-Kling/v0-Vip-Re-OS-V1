@@ -101,14 +101,14 @@ async function nonAgentOnboarding(
   }
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-6xl">
+    <div className="p-4 sm:p-6 space-y-6 max-w-6xl" data-onboarding-overview="">
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold">Agent onboarding</h1>
         <p className="text-sm text-muted-foreground">{brokerageName} · {roleWords}</p>
       </div>
       <p className="text-sm">
-        Onboarding is the {ONBOARDING_CURRICULUM_DAYS}-day curriculum your agents complete. As {roleWords.toLowerCase()} you track
-        their progress here.
+        Onboarding is a {ONBOARDING_CURRICULUM_DAYS}-lesson curriculum each agent completes at their own pace, so finishing can take
+        weeks. As {roleWords.toLowerCase()} you track their progress here.
       </p>
       {/* One door to the full table (wave 159 round QZ, lane TF), relabelled as pass 5's reviewer suggested; each row below opens its
           own agent. Lane UD: exactly one door is primary — "Review & certify" while finished agents wait on certification, else
@@ -195,7 +195,8 @@ async function nonAgentOnboarding(
                     {/* Each row opens that agent's onboarding record (app/dashboard/onboarding/admin/agents/[id], keyed by agents.id) —
                         where their steps, certificates and the Certify & activate door are. The chevron says it opens (lane UD). */}
                     <Link href={`/dashboard/onboarding/admin/agents/${a.agentId}`} data-onboarding-row="" className="group flex min-h-11 items-center gap-3 py-2 text-sm hover:bg-muted/40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
-                      <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                      {/* ONE layout for every row (lane AD): wrapping by width laid some rows out as one line and others as two. */}
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <span className="font-medium underline-offset-2 group-hover:underline">{agentLabel(a.agentName)}</span>
                         <span className="text-muted-foreground">{onboardingRowDetail(a)}</span>
                       </span>

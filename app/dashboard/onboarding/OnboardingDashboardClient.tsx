@@ -317,7 +317,7 @@ export function OnboardingDashboardClient({
                     </div>
                   </div>
                   <p className="text-sm text-muted-foreground mt-2">
-                    Day {initialData.onboarding.current_day} of 7
+                    Lesson {initialData.onboarding.current_day} of 7
                   </p>
                   <Badge 
                     variant={initialData.onboarding.status === 'completed' ? 'default' : 'secondary'}
@@ -330,7 +330,7 @@ export function OnboardingDashboardClient({
               </CardContent>
             </Card>
 
-            {/* Day-by-Day Steps */}
+            {/* Lesson-by-lesson steps */}
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm">Your Journey</CardTitle>
@@ -365,7 +365,7 @@ export function OnboardingDashboardClient({
                               </div>
                             )}
                             <span className={`text-sm ${isCurrentDay ? 'font-semibold' : ''}`}>
-                              Day {day}
+                              Lesson {day}
                             </span>
                           </div>
                           {expandedDays.includes(day) ? (
@@ -449,7 +449,7 @@ export function OnboardingDashboardClient({
             {/* Current Day Steps */}
             <Card>
               <CardHeader>
-                <CardTitle>Day {initialData.onboarding.current_day} Tasks</CardTitle>
+                <CardTitle>Lesson {initialData.onboarding.current_day} tasks</CardTitle>
                 <CardDescription>Complete these tasks to progress</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">

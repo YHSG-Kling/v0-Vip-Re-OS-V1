@@ -193,7 +193,7 @@ export function SignInKiosk({ event }: Props) {
               <span className="text-xs opacity-90">Your host</span>
               <span className="text-sm font-medium leading-tight">{agentName}</span>
               {agent.phone ? (
-                <a href={`tel:${agent.phone}`} className="inline-flex min-h-11 items-center text-sm underline underline-offset-2">
+                <a href={`tel:${agent.phone}`} className="relative mt-0.5 self-start text-sm leading-tight underline underline-offset-2 after:absolute after:inset-x-0 after:-inset-y-3">
                   {agent.phone}{agent.phoneIsOffice ? " (office)" : ""}
                 </a>
               ) : null}

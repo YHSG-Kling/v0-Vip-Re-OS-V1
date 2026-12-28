@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import ShowingRequestsPanel from "@/app/components/dashboard/listings/showings/showing-requests-panel"
-import ConfirmedShowingsList, { ShowingContactPicker, type ShowingContact } from "@/app/components/dashboard/listings/showings/confirmed-showings-list"
+import ConfirmedShowingsList, { ShowingContactPicker, firstShowingNeedingFeedback, type ShowingContact } from "@/app/components/dashboard/listings/showings/confirmed-showings-list"
 import FeedbackSummaryPanel from "@/app/components/dashboard/listings/showings/feedback-summary-panel"
 import Link from "next/link" // for ShowingIntelligenceCard, defined below (ShowingTimeBanner is defined below too — wave 159 QZ lane FK)
 import { syncShowingTimeShowings } from "@/app/actions/seller-showings"
@@ -37,6 +37,8 @@ interface Props {
   feedbackCards: any[]
   /** The page's AI cards (showing intelligence, seller sentiment), rendered below the title inside this padded layout. */
   intelligence?: ReactNode
+  /** The "showing intelligence is off" line, when AI is not set up — folded into the setup note below the work. */
+  setupNote?: ReactNode
 }
 
 export default function ShowingsClient({
@@ -49,6 +51,7 @@ export default function ShowingsClient({
   analytics,
   feedbackCards,
   intelligence,
+  setupNote,
 }: Props) {
   const [requests, setRequests] = useState(initialRequests)
   const [showings, setShowings] = useState(initialShowings)
@@ -61,6 +64,8 @@ export default function ShowingsClient({
   const [scheduleDate, setScheduleDate] = useState("")
   const [scheduleTime, setScheduleTime] = useState("")
   const [isScheduling, startSchedule] = useTransition()
+
+  const [feedbackRequested, setFeedbackRequested] = useState<ReadonlySet<string>>(new Set())
 
   const fullAddress = [listing.address, listing.city, listing.state].filter(Boolean).join(", ")
 
@@ -125,6 +130,10 @@ export default function ShowingsClient({
   // (round QZ pass 6, lane TB: the empty card sat between the header and the one showing). Rendered in one place or the other,
   // so reading order and visual order agree.
   const requestsWaiting = requests.length > 0
+  // ONE primary action, the one the state calls for (pass 12, lane AD): approve a waiting request; else collect feedback on the
+  // completed showing that lacks it; else schedule a showing.
+  const primaryFeedbackId = requestsWaiting && mode.mode === "manual" ? null : firstShowingNeedingFeedback(showings, feedbackRequested)
+  const scheduleIsPrimary = !(requestsWaiting && mode.mode === "manual") && primaryFeedbackId === null
   // gap-0: the header's own pb-3 is the gap (the primitive's gap-6 left ~200 px of card around one empty line).
   const requestsCard = mode.mode === "manual" ? (
           <Card className="gap-0" data-pending-requests={requestsWaiting ? "waiting" : "none"}>
@@ -196,11 +205,9 @@ export default function ShowingsClient({
         <div className="min-w-0">
           <nav aria-label="Breadcrumb" className="mb-1 text-xs text-muted-foreground" data-showings-trail="">
             <ol className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-              <li><Link href="/dashboard/listings" className="hover:text-foreground hover:underline underline-offset-2">My Listings</Link></li>
+              <li><Link href="/dashboard/listings" className="inline-flex min-h-11 items-center hover:text-foreground hover:underline underline-offset-2 sm:min-h-0">My Listings</Link></li>
               <li aria-hidden="true">›</li>
-              <li className="min-w-0 break-words"><Link href={`/dashboard/listings/${listing.id}`} className="hover:text-foreground hover:underline underline-offset-2">{listing.address}</Link></li>
-              <li aria-hidden="true">›</li>
-              <li aria-current="page" className="text-foreground">Showings</li>
+              <li className="min-w-0 break-words"><Link href={`/dashboard/listings/${listing.id}`} className="inline-flex min-h-11 items-center hover:text-foreground hover:underline underline-offset-2 sm:min-h-0">{listing.address}</Link></li>
             </ol>
           </nav>
           <h1 className="text-2xl font-semibold text-foreground">Showings</h1>
@@ -209,6 +216,8 @@ export default function ShowingsClient({
         <div className="flex gap-2">
           <Button
             size="sm"
+            variant={scheduleIsPrimary ? "default" : "outline"}
+            data-schedule-showing=""
             onClick={() => setScheduleOpen(true)}
             className="gap-2"
           >
@@ -244,7 +253,7 @@ export default function ShowingsClient({
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
                 <BarChart2 className="h-4 w-4" />
-                Showings
+                Scheduled and past
                 <span className="ml-1 text-sm font-normal text-muted-foreground">
                   ({showings.length})
                 </span>
@@ -258,6 +267,8 @@ export default function ShowingsClient({
                 agentUserId={agentUserId}
                 mode={mode}
                 onUpdate={setShowings}
+                primaryFeedbackId={primaryFeedbackId}
+                onFeedbackRequested={(id) => setFeedbackRequested((prev) => new Set([...prev, id]))}
               />
             </CardContent>
           </Card>
@@ -278,22 +289,31 @@ export default function ShowingsClient({
       {/* Setup and insights, under the work (lane TB). Manual mode is ONE line; the AI cards follow (wave 159 round QZ, lane FE:
           inside the page gutter), each a single line when it has nothing to show. */}
       <section aria-label="Showing setup and insights" className="grid gap-x-4 gap-y-2 lg:grid-cols-2" data-showings-ai="">
-        {mode.mode === "showingtime" ? (
-          <div className="lg:col-span-2"><ShowingTimeBanner /></div>
-        ) : (
-          <p className="flex items-start gap-2 text-sm text-muted-foreground lg:col-span-2" data-showings-note="manual-mode">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>
-              <span className="font-medium text-foreground">Manual mode.</span>{" "}
-              Connect ShowingTime in{" "}
-              <a href="/dashboard/settings/integrations" className="underline hover:text-foreground">
-                Settings &rarr; Integrations
-              </a>{" "}
-              to sync showings automatically.
-            </span>
-          </p>
-        )}
+        {mode.mode === "showingtime" && <div className="lg:col-span-2"><ShowingTimeBanner /></div>}
         {intelligence}
+        {/* The setup facts fold away (pass 12, lane AD): stacked open, they outweighed the one showing above them. */}
+        {(mode.mode === "manual" || setupNote) && (
+          <details className="text-sm text-muted-foreground lg:col-span-2" data-showings-setup="">
+            <summary className="min-h-11 cursor-pointer py-2.5 font-medium sm:min-h-0 sm:py-1">
+              {[mode.mode === "manual" ? "Manual mode: showings are entered by hand" : null, setupNote ? "showing intelligence is off" : null].filter(Boolean).join(" · ")}
+            </summary>
+            <div className="space-y-2 pb-1 pt-1">
+              {mode.mode === "manual" && (
+                <p className="flex items-start gap-2" data-showings-note="manual-mode">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Connect ShowingTime in{" "}
+                    <a href="/dashboard/settings/integrations" className="underline hover:text-foreground">
+                      Settings &rarr; Integrations
+                    </a>{" "}
+                    to sync showings automatically.
+                  </span>
+                </p>
+              )}
+              {setupNote}
+            </div>
+          </details>
+        )}
       </section>
     </div>
   )
