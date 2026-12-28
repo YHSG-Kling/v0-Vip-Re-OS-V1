@@ -874,6 +874,10 @@
    "rank": "c",
    "lane": "next wave (suggested) - vendor bench: requireVendorActor / requireLenderVendorActor"
   },
+  "app/actions/video-generation.ts::updateScriptApprovalStatus": {
+   "status": "ADJUDICATED",
+   "evidence": "requireCaller (session seat and brokerage; both arguments ignored) at app/actions/video-generation.ts:364, then the script is read inside the session's brokerage and decideVideoScriptApproval (lib/kernel/approval-authority.ts:697) is asked at app/actions/video-generation.ts:416 before the service update - the one decision lane AA moved here unchanged from the inline steps (owner, 2026-12-26: \"an agent can approve their video script\"): reach by the one record rule (the script's agent, else its author), the tenant-admin roster or the seat's own script, and the writer rule (the script's own agent unless a hard fair-housing finding; a one-person workspace's sole seat, ledgered). The census does not follow the dynamic import(\"@/lib/kernel/approval-authority\") the door uses, so it read this gate as absent"
+  },
   "app/actions/video.ts::generateVideoScriptAction": {
    "status": "OPEN",
    "rank": "e",

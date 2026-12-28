@@ -309,8 +309,10 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
       sellerListing={sellerListing}
       brand={brand}
       agentFirstName={ownerAgent?.full_name?.trim().split(/\s+/)[0] || null}
+      // compareSlot is keyed (pass 12 rescore): the element crosses into the dashboard's tab panel (a Radix Primitive.div), where
+      // React read it as a list child and warned "Each child in a list should have a unique key … passed a child from PropertiesPage".
       compareSlot={showsBuyer && (savedProperties?.length ?? 0) >= 2
-        ? <CompareHomesCard contactId={contactId} savedHomes={savedHomes as any} criteria={criteria} />
+        ? <CompareHomesCard key="compare-homes" contactId={contactId} savedHomes={savedHomes as any} criteria={criteria} />
         : null}
       />
       </div>
