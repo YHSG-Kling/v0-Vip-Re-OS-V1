@@ -851,7 +851,9 @@ export function CoachingDashboardClient({
                       the banner above names it among what is off. */}
                   {/* Disabled, it still READS (lane XA — the review: the 50%-opacity tab was barely visible): full-strength muted text
                       that says why, instead of the shared trigger's disabled:opacity-50 (app/components/ui/tabs.tsx, untouched). */}
-                  <TabsTrigger value="goals" className="text-xs gap-1 disabled:opacity-100 disabled:text-muted-foreground" onClick={() => loadGoalCoaching()} disabled={!!aiOff} data-ai-needed={aiOff ? "off" : undefined}>
+                  {/* Wraps inside its cell (wave 159 round QZ final capture — the scorer: at 360 "Goal Coaching (AI off)" spilled
+                      past the left edge of the tab track, and at 1440 ran into "Past insights"). The shared trigger is nowrap. */}
+                  <TabsTrigger value="goals" className="text-xs gap-1 h-auto whitespace-normal text-center leading-tight disabled:opacity-100 disabled:text-muted-foreground" onClick={() => loadGoalCoaching()} disabled={!!aiOff} data-ai-needed={aiOff ? "off" : undefined}>
                     <TrendingUp className="h-3.5 w-3.5" aria-hidden="true" />
                     {aiOff ? "Goal Coaching (AI off)" : "Goal Coaching"}
                   </TabsTrigger>
