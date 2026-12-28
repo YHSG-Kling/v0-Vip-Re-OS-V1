@@ -294,8 +294,11 @@ async function main() {
       visible(tide).slice(0, 400))
     check("B7 POSITIVE CONTROL — the still-listed home keeps its showing request and says nothing about a contract", visible(lantern).includes(verb) && !/Under contract|data-under-contract/.test(lantern), visible(lantern).slice(0, 300))
     const banner = visible(html).match(/AI Property Matches.{0,400}/)?.[0] ?? ""
-    check("B7 NEGATIVE (red at base) — the matches banner counts the home under contract (\"1 of them is under contract\") and keeps \"2 homes, each scored\" (fe-guard B3)",
-      /1 of them is under contract/.test(banner) && /2 homes, each scored/.test(banner), banner)
+    // WORDING MOVED (pass 12 rescore, 2026-12-28): with a home outside the buyer's budget or areas on screen (342 Lantern Point,
+    // no score) "2 homes, each scored" was false; the banner now says the homes matched, which ones get a fit score, and that the
+    // others say why — and never "each scored" or "Each is scored" while one of them shows none.
+    check("B7 NEGATIVE (red at base) — the matches banner counts the home under contract (\"1 of them is under contract\"), says \"2 homes matched\" (fe-guard B3), and claims no score for the home outside the criteria",
+      /1 of them is under contract/.test(banner) && /2 homes matched to your saved searches and preferences\./.test(banner) && /one outside them says why instead/.test(banner) && !/each scored|Each is scored/.test(banner), banner)
     const soonUc = cardFor("194 Sandpiper Court"), soon = cardFor("379 Cypress Bend")
     check("B7 NEGATIVE (red at base: \"Coming soon\" + an early-showing ask) — a coming-soon listing with a deal in escrow is badged \"Under contract\" and asks the agent",
       /Under contract/.test(visible(soonUc)) && !/Coming soon<\/span>/.test(soonUc) && askLink(soonUc) && !visible(soonUc).includes(verb), visible(soonUc).slice(0, 300))

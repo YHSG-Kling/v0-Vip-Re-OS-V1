@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { pluralize } from "@/lib/utils"
+import { lastContactLine } from "@/lib/format/dates"
 
 export const dynamic = "force-dynamic"
 
@@ -74,13 +75,8 @@ function matchesQuery(c: MobileContact, query: string): boolean {
   )
 }
 
-/** PURE — the "Last contact" line, in whole days since the stored stamp. No stamp is said as such, never guessed. */
-function lastContactLine(at: string | null, now: number): string {
-  const then = at ? Date.parse(at) : NaN
-  if (!Number.isFinite(then)) return "No contact logged yet"
-  const days = Math.floor((now - then) / 86_400_000)
-  return days < 1 ? "Last contact: within the last day" : `Last contact: ${pluralize(days, "day")} ago`
-}
+// TOMBSTONE (pass 12 rescore): the private `lastContactLine` moved to lib/format/dates.ts `lastContactLine`, which the CRM list
+// rows now print too — the two lists disagreed by a day (the CRM rounded, this list floored).
 
 /** tel:/sms: want digits (and a leading +) only. */
 function dialable(phone: string): string {
@@ -216,7 +212,7 @@ export default async function MobileContactsPage({
                           {c.phoneSecondary ? <p>{c.phoneSecondary} (second)</p> : null}
                           {c.email ? <p>{c.email}</p> : null}
                           {!c.phone && !c.phoneSecondary && !c.email ? <p>No phone or email on file</p> : null}
-                          <p className="text-xs" data-last-contact>{lastContactLine(c.lastContactedAt, now)}</p>
+                          <p className="text-xs" data-last-contact>{lastContactLine(c.lastContactedAt, new Date(now))}</p>
                         </div>
                         <div className="mt-2 flex flex-wrap gap-2">
                           {phone && !c.noCall ? (

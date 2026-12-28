@@ -477,7 +477,7 @@ const CAPS: Cap[] = [
     // and role.
     // PIN MOVED (round QZ pass 12, lane AA): the same definition :1200 → :1210 (lane AA's CatalogPieceDecision type, the per-seat
     // decision a waiting row carries); same token, file and role. --write was not run (report 159AA, CROSS-LANE).
-    ev: [["lib/marketing/content-catalog.ts", 1210, "readContentCatalog", "d"], ["app/api/marketing/content-command/route.ts", 89, "readContentCatalog", "c"], ["lib/direct-mail/piece-type.ts", 284, "routeMailFormat", "d"], ["app/actions/reputation-kernel.ts", 376, "routeMailFormat", "c"]],
+    ev: [["lib/marketing/content-catalog.ts", 1220, "readContentCatalog", "d"], ["app/api/marketing/content-command/route.ts", 89, "readContentCatalog", "c"], ["lib/direct-mail/piece-type.ts", 284, "routeMailFormat", "d"], ["app/actions/reputation-kernel.ts", 376, "routeMailFormat", "c"]],
     note: "Catalog plumbing; deterministic." },
   { id: "courses_points", wave: 155, band: "154–155", req: "Courses and points: a meaningful course completion (a passing quiz) awards points once, replay-safe.",
     src: SRC_148_155(155), keys: ["md:course_completion_contract", "md:lifecycle_gamification", "md:academy_learning"], covers: ["r155_courses_points"],

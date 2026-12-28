@@ -163,7 +163,7 @@ export function AgentFinancialIntelligence({
                   </span>
                   <span className="font-medium">{deal.figure ? usd(deal.figure.amount) : "—"}</span>
                   {deal.id && (
-                    <Link href={`/dashboard/transactions/${deal.id}`} className="text-xs text-primary hover:underline">
+                    <Link href={`/dashboard/transactions/${deal.id}`} className="inline-flex min-h-touch items-center px-1 text-xs text-primary hover:underline">
                       View
                     </Link>
                   )}

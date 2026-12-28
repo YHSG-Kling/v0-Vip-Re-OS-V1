@@ -252,14 +252,14 @@ export function AgentActionQueueCard({ coveredDealId = null }: {
   }
 
   // The items on the next best action's deal, one tap away (folded, not deleted — lane XA). With nothing else ranked the whole
-  // card is this one line: "Covered by your next best action above."
+  // card is this one line, which names how many items it folds.
   const coveredFold = covered.length > 0 ? (
     <details className="group" data-queue-covered={covered.length}>
       <summary className="flex min-h-touch cursor-pointer list-none items-center gap-2 text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
         <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden="true" />
-        {shown.length === 0
-          ? "Covered by your next best action above."
-          : `${covered.length === 1 ? "1 more item" : `${covered.length} more items`} on the same deal as your next best action above`}
+        {/* The count in both cases (pass 12 rescore: "Covered by your next best action above." alone was a card that said nothing
+            a reader could act on). */}
+        {`${covered.length === 1 ? "1 more item" : `${covered.length} more items`} on the same deal as your next best action above`}
       </summary>
       <div className="mt-1.5 space-y-1.5">{covered.map((item, i) => renderItem(item, shown.length + i))}</div>
     </details>

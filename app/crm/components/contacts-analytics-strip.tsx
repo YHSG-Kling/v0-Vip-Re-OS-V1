@@ -215,7 +215,9 @@ export function ContactsAnalyticsStrip({ onRefresh }: { onRefresh?: () => void }
               type="button"
               variant="ghost"
               size="sm"
-              className="min-h-touch w-full justify-center sm:hidden"
+              // h-auto + whitespace-normal (pass 12 rescore): the Button's own nowrap ran this label past the card and both screen
+              // edges at 360 / 390 ("ow the breakdown by type, status, persona and timeli"; main scrolled sideways 379 > 360).
+              className="min-h-touch h-auto w-full justify-center whitespace-normal py-2 text-center sm:hidden"
               aria-expanded={showBreakdown}
               aria-controls="book-breakdown"
               onClick={() => setShowBreakdown((v) => !v)}

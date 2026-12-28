@@ -194,8 +194,11 @@ async function main() {
       !!folded && folded.covered.map((i: any) => i.id).join() === "dh" && folded.shown.map((i: any) => i.id).join() === "pe,lh", folded ?? absent("splitCoveredItems"))
     check("A2 POSITIVE CONTROL no deal on the next best action (or none read) folds nothing", !!none && none.covered.length === 0 && none.shown.length === 3, none)
     const AQc = code("app/dashboard/agent/components/agent-action-queue-card.tsx")
-    check("A2 NEGATIVE (red at base) — folded, not deleted: the covered items stay one tap away under a <details>, and with nothing else ranked the card is one line, \"Covered by your next best action above.\"",
-      /<details[^>]*data-queue-covered=/.test(AQc) && /"Covered by your next best action above\."/.test(AQc) && /covered\.map\(\(item, i\) => renderItem\(item/.test(AQc) && /shown\.map\(\(item, idx\) => renderItem\(item, idx\)\)/.test(AQc))
+    // WORDING MOVED (pass 12 rescore, 2026-12-28): the one line now NAMES how many items it folds ("2 more items on the same deal
+    // as your next best action above") in both cases — "Covered by your next best action above." alone said nothing to act on.
+    // The rule held here is unchanged: folded under a <details>, one line, every covered item still rendered.
+    check("A2 NEGATIVE (red at base) — folded, not deleted: the covered items stay one tap away under a <details>, and with nothing else ranked the card is one line that names how many items it folds",
+      /<details[^>]*data-queue-covered=/.test(AQc) && /covered\.length === 1 \? "1 more item" : `\$\{covered\.length\} more items`\} on the same deal as your next best action above/.test(AQc) && !/"Covered by your next best action above\."/.test(AQc) && /covered\.map\(\(item, i\) => renderItem\(item/.test(AQc) && /shown\.map\(\(item, idx\) => renderItem\(item, idx\)\)/.test(AQc))
     check("A2 NEGATIVE (red at base) — the page hands the queue the deal of Today's focus' first priority (the next best action)",
       /<AgentActionQueueCard coveredDealId=\{userTypeBrief\?\.priorities\?\.\[0\]\?\.transactionId \?\? null\} \/>/.test(PAGE), /<AgentActionQueueCard[^>]*>/.exec(PAGE)?.[0])
 
