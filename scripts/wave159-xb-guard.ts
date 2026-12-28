@@ -297,8 +297,9 @@ async function main() {
     // WORDING MOVED (pass 12 rescore, 2026-12-28): with a home outside the buyer's budget or areas on screen (342 Lantern Point,
     // no score) "2 homes, each scored" was false; the banner now says the homes matched, which ones get a fit score, and that the
     // others say why — and never "each scored" or "Each is scored" while one of them shows none.
-    check("B7 NEGATIVE (red at base) — the matches banner counts the home under contract (\"1 of them is under contract\"), says \"2 homes matched\" (fe-guard B3), and claims no score for the home outside the criteria",
-      /1 of them is under contract/.test(banner) && /2 homes matched to your saved searches and preferences\./.test(banner) && /one outside them says why instead/.test(banner) && !/each scored|Each is scored/.test(banner), banner)
+    check("B7 NEGATIVE (red at base) — the matches banner counts the home under contract (\"1 of them is under contract\"), says \"2 saved homes\" (fe-guard B3), and claims no score for the home outside the criteria",
+      // WORDING MOVED again (pass 12 rescore 2): "2 saved homes" — the cards are saved homes, not a saved search's finds.
+      /1 of them is under contract/.test(banner) && /2 saved homes, each checked against your budget and areas\./.test(banner) && /one outside them says why instead/.test(banner) && !/each scored|Each is scored|matched to your saved searches/.test(banner), banner)
     const soonUc = cardFor("194 Sandpiper Court"), soon = cardFor("379 Cypress Bend")
     check("B7 NEGATIVE (red at base: \"Coming soon\" + an early-showing ask) — a coming-soon listing with a deal in escrow is badged \"Under contract\" and asks the agent",
       /Under contract/.test(visible(soonUc)) && !/Coming soon<\/span>/.test(soonUc) && askLink(soonUc) && !visible(soonUc).includes(verb), visible(soonUc).slice(0, 300))
