@@ -11,6 +11,7 @@ import {
   getSellerVendors,
   getShowingInsights,
 } from "@/app/actions/portal-seller"
+import { getPortalMessages } from "@/app/actions/portal-messages"
 import { SellerPortalViewTracker } from "./components/seller-mode/SellerPortalViewTracker"
 import { RecentUpdatesFeed } from "./components/RecentUpdatesFeed"
 import { ClientActionCard } from "./components/ClientActionCard"
@@ -188,13 +189,16 @@ export default async function SellerHome({ contactId }: SellerHomeProps) {
           .eq("id", context.agentId)
           .single()
       : Promise.resolve({ data: null }),
-    // Messages
-    supabase
-      .from("client_portal_messages")
-      .select("id, body, direction, read_at, created_at")
-      .eq("contact_id", contactId)
-      .order("created_at", { ascending: false })
-      .limit(3),
+    // Messages: the newest three, through the Messages page's own gated reader (getPortalMessages: requireContactAccess, then
+    // the service client scoped to the gate's brokerage). A session read would answer only for a seat the contacts row is
+    // LINKED to (m1601), and the gate also admits the contact by email or accepted invite — the layout writes that link in
+    // parallel with this page on a first visit — so the preview would read an empty thread, with no error, for a seller the
+    // Messages page shows the whole thread to. A refused read stays an error: the page says it couldn't load the messages.
+    getPortalMessages(contactId).then((r) =>
+      r.success
+        ? { data: (r.messages ?? []).slice(-3).reverse(), error: null }
+        : { data: null, error: { message: r.error ?? "messages unavailable" } },
+    ),
     // Post-1043: completed customer modules from learning_assignments.
     supabase
       .from("learning_assignments")

@@ -613,7 +613,9 @@ async function main() {
       recentFeedback: [], offerSummary: { total: 0, highest: null, accepted: null, pending: 0 }, accessDenied: false, feedbackUnavailable: false, ...over })
     const drive = async (dashOver: Row, refuse: string[]) => {
       G.__FP2.db = fakeDb({ client_portal_messages: [], learning_assignments: [], transparency_updates: [] }, new Set(refuse))
-      G.__FP2.act = { getSellerDashboardData: dashboard(dashOver), getMarketPosition: { report: null, comparison: null }, getSellerVendors: { assignments: [], error: null }, getShowingInsights: null }
+      // the preview reads through getPortalMessages (gated, service client); a refused read answers as that action does
+      G.__FP2.act = { getSellerDashboardData: dashboard(dashOver), getMarketPosition: { report: null, comparison: null }, getSellerVendors: { assignments: [], error: null }, getShowingInsights: null,
+        getPortalMessages: refuse.includes("client_portal_messages") ? { success: false, error: "Failed to load messages" } : { success: true, messages: [] } }
       const out = HOME.default ? await renderPage(HOME.default, { contactId: C1 }) : `NOT LOADED ${HOME.__err}`; G.__FP2.act = {}; return out
     }
     const msgHtml = await drive({}, ["client_portal_messages"])
