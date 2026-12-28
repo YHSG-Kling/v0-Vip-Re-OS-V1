@@ -56,7 +56,7 @@ type SpeechCtor = new () => {
 const SCREEN_EXAMPLES: Record<string, string[]> = {
   ads: ["Create an ad for my new listing", "Make an Instagram ad for 12 Oak Street to get more showings"],
   blog: ["Write a blog on this month's market", "Draft a blog about first-time buyer costs in Frisco"],
-  contacts: ["Show me which contacts may need help", "Draft a follow up about the open house"],
+  contacts: ["Show me which contacts may need help", "Draft a follow up: open house"],
   open_houses: ["Schedule a virtual open house for 12 Oak Street Saturday 1 to 3 pm", "Schedule an open house for my new listing"],
   voice_center: ["Spin up a two-week plan for 123 Main and send the seller a reel", "Run a CMA on 412 Oak"],
   mobile: ["Who may need help today?", "Find homes with a big yard for the Hendersons"],

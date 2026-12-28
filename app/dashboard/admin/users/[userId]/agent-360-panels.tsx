@@ -183,7 +183,7 @@ export function Agent360Panels({ data, targetUserId }: { data: Agent360; targetU
             <div>
               <div className="flex items-center justify-between text-sm mb-1">
                 <span className="text-muted-foreground">
-                  Day {data.onboarding.currentDay ?? 1} · {data.onboarding.completionPercentage}% complete
+                  Lesson {data.onboarding.currentDay ?? 1} · {data.onboarding.completionPercentage}% complete
                 </span>
               </div>
               <div className="h-2 bg-muted rounded-full overflow-hidden">

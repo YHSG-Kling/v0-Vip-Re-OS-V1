@@ -96,10 +96,10 @@ export function composeTimeToValueLine(r: TimeToValueRead, opts: { draftsWaiting
       return `Your AI team hasn't saved you measurable time yet this month — the fastest win is approving the ${waiting === 1 ? "drafted message" : `${waiting.toLocaleString("en-US")} drafted messages`} waiting in your queue; each one it sends is time back in your day.`
     }
     if (waiting === 0 && queued === 0) {
-      return `Your AI team hasn't saved you measurable time yet this month, and nothing is waiting for your approval. It drafts follow-ups for your contacts as they come in; approving those is the fastest win.`
+      return `Your AI team hasn't saved you measurable time yet this month, and nothing is waiting for your approval. As contacts come in it drafts follow-ups for them; each one you approve and send is time back in your day.`
     }
     if (waiting === 0 && queued === undefined) {
-      return `Your AI team hasn't saved you measurable time yet this month, and nothing is drafted for you yet. It drafts follow-ups for your contacts as they come in; approving those is the fastest win.`
+      return `Your AI team hasn't saved you measurable time yet this month, and nothing is drafted for you yet. As contacts come in it drafts follow-ups for them; each one you approve and send is time back in your day.`
     }
     return `Your AI team hasn't saved you measurable time yet this month. Approving the messages it drafts for you is the fastest win; each one it sends is time back in your day.`
   }

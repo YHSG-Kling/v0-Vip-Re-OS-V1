@@ -152,4 +152,16 @@ export function BrokerageBrand({ name, mark, href, siteAttr }: { name: string; m
   )
 }
 
+/** THE EQUAL HOUSING LINE AT THE FOOT OF A PUBLIC PAGE (wave 159 round QZ, lane AD): the agent page's own footer, now shared with
+ *  the lead form (app/forms/[slug]), which ended flush under its card with no brokerage or Equal Housing line. */
+export function EqualHousingFooter({ brokerageName }: { brokerageName: string | null | undefined }) {
+  return (
+    <footer className="border-t bg-white">
+      <div className="max-w-5xl mx-auto px-6 py-4 text-xs text-gray-600 text-center">
+        Equal Housing Opportunity. Real estate services provided by {brokerageName ?? "the listed brokerage"}.
+      </div>
+    </footer>
+  )
+}
+
 export default HomeCover

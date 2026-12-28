@@ -48,7 +48,8 @@ export default function ShowingRequestsPanel({
   if (requests.length === 0) {
     return (
       <div className="px-6 py-3 text-sm text-muted-foreground">
-        No pending showing requests.
+        No pending showing requests. Requests buyers send from your public listing page or their portal appear here to
+        approve; to book one yourself, use Schedule Showing.
       </div>
     )
   }

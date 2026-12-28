@@ -142,7 +142,7 @@ export function OnboardingCurriculumEditor() {
                     <Input value={form.stepKey} onChange={(e) => setForm({ ...form, stepKey: e.target.value })} placeholder="upload_license" /></div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div className="space-y-1.5"><Label className="text-xs">Day</Label>
+                  <div className="space-y-1.5"><Label className="text-xs">Lesson</Label>
                     <Input type="number" min={ONBOARDING_STEP_DAY_MIN} max={ONBOARDING_STEP_DAY_MAX} value={form.dayNumber} onChange={(e) => setForm({ ...form, dayNumber: e.target.value })} /></div>
                   <div className="space-y-1.5"><Label className="text-xs">Order</Label>
                     <Input type="number" min={ONBOARDING_STEP_ORDER_MIN} value={form.stepOrder} onChange={(e) => setForm({ ...form, stepOrder: e.target.value })} /></div>
@@ -183,7 +183,7 @@ export function OnboardingCurriculumEditor() {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-medium truncate">{s.stepName}</span>
-                      <Badge variant="outline" className="text-[10px]">Day {s.dayNumber}</Badge>
+                      <Badge variant="outline" className="text-[10px]">Lesson {s.dayNumber}</Badge>
                       <Badge variant="outline" className="text-[10px]">{s.category}</Badge>
                       {s.targetRole?.length ? <Badge variant="outline" className="text-[10px]">{s.targetRole.join(", ")}</Badge> : null}
                       {s.isPlatformDefault && <Badge variant="secondary" className="text-[10px] gap-1"><Lock className="h-2.5 w-2.5" /> platform default</Badge>}
