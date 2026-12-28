@@ -836,7 +836,13 @@ export function decideMarketingApproval(f: MarketingApproverFacts, a: MarketingA
       || a.ownerTeamIds.some((t) => f.hierarchy!.teamIds.includes(t))))
   // A brokerage-voice piece in a multi-location tenant needs the aggregated (tenant leadership) view.
   const brokerageVoiceReach = a.actsFor !== "brokerage" || !f.multiLocation || !!f.hierarchy?.aggregate
-  const rosterInScope = has(ORG_STAFF_ROLES) && officeReach && brokerageVoiceReach
+  // THE COMPLIANCE OFFICER HOLDS THE BROKERAGE'S MARKETING (owner, 2026-12-28: "a compliance officer role should have grants to
+  // the brokerages marketing studio"). The seat carries the marketing reach a tenant-wide grant would give, with no grant row:
+  // every office and the brokerage's own voice, for content/brand, render and compliance review. It widens the ROSTER test only —
+  // commerce (spend_publication, below) keeps officeReach, and the compliance officer is held out of commerce
+  // (TENANT_COMMERCE_ADMIN_USER_TYPES), so a seat that is both a compliance officer and a broker gains no spend reach from this.
+  const complianceMarketingReach = has([COMPLIANCE_SEAT])
+  const rosterInScope = has(ORG_STAFF_ROLES) && ((officeReach && brokerageVoiceReach) || complianceMarketingReach)
   const teamLead = (!!a.teamId && f.ledTeamIds.includes(a.teamId)) || a.ownerTeamIds.some((t) => f.ledTeamIds.includes(t))
   const owner = !!a.ownerUserId && a.ownerUserId === f.userId
   const assignedCompliance = !!a.contactId && f.complianceContactIds.includes(a.contactId)
@@ -850,11 +856,11 @@ export function decideMarketingApproval(f: MarketingApproverFacts, a: MarketingA
       if (teamLead) basis.push("team lead")
       if (assignedTc) basis.push("assigned transaction coordinator")
     }
-    if (rosterInScope) basis.push(has([COMPLIANCE_SEAT]) ? "compliance officer (roster, in scope)" : "brokerage admin (roster, in scope)")
+    if (rosterInScope) basis.push(has([COMPLIANCE_SEAT]) ? "compliance officer (the brokerage's marketing)" : "brokerage admin (roster, in scope)")
     if (assignedCompliance) basis.push("assigned compliance officer")
     if (delegate) basis.push(`delegated office for the ${delegate.actsFor}`)
   } else if (authority === "compliance_review") {
-    if (rosterInScope) basis.push(has([COMPLIANCE_SEAT]) ? "compliance officer (roster, in scope)" : "supervising broker / admin (roster, in scope)")
+    if (rosterInScope) basis.push(has([COMPLIANCE_SEAT]) ? "compliance officer (the brokerage's marketing)" : "supervising broker / admin (roster, in scope)")
     if (assignedCompliance) basis.push("assigned compliance officer")
   } else if (authority === "spend_publication") {
     const commerce = has([...TENANT_COMMERCE_ADMIN_USER_TYPES].filter((r) => r !== "team_lead")) && officeReach && brokerageVoiceReach
@@ -1080,6 +1086,13 @@ async function rosterReachesAsset(svc: Db, brokerageId: string, userId: string, 
   const facts = await loadMarketingApproverFacts(svc, { userId, brokerageId, userType: null })
   if (facts.refusal) return { ok: false, reason: facts.refusal }
   if (!facts.multiLocation) return { ok: true }
+  // THE COMPLIANCE OFFICER HOLDS THE BROKERAGE'S MARKETING (owner, 2026-12-28: "a compliance officer role should have grants to the
+  // brokerages marketing studio") — decideMarketingApproval's complianceMarketingReach, here for the C5 doors: a compliance seat the
+  // C5 decision already lists reaches every office's piece without an office grant. This widens OFFICE REACH only; who the C5
+  // decision lists for each kind (permittedUserIds) is unchanged. The seat is read pinned to the tenant, and a refused read refuses.
+  const { data: seat, error: seatErr } = await svc.from("users").select("user_type").eq("id", userId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (seatErr) return { ok: false, reason: `your seat could not be read (${seatErr.message ?? "refused"})` }
+  if (facts.roles.includes(COMPLIANCE_SEAT) || String((seat as { user_type?: string | null } | null)?.user_type ?? "").toLowerCase() === COMPLIANCE_SEAT) return { ok: true }
   let ownerUserId: string | null = scope.agentUserId ?? null
   let ownerAgentId: string | null = scope.agentId ?? null
   if (ownerAgentId) {

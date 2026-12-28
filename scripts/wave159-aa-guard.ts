@@ -7,8 +7,9 @@
  *   AA-1  the card's count for an AGENT on the capture fixture: all three waiting pieces are theirs — two in Approvals, the video
  *         script in the video library — never "2 are yours to decide" beside the agent's own script "decided by its agent";
  *   AA-2  the same count for a TEAM LEAD and a COMPLIANCE OFFICER, each equal to what the real doors do for that seat (the
- *         compliance officer with an office grant over the agent's office; without one, on the capture fixture's two-office
- *         tenant, the Studio lists none of the agent's pieces to them and the card claims nothing — the positive control);
+ *         compliance officer with an office grant over the agent's office, and — owner, 2026-12-28, "a compliance officer role
+ *         should have grants to the brokerages marketing studio" — the same pieces and count WITHOUT one; the positive control is
+ *         the other office's agent, who still sees none of them);
  *   AA-3  the count follows the door both ways: a script whose words carry a hard fair-housing finding is NOT the agent's (the door
  *         refuses it, in the same words the story shows) and IS the team lead's;
  *   AA-4  the story's line is true: "You can decide this here or in Approvals" exactly where the panel offers the door's Approve
@@ -239,8 +240,16 @@ async function main(): Promise<void> {
   const tl = per.teamLead as any, co = per.compliance as any
   const coBare = await studio(P.compliance)
   const coBareT = tally(coBare.rows)
-  check("AA-2 POSITIVE CONTROL — the capture fixture's compliance officer holds no office grant on a two-office tenant, so the Studio lists none of the agent's waiting pieces (own work only, by the one scope rule) and the card claims nothing: \"Nothing is waiting on your decision.\" — the count is never the tenant's",
-    !coBare.err && coBare.rows.length === 0 && (coBare.seen as any)?.scope === "agent" && coBareT?.yours === 0 && !!line && line(0, coBareT.yours, coBareT.elsewhere, coBareT.where) === "Nothing is waiting on your decision.", { seen: coBare.seen, tally: coBareT })
+  // RULE MOVED BY THE OWNER (2026-12-28: "a compliance officer role should have grants to the brokerages marketing studio"). This
+  // check pinned the reading the owner then replaced — the grant-less compliance officer saw only their own work. The rule now: the
+  // compliance seat holds the brokerage's marketing without a grant row (lib/marketing/content-catalog.ts resolveCatalogViewer,
+  // lib/kernel/approval-authority.ts decideMarketingApproval). The narrowing it used to prove is proved on a seat that keeps it.
+  const cedar = P.agentCedar ? await studio(P.agentCedar) : null
+  check("AA-2 POSITIVE CONTROL — the one scope rule still narrows: the Cedar Hills office's agent (no grant) sees none of the Harbor agent's waiting pieces (own work only) and the card claims nothing",
+    !!cedar && !cedar.err && cedar.rows.length === 0 && (cedar.seen as any)?.scope === "agent" && !!line && line(0, 0, 0, tally([])?.where) === "Nothing is waiting on your decision.", cedar?.seen ?? "no agentCedar persona")
+  check("AA-2 NEGATIVE (owner, 2026-12-28) — the capture fixture's compliance officer holds NO office grant on a two-office tenant and the Studio still shows the brokerage's marketing: scope brokerage, the same waiting pieces and the same count as a compliance officer WITH an office grant over the agent's office",
+    !coBare.err && (coBare.seen as any)?.scope === "brokerage" && coBare.rows.length >= 3 && J(coBare.rows.map((r) => r.sourceId).sort()) === J(((await studio(P.compliance, officeGrant)).rows).map((r: any) => r.sourceId).sort())
+      && J(coBareT) === J(co.tally), { seen: coBare.seen, tally: coBareT, withGrant: co.tally })
   check("AA-2 NEGATIVE (red at base) — the team lead over the agent's team: every waiting piece of the team is counted theirs, each where its door decides it, and each of those doors approves it for the team lead",
     !tl.err && tl.rows >= 3 && tl.tally?.yours === tl.rows && tl.doors.every((d: any) => d.door) && tl.tally?.where?.videoLibrary?.includes(SCRIPT_TITLE) && /^\d+ pieces are waiting for your approval — /.test(tl.line ?? ""), tl)
   const coNl = co.doors.find((d: any) => d.source === "newsletter_campaigns"), coScript = co.doors.find((d: any) => d.source === "video_scripts_library")

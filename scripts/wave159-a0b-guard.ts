@@ -1467,12 +1467,19 @@ async function main() {
     e = entry(L_A1)
     check("A0B-27b POS — the same officer approves the office-1 listing's open-house marketing (from MLS_READY): one transition, one settled audit row keyed vMLS_READY",
       !refused(x) && B.lifecycle === 1 && !!e && e.status === "executed" && /vMLS_READY$/.test(String(e.idempotency_key)), { x, lifecycle: B.lifecycle, e })
+    // RULE MOVED BY THE OWNER (2026-12-28: "a compliance officer role should have grants to the brokerages marketing studio").
+    // 27c and 27d refused a listing's MEDIA approval outside the officer's office grant, and with no grant at all. Approving a
+    // listing's marketing is the brokerage's marketing, which the ROLE now holds (lib/auth/agent-work-oversight.ts placeInGrant,
+    // COMPLIANCE_MARKETING_ACTS); it is still the one audited, version-checked compliance write. 27e (stale) and 27g (taking a
+    // listing live — not marketing, reserved) below stay refused.
     granted("MEDIA_CAPTURE"); x = await as(U_COG, () => EE.approveMedia({ listingId: L_A2 }))
-    check("A0B-27c NEG (outside scope) — the office-1 officer approving an OFFICE-2 listing's media is refused in words; 0 transitions, 0 audit rows",
-      refused(x) && B.lifecycle === 0 && cl().length === 0 && /outside the offices and teams your compliance grant covers/.test(String((x.r as any)?.error)), { x, cl: cl().length })
+    e = entry(L_A2)
+    check("A0B-27c POS (owner, 2026-12-28) — the office-1 officer APPROVES an OFFICE-2 listing's media: one transition, one settled audit row (compliance.campaign.approve) whose basis is the brokerage's marketing",
+      !refused(x) && B.lifecycle === 1 && !!e && e.action === "compliance.campaign.approve" && e.status === "executed" && cl().length === 1, { x, lifecycle: B.lifecycle, e })
     granted("MEDIA_CAPTURE"); x = await as(U_COA, () => EE.approveMedia({ listingId: L_A1 }))
-    check("A0B-27d NEG (no grant) — a compliance officer with NO recorded grant in a two-office tenant approves nothing; 0 transitions, 0 audit rows",
-      refused(x) && B.lifecycle === 0 && cl().length === 0 && /compliance grant/.test(String((x.r as any)?.error)), x)
+    e = entry(L_A1)
+    check("A0B-27d POS (owner, 2026-12-28) — a compliance officer with NO recorded grant in a two-office tenant approves a listing's media: one transition, one settled audit row",
+      !refused(x) && B.lifecycle === 1 && !!e && e.actor_user_id === U_COA && e.status === "executed" && cl().length === 1, { x, lifecycle: B.lifecycle, e })
     granted("MEDIA_APPROVED"); x = await as(U_COG, () => EE.approveMedia({ listingId: L_A1 }))
     check("A0B-27e NEG (stale version) — the listing has moved past MEDIA_CAPTURE: the approval is a version conflict, said so; 0 transitions, 0 audit rows",
       refused(x) && B.lifecycle === 0 && cl().length === 0 && /changed since you opened it/.test(String((x.r as any)?.error)), x)
@@ -1529,13 +1536,17 @@ async function main() {
       audited: cl().length,
     }
     const err = (y: { r: any; threw: string | null }) => String(y.r?.error ?? y.threw ?? "")
-    check("A0B-27k NEG — the queue refuses, in words, and changes nothing: the officer on an office-2 item (outside the grant); no version sent; a stale version; the queue's old 'pending' spelling (not the campaign's version); an officer with no grant; a NON-APPROVER seat (another office-1 agent); tenant B's item",
-      refused(q.office2) && q.office2St === "pending" && /outside the offices and teams/.test(err(q.office2))
-      && refused(q.noVersion) && q.noVersionSt === "pending" && /version you edited was not sent/.test(err(q.noVersion))
+    // RULE MOVED BY THE OWNER (2026-12-28: "a compliance officer role should have grants to the brokerages marketing studio"): the
+    // office-2 item and the officer with no grant were refused here; a campaign is the brokerage's marketing, which the ROLE holds,
+    // so both now APPROVE (27k-owner below). Every other refusal in this canary is unchanged.
+    check("A0B-27k NEG — the queue refuses, in words, and changes nothing: no version sent; a stale version; the queue's old 'pending' spelling (not the campaign's version); a NON-APPROVER seat (another office-1 agent); tenant B's item",
+      refused(q.noVersion) && q.noVersionSt === "pending" && /version you edited was not sent/.test(err(q.noVersion))
       && refused(q.stale) && q.staleSt === "pending" && /changed since you opened it/.test(err(q.stale))
       && refused(q.oldSpelling) && q.oldSpellingSt === "pending"
-      && refused(q.ungranted) && q.ungrantedSt === "pending" && refused(q.nonApprover) && q.nonApproverSt === "pending"
+      && refused(q.nonApprover) && q.nonApproverSt === "pending"
       && refused(q.foreign) && q.foreignSt === "pending" && q.audited === 0, q)
+    check("A0B-27k POS (owner, 2026-12-28) — from the queue, the office-1 officer approves an OFFICE-2 agent's campaign and an officer with NO grant approves an office-1 campaign: both approved through the campaign's one door",
+      !refused(q.office2) && q.office2St === "approved" && !refused(q.ungranted) && q.ungrantedSt === "approved", q)
     {
       // ONE PATH: the queue writes no campaign row itself and asks the campaign's door; positive control on the old shape.
       // The door is HANDED IN by the two session routes; the queue module (reached from crons too) never imports the

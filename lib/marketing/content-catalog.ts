@@ -955,9 +955,19 @@ export interface CatalogViewer {
 export async function resolveCatalogViewer(db: Db, who: { userId: string; brokerageId: string; userType: string }): Promise<CatalogViewer> {
   const { data: me, error: meErr } = await db.from("users").select("id, team_id, location_id").eq("id", who.userId).eq("brokerage_id", who.brokerageId).maybeSingle()
   const meRow = (me ?? null) as { team_id: string | null; location_id: string | null } | null
-  const { scope, refusal: scopeRefusal } = await resolveEgressScopeForViewer(db as any, {
+  const egress = await resolveEgressScopeForViewer(db as any, {
     userType: who.userType, userId: who.userId, brokerageId: who.brokerageId, teamId: meRow?.team_id ?? null, locationId: meRow?.location_id ?? null,
   })
+  const scopeRefusal = egress.refusal
+  // THE COMPLIANCE OFFICER HOLDS THE BROKERAGE'S MARKETING STUDIO (owner, 2026-12-28: "a compliance officer role should have
+  // grants to the brokerages marketing studio"). In a multi-office tenant the hierarchy gives a seat with no office grant its own
+  // work only; the compliance seat sees the whole brokerage's marketing here instead, as a tenant-wide grant would — the same
+  // reach decideMarketingApproval (lib/kernel/approval-authority.ts) gives it. Only when the scope was RESOLVED: a read that could
+  // not run keeps its fail-closed narrowing and says so. Lead identity stays with the lead desk (leadScope below, which a
+  // compliance officer is not on — CLAUDE.md §5) and provider cost with the finance admins (seesProviderCost).
+  const scope: EgressScope = !scopeRefusal && egress.scope.kind !== "brokerage" && toCanonicalRole(who.userType as never) === "compliance_officer"
+    ? { brokerageId: who.brokerageId, kind: "brokerage", locationId: null, teamId: null, agentUserId: null, seesAllLocations: true, basis: [...(egress.scope.basis ?? []), "compliance officer: the brokerage's marketing (owner, 2026-12-28)"] }
+    : egress.scope
   // R4 / R7 facts — read once per viewer; every refusal narrows (no Lead link; no approval offered) and is never "allowed".
   const { resolveLeadVisibility } = await import("@/lib/auth/lead-visibility")
   const lv = await resolveLeadVisibility(db as any, { userId: who.userId, userType: who.userType, brokerageId: who.brokerageId, platformRole: null })

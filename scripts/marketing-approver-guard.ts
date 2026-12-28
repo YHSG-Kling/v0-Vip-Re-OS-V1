@@ -117,7 +117,6 @@ async function approverSection() {
   const pairs: Array<[string, string, string, string]> = [
     ["the owner", "uAg", A1, A2],
     ["the team lead (teams.team_lead_id of the owner's team)", "uLead", A1, A2],
-    ["the ASSIGNED compliance officer (contacts.compliance_officer_id) — office 2's seat, office 1's piece", "uCompA", A1, ATEAM],
     ["the ASSIGNED TC (contacts.tc_user_id)", "uTc", A1, A2],
     ["office 1's admin (C34 hierarchy: office 1)", "uAdm1", A1, A2],
   ]
@@ -127,8 +126,21 @@ async function approverSection() {
     check(`${label}: APPROVES within scope`, yes.ok, yes.ok ? yes.decision.basis.join(", ") : yes.reason)
     check(`${label}: REFUSED outside scope, told who decides`, !no.ok && /sits with|not|could not/.test(no.reason), no.ok ? `approved: ${no.decision.basis.join(", ")}` : no.reason)
   }
+  // RULE MOVED BY THE OWNER (2026-12-28: "a compliance officer role should have grants to the brokerages marketing studio"). This
+  // check pinned "compliance is by assignment + scope, never global" — an unassigned compliance officer in another office was
+  // refused. The compliance seat now holds the brokerage's marketing as a tenant-wide grant would (decideMarketingApproval's
+  // complianceMarketingReach); it still never obligates spend, and never reaches another workspace.
+  // The ASSIGNED compliance officer (contacts.compliance_officer_id) was a pair above whose "outside scope" was the team piece
+  // ATEAM; with the owner's 2026-12-28 ruling no piece of this brokerage is outside the compliance seat, so the assignment is
+  // proved by its own basis line and the outside is another workspace.
+  const assigned = await may(d, "uCompA", A1)
+  check("the ASSIGNED compliance officer (contacts.compliance_officer_id) — office 2's seat, office 1's piece: APPROVES, on the assignment", assigned.ok && assigned.decision.basis.includes("assigned compliance officer"), assigned.ok ? assigned.decision.basis.join(", ") : assigned.reason)
+  check("…and the team piece too (the brokerage's marketing), but never a piece in another workspace", (await may(d, "uCompA", ATEAM)).ok && !(await may(d, "uCompA", A1, "content_brand", undefined, "bX")).ok)
   const unassigned = await may(d, "uCompB", A1)
-  check("an UNASSIGNED compliance officer in another office is refused (compliance is by assignment + scope, never global)", !unassigned.ok, unassigned.ok ? unassigned.decision.basis.join(",") : "")
+  check("an UNASSIGNED compliance officer in another office APPROVES the brokerage's marketing (owner, 2026-12-28 — the compliance seat holds the brokerage's marketing studio)", unassigned.ok && unassigned.decision.basis.some((b) => /compliance officer/.test(b)), unassigned.ok ? unassigned.decision.basis.join(",") : unassigned.reason)
+  check("…and its compliance review too", (await may(d, "uCompB", A1, "compliance_review")).ok)
+  check("POSITIVE CONTROL — that reach is the compliance seat's, not every staff seat's: office 2's broker is still refused office 1's piece", !(await may(d, "uAdm2", A1)).ok)
+  check("…and it is never commerce: the same compliance officer cannot obligate spend", !(await may(d, "uCompB", A1, "spend_publication")).ok)
   const leader = [await may(d, "uOwner", A1), await may(d, "uOwner", A2)]
   check("the tenant leadership (organization_members tenant leadership grant) approves in every office", leader.every((x) => x.ok))
   const cross = await may(d, "uX", A1, "content_brand", undefined, "bX")

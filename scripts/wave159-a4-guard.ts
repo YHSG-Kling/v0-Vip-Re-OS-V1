@@ -770,7 +770,12 @@ async function sectionComplianceSend() {
     r?.success === true && hits("publishCommunityVideo") === 1 && hits("withActionLedger") === 1 && ledgerActions()[0] === "compliance.campaign.send", { r, ledger: ledgerActions() })
   reset(); as(U.COA)
   r = await quiet(() => ta.publishCommunityVideoAction({ videoProjectId: VID.A2, topicId: "topic-fixture", expectedVersion: VID_V.A2, reason: "Reviewed" }))
-  negative("OC4-2", "the compliance officer (office-1 grant) sending an OFFICE-2 agent's video is refused — ZERO publishes", r?.success !== true && hits("publishCommunityVideo") === 0, { r })
+  // RULE MOVED BY THE OWNER (2026-12-28: "a compliance officer role should have grants to the brokerages marketing studio"). OC4-2
+  // refused this send because the officer's grant names office 1 only. A Studio video is the brokerage's marketing, which the role
+  // now holds (lib/auth/agent-work-oversight.ts placeInGrant, COMPLIANCE_MARKETING_ACTS); it is still the one audited compliance
+  // write, still confirmed against the version shown — OC4-3 below proves a stale version is still refused.
+  check("OC4-2 (owner, 2026-12-28): the compliance officer (office-1 grant) SENDS an OFFICE-2 agent's video — the brokerage's marketing is the role's: ONE publish inside ONE audited compliance write (compliance.campaign.send)",
+    r?.success === true && hits("publishCommunityVideo") === 1 && hits("withActionLedger") === 1 && ledgerActions()[0] === "compliance.campaign.send", { r, ledger: ledgerActions() })
   reset(); as(U.COA)
   r = await quiet(() => ta.publishCommunityVideoAction({ videoProjectId: VID.A1, topicId: "topic-fixture", expectedVersion: "2025-12-31T00:00:00.000Z", reason: "Reviewed" }))
   negative("OC4-3", "the compliance officer sending against a STALE version (the video changed since it was shown) is refused — ZERO publishes", r?.success !== true && hits("publishCommunityVideo") === 0, { r })

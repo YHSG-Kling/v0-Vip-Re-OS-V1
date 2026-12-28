@@ -829,21 +829,30 @@ async function section9(cat: any) {
     const bypass = await quiet9(() => ec.updateEmailCampaign(ECX, "", { approvalStatus: "approved", expectedVersion: V0, reason: "looks fine" }))
     check("CANARY 6 · NO UNGRANTED BYPASS: another agent (South office, no grant) calling the approval door directly is refused — still pending, ZERO campaign writes",
       bypass?.success === false && camRow(ECX).approval_status === "pending" && campaignWrites() === w0, bypass)
-    const outside = await press(officer, { sourceType: "email_campaigns", sourceId: ECO, action: "compliance_approve", expectedVersion: V0 })
-    actAs(officer)
-    const outsideDoor = await quiet9(() => ec.updateEmailCampaign(ECO, "", { approvalStatus: "approved", expectedVersion: V0, reason: NOTE }))
-    check("NEGATIVE · OUTSIDE THE GRANT: the North-office officer cannot approve a South-office agent's campaign — not shown to them (409), and the door itself refuses it — still pending",
-      outside.status === 409 && outsideDoor?.success === false && /outside the offices/.test(String(outsideDoor?.error)) && camRow(ECO).approval_status === "pending", { http: outside.status, door: outsideDoor?.error })
-    actAs(seatOf.uComp2)
-    const revoked = await quiet9(() => ec.updateEmailCampaign(ECX, "", { approvalStatus: "approved", expectedVersion: V0, reason: NOTE }))
+    // RULE MOVED BY THE OWNER (2026-12-28: "a compliance officer role should have grants to the brokerages marketing studio"). Two
+    // refusals here pinned the officer's GRANT as the edge of their MARKETING reach — a South-office agent's campaign, and a revoked
+    // grant, were each refused the approve. The role now holds the brokerage's marketing (lib/auth/agent-work-oversight.ts
+    // placeInGrant, COMPLIANCE_MARKETING_ACTS). The grant still decides every correction act, so both refusals are proved there.
+    const outsideRow = await rowOf(wK, officer, `email_campaigns:${ECO}`)
+    const outside = await press(officer, { sourceType: "email_campaigns", sourceId: ECO, action: "compliance_approve", expectedVersion: outsideRow?.version ?? V0, reason: NOTE })
+    const outsideLedger = JSON.stringify(ledger("compliance.campaign.approve").filter((x: any) => JSON.stringify(x).includes(ECO)))
+    check("OWNER 2026-12-28 · OUTSIDE THE GRANT, MARKETING: the North-office officer is shown the South-office agent's campaign, offered APPROVE, and the door approves it — one recorded approval whose basis is the role ruling, never a grant it does not hold",
+      ((outsideRow?.actions ?? []) as any[]).some((a) => a.kind === "compliance_approve") && outside.status === 200 && outside.body?.success === true && camRow(ECO).approval_status === "approved"
+        && /the brokerage's marketing/.test(outsideLedger) && !/office leadership grant/.test(outsideLedger),
+      { offered: outsideRow?.actions?.map((a: any) => a.kind) ?? "row not visible", http: outside.status, body: outside.body?.error ?? outside.body?.success, ledger: outsideLedger.slice(0, 300) })
+    const awo = await load("lib/auth/agent-work-oversight.ts")
+    const reachOf = (s: Seat, locationId: string) => awo.complianceGrantReach(wK as never, { userId: s.userId, brokerageId: s.brokerageId, userType: s.userType }, { kind: "office", locationId })
+    const inGrant = await reachOf(officer, K.L1), outGrant = await reachOf(officer, K.L2), revoked = await reachOf(seatOf.uComp2, K.L1)
+    check("NEGATIVE · OUTSIDE THE GRANT, NOT MARKETING: a correction placed in the South office is outside the North-office officer's grant, and a REVOKED grant places nothing — POSITIVE CONTROL: that officer's own North office is in",
+      inGrant?.ok === true && outGrant?.ok === false && /outside the offices/.test(String(outGrant?.error)) && revoked?.ok === false, { inGrant, outGrant, revoked })
     actAs(seatOf.uCompB)
     const foreign = await quiet9(() => ec.updateEmailCampaign(ECX, "", { approvalStatus: "approved", expectedVersion: V0, reason: NOTE }))
     const foreignPress = await press(seatOf.uCompB, { sourceType: "email_campaigns", sourceId: ECX, action: "compliance_approve", expectedVersion: V0 })
     actAs(officer)
     const noVersion = await quiet9(() => ec.updateEmailCampaign(ECX, "", { approvalStatus: "approved", expectedVersion: null, reason: NOTE }))
-    check("NEGATIVE · a REVOKED grant, ANOTHER workspace's officer (door and Command Center) and a MISSING version are each refused — the campaign is still pending",
-      revoked?.success === false && foreign?.success === false && /Forbidden/.test(String(foreign?.error)) && foreignPress.status === 409 && noVersion?.success === false && /version you edited was not sent/.test(String(noVersion?.error)) && camRow(ECX).approval_status === "pending",
-      { revoked: revoked?.error, foreign: foreign?.error, http: foreignPress.status, noVersion: noVersion?.error })
+    check("NEGATIVE · ANOTHER workspace's officer (door and Command Center) and a MISSING version are each refused — the campaign is still pending",
+      foreign?.success === false && /Forbidden/.test(String(foreign?.error)) && foreignPress.status === 409 && noVersion?.success === false && /version you edited was not sent/.test(String(noVersion?.error)) && camRow(ECX).approval_status === "pending",
+      { foreign: foreign?.error, http: foreignPress.status, noVersion: noVersion?.error })
     // RECOVER — an authorized send that FAILS (an empty audience) is recorded failed and restored; the cause fixed, the send goes through
     const rr0 = await rowOf(wK, officer, `email_campaigns:${ECR}`)
     await press(officer, { sourceType: "email_campaigns", sourceId: ECR, action: "compliance_approve", expectedVersion: rr0?.version ?? null, reason: NOTE })
