@@ -739,6 +739,14 @@ and none of them is MET.
   - AFTER: proved 2026-12-27 in two rolled-back live blocks before apply (a staged cross-tenant deal moved nothing; the two-UPDATE ROLLBACK returned a listing staged withdrawn at MLS_ACTIVE to withdrawn, and left a listing that moved on alone), then read back live after apply. Positive: moved 1 = pending_now 1 = events 1. Negative: BEFORE query 1 now 0; a moved listing whose deal is in another tenant or out of escrow: 0; the evidence table has row security on and no anon / authenticated SELECT.
   - ROLLBACK: the file's own two-UPDATE ROLLBACK (stage first, then status — the listings status trigger rewrites status whenever the stage changes); it restores only a listing still at pending / UNDER_CONTRACT, and leaves the evidence row of one that moved on.
 
+- m1601 status: OWNER APPROVED AND APPLIED 2026-12-28 — `m1601-a-portal-message-thread-is-read-only-by-its-contact-and-staff.sql` (round QZ integration, found while reviewing lane AB's seller portal); ledger `20261228132430`.
+  - What it does: POLICY and GRANT only. A client's Messages thread with their agent is read only by that client (the contacts row linked to their login) and the brokerage's staff; only staff mark messages read or delete them; `anon`'s unused write grants are revoked. Before it, any signed-in client of a brokerage could read, rewrite or delete every other client's thread there (latent: 0 rows, 0 portal logins).
+  - Needs first: nothing; it was applied 2026-12-28. The seller home's message preview moved to the gated reader in the same change (commit c22c88d38), so no screen goes blank.
+  - BEFORE: read 2026-12-28 — the three brokerage-only SELECT / UPDATE / DELETE policies and the INSERT policy, ACL with `anon=arwdxtm`, 0 rows, 0 linked contacts. Packet — m1601.
+  - AFTER: proved 2026-12-28 in one rolled-back two-tenant live block before apply (pass=35 fail=0; positive: a client reads exactly their own thread, staff read, mark read, delete and reply; negative: a client reads 0 of another client's or another tenant's thread and rewrites or deletes nothing, a vendor and cross-tenant staff reach nothing, anon writes are refused), reviewed independently (no blockers), then read back live after apply: the four policies, ACL with `anon=rm`, row security on, 0 rows.
+  - ROLLBACK: the file's own ROLLBACK block (re-creates the three brokerage-only policies and re-grants `anon`); the proof ran it and read the BEFORE state back exactly.
+  - Left for you: `is_self_contact()` still ignores its argument, so four INSERT policies and one documents read admit no client seat; repairing it would let a client read every document of their contact (register EN-26).
+
 ## Step 7 — database hardening found by the 2026-12-07 readback (no packet yet)
 
 - **Category:** database hardening without a packet
