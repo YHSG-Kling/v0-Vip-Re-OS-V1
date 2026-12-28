@@ -196,6 +196,19 @@ async function main() {
       !!match && match(rows, "120 Marsh Hawk Lane, Port Wren, FL")?.id === "a" && match(rows, "120 Marsh Hawk Lane, Bayhollow, FL")?.id === "b"
         && match(rows, "120 Marsh Hawk Lane") === null && match(rows, "157 Tidewater Dr, Port Wren")?.id === "c" && match(rows, "Marsh Hawk Lane") === null,
       match ? null : absent("matchPresentationListing"))
+    // C3b (Vercel review on 7a0297fef): a LONE street match in another city is a different home. Before, matchPresentationListing returned
+    // any single street match whatever city the address named, so "123 Main St, Springfield" linked the only "123 Main St" — in Shelbyville.
+    const lone = [{ id: "s", address: "123 Main St", city: "Shelbyville" }, { id: "n", address: "77 Pier Road", city: null }]
+    const oldMatch = (rs: any[], a: string) => {   // NEGATIVE CONTROL: the base rule, re-stated — a single street match wins regardless of city
+      const [st] = a.split(",").map((x) => x.trim()); const k = (l: string | null) => String(l ?? "").toLowerCase().replace(/[.,#]/g, " ").split(/\s+/).filter(Boolean).join(" ")
+      const same = rs.filter((r) => k(r.address) === k(st)); return same.length === 1 ? same[0] : null
+    }
+    check("C3b NEGATIVE (red at base: a lone street match in another city linked) — a named city must agree; a listing with no city cannot confirm one; with no city named a lone street match still counts",
+      !!match && match(lone, "123 Main St, Springfield, IL") === null && match(lone, "123 Main St, Shelbyville, IL")?.id === "s" && match(lone, "123 Main St")?.id === "s"
+        && match(lone, "77 Pier Road, Port Wren") === null && match(lone, "77 Pier Road")?.id === "n",
+      match ? { springfield: match(lone, "123 Main St, Springfield, IL") } : absent("matchPresentationListing"))
+    check("C3b POSITIVE CONTROL — the re-stated base rule DOES link Springfield to Shelbyville's listing, so C3b would see the defect",
+      oldMatch(lone, "123 Main St, Springfield, IL")?.id === "s")
     check("C4 NEGATIVE (red at base: absent) — the cover's photo is the listing's own (https or same-origin, never the placeholder, never http)",
       !!photo && photo({ primary_photo_url: "https://cdn.test/a.jpg", photos: [] }) === "https://cdn.test/a.jpg" && photo({ primary_photo_url: null, photos: [{ url: "/craftsman-style-home.jpg" }] }) === "/craftsman-style-home.jpg"
         && photo({ primary_photo_url: "/placeholder.jpg", photos: ["http://x.test/a.jpg"] }) === null && photo(null) === null && photo({ primary_photo_url: "//evil.test/a.jpg" }) === null,
@@ -205,20 +218,25 @@ async function main() {
     const B1 = "b1000000-0000-4000-8000-000000000001", B2 = "b2000000-0000-4000-8000-000000000002"
     const AG = "a1000000-0000-4000-8000-000000000001", OTHER = "a1000000-0000-4000-8000-000000000002", ADMIN = "a1000000-0000-4000-8000-000000000003"
     const P1 = "e1000000-0000-4000-8000-000000000001", P2 = "e1000000-0000-4000-8000-000000000002", P3 = "e1000000-0000-4000-8000-000000000003", P4 = "e1000000-0000-4000-8000-000000000004"
-    const HELEN = "c1000000-0000-4000-8000-000000000001"
+    const HELEN = "c1000000-0000-4000-8000-000000000001", OTHERS_SELLER = "c1000000-0000-4000-8000-000000000005"
+    const P5 = "e1000000-0000-4000-8000-000000000005"
     const seed = () => memSupabase({
       users: [{ id: AG, brokerage_id: B1, user_type: "agent" }, { id: OTHER, brokerage_id: B1, user_type: "agent" }, { id: ADMIN, brokerage_id: B1, user_type: "broker" }],
+      // agents.id ≠ users.id (CLAUDE.md §3): the listing names its agent by agents.id, the door crosses from the session user via agents.user_id
+      agents: [{ id: "ag-1", user_id: AG, brokerage_id: B1 }, { id: "ag-2", user_id: OTHER, brokerage_id: B1 }],
       listing_presentations: [
         { id: P1, brokerage_id: B1, contact_id: null, property_address: "120 Marsh Hawk Lane, Port Wren, FL", agent_user_id: AG, presentation_type: "listing" },
         { id: P2, brokerage_id: B2, contact_id: null, property_address: "120 Marsh Hawk Lane, Port Wren, FL", agent_user_id: AG, presentation_type: "listing" },
         { id: P3, brokerage_id: B1, contact_id: null, property_address: "120 Marsh Hawk Lane, Port Wren, FL", agent_user_id: AG, presentation_type: "buyer_consultation" },
         { id: P4, brokerage_id: B1, contact_id: null, property_address: "9 Nowhere Road, Port Wren, FL", agent_user_id: AG, presentation_type: "listing" },
+        { id: P5, brokerage_id: B1, contact_id: null, property_address: "44 Heron Bend, Port Wren, FL", agent_user_id: AG, presentation_type: "listing" },
       ],
       listings: [
-        { id: "l-1", brokerage_id: B1, address: "120 Marsh Hawk Lane", city: "Port Wren", status: "active", seller_contact_id: HELEN, primary_photo_url: null, photos: [], deleted_at: null },
+        { id: "l-1", brokerage_id: B1, address: "120 Marsh Hawk Lane", city: "Port Wren", status: "active", seller_contact_id: HELEN, agent_id: "ag-1", primary_photo_url: null, photos: [], deleted_at: null },
+        { id: "l-5", brokerage_id: B1, address: "44 Heron Bend", city: "Port Wren", status: "active", seller_contact_id: OTHERS_SELLER, agent_id: "ag-2", primary_photo_url: null, photos: [], deleted_at: null },
         { id: "l-9", brokerage_id: B2, address: "120 Marsh Hawk Lane", city: "Port Wren", status: "active", seller_contact_id: "c9", primary_photo_url: null, photos: [], deleted_at: null },
       ],
-      contacts: [{ id: HELEN, brokerage_id: B1, first_name: "Helen", last_name: "Castillo" }],
+      contacts: [{ id: HELEN, brokerage_id: B1, first_name: "Helen", last_name: "Castillo" }, { id: OTHERS_SELLER, brokerage_id: B1, first_name: "Marta", last_name: "Okafor" }],
     })
     const ACT = await load("app/actions/presentations-list.ts")
     const link = fn(ACT, "linkPresentationToListingSeller")
@@ -250,6 +268,19 @@ async function main() {
       raced.tables.listing_presentations.find((r: any) => r.id === P1)!.contact_id = null
       const origFrom = raced.from.bind(raced)
       ;(raced as any).from = (t: string) => { if (t === "listing_presentations") { const b = origFrom(t); const u = b.update.bind(b); b.update = (p: any) => { raced.tables.listing_presentations.find((r: any) => r.id === P1)!.contact_id = "someone-else"; return u(p) }; return b } return origFrom(t) }
+      // C6b (Vercel review on 7a0297fef): the lookup runs on the service client, so it sees every listing in the tenant. AG presents
+      // 44 Heron Bend, which is OTHER's listing: before, AG attached OTHER's seller and was told "Marta Okafor".
+      const db3 = seed()
+      const poach = await as(db3, AG, P5)
+      const adminLinks = await as(db3, ADMIN, P5)
+      const db4 = seed()
+      db4.tables.agents.length = 0                        // NEGATIVE CONTROL: no agent row for the caller → refused, never a pass
+      const noAgent = await as(db4, AG, P1)
+      check("C6b NEGATIVE (red at base: another agent's seller linked and named) — DRIVEN: a non-admin links only a seller from THEIR OWN listing (agents.user_id crossed), the name is never returned, a tenant admin still may",
+        poach.success === false && /belongs to another agent/.test(poach.error) && !JSON.stringify(poach).includes("Okafor")
+          && adminLinks.success === true && adminLinks.sellerName === "Marta Okafor" && noAgent.success === false && /another agent/.test(noAgent.error)
+          && db4.tables.listing_presentations.find((r: any) => r.id === P1)?.contact_id === null,
+        { poach, adminLinks, noAgent })
       const lost = await as(raced, AG, P1)
       check("C7 NEGATIVE (red at base: no door) — DRIVEN: an update that matches NOTHING (the row changed under it) is said, never success",
         lost.success === false && /changed since you opened it/.test(lost.error) && raced.tables.listing_presentations.find((r: any) => r.id === P1)?.contact_id === "someone-else", lost)
