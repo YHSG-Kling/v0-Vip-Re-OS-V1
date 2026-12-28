@@ -407,7 +407,22 @@ function outcomeStep(rows: ReadonlyArray<Pick<CatalogRow, "engagement" | "attrib
   const all = noReceipt.length === withResults.length
   if (!words.length) return { count: withResults.length, unit: `with results · ${all ? (withResults.length === 1 ? "it was" : "all were") : `${noReceipt.length} were`} reported without a delivery receipt` }
   const said = words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}` : words[0]
+  // ONE piece: print its measured values (wave 159 round QZ final capture — the scorer: "its open rate and click rate" named two
+  // rates and showed neither number). Across several pieces a rate cannot be added up, so the step keeps naming the measures.
+  if (withResults.length === 1) {
+    const valued = outcomeValues(noReceipt[0])
+    if (valued) return { count: 1, unit: `with results · ${valued} (no delivery receipt)` }
+  }
   return { count: withResults.length, unit: `with results · ${all ? (withResults.length === 1 ? "its" : "their") : `${noReceipt.length} by`} ${said}, reported without a delivery receipt` }
+}
+/** PURE — one piece's OUTCOME measures with their values, rates as percentages ("open rate 46.2% · click rate 7.9%"); a reach count
+ *  is left out, as in outcomeStep. Null when the piece carries no outcome number. */
+function outcomeValues(r: Pick<CatalogRow, "engagement" | "attributedResults">): string | null {
+  const parts = [...Object.entries(r.engagement ?? {}), ...Object.entries(r.attributedResults ?? {})]
+    .filter(([k, v]) => !REACH_MEASURES.has(k) && typeof v === "number" && Number.isFinite(v))
+    .slice(0, 3)
+    .map(([k, v]) => (/_rate$/.test(k) ? `${MEASURE[k] ?? "other measure"} ${Math.round(v * 10) / 10}%` : `${v.toLocaleString("en-US")} ${MEASURE[k] ?? "other measure"}`))
+  return parts.length ? parts.join(" · ") : null
 }
 const REACH_MEASURES = new Set(["recipients", "delivered", "pieces_mailed"])
 /** PURE — step 06 of the flow (round QZ pass 2, lane FQ2): it counted every piece with ANY receipt — a production record included —

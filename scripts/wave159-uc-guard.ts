@@ -209,10 +209,15 @@ async function main() {
     const outcome = typeof seam.outcomeStep === "function" ? seam.outcomeStep : null
     const sent = { lifecycle: { stage: "sent" }, engagement: { open_rate: 46.2, click_rate: 7.9 }, attributedResults: null }
     const delivered = { lifecycle: { stage: "delivered" }, engagement: { open_rate: 40 }, attributedResults: null }
-    check("B6 NEGATIVE (absent at base) — step 07 says where a result came from when no delivery receipt stands behind it (it read \"1 with results\" beside \"0 with a delivery receipt\")",
-      !!outcome && outcome([sent]).count === 1 && outcome([sent]).unit === "with results · its open rate and click rate, reported without a delivery receipt"
+    // WORDING MOVED (wave 159 round QZ final capture — the independent scorer: "its open rate and click rate" named two rates and
+    // showed neither number). The RULE stands — step 07 says a result came without a delivery receipt — and ONE piece now prints its
+    // values; several pieces still name the measures (a rate cannot be added up across pieces), which is the control below.
+    check("B6 NEGATIVE (absent at base) — step 07 says where a result came from when no delivery receipt stands behind it (it read \"1 with results\" beside \"0 with a delivery receipt\"), and one piece prints its measured values",
+      !!outcome && outcome([sent]).count === 1 && outcome([sent]).unit === "with results · open rate 46.2% · click rate 7.9% (no delivery receipt)"
         && outcome([delivered]).unit === "with results" && outcome([]).count === 0
-        && outcome([{ ...sent, engagement: { recipients: 18, delivered: 17, open_rate: 40 } }]).unit === "with results · its open rate, reported without a delivery receipt" && /count: outcome\.count, unit: outcome\.unit/.test(ccc), outcome ? outcome([sent]).unit : absent("outcomeStep"))
+        && outcome([{ ...sent, engagement: { recipients: 18, delivered: 17, open_rate: 40 } }]).unit === "with results · open rate 40% (no delivery receipt)" && /count: outcome\.count, unit: outcome\.unit/.test(ccc), outcome ? outcome([sent]).unit : absent("outcomeStep"))
+    check("B6 CONTROL — across two pieces the step names the measures and the missing receipt, never a summed rate",
+      !!outcome && outcome([sent, { ...sent }]).count === 2 && outcome([sent, { ...sent }]).unit === "with results · their open rate and click rate, reported without a delivery receipt", outcome ? outcome([sent, { ...sent }]).unit : absent("outcomeStep"))
     check("B6 NEGATIVE (red at base) — the footer no longer claims results count \"only from real receipts\"", !says(ccc, "Results count only from real receipts") && says(ccc, "Results count only measured outcomes on the record"))
   }
 

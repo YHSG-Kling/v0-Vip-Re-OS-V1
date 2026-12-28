@@ -488,7 +488,19 @@ export function buildFixtures(): Db {
   // improvement notes") beside the same note reading as praise under Call Behavior.
   ;[["objection_handling", "high", "You answered the rate objection with a number before asking what payment they are comfortable with. Ask first."], ["strength", "low", "Strong open on the Delgado call: you used their words for the house they want."], ["closing", "medium", "Two calls ended without a next step on the calendar. Close each call with a date."]].forEach(([type, priority, content], i) =>
     put("call_coaching_insights", { id: fx("fd", i + 1), brokerage_id: TENANT, agent_id: coachAgent, insight_type: type, priority, content, dismissed: false, created_at: iso(-1 - i) }))
-  ;[["Call Olivia Bennett — pre-approval expires in 9 days", "high", "follow_up"], ["Send the Morgans a recap of Tidewater Drive", "medium", "client_update"], ["Ask Hannah Kowalski for a review — closed 38 days ago", "low", "review_request"]].forEach(([title, priority, type], i) =>
+  // The people the suggestions name are THIS agent's contacts (wave 159 round QZ final capture — the scorer: "Call Olivia
+  // Bennett" and "Ask Hannah Kowalski" named people who are not among the agent's contacts on My Contacts, same persona and
+  // tenant). The pre-approved buyer and the past client are read from the contacts built above, so they stay in the book.
+  const coachBook = contacts.filter((c) => c.agent_id === coachAgent && c.user_id === null)
+  const preApproved = coachBook.find((c) => c.contact_type === "buyer" && c.lender_status === "pre_approved") ?? coachBook[0]
+  // the past client is the contact on one of this agent's CLOSED deals (the review asks someone the agent closed with)
+  const closedDeals = (db.transactions ?? []).filter((t) => t.agent_id === coachAgent && t.status === "closed" && t.actual_close_date)
+  const pastDeal = closedDeals.find((t) => t.contact_id !== preApproved?.id) ?? null
+  const pastClient = pastDeal ? coachBook.find((c) => c.id === pastDeal.contact_id) : undefined
+  const named = (c: Row | undefined) => (c ? `${c.first_name} ${c.last_name}` : "your client")
+  // the closing date is the deal's own (a "closed 38 days ago" sentence would not match the deal the contact closed)
+  const closedOn = pastDeal ? new Date(`${String(pastDeal.actual_close_date).slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : null
+  ;[[`Call ${named(preApproved)} — pre-approval expires in 9 days`, "high", "follow_up"], ["Send the Morgans a recap of Tidewater Drive", "medium", "client_update"], [`Ask ${named(pastClient)} for a review${closedOn ? ` — closed ${closedOn}` : ""}`, "low", "review_request"]].forEach(([title, priority, type], i) =>
     put("smart_assistant_suggestions", { id: fx("fd", 10 + i), brokerage_id: TENANT, agent_id: coachAgent, title, description: null, priority, suggestion_type: type, status: "pending", source_system: "preview_fixture", created_at: iso(-i) }))
   // ── the platform's feature catalogue: the keys app/ and lib/ gate on (mayUseFeature / checkFeatureAccess), each on for
   // every tier. Without a row the gate answers "Feature does not exist" and the Design Studio, newsletters, ads… refuse.
