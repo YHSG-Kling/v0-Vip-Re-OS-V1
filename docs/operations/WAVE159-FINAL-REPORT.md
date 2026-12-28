@@ -613,3 +613,273 @@ Engineering follow-ups found during integration and not changed in round Z: `req
 | PUBLIC RELEASE AUTHORIZED | NOT MET | The owner has not said go; Z25 OWNER-HELD. |
 
 **Go/no-go reading from the sources: NO-GO.** The call is the owner's.
+
+## 12. Round QZ: the owner's directives of 2026-12-15 and 2026-12-22
+
+**Written by the integrator on 2026-12-28.** It certifies nothing. The baseline is the round-Z certification: head
+`f9d0c7d25c9c9cd5e74334eb10c8813b143d93a8` (CODE GREEN row dated 2026-12-14, sheet commit `b29d89a14`). This section is part of
+the tree that the next CODE GREEN row names, so it cannot quote its own chain or CI result: read the owner sheet's CODE GREEN row.
+From the baseline to the final product commit `acbbb2d1f` the branch carries 601 commits (379 on the first-parent line). Unless a line says otherwise, a proof
+below is code-simulated: in-memory doors with counted provider stubs, no live database and no provider. The exceptions are the
+dated live-database reads and applies in Q5, and the screenshots in Q4, which are of the app run locally against a fixture backend.
+
+### Q1. How the round ran
+
+- **2026-12-15 to 2026-12-16, batch lanes (Opus, one worktree each):** QU0 (screen manifest, capture plans), QC1 (business
+  administration hub, seat billing), QS, QR (a listing's private terms and stored secrets on the service path), QM2 (team moves),
+  QK (seller prep booklet vs slide video), QA (delegated authority by domain, decision cards, the AI ISA under scoped grants), QL (the
+  arbiter's full turn, bounded learning, deal-desk intake), QQ (a team lead in their own teams' work), QD (P20 sourcing waterfall), QP
+  (platform tenant explorer with an audited support grant), QM1 (lead counts; conversion links an existing contact), QC2 (a website and
+  number options per brokerage, office, team and agent), QN (a compliance-written newsletter is sent only once a named seat takes it
+  over), QX (contextual creation through the one intent catalogue), QH (stuck reaction claims recover), QE (coaching, Academy
+  courses, persona portals), QV (Video and Marketing Studio), QT (template gallery), QB, QZMAP (the 36 round-QZ gates, 269 ledger
+  rows), QU (American English).
+- **Repair after the batch:** screen lanes FA–FK; independent code review in three Opus slices (A security and reach, B data and
+  loops, C interface), its P1s closed in `da15f3667` and its P2s by lanes FP1–FP3; CT (four contact types; sphere and referral
+  partner are tags), FL (including the owner's task to drop the unread Marketing Studio counters).
+- **SQL lanes:** the live-SQL lane (52 packets), SQ-ST (storage), SQ-RS, SQ-FL, SQ-R2, SQ-PI; each packet independently reviewed
+  before the integrator applied it (Q5).
+- **2026-12-16 to 2026-12-20:** every Opus lane stopped at the account's weekly usage limit; unfinished trees were snapshotted to
+  local refs, never discarded, and resumed after the reset.
+- **2026-12-21 to 2026-12-23, the 2026-12-22 continuation:** R1–R5, FX, SH, VT; RF, ID, CV and TW (referrals, household identity,
+  contact vocabulary, the bring-your-own telephone account); SP, SP2, FX-A/B/C, VR (sphere is a partner until a buy or sell; partner
+  promotions; vendor ratings from one rollup); LG, LG2, LG3 (ledger re-grades and the §12 gates); AL (arbiter feedback link,
+  classifier fence); AU (no machine seat may approve); MD–MD2f (likeness withdrawal, photo-presenter consent); MN–MN3 (team of record
+  on payouts); TR–TR6 (texts leave from the sending seat's line, voice drops); SC1d–SC3e (screens, home-value doors).
+- **2026-12-24 to 2026-12-25, screen passes 5 to 9:** lanes SA–SF, TA–TG, UA–UH, VA–VF, WA–WL, WK2 and WS, each scored afterwards
+  by independent scorers (Q4).
+- **2026-12-26, screen pass 10:** lanes XA–XG worked on the 16 plans that failed the first full capture (`67c31ec5a`,
+  `9ea5a9065`, `68b95b72c`). Lane XG found that each stored ad reading is the provider's trailing 30 days, taken every 6 hours, and
+  that every reader added the readings together, so spend and leads grew with every sync. Readers now take each campaign's newest
+  reading (`lib/kernel/ads.ts` `newestAdReadingPerCampaign`). The integrator fixed the same fault where ad readings fold into a
+  marketing asset's performance, and a monthly ROI window that dropped its last day (`fd5358844`). A live read on 2026-12-26 found no
+  stored ad reading, so no stored figure needed repair.
+- **2026-12-26 to 2026-12-27, screen pass 11 (lanes YA–YN, one worktree each, merged serially):**
+  - Owner answers of 2026-12-26 built:
+    - a compliance-gate deal moves its listing to under contract: YD `dd184a889`, YI `722891dbb`;
+    - title issues get a kind and a party, and the seller sees the ones about the seller or the property: YH `4f3d663a6`, YA `6c963ac6c`;
+    - Reject asks for a reason (YC `703c22c93`), and a rejected lead is closed on every live surface, with its queued work cancelled (YK `a6b018c43`).
+  - The kiosk keeps the full notice before Sign In (OI-P10-5); a shorter notice is for counsel.
+  - One approver list at every approval door, the owner's typed ruling of 2026-12-26 ("an agent can approve their video script") included: YF `f20569253`, YL `5429aa67d`, YM `f650896f0`, YN `c39ed9834`.
+    - Mailers and podcast episodes now wait for approval before they print or publish.
+    - The Campaign Center decides through the same rule.
+    - The integrator retired a second social Approve that checked only the tenant, and gated social Reject the same way (`d92bf8f5f`).
+  - A stale ad reading leaves the current totals (YE `426f54ad1`). Public visitor pages: YB `a55eb3161`. Vendor certificate upload for review and the voice-consent box: YG `8dbb634f5`.
+  - YJ (`9dc5917da`) found that a note written for the agent could reach the client. Such a note now never leaves the brokerage, and a portal message from a contact with no agent goes to the Lead Desk.
+  - Live database: m1600, a one-time backfill that marks a listing pending when its deal is under contract, was applied on 2026-12-27 with a BEFORE readback and an AFTER probe (ledger version `20261227171523`). m1599, a vendor's own availability, is written and NOT APPLIED (OI-P6-3).
+- **2026-12-28, screen pass 12 and the integrator:**
+  - Lanes AA–AD, then the integrator, fixed agent home, contacts, mobile contacts, the seller portal and the buyer portal's
+    properties (Q4).
+  - Owner ruling 30 ("a compliance officer role should have grants to the brokerages marketing studio", 2026-12-28) is
+    built in `7ec49878c`:
+    - in a multi-office brokerage the compliance officer sees and approves every office's marketing without an office
+      grant;
+    - spend and publication stay with the seats that may commit the brokerage's money;
+    - contact, deal and document corrections stay inside the office grant;
+    - register row OI-P12-1 records the ruling.
+  - m1601, a portal message thread read only by its contact and staff, was applied live (Q6). The seller home now reads its
+    message preview through the gated reader (`c22c88d38`).
+  - The seat-gate census records the gate on the video-script approval door (`ab7b27fbe`).
+- **Owner rulings 1 to 29** (2026-12-22 to 2026-12-24) are recorded with their wording in the owner register and were applied
+  without re-asking. Twilio: agents and teams may connect their own accounts through the one telephone provider system.
+- **No new manager key** (the 13 stand), no second kernel, studio, lead system, telephone engine, consent system, notification or
+  task system. The app import graph stays under its 5,300-module cap (`b440b018e`, `c65d62f31` folded modules into survivors).
+
+### Q2. Completed, changed and still open
+
+- **Changed by the owner this round, and changed in code to match:**
+  - Referrals: a referral is a Lead unless the referrer is in the receiving agent's book; a referral from the agent's own active
+    partner (a sphere partner included) is that agent's direct book, a Contact assigned to that agent at once (ruling 23).
+  - Contact vocabulary: four contact types; Lifetime is a contact type; sphere of influence is a partner kind until the person buys or
+    sells with us (m1591); a lead who fills out a form becomes a contact.
+  - Agent-to-agent referral fees: licensed agents only, on a closed deal, under an executed agreement (ruling 22,
+    `709dbe36a`, `f1f8856cd`).
+  - Texting: an automated reply leaves from the agent's own line, a human-pressed send from the presser's line, and a text to an
+    inactive agent's contact is refused (ruling 25).
+  - Consent: an agent may withdraw their own photo-presenter consent (ruling 24, m1597); voice drops join the AI ISA's standing
+    grant, `ai_call` stays out (ruling 27); consent is required for both (ruling 28); re-consent re-enables older avatars for new use
+    only (ruling 29).
+  - Exports: team leads export their own teams' numbers only (ruling 26).
+  - 2026-12-26 answers (OI-P10-1, P10-2, P10-4, P10-5):
+    - a compliance-gate deal puts its listing under contract;
+    - title issues are recorded so the seller sees their own;
+    - rejecting a lead asks for a reason;
+    - the kiosk keeps the full notice before Sign In.
+  - The owner delegated the remaining questions to the integrator's real-estate judgement. Each ruling made under that delegation is marked as one in the register; OI-P11-1 is one of them (2026-12-27). A program approved once runs without a per-piece wait: farm mail, the listing-lifecycle mailer, appointment-prep mail, the AI ISA mailer, and a newsletter scheduled from an approved template. Each of those stays opt-in and passes the compliance, suppression and consent checks. A piece a person writes still waits for approval.
+- **Completed in code:** the acceptance ledger's PASS rows (173: 171 PASS—CODE, 1 PASS—RENDERED, 1 PASS—LIVE READ). The §12 rows the directive added, bound to the map
+  as G159-D01..D13: telephone ownership and location, direct-book referral, a general referral, communication permission and the
+  ownership-conflict rows are PASS—CODE or PARTIAL; provider sandbox (D10) and resumable capture (D11) are NOT RUN.
+- **Still open** (ledger counts on this tree, 295 rows: PARTIAL 85, OWNER-HELD 14, NOT RUN 6, NOT PROVEN 7, FAIL 7, and 3 waiting on the certifying run): G159-12 and G159-QZ01 (visual, Q4); G159-R2, N28, Z23 and QZ28
+  (live security, Q5); G159-R4, N29 (no preview); G159-D10 (no provider sandbox run); G159-D17..D22, D25, D26 (not proven).
+- **Open engineering defects found on 2026-12-28.** A read-only whole-OS assessment (all 71 maturity capabilities, five
+  slices) found them after the candidate's code was settled. None is a regression of this round; each is first in the successor
+  queue, not fixed here, so that certification is not reopened. The integrator read each in the code:
+  - The home-value no-comparables fallback uses a fixed $200 per square foot and tells the homeowner it is "a regional average
+    price per square foot" (`app/actions/home-value.ts:1220`, `:1230`); no regional figure is read.
+  - X/Twitter publishing drops attached media and still reports success (`lib/social/publisher.ts:262-277`).
+  - The Google Ads connector creates the budget and campaign, ignores the ad group and ad, and reports success
+    (`lib/ads/connectors/google.ts:66-79`).
+  - The emailed approved CDA carries the disbursement lines but no link to the signed PDF (`app/actions/cda-portal.ts:2016-2025`;
+    the portal path carries it).
+  - About 40 established capabilities have no row in the maturity document (FormWizard and e-sign, AI ISA telephony, subscription
+    and seats, social publishing and paid ads among them), so its grades and punch list cannot see them.
+
+### Q3. Direct-referral end-to-end evidence
+
+The §12 rows G159-D02..D07, all driven through the product doors, code-simulated:
+
+- **Direct book (D02, PASS—CODE).** `test:referred-person` RR-01..RR-03: a current customer, a Lifetime Customer and a sphere
+  contact each refer a new person. The person lands as a CONTACT assigned to the referrer's own active agent at intake, the referral
+  is linked (referrer, referred contact, the referrer's agent credited) and enrichment is queued through the canonical engine. No Lead
+  Desk, no round robin, no consent is created. RR-X1: two concurrent identical intakes leave one contact and one referral.
+  ID-R1: the agent's own partner asking for ANOTHER agent is not the book, and another tenant's partner never is. The regression
+  control shows the old path made the same person a brokerage lead.
+- **An existing open lead (D03, PARTIAL).** RR-04, D1, D4: the identity-confirmed lead is promoted onto the new contact, linked and
+  made inactive, both phones carried. The household member who shares the phone keeps an open lead. A resubmission, or the same
+  referral from the AI, is idempotent. A converted lead and another tenant's lead are never promoted.
+- **Other referrals (D04, PARTIAL).** RR-05, L1, D1, D6, RR-07: a referrer known only by name gives a brokerage Lead with the name
+  recorded and nothing fabricated. A referred lead who texts or emails the agent becomes a contact through the provider router. An
+  outside-agent paid referral with no executed agreement is held.
+- **Commission (D07, PARTIAL).** `test:agreement-governance` §E: an inside fee with no executed agreement holds; with one on record
+  it still holds, by name, until the referring agent's license is verified.
+- **Communication permission (D08).** Neither inbound door writes `contacts.tcpa_consent = true` any more; each records an
+  inquiry-scoped row (`test:one-door-consent` ID-C1..ID-C5).
+- **Household identity (D09).** One verdict on every intake path (lane ID, `1737a8a5f`): a corroborated alternate e-mail is kept, a
+  household member who shares a phone or e-mail stays a separate person, an ambiguous match is linked as a candidate and nothing is
+  merged.
+- **Not yet proven:** no live-database run of the referral path, rolled back or otherwise, is recorded in this round.
+
+### Q4. Independent visual judgement (QZ01)
+
+- **How it was measured.**
+  - The running app was started locally, from a clean worktree of the commit named, against the fixture backend
+    (`scripts/preview/fixture-server.ts`), with the clock pinned to 2026-12-27 15:00 UTC.
+  - `scripts/preview/capture.ts` captured 62 plans (every role, state and width the plan names, 360 to 1440 px). Each
+    capture also records a keyboard walk: the focus stops reached, a visible focus ring, any focus trap, and sideways scroll.
+  - A fresh independent scorer graded each plan against one fixed brief. It saw only the screenshots and that walk, never
+    the code or an earlier score. There are five dimensions; the bar is 22 of 25 with none below 4.
+  - These are screenshots of a local run against fixtures: not a preview deployment and not live data.
+- **The loop.** Screen passes 5 to 12 ran from 2026-12-24 to 2026-12-28 (lanes SA–SF, TA–TG, UA–UH, VA–VF, WA–WL,
+  XA–XG, YA–YN, AA–AD). Each pass fixed the plans that failed, recaptured them and had them scored again by a new scorer.
+  - Pass 12 (lanes AA–AD, then the integrator) fixed agent home, contacts, mobile contacts, the seller portal and the
+    buyer portal's properties. On the buyer page, the banner had said "3 homes matched to your saved searches" over cards
+    that are the buyer's saved homes. An over-budget chip measured a Port Wren home against another town's $640k search.
+    The buttons on cards in the same row sat at different heights.
+- **The final capture.**
+  - All 62 plans were recaptured at `a41f36729293423bf89c4473e2bec44a7ced8b70` on 2026-12-28. Each was compared pixel by pixel with the capture its
+    latest score was given on.
+  - 52 are unchanged, so their scores stand. 10 changed and were scored again by fresh scorers: 8 pass (agent home 22,
+    the owner and team-lead Command Centers 22 each, contacts 23, mobile contacts 24, user settings 23, the studio editor's
+    conflict and restore dialogs 23 each).
+  - Two fell one point short at 21. The studio's results tile named "its open rate and click rate" and showed neither
+    number; it now prints them for a single piece. On coaching, the "Goal Coaching (AI off)" tab label spilled out of its
+    cell at 360 px, and the preview data's suggestions named two people who are not this agent's contacts. The label now
+    wraps, and the suggestions name a pre-approved buyer and a closed-deal client from the agent's own book.
+  - Both were fixed in `acbbb2d1f`, recaptured on that commit, and scored again by a new scorer: coaching 22, the studio 22.
+    Nothing else renders those two components or reads the changed preview rows (the capture's backend log shows only the
+    coaching page reading them), so the other 60 captures stand for this commit.
+- **Result: 57 of 62 plans reach the bar; 5 do not.** The five are the public visitor pages that show the consent
+  text still marked "COUNSEL REVIEW REQUIRED — DRAFT":
+  - open-house sign-in, 20;
+  - the agent's public page, 20;
+  - the public lead form, 20;
+  - the public listing page and its old address, 18 each.
+
+  Each scored 3 for substance because a visitor reads the draft label, and the listing pages also scored 3 for correctness.
+  The scorer's own fix needs the owner's or counsel's sign-off on that wording: remove the label, and drop the repeated
+  phone-number and opt-out sentences. The text is not edited here, so G159-12 and G159-QZ01 stay FAIL and finding
+  QZ01-SCREENS stays OPEN under G159-14.
+- **Not evidenced:** no automated accessibility scan (axe or similar) was run, and no person tested with a keyboard.
+  Also, a score is one scorer's reading: a different scorer may grade the same capture a point higher or lower.
+
+### Q5. Manager accountability and adaptive capability
+
+- **Accountability:** every round-QZ proof names an accountable manager (`346bd5e19`, `87ed5f868`, `c128d10fe`, `9f6e5ca3b`),
+  held by `test:manager-ownership-matrix` (123 checks on 2026-12-25) and regenerated in `docs/architecture/MANAGER-DOMAIN-LOOP-CENSUS.md`.
+- **Full Arbiter turn (G159-QZ15, PASS—CODE):** `test:wave159-ql`, 98 checks, red at base 37 of 69. In one full turn through the
+  product doors, differing outcomes lead to different next plans, with evidence rows, receipts, bounded learning and negative
+  controls.
+- **Adaptive loops (retrospective maturity, lane AL):** the follow-up arbiter is graded M4, on driven code-simulated evidence only
+  (`test:wave159-al` §RA03). Other people's outcomes move the brokerage's weights in capped weekly steps, and a person with no record
+  of their own is moved by them. A person whose own record disagrees keeps their play, and the conflict is recorded. That person's
+  own outcomes then move their next decision while the tenant's weights are held still (the negative control). The defect fixed on
+  the way: every movement row had been stamped "watch", so no outcome could ever credit an outward play. Movement intelligence,
+  readiness, buyer handoff, campaign follow-ons and portal questions moved M2 → M3 in the same lane. No live outcome data exists, so
+  no grade rests on real traffic.
+- **Self-healing:** stuck reaction claims are recovered, and a failing reaper is on the record (lane QH, 13 of 13 managers in the
+  net).
+- **Fail closed (2026-12-25, `500f78205`):** an unreadable outcome record had scored as "no decisions yet", which reads as trusted.
+  The idle-hands gate would then hand unasked work to a manager whose rejection record it could not read: on the old code a refused
+  read inserted a seasonal campaign sequence. It now pauses every gated manager's unasked work and logs why
+  (`test:outcome-learning`, 3 new checks red at base).
+
+### Q6. Live database and provider proof levels
+
+- **Live database** (project `hrvaqgvukzxfskkcrwbt`, demo data, under the owner's §10 authorization of 2026-12-15):
+  - Read on 2026-12-28 at 14:47 UTC: 1,086 migrations recorded, the latest `20261228132430` m1601.
+  - Packets applied this round, each with a BEFORE readback, an AFTER probe and its dated register row (72 rows in
+    `WAVE159-OWNER-RULING-MATRIX.md`):
+    - 2026-12-16: rows 1–52, then m1565, m1472, m1369 Part 1, m1570–m1572, m1580–m1585, m739, m771, m1573 and m1586–m1589;
+    - 2026-12-22: m1591;
+    - 2026-12-23: m1595 and m1597;
+    - 2026-12-27: m1600 (a listing is pending when its deal is under contract);
+    - 2026-12-28: m1601. A portal message thread is now read only by its own contact and by tenant staff; staff alone
+      update and delete messages; anon writes are revoked. Before the apply it was proved in a rolled-back two-tenant live
+      block (35 of 35 checks pass) and reviewed independently, with no blockers. After the apply it was read back live:
+      the four policies, the grants and row security. Ledger version `20261228132430`.
+  - Still open after m1601 (register EN-26, engineering):
+    - `is_self_contact()` compares a contact's own two ids and ignores its argument. It matches no row today, but it
+      would match every row for a seat whose linked contact had equal ids. It sits in four tables' insert policies and
+      one document read.
+    - The vendor portal's message insert omits the contact and the agent, so it always fails with a not-null error. It
+      would also write into the client's own thread.
+  - The final two-tenant, two-office probe (final2, 2026-12-16, rolled back): 1,475 of 1,479 gating checks pass, 0 allowed where
+    they must be refused, 0 refused where they must be allowed, 4 inconclusive. N28, Z23 and QZ28 stay FAIL until those 4 are
+    resolved.
+  - Not applied, as of 2026-12-28 (eight file headers say NOT APPLIED, plus m1369 Part 2):
+    - m1353: counsel approval is missing.
+    - m1369 Part 2, m1500, m1510 and m795: owner decisions.
+    - m1590: held deliberately, because the code works against the live CHECK without it.
+    - m1596: the database would still accept a machine seat's support-grant approval, although the app doors already refuse one.
+    - m1598: written to apply after merge and deploy.
+    - m1599, a vendor's own availability: an owner decision (OI-P6-3).
+- **Providers:** every provider path is code-simulated: counted doubles and injected transports. No official sandbox or test-mode
+  run is recorded (G159-D10 NOT RUN). Twilio Connect reads not set up in words because `TWILIO_CONNECT_APP_SID` is unset. No paid
+  call, post, send, outreach or ad spend happened in this round.
+
+### Q7. Costs and licences
+
+- Provider spend: zero.
+- Model and credit use was not re-read for this section. The round ran on Opus lanes, with Sonnet for the independent scorers and
+  for part of the review. The weekly usage limit stopped the lanes once, from 2026-12-16 to 2026-12-20.
+- Licences the round makes necessary (none recorded): a Twilio Connect application and A2P registration for each sending business;
+  D-ID, ElevenLabs and Simli production keys; Remotion Lambda; the print vendor; ad accounts; music licensing; a sending domain.
+
+### Q8. Remaining owner actions, in order
+
+1. The owner register (`WAVE159-OWNER-ITEMS.md`): 34 OPEN decisions, each with the default the code holds today. They
+   include the ISA and phone naming (OI-P9-1), the recording-notice sentence for counsel (OI-P9-2), the Confidence row (OI-P7-5,
+   restored to its held default), and Manager trust in narrower views (OI-P9-9).
+2. SQL:
+   - Decide the `is_self_contact()` repair and the vendor-portal message insert (EN-26).
+   - Approve or decline m1500, m1510 and m795.
+   - Counsel approval for m1353.
+   - m1596 under the §10 rule: an independent review, a BEFORE readback, a rolled-back two-tenant proof, then the apply.
+   - m1598 after merge and deploy; m1590 and m1369 Part 2 when you decide.
+   - Resolve the 4 inconclusive N28 rows.
+3. Counsel: the consent boxes, the on-camera and voice-consent text, and the recording notice.
+4. Providers and licences (Q7). Then one sandbox run per provider that offers a test mode (G159-D10).
+5. Authorize an isolated exact-commit preview and one end-to-end run (G159-R4, N29), then the release decision in your own words.
+
+### Q9. Five-state go/no-go
+
+| State | Status | Evidence |
+|---|---|---|
+| CODE GREEN | NOT MET when this section was committed | This section is part of the tree that the next CODE GREEN row certifies, so it cannot name its own result. Read the owner sheet's CODE GREEN row. The last certified head is `f9d0c7d25` (2026-12-14). |
+| SECURITY READBACK GREEN | NOT MET | 1,475 of 1,479 gating checks pass (final2, 2026-12-16), with 4 inconclusive; packets held (Q6); G159-R2 FAIL. |
+| LEGAL/LICENSING READY | NOT MET | No counsel sign-off of any exact version; no provider licence recorded; m1353 held for counsel. |
+| PREVIEW LIVE VERIFIED | NOT MET | No deployment. Q4's captures are of the app run locally against fixtures, not a preview. |
+| PUBLIC RELEASE AUTHORIZED | NOT MET | You have not said go. |
+
+**Go/no-go reading from the sources: NO-GO.** The decision is yours. Wave 159 stops here. The successor work you ordered on
+2026-12-28 starts only after this tree is certified, on a base pinned to the certified commit.
