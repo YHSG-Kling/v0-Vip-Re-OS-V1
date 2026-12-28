@@ -299,7 +299,9 @@ const CAPS: Cap[] = [
   // PIN MOVED (round QZ pass 11, lane YL): approval-authority.ts's two definitions, followed to their lines — decideMarketingApproval
   // :486 → :769 and requirePublishApprover :360 → :377 (already :695 and :376 at f20569253; lane YL's one-decision text and the
   // who-decides sentence moved them further). Same tokens, file and roles. --write was not run (report 159YL, CROSS-LANE).
-    ev: [["lib/kernel/approval-authority.ts", 769, "decideMarketingApproval", "d"], ["lib/documents/artifact-producer.ts", 177, "decideMarketingApproval", "c"], ["lib/kernel/approval-authority.ts", 377, "requirePublishApprover", "d"], ["lib/ads/ctv-campaign.ts", 922, "requirePublishApprover", "c"]],
+  // PIN MOVED (round QZ pass 12, lane AA): decideMarketingApproval :769 → :822 (lane AA's decideVideoScriptApproval — the video
+  // script's one decision — sits above it). Same token, file and role. --write was not run (report 159AA, CROSS-LANE).
+    ev: [["lib/kernel/approval-authority.ts", 822, "decideMarketingApproval", "d"], ["lib/documents/artifact-producer.ts", 177, "decideMarketingApproval", "c"], ["lib/kernel/approval-authority.ts", 377, "requirePublishApprover", "d"], ["lib/ads/ctv-campaign.ts", 922, "requirePublishApprover", "c"]],
     note: "Authority is deterministic and complete at M2 (a privileged approval is not an intelligence deficit, §11.2)." },
   { id: "capability_audit", wave: 146, band: "146–149", req: "A capability audit: every capability has an owner, a door, a reader and recovery coverage (no ghost features).",
     src: SRC_146, keys: ["md:ui_capability_surface", "md:capability_closure", "md:reaper_net", "md:os_coverage_ledger"], covers: ["r146_capability_audit"],
@@ -473,7 +475,9 @@ const CAPS: Cap[] = [
   // :1197 at f20569253); same token, file and role. --write was not run (report 159YL, CROSS-LANE).
     // PIN MOVED (round QZ pass 11, lane YN): the same definition :1197 → :1200 (lane YN's blog pending tombstone); same token, file
     // and role.
-    ev: [["lib/marketing/content-catalog.ts", 1200, "readContentCatalog", "d"], ["app/api/marketing/content-command/route.ts", 89, "readContentCatalog", "c"], ["lib/direct-mail/piece-type.ts", 284, "routeMailFormat", "d"], ["app/actions/reputation-kernel.ts", 376, "routeMailFormat", "c"]],
+    // PIN MOVED (round QZ pass 12, lane AA): the same definition :1200 → :1210 (lane AA's CatalogPieceDecision type, the per-seat
+    // decision a waiting row carries); same token, file and role. --write was not run (report 159AA, CROSS-LANE).
+    ev: [["lib/marketing/content-catalog.ts", 1210, "readContentCatalog", "d"], ["app/api/marketing/content-command/route.ts", 89, "readContentCatalog", "c"], ["lib/direct-mail/piece-type.ts", 284, "routeMailFormat", "d"], ["app/actions/reputation-kernel.ts", 376, "routeMailFormat", "c"]],
     note: "Catalog plumbing; deterministic." },
   { id: "courses_points", wave: 155, band: "154–155", req: "Courses and points: a meaningful course completion (a passing quiz) awards points once, replay-safe.",
     src: SRC_148_155(155), keys: ["md:course_completion_contract", "md:lifecycle_gamification", "md:academy_learning"], covers: ["r155_courses_points"],

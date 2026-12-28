@@ -198,7 +198,9 @@ async function main() {
       /* PIN MOVED (round QZ pass 11, lane YA): the story also tells storyFacts whether it already shows the viewer's next step (the
          piece is in their approval queue — the same test as "you decide it there"), so the sentence does not also say "next step"
          is missing; wave159-ya drives that */
-      /const facts = selected \? storyFacts\(selected, budget, selected\.lifecycle\.stage === "awaiting_approval" && !!queueIds\?\.has\(selected\.sourceId\)\) : null/.test(ccc) && /\{facts\.madeBy \? <><dt/.test(story) && /\{facts\.topic \? <><dt/.test(story)
+      /* PIN MOVED (round QZ pass 12, lane AA): that test is now the story's own line (storyDecision) saying the viewer decides the
+         piece — the same answer as the card's count; the rule held is unchanged */
+      /const facts = selected \? storyFacts\(selected, budget, !!said && said\.kind !== "elsewhere"\) : null/.test(ccc) && /\{facts\.madeBy \? <><dt/.test(story) && /\{facts\.topic \? <><dt/.test(story)
         && /\{facts\.chain \? <><dt className="text-muted-foreground">Path<\/dt><dd data-testid="ccc-chain">/.test(story) && /\{facts\.purpose \? <><dt className="text-muted-foreground">Purpose<\/dt><dd data-testid="ccc-campaign-purpose">/.test(story)
         && /data-ccc-not-recorded="">\{facts\.notRecorded\}/.test(story) && /\{selected\.arbiterChoice \? \(\s*<div[^>]*data-testid="ccc-arbiter-choice"/.test(story))
   }
@@ -224,8 +226,15 @@ async function main() {
     // unless its words carry a hard fair-housing finding; any other writer refused with the library's sentence, which moved there).
     // The rule held is unchanged: the door enforces exactly what elsewhereDecider says (test:wave159-yf drives the door).
     const kernelSrc = code("lib/kernel/approval-authority.ts")
+    // PIN MOVED (round QZ pass 12, lane AA — the Studio's card now counts a script by the door's own answer): the door's reach rule,
+    // role gate and writer rule moved, unchanged and in the same order, into ONE kernel function the door and the catalog both ask
+    // (lib/kernel/approval-authority.ts decideVideoScriptApproval); the door throws its refusal. The rule held is unchanged: the
+    // door admits the roster with reach, an agent for its OWN script only, and asks the one writer rule — read in that function now.
+    const scriptRule = kernelSrc.slice(kernelSrc.indexOf("export async function decideVideoScriptApproval"), kernelSrc.indexOf("export function approvalsPageListsPiece"))
     check("C1 POSITIVE CONTROL the door the sentence names enforces what it says: updateScriptApprovalStatus admits the tenant-admin roster (an agent no, a team lead, broker or compliance officer yes) with reach over the writer, an agent for its OWN script only, and asks the one writer rule; and the approval queue lists no video script from its own table (its one read of it is its approve writer) — a script reaches the queue only as a legacy approval_items row, which the card counts as the viewer's",
-      /if \(!isAdminOrBroker\(\{ user_type: callerType \}\)\) \{\s*if \(reach\.basis !== "own work"\) throw/.test(fnBody) && /assertOverseesAgentWork\(/.test(fnBody) && /scriptSelfApprovalVerdict\(/.test(fnBody)
+      /authority\.decideVideoScriptApproval\(supabase, \{/.test(fnBody) && /if \(!decided\.ok\) throw new Error\(decided\.reason\)/.test(fnBody)
+        && /if \(!isAdminOrBroker\(\{ user_type: userType \}\) && reach\.basis !== "own work"\) return \{ ok: false, reason: SCRIPT_ROLE_GATE_REFUSAL \}/.test(scriptRule) && /assertOverseesAgentWork\(/.test(scriptRule) && /scriptSelfApprovalVerdict\(/.test(scriptRule)
+        && /const SCRIPT_ROLE_GATE_REFUSAL = "Only brokers and admins can change a script's approval status"/.test(kernelSrc)
         && /You wrote this script, so someone else must approve it/.test(kernelSrc) && /if \(agentSeat && !flagged\) return \{ self: true, allowed: true/.test(kernelSrc)
         && !!seats && seats.agent === false && seats.team_lead === true && seats.broker === true && seats.compliance_officer === true
         && scriptsListed.writer === 1 && scriptsListed.elsewhere === 0 && /id: `vsn:\$\{/.test(q), { seats, R: R?.__err, body: fnBody.length, scriptsListed })
@@ -243,9 +252,15 @@ async function main() {
     check("C4 NEGATIVE (absent at base) — with nothing of the viewer's waiting, the card still names whose the waiting piece is; a piece whose door this screen cannot read is \"with its approver\", never an invented rule",
       !!line && !!decider && line(1, 0, [{ title: "Three costs first-time buyers forget", decider: scriptDecider }]) === `Nothing is waiting on your decision. “Three costs first-time buyers forget” ${scriptDecider}.`
         && decider({ sourceType: "newsletter_campaigns" }) === null && line(1, 0, [{ title: "Q", decider: null }]) === "Nothing is waiting on your decision. “Q” is with its approver.")
+    // PIN MOVED (round QZ pass 12, lane AA): the list handed in is approvalTally's — a piece that carries its door's decision is
+    // the viewer's or someone else's by that decision (test:wave159-aa); for a piece without one the rule held here is unchanged and
+    // is now DRIVEN: exactly the awaiting pieces the queue does NOT hold, each with elsewhereDecider, and nothing until it is read.
+    const tallyOf = fn(seam, "approvalTally")
+    const undecided = (id: string, sourceType = "newsletter_campaigns") => ({ title: id, sourceType, sourceId: id, lifecycle: { stage: "awaiting_approval" } })
+    const t5 = tallyOf ? tallyOf([undecided("a"), undecided("b", "video_scripts_library"), { ...undecided("c"), lifecycle: { stage: "draft" } }], new Set(["a"])) : null
     check("C5 NEGATIVE (red at base) — the card hands in exactly the awaiting pieces the viewer's queue does NOT hold, and only once the queue was read",
-      /const elsewhere = queueIds \? shown\.filter\(\(r\) => r\.lifecycle\.stage === "awaiting_approval" && !queueIds\.has\(r\.sourceId\)\)\.map\(\(r\) => \(\{ title: r\.title, decider: elsewhereDecider\(r\) \}\)\) : undefined/.test(ccc)
-        && /decisionsEmptyLine\(awaitingShown, queueIds === undefined \? null : yoursShown, elsewhere\)/.test(ccc))
+      !!t5 && JSON.stringify(t5.elsewhere) === JSON.stringify([{ title: "b", decider: decider ? decider({ sourceType: "video_scripts_library" }) : "?" }]) && tallyOf([undecided("a")], undefined).elsewhere.length === 0 && tallyOf([undecided("a")], undefined).yours === null
+        && /const tally = approvalTally\(shown, queueIds\)/.test(ccc) && /decisionsEmptyLine\(awaitingShown, tally\.yours, tally\.elsewhere, tally\.where\)/.test(ccc), t5 ?? absent("approvalTally"))
     const rule = typeof seam.APPROVAL_RULE_LINE === "string" ? seam.APPROVAL_RULE_LINE : ""
     // PIN MOVED (round QZ pass 11, lane YF — the owner: "an agent can approve their video script"): the video-script exception now
     // says what that door enforces — the video library, and someone over the agent only for a fair-housing problem. Rule held: the
@@ -273,9 +288,19 @@ async function main() {
     check("C8 POSITIVE CONTROL (absent at base) the Catalog's list of queue-decided sources IS the catalog's own arm (the one whose Approve writes approve_queue, decided by the one function)",
       armSources.length > 0 && mirror === armSources && !catalog.includes(panelReason) && /offerPieceDecision\(CATALOG_PIECE_KIND\[row\.sourceType\], piece, add, blocked, \{ approve: "Approve", approveWriter: "approve_queue"/.test(catalog), { armSources, mirror })
     const story = ccc.slice(ccc.indexOf('aria-labelledby="ccc-detail"'), ccc.indexOf("{canLink ? ("))
-    check("C9 NEGATIVE (red at base) — the story lists storyBlocked (not every refusal), says \"you decide it there\" for a queue piece, and names who decides a piece the queue does not hold",
-      /storyBlocked\(selected, queueIds \?\? null\)\.map/.test(story) && !/selected\.blocked\.map/.test(story) && /It is in your approval queue — you decide it there\./.test(story)
-        && /data-ccc-story-elsewhere="">This piece \{elsewhereDecider\(selected\)\}\./.test(story))
+    // PIN MOVED (round QZ pass 12, lane AA — the brief: "It is in your approval queue — you decide it there" sat above the panel's
+    // own working Approve and Reject). The story's line is storyDecision's (one decision with the card); for a piece without a door
+    // decision the rule held here is unchanged and now DRIVEN: a queue piece says the viewer decides it in Approvals (and "here or in
+    // Approvals" only when this panel offers its Approve), with the card's link; a piece the queue does not hold names who decides it.
+    const sayOf = fn(seam, "storyDecision")
+    const waiting = (over: Record<string, unknown> = {}) => ({ title: "n1", sourceType: "newsletter_campaigns", sourceId: "n1", lifecycle: { stage: "awaiting_approval" }, actions: [], ...over })
+    const inQueue = sayOf ? sayOf(waiting(), new Set(["n1"])) : null, offeredHere = sayOf ? sayOf(waiting({ actions: [{ kind: "approve" }] }), new Set(["n1"])) : null
+    const notHeld = sayOf ? sayOf(waiting({ sourceType: "video_scripts_library" }), new Set()) : null
+    check("C9 NEGATIVE (red at base) — the story lists storyBlocked (not every refusal), says where the viewer decides a queue piece, and names who decides a piece the queue does not hold",
+      /storyBlocked\(selected, queueIds \?\? null\)\.map/.test(story) && !/selected\.blocked\.map/.test(story) && /const said = selected \? storyDecision\(selected, queueIds \?\? null\) : null/.test(ccc)
+        && /data-ccc-story-queue=""[^>]*>\s*\{said\.text\}/.test(story) && /data-ccc-story-elsewhere="">\{said\.text\}/.test(story)
+        && inQueue?.text === "You decide this in Approvals." && inQueue?.link?.href === "/approvals" && offeredHere?.text === "You can decide this here or in Approvals." && offeredHere?.link?.href === "/approvals"
+        && notHeld?.kind === "elsewhere" && notHeld?.text === `This piece ${decider ? decider({ sourceType: "video_scripts_library" }) : "?"}.` && sayOf(waiting(), null) === null, { inQueue, offeredHere, notHeld })
   }
 
   // ═══ D. THE RAIL ═══════════════════════════════════════════════════════════════════════════════════════════════════════════

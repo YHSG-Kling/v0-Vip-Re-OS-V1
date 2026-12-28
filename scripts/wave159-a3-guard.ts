@@ -808,12 +808,17 @@ async function sectionCanaryCampaigns() {
   negative("C5-4", "a send at the version BEFORE the approval (stale) is refused — ZERO hand-offs", said(r) && hits("sendCampaignNow") === 0, r)
   canaryWorld(); as(U.COA)
   r = await approve(EC.A1_AGENT)
-  negative("C5-5", "the officer granted office 2 approving an OFFICE-1 agent's campaign is refused (checked against the record and the CURRENT grant) — still pending, ZERO writes",
-    said(r) && erow(EC.A1_AGENT).approval_status === "pending" && writes("email_campaigns") === 0, r)
+  // RULE MOVED BY THE OWNER (2026-12-28: "a compliance officer role should have grants to the brokerages marketing studio"). C5-5
+  // and C5-6 refused the officer outside (and after the revocation of) their office grant. A campaign is the brokerage's marketing,
+  // which the ROLE now holds (lib/auth/agent-work-oversight.ts placeInGrant, COMPLIANCE_MARKETING_ACTS): the grant no longer narrows
+  // a campaign approval, and revoking it no longer stops one — changing the seat's role does. C5-7 (tenant B) and C5-8 (a copy
+  // rewrite) below stay refused, and the version and audit rules of C5-1..C5-4 are unchanged.
+  check("C5-5 (owner, 2026-12-28): the officer granted office 2 APPROVES an OFFICE-1 agent's campaign — the brokerage's marketing is the role's: pending → approved, ONE audit claim compliance.campaign.approve",
+    r?.success === true && erow(EC.A1_AGENT).approval_status === "approved" && ledgered("compliance.campaign.approve") === 1, { r, row: erow(EC.A1_AGENT) })
   canaryWorld({ coaGrantRevoked: true }); as(U.COA)
   r = await approve(EC.A2)
-  negative("C5-6", "G159-02 REVOKED STAFF GRANT — the same officer after the office-2 grant was revoked is refused — still pending, ZERO writes",
-    said(r) && erow(EC.A2).approval_status === "pending" && writes("email_campaigns") === 0, r)
+  check("C5-6 (owner, 2026-12-28): G159-02 REVOKED STAFF GRANT — the same officer after the office-2 grant was revoked still approves a campaign: the authority is the role's, not the grant's; ONE audit claim",
+    r?.success === true && erow(EC.A2).approval_status === "approved" && ledgered("compliance.campaign.approve") === 1, { r, row: erow(EC.A2) })
   canaryWorld(); as(U.COA)
   r = await approve(ECB)
   check("C5-7 NEGATIVE (both trees — measured at base too): tenant A's officer approving TENANT B's campaign by its id is refused — still pending, ZERO writes",

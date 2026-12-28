@@ -770,7 +770,12 @@ async function sectionComplianceSend() {
     r?.success === true && hits("publishCommunityVideo") === 1 && hits("withActionLedger") === 1 && ledgerActions()[0] === "compliance.campaign.send", { r, ledger: ledgerActions() })
   reset(); as(U.COA)
   r = await quiet(() => ta.publishCommunityVideoAction({ videoProjectId: VID.A2, topicId: "topic-fixture", expectedVersion: VID_V.A2, reason: "Reviewed" }))
-  negative("OC4-2", "the compliance officer (office-1 grant) sending an OFFICE-2 agent's video is refused — ZERO publishes", r?.success !== true && hits("publishCommunityVideo") === 0, { r })
+  // RULE MOVED BY THE OWNER (2026-12-28: "a compliance officer role should have grants to the brokerages marketing studio"). OC4-2
+  // refused this send because the officer's grant names office 1 only. A Studio video is the brokerage's marketing, which the role
+  // now holds (lib/auth/agent-work-oversight.ts placeInGrant, COMPLIANCE_MARKETING_ACTS); it is still the one audited compliance
+  // write, still confirmed against the version shown — OC4-3 below proves a stale version is still refused.
+  check("OC4-2 (owner, 2026-12-28): the compliance officer (office-1 grant) SENDS an OFFICE-2 agent's video — the brokerage's marketing is the role's: ONE publish inside ONE audited compliance write (compliance.campaign.send)",
+    r?.success === true && hits("publishCommunityVideo") === 1 && hits("withActionLedger") === 1 && ledgerActions()[0] === "compliance.campaign.send", { r, ledger: ledgerActions() })
   reset(); as(U.COA)
   r = await quiet(() => ta.publishCommunityVideoAction({ videoProjectId: VID.A1, topicId: "topic-fixture", expectedVersion: "2025-12-31T00:00:00.000Z", reason: "Reviewed" }))
   negative("OC4-3", "the compliance officer sending against a STALE version (the video changed since it was shown) is refused — ZERO publishes", r?.success !== true && hits("publishCommunityVideo") === 0, { r })
@@ -951,7 +956,10 @@ const FIXED_DOORS: Array<[string, string, number, string, string]> = [
   ["app/actions/twin-studio.ts", "approveTwin", 315, "app/actions/twin-studio.ts", "approveTwin"],
   ["app/actions/twin-studio.ts", "rejectTwin", 350, "app/actions/twin-studio.ts", "rejectTwin"],
   ["app/actions/usage-overview.ts", "loadUsageOverview", 64, "app/actions/usage-overview.ts", "loadUsageOverview"],
-  ["app/actions/video-generation.ts", "updateScriptApprovalStatus", 326, "app/actions/video-generation.ts", "updateScriptApprovalStatus"],
+  // PIN MOVED (wave 159 round QZ pass 12, lane AA): the door hands its reach rule, role gate and writer rule to ONE kernel function
+  // the Studio's catalog asks too (lib/kernel/approval-authority.ts decideVideoScriptApproval) — the rule is read there, like the
+  // other rows whose door hands the decision to one kernel. The rule held is unchanged: the door asks a reach rule.
+  ["app/actions/video-generation.ts", "updateScriptApprovalStatus", 326, "lib/kernel/approval-authority.ts", "decideVideoScriptApproval"],
   ["app/api/documents/open/route.ts", "GET", 33, "app/api/documents/open/route.ts", "GET"],
   ["app/api/internal/ai-chat/route.ts", "POST", 366, "app/api/internal/ai-chat/route.ts", "POST"],
   ["app/dashboard/admin/onboarding/page.tsx", "AdminOnboardingOsPage", 26, "app/dashboard/admin/onboarding/page.tsx", "AdminOnboardingOsPage"],

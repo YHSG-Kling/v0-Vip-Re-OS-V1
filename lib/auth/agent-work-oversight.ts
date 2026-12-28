@@ -1163,6 +1163,10 @@ export async function assertMoneyPolicyReach(
 export type ComplianceWriteAct =
   | "correct_document" | "amend_compliance_document" | "approve_campaign" | "send_campaign"
   | "correct_contact_record" | "move_controlled_stage" | "correct_deal_record"
+/** The compliance writes that are MARKETING — the brokerage's whole marketing is the compliance officer role's (owner, 2026-12-28;
+ *  placeInGrant). Every other act is judged by the officer's grant. */
+const COMPLIANCE_MARKETING_ACTS: ReadonlySet<string> = new Set<ComplianceWriteAct>(["approve_campaign", "send_campaign"])
+
 const COMPLIANCE_WRITE_ACTIONS: Readonly<Record<ComplianceWriteAct, string>> = {
   correct_document: "compliance.document.correct",
   amend_compliance_document: "compliance.document.amend",
@@ -1254,7 +1258,7 @@ export async function authorizeComplianceWrite(
   }
   if (req.expectedVersion === null || req.expectedVersion === undefined || String(req.expectedVersion) === "") return no("version_missing", "The version you edited was not sent — reload the record and make the change again.")
   // (The version is compared once the record is placed: another tenant's record is "not in your brokerage", never "changed".)
-  const placed = await placeInGrant(svc, viewer, req.target)
+  const placed = await placeInGrant(svc, viewer, req.target, COMPLIANCE_MARKETING_ACTS.has(req.act))
   if (!placed.ok) return placed
   if (String(req.expectedVersion) !== String(req.currentVersion ?? "")) return no("version_conflict", "The record changed since you opened it — reload it and make the change again.")
   // In scope: the record's OWN gates last (an out-of-scope officer never learns them). A correction never passes one — a failed
@@ -1309,6 +1313,7 @@ async function placeInGrant(
   svc: Svc,
   viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
   t: ComplianceWriteTarget,
+  marketingAct = false,
 ): Promise<{ ok: true; basis: string } | ComplianceRefused> {
   const no = (code: ComplianceWriteRefusal, error: string): ComplianceRefused => ({ ok: false, code, error })
   const b = viewer.brokerageId
@@ -1378,6 +1383,13 @@ async function placeInGrant(
   if (!gate.ok) return no("unreadable", "Your compliance assignment could not be read — the change is held until it can.")
   const basis = gate.scope.basis.join("; ") || gate.scope.kind
   const inScope = gate.scope.kind === "tenant" || (!!place && recordInScope(gate.scope, { locationId: place.locationId, teamId: place.teamId, ownWork: false }))
+  // THE COMPLIANCE OFFICER HOLDS THE BROKERAGE'S MARKETING (owner, 2026-12-28: "a compliance officer role should have grants to the
+  // brokerages marketing studio"). A MARKETING act (COMPLIANCE_MARKETING_ACTS — approving a campaign, sending an approved one) is
+  // the role's across the whole brokerage, as a tenant-wide grant would make it; the video library's script door already admitted
+  // the role tenant-wide. A grant that covers the record stays the recorded basis; the role is the basis only where none does. The
+  // record was placed INSIDE the session tenant above, so another workspace's record is still "not found". A correction of a
+  // contact or a deal (every other act) keeps the grant rule below — addendum §2D's office jurisdiction.
+  if (!inScope && marketingAct) return { ok: true, basis: "compliance officer — the brokerage's marketing (owner, 2026-12-28)" }
   if (!inScope && !place) return no("outside_scope", "A tenant-wide compliance change needs a tenant-wide compliance grant — the tenant owner can record it in Settings → Offices.")
   if (!inScope) return no("outside_scope", "This record sits outside the offices and teams your compliance grant covers — the tenant owner can extend it in Settings → Offices.")
   return { ok: true, basis }

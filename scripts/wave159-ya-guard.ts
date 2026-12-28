@@ -476,7 +476,9 @@ async function main() {
     check("S4 NEGATIVE — the missing facts are said in plain words (\"Not recorded for this piece yet: who made it, … usage rights … a linked contact …\"), and for a piece the story already says the viewer decides in Approvals, \"next step\" and \"nothing is promised to follow\" are not said beside \"you decide it there\"; POSITIVE CONTROL: the same piece outside the viewer's queue still names the missing next step and says nothing is promised to follow (wave 159 K2's rule)",
       typeof queued === "string" && /^Not recorded for this piece yet: who made it, /.test(queued) && /usage rights/.test(queued) && /a linked contact/.test(queued) && !/next step|nothing is promised/.test(queued) && !/^Not on record yet/.test(queued)
         && typeof elsewhere === "string" && /next step/.test(elsewhere) && /, so nothing is promised to follow\.$/.test(elsewhere)
-        && /const facts = selected \? storyFacts\(selected, budget, selected\.lifecycle\.stage === "awaiting_approval" && !!queueIds\?\.has\(selected\.sourceId\)\) : null/.test(ccc), { queued, elsewhere })
+        /* PIN MOVED (round QZ pass 12, lane AA): "the story already says the viewer decides it" is now the story's own line
+           (storyDecision — the card's decision), no longer queue membership alone; the rule held is unchanged */
+        && /const facts = selected \? storyFacts\(selected, budget, !!said && said\.kind !== "elsewhere"\) : null/.test(ccc), { queued, elsewhere })
   }
   {
     const D = await load(DELEGATION)

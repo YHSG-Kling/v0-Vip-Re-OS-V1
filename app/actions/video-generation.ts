@@ -397,36 +397,31 @@ export async function updateScriptApprovalStatus(
     .maybeSingle()
   if (targetErr) throw new Error("That script could not be read — approval refused.")
   if (!target) throw new Error("That script was not found in your brokerage.")
-  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
-  const owner = (target as { agent_id: string | null }).agent_id
-    ? { agentId: (target as { agent_id: string }).agent_id }
-    : ((target as { created_by: string | null }).created_by ?? { agentId: null })
-  const reach = await assertOverseesAgentWork(supabase, { userId: actorUserId, brokerageId, userType: callerType }, owner, "script")
-  if (!reach.ok) throw new Error(reach.error)
-  // THE ROLE GATE, after the reach rule (wave 159 round QZ pass 11, lane YF — owner, 2026-12-26: "an agent can approve their
-  // video script"): a seat outside the tenant-admin roster changes ONLY its own script; the roster decides the scripts it reaches.
-  if (!isAdminOrBroker({ user_type: callerType })) {
-    if (reach.basis !== "own work") throw new Error("Only brokers and admins can change a script's approval status")
-  }
-  // WHEN THE WRITER MAY APPROVE (lane 159F5's R2D-P2g refusal, moved into ONE rule both script doors ask — lib/kernel/
-  // approval-authority.ts scriptSelfApprovalVerdict): the script's own agent approves it unless its text carries a hard
-  // fair-housing finding (CLAUDE.md §5 — read here, by the one finder); any other writer is refused, except the sole seat of a
-  // one-person workspace, whose self-approval the ledger records — never for a script with a hard finding (lane YL: its writer is
-  // told who is over them, or to change the flagged wording and approve the new version). Rejecting or returning one's own
-  // script to draft stays open.
-  let soleSeat: { basis: string } | null = null
-  if (approvalStatus === "approved") {
-    const authority = await import("@/lib/kernel/approval-authority")
-    const text = String((target as { script_content?: string | null }).script_content ?? "")
-    const hardFairHousingFlags = scriptHardFairHousingFlags(text)
-    const verdict = await authority.scriptSelfApprovalVerdict(supabase, {
-      brokerageId, userId: actorUserId, userType: callerType,
-      script: { agentId: (target as { agent_id: string | null }).agent_id ?? null, createdBy: (target as { created_by: string | null }).created_by ?? null },
-      hardFairHousingFlags,
-    })
-    if (verdict.self && !verdict.allowed) throw new Error(verdict.reason)
-    if (verdict.self && verdict.allowed && verdict.soleSeat) soleSeat = { basis: verdict.basis }
-  }
+  // THE ONE DECISION (wave 159 round QZ pass 12, lane AA — the owner, 2026-12-26: "an agent can approve their video script"): the
+  // reach rule, the role gate and the writer rule this door asked inline, in the same order and with the same refusals, now ONE
+  // kernel function (lib/kernel/approval-authority.ts decideVideoScriptApproval) — so the Studio's approval card counts a script
+  // by the answer this door enforces. In order:
+  //   · REACH (wave 159, lane 159A4) — the roster admitted a team lead and every office broker to approve ANY script of the tenant,
+  //     and an approval releases the render (VIDEO_SCRIPT_APPROVED below); the one record rule judges the script by its agent, else
+  //     its author;
+  //   · THE ROLE GATE (lane YF) — a seat outside the tenant-admin roster (isAdminOrBroker) changes ONLY its own script;
+  //   · WHEN THE WRITER MAY APPROVE (lane 159F5's R2D-P2g refusal — scriptSelfApprovalVerdict): the script's own agent approves it
+  //     unless its text carries a hard fair-housing finding (CLAUDE.md §5 — read here, by the one finder); any other writer is
+  //     refused, except the sole seat of a one-person workspace, whose self-approval the ledger records — never for a script with a
+  //     hard finding (lane YL). Rejecting or returning one's own script to draft asks the first two only.
+  // TOMBSTONE (lane AA): the inline assertOverseesAgentWork / isAdminOrBroker / scriptSelfApprovalVerdict steps that stood here moved,
+  // unchanged, into decideVideoScriptApproval (survivor: lib/kernel/approval-authority.ts decideVideoScriptApproval).
+  const authority = await import("@/lib/kernel/approval-authority")
+  const text = String((target as { script_content?: string | null }).script_content ?? "")
+  const decided = await authority.decideVideoScriptApproval(supabase, {
+    brokerageId,
+    viewer: { userId: actorUserId, userType: callerType },
+    script: { agentId: (target as { agent_id: string | null }).agent_id ?? null, createdBy: (target as { created_by: string | null }).created_by ?? null },
+    hardFairHousingFlags: approvalStatus === "approved" ? scriptHardFairHousingFlags(text) : [],
+    decision: approvalStatus === "approved" ? "approve" : "reject",
+  })
+  if (!decided.ok) throw new Error(decided.reason)
+  const soleSeat: { basis: string } | null = decided.soleSeat
 
   const now = new Date().toISOString()
   const decision: Record<string, unknown> = {
@@ -465,7 +460,6 @@ export async function updateScriptApprovalStatus(
   // rule permitted it (law 5). Every other decision keeps its lifecycle event below.
   let script: Awaited<ReturnType<typeof writeDecision>>
   if (soleSeat) {
-    const authority = await import("@/lib/kernel/approval-authority")
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
     const r = await ledgerSessionAction({
       brokerageId, action: authority.SCRIPT_SOLE_SEAT_SELF_APPROVAL_ACTION, actor: { type: "user", userId: actorUserId },

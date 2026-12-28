@@ -241,8 +241,14 @@ async function main() {
     // approve_queue.
     check("C2 NEGATIVE (red at base) — the story's blocked line no longer says approval \"sits with a broker or admin\" (beside \"waiting for your approval\"); the panel offers the piece's decision by the one rule both doors ask (decideContentPieceApproval)",
       !says(catalog, "approval sits with a broker or admin (the Command Center door)") && !says(catalog, "approving from this panel is for a broker or admin") && /offerPieceDecision\(CATALOG_PIECE_KIND\[row\.sourceType\], piece, add, blocked, \{ approve: "Approve", approveWriter: "approve_queue"/.test(catalog) && /decideContentPieceApproval\(/.test(catalog))
+    // PIN MOVED (round QZ pass 12, lane AA — the panel said "It is in your approval queue — you decide it there" above its own working
+    // Approve): the story's line is storyDecision's, one decision with the card's count. The rule held is unchanged and now DRIVEN: a
+    // piece in the viewer's own queue says, in its story, that the viewer decides it in Approvals, with the card's Approvals link.
+    const sayOf = typeof seam.storyDecision === "function" ? seam.storyDecision : null
+    const queued = sayOf ? sayOf({ title: "n1", sourceType: "newsletter_campaigns", sourceId: "n1", lifecycle: { stage: "awaiting_approval" }, actions: [] }, new Set(["n1"])) : null
     check("C2 NEGATIVE (red at base) — a piece in the viewer's own approval queue says so in its story, with the same Approvals link as the card",
-      /selected\.lifecycle\.stage === "awaiting_approval" && queueIds\?\.has\(selected\.sourceId\)/.test(ccc) && /data-ccc-story-queue=""/.test(ccc) && /Review it in Approvals/.test(ccc))
+      /const said = selected \? storyDecision\(selected, queueIds \?\? null\) : null/.test(ccc) && /data-ccc-story-queue=""/.test(ccc) && /Review it in Approvals/.test(ccc)
+        && /in Approvals\.$/.test(queued?.text ?? "") && queued?.link?.href === "/approvals" && queued?.link?.label === "Review it in Approvals", queued)
   }
 
   console.log(`\n${failed === 0 ? "WAVE159_UC_PASS" : "WAVE159_UC_FAIL"} — ${passed} passed, ${failed} failed${AT_BASE ? " (BASE tree)" : ""}`)

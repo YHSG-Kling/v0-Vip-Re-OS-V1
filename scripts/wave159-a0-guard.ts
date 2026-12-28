@@ -605,12 +605,18 @@ async function main() {
     const six = {
       agent: await door(AG1S, "campaigns", CAMP_A1, "approve_campaign", onAgent), owner: await door(OWN, "campaigns", CAMP_A2, "approve_campaign", onAgent),
       tc: await door(TC, "campaigns", CAMP_A2, "send_campaign", onAgent), unknownAct: await door(CO2, "campaigns", CAMP_A1, "approve_everything", onAgent),
-      co2_office2: await door(CO2, "campaigns", CAMP_A2, "approve_campaign", onAgent),
     }
-    check("CANARY 6 DENIED — an agent, the owner and a coordinator cannot approve or send through the compliance door (not_compliance_seat — it is no bypass for another seat); an unnamed act is refused (unknown_act); the officer's grant does not reach an office-2 agent's campaign (outside_scope); NOTHING written or audited",
-      six.agent?.code === "not_compliance_seat" && six.owner?.code === "not_compliance_seat" && six.tc?.code === "not_compliance_seat" && six.unknownAct?.code === "unknown_act" && six.co2_office2?.code === "outside_scope"
+    // RULE MOVED BY THE OWNER (2026-12-28: "a compliance officer role should have grants to the brokerages marketing studio"). This
+    // canary also refused the officer's approve of an OFFICE-2 agent's campaign (outside_scope). A campaign is marketing, and the role
+    // now holds the brokerage's marketing (lib/auth/agent-work-oversight.ts placeInGrant, COMPLIANCE_MARKETING_ACTS); the grant still
+    // decides every correction — CANARY 4 above proves that refusal on an office-2 deal's document.
+    check("CANARY 6 DENIED — an agent, the owner and a coordinator cannot approve or send through the compliance door (not_compliance_seat — it is no bypass for another seat); an unnamed act is refused (unknown_act); NOTHING written or audited",
+      six.agent?.code === "not_compliance_seat" && six.owner?.code === "not_compliance_seat" && six.tc?.code === "not_compliance_seat" && six.unknownAct?.code === "unknown_act"
       && rowsOf(W, "campaigns").find((r) => r.id === CAMP_A2)!.status === "pending_approval" && W.writes.length === writesBefore, six)
     check("CANARY 6 POSITIVE — the GRANTED compliance officer did approve the office-1 campaign above (the same door, the right seat and scope)", p.camp?.ok === true)
+    const office2Camp = await door(CO2, "campaigns", CAMP_A2, "approve_campaign", onAgent)
+    check("CANARY 6 (owner, 2026-12-28) — the same officer, whose grant names office 1 only, approves an OFFICE-2 agent's campaign: the brokerage's marketing is the compliance officer role's, and the recorded basis says so",
+      office2Camp?.ok === true && /the brokerage's marketing/.test(String(office2Camp?.basis ?? JSON.stringify(office2Camp))), office2Camp)
   }
 
   // CANARIES 7 & 8 — platform staff: platform_role, reason, audit row, expiry, secrets masked (OC-7); a tenant seat is never staff.

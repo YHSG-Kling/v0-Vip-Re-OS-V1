@@ -21,8 +21,8 @@ import { resolveEgressScopeForViewer, describeScope, type EgressScope } from "@/
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import {
   loadMarketingApproverFacts, decideMarketingApproval, marketingApprovalReopened, MARKETING_AUTHORITY_KEYS, MARKETING_APPROVAL_AUTHORITIES,
-  decideContentPieceApproval, complianceDecisionPointer,
-  type MarketingApproverFacts, type MarketingArtifactScope, type MarketingAuthority, type ContentPieceKind, type ContentPieceDecision,
+  decideContentPieceApproval, complianceDecisionPointer, decideVideoScriptApproval, approvalsPageListsPiece,
+  type MarketingApproverFacts, type MarketingArtifactScope, type MarketingAuthority, type ContentPieceKind, type ContentPieceDecision, type VideoScriptDecision,
 } from "@/lib/kernel/approval-authority"
 import { documentOpenHref } from "@/lib/storage/signed-doc-url"
 import { MANAGERS, PLATFORM_MANAGERS } from "@/lib/kernel/manager-registry"
@@ -649,7 +649,8 @@ export const CONTENT_CATALOG_SOURCES: readonly CatalogSource[] = [
       status: approval(r.approval_status, "draft"), thumbnailUrl: s(r.thumbnail_url), preview: clip(r.caption_text), creatorUserId: s(r.created_by), mime: s(r.video_url) ? "video/mp4" : null,
       origin: s(r.video_project_id) ? { table: "ai_video_projects", id: r.video_project_id } : null, playableUrl: s(r.video_url) }) },
   { table: "video_scripts_library", family: "text", owner: { column: "agent_id", kind: "agent" }, orderColumn: "created_at", contactColumn: "contact_id", artifacts: ["script"],
-    columns: ["id", "agent_id", "title", "approval_status", "script_type", "script_content", "brand_voice_tone", "contact_id", "listing_id", "created_at"],
+    // created_by (lane AA): the script's writer, which its door's one decision (decideVideoScriptApproval) judges beside its agent
+    columns: ["id", "agent_id", "created_by", "title", "approval_status", "script_type", "script_content", "brand_voice_tone", "contact_id", "listing_id", "created_at"],
     // a script is an INPUT to a video / voice artifact — it rides no channel itself (at 9d9626b9 it listed "video" as one)
     map: (r) => ({ title: s(r.title), artifactType: `script${s(r.script_type) ? `:${r.script_type}` : ""}`, artifact: "script", channels: [], rawStatus: s(r.approval_status),
       status: approval(r.approval_status, "draft"), preview: clip(r.script_content), creatorAgentId: s(r.agent_id), brandVoice: s(r.brand_voice_tone), contactId: s(r.contact_id), listingId: s(r.listing_id) }) },
@@ -954,9 +955,19 @@ export interface CatalogViewer {
 export async function resolveCatalogViewer(db: Db, who: { userId: string; brokerageId: string; userType: string }): Promise<CatalogViewer> {
   const { data: me, error: meErr } = await db.from("users").select("id, team_id, location_id").eq("id", who.userId).eq("brokerage_id", who.brokerageId).maybeSingle()
   const meRow = (me ?? null) as { team_id: string | null; location_id: string | null } | null
-  const { scope, refusal: scopeRefusal } = await resolveEgressScopeForViewer(db as any, {
+  const egress = await resolveEgressScopeForViewer(db as any, {
     userType: who.userType, userId: who.userId, brokerageId: who.brokerageId, teamId: meRow?.team_id ?? null, locationId: meRow?.location_id ?? null,
   })
+  const scopeRefusal = egress.refusal
+  // THE COMPLIANCE OFFICER HOLDS THE BROKERAGE'S MARKETING STUDIO (owner, 2026-12-28: "a compliance officer role should have
+  // grants to the brokerages marketing studio"). In a multi-office tenant the hierarchy gives a seat with no office grant its own
+  // work only; the compliance seat sees the whole brokerage's marketing here instead, as a tenant-wide grant would — the same
+  // reach decideMarketingApproval (lib/kernel/approval-authority.ts) gives it. Only when the scope was RESOLVED: a read that could
+  // not run keeps its fail-closed narrowing and says so. Lead identity stays with the lead desk (leadScope below, which a
+  // compliance officer is not on — CLAUDE.md §5) and provider cost with the finance admins (seesProviderCost).
+  const scope: EgressScope = !scopeRefusal && egress.scope.kind !== "brokerage" && toCanonicalRole(who.userType as never) === "compliance_officer"
+    ? { brokerageId: who.brokerageId, kind: "brokerage", locationId: null, teamId: null, agentUserId: null, seesAllLocations: true, basis: [...(egress.scope.basis ?? []), "compliance officer: the brokerage's marketing (owner, 2026-12-28)"] }
+    : egress.scope
   // R4 / R7 facts — read once per viewer; every refusal narrows (no Lead link; no approval offered) and is never "allowed".
   const { resolveLeadVisibility } = await import("@/lib/auth/lead-visibility")
   const lv = await resolveLeadVisibility(db as any, { userId: who.userId, userType: who.userType, brokerageId: who.brokerageId, platformRole: null })
@@ -1067,6 +1078,11 @@ export interface CatalogQrLink { qrCodeId: string; slug: string | null; targetUr
   slot?: string | null; placement?: string | null }
 export interface CatalogDependency { kind: string; ref: string | null; satisfied: boolean; note: string }
 export interface OfferedAction { kind: CatalogActionKind; label: string; writer: CatalogWriterId }
+/** Where a waiting piece the viewer may approve is decided (lane AA): its story on this page (the Catalog's own Approve, through the
+ *  door whose rule was asked), the Approvals page, or the video library (a video script's one door). */
+export type CatalogDecisionPlace = "story" | "approvals" | "video_library"
+/** May THIS seat approve this waiting piece — its door's own answer (lane AA): where it is decided, or why it is not the seat's. */
+export type CatalogPieceDecision = { mine: true; places: CatalogDecisionPlace[]; basis: string } | { mine: false; reason: string }
 
 export interface CatalogRow {
   key: string
@@ -1110,6 +1126,10 @@ export interface CatalogRow {
   approvals: Array<{ authority: MarketingAuthority; label: string; ok: boolean; why: string }> | null
   /** an approved version that was edited since: its approval is RE-OPENED (fingerprint changed) */
   approvalReopened: boolean
+  /** WAVE 159 round QZ pass 12 (lane AA): may THIS seat approve this waiting piece, and where — the answer of its OWN door's rule
+   *  (catalogPieceDecision). Null / absent: the piece is not waiting, or no rule of its door is asked on this screen (the Studio then
+   *  reads the Approvals page's own list). */
+  decision?: CatalogPieceDecision | null
   status: CatalogStatus
   statusLabel: string
   rawStatus: string | null
@@ -1500,6 +1520,30 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
       pieceDecisions.set(`${src.table}:${String(r.id)}`, { approve, reject })
     }))
   }
+  // LANE AA (wave 159 round QZ pass 12 — the owner, 2026-12-26: "an agent can approve their video script"; the card said "2 are
+  // yours to decide" to the agent whose three waiting pieces were all theirs): a waiting VIDEO SCRIPT asks the video library's one
+  // decision (decideVideoScriptApproval — that door's reach rule, role gate and writer rule, over the hard fair-housing finding the
+  // one finder reads), so the card counts it exactly as its door decides it. READ ONLY; the same cap, five at a time. A check that
+  // cannot run (the finder does not load, or the rule throws) leaves the script unanswered — claimed for nobody (fail closed).
+  const scriptDecisions = new Map<string, VideoScriptDecision>()
+  const waitingScripts = base.filter(({ src, m }) => src.table === "video_scripts_library" && m.status === "awaiting_approval").slice(0, CATALOG_PIECE_DECISION_CAP)
+  if (waitingScripts.length) {
+    // the finder bound BY NAME (a read of the module's one pure function, never the module's writers)
+    const finder = await (async () => {
+      try { const { scriptHardFairHousingFlags } = await import("@/lib/video/script-compliance"); return scriptHardFairHousingFlags } catch { return null }
+    })()
+    for (let i = 0; finder && i < waitingScripts.length; i += 5) {
+      await Promise.all(waitingScripts.slice(i, i + 5).map(async ({ r }) => {
+        try {
+          const d = await decideVideoScriptApproval(db as never, {
+            brokerageId: B, viewer: { userId: viewer.userId, userType: viewer.userType },
+            script: { agentId: s(r.agent_id), createdBy: s(r.created_by) }, hardFairHousingFlags: finder(String(r.script_content ?? "")), decision: "approve",
+          })
+          scriptDecisions.set(`video_scripts_library:${String(r.id)}`, d)
+        } catch { /* unanswered: the piece is claimed for nobody */ }
+      }))
+    }
+  }
 
   const rows: CatalogRow[] = []
   const searchAlso = new Map<string, string>()
@@ -1645,6 +1689,7 @@ export async function readContentCatalog(db: Db, viewer: CatalogViewer, filters:
     const offer = offerActions(row, viewer, r, pieceDecisions.get(key))
     row.actions = offer.actions
     row.blocked = offer.blocked
+    row.decision = catalogPieceDecision(row, pieceDecisions.get(key), scriptDecisions.get(key))
     rows.push(row)
   }
 
@@ -1691,6 +1736,41 @@ function offerPieceDecision(
     else blocked.push({ kind: "approve", reason: complianceDecisionPointer(kind) })
   } else blocked.push({ kind: "approve", reason: d.approve.reason })
   if (d.reject.ok && d.reject.via === "reach") add("reject", "Reject", labels.rejectWriter)
+}
+
+/**
+ * MAY THIS SEAT APPROVE THIS WAITING PIECE, AND WHERE (wave 159 round QZ pass 12, lane AA — the Studio's card counted "yours" from
+ * the Approvals page's list, which holds no video script, so the agent's own script read as someone else's). The answer is the one
+ * its OWN door asks, never a list of the Studio's:
+ *   · a newsletter, blog post, podcast episode, mailer or ad creative — THE ONE function (decideContentPieceApproval, asked above):
+ *     admitted through reach, it is decided from its story here (offerPieceDecision offers that Approve) and on the Approvals page
+ *     when that page lists the kind (approvalsPageListsPiece); a compliance officer's decision is the recorded compliance write,
+ *     which only the Approvals page runs — for a kind it does not list, the kernel's own pointer says who decides it instead;
+ *   · a video script — the video library's one decision (decideVideoScriptApproval, asked above): decided in the video library;
+ *   · a marketing asset — the R7 content authority the story's Approve already follows (row.approvals): decided from its story.
+ * Not waiting, secured, or not asked on this screen (past the cap, a check that could not run, any other source): null.
+ */
+function catalogPieceDecision(row: CatalogRow, piece?: { approve: ContentPieceDecision; reject: ContentPieceDecision }, script?: VideoScriptDecision): CatalogPieceDecision | null {
+  if (row.lifecycle.stage !== "awaiting_approval" || row.secured) return null
+  const kind = CATALOG_PIECE_KIND[row.sourceType]
+  if (kind) {
+    if (!piece) return null
+    const d = piece.approve
+    if (!d.ok) return { mine: false, reason: d.reason }
+    const listed = approvalsPageListsPiece(kind)
+    if (d.via === "compliance_write") return listed ? { mine: true, places: ["approvals"], basis: d.basis } : { mine: false, reason: complianceDecisionPointer(kind) }
+    return { mine: true, places: listed ? ["story", "approvals"] : ["story"], basis: d.basis }
+  }
+  if (row.sourceType === "video_scripts_library") {
+    if (!script) return null
+    return script.ok ? { mine: true, places: ["video_library"], basis: script.basis } : { mine: false, reason: script.reason }
+  }
+  if (row.sourceType === "marketing_assets") {
+    const content = row.approvals?.find((a) => a.authority === "content_brand")
+    if (!content) return null
+    return content.ok ? { mine: true, places: ["story"], basis: content.why } : { mine: false, reason: content.why }
+  }
+  return null
 }
 
 function offerActions(row: CatalogRow, viewer: CatalogViewer, r: Row, piece?: { approve: ContentPieceDecision; reject: ContentPieceDecision }): { actions: OfferedAction[]; blocked: Array<{ kind: CatalogActionKind; reason: string }> } {
