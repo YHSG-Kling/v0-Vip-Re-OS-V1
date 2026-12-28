@@ -25,7 +25,7 @@
 // Tenant comes from the caller's verified context — every read below is pinned to it.
 
 import { ORG_STAFF_ROLES } from "@/lib/kernel/org-recipients"
-import { TENANT_COMMERCE_ADMIN_USER_TYPES, TENANT_ADMIN_USER_TYPES, BROKERAGE_FINANCE_ADMIN_USER_TYPES, AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { TENANT_COMMERCE_ADMIN_USER_TYPES, TENANT_ADMIN_USER_TYPES, BROKERAGE_FINANCE_ADMIN_USER_TYPES, AGENT_ACTION_APPROVER_USER_TYPES, isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { isMachineActorSeat } from "@/lib/platform/platform-staff-roster"
 
 type Db = { from: (table: string) => any }
@@ -670,6 +670,59 @@ export async function scriptSelfApprovalVerdict(client: Db | undefined, input: {
   if (flagged) return refuse(scriptFairHousingHold(agentSeat, otherApprover))
   if (otherApprover) return refuse(SCRIPT_WRITER_REFUSAL)
   return { self: true, allowed: true, soleSeat: true, basis: solo ? "solo-agent plan: no other person in the workspace" : "no other person in the workspace holds an approver seat" }
+}
+
+/** The video library's role-gate refusal, in the door's own words (a seat outside the tenant-admin roster, not its own script). */
+const SCRIPT_ROLE_GATE_REFUSAL = "Only brokers and admins can change a script's approval status"
+
+export type VideoScriptDecision = { ok: true; basis: string; soleSeat: { basis: string } | null } | { ok: false; reason: string }
+
+/**
+ * MAY THIS SESSION SEAT APPROVE (OR OTHERWISE CHANGE) THIS VIDEO SCRIPT — THE video library's one decision (wave 159 round QZ pass
+ * 12, lane AA — the owner, 2026-12-26: "an agent can approve their video script"; the Studio's card counted the viewing agent's own
+ * script as someone else's, because it could not ask this rule). Composed here, in the order the door asked it inline until now, so
+ * the door (app/actions/video-generation.ts updateScriptApprovalStatus) and the Studio's catalog (lib/marketing/content-catalog.ts
+ * readContentCatalog) read ONE answer:
+ *   1. REACH — the one record rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork): the script is judged by its agent
+ *      (agent_id → agents), else its author (created_by → users) — a team lead's own team, an office broker's offices, the
+ *      compliance officer tenant-wide; a script with neither is tenant work, a tenant-wide seat's;
+ *   2. THE ROLE GATE — a seat outside the tenant-admin roster (isAdminOrBroker — TENANT_ADMIN_USER_TYPES) changes only its OWN
+ *      script ("own work"); the roster decides the scripts it reaches;
+ *   3. to APPROVE, scriptSelfApprovalVerdict above — the script's own agent approves it unless its text carries a hard fair-housing
+ *      finding (`hardFairHousingFlags`, read by the caller with lib/video/script-compliance.ts scriptHardFairHousingFlags); any other
+ *      writer is refused, except the sole seat of a one-person workspace (`soleSeat`, which the door records on the action ledger).
+ * `decision: "reject"` is every change that is not an approval (a rejection, or a return to draft): steps 1 and 2 only. Every
+ * refusal is in the door's own words — the door throws them. READS ONLY. FAIL CLOSED: a read that cannot be made refuses.
+ */
+export async function decideVideoScriptApproval(client: Db | undefined, input: {
+  brokerageId: string
+  /** The SESSION seat: its users.id and users.user_type. */
+  viewer: { userId: string; userType: string | null | undefined }
+  script: { agentId: string | null; createdBy: string | null }
+  hardFairHousingFlags: readonly string[]
+  decision: "approve" | "reject"
+}): Promise<VideoScriptDecision> {
+  if (!input.brokerageId || !input.viewer?.userId) return { ok: false, reason: "Your seat could not be confirmed." }
+  const svc = await db(client)
+  const userType = String(input.viewer.userType ?? "")
+  const owner = input.script.agentId ? { agentId: input.script.agentId } : (input.script.createdBy ?? { agentId: null })
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(svc as never, { userId: input.viewer.userId, brokerageId: input.brokerageId, userType }, owner, "script")
+  if (!reach.ok) return { ok: false, reason: reach.error }
+  if (!isAdminOrBroker({ user_type: userType }) && reach.basis !== "own work") return { ok: false, reason: SCRIPT_ROLE_GATE_REFUSAL }
+  let soleSeat: { basis: string } | null = null
+  if (input.decision === "approve") {
+    const verdict = await scriptSelfApprovalVerdict(svc, { brokerageId: input.brokerageId, userId: input.viewer.userId, userType, script: input.script, hardFairHousingFlags: input.hardFairHousingFlags })
+    if (verdict.self && !verdict.allowed) return { ok: false, reason: verdict.reason }
+    if (verdict.self && verdict.allowed && verdict.soleSeat) soleSeat = { basis: verdict.basis }
+  }
+  return { ok: true, basis: reach.basis, soleSeat }
+}
+
+/** Does the Approvals page list (and decide) this kind of marketing piece? (APPROVALS_PAGE_PIECE_KINDS — lane AA: the Studio's card
+ *  says where each piece is decided from this, never from a list of its own.) */
+export function approvalsPageListsPiece(kind: ContentPieceKind): boolean {
+  return APPROVALS_PAGE_PIECE_KINDS.has(kind)
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════

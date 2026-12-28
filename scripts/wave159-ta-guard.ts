@@ -389,8 +389,16 @@ async function main() {
     check("D4 NEGATIVE (red at base) — a legacy approval_items row (a video script reaches the queue that way) names the record it stands for (linkedId = approval_items.item_id)",
       /linkedId: row\.item_id \? String\(row\.item_id\) : null,\s*type: "legacy"/.test(code("lib/kernel/approval-queue-aggregator.ts")))
     const C = code("app/dashboard/marketing/studio/components/content-command-center.tsx")
-    check("D4 NEGATIVE (red at base) — the card reads the SAME queue the agent's home counts (/api/approvals/pending) and opens it (/approvals); the count handed in is the awaiting pieces found there",
-      /fetch\("\/api\/approvals\/pending"\)/.test(C) && /href="\/approvals"/.test(C) && /r\.lifecycle\.stage === "awaiting_approval" && queueIds\.has\(r\.sourceId\)/.test(C) && /decisionsEmptyLine\(awaitingShown, queueIds === undefined \? null : yoursShown(?:\)|, )/.test(C)) /* PIN MOVED (round QZ pass 8, lane VA): the card also hands in the awaiting pieces the queue does NOT hold, so it can name them and their approver (test:wave159-va drives that); the rule held here — the count handed in is the queue's — is unchanged */
+    // PIN MOVED (round QZ pass 12, lane AA — the owner, 2026-12-26: "an agent can approve their video script"; the queue holds no
+    // script, so the queue's count told the agent their own script was someone else's): the count handed in is approvalTally's —
+    // each piece by the decision its own door makes for the seat (test:wave159-aa drives that on the fixture's three seats) — and,
+    // for a piece that carries no decision, still the awaiting pieces found in the SAME queue, driven here so that half cannot drift.
+    const tallyOf = typeof seam.approvalTally === "function" ? seam.approvalTally : null
+    const undecided = (id: string) => ({ title: id, sourceType: "social_posts", sourceId: id, lifecycle: { stage: "awaiting_approval" } })
+    const fromQueue = tallyOf ? tallyOf([undecided("a"), undecided("b"), undecided("c")], new Set(["a", "c"])) : null
+    check("D4 NEGATIVE (red at base) — the card reads the SAME queue the agent's home counts (/api/approvals/pending) and opens it (/approvals); for a piece that carries no door decision the count handed in is the awaiting pieces found there, and an unread queue claims none",
+      /fetch\("\/api\/approvals\/pending"\)/.test(C) && /href="\/approvals"/.test(C) && /const tally = approvalTally\(shown, queueIds\)/.test(C) && /decisionsEmptyLine\(awaitingShown, tally\.yours, tally\.elsewhere, tally\.where\)/.test(C)
+        && fromQueue?.yours === 2 && fromQueue?.where?.approvals === 2 && fromQueue?.elsewhere?.length === 1 && tallyOf!([undecided("a")], undefined).yours === null && tallyOf!([undecided("a")], null).yours === null, fromQueue ?? absent("approvalTally")) /* PIN MOVED (round QZ pass 8, lane VA): the card also hands in the awaiting pieces the queue does NOT hold, so it can name them and their approver (test:wave159-va drives that); the rule held here — the count handed in is the queue's — is unchanged */
     check("D4 POSITIVE CONTROL that route lists the viewer's queue through the one helper", /pendingApprovalsForViewer\(\{ userId, brokerageId, userType \}\)/.test(code("app/api/approvals/pending/route.ts")) && existsSync(join(ROOT, "app/approvals/page.tsx")))
     const decAt = C.indexOf('aria-labelledby="ccc-decisions"'), flowAt = C.indexOf('aria-labelledby="ccc-flow"'), artAt = C.indexOf('aria-labelledby="ccc-artifacts"'), emptyAt = C.indexOf('data-surface-state="empty"')
     // PIN MOVED (round QZ pass 8, lane VA — reviewer T2: the card still sat below the Catalog intro, search, the Create card and

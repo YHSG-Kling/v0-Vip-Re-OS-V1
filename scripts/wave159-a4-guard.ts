@@ -951,7 +951,10 @@ const FIXED_DOORS: Array<[string, string, number, string, string]> = [
   ["app/actions/twin-studio.ts", "approveTwin", 315, "app/actions/twin-studio.ts", "approveTwin"],
   ["app/actions/twin-studio.ts", "rejectTwin", 350, "app/actions/twin-studio.ts", "rejectTwin"],
   ["app/actions/usage-overview.ts", "loadUsageOverview", 64, "app/actions/usage-overview.ts", "loadUsageOverview"],
-  ["app/actions/video-generation.ts", "updateScriptApprovalStatus", 326, "app/actions/video-generation.ts", "updateScriptApprovalStatus"],
+  // PIN MOVED (wave 159 round QZ pass 12, lane AA): the door hands its reach rule, role gate and writer rule to ONE kernel function
+  // the Studio's catalog asks too (lib/kernel/approval-authority.ts decideVideoScriptApproval) — the rule is read there, like the
+  // other rows whose door hands the decision to one kernel. The rule held is unchanged: the door asks a reach rule.
+  ["app/actions/video-generation.ts", "updateScriptApprovalStatus", 326, "lib/kernel/approval-authority.ts", "decideVideoScriptApproval"],
   ["app/api/documents/open/route.ts", "GET", 33, "app/api/documents/open/route.ts", "GET"],
   ["app/api/internal/ai-chat/route.ts", "POST", 366, "app/api/internal/ai-chat/route.ts", "POST"],
   ["app/dashboard/admin/onboarding/page.tsx", "AdminOnboardingOsPage", 26, "app/dashboard/admin/onboarding/page.tsx", "AdminOnboardingOsPage"],
