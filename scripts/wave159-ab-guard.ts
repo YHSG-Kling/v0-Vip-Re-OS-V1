@@ -251,7 +251,10 @@ async function main() {
   const home = async (dashOver: Row = {}, opts: { messages?: Row[]; vendors?: { assignments: Row[]; error: string | null } } = {}): Promise<string> => {
     G.__AB.db = fakeDb({ client_portal_messages: opts.messages ?? [], learning_assignments: [], transparency_updates: [] })
     G.__AB.toolkit = null
-    G.__AB.act = { getSellerDashboardData: dashboard(dashOver), getMarketPosition: { report: null, comparison: null }, getSellerVendors: opts.vendors ?? { assignments: VENDORS, error: null }, getShowingInsights: null }
+    // the preview reads through the Messages page's gated reader (getPortalMessages, oldest first, as the action returns them)
+    const thread = [...(opts.messages ?? [])].sort((x: any, y: any) => String(x.created_at).localeCompare(String(y.created_at)))
+    G.__AB.act = { getSellerDashboardData: dashboard(dashOver), getMarketPosition: { report: null, comparison: null }, getSellerVendors: opts.vendors ?? { assignments: VENDORS, error: null }, getShowingInsights: null,
+      getPortalMessages: { success: true, messages: thread } }
     const out = HOME.default ? await renderPage(HOME.default, { contactId: C1 }) : `NOT LOADED ${HOME.__err}`
     G.__AB.act = {}
     return out

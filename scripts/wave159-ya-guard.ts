@@ -233,7 +233,7 @@ async function main() {
   const home = async (dashOver: Row = {}, vendors: Row[] = VENDORS): Promise<string> => {
     G.__YA.db = fakeDb({ client_portal_messages: [], learning_assignments: [], transparency_updates: [] })
     G.__YA.toolkit = null
-    G.__YA.act = { getSellerDashboardData: dashboard(dashOver), getMarketPosition: { report: null, comparison: null }, getSellerVendors: { assignments: vendors, error: null }, getShowingInsights: null }
+    G.__YA.act = { getSellerDashboardData: dashboard(dashOver), getMarketPosition: { report: null, comparison: null }, getSellerVendors: { assignments: vendors, error: null }, getShowingInsights: null, getPortalMessages: { success: true, messages: [] } }
     const out = HOME.default ? await renderPage(HOME.default, { contactId: C1 }) : `NOT LOADED ${HOME.__err}`
     G.__YA.act = {}
     return out
