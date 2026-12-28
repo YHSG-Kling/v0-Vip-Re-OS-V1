@@ -134,7 +134,7 @@ async function main() {
   const addBtn = /<button\b[^>]*data-add-buyer-agent=""[^>]*>/.exec(owed)?.[0] ?? ""
   check("B6 NEGATIVE — \"Add buyer's agent\" is a 44 px target on a phone", /min-h-11/.test(addBtn), addBtn)
   const RP = await load("app/components/dashboard/listings/showings/showing-requests-panel.tsx")
-  const empty = RP.default ? text(render(h(RP.default, { requests: [], listing, brokerageId: "b1", agentUserId: "a1", onUpdate() {} }))) : ""
+  const empty = RP.default ? text(render(h(RP.default, { requests: [], listing, brokerageId: "b1", agentUserId: "a1", onUpdate() {} } as any))) : ""
   check("B7 NEGATIVE — the empty requests card names the next step", /No pending showing requests\./.test(empty) && /use Schedule Showing/.test(empty), empty)
   check("B8 — the page still hands the listing agent the instructions it read (no data removed)", /showing_instructions: showingInstructions/.test(code("app/dashboard/listings/[id]/showings/page.tsx")))
 
