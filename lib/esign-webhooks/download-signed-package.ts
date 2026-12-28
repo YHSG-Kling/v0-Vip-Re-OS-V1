@@ -37,6 +37,8 @@ export interface DownloadParams {
 }
 
 export interface DownloadResult {
+  /** the failure was a file's own (already raised as its exception) */
+  documentFailed?: boolean
   success:           boolean
   documents_synced:  number
   documents_stored:  number
@@ -156,7 +158,7 @@ export async function downloadSignedPackage(
 
     if (failures.length > 0) {
       console.error(`[download-signed-package] envelope ${envelopeId}: ${failures.join("; ")}`)
-      return { success: false, documents_synced: docs.length, documents_stored: stored, error: failures.join("; ") }
+      return { success: false, documentFailed: true, documents_synced: docs.length, documents_stored: stored, error: failures.join("; ") }
     }
     return { success: true, documents_synced: docs.length, documents_stored: stored }
   } catch (err: any) {
@@ -171,6 +173,20 @@ export async function downloadSignedPackage(
  * A proposed addendum is excluded — its own sync retains its copy. Replays are no-ops (retain-provider-document).
  */
 export async function retainSignedEnvelope(
+  supabase: SupabaseClient,
+  input: { brokerageId: string; envelopeId: string; provider: DownloadParams["provider"] },
+): Promise<DownloadResult> {
+  const r = await keepSignedEnvelope(supabase, input).catch((e): DownloadResult => ({ success: false, documents_synced: 0, documents_stored: 0, error: e instanceof Error ? e.message : String(e) }))
+  // A file that failed already raised its own item (retainProviderDocument). A failure before any file was reached (lookup,
+  // provider refusal) is raised against the signed copy. Nothing here ever closes one: only keeping that document does.
+  if (!r.success && !r.documentFailed) {
+    const { recordRetentionOutcome } = await import("@/lib/esign-webhooks/retain-provider-document")
+    await recordRetentionOutcome(supabase, { brokerageId: input.brokerageId, envelopeId: input.envelopeId, externalDocumentId: "combined", error: r.error ?? "unknown" })
+  }
+  return r
+}
+
+async function keepSignedEnvelope(
   supabase: SupabaseClient,
   input: { brokerageId: string; envelopeId: string; provider: DownloadParams["provider"] },
 ): Promise<DownloadResult> {

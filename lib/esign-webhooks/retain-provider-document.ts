@@ -19,6 +19,16 @@ export function providerDocumentId(brokerageId: string, envelopeId: string, exte
 }
 
 export async function retainProviderDocument(
+  ...args: Parameters<typeof keepProviderDocument>
+): ReturnType<typeof keepProviderDocument> {
+  const [svc, input] = args
+  const r = await keepProviderDocument(svc, input)
+  // open on failure; closed only by a later success for THIS document, whichever path retains it
+  await recordRetentionOutcome(svc, { brokerageId: input.brokerageId, envelopeId: input.envelopeId, externalDocumentId: input.doc.externalDocumentId, error: r.ok ? null : r.error })
+  return r
+}
+
+async function keepProviderDocument(
   svc: SupabaseClient<any, any, any>,
   input: {
     brokerageId: string
@@ -60,7 +70,7 @@ export async function retainProviderDocument(
     contactId: input.contactId, offerId: input.offerId, listingId: input.listingId, transactionId: input.transactionId,
     metadata: {
       ...(input.metadata ?? {}),
-      envelope_id: envelopeId, provider: input.provider, external_document_id: doc.externalDocumentId,
+      upload_source: "provider_retained", envelope_id: envelopeId, provider: input.provider, external_document_id: doc.externalDocumentId,
       storage_path: path, sha256: createHash("sha256").update(got.bytes).digest("hex"), is_signed: doc.isSigned,
     },
   })
@@ -68,4 +78,26 @@ export async function retainProviderDocument(
   const raced = await existing()
   if (raced.data) return { ok: true, documentId, storageRef: (raced.data as any).storage_url, duplicate: true }
   return { ok: false, error: r.error ?? "the signed copy could not be filed" }
+}
+
+/**
+ * A FAILED RETENTION IS A PERSON'S EXCEPTION, not a log line: one open Exception Center item per document
+ * (self_heal_events, flow esign_retention_failed, subject keyed on providerDocumentId). `error: null` says THAT document
+ * is now kept and closes its item; nothing else does.
+ */
+export async function recordRetentionOutcome(svc: any, input: { brokerageId: string; envelopeId: string; externalDocumentId: string; error: string | null }): Promise<void> {
+  const subject = `esign_retention:${providerDocumentId(input.brokerageId, input.envelopeId, input.externalDocumentId)}`
+  const { data, error } = await svc.from("self_heal_events").select("outcome, created_at")
+    .eq("brokerage_id", input.brokerageId).eq("domain", "data_flow").eq("subject", subject).order("created_at", { ascending: false }).limit(1)
+  if (error) console.error(`[retain-provider-document] open exception unreadable for ${subject}: ${error.message}`)
+  const open = data?.[0]?.outcome === "escalated"
+  if (input.error === null ? !open : open) return
+  const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+  await recordSelfHeal(svc, {
+    brokerageId: input.brokerageId, domain: "data_flow", subject, action: "esign_retention",
+    outcome: input.error === null ? "resolved" as never : "escalated",
+    detail: { flow: "esign_retention_failed", envelope_id: input.envelopeId, external_document_id: input.externalDocumentId, reason: input.error === null
+      ? "a later delivery kept the signed files"
+      : `The signed documents of a completed envelope were not kept: ${input.error}. Check the e-sign connection, or download the signed copy and certificate from the provider and upload them to the deal.` },
+  })
 }

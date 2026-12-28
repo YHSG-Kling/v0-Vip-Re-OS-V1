@@ -38,6 +38,7 @@ G.__F4 = { db: null, calls: [] as any[], envelopeStatus: "sent", certificateBody
 const data = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 const STUBS: Record<string, string> = {
   "server-only": "export {}",
+  "@/lib/documents/deal-document-store": "export const storeDealDocument = async () => { globalThis.__F4.stored++; return { ok: true, documentId: 'd' } }",
   "@/lib/supabase/service": "export const createServiceClient = () => globalThis.__F4.db",
   "@/lib/supabase/server": "export const createClient = async () => Object.assign(globalThis.__F4.db, { auth: { getUser: async () => ({ data: { user: { id: globalThis.__F4.seat } } }) } })",
   "@/lib/documents/scan-uploaded-document": "export const scanUploadedDocument = async () => {}",
@@ -84,7 +85,7 @@ const B = "11111111-1111-4111-8111-111111111111"
 const world = () => {
   const db: any = memSupabase({
     offers: [{ id: "22222222-2222-4222-8222-222222222222", brokerage_id: B, provider_envelope_id: "ENV1", contact_id: "33333333-3333-4333-8333-333333333333", agent_id: null, transaction_id: null }],
-    listing_agreements: [], documents: [], signature_requests: [], activities: [],
+    listing_agreements: [], documents: [], signature_requests: [], activities: [], self_heal_events: [],
   }, { unique: { documents: [["id"]] }, uuidIds: true })
   db.objects = new Map<string, Uint8Array>()
   db.storage = { from: () => ({ upload: async (p: string, b: Uint8Array) => { db.objects.set(p, b); return { data: { path: p }, error: null } }, createSignedUrl: async (p: string) => ({ data: { signedUrl: `https://signed.example/${p}` }, error: null }) }) }
@@ -145,6 +146,49 @@ async function main() {
     const d1 = (await sync(G.__F4.provider)).documents[0]
     for (let i = 0; i < 2; i++) await unkeyed.retainProviderDocument(db, { brokerageId: B, envelopeId: "ENV1", provider: "docusign", doc: d1, documentType: "signed_contract" })
     check("[control] without the derived id a replay files a second copy", db.tables.documents.length === 2)
+
+    db = world(); G.__F4.certificateBody = "<html>error</html>"
+    await run(); await run()
+    const ex = () => db.tables.self_heal_events
+    const open = () => { const last = new Map<string, any>(); for (const r of ex()) last.set(r.subject, r); return [...last.values()].filter((r) => r.outcome === "escalated") }
+    check("a retention failure stays open after its delivery: ONE item, on the certificate, not one per redelivery", ex().length === 1 && open().length === 1 && open()[0].brokerage_id === B && open()[0].detail?.external_document_id === "certificate", ex())
+    const keep = await load("lib/esign-webhooks/retain-provider-document.ts")
+    const d0 = (await sync(G.__F4.provider)).documents.find((d: any) => d.externalDocumentId === "combined")
+    await keep.retainProviderDocument(db, { brokerageId: B, envelopeId: "ENV1", provider: "docusign", doc: d0, documentType: "signed_contract" })
+    await keep.recordRetentionOutcome(db, { brokerageId: B, envelopeId: "ENV2", externalDocumentId: "certificate", error: null })
+    check("[adverse] success for another document or another envelope closes nothing", open().length === 1, ex())
+    G.__F4.certificateBody = "%PDF-1.7 certificate"
+    await run()
+    check("a later success for that same document closes it", open().length === 0 && ex().some((r: any) => r.outcome === "resolved"), ex())
+
+    db = world()
+    db.tables.signature_requests.push({ id: "s1", brokerage_id: B, provider_envelope_id: "ENV1", request_status: "sent", request_type: "addendum", evidence: {} })
+    db.tables.offers.length = 0
+    await keep.recordRetentionOutcome(db, { brokerageId: B, envelopeId: "ENV1", externalDocumentId: "combined", error: "addendum copy not kept" })
+    await run()
+    check("an addendum's open item survives the rest of the same delivery", open().length === 1, ex())
+    const keyedClose = (x: string) => /signedDocumentId = stored\.documentId[\s\S]*?externalDocumentId: "combined", error: null[\s\S]*?const pinned =/.test(x)
+    check("[control] the finder sees a missing close", !keyedClose("signedDocumentId = stored.documentId\n const pinned = {}"))
+    check("the addendum path (webhook or cron) closes its item once the copy is filed", keyedClose(code("lib/esign/addendum-signature-request.ts")))
+
+    const silent = await mutated("lib/esign-webhooks/retain-provider-document.ts", "await recordRetentionOutcome(svc,", "void (svc,")
+    db = world()
+    const bad1 = (await sync(G.__F4.provider)).documents.find((d: any) => d.externalDocumentId === "certificate")
+    G.__F4.certificateBody = "<html>error</html>"
+    await silent.retainProviderDocument(db, { brokerageId: B, envelopeId: "ENV1", provider: "docusign", doc: bad1, documentType: "certificate_of_completion" })
+    check("[control] without the escalation a failure leaves nothing for a person", db.tables.self_heal_events.length === 0)
+    G.__F4.certificateBody = "%PDF-1.7 certificate"
+
+    const addendum = code("lib/esign/addendum-signature-request.ts")
+    const keyed = (x: string) => /providerDocumentId\(input\.brokerageId, input\.envelopeId, "combined"\)[\s\S]{0,120}?uploadDocument\(\{ documentId,/.test(x)
+    check("[control] the finder rejects a random-id signed copy", !keyed('const r = await uploadDocument({ brokerageId: input.brokerageId })'))
+    check("the addendum signed copy takes the envelope's derived id", keyed(addendum))
+    const { providerDocumentId } = await load("lib/esign-webhooks/retain-provider-document.ts")
+    const { uploadDocument } = await load("lib/documents/upload-document.ts")
+    db = world()
+    const up = () => uploadDocument({ documentId: providerDocumentId(B, "ENV1", "combined"), brokerageId: B, storageUrl: "docref://documents/x.pdf", scan: false })
+    await up(); await up()
+    check("two completions of one envelope file one signed copy", db.tables.documents.length === 1, db.tables.documents)
   })
 
   await sec("C  webhook: the envelope, not one signer, completes", async () => {
@@ -156,24 +200,60 @@ async function main() {
 
   await sec("D  counter acceptance needs the signed counter", async () => {
     const OFFER = "22222222-2222-4222-8222-222222222222"
+    const PORTAL = "u0000000-0000-4000-8000-000000000002"
     const offerWorld = (docs: any[]) => {
-      const w: any = memSupabase({ users: [{ id: G.__F4.seat, brokerage_id: B }], offers: [{ id: OFFER, brokerage_id: B, contact_id: "c1", transaction_id: null }], documents: docs, activities: [] })
+      const w: any = memSupabase({ users: [{ id: G.__F4.seat, brokerage_id: B, user_type: "agent" }, { id: PORTAL, brokerage_id: B, user_type: "contact" }], offers: [{ id: OFFER, brokerage_id: B, contact_id: "c1", transaction_id: null }], documents: docs, activities: [] })
       G.__F4.db = w; return w
     }
-    const signedCounter = { id: "d1", brokerage_id: B, metadata: { linked_offer_id: OFFER }, signature_completeness: { signatures: [{ signer_role: "buyer", signed: true }] } }
+    const sigs = (...who: string[]) => ({ signatures: who.map((w) => ({ signer_role: w, signed: true })) })
+    const doc = (o: any) => ({ id: "d1", brokerage_id: B, metadata: { linked_offer_id: OFFER, uploaded_by: G.__F4.seat }, document_type: "counter_offer", signature_completeness: sigs("buyer", "seller"), ...o })
     const accept = async (m: any) => m.respondToCounter({ offerId: OFFER, response: "accept" })
     const counter = await load("app/actions/buyer-offer/respond-to-counter.ts")
     let w = offerWorld([])
     const refused = await accept(counter)
-    check("[adverse] no signed counter → refused with the hand-off, and no acceptance is recorded", refused.success === false && refused.blockerType === "signed_counter_required" && refused.handoff?.docType === "counter_offer" && w.tables.activities.length === 0, refused)
-    offerWorld([{ ...signedCounter, brokerage_id: "99999999-9999-4999-8999-999999999999" }])
-    check("[adverse] another brokerage's document does not count", (await accept(counter)).success === false)
-    w = offerWorld([signedCounter])
+    check("[adverse] no signed counter → refused with the next step, and no acceptance is recorded", refused.success === false && refused.blockerType === "signed_counter_required" && /fully signed counter|send it for signature/.test(refused.error ?? "") && w.tables.activities.length === 0, refused)
+    const refuses = async (name: string, d: any) => { const wd = offerWorld([d]); const r = await accept(counter); check(`[adverse] ${name} → refused`, r.success === false && wd.tables.activities.length === 0, r) }
+    await refuses("a buyer-signed pre-approval letter on the counter row", doc({ document_type: "pre_approval_letter", classification: "pre_approval_letter", signature_completeness: sigs("buyer") }))
+    await refuses("a fully signed addendum on the counter row", doc({ document_type: "addendum", classification: "addendum" }))
+    await refuses("a counter only the buyer signed", doc({ signature_completeness: sigs("buyer") }))
+    await refuses("a counter only the seller signed", doc({ signature_completeness: sigs("seller") }))
+    await refuses("another brokerage's counter", doc({ brokerage_id: "99999999-9999-4999-8999-999999999999" }))
+    w = offerWorld([doc({})])
     const ok = await accept(counter)
-    check("a buyer-signed counter on the offer → accepted", ok.success === true && w.tables.activities.length === 3, ok)
-    const ungated = await mutated("app/actions/buyer-offer/respond-to-counter.ts", "if (!(counterDocs ?? []).some(", "if (false && !(counterDocs ?? []).some(")
-    offerWorld([])
-    check("[control] without the gate a click alone accepts", (await accept(ungated)).success === true)
+    check("the counter signed by both → accepted", ok.success === true && w.tables.activities.length === 3, ok)
+    offerWorld([doc({ signature_completeness: null, metadata: { linked_offer_id: OFFER, executed_attested_by: G.__F4.seat } })])
+    check("an uploaded counter a person marked fully executed → accepted", (await accept(counter)).success === true)
+    const envelope = doc({ document_type: "signed_contract", signature_completeness: null, metadata: { linked_offer_id: OFFER, upload_source: "provider_retained", external_document_id: "combined", is_signed: true } })
+    offerWorld([envelope])
+    check("[adverse] the envelope copy with no seller signature on record → refused", (await accept(counter)).success === false)
+    w = offerWorld([envelope]); w.tables.offers[0].seller_signed_at = "2026-01-01T00:00:00Z"
+    check("the counter envelope's completion beside the recorded seller signature → accepted", (await accept(counter)).success === true)
+    await refuses("a fully signed counter a portal contact filed", doc({ metadata: { linked_offer_id: OFFER, uploaded_by: PORTAL, executed_attested_by: PORTAL } }))
+    await refuses("a fully signed counter nobody on staff filed", doc({ metadata: { linked_offer_id: OFFER } }))
+    offerWorld([doc({ classification: "addendum", metadata: { linked_offer_id: OFFER, executed_attested_by: G.__F4.seat } })])
+    const marked = await accept(counter)
+    check("[adverse] a staff mark does not override a file that reads as an addendum, and says why", marked.success === false && /reads as addendum/.test(marked.error ?? ""), marked)
+    const trusting = await mutated("app/actions/buyer-offer/respond-to-counter.ts", "if (!envelopeCopy && !staff.has(filer(d) ?? \"\")) return false", "")
+    offerWorld([doc({ metadata: { linked_offer_id: OFFER, uploaded_by: PORTAL } })])
+    check("[control] without the filer check a portal upload accepts", (await accept(trusting)).success === true)
+
+    const ROUTE = "app/api/offers/[offerId]/upload-document/route.ts"
+    const route = await load(ROUTE)
+    const post = async (m: any, seatType: string) => {
+      const w = offerWorld([]); w.tables.users[0].user_type = seatType
+      const form = new FormData(); form.append("file", new File([Buffer.from("%PDF-1.7")], "c.pdf", { type: "application/pdf" })); form.append("docType", "counter_offer")
+      G.__F4.stored = 0
+      const res = await m.POST(new Request("https://app.example.test/u", { method: "POST", body: form }), { params: Promise.resolve({ offerId: OFFER }) })
+      return { status: res.status, stored: G.__F4.stored }
+    }
+    for (const seatType of ["contact", "vendor"]) { const r = await post(route, seatType); check(`[adverse] a ${seatType} seat cannot file onto an offer, mark or no mark`, r.status === 403 && r.stored === 0, r) }
+    const staffPost = await post(route, "agent")
+    check("staff file it", staffPost.status === 200 && staffPost.stored === 1, staffPost)
+    const openDoor = await mutated(ROUTE, /\n  if \(!CRM_CONTACT_STAFF_USER_TYPES\.has\(actor\.user_type\)\)[^\n]*\n/, "\n")
+    check("[control] without the staff gate a contact files it", (await post(openDoor, "contact")).stored === 1)
+    const loose = await mutated("app/actions/buyer-offer/respond-to-counter.ts", 'some(isExecutedCounter)', 'some((d: any) => signaturesPresent(d.signature_completeness, ["buyer"]).missing.length === 0)')
+    offerWorld([doc({ document_type: "pre_approval_letter", signature_completeness: sigs("buyer") })])
+    check("[control] the any-buyer-signed-paper gate lets the pre-approval letter accept", (await accept(loose)).success === true)
   })
 
   await sec("E  CDA to title: verified sender, and the document itself", async () => {

@@ -41,7 +41,7 @@ export async function respondToCounter(params: RespondToCounterParams) {
   // Get offer scoped to caller's brokerage
   const { data: offer, error: offerError } = await supabase
     .from("offers")
-    .select("id, contact_id, listing_id, transaction_id, brokerage_id")
+    .select("id, contact_id, listing_id, transaction_id, brokerage_id, seller_signed_at")
     .eq("id", offerId)
     .single()
 
@@ -155,22 +155,50 @@ export async function respondToCounter(params: RespondToCounterParams) {
       }
     }
 
-    // THE SIGNED COUNTER IS THE RECORD (wave 160, lane F4). An acceptance is not recorded on a click alone: the counter signed
-    // by the buyer must be a document on this offer, read by the scanner as carrying that signature (the rule the outside-offer
-    // send already applies). A refused read refuses.
+    // THE EXECUTED COUNTER IS THE RECORD (wave 160, lane F4). An acceptance is not recorded on a click: THIS counter's own
+    // document — role "counter", or the signed file of this counter's e-sign envelope — must record BOTH signatures: read off
+    // the file, or the envelope's completion beside the recorded seller signature, or a person's "fully executed" mark on the
+    // uploaded copy. Any other signed paper on the offer (pre-approval, disclosure, addendum) is not it. A refused read refuses.
     const { data: counterDocs, error: counterDocsError } = await supabase
       .from("documents")
-      .select("id, signature_completeness")
+      .select("id, document_type, classification, signature_completeness, metadata")
       .eq("brokerage_id", brokerageId)
       .or(`metadata->>linked_offer_id.eq.${offerId},metadata->>counter_offer_id.eq.${offerId}`)
     if (counterDocsError) {
       return { success: false, error: `Cannot accept counter: the offer's documents could not be read (${counterDocsError.message}).` }
     }
     const { signaturesPresent } = await import("@/lib/offers/governing-terms-rule")
-    if (!(counterDocs ?? []).some((d: any) => signaturesPresent(d.signature_completeness, ["buyer"]).missing.length === 0)) {
+    // ONLY TWO SOURCES ARE TRUSTED: the e-sign completion's retained file, or a document a staff seat of this brokerage filed.
+    const filer = (d: any): string | null => d.metadata?.executed_attested_by ?? d.metadata?.uploaded_by ?? null
+    const filerIds = [...new Set((counterDocs ?? []).map(filer).filter(Boolean) as string[])]
+    const staff = new Set<string>()
+    if (filerIds.length) {
+      const { CRM_CONTACT_STAFF_USER_TYPES } = await import("@/lib/auth/crm-contact-staff")
+      const { data: filers, error: filersError } = await supabase.from("users").select("id, user_type").eq("brokerage_id", brokerageId).in("id", filerIds)
+      if (filersError) return { success: false, error: `Cannot accept counter: who filed its documents could not be read (${filersError.message}).` }
+      for (const u of filers ?? []) if (CRM_CONTACT_STAFF_USER_TYPES.has(u.user_type)) staff.add(u.id)
+    }
+    let refusedMark: string | null = null
+    const isExecutedCounter = (d: any): boolean => {
+      const md = d.metadata ?? {}
+      const envelopeCopy = md.upload_source === "provider_retained" && md.external_document_id === "combined" && md.is_signed === true
+      if (!envelopeCopy && !staff.has(filer(d) ?? "")) return false
+      const marked = d.document_type === "counter_offer" && !!md.executed_attested_by
+      if (!envelopeCopy && d.document_type !== "counter_offer" && d.classification !== "counter_offer") return false
+      // a person's mark never overrides what the file itself reads as
+      if (d.classification && d.classification !== "counter_offer" && d.classification !== "signed_contract") {
+        if (marked) refusedMark = String(d.classification).replace(/_/g, " ")
+        return false
+      }
+      if (marked || (envelopeCopy && offer.seller_signed_at)) return true
+      return signaturesPresent(d.signature_completeness, ["buyer", "seller"]).missing.length === 0
+    }
+    if (!(counterDocs ?? []).some(isExecutedCounter)) {
       return {
         success: false,
-        error: "Cannot accept counter yet: no counter signed by your buyer is on this offer. Upload the signed counter on the offer (or send it for e-signature and wait for the signed copy), then accept. A file you just uploaded takes a moment to be read.",
+        error: refusedMark
+          ? `Cannot accept counter: the file marked signed by both reads as ${refusedMark}, not a counter offer. Upload the fully signed counter or send it for signature.`
+          : "Cannot accept counter yet: the counter signed by both your buyer and the seller is not on this offer. Upload the fully signed counter (and mark it signed by both) or send it for signature, then accept. A file you just uploaded takes a moment to be read.",
         blockerType: "signed_counter_required",
         handoff: { uploadPath: `/api/offers/${offerId}/upload-document`, docType: "counter_offer" },
       }
