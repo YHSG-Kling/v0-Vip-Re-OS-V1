@@ -270,9 +270,6 @@ export default function CRMPage() {
   // contacts.agent_id = agents.id — must resolve via agents.user_id = auth user.id
   const [agentId, setAgentId] = useState<string | null>(null)
   const [brokerageId, setBrokerageId] = useState<string | null>(null)
-  // The brokerage's name beside the H1 (identity — the transactions page already shows it). Read from the session's own
-  // brokerage id once it resolves; a refused or empty read omits the label (a name, never a number).
-  const [brokerageName, setBrokerageName] = useState<string | null>(null)
   // A refused SEARCH is said, never left looking like results for the new term (the previous list stayed on screen).
   const [searchError, setSearchError] = useState<string | null>(null)
   /** Resolved via lib/kernel/resolve-user-team.ts (THE ONE answer for "which
@@ -499,19 +496,9 @@ export default function CRMPage() {
       .catch(() => {})
   }, [user])
 
-  useEffect(() => {
-    if (!brokerageId) return
-    let live = true
-    createClient()
-      .from("brokerages")
-      .select("name")
-      .eq("id", brokerageId)
-      .maybeSingle()
-      .then(({ data, error: nameError }: { data: { name: string | null } | null; error: unknown }) => {
-        if (live) setBrokerageName(!nameError && data?.name ? data.name : null)
-      }, () => { if (live) setBrokerageName(null) })
-    return () => { live = false }
-  }, [brokerageId])
+  // TOMBSTONE (wave 159 round QZ pass 12, lane AC): the brokerage-name read that stood here fed only the heading beside "My
+  // Contacts". The brokerage is named by the shell — app/components/layout/header.tsx tenantName below 1024px, the rail
+  // (app/components/layout/sidebar.tsx) from there up.
 
   const loadContacts = useCallback(async () => {
     setLoading(true)
@@ -3370,16 +3357,17 @@ export default function CRMPage() {
 
   // Contact List View
   return (
-    <div className="p-4 sm:p-6 space-y-6">
+    // data-page-primary: this list's one primary action is "Add Contact", so the header's "What needs you" draws as an outline
+    // here (app/globals.css) — two equal filled buttons competed (wave 159 round QZ pass 12, lane AC).
+    <div className="p-4 sm:p-6 space-y-6" data-page-primary="">
       {/* Header — stacks below sm so the primary action is on screen at 360–390 (it sat past the right edge, unreachable);
           "Add Contact" comes first on a phone and last (the primary position) from sm up. */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="text-2xl font-bold text-gray-900">My Contacts</h1>
-            {brokerageName && <span className="text-sm font-medium text-muted-foreground">{brokerageName}</span>}
-          </div>
-          <p className="text-sm text-gray-500 mt-1" data-contacts-count>
+          {/* The header bar names the page ("My Contacts") and the brokerage (there, or in the rail), so the heading is for
+              screen readers, the way Compliance, Coaching and Marketing Studio carry theirs (lane AC — it read twice in 80px). */}
+          <h1 className="sr-only">My Contacts</h1>
+          <p className="text-sm text-muted-foreground" data-contacts-count>
             {contactsCountLabel({ loading, error, count: displayedContacts.length })}
           </p>
         </div>
@@ -3432,7 +3420,9 @@ export default function CRMPage() {
           you filtered to, this is the shape of the whole book you may see. The
           endpoint scopes itself from the SESSION (§4), so nothing on this page
           is passed to it. */}
-      <ContactsAnalyticsStrip onRefresh={showBookActions ? loadContacts : undefined} />
+      {/* One failure, one block: a refused list read says so once, below, with its one "Try again" — the book is not drawn
+          over it (wave 159 round QZ pass 12, lane AC: two red blocks, two "Try again"). */}
+      {!error && <ContactsAnalyticsStrip onRefresh={showBookActions ? loadContacts : undefined} />}
 
       {!error && (<>
       {/* Search */}
@@ -3753,8 +3743,9 @@ export default function CRMPage() {
                   {initials}
                 </div>
 
-                {/* Main info */}
-                <div className="flex-1 min-w-0">
+                {/* Main info — from 1024px "Last contact" takes the row's right side, which sat empty (lane AC). */}
+                <div className="flex-1 min-w-0 lg:flex lg:items-center lg:justify-between lg:gap-4">
+                  <div className="min-w-0">
                   {/* Name + badges */}
                   <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
                     <span className="font-semibold text-sm truncate max-w-full">
@@ -3814,9 +3805,10 @@ export default function CRMPage() {
                     )}
                   </div>
 
+                  </div>
                   {/* Last activity */}
                   {lastActivityLabel && (
-                    <p className="mt-0.5 text-[10px] text-muted-foreground/70">{lastActivityLabel}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground lg:mt-0 lg:shrink-0 lg:text-right" data-last-activity="">{lastActivityLabel}</p>
                   )}
                 </div>
 

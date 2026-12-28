@@ -122,6 +122,9 @@ export function ContactsAnalyticsStrip({ onRefresh }: { onRefresh?: () => void }
   const [analytics, setAnalytics] = useState<ContactAnalytics | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  // Phones show the headline figures first and keep the four breakdowns behind one button, so the first contact is on the
+  // first screen (wave 159 round QZ pass 12, lane AC); from 640px they are always open.
+  const [showBreakdown, setShowBreakdown] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -162,9 +165,12 @@ export function ContactsAnalyticsStrip({ onRefresh }: { onRefresh?: () => void }
               <BarChart3 className="h-4 w-4" />
               Book at a glance
             </CardTitle>
-            <CardDescription className="text-xs" data-book-scope={analytics?.scope ?? "unknown"}>
-              {bookScopeLine(analytics?.scope)}
-            </CardDescription>
+            {/* No totals, no sentence about totals: under a refused read the line named totals that were not there. */}
+            {!error && (
+              <CardDescription className="text-xs" data-book-scope={analytics?.scope ?? "unknown"}>
+                {bookScopeLine(analytics?.scope)}
+              </CardDescription>
+            )}
           </div>
           <Button variant="ghost" size="sm" className="min-h-touch sm:min-h-0" onClick={() => { void load(); onRefresh?.() }} disabled={loading}>
             {loading ? (
@@ -205,7 +211,19 @@ export function ContactsAnalyticsStrip({ onRefresh }: { onRefresh?: () => void }
                 </p>
               </div>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="min-h-touch w-full justify-center sm:hidden"
+              aria-expanded={showBreakdown}
+              aria-controls="book-breakdown"
+              onClick={() => setShowBreakdown((v) => !v)}
+              data-book-breakdown-toggle=""
+            >
+              {showBreakdown ? "Hide the breakdown" : "Show the breakdown by type, status, persona and timeline"}
+            </Button>
+            <div id="book-breakdown" className={`${showBreakdown ? "grid" : "hidden"} gap-3 sm:grid sm:grid-cols-2`}>
               <Breakdown label="By type" counts={analytics.by_type} labelFor={contactTypeLabel} />
               <Breakdown label="By status" counts={analytics.by_status} />
               <Breakdown label="By persona" counts={analytics.by_persona} />
