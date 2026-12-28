@@ -118,7 +118,8 @@ async function main() {
   check("C3 NEGATIVE (red at base) — the page name is printed once: the header bar names it, the h1 is for screen readers", !visibleH1(CRM) && /<h1 className="sr-only">My Contacts<\/h1>/.test(CRM))
   check("C3 POSITIVE CONTROL — the finder sees the base's visible h1", visibleH1('<h1 className="text-2xl font-bold text-gray-900">My Contacts</h1>'))
 
-  const CSS = read("app/globals.css").replace(/\/\*[\s\S]*?\*\//g, "")
+  // The one scanner (CLAUDE.md §2): globals.css carries no "//", so stripComments removes exactly its /* */ blocks.
+  const CSS = stripComments(read("app/globals.css"))
   const demotes = (s: string) => /body:has\(\[data-page-primary\]\) \[data-header-primary\]\s*\{[^}]*background-color: transparent !important[^}]*border/.test(s)
   check("C4 NEGATIVE (red at base) — one primary action: the list page is marked and the header's \"What needs you\" draws as an outline there",
     /data-page-primary=""/.test(CRM) && demotes(CSS))
