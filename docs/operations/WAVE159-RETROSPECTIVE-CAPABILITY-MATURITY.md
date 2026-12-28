@@ -184,7 +184,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE146 final report: unavailable (not in tree or git history) — traced from open-loop inventory excerpts (146R-*) and current source.
 - Registry ids: `md:publication_approval_authority`, `md:marketing_approver_authority`, `acc:OC-C05`, `acc:OC-C06`. Proofs (derived): `test:ads-tv-connections`, `test:marketing-approver`.
 - Chain: artifact / ad / post → decideMarketingApproval / requirePublishApprover → approval queue → publish door → ledger.
-- Evidence (re-read every run): `lib/kernel/approval-authority.ts:769` defines `decideMarketingApproval`; `lib/documents/artifact-producer.ts:177` calls `decideMarketingApproval`; `lib/kernel/approval-authority.ts:377` defines `requirePublishApprover`; `lib/ads/ctv-campaign.ts:922` calls `requirePublishApprover`.
+- Evidence (re-read every run): `lib/kernel/approval-authority.ts:822` defines `decideMarketingApproval`; `lib/documents/artifact-producer.ts:177` calls `decideMarketingApproval`; `lib/kernel/approval-authority.ts:377` defines `requirePublishApprover`; `lib/ads/ctv-campaign.ts:922` calls `requirePublishApprover`.
 - Verdict: **INTENDED** (M2 today, M2 intended). Authority is deterministic and complete at M2 (a privileged approval is not an intelligence deficit, §11.2).
 
 **`capability_audit`** — A capability audit: every capability has an owner, a door, a reader and recovery coverage (no ghost features).
@@ -393,7 +393,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE154 final report: unavailable — DIRECTIVE §11.1 row 154 quoted; traced from MAINTENANCE_DOMAINS prose and current source.
 - Registry ids: `md:content_command_center`, `md:direct_mail_formats`, `md:one_content_and_channel_command_center_with_real_receipts`. Proofs (derived): `test:content-command-center`, `test:direct-mail-formats`, `test:wave159-k2`.
 - Chain: content command → readContentCatalog → planContentAction → routeMailFormat → producer.
-- Evidence (re-read every run): `lib/marketing/content-catalog.ts:1200` defines `readContentCatalog`; `app/api/marketing/content-command/route.ts:89` calls `readContentCatalog`; `lib/direct-mail/piece-type.ts:284` defines `routeMailFormat`; `app/actions/reputation-kernel.ts:376` calls `routeMailFormat`.
+- Evidence (re-read every run): `lib/marketing/content-catalog.ts:1210` defines `readContentCatalog`; `app/api/marketing/content-command/route.ts:89` calls `readContentCatalog`; `lib/direct-mail/piece-type.ts:284` defines `routeMailFormat`; `app/actions/reputation-kernel.ts:376` calls `routeMailFormat`.
 - Verdict: **INTENDED** (M2 today, M2 intended). Catalog plumbing; deterministic.
 
 **`courses_points`** — Courses and points: a meaningful course completion (a passing quiz) awards points once, replay-safe.
