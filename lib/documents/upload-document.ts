@@ -45,6 +45,8 @@ export interface UploadDocumentParams {
   /** Set to false to skip the scanner (rare — e.g. when the caller already
    *  knows the classification and doesn't want AI cost). Default true. */
   scan?:          boolean
+  /** A caller-derived row id: the primary key then refuses a second copy of the same source file (a replayed provider callback). */
+  documentId?:    string
 }
 
 export interface UploadDocumentResult {
@@ -58,7 +60,7 @@ export async function uploadDocument(
 ): Promise<UploadDocumentResult> {
   const {
     brokerageId, storageUrl, fileName, documentType, contactId, offerId,
-    listingId, transactionId, content, metadata, scan = true,
+    listingId, transactionId, content, metadata, scan = true, documentId,
   } = params
 
   const supabase = createServiceClient()
@@ -73,6 +75,7 @@ export async function uploadDocument(
   const { data: doc, error } = await supabase
     .from("documents")
     .insert({
+      ...(documentId ? { id: documentId } : {}),
       brokerage_id:   brokerageId,
       contact_id:     contactId     ?? null,
       listing_id:     listingId     ?? null,

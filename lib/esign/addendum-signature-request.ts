@@ -1547,12 +1547,20 @@ export async function syncAddendumSignatureRequest(svc: Svc, input: { brokerageI
   }
 
   // EVERY envelope signer signed — the signed copy, its hash pinned the FIRST time it is retrieved.
-  const signedDoc = providerDocs.find((d) => d.isSigned && d.url) ?? null
-  if (!signedDoc?.url) return { ok: false, reason: "the provider reports every signer done but has not released the signed copy yet — the next poll retries" }
-  const got = await dep(deps, "fetchBytes")(signedDoc.url)
+  // A provider-authenticated file (`download`) or a fetchable url. The certificate is evidence, never the signed contract.
+  const signedDoc = providerDocs.find((d) => d.isSigned && (d.download || d.url) && d.externalDocumentId !== "certificate") ?? null
+  if (!signedDoc) return { ok: false, reason: "the provider reports every signer done but has not released the signed copy yet — the next poll retries" }
+  const got = signedDoc.download ? await signedDoc.download() : await dep(deps, "fetchBytes")(signedDoc.url!)
   if (!got.ok) return { ok: false, reason: `the signed copy could not be retrieved: ${got.error}` }
   const hash = sha256(got.bytes)
   if (ev.signed_sha256 && ev.signed_sha256 !== hash) return flagIntegrity(svc, input.brokerageId, row, hash, deps)
+
+  const certificate = providerDocs.find((d) => d.externalDocumentId === "certificate" && d.download) ?? null
+  if (certificate) {
+    const { retainProviderDocument } = await import("@/lib/esign-webhooks/retain-provider-document")
+    const kept = await retainProviderDocument(svc, { brokerageId: input.brokerageId, envelopeId: row.provider_envelope_id, provider: String(ev.provider), doc: certificate, documentType: "certificate_of_completion", contactId: row.contact_id ?? null, transactionId: row.transaction_id ?? null, offerId: (ev.root_offer_id as string | null) ?? null, metadata: { signature_request_id: row.id } })
+    if (!kept.ok) return { ok: false, reason: `the certificate of completion could not be retained: ${kept.error}` }
+  }
 
   let signedDocumentId = (ev.signed_document_id as string | undefined) ?? null
   if (!signedDocumentId) {

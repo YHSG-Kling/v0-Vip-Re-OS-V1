@@ -11,7 +11,7 @@
  *   C  Google Ads — budget, campaign, ad group and ad go in ONE atomic mutate linked by temporary resource names, and ok needs
  *      all three results back; a missing ad group/ad, a display build, or a provider refusal is not ok (it sent budget +
  *      campaign only and returned ok)
- *   D  CDA email — the body says it states the approved figures and that the signed document is not attached (it said the
+ *   D  CDA email — the body never names a document it does not carry; since lane F4 it links the CDA itself (it said the
  *      approved CDA "is ready for the closing")
  *   E  methodology — CLAUDE.md §9, the skill, a builder role and a read-only reviewer role exist and point at each other
  *
@@ -154,7 +154,8 @@ async function main() {
   const claimsDocument = (s: string) => /The approved CDA for this transaction is ready for the closing/.test(s)
   check("[control] the finder sees the old sentence in a specimen", claimsDocument("<p>The approved CDA for this transaction is ready for the closing.</p>"))
   check("cda-portal.ts: readable, and the email no longer says the approved CDA is ready for the closing", cda.length > 0 && !claimsDocument(cda))
-  check("…it says the email states the approved figures and the signed document is not attached", /This email states the approved figures\. The signed CDA document is not attached/.test(cda))
+  // Lane F4: the email now carries the document as a secure link, so the rule is "never names a document it does not carry".
+  check("…and it links the CDA document it names", /href="\$\{escapeHtmlFull\(cdaLink!\.url\)\}"/.test(cda))
   check("[control] the portal delivery still refuses without the signed PDF (unchanged)", /no_signed_cda_pdf: generate the filled CDA PDF before delivering it to the title portal/.test(cda))
 
   section("E  methodology: CLAUDE.md §9, the skill and the two roles")

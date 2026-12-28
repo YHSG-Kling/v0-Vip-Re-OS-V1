@@ -19,16 +19,19 @@
 
 import "server-only"
 import type { SupabaseClient } from "@supabase/supabase-js"
+import { retainProviderDocument } from "./retain-provider-document"
 
 export interface DownloadParams {
   envelopeId:     string
   /** offers row already matched by the finalizer (we get the brokerage_id + linked entities from it). */
   matchedOffer: {
-    id:             string
+    /** null for an envelope that belongs to a listing agreement / staged document rather than an offer. */
+    id:             string | null
     brokerage_id:   string
     contact_id:     string | null
     agent_id:       string | null
     transaction_id: string | null
+    listing_id?:    string | null
   }
   provider:        "dotloop" | "docusign" | "skyslope" | "authentisign"
 }
@@ -106,14 +109,32 @@ export async function downloadSignedPackage(
 
     const { uploadDocument } = await import("@/lib/documents/upload-document")
     let stored = 0
+    const failures: string[] = []
     for (const d of docs) {
       // Hint document_type so the classifier has a starting point. Signed
       // copies → 'signed_contract'; the scanner refines to counter_offer /
       // addendum / disclosure / etc. based on content.
       const hintType = d.isSigned ? "signed_contract" : "uploaded_document"
+      if (d.download) {
+        const kept = await retainProviderDocument(supabase, {
+          brokerageId:   matchedOffer.brokerage_id,
+          envelopeId,
+          provider,
+          doc:           d,
+          documentType:  d.externalDocumentId === "certificate" ? "certificate_of_completion" : hintType,
+          contactId:     matchedOffer.contact_id,
+          offerId:       matchedOffer.id,
+          listingId:     matchedOffer.listing_id,
+          transactionId: matchedOffer.transaction_id,
+        })
+        if (!kept.ok) failures.push(`${d.externalDocumentId}: ${kept.error}`)
+        else if (!kept.duplicate) stored++
+        continue
+      }
+      if (!d.url) continue // a listed document with no file of its own (DocuSign's per-document rows)
       const r = await uploadDocument({
         brokerageId:   matchedOffer.brokerage_id,
-        storageUrl:    d.url ?? "",
+        storageUrl:    d.url,
         fileName:      d.documentName ?? `Document ${d.externalDocumentId}`,
         documentType:  hintType,
         contactId:     matchedOffer.contact_id,
@@ -133,9 +154,46 @@ export async function downloadSignedPackage(
       if (r.success) stored++
     }
 
+    if (failures.length > 0) {
+      console.error(`[download-signed-package] envelope ${envelopeId}: ${failures.join("; ")}`)
+      return { success: false, documents_synced: docs.length, documents_stored: stored, error: failures.join("; ") }
+    }
     return { success: true, documents_synced: docs.length, documents_stored: stored }
   } catch (err: any) {
     console.error("[download-signed-package] failed:", err?.message ?? err)
     return { success: false, documents_synced: 0, documents_stored: 0, error: err?.message ?? "unknown" }
   }
+}
+
+/**
+ * A COMPLETED ENVELOPE IS KEPT WHATEVER IT BELONGS TO. The webhook calls this on completion: the offer-only finalizer returns
+ * early once the loop has stamped the offer fully signed, and listing / staged-document envelopes never reached it at all.
+ * A proposed addendum is excluded — its own sync retains its copy. Replays are no-ops (retain-provider-document).
+ */
+export async function retainSignedEnvelope(
+  supabase: SupabaseClient,
+  input: { brokerageId: string; envelopeId: string; provider: DownloadParams["provider"] },
+): Promise<DownloadResult> {
+  const { brokerageId, envelopeId } = input
+  const none = (error?: string): DownloadResult => ({ success: !error, documents_synced: 0, documents_stored: 0, ...(error ? { error } : {}) })
+  const { isAddendumEnvelope } = await import("@/lib/esign/addendum-signature-request")
+  if (await isAddendumEnvelope(supabase as never, brokerageId, envelopeId)) return none()
+  const [offer, agreement, staged] = await Promise.all([
+    supabase.from("offers").select("id, contact_id, agent_id, transaction_id").eq("brokerage_id", brokerageId).eq("provider_envelope_id", envelopeId).limit(1),
+    supabase.from("listing_agreements").select("id, listing_id").eq("brokerage_id", brokerageId).eq("provider_ref", envelopeId).limit(1),
+    supabase.from("documents").select("contact_id, listing_id, transaction_id").eq("brokerage_id", brokerageId).eq("metadata->>signature_request_id", envelopeId).limit(1),
+  ])
+  const refused = offer.error ?? agreement.error ?? staged.error
+  if (refused) return none(`the envelope's record could not be read: ${refused.message}`)
+  const o = (offer.data?.[0] ?? null) as any, a = (agreement.data?.[0] ?? null) as any, d = (staged.data?.[0] ?? null) as any
+  if (!o && !a && !d) return none() // nothing of ours — the ingress-continuity dead letter owns it
+  return downloadSignedPackage(supabase, {
+    envelopeId, provider: input.provider,
+    matchedOffer: {
+      id: o?.id ?? null, brokerage_id: brokerageId, agent_id: o?.agent_id ?? null,
+      contact_id: o?.contact_id ?? d?.contact_id ?? null,
+      transaction_id: o?.transaction_id ?? d?.transaction_id ?? null,
+      listing_id: a?.listing_id ?? d?.listing_id ?? null,
+    },
+  })
 }

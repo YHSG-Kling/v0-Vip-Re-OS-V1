@@ -155,6 +155,27 @@ export async function respondToCounter(params: RespondToCounterParams) {
       }
     }
 
+    // THE SIGNED COUNTER IS THE RECORD (wave 160, lane F4). An acceptance is not recorded on a click alone: the counter signed
+    // by the buyer must be a document on this offer, read by the scanner as carrying that signature (the rule the outside-offer
+    // send already applies). A refused read refuses.
+    const { data: counterDocs, error: counterDocsError } = await supabase
+      .from("documents")
+      .select("id, signature_completeness")
+      .eq("brokerage_id", brokerageId)
+      .or(`metadata->>linked_offer_id.eq.${offerId},metadata->>counter_offer_id.eq.${offerId}`)
+    if (counterDocsError) {
+      return { success: false, error: `Cannot accept counter: the offer's documents could not be read (${counterDocsError.message}).` }
+    }
+    const { signaturesPresent } = await import("@/lib/offers/governing-terms-rule")
+    if (!(counterDocs ?? []).some((d: any) => signaturesPresent(d.signature_completeness, ["buyer"]).missing.length === 0)) {
+      return {
+        success: false,
+        error: "Cannot accept counter yet: no counter signed by your buyer is on this offer. Upload the signed counter on the offer (or send it for e-signature and wait for the signed copy), then accept. A file you just uploaded takes a moment to be read.",
+        blockerType: "signed_counter_required",
+        handoff: { uploadPath: `/api/offers/${offerId}/upload-document`, docType: "counter_offer" },
+      }
+    }
+
     // Emit counter acceptance.
     // CHECKED: these are the rows the lifecycle derives ACCEPTED from and the
     // rows syncOfferStatus reads two steps below. supabase-js RESOLVES a
