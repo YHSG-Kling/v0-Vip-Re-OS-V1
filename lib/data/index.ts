@@ -11,7 +11,7 @@ export { getServiceDeliveryMetrics, getTransactionRisks } from "./serviceDeliver
 // tenant from the session; the third reads with the session's RLS client, its brokerage argument only narrows):
 //   · app/actions/agents.ts:1048 getBrokerageStats — month and last-month GCI from RECORDED agent_commissions
 //     .gross_commission, live deals, active agents, open compliance flags (rendered by app/dashboard/brokerage/page.tsx);
-//   · app/actions/multi-persona.ts:47 getBrokerageDashboard — the active agents roster (agents, not
+//   · app/actions/multi-persona.ts:48 getBrokerageDashboard — the active agents roster (agents, not
 //     user_brokerage_roles), live transactions and volume, behind the team panel on the same page;
 //   · app/actions/ai-isa/speed-to-lead-metrics.ts:49 getSpeedToLeadMetrics — MEASURED first-touch median, "—" when
 //     there is none (app/dashboard/brokerage/intelligence/page.tsx).

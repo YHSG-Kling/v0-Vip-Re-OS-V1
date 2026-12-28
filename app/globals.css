@@ -367,6 +367,17 @@ body:has([data-role-gate]) [data-header-decisions] {
   display: none !important;
 }
 
+/* WAVE 159 round QZ pass 12 · LANE AC — a page with its OWN one primary action (marked data-page-primary, app/crm/page.tsx "Add
+   Contact") draws the header's "What needs you" as an outline: two equal filled buttons competed for the eye. */
+body:has([data-page-primary]) [data-header-primary] {
+  background-color: transparent !important;
+  color: var(--color-foreground) !important;
+  border: 1px solid var(--color-border);
+}
+body:has([data-page-primary]) [data-header-primary]:hover {
+  background-color: var(--color-muted) !important;
+}
+
 /* Add AI assistant design system utilities */
 @layer utilities {
   .gradient-ai {

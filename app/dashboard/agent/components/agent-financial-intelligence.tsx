@@ -151,9 +151,12 @@ export function AgentFinancialIntelligence({
           <div className="space-y-2">
             <p className="text-xs font-medium text-muted-foreground">Deals in escrow</p>
             {pendingDeals.slice(0, 3).map((deal, idx) => (
-              <div key={deal.id ?? idx} className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-sm">
-                <div className="min-w-0 flex-1 truncate">{deal.address || "Deal"}</div>
-                <div className="flex shrink-0 items-center gap-2">
+              /* Below 640px the address has its own wrapping line and the date, countdown, amount and View sit under it: the one
+                 row cut "157 Tidewater Drive" to "157 Tide…" on a phone, the line that says which deal the money is (wave 159
+                 round QZ pass 12, lane AC). From 640px it is one row again. */
+              <div key={deal.id ?? idx} className="flex flex-col gap-y-0.5 text-sm sm:flex-row sm:items-center sm:justify-between sm:gap-x-2" data-escrow-row="">
+                <div className="min-w-0 break-words sm:flex-1 sm:truncate" data-escrow-address="">{deal.address || "Deal"}</div>
+                <div className="flex flex-wrap items-center gap-x-2 sm:shrink-0 sm:flex-nowrap">
                   <span className="text-xs text-muted-foreground">
                     {formatCalendarMonthDay(deal.closeDate) ?? "—"}
                     {deal === soonestClose && soonestDays !== null ? ` · ${closingIn(soonestDays)}` : ""}

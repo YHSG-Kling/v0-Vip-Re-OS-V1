@@ -765,8 +765,11 @@ export default function AgentDashboard() {
             its one next best action, then everything else. The Command Center for a brokerage uses the same look. */}
         <header>
           <p className="text-xs font-semibold uppercase tracking-wider text-brand-cyan">Your priorities, in context</p>
+          {/* A neutral greeting (wave 159 round QZ pass 12, lane AC): a day-1 agent was greeted "Welcome back". Nothing on this
+              page's reads says whether they have signed in before (auth.users.last_sign_in_at is stamped by the sign-in
+              itself, and users has no first-login column), so the heading claims neither. */}
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
-            {agentName && agentName !== "Agent" ? `Welcome back, ${agentName}.` : "Welcome back."}
+            {agentName && agentName !== "Agent" ? `Hello, ${agentName}.` : "Hello."}
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">What needs you today, what your AI team is handling, and what it earned.</p>
         </header>
