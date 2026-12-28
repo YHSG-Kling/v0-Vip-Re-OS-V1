@@ -25,7 +25,7 @@ export type CanonicalPlanTier = "solo_agent" | "team" | "brokerage" | "multi_loc
  * brokerages.plan_tier. Idempotent — safe to call repeatedly.
  *
  * Returns the tier that was written (or already in place), or null on error.
- * Never throws — billing webhooks should not fail because of this sync.
+ * Never throws. A caller applying money reads the null: the billing webhook answers 5xx on it so Stripe redelivers.
  */
 export async function syncBrokeragePlanTier(
   brokerageId: string,
@@ -37,7 +37,7 @@ export async function syncBrokeragePlanTier(
   // Find the active subscription for this brokerage. There should be only one
   // active at a time (Stripe enforces this); if multiple exist for any reason
   // we take the most recently updated.
-  const { data: subscription } = await supabase
+  const { data: subscription, error: readError } = await supabase
     .from("subscriptions")
     .select("tier_id, status, updated_at, subscription_tiers:tier_id(tier_name)")
     .eq("brokerage_id", brokerageId)
@@ -45,6 +45,12 @@ export async function syncBrokeragePlanTier(
     .order("updated_at", { ascending: false })
     .limit(1)
     .maybeSingle()
+
+  // A refused read is not "no active subscription" — writing solo_agent on it would strip a paying tenant.
+  if (readError) {
+    console.error("[sync-plan-tier] subscription read refused — plan_tier left alone:", readError.message)
+    return null
+  }
 
   const tierName = (subscription as any)?.subscription_tiers?.tier_name as string | undefined
   // No active subscription, or tier wasn't joinable → default to solo_agent.

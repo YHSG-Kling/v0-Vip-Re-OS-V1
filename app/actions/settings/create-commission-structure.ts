@@ -16,6 +16,8 @@ export async function createCommissionStructure(structure: any) {
   if (!ctx.ok) return { error: ctx.error };
   if (!ctx.brokerageId) return { error: 'Unauthorized' };
   if (!CREATE_ROLES.includes(ctx.userType ?? '')) return { error: 'Forbidden' };
+  // No tier step exists (wave 160 F2f): a tiered or sliding structure would compute as a flat rate.
+  if (/tier|sliding/i.test(String(structure?.commission_type ?? ''))) return { error: 'Tiered and sliding-scale commission structures are not calculated yet. Nothing was saved.' };
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async () => {
 
   // Strip any caller-supplied brokerage_id and stamp from session

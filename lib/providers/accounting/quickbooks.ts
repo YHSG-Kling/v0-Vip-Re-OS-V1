@@ -9,6 +9,7 @@
 // returns the new token set so the caller persists it (the connector itself is stateless).
 
 import "server-only"
+import { createHash } from "node:crypto"
 import { callConnector } from "@/lib/agentic-os/connector-gateway"
 import { QBO_MINOR_VERSION } from "@/lib/agentic-os/connector-registry"
 
@@ -50,7 +51,20 @@ export interface CreateInvoiceParams {
   amount: number
   description?: string
   currency?: string
+  /** quickBooksRequestId(...) — stable across retries of the same item. */
+  requestId?: string
 }
+
+/**
+ * Intuit's idempotency key: the `requestid` query parameter — unique per company, at most 50 characters; a repeat of one
+ * returns the original response instead of writing again. Derived from the SOURCE ITEM, never from the attempt, so a
+ * timeout followed by a retry posts once.
+ */
+export function quickBooksRequestId(...parts: Array<string | number>): string {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 48)
+}
+
+const requestIdParam = (id: string | undefined) => (id ? `&requestid=${encodeURIComponent(id)}` : "")
 
 export interface AccountingWriteResult {
   success: boolean
@@ -65,7 +79,7 @@ export interface IAccountingProvider {
   /** Liveness + auth + correct-company probe. Throws on auth/permission failure. */
   getCompanyInfo(): Promise<CompanyInfo>
   createInvoice(params: CreateInvoiceParams): Promise<AccountingWriteResult>
-  createJournalEntry(params: { lines: Array<{ amount: number; accountRef: string; postingType: "Debit" | "Credit" }>; description?: string }): Promise<AccountingWriteResult>
+  createJournalEntry(params: { lines: Array<{ amount: number; accountRef: string; postingType: "Debit" | "Credit" }>; description?: string; requestId?: string }): Promise<AccountingWriteResult>
 }
 
 export class QuickBooksProvider implements IAccountingProvider {
@@ -137,7 +151,7 @@ export class QuickBooksProvider implements IAccountingProvider {
         ],
         ...(params.currency ? { CurrencyRef: { value: params.currency } } : {}),
       }
-      const data = await this.request<{ Invoice: { Id: string } }>("POST", `invoice?minorversion=${QBO_MINOR_VERSION}`, payload)
+      const data = await this.request<{ Invoice: { Id: string } }>("POST", `invoice?minorversion=${QBO_MINOR_VERSION}${requestIdParam(params.requestId)}`, payload)
       return { success: true, externalId: data.Invoice.Id }
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : String(err) }
@@ -157,6 +171,7 @@ export class QuickBooksProvider implements IAccountingProvider {
      *  lib/finance/accounting-egress.ts passes the office's `settings.accounting.quickbooks_department_id` when the office is
      *  mapped, so a multi-location tenant's office expense lands under that office in the books. Absent = company level. */
     departmentRef?: string
+    requestId?: string
   }): Promise<AccountingWriteResult> {
     try {
       const payload = {
@@ -174,14 +189,14 @@ export class QuickBooksProvider implements IAccountingProvider {
           },
         ],
       }
-      const data = await this.request<{ Purchase: { Id: string } }>("POST", `purchase?minorversion=${QBO_MINOR_VERSION}`, payload)
+      const data = await this.request<{ Purchase: { Id: string } }>("POST", `purchase?minorversion=${QBO_MINOR_VERSION}${requestIdParam(params.requestId)}`, payload)
       return { success: true, externalId: data.Purchase.Id }
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : String(err) }
     }
   }
 
-  async createJournalEntry(params: { lines: Array<{ amount: number; accountRef: string; postingType: "Debit" | "Credit" }>; description?: string }): Promise<AccountingWriteResult> {
+  async createJournalEntry(params: { lines: Array<{ amount: number; accountRef: string; postingType: "Debit" | "Credit" }>; description?: string; requestId?: string }): Promise<AccountingWriteResult> {
     try {
       const payload = {
         Line: params.lines.map((l) => ({
@@ -191,7 +206,7 @@ export class QuickBooksProvider implements IAccountingProvider {
           JournalEntryLineDetail: { PostingType: l.postingType, AccountRef: { value: l.accountRef } },
         })),
       }
-      const data = await this.request<{ JournalEntry: { Id: string } }>("POST", `journalentry?minorversion=${QBO_MINOR_VERSION}`, payload)
+      const data = await this.request<{ JournalEntry: { Id: string } }>("POST", `journalentry?minorversion=${QBO_MINOR_VERSION}${requestIdParam(params.requestId)}`, payload)
       return { success: true, externalId: data.JournalEntry.Id }
     } catch (err) {
       return { success: false, error: err instanceof Error ? err.message : String(err) }

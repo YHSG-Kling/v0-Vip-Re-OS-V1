@@ -13,16 +13,21 @@ import "server-only"
 
 type Svc = { from: (table: string) => any }
 
-export interface UsageMeteringResult { brokerages: number; meterRows: number; allocationRows: number }
+export interface UsageMeteringResult { brokerages: number; meterRows: number; allocationRows: number; /** tenants left untouched because a read was refused or truncated (+1 if the tenant list itself was) */ skipped: number }
 
 export async function runUsageMeteringRollup(svc: Svc, now: Date = new Date()): Promise<UsageMeteringResult> {
-  const out: UsageMeteringResult = { brokerages: 0, meterRows: 0, allocationRows: 0 }
+  const out: UsageMeteringResult = { brokerages: 0, meterRows: 0, allocationRows: 0, skipped: 0 }
   const periodLabel = now.toISOString().slice(0, 7) // YYYY-MM (the page's read key)
   const periodStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
   const periodEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59).toISOString()
 
-  const { data: brokerages } = await svc.from("brokerages").select("id").limit(2000)
+  const { data: brokerages, error: brokeragesErr } = await svc.from("brokerages").select("id").limit(2000)
+  if (brokeragesErr) {
+    console.error(`[usage-metering] brokerages read refused — nothing metered: ${brokeragesErr.message}`)
+    out.skipped++
+  }
   const { loadFinancialWriterHalt } = await import("@/lib/kernel/os-health")
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
   for (const b of ((brokerages ?? []) as Array<{ id: string }>)) {
     try {
       // WAVE 108C — THE FINANCIAL-WRITER KILL SWITCH. A tenant whose meters the OS health supervisor
@@ -34,20 +39,28 @@ export async function runUsageMeteringRollup(svc: Svc, now: Date = new Date()): 
         continue
       }
       // ── RAW STREAMS (the written sources) ────────────────────────────────
-      const [{ data: events }, { data: logs }, { data: ai }] = await Promise.all([
-        svc.from("usage_events")
-          .select("metric, quantity, cost_cents, agent_id, team_id")
-          .eq("brokerage_id", b.id).gte("created_at", periodStart).lte("created_at", periodEnd).limit(20000),
-        svc.from("usage_logs")
-          .select("usage_type, units_used, cost_cents, agent_id")
-          .eq("brokerage_id", b.id).gte("recorded_at", periodStart).lte("recorded_at", periodEnd).limit(20000),
-        svc.from("ai_tool_usage")
-          .select("tokens_used, cost_cents, agent_id, team_id")
-          .eq("brokerage_id", b.id).gte("created_at", periodStart).lte("created_at", periodEnd).limit(20000),
+      // Every stream is paged to the end (wave 160 F2d): PostgREST cuts a single read at its max-rows (1,000) without saying so.
+      // Ordered by id so page boundaries are stable.
+      const [events, logs, ai] = await Promise.all([
+        readRosterPages<{ metric: string; quantity: number | null; cost_cents: number | null; agent_id: string | null; team_id: string | null }>((from, to) =>
+          svc.from("usage_events").select("metric, quantity, cost_cents, agent_id, team_id")
+            .eq("brokerage_id", b.id).gte("created_at", periodStart).lte("created_at", periodEnd).order("id").range(from, to)),
+        readRosterPages<{ usage_type: string; units_used: number | null; cost_cents: number | null; agent_id: string | null }>((from, to) =>
+          svc.from("usage_logs").select("usage_type, units_used, cost_cents, agent_id")
+            .eq("brokerage_id", b.id).gte("recorded_at", periodStart).lte("recorded_at", periodEnd).order("id").range(from, to)),
+        readRosterPages<{ tokens_used: number | null; cost_cents: number | null; agent_id: string | null; team_id: string | null }>((from, to) =>
+          svc.from("ai_tool_usage").select("tokens_used, cost_cents, agent_id, team_id")
+            .eq("brokerage_id", b.id).gte("created_at", periodStart).lte("created_at", periodEnd).order("id").range(from, to)),
       ])
-      const ev = (events ?? []) as Array<{ metric: string; quantity: number | null; cost_cents: number | null; agent_id: string | null; team_id: string | null }>
-      const lg = (logs ?? []) as Array<{ usage_type: string; units_used: number | null; cost_cents: number | null; agent_id: string | null }>
-      const at = (ai ?? []) as Array<{ tokens_used: number | null; cost_cents: number | null; agent_id: string | null; team_id: string | null }>
+      // ALL THREE OR NOTHING: a refused or unfinished stream makes a partial total, and the delete below would replace the
+      // good meters with it. Checked BEFORE any delete; the next run recomputes from the raw streams.
+      if (!events.ok || !logs.ok || !ai.ok) {
+        const why = [events, logs, ai].map((r) => (r.ok ? null : r.error)).filter(Boolean).join("; ")
+        console.error(`[usage-metering] ${b.id} left as it was — a usage stream could not be read in full: ${why}`)
+        out.skipped++
+        continue
+      }
+      const ev = events.rows, lg = logs.rows, at = ai.rows
       if (ev.length === 0 && lg.length === 0 && at.length === 0) continue // honest empty
       out.brokerages++
 

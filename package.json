@@ -1273,6 +1273,7 @@
     "test:wave158-h": "tsx --conditions=react-server scripts/wave158-h-guard.ts",
     "test:wave158-m": "tsx scripts/wave158-m-guard.ts",
     "test:wave158-canaries": "tsx scripts/wave158-canaries.ts",
+    "test:wave160-f2": "tsx --conditions=react-server scripts/wave160-f2-guard.ts",
     "test:wave159-a0": "tsx scripts/wave159-a0-guard.ts",
     "test:wave159-b": "tsx scripts/wave159-b-guard.ts",
     "test:wave159-c": "tsx scripts/wave159-c-guard.ts",

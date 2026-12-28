@@ -25,6 +25,7 @@ import type { SaveOffer } from "@/lib/platform/save-offer"
 import Link from "next/link"
 import { revenueSeatWords } from "@/lib/kernel/tier-role-matrix"
 import { UpgradeModal, ONLINE_PAYMENT_READY } from "./upgrade-modal"
+import { isStripeBillingLive } from "@/lib/billing/stripe-status"
 import { isCustomPricedTier, planPriceWords, formatPlanCents, subscriptionStatusWords, NO_PRICE_ON_RECORD } from "@/lib/billing/plan-catalog"
 
 /** The plan as the ONE billing reader reports it (app/actions/billing.ts getBillingAdminAction — what Business administration
@@ -453,6 +454,7 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan =
         currentTierId={tier?.id}
         brokerageId={brokerageId}
         isAnnual={isAnnual}
+        changesLiveSubscription={isStripeBillingLive(subscription)}
       />
     </>
   )

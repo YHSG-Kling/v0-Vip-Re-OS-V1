@@ -416,10 +416,11 @@ export async function retrySyncError(data: {
  * invented, same honesty contract as the two automatic pushes.
  */
 export async function pushAccountingEntry(
-  params:
+  params: (
     | { kind: "invoice"; customerRef: string; amount: number; description?: string; currency?: string }
     | { kind: "journal"; lines: Array<{ amount: number; accountRef: string; postingType: "Debit" | "Credit" }>; description?: string }
-    | { kind: "expense"; amount: number; expenseAccountRef: string; paymentAccountRef: string; description?: string; txnDate?: string },
+    | { kind: "expense"; amount: number; expenseAccountRef: string; paymentAccountRef: string; description?: string; txnDate?: string }
+  ) & { submissionId?: string },
 ): Promise<{ ok: true; result: AccountingWriteResult } | { ok: false; error: string }> {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
