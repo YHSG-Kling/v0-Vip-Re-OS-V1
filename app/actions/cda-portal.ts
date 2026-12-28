@@ -2020,7 +2020,10 @@ export async function sendCdaToTitleAction(input: {
         to:            recordedEmail,
         subject:       `Approved Commission Disbursement Authorization${propertyAddress ? ` — ${propertyAddress}` : ""}`,
         html:          disbursementHtml
-                       + `<p>The approved CDA for this transaction is ready for the closing.</p>`
+                       // WAVE 160 (Batch 0, truth before features): this email states the approved figures; it does not carry the
+                       // signed document (the email rail sends no attachments). It said "The approved CDA … is ready for the
+                       // closing", which a closer reads as the signed authorization itself.
+                       + `<p>This email states the approved figures. The signed CDA document is not attached: it is in the transaction file, and the brokerage delivers it through the title portal or on request.</p>`
                        + `<p style="margin-top:16px;font-size:13px"><strong>${escapeHtmlFull(CDA_PAYMENT_INSTRUCTIONS_NOTICE_DRAFT)}</strong></p>`
                        + noteBlock,
       })

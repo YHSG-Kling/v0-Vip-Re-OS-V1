@@ -131,8 +131,9 @@ interface AIValuationResponse {
   /**
    * What actually produced the number, stored to home_value_estimates.methodology:
    *   ai_cma                 — adjusted comparable sales (runAiCma found comps)
-   *   sqft_regional_average  — no comps available; sqft × a conservative regional
-   *                            rate. NOT a CMA, and labelled so on the record.
+   *   sqft_regional_average  — no comps available; sqft × ONE flat rate ($200/sqft) that no local sale produced.
+   *                            NOT a CMA, and labelled so on the record. (The key predates this wording and stays — it is
+   *                            a CHECK vocabulary value; the rate is flat, not regional.)
    */
   methodology: "ai_cma" | "sqft_regional_average"
 }
@@ -1124,10 +1125,19 @@ async function resolveMarketTrend(
  * builder already use. This lane now uses it too, so there is one valuation
  * method in the product instead of two.
  *
- * When no comps come back the range would be zero, so we fall back to sqft × a
- * conservative regional rate — the SAME arithmetic as before, but returned with
- * comps: [] and methodology:'sqft_regional_average' so the record says what it is.
+ * When no comps come back the range would be zero, so we fall back to sqft × ONE
+ * flat rate — the SAME arithmetic as before, but returned with comps: [] and
+ * methodology:'sqft_regional_average' so the record says what it is. Wave 160
+ * (Batch 0, truth before features): the homeowner's sentence used to call that
+ * flat $200 a "regional average", and the comment called it regional too. No
+ * area's sales produced it, so the words now say it is a flat starting rate.
  */
+/** The one flat rate the no-comps fallback multiplies by. It is a national starting point, not a figure from any area's
+ *  sales, and every sentence a homeowner reads about it says so (FLAT_RATE_NARRATIVE). */
+const FLAT_STARTING_RATE_PER_SQFT = 200
+const FLAT_RATE_NARRATIVE =
+  "We could not find enough recent sales of homes like yours nearby to build a comparative market analysis, so this range is only a starting point: your square footage times a flat $200 per square foot. That rate does not come from sales in your area, and it does not account for your home's condition, upgrades, lot or location within the neighborhood. A local agent can walk the property and give you a figure grounded in real recent sales."
+
 async function generateAIValuation(propertyData: {
   propertyAddress: string
   city: string
@@ -1210,14 +1220,14 @@ async function generateAIValuation(propertyData: {
       methodology: "ai_cma",
     }
   } catch (error) {
-    console.error("[home-value] CMA unavailable, falling back to regional sqft rate:", error)
+    console.error("[home-value] CMA unavailable, falling back to the flat sqft rate:", error)
     // No comparable sales could be sourced. Same arithmetic as before — sqft ×
-    // a conservative regional rate — but returned with NO comps and labelled
+    // one flat rate that no local sale produced — but returned with NO comps and labelled
     // sqft_regional_average, because calling this a CMA on the stored record
     // was the lie that let three invented sales reach a homeowner's screen.
     // confidence_score is 35, not the old 60: this is the weakest method we
     // have, and the number should say so.
-    const pricePerSqft = 200 // Conservative default
+    const pricePerSqft = FLAT_STARTING_RATE_PER_SQFT
     const baseValue = propertyData.squareFeet * pricePerSqft
 
     return {
@@ -1227,7 +1237,7 @@ async function generateAIValuation(propertyData: {
       confidence_score: 35,
       market_trend: marketTrend,
       ai_narrative:
-        "We could not find enough recent comparable sales near your home to build a comparative market analysis, so this range is based on a regional average price per square foot — it does not account for your home's condition, upgrades, lot or location within the neighborhood. A local agent can walk the property and give you a figure grounded in real recent sales.",
+        FLAT_RATE_NARRATIVE,
       comps: [],
       methodology: "sqft_regional_average",
     }
