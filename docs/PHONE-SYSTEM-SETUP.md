@@ -99,7 +99,10 @@ The default inbound lane is turn-based (`<Gather>` → plan → TwiML) and runs 
 on Vercel. To upgrade to real-time streaming (sub-second turns, barge-in):
 
 1. Deploy `tools/relay-companion/server.mjs` anywhere that can hold a WebSocket
-   (Fly/Railway/Render/VPS). Env: `APP_URL`, `RELAY_SHARED_SECRET`, `PORT`.
+   (Fly/Railway/Render/VPS). Env: `APP_URL`, `RELAY_SHARED_SECRET`, `PORT`,
+   `RELAY_PUBLIC_URL` (exactly the `CONVERSATION_RELAY_WSS_URL` below). The
+   host holds no Twilio token: the app verifies `X-Twilio-Signature` for the
+   calling account before any turn, and refuses otherwise.
 2. Set on Vercel: `CONVERSATION_RELAY_WSS_URL=wss://<companion-host>/relay` and
    the same `RELAY_SHARED_SECRET`.
 3. Done — inbound answers switch to `<Connect><ConversationRelay>` at every

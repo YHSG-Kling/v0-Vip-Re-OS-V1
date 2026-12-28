@@ -460,7 +460,7 @@ async function main() {
   console.log("\nBLIND SPOTS: the writer census judges payloads reachable from a literal `.from(\"<store>\")` chain in the same file")
   console.log("  (a store name held in a variable, or a payload built in another module, is not seen); secrets kept INSIDE the")
   console.log("  `config` jsonb (CONFIG_SECRET_KEYS — e.g. the Twilio auth_token under config.auth_token, written by")
-  console.log("  phone-connect / tenant-connections / connection-center) are OUTSIDE the four column census and remain plaintext;")
+  console.log("  phone-connect and tenant-connections seal it, connection-center may not) are OUTSIDE the four column census;")
   console.log("  the reader census is file-level (a file that decrypts one read and not another passes); the job is proven")
   console.log("  against an injected store, not the live database (the posture census is the live reading).")
   console.log(`\nRESULT: ${fail === 0 ? "PASS" : "FAIL"} — ${pass} passed, ${fail} failed`)

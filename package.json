@@ -447,6 +447,7 @@
     "test:platform-ops": "tsx scripts/platform-ops-simulator.ts",
     "test:deal-play": "tsx scripts/deal-play-simulator.ts",
     "test:voice-lane": "tsx scripts/voice-lane-simulator.ts",
+    "test:wave160-f3": "tsx scripts/wave160-f3-guard.ts",
     "test:outbound-call-gates": "tsx scripts/outbound-call-gates-simulator.ts",
     "test:self-book": "tsx scripts/self-book-simulator.ts",
     "test:calendar-sync-adapter": "tsx scripts/calendar-sync-adapter-simulator.ts",

@@ -581,7 +581,7 @@ console.log("\n── SOURCE: wiring ──")
     voiceLib.includes("leadId: string | null"))
   check("both routes now select voice_calls.lead_id and thread it into voiceToolCtx",
     turn.includes('"id, contact_id, lead_id, agent_id, transcription, ai_notes, direction"') && turn.includes("leadId: (call as any).lead_id")
-    && src("app/api/voice/relay/plan/route.ts").includes('"id, contact_id, lead_id, agent_id, transcription, ai_notes, direction"') && src("app/api/voice/relay/plan/route.ts").includes("leadId: (call as any).lead_id"))
+    && src("app/api/voice/relay/plan/route.ts").includes('"id, contact_id, lead_id, agent_id, transcription, ai_notes, direction,') && src("app/api/voice/relay/plan/route.ts").includes("leadId: (call as any).lead_id"))
 
   // ── Lane 74B: the shared qualification playbook + cost-ranked tool order ──
   check("reception-brain.ts mounts the shared qualification playbook on both the inbound reception and outbound prompts (never a hand-rolled job list)",

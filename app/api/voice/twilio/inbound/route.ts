@@ -4,7 +4,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { resolveInboundContext, validateTwilioSignature } from "@/lib/voice/twilio-voice"
 import { buildReceptionPrompt, twimlGatherTurn, twimlHangup, appendTranscript } from "@/lib/voice/reception-brain"
 import { isPlatformNumber, resolvePlatformReceptionContext, buildPlatformReceptionPrompt } from "@/lib/voice/platform-reception"
-import { relayConfigured, twimlConnectRelay, gatedPhoneVoiceAttrs } from "@/lib/voice/conversation-relay"
+import { relayConfigured, twimlConnectRelay, gatedPhoneVoiceAttrs, relayCallUrl } from "@/lib/voice/conversation-relay"
 
 export const dynamic = "force-dynamic"
 
@@ -28,14 +28,14 @@ const xml = (body: string, status = 200) => new NextResponse(body, { status, hea
 // WAVE 158 (158G, §9 #3): the voice is GATED — gatedPhoneVoiceAttrs speaks a tenant clone only under its owner's live
 // consent for `ai_isa_phone` in THIS tenant, else the neutral stock voice (logged with its label). The platform scope
 // passes no voice id (stock voice, nothing to gate).
-const answerTwiml = async (svc: unknown, tenantId: string | null, firstMessage: string, turnUrl: string, elevenlabsVoiceId?: string | null) => {
+const answerTwiml = async (svc: unknown, tenantId: string | null, firstMessage: string, turnUrl: string, callSid: string, elevenlabsVoiceId?: string | null) => {
   if (!relayConfigured()) return twimlGatherTurn(firstMessage, turnUrl)
   // Wave 159 (Y8, DG-02): the grant names inbound calls (customer service) apart from outbound ones.
   const gated = await gatedPhoneVoiceAttrs(svc, { voiceId: elevenlabsVoiceId, tenantId, direction: "inbound" })
   if (gated.neutralVoiceLabel) console.warn(`[voice/inbound] cloned voice refused (${gated.refusedCode}); speaking ${gated.neutralVoiceLabel}`)
   const tts = gated.attrs
   return twimlConnectRelay(
-    process.env.CONVERSATION_RELAY_WSS_URL!,
+    relayCallUrl(process.env.CONVERSATION_RELAY_WSS_URL!, callSid),
     firstMessage,
     tts.voice,
     process.env.TWILIO_INTELLIGENCE_SERVICE_SID,
@@ -79,7 +79,7 @@ export async function POST(request: NextRequest) {
       call_sid: callSid, phone_from: from, phone_to: to,
       transcript: appendTranscript(null, null, firstMessage),
     }), { table: "platform_reception_calls", flow: "reception_call_open", reason: "the call must be answered; a lost call row is ledgered" })
-    return xml(await answerTwiml(svc, null, firstMessage, url.replace(/\/inbound$/, "/turn")))
+    return xml(await answerTwiml(svc, null, firstMessage, url.replace(/\/inbound$/, "/turn"), callSid))
   }
 
   // ── TENANT SCOPES: brokerage/agent lines ────────────────────────────────────
@@ -282,6 +282,20 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  // ConversationRelay only: /api/voice/relay/plan takes the call's identity from this ledger, so a caller who matched
+  // nobody (withheld number, identity unreadable) still needs a row. It attaches to no person.
+  if (!(contactId || leadId || identityHeld) && relayConfigured()) {
+    const { error } = await svc.from("voice_calls").insert({
+      brokerage_id: ctx.brokerageId, agent_id: agentRowId, direction: "inbound", call_type: "ai_inbound", status: "in_progress",
+      phone_from: from, phone_to: to, started_at: new Date().toISOString(), vendor_call_id: callSid,
+      transcription: appendTranscript(null, null, firstMessage), ai_notes: "engine:twilio",
+    })
+    // 23505 = Twilio retried this webhook and the call is already recorded (uq_voice_calls_vendor_call_id).
+    if (error && (error as { code?: string }).code !== "23505") {
+      await sentinelWrite(svc, Promise.resolve({ error }), { table: "voice_calls", flow: "voice_call_ledger", brokerageId: ctx.brokerageId })
+    }
+  }
+
   // ── RECORDING (opt-in per brokerage, DEFAULT OFF) ───────────────────────────
   // The greeting we are about to speak already announces recording
   // (buildReceptionPrompt passes `recorded: true` — the uniform national
@@ -303,5 +317,5 @@ export async function POST(request: NextRequest) {
   }
 
   const turnUrl = `${url.replace(/\/inbound$/, "/turn")}`
-  return xml(await answerTwiml(svc, ctx.brokerageId, firstMessage, turnUrl, ctx.identity.elevenlabsVoiceId))
+  return xml(await answerTwiml(svc, ctx.brokerageId, firstMessage, turnUrl, callSid, ctx.identity.elevenlabsVoiceId))
 }
