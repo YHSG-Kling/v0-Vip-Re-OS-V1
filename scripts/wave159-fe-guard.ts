@@ -263,7 +263,7 @@ async function main() {
       // banner now says "2 homes matched to your saved searches and preferences", and "Each is scored" only when every one is.
       // WORDING MOVED again (pass 12 rescore 2): the cards are the buyer's saved homes, so the banner says so — "matched to your saved
       // searches" contradicted the saved searches' own counts below it. The rule held: it counts what is on screen and claims no score.
-      !/we.re analyzing properties/.test(dashText) && /2 saved homes, each checked against your budget and areas\./.test(dashText) && !/each scored|matched to your saved searches/.test(dashText), dashText.match(/AI Property Matches.{0,160}/)?.[0])
+      !/we.re analyzing properties/.test(dashText) && /2 saved homes, each checked against your budget and areas\./.test(dashText) && !/each scored|matched to your saved searches/.test(dashText), dashText.match(/Your saved homes.{0,160}/)?.[0])
     const verb = FACTS.SHOWING_REQUEST_VERB
     const OTHER_VERBS = /Schedule Tour|Schedule a Tour|Request Showing|Book a tour|Schedule a Showing|Schedule Showing|Analyze Deal/
     check("B4 POSITIVE CONTROL — the verb finder sees each old spelling", ["Schedule Tour", "Request Showing", "Book a tour", "Schedule a Showing"].every((v) => OTHER_VERBS.test(`<b>${v}</b>`)))

@@ -424,6 +424,17 @@ async function main() {
     const inside = fit ? fit({ price: 610000, city: "Port Wren", score: 70 }, criteria) : null
     check("R12 NEGATIVE a $758,000 home in Cedar Hills under a $640,000 budget for Port Wren / Alder Bay: \"Over your budget by $118k\", \"Outside your areas\", no score shown",
       !!over && over.score === null && over.notes.includes("Over your budget by $118k") && over.notes.includes("Outside your areas"), over ?? absent("homeFitForBuyer"))
+    // Pass 12 rescore 3: with MORE than one saved search the ceiling is the union's top, which may be another town's search —
+    // the note names its yardstick. The single-search check above is the positive control: one search IS the buyer's budget.
+    const two = criteriaOf ? criteriaOf({ smartSearches: [
+      { is_active: true, alert_name: "Waterfront watch", max_price: 640000, cities: ["Larkhaven Beach"] },
+      { is_active: true, alert_name: "Port Wren 3-bed under $560k", max_price: 560000, cities: ["Port Wren"] }] }) : null
+    const lantern = fit && two ? fit({ price: 758000, city: "Port Wren", score: 77 }, two) : null
+    const elsewhere = fit && two ? fit({ price: 758000, city: "Alder Bay", score: 77 }, two) : null
+    check("R12 NEGATIVE (red at base) a $758,000 Port Wren home under two saved searches is measured against the search naming Port Wren — \"$198k over “Port Wren 3-bed under $560k”\", never \"Over your budget by $118k\" (the $640k search covers Larkhaven Beach only)",
+      !!lantern && lantern.score === null && lantern.notes.includes("$198k over “Port Wren 3-bed under $560k”") && !lantern.notes.some((n: string) => /Over your budget/.test(n)), lantern)
+    check("R12 NEGATIVE a home in a town no search names, under two searches, names the ceiling it is over: \"$118k over your highest saved-search price ($640k)\"",
+      !!elsewhere && elsewhere.score === null && elsewhere.notes.includes("$118k over your highest saved-search price ($640k)") && elsewhere.notes.includes("Outside your areas"), elsewhere)
     check("R12 POSITIVE CONTROL a $610,000 home in Port Wren keeps its 70 and says why it fits", !!inside && inside.score === 70 && inside.reasons.includes("In Port Wren, one of your areas"), inside)
     const brand = { name: "Larkhaven Realty", logoUrl: null, color: "#1F4E79" }
     const match = (over: boolean) => ({ id: over ? "m1" : "m2", property_id: over ? "p1" : "p2", address: over ? "41 Ridge Road" : "9 Heron Way", city: over ? "Cedar Hills" : "Port Wren", state: "CA", list_price: over ? 758000 : 610000, bedrooms: 3, bathrooms: 2, sqft: 1800, match_score: over ? 0.77 : 0.7, match_reasons: ["Close to the price you asked for", "Three bedrooms"], primary_photo_url: null, status: "active", days_on_market: 12, attribution: null })
