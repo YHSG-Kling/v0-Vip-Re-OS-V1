@@ -169,7 +169,8 @@ async function main() {
   await check("a refused spoken stop raises an exception and tells the agent", async () => raised(await load(writer)))
   await control("no exception is raised", writer, "await recordBestEffortLoss(supabase,", "void (supabase,", raised)
 
-  const seed = () => ({ ...person(), voice_calls: [{ id: "v1", vendor_call_id: "CA1", contact_id: "c1", lead_id: null, direction: "outbound", ai_notes: notes, transcription: null }] })
+  // FIXTURE MOVED (wave 160 integration): since F3 the relay plan door names its tenant from OUR ledger row (brokerage_id and our leg's number), never from the request, so the open call row carries them.
+  const seed = () => ({ ...person(), voice_calls: [{ id: "v1", vendor_call_id: "CA1", brokerage_id: B, phone_from: "+1786", phone_to: "+1305", ended_at: null, contact_id: "c1", lead_id: null, direction: "outbound", ai_notes: notes, transcription: null }] })
   const { encodeOutboundBrief } = await load("lib/voice/twilio-outbound.ts")
   const notes = encodeOutboundBrief({ objective: "follow up", contactName: "Ann" })
   const relayRun = async (mod: any, refused: boolean, forward: string | null) => {

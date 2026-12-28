@@ -87,7 +87,8 @@ async function main() {
   const mail = await load(MAIL)
   if (mail.__err || typeof mail.composeHomeValueReportEmail !== "function") check("report-email loads", false, mail.__err ?? "no composeHomeValueReportEmail")
   else {
-    const base = { firstName: "Dana", propertyAddress: "12 Harbor Lane", estimatedValueLow: 360000, estimatedValueMid: 400000, estimatedValueHigh: 440000, confidenceScore: 35, marketTrend: "stable", aiNarrative: null, reportUrl: "https://example.test/r/1", agentName: "Sam Ortiz" }
+    // FIXTURE: listingAppointmentUrl is a required input of composeHomeValueReportEmail; without it the composer threw before section D could run.
+    const base = { firstName: "Dana", propertyAddress: "12 Harbor Lane", estimatedValueLow: 360000, estimatedValueMid: 400000, estimatedValueHigh: 440000, confidenceScore: 35, marketTrend: "stable", aiNarrative: null, reportUrl: "https://example.test/r/1", agentName: "Sam Ortiz", listingAppointmentUrl: "https://example.test/book" }
     const flat = mail.composeHomeValueReportEmail({ ...base, methodology: "sqft_regional_average", compsCount: 0 })
     const flatText = `${flat?.html ?? ""}\n${flat?.text ?? ""}`
     check("the report EMAIL for a no-comps range says flat $200, not from sales in the area — and never \"regional average\"", saysFlatRate(flatText.replace(/<[^>]+>/g, "")) && !saysRegionalAverage(flatText))
