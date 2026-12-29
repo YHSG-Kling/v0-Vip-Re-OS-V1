@@ -407,7 +407,7 @@ export async function startSubscriptionCheckout(
   if (brokerageError || !brokerage) throw new Error("Brokerage not found")
 
   // An existing Stripe customer (a cancelled tenant coming back) is reused — from the rows read above.
-  let customerId = ownRows.find((r) => r.stripe_customer_id)?.stripe_customer_id ?? undefined
+  let customerId = ownRows.find((ownSub) => ownSub.stripe_customer_id)?.stripe_customer_id ?? undefined
 
   // DISCOUNT (wave 141H): code → Stripe validation → eligibility → `discounts`, through the ONE
   // resolver (lib/billing/discount-codes.ts) — BEFORE a customer or session exists, so a refusal

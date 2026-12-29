@@ -95,7 +95,7 @@ async function samePlanInterval(stripe: any, linkedPriceId: string, now: { inter
   if (!priceId) return { error: `the new plan publishes no ${word} price, and your billing interval is never switched for you — contact us to change plan` }
   const { createServiceClient } = await import("@/lib/supabase/service")
   const { data, error } = await createServiceClient().from("subscription_tiers").select("id, tier_name").eq("stripe_price_id", linkedPriceId).maybeSingle()
-  if (error) return { error: `the plan catalogue could not be read (${error.message})` }
+  if (error) return { error: `the plan catalog could not be read (${error.message})` }
   const t = data as { id?: string; tier_name?: string } | null
   return { priceId, metadata: t?.id ? { tier_id: t.id, tier_name: String(t.tier_name ?? "") } : null }
 }

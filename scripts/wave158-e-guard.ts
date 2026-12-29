@@ -117,6 +117,7 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/workflow-orchestrator/engine": "export async function cancelRun(){ return { success: true } }",
   "@/lib/kernel/agent-identity-resolver": "export async function resolveUserIdToAgentRecord(){ return null }; export async function resolveAgentRecordToUserId(){ return null }",
   "@/lib/kernel/notification-engine": "export async function processKernelEvent(){ return {} }",
+  // FIXTURE MOVED (wave 160 integration): the seam gains the export the merged lanes import (F1 legacyBoxPhoneConsent — the real pure rule; F2 quickBooksRequestId; F1 recordBestEffortLoss).
   "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_s, q){ const r = await q; return !r.error }; export async function recordBestEffortLoss(){}",
   "@/lib/billing/billing-access": "export async function mayUseAndAfford(i){ return globalThis.__W158E.lapsed.has(i.brokerageId) ? { allowed: false, reason: 'sponsor_seat_expired', plan: null, remainingBudget: null } : { allowed: true, reason: 'ok', plan: null, remainingBudget: null } }; export const BILLING_NOTICE_SOURCES = new Set()",
   "@/lib/documents/artifact-producer": existsSync(join(ROOT, "lib/documents/artifact-producer.ts"))
@@ -156,7 +157,7 @@ const VOICE_DOOR_STUBS: Record<string, string> = {
 const HOME_VALUE_STUBS: Record<string, string> = {
   "@/lib/platform/acting-context": "export async function decideClaimedTenant(){ return { ok: false } }",
   "@/lib/kernel/emit": "export async function emitKernelEvent(){}",
-  "@/lib/contact-pipeline/contact-capture": "export async function captureContact(){ return { ok: false } }; export async function captureConsentedContact(){ return { ok: false } }; export function consentGrantsFromComponent(){ return [] }; export async function resolveConsentBrand(){ return null }",
+  "@/lib/contact-pipeline/contact-capture": "export function legacyBoxPhoneConsent(t, c, r){ const textMatched = typeof c === 'string' && c.trim() === r; return { given: t === true && textMatched, textMatched } }; export async function captureContact(){ return { ok: false } }; export async function captureConsentedContact(){ return { ok: false } }; export function consentGrantsFromComponent(){ return [] }; export async function resolveConsentBrand(){ return null }",
   "@/lib/campaigns/contact-sources": "export const CONTACT_SOURCE_HOME_VALUE = 'home_value'",
   "@/lib/campaign-sequences/auto-enroll": "export async function autoEnrollContact(){}",
   "@/lib/kernel/portal-value": "export async function pushPortalValueCard(){}",
