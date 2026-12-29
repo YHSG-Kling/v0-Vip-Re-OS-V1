@@ -17,8 +17,9 @@
  *     getMyCriticalSetupReadiness, lib/kernel/egress-scope.ts resolveEgressScopeForViewer.
  * Seams installed before any product module loads: server-only, next/*, lib/supabase/{server,service} (the server client carries
  * the session of the person each call is made for), the model (counted, never reached), every other server-action module (inert).
- * SIMULATED: no live database, no row security, no CHECKs. The m1596 packet itself is proved on the live database in one rolled-back
- * block (docs/operations/WAVE159-OWNER-SQL-PACKETS.md, "Packet — m1596"); this guard holds its TEXT.
+ * SIMULATED: no live database, no row security, no CHECKs. The m1596 packet itself was proved on the live database in one rolled-back
+ * block, then applied live 2026-12-29 and probed again (docs/operations/WAVE159-OWNER-SQL-PACKETS.md, "Packet — m1596"); this guard
+ * holds its TEXT.
  *
  * Red at base:  W159AU_ROOT=<pre-wave tree> NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-au-guard.ts
  * Run:          NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-au-guard.ts
@@ -30,6 +31,7 @@ import { pathToFileURL } from "node:url"
 import { join } from "node:path"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+import { stagedState, withFirstLine, NEAR_MISS_HEADS } from "./packet-register"
 
 const ROOT = process.env.W159AU_ROOT || process.cwd()
 const AT_BASE = ROOT !== process.cwd()
@@ -295,7 +297,7 @@ async function main() {
   }
 
   // ═══ N25 — the database half: the owner packet m1596's TEXT ═══════════════════════════════════════════════════════════════════
-  section("N25 · the owner packet m1596 (NOT APPLIED) — its body refuses every machine shape, its ROLLBACK is m1401's body byte for byte")
+  section("N25 · the owner packet m1596 (applied live 2026-12-29) — its body refuses every machine shape, its ROLLBACK is m1401's body byte for byte")
   {
     const pkt = raw("supabase/migrations/m1596-no-ai-seat-may-approve-a-support-grant.sql")
     const old = raw("supabase/migrations/m1401-a-platform-write-to-a-tenants-seller-decisions-needs-an-independently-approved-grant.sql")
@@ -305,8 +307,15 @@ async function main() {
     const b = a < 0 ? -1 : lines.findIndex((l, k) => k > a && l === "--   $$;")
     const rollback = a < 0 || b < 0 ? "" : lines.slice(a, b + 1).map((l) => (l.startsWith("--   ") ? l.slice(5) : l)).join("\n")
     const live = body(pkt)
-    check("N25 POSITIVE the packet's first line is the NOT APPLIED header and its Step 0 pins the BEFORE function (md5 853f76c0…) and both m1401 triggers",
-      pkt.split("\n", 1)[0] === "-- OWNER SQL PACKET — NOT APPLIED — Wave 159" && /853f76c0c48ee235ea968784927c2aee/.test(pkt) && /bdcc6b158d03c3bf80aac8a2989135f8/.test(pkt) && /63e1101a85ea76c89a2d9c6430cfcdd7/.test(pkt), pkt ? "" : absent("m1596"))
+    // RULE MOVED BY THE OWNER (2026-12-29, "Apply m1596"): this check was pinned to the NOT APPLIED header — a waypoint pin that
+    // went red BECAUSE the work finished (CLAUDE.md §2). It now asks the packet register's two-state rule (stagedState): the head is
+    // either the unapplied header or the integrator's stamp, and a stamp must name its ledger row. Step 0's BEFORE pin is unchanged.
+    // Control: a near-miss head is still refused, and the unapplied header still reads as unapplied.
+    const head = pkt.split("\n", 1)[0], state = stagedState(pkt)
+    check("N25 POSITIVE the packet's first line is an admitted head (NOT APPLIED, or the integrator's stamp naming its ledger row) and its Step 0 pins the BEFORE function (md5 853f76c0…) and both m1401 triggers",
+      state !== null && (state === "unapplied" || /ledger \d{14} m1596_no_ai_seat_may_approve_a_support_grant/.test(head)) && /853f76c0c48ee235ea968784927c2aee/.test(pkt) && /bdcc6b158d03c3bf80aac8a2989135f8/.test(pkt) && /63e1101a85ea76c89a2d9c6430cfcdd7/.test(pkt), pkt ? { state } : absent("m1596"))
+    check("N25 NEGATIVE POSITIVE CONTROL: the head rule still refuses every near-miss head and still reads the unapplied header as unapplied",
+      !!pkt && NEAR_MISS_HEADS.every((h) => stagedState(withFirstLine(pkt, h)) === null) && stagedState(withFirstLine(pkt, "-- OWNER SQL PACKET — NOT APPLIED — Wave 159")) === "unapplied")
     check("N25 POSITIVE the packet's body refuses an author by EITHER identity column or by any tenant naming it, and names the human staff roles instead of `platform_role IS NOT NULL`",
       /u\.platform_role = 'ai_isa_system' OR u\.user_type = 'system'/.test(live) && /b\.ai_isa_system_user_id = NEW\.actor_user_id/.test(live) && /u\.platform_role IN \('superadmin', 'admin', 'marketing', 'support'\)/.test(live) && !/platform_role IS NOT NULL/.test(live))
     check("N25 NEGATIVE POSITIVE CONTROL: the m1401 body the packet replaces still carries the defect the finder looks for (`platform_role IS NOT NULL`, no machine branch)",
@@ -424,7 +433,7 @@ async function main() {
   console.log(`
 BLIND SPOTS
   · SIMULATED database: no row security, no CHECKs (the live CHECK users_isa_actor_shape_check forbids a non-human platform_role on a
-    broker seat; the app half refuses it anyway). The m1596 packet is proved on the LIVE database in one rolled-back block, not here.
+    broker seat; the app half refuses it anyway). The m1596 packet is proved on the LIVE database (applied 2026-12-29, probed in a rolled-back block), not here.
   · Leads are not judged in search here: the lead desk keeps its own rule (lib/auth/lead-visibility.ts) and test:scoped-search drives it.
   · Exports judged: the commission and expense CSV doors. Besides the seat type they now read the exporting seat's own row and refuse
     a machine (isMachineActorSeat, or a seat its own tenant names as its AI ISA — lane MN2: through machineDeciderRefusal). The report-kernel CSV, the audit-trail export and the platform tenant export

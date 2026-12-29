@@ -477,7 +477,11 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // backfill (no schema change): a listing with a same-tenant deal in escrow that the offer bridge's mover would have moved is set
 // to UNDER_CONTRACT / pending with the mover's lifecycle event; Step 0 refuses unless the owner-typed count still matches.
 // Applying it brings this back to 8. Every file named: m795, m1353, m1500, m1510, m1590, m1596, m1598, m1599, m1600.
-const NOT_APPLIED_BASELINE = 9 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 9 → 7 (wave 160, the integrator, 2026-12-29 — owner: "Apply m1596"): two files left the list. m1600 was applied 2026-12-27
+// (ledger 20261227171523, line 1 stamped) and this baseline was not lowered then; m1596 was applied today after its BEFORE read back
+// exactly as Step 0 pins (ledger 20261229120349, line 1 stamped OWNER APPROVED AND APPLIED; AFTER md5 7f294543…, the rolled-back
+// probe block read 9 of 9 as expected). 9 − 2 = 7, every file named: m795, m1353, m1500, m1510, m1590, m1598, m1599.
+const NOT_APPLIED_BASELINE = 7 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate
