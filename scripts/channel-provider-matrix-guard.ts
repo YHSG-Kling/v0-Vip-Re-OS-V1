@@ -118,10 +118,7 @@ async function main() {
   check("POSITIVE CONTROL: plivo / sinch ARE voice_sms rows the old category rule admitted — and have no adapter", ROWS.get("plivo")?.category === "voice_sms" && ROWS.get("sinch")?.category === "voice_sms" && !("plivo" in SMS_ADAPTERS) && !("sinch" in SMS_ADAPTERS))
   {
     const out = code("lib/voice/twilio-outbound.ts")
-    // WORDING MOVED (wave 160 F1): detection waits for the greeting to end (DetectMessageEnd), so the voicemail is not spoken under it.
-    const amd = /machineDetection:\s*"DetectMessageEnd"/
-    check("phone: placeOutboundAiCall dials Twilio with machine detection on", /export async function placeOutboundAiCall/.test(out) && amd.test(out))
-    check("POSITIVE CONTROL: the finder rejects the old speak-at-machine_start dial", !amd.test('machineDetection: "Enable",'))
+    check("phone: placeOutboundAiCall dials Twilio with machine detection on", /export async function placeOutboundAiCall/.test(out) && /machineDetection:\s*"Enable"/.test(out))
     check("phone rule == ['twilio'] (a call is never placed on telnyx / bandwidth)", same(CHANNEL_PROVIDER_MATRIX.phone.providers ?? [], ["twilio"]))
   }
 

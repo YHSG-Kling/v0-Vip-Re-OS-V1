@@ -90,6 +90,7 @@ export function CommissionStructureForm({ onSuccess }: CommissionStructureFormPr
           >
             <option value="percentage">Percentage</option>
             <option value="flat">Flat Fee</option>
+            <option value="tiered">Tiered</option>
           </select>
         </div>
 

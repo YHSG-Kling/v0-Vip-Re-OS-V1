@@ -94,7 +94,5 @@ export async function scrubPhonesForPatch(numbers: Array<string | null | undefin
   if (patch.dnc_status !== undefined) {
     patch.dnc_verified_at = new Date().toISOString()
   }
-  // A registry verdict may SET a do-not-contact, never clear one: the stored flag may be the person's own stop (wave 160 F1a).
-  if (patch.dnc_status === false) delete patch.dnc_status
   return { patch, deferred: false, reordered: r.election.reordered, dispositions: r.dispositions }
 }

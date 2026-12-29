@@ -1285,7 +1285,7 @@ function v3Section() {
     /return \{ attrs: conversationRelayTtsAttrs\(d\.voice\.voiceId, env\), presentation: d\.presentation \}/.test(conversationRelay) &&
     /tts\.ttsProvider,\s*\n?\s*tts\.elevenlabsTextNormalization,/.test(inboundRoute))
   check("the tenant-scope call site passes ctx.identity.elevenlabsVoiceId — the value resolveInboundContext ALREADY resolved and previously discarded",
-    /answerTwiml\(svc, ctx\.brokerageId, firstMessage, turnUrl, callSid, ctx\.identity\.elevenlabsVoiceId\)/.test(inboundRoute))
+    /answerTwiml\(svc, ctx\.brokerageId, firstMessage, turnUrl, ctx\.identity\.elevenlabsVoiceId\)/.test(inboundRoute))
 
   // ── D-ID V4 Expressive: reachable via the ALREADY-WIRED /expressives path,
   //    not as an addition to DID_TALK_REALISM_CONFIG (structurally incompatible

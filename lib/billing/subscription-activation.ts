@@ -12,7 +12,6 @@
 // route through ONE brokerage-keyed writer (upsertBrokerageSubscription) so a
 // brokerage can only ever have one live subscription row.
 
-import { isStripeBillingLive } from "@/lib/billing/stripe-status"
 import { customPricingCheckoutRefusal, isConfiguredPriceCents, priceNotConfiguredRefusal, type PriceNotConfiguredRefusal } from "./plan-catalog"
 
 /** The surface name every plan-checkout price_not_configured refusal and incident carries. */
@@ -335,19 +334,6 @@ export interface UpsertResult {
   previousStatus?: string | null
 }
 
-/** A DIFFERENT Stripe subscription already in force for this brokerage, or null. "In force" is the ONE definition,
- *  isStripeBillingLive (lib/billing/stripe-status.ts): linked and not cancelled, so past_due / paused / incomplete count.
- *  TOMBSTONE (wave 160 F2): the narrower `.in("status", ["active", "trialing"])` rule that stood here merged onto it.
- *  A refused read throws — "none found" on it would let a second subscription take over the row. */
-export async function otherLiveSubscription(svc: any, brokerageId: string, stripeSubscriptionId: string): Promise<{ id: string; stripe_subscription_id: string; stripe_customer_id: string | null } | null> {
-  const { data, error } = await svc.from("subscriptions").select("id, stripe_subscription_id, stripe_customer_id, status")
-    .eq("brokerage_id", brokerageId).limit(50)
-  if (error) throw new Error(`subscription read refused: ${error.message}`)
-  const rows = (data ?? []) as Array<{ id: string; stripe_subscription_id: string | null; stripe_customer_id: string | null; status: string | null }>
-  if (rows.some((r) => r.stripe_subscription_id === stripeSubscriptionId)) return null
-  return (rows.find(isStripeBillingLive) as { id: string; stripe_subscription_id: string; stripe_customer_id: string | null } | undefined) ?? null
-}
-
 /**
  * Link a Stripe subscription to a brokerage's ONE subscription row.
  * Resolution order (so a brokerage can never accumulate rows):
@@ -364,14 +350,12 @@ export async function upsertBrokerageSubscription(
 ): Promise<UpsertResult> {
   const stripeSubId = patch.stripe_subscription_id as string | undefined
 
-  const { data: rows, error: readError } = await svc
+  const { data: rows } = await svc
     .from("subscriptions")
     .select("id, stripe_subscription_id, status, created_at")
     .eq("brokerage_id", brokerageId)
     .order("created_at", { ascending: false })
     .limit(50)
-  // A refused read is not "no row": inserting on it would mint a second subscription row.
-  if (readError) throw new Error(`subscription read refused: ${readError.message}`)
   const list = (rows ?? []) as Array<{ id: string; stripe_subscription_id: string | null; status?: string | null }>
 
   const target =

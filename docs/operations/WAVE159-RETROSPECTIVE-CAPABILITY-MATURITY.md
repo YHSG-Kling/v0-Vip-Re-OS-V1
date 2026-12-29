@@ -9,7 +9,7 @@ Grades follow DIRECTIVE §11.2: **M0** absent/duplicate · **M1** static/manual/
 ## 1. Denominators
 
 - Capabilities annotated: **71**, covering **73** owner requirements (every one covered — §9 below). Registry ids cited: 236. Sampled call sites re-read: 305 (+ 9 plane sites).
-- Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1712**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
+- Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1707**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
 - Acceptance map: **295** rows (W159 75 · OC 60 · G159 160). Open-loop inventory: 1453 items (143: 340 · 144: 275 · 145: 263 · 146: 319 · 147: 256).
 - OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3238 — working 3112 · partial 0 · missing 58 · owner-held 68. Consequential rows: 2867.
 - Proof ownership baseline: 0 unowned proofs.

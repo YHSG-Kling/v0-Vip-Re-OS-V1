@@ -1751,15 +1751,6 @@ export async function resolveConsentBrand(svc: CaptureClient, owner: { agentId?:
 }
 
 /**
- * The pre-148 bare checkbox (a cached home-value client). Phone consent is given ONLY when the box was ticked AND the
- * words the browser says it showed are the words this server records — consent to other text is not consent (wave 160 F1c).
- */
-export function legacyBoxPhoneConsent(ticked: unknown, clientText: unknown, recordedText: string): { given: boolean; textMatched: boolean } {
-  const textMatched = typeof clientText === "string" && clientText.trim() === recordedText
-  return { given: ticked === true && textMatched, textMatched }
-}
-
-/**
  * CONTRACT C15 → C8 (wave 148, lane 148B): THE ONE CONSENT COMPONENT'S SUBMISSION, turned into the grants C8 records.
  *
  * The browser sends only BOOLEANS and a door key (lib/kernel/compliance/consent-component.ts ConsentComponentSubmission). The

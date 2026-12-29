@@ -947,8 +947,7 @@ async function main() {
     // P16c — item 3: SYSTEM_SYNC_COMPLETED from the REAL completion point; search_alert_triggered retired onto PROPERTY_ALERT_MATCHED.
     const qbo: Row[] = []
     g.__OSP.qbo = qbo
-  // FIXTURE MOVED (wave 160 integration): the seam gains the export the merged lanes import (F1 legacyBoxPhoneConsent — the real pure rule; F2 quickBooksRequestId; F1 recordBestEffortLoss).
-    STUB_BY_SPEC["@/lib/providers/accounting/quickbooks"] = "export class QuickBooksProvider { constructor(c){} async createInvoice(p){ globalThis.__OSP.qbo.push(p); return { success: true, externalId: 'INV-' + globalThis.__OSP.qbo.length } } async createPurchase(p){ globalThis.__OSP.qbo.push(p); return { success: true, externalId: 'P-1' } } async refreshAccessToken(){ return {} } }; export function quickBooksRequestId(...p){ return 'qbo-' + p.join(':') }"
+    STUB_BY_SPEC["@/lib/providers/accounting/quickbooks"] = "export class QuickBooksProvider { constructor(c){} async createInvoice(p){ globalThis.__OSP.qbo.push(p); return { success: true, externalId: 'INV-' + globalThis.__OSP.qbo.length } } async createPurchase(p){ globalThis.__OSP.qbo.push(p); return { success: true, externalId: 'P-1' } } async refreshAccessToken(){ return {} } }"
     STUB_BY_SPEC["@/lib/connections/resolve-scoped"] = "export async function resolveScopedConnection(){ return { provider: 'quickbooks', source: 'platform_credentials', accessToken: 'stub-token', refreshToken: '', accountId: 'realm-1', config: {} } }"
     const prevQ = [process.env.QUICKBOOKS_CLIENT_ID, process.env.QUICKBOOKS_CLIENT_SECRET]
     process.env.QUICKBOOKS_CLIENT_ID = "stub-client"; process.env.QUICKBOOKS_CLIENT_SECRET = "stub-secret"

@@ -17,8 +17,7 @@
 //
 //  2. THE METHOD IS NAMED IN THE EMAIL. When the stored methodology is
 //     'sqft_regional_average' no comparable sale could be sourced and the range is
-//     square footage times ONE flat rate ($200/sqft) that no local sale produced.
-//     (Wave 160, Batch 0: it was called "a regional rate".) The email says exactly that, in the
+//     square footage times a regional rate. The email says exactly that, in the
 //     seller's words, instead of dressing it up as a comparative market analysis.
 //
 // SELLER-SAFETY, and the distinction that is easy to get backwards: this email SHOWS
@@ -94,9 +93,8 @@ function methodSentence(methodology: string | null, compsCount: number): string 
   }
   if (methodology === "sqft_regional_average") {
     return (
-      "We could not find enough recent sales of homes like yours nearby to build a comparative market analysis, " +
-      "so this range is only a starting point: your square footage times a flat $200 per square foot, not a rate from " +
-      "sales in your area. It does not account for your home's condition, " +
+      "We could not find enough recent comparable sales near your home to build a comparative market analysis, " +
+      "so this range is a regional average price per square foot. It does not account for your home's condition, " +
       "upgrades, lot, or where it sits in the neighborhood — an in-person visit is what closes that gap."
     )
   }

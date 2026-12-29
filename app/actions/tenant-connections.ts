@@ -81,25 +81,20 @@ export async function saveTenantConnectionAction(input: {
   if (!apiKey || apiKey.length < 6) return { ok: false, error: "A valid key/credential is required" }
 
   const svc = createServiceClient()
-  // The stored config is MERGED, never replaced, so this read must succeed: a refused read is not "no row".
-  const { data: existing, error: readErr } = await svc.from("platform_credentials").select("id, config")
+  const { data: existing } = await svc.from("platform_credentials").select("id")
     .eq("brokerage_id", ctx.brokerageId).eq("platform", input.platform).maybeSingle()
-  if (readErr) return { ok: false, error: presentTenantError({ what: `${slot.label} couldn't be saved`, raw: readErr, work: { state: "not_saved" }, context: "tenant-connections.save.read" }).sentence }
   const apiSecret = input.apiSecret?.trim() || null
   if ((slot.fields as readonly string[]).includes("api_secret") && !apiSecret) return { ok: false, error: `${slot.label} needs the secret half of the pair too` }
   const row = {
     brokerage_id: ctx.brokerageId, platform: input.platform,
     api_key: encryptSecret(apiKey), api_url: input.apiUrl?.trim() || null, account_id: input.accountId?.trim() || null,
     owner_type: "brokerage", owner_id: ctx.brokerageId, is_active: true,
-    // The secret half is SEALED like api_key (readers open it: lib/connections/credential-secret.ts openConfigSecrets, which
-    // passes a legacy plaintext value through). Every other stored config key is kept.
-    ...(apiSecret ? { config: { ...((existing as { config?: Record<string, unknown> | null } | null)?.config ?? {}), [CONFIG_SECRET_KEYS[0]]: encryptSecret(apiSecret) } } : {}),
+    ...(apiSecret ? { config: { [CONFIG_SECRET_KEYS[0]]: apiSecret } } : {}),
   }
-  const { data: written, error } = existing
-    ? await svc.from("platform_credentials").update(row).eq("id", (existing as any).id).eq("brokerage_id", ctx.brokerageId).select("id")
-    : await svc.from("platform_credentials").insert(row).select("id")
+  const { error } = existing
+    ? await svc.from("platform_credentials").update(row).eq("id", (existing as any).id)
+    : await svc.from("platform_credentials").insert(row)
   if (error) return { ok: false, error: presentTenantError({ what: `${slot.label} couldn't be saved`, raw: error, work: { state: "not_saved" }, context: "tenant-connections.save" }).sentence }
-  if (!(written ?? []).length) return { ok: false, error: presentTenantError({ what: `${slot.label} couldn't be saved`, raw: "the write matched no row", work: { state: "not_saved" }, context: "tenant-connections.save" }).sentence }
 
   // IMMEDIATE POST-CONDITION (wave 141B — provider_connection): re-read the credential row ON THIS
   // TENANT and verify it is active; evidence lands on lifecycle_events, a failed verify is routed to

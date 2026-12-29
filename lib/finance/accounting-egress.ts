@@ -16,7 +16,7 @@ import "server-only"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveScopedConnection } from "@/lib/connections/resolve-scoped"
-import { QuickBooksProvider, quickBooksRequestId } from "@/lib/providers/accounting/quickbooks"
+import { QuickBooksProvider } from "@/lib/providers/accounting/quickbooks"
 import type { ActionContext } from "@/lib/kernel/action-ledger"
 import type { AccountingWriteResult } from "@/lib/providers/accounting/quickbooks"
 
@@ -251,8 +251,6 @@ export async function pushExpenseToAccounting(
     description: expense.description ?? undefined,
     txnDate: expense.expenseDate ?? undefined,
     ...(unit.departmentRef ? { departmentRef: unit.departmentRef } : {}),
-    // The expense row is the sync item: the automatic push and every retry send the same id (wave 160 F2e).
-    ...(expense.expenseId ? { requestId: quickBooksRequestId("expense", expense.brokerageId, expense.expenseId) } : {}),
   }
   const result = await qbo.createPurchase(purchase)
   await logSync(svc, { brokerageId: expense.brokerageId, syncType: "expense", startedAt, success: result.success, error: result.error, errorCode: "PROVIDER_REFUSED", ...failed })
@@ -292,7 +290,6 @@ export async function pushCommissionToAccounting(
     customerRef: commission.qbCustomerRef,
     amount: commission.grossCommission,
     description: commission.description ?? undefined,
-    ...(commission.commissionId ? { requestId: quickBooksRequestId("commission", commission.brokerageId, commission.commissionId) } : {}),
   })
   await logSync(svc, { brokerageId: commission.brokerageId, syncType: "commission", startedAt, success: result.success, error: result.error, errorCode: "PROVIDER_REFUSED", ...failed })
   return { attempted: true, success: result.success, externalId: result.externalId, error: result.error }
@@ -307,14 +304,10 @@ export async function pushCommissionToAccounting(
 export async function pushManualAccountingEntry(
   svc: Svc,
   brokerageId: string,
-  entry: (
+  entry:
     | { kind: "invoice"; customerRef: string; amount: number; description?: string; currency?: string }
     | { kind: "journal"; lines: Array<{ amount: number; accountRef: string; postingType: "Debit" | "Credit" }>; description?: string }
-    | { kind: "expense"; amount: number; expenseAccountRef: string; paymentAccountRef: string; description?: string; txnDate?: string }
-  ) & {
-    /** One per filled-in form (app/settings/accounting/manual-entry-card.tsx): a re-submit of the same entry posts once. */
-    submissionId?: string
-  },
+    | { kind: "expense"; amount: number; expenseAccountRef: string; paymentAccountRef: string; description?: string; txnDate?: string },
   origin?: BooksOrigin,
 ): Promise<{ ok: true; result: AccountingWriteResult } | { ok: false; error: string }> {
   const out = await booksDecision(brokerageId, `finance.${entry.kind}.push`, null, origin, async (): Promise<{ ok: true; result: AccountingWriteResult; success: boolean; error?: string } | { ok: false; error: string; success: false }> => {
@@ -331,14 +324,12 @@ export async function pushManualAccountingEntry(
       await logSync(svc, { brokerageId, syncType: entry.kind, startedAt, success: false, error: "QuickBooks not connected", errorCode: "CONNECTION_FAILED" })
       return { ok: false, success: false, error: "QuickBooks is not connected for this brokerage" }
     }
-    // The id covers the CONTENT too: a corrected entry is a new one, never answered with the first one's response.
-    const requestId = entry.submissionId ? quickBooksRequestId("manual", brokerageId, JSON.stringify(entry)) : undefined
     const result =
       entry.kind === "invoice"
-        ? await qbo.createInvoice({ customerRef: entry.customerRef, amount: entry.amount, description: entry.description, currency: entry.currency, requestId })
+        ? await qbo.createInvoice({ customerRef: entry.customerRef, amount: entry.amount, description: entry.description, currency: entry.currency })
         : entry.kind === "expense"
-          ? await qbo.createPurchase({ amount: entry.amount, expenseAccountRef: entry.expenseAccountRef, paymentAccountRef: entry.paymentAccountRef, description: entry.description, txnDate: entry.txnDate, requestId })
-          : await qbo.createJournalEntry({ lines: entry.lines, description: entry.description, requestId })
+          ? await qbo.createPurchase({ amount: entry.amount, expenseAccountRef: entry.expenseAccountRef, paymentAccountRef: entry.paymentAccountRef, description: entry.description, txnDate: entry.txnDate })
+          : await qbo.createJournalEntry({ lines: entry.lines, description: entry.description })
     await logSync(svc, { brokerageId, syncType: entry.kind, startedAt, success: result.success, error: result.error, errorCode: "PROVIDER_REFUSED" })
     // `success` / `error` are for the ledger's settle (a provider refusal is a failed write); the caller receives `{ ok, result }`.
     return { ok: true, result, success: result.success, error: result.success ? undefined : result.error }

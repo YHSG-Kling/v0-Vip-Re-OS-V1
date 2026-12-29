@@ -167,7 +167,6 @@ export async function recordSellerSignedCounter(
         metadata: {
           parent_offer_id:   parentOfferId,
           counter_offer_id:  counterId,
-          uploaded_by:       raiserUserId, // the session's seat (the acceptance gate trusts staff filings only)
           source,
           counter_round:     round,
         },

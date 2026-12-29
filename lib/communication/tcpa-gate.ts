@@ -265,13 +265,12 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
       // FRESH DNC/TCPA SCRUB — see the header. A fresh stored verdict is trusted as-is
       // ("the skip-trace record's own flags when present"); a stale/missing one is
       // re-verified LIVE, fail-closed on an unconfigured provider.
-      // A STORED do-not-contact blocks whatever its age: it may be the person's own stop (lib/ai-isa/opt-out-writer.ts),
-      // and a clean registry lookup says nothing about that. No registry verdict ever clears it (wave 160 F1a).
-      if (contact.dnc_status === true) {
-        const log = await writeLog(input, "blocked", "dnc", { dnc_status: true, source: "stored" })
-        return { allowed: false, blockReason: "dnc", message: "Contact is on DNC list", logEntryId: log }
-      }
-      if (!isDncTcpaVerdictFresh(contact.dnc_verified_at as string | null)) {
+      if (isDncTcpaVerdictFresh(contact.dnc_verified_at as string | null)) {
+        if (contact.dnc_status === true) {
+          const log = await writeLog(input, "blocked", "dnc", { dnc_status: true, source: "stored_fresh" })
+          return { allowed: false, blockReason: "dnc", message: "Contact is on DNC list", logEntryId: log }
+        }
+      } else {
         const ten = toTenDigitsForScrub(input.phone)
         const [dncResult, tcpaResult]: [DncCheckLike, TcpaCheckLike] = ten
           ? await (async () => {
@@ -314,7 +313,7 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
         if (input.contactId) {
           await sentinelWrite(
             svc,
-            svc.from("contacts").update({ dnc_verified_at: new Date().toISOString() }).eq("id", input.contactId),
+            svc.from("contacts").update({ dnc_status: false, dnc_verified_at: new Date().toISOString() }).eq("id", input.contactId),
             {
               table: "contacts",
               flow: "tcpa_gate_dnc_verdict_stamp",

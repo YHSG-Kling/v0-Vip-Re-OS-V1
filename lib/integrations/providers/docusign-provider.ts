@@ -19,8 +19,6 @@
  *   POST /restapi/v2.1/accounts/{accountId}/envelopes/{id}/recipients
  *   PUT  /restapi/v2.1/accounts/{accountId}/envelopes/{id}   (status=sent)
  *   GET  /restapi/v2.1/accounts/{accountId}/envelopes/{id}
- *   GET  /restapi/v2.1/accounts/{accountId}/envelopes/{id}/documents
- *   GET  /restapi/v2.1/accounts/{accountId}/envelopes/{id}/documents/{combined|certificate}
  *   PUT  /restapi/v2.1/accounts/{accountId}/envelopes/{id}   (status=voided)
  */
 
@@ -66,7 +64,7 @@ export class DocusignProvider implements ITransactionProvider {
    *  on plain fetch. */
   private request<T = any>(
     subpath: string,
-    opts: { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; query?: Record<string, string>; responseType?: "arraybuffer" } = {},
+    opts: { method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; body?: unknown; query?: Record<string, string> } = {},
   ): Promise<GatewayResponse<T>> {
     return callConnector<T>({
       connector: "docusign",
@@ -75,7 +73,6 @@ export class DocusignProvider implements ITransactionProvider {
       method: opts.method,
       body: opts.body,
       query: opts.query,
-      ...(opts.responseType ? { responseType: opts.responseType, timeoutMs: 60_000 } : {}),
       auth: { style: "bearer", token: this.accessToken },
     })
   }
@@ -357,61 +354,21 @@ export class DocusignProvider implements ITransactionProvider {
     }
   }
 
-  /** EnvelopeDocuments:get — the file itself, with this account's token. `combined` = every signed document in one PDF
-   *  (certificate excluded; it is retrieved and kept on its own as `certificate`, the Certificate of Completion). */
-  private async downloadDocument(envelopeId: string, documentId: "combined" | "certificate"): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; error: string }> {
-    const res = await this.request<Buffer>(`/envelopes/${envelopeId}/documents/${documentId}`, {
-      responseType: "arraybuffer",
-      ...(documentId === "combined" ? { query: { certificate: "false" } } : {}),
-    })
-    if (!res.ok || !res.data?.length) return { ok: false, error: `DocuSign getDocument(${documentId}) ${res.status}: ${res.error ?? "empty file"}` }
-    return { ok: true, bytes: new Uint8Array(res.data) }
-  }
-
-  /**
-   * COMPLETION IS THE ENVELOPE'S STATUS. EnvelopeDocuments:list returns no status or signed field, and its `uri` is relative to
-   * the account's API root and needs the bearer token — so it is never handed on as a link. Only `status === "completed"` on
-   * the envelope itself releases the signed PDF and the certificate (each as an authenticated `download`).
-   */
   async syncDocuments(request: SyncDocumentsRequest): Promise<SyncDocumentsResponse> {
     try {
-      const id = request.externalTransactionId
-      const env = await this.request<{ status?: string; completedDateTime?: string }>(`/envelopes/${id}`)
-      if (!env.ok) {
-        return { success: false, syncedCount: 0, documents: [], error: `DocuSign getEnvelope ${env.status}: ${env.error}` }
-      }
-      const completed = String(env.data?.status ?? "").toLowerCase() === "completed"
-      const res = await this.request<{ envelopeDocuments?: any[] }>(`/envelopes/${id}/documents`)
+      const res = await this.request<{ envelopeDocuments?: any[] }>(`/envelopes/${request.externalTransactionId}/documents`)
       if (!res.ok) {
         return { success: false, syncedCount: 0, documents: [], error: `DocuSign listDocuments ${res.status}` }
       }
-      const listed = (res.data?.envelopeDocuments ?? []).filter((d: any) => d.type !== "summary" && d.documentId !== "certificate")
-      const content: ProviderDocument[] = listed.map((d: any) => ({
+      const documents: ProviderDocument[] = (res.data?.envelopeDocuments ?? []).map((d: any) => ({
         externalDocumentId: d.documentId,
         documentName:       d.name,
         folderName:         "Documents",
-        isSigned:           completed,
+        isSigned:           d.status === "completed" || d.signed === true,
+        url:                d.uri ? `${this.baseUri}${d.uri}` : undefined,
+        uploadedAt:         d.createdDateTime,
+        lastModified:       d.lastModifiedDateTime,
       }))
-      const at = env.data?.completedDateTime
-      const retained: ProviderDocument[] = !completed ? [] : [
-        {
-          externalDocumentId: "combined",
-          documentName:       `Signed - ${listed.map((d: any) => String(d.name ?? "").replace(/\.[a-z0-9]{2,5}$/i, "")).filter(Boolean).join(", ").slice(0, 150) || "envelope"}.pdf`,
-          folderName:         "Documents",
-          isSigned:           true,
-          uploadedAt:         at,
-          download:           () => this.downloadDocument(id, "combined"),
-        },
-        {
-          externalDocumentId: "certificate",
-          documentName:       "Certificate of Completion.pdf",
-          folderName:         "Certificate of Completion",
-          isSigned:           true,
-          uploadedAt:         at,
-          download:           () => this.downloadDocument(id, "certificate"),
-        },
-      ]
-      const documents = [...retained, ...content]
       return { success: true, documents, syncedCount: documents.length }
     } catch (err: any) {
       return { success: false, syncedCount: 0, documents: [], error: err?.message }

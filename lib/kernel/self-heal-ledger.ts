@@ -178,12 +178,6 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
   },
   // Wave 159 QZ (lane QH, QZ17 — the failed-cron fault): a reaper that THREW was a console line and a count; it is now an open
   // item (lib/intelligence/reaper-net.ts recordReaperFailure), closed by the domain's next clean run.
-  esign_retention_failed: {
-    tier: "escalate",
-    action: null,
-    reason: "The provider redelivers, but a disconnected account or a bad file needs a person; the item closes itself when a later delivery keeps the files.",
-    describes: "a completed e-signature envelope whose signed PDF or certificate was not kept in the deal file",
-  },
   reaper_run_failed: {
     tier: "escalate",
     action: null,

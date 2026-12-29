@@ -172,12 +172,6 @@ export async function gatedPhoneVoiceAttrs(
   }
 }
 
-/** PURE: the relay URL for ONE call. Twilio signs the whole URL, so the CallSid in the query is covered by X-Twilio-Signature
- *  and a signature captured on one call does not verify for another. The TwiML writers and the verify step both use this. */
-export function relayCallUrl(wssUrl: string, callSid: string): string {
-  return `${wssUrl}?call=${encodeURIComponent(callSid)}`
-}
-
 /** PURE: TwiML that hands the call to the relay companion. The welcome
  *  greeting carries the SAME disclosed first message as the Gather lane —
  *  the legal shield is transport-independent. An Intelligence Service sid
@@ -254,10 +248,10 @@ export function relayEnd(handoffData?: Record<string, unknown>): string {
 
 // ── The plan-endpoint contract (companion → app) ─────────────────────────────
 
-// The call's numbers are NOT in this contract: the app reads them from its own call ledger by callSid, so nothing the
-// socket or the companion says can choose the tenant or the person (wave 160).
 export interface RelayPlanRequest {
   callSid: string
+  to: string
+  from: string
   utterance: string
   /** How many times the caller has barged in over TTS this session — the
    *  companion counts {type:"interrupt"} frames; the brain paces to it. */
@@ -284,8 +278,10 @@ export interface RelayPlanResponse {
 export function parseRelayPlanRequest(body: any): RelayPlanRequest | null {
   if (!body || typeof body !== "object") return null
   const callSid = String(body.callSid ?? "").trim()
+  const to = String(body.to ?? "").trim()
+  const from = String(body.from ?? "").trim()
   const utterance = String(body.utterance ?? "").trim()
-  if (!callSid || !utterance) return null
+  if (!callSid || !to || !from || !utterance) return null
   const interrupts = Number(body.interrupts)
-  return { callSid, utterance: utterance.slice(0, 2000), interrupts: Number.isFinite(interrupts) && interrupts > 0 ? Math.min(Math.round(interrupts), 20) : 0 }
+  return { callSid, to, from, utterance: utterance.slice(0, 2000), interrupts: Number.isFinite(interrupts) && interrupts > 0 ? Math.min(Math.round(interrupts), 20) : 0 }
 }

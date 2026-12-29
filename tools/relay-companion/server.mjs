@@ -13,16 +13,7 @@
 // Unset those two and the app's serverless <Gather> lane answers instead —
 // the transport is a switch, never a rewrite.
 //
-// WHO MAY DRIVE A SESSION: Twilio signs the WebSocket handshake with
-// X-Twilio-Signature (Twilio ConversationRelay "Onboarding" → signature
-// validation). This host holds NO Twilio auth token: it keeps the header, and
-// when the "setup" frame names the account and call it asks the APP to verify
-// (the app owns every account's token). Nothing is planned until the app says
-// yes; any refusal closes the socket. No signature or no public URL → the
-// handshake itself is refused.
-//
-// Env (this host): APP_URL, RELAY_SHARED_SECRET, PORT (default 8080),
-//   RELAY_PUBLIC_URL = exactly the CONVERSATION_RELAY_WSS_URL set on the app
+// Env (this host): APP_URL, RELAY_SHARED_SECRET, PORT (default 8080)
 // Run: node server.mjs   (Node 20+, `npm i ws`)
 
 import { createServer } from "node:http"
@@ -36,52 +27,14 @@ if (!APP_URL || !SECRET) {
   process.exit(1)
 }
 
-const PUBLIC_URL = (process.env.RELAY_PUBLIC_URL ?? "").trim()
-if (!PUBLIC_URL) console.error("[relay-companion] RELAY_PUBLIC_URL is required — every connection will be refused until it is set")
-
 const server = createServer((_, res) => { res.writeHead(200); res.end("relay-companion ok") })
-const wss = new WebSocketServer({
-  server,
-  path: "/relay",
-  // A first filter only: the header cannot be checked here (no token on this host) — the app checks it at "setup".
-  verifyClient: ({ req }, done) => {
-    const ok = !!PUBLIC_URL && !!req.headers["x-twilio-signature"]
-    if (!ok) console.warn("[relay-companion] handshake refused: no X-Twilio-Signature (or no RELAY_PUBLIC_URL)")
-    done(ok, 401)
-  },
-})
+const wss = new WebSocketServer({ server, path: "/relay" })
 
-function askApp(body) {
-  return fetch(`${APP_URL}/api/voice/relay/plan`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-relay-secret": SECRET },
-    body: JSON.stringify(body),
-  })
-}
-
-/** True only when the app positively verified this handshake for this call. */
-async function verifyHandshake(signature, url, accountSid, callSid) {
-  try {
-    const res = await askApp({ verify: { signature, url, accountSid, callSid } })
-    return res.ok && (await res.json())?.verified === true
-  } catch (err) {
-    console.error("[relay-companion] verification failed:", err?.message ?? err)
-    return false
-  }
-}
-
-wss.on("connection", (ws, req) => {
-  const signature = String(req.headers["x-twilio-signature"])
-  // The URL Twilio signed: the configured public URL plus this request's query (?call=<CallSid>).
-  const query = (req.url ?? "").indexOf("?")
-  const signedUrl = query < 0 ? PUBLIC_URL : PUBLIC_URL + req.url.slice(query)
-  let verified = null // set by the first "setup"; every prompt waits on it
+wss.on("connection", (ws) => {
   // Per-session state: Twilio sends setup once, then a prompt per utterance.
   // Interrupt frames (caller barges in over TTS) are COUNTED and passed to
   // the plan endpoint so the brain paces down — shorter replies for fast talkers.
-  // Only the CallSid is kept: the app reads the numbers (and so the tenant and
-  // the person) from its own call ledger, never from this socket.
-  let session = { callSid: "" }
+  let session = { callSid: "", from: "", to: "" }
   let interrupts = 0
 
   ws.on("message", async (raw) => {
@@ -89,20 +42,18 @@ wss.on("connection", (ws, req) => {
     try { frame = JSON.parse(raw.toString()) } catch { return }
 
     if (frame?.type === "setup") {
-      // One socket is one call: a later setup frame cannot switch it.
-      if (verified) return
-      session = { callSid: String(frame.callSid ?? "") }
-      verified = verifyHandshake(signature, signedUrl, String(frame.accountSid ?? ""), session.callSid).then((ok) => {
-        if (!ok) { console.warn("[relay-companion] session refused by the app — closing"); ws.close(1008) }
-        return ok
-      })
+      session = { callSid: frame.callSid ?? "", from: frame.from ?? "", to: frame.to ?? "" }
       return
     }
     if (frame?.type === "interrupt") { interrupts += 1; return }
-    if (frame?.type !== "prompt" || frame.last === false || !verified || !(await verified)) return
+    if (frame?.type !== "prompt" || frame.last === false || !session.callSid) return
 
     try {
-      const res = await askApp({ ...session, utterance: String(frame.voicePrompt ?? ""), interrupts })
+      const res = await fetch(`${APP_URL}/api/voice/relay/plan`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-relay-secret": SECRET },
+        body: JSON.stringify({ ...session, utterance: String(frame.voicePrompt ?? ""), interrupts }),
+      })
       if (!res.ok) {
         ws.send(JSON.stringify({ type: "text", token: "Sorry — could you say that once more?", last: true }))
         return

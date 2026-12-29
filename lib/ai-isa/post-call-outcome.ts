@@ -277,18 +277,11 @@ async function haltEngagementForNegativeContact(svc: any, call: any, summary: st
   // and handed back; the catch stays for a genuine rejection (network, client).
   let dncError: string | null = null
   try {
-    // Wave 160 F1: through THE ONE opt-out writer (channel flags, suppression list, withdrawn consent)…
-    const { recordStopEverywhere } = await import("@/lib/ai-isa/opt-out-writer")
-    const stop = await recordStopEverywhere(svc, call.brokerage_id, {
-      entityType: "contact", entityId: call.contact_id, source: "inbound_call", rawMessage: "Explicit opt-out request on a call",
-    })
-    // …plus call_stop_flag, which the writer does not carry. Tenant-filtered and counted.
-    const { data: flagged, error: flagError } = await svc.from("contacts").update({
+    const { error } = await svc.from("contacts").update({
       dnc_status: true, call_stop_flag: true, isa_reengage_allowed: false, updated_at: new Date().toISOString(),
-    }).eq("id", call.contact_id).eq("brokerage_id", call.brokerage_id).select("id")
-    const refusal = [stop.error, flagError?.message ?? (flagged?.length ? null : "contacts DNC update matched no row")].filter(Boolean).join(" | ")
-    if (refusal) {
-      dncError = refusal
+    }).eq("id", call.contact_id)
+    if (error) {
+      dncError = error.message ?? "contacts DNC update refused"
       console.error(`[post-call-outcome] contact DNC write REFUSED for ${call.contact_id}:`, dncError)
     }
   } catch (e: any) {

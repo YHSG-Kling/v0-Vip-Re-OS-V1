@@ -260,23 +260,3 @@ later, sheet-only commit, so a depth-1 checkout of that commit does not hold the
 refuses, and the half goes red on a row that is true (in a depth-1 clone: 93 passed, 2 failed; with history: 95 passed). It
 passes locally either way, because a working clone has the history — a green local chain says nothing about this.
 `test:guard-chain-shards` fails if a half checks out shallow.
-
-
-## 9. Professional outcomes (owner, 2026-12-28)
-
-The OS is judged by what it accomplishes for a real estate professional, not by the number of features, integrations, managers,
-commits or green static guards. Successor work follows `.claude/skills/vipos-professional-outcomes/SKILL.md`. In short:
-
-- **One batch, one outcome.** Each batch is one professional outcome, keyed to a row of the existing maturity document. A
-  capability that has no row gets one added to its generator, never a second register.
-- **Order of work.** Study the job and official references, choose native, integrated or hybrid with reuse first, build through
-  the existing manager and the Arbiter, run the real journey early, then open the artifact.
-- **Independent challenge.** A reviewer who did not build it runs a contrasting second case and the adverse cases (wrong seat or
-  tenant, revoked consent, provider failure, duplicate callback).
-- **Evidence labels.** Label every proof SIMULATED, RENDERED-OPENED, SANDBOX or LIVE. A connection, a simulated response or a
-  screenshot of a player is not proof of an output.
-- **Separate grading.** Professional deliverables are graded on their own rubric (at least 22/25, none below 4). Signed documents,
-  money and legal permissions have deterministic must-pass checks, never averaged into a score.
-- **Bounded batches.** Builder and reviewer roles are `.claude/agents/vipos-outcome-builder.md` and
-  `.claude/agents/vipos-outcome-reviewer.md`, and no model certifies its own work. Each batch is bounded and checkpointed, and stops
-  on a named blocker. A genuine owner hold names the owner action and proves the blocked behaviour is safe.

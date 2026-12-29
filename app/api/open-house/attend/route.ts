@@ -147,7 +147,7 @@ export async function POST(req: NextRequest) {
     const { data: brk, error: brkErr } = await supabase.from("brokerages").select("name").eq("id", event.brokerage_id).maybeSingle()
     if (brkErr) console.error("[open-house/attend] brokerage name read refused — the consent wording names 'our brokerage':", brkErr.message)
     const doorText = buildConsentText(((brk as { name?: string | null } | null)?.name ?? "").trim() || "our brokerage")
-    const { captureConsentedContact, consentGrantsFromComponent, legacyBoxPhoneConsent, resolveConsentBrand } = await import("@/lib/contact-pipeline/contact-capture")
+    const { captureConsentedContact, consentGrantsFromComponent, resolveConsentBrand } = await import("@/lib/contact-pipeline/contact-capture")
     const kioskBrand = await resolveConsentBrand(supabase, { agentId: event.agent_id ?? null, brokerageId: event.brokerage_id })
     const kioskC15 = consentGrantsFromComponent(kioskC15Raw, { door: "open_house_kiosk", brandName: kioskBrand, provided: { email: !!email, phone: !!phone } })
     if (kioskC15Raw && !kioskC15.submission?.service_delivery) {
@@ -166,10 +166,10 @@ export async function POST(req: NextRequest) {
       // TIER 3 OF resolveContactLanguage — the ONE resolver's own doc (CaptureContactParams.language).
       language: capturedLanguage,
       enrichmentProfile: withFieldProvenance({}, stampFieldProvenance(["first_name", "last_name", "email", ...(phone ? ["phone"] : [])], KIOSK_PROVENANCE)),
-      consents: kioskC15.submission ? kioskC15.grants : [{ family: "phone", given: legacyBoxPhoneConsent(tcpaConsent, tcpaConsentText, doorText).given, text: doorText, textVersion: KIOSK_CONSENT_VERSION, purposes: ["event_followup"] }],
+      consents: kioskC15.submission ? kioskC15.grants : [{ family: "phone", given: true, text: doorText, textVersion: KIOSK_CONSENT_VERSION, purposes: ["event_followup"] }],
       intake: {
         channel: "open_house", sourceUrl: tcpaConsentSource ?? "/open-house/sign-in",
-        evidence: { ...kioskC15.evidence, ...(kioskC15.wordingHash ? { wording_hash: kioskC15.wordingHash } : {}), event_id: eventId, ip, user_agent: userAgent, kiosk_text_matched: legacyBoxPhoneConsent(tcpaConsent, tcpaConsentText, doorText).textMatched },
+        evidence: { ...kioskC15.evidence, ...(kioskC15.wordingHash ? { wording_hash: kioskC15.wordingHash } : {}), event_id: eventId, ip, user_agent: userAgent, kiosk_text_matched: typeof tcpaConsentText === "string" && tcpaConsentText.trim() === doorText },
         formOwner: { table: "open_house_events", id: eventId },
       },
     })

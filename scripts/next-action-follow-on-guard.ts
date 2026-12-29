@@ -49,8 +49,7 @@ const G = {
 const STUBS: Record<string, string> = {
   "server-only": "export{}",
   "@/lib/supabase/service": "export const createServiceClient = () => { const s = globalThis.__N154.svc; if (!s) throw new Error('no client'); return s }",
-  // FIXTURE MOVED (wave 160 integration): the seam gains the export the merged lanes import (F1 legacyBoxPhoneConsent — the real pure rule; F2 quickBooksRequestId; F1 recordBestEffortLoss).
-  "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_s, p){ return await p }; export async function recordBestEffortLoss(){}",
+  "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_s, p){ return await p }",
   "next/server": "export const NextResponse = { json: (b, i) => ({ status: (i && i.status) || 200, body: b, json: async () => b }) }",
   "@/app/actions/cron-kernel": "export async function createCronRunContextAction(){ return { success: true, data: { context_id: 'ctx-154h' } } }; export async function recordCronStartAction(){ return { success: true } }; export async function recordCronSuccessAction(){ return { success: true } }; export async function recordCronFailureAction(){ return { success: true } }",
   "@/lib/cron-auth": "export const verifyCronAuth = () => null",

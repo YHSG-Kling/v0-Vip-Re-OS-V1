@@ -33,9 +33,6 @@ import { stripComments } from "./strip-comments"
 import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 
 const ROOT = process.env.W159A2_ROOT || process.cwd()
-// wave 160 F4: the e-mail release links the CDA through the document door, which needs a sealing key and an app origin (throwaway values)
-process.env.SECRETS_ENCRYPTION_KEY = "a".repeat(64)
-process.env.NEXT_PUBLIC_APP_URL = "https://app.example.test"
 const AT_BASE = ROOT !== process.cwd()
 let passed = 0, failed = 0
 const fails: string[] = []
@@ -753,7 +750,7 @@ async function main() {
     const signRow = (b: string, actor: string, cid: string, payees: Row[] = [], terms: Row = TERMS) => ledgerRow(b, "closing.cda.broker_sign", actor, cid, { signed_terms: { terms, payees } }, "2026-01-05T00:00:00.000Z")
     const releaseWorld = (t: Record<string, Row[]>, mode: EvMode = "genuine") => {
       const cda = (cid: string, did: string, b: string, agent: string): Row => ({ id: cid, transaction_id: did, brokerage_id: b, agent_id: agent, status: "approved", compliance_approved_at: "2026-01-04T00:00:00.000Z", broker_approved_at: "2026-01-05T00:00:00.000Z",
-        gross_commission: 12000, agent_net: 8400, brokerage_net: 3600, sent_to_title_at: null, sent_to_title_recipient: null, sent_to_title_method: null, generated_pdf_url: `docref://documents/${b}/cda/${did}.pdf`, generated_pdf_at: "2026-01-05T00:00:00.000Z",
+        gross_commission: 12000, agent_net: 8400, brokerage_net: 3600, sent_to_title_at: null, sent_to_title_recipient: null, sent_to_title_method: null, generated_pdf_url: null, generated_pdf_at: "2026-01-05T00:00:00.000Z",
         revision_number: 2, calculation_version: "v3", field_values: { preliminary_statement: { status: "pending_review", version: 1, document_id: null, received_at: "2026-01-03T00:00:00.000Z" } }, updated_at: "2026-01-05T00:00:00.000Z" })
       t.closing_disclosure_agreement = [cda(CDA_A1, DA1, BA, AGA1), cda(CDA_A2, DA2, BA, AGA2), cda(CDA_BRK, DA_BRKOWN, BA, AGA2), cda(CDA_B1, DB1, BB, AGB1)]
       const a1: Row[] = mode === "none" ? [] : mode === "approve_only" ? [approveRow(BA, U_COA, CDA_A1)]

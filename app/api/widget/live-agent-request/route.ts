@@ -18,7 +18,7 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
 // Wave 148 (lane 148B): THE one consented-intake door (C8) + the one consent component's server contract (C15).
-import { captureConsentedContact, consentGrantsFromComponent, legacyBoxPhoneConsent, resolveConsentBrand } from "@/lib/contact-pipeline/contact-capture"
+import { captureConsentedContact, consentGrantsFromComponent, resolveConsentBrand } from "@/lib/contact-pipeline/contact-capture"
 import { resolveWidgetNotificationTarget } from "@/lib/integrations/widget/resolve-notification-target"
 import { createCallbackTask } from "@/lib/ai-isa/callback-task"
 
@@ -115,7 +115,7 @@ export async function POST(request: NextRequest) {
       ...(bestTime ? { preferred_contact_time: bestTime.slice(0, 120) } : {}),
       consents: callbackC15.submission
         ? callbackC15.grants
-        : [{ family: "phone", given: legacyBoxPhoneConsent(tcpaConsent, (body as { tcpaConsentText?: unknown }).tcpaConsentText, CALLBACK_LEGACY_TEXT).given, text: CALLBACK_LEGACY_TEXT, textVersion: "widget_callback:legacy", purposes: ["requested_information"] }],
+        : [{ family: "phone", given: tcpaConsent === true, text: CALLBACK_LEGACY_TEXT, textVersion: "widget_callback:legacy", purposes: ["requested_information"] }],
       intake: {
         channel: "chat_widget", sourceUrl: "/api/widget/live-agent-request",
         evidence: { ...callbackC15.evidence, ...(callbackC15.wordingHash ? { wording_hash: callbackC15.wordingHash } : {}), chat_session_id: session.id, ip: request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null, user_agent: request.headers.get("user-agent") ?? null },

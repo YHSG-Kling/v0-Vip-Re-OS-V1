@@ -22,7 +22,7 @@
  * pre-146 comment promised that re-check; the code never made it).
  */
 import { createServiceClient } from "@/lib/supabase/service"
-import { sentinelWrite, recordBestEffortLoss } from "@/lib/kernel/write-sentinel"
+import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { KernelEvent } from "@/lib/kernel/events"
 // From its own module, not the lib/kernel barrel (the barrel would drag every kernel module into each importer's graph).
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
@@ -99,61 +99,6 @@ export async function processOptOutFromVerifiedInbound(
   if (params.brokerageId && params.brokerageId !== entity.brokerageId) return refused("Forbidden")
   return writeOptOut(supabase, entity.brokerageId, params, deps)
 }
-
-/**
- * A STOP from a person who may be a LEAD with a converted CONTACT: written on the entity AND, for a lead, on its linked
- * contact, both through writeOptOut (channel 'all'). `error` is set when ANY write was refused — the caller must not report
- * the stop as honoured (wave 160 F1a).
- */
-export async function recordStopEverywhere(
-  supabase: Svc,
-  brokerageId: string,
-  params: Omit<OptOutWriteParams, "channel">,
-  deps: OptOutWriteDeps = {},
-): Promise<{ error?: string }> {
-  const errors: string[] = []
-  const first = await writeOptOut(supabase, brokerageId, { ...params, channel: "all" }, deps)
-  if (!first.success) errors.push(`${params.entityType}: ${first.error ?? "refused"}`)
-  if (params.entityType === "lead") {
-    const { data: link, error } = await supabase.from("leads").select("contact_id").eq("id", params.entityId).eq("brokerage_id", brokerageId).maybeSingle()
-    if (error) errors.push(`linked contact read: ${error.message}`)
-    const contactId = (link as { contact_id?: string | null } | null)?.contact_id
-    if (contactId) {
-      const second = await writeOptOut(supabase, brokerageId, { ...params, entityType: "contact", entityId: contactId, channel: "all" }, deps)
-      if (!second.success) errors.push(`contact: ${second.error ?? "refused"}`)
-    }
-  }
-  return errors.length ? { error: errors.join(" | ") } : {}
-}
-
-/**
- * A SPOKEN "stop calling" whose write was REFUSED (turn route and relay plan read processOptOutFromVerifiedInbound's
- * result): raised to the Exception Center and the agent is told. The route keeps the call open or hands it to a person —
- * it is never closed or counted as honoured (wave 160 F1b).
- */
-export async function raiseSpokenOptOutNotRecorded(
-  supabase: Svc,
-  p: { brokerageId: string; entityType: "contact" | "lead"; entityId: string; callId: string; agentUserId?: string | null; error: string },
-): Promise<void> {
-  console.error(`[spoken opt-out] NOT recorded for ${p.entityType} ${p.entityId} on call ${p.callId}: ${p.error}`)
-  await recordBestEffortLoss(supabase, { table: p.entityType === "contact" ? "contacts" : "leads", flow: "voice_spoken_opt_out_refused", brokerageId: p.brokerageId, reason: "NOT tolerable: a person asked to stop and it was not written — a person must record it" }, p.error)
-  if (p.agentUserId) {
-    await sentinelWrite(supabase, supabase.from("notifications").insert({
-      user_id: p.agentUserId, brokerage_id: p.brokerageId, type: "opt_out_not_recorded",
-      title: "A caller asked us to stop — it was NOT recorded",
-      body: "The do-not-call write was refused during a live call. Record the opt-out by hand before anyone contacts this person again.",
-      entity_type: "voice_call", entity_id: p.callId, priority: "high", channel: "in_app", is_read: false,
-    }), { table: "notifications", flow: "voice_opt_out_refused_notify", brokerageId: p.brokerageId, reason: "the refusal is already on the Exception Center; this is the agent's copy" })
-  }
-}
-
-/** Spoken before hanging up when the stop could not be written and there is nobody to hand to (integrator ruling, wave
- *  160 F1): the AI stops talking; the raised exception is what a person acts on. The call is NOT closed as 'opt_out'. */
-export const OPT_OUT_HANGUP_LINE = "Understood — we won't call you again."
-
-/** What the caller hears when handed to a person after a refused write. It never claims it was recorded. */
-export const OPT_OUT_NOT_RECORDED_LINE =
-  "I'm sorry, I wasn't able to record that just now. I've flagged it so a person at our office makes sure you're not called again."
 
 /** Seams for the in-memory proofs (scripts/inbound-communication-guard.ts §I); production passes none. */
 interface OptOutWriteDeps {

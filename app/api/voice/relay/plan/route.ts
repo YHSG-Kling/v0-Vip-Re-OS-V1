@@ -2,9 +2,9 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { NextRequest, NextResponse } from "next/server"
 import { timingSafeEqual } from "node:crypto"
 import { createServiceClient } from "@/lib/supabase/service"
-import { resolveInboundContext, planReceptionTurn, planTurnWithPrompt, bookShowingFromCall, validateTwilioSignature, rsvpOpenHouseFromCall, proposeSellerLeadFromCall, createCallbackTaskFromCall } from "@/lib/voice/twilio-voice"
+import { resolveInboundContext, planReceptionTurn, planTurnWithPrompt, bookShowingFromCall, rsvpOpenHouseFromCall, proposeSellerLeadFromCall, createCallbackTaskFromCall } from "@/lib/voice/twilio-voice"
 import { appendTranscript, buildOutboundPrompt } from "@/lib/voice/reception-brain"
-import { parseRelayPlanRequest, composePacingRule, relayCallUrl, type RelayPlanResponse } from "@/lib/voice/conversation-relay"
+import { parseRelayPlanRequest, composePacingRule, type RelayPlanResponse } from "@/lib/voice/conversation-relay"
 import { isPlatformNumber, resolvePlatformReceptionContext, capturePhoneProspect } from "@/lib/voice/platform-reception"
 import { decodeOutboundBrief } from "@/lib/voice/twilio-outbound"
 
@@ -28,39 +28,28 @@ export async function POST(request: NextRequest) {
     return new NextResponse("unauthorized", { status: 401 })
   }
 
-  const body = await request.json().catch(() => null)
-  if (body?.verify) return verifyHandshake(createServiceClient(), body.verify)
-  const req = parseRelayPlanRequest(body)
+  const req = parseRelayPlanRequest(await request.json().catch(() => null))
   if (!req) return NextResponse.json({ error: "bad request" }, { status: 400 })
 
   const svc = createServiceClient()
   const json = (r: RelayPlanResponse) => NextResponse.json(r)
 
-  // ── WHO IS ON THE CALL — from OUR ledger, by CallSid ─────────────────────────
-  // The row was opened by a signature-checked Twilio webhook (or by our own dial). A CallSid with no open row, or a
-  // ledger that cannot be read, plans nothing: no model turn, no prospect, no tenant.
-  const refuse = () => json({ say: "Sorry, something went wrong. Goodbye.", endSession: true })
-  const { data: platformCall, error: platformErr } = await svc.from("platform_reception_calls")
-    .select("id, transcript, prospect_id, phone_from, phone_to, ended_at").eq("call_sid", req.callSid).maybeSingle()
-  if (platformErr) { console.error(`[voice/relay] reception ledger unreadable for CallSid ${req.callSid}: ${platformErr.message}`); return refuse() }
-
   // ── PLATFORM SCOPE ──────────────────────────────────────────────────────────
-  if (platformCall) {
-    const call = platformCall as { id: string; transcript: string | null; prospect_id: string | null; phone_from: string | null; phone_to: string | null; ended_at: string | null }
-    if (call.ended_at || !call.phone_from || !call.phone_to || !isPlatformNumber(call.phone_to, process.env.TWILIO_PHONE_NUMBER)) return refuse()
-    const callerPhone = call.phone_from
+  if (isPlatformNumber(req.to, process.env.TWILIO_PHONE_NUMBER)) {
     const pctx = await resolvePlatformReceptionContext(svc)
     if (!pctx) return json({ say: "Sorry, something went wrong. Goodbye.", endSession: true })
-    const transcript = call.transcript ?? null
+    const { data: call } = await svc.from("platform_reception_calls")
+      .select("id, transcript, prospect_id").eq("call_sid", req.callSid).maybeSingle()
+    const transcript = (call as any)?.transcript ?? null
     // Lane 76B — same server-resolved prospect identity the <Gather> turn passes.
     const plan = await planReceptionTurn({ deployment: "platform", ctx: pctx, transcript, utterance: req.utterance, extraRules: composePacingRule(req.interrupts),
-      prospect: { phone: callerPhone, prospectId: call.prospect_id ?? null, callId: call.id } })
+      prospect: { phone: req.from ?? null, prospectId: (call as any)?.prospect_id ?? null, callId: (call as any)?.id ?? null } })
     const newTranscript = appendTranscript(transcript, req.utterance, plan.say)
     if (call) await sentinelWrite(svc, svc.from("platform_reception_calls").update({ transcript: newTranscript }).eq("id", (call as any).id), { table: "platform_reception_calls", flow: "reception_transcript", reason: "a live call must keep answering; a lost transcript write is ledgered" })
 
     if (plan.action.kind === "prospect") {
       const prospect = await capturePhoneProspect(svc, {
-        phone: callerPhone, name: plan.action.name, email: plan.action.email,
+        phone: req.from, name: plan.action.name, email: plan.action.email,
         company: plan.action.company, roleInterest: plan.action.roleInterest, note: plan.action.note,
       })
       if (call && prospect) {
@@ -80,15 +69,12 @@ export async function POST(request: NextRequest) {
   }
 
   // ── TENANT SCOPES (inbound by To; outbound by From) ─────────────────────────
-  const { data: call, error: callErr } = await svc.from("voice_calls").select("id, contact_id, lead_id, agent_id, transcription, ai_notes, direction, brokerage_id, phone_from, phone_to, ended_at")
+  let ctx = await resolveInboundContext(svc, req.to)
+  if (!ctx) ctx = await resolveInboundContext(svc, req.from)
+  if (!ctx) return json({ say: "Sorry, something went wrong. Goodbye.", endSession: true })
+
+  const { data: call } = await svc.from("voice_calls").select("id, contact_id, lead_id, agent_id, transcription, ai_notes, direction")
     .eq("vendor_call_id", req.callSid).maybeSingle()
-  if (callErr) console.error(`[voice/relay] call ledger unreadable for CallSid ${req.callSid}: ${callErr.message}`)
-  const ledger = call as { brokerage_id: string | null; phone_from: string | null; phone_to: string | null; direction: string | null; ended_at: string | null } | null
-  if (callErr || !ledger || ledger.ended_at) return refuse()
-  // OUR number on the leg: the dialed number inbound, the caller id outbound.
-  const ourNumber = ledger.direction === "outbound" ? ledger.phone_from : ledger.phone_to
-  const ctx = ourNumber ? await resolveInboundContext(svc, ourNumber) : null
-  if (!ctx || ctx.brokerageId !== ledger.brokerage_id) return refuse()
   const transcript = (call as any)?.transcription ?? null
   const brief = (call as any)?.direction === "outbound" ? decodeOutboundBrief((call as any)?.ai_notes) : null
 
@@ -101,28 +87,17 @@ export async function POST(request: NextRequest) {
     const opt = detectOptOutIntent(req.utterance)
     if (opt.isOptOut && opt.confidence === "high") {
       const ack = "Understood — I've recorded that, and we won't call again. Sorry to have bothered you. Goodbye."
-      // The secret-verified door's writer (wave 146) — not the "use server" action. Wave 160 F1b: the result is READ,
-      // and a refused (or thrown) write is never closed or counted as honoured.
-      const { processOptOutFromVerifiedInbound, raiseSpokenOptOutNotRecorded, OPT_OUT_NOT_RECORDED_LINE, OPT_OUT_HANGUP_LINE } = await import("@/lib/ai-isa/opt-out-writer")
-      // Leads are NOT contacts — the opt-out lands on the right entity class.
-      const entity = { entityType: (call as any).contact_id ? "contact" as const : "lead" as const, entityId: ((call as any).contact_id ?? (call as any).lead_id) as string }
-      let refusal: string | null = null
       try {
-        const result = await processOptOutFromVerifiedInbound({
-          ...entity, channel: opt.channel === "all" ? "all" : "phone",
+        // The secret-verified door's writer (wave 146) — not the "use server" action.
+        const { processOptOutFromVerifiedInbound } = await import("@/lib/ai-isa/opt-out-writer")
+        await processOptOutFromVerifiedInbound({
+          // Leads are NOT contacts — the opt-out lands on the right entity class.
+          entityType: (call as any).contact_id ? "contact" : "lead",
+          entityId: (call as any).contact_id ?? (call as any).lead_id,
+          channel: opt.channel === "all" ? "all" : "phone",
           source: "inbound_call", rawMessage: req.utterance.slice(0, 300), brokerageId: ctx.brokerageId,
         })
-        if (!result.success) refusal = result.error ?? "refused"
-      } catch (e) { refusal = e instanceof Error ? e.message : String(e) }
-      if (refusal) {
-        await raiseSpokenOptOutNotRecorded(svc, { ...entity, brokerageId: ctx.brokerageId, callId: (call as any).id, agentUserId: ctx.agentUserId ?? null, error: refusal })
-        const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
-        const creds = ctx.forwardNumber ? await resolveTenantTwilioCreds(svc, ctx.brokerageId) : null
-        const transferred = creds && ctx.forwardNumber ? await redirectLiveCallToDial(req.callSid, OPT_OUT_NOT_RECORDED_LINE, ctx.forwardNumber, creds) : false
-        const heard = appendTranscript(transcript, req.utterance, transferred ? OPT_OUT_NOT_RECORDED_LINE : OPT_OUT_HANGUP_LINE)
-        await sentinelWrite(svc, svc.from("voice_calls").update({ status: "completed", outcome: transferred ? "transferred" : "completed", ended_at: new Date().toISOString(), transcription: heard }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_transcript", reason: "a live call must keep answering; a lost transcript write is ledgered" })
-        return json(transferred ? { say: "", endSession: true, transferred } : { say: OPT_OUT_HANGUP_LINE, endSession: true })
-      }
+      } catch { /* the hangup still honors the request */ }
       await sentinelWrite(svc, svc.from("voice_calls").update({ status: "completed", outcome: "opt_out", ended_at: new Date().toISOString(), transcription: appendTranscript(transcript, req.utterance, ack) }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_opt_out_close", reason: "the opt-out is recorded on the suppression rails above; the call-row close is ledgered if lost" })
       return json({ say: ack, endSession: true })
     }
@@ -186,45 +161,6 @@ export async function POST(request: NextRequest) {
     await sentinelWrite(svc, svc.from("voice_calls").update({ status: "completed", outcome: "completed", ended_at: new Date().toISOString(), transcription: newTranscript }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_hangup_close", reason: "a live call must keep answering; a lost status stamp is ledgered" })
   }
   return json({ say: plan.say, endSession: plan.action.kind === "hangup" })
-}
-
-/**
- * THE SOCKET HANDSHAKE, verified here because the companion holds no Twilio token. The token is the one belonging to the
- * account of the CALL's owner (our ledger, by CallSid): platform master for the platform line, else the tenant resolver
- * (bring-your-own / Connect, managed subaccount, master). The claimed AccountSid must be that account, so a signature from
- * one account cannot be replayed onto another account's call. Anything unknown, unreadable or mismatched refuses.
- */
-async function verifyHandshake(svc: ReturnType<typeof createServiceClient>, v: { signature?: unknown; url?: unknown; accountSid?: unknown; callSid?: unknown }) {
-  const no = (why: string) => {
-    console.warn(`[voice/relay] handshake refused for CallSid ${String(v.callSid ?? "")}: ${why}`)
-    return NextResponse.json({ verified: false }, { status: 403 })
-  }
-  const signature = String(v.signature ?? "")
-  const accountSid = String(v.accountSid ?? "")
-  const callSid = String(v.callSid ?? "")
-  const url = process.env.CONVERSATION_RELAY_WSS_URL ?? ""
-  if (!signature || !accountSid || !callSid) return no("incomplete")
-  // The signed URL names the call (?call=<CallSid>): it must be the call in "setup", which the ledger is read by below.
-  if (!url || v.url !== relayCallUrl(url, callSid)) return no("the signed URL is not this app's relay URL for this call")
-
-  let owner: { accountSid: string; authToken: string } | null = null
-  const { data: platformCall, error: platformErr } = await svc.from("platform_reception_calls")
-    .select("phone_to, ended_at").eq("call_sid", callSid).maybeSingle()
-  if (platformErr) return no("reception ledger unreadable")
-  if (platformCall) {
-    const c = platformCall as { phone_to: string | null; ended_at: string | null }
-    if (c.ended_at || !c.phone_to || !isPlatformNumber(c.phone_to, process.env.TWILIO_PHONE_NUMBER)) return no("not an open platform call")
-    owner = { accountSid: process.env.TWILIO_ACCOUNT_SID ?? "", authToken: process.env.TWILIO_AUTH_TOKEN ?? "" }
-  } else {
-    const { data: call, error } = await svc.from("voice_calls").select("brokerage_id, ended_at").eq("vendor_call_id", callSid).maybeSingle()
-    const c = call as { brokerage_id: string | null; ended_at: string | null } | null
-    if (error || !c?.brokerage_id || c.ended_at) return no("not an open call")
-    const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
-    owner = await resolveTenantTwilioCreds(svc, c.brokerage_id)
-  }
-  if (!owner?.authToken || owner.accountSid !== accountSid) return no("unknown account for this call")
-  if (!validateTwilioSignature(owner.authToken, relayCallUrl(url, callSid), {}, signature)) return no("signature mismatch")
-  return NextResponse.json({ verified: true })
 }
 
 /** Re-point the LIVE call at a human via Twilio's call-update REST API — the

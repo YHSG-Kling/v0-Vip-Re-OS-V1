@@ -308,7 +308,7 @@ export async function evaluateEnvelopeExecution(
     transactionId || listingId
       ? supabase
           .from("transaction_documents")
-          .select("id, doc_label, status, signature_status")
+          .select("id, doc_label, status")
           .eq("brokerage_id", input.brokerageId)
           .eq("provider_source", input.providerSource)
           .or(
@@ -344,7 +344,7 @@ export async function evaluateEnvelopeExecution(
     ...((txnDocsRes.data ?? []) as any[]).map((d) => ({
       formKey: (d.doc_label as string | null) ?? (d.id as string),
       anchorCount: 1,
-      signed: d.status === "signed" || d.signature_status?.is_signed === true,
+      signed: d.status === "signed",
     })),
   ]
 

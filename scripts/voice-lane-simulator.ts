@@ -363,9 +363,8 @@ console.log("\n── SOURCE: wiring ──")
     && outboundLib.indexOf("runOutboundCallGates") < outboundLib.indexOf("placeCall("))
   check("OUTBOUND: that stack still contains the TCPA chokepoint + the vendor budget ceiling",
     OUTBOUND_CALL_GATE_ORDER.includes("tcpa") && OUTBOUND_CALL_GATE_ORDER.includes("vendor_budget"))
-  // WORDING MOVED (wave 160 F1): "Enable" spoke the voicemail under the greeting; the old value now fails this.
   check("OUTBOUND: machine detection + status callback registered at dial time",
-    /machineDetection:\s*"DetectMessageEnd"/.test(outboundLib) && outboundLib.includes("/api/voice/twilio/status"))
+    /machineDetection:\s*"Enable"/.test(outboundLib) && outboundLib.includes("/api/voice/twilio/status"))
   const outboundRoute = src("app/api/voice/twilio/outbound/route.ts")
   check("OUTBOUND answer webhook: signature-validated; machine → HONEST voicemail + ledger closed; human → the shared turn loop",
     outboundRoute.includes("validateTwilioSignature") && outboundRoute.includes("composeVoicemailMessage") && outboundRoute.includes("twimlGatherTurn"))
@@ -581,7 +580,7 @@ console.log("\n── SOURCE: wiring ──")
     voiceLib.includes("leadId: string | null"))
   check("both routes now select voice_calls.lead_id and thread it into voiceToolCtx",
     turn.includes('"id, contact_id, lead_id, agent_id, transcription, ai_notes, direction"') && turn.includes("leadId: (call as any).lead_id")
-    && src("app/api/voice/relay/plan/route.ts").includes('"id, contact_id, lead_id, agent_id, transcription, ai_notes, direction,') && src("app/api/voice/relay/plan/route.ts").includes("leadId: (call as any).lead_id"))
+    && src("app/api/voice/relay/plan/route.ts").includes('"id, contact_id, lead_id, agent_id, transcription, ai_notes, direction"') && src("app/api/voice/relay/plan/route.ts").includes("leadId: (call as any).lead_id"))
 
   // ── Lane 74B: the shared qualification playbook + cost-ranked tool order ──
   check("reception-brain.ts mounts the shared qualification playbook on both the inbound reception and outbound prompts (never a hand-rolled job list)",

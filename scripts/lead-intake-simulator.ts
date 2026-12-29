@@ -263,7 +263,7 @@ async function main() {
     await seedRaw("craigslist_fsbo", "pending", null)
 
     // ── Load the cockpit (read-only) and assert against the seeded truth. ──
-    const data = await loadLeadIntakeCockpit(brokerageId, svc, { leadScope: { kind: "brokerage", brokerageId } })
+    const data = await loadLeadIntakeCockpit(brokerageId, svc)
 
     // Funnel: our 8 raw rows are folded in (the brokerage may have pre-existing rows, so
     // assert our seeded deltas are PRESENT, not exact totals).

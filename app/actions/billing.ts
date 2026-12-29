@@ -6,7 +6,6 @@ import { siteUrl } from "@/lib/platform/site-url"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { KernelEvent } from "@/lib/kernel/events"
 import { toPlanTier } from "@/lib/billing/plan-tier"
-import { isStripeBillingLive } from "@/lib/billing/stripe-status"
 import { planCardAllowances } from "@/lib/usage/metric-labels"
 
 // TRUE ADMIN GATE, brokerage-wide MONEY (billing): derived from THE finance
@@ -359,19 +358,6 @@ export async function startSubscriptionCheckout(
 
   const brokerageId = ctx.brokerageId
 
-  // ONE SUBSCRIPTION PER TENANT (wave 160 F2a): refused HERE, before any Stripe customer or session — the screen is not the
-  // gate. Service client after the gate: an RLS-filtered empty read would read as "nothing live". A refused read refuses.
-  const { data: subRows, error: subRowsError } = await createServiceClient()
-    .from("subscriptions")
-    .select("status, stripe_subscription_id, stripe_customer_id")
-    .eq("brokerage_id", brokerageId)
-    .limit(50)
-  if (subRowsError) throw new Error("Your current subscription could not be checked, so no checkout was started. Please try again.")
-  const ownRows = (subRows ?? []) as Array<{ status: string | null; stripe_subscription_id: string | null; stripe_customer_id: string | null }>
-  if (ownRows.some(isStripeBillingLive)) {
-    throw new Error("You already have a subscription. Use Change plan to move it — a second checkout would bill you twice.")
-  }
-
   // Get the tier
   const { data: tier, error: tierError } = await supabase
     .from("subscription_tiers")
@@ -406,8 +392,16 @@ export async function startSubscriptionCheckout(
 
   if (brokerageError || !brokerage) throw new Error("Brokerage not found")
 
-  // An existing Stripe customer (a cancelled tenant coming back) is reused — from the rows read above.
-  let customerId = ownRows.find((ownSub) => ownSub.stripe_customer_id)?.stripe_customer_id ?? undefined
+  // Check if brokerage already has a Stripe customer
+  const { data: existingSub } = await supabase
+    .from("subscriptions")
+    .select("stripe_customer_id")
+    .eq("brokerage_id", brokerageId)
+    .not("stripe_customer_id", "is", null)
+    .limit(1)
+    .maybeSingle()
+
+  let customerId = existingSub?.stripe_customer_id
 
   // DISCOUNT (wave 141H): code → Stripe validation → eligibility → `discounts`, through the ONE
   // resolver (lib/billing/discount-codes.ts) — BEFORE a customer or session exists, so a refusal
@@ -436,7 +430,7 @@ export async function startSubscriptionCheckout(
       metadata: {
         brokerage_id: brokerageId,
       },
-    }, { idempotencyKey: `vip-customer-${brokerageId}` }) // two tabs of a first-time tenant get the SAME customer (Stripe, 24h)
+    })
     customerId = customer.id
   }
 
@@ -449,14 +443,6 @@ export async function startSubscriptionCheckout(
   // Stripe Tax rides the platform flag (requires a live Stripe Tax registration).
   const { data: platformRow } = await supabase.from("platform_settings").select("collect_tax").limit(1).maybeSingle()
   const taxConfig = buildCheckoutTaxConfig((platformRow as any)?.collect_tax === true)
-
-  // ONE OPEN SUBSCRIPTION CHECKOUT PER CUSTOMER (wave 160 F2): a second tab's session is expired before this one opens,
-  // so it cannot be paid too. Every refusal stops here — a session we could not expire could still be completed.
-  const open = await stripe.checkout.sessions.list({ customer: customerId, status: "open", limit: 100 })
-  if (open.has_more) throw new Error("Too many checkouts are still open for your account — please try again later.")
-  for (const other of open.data) {
-    if (other.mode === "subscription") await stripe.checkout.sessions.expire(other.id)
-  }
 
   // Create checkout session for subscription
   const session = await stripe.checkout.sessions.create({
@@ -1297,21 +1283,19 @@ export async function changePlanTierAction(newTier: string): Promise<
 
   let stripeApplied = false
   let stripeSkipped = false
-  let chargedPriceId = priceId
   if (stripeSubId) {
     if (!priceId) return { ok: false, error: `The ${TIER_LABELS[newTier]} plan has no Stripe price published yet — contact us to change plan.` }
     const r = await stripeSwapPrice(stripeSubId, priceId)
     if (!r.applied && !r.skipped) return { ok: false, error: `Stripe refused the plan change: ${r.error ?? "unknown"}. Nothing changed.` }
     stripeApplied = r.applied
     stripeSkipped = r.skipped
-    chargedPriceId = r.priceId ?? priceId
   } else {
     stripeSkipped = true // trial / invoiced tenant: local change only, checkout collects on the new tier
   }
 
   if (subRow) {
     const { data: written, error: wErr } = await svc.from("subscriptions")
-      .update({ tier_id: (tierRow as { id: string }).id, ...(chargedPriceId ? { stripe_price_id: chargedPriceId } : {}), updated_at: new Date().toISOString() })
+      .update({ tier_id: (tierRow as { id: string }).id, ...(priceId ? { stripe_price_id: priceId } : {}), updated_at: new Date().toISOString() })
       .eq("id", (subRow as { id: string }).id).select("id")
     if (wErr) return { ok: false, error: `Stripe ${stripeApplied ? "was repriced but" : "untouched;"} the subscription row refused the tier change: ${wErr.message}` }
     if ((written ?? []).length !== 1) return { ok: false, error: "The subscription row matched nothing — the tier was not changed." }

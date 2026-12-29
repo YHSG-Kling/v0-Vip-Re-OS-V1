@@ -2003,11 +2003,6 @@ export async function sendCdaToTitleAction(input: {
   if (method === "email") {
     let emailOk = false
     let emailErr: string | null = null
-    // THE DOCUMENT GOES WITH THE INSTRUCTION: the outside-signed copy when the broker signed outside the platform, else the
-    // filled CDA the broker signed here. No openable document, no send.
-    const { signedCdaLink } = await import("@/lib/transactions/cda-title-link")
-    const cdaLink = await signedCdaLink(supabase, cda)
-    if (!cdaLink) return { success: false as const, error: "no_signed_cda_pdf: generate the filled CDA PDF (or record the signed copy) before sending it to title" }
     try {
       const { dispatchEmail } = await import("@/lib/providers/dispatch")
       // THE BODY (wave 159, R2A-01): the authorization FIRST, then the standing notice, then — only below both, in a block that
@@ -2021,12 +2016,11 @@ export async function sendCdaToTitleAction(input: {
       const sendResult = await dispatchEmail({
         brokerageId:   cda.brokerage_id,
         systemSource:  "cda",
-        // no `from`: the brokerage's verified sender resolves downstream (lib/providers/outbound-sender)
+        from:          "closings@platform.com",
         to:            recordedEmail,
         subject:       `Approved Commission Disbursement Authorization${propertyAddress ? ` — ${propertyAddress}` : ""}`,
         html:          disbursementHtml
-                       // WAVE 160 (lane F4): the email rail sends no attachments, so the signed document goes as a secure expiring link.
-                       + `<p><a href="${escapeHtmlFull(cdaLink!.url)}">${cdaLink!.signedCopy ? "Open the signed CDA document" : "Open the CDA document"}</a>${cdaLink!.signedCopy ? "" : " (the broker's signature is recorded in the brokerage's platform)"}. The link expires in 7 days.</p>`
+                       + `<p>The approved CDA for this transaction is ready for the closing.</p>`
                        + `<p style="margin-top:16px;font-size:13px"><strong>${escapeHtmlFull(CDA_PAYMENT_INSTRUCTIONS_NOTICE_DRAFT)}</strong></p>`
                        + noteBlock,
       })
@@ -2691,6 +2685,7 @@ export async function requestPreliminaryCdCorrectionAction(input: {
       const sendResult = await dispatchEmail({
         brokerageId: cda.brokerage_id,
         systemSource: "cda",
+        from: "closings@platform.com",
         to: titleEmail.email,
         subject,
         // ESCAPED (wave 159, R2A-01): the note was raw caller HTML inside <p>, and a documented item's `field` is caller text
