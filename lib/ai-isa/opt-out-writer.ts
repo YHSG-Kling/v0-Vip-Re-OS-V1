@@ -103,7 +103,9 @@ export async function processOptOutFromVerifiedInbound(
 /**
  * A STOP from a person who may be a LEAD with a converted CONTACT: written on the entity AND, for a lead, on its linked
  * contact, both through writeOptOut (channel 'all'). `error` is set when ANY write was refused — the caller must not report
- * the stop as honoured (wave 160 F1a).
+ * the stop as honoured (wave 160 F1a). That includes the suppression-list row (`listSynced: false`): the flags landed, so
+ * every contact-keyed send already refuses, but a send keyed by the bare number or address reads only the list and would
+ * still reach this person.
  */
 export async function recordStopEverywhere(
   supabase: Svc,
@@ -114,6 +116,7 @@ export async function recordStopEverywhere(
   const errors: string[] = []
   const first = await writeOptOut(supabase, brokerageId, { ...params, channel: "all" }, deps)
   if (!first.success) errors.push(`${params.entityType}: ${first.error ?? "refused"}`)
+  else if (first.listSynced === false) errors.push(`${params.entityType}: the suppression-list row was not written — a send to the bare number or address would still go out`)
   if (params.entityType === "lead") {
     const { data: link, error } = await supabase.from("leads").select("contact_id").eq("id", params.entityId).eq("brokerage_id", brokerageId).maybeSingle()
     if (error) errors.push(`linked contact read: ${error.message}`)
@@ -121,6 +124,7 @@ export async function recordStopEverywhere(
     if (contactId) {
       const second = await writeOptOut(supabase, brokerageId, { ...params, entityType: "contact", entityId: contactId, channel: "all" }, deps)
       if (!second.success) errors.push(`contact: ${second.error ?? "refused"}`)
+      else if (second.listSynced === false) errors.push("contact: the suppression-list row was not written — a send to the bare number or address would still go out")
     }
   }
   return errors.length ? { error: errors.join(" | ") } : {}

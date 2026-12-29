@@ -10,7 +10,8 @@
  *   WHICH provider  = the user's → team's → brokerage's e-sign SELECTION, else the catalog DEFAULT
  *                     (DEFAULT_ESIGN_PROVIDER — DocuSign today; the proof reads the constant).
  *   WHOSE credential = that ONE provider's connection (agent → team → brokerage → platform tier); for
- *                     the DEFAULT only, the platform's own DocuSign account (JWT grant) is the last rung.
+ *                     the DEFAULT, and for a sync of an envelope DocuSign already sent, the platform's own
+ *                     DocuSign account (JWT grant) is the last rung.
  *   NEVER            "whatever transaction-management vendor is connected".
  *   Google eSignature stays SELECTABLE — a choice, never a silent fallback.
  *
@@ -184,6 +185,31 @@ async function main() {
   const w11 = await attempt(ctx)
   ok("11 · a selection that cannot sign (Brokermint) is refused by name, never replaced", !w11.ok && /Brokermint/.test(w11.error), JSON.stringify(w11))
 
+  // A SYNC of an envelope DocuSign already sent (the webhook's retention, an addendum's status: ctx.provider) reaches the
+  // platform's account when the tenant holds no DocuSign credential — that is the account it went out from. Wave 160 review:
+  // before this, a completed platform-sent envelope kept nothing and answered 500 to every Connect redelivery.
+  const PLATFORM_OK = { ok: true, credential: { apiKey: "platform-token", profileId: "platform-acct", baseUri: "https://demo.docusign.net", expiresAt: Date.now() + 3_600_000 } }
+  world([], {}, PLATFORM_OK)
+  const w12 = await attempt({ ...ctx, provider: "docusign" })
+  ok("12 · sync of a DocuSign envelope, nothing connected → the PLATFORM's account (the one it was sent from)",
+    w12.ok && w12.r.providerName === "docusign" && w12.r.resolvedScope === "platform" && w12.r.credentials.apiKey === "platform-token", JSON.stringify(w12))
+  world([sel("brokerage", BRK, "dotloop")], {}, PLATFORM_OK)
+  const w12b = await attempt({ ...ctx, provider: "docusign" })
+  ok("12b · …the same after the tenant SELECTED another vendor (the envelope went out before the change)",
+    w12b.ok && w12b.r.providerName === "docusign" && w12b.r.resolvedScope === "platform", JSON.stringify(w12b))
+  world([], { ...conn("docusign", "brokerage", BRK) }, PLATFORM_OK)
+  const w12c = await attempt({ ...ctx, provider: "docusign" })
+  ok("12c · sync with the tenant's own DocuSign connected → the tenant's credential; the platform account untouched",
+    w12c.ok && w12c.r.resolvedScope === "brokerage" && w12c.r.credentials.apiKey === "docusign-key", JSON.stringify(w12c))
+  world([], {}, PLATFORM_OK)
+  const w12d = await attempt({ ...ctx, provider: "skyslope" })
+  ok("12d · sync of a SkySlope envelope, nothing connected → refused by name; the platform's DocuSign never stands in",
+    !w12d.ok && /SkySlope/i.test(w12d.error), JSON.stringify(w12d))
+  world([sel("brokerage", BRK, "docusign")], {}, PLATFORM_OK)
+  const w13 = await attempt(ctx)
+  ok("13 · CONTROL for 12: a SEND with DocuSign SELECTED and nothing connected is still refused (the platform account is the default's, not a selection's)",
+    !w13.ok && /DocuSign/.test(w13.error) && /brokerage setting/.test(w13.error), JSON.stringify(w13))
+
   // ── D · the platform account's pure half ─────────────────────────────────────────
   console.log("\n[D · platform DocuSign account: JWT assertion, env status, base URI]")
   const J = await import("../lib/esign/docusign-jwt")
@@ -267,7 +293,11 @@ async function main() {
   ok("the resolver no longer iterates SUPPORTED_PLATFORMS for a credential — one provider, from the selection or the default",
     !RETIRED_ITERATION.test(res) && /selection\.pick \|\| DEFAULT_ESIGN_PROVIDER/.test(res) && /resolveScopedConnection\(providerName, scopeCtx\)/.test(res))
   ok("the resolver's supported set derives from the catalog (getEsignProviders), not a hand list", /SUPPORTED_PLATFORMS:\s*string\[\]\s*=\s*getEsignProviders\(\)/.test(res))
-  ok("the platform account is the default's LAST rung, gated on isDefault", /isDefault && providerName === DEFAULT_ESIGN_PROVIDER/.test(res) && res.indexOf("resolveScopedConnection(providerName, scopeCtx)") < res.indexOf("resolvePlatformDocusignCredential()"))
+  // WORDING MOVED (wave 160 review): the gate also admits a sync of an envelope DocuSign already sent (worlds 12–13 hold the
+  // behaviour: a selection's SEND still never reaches the platform account).
+  ok("the platform account is the LAST rung, gated on the default or a DocuSign envelope sync (ctx.provider only)",
+    /\(isDefault \|\| syncOfSentDocusign\) && providerName === DEFAULT_ESIGN_PROVIDER/.test(res) && /const syncOfSentDocusign = ctx\.provider\?\.toLowerCase\(\) === "docusign"/.test(res)
+    && res.indexOf("resolveScopedConnection(providerName, scopeCtx)") < res.indexOf("resolvePlatformDocusignCredential()"))
   const sfe = code("lib/workflow/adapters/send-for-esign.ts")
   ok("send-for-esign: WHICH = the e-sign selection; WHOSE = the resolver (no TM same-vendor read)",
     /resolveTenantProvider\(\{\s*providerType: "esign"/.test(sfe) && /resolveESignProviderForActor\(\{ brokerageId, userId: agentUserId/.test(sfe) && !/resolveTransactionFormsProvider/.test(sfe))

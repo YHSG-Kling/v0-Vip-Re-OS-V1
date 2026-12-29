@@ -159,6 +159,22 @@ async function main() {
   await check("adverse: a refused kernel STOP returns success:false", async () => kernelRefused(await load(kernel)))
   await control("the kernel ignores the refusal", kernel, "if (stop.error) {", "if (false) {", kernelRefused)
 
+  // Wave 160 review: the flags land but the suppression-list row is refused (listSynced false) — a send keyed by the bare
+  // number reads only the list, so the stop is NOT fully honoured and the helper must say so.
+  const stopWriter = "lib/ai-isa/opt-out-writer.ts"
+  const unlisted = async (mod: any) => {
+    reset(person()); refuse = (t, op) => t === "contact_suppression_list" && (op === "insert" || op === "upsert")
+    const r = await mod.recordStopEverywhere(G.__W160.db, B, { entityType: "contact", entityId: "c1", source: "inbound_sms", rawMessage: "STOP" }, { client: G.__W160.db, emit: async () => {} })
+    return tables.contacts[0].sms_opt_out === true && /suppression-list row was not written/.test(String(r.error ?? ""))
+  }
+  await check("adverse: a stop whose suppression-list row was refused is reported, never honoured", async () => unlisted(await load(stopWriter)))
+  await check("positive: with the list row written there is no error", async () => {
+    reset(person())
+    const r = await (await load(stopWriter)).recordStopEverywhere(G.__W160.db, B, { entityType: "contact", entityId: "c1", source: "inbound_sms", rawMessage: "STOP" }, { client: G.__W160.db, emit: async () => {} })
+    return !r.error && inserts.some((i) => i.table === "contact_suppression_list")
+  })
+  await control("the unlisted stop is dropped", stopWriter, /\n  else if \(first\.listSynced === false\)[^\n]*/, "", unlisted)
+
   console.log("\nb — a spoken stop that could not be written is not honoured")
   const writer = "lib/ai-isa/opt-out-writer.ts"
   const raised = async (mod: any) => {
