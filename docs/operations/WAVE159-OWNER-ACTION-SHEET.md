@@ -34,7 +34,7 @@ public release. A complete green branch may still be NOT READY for public subscr
 <!-- release-states:start -->
 | State | Status | Date | Origin | Reader | Evidence |
 |---|---|---|---|---|---|
-| CODE GREEN | MET | 2026-12-29 | ci | integrator | head e2bec634bdd969a5375618ceda17afbb8a35b270: guards run 52403286001 green, both halves; build run 52403286073 green; chain log final line GUARD_EXIT=0 |
+| CODE GREEN | NOT MET | 2026-12-29 | — | integrator | wave 160 is integrating product changes after head e2bec634bdd969a5375618ceda17afbb8a35b270 (certified 2026-12-29: guards run 52403286001 green, both halves; build run 52403286073 green), so that certification covers an OLDER tree; this row is rewritten MET only by a sheet-only commit after the new head's own full chain (GUARD_EXIT=0), guards and build runs are green |
 | SECURITY READBACK GREEN | NOT MET | 2026-12-07 | live_read | lane 159B (postgres, read-only SELECTs) | read 2026-12-07 17:54–17:59 UTC on hrvaqgvukzxfskkcrwbt (LR45–LR54): the five private document buckets have 19 bucket-wide PERMISSIVE policies and 0 RESTRICTIVE; listing-media has 4 PERMISSIVE and 0 RESTRICTIVE; §R.6 not applied (all 10 fingerprints equal 2026-12-04); m1347 and m1348 not applied; 4 portal seed seats unlinked; 0 policies name an office; anon holds TRUNCATE on 809 of 813 public tables; the two-tenant live checks NOT RUN. Open: R-1 … R-8 of WAVE159-OWNER-SQL-PACKETS.md. |
 | LEGAL/LICENSING READY | NOT MET | — | — | — | no counsel sign-off of any exact versioned document and no provider licence or contract recorded (steps 9 and 10) |
 | PREVIEW LIVE VERIFIED | NOT MET | — | — | — | no deployment exists; the owner-approved manual E2E has not run (steps 13 and 14) |
