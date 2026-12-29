@@ -254,6 +254,8 @@ export const SHARE_GRANT_PURPOSES = {
   /** WAVE 157 (157D): a presentation deck PDF prepared for ONE client (a seller's listing / CMA deck) — a week around the
    *  appointment, and only for the contact the row is addressed to (the grant names the contact; the row must still be theirs). */
   client_presentation: { ttlSeconds: 7 * DAY, kinds: ["generated_document"] },
+  /** WAVE 160 (lane F4): the signed CDA sent to the deal's recorded title closer — a week around the closing. */
+  cda_to_title: { ttlSeconds: 7 * DAY, kinds: ["cda_pdf", "transaction_document"] },
 } as const
 type SharePurpose = keyof typeof SHARE_GRANT_PURPOSES
 

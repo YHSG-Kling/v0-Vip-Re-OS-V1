@@ -70,9 +70,10 @@ export async function POST(request: NextRequest) {
     const envelopeStatus = String(adapted.canonical.status ?? "").toLowerCase()
     const envelopeId = adapted.ok ? String(adapted.canonical.envelope_id) : null
 
+    // COMPLETION IS THE ENVELOPE'S, never one signer's: `recipient-completed` is progress (it moves a partly signed request,
+    // below), so an early or out-of-order one cannot mark a packet signed.
     const isCompleted =
       event === "envelope-completed"
-      || event === "recipient-completed"
       || envelopeStatus === "completed"
 
     if (isCompleted && !envelopeId) {
@@ -93,6 +94,15 @@ export async function POST(request: NextRequest) {
       // WAVE 152 (lane 152F): delivered / viewed / undeliverable move a PROPOSED ADDENDUM's signature request (and nothing else —
       // an offer or listing envelope is untouched, as before).
       const progress = await recordEnvelopeProgress(supabase as any, { provider: "docusign", envelopeId, event, status: envelopeStatus })
+      // one signer done: the provider's signer list decides (a partial envelope is never executed)
+      if (event === "recipient-completed") {
+        const brokerageId = await resolveEnvelopeBrokerageId(supabase as any, envelopeId)
+        const { isAddendumEnvelope, syncAddendumSignatureRequest } = await import("@/lib/esign/addendum-signature-request")
+        if (brokerageId && await isAddendumEnvelope(supabase as any, brokerageId, envelopeId)) {
+          const s = await syncAddendumSignatureRequest(supabase as any, { brokerageId, envelopeId, source: "webhook" })
+          return NextResponse.json({ received: true, action: "progress", envelopeId, changed: s.ok && !s.noop })
+        }
+      }
       if (progress.matched) return NextResponse.json({ received: true, action: "progress", envelopeId, changed: progress.changed, to: progress.to })
     }
     if (!isCompleted || !envelopeId) {
@@ -132,6 +142,14 @@ export async function POST(request: NextRequest) {
     // to replay — never lost behind this 200.
     const { ensureEsignIngressContinuity } = await import("@/lib/kernel/ingress-continuity")
     await ensureEsignIngressContinuity(supabase as any, { provider: "docusign", envelopeId })
+
+    // RETAIN THE SIGNED PDF AND THE CERTIFICATE OF COMPLETION. A refusal answers 500 so Connect redelivers; a redelivery
+    // keeps nothing twice.
+    if (brokerageId) {
+      const { retainSignedEnvelope } = await import("@/lib/esign-webhooks/download-signed-package")
+      const kept = await retainSignedEnvelope(supabase as any, { brokerageId, envelopeId, provider: "docusign" })
+      if (!kept.success) return NextResponse.json({ error: `The signed documents were not retained: ${kept.error}` }, { status: 500 })
+    }
 
     return NextResponse.json({
       received:   true,

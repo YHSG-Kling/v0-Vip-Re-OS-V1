@@ -3,6 +3,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { verifyStripeWebhook } from "@/lib/billing/stripe-webhook-secrets"
 import { mapStripeEventToStatus, normalizeTier } from "@/lib/kernel/vendor-subscription"
 import { withActionLedger, doorTrust } from "@/lib/kernel/action-ledger"
+import { stripeSubscriptionRef } from "@/lib/billing/stripe-status"
 import {
   applyVendorPayoutProviderEvent,
   releaseEarningsOfFailedPayout,
@@ -151,9 +152,9 @@ export async function POST(req: NextRequest) {
 
   try {
     const obj = event.data.object as any
-    const metaProfileId: string | null = obj?.metadata?.vendor_profile_id ?? obj?.subscription_details?.metadata?.vendor_profile_id ?? null
+    const metaProfileId: string | null = obj?.metadata?.vendor_profile_id ?? obj?.parent?.subscription_details?.metadata?.vendor_profile_id ?? obj?.subscription_details?.metadata?.vendor_profile_id ?? null
     const customerId: string | null = typeof obj?.customer === "string" ? obj.customer : null
-    const subscriptionId: string | null = obj?.id && String(event.type).startsWith("customer.subscription") ? obj.id : (typeof obj?.subscription === "string" ? obj.subscription : null)
+    const subscriptionId: string | null = obj?.id && String(event.type).startsWith("customer.subscription") ? obj.id : stripeSubscriptionRef(obj)
 
     // Resolve the vendor profile: by metadata first, else by Stripe customer id.
     const svc = createServiceClient()

@@ -1293,63 +1293,25 @@ export async function routeHistoryToCanonicalEntity(
     // the ONE list first; SURVIVOR: lib/ai-isa/opt-out-utils.ts:22 REVOCATION_KEYWORDS, read through isRevocationKeyword.
     const { isRevocationKeyword } = await import("@/lib/ai-isa/opt-out-utils")
     if (isRevocationKeyword(inboundText)) {
-      // Suppress the channel. Live schema is contact-keyed
-      // (no entity_type/entity_id columns). For lead-stage suppressions
-      // we resolve to the converted contact via leads.contact_id if one
-      // exists; otherwise we leave contact_id null and rely on the lead
-      // opt-out flag (set below) to enforce suppression upstream.
-      let suppressContactId: string | null = null
-      if (entityType === "contact") {
-        suppressContactId = entityId
-      } else {
-        const { data: leadLink } = await supabase
-          .from("leads")
-          .select("contact_id")
-          .eq("id", entityId)
-          .eq("brokerage_id", ctx.brokerageId)
-          .maybeSingle()
-        suppressContactId = leadLink?.contact_id ?? null
-      }
-      // FAIL CLOSED, same as the contact opt-out below: an inbound STOP whose
-      // suppression row was refused must not be acknowledged as honoured.
-      const { error: suppressErr } = await supabase.from("contact_suppression_list").insert({
-        brokerage_id: ctx.brokerageId,
-        contact_id: suppressContactId,
-        channel,
-        suppression_reason: "tcpa_opt_out",
-        source: inboundText.slice(0, 200),
-        created_at: now,
+      // THE ONE opt-out writer (wave 160 F1a). TOMBSTONE: a hand-written contact_suppression_list insert plus a bare
+      // contacts.dnc_status update stood here — a registry re-scrub could erase that stop. SURVIVOR:
+      // lib/ai-isa/opt-out-writer.ts recordStopEverywhere (flags, suppression list, withdrawn consent, linked contact).
+      const { recordStopEverywhere } = await import("@/lib/ai-isa/opt-out-writer")
+      const stop = await recordStopEverywhere(supabase, ctx.brokerageId, {
+        entityType, entityId, source: channel === "email" ? "inbound_email" : "inbound_sms", rawMessage: inboundText.slice(0, 500),
       })
-      if (suppressErr) {
-        console.error(`[ai-isa] TCPA suppression row REFUSED for ${entityType} ${entityId}:`, suppressErr.message)
-        return { success: false, error: `Opt-out suppression write refused: ${suppressErr.message}` }
+      // FAIL CLOSED: an inbound STOP whose write was refused must not be acknowledged as honoured.
+      if (stop.error) {
+        console.error(`[ai-isa] opt-out REFUSED for ${entityType} ${entityId}:`, stop.error)
+        return { success: false, error: `Opt-out write refused: ${stop.error}` }
       }
-
-      // Mark the lead/contact as opted out
       if (entityType === "lead") {
-        const { error: leadOptOutErr } = await supabase
+        const { error: pauseErr } = await supabase
           .from("leads")
-          .update({ opted_out_at: now, ai_outreach_paused: true, updated_at: now })
+          .update({ ai_outreach_paused: true, updated_at: now })
           .eq("id", entityId)
           .eq("brokerage_id", ctx.brokerageId)
-        if (leadOptOutErr) {
-          console.error(`[ai-isa] lead opt-out write REFUSED for ${entityId}:`, leadOptOutErr.message)
-          return { success: false, error: `Lead opt-out write refused: ${leadOptOutErr.message}` }
-        }
-      } else {
-        // FAIL CLOSED (CLAUDE.md §4). supabase-js RESOLVES a refused UPDATE, so
-        // this discarded result let a rejected opt-out return `{ success: true }`
-        // — the inbound "STOP" was acknowledged to the caller while the contact
-        // row still permitted outreach.
-        const { error: dncError } = await supabase
-          .from("contacts")
-          .update({ dnc_status: true, isa_reengage_allowed: false, updated_at: now })
-          .eq("id", entityId)
-          .eq("brokerage_id", ctx.brokerageId)
-        if (dncError) {
-          console.error(`[ai-isa] contact opt-out write REFUSED for ${entityId}:`, dncError.message)
-          return { success: false, error: `Contact opt-out write refused: ${dncError.message}` }
-        }
+        if (pauseErr) return { success: false, error: `Lead outreach pause refused: ${pauseErr.message}` }
       }
     }
 

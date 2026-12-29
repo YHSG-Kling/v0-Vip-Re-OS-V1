@@ -266,10 +266,15 @@ async function publishToTwitter(params: PublishParams): Promise<PublishResult> {
   // Truncate to 280 chars for Twitter
   const tweetText = content.length > 280 ? content.substring(0, 277) + "..." : content
 
-  const tweetData: any = { text: tweetText }
+  // WAVE 160 (Batch 0, truth before features): a post that carries photos or video is REFUSED here, before any byte leaves.
+  // X attaches media only by media_id, obtained from its separate media upload, which this connector does not perform. This
+  // used to send the text alone and return success, so a listing post went out without its photos and the record said it
+  // was published as written. A post without media is unchanged.
+  if (params.mediaUrls?.length) {
+    throw new Error("X (Twitter) media upload is not connected, so this post was not sent: it has photos or video, and sending its text alone would publish a different post. Remove the media to post text only, or publish it on another channel.")
+  }
 
-  // Note: Twitter requires uploading media first via media/upload endpoint
-  // This is a simplified version - media_ids would need to be obtained separately
+  const tweetData: { text: string } = { text: tweetText }
 
   const res = await socialPost("twitter", "https://api.twitter.com", "2/tweets", tweetData,
     { style: "bearer", token: params.accessToken })

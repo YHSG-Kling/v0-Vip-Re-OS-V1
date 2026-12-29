@@ -406,7 +406,8 @@ export async function batchDataIsaTools(ctx: BatchDataIsaToolsContext, proof?: C
           // SAME columns lib/communication/tcpa-gate.ts reads (isDncTcpaVerdictFresh) and
           // stamps on its own live re-check — this tool feeds that gate, never bypasses it.
           await writeContactColumn(
-            { dnc_status: seen.r.dnc, dnc_verified_at: new Date().toISOString() },
+            // A registry verdict may SET a do-not-contact, never clear one (wave 160 F1a).
+            { ...(seen.r.dnc ? { dnc_status: true } : {}), dnc_verified_at: new Date().toISOString() },
             "batchdata_isa_tool_dnc_verify",
           )
         }

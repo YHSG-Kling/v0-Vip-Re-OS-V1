@@ -88,3 +88,17 @@ export function toStoredSubscriptionStatus(
     default:          return null
   }
 }
+
+/** PURE — is this local row a Stripe subscription that can still bill? Any Stripe link not yet 'cancelled' (active, trialing,
+ *  past_due, paused). A plan change on it REPRICES that subscription (changePlanTierAction); a second subscription-mode
+ *  Checkout would bill the tenant twice. A signup trial row with no Stripe link is not one. */
+export function isStripeBillingLive(row: { stripe_subscription_id?: string | null; status?: string | null } | null | undefined): boolean {
+  return Boolean(row?.stripe_subscription_id) && normalizeStripeStatus(row?.status) !== "canceled"
+}
+
+/** PURE — the ONE reader of "which subscription is this invoice / session about". Since API 2025-03-31.basil an Invoice carries it
+ *  at parent.subscription_details.subscription; older endpoint versions (and Checkout Sessions) carry `subscription`. */
+export function stripeSubscriptionRef(obj: any): string | null {
+  const ref = obj?.parent?.subscription_details?.subscription ?? obj?.subscription
+  return typeof ref === "string" ? ref || null : ref?.id ?? null
+}

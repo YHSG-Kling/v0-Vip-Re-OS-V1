@@ -73,7 +73,7 @@ interface AddendumSignatureDeps {
   /** The account that SENT the envelope (resolveESignProviderForActor with the provider hint). */
   provider?: (ctx: { brokerageId: string; userId: string | null; provider: string }) => Promise<ProviderClient>
   fetchBytes?: (url: string) => Promise<{ ok: true; bytes: Uint8Array } | { ok: false; error: string }>
-  storeSignedCopy?: (svc: Svc, input: { brokerageId: string; contactId: string | null; transactionId: string | null; offerId: string | null; requestId: string; bytes: Uint8Array; sha256: string; fileName: string; metadata: Record<string, unknown> }) => Promise<{ ok: true; documentId: string } | { ok: false; error: string }>
+  storeSignedCopy?: (svc: Svc, input: { envelopeId: string; brokerageId: string; contactId: string | null; transactionId: string | null; offerId: string | null; requestId: string; bytes: Uint8Array; sha256: string; fileName: string; metadata: Record<string, unknown> }) => Promise<{ ok: true; documentId: string } | { ok: false; error: string }>
   recordExecuted?: (svc: Svc, input: RecordVersionInput) => ReturnType<typeof recordContractTermsVersion>
   readiness?: (svc: Svc, userId: string) => Promise<{ transactable: boolean; message: string | null; blockers: string[] }>
   /** A fresh short-lived link to the addendum file, minted at use (documents.storage_url stores a reference — lib/storage/signed-doc-url.ts). */
@@ -131,8 +131,13 @@ const DEFAULTS: Required<Omit<AddendumSignatureDeps, "now">> = {
     const issued = await issueBucketObjectUrl(svc as never, { bucket: "documents", objectPath: path })
     if (!issued.ok) return { ok: false, error: `the signed copy was stored but no link could be issued: ${issued.reason}` }
     const { uploadDocument } = await import("@/lib/documents/upload-document")
-    const r = await uploadDocument({ brokerageId: input.brokerageId, storageUrl: issued.url, fileName: input.fileName, documentType: "addendum", contactId: input.contactId, offerId: input.offerId, transactionId: input.transactionId, metadata: { ...input.metadata, storage_path: path, sha256: input.sha256 } })
-    return r.success && r.documentId ? { ok: true, documentId: r.documentId } : { ok: false, error: r.error ?? "the signed copy could not be filed" }
+    // one row per envelope's signed copy: a duplicate or concurrent completion hits the same id
+    const { providerDocumentId } = await import("@/lib/esign-webhooks/retain-provider-document")
+    const documentId = providerDocumentId(input.brokerageId, input.envelopeId, "combined")
+    const r = await uploadDocument({ documentId, brokerageId: input.brokerageId, storageUrl: issued.url, fileName: input.fileName, documentType: "addendum", contactId: input.contactId, offerId: input.offerId, transactionId: input.transactionId, metadata: { ...input.metadata, storage_path: path, sha256: input.sha256 } })
+    if (r.success && r.documentId) return { ok: true, documentId: r.documentId }
+    const { data: kept } = await svc.from("documents").select("id").eq("id", documentId).eq("brokerage_id", input.brokerageId).maybeSingle()
+    return kept ? { ok: true, documentId } : { ok: false, error: r.error ?? "the signed copy could not be filed" }
   },
   recordExecuted: (svc, input) => recordContractTermsVersion(svc, input),
   readiness: async (svc, userId) => (await import("@/lib/compliance/agent-readiness-gate")).checkAgentTransactable(svc, userId),
@@ -1547,21 +1552,34 @@ export async function syncAddendumSignatureRequest(svc: Svc, input: { brokerageI
   }
 
   // EVERY envelope signer signed — the signed copy, its hash pinned the FIRST time it is retrieved.
-  const signedDoc = providerDocs.find((d) => d.isSigned && d.url) ?? null
-  if (!signedDoc?.url) return { ok: false, reason: "the provider reports every signer done but has not released the signed copy yet — the next poll retries" }
-  const got = await dep(deps, "fetchBytes")(signedDoc.url)
-  if (!got.ok) return { ok: false, reason: `the signed copy could not be retrieved: ${got.error}` }
+  // A provider-authenticated file (`download`) or a fetchable url. The certificate is evidence, never the signed contract.
+  const signedDoc = providerDocs.find((d) => d.isSigned && (d.download || d.url) && d.externalDocumentId !== "certificate") ?? null
+  if (!signedDoc) return { ok: false, reason: "the provider reports every signer done but has not released the signed copy yet — the next poll retries" }
+  const got = signedDoc.download ? await signedDoc.download() : await dep(deps, "fetchBytes")(signedDoc.url!)
+  const notKept = async (reason: string) => {
+    const { recordRetentionOutcome } = await import("@/lib/esign-webhooks/retain-provider-document")
+    await recordRetentionOutcome(svc, { brokerageId: input.brokerageId, envelopeId: row.provider_envelope_id, externalDocumentId: "combined", error: reason })
+    return { ok: false as const, reason }
+  }
+  if (!got.ok) return notKept(`the signed copy could not be retrieved: ${got.error}`)
   const hash = sha256(got.bytes)
   if (ev.signed_sha256 && ev.signed_sha256 !== hash) return flagIntegrity(svc, input.brokerageId, row, hash, deps)
+
+  const certificate = providerDocs.find((d) => d.externalDocumentId === "certificate" && d.download) ?? null
+  if (certificate) {
+    const { retainProviderDocument } = await import("@/lib/esign-webhooks/retain-provider-document")
+    const kept = await retainProviderDocument(svc, { brokerageId: input.brokerageId, envelopeId: row.provider_envelope_id, provider: String(ev.provider), doc: certificate, documentType: "certificate_of_completion", contactId: row.contact_id ?? null, transactionId: row.transaction_id ?? null, offerId: (ev.root_offer_id as string | null) ?? null, metadata: { signature_request_id: row.id } })
+    if (!kept.ok) return { ok: false, reason: `the certificate of completion could not be retained: ${kept.error}` } // its exception is already open
+  }
 
   let signedDocumentId = (ev.signed_document_id as string | undefined) ?? null
   if (!signedDocumentId) {
     const stored = await dep(deps, "storeSignedCopy")(svc, {
-      brokerageId: input.brokerageId, contactId: row.contact_id ?? null, transactionId: row.transaction_id ?? null, offerId: (ev.root_offer_id as string | null) ?? null,
+      brokerageId: input.brokerageId, envelopeId: row.provider_envelope_id, contactId: row.contact_id ?? null, transactionId: row.transaction_id ?? null, offerId: (ev.root_offer_id as string | null) ?? null,
       requestId: row.id, bytes: got.bytes, sha256: hash, fileName: signedDoc.documentName || `Signed ${ev.kind ?? "addendum"}.pdf`,
       metadata: { envelope_id: row.provider_envelope_id, provider: ev.provider, signature_request_id: row.id, contract_term_version_id: row.contract_term_version_id, is_signed: true, signers: signers },
     })
-    if (!stored.ok) return { ok: false, reason: stored.error }
+    if (!stored.ok) return notKept(stored.error)
     signedDocumentId = stored.documentId
     // The PROVIDER's attestation, per signer, on the copy it signed — the recorder reads it (signature_completeness). Only the parties
     // the provider says signed; a routed side is absent until its own copy comes back. Source named; nothing is inferred.
@@ -1600,6 +1618,9 @@ export async function syncAddendumSignatureRequest(svc: Svc, input: { brokerageI
     const { data: sc, error: scErr } = await svc.from("documents").update({ signature_completeness: { source: "esign_provider_attested", signatures, initials, ...(initialsNote ? { initials_attestation: "signatures_only", initials_unattested_for: unattested, initials_note: initialsNote } : {}) } }).eq("id", signedDocumentId).eq("brokerage_id", input.brokerageId).select("id")
     if (scErr || !sc || sc.length === 0) return { ok: false, reason: `the signed copy is filed but its signatures could not be recorded (${scErr?.message ?? "no row matched"})` }
   }
+  // the signed copy is filed (now or on an earlier pass, webhook or cron): close its retention exception, if one is open
+  const { recordRetentionOutcome } = await import("@/lib/esign-webhooks/retain-provider-document")
+  await recordRetentionOutcome(svc, { brokerageId: input.brokerageId, envelopeId: row.provider_envelope_id, externalDocumentId: "combined", error: null })
   const pinned = { signed_sha256: hash, signed_document_id: signedDocumentId, signed_retrieved_at: (ev.signed_retrieved_at as string | undefined) ?? iso(nowOf(deps)), party_state: partyState }
   const completedAt = signers.map((s) => s.signedAt).filter(Boolean).sort().pop() ?? iso(nowOf(deps))
 

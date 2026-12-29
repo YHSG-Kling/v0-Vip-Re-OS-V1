@@ -33,6 +33,7 @@
 // component. Pure helpers (computeFunnel/conversionRate/groupBySource) are Layer-1
 // unit-testable; honest zeros when empty. Zero mocks.
 
+import { leadRowInScope, type LeadRowScope } from "@/lib/auth/lead-visibility"
 import { createServiceClient } from "@/lib/supabase/service"
 
 type Svc = ReturnType<typeof createServiceClient>
@@ -313,7 +314,13 @@ export function topHotIntent(leadRows: Array<LeadRowLite & { leadId: string }>, 
  *
  * Tenant-scoped on brokerage_id. Honest empty shape when brokerageId is missing.
  */
-export async function loadLeadIntakeCockpit(brokerageId: string, client?: Svc): Promise<LeadIntakeCockpitData> {
+export async function loadLeadIntakeCockpit(
+  brokerageId: string,
+  client?: Svc,
+  /** WHOSE lead cards: the caller's resolved lead-desk row scope (lib/auth/lead-visibility.ts resolveLeadVisibility).
+   *  Absent or null → NO lead cards (fail closed). The funnel and per-source counts are aggregates and do not take it. */
+  opts: { leadScope?: LeadRowScope | null } = {},
+): Promise<LeadIntakeCockpitData> {
   const empty: LeadIntakeCockpitData = {
     funnel: { rawTotal: 0, pending: 0, promoted: 0, rejected: 0, error: 0, rejectionsByReason: {} },
     overallRawToLead: 0,
@@ -334,7 +341,7 @@ export async function loadLeadIntakeCockpit(brokerageId: string, client?: Svc): 
       .limit(5000),
     supabase
       .from("leads")
-      .select("id, source, contact_id, ai_isa_owner, lead_score, notes")
+      .select("id, source, contact_id, ai_isa_owner, lead_score, notes, brokerage_id, agent_id")
       .eq("brokerage_id", brokerageId)
       .limit(5000),
   ])
@@ -344,7 +351,7 @@ export async function loadLeadIntakeCockpit(brokerageId: string, client?: Svc): 
     processing_status: (r.processing_status as string | null) ?? null,
     lead_id: (r.lead_id as string | null) ?? null,
   }))
-  const leadRows: Array<LeadRowLite & { leadId: string }> = ((leadRes.data ?? []) as Array<Record<string, unknown>>).map(
+  const leadRows: Array<LeadRowLite & { leadId: string; brokerage_id: string | null; agent_id: string | null }> = ((leadRes.data ?? []) as Array<Record<string, unknown>>).map(
     (l) => ({
       leadId: l.id as string,
       source: (l.source as string | null) ?? null,
@@ -352,6 +359,8 @@ export async function loadLeadIntakeCockpit(brokerageId: string, client?: Svc): 
       ai_isa_owner: (l.ai_isa_owner as boolean | null) ?? null,
       lead_score: (l.lead_score as number | null) ?? null,
       notes: (l.notes as string | null) ?? null,
+      brokerage_id: (l.brokerage_id as string | null) ?? null,
+      agent_id: (l.agent_id as string | null) ?? null,
     }),
   )
 
@@ -359,7 +368,9 @@ export async function loadLeadIntakeCockpit(brokerageId: string, client?: Svc): 
   const bySource = groupBySource(rawRows, leadRows)
   const leadTotal = leadRows.length
   const convertedTotal = leadRows.filter((l) => !!l.contact_id).length
-  const hotIntent = topHotIntent(leadRows, 10)
+  // Scoped BEFORE the top-10 cap, so a team's own hot leads are not crowded out by another team's.
+  const scope = opts.leadScope ?? null
+  const hotIntent = scope ? topHotIntent(leadRows.filter((l) => leadRowInScope(scope, l)), 10) : []
 
   return {
     funnel,

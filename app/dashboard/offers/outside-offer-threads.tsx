@@ -154,6 +154,7 @@ function ThreadCard({ thread, onChanged, onError, onNotice }: {
   const [cEarnest, setCEarnest] = useState("")
   const [cNotes, setCNotes] = useState("")
   const [uploading, setUploading] = useState(false)
+  const [bothSigned, setBothSigned] = useState(false)
 
   const headSent = thread.messages.some((m) => m.direction === "outbound" && m.status === "sent" && m.headOfferId === thread.headOfferId)
   const sellerSideHead = thread.headIssuedBy === "seller_side"
@@ -214,6 +215,7 @@ function ThreadCard({ thread, onChanged, onError, onNotice }: {
       const body = new FormData()
       body.append("file", file)
       body.append("docType", thread.headIssuedBy === "original" ? "offer_packet" : "counter_offer")
+      if (bothSigned && thread.headIssuedBy !== "original") body.append("executedCopy", "true")
       const res = await fetch(`/api/offers/${thread.headOfferId}/upload-document`, { method: "POST", body })
       const json = (await res.json().catch(() => ({}))) as { document_id?: string; error?: string }
       if (!res.ok || !json.document_id) { onError(json.error ?? "The upload failed."); return }
@@ -293,6 +295,16 @@ function ThreadCard({ thread, onChanged, onError, onNotice }: {
               <X className="h-3 w-3" /> {buyerFirst ?? "Buyer"} declines
             </button>
           </>
+        )}
+        {thread.headIssuedBy !== "original" && thread.headIssuedBy !== "buyer" && (
+          <span className="flex items-center gap-2">
+            <label className="flex items-center gap-1 text-[11px]"><input type="checkbox" checked={bothSigned} onChange={(e) => setBothSigned(e.target.checked)} /> Signed by both buyer and seller</label>
+            <label className={cn(btn, "cursor-pointer", (uploading || !bothSigned) && "opacity-50")}>
+              {uploading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Upload className="h-3 w-3" />} Upload the fully signed counter
+              <input type="file" accept="application/pdf,image/*" className="hidden" disabled={uploading || !bothSigned}
+                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void doUpload(f) }} />
+            </label>
+          </span>
         )}
         {(thread.headIssuedBy === "buyer" || thread.headIssuedBy === "original") && !headSent && (
           <label className={cn(btn, "cursor-pointer", uploading && "opacity-50")}>

@@ -43,9 +43,6 @@ export default async function LeadIntakeCockpitPage() {
   if (!brokerageId) redirect("/dashboard/onboarding")
   if (!isAdminOrBroker({ user_type: userType })) return <RoleGateNotice surface="The lead-intake cockpit" audience="your broker, brokerage admins, team leads and the compliance officer" />
 
-  const data = await loadLeadIntakeCockpit(brokerageId)
-  const { funnel } = data
-
   // PIPELINE STATS HEADER — the same numbers GET /api/leads/process-pipeline
   // serves, by an in-process call to the one function behind that route
   // (./pipeline-stats.ts). Same second gate as the route: a TRUE team scope is
@@ -59,6 +56,10 @@ export default async function LeadIntakeCockpitPage() {
     platformRole: (u as { platform_role?: string | null } | null)?.platform_role ?? null,
     brokerageId,
   })
+  // The hot-intent cards are LEADS, not aggregates: lead desk only (vis.allowed — LEAD_DESK_USER_TYPES, which excludes the
+  // compliance officer), and only the rows in this seat's scope (a team lead: their teams').
+  const data = await loadLeadIntakeCockpit(brokerageId, undefined, { leadScope: vis.allowed ? vis.scope : null })
+  const { funnel } = data
   const statsRefusedForTeam = vis.allowed && vis.scope.kind === "team"
   const pipelineStats = vis.allowed && vis.scope.kind !== "team" ? await loadRawPipelineStats(brokerageId) : null
 
@@ -179,7 +180,7 @@ export default async function LeadIntakeCockpitPage() {
           </Card>
 
           {/* ── Hot seller-intent leads (AI-ISA-owned, non-contact) ─────────── */}
-          <div className="space-y-2">
+          {vis.allowed && <div className="space-y-2">
             <div className="text-xs font-medium text-muted-foreground">
               Hot seller-intent with AI ISA · {data.hotIntent.length}
             </div>
@@ -216,7 +217,7 @@ export default async function LeadIntakeCockpitPage() {
                 ))}
               </div>
             )}
-          </div>
+          </div>}
         </>
       )}
 

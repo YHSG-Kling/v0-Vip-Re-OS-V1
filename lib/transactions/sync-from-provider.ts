@@ -144,15 +144,16 @@ export async function syncTransactionDocumentsFromProvider(
   //    contract violations).
   const now    = new Date().toISOString()
   const rows   = docs
-    .filter(d => !!d.externalDocumentId)
+    .filter(d => !!d.externalDocumentId && !d.download) // `download` files are kept by the completion webhook
     .map(d => ({
+      brokerage_id:         input.brokerageId,
       transaction_id:       input.transactionId,
       contact_id:           input.contactId,
       provider_source:      providerSource,
       external_document_id: d.externalDocumentId,
       doc_type:             d.folderName?.toLowerCase().replace(/\s+/g, "_") ?? "unknown",
       doc_label:            d.documentName,
-      status:               d.isSigned ? "signed" : "pending",
+      status:               d.isSigned ? "uploaded" : "pending_signature", // the live status CHECK; signed-ness is signature_status.is_signed
       storage_url:          d.url ?? null,
       uploaded_at:          d.uploadedAt ?? d.lastModified ?? now,
       signature_status: {
@@ -272,8 +273,9 @@ export async function syncListingDocumentsFromProvider(
   //    index (m614) — transaction_id stays NULL, listing_id is the parent.
   const now  = new Date().toISOString()
   const rows = docs
-    .filter(d => !!d.externalDocumentId)
+    .filter(d => !!d.externalDocumentId && !d.download) // `download` files are kept by the completion webhook
     .map(d => ({
+      brokerage_id:          input.brokerageId,
       listing_id:            input.listingId,
       transaction_id:        null,
       contact_id:            input.contactId,
@@ -281,7 +283,7 @@ export async function syncListingDocumentsFromProvider(
       external_document_id:  d.externalDocumentId,
       doc_type:              d.folderName?.toLowerCase().replace(/\s+/g, "_") ?? "unknown",
       doc_label:             d.documentName,
-      status:                d.isSigned ? "signed" : "pending",
+      status:                d.isSigned ? "uploaded" : "pending_signature", // the live status CHECK; signed-ness is signature_status.is_signed
       storage_url:           d.url ?? null,
       uploaded_at:           d.uploadedAt ?? d.lastModified ?? now,
       signature_status: {

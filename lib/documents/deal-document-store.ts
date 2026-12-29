@@ -33,6 +33,8 @@ export async function storeDealDocument(
     uploadedBy: string
     /** The orphan-ledger reason if the link cannot be issued (each door keeps its own). */
     orphanReason: string
+    /** The uploader marked this copy signed by every party (offer upload route: counters). */
+    executedAttested?: boolean
   },
 ): Promise<{ ok: true; documentId: string } | { ok: false; status: number; error: string }> {
   const path = dealDocumentPath({ brokerageId: input.brokerageId, contactId: input.contactId, fileName: input.file.name, now: Date.now() })
@@ -83,7 +85,7 @@ async function storeUnderReceipt(
     contactId: input.contactId,
     ...(input.offerId ? { offerId: input.offerId } : {}),
     ...(input.transactionId ? { transactionId: input.transactionId } : {}),
-    metadata: { source: "agent_upload", uploaded_by: input.uploadedBy, mime: input.file.type },
+    metadata: { source: "agent_upload", uploaded_by: input.uploadedBy, mime: input.file.type, ...(input.executedAttested ? { executed_attested_by: input.uploadedBy, executed_attested_at: new Date().toISOString() } : {}) },
   })
   if (!r.success || !r.documentId) return { ok: false, status: 500, error: r.error ?? "uploadDocument failed" }
   return { ok: true, documentId: r.documentId }
