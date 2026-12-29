@@ -20,7 +20,7 @@
 import { productionExaHuntClient, type ExaHuntClient, type ExaHuntResult } from "@/lib/providers/exa/hunting"
 import { EXA_HUNTED_PLAYS, PLAY_CARDS, PLAY_KEYS, type PlayKey, type PlayResult } from "./contract"
 import { runMovingCorridorPlay, type CorridorDeps, type PlayMarket } from "./moving-corridor"
-import { runPublicRequestPlay, type PublicRequestDeps } from "./public-request"
+import type { PublicRequestDeps } from "./public-request"
 import { runPropertyCandidatePlay, type PropertyCandidateDeps, type PropertyContradiction } from "./property-candidates"
 import { runContactSecondWindow, sweepContactSecondWindows, type SecondWindowDeps } from "./contact-second-window"
 import { applyNegativeEvidence, assessNegativeEvidence, type LeadTheory, type NegativeEvidenceDeps } from "./negative-evidence"
@@ -121,7 +121,10 @@ export async function runEarlyOpportunityPlays(svc: Svc, a: RunEarlyOpportunityI
         return { play, status: acted.length ? "acted" : "nothing_found", evidence: [], actions: acted.flatMap((r) => r.actions), refused: sweep.results.flatMap((r) => r.refused).concat(sweep.errors.map((e) => ({ what: "sweep read", why: e }))), blindSpots: [`${sweep.contacts} contact(s) with first-party changes inside the window`], costUsd: 0 }
       })
     } else if (play === "public_request_assist") {
-      await guarded(play, () => runPublicRequestPlay(svc, { market: a.market, hunt, results: a.results ?? null, now }, deps.request))
+      // WAVE 157 (lane 157H — ruling 2, ONE validated entry): both callers of this play (the territory hunt and a registered Exa
+      // monitor's delivery) now walk the external-activity entry, which gives every post its evidence digest, its own-age window,
+      // the competitor screen (topic pool only) and ONE ledger claim per post — then runs this same play per post.
+      await guarded(play, async () => (await import("@/lib/intent/external-activity")).admitPublicFirstPersonPosts(svc, { market: a.market, hunt, results: a.results ?? null, now, verifiedBy: a.results ? "monitor_registry" : "territory_hunt" }, { publicRequestDeps: deps.request, ...(deps.request?.respond ? { respond: deps.request.respond } : {}) }))
     } else if (play === "property_candidate_queue") {
       const r = await guarded(play, () => runPropertyCandidatePlay(svc, { market: a.market, hunt, results: a.results ?? null, now }, deps.property))
       contradictions = (r as { contradictions?: PropertyContradiction[] }).contradictions ?? []

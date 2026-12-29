@@ -3,6 +3,8 @@ import { createClient } from "@/lib/supabase/server"
 import { requireAuth } from "@/lib/kernel/api-auth"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { QUALIFIED_CONTACT_STATUS } from "@/lib/contact-promotion/qualification"
+import { createServiceClient } from "@/lib/supabase/service"
+import { contactsWithPortalLogin, PORTAL_CLIENT_USER_TYPE } from "@/lib/portal/portal-clients-read"
 
 // TOMBSTONE — this handler took the framework's Request object and read NOTHING
 // from it: no query string, no body, no header. Every input it uses comes from the
@@ -24,7 +26,8 @@ export async function GET() {
       .is("deleted_at", null)
 
     // contacts.agent_id → agents.id (FK corrected in migration 114)
-    if (auth.agentId && !isAdminOrBroker({ user_type: auth.userType })) {
+    const ownBook = !!auth.agentId && !isAdminOrBroker({ user_type: auth.userType })
+    if (ownBook) {
       query = query.eq("agent_id", auth.agentId)
     }
 
@@ -35,9 +38,24 @@ export async function GET() {
       return NextResponse.json({ success: false, error: error.message }, { status: 500 })
     }
 
+    // PORTAL LOGINS — the SAME source User Management lists as "Portal clients": the brokerage's users rows of the portal-client
+    // type (wave 159 round QZ, lane SC; lib/portal/portal-clients-read.ts contactsWithPortalLogin says why `has_login` alone
+    // read 0 beside "Portal clients (2)"). Read on the service client AFTER the session gate above, pinned to the SESSION's
+    // tenant, and only ids and emails travel; what is returned is a count over the caller's own book. The ERROR is read: a
+    // refused read is `null` ("not counted"), never 0.
+    const { data: portalUsers, error: portalUsersError } = await createServiceClient()
+      .from("users")
+      .select("id, email")
+      .eq("brokerage_id", auth.brokerageId)
+      .eq("user_type", PORTAL_CLIENT_USER_TYPE)
+    if (portalUsersError) console.error("[Analytics] portal-client users read refused:", portalUsersError.message)
+    const withLogin = portalUsersError ? null : contactsWithPortalLogin(contacts ?? [], portalUsers ?? []).size
+
     const analytics = {
       total: contacts?.length || 0,
-      with_login: contacts?.filter((c) => c.has_login).length || 0,
+      with_login: withLogin,
+      // WHOSE book these totals are — the strip says it in words (an agent's own contacts, or the whole brokerage).
+      scope: (ownBook ? "own" : "brokerage") as "own" | "brokerage",
       by_type: {} as Record<string, number>,
       by_persona: {} as Record<string, number>,
       by_status: {} as Record<string, number>,

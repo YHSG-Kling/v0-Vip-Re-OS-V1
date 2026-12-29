@@ -1,8 +1,20 @@
 import { notFound } from 'next/navigation'
+import type { Metadata } from 'next'
 import { createClient } from '@/lib/supabase/server'
 import { WidgetChatClient } from './widget-chat-client'
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = 'force-dynamic'
+
+/** The brokerage's own tab inside the iframe (wave 159 round QZ, lane SC1d — tenantPageMetadata), by the page's own read and
+ *  rule (a widget turned off names nobody): absolute, never the platform's name or pitch. */
+export async function generateMetadata({ params }: { params: Promise<{ brokerageSlug: string }> }): Promise<Metadata> {
+  const { brokerageSlug } = await params
+  const { data, error } = await (await createClient()).from('brokerages').select('name, widget_enabled').eq('slug', brokerageSlug).maybeSingle()
+  const b = data as { name: string | null; widget_enabled: boolean | null } | null
+  if (error || !b || b.widget_enabled === false) return tenantPageMetadata('Chat', null)
+  return tenantPageMetadata('Chat', b.name)
+}
 
 // Minimal layout — no shared shell, no nav, safe to iframe
 export default async function WidgetPage({

@@ -240,6 +240,7 @@ export async function offerMemoryVideo(input: {
     // the agent first because the ruling says this service is OFFERED, and an
     // offer that auto-sends is not an offer.
     audience:           "agent",
+    bodyIsForClient:    true,
     subject:            `Memory video — ${years} years in the home`,
     body,
     rationale,

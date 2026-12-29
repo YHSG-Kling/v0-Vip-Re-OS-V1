@@ -15,18 +15,20 @@
 
 import { useEffect, useRef, useState, useCallback, FormEvent } from "react"
 // C15 (wave 148, lane 148B): the ONE consent component (owner recommendation — the embed widget gets it too).
-import { ConsentBoxes, useConsentBoxes, type ConsentBoxesProps } from "@/app/components/forms/ConsentBoxes"
+import { AutomatedAssistantNotice, ConsentBoxes, useConsentBoxes, type ConsentBoxesProps } from "@/app/components/forms/ConsentBoxes"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
-import * as didSdk from "@d-id/client-sdk"
+// Fetched in the browser (loadDidSdk, lib/did/agent-presenter.ts): the SDK reads `window` while it loads, so a
+// static import 500s every page that server-renders this widget (wave 159 round Z, lane ZP).
+import type * as DidSdk from "@d-id/client-sdk"
 import { Loader2, Send, Video, MessageSquare, X, Mic, MicOff } from "lucide-react"
 import {
   usableModes, initialMode, MODE_COPY, type EmbedMode, type UsableMode,
 } from "@/lib/embed/widget-modes"
-import type { DidPresenterType } from "@/lib/did/agent-presenter"
+import { loadDidSdk, loadedDidSdk, type DidPresenterType } from "@/lib/did/agent-presenter"
 // The marker builders sit beside the regexes the custom-LLM route parses with —
 // one grammar (lib/did/context-markers.ts), so the widget cannot drift from it.
-import { contactMarker, embedSessionMarker, platformLiveSessionMarker } from "@/lib/did/context-markers"
+import { contactMarker, embedSessionMarker, platformLiveSessionMarker, watchLiveSession, liveSessionEndedMessage, readLiveSessionEnded } from "@/lib/did/context-markers"
 import { SimliFaceSession } from "@/app/components/features/ai-avatar-chat/SimliFaceSession"
 import { ProspectChat } from "@/app/get-started/prospect-chat"
 import { splitDemoClipToken, splitDemoStillToken } from "@/lib/platform/product-demo"
@@ -62,6 +64,8 @@ interface Props {
   publicId: string
   visitorId: string
   origin: string | null
+  /** The iframe page's signed judgment of the embedding origin (R2C-03, wave 159) — the session route's only origin proof. */
+  originTicket?: string | null
   referrer: string | null
   pageUrl: string | null
   welcomeMessage: string | null
@@ -92,6 +96,9 @@ export function EmbedWidget(props: Props) {
   } = props
   const deployment: EmbedDeployment = props.deployment ?? "tenant"
   const embedConsent = useConsentBoxes("embed_widget", props.consentBrandName ?? label)
+  // WAVE 159 (159E1): every render of this agent — live face, backup face, either text fail-over — opens with the
+  // automated-assistant notice under its header (the header shows only the agent's chosen label).
+  const assistantNotice = <AutomatedAssistantNotice brandName={props.consentBrandName ?? label} className={AI_NOTICE_CLASS} />
   const isPlatform = deployment === "platform"
   // A pre-rendered sample clip the PLATFORM agent asked to play (the
   // [[CLIP:url]] token from show_product_demo — lib/platform/product-demo.ts).
@@ -101,7 +108,7 @@ export function EmbedWidget(props: Props) {
   const [demoStillUrl, setDemoStillUrl] = useState<string | null>(null)
 
   const videoRef = useRef<HTMLVideoElement>(null)
-  const managerRef = useRef<didSdk.AgentManager | null>(null)
+  const managerRef = useRef<DidSdk.AgentManager | null>(null)
   const sessionIdRef = useRef<string | null>(null)
   // TWO markers, sent independently the first time each becomes true — see
   // /api/did/custom-llm's header. Before this, NOTHING was sent until after
@@ -147,6 +154,8 @@ export function EmbedWidget(props: Props) {
   // `[]` deps, before boot() resolves — a ref reads fresh, state in that
   // closure would not).
   const simliSessionRef = useRef(false)
+  // Z16 (lane MD): the D-ID session's metering row, as state, so the status watch below starts once the boot knows it.
+  const [didLiveSessionId, setDidLiveSessionId] = useState<string | null>(null)
   const [messages, setMessages] = useState<DisplayMessage[]>(
     welcomeMessage ? [{ role: "agent", text: welcomeMessage }] : [],
   )
@@ -165,7 +174,7 @@ export function EmbedWidget(props: Props) {
         const res = await fetch(isPlatform ? "/api/platform/live-agent/session" : "/api/embed/session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(isPlatform ? { visitorId, origin, pageUrl } : { publicId, visitorId, origin, referrer, pageUrl }),
+          body: JSON.stringify(isPlatform ? { visitorId, origin, pageUrl } : { publicId, visitorId, origin, originTicket: props.originTicket ?? null, referrer, pageUrl }),
         })
         if (!res.ok) {
           const err = await res.json().catch(() => ({})) as { error?: string; fallback?: FailoverHandle }
@@ -204,6 +213,7 @@ export function EmbedWidget(props: Props) {
         const { didAgentId, clientKey, sessionId, presenterType, liveSessionId } = data
         sessionIdRef.current = sessionId
         liveSessionIdRef.current = liveSessionId ?? null
+        if (!cancelled) setDidLiveSessionId(liveSessionId ?? null)
 
         // WHAT THIS VISITOR CAN ACTUALLY DO. The broker's enabled_modes says what
         // was turned on; the minted presenter family says what can run. A mode
@@ -225,6 +235,8 @@ export function EmbedWidget(props: Props) {
 
         if (cancelled) return
 
+        const didSdk = await loadDidSdk()
+        if (cancelled) return
         const manager = await didSdk.createAgentManager(didAgentId, {
           auth: { type: "key", clientKey },
           // Functional carries the avatar's audio+video; TextOnly is silent. The
@@ -332,13 +344,39 @@ export function EmbedWidget(props: Props) {
       // Simli path heartbeats itself (SimliFaceSession, same url/shape) —
       // skip here so one boot never double-beacons the same liveSessionId.
       if (!sid || simliSessionRef.current) return
+      // A beat answered ENDED (lane MD2, P2-5 — lib/did/context-markers.ts readLiveSessionEnded, the one reader of that answer): the
+      // session was ended server-side, so this beacon stops; the status watcher below takes the face off the screen.
       void fetch("/api/embed/session/heartbeat", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ liveSessionId: sid }),
-      }).catch(() => {})
+      }).then((r) => r.json()).then((j: unknown) => { if (readLiveSessionEnded(j)) clearInterval(id) }).catch(() => {})
     }, 2 * 60 * 1000)
     return () => clearInterval(id)
   }, [])
+
+  // ── Z16 (wave 159 Dec 23, lane MD): THE SESSION WAS ENDED SERVER-SIDE — the person withdrew their face or voice
+  // (lib/did/live-session-metering.ts tearDownLikenessSessions). The D-ID stream runs browser ↔ D-ID, so the face leaves this
+  // public page only when the widget lets it go: the heartbeat door answers the ended signal to a status probe
+  // (lib/did/context-markers.ts watchLiveSession), and the widget disconnects NOW — the D-ID manager, the video, the microphone —
+  // and says why. The Simli leg runs its own watch (SimliFaceSession).
+  useEffect(() => {
+    if (!didLiveSessionId || simliSession) return
+    return watchLiveSession({
+      url: "/api/embed/session/heartbeat",
+      body: { liveSessionId: didLiveSessionId },
+      onEnded: (reason) => {
+        reportLiveUsage()
+        micStreamRef.current?.getTracks().forEach((t) => t.stop())
+        micStreamRef.current = null
+        managerRef.current?.disconnect().catch(() => {})
+        managerRef.current = null
+        if (videoRef.current) videoRef.current.srcObject = null
+        setMode("text")
+        setBootError(liveSessionEndedMessage(reason))
+      },
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [didLiveSessionId, simliSession])
 
   // ── Microphone ───────────────────────────────────────────────────────────
   // Released explicitly. A public widget that keeps a visitor's mic open after
@@ -402,7 +440,7 @@ export function EmbedWidget(props: Props) {
     if (!target || target.unavailableReason) return
     if (next === "text") {
       await stopMic()
-      m.changeMode(didSdk.ChatMode.TextOnly)
+      m.changeMode(loadedDidSdk().ChatMode.TextOnly)
       // Leaving the burning window — the SAME accumulate-on-exit shape
       // AgentsWidget.tsx uses for the portal's live/text toggle.
       if (liveSinceRef.current !== null) {
@@ -410,7 +448,7 @@ export function EmbedWidget(props: Props) {
         liveSinceRef.current = null
       }
     } else {
-      m.changeMode(didSdk.ChatMode.Functional)
+      m.changeMode(loadedDidSdk().ChatMode.Functional)
       if (liveSinceRef.current === null) liveSinceRef.current = Date.now()
       if (next === "voice") await startMic()
       else await stopMic()
@@ -516,6 +554,7 @@ export function EmbedWidget(props: Props) {
           <div className="font-semibold text-sm truncate">{label}</div>
           <button onClick={close} aria-label="Close" className="hover:opacity-80"><X className="h-4 w-4" /></button>
         </div>
+        {assistantNotice}
         <div className="px-3 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-800">{bootError} — you can still chat with the assistant here.</div>
         <div className="p-3 overflow-y-auto"><ProspectChat brandName={label} /></div>
       </div>
@@ -546,6 +585,7 @@ export function EmbedWidget(props: Props) {
         brokerageSlug={failoverHandle.brokerageSlug}
         agentId={failoverHandle.agentId}
         label={label}
+        brandName={props.consentBrandName ?? label}
         colorBg={colorBg}
         colorFg={colorFg}
         notice={`${bootError} — you can still chat with us here.`}
@@ -568,6 +608,7 @@ export function EmbedWidget(props: Props) {
             <X className="h-4 w-4" />
           </button>
         </div>
+        {assistantNotice}
         <div className="flex-1 p-2 min-h-0">
           <SimliFaceSession
             sessionToken={simliSession.sessionToken}
@@ -635,6 +676,7 @@ export function EmbedWidget(props: Props) {
           <X className="h-4 w-4" />
         </button>
       </div>
+      {assistantNotice}
 
       {/* Video pane */}
       <div className="relative bg-black" style={{ height: 200 }}>
@@ -697,6 +739,14 @@ export function EmbedWidget(props: Props) {
             </p>
           </div>
         ))}
+        {/* Until the visitor has written, the transcript says what goes here — below the welcome when the tenant set one (a
+            welcome alone read as a finished conversation), in its place when they did not (wave 159 QZ, lane FP2 — census). */}
+        {!messages.some((m) => m.role === "user") && (
+          <div className="py-6 text-center text-xs text-gray-500">
+            <p className="font-medium text-gray-700">{messages.length === 0 ? "No messages yet." : "No questions yet."}</p>
+            <p className="mt-1">Ask about a home, the area or a showing, and the reply appears here.</p>
+          </div>
+        )}
       </div>
 
       {/* Capture form */}
@@ -741,6 +791,9 @@ export function EmbedWidget(props: Props) {
 
 // ─── Lead-capture form ───────────────────────────────────────────────────
 
+/** The automated-assistant notice's strip under every header of this widget (wave 159, 159E1). */
+const AI_NOTICE_CLASS = "px-3 py-1.5 bg-gray-50 border-b border-gray-200 text-[11px] text-gray-700"
+
 const FIELD_META: Record<string, { label: string; type: string; placeholder: string }> = {
   first_name: { label: "Name", type: "text", placeholder: "Your name" },
   last_name:  { label: "Last name", type: "text", placeholder: "Last name" },
@@ -776,9 +829,10 @@ function CaptureForm({
       })}
       <ConsentBoxes {...consent} idPrefix="embed-consent" compact />
       <div className="flex gap-2 pt-1">
+        {/* C15 c15:2026-12-07 (G159-14): the service line is a notice with no box, so nothing holds this button back; the submit
+            handler still checks the hook's serviceGiven. */}
         <button
           type="submit"
-          disabled={!consent.value.serviceDelivery}
           className="flex-1 rounded-md py-2 text-sm font-medium disabled:opacity-50"
           style={{ background: colorBg, color: colorFg }}
         >
@@ -811,12 +865,14 @@ function EmbedTextFallback(props: {
   brokerageSlug: string
   agentId: string | null
   label: string
+  /** The brokerage / agent the automated-assistant notice names (wave 159, 159E1). */
+  brandName: string
   colorBg: string
   colorFg: string
   notice: string
   onClose: () => void
 }) {
-  const { brokerageSlug, agentId, label, colorBg, colorFg, notice, onClose } = props
+  const { brokerageSlug, agentId, label, brandName, colorBg, colorFg, notice, onClose } = props
   const [sessionToken, setSessionToken] = useState<string | null>(null)
   const [sessionError, setSessionError] = useState<string | null>(null)
   const [input, setInput] = useState("")
@@ -873,6 +929,7 @@ function EmbedTextFallback(props: {
           <X className="h-4 w-4" />
         </button>
       </div>
+      <AutomatedAssistantNotice brandName={brandName} className={AI_NOTICE_CLASS} />
       <div className="px-3 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-800">{notice}</div>
       {sessionError && (
         <div className="px-3 py-2 bg-red-50 border-b border-red-200 text-xs text-red-700">{sessionError}</div>

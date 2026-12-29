@@ -100,7 +100,11 @@ jobs:
       NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
     steps:
+      # Full history, for the same reason as guards.yml: the chain's CODE GREEN rule diffs the commit the owner sheet
+      # certifies against this tree, and a depth-1 checkout does not hold that commit (test:guard-chain-shards holds it).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/node-deps
       - name: Full guard chain — one half
         run: npm run guard:shard -- ${{ matrix.shard }}

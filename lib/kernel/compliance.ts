@@ -176,7 +176,12 @@ export async function evaluateOutbound(
     // live offer) carries implied consent, so a client actively in a deal is
     // always reachable even if the standalone tcpa_consent flag was never set.
     if (!dncStatus && (messageType === "sms" || messageType === "phone")) {
-      const tcpaConsent = freshContact?.tcpa_consent ?? contact.tcpa_consent ?? false
+      // Wave 159 (159E1, G159-14 follow-up, addendum §J): the legacy flag authorizes NOTHING by itself. The evidence-backed answer —
+      // a recorded consent covering this number, or a standing privacy acceptance — read on THIS gate's client (fail closed).
+      const tcpaConsent = await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenced(supabase as any, {
+        brokerageId: actorContext.brokerageId, contactId: contact.id, channel: messageType === "sms" ? "sms" : "voice",
+        promotional: params.channelPurpose === "campaign", phone: (contact as { phone?: string | null }).phone ?? null,
+      })
       const consentGiven =
         tcpaConsent ||
         (representationConsentCovers(params.channelPurpose) && (await hasActiveRepresentation(supabase, contact.id, actorContext.brokerageId)))

@@ -63,6 +63,7 @@ import {
   getAgentPointsHistory,
   getLeaderboard,
   correctAgentPoints,
+  listReversibleAwards,
 } from "@/app/actions/gamification"
 import { getChallenges } from "@/app/actions/challenges"
 import { POINT_VALUES, POINT_EARNING_ACTIONS } from "@/lib/gamification/award-points"
@@ -714,26 +715,51 @@ export function MotivationClient({
 function PointsCorrectionPanel({ agents }: { agents: Array<{ id: string; name: string; points: number }> }) {
   const mint = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : "")
   const [agentId, setAgentId] = useState("")
+  // WAVE 157 (157R.2 round 2, D23): the admin says WHICH kind of correction this is before anything else. A REVERSAL names one of the
+  // agent's awards (the picker) and takes back exactly its points, once per award; a MANUAL correction is any whole number with a
+  // reason and is never treated as a reversal. Neither is pre-selected, so a free-form negative cannot pass for a reversal.
+  const [mode, setMode] = useState<"" | "reversal" | "manual">("")
+  const [awards, setAwards] = useState<{ total: number; list: Array<{ id: string; reason: string; points: number; createdAt: string | null; reversed: boolean }> } | null>(null)
+  const [awardId, setAwardId] = useState("")
   const [points, setPoints] = useState("")
   const [reason, setReason] = useState("")
   const [correctionId, setCorrectionId] = useState(mint)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
+  useEffect(() => {
+    setAwards(null); setAwardId("")
+    if (!agentId || mode !== "reversal") return
+    let live = true
+    listReversibleAwards({ agentId }).then((r) => { if (live) { if (r.ok) setAwards({ total: r.total, list: r.awards }); else setResult({ ok: false, text: r.error }) } })
+    return () => { live = false }
+  }, [agentId, mode])
+  const award = awards?.list.find((a) => a.id === awardId) ?? null
+  const done = (r: Awaited<ReturnType<typeof correctAgentPoints>>, what: string) => {
+    if (r.ok) {
+      setResult({ ok: true, text: r.alreadyApplied ? `This ${what} was already applied.` : `Applied. New total: ${r.newTotal ?? "unknown"}${r.reconciled === false ? " (the total and the ledger disagree — flagged for review)" : ""}.` })
+      setPoints(""); setReason(""); setAwardId(""); setCorrectionId(mint())
+    } else {
+      setResult({ ok: false, text: r.error ?? `The ${what} was not applied.` })
+    }
+  }
   const submit = async () => {
     setBusy(true)
     setResult(null)
     try {
-      const r = await correctAgentPoints({ agentId, points: Number(points), reason, correctionId })
-      if (r.ok) {
-        setResult({ ok: true, text: r.alreadyApplied ? "This correction was already applied." : `Applied. New total: ${r.newTotal ?? "unknown"}${r.reconciled === false ? " (the total and the ledger disagree — flagged for review)" : ""}.` })
-        setPoints(""); setReason(""); setCorrectionId(mint())
+      if (mode === "reversal") {
+        if (!award) return
+        const r = await correctAgentPoints({ agentId, points: -award.points, reason, correctionId, reversesAwardId: award.id })
+        done(r, "reversal")
+        if (r.ok) { const again = await listReversibleAwards({ agentId }); if (again.ok) setAwards({ total: again.total, list: again.awards }) }
       } else {
-        setResult({ ok: false, text: r.error ?? "The correction was not applied." })
+        const r = await correctAgentPoints({ agentId, points: Number(points), reason, correctionId })
+        done(r, "correction")
       }
     } finally {
       setBusy(false)
     }
   }
+  const ready = !!agentId && !!mode && reason.trim().length >= 10 && !!correctionId && (mode === "reversal" ? !!award && !award.reversed : !!points)
   return (
     <Card>
       <CardHeader>
@@ -749,10 +775,29 @@ function PointsCorrectionPanel({ agents }: { agents: Array<{ id: string; name: s
             ))}
           </SelectContent>
         </Select>
-        <input className="w-full rounded-md border px-3 py-2 text-sm" inputMode="numeric" placeholder="Points (e.g. 50 or -50)" value={points} onChange={(e) => setPoints(e.target.value)} aria-label="Points" />
-        <textarea className="w-full rounded-md border px-3 py-2 text-sm" rows={2} placeholder="Why (kept on the audit record, at least 10 characters)" value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason" />
-        <Button onClick={submit} disabled={busy || !agentId || !points || reason.trim().length < 10 || !correctionId}>
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Apply correction"}
+        <div className="flex flex-wrap gap-4 text-sm" role="radiogroup" aria-label="Kind of correction">
+          <label className="flex items-center gap-2"><input type="radio" name="correction-kind" checked={mode === "reversal"} onChange={() => setMode("reversal")} /> Reversal of an award (takes back exactly that award, once)</label>
+          <label className="flex items-center gap-2"><input type="radio" name="correction-kind" checked={mode === "manual"} onChange={() => setMode("manual")} /> Manual correction (any amount, not tied to an award)</label>
+        </div>
+        {mode === "reversal" && (
+          agentId ? (
+            <Select value={awardId} onValueChange={setAwardId}>
+              <SelectTrigger aria-label="Award to reverse"><SelectValue placeholder={awards ? `Choose the award to reverse (${awards.total} on record)` : "Loading the agent's awards…"} /></SelectTrigger>
+              <SelectContent>
+                {(awards?.list ?? []).map((a) => (
+                  <SelectItem key={a.id} value={a.id} disabled={a.reversed}>
+                    {a.reason.replace(/_/g, " ").toLowerCase()} · +{a.points} pts · {a.createdAt ? a.createdAt.slice(0, 10) : "date unknown"}{a.reversed ? " · already reversed" : ""}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : <p className="text-xs text-muted-foreground">Choose an agent to see their awards.</p>
+        )}
+        {mode === "reversal" && award && <p className="text-xs text-muted-foreground">This takes back {award.points} points for “{award.reason.replace(/_/g, " ").toLowerCase()}”.</p>}
+        {mode === "manual" && <input className="w-full rounded-md border px-3 py-2 text-sm" inputMode="numeric" placeholder="Points (e.g. 50 or -50)" value={points} onChange={(e) => setPoints(e.target.value)} aria-label="Points" />}
+        {mode && <textarea className="w-full rounded-md border px-3 py-2 text-sm" rows={2} placeholder="Why (kept on the audit record, at least 10 characters)" value={reason} onChange={(e) => setReason(e.target.value)} aria-label="Reason" />}
+        <Button onClick={submit} disabled={busy || !ready}>
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : mode === "reversal" ? "Reverse this award" : "Apply correction"}
         </Button>
         {result ? <p className={result.ok ? "text-sm text-green-700" : "text-sm text-red-700"}>{result.text}</p> : null}
       </CardContent>

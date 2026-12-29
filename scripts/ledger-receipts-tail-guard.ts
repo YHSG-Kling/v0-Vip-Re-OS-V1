@@ -195,7 +195,7 @@ stubModule("next/headers", "export const cookies = async () => ({ get: () => und
 const g = globalThis as unknown as { __R17: { spawns: unknown[]; tours: unknown[] }; fetch: unknown }
 g.__R17 = { spawns: [], tours: [] }
 stubModule("@/lib/agents/deal-coordinator", "export const spawnDealCoordinatorForTransaction = async (p) => { globalThis.__R17.spawns.push(p); return { ok: true } }")
-stubModule("@/lib/agents/tour-followup-producer", "export const buildTourFollowUpMessage = () => ({ subject: '', body: '' }); export const produceTourFollowUp = async (b, c) => { globalThis.__R17.tours.push(c); return { proposed: 1 } }")
+stubModule("@/lib/agents/buyer-welcome-producer", "export const buildBuyerWelcomeFallback = () => ({ subject: '', body: '' }); export const produceBuyerWelcome = async () => ({ proposed: 0 }); export const buildTourFollowUpMessage = () => ({ subject: '', body: '' }); export const produceTourFollowUp = async (b, c) => { globalThis.__R17.tours.push(c); return { proposed: 1 } }")
 
 const B = "b1550000-0000-4000-8000-0000000000f7", B2 = "b2550000-0000-4000-8000-0000000000f7", BH = "b3550000-0000-4000-8000-0000000000f7"
 const U = "a1550000-0000-4000-8000-0000000000f7", UA = "a1550000-0000-4000-8000-0000000000f8", AG = "a2550000-0000-4000-8000-0000000000f7"

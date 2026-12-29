@@ -19,7 +19,7 @@
 // data path would disagree again, just in the other direction.
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import type { CalendarSyncLogRow } from "./calendar-sync"
 
 // ─── RE-EXPORT CalendarSyncLogRow so consumers only import from observability ─

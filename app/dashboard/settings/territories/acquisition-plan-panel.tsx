@@ -81,7 +81,7 @@ export function AcquisitionPlanPanel({ view }: { view: AcquisitionPlanView }) {
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <span className="font-medium">{plan.territoryLabel ?? "Territory"}</span>
               <Badge variant="outline">{plan.status}</Badge>
-              <span className="text-muted-foreground">budget {money(plan.budgetUsd)} · planned {money(plan.totalQuoteUsd)} · {plan.marketMode} market · {plan.tilt === "balanced" ? "buyers and sellers weighed evenly" : `${plan.tilt}s favoured`}</span>
+              <span className="text-muted-foreground">budget {money(plan.budgetUsd)} · planned {money(plan.totalQuoteUsd)} · {plan.marketMode} market · {plan.tilt === "balanced" ? "buyers and sellers weighed evenly" : `${plan.tilt}s favored`}</span>
             </div>
             <ul className="space-y-1 text-sm">
               {plan.lines.filter((l) => l.status !== "over_budget" || plan.status === "proposed").map((l) => (

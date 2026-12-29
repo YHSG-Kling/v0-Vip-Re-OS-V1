@@ -6,13 +6,31 @@
 // lane is registered. A refusal names the reason; nothing is faked.
 
 import { useEffect, useState } from "react"
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
+import { Card, CardContent, CardHeader, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { PhoneCall } from "lucide-react"
 import { getPhoneTestReadinessAction, placePhoneTestCallAction } from "@/app/actions/phone-test-call"
 
-type Readiness = { ready: boolean; lanes: Array<{ lane: string; registered: boolean; statusLine: string }>; reason: string | null; numbers: string[] }
+type Readiness = { ready: boolean; lanes: Array<{ lane: string; registered: boolean; statusLine: string }>; reason: string | null; outstanding?: string[]; numbers: string[] }
+
+/** What the test still waits for, as ONE list (wave 159 round QZ, lane WE). The card said it "says what is still outstanding"
+ *  and, with no number, listed only the number — not the registration approval the test also waits for. The list is the
+ *  readiness rule's own (lib/voice/a2p-registration.ts assessPhoneTestReadiness `outstanding`); with none (a read that failed,
+ *  or a state the rule did not word) the rule's reason is said instead, never nothing. Exported so it can be rendered alone. */
+/** @proofSeam scripts/wave159-we-guard.ts (V6) renders it alone over the readiness rule's own output; production caller: PhoneTestCard (this file). */
+export function PhoneTestOutstanding({ readiness }: { readiness: Readiness }) {
+  const items = readiness.outstanding ?? []
+  if (readiness.ready) return null
+  if (items.length === 0) return readiness.reason ? <div className="text-sm text-amber-800" data-testid="phone-test-reason">{readiness.reason}</div> : null
+  return (
+    <div className="text-sm text-amber-900" data-testid="phone-test-outstanding">
+      <p className="font-medium">Still needed before the test call:</p>
+      <ul className="mt-1 list-disc space-y-0.5 pl-5">{items.map((s) => <li key={s}>{s}</li>)}</ul>
+    </div>
+  )
+}
 
 export function PhoneTestCard() {
   const [readiness, setReadiness] = useState<Readiness | null>(null)
@@ -31,7 +49,7 @@ export function PhoneTestCard() {
   const test = async () => {
     setBusy(true); setNote(null)
     const r = await placePhoneTestCallAction({ toNumber })
-    if (r.ok) setNote(`Ringing ${toNumber} from ${r.fromNumber} (call ${r.callSid}).`)
+    if (r.ok) setNote(`Ringing ${toNumber} from ${r.fromNumber}.`)
     else { setNote(r.error); if (r.readiness) setReadiness((prev) => prev ? { ...prev, ...r.readiness! } : prev) }
     setBusy(false)
     load()
@@ -39,34 +57,39 @@ export function PhoneTestCard() {
 
   return (
     <Card>
+      {/* No card title (lane SD): the step heading above it ("3 · Make a test call") is the title. */}
       <CardHeader>
-        <CardTitle className="text-base flex items-center gap-2">
-          <PhoneCall className="h-4 w-4" /> Phone test — after business registration
-        </CardTitle>
-        <CardDescription className="text-xs">
-          Registration starts automatically when a number is purchased or ported in. The test call is available once every lane your numbers need is carrier-registered; until then this card says exactly what is outstanding.
+        {/* Lane WG: "until then this card says what is still outstanding" described the screen to the person reading it; the list
+            below says it. 14px, a darker grey. */}
+        <CardDescription className="flex items-start gap-2 text-sm text-slate-700">
+          <PhoneCall className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span>Rings your own phone from your business number. It opens once business texting registration is approved by the phone carriers.</span>
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 text-sm">
         {loadError && <div className="text-xs text-red-600">{loadError}</div>}
         {readiness && (
           <div className="space-y-1">
-            {readiness.lanes.length === 0 && <div className="text-xs text-amber-700">{readiness.reason}</div>}
+            {readiness.lanes.length === 0 && <PhoneTestOutstanding readiness={readiness} />}
             {readiness.lanes.map((l) => (
               <div key={l.lane} className="flex items-start gap-2 text-xs">
-                <span className={`rounded px-2 py-0.5 ${l.registered ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{l.lane === "10dlc" ? "10DLC" : "Toll-free"}</span>
+                <span className={`shrink-0 rounded px-2 py-0.5 ${l.registered ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{l.lane === "10dlc" ? "Local numbers" : "Toll-free"}</span>
                 <span className="text-muted-foreground">{l.statusLine}</span>
               </div>
             ))}
-            {readiness.numbers.length > 0 && <div className="text-[11px] text-muted-foreground">Active numbers: {readiness.numbers.join(", ")}</div>}
+            {readiness.numbers.length > 0 && <div className="text-xs text-muted-foreground">Active numbers: {readiness.numbers.join(", ")}</div>}
           </div>
         )}
-        <div className="flex flex-wrap gap-2 items-center">
-          <Input className="max-w-[16rem]" placeholder="Your mobile, e.g. +1 512 555 0100" value={toNumber} onChange={(e) => setToNumber(e.target.value)} disabled={busy} />
+        <div className="flex flex-wrap gap-2 items-end">
+          <div className="w-full space-y-1 sm:w-64">
+            <Label htmlFor="phone-test-to" className="text-xs">Your mobile number</Label>
+            <Input id="phone-test-to" inputMode="tel" placeholder="+1 512 555 0100" value={toNumber} onChange={(e) => setToNumber(e.target.value)} disabled={busy} />
+          </div>
           <Button size="sm" onClick={test} disabled={busy || !readiness?.ready || toNumber.replace(/\D/g, "").length < 10}>
             {busy ? "Dialing…" : "Ring my phone"}
           </Button>
-          {readiness && !readiness.ready && <span className="text-xs text-amber-700">{readiness.reason}</span>}
+          {/* The reason is printed once: above when no lane is listed yet, here when lanes are listed but not all registered. */}
+          {readiness && !readiness.ready && readiness.lanes.length > 0 && <span className="text-xs text-amber-700">{readiness.reason}</span>}
         </div>
         {note && <div className="text-xs text-muted-foreground">{note}</div>}
       </CardContent>

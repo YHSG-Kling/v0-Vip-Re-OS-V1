@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server"
 import { requireAuth } from "@/lib/kernel/api-auth"
 import { NextResponse } from "next/server"
 import { cascadeApprove } from "@/lib/kernel/approval-queue-aggregator"
+import { updateEmailCampaign } from "@/app/actions/email-campaigns"
 
 /**
  * Approve endpoint — cascades to the right source table based on the
@@ -41,11 +42,19 @@ export async function POST(request: Request) {
     const agentScopeId =
       auth.userType === "agent" && auth.agentId ? auth.agentId : null
 
+    // WAVE 159 (lane 159A0b, §7.1 item 7): the SESSION seat rides as `viewer` — the cascade reads the item's owner inside the
+    // tenant and asks the ONE reach rule before any write (every seat, not only `agent`, was unscoped before).
     const result = await cascadeApprove(id, {
       brokerageId: auth.brokerageId,
       agentScopeId,
       reviewerUserId: auth.userId,
       notes,
+      viewer: { userId: auth.userId, userType: auth.userType },
+      // OC-4 (wave 159 resume): the item state the reviewer saw — the version a compliance officer's decision applies to.
+      expectedVersion: typeof body.version === "string" ? body.version : null,
+      // A campaign (`em:`) is decided at its own door, the one lane 159A3 built; this session route hands it in (the queue module
+      // is also reached from crons, so it never imports a cookie-session action itself).
+      campaignDoor: updateEmailCampaign,
     })
 
     if (!result.success) {

@@ -18,12 +18,12 @@
  * credentials, so without the cache the identity-class guard goes blind — that is the only reason
  * it is committed.
  *
- * MEASURED AT GENERATION: 241 agents(id) columns across 230 tables, 38 agent-ish users(id) columns across 36 tables, 178 contact_id tables.
+ * MEASURED AT GENERATION: 243 agents(id) columns across 232 tables, 39 agent-ish users(id) columns across 37 tables, 179 contact_id tables.
  *
  * ── PROVENANCE — this file is MACHINE-WRITTEN. Do not hand-edit it. ──────────
- * generated: 2026-11-01
+ * generated: 2026-12-03
  * source: public.live_foreign_keys_json()
- * body-sha256: 0f7ddb1f16f6e1b9d77ab3d06f07c6428e4786949549b1a6db8bdd6097cd850a
+ * body-sha256: 2b5122dfbe3988c1ca6c7bd55e2a442d7f5c7eabbb21a6efb06e3c192c807e4e
  *
  * scripts/schema-cache-drift-guard.ts recomputes body-sha256 from the bytes below and compares
  * this file against the LIVE database. A hand-edit fails the first check even with no credentials;
@@ -76,6 +76,7 @@ export const AGENT_FK_COLUMNS: Record<string, string[]> = {
   agent_reviews: ["agent_id"],
   agent_step_completions: ["agent_id"],
   agent_tax_profile: ["agent_id"],
+  agent_voice_consents: ["agent_id"],
   agent_voice_profiles: ["agent_id"],
   agents: ["covering_agent_id"],
   ai_autopilot_actions: ["agent_id"],
@@ -153,6 +154,7 @@ export const AGENT_FK_COLUMNS: Record<string, string[]> = {
   copilot_plans: ["agent_id"],
   cost_allocation: ["agent_id"],
   credit_accounts: ["agent_id"],
+  deal_mobility_cases: ["source_agent_id"],
   deposits: ["agent_id"],
   direct_mail_campaigns: ["agent_id"],
   drip_campaigns: ["agent_id"],
@@ -305,6 +307,7 @@ export const USERS_FK_AGENTISH_COLUMNS: Record<string, string[]> = {
   property_interests: ["agent_user_id"],
   remotion_composition_renders: ["agent_user_id"],
   repurpose_pipelines: ["agent_user_id"],
+  seller_intakes: ["agent_user_id"],
   seo_keywords: ["agent_user_id"],
   strategy_recommendations: ["agent_user_id"],
   subscriber_service_areas: ["agent_user_id"],
@@ -463,6 +466,7 @@ export const CONTACT_FK_TABLES: string[] = [
   "review_requests",
   "saved_properties",
   "scheduled_touchpoints",
+  "seller_intakes",
   "seller_share_feed",
   "seller_updates",
   "seller_weekly_reports",

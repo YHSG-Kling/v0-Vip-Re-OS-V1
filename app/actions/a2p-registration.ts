@@ -19,7 +19,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { resolveActingContext, resolveWriteContext } from "@/lib/platform/acting-context"
 import { loadA2pState, describeA2pState, nextA2pStep, resolveA2pProfile, type A2pState, type A2pFieldSource } from "@/lib/voice/a2p-registration"
 import { syncA2pStatus, type TenantA2pUiState } from "@/lib/voice/carrier-registration-loop"
-import { redactDraftForClient, BUSINESS_REGISTRATION_SETTINGS_PATH } from "@/lib/branding/business-registration"
+import { redactDraftForClient, BUSINESS_REGISTRATION_SETTINGS_PATH, registrationBlockers } from "@/lib/branding/business-registration"
 import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
 
 // TOMBSTONE: local isBrokerRole (["admin","broker","broker_owner","broker_admin"])
@@ -77,6 +77,9 @@ export interface A2pStatusView {
   sources: Record<string, A2pFieldSource>
   /** Where the tenant completes what is missing (the Branding card). */
   settingsPath: string
+  /** Wave 159 (lane R4): what stands between the brokerage and a filing — a number, then every missing business detail —
+   *  from the ONE list (lib/branding/business-registration.ts registrationBlockers) the telephone board prints too. */
+  blockers: string[]
   /** Wave 140G: the tenant's ONE texting state, derived from the stored
    *  carrier phase (lib/voice/carrier-registration-loop.ts tenantA2pUiState):
    *  AVAILABLE | PENDING_REGISTRATION | ACTION_REQUIRED | RESTRICTED. */
@@ -103,7 +106,9 @@ export async function getA2pStatusAction(): Promise<{ ok: true; status: A2pStatu
   return {
     ok: true,
     status: {
-      statusLine: describeA2pState(state),
+      // With no number there is nothing to file, so the step machine's "next step: customer profile" is not the state —
+      // the carrier loop's own no-number sentence is (wave 159, lane R4).
+      statusLine: sync.phase === "no_numbers" ? sync.reason : describeA2pState(state),
       nextStep: nextA2pStep(state),
       profileSaved: v.ok,
       profileMissing: v.ok ? [] : v.missing,
@@ -112,6 +117,7 @@ export async function getA2pStatusAction(): Promise<{ ok: true; status: A2pStatu
       derivedKeys: v.derivedKeys ?? [],
       sources: v.sources ?? {},
       settingsPath: BUSINESS_REGISTRATION_SETTINGS_PATH,
+      blockers: registrationBlockers({ hasNumber: sync.phase !== "no_numbers", profileMissing: v.ok ? [] : v.missing }),
       uiState: sync.uiState,
       uiLabel: sync.uiLabel,
       reason: sync.reason,

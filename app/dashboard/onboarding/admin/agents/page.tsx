@@ -178,7 +178,7 @@ export default async function AdminAgentsPage() {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Agent</TableHead>
-                    <TableHead>Day</TableHead>
+                    <TableHead>Lesson</TableHead>
                     <TableHead>Progress</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead>Certs</TableHead>
@@ -197,7 +197,7 @@ export default async function AdminAgentsPage() {
                         </div>
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline">Day {agent.currentDay}</Badge>
+                        <Badge variant="outline">Lesson {agent.currentDay}</Badge>
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2 min-w-[120px]">

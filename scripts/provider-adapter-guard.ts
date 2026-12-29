@@ -115,7 +115,11 @@ function censusSignals(files: Array<{ path: string; src: string }>): CensusSigna
   // picker (both already declared by their own adapters) — it holds no vendor key and reaches a vendor only through the picker;
   // its one direct request is the target site's free robots.txt (RFC 9309), no vendor relationship (like `rss`). Own proof:
   // test:scrapers §Wave 153.
-  const GENERIC = new Set(["provider-capability-matrix", "scrape-checkpoint","accounting", "calendar", "email", "esign", "messaging", "payment", "content-safety", "dispatch", "inbound-router", "index", "mailing-cass-gate", "outbound-sender", "tenancy-matrix", "webhook-contract", "permissions", "channel-provider-matrix", "provider-scorecard", "provider-pilot", "dormant-adapters", "tenant-provider-connections"])
+  // Wave 158 (lane 158I): campaign-purpose is the typed refinement of the `campaign` purpose in dispatch.ts's own grammar — a
+  // vocabulary and a pure rule, no provider: no client, no key, no egress, and its ONLY import is a type. dispatch.ts re-exports
+  // it. Own proof: test:wave158-i "ONE definition: the rule lives in the PURE lib/providers/campaign-purpose.ts (no server-only,
+  // no runtime import)".
+  const GENERIC = new Set(["campaign-purpose", "provider-capability-matrix", "scrape-checkpoint","accounting", "calendar", "email", "esign", "messaging", "payment", "content-safety", "dispatch", "inbound-router", "index", "mailing-cass-gate", "outbound-sender", "tenancy-matrix", "webhook-contract", "permissions", "channel-provider-matrix", "provider-scorecard", "provider-pilot", "dormant-adapters", "tenant-provider-connections"])
   for (const { path, src } of files) {
     const p = path.replace(/^\.\//, "")
     const s = stripComments(src)

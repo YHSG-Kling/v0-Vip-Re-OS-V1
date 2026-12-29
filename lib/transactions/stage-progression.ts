@@ -6,8 +6,9 @@ import { getMilestones } from "./milestone-service"
 import { resolveMilestoneIdentity } from "./milestone-identity"
 import { transitionLifecycle } from "@/lib/kernel/lifecycle"
 import { seedStageAutoTasks } from "./stage-auto-tasks"
-import { seedTransactionComplianceChecks } from "./compliance-checks-seeder"
-import { canProceedToClosingPrep } from "@/app/actions/transaction-compliance"
+// The INSPECTION seeding calls the action directly (wave 159 round QZ, lane QM2): lib/transactions/compliance-checks-seeder.ts only
+// reshaped these two arguments into an object around this same function, and this module already imports its sibling from here.
+import { canProceedToClosingPrep, seedTransactionComplianceChecks } from "@/app/actions/transaction-compliance"
 
 export interface StageProgressionResult {
   success: boolean
@@ -30,7 +31,18 @@ export async function canAdvanceStage(
   transactionId: string,
   currentStage: TransactionStage,
   targetStage: TransactionStage,
-  brokerageId: string
+  brokerageId: string,
+  /**
+   * WAVE 159 resume (lane A2, gate G159-05 — "model text cannot … waive compliance"): how a target OFF the ladder is told.
+   * "refuse" (the default — every ordinary move): refused by name at once, before any read or any gate that writes.
+   * "report": ONLY the C23 stage override (app/actions/transaction-stage-machine.ts) asks this. The override passes the
+   * ladder's order (a SOFT blocker, lib/kernel/status-override.ts) — so the early return handed it that ONE soft blocker
+   * and NOTHING ELSE: compliance_passed_at, a FAILED blocking compliance check, a deal-breaker flag, TRID and the closing
+   * review never ran, and an override whose reason merely said "compliance is waived" moved a deal UNDER_CONTRACT →
+   * CLOSING_PREP over a failed blocking check (scripts/wave159-a2-guard.ts G5a, red before this). Reported, the ladder is
+   * one blocker among the target's own gates, which all run.
+   */
+  opts: { ladder?: "refuse" | "report" } = {},
 ): Promise<{ allowed: boolean; blockers: string[] }> {
   const supabase = createServiceClient()
   const blockers: string[] = []
@@ -39,10 +51,13 @@ export async function canAdvanceStage(
   // An unknown / null current stage has no allowed targets — refused by name, never a TypeError out of the gate.
   const allowedTargets: TransactionStage[] = STAGE_TRANSITIONS[currentStage] ?? []
   if (!allowedTargets.includes(targetStage)) {
-    return {
-      allowed: false,
-      blockers: [`Cannot transition from ${currentStage} to ${targetStage}. Not an allowed transition.`]
+    if (opts.ladder !== "report") {
+      return {
+        allowed: false,
+        blockers: [`Cannot transition from ${currentStage} to ${targetStage}. Not an allowed transition.`]
+      }
     }
+    blockers.push(`Cannot transition from ${currentStage} to ${targetStage}. Not an allowed transition.`)
   }
 
   // 2. Get transaction to check contract_date and compliance
@@ -372,11 +387,7 @@ export async function advanceStage(params: {
 
   // 6. On INSPECTION stage, seed transaction compliance checks
   if (params.targetStage === "INSPECTION") {
-    await seedTransactionComplianceChecks({
-      transactionId: params.transactionId,
-      brokerageId:   params.brokerageId,
-      userId:        params.userId,
-    }).catch(error => {
+    await seedTransactionComplianceChecks(params.transactionId, params.brokerageId).catch(error => {
       console.error("[stage-progression] seedTransactionComplianceChecks failed:", error)
     })
   }

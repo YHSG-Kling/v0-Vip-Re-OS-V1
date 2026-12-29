@@ -76,6 +76,13 @@ async function main() {
       { id: "m3", brokerage_id: B, contact_id: C_IN, direction: "inbound", sender_type: "contact", type: "sms", created_at: minutesAgo(60) },
     ],
     lifetime_customer_touchpoints: [],
+    // Wave 159 (159E1, owner addendum §J): the tcpa_consent flag alone authorizes nothing — each flagged contact here also has the
+    // record behind it (texts and calls, an AI voice named, bound to the number); scripts/wave159-e1-guard.ts I3 drives the
+    // flag-without-record negative.
+    privacy_acceptances: [],
+    contact_consent_events: [C_OK, C_OPT, C_HUMAN, C_IN].map((cid) => ({ id: `ce-${cid}`, brokerage_id: B, contact_id: cid, consent_type: "sms", consented: true, channels: ["sms", "voice"],
+      purposes: ["real_estate_services", "requested_information"], consent_text: "Our brokerage may text or call me, including with an artificial or AI-generated voice.",
+      evidence: { phone_covered: "+15555550100" }, created_at: minutesAgo(60 * 24 * 30) })),
   }, { stampCreatedAt: true, uuidIds: true })
   const routed: string[] = []
   const deps = { routeToAgent: async (_s: unknown, a: { contactId: string }) => { routed.push(a.contactId); return true } }

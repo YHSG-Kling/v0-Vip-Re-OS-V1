@@ -3,7 +3,7 @@
 // THE TV MASTER — RE-MASTER A FINISHED FILE TO lib/video/tv-spot.ts (wave 143, lane 143F).
 // ffmpeg-static (already a dependency; the same binary lib/remotion/music-mixer.ts runs) does the pass; the METER it reads before and after
 // (container facts from `ffmpeg -i`, EBU R128 loudness with true peak — the SAME meter and parser the social master uses) is
-// lib/video/tv-spot-measure.ts.
+// lib/remotion/music-mixer.ts (measureTvSpotFile).
 //
 // THE MASTER differs from the social master in exactly the ways the spec differs: 1920×1080 progressive at 29.97 fps
 // (letter-boxed only from a 16:9 source — a vertical or square cut is REFUSED, not pillar-boxed), H.264 High / yuv420p /
@@ -19,8 +19,11 @@ import { promises as fs } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { tvTrimGainDb, TV_SPOT_SPEC } from "./tv-spot"
-// The meter (ffmpeg -i report + EBU R128) is lib/video/tv-spot-measure.ts:1 — extracted so this pass imports it. No behaviour changed.
-import { ffmpegAvailable, measureTvSpotFile, runFfmpeg, type TvMeasuredFacts } from "./tv-spot-measure"
+// The meter (ffmpeg -i report + EBU R128) is lib/remotion/music-mixer.ts:428 (measureTvSpotFile) — extracted so this pass imports it.
+// TOMBSTONE (wave 159, lane 159P): lib/video/tv-spot-measure.ts was deleted. It and lib/podcast/episode-audio-measure.ts were the same
+// meter written twice, each with its own copy of music-mixer.ts's ffmpeg-static loader; both merged onto lib/remotion/music-mixer.ts:356,
+// which now also holds ffmpegAvailable, runFfmpeg, TvMeasuredFacts and measureTvSpotFile.
+import { ffmpegAvailable, measureTvSpotFile, runFfmpeg, type TvMeasuredFacts } from "@/lib/remotion/music-mixer"
 
 export type TvMasterOutcome =
   | { ok: true; buffer: Buffer; facts: TvMeasuredFacts; trimDb: number | null }

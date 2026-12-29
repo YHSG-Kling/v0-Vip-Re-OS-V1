@@ -142,3 +142,151 @@ export async function revokeOfficeMembershipAction(formData: FormData): Promise<
   if (result.n !== 1) redirect(done("error", `Not removed — ${result.error ?? "the placement changed underneath you"}`))
   redirect(done("placed", "Removed from the office."))
 }
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+// THE ASSIGNMENT EDITOR (wave 159 round QZ, lane QC1 — gate QZ31: "two+ of each role concurrently, actual assignment editing,
+// server writes"). Who covers which desk in which office or team — several holders per role, primary and backup, effective
+// dates — through the kernel's ONE store (lib/kernel/tenant-creation.ts assignScopedResponsibility / endScopedResponsibility; the
+// reader, listResponsibilityHolders, is lib/kernel/resolve-user-office.ts — on the person's active scope membership). The SAME granter rule as placing a person above: the
+// tenant is the SESSION's; whole-brokerage assignments need tenant leadership (the aggregated view); an office head assigns in
+// the offices they lead, a team lead in the teams they lead. The tenant admin roster only (TENANT_ADMIN_USER_TYPES). Results
+// are returned (the hub renders them), never redirected; every write is ledgered (LAW 5).
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+type EditorGate = { ok: true; userId: string; brokerageId: string; svc: ReturnType<typeof createServiceClient>; scope: { aggregate: boolean; locationIds: string[]; teamIds: string[]; kind: string } } | { ok: false; error: string }
+
+async function requireAssignmentEditor(): Promise<EditorGate> {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { ok: false, error: "Unauthenticated" }
+  const svc = createServiceClient()
+  const { data: me, error: meErr } = await svc.from("users").select("brokerage_id, user_type").eq("id", user.id).maybeSingle()
+  if (meErr) return { ok: false, error: `Your workspace could not be read (${meErr.message}).` }
+  const brokerageId = (me as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
+  if (!brokerageId) return { ok: false, error: "You are not a member of a workspace." }
+  const { isAdminOrBroker } = await import("@/lib/auth/resolve-user-role")
+  if (!isAdminOrBroker({ user_type: (me as { user_type?: string | null }).user_type ?? null })) return { ok: false, error: "Assignments are edited by your broker, brokerage admins, team leads and the compliance officer." }
+  const granter = await resolveViewerHierarchy(svc, { userId: user.id, brokerageId })
+  if (!granter.ok) return { ok: false, error: `Your access could not be checked (${granter.error}) — nothing was changed.` }
+  return { ok: true, userId: user.id, brokerageId, svc, scope: granter.scope }
+}
+
+function scopeRefusal(scope: { aggregate: boolean; locationIds: string[]; teamIds: string[] }, s: { scope: string; locationId: string | null; teamId: string | null }): string | null {
+  if (scope.aggregate) return null
+  if (s.scope === "tenant") return "Only the brokerage's leadership assigns work across the whole brokerage."
+  if (s.scope === "location" && (!s.locationId || !scope.locationIds.includes(s.locationId))) return "You can only assign work in an office you lead."
+  if (s.scope === "team" && (!s.teamId || !scope.teamIds.includes(s.teamId))) return "You can only assign work in a team you lead."
+  return null
+}
+
+export interface AssignResponsibilityInput {
+  userId: string
+  role: string
+  standing: string
+  scope: string
+  locationId?: string | null
+  teamId?: string | null
+  effectiveFrom?: string | null
+  effectiveTo?: string | null
+}
+
+export async function assignResponsibilityAction(input: AssignResponsibilityInput): Promise<{ ok: true; created: boolean } | { ok: false; error: string }> {
+  const g = await requireAssignmentEditor()
+  if (!g.ok) return g
+  const target = { scope: String(input?.scope ?? ""), locationId: input?.locationId ? String(input.locationId) : null, teamId: input?.teamId ? String(input.teamId) : null }
+  const refused = scopeRefusal(g.scope, target)
+  if (refused) return { ok: false, error: refused }
+  const { assignScopedResponsibility } = await import("@/lib/kernel/tenant-creation")
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const r = await withActionLedger<{ ok: true; membershipId: string; created: boolean } | { ok: false; error: string }>(
+    { brokerageId: g.brokerageId, action: "tenant.responsibility.assign", actor: { type: "user", userId: g.userId },
+      subject: { type: "user", id: String(input?.userId ?? "") || null, ref: `${input?.role}:${target.scope}` }, reasonCode: "HUMAN_REQUESTED", systemSource: "settings_business_admin",
+      reasonDetail: `assigned ${input?.role} (${input?.standing}) at ${target.scope} scope (granter scope ${g.scope.kind})`, riskClass: "OPERATIONAL",
+      detail: { member_user_id: input?.userId ?? null, role: input?.role ?? null, standing: input?.standing ?? null, scope_kind: target.scope, location_id: target.locationId, team_id: target.teamId, effective_from: input?.effectiveFrom ?? null, effective_to: input?.effectiveTo ?? null } },
+    () => assignScopedResponsibility(g.svc, { brokerageId: g.brokerageId, userId: String(input?.userId ?? ""), role: String(input?.role ?? ""), standing: String(input?.standing ?? ""), scope: target.scope, locationId: target.locationId, teamId: target.teamId, effectiveFrom: input?.effectiveFrom ?? null, effectiveTo: input?.effectiveTo ?? null, actorUserId: g.userId }),
+    {
+      settle: (x) => x.ok ? { status: "executed", outcome: x.created ? "responsibility_assigned" : "responsibility_updated", costUsd: null } : { status: "failed", outcome: "responsibility_refused", error: x.error },
+      replay: (claim) => ({ ok: false, error: claim.kind === "refused" ? `the assignment could not be recorded on the action ledger (${claim.error}) — nothing was changed` : "this assignment was already recorded" }),
+    },
+    { client: g.svc },
+  )
+  revalidatePath("/settings/users")
+  return r.ok ? { ok: true, created: r.created } : r
+}
+
+export async function endResponsibilityAction(input: { membershipId: string; role: string; reason?: string | null }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const g = await requireAssignmentEditor()
+  if (!g.ok) return g
+  const membershipId = String(input?.membershipId ?? "").trim()
+  if (!membershipId) return { ok: false, error: "Choose an assignment to end." }
+  const { data: m, error } = await g.svc.from("organization_members").select("id, scope_kind, location_id, team_id").eq("id", membershipId).eq("brokerage_id", g.brokerageId).is("revoked_at", null).maybeSingle()
+  if (error) return { ok: false, error: `That assignment could not be read (${error.message}) — nothing was changed.` }
+  const row = m as { scope_kind: string; location_id: string | null; team_id: string | null } | null
+  if (!row) return { ok: false, error: "That assignment is not active in this workspace." }
+  const refused = scopeRefusal(g.scope, { scope: row.scope_kind, locationId: row.location_id, teamId: row.team_id })
+  if (refused) return { ok: false, error: refused }
+  const { endScopedResponsibility } = await import("@/lib/kernel/tenant-creation")
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const r = await withActionLedger<{ ok: boolean; error?: string }>(
+    { brokerageId: g.brokerageId, action: "tenant.responsibility.end", actor: { type: "user", userId: g.userId },
+      subject: { type: "organization_member", id: membershipId, ref: String(input?.role ?? "") }, reasonCode: "HUMAN_REQUESTED", systemSource: "settings_business_admin",
+      reasonDetail: `ended ${input?.role} at ${row.scope_kind} scope`, riskClass: "OPERATIONAL", detail: { membership_id: membershipId, role: input?.role ?? null, reason: input?.reason ?? null } },
+    async () => { const x = await endScopedResponsibility(g.svc, { brokerageId: g.brokerageId, membershipId, role: String(input?.role ?? ""), actorUserId: g.userId, reason: input?.reason ?? null }); return x.ok ? { ok: true } : { ok: false, error: x.error } },
+    {
+      settle: (x) => x.ok ? { status: "executed", outcome: "responsibility_ended", costUsd: null } : { status: "failed", outcome: "responsibility_end_refused", error: x.error ?? null },
+      replay: (claim) => ({ ok: false, error: claim.kind === "refused" ? `ending the assignment could not be recorded on the action ledger (${claim.error}) — nothing was changed` : "this assignment was already ended" }),
+    },
+    { client: g.svc },
+  )
+  revalidatePath("/settings/users")
+  return r.ok ? { ok: true } : { ok: false, error: r.error ?? "Ending the assignment was refused." }
+}
+
+export interface ResponsibilityBoard {
+  ok: boolean
+  error?: string
+  /** May this viewer assign across the whole brokerage? */
+  aggregate: boolean
+  offices: Array<{ id: string; name: string }>
+  teams: Array<{ id: string; name: string }>
+  /** For each assignable role: who holds the ROLE (eligible) and who covers which scope (holders, primary first). */
+  roles: Array<{ role: string; eligible: Array<{ userId: string; name: string }>; holders: Array<{ membershipId: string; userId: string; name: string; standing: string; scopeLabel: string; effectiveFrom: string; effectiveTo: string | null }> }>
+}
+
+export async function getResponsibilityBoardAction(): Promise<ResponsibilityBoard> {
+  const none: ResponsibilityBoard = { ok: false, aggregate: false, offices: [], teams: [], roles: [] }
+  const g = await requireAssignmentEditor()
+  if (!g.ok) return { ...none, error: g.error }
+  const { RESPONSIBILITY_ROLES, listResponsibilityHolders } = await import("@/lib/kernel/resolve-user-office")
+  const [people, grants, locs, teams, held] = await Promise.all([
+    g.svc.from("users").select("id, first_name, last_name, email, user_type, status, deleted_at").eq("brokerage_id", g.brokerageId),
+    g.svc.from("user_role_assignments").select("user_id, role").eq("brokerage_id", g.brokerageId),
+    g.svc.from("locations").select("id, name, status").eq("brokerage_id", g.brokerageId),
+    g.svc.from("teams").select("id, name, deleted_at").eq("brokerage_id", g.brokerageId),
+    listResponsibilityHolders(g.svc, g.brokerageId),
+  ])
+  for (const [what, r] of [["people", people], ["role grants", grants], ["offices", locs], ["teams", teams]] as const) {
+    const e = (r as { error: { message?: string } | null }).error
+    if (e) return { ...none, error: `${what} could not be read (${e.message ?? "refused"})` }
+  }
+  if (!held.ok) return { ...none, error: held.error }
+  const name = (u: { first_name?: string | null; last_name?: string | null; email?: string | null }) => [u.first_name, u.last_name].filter(Boolean).join(" ").trim() || u.email || "Unnamed member"
+  const working = ((people.data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null; email: string | null; user_type: string | null; status: string | null; deleted_at: string | null }>).filter((u) => !u.deleted_at && u.status !== "suspended" && u.status !== "inactive")
+  const byId = new Map(working.map((u) => [u.id, u]))
+  const extra = new Map<string, Set<string>>()
+  for (const x of (grants.data ?? []) as Array<{ user_id: string | null; role: string | null }>) if (x.user_id && x.role) extra.set(x.user_id, new Set([...(extra.get(x.user_id) ?? []), x.role]))
+  const offices = ((locs.data ?? []) as Array<{ id: string; name: string | null; status: string | null }>).filter((o) => (o.status ?? "active") === "active").filter((o) => g.scope.aggregate || g.scope.locationIds.includes(o.id)).map((o) => ({ id: o.id, name: o.name || "Unnamed office" }))
+  const teamRows = ((teams.data ?? []) as Array<{ id: string; name: string | null; deleted_at: string | null }>).filter((t) => !t.deleted_at).filter((t) => g.scope.aggregate || g.scope.teamIds.includes(t.id)).map((t) => ({ id: t.id, name: t.name || "Unnamed team" }))
+  const officeName = new Map(((locs.data ?? []) as Array<{ id: string; name: string | null }>).map((o) => [o.id, o.name || "Unnamed office"]))
+  const teamName = new Map(((teams.data ?? []) as Array<{ id: string; name: string | null }>).map((t) => [t.id, t.name || "Unnamed team"]))
+  const scopeLabel = (h: { scope: string; locationId: string | null; teamId: string | null }) => h.scope === "tenant" ? "Whole brokerage" : h.scope === "location" ? officeName.get(h.locationId ?? "") ?? "An office" : teamName.get(h.teamId ?? "") ?? "A team"
+  const visible = (h: { scope: string; locationId: string | null; teamId: string | null }) => g.scope.aggregate || (h.scope === "location" && !!h.locationId && g.scope.locationIds.includes(h.locationId)) || (h.scope === "team" && !!h.teamId && g.scope.teamIds.includes(h.teamId))
+  return {
+    ok: true, aggregate: g.scope.aggregate, offices, teams: teamRows,
+    roles: (RESPONSIBILITY_ROLES as readonly string[]).map((role) => ({
+      role,
+      eligible: working.filter((u) => u.user_type === role || extra.get(u.id)?.has(role)).map((u) => ({ userId: u.id, name: name(u) })).sort((a, b) => a.name.localeCompare(b.name)),
+      holders: held.holders.filter((h) => h.role === role && visible(h)).map((h) => ({ membershipId: h.membershipId, userId: h.userId, name: byId.get(h.userId) ? name(byId.get(h.userId)!) : "A former member", standing: h.standing, scopeLabel: scopeLabel(h), effectiveFrom: h.effectiveFrom, effectiveTo: h.effectiveTo })),
+    })),
+  }
+}

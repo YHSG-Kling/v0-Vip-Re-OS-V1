@@ -231,7 +231,7 @@ async function main() {
     check("a texter the door captured in THIS message is a stranger: even WITH the autonomy grant nothing is sent unattended — a person gets the draft",
       calls.sent.length === 0 && r.chain?.response?.action === "reply_proposed" && /texter we just met/.test(r.chain?.response?.reason ?? "") && /first_time_texter_just_met/.test(calls.decide[0]?.prompt ?? ""))
     const route = code("app/api/providers/inbound/route.ts")
-    check("an UNKNOWN number texting the tenant's line is captured first (captureTextingContact — the wave 49/50 consent ruling) and only then recorded",
+    check("an UNKNOWN number texting the tenant's line is captured first (captureTextingContact — the wave 49/50 ruling, inquiry-scoped since wave 159 Dec 23: tcpa_consent false) and only then recorded",
       route.indexOf("captureTextingContact(") > 0 && route.indexOf("captureTextingContact(") < route.indexOf("recordInboundMessage(") && /source: "inbound_sms"/.test(code("lib/voice/sms-inbound.ts")))
 
     const dbO = world()

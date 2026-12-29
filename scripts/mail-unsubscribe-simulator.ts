@@ -273,8 +273,17 @@ async function main() {
     /checkSuppression\(\{[\s\S]{0,400}?channel:\s*"mail"/.test(gate))
   check("…and reads the lead row's own direct_mail_opt_out / dnc_status flags",
     /direct_mail_opt_out\s*===\s*true/.test(gate) && /dnc_status\s*===\s*true/.test(gate))
-  check("…and honours BOTH spellings in leads.opt_out_channels",
-    /opt_out_channels[\s\S]{0,200}?"direct_mail"[\s\S]{0,40}?"mail"/.test(gate))
+  // PIN MOVED (wave 159 Dec 23, lane ID — one opt_out_channels vocabulary, CLAUDE.md §6). The rule is unchanged: the mail gate
+  // honours BOTH stored spellings. It used to be pinned to the two literals sitting side by side in dispatchDirectMail; the
+  // gate now asks THE ONE vocabulary (lib/kernel/compliance/outbound-predicates.ts optOutListStops), which maps the legacy
+  // `mail` onto `direct_mail` in exactly one place — so the rule is asserted on the call AND driven on the vocabulary.
+  const { optOutListStops } = await import("../lib/kernel/compliance/outbound-predicates")
+  const asksVocabulary = (g: string) => /optOutListStops\(\s*supRow\?\.opt_out_channels\s*,\s*"direct_mail"\s*\)/.test(g)
+  check("…and honours BOTH spellings in leads.opt_out_channels (the gate asks THE ONE vocabulary for the direct_mail family)",
+    asksVocabulary(gate) && optOutListStops(["direct_mail"], "direct_mail") && optOutListStops(["mail"], "direct_mail") && optOutListStops(["all"], "direct_mail"))
+  check("…REGRESSION CONTROL: an exact-spelling gate is not mistaken for the vocabulary, and the vocabulary does not let `mail` stop email",
+    !asksVocabulary('if (Array.isArray(supRow?.opt_out_channels) && supRow.opt_out_channels.includes("direct_mail"))')
+    && !optOutListStops(["mail"], "email") && !optOutListStops(["email"], "direct_mail"))
 
   const leadOptOut = src("lib/lead-intent/lead-opt-out.ts")
   check("applyLeadOptOut maps 'direct_mail' → the CHECK-admitted 'mail' suppression channel",

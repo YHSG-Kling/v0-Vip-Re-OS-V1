@@ -15,7 +15,7 @@
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext }     from "@/lib/identity"
-import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { getStaffAgentContext, requireStaffCallerTenant } from "@/lib/auth/require-caller"
 import {
   generateAIReplyDraftForTenant,
   type GenerateAIReplyDraftParams,
@@ -67,7 +67,7 @@ export async function generateAIReplyDraft(
   // is refused, an absent one is filled from the session) and the draft's agent
   // must be the caller — a draft is written into that agent's queue and books AI
   // spend in their name.
-  const caller = await requireCallerTenant(params.brokerageId)
+  const caller = await requireStaffCallerTenant(params.brokerageId)
   if (!caller.ok) return { success: false, error: caller.error }
   if (params.agentUserId && params.agentUserId !== caller.userId) {
     return { success: false, error: "Forbidden: a reply draft is generated for your own conversations only." }
@@ -82,7 +82,7 @@ export async function generateAIReplyDraft(
 export async function acceptDraft(params: AcceptDraftParams): Promise<{ success: boolean; error?: string }> {
   // Tenant gate: service client bypasses RLS, so verify the draft belongs to
   // the caller's brokerage before acting on it.
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.brokerageId) return { success: false, error: "Not authenticated" }
 
   const supabase = createServiceClient()
@@ -131,7 +131,7 @@ export async function acceptDraft(params: AcceptDraftParams): Promise<{ success:
 
 export async function rejectDraft(params: RejectDraftParams): Promise<{ success: boolean; error?: string }> {
   // Tenant gate — see acceptDraft above for rationale.
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.brokerageId) return { success: false, error: "Not authenticated" }
 
   const supabase = createServiceClient()
@@ -212,7 +212,7 @@ export async function recordDraftSent(params: {
   draftId: string
   messageId: string
 }): Promise<{ success: boolean; error?: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.brokerageId) return { success: false, error: "Not authenticated" }
 
   const supabase = createServiceClient()

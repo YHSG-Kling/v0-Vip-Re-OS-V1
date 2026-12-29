@@ -23,6 +23,7 @@ import Image from "next/image"
 import { createServiceClient } from "@/lib/supabase/service"
 import { BlogTracker } from "@/app/components/blog-landing/BlogTracker"
 import { BlogShareButtons } from "@/app/components/blog-landing/BlogShareButtons"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 
@@ -100,12 +101,12 @@ async function getPost(slug: string): Promise<{ post: BlogPostRow; brokerage: Br
 export async function generateMetadata({ params }: PageProps) {
   const { slug } = await params
   const r = await getPost(slug)
-  if (!r) return { title: "Blog", description: "Real estate insights" }
+  // The publisher's own tab (wave 159 round QZ, lane SC1d — lib/platform/product-brand.ts tenantPageMetadata): never the platform's.
+  if (!r) return tenantPageMetadata("Blog", null, "Real estate insights")
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? ""
   const canonical = `${baseUrl}/blog/${r.post.slug}`
   return {
-    title:       r.post.title,
-    description: r.post.excerpt ?? "",
+    ...tenantPageMetadata(r.post.title, r.brokerage?.name ?? null, r.post.excerpt),
     alternates:  { canonical },
     openGraph: {
       title:       r.post.title,

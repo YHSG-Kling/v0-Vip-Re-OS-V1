@@ -88,13 +88,30 @@ function seed(): MemClient {
     users: [],
     qr_codes: [{ id: QR_A, brokerage_id: A, agent_id: AGENT_A, slug: "spring" }, { id: QR_B, brokerage_id: B, agent_id: AGENT_B, slug: "beta" }],
     contacts: [],
-    leads: [{ id: LEAD_A, brokerage_id: A, first_name: "Jane", last_name: "Doe", email: "jane.doe@example.com", phone: "+15125550100", phone_digits: "5125550100", contact_id: null, is_active: true, lifecycle_state: "raw" }],
+    leads: [{ id: LEAD_A, brokerage_id: A, first_name: "Jane", last_name: "Doe", email: "jane.doe@example.com", phone: "+15125550100", phone_digits: "15125550100", contact_id: null, is_active: true, lifecycle_state: "raw" }],
     contact_consent_events: [], lead_enrichment_queue: [], manager_signals: [], agent_action_ledger: [], lifecycle_events: [], manager_completions: [],
     person_identities: [], person_identity_evidence: [], lead_score_history: [], assignment_rules: [], transactions: [],
     activities: [], notifications: [], protected_research_attributes: [],
   }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]], contact_consent_events: [["brokerage_id", "idempotency_key"]] } })
 }
 const rows = (c: MemClient, t: string) => (c.tables[t] ?? []) as any[]
+
+/** A client that REFUSES only the reads the predicate names (table + the builder calls made), passing every other call through —
+ *  so one read (the dedupe) can be refused while the writes the proof inspects still land. */
+function refuseWhere(db: MemClient, pred: (table: string, calls: Array<[string, any[]]>) => boolean): MemClient {
+  const wrap = (b: any, table: string, calls: Array<[string, any[]]>): any => new Proxy(b, {
+    get(target, k) {
+      if (k === "then") {
+        if (pred(table, calls)) return (res: any, rej: any) => Promise.resolve({ data: null, error: { message: "permission denied (proof refusal)" } }).then(res, rej)
+        return typeof target.then === "function" ? target.then.bind(target) : undefined
+      }
+      const v = target[k]
+      if (typeof v !== "function") return v
+      return (...args: any[]) => { const r = v.apply(target, args); return r && typeof r === "object" ? wrap(r, table, [...calls, [String(k), args]]) : r }
+    },
+  })
+  return new Proxy(db, { get(t: any, k) { return k === "from" ? (table: string) => wrap(t.from(table), table, []) : t[k] } }) as MemClient
+}
 
 async function main() {
   const cap = await import("../lib/contact-pipeline/contact-capture")
@@ -233,6 +250,9 @@ async function main() {
       enrichment_profile: { field_provenance: { gender: { source: "batchdata", capability: "property.enrich_datasets", retrievedAt: "2026-10-01T00:00:00Z", matchConfidence: "0.92", purpose: "enrichment" } } } }],
     protected_research_attributes: [{ id: "pr-1", brokerage_id: A, contact_id: "c-r", provider: "versium", capability: "person.online_audience", source_field: "Religion", attribute_value: "R1", attribute_class: "religion", basis: "vendor_modeled", match_confidence: "household", retrieved_at: "2026-09-01T00:00:00Z" }],
     agent_action_ledger: [],
+    // Wave 159 (159A4): a broker / admin reader's tenant read asks the one list scope, which needs the seat to SIT in the
+    // tenant (a users row) — a single-office tenant's admin is tenant-wide there.
+    users: [{ id: "u-ad", brokerage_id: A, user_type: "admin" }, { id: "u-broker", brokerage_id: A, user_type: "broker" }],
   }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
   G.__147A.svc = rs
   const now = new Date("2026-10-31T00:00:00Z")
@@ -344,6 +364,111 @@ async function main() {
     const engaged3: any[] = []
     const h3 = await ms.answerConsentedIntake(asSignal(null, "c-z", "k"), { brokerageId: A, supabase: shut as never }, { engage: async (p: any) => { engaged3.push(p); return { success: true, channel: "email" } } })
     check("FAIL CLOSED: an unreadable consent record engages NOTHING and says so (nobody checked never reads as allowed)", engaged3.length === 0 && /could not be read/.test(h3 ?? ""), h3 ?? "")
+  }
+
+  // ── owner 2026-12-21: "when a lead fills out one of the forms, they should be classified as a contact not a lead" ──
+  // THE REAL MATCHER findOpenLeadsForPerson on rows shaped like the LIVE table (leads.phone_digits is GENERATED as
+  // regexp_replace(phone, '\D', '', 'g'), so "+1 (555) 010-2233" stores 15550102233 — the fixture above used to hold the
+  // 10-digit form, which hid a lead the old `phone_digits.eq.<10 digits>` match could never close). The same predicates
+  // were run live on hrvaqgvukzxfskkcrwbt in a rolled-back block on 2026-12-21: old phone match 0, new 1; escaped email 1,
+  // unescaped 2; secondary phone 1; the other tenant's identical person 0.
+  console.log("\n[owner 2026-12-21 — a lead who fills out a form is closed onto the contact: every email, both phones, either side]")
+  {
+    const L1 = "11111111-1111-4111-8111-111111111111", L2 = "22222222-2222-4222-8222-222222222222"
+    const L3 = "33333333-3333-4333-8333-333333333333", L4 = "44444444-4444-4444-8444-444444444444"
+    const liveDigits = (p: string | null) => String(p ?? "").replace(/\D/g, "")
+    const lead = (id: string, b: string, email: string, phone: string, phone_secondary: string | null, contact_id: string | null) =>
+      ({ id, brokerage_id: b, email, phone, phone_secondary, phone_digits: liveDigits(phone), contact_id })
+    const m = memSupabase({ leads: [
+      lead(L1, A, "Jane_Doe@Example.com", "+1 (555) 010-2233", null, null),
+      lead(L2, A, "JaneXDoe@example.com", "555.010.9999", "(555) 010-4455", null),
+      lead(L3, B, "jane_doe@example.com", "5550102233", null, null),
+      lead(L4, A, "jane_doe@example.com", "5550102233", null, "already-a-contact"),
+    ] })
+    const find = (emails: Array<string | null>, phones: Array<string | null>) => cap.findOpenLeadsForPerson(m as never, { brokerageId: A, emails, phones })
+    check("FIXTURE IS LIVE-TRUE: phone_digits keeps the leading 1, exactly as the live generated column does",
+      (m.tables.leads as any[]).find((l) => l.id === L1)?.phone_digits === "15550102233")
+    const byEmail = await find(["jane_doe@example.com"], [])
+    check("email: case-insensitive, the underscore escaped (JaneXDoe is NOT matched), the other tenant and a converted lead excluded",
+      JSON.stringify(byEmail.ids) === JSON.stringify([L1]), JSON.stringify(byEmail.ids))
+    const byPhone = await find([], ["555-010-2233"])
+    check("phone: a lead stored as +1 (555) 010-2233 (11 digits) IS closed by a 10-digit form phone", JSON.stringify(byPhone.ids) === JSON.stringify([L1]), JSON.stringify(byPhone.ids))
+    const bySecondary = await find([], ["5550104455"])
+    check("phone: the LEAD's second phone matches (both phones count when both are listed)", JSON.stringify(bySecondary.ids) === JSON.stringify([L2]), JSON.stringify(bySecondary.ids))
+    const bothSides = await find([null], ["(555) 010-9999", "1-555-010-2233"])
+    check("phone: every phone on the CONTACT is tried (its primary and its secondary)", [...bothSides.ids].sort().join() === [L1, L2].sort().join(), JSON.stringify(bothSides.ids))
+    const nothing = await find(["not-an-email", null], ["12345", ""])
+    check("CONTROL: no usable email or phone matches nothing and reads nothing as a match", nothing.ids.length === 0 && nothing.warnings.length === 0)
+    const refused = memSupabase({ leads: [] }, { refuse: { leads: "permission denied" } } as never)
+    const r = await cap.findOpenLeadsForPerson(refused as never, { brokerageId: A, emails: ["jane_doe@example.com"], phones: ["5550102233"] })
+    check("FAIL CLOSED: a refused read closes nothing and SAYS so (never a silent empty)", r.ids.length === 0 && r.warnings.length >= 2, JSON.stringify(r.warnings))
+  }
+
+  // ── WAVE 159 DEC 22 (lane RF, owner §6): THE FORM CLOSURE ASKS THE IDENTITY VERDICT — through the REAL writer ──────────
+  // "Correct the unresolved form path that closes another household member's Lead on phone equality alone; this is NOT an
+  // owner authorization to keep the phone-only closure bug." The finder above stays CANDIDATE retrieval; the closure in
+  // completeConsentedIntake now closes only what bestCaptureMatch / judgeSamePerson say IS the person.
+  console.log("\n[Dec 22 — household regression: the form closes the submitter's lead, never the household member's]")
+  {
+    const SPOUSE = "55555555-5555-4555-8555-555555555555", ALT = "66666666-6666-4666-8666-666666666666"
+    const household = () => {
+      const s = seed()
+      ;(s.tables.leads as any[]).length = 0
+      ;(s.tables.leads as any[]).push(
+        // the submitter's own lead under an OLD email — same full name, same phone (the corroborated alternate-email case, IR-02)
+        { id: ALT, brokerage_id: A, first_name: "Jane", last_name: "Doe", email: "jane.old@example.com", phone: "+1 (512) 555-0100", phone_digits: "15125550100", phone_secondary: "5125550188", contact_id: null, is_active: true, lifecycle_state: "raw" },
+        // the household member: same phone, another name, another email (IR-04)
+        { id: SPOUSE, brokerage_id: A, first_name: "Jordan", last_name: "Doe", email: "jordan.doe@example.com", phone: "5125550100", phone_digits: "5125550100", phone_secondary: null, contact_id: null, is_active: true, lifecycle_state: "raw" },
+      )
+      return s
+    }
+    const s = household(); G.__147A.svc = s
+    const finder = await cap.findOpenLeadsForPerson(s as never, { brokerageId: A, emails: ["jane.doe@example.com"], phones: ["+15125550100"] })
+    check("REGRESSION CONTROL — the OLD phone-only closure would close the household member: the candidate finder returns BOTH leads",
+      finder.ids.includes(SPOUSE) && finder.ids.includes(ALT), JSON.stringify(finder.ids))
+    const r = await cap.captureConsentedContact(qrParams() as never, { client: s })
+    const spouse = rows(s, "leads").find((l) => l.id === SPOUSE)
+    const alt = rows(s, "leads").find((l) => l.id === ALT)
+    check("IR-04 the household member's lead (shared phone, another name + email) stays OPEN and untouched — never closed onto Jane",
+      r.ok && spouse?.is_active === true && spouse?.contact_id === null && !r.leadsClosed.includes(SPOUSE), JSON.stringify({ spouse, closed: r.leadsClosed, w: r.warnings }))
+    check("IR-02 the submitter's own lead (same full name + same phone, a DIFFERENT email) IS closed onto the contact — the alternate-email match kept",
+      alt?.contact_id === r.contactId && alt?.is_active === false && r.leadsClosed.includes(ALT), JSON.stringify({ alt, closed: r.leadsClosed }))
+    const jane = rows(s, "contacts").find((c) => c.id === r.contactId)
+    check("…and BOTH of the closed lead's phones are carried (its second phone fills the contact's empty slot)", jane?.phone_secondary === "5125550188", JSON.stringify({ p: jane?.phone, p2: jane?.phone_secondary }))
+    const r2 = await cap.captureConsentedContact(qrParams({ intake: { ...qrParams().intake, capturedAt: "2026-12-22T10:00:00.000Z" } }) as never, { client: s })
+    check("a second submission (a new moment) closes nothing more and creates no second contact (the person is a MATCH now)",
+      r2.ok && r2.contactId === r.contactId && r2.leadsClosed.length === 0 && rows(s, "contacts").filter((c) => c.email === "jane.doe@example.com").length === 1 && rows(s, "leads").find((l) => l.id === SPOUSE)?.is_active === true)
+  }
+  {
+    const AMBIG = "77777777-7777-4777-8777-777777777777"
+    const s = seed(); G.__147A.svc = s
+    ;(s.tables.leads as any[]).push({ id: AMBIG, brokerage_id: A, first_name: "Pat", last_name: "Doe", email: "jane.doe@example.com", phone: null, phone_digits: "", phone_secondary: null, contact_id: null, is_active: true, lifecycle_state: "raw" })
+    const r = await cap.captureConsentedContact(qrParams() as never, { client: s })
+    const amb = rows(s, "leads").find((l) => l.id === AMBIG)
+    const jane = rows(s, "contacts").find((c) => c.id === r.contactId)
+    check("IR-05 a lead sharing the EMAIL under a conflicting first name is AMBIGUOUS — never closed; Jane's own lead still is",
+      amb?.is_active === true && amb?.contact_id === null && r.leadsClosed.includes(LEAD_A) && !r.leadsClosed.includes(AMBIG), JSON.stringify({ closed: r.leadsClosed }))
+    check("…the possible duplicate is LINKED for review on the contact (ids only) and the Data Steward is told on the bus",
+      jane?.metadata?.identity_review?.verdict === "ambiguous" && JSON.stringify(jane?.metadata?.identity_review?.candidates) === JSON.stringify([{ type: "lead", id: AMBIG }])
+      && rows(s, "manager_signals").some((x) => x.signal_type === "identity_review_escalated" && x.entity_id === r.contactId), JSON.stringify(jane?.metadata))
+    const sig = rows(s, "manager_signals").find((x) => x.signal_type === "identity_review_escalated")
+    check("IR-L1 the review never carries the other person's details (no name, email or phone of the candidate in message or payload)",
+      !!sig && !/Pat|jane\.doe@|555/.test(`${sig.message} ${JSON.stringify(sig.payload)}`), `${sig?.message} ${JSON.stringify(sig?.payload)}`)
+  }
+  {
+    // IR-X1 — the contact DEDUPE read refused (contacts select('*') only): the consented contact is still created (owner §6: "A
+    // valid customer form … still creates its assigned Contact"), flagged `unresolved`, nothing merged and NO lead closed.
+    const s = seed(); G.__147A.svc = s
+    const wrapped = refuseWhere(s, (table, calls) => table === "contacts" && calls.some(([m, a]) => m === "select" && a[0] === "*"))
+    const r = await cap.captureConsentedContact(qrParams() as never, { client: wrapped as never })
+    const jane = rows(s, "contacts").find((c) => c.id === r.contactId)
+    const lead = rows(s, "leads").find((l) => l.id === LEAD_A)
+    check("IR-X1 a refused dedupe read → the contact is CREATED and recorded `unresolved` (never 'no match', never 'confirmed')",
+      r.ok && r.action === "created" && jane?.metadata?.identity_review?.verdict === "unresolved", JSON.stringify({ ok: r.ok, refused: r.refused, reason: r.reason, md: jane?.metadata }))
+    check("IR-X1 …and NO lead is closed on an unresolved identity (the same-person lead waits for the retried check)",
+      lead?.is_active === true && lead?.contact_id === null && r.leadsClosed.length === 0, JSON.stringify({ closed: r.leadsClosed, w: r.warnings }))
+    const plain = await cap.captureContact({ brokerageId: A, ownerAgentId: AGENT_A, source: "web_form", first_name: "Z", last_name: "Z", email: "z@z.test", tcpa_consent: false } as never, { client: wrapped as never }).then(() => "created", (e: Error) => e.message)
+    check("CONTROL — a caller that did not opt in keeps the fail-closed throw (an import row is counted failed and kept for retry)", /Contact dedupe read \(email\) refused/.test(plain), plain)
   }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail ? ` — ${fails.join(" | ")}` : ""}`)

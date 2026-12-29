@@ -215,7 +215,7 @@ async function main() {
     /INBOUND_IMPORT_TENANT_REFUSAL\s*=/.test(pull) && /run by VIPAgents staff during your onboarding/.test(pull) && /syncs contacts OUT to your CRM only/.test(pull) && /INBOUND_IMPORT_TENANT_REFUSAL \}/.test(pull))
   ok("the staff gate exposes the RAW platform_role beside the resolved role", /platformRole:\s*\(\(profile as \{ platform_role\?: string \| null \} \| null\)\?\.platform_role \?\? null\) \|\| null/.test(code("lib/platform/staff-action-gate.ts")))
   const gate = code("lib/platform/staff-action-gate.ts")
-  ok("…and the gate itself reads platform_role (platformStaffCan over resolvePlatformRole), never a tenant-admin roster", /resolvePlatformRole\(profile/.test(gate) && /platformStaffCan\(role, capability\)/.test(gate) && !/TENANT_ADMIN_USER_TYPES/.test(gate))
+  ok("…and the gate itself reads platform_role (platformStaffCan over resolvePlatformRole), never a tenant-admin roster", (/resolvePlatformRole\(profile/.test(gate) || /resolvePlatformRoleIdentity\([^)]*\bplatform_role\b/.test(gate)) && /platformStaffCan\(role, capability\)/.test(gate) && !/TENANT_ADMIN_USER_TYPES/.test(gate))
 
   // The registry + the explicit mapping
   const parser = code("lib/platform/tenant-import-parser.ts")

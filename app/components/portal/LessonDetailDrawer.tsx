@@ -331,7 +331,7 @@ export function LessonDetailDrawer({
           <Button
             variant="outline"
             onClick={() => onOpenChange(false)}
-            className="w-full sm:w-auto min-h-[44px]"
+            className="w-full sm:w-auto min-h-touch"
           >
             <X className="w-4 h-4 mr-2" />
             Back to All Lessons
@@ -341,7 +341,7 @@ export function LessonDetailDrawer({
             <Button
               onClick={handleMarkAsRead}
               disabled={isMarking}
-              className="w-full sm:w-auto min-h-[44px]"
+              className="w-full sm:w-auto min-h-touch"
             >
               {isMarking ? (
                 <>
@@ -359,7 +359,7 @@ export function LessonDetailDrawer({
             /* Not a control — the lesson is already marked read, and there is
                no "un-read" capability (markLessonRead only sets read). Rendered
                as the status it is rather than as a permanently dead button. */
-            <div className="w-full sm:w-auto min-h-[44px] px-4 inline-flex items-center justify-center rounded-md bg-green-600 text-white text-sm font-medium">
+            <div className="w-full sm:w-auto min-h-touch px-4 inline-flex items-center justify-center rounded-md bg-green-600 text-white text-sm font-medium">
               <Check className="w-4 h-4 mr-2" />
               Completed
             </div>

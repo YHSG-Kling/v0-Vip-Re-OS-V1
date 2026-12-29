@@ -475,3 +475,82 @@ export function validatePlanTierInput(input: PlanTierInput): ValidationResult {
     },
   }
 }
+
+// ── ONE BILLING VOCABULARY (wave 159 round QZ, lane FQ7) ────────────────────────────────────────────────────────────────
+//
+// The review: three billing surfaces (the tenant's /settings/billing, Business administration's Billing & Tiering, the platform's
+// Subscriptions console and tenant directory) named the same facts differently — "Custom pricing" on one, "No price on record" on
+// another for the same tenant; "Active" on the directory's detail and "Paying" on its list; "Trial", "In trial" and "On trial";
+// "No invoices found for this period." beside "No invoices yet — your first one is issued when your plan renews". Scorers and
+// people cannot match writers across two spellings (CLAUDE.md §6). These are the ONE set of words; each surface imports them.
+// Pure and client-safe (no imports beyond this module), like the rest of this file.
+
+/** What a subscription's stored status reads as, everywhere (subscriptions.status is CHECK-constrained to these five). */
+export const SUBSCRIPTION_STATUS_WORDS: Readonly<Record<"active" | "trialing" | "past_due" | "paused" | "cancelled" | "none", string>> = Object.freeze({
+  active: "Active",
+  trialing: "On trial",
+  past_due: "Payment past due",
+  paused: "Paused",
+  cancelled: "Cancelled",
+  none: "No subscription",
+})
+
+/** PURE — the words for one stored status. No status (no subscription row) is "No subscription"; a spelling outside the
+ *  CHECK is never dressed as one of the five. */
+export function subscriptionStatusWords(status: string | null | undefined): string {
+  const s = String(status ?? "").trim().toLowerCase()
+  if (!s || s === "none") return SUBSCRIPTION_STATUS_WORDS.none
+  if (s === "canceled") return SUBSCRIPTION_STATUS_WORDS.cancelled
+  return (SUBSCRIPTION_STATUS_WORDS as Record<string, string>)[s] ?? "Status not recognized"
+}
+
+/** The words for a plan with no administered monthly price — the same sentence on the tenant's page and the platform's. */
+export const NO_PRICE_ON_RECORD = "No price on record" as const
+
+/** PURE — whole dollars when the amount is whole, cents otherwise ("$1,200", "$49.50"). Integer cents in, never floats out. */
+export function formatPlanCents(cents: number): string {
+  const whole = cents % 100 === 0
+  return `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 })}`
+}
+
+/**
+ * PURE — THE ONE RULE for "what does this subscription cost a month, ON RECORD": the subscription's own catalogue row
+ * (subscriptions.tier_id), else the catalogue row of the plan the brokerage is on (brokerages.plan_tier); null when that row
+ * holds no administered price (isConfiguredPriceCents — 0 is an unset catalogue row, never "free"). The tenant's billing reader
+ * (app/actions/billing.ts getBillingAdminAction) and the platform console (lib/platform/subscription-oversight.ts) both ask this,
+ * so a tenant can never read a price the platform says is missing, or the reverse.
+ */
+export function monthlyPriceOnRecord(
+  tiers: ReadonlyArray<{ id?: string | null; tier_name?: string | null; monthly_price_cents?: number | string | null }>,
+  pick: { tierId?: string | null; planTier?: string | null },
+): number | null {
+  const byId = pick.tierId ? tiers.find((t) => t.id === pick.tierId) : undefined
+  const row = byId ?? (pick.planTier ? tiers.find((t) => t.tier_name === pick.planTier) : undefined)
+  const cents = row?.monthly_price_cents == null ? null : Number(row.monthly_price_cents)
+  return isConfiguredPriceCents(cents) ? cents : null
+}
+
+/**
+ * PURE — the monthly price in words. No price on record is SAID, never printed as $0. `customPriced` (a tier a person quotes,
+ * isCustomPricedTier) shows no catalogue figure to the tenant — the catalogue amount for such a tier is a placeholder (wave 87C)
+ * — but it still says "No price on record" when none is set, exactly when the platform says it: "Custom pricing" no longer tells
+ * an owner a negotiated price exists when the records hold none.
+ */
+export function planPriceWords(monthlyCents: number | null | undefined, opts: { customPriced?: boolean } = {}): string {
+  if (!isConfiguredPriceCents(monthlyCents)) return NO_PRICE_ON_RECORD
+  return opts.customPriced ? "Custom pricing" : `${formatPlanCents(monthlyCents)}/month`
+}
+
+/**
+ * PURE — the invoice list's empty state: why there are none and when the first one comes (the next step, never just "none").
+ * `renewsOn` is the plan's renewal (or trial end) date as the billing reader reports it; `planChosen` false = no plan yet.
+ */
+export function noInvoicesYetWords(input: { renewsOn?: string | null; status?: string | null; planChosen?: boolean }): string {
+  if (input.planChosen === false) return "No invoices yet — your first one is issued when you choose a plan."
+  const when = input.renewsOn && !Number.isNaN(Date.parse(input.renewsOn))
+    ? ` on ${new Date(input.renewsOn).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
+    : ""
+  return input.status === "trialing"
+    ? `No invoices yet — your first one is issued when your trial ends${when}.`
+    : `No invoices yet — your first one is issued when your plan renews${when}.`
+}

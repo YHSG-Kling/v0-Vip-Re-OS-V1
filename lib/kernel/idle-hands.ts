@@ -79,7 +79,8 @@ export async function runIdleHands(
   }
 
   // The idle rule's input: open proposals per manager (the human-facing backlog).
-  const { data: open } = await supabase.from("agent_client_messages")
+  // FAIL CLOSED (wave 159 round QZ, integrator): a refused read resolved as an empty backlog, so every manager read as idle.
+  const { data: open, error: openErr } = await supabase.from("agent_client_messages")
     .select("agent_kind").eq("brokerage_id", brokerageId).eq("status", "proposed").limit(500)
   const backlog: Record<string, number> = {}
   for (const p of (open ?? []) as Array<{ agent_kind: string }>) {
@@ -90,10 +91,16 @@ export async function runIdleHands(
   // A manager whose drafts keep getting rejected loses the right to UNASKED work.
   const { computeManagerOutcomes } = await import("@/lib/kernel/outcome-learning")
   const { isManagerTrusted } = await import("@/lib/kernel/outcome-learning")
-  const outcomes = await computeManagerOutcomes(brokerageId, supabase)
+  // FAIL CLOSED (wave 159 round QZ, integrator): an unreadable backlog or outcome record is not "idle" and not "trusted" — no
+  // manager takes unasked work this pass, and the reason is logged. The next pass reads again.
+  if (openErr) console.error(`[idle-hands] ${brokerageId}: open proposals unreadable (${openErr.message}) — unasked work paused`)
+  const outcomes = await computeManagerOutcomes(brokerageId, supabase).catch((e: unknown) => {
+    console.error(`[idle-hands] ${brokerageId}: ${e instanceof Error ? e.message : String(e)} — unasked work paused`)
+    return null
+  })
   const mayAct = (m: ManagerKey): boolean => {
-    if (!isManagerIdle(backlog, m)) { result.skippedBusy.push(m); return false }
-    if (!isManagerTrusted(outcomes, m)) { result.skippedUntrusted.push(m); return false }
+    if (openErr || !isManagerIdle(backlog, m)) { result.skippedBusy.push(m); return false }
+    if (!outcomes || !isManagerTrusted(outcomes, m)) { result.skippedUntrusted.push(m); return false }
     return true
   }
 
@@ -264,10 +271,17 @@ export async function runIdleHands(
   const produced = result.socialDrafts + result.justSoldReels + result.anniversaryNotes
     + result.enrichmentsQueued + result.reengagePredrafts + result.seasonalPlays
   if (produced > 0) {
-    const { data: leaders } = await supabase.from("users").select("id")
-      .eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(5)
-    let audience = ((leaders ?? []) as Array<{ id: string }>).map((u) => u.id)
-    if (audience.length === 0) {
+    // WAVE 159 (lane 159A4, §7.2): the card sums the WHOLE tenant's pass — the finance roster through the one record scope
+    // with no record (lib/kernel/org-recipients.ts scopeOrgRecipients), ordered, cut to five after the scope; a refused
+    // roster read tells nobody (logged) rather than falling through to an agent.
+    const { data: leaders, error: leadersErr } = await supabase.from("users").select("id, user_type, location_id, created_at")
+      .eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(500)
+    if (leadersErr) console.error(`[idle-hands] leadership roster unreadable for ${brokerageId}: ${leadersErr.message}`)
+    const { scopeOrgRecipients } = await import("@/lib/kernel/org-recipients")
+    let audience = await scopeOrgRecipients(supabase as never, brokerageId, leadersErr ? [] : (leaders ?? []) as Array<{ id: string }>, { limit: 5 })
+    const rosterHadSeats = !leadersErr && ((leaders ?? []) as unknown[]).length > 0
+    // The solo shop only (no leadership seat at all): an empty SCOPED audience in a staffed tenant is not a solo shop.
+    if (audience.length === 0 && !rosterHadSeats && !leadersErr) {
       const { data: anyAgent } = await supabase.from("agents").select("user_id")
         .eq("brokerage_id", brokerageId).not("user_id", "is", null).limit(1).maybeSingle()
       if ((anyAgent as any)?.user_id) audience = [(anyAgent as any).user_id]

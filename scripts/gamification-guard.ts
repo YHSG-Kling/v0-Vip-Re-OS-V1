@@ -306,7 +306,10 @@ function wiringLayer() {
   const showings = src("app/components/dashboard/listings/showings/confirmed-showings-list.tsx")
   const referrals = src("app/referrals/referrals-os-client.tsx")
   check("confirmed-showings-list no longer awards client-side; markShowingCompleted emits SHOWING_COMPLETED", !/awardPointsForAction/.test(showings) && /KernelEvent\.SHOWING_COMPLETED/.test(src("app/actions/seller-showings.ts")))
-  check("referrals-os-client no longer awards client-side; createReferral emits REFERRAL_RECEIVED", !/awardPointsForAction/.test(referrals) && /KernelEvent\.REFERRAL_RECEIVED/.test(src("app/actions/referrals/referral-actions.ts")))
+  // PIN MOVED (wave 159 Dec 22, lane RF): createReferral runs THE one referral workflow (lib/referrals/referral-record.ts
+  // recordReferral), and the workflow emits REFERRAL_RECEIVED once per new referral — for every door (dialog, AI, import).
+  check("referrals-os-client no longer awards client-side; createReferral → recordReferral emits REFERRAL_RECEIVED", !/awardPointsForAction/.test(referrals)
+    && /recordReferral\s*\(/.test(src("app/actions/referrals/referral-actions.ts")) && /KernelEvent\.REFERRAL_RECEIVED/.test(src("lib/referrals/referral-record.ts")))
   check("positive control: the raw source still carries the tombstones that name the survivor", /awardPointsForAction/.test(raw("app/components/dashboard/listings/showings/confirmed-showings-list.tsx")))
   // WAVE 153 (lane 153I): the old check required `offer_submitted:` to STAY in app/lib/gamification/award-on-action.ts's
   // ACTION_MAP (a waypoint). That module — a public "use server" door awarding on a click — is retired; its last three keys

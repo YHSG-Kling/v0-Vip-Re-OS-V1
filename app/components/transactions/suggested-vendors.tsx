@@ -113,7 +113,7 @@ export function SuggestedVendors({ transactionId, stage, propertyAddress }: Sugg
   }
 
   const renderStars = (rating: number | null) => {
-    if (!rating) return null
+    if (!rating) return <span className="text-xs text-muted-foreground">Not yet rated</span>
     return (
       <div className="flex items-center gap-0.5">
         {[1, 2, 3, 4, 5].map((star) => (

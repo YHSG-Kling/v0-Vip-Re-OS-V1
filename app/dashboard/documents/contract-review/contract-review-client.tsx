@@ -814,6 +814,9 @@ export function ContractReviewClient({ agentId, agentState, transactions }: Prop
       {/* Review results */}
       {activeTab === "review" && reviewResult && (
         <div className="space-y-4">
+          {/* WAVE 157 (D03): which state the review was written for, and where that value came from. */}
+          {reviewResult.success === false && reviewResult.error && <p className="text-sm text-amber-800">{reviewResult.error}</p>}
+          {reviewResult.jurisdiction && <p className="text-xs text-muted-foreground">Reviewed for {reviewResult.jurisdiction}.</p>}
           {/* Summary strip */}
           {reviewResult.transactionSummary && (
             <div className="grid grid-cols-3 gap-4">

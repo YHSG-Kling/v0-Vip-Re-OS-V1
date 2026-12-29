@@ -29,6 +29,19 @@ export async function getMyCriticalSetupReadiness(): Promise<CriticalSetupReadin
   const brokerageId = (profile as { brokerage_id?: string | null } | null)?.brokerage_id ?? null
   const role = normalizeCriticalRole((profile as { user_type?: string | null } | null)?.user_type)
   if (!brokerageId || !role) return null
+  // Z01 (wave 159 round QZ, lane AU): the brokerage-admin checklist is the TENANT's setup (billing, seats, territory, providers). On
+  // a tenant of two or more active offices an office broker's reach is their offices, so it is not theirs to finish — the same
+  // scope rule the record gates and the quarterly review ask (lib/kernel/resolve-user-office.ts resolveRecordGateScope). A narrowed
+  // or unreadable scope gets no tenant checklist (fail closed); the Command Center already loads it only for the principal.
+  if (role === "brokerage_admin") {
+    const { resolveRecordGateScope } = await import("@/lib/kernel/resolve-user-office")
+    const reach = await resolveRecordGateScope(svc, { userId: user.id, brokerageId })
+    if (!reach.ok) {
+      console.error("[critical-setup] reach read refused — no tenant checklist:", reach.error)
+      return null
+    }
+    if (reach.narrowed) return null
+  }
 
   let agentId: string | null = null
   if (role === "agent" || role === "team_lead") {

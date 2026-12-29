@@ -14,7 +14,7 @@ import { KernelEvent } from "@/lib/kernel/events"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
 import { resolveWordPressCredential, wordPressUnavailableReason } from "@/lib/blog/wordpress-connection"
-import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { requireCallerTenant, requireStaffCallerTenant, getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -116,8 +116,8 @@ export async function generateBlogPost(
 // itself as an endpoint.
 async function resolveBlogActor(
   claimedUserId: string,
-): Promise<{ ok: true; userId: string; brokerageId: string } | { ok: false; error: string }> {
-  const ctx = await getAgentContext()
+): Promise<{ ok: true; userId: string; brokerageId: string; userType: string | null } | { ok: false; error: string }> {
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) {
     return { ok: false, error: "Not authenticated" }
   }
@@ -126,7 +126,7 @@ async function resolveBlogActor(
   if (claimedUserId && claimedUserId !== ctx.userId) {
     return { ok: false, error: "Identity mismatch — you may only act as yourself" }
   }
-  return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId }
+  return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType || null }
 }
 
 // ─── updateBlogPost ───────────────────────────────────────────────────────────
@@ -153,6 +153,24 @@ export async function updateBlogPost(
     return { success: false, error: "Blog post not found" }
   }
 
+  // ── 1b. A DECISION IS NOT AN EDIT (wave 159 round QZ pass 11, lane YN — the ruling in force: ONE approver list at every door,
+  // decideContentPieceApproval). TOMBSTONE: publishStatus was written here like any other field, so the editor's Approve set
+  // 'approved' with no approver check (any staff seat that could open the post approved it), 'rejected' with no reason and no
+  // decision, and Publish shipped a post nobody had approved. Now: an approval rides THE ONE decision and the one canonical
+  // transition, held to the still-pending post and counted, on the ledger (lib/kernel/campaign-center.ts approveCampaignItem —
+  // the Campaign Center's own path); a rejection is refused here and pointed to the desk, which records its reason; Publish
+  // needs a post already approved. A decision is never folded into an edit.
+  const decisionStatus = updates.publishStatus === "approved" || updates.publishStatus === "rejected" || updates.publishStatus === "published"
+  if (decisionStatus && Object.keys(updates).some((k) => k !== "publishStatus" && (updates as Record<string, unknown>)[k] !== undefined)) {
+    return { success: false, error: "Change the post's status on its own, after saving your edits — nothing was changed." }
+  }
+  if (updates.publishStatus === "rejected") {
+    return { success: false, error: "A blog post is rejected on the Approvals page, where the reason is recorded — nothing was changed here." }
+  }
+  if (updates.publishStatus === "published" && existingPost.publish_status !== "approved" && existingPost.publish_status !== "published") {
+    return { success: false, error: "This post is not approved yet, so nothing was published. Approve it first (the Approve step here, or the Approvals page) — someone allowed to approve it decides." }
+  }
+
   // ── 2. If moving to 'approved', run brand compliance ────────────────────────
   if (updates.publishStatus === "approved" && existingPost.publish_status !== "approved") {
     const { data: fullPost } = await supabase
@@ -176,6 +194,14 @@ export async function updateBlogPost(
         }
       }
     }
+  }
+
+  // ── 2b. The approval itself: THE ONE decision + the one canonical transition (lane YN) ────────────────────
+  if (updates.publishStatus === "approved") {
+    const { approveCampaignItem } = await import("@/lib/kernel/campaign-center")
+    const decided = await approveCampaignItem({ brokerageId: actor.brokerageId, userId: actor.userId, userType: actor.userType, door: "blog_editor" }, "blog", postId)
+    if (!decided.ok) return { success: false, error: decided.note ?? "The approval was refused without a reason — nothing was approved." }
+    return { success: true }
   }
 
   // ── 3. Update blog_posts ────────────────────────────────────────────────────
@@ -374,7 +400,11 @@ export async function publishToWordPress(
   // ── 2. Get WordPress credentials ────────────────────────────────────────────
   // Resolution is gated on the Connection OS — see lib/blog/wordpress-connection.ts
   // for why this used to be an unanswerable query and what decision unblocks it.
-  const credentials = await resolveWordPressCredential(supabase, post.brokerage_id)
+  // On the service client AFTER the gate (CLAUDE.md §4 — wave 159, lane QR, owner packet m1369): the seat is staff
+  // (resolveBlogActor's getStaffAgentContext) and the post was read pinned to the SESSION tenant, so this is the credential
+  // row security already let this seat read. m1369 takes api_key / access_token away from the signed-in client.
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const credentials = await resolveWordPressCredential(createServiceClient(), post.brokerage_id)
 
   if (!credentials || !credentials.api_url) {
     return { success: false, error: wordPressUnavailableReason() }
@@ -803,7 +833,7 @@ export async function discoverKeywordsAI(
   // run the keyword model under a named user's feature grant in a named tenant.
   // The tenant is the session's (a different body brokerage is refused) and the
   // user must be the signed-in one.
-  const tenant = await requireCallerTenant(params.brokerageId)
+  const tenant = await requireStaffCallerTenant(params.brokerageId)
   if (!tenant.ok) return { success: false, error: tenant.error }
   if (userId !== tenant.userId) return { success: false, error: "Forbidden: you can only run this as yourself." }
   params = { ...params, brokerageId: tenant.brokerageId }
@@ -1001,7 +1031,7 @@ export async function generateTopicIdeas(): Promise<{
   error?: string
 }> {
   // ── 1. Auth ──────────────────────────────────────────────────────────────────
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) {
     return { success: false, error: "Not authenticated" }
   }
@@ -1092,7 +1122,7 @@ export async function suggestSEOKeywords(params: {
   error?: string
 }> {
   // ── 1. Auth ──────────────────────────────────────────────────────────────────
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) {
     return { success: false, error: "Not authenticated" }
   }

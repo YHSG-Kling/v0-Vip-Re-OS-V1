@@ -75,6 +75,10 @@ async function ensureCompliance(args: {
   contactId?: string
   leadId?: string
   toPhone: string
+  /** users.id the drop is attributed to; absent → the contact's own agent. */
+  agentUserId?: string | null
+  /** The script about to be synthesized; null for pre-recorded audio, which has no text to judge. */
+  spokenWords: string | null
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
   // The compliance gate uses messageType='phone' to enforce TCPA
   // consent + dnc_status + phone_opt_out. Voicedrop = a phone call
@@ -92,14 +96,27 @@ async function ensureCompliance(args: {
     })
     if (leadStage) return { ok: false, reason: leadStage }
   }
-  if (!args.contactId && !args.leadId) return { ok: true }
+  // SUPPRESSION (owner ruling 27) — THE ONE gate every dispatcher asks (lib/kernel/compliance/check-suppression.ts: contact
+  // opt-out / DNC / call-stop flags, the tenant's contact_suppression_list, the platform list). This rail read the contact flags only,
+  // so a number the tenant had suppressed still got a drop. Fails closed on an unread list.
+  const suppressionRefusal = async (): Promise<string | null> => {
+    const { checkSuppression } = await import("@/lib/kernel/compliance/check-suppression")
+    const s = await checkSuppression({ brokerageId: args.brokerageId, contactId: args.contactId, phone: args.toPhone, channel: "phone" })
+    return s.suppressed ? `suppressed: ${s.reason ?? "on the suppression list"}` : null
+  }
+  if (!args.contactId && !args.leadId) {
+    const suppressed = await suppressionRefusal()
+    return suppressed ? { ok: false, reason: suppressed } : { ok: true }
+  }
   const svc = createServiceClient()
-  let kc: { id: string; tcpa_consent: boolean | null; dnc_status: boolean | null; phone_opt_out: boolean | null; status: string | null } | null = null
+  let kc: { id: string; tcpa_consent: boolean | null; dnc_status: boolean | null; phone_opt_out: boolean | null; status: string | null; agent_id?: string | null } | null = null
   if (args.contactId) {
-    const { data } = await svc.from("contacts")
-      .select("id, tcpa_consent, dnc_status, phone_opt_out, status")
+    const { data, error } = await svc.from("contacts")
+      .select("id, tcpa_consent, dnc_status, phone_opt_out, status, agent_id")
       .eq("id", args.contactId)
+      .eq("brokerage_id", args.brokerageId)
       .maybeSingle()
+    if (error) return { ok: false, reason: `recipient_unreadable: ${error.message}` }
     kc = data as typeof kc
   } else if (args.leadId) {
     // leads has NO dnc_status — call_stop_flag is the lead-stage hard voice block.
@@ -121,12 +138,20 @@ async function ensureCompliance(args: {
   }
   if (!kc) return { ok: false, reason: "recipient_not_found" }
 
+  // THE SENDING SEAT (owner rulings 25 and 27) — the ONE reader (lib/kernel/seat-usage.ts), also asked at the AI ISA's release.
+  const { sendingSeatRefusal } = await import("@/lib/kernel/seat-usage")
+  const seatRefusal = await sendingSeatRefusal(svc as any, { brokerageId: args.brokerageId, agentId: kc.agent_id ?? null, agentUserId: args.agentUserId ?? null })
+  if (seatRefusal) return { ok: false, reason: seatRefusal }
+
   const r = await evaluateOutbound({
     actorContext: { brokerageId: args.brokerageId, role: "agent", userId: args.brokerageId },
     messageType:  "phone",
     journeyType:  "buyer",
     persona:      "other",
-    content:      "(voicedrop)",
+    content:      args.spokenWords ?? "",
+    // WAVE 157 (lane 157R.1, owner ruling D11): a ringless drop from a preset is a CAMPAIGN call — a signed representation
+    // agreement never stands in for its consent (lib/kernel/compliance/active-representation.ts representationConsentCovers).
+    channelPurpose: "campaign",
     contact: {
       id:            kc.id,
       first_name:    "",
@@ -137,7 +162,11 @@ async function ensureCompliance(args: {
       status:        kc.status ?? "",
     } as unknown as Parameters<typeof evaluateOutbound>[0]["contact"],
   }, { client: svc })
-  if (!r.allowed) return { ok: false, reason: `gate:${r.violations.join("; ")}` }
+  // THE CONTENT RULES JUDGE WORDS. This gate was handed the placeholder "(voicedrop)", which the them-first pronoun ratio scores 50%
+  // — so EVERY drop to a named recipient was refused. It now reads the script that will be spoken; pre-recorded audio carries no
+  // text, so only its them-first ratio finding is set aside (every consent, opt-out, authority and fair-housing rule still applies).
+  const violations = args.spokenWords ? r.violations : r.violations.filter((v) => !v.startsWith("ThemFirst: Content is only"))
+  if (violations.length) return { ok: false, reason: `gate:${violations.join("; ")}` }
 
   // ── FRESH DNC/TCPA SCRUB (wave 69C carry a; §6 one gate) ──────────────────────────
   // evaluateOutbound above still checks only the STORED contacts.dnc_status, with no
@@ -156,11 +185,16 @@ async function ensureCompliance(args: {
       contactId:   args.contactId,
       brokerageId: args.brokerageId,
       transactional: false,
+      // Wave 159 (159E1, G159-14 follow-up): a ringless drop is a CAMPAIGN message in a prerecorded (often synthesized) voice, so
+      // the ONE gate judges it as one — a recorded marketing consent that names an artificial or prerecorded voice, never the flag.
+      channelPurpose: "campaign",
+      artificialVoice: true,
     })
     if (!scrub.allowed) return { ok: false, reason: `tcpa_gate:${scrub.blockReason ?? "blocked"}` }
   }
 
-  return { ok: true }
+  const suppressed = await suppressionRefusal()
+  return suppressed ? { ok: false, reason: suppressed } : { ok: true }
 }
 
 async function synthVoicemail(args: {
@@ -232,14 +266,41 @@ export async function orchestrateVoicedropSend(
   if (preset.brokerage_id !== args.brokerageId) return { success: false, error: "tenant_mismatch", presetName: preset.name }
   if (!preset.is_active) return { success: false, error: "preset_deactivated", presetName: preset.name }
 
-  // TCPA gate FIRST — no synthesis spend on a blocked send.
+  // THE AUTONOMY GATE, FIRST SPEND-FREE STEP (QA-19, wave 159 round QZ, lane AU — architectural law 4). The voice drop was the one
+  // machine channel to a client that no gate saw: the AI ISA's contact engine (app/actions/ai-isa/engage-contact.ts tryVoiceDrop,
+  // systemSource 'ai_isa_contact') placed one with no standing grant and nothing counted it against a grant's daily cap. It now
+  // asks THE SAME gate every dispatcher asks (lib/providers/dispatch.ts autonomyHoldFor → autonomyGate): an AI ISA drop to a
+  // client needs a grant that names 'voice_drop', and the release receipt that gate writes counts it toward the grant's cap. A
+  // send whose systemSource names another manager (a sequence) meets that manager's recorded posture, exactly as its email and
+  // text would; a person-approved send (systemSource 'agent_client_message') names no manager and is not gated. Before synthesis,
+  // before the TCPA read, before any provider: a held drop spends nothing.
+  const { autonomyHoldFor } = await import("@/lib/providers/dispatch")
+  const held = await autonomyHoldFor({
+    brokerageId: args.brokerageId, contactId: args.contactId ?? null, leadId: args.leadId ?? null,
+    systemSource: args.systemSource, channelPurpose: "campaign",
+  }, "voice_drop")
+  if (held) return { success: false, providerKey: held.providerKey, error: held.error ?? "held by the autonomy gate", presetName: preset.name }
+
+  // TCPA gate next (after the autonomy gate above) — no synthesis spend on a blocked send.
   const gate = await ensureCompliance({
     brokerageId: args.brokerageId,
     contactId:   args.contactId,
     leadId:      args.leadId,
     toPhone:     args.toPhone,
+    agentUserId: args.agentUserId ?? null,
+    spokenWords: preset.audio_url ? null : (args.scriptOverride?.trim() || preset.tts_script) ?? null,
   })
   if (!gate.ok) return { success: false, error: gate.reason, presetName: preset.name }
+
+  // SPEND (owner ruling 27) — the subscription-access and vendor-budget pre-flight every dispatcher runs, after the consumer
+  // protections and before synthesis or the provider (lib/providers/dispatch.ts vendorBudgetPreflight). The drop's price is unknown
+  // (cost-normalizer VENDOR_PRICING.voicedrop), so the estimate is that entry's figure and the access half is what refuses a lapsed tenant.
+  const { vendorBudgetPreflight } = await import("@/lib/providers/dispatch")
+  const { normalizeVendorCost } = await import("@/lib/vendor-governance/cost-normalizer")
+  const budget = await vendorBudgetPreflight({
+    brokerageId: args.brokerageId, channel: "voice_drop", vendorKey: "voicedrop", addCost: normalizeVendorCost("voicedrop", 1), systemSource: args.systemSource,
+  })
+  if (budget.refusal) return { success: false, providerKey: budget.refusal.providerKey, error: budget.refusal.error, presetName: preset.name }
 
   const brand = await resolveBrandContext({
     brokerageId: args.brokerageId,

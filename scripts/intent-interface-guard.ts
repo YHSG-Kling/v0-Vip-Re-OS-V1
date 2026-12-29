@@ -223,9 +223,20 @@ async function main() {
   const execBody = liveSrc.slice(liveSrc.indexOf("export async function executeIntent"))
   const iAuth = execBody.indexOf("authority_check.allowed"), iMissing = execBody.indexOf("i.missing.length > 0"), iConfirm = execBody.indexOf("!ctx.confirmed"), iSvc = execBody.indexOf("createServiceClient()")
   check("4e the gate order is the kernel lane's: authority → missing → confirmation → only then a client", iAuth > 0 && iAuth < iMissing && iMissing < iConfirm && iConfirm < iSvc)
+  // WAVE 159 QZ (lane QX): this read `actions.length === 3` and three `withActionLedger<` — a WAYPOINT (CLAUDE.md §2) that went
+  // false the moment the contextual-creation executor and its undo (QZ22) were ledgered too. The RULE is unchanged and is now
+  // derived: EVERY `withActionLedger<` call after executeIntent carries an `action:` that is a literal domain.entity.action name or
+  // a CREATION_ACTIONS entry / its `.assistant_undo` (each value checked here), and the three original domain names still stand.
+  const ledgerCalls = (execBody.match(/withActionLedger</g) ?? []).length
+  const callSites = execBody.split(/withActionLedger</).slice(1).map((after) => after.slice(0, 600).match(/action:\s*("([^"]+)"|CREATION_ACTIONS\[key\]|undoActionOf\(row\.action\))/))
   const actions = [...execBody.matchAll(/action:\s*"([^"]+)"/g)].map((m) => m[1])
-  check(`4f every consequential domain executor is ledgered with a domain.entity.action name (${actions.join(", ")})`,
-    actions.length === 3 && actions.every((a) => /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/.test(a)) && (execBody.match(/withActionLedger</g) ?? []).length === 3)
+  const creationNames = Object.values(live.CREATION_ACTIONS as Record<string, string>)
+  const DOMAIN_NAME = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/
+  check(`4f every consequential domain executor is ledgered with a domain.entity.action name (${ledgerCalls} ledgered call sites: ${actions.join(", ")}, + ${creationNames.length} creation names and their undo)`,
+    ledgerCalls >= 3 && callSites.every((m) => m !== null) && actions.every((a) => DOMAIN_NAME.test(a))
+    && creationNames.length > 0 && creationNames.every((a) => DOMAIN_NAME.test(a) && DOMAIN_NAME.test(a.replace(/\.[a-z_]+$/, ".assistant_undo")))
+    && ["marketing.listing_ad.draft", "marketing.blog_post.draft", "open_house.event.schedule"].every((a) => actions.includes(a)),
+    callSites.map((m, k) => (m ? "" : `call ${k + 1} has no action`)).filter(Boolean).join(","))
   check("4g the model assist is the ROUTED, tenant-booked lane (generateObjectRouted, intent_classification, the session tenant)",
     /generateObjectRouted\(\{[\s\S]{0,120}feature: "intent_classification",\s*brokerageId: input\.tenant\.brokerageId/.test(liveSrc))
   check("4h the confident rules route is never swapped by the model (it may only fill details)", /rulesStand && checked\.routeKey !== result\.capability/.test(liveSrc))
@@ -344,14 +355,14 @@ async function main() {
   const REQUIRED_MOUNTS: Array<[string, string]> = [
     ["app/dashboard/campaigns/ads/page.tsx", "ads"], ["app/dashboard/marketing/blog/page.tsx", "blog"], ["app/crm/page.tsx", "contacts"],
     ["app/dashboard/open-houses/page.tsx", "open_houses"], ["app/mobile/assistant/page.tsx", "mobile"],
-    ["app/components/shared/internal-ai-assistant.tsx", "assistant"], ["app/components/dashboard/voice/KernelPlanCard.tsx", "voice_center"],
+    ["app/components/shared/internal-ai-assistant.tsx", "assistant"], ["app/dashboard/voice/VoiceCommandCenterClient.tsx", "voice_center"],
   ]
   check("6c mounted on the owner's screens: ads · blog · contacts · open houses · mobile · the shell assistant (every staff screen) · voice center",
     REQUIRED_MOUNTS.every(([f, s]) => mounts.some((m) => m.file === f && m.screen === s)), REQUIRED_MOUNTS.filter(([f, s]) => !mounts.some((m) => m.file === f && m.screen === s)).map(([f]) => f).join(","))
   check("6d the shell assistant is mounted app-wide by the AppShell (desktop + the mobile layout)", /<PageContextAssistant/.test(code("app/components/layout/app-shell.tsx")))
   const doorCallers = appFiles.filter((f) => /["'`]\/api\/agentic-os\/voice["'`]/.test(stripComments(raw(f))))
   check("6e ONE caller of the C17 door — the affordance itself", doorCallers.length === 1 && doorCallers[0] === "app/components/shared/intent-affordance.tsx", doorCallers.join(","))
-  check("6f KernelPlanCard is a binding of the one affordance, not a second implementation", /<IntentAffordance screen="voice_center"/.test(code("app/components/dashboard/voice/KernelPlanCard.tsx")) && !/fetch\(/.test(code("app/components/dashboard/voice/KernelPlanCard.tsx")))
+  check("6f KernelPlanCard is a binding of the one affordance, not a second implementation", ((card: string) => /<IntentAffordance screen="voice_center"/.test(card) && !/fetch\(/.test(card))(((s: string) => { const i = s.search(/\bfunction KernelPlanCard\(/); return i < 0 ? "" : s.slice(i, s.indexOf("\n}\n", i) + 2) })(code("app/dashboard/voice/VoiceCommandCenterClient.tsx")))) // KernelPlanCard was folded into its one caller (wave 159 round QZ): the check reads that function's own body there
   /** Every OTHER browser speech-recognition surface, and where its words go. A new one fails until named. */
   const STT_EXEMPT: Record<string, string> = {
     "app/components/shared/internal-ai-assistant.tsx": "the shell assistant — its spoken commands go to the team brain, whose intent is C17's; a plan another desk owns renders <IntentAffordance screen=\"assistant\">",
@@ -405,7 +416,7 @@ async function main() {
   // ── 8 · THE PROMPT STANDARD ───────────────────────────────────────────────
   console.log("\n── 8 · the one prompt ──")
   const prompt = intentSystemPrompt({ brandName: "Oak & Main Realty", role: "agent", screen: "ads", modality: "voice" })
-  const SECTIONS = ["ROLE AND MANDATE", "THE PERSON", "WHAT YOU MAY RELY ON", "WHAT YOU MUST NEVER INVENT", "THE DECISION YOU OWN", "CATALOGUE", "COMPLIANCE BOUNDARY", "ESCALATION", "OUTPUT CONTRACT"]
+  const SECTIONS = ["ROLE AND MANDATE", "THE PERSON", "WHAT YOU MAY RELY ON", "WHAT YOU MUST NEVER INVENT", "THE DECISION YOU OWN", "CATALOG", "COMPLIANCE BOUNDARY", "ESCALATION", "OUTPUT CONTRACT"]
   check("8a the prompt carries every section of the owner's standard", SECTIONS.every((s) => prompt.includes(s)), SECTIONS.filter((s) => !prompt.includes(s)).join(","))
   check("8b it names the tenant's brand, the screen, the modality and lists EVERY route", prompt.includes("Oak & Main Realty") && prompt.includes("Ads") && /SPOKEN/.test(prompt) && intentCatalogue().every((r) => prompt.includes(`- ${r.key}:`)))
   check("8c fair housing is scoped to WORDING + the platform's housing rules on AD AUDIENCES (any persona) — buyer criteria are captured as said",

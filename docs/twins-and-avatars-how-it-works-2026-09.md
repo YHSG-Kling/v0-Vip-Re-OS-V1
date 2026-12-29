@@ -12,7 +12,7 @@ Avatar / Twin Studio.
 - **The source file lands in OUR Supabase bucket first**, not only on D-ID.
   `app/actions/twin-studio-upload.ts:126,135,138` creates/uses the
   `twin-avatars` bucket, uploads the bytes, and mints a public URL — *before*
-  anything is sent to D-ID. `createTwinDraft` (`app/actions/twin-studio.ts:360-386`)
+  anything is sent to D-ID. `createTwinDraft` (`app/actions/twin-studio.ts:360-387`)
   then inserts a `pending` row on `agent_avatar_assets` carrying that
   `source_url`. So the answer to "is the source only on D-ID?" is **no** —
   the original photo/video is ours from the moment it's uploaded; D-ID is
@@ -55,7 +55,7 @@ cache, `scripts/schema-snapshot.ts:45`):
 A second table, `agent_voice_profiles`, holds a **legacy, per-agent fallback**
 (`did_avatar_id`, `did_photo_url`, `did_video_url`, `elevenlabs_voice_id`,
 `avatar_url`) for agents who never went through Twin Studio
-(`lib/did/agents.ts:54-56`, `lib/providers/dispatch.ts:1253-1257`). When a
+(`lib/did/agents.ts:54-56`, `lib/providers/dispatch.ts:1267-1271`). When a
 twin has a `default` asset, `applyAvatarOutcome` mirrors the re-hosted URL
 onto this row too (`lib/did/avatar-completion.ts:227-231`) so both tables
 agree. `agent_did_consents` (schema cache) is the third table — the recorded
@@ -74,7 +74,7 @@ silent failure).
 reads a `did_avatar_id` and decides which D-ID family it is (`talk` / `clip`
 / `expressive`) — used by both the live-agent builder
 (`lib/did/agents.ts:81,228,241`) and the async render dispatcher
-(`lib/providers/dispatch.ts:1380`), so the render engine and the live-chat
+(`lib/providers/dispatch.ts:1394`), so the render engine and the live-chat
 engine can never disagree about what a given twin actually is.
 
 **Compositions render `AvatarPIP`** (`remotion/components/AvatarPIP.tsx`) —

@@ -30,8 +30,7 @@ import {
 } from "@/lib/listings/price-improvement-label"
 import { SOCIAL_POST_CHAR_LIMITS, SOCIAL_POST_CHAR_LIMIT_DEFAULT } from "@/lib/constants"
 import { analyzeContentQuality, type QualityScore } from "@/lib/quality-checker"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
-import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { requireStaffCallerTenant, getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // Lane 99B — BOOKED HERE, ONCE. The four generators below were on the unbooking shim;
 // only the AI Tools hub booked the usage they returned, so the composer / post dialog /
@@ -147,7 +146,7 @@ export async function generateSocialPostContent(params: {
     // TENANT FROM THE SESSION (lane 91D2, CLAUDE.md §4): the brand voice, the
     // compliance actor context and the service-client ledger all keyed on the
     // body brokerageId. Asserted now; a different brokerage is refused.
-    const tenant = await requireCallerTenant(params.brokerageId)
+    const tenant = await requireStaffCallerTenant(params.brokerageId)
     if (!tenant.ok) return { success: false, error: tenant.error }
     params = { ...params, brokerageId: tenant.brokerageId }
     const supabase = await createClient()
@@ -286,7 +285,7 @@ export async function generateSocialPostContent(params: {
     //    the generated post is returned either way — but the error is READ and
     //    logged (§3), never swallowed.
     let contentId: string | null = null
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (ctx.isAuthenticated && ctx.brokerageId) {
       const { data: savedContent, error: saveError } = await supabase
         .from("ai_generated_content")
@@ -354,8 +353,7 @@ export async function stampPostBrandCompliance(params: {
   /** Ignored — derived from the session. */
   brokerageId?: string
 }): Promise<{ passed: boolean; violations: string[] }> {
-  const { getAgentContext } = await import("@/lib/identity/get-agent-context")
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { passed: false, violations: ["Not authenticated"] }
   }
@@ -402,7 +400,7 @@ export async function generateWeeklyContentPlan(params: {
   // gate: the body brokerageId chose the tenant the model spend and the brand voice keyed on, and the body agentId was stamped
   // as campaign_calendar.agent_user_id. A body tenant naming another brokerage is refused; a body agentId naming another user
   // is refused (the planner passes the session's own users.id); the calendar rows carry the session user.
-  const tenant = await requireCallerTenant(params.brokerageId)
+  const tenant = await requireStaffCallerTenant(params.brokerageId)
   if (!tenant.ok) return { success: false, error: tenant.error }
   if (params.agentId && params.agentId !== tenant.userId) return { success: false, error: "Forbidden — you can plan only your own calendar" }
   params = { ...params, brokerageId: tenant.brokerageId, agentId: tenant.userId }
@@ -537,7 +535,7 @@ export async function generateContextualDraft(params: {
   try {
     // TENANT FROM THE SESSION (lane 91D2, CLAUDE.md §4) — same rule as
     // generateSocialPostContent above; an absent body value takes the session's.
-    const tenant = await requireCallerTenant(params.brokerageId)
+    const tenant = await requireStaffCallerTenant(params.brokerageId)
     if (!tenant.ok) return { success: false, error: tenant.error }
     params = { ...params, brokerageId: tenant.brokerageId }
     const brandVoice = await resolveBrandVoice(

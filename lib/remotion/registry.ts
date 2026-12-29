@@ -28,7 +28,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { compositionSeconds } from "@/lib/remotion/composition-geometry"
 import { consumesVoiceover, missingContentProps } from "@/lib/remotion/content-contract"
 import {
-  MAX_AUTO_REQUEUE_ATTEMPTS, shouldAutoRequeueFailedRender, isStalledRender, stalledRenderError, PICKABLE_RENDER_STATUS, FAIR_PICK_RECENT_MS, chooseFairRender, type FairPickClaim,
+  MAX_AUTO_REQUEUE_ATTEMPTS, MAX_GRANT_HOLD_ATTEMPTS, isGrantCheckHold, grantHoldSpentMessage, shouldAutoRequeueFailedRender, isStalledRender, stalledRenderError, PICKABLE_RENDER_STATUS, FAIR_PICK_RECENT_MS, chooseFairRender, type FairPickClaim,
 } from "@/lib/remotion/render-decision"
 import { didRenderUsdForSeconds, elevenLabsUsdForChars } from "@/lib/video/realism-profile"
 import { wordsForSeconds, AVERAGE_CHARS_PER_WORD } from "@/lib/video/duration-model"
@@ -363,6 +363,97 @@ export async function recordRenderCompleted(args: {
   return { ok: true }
 }
 
+/**
+ * WAVE 159 Dec 23 (lane MD, Z16) — A QUEUED RENDER OF A WITHDRAWN LIKENESS IS CANCELLED, AND SAYS WHY. Called by the withdrawal
+ * doors (lib/did/voice-consent.ts) beside lib/did/live-session-metering.ts tearDownLikenessSessions. The render route also
+ * re-asks the voice at the door (stagedVoiceoverRefusal), but a queued face render waited in the queue reading as work to do.
+ * In THIS tenant, every `queued` — or `failed`, which the bounded requeue would put back in the queue (lane MD2, P0-1) — row:
+ *   · whose props name a withdrawn face or voice, whoever queued it — read by the ONE reader of the keys the producers write
+ *     (lib/remotion/composition-geometry.ts stagedLikenessOf: `likenessId` / `presenter.faceId`, `narrationVoiceId` /
+ *     `presenter.voiceId`); or
+ *   · queued by an owner of the likeness (agents.user_id) that names NO face and NO voice at all (minted before the props carried
+ *     one) and shows an avatar (a face withdrawal) or speaks (a voice withdrawal) — cancelled, never guessed to be someone else's.
+ *     A render that NAMES its face or voice and names none of the withdrawn ones is not this likeness and stays (P2-1: the cancel
+ *     read dead keys, so a voice withdrawal cancelled every voiced render its owner had queued); or
+ *   · `allOfOwners` (an agent leaving): every avatar or voiceover render that owner queued.
+ * Moved to cancelled in ONE counted write (`.select()`), pinned to the tenant and to the state it was read in, so a render already
+ * claimed is never rewritten; error_message names who withdrew, why and when. A refused read or write is an error, never "nothing".
+ */
+export async function cancelQueuedRendersForLikeness(
+  svc: ReturnType<typeof createServiceClient>,
+  // photoSources (lane MD2c): the PHOTOS a withdrawn on-camera consent covered — a render naming the photo its clip was made from
+  // (`likenessSource`, the P2-d record) is matched by it, compared bare (no signed token).
+  // everyFaceOfOwners (lane MD2d, P1-3): the withdrawal covers EVERY face of the owners (an on-camera consent — every photo of the
+  // agent and every D-ID avatar made from them), so an owner's render that shows an avatar and names NO face at all is cancelled
+  // even when it names a voice (`narrationVoiceId`) — the voice says nothing about whose face the clip shows.
+  a: { brokerageId: string; ownerUserIds: readonly string[]; likenessIds?: readonly string[]; voiceIds?: readonly string[]; photoSources?: readonly string[]; allOfOwners?: boolean; everyFaceOfOwners?: boolean; revokedByUserId: string | null; reason: string },
+): Promise<{ cancelled: string[]; errors: string[] }> {
+  const out = { cancelled: [] as string[], errors: [] as string[] }
+  const L = new Set((a.likenessIds ?? []).filter(Boolean)), V = new Set((a.voiceIds ?? []).filter(Boolean)), owners = new Set(a.ownerUserIds.filter(Boolean))
+  const { stagedLikenessOf, bareMediaUrl } = await import("@/lib/remotion/composition-geometry")
+  const P = new Set((a.photoSources ?? []).map((u) => bareMediaUrl(u)).filter((x): x is string => !!x))
+  if (!L.size && !V.size && !P.size && !owners.size) return out
+  // EACH STATE READ ON ITS OWN, EVERY PAGE OF IT (lane MD2b, P2-3). One read of both states capped at 2,000 let a tenant's
+  // failed rows fill the cap and hide the queued renders that were about to play the withdrawn face. Keyset pages (by id) of
+  // CANCEL_READ_PAGE until a short page; a tenant past CANCEL_READ_MAX_PAGES pages of one state is reported, never read as done.
+  type Candidate = { id: string; agent_user_id: string | null; render_status: string; used_did_avatar: boolean | null; used_voiceover: boolean | null; input_props: unknown }
+  const CANCEL_READ_PAGE = 1000, CANCEL_READ_MAX_PAGES = 50
+  const rows: Candidate[] = []
+  for (const state of ["queued", "failed"] as const) {
+    let after: string | null = null
+    for (let page = 0; ; page++) {
+      if (page === CANCEL_READ_MAX_PAGES) { out.errors.push(`more than ${CANCEL_READ_PAGE * CANCEL_READ_MAX_PAGES} ${state} renders in this account — the rest were not read here (the render door still re-asks the face and the voice of each)`); break }
+      let q = svc.from("remotion_composition_renders")
+        .select("id, agent_user_id, render_status, used_did_avatar, used_voiceover, input_props").eq("brokerage_id", a.brokerageId).eq("render_status", state)
+      if (after) q = q.gt("id", after)
+      const { data, error } = await q.order("id", { ascending: true }).limit(CANCEL_READ_PAGE)
+      if (error) { out.errors.push(`the ${state} renders could not be read: ${error.message}`); return out }
+      const got = (data ?? []) as Candidate[]
+      rows.push(...got)
+      if (got.length < CANCEL_READ_PAGE) break
+      after = got[got.length - 1].id
+    }
+  }
+  const matched = rows.filter((r) => {
+    const s = stagedLikenessOf(r.input_props)
+    if (s.faceIds.some((f) => L.has(f)) || s.voiceIds.some((v) => V.has(v))) return true
+    if (!r.agent_user_id || !owners.has(r.agent_user_id)) return false
+    // A PHOTO is matched only on its OWNER's renders (lane MD2d, P2-1): a photo url is any string an agent writes onto their profile
+    // (app/api/agent/update-video-profile), so a colleague's url pasted there and then withdrawn cancelled the colleague's renders.
+    if (P.size && s.photoSource && P.has(bareMediaUrl(s.photoSource) ?? "")) return true
+    const showsFace = !!r.used_did_avatar || s.avatarTrack
+    if (a.allOfOwners) return showsFace || !!r.used_voiceover
+    if (a.everyFaceOfOwners && showsFace && s.faceIds.length === 0 && s.presenter?.mode !== "ai_stock") return true
+    if (s.faceIds.length > 0 || s.voiceIds.length > 0) return false
+    // An AI stock presenter's FACE is never the owner's (lane MD2b, P2-1) — the render door does not judge it on their face
+    // either. Its voiceover is still the narration the door's voice check asks, so a voice withdrawal still reaches it.
+    if (s.presenter?.mode === "ai_stock") return V.size > 0 && !!r.used_voiceover
+    return ((L.size > 0 || P.size > 0) && showsFace) || (V.size > 0 && (showsFace || !!r.used_voiceover))
+  })
+  if (!matched.length) return out
+  const when = new Date().toISOString()
+  const who = a.revokedByUserId ? `withdrawn by user ${a.revokedByUserId}` : "withdrawn"
+  // One counted write per state read (in chunks of CANCEL_WRITE_CHUNK ids, so the filter stays a URL PostgREST accepts), each
+  // pinned to that state — a row claimed or requeued in between matches nothing.
+  const CANCEL_WRITE_CHUNK = 200
+  for (const state of ["queued", "failed"] as const) {
+    const ids = matched.filter((r) => r.render_status === state).map((r) => r.id)
+    if (!ids.length) continue
+    let got = 0
+    for (let i = 0; i < ids.length; i += CANCEL_WRITE_CHUNK) {
+      const { data: moved, error: moveErr } = await svc.from("remotion_composition_renders")
+        .update({ render_status: "cancelled", error_message: `likeness_withdrawn: ${a.reason} (${who}, at ${when})`.slice(0, 500), completed_at: when })
+        .in("id", ids.slice(i, i + CANCEL_WRITE_CHUNK)).eq("brokerage_id", a.brokerageId).eq("render_status", state).select("id")
+      if (moveErr) { out.errors.push(`the ${state} renders were not cancelled: ${moveErr.message}`); continue }
+      const done = ((moved ?? []) as Array<{ id: string }>).map((r) => r.id)
+      out.cancelled.push(...done)
+      got += done.length
+    }
+    if (got !== ids.length) out.errors.push(`${ids.length} ${state} renders matched, ${got} cancelled (the rest moved in between, or their write was refused — the render door re-asks the face and the voice)`)
+  }
+  return out
+}
+
 interface RenderSweepOutcome {
   /** Rows this sweep moved, with why. */
   moved:   Array<{ id: string; reason: string }>
@@ -431,11 +522,33 @@ export async function requeueFailedRenders(svc: any, opts: { window?: number } =
     .order("created_at", { ascending: true })
     .limit(opts.window ?? 25)
   if (error) return { ...out, error: `failed-render read refused: ${error.message}` }
-  for (const f of (data ?? []) as Array<{
+  // HOLDS PAST THE ORDINARY BUDGET (wave 159 Dec 23, lane MD2c — the MD2 P2-2 residual). A row the render door HELD (its voice or
+  // face permission could not be read) has its own bound, MAX_GRANT_HOLD_ATTEMPTS (lib/remotion/render-decision.ts), so it is read
+  // in its own window — matched on the door's wording, so the spent ordinary failures never crowd the one above. A row at the
+  // bound is read once more, to have its "will be tried again" replaced by a NAMED failure that no longer matches.
+  const { data: held, error: heldErr } = await svc.from("remotion_composition_renders")
+    .select("id, composition_id, render_status, retry_count, input_props, error_message")
+    .eq("render_status", "failed")
+    .gte("retry_count", MAX_AUTO_REQUEUE_ATTEMPTS)
+    .lte("retry_count", MAX_GRANT_HOLD_ATTEMPTS)
+    .ilike("error_message", "%could not be checked%held and will be tried again%")
+    .order("created_at", { ascending: true })
+    .limit(opts.window ?? 25)
+  if (heldErr) out.error = `held-render read refused (the ordinary failed window above still ran): ${heldErr.message}`
+  for (const f of [...(data ?? []), ...(held ?? [])] as Array<{
     id: string; composition_id: string; render_status: string; retry_count: number | null
     input_props: Record<string, unknown> | null; error_message: string | null
   }>) {
     const decision = shouldAutoRequeueFailedRender(f, missingContentProps(f.composition_id, f.input_props ?? {}))
+    if (!decision.requeue && isGrantCheckHold(f.error_message) && (f.retry_count ?? 0) >= MAX_GRANT_HOLD_ATTEMPTS) {
+      // The hold's bound is spent: the row stays `failed`, now saying so by name (counted, pinned to the state it was judged in).
+      const { data: named, error: nameErr } = await svc.from("remotion_composition_renders")
+        .update({ error_message: grantHoldSpentMessage(f.error_message, f.retry_count ?? 0) })
+        .eq("id", f.id).eq("render_status", "failed").eq("retry_count", f.retry_count ?? 0)
+        .select("id")
+      out.skipped.push({ id: f.id, reason: nameErr ? `hold spent, but its named failure was refused: ${nameErr.message}` : !named || named.length === 0 ? "hold spent; already moved by another tick" : `${decision.reason}: named failure written` })
+      continue
+    }
     if (!decision.requeue) { out.skipped.push({ id: f.id, reason: decision.reason }); continue }
     // Guarded on 'failed' AND the retry_count it was judged on, so a row the Asset
     // Manager (or another tick) already claimed or requeued matches zero rows.
@@ -494,6 +607,7 @@ export async function claimQueuedRender(svc: any, renderId: string): Promise<{ d
     .update({ render_status: "rendering" })
     .eq("id", renderId)
     .eq("render_status", PICKABLE_RENDER_STATUS)
-    .select("id, brokerage_id, composition_id, agent_user_id, entity_type, entity_id, scope_type, scope_id, input_props")
+    // used_did_avatar / used_voiceover (lane MD2, P0-1): the render door's face check reads whether the row shows an avatar.
+    .select("id, brokerage_id, composition_id, agent_user_id, entity_type, entity_id, scope_type, scope_id, input_props, used_did_avatar, used_voiceover")
     .maybeSingle()
 }

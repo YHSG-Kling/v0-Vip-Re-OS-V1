@@ -2,32 +2,34 @@ import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import PersonaPropertiesDashboard from "@/app/components/portal/PersonaPropertiesDashboard"
 import { getPersonaConfig } from "@/lib/portal/persona-config"
-import { resolvePortalLayouts, portalShowsLayout } from "@/lib/kernel/portal"
+import { resolvePortalLayouts, portalShowsLayout, portalListingsInEscrow } from "@/lib/kernel/portal"
+import { savedHomeMarketState } from "@/lib/portal/saved-homes"
 import { getRecommendedProperties } from "@/app/actions/ai-client-portal"
 import { getBuyerPortalMatches } from "@/app/actions/buyer-portal-matches"
 import { CompareHomesCard } from "./CompareHomesCard"
 import { TopMatchesPanel } from "@/app/portal/[contactId]/components/TopMatchesPanel"
 import { buildPortalShowingFeed } from "@/lib/portal/portal-showing-feed"
+import { buyerCriteria } from "@/app/components/features/portal/portal-facts"
+import { resolveContactOwnerAgent } from "@/lib/identity/resolve-contact-owner"
+import { resolveBrandContext } from "@/lib/branding/resolve-brand-context"
+import { tenantMarkFrom } from "@/lib/platform/product-brand"
 
 export default async function PropertiesPage({ params }: { params: Promise<{ contactId: string }> }) {
   const { contactId } = await params
   const supabase = await createClient()
-
-  // Fetch contact with all details
   const { data: contact } = await supabase.from("contacts").select("*").eq("id", contactId).single()
 
   if (!contact) {
     redirect("/")
   }
-
-  // Get persona config for personalization
   const persona = contact.contact_persona || contact.persona || "first_time_buyer"
   const personaConfig = getPersonaConfig(persona)
 
-  // Fetch saved properties
+  // Fetch saved properties — with the listing's own live state for a saved TENANT listing (the `listings` embed, as the search
+  // page reads it: app/portal/[contactId]/search/page.tsx), so each card can say what the board says (lane XB, below).
   const { data: savedProperties } = await supabase
     .from("saved_properties")
-    .select("*")
+    .select("*, listings(status, deleted_at)")
     .eq("contact_id", contactId)
     .order("saved_at", { ascending: false })
 
@@ -42,10 +44,13 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
     .eq("contact_id", contactId)
     .order("created_at", { ascending: false })
 
-  // Fetch offers
+  // Fetch offers — THE BUYER'S OWN COLUMNS ONLY. WAVE 159 round Z (lane ZP, measured on the running app): this read was
+  // `select("*")`, and the whole row went to the browser in the page payload — the offer row also carries the SELLER's side
+  // (seller_net_estimate, seller_presentation_note, the seller's response documents), so the seller's figures reached the
+  // buyer's browser on every load. Rendered nowhere, but sent. The projection now names only what a buyer may see.
   const { data: offers } = await supabase
     .from("offers")
-    .select("*")
+    .select("id, listing_id, property_address, offer_price, offer_type, status, submitted_at, response_deadline, closing_date, created_at")
     .eq("contact_id", contactId)
     .order("created_at", { ascending: false })
 
@@ -217,6 +222,8 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
     ? await getRecommendedProperties({ contactId, limit: 6 }).catch(() => ({ success: false, properties: [] }))
     : { success: false, properties: [] }
   const recommendedProperties = recommendedResult.properties ?? []
+  // The persona's order and its ONE next step (lib/portal/persona-config.ts planPersonaRecommendations, wave 159 ZD3 P11).
+  const recommendationPlan = ("plan" in recommendedResult ? recommendedResult.plan : null) ?? null
 
   // Buyer's cached AI property matches (property_matches upserts). Resolved via
   // the unified property-facts resolver so external-MLS matches surface too.
@@ -233,36 +240,82 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
     ? (() => { try { return JSON.parse(contact.metadata || "{}") } catch { return {} } })()
     : contact.metadata || {}
 
+  // THE BUYER'S OWN CRITERIA (wave 159 round QZ, lane FQ3) — the budget and areas from their saved searches, else what was
+  // learned (portal-facts.ts buyerCriteria). The reviewer read a $758,000 home crowned "Best fit for you" under the page's
+  // own "$380,000 – $640,000" budget card. The compare card and the top matches get THIS object; the dashboard is handed the
+  // same two inputs and reads them through the same function, so the budget card, every fit badge and the Coming Soon row
+  // agree.
+  const criteria = buyerCriteria({ smartSearches: buyerSmartSearches, inferredPrefs: buyerInferredPrefs })
+
+  // WAVE 159 · ROUND QZ · LANE XB — WHAT THE BOARD SAYS ABOUT EACH HOME. 157 Tidewater Drive and 231 Old Ferry Road were offered
+  // with "Request a showing", nothing on their cards saying otherwise, while the title and lender portals showed them under
+  // contract. A listing's row lags its deal when the deal came through the compliance gate (lib/kernel/portal.ts
+  // portalListingsInEscrow), so each saved TENANT listing — and each coming-soon listing — is judged by its row AND by whether a
+  // deal is in escrow on it. The read returns listing ids only (never a deal, party, price or date: CLAUDE.md §5), gated by the
+  // contact's own access; a refused read leaves every card on its listing's own status.
+  const escrow = showsBuyer
+    ? await portalListingsInEscrow(supabase, contactId, [...(savedProperties ?? []).map((r: any) => r.listing_id), ...(comingSoonAlertResults ?? []).map((l: any) => l.id)])
+    : { ids: new Set<string>(), unavailable: false }
+  const savedHomes = (savedProperties ?? []).map((row: any) => ({ ...row, market: savedHomeMarketState(row, escrow.ids) }))
+  const comingSoonHomes = (comingSoonAlertResults ?? []).map((l: any) => ({ ...l, under_contract: escrow.ids.has(l.id) }))
+
+  // THE TENANT'S MARK for a home with no photo (a titled cover — HomeCover.tsx): the one brand cascade, called with the
+  // same arguments the portal layout uses (the contact's OWN brokerage, read through the session above; the contact's own
+  // agent for a multi-office tenant). A brand read that fails leaves the cover in the neutral color with no mark — never
+  // another tenant's.
+  const ownerAgent = contact.agent_id ? await resolveContactOwnerAgent(supabase, contact.agent_id).catch(() => null) : null
+  const brand = contact.brokerage_id
+    ? tenantMarkFrom(await resolveBrandContext({ brokerageId: contact.brokerage_id as string, agentUserId: ownerAgent?.user_id ?? null }).catch(() => null))
+    : null
+
   return (
     <>
-      {topMatches.length > 0 && (
-        <div className="max-w-6xl mx-auto px-4 pt-6">
-          <TopMatchesPanel contactId={contactId} matches={topMatches} />
-        </div>
-      )}
-      {showsBuyer && (savedProperties?.length ?? 0) >= 2 && (
-        <div className="max-w-6xl mx-auto px-4 pt-6">
-          <CompareHomesCard contactId={contactId} savedHomes={(savedProperties || []) as any} />
-        </div>
-      )}
+      {/* WAVE 159 round QZ (lane FE, measured on the running app): the Properties page had no heading of its own — it opened
+          on "Your top matches" and its only h1-sized title, "Property Search", sat three cards down. Every other portal page
+          names itself (My Tours, Your Offers, Home Search); this one now does too, and the dashboard's title is an h2.
+          Lane FQ3: no second container. The page already sits in the portal layout's <main className="container mx-auto
+          px-4">; a max-w-6xl wrapper inside it put the heading and the compare card 64 px right of the header and the
+          dashboard at 1440 (three left edges). Everything below now shares the layout's one edge and one gap. */}
+      <div className="space-y-6">
+      <header data-portal-page-heading="">
+        <h1 className="text-3xl font-bold">Properties</h1>
+        <p className="text-muted-foreground mt-1">Homes picked for you, the homes you saved, and your showings in one place.</p>
+      </header>
+      {topMatches.length > 0 && <TopMatchesPanel contactId={contactId} matches={topMatches} criteria={criteria} brand={brand} />}
+      {/* Compare your finalists — handed to the dashboard, which draws it UNDER the matched homes it compares (wave 159 round QZ,
+          lane XB — F09: it sat above them, and its button out-weighed every card's own action). */}
       <PersonaPropertiesDashboard
         contact={contact}
       customFields={customFields}
       persona={persona}
-      personaConfig={personaConfig}
-      savedProperties={savedProperties || []}
+      // WAVE 159 round Z (lane ZP, measured on the running app): the WHOLE PersonaConfig used to cross here, and it 500ed this
+      // page for every buyer — it carries LucideIcon components (icon, quickActions, tabs…), and a component cannot be passed
+      // into a "use client" component ("Functions cannot be passed directly to Client Components … render: function House").
+      // Only plain strings cross now. The dashboard reads propertySearchTitle / propertySearchDescription, keys PersonaConfig
+      // has never had, so its header shows its own "Property Search" default either way (listed for the integrator).
+      personaConfig={{ id: personaConfig.id, label: personaConfig.label, title: personaConfig.title }}
+      savedProperties={savedHomes}
       showings={showings}
       offers={offers || []}
       propertyAlerts={propertyAlerts || []}
       propertyInterests={propertyInterests || []}
       contactId={contactId}
-      comingSoonListings={comingSoonAlertResults || []}
+      comingSoonListings={comingSoonHomes}
       recommendedProperties={recommendedProperties}
+      recommendationPlan={recommendationPlan}
       portalView={portalLayouts.primary}
       buyerSmartSearches={buyerSmartSearches}
       buyerInferredPrefs={buyerInferredPrefs}
       sellerListing={sellerListing}
+      brand={brand}
+      agentFirstName={ownerAgent?.full_name?.trim().split(/\s+/)[0] || null}
+      // compareSlot is keyed (pass 12 rescore): the element crosses into the dashboard's tab panel (a Radix Primitive.div), where
+      // React read it as a list child and warned "Each child in a list should have a unique key … passed a child from PropertiesPage".
+      compareSlot={showsBuyer && (savedProperties?.length ?? 0) >= 2
+        ? <CompareHomesCard key="compare-homes" contactId={contactId} savedHomes={savedHomes as any} criteria={criteria} />
+        : null}
       />
+      </div>
     </>
   )
 }

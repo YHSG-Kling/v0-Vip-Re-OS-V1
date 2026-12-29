@@ -290,7 +290,7 @@ async function dispatchAITool(
       // has always researched `undefined`, spent real tokens doing it, and
       // returned a confident analysis of nothing. The three real fields are
       // joined into the place description the prompt asks for; `address` is
-      // still honoured for any caller that has one.
+      // still honored for any caller that has one.
       const place =
         field(params.address) ??
         [field(params.neighborhood), field(params.city), field(params.state)].filter(Boolean).join(", ")
@@ -1604,7 +1604,7 @@ async function analyzeTeamPerformance(
     // about nothing, and it books zero because nothing was spent.
     return {
       output:
-        "No team performance rows are recorded for your brokerage yet, so there is nothing to analyse. Team roll-ups are written by the nightly team P&L job once a team has closed commissions.",
+        "No team performance rows are recorded for your brokerage yet, so there is nothing to analyze. Team roll-ups are written by the nightly team P&L job once a team has closed commissions.",
       tokens: { measured: false, reason: "no_model_call", detail: "empty team roll-up — nothing sent to a model" },
     }
   }

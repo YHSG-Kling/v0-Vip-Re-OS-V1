@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 
@@ -17,7 +17,7 @@ import { getAgentContext } from "@/lib/identity/get-agent-context"
 async function requireVendorCaller(): Promise<
   { ok: true; userId: string; brokerageId: string } | { ok: false; error: string }
 > {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Unauthorized" }
   if (!ctx.brokerageId) return { ok: false, error: "No brokerage on this account" }
   return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId }
@@ -89,6 +89,7 @@ import { handleError } from "@/lib/errors"
 import { modelAuthoredToVendorVerdict } from "@/lib/vendors/appraiser-independence"
 import { benchCategoryFilter, type VendorCategory } from "@/lib/kernel/vendor-categories"
 import { z } from "zod"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("ai_vendor_management")
@@ -163,9 +164,10 @@ export async function getVendorRecommendations(params: {
     // over-matched — `%lender%` also returns every `refinance_lender`, which is
     // a separate member of the CHECK on purpose. Verified live against the
     // 39-value vocabulary. See benchCategoryFilter's header.
-    const { data: vendors, error: benchErr } = await supabase
+    // TOMBSTONE: vendors.rating is no longer read here — survivor: withReviewRatings (lib/kernel/vendor-rating-governance.ts), the vendor_ratings review rollup.
+    const { data: benchRows, error: benchErr } = await supabase
       .from("vendors")
-      .select("id, name, category, email, phone, website, rating, notes, brokerage_id")
+      .select("id, name, category, email, phone, website, notes, brokerage_id")
       .eq("category", filter.category)
       // The row already carried brokerage_id and it was selected but never used
       // to filter — so this returned every brokerage's vendor contact list.
@@ -182,7 +184,9 @@ export async function getVendorRecommendations(params: {
     if (benchErr) {
       return { success: false, error: "Could not read your vendor bench." }
     }
-    if (!vendors || vendors.length === 0) {
+    const { withReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+    const vendors = await withReviewRatings(supabase, auth.brokerageId, benchRows)
+    if (vendors.length === 0) {
       return {
         success: false,
         error: `No ${filter.category} is on your brokerage's vendor bench yet — add one before asking for a recommendation.`,
@@ -227,7 +231,7 @@ export async function getVendorRecommendations(params: {
     if (params.propertyId && isValidUUID(params.propertyId)) {
       const { data } = await supabase
         .from("listings")
-        .select("*")
+        .select(LISTING_PUBLIC_COLUMNS)
         .eq("id", params.propertyId)
         .single()
       propertyData = data
@@ -283,7 +287,7 @@ ${JSON.stringify(vendors?.map(v => ({
   id: v.id,
   name: v.name,
   category: v.category,
-  rating: v.rating,
+  rating: v.rating ?? "not yet rated",
   phone: v.phone,
   email: v.email,
 })) || [], null, 2)}
@@ -352,7 +356,7 @@ export async function analyzeVendorPerformance(params: {
     // agent has no history" instead of as a refusal.
     let query = supabase
       .from("vendor_bookings")
-      .select("id, vendor_id, service_type, status, agent_rating, client_rating, cost, completed_at, vendors:vendor_id(name, category, rating)")
+      .select("id, vendor_id, service_type, status, agent_rating, client_rating, cost, completed_at, vendors:vendor_id(name, category)") // TOMBSTONE: the embed's vendors.rating was dropped — the rollup (withReviewRatings, lib/kernel/vendor-rating-governance.ts) is the one vendor star
       .eq("booked_by", auth.userId)
       .eq("brokerage_id", auth.brokerageId)
 

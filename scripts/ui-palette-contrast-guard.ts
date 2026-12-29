@@ -396,6 +396,47 @@ async function main() {
   console.log(`    T4 published: ${darkActivators} dark-mode activators in app/**/*.tsx; ${darkVariants} \`dark:\` variants (inert while 0 activators)`)
   check("T4 the dark-mode census ran over the app (its count is published, not assumed)", appTsx.length > 500)
   if (darkActivators === 0) console.log("    T4 dark mode is UNREACHABLE at HEAD — the live palette is the light one; T2 holds the dark tokens anyway")
+  // T5–T7 · WAVE 159 round Z (lane ZC): the contract colours are PRIMITIVES of this one palette, never a second one. The
+  // shadcn aliases point at them (T7), the primitives are the contract's exact hex (T5), and every pair the Command Center
+  // paints with them is measured here like any other (T6). A pair the contract prohibits as text is held as a control.
+  const VIP_CONTRACT: Record<string, string> = { midnight: "#10263a", marine: "#163b50", blue: "#267c96", porcelain: "#f8f7f2", sand: "#ede8dd", champagne: "#c7a66b", ink: "#192b38", success: "#237a66", caution: "#a5662d" }
+  const rootTokens = readTokenBlock(css, ":root")
+  const vipOff = Object.entries(VIP_CONTRACT).filter(([k, hex]) => (rootTokens.get(`vip-${k}`) ?? "").toLowerCase() !== hex || !new RegExp(`--color-vip-${k}:\\s*var\\(--vip-${k}\\)`).test(css))
+  check("T5 the nine contract colours are :root primitives at their exact hex, themed as --color-vip-* (one palette), and the display serif is --font-display",
+    vipOff.length === 0 && /--font-display:\s*var\(--font-newsreader\)/.test(css), vipOff.map(([k]) => `vip-${k}=${rootTokens.get(`vip-${k}`) ?? "absent"}`).join(", "))
+  const VIP_PAIRS: Pair[] = [
+    { fg: "vip-champagne", bg: "vip-midnight", min: AA_TEXT, why: "champagne eyebrow on the midnight hero" },
+    { fg: "vip-champagne", bg: "vip-marine", min: AA_TEXT, why: "champagne on a marine panel" },
+    { fg: "vip-ink", bg: "vip-champagne", min: AA_TEXT, why: "ink label on a champagne chip" },
+    { fg: "vip-porcelain", bg: "vip-midnight", min: AA_TEXT, why: "porcelain headline on the hero" },
+    { fg: "vip-porcelain", bg: "vip-midnight", min: AA_TEXT, fgAlpha: 0.85, why: "porcelain/85 body copy on the hero" },
+    { fg: "vip-sand", bg: "vip-midnight", min: AA_TEXT, why: "sand on midnight" },
+    { fg: "vip-ink", bg: "vip-porcelain", min: AA_TEXT, why: "ink on the porcelain canvas" },
+    { fg: "vip-ink", bg: "vip-sand", min: AA_TEXT, why: "ink on a sand chip (the decision-status and rejected chips)" },
+    { fg: "brand-cyan", bg: "vip-porcelain", min: AA_TEXT, why: "manager name (small caps) on the canvas" },
+    { fg: "brand-cyan", bg: "white", min: AA_TEXT, why: "manager name on a card" },
+    { fg: "white", bg: "vip-blue", min: AA_TEXT, why: "white on the blue accent" },
+    { fg: "white", bg: "vip-caution", min: AA_TEXT, why: "'Due soon' / 'Not sent' pill" },
+    { fg: "white", bg: "vip-success", min: AA_TEXT, why: "'Approved' verdict chip" },
+    { fg: "white", bg: "vip-marine", min: AA_TEXT, why: "primary button on marine" },
+    { fg: "muted-foreground", bg: "vip-porcelain", min: AA_TEXT, why: "helper text on the canvas" },
+    { fg: "vip-success", bg: "vip-porcelain", min: AA_TEXT, why: "success text on the canvas" },
+  ]
+  const vip = measureTokens(css, ":root", VIP_PAIRS)
+  for (const r of vip) console.log(`    vip   · ${r.detail}`)
+  const vipBad = vip.filter((r) => r.ratio == null || r.ratio < r.pair.min)
+  // Positive control: the two pairs the contract PROHIBITS as text must still read as failing, or T6 is blind.
+  const vipCtl = measureTokens(css, ":root", [{ fg: "vip-champagne", bg: "vip-porcelain", min: AA_TEXT, why: "control: prohibited as text" }, { fg: "vip-blue", bg: "vip-porcelain", min: AA_TEXT, why: "control: why brand-cyan takes the darker step" }])
+  check(`T6 every contract pair the Command Center paints meets WCAG 2.2 AA — ${vip.length} pairs (control: champagne on porcelain and the raw blue on porcelain both FAIL, ${vipCtl.map((r) => r.ratio?.toFixed(2)).join(" / ")})`,
+    vip.length === VIP_PAIRS.length && vipBad.length === 0 && vipCtl.every((r) => r.ratio != null && r.ratio < AA_TEXT), vipBad.map((r) => r.detail).join("; "))
+  const same = (a: string, b: string) => { const x = rootTokens.get(a) ? parseColor(rootTokens.get(a)!) : null, y = rootTokens.get(b) ? parseColor(rootTokens.get(b)!) : null; return !!x && !!y && Math.max(Math.abs(x.r - y.r), Math.abs(x.g - y.g), Math.abs(x.b - y.b)) <= 1 }
+  const hueSat = (c: RGB) => { const r = c.r / 255, g = c.g / 255, b = c.b / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2; const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1)); const h = d === 0 ? 0 : mx === r ? 60 * (((g - b) / d) % 6) : mx === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4); return { h: (h + 360) % 360, s: s * 100 } }
+  const ALIASES: Array<[string, string]> = [["foreground", "vip-ink"], ["card-foreground", "vip-ink"], ["popover-foreground", "vip-ink"], ["primary", "vip-marine"], ["sidebar-primary", "vip-marine"], ["sidebar", "vip-midnight"], ["brand-navy", "vip-midnight"], ["canvas", "vip-porcelain"], ["success", "vip-success"]]
+  const aliasOff = ALIASES.filter(([a, p]) => !same(a, p))
+  const cyan = rootTokens.get("brand-cyan") ? parseColor(rootTokens.get("brand-cyan")!) : null, blue = rootTokens.get("vip-blue") ? parseColor(rootTokens.get("vip-blue")!) : null
+  const cyanOk = !!cyan && !!blue && Math.abs(hueSat(cyan).h - hueSat(blue).h) <= 1 && Math.abs(hueSat(cyan).s - hueSat(blue).s) <= 1.5
+  check(`T7 the aliases ARE the contract colours (${ALIASES.length} aliases; brand-cyan is vip-blue's hue darkened for text) — one palette, not two (control: foreground is not marine)`,
+    aliasOff.length === 0 && cyanOk && !same("foreground", "vip-marine"), aliasOff.map(([a, p]) => `${a}≠${p}`).join(", ") + (cyanOk ? "" : " brand-cyan off vip-blue's hue"))
 
   // ── P · primitives ──────────────────────────────────────────────────────────
   console.log("\n[P · every focusable primitive shows focus]")

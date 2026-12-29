@@ -147,6 +147,33 @@ export default async function BrokerageDashboard({
     )
   }
 
+  // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. A team lead — or one office's broker in a multi-office tenant —
+  // passed the roster gate and was handed the BROKER brief (every office's critical deals by address, other agents' expiring
+  // licenses by name) and the tenant-wide portfolio read, both built on the service client. The ONE list scope
+  // (lib/auth/agent-work-oversight.ts) is resolved before either is built: a tenant-wide seat (and platform staff) gets them;
+  // a team lead gets the team-lead brief instead; any other narrower seat gets neither. Unreadable → refused visibly.
+  let wholeTenantReach = isPlatform
+  let leadsTeams = false
+  if (!isPlatform) {
+    const { createServiceClient: reachClient } = await import("@/lib/supabase/service")
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(reachClient(), { userId: caller.userId, brokerageId, userType: caller.userType })
+    if (!listed.ok) {
+      return (
+        <div className="container mx-auto p-6">
+          <Card>
+            <CardContent className="p-8 text-center">
+              <AlertTriangle className="h-12 w-12 mx-auto mb-4 text-red-700" />
+              <p className="text-red-700">{listed.error}</p>
+            </CardContent>
+          </Card>
+        </div>
+      )
+    }
+    wholeTenantReach = listed.scope.kind === "tenant"
+    leadsTeams = listed.scope.kind === "teams"
+  }
+
   // Fetch all data in parallel
   const [
     dashboard,
@@ -396,7 +423,8 @@ export default async function BrokerageDashboard({
   try {
     const { createServiceClient } = await import("@/lib/supabase/service")
     const { loadPortfolioIntelligence } = await import("@/lib/intelligence/portfolio-intelligence")
-    if (brokerageId) portfolioRead = await loadPortfolioIntelligence(createServiceClient(), brokerageId)
+    // The tenant-wide territory read — for a seat whose reach is the whole tenant (wave 159, 159A4).
+    if (brokerageId && wholeTenantReach) portfolioRead = await loadPortfolioIntelligence(createServiceClient(), brokerageId)
   } catch { /* best-effort — the dashboard stands without it */ }
 
   // Build risk signals
@@ -563,11 +591,13 @@ export default async function BrokerageDashboard({
 
   // Generate today's AI brief for the broker — synthesizes critical deals,
   // license expirations, compliance flags, unassigned leads into 3 priorities
-  const brokerBrief = await generateUserTypeBrief({
-    userType: "broker",
-    userId: user.id,
-    brokerageId,
-  })
+  // Built only for the reach that may read it (wave 159, 159A4): the whole tenant → the broker brief; a team lead → the
+  // team-lead brief (the dispatcher's own team-lead branch); any narrower seat → none, said on the page.
+  const brokerBrief = wholeTenantReach
+    ? await generateUserTypeBrief({ userType: "broker", userId: user.id, brokerageId })
+    : leadsTeams
+      ? await generateUserTypeBrief({ userType: "agent", userId: user.id, brokerageId })
+      : null
 
   return (
     <div className="container mx-auto p-6 space-y-6">
@@ -598,7 +628,15 @@ export default async function BrokerageDashboard({
       <TenantReadinessCard />
 
       {/* Today's Focus — AI Brief synthesizing what matters today */}
-      <TodaysFocusCard brief={brokerBrief} />
+      {brokerBrief ? (
+        <TodaysFocusCard brief={brokerBrief} />
+      ) : (
+        <Card>
+          <CardContent className="p-6 text-sm text-muted-foreground">
+            Today&apos;s focus covers the whole brokerage, so it is shown to the seats that oversee every office.
+          </CardContent>
+        </Card>
+      )}
 
       {/* Command Strip */}
       <BrokerCommandStrip
@@ -607,7 +645,8 @@ export default async function BrokerageDashboard({
           criticalDeals: dealHealthSummary.critical,
           fatigueAlerts: fatigueAlerts.length,
           pendingPayouts: pendingCommissions || 0,
-          recruitingROI: recruitingROI ? recruitingROI.avgROI : (recruitingFigureWords(recruitingROIFigure) ?? "Unknown — could not be read"),
+          // WAVE 157 (157R.2, D09): omitted (null) for a seat that may not read the books — never a zero, never "not shown" words.
+          recruitingROI: recruitingROI ? recruitingROI.avgROI : recruitingROIFigure.state === "not_permitted" ? null : (recruitingFigureWords(recruitingROIFigure) ?? "Unknown — could not be read"),
         }}
       />
 
@@ -649,6 +688,13 @@ export default async function BrokerageDashboard({
                           {brokerageStats.gciChange > 0 ? "+" : ""}
                           {brokerageStats.gciChange}% vs last month
                         </p>
+                      )}
+                      {/* X2-13 (lane 159X2): the total is recorded commissions only — say what is not in it (the ONE sentence). */}
+                      {brokerageStats.closedWithoutCommissionNote && (
+                        <p className="text-xs text-amber-700 mt-0.5">{brokerageStats.closedWithoutCommissionNote}</p>
+                      )}
+                      {brokerageStats.degraded.includes("closedWithoutCommission") && (
+                        <p className="text-xs text-red-700 mt-0.5">Could not check this month&apos;s closed deals for missing commissions.</p>
                       )}
                     </>
                   )}
@@ -932,7 +978,7 @@ export default async function BrokerageDashboard({
             breakEvenAnalysis={breakEvenAnalysis as any}
             costBreakdown={costBreakdown}
           />
-          </>) : (
+          </>) : recruitingMoneyFigure?.state === "not_permitted" ? null /* WAVE 157 (157R.2, D09): a seat that may not read the books sees NO recruiting money card — omitted, not a locked card */ : (
             <Card>
               <CardHeader className="pb-2"><CardTitle className="text-sm font-semibold">Recruiting ROI — {recruitingMoneyFigure ? recruitingFigureWords(recruitingMoneyFigure) : "Unknown — could not be read"}</CardTitle></CardHeader>
               <CardContent className="pt-0"><p className="text-sm text-muted-foreground">{recruitingMoneyFigure && "reason" in recruitingMoneyFigure ? recruitingMoneyFigure.reason : ""}</p></CardContent>

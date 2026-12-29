@@ -468,7 +468,19 @@ function ok(label: string, cond: boolean, detail?: string) {
 //   (`data` is the tenant-scoped transaction read), `!row` → "That article was
 //   not found" (`row` is the knowledge row being re-embedded).
 //   = 70, measured, not chosen.
-const BASELINE = 70
+//
+// 2026-12-27, wave 159 round QZ pass 11 (lane YM) — 70 → 67, DOWNWARD.
+//
+//   71  measured at the round's base (5429aa67), which turned this guard red. The
+//       new hits were app/vendor/documents/w9-card.tsx:198 (`!file` → "Attach the
+//       certificate (PDF or scan)") and :206 (`!base64` → "Could not read the
+//       file"), the certificate card lane YG added in 273040ca4 — copies of the
+//       W-9 card's own :57 and :65, which were already inside the 70.
+//   -4  all four fixed in the CODE, not the guard: the read's binding is named
+//       fileContent (it holds the file's content, base64-encoded), and the attach
+//       message names the file it tested for.
+//   = 67, measured, not chosen.
+const BASELINE = 67
 
 console.log("\n═══ 1. No NEW guard blames something it did not test ═══")
 const hits = findMismatches()

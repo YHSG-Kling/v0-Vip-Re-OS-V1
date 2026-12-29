@@ -228,7 +228,7 @@ export function SellerDecisionReadinessCard({ listingId }: Props) {
       oldest_comparable_months: cma.checks.recencyThreshold ? 6 : 999,
       max_radius_miles: cma.checks.radiusCoverage ? 2 : 999,
       quality_score: cma.qualityScore,
-      approved_by_role: "agent",
+      // approved_by_role is stamped from the session seat by the action (round Y review C5) — never claimed by the client.
       metadata: { violations: cma.violations, warnings: cma.warnings, source: "seller_decision_readiness_card" },
     })
     setApproving(false)

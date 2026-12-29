@@ -84,7 +84,11 @@ export interface AssistantFaceOption { key: string; imageUrl: string }
  *  (the marker lib/did routes to /expressives). The documented public stock
  *  id ships as the starter; a custom field accepts any expressive id the
  *  tenant licenses. NEVER used for client-facing video (the licensed human
- *  fronts clients — the finish-spec rule stands). */
+ *  fronts clients — the finish-spec rule stands). The one other reader is the
+ *  Video Studio's AI presenter (wave 159 round QZ, owner: "most videos will be
+ *  done using ai with stock faces and voices or twin avatar") — BROADCAST
+ *  marketing only, never a video addressed to a contact, and always labeled
+ *  as an AI presenter (lib/video/video-staging.ts resolveStudioPresenters). */
 export const ASSISTANT_EXPRESSIVE_AVATARS: Array<{ avatarId: string; label: string; style: string }> = [
   { avatarId: "public_amber_casual@avt_PfMblk", label: "Amber", style: "Casual, warm — the approachable concierge on camera" },
 ]

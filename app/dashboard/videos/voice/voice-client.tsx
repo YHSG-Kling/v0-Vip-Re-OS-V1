@@ -32,6 +32,9 @@ import {
 import { VOICE_CLONE_SAMPLE_PHRASES } from "@/app/actions/video-voice.constants"
 import type { SamplePhrase, SampleManifest } from "@/app/actions/video-voice.types"
 import { paidDoorRefusalMessage } from "@/lib/vendor-governance/budget-eval"
+// The consent wording arrives as a prop from the server page (lib/did/contract.ts reads a server secret; a client never imports it).
+import type { VoiceConsentWording } from "@/lib/did/contract"
+import { confirmMyVoiceConsent } from "@/app/actions/twin-studio"
 
 // ─── PROPS ───────────────────────────────────────────────────────────────────
 
@@ -41,6 +44,8 @@ interface VoiceCloneClientProps {
   userId: string
   initialProfiles: any[]
   videoConfigured: boolean
+  /** The ONE consent wording (lib/did/contract.ts VOICE_CONSENT_WORDING), handed down from the server page. */
+  consentWording: VoiceConsentWording
 }
 
 // ─── STEP INDICATOR ──────────────────────────────────────────────────────────
@@ -149,6 +154,7 @@ export function VoiceCloneClient({
   userId,
   initialProfiles,
   videoConfigured,
+  consentWording: VOICE_CONSENT_WORDING,
 }: VoiceCloneClientProps) {
   const router = useRouter()
   const [step, setStep] = useState<WizardStep>("intro")
@@ -260,8 +266,16 @@ export function VoiceCloneClient({
   }
 
   /** All phrases captured → open the training job → clone at ElevenLabs. */
+  // VOICE CONSENT AT ENROLLMENT (wave 157, 157G — m1125): ticked before the clone is made; the wording VERSION shown
+  // travels with the request so the record says which text was agreed to. The wording is counsel's (pending label shown).
+  const [voiceConsented, setVoiceConsented] = useState(false)
+  async function confirmConsentFor(voiceId: string) {
+    const res = await confirmMyVoiceConsent({ voiceId, version: VOICE_CONSENT_WORDING.version })
+    setVoiceStatus(res.ok ? "success" : "error")
+    setVoiceMessage(res.ok ? "Voice consent recorded — this voice can be used in your videos and live agent." : (res.error ?? "Couldn't record consent"))
+  }
   async function handleCreateClone() {
-    if (!captureProfileId || !allRecorded) return
+    if (!captureProfileId || !allRecorded || !voiceConsented) return
     setIsCloning(true)
     setVoiceStatus("idle")
     setVoiceMessage(null)
@@ -283,6 +297,7 @@ export function VoiceCloneClient({
           sample_audio_urls: sampleUrls,
           profile_id: captureProfileId,
           training_id: job.id,
+          voice_consent: { version: VOICE_CONSENT_WORDING.version, confirmed: true },
         }),
       })
       const data = await res.json()
@@ -292,7 +307,9 @@ export function VoiceCloneClient({
         // other refusal, so the message points at the actual cause instead of
         // a generic retry.
         // budgetExceeded (this month's vendor budget is spent — the route's own reason) / capExceeded / the route's error.
-        throw new Error(paidDoorRefusalMessage({ budgetExceeded: data.budgetExceeded, capExceeded: data.capExceeded, error: data.error }, "Voice cloning failed — please try again.", "the voice"))
+        throw new Error(data.consentRequired
+          ? "The voice consent wording has changed since this page loaded. Reload the page, read it and tick the box again — no voice was cloned."
+          : paidDoorRefusalMessage({ budgetExceeded: data.budgetExceeded, capExceeded: data.capExceeded, error: data.error }, "Voice cloning failed — please try again.", "the voice"))
       }
 
       // First clone becomes the default so video generation can pick it up
@@ -305,7 +322,10 @@ export function VoiceCloneClient({
       }
 
       setVoiceStatus("success")
-      setVoiceMessage("Your voice has been cloned and is ready to use in videos.")
+      // The route answers whether the consent was RECORDED; a clone without it cannot speak until it is confirmed below.
+      setVoiceMessage(data.voice_consent === "recorded"
+        ? "Your voice has been cloned and is ready to use in videos."
+        : "Your voice has been cloned, but your consent could not be saved, so it cannot be used yet. Use “Confirm voice consent” on this voice below.")
       setVoiceDone(true)
       await refreshProfiles()
     } catch (err: any) {
@@ -471,6 +491,11 @@ export function VoiceCloneClient({
                             <p className="text-xs text-destructive mt-1">Last attempt failed: {failure}</p>
                           )}
                         </div>
+                        {profile.training_status === "ready" && profile.elevenlabs_voice_id && (
+                          <Button size="sm" variant="outline" title={`Consent wording ${VOICE_CONSENT_WORDING.version}: ${VOICE_CONSENT_WORDING.approval}`} onClick={() => confirmConsentFor(profile.elevenlabs_voice_id)}>
+                            Confirm voice consent
+                          </Button>
+                        )}
                         {resumePhrases(profile) && (
                           <Button size="sm" variant="outline" onClick={() => resumeCapture(profile)}>
                             Resume
@@ -621,12 +646,21 @@ export function VoiceCloneClient({
                 </Alert>
               )}
 
+              {!voiceDone && (
+                <label className="flex items-start gap-2 text-xs">
+                  <input type="checkbox" className="mt-0.5" checked={voiceConsented} onChange={(e) => setVoiceConsented(e.target.checked)} />
+                  <span>
+                    {VOICE_CONSENT_WORDING.attestation}{" "}
+                    <span className="italic text-muted-foreground">(Consent wording {VOICE_CONSENT_WORDING.version}: {VOICE_CONSENT_WORDING.approval})</span>
+                  </span>
+                </label>
+              )}
               <div className="flex gap-3">
                 <Button variant="outline" onClick={() => setStep("intro")}>Back</Button>
                 {!voiceDone ? (
                   <Button
                     className="flex-1"
-                    disabled={!allRecorded || isCloning || busyPhrase || !videoConfigured}
+                    disabled={!allRecorded || isCloning || busyPhrase || !videoConfigured || !voiceConsented}
                     onClick={handleCreateClone}
                   >
                     {isCloning ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}

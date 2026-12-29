@@ -30,6 +30,68 @@ interface PortalAIAssistantProps {
    *  it open — "why am I suddenly looking at text chat". Cleared on the
    *  visitor's next send so it never lingers into an unrelated conversation. */
   fallbackNotice?: string | null
+  /** Below sm the CLOSED launcher lives in the portal header (PortalAssistantHeaderButton, PortalChatLauncher.tsx), not over the
+   *  page (wave 159 round QZ, lane SC1 — the review, buyer Properties at 360: the floating button covered "84/100", the fit score
+   *  in "Compare your finalists", on the first screen). Set only by a caller that renders that header button, so a phone is never
+   *  left without a way in. From sm up the floating button is unchanged. */
+  dockedBelowSm?: boolean
+  /** Told the unread count (below) each time it changes, so the caller can keep its own floating button (the "Live" button,
+   *  PortalChatLauncher.tsx) clear of the labelled reply button, which then shows at every width. */
+  onUnreadChange?: (count: number) => void
+}
+
+/** The window event the header button sends to open this assistant (one name, both sides read it here). */
+export const PORTAL_ASSISTANT_OPEN_EVENT = 'portal-assistant:open'
+
+/**
+ * THE words for the launcher's count (wave 159 round QZ, lane AB). The count is the assistant's replies that finished while its
+ * panel was out of view (closed or minimized) and that the person has not seen since — the only thing this launcher counts,
+ * and the thing it opens. It is never the agent's Messages, showing feedback or a notification. Nothing unread → null: no badge.
+ * The launcher used to draw a red "1" whenever it had not been opened yet on this page, which counted nothing — on the seller's
+ * home it sat beside "Nothing new yet in showing feedback or messages". Callers: AssistantClosedButton and the minimized bar below,
+ * and PortalChatLauncher (whether the labelled button is drawn).
+ */
+export function assistantUnreadLabel(count: number): { badge: string; words: string; full: string; short: string } | null {
+  if (!Number.isFinite(count) || count < 1) return null
+  const n = Math.floor(count)
+  const replies = n === 1 ? 'new reply' : 'new replies'
+  const words = `${replies} from your AI assistant`
+  return { badge: n > 9 ? '9+' : String(n), words, full: `${n} ${words}`, short: `${n} ${replies}` }
+}
+
+/**
+ * The CLOSED launcher. With nothing unread it is the round chat button and carries no badge (below sm, when the header holds
+ * the assistant's door, it is not drawn at all). With an unread reply it says so in words beside its count — "1 new reply from
+ * your AI assistant" — at every width, so a person can tell what the number is and opens it right here. Whether it is labelled is
+ * assistantUnreadLabel's one rule, which PortalChatLauncher also reads to keep its Live button clear of the labelled button.
+ */
+function AssistantClosedButton({ unread, dockedBelowSm, onOpen }: { unread: number; dockedBelowSm: boolean; onOpen: () => void }) {
+  const label = assistantUnreadLabel(unread)
+  if (!label) {
+    return (
+      <button
+        onClick={onOpen}
+        className={`relative w-14 h-14 rounded-full bg-foreground text-background shadow-lg hover:bg-foreground/90 active:scale-95 transition-all items-center justify-center ${dockedBelowSm ? 'hidden sm:flex' : 'flex'}`}
+        aria-label="Open AI assistant"
+      >
+        <MessageSquare className="h-6 w-6" />
+      </button>
+    )
+  }
+  return (
+    <button
+      onClick={onOpen}
+      className="flex min-h-14 max-w-[calc(100vw-3rem)] items-center gap-2 rounded-full bg-foreground py-2 pl-4 pr-5 text-left text-background shadow-lg hover:bg-foreground/90 active:scale-95 transition-all"
+      aria-label={`Open AI assistant — ${label.full}`}
+      data-assistant-unread={label.badge}
+    >
+      <MessageSquare className="h-6 w-6 shrink-0" aria-hidden="true" />
+      <span aria-hidden="true" className="min-w-[20px] h-5 shrink-0 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold flex items-center justify-center px-1">
+        {label.badge}
+      </span>
+      <span aria-hidden="true" className="text-sm font-medium leading-tight">{label.words}</span>
+    </button>
+  )
 }
 
 // ── Suggested questions per portal view ──────────────────────────────────────
@@ -80,6 +142,8 @@ export default function PortalAIAssistant({
   persona,
   openSignal,
   fallbackNotice,
+  dockedBelowSm = false,
+  onUnreadChange,
 }: PortalAIAssistantProps) {
   const portalView: 'buyer' | 'seller' | 'lifetime' = isSeller
     ? 'seller'
@@ -106,7 +170,9 @@ export default function PortalAIAssistant({
     }).then((r) => r.json()).then((d) => { if (d?.identity) setChatIdentity(d.identity) }).catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen])
-  const [hasOpened,   setHasOpened]   = useState(false)
+  // TOMBSTONE (wave 159 round QZ, lane AB): `hasOpened` drew a red "1" on the closed launcher until it was first opened on
+  // this page — a count of nothing. Its one reader was that badge; the survivor is the real count, `unreadCount`, said in words
+  // by AssistantClosedButton (above).
   const [error,       setError]       = useState<string | null>(null)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
@@ -186,16 +252,24 @@ export default function PortalAIAssistant({
     }
   }, [messages, isOpen, isMinimized])
 
-  // ── Clear unread when opened ───────────────────────────────────────────────
+  // ── Clear unread whenever the panel is IN VIEW ─────────────────────────────
+  // Not only on handleOpen: restoring a minimized panel (the bar's own button) shows the replies too, and the count then kept
+  // them — closing the panel afterwards drew a count of replies already read (lane AB). In view = open and not minimized.
+  useEffect(() => {
+    if (!isOpen || isMinimized) return
+    setUnreadCount(0)
+    try { sessionStorage.removeItem(unreadStorageKey) } catch { /* noop */ }
+  }, [isOpen, isMinimized, unreadStorageKey])
+
+  // The caller hears the count (PortalChatLauncher keeps its "Live" button clear of the labelled reply button).
+  useEffect(() => { onUnreadChange?.(unreadCount) }, [unreadCount, onUnreadChange])
+
   const handleOpen = useCallback(() => {
     setIsOpen(true)
     setIsMinimized(false)
-    setHasOpened(true)
-    setUnreadCount(0)
     setError(null)
-    try { sessionStorage.removeItem(unreadStorageKey) } catch { /* noop */ }
     setTimeout(() => inputRef.current?.focus(), 150)
-  }, [unreadStorageKey])
+  }, [])
 
   const handleClose = useCallback(() => {
     setIsOpen(false)
@@ -214,6 +288,13 @@ export default function PortalAIAssistant({
     setNotice(fallbackNotice ?? null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openSignal])
+
+  // The header button (below sm) opens the same panel the floating button opens.
+  useEffect(() => {
+    const open = () => handleOpen()
+    window.addEventListener(PORTAL_ASSISTANT_OPEN_EVENT, open)
+    return () => window.removeEventListener(PORTAL_ASSISTANT_OPEN_EVENT, open)
+  }, [handleOpen])
 
   const handleMinimize = useCallback(() => {
     setIsMinimized(true)
@@ -253,10 +334,17 @@ export default function PortalAIAssistant({
     : `Hi ${greetingName}! I can help you understand what's happening in your home purchase, explain real estate terms, and tell you what to expect next. What can I help you with?`
 
   const showGreeting = isOpen && !isMinimized && messages.length === 0
+  const unreadLabel = assistantUnreadLabel(unreadCount)
 
   // ── Render ────────────────────────────────────────────────────────────────
   return (
-    <div className="fixed bottom-6 right-6 z-50 flex flex-col items-end gap-3">
+    // Below sm the launcher sits 16 px off the bottom edge, not 24 (wave 159 round QZ, lane FR-D): at 360 its box reached up
+    // over "84/100", the last value of the buyer's compare table on the first screen. The phone's standard corner margin; the
+    // end-of-page clearance in app/portal/[contactId]/layout.tsx (h-28) still covers it. Moving it 8 px did not clear the score, so
+    // (lane SC1) a docked launcher draws NO closed button below sm — the header's button opens it — and this box is then empty there.
+    // The one exception (lane AB): an unread reply, said in words, shows at every width until it is read — the header's plain icon
+    // has no room for the words, and a bare number there read as unread Messages.
+    <div data-floating-launcher="" className="fixed bottom-4 right-6 z-50 flex flex-col items-end gap-3 sm:bottom-6">
 
       {/* Chat window */}
       {isOpen && !isMinimized && (
@@ -420,34 +508,24 @@ export default function PortalAIAssistant({
         </div>
       )}
 
-      {/* Minimized bar */}
+      {/* Minimized bar — a reply that lands while it is minimized is said here in the same words as on the closed button. */}
       {isOpen && isMinimized && (
         <button
           onClick={() => setIsMinimized(false)}
           className="flex items-center gap-2 bg-foreground text-background rounded-full px-4 py-2.5 shadow-lg hover:bg-foreground/90 transition-colors"
+          aria-label={unreadLabel ? `Your Agent Assistant — ${unreadLabel.full}` : undefined}
         >
           <MessageSquare className="h-4 w-4" />
           <span className="text-sm font-medium">Your Agent Assistant</span>
+          {unreadLabel && (
+            <span className="text-xs font-semibold text-background/80" data-assistant-unread={unreadLabel.badge}>· {unreadLabel.short}</span>
+          )}
           <ChevronDown className="h-3.5 w-3.5 ml-1" />
         </button>
       )}
 
-      {/* FAB — closed state */}
-      {!isOpen && (
-        <button
-          onClick={handleOpen}
-          className="relative w-14 h-14 rounded-full bg-foreground text-background shadow-lg hover:bg-foreground/90 active:scale-95 transition-all flex items-center justify-center"
-          aria-label="Open AI assistant"
-        >
-          <MessageSquare className="h-6 w-6" />
-          {/* Unread badge — draws attention on first visit */}
-          {(unreadCount > 0 || !hasOpened) && (
-            <span className="absolute -top-1 -right-1 min-w-[20px] h-5 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold flex items-center justify-center px-1 ring-2 ring-background">
-              {unreadCount > 0 ? (unreadCount > 9 ? '9+' : unreadCount) : '1'}
-            </span>
-          )}
-        </button>
-      )}
+      {/* FAB — closed state: no badge unless a reply is unread, and then the count in words (AssistantClosedButton). */}
+      {!isOpen && <AssistantClosedButton unread={unreadCount} dockedBelowSm={dockedBelowSm} onOpen={handleOpen} />}
     </div>
   )
 }

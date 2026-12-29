@@ -176,7 +176,7 @@ check("chat route: public + throttled through the shared limiter (never unthrott
 check("voice engine: the platform branch threads a SERVER-resolved prospect context into platformReceptionTools", /deployment === "platform"[\s\S]{0,2500}platformReceptionTools\(\{[\s\S]{0,300}source: "phone:reception"/.test(twilioSrc))
 const turnSrc = stripped("app/api/voice/twilio/turn/route.ts")
 const relaySrc = stripped("app/api/voice/relay/plan/route.ts")
-check("both voice transports pass Twilio's signed From + the CallSid-resolved ledger row (never a body value)", /prospect:\s*\{\s*phone:\s*params\.From/.test(turnSrc) && /prospect:\s*\{\s*phone:\s*req\.from/.test(relaySrc) && relaySrc.includes("prospect_id"))
+check("both voice transports pass Twilio's signed From + the CallSid-resolved ledger row (never a body value)", /prospect:\s*\{\s*phone:\s*params\.From/.test(turnSrc) && /prospect:\s*\{\s*phone:\s*callerPhone/.test(relaySrc) && /callerPhone\s*=\s*call\.phone_from/.test(relaySrc) && relaySrc.includes("prospect_id"))
 check("public site mounts the chat on /get-started and /demo", stripped("app/get-started/page.tsx").includes("<ProspectChat") && stripped("app/demo/page.tsx").includes("<ProspectChat"))
 
 // ─────────────────────────────────────────────────────────────────────────────

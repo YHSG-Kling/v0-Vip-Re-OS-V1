@@ -78,7 +78,19 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(result ?? { success: true })
   }
 
-  // Contact without a linked lead — dispatch directly via kernel communications
+  // Contact without a linked lead — dispatch directly via kernel communications.
+  // WAVE 159 (lane 159X2, X2-01 — handed on by 159F3): the tenant pin above was the ONLY boundary on this path, so any seat of
+  // the brokerage (another agent, a vendor or a contact portal seat) could make the AI ISA e-mail — or queue a mail piece to —
+  // ANY contact of the tenant. The direct path now asks the ONE contact reach rule (lib/auth/contact-access.ts
+  // assertCanActOnContact, WRITE intent: the contact's own agent, their team lead, an office admin in scope, the tenant owner,
+  // an assigned coordinator; the compliance officer reviews and never sends; a read_only act-as grant is refused) BEFORE the
+  // e-mail is assembled, the sender resolved, anything dispatched or any queue row written. The converted-lead path above is
+  // judged by the lead door it calls (initiateAIISAEngagement — the lead desk, leads belong to the brokerage).
+  {
+    const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+    const reach = await assertCanActOnContact(contact.id, { intent: "write" })
+    if (!reach.ok) return NextResponse.json({ success: false, error: reach.error }, { status: 403 })
+  }
   const { assembleEmail } = await import("@/lib/kernel/communications/assemble-email")
   const { dispatchEmail } = await import("@/lib/providers/dispatch")
 

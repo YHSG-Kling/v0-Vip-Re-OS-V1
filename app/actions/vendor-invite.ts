@@ -38,7 +38,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { siteUrl } from "@/lib/platform/site-url"
 import { randomBytes } from "node:crypto"
-import { canInviteVendors, resolveVendorActorScope } from "@/lib/vendors/vendor-scope"
+import { canInviteVendors, recordVendorSponsorOffice, resolveVendorActorScope } from "@/lib/vendors/vendor-scope"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 
 /**
@@ -66,6 +66,14 @@ async function stampVendorInviteAttribution(
       `[vendor-invite] attribution stamp skipped (${error.message}) — apply migration 1106 (vendors.invited_by_user_id / invited_by_team_id) to record who brought each vendor.`,
     )
   }
+  // WAVE 159 resume (lane 159A1 — owner ruling OC-10): THE SPONSORING OFFICE. Vendor earnings are shown to the office that
+  // sponsors the vendor, so the invite records it. The write lives beside its reader in lib/vendors/vendor-scope.ts
+  // (recordVendorSponsorOffice: the inviter's office, first sponsor wins, inside the vendor's own tenant, counted). Until the
+  // owner applies m1365 the answer is `not_recorded_yet` in words, and the reader fails closed (sponsor unknown → only the
+  // tenant owner / finance see the vendor's earnings). Never fatal to the invite: the outcome is logged by name.
+  const sponsor = await recordVendorSponsorOffice(svc, args)
+  if (!sponsor.ok) console.warn(`[vendor-invite] ${sponsor.error}`)
+  else if (sponsor.outcome === "not_recorded_yet") console.warn(`[vendor-invite] ${sponsor.note}`)
 }
 
 const INVITE_TTL_DAYS = 14
@@ -397,6 +405,23 @@ export async function acceptVendorInviteAction(
     else if (seatContact.errors.length > 0) console.warn(`[acceptVendorInvite] contacts.vendor_id partial link: ${seatContact.errors.join("; ")}`)
   } catch (e) {
     console.warn(`[acceptVendorInvite] contacts.vendor_id link threw (seat unaffected): ${(e as Error).message}`)
+  }
+
+  // ── THE PARTNER THIS VENDOR WAS PROMOTED FROM BECOMES A PLATFORM USER (wave 159 Dec 22, lane SP) ──
+  // Owner, verbatim: "a partner can become a vendor and part of the vendor marketplace and a user of the platform". A partner
+  // promoted through createVendorRecord (fromPartnerId) carries referral_partners.vendor_id; this seat activation is the moment
+  // that person becomes a platform user, so the EXISTING column referral_partners.user_id is linked here — same tenant as the
+  // invitation, only onto an unlinked partner, counted. Never a contact: becoming a vendor or a user confers no contact type.
+  // Non-fatal like the seat contact link above: the seat is the invitation's contract; a refused link is said, not thrown.
+  {
+    const { data: partnersLinked, error: partnerLinkErr } = await svc.from("referral_partners")
+      .update({ user_id: user.id, updated_at: new Date().toISOString() })
+      .eq("vendor_id", invitation.vendor_id as string)
+      .eq("brokerage_id", invitation.brokerage_id as string)
+      .is("user_id", null)
+      .select("id")
+    if (partnerLinkErr) console.warn(`[acceptVendorInvite] referral_partners.user_id link refused (seat unaffected): ${partnerLinkErr.message}`)
+    else if ((partnersLinked ?? []).length > 0) console.info(`[acceptVendorInvite] ${(partnersLinked ?? []).length} partner row(s) of vendor ${invitation.vendor_id} now carry this user`)
   }
 
   // ── THE VENDOR'S GLOBAL PLATFORM IDENTITY — the writer that never existed ──

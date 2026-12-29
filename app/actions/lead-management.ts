@@ -10,10 +10,11 @@ import { getAgentContext } from "@/lib/identity"
 import {
   serviceGetLeads,
   serviceEnrichLead,
-  serviceRejectLead,
+  serviceRejectLead, serviceReopenLead,
   serviceImportLeads,
 } from "@/lib/application/lead-application-service"
-import type { LeadScore, LeadIntent, LeadStatus, LeadSource, Lead } from "@/app/types/lead-management"
+import type { LeadScore, LeadIntent, LeadStatus, LeadSource, Lead, LeadRejectionInput } from "@/app/types/lead-management"
+import { decideLeadRejectionReason, decideLeadReopenReason } from "@/app/types/lead-management"
 
 // Types are now exported from @/app/types/lead-management
 
@@ -106,6 +107,8 @@ export async function getLeadsAdmin(params?: {
   score?: LeadScore
   intent?: LeadIntent
   status?: LeadStatus
+  leadStage?: string
+  reengagementStatus?: string
   source?: LeadSource
   page?: number
   limit?: number
@@ -181,8 +184,14 @@ export async function enrichLead(leadId: string) {
     if (!gate.ok) return { success: false, error: gate.error }
     const inScope = await leadIsInScope(gate.scope, leadId)
     if (!inScope.ok) return { success: false, error: inScope.error }
-    const { agentId, brokerageId, userId } = await getAgentContext()
+    const { agentId, brokerageId, userId, userType } = await getAgentContext()
     if (!brokerageId) return { success: false, error: "Missing brokerage context" }
+    // WAVE 159 (lane 159T, R-06): a manual request may RE-BUY a lead already purchased only when the asking seat may
+    // obligate the brokerage to pay (isTenantCommerceAdmin — the one commerce tier) AND it is named. Any other lead-desk
+    // seat's request is treated as automatic by the queue (identifier-guard.ts enrichmentRepurchaseRefusal). The
+    // receipt below records who asked and whether a re-buy was permitted.
+    const { isTenantCommerceAdmin } = await import("@/lib/auth/resolve-user-role")
+    const mayRebuy = !!userId && isTenantCommerceAdmin({ user_type: userType })
     // WAVE 155 (lane 155R4, G12): ONE agent_action_ledger receipt (ledgerSessionAction, lib/kernel/action-ledger.ts — the one
     // helper): session user + tenant, the lead's opaque id only (Leads belong to the brokerage; no identity in a receipt). No key.
     // WAVE 155 (lane 155S3, the truth fix): the request goes through the ONE governed enrichment queue (lib/enrichment/
@@ -190,8 +199,8 @@ export async function enrichLead(leadId: string) {
     // queued / already queued / recently enriched are honest successes; every other refusal (no identifier, live deal, budget,
     // backlog, not found, error) is reported as a failure with its reason. The receipt records the door, not a guessed status.
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-    return await ledgerSessionAction({ brokerageId, action: "lead.enrichment.mark", actor: { type: "user", userId }, subject: { type: "lead", id: leadId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { door: "lead_enrichment_queue" } }, async (): Promise<{ success: boolean; enrichment?: string; error?: string }> => {
-    const outcome = await serviceEnrichLead(agentId ?? null, brokerageId, leadId)
+    return await ledgerSessionAction({ brokerageId, action: "lead.enrichment.mark", actor: { type: "user", userId }, subject: { type: "lead", id: leadId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { door: "lead_enrichment_queue", requested_by: userId, rebuy_permitted: mayRebuy } }, async (): Promise<{ success: boolean; enrichment?: string; error?: string }> => {
+    const outcome = await serviceEnrichLead(agentId ?? null, brokerageId, leadId, mayRebuy ? userId : null)
     if (outcome.status === "refused") return { success: false, enrichment: outcome.reason, error: `Enrichment not requested: ${outcome.reason}${outcome.error ? ` (${outcome.error})` : ""}` }
     return { success: true, enrichment: outcome.status }
     })
@@ -200,9 +209,18 @@ export async function enrichLead(leadId: string) {
   }
 }
 
-export async function rejectLead(leadId: string, reason?: string) {
+/**
+ * Reject one lead FOR A REASON — owner ruling 2026-12-26 (OI-P10-4): "Rejecting a lead should prompt a reason". The Lead
+ * Desk's dialog asks for one, and THIS door refuses without one: an empty reason, a code not on the one list, or "other" with
+ * no note is refused in words before anything is read or written (app/types/lead-management.ts decideLeadRejectionReason).
+ * The ledger row records the reason CODE (and whether a note was given — never the note's text: the ledger is readable
+ * tenant-wide and a note can name a person). Scope: requireLeadDesk + leadIsInScope decide; the service pins id + brokerage.
+ */
+export async function rejectLead(leadId: string, reason: LeadRejectionInput) {
   try {
     if (!leadId) return { success: false, error: "Lead ID is required" }
+    const decided = decideLeadRejectionReason(reason)
+    if (!decided.ok) return { success: false, error: decided.error }
     const gate = await requireLeadDesk()
     if (!gate.ok) return { success: false, error: gate.error }
     const inScope = await leadIsInScope(gate.scope, leadId)
@@ -210,9 +228,36 @@ export async function rejectLead(leadId: string, reason?: string) {
     const { agentId, brokerageId, userId } = await getAgentContext()
     if (!brokerageId) return { success: false, error: "Missing brokerage context" }
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-    return await ledgerSessionAction({ brokerageId, action: "lead.lifecycle.reject", actor: { type: "user", userId }, subject: { type: "lead", id: leadId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { reason_given: !!reason } }, async () => {
-    const lead = await serviceRejectLead((agentId ?? null) as any, brokerageId, leadId, reason)
-    return { success: true, lead }
+    return await ledgerSessionAction({ brokerageId, action: "lead.lifecycle.reject", actor: { type: "user", userId }, subject: { type: "lead", id: leadId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { reason_code: decided.code, note_given: decided.note !== null } }, async (): Promise<{ success: boolean; lead?: { id: string; status: string }; error?: string; stoppedWork?: Record<string, unknown> }> => {
+    const outcome = await serviceRejectLead(agentId ?? null, brokerageId, leadId, { code: decided.code, note: decided.note })
+    if (!outcome.ok) return { success: false, error: outcome.error }
+    return { success: true, lead: outcome.lead, stoppedWork: { ...outcome.stoppedWork } }
+    // The receipt says what was queued for the lead and stopped (counts per queue, and any queue that refused).
+    }, { governance: (r) => { const s = (r as { stoppedWork?: Record<string, unknown> } | null)?.stoppedWork; return s ? { stopped_work: s } : null } })
+  } catch (error) {
+    return { success: false, error: String(error) }
+  }
+}
+
+/**
+ * Reopen a REJECTED lead, for a reason (wave 159 QZ pass 11, lane YK). The same desk gate and row scope as rejectLead; an
+ * empty reason is refused before anything is read or written. The ledger row carries no free text.
+ */
+export async function reopenLead(leadId: string, reason: string) {
+  try {
+    if (!leadId) return { success: false, error: "Lead ID is required" }
+    const decided = decideLeadReopenReason(reason)
+    if (!decided.ok) return { success: false, error: decided.error }
+    const gate = await requireLeadDesk()
+    if (!gate.ok) return { success: false, error: gate.error }
+    const inScope = await leadIsInScope(gate.scope, leadId)
+    if (!inScope.ok) return { success: false, error: inScope.error }
+    const { brokerageId, userId } = await getAgentContext()
+    if (!brokerageId) return { success: false, error: "Missing brokerage context" }
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    return await ledgerSessionAction({ brokerageId, action: "lead.lifecycle.reopen", actor: { type: "user", userId }, subject: { type: "lead", id: leadId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { reason_given: true } }, async (): Promise<{ success: boolean; lead?: { id: string; status: string }; error?: string }> => {
+      const outcome = await serviceReopenLead(brokerageId, leadId, decided.reason)
+      return outcome.ok ? { success: true, lead: outcome.lead } : { success: false, error: outcome.error }
     })
   } catch (error) {
     return { success: false, error: String(error) }
@@ -224,10 +269,15 @@ export async function importLeads(leads: Array<Partial<Lead> & { owner_agent_id?
     if (!leads?.length) return { success: false, error: "No leads provided", imported: 0, deduped: 0, unassigned: 0 }
     const gate = await requireLeadDesk()
     if (!gate.ok) return { success: false, error: gate.error, imported: 0, deduped: 0, unassigned: 0 }
-    const { agentId, brokerageId } = await getAgentContext()
+    const { agentId, brokerageId, userId } = await getAgentContext()
     if (!brokerageId) return { success: false, error: "Missing brokerage context", imported: 0, deduped: 0, unassigned: 0 }
-    const result = await serviceImportLeads((agentId ?? null) as any, brokerageId, leads as any)
-    return { success: true, imported: result.imported, deduped: result.deduped, unassigned: result.unassigned }
+    const result = await serviceImportLeads((agentId ?? null) as any, brokerageId, leads as any, userId ?? null)
+    // R2B-07: rows matching a contact this seat cannot edit are withheld (nothing merged) and counted, never named.
+    return {
+      success: true, imported: result.imported, deduped: result.deduped, unassigned: result.unassigned,
+      alreadyInBrokerage: result.alreadyInBrokerage,
+      ...(result.alreadyInBrokerage ? { note: `${result.alreadyInBrokerage} row(s): this person is already in the brokerage, on a record you cannot edit — not merged.` } : {}),
+    }
   } catch (error) {
     return { success: false, error: String(error), imported: 0, deduped: 0, unassigned: 0 }
   }

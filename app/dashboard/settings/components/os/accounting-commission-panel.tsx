@@ -149,7 +149,8 @@ export function AccountingCommissionPanel({
   }
 
   return (
-    <Card>
+    // `#commission-caps` — the brokerage books' Agent Caps card links here when no cap is set (wave 159 round QZ, lane TC).
+    <Card id="commission-caps" className="scroll-mt-24">
       <CardHeader className="pb-2">
         <CardTitle className="text-sm font-medium flex items-center gap-2">
           <DollarSign className="h-4 w-4" />

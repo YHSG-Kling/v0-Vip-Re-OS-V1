@@ -35,15 +35,48 @@ import { revalidatePath } from "next/cache"
 // no row was grandfathered either. Removing them changes no behaviour.
 const isFinanceAdmin = (userType: string) => isBrokerageFinanceAdmin({ user_type: userType })
 
+// WAVE 159 (lane 159F1, finding R2A-09 — owner Q33: "owners tenant wide, brokers per location"; the tenant books are the owner of
+// record's / the tenant finance tier's, an office broker gets the office-filtered view). The roster above is WHO keeps books, not
+// WHOSE: an office broker exported another office's agent's commissions and expenses and read the tenant's P&L. Two answers, both
+// from the ONE rule (lib/auth/agent-work-oversight.ts), asked AFTER the roster and the tenant check and BEFORE any money read or
+// model call. Fail closed: a read that cannot run is "no". Module-private ("use server": every export is an endpoint).
+/** Another agent's books: that agent inside the seat's reach (their office for an office broker; the tenant for the owner). */
+async function agentBooksInReach(svc: ReturnType<typeof createServiceClient>, ctx: { userId: string; brokerageId: string | null; userType: string }, agentId: string): Promise<boolean> {
+  if (!ctx.brokerageId) return false
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const r = await assertOverseesAgentWork(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId }, "agent's books")
+  return r.ok
+}
+/** Lane AU follow-up (wave 159 Dec 23 — architectural law 4): an export is not an approval, but a MACHINE never pulls the tenant's
+ *  books. The seat type alone admitted a machine row typed as a broker; the session's OWN row is asked the ONE machine rule.
+ *  TOMBSTONE (wave 159 Dec 23 round B, lane MN2 — review A, P2-2): this was an inline COPY of that rule, and it carried the same
+ *  defect — a naming by ANY tenant (brokerages.ai_isa_system_user_id) made the seat a machine, so another tenant's admin could
+ *  shut this tenant's broker out of their own books. Survivor: machineDeciderRefusal (lib/kernel/approval-authority.ts:274),
+ *  which honours a naming only from the seat's own brokerage. A read that cannot run refuses there (fail closed). True = refuse. */
+async function machineSeatRefused(svc: ReturnType<typeof createServiceClient>, userId: string): Promise<boolean> {
+  const { machineDeciderRefusal } = await import("@/lib/kernel/approval-authority")
+  const refusal = await machineDeciderRefusal(svc as never, userId)
+  if (refusal) console.error("[financials export] refused:", refusal)
+  return refusal !== null
+}
+/** The WHOLE brokerage's books (its P&L): a tenant-wide books seat only — the office-billing rule asked of the tenant account. */
+async function tenantBooksInReach(svc: ReturnType<typeof createServiceClient>, ctx: { userId: string; brokerageId: string | null; userType: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!ctx.brokerageId) return { ok: false, error: "Unauthorized" }
+  const { assertOfficeBillingReach } = await import("@/lib/auth/agent-work-oversight")
+  const r = await assertOfficeBillingReach(svc as never, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { locationId: null, act: "read" })
+  return r.ok ? { ok: true } : { ok: false, error: "The brokerage's P&L is opened by the tenant owner or finance — an office broker reads their own office's books." }
+}
+
 // ─── AI FORECAST ─────────────────────────────────────────────────────────────
 
 export async function generateAIForecast(params: {
-  agentId?: string // ignored — derived from session
+  agentId?: string // another agent's forecast: only inside the seat's reach (lane 159F1)
   brokerageId?: string // ignored — derived from session
-  ytdGCI: number
-  ytdTransactionCount: number
-  pipelineValue: number
-  monthsElapsed: number
+  /** IGNORED (lane 159F1, R2A-09): the year-to-date figures, the pipeline and the month are read HERE, never taken from the request. */
+  ytdGCI?: number
+  ytdTransactionCount?: number
+  pipelineValue?: number
+  monthsElapsed?: number
 }) {
   // AUTH GATE — was burning paid AI tokens on whatever agentId the caller
   // supplied, exposing per-agent financial signals.
@@ -51,25 +84,47 @@ export async function generateAIForecast(params: {
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }
-  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async () => {
-
-  const supabase = await createClient()
+  const brokerageId: string = ctx.brokerageId
   const svc = createServiceClient()
 
-  // Force agentId to caller's own agent unless they're an admin of the
-  // same brokerage as the target agent.
-  let targetAgentId: string | null = params.agentId ?? ctx.agentId ?? null
+  // Force agentId to caller's own agent unless the target is inside the seat's reach. Decided BEFORE the ledger row, any money
+  // read or the model call (lane 159F1, R2A-09: the finance roster and the tenant admitted an office broker to every office).
+  const targetAgentId: string | null = params?.agentId ?? ctx.agentId ?? null
   if (!targetAgentId) return { success: false, error: "No agent context" }
 
   if (targetAgentId !== ctx.agentId) {
-    const { data: targetAgent } = await svc
+    const { data: targetAgent, error: targetError } = await svc
       .from("agents").select("brokerage_id").eq("id", targetAgentId).maybeSingle()
-    if (!targetAgent || targetAgent.brokerage_id !== ctx.brokerageId) {
+    if (targetError || !targetAgent || targetAgent.brokerage_id !== brokerageId) {
       return { success: false, error: "Forbidden" }
     }
     if (!isFinanceAdmin(ctx.userType)) {
       return { success: false, error: "Forbidden: admin only" }
     }
+    if (!(await agentBooksInReach(svc, ctx, targetAgentId))) {
+      return { success: false, error: "Forbidden" }
+    }
+  }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger"); const act = async () => {
+
+  const supabase = await createClient()
+
+  // THE FIGURES THE MODEL NARRATES ARE THE SERVER'S (lane 159F1, R2A-09). The prompt took the caller's ytdGCI, deal count, pipeline
+  // and month — a forged number became a "forecast" a broker acts on. Read here, tenant-pinned, every error read (a refused read
+  // refuses the forecast — never a projection built on zero): agent_earnings' ytd row (the P&L's own source) and the agent's OPEN
+  // deals' estimated commission (the pipeline the earnings page sums), and the month from the server's clock.
+  const { TRANSACTION_STATUSES_OPEN } = await import("@/lib/transactions/transaction-status")
+  const [ytdRes, pipeRes] = await Promise.all([
+    svc.from("agent_earnings").select("gross_commission, transaction_count").eq("agent_id", targetAgentId).eq("brokerage_id", brokerageId).eq("period_type", "ytd").order("computed_at", { ascending: false }).limit(1).maybeSingle(),
+    svc.from("transactions").select("estimated_commission").eq("agent_id", targetAgentId).eq("brokerage_id", brokerageId).in("status", [...TRANSACTION_STATUSES_OPEN]),
+  ])
+  if (ytdRes.error || pipeRes.error) return { success: false, error: "This agent's year-to-date figures could not be read — no forecast was written." }
+  const ytdRow = (ytdRes.data ?? null) as { gross_commission?: number | string | null; transaction_count?: number | null } | null
+  const figures = {
+    ytdGCI: Number(ytdRow?.gross_commission ?? 0) || 0,
+    ytdTransactionCount: Number(ytdRow?.transaction_count ?? 0) || 0,
+    pipelineValue: ((pipeRes.data ?? []) as Array<{ estimated_commission?: number | string | null }>).reduce((s, t) => s + (Number(t.estimated_commission ?? 0) || 0), 0),
+    monthsElapsed: new Date().getMonth() + 1,
   }
 
   try {
@@ -107,14 +162,14 @@ export async function generateAIForecast(params: {
     }))
 
     const avgMonthlyGCI =
-      params.monthsElapsed > 0 ? params.ytdGCI / params.monthsElapsed : 0
+      figures.monthsElapsed > 0 ? figures.ytdGCI / figures.monthsElapsed : 0
     const projectedYTD = avgMonthlyGCI * 12
     // The RANGE is computed here, deterministically, beside the linear projection (wave 144 — lane 144D Outside-lane 4:
     // "AI explains; deterministic services calculate"). The model is handed the numbers and narrates them; it is no
     // longer asked to produce a dollar range of its own.
     const range = yearEndGciRange({
-      ytdGCI: params.ytdGCI,
-      monthsElapsed: params.monthsElapsed,
+      ytdGCI: figures.ytdGCI,
+      monthsElapsed: figures.monthsElapsed,
       monthlyHistory: history.slice(0, 12).map((h: any) => h.gross_commission),
     })
 
@@ -140,10 +195,10 @@ export async function generateAIForecast(params: {
           role: "user",
           content: `You are a real estate financial advisor. Based on this agent's current YTD performance, provide a concise earnings forecast for the rest of the year.
 
-YTD GCI: $${params.ytdGCI.toLocaleString()}
-Closed transactions: ${params.ytdTransactionCount}
-Active pipeline value: $${params.pipelineValue.toLocaleString()}
-Months elapsed: ${params.monthsElapsed}/12
+YTD GCI: $${figures.ytdGCI.toLocaleString()}
+Closed transactions: ${figures.ytdTransactionCount}
+Active pipeline value: $${figures.pipelineValue.toLocaleString()}
+Months elapsed: ${figures.monthsElapsed}/12
 Average monthly GCI: $${Math.round(avgMonthlyGCI).toLocaleString()}
 Simple linear projection to year end: $${Math.round(projectedYTD).toLocaleString()}
 Computed year-end GCI range: $${range.low.toLocaleString()} – $${range.high.toLocaleString()} (${range.basis})
@@ -223,20 +278,25 @@ export async function generatePLReport(params: {
   const svc = createServiceClient()
   const effectiveBrokerageId = ctx.brokerageId
 
-  // Brokerage-level P&L → admin only
+  // Brokerage-level P&L → a TENANT-WIDE books seat only (lane 159F1, R2A-09: an office broker read the tenant P&L).
   if (params.isBrokerage) {
     if (!isFinanceAdmin(ctx.userType)) {
       return { success: false, error: "Forbidden: admin only" }
     }
+    const tenantBooks = await tenantBooksInReach(svc, ctx)
+    if (!tenantBooks.ok) return { success: false, error: tenantBooks.error }
   } else if (params.agentId) {
-    // Per-agent P&L → must be the same agent OR an admin in the same brokerage
+    // Per-agent P&L → must be the same agent OR an admin whose reach holds that agent (their office; the owner the tenant)
     if (params.agentId !== ctx.agentId) {
       if (!isFinanceAdmin(ctx.userType)) {
         return { success: false, error: "Forbidden" }
       }
-      const { data: targetAgent } = await svc
+      const { data: targetAgent, error: targetError } = await svc
         .from("agents").select("brokerage_id").eq("id", params.agentId).maybeSingle()
-      if (!targetAgent || targetAgent.brokerage_id !== effectiveBrokerageId) {
+      if (targetError || !targetAgent || targetAgent.brokerage_id !== effectiveBrokerageId) {
+        return { success: false, error: "Forbidden" }
+      }
+      if (!(await agentBooksInReach(svc, ctx, params.agentId))) {
         return { success: false, error: "Forbidden" }
       }
     }
@@ -360,6 +420,7 @@ export async function exportCommissionsCSV(agentId: string) {
 
   const supabase = await createClient()
   const svc = createServiceClient()
+  if (await machineSeatRefused(svc, ctx.userId)) return { success: false, error: "Forbidden" }
 
   // Caller may export their own commissions, or an admin/broker can export
   // for any agent within their brokerage.
@@ -367,10 +428,8 @@ export async function exportCommissionsCSV(agentId: string) {
   // ONE refusal string for every failure — not-an-admin, no-such-agent,
   // agent-in-another-tenant. Distinct messages would make this an ID ORACLE: a
   // caller could enumerate which agent uuids exist without ever reading a row.
+  let teamLead: TeamLeadCommissionRows | null = null
   if (agentId !== ctx.agentId) {
-    if (!isFinanceAdmin(ctx.userType)) {
-      return { success: false, error: "Forbidden" }
-    }
     // MERGED ONTO THE SURVIVOR (CLAUDE.md §1, 2026-08-21). This gate is the shape
     // exportExpensesCSV was rebuilt onto, but it was missing the one thing that
     // shape needs most: supabase-js RESOLVES refusals, so `const { data }` alone
@@ -379,6 +438,7 @@ export async function exportCommissionsCSV(agentId: string) {
     // entirely the day this lookup is refused for an agent who does exist. The
     // error is now read and the gate FAILS CLOSED on it (§4). A malformed uuid
     // lands here too (22P02) rather than reaching the ledger read.
+    // (Lane MN3: the tenant check runs for every non-self caller, before the roster question below — the same one answer.)
     const { data: targetAgent, error: targetError } = await svc
       .from("agents").select("brokerage_id").eq("id", agentId).maybeSingle()
     if (targetError) {
@@ -388,9 +448,49 @@ export async function exportCommissionsCSV(agentId: string) {
     if (!targetAgent || targetAgent.brokerage_id !== ctx.brokerageId) {
       return { success: false, error: "Forbidden" }
     }
+    if (!isFinanceAdmin(ctx.userType)) {
+      // OWNER RULING 26 (2026-12-23, verbatim): "team leads can export their teams' numbers only". A seat that LEADS a team
+      // (teams.team_lead_id — the fact, not the label, CLAUDE.md §4) and is not a books seat exports another agent's commissions
+      // ONLY for the deals credited to a team it leads, by the payout's own team-of-record resolver (teamLeadCommissionRows,
+      // below). Any other seat — an agent asking for a colleague, a lead asking for another team's agent — is refused here, with
+      // the same "Forbidden", so the answer never says whether the agent exists.
+      teamLead = await teamLeadCommissionRows(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId }, agentId, `${new Date().getFullYear()}-01-01`)
+      if (!teamLead) {
+        return { success: false, error: "Forbidden" }
+      }
+    } else if (!(await agentBooksInReach(svc, ctx, agentId))) {
+      // WAVE 159 (lane 159F1, R2A-09 — "owners tenant wide, brokers per location"): the roster and the tenant are not a reach. An
+      // office broker exported another office's agent's commissions. The ONE rule (assertOverseesAgentWork) asks the agent's office.
+      return { success: false, error: "Forbidden" }
+    }
   }
 
   const currentYear = new Date().getFullYear()
+
+  // The team lead's export: their teams' deals only, and never the brokerage's figure on them (§5 — no brokerage net).
+  if (teamLead) {
+    const headers = ["Transaction ID", "Close Date", "Side", "Gross Commission", "Agent Split %", "Agent Commission", "Status", "Team ID"]
+    const num = (v: unknown) => (typeof v === "number" ? v : Number(v ?? 0) || 0).toFixed(2)
+    const rows = teamLead.rows.map((c) => [
+      c.transaction_id ?? "", c.close_date ?? "", c.side ?? "", num(c.gross_commission), num(c.agent_split_percent), num(c.agent_commission), c.status ?? "", c.team_id,
+    ])
+    const csv = [headers, ...rows]
+      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
+      .join("\n")
+    const left = [
+      teamLead.held ? `${teamLead.held} deal${teamLead.held === 1 ? "" : "s"} left out: the team of record is held (unsettled) — a finance admin settles it at the team-membership dates first` : "",
+      teamLead.noDeal ? `${teamLead.noDeal} commission record${teamLead.noDeal === 1 ? "" : "s"} left out: no deal of this brokerage to credit to a team` : "",
+    ].filter(Boolean)
+    return {
+      success: true,
+      csv,
+      filename: `team-commissions-${currentYear}.csv`,
+      rowCount: rows.length,
+      scope: "team" as const,
+      omitted: { held: teamLead.held, noDeal: teamLead.noDeal },
+      note: `Only the deals credited to a team you lead are included.${left.length ? ` ${left.join("; ")}.` : ""}`,
+    }
+  }
 
   try {
     // Use agent_commissions which has all needed columns
@@ -444,6 +544,67 @@ export async function exportCommissionsCSV(agentId: string) {
   }
 }
 
+/** The team lead's half of exportCommissionsCSV (owner ruling 26). Module-private: a "use server" file's exports are endpoints. */
+type TeamLeadCommissionRows = {
+  rows: Array<{ transaction_id: string; close_date?: string | null; side?: string | null; gross_commission?: number | null; agent_split_percent?: number | null; agent_commission?: number | null; status?: string | null; team_id: string }>
+  held: number
+  noDeal: number
+}
+/**
+ * THE DEALS A TEAM LEAD MAY EXPORT (wave 159 Dec 23, lane MN3 — owner ruling 26). Asked only AFTER the session's tenant holds the
+ * agent. The teams the session leads come from the ONE led-team roster (lib/auth/lead-visibility.ts readLedTeamRoster:
+ * teams.team_lead_id = the session user, this tenant, not deleted). Each commission row's deal is credited by the payout's own
+ * resolver — lib/commission/agreement-terms.ts resolveTeamOfRecord on agreementAsOf(deal), exactly as
+ * lib/commission/settlement-ledger.ts loadSettlementGraph routes the agent's line — never by the agent's team today: an agent who
+ * moved from team A to team B shows team B's lead only the B deals. A HELD deal is left out and counted; a deal credited to
+ * another team, or to none, is left out and NOT counted (that is another team's number). Null = refuse: no team led, an agent
+ * neither on a led team now nor credited to one on any deal, or any read refused (fail closed).
+ */
+async function teamLeadCommissionRows(
+  svc: ReturnType<typeof createServiceClient>,
+  ctx: { userId: string; brokerageId: string },
+  agentId: string,
+  since: string,
+): Promise<TeamLeadCommissionRows | null> {
+  const { readLedTeamRoster } = await import("@/lib/auth/lead-visibility")
+  const roster = await readLedTeamRoster(svc as never, ctx.userId, ctx.brokerageId)
+  if (!roster.ok) { console.error("[exportCommissionsCSV] led-team roster refused:", roster.reason); return null }
+  if (roster.teamIds.length === 0) return null
+  const led = new Set(roster.teamIds)
+  const { data, error } = await svc.from("agent_commissions")
+    .select("id, close_date, gross_commission, agent_split_percent, agent_commission, side, status, transaction_id")
+    .eq("agent_id", agentId).eq("brokerage_id", ctx.brokerageId).gte("close_date", since).order("close_date", { ascending: false })
+  if (error) { console.error("[exportCommissionsCSV] team lead's commission read refused:", error.message); return null }
+  const all = (data ?? []) as Array<Omit<TeamLeadCommissionRows["rows"][number], "team_id" | "transaction_id"> & { transaction_id?: string | null }>
+  const dealIds = [...new Set(all.map((r) => r.transaction_id).filter((x): x is string => typeof x === "string" && x.length > 0))]
+  const deals = new Map<string, { close_date?: string | null; estimated_close_date?: string | null; contract_date?: string | null }>()
+  for (let i = 0; i < dealIds.length; i += 200) {
+    const { data: t, error: tErr } = await svc.from("transactions").select("id, close_date, estimated_close_date, contract_date")
+      .eq("brokerage_id", ctx.brokerageId).in("id", dealIds.slice(i, i + 200))
+    if (tErr) { console.error("[exportCommissionsCSV] team lead's deal read refused:", tErr.message); return null }
+    for (const d of (t ?? []) as Array<{ id: string; close_date?: string | null; estimated_close_date?: string | null; contract_date?: string | null }>) deals.set(d.id, d)
+  }
+  const { resolveTeamOfRecord, agreementAsOf } = await import("@/lib/commission/agreement-terms")
+  const today = new Date().toISOString().slice(0, 10)
+  const credited = new Map<string, { teamId: string | null; held: boolean }>()
+  for (const id of dealIds) {
+    const d = deals.get(id)
+    if (!d) continue
+    const tor = await resolveTeamOfRecord(svc as never, { brokerageId: ctx.brokerageId, transactionId: id, agentId }, agreementAsOf(d, today).date, null)
+    credited.set(id, { teamId: tor.hold ? null : tor.teamId, held: !!tor.hold })
+  }
+  const rows: TeamLeadCommissionRows["rows"] = []
+  let held = 0, noDeal = 0
+  for (const r of all) {
+    const c = r.transaction_id ? credited.get(r.transaction_id) : undefined
+    if (!r.transaction_id || !c) { noDeal++; continue }
+    if (c.held) { held++; continue }
+    if (c.teamId && led.has(c.teamId)) rows.push({ ...r, transaction_id: r.transaction_id, team_id: c.teamId })
+  }
+  if (!roster.agentIds.includes(agentId) && rows.length === 0) return null
+  return { rows, held, noDeal }
+}
+
 // ─── EXPORT EXPENSES AS CSV ───────────────────────────────────────────────────
 
 // OWNER RULING (wave 15), verbatim: "user should only be able to export their own
@@ -479,6 +640,7 @@ export async function exportExpensesCSV(agentId: string) {
 
   const supabase = await createClient()
   const svc = createServiceClient()
+  if (await machineSeatRefused(svc, ctx.userId)) return { success: false, error: "Forbidden" }
 
   // Caller may export their OWN expenses, or a brokerage admin/owner may export
   // for any agent within their OWN brokerage.
@@ -503,6 +665,10 @@ export async function exportExpensesCSV(agentId: string) {
       return { success: false, error: "Forbidden" }
     }
     if (!targetAgent || targetAgent.brokerage_id !== ctx.brokerageId) {
+      return { success: false, error: "Forbidden" }
+    }
+    // WAVE 159 (lane 159F1, R2A-09): the same office reach as exportCommissionsCSV — one vocabulary for the two exports.
+    if (!(await agentBooksInReach(svc, ctx, agentId))) {
       return { success: false, error: "Forbidden" }
     }
   }
@@ -921,24 +1087,46 @@ export async function logScopedExpense(input: {
       if (!targetAgent || (targetAgent.brokerage_id as string | null) !== ctx.brokerageId) {
         return { success: false, error: "agent_not_in_brokerage" }
       }
+      // WAVE 159 (lane 159A1 — reach audit row app/actions/financials.ts logScopedExpense, Q33): the finance roster is a list of
+      // user types, not a reach — an office-1 finance admin booked costs onto office-2 agents' ledgers. The agent must be inside
+      // the seat's reach (lane 159A0's one rule: the tenant owner tenant-wide, an office broker their offices).
+      const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+      const reach = await assertOverseesAgentWork(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }, { agentId: targetAgent.id as string }, "agent's ledger")
+      if (!reach.ok) return { success: false, error: "forbidden_agent_scope", message: reach.error }
       agentId = targetAgent.id as string
     }
     if (!agentId) return { success: false, error: "no_agent_context" }
     row.agent_id = agentId
   } else if (input.scope === "team") {
-    // Team leads log against their own team; brokers/admins may pick any team
-    // in the tenant. Always verify the team belongs to this brokerage.
+    // Team leads log against the teams they LEAD; finance admins against the teams inside their reach (the tenant owner any
+    // team, an office broker their offices' teams); an agent against their own team. Always verify the team belongs to this
+    // brokerage.
+    // WAVE 159 (lane 159A1 — reach audit §7.2 "a team lead can book an expense onto any team's books; the comment beside it
+    // says the opposite"): the comment above was the rule and the code admitted every team_lead on every team of the tenant,
+    // and every finance admin on every office's teams. The team now has to be inside the seat's reach — lane 159A0's one rule
+    // (resolveAgentWorkListScope + agentWorkInListScope, judged by the team's own team / office). Every read's error is read:
+    // a refused read refuses the write (CLAUDE.md §3), never "no team".
     let teamId = input.teamId ?? null
     if (!teamId) {
-      const { data: u } = await svc.from("users").select("team_id").eq("id", ctx.userId).maybeSingle()
+      const { data: u, error: uErr } = await svc.from("users").select("team_id").eq("id", ctx.userId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (uErr) return { success: false, error: "books_authority_unavailable", message: "We could not confirm your team right now, so nothing was recorded." }
       teamId = (u?.team_id as string | null) ?? null
     }
     if (!teamId) return { success: false, error: "no_team_context" }
-    const { data: team } = await svc.from("teams").select("id, brokerage_id").eq("id", teamId).maybeSingle()
+    const { data: team, error: teamErr } = await svc.from("teams").select("id, brokerage_id").eq("id", teamId).maybeSingle()
+    if (teamErr) return { success: false, error: "books_authority_unavailable", message: "We could not confirm that team right now, so nothing was recorded." }
     if (!team || (team.brokerage_id as string) !== ctx.brokerageId) return { success: false, error: "team_not_in_brokerage" }
-    if (!isFinanceAdmin(ctx.userType) && ctx.userType !== "team_lead") {
+    if (isFinanceAdmin(ctx.userType) || ctx.userType === "team_lead" || ctx.userType === "team_leader") {
+      const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+      const reach = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+      if (!reach.ok) return { success: false, error: "books_authority_unavailable", message: reach.error }
+      if (!reach.scope.canWrite || !agentWorkInListScope(reach.scope, { brokerageId: ctx.brokerageId, teamId })) {
+        return { success: false, error: "forbidden_team_scope", message: "You can record expenses only for a team you lead or a team in an office you manage." }
+      }
+    } else {
       // Non-lead agents may still log against THEIR OWN team (split dues etc.).
-      const { data: self } = await svc.from("users").select("team_id").eq("id", ctx.userId).maybeSingle()
+      const { data: self, error: selfErr } = await svc.from("users").select("team_id").eq("id", ctx.userId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (selfErr) return { success: false, error: "books_authority_unavailable", message: "We could not confirm your team right now, so nothing was recorded." }
       if ((self?.team_id as string | null) !== teamId) return { success: false, error: "forbidden_team_scope" }
     }
     row.team_id = teamId
@@ -1225,6 +1413,7 @@ export async function approveReceiptExpense(input: {
   locationId?: string | null
   mainOffice?: boolean
 }) {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, state: "held", message: { whatHappened: machine, whatItAffects: "Nothing was approved or recorded.", saved: "Nothing was saved.", whoActs: "A person on the account approves this receipt.", action: "Ask a person to approve" }, reasons: [machine] as string[], expenseId: null } } // a machine never approves (MN2 P2-3)
   const actor = await sessionReceiptActor()
   if (!actor) return { ok: false, state: "held", message: SIGN_IN_COPY, reasons: [] as string[], expenseId: null }
   const { approveReceipt } = await import("@/lib/documents/receipt-intake")

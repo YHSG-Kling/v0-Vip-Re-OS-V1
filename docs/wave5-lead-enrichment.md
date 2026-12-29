@@ -63,7 +63,7 @@ search for indirect writers — `TABLE`/`LEADS` constants, `.rpc(` with "lead", 
 | # | Door | live caller? | enriches today | emits a kernel event | hooked by this wave |
 |---|------|---|---|---|---|
 | 1 | `lib/lead-pipeline/pipeline-processor.ts:457` — the automatic raw→lead pipeline | **YES — the only live door** | inline `enrichWithPeopleData` ONCE, before insert; result discarded on miss | `RAW_RECORD_PROMOTED` (entityType `raw_scraped_lead`, `metadata.lead_id`) | via the reactor chokepoint |
-| 2 | `lib/kernel/crm.ts:431` `createLeadOnlyRecordForAcquisitionSource` | no production caller (exported via `lib/kernel/index.ts:99`) | no | no | DIRECT hook |
+| 2 | `lib/kernel/crm.ts:556` `createLeadOnlyRecordForAcquisitionSource` | no production caller (exported via `lib/kernel/index.ts:107`) | no | no | DIRECT hook |
 | 3 | `lib/lead-promotion/lead-promoter.ts:82` `promoteRawRecordToLead` | none, and `scripts/lead-pipeline-simulator.ts:204` ASSERTS it must have none | no | no | DIRECT hook |
 
 Existing `lead_id` queue writers (verified):

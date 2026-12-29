@@ -2,8 +2,8 @@ import {
 NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
-import { batchDataTriggersFor } from "@/lib/external"
 import {
+  batchDataTriggersFor,
   createSmartSearchSubscription,
   deleteSmartSearchSubscription,
   listSmartSearchSubscriptions,
@@ -15,7 +15,7 @@ import {
 } from "@/lib/external/batchdata-client"
 import { stateNameFromCode } from "@/lib/constants/us-states"
 import { runIncrementalPropertySearchForMarket, runActiveListingDiscoveryPooled, runBuyBoxMatchingForMarket } from "@/lib/kernel/listings-batchdata-feed"
-import { processRawRecord } from "@/lib/lead-pipeline"
+import { processRawRecord } from "@/lib/lead-pipeline/pipeline-processor"
 import { escalateScraperFailureIfNeeded, setScraperHealer } from "@/lib/lead-pipeline/scraper-health"
 import { MAX_PROMOTION_ATTEMPTS, STRANDED_STATUSES, reportStuckRawLeads } from "@/lib/lead-pipeline/promotion-gate-health"
 import {
@@ -35,6 +35,7 @@ import {
   sourceRentalListings,
   sourceLinkedInRelocation,
   sourceRedditRelocation,
+  REDDIT_RUN_ESTIMATE_USD,
   sourceFacebookRecommendRealtor,
   sourceAgentSeekingPhraseIntent,
   sourceRealtySiteChatter,
@@ -43,6 +44,7 @@ import {
   sourceFsboSiteListings,
   normalizeNextdoorPost,
 } from "@/lib/lead-pipeline/social-sourcer"
+import { sourceRightsDecision } from "@/lib/intent/movement-source-registry"
 // Lane 83A — the ONE keyword resolver: code defaults per population per territory + the market's own
 // brokerage's lead_scraping_keywords rows (scrape-keywords.ts).
 import { resolveSourceKeywords, renderKeywordQuery, type ScrapeKeywordRow } from "@/lib/lead-pipeline/scrape-keywords"
@@ -400,7 +402,15 @@ export async function GET(request: Request) {
       if (enabledSources.has("site_visitor_intent") && market.brokerage_id && !siteVisitorBrokeragesRun.has(market.brokerage_id)) {
         siteVisitorBrokeragesRun.add(market.brokerage_id)
         try {
-          const { records, rowsExamined, aggregate } = await sourceSiteVisitorIntent(supabase, market.brokerage_id)
+          const { records, rowsExamined, aggregate, topicIdeas } = await sourceSiteVisitorIntent(supabase, market.brokerage_id)
+          // WAVE 157 (lane 157I): anonymous interest feeds TOPIC intelligence through THE one intake — identity-free ideas
+          // (a page KIND and a session count, privacy floor applied in the sourcer), never a person or a Raw Lead. A
+          // refused intake is reported here and changes nothing else this tick does.
+          if (topicIdeas.length > 0) {
+            const { intakeTopicIdeas } = await import("@/lib/content-intel/topic-intake")
+            const topicIntake = await intakeTopicIdeas(supabase, { brokerageId: market.brokerage_id, ideas: topicIdeas })
+            if (!topicIntake.ok || topicIntake.refused) results.errors.push(`Site interest topics for brokerage ${market.brokerage_id}: ${topicIntake.refused ?? "intake refused"}`)
+          }
           const { inserted: siteVisitorInserted } = await insertRawBatch({
             records, marketId: market.id,
             marketGeo: { city: market.city, state: market.state, zip_codes: market.zip_codes },
@@ -1062,12 +1072,22 @@ export async function GET(request: Request) {
 
           // motivatedParams carries facebook_group_urls and reddit_subreddits from DB
           const motivatedParams = market.lead_scraping_motivated_params?.[0]
+          // WAVE 158 (158B follow-up): THE SOURCE-RIGHTS GATE (lib/intent/movement-source-registry.ts sourceRightsDecision) for every
+          // community source below — read once per market from the tenant's recorded authorizations. A refused read is no
+          // authorization (every gated source then refuses — fail closed) and is said.
+          const sourceRights = (enabledSources.has("nextdoor") || enabledSources.has("facebook") || enabledSources.has("facebook_recommend_realtor") || enabledSources.has("reddit") || enabledSources.has("reddit_relocation"))
+            ? await (await import("@/lib/intent/movement-signals")).loadSourceAuthorizations(supabase as never, String(market.brokerage_id ?? ""))
+            : { authorizations: [], error: null }
+          if (sourceRights.error) results.errors.push(`Source authorizations for ${market.name}: ${sourceRights.error} — community sources refused`)
 
           // STEP 4 gate + STEP 7 geography from market record
-          if (enabledSources.has("nextdoor") && kw.nextdoor.terms.length > 0) {
-            const nextdoorUrl = `https://nextdoor.com/search/?query=${encodeURIComponent(
-              renderKeywordQuery("nextdoor_intent", kw.nextdoor.terms),
-            )}&location=${encodeURIComponent(`${market.city}, ${market.state}`)}`
+          const nextdoorUrl = `https://nextdoor.com/search/?query=${encodeURIComponent(
+            renderKeywordQuery("nextdoor_intent", kw.nextdoor.terms),
+          )}&location=${encodeURIComponent(`${market.city}, ${market.state}`)}`
+          // Nextdoor is NOT special-cased by name: it passes the same gate as any community source, and only then the transport.
+          const ndRights = sourceRightsDecision({ sourceKey: "nextdoor_intent", target: nextdoorUrl, authorizations: sourceRights.authorizations, now: new Date() })
+          if (enabledSources.has("nextdoor") && kw.nextdoor.terms.length > 0 && !ndRights.allowed) results.errors.push(`Nextdoor for ${market.name}: refused ${ndRights.code} — ${ndRights.reason}${ndRights.ownerMustRecord ? ` · ${ndRights.ownerMustRecord}` : ""}`)
+          if (enabledSources.has("nextdoor") && kw.nextdoor.terms.length > 0 && ndRights.allowed) {
 
             // Wave 153 (lane 153N — owner ruling B2): Nextdoor goes THROUGH the Zyte / ZenRows transport — the snapshot
             // checkpoint (robots, terms, this territory's budget, the run's page-fetch budget, the digest) under the purpose
@@ -1122,13 +1142,17 @@ export async function GET(request: Request) {
 
           // ── Facebook groups (Apify) ──────────────────────────────────────────
           if (enabledSources.has("facebook") && kw.facebook.terms.length > 0) {
+            // 158B follow-up: no GUESSED group URL — the market's configured groups, else the groups the tenant authorized; each
+            // passes the gate inside sourceFacebook (a refusal makes no call and is said).
             const groupUrls: string[] = motivatedParams?.facebook_group_urls?.length
               ? motivatedParams.facebook_group_urls
-              : [`https://www.facebook.com/groups/${market.city.toLowerCase().replace(/\s+/g, "")}realestate`]
+              : sourceRights.authorizations.filter((a) => a.sourceKey === "facebook_group" && !a.revokedAt).map((a) => a.scope)
+            if (groupUrls.length === 0) results.errors.push(`Facebook groups for ${market.name}: no_authorization_recorded — PENDING OWNER`)
             for (const groupUrl of groupUrls) {
-              const { records, cost } = await sourceFacebook(groupUrl, kw.facebook.terms, socialMarket)
-              sourceCostUsd += cost
-              await insertSocial(records, "facebook", "social_intent", cost)
+              const fb = await sourceFacebook(groupUrl, kw.facebook.terms, socialMarket, { authorizations: sourceRights.authorizations })
+              if (fb.refused) { results.errors.push(`Facebook group ${groupUrl}: refused ${fb.refused} — ${fb.reason}`); continue }
+              sourceCostUsd += fb.cost
+              await insertSocial(fb.records, "facebook", "social_intent", fb.cost)
             }
           }
 
@@ -1168,9 +1192,18 @@ export async function GET(request: Request) {
             const subreddits: string[] = motivatedParams?.reddit_subreddits?.length
               ? motivatedParams.reddit_subreddits
               : [`${market.city.toLowerCase().replace(/\s+/g, "")}realestate`, "FirstTimeHomeBuyer", "moving"]
-            const { records, cost } = await sourceReddit(subreddits, kw.reddit.terms, socialMarket)
-            sourceCostUsd += cost
-            await insertSocial(records, "reddit", "social_intent", cost)
+            // 159F5 (R2D-03): THE ONE GATE per subreddit (inside sourceReddit) and this territory's monthly budget BEFORE the paid
+            // run — the same ceiling every other paid leg here answers to. A refused subreddit or budget is named; nothing is called.
+            const redditCap = market.monthly_budget_usd ?? 100
+            const redditSpent = (market.spend_this_month ?? 0) + territorySpendUsd + sourceCostUsd
+            if (redditSpent + REDDIT_RUN_ESTIMATE_USD > redditCap) {
+              results.errors.push(`Reddit for ${market.name}: not run — ${market.name}'s monthly budget would be exceeded ($${redditSpent.toFixed(2)} + $${REDDIT_RUN_ESTIMATE_USD} of $${redditCap})`)
+            } else {
+              const reddit = await sourceReddit(subreddits, kw.reddit.terms, socialMarket, { authorizations: sourceRights.authorizations })
+              for (const r of reddit.refused) results.errors.push(`Reddit r/${r.subreddit}: refused ${r.code} — ${r.reason}`)
+              sourceCostUsd += reddit.cost
+              await insertSocial(reddit.records, "reddit", "social_intent", reddit.cost)
+            }
           }
 
           // ── Craigslist (Apify) — for-sale (seller FSBO) + housing-wanted (buyer) ─
@@ -1261,17 +1294,27 @@ export async function GET(request: Request) {
 
           // ── Reddit relocation lane — "moving to <city>" / "looking for a realtor in <city>" ─
           if (enabledSources.has("reddit_relocation")) {
-            const { records, cost } = await sourceRedditRelocation(socialMarket)
-            sourceCostUsd += cost
-            await insertSocial(records, "reddit_relocation", "social_intent", cost)
+            // 159F5 (R2D-03): the same gate and the same territory budget as the Reddit leg above.
+            const relocCap = market.monthly_budget_usd ?? 100
+            const relocSpent = (market.spend_this_month ?? 0) + territorySpendUsd + sourceCostUsd
+            if (relocSpent + REDDIT_RUN_ESTIMATE_USD > relocCap) {
+              results.errors.push(`Reddit relocation for ${market.name}: not run — ${market.name}'s monthly budget would be exceeded ($${relocSpent.toFixed(2)} + $${REDDIT_RUN_ESTIMATE_USD} of $${relocCap})`)
+            } else {
+              const reloc = await sourceRedditRelocation(socialMarket, { authorizations: sourceRights.authorizations })
+              for (const r of reloc.refused) results.errors.push(`Reddit relocation r/${r.subreddit}: refused ${r.code} — ${r.reason}`)
+              sourceCostUsd += reloc.cost
+              await insertSocial(reloc.records, "reddit_relocation", "social_intent", reloc.cost)
+            }
           }
 
           // ── Facebook "recommend a realtor" lane ──────────────────────────────────
           if (enabledSources.has("facebook_recommend_realtor")) {
             const groupUrls: string[] = motivatedParams?.facebook_group_urls?.length
               ? motivatedParams.facebook_group_urls
-              : market.city ? [`https://www.facebook.com/groups/${market.city.toLowerCase().replace(/\s+/g, "")}buysell`] : []
-            const { records, cost } = await sourceFacebookRecommendRealtor(groupUrls, socialMarket)
+              : sourceRights.authorizations.filter((a) => a.sourceKey === "facebook_recommend_realtor" && !a.revokedAt).map((a) => a.scope)
+            const { records, cost, refused } = await sourceFacebookRecommendRealtor(groupUrls, socialMarket, { authorizations: sourceRights.authorizations })
+            for (const r of refused) results.errors.push(`Facebook recommend-realtor ${r.target}: refused ${r.code} — ${r.reason}`)
+            if (groupUrls.length === 0) results.errors.push(`Facebook recommend-realtor for ${market.name}: no_authorization_recorded — PENDING OWNER`)
             sourceCostUsd += cost
             await insertSocial(records, "facebook_recommend_realtor", "social_intent", cost)
           }

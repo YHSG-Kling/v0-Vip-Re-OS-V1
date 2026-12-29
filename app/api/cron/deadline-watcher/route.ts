@@ -1,6 +1,6 @@
 import {
 NextResponse } from "next/server"
-import { checkUpcomingDeadlines } from "@/lib/kernel"
+import { checkUpcomingDeadlines } from "@/lib/kernel/calendar-deadline-watcher"
 import {
   createCronRunContextAction,
   recordCronStartAction,

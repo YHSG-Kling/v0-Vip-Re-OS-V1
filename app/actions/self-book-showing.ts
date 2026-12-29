@@ -56,7 +56,9 @@ export async function getBookableSlotsAction(params: { listingId: string; contac
 > {
   const auth = await authorizeForContact(params.contactId)
   if (!auth.ok) return auth
-  const r = await loadBookableSlots(createServiceClient(), params.listingId)
+  // The listing is confined to the CONTACT's brokerage — the tenant authorizeForContact resolved, never the caller's
+  // word. A listing id from another brokerage reads as "Listing not found" (lib/kernel/self-book.ts loadBookableSlots).
+  const r = await loadBookableSlots(createServiceClient(), params.listingId, auth.brokerageId)
   return { ok: true, enabled: r.enabled, slots: r.slots, reason: r.reason }
 }
 

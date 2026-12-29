@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { redirect } from "next/navigation"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { listAllTicketsAction } from "@/app/actions/superadmin/support-console"
 
 export const dynamic = "force-dynamic"
@@ -59,7 +59,7 @@ export default async function SuperadminSupportPage({ searchParams }: { searchPa
                 <p className="text-xs text-muted-foreground truncate">{t.brokerageName ?? "Unknown tenant"}{t.category ? ` · ${t.category}` : ""}</p>
               </div>
               {t.slaBreaches.length > 0 && <span className="shrink-0 rounded bg-red-600 px-2 py-0.5 text-[11px] font-semibold text-white">SLA breached</span>}
-              {t.slaBreaches.length === 0 && t.slaAtRisk && <span className="shrink-0 rounded bg-amber-500 px-2 py-0.5 text-[11px] font-semibold text-white">SLA at risk</span>}
+              {t.slaBreaches.length === 0 && t.slaAtRisk && <span className="shrink-0 rounded bg-amber-700 px-2 py-0.5 text-[11px] font-semibold text-white">SLA at risk</span>}
               {t.awaitingFirstResponse && <span className="shrink-0 rounded bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-700">needs reply</span>}
               {t.satisfactionRating != null && <span className="shrink-0 text-[11px] text-muted-foreground">⭐ {t.satisfactionRating}/5</span>}
               <span className="shrink-0 text-xs text-indigo-600 font-medium">Open →</span>

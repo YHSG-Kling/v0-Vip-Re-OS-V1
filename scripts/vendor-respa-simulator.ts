@@ -83,7 +83,14 @@ function pureLayer() {
 function sourceLayer() {
   console.log("\n[wiring — guard wired, disclosure rendered, owned, proof runnable]")
   const ref = src("app/actions/referrals/referral-actions.ts")
-  check("createPartner calls guardVendorReferralFee before the insert", /guardVendorReferralFee\([\s\S]*?\)[\s\S]*?verdict\.allowed/.test(ref) && ref.indexOf("guardVendorReferralFee") < ref.indexOf('.from("referral_partners")\n    .insert'))
+  // MOVED PIN (wave 159 Dec 22, lane SP): the referral_partners INSERT moved out of createPartner VERBATIM into the ONE partner
+  // insert, lib/referrals/referral-record.ts insertReferralPartner (shared with the sphere route). The rule is unchanged — the
+  // RESPA gate runs BEFORE the row is written — so the order is now measured against createPartner's call to that insert.
+  const INLINE_PARTNER_INSERT = /\.from\("referral_partners"\)\s*\.insert\(/
+  check("createPartner calls guardVendorReferralFee before the insert (the ONE partner insert, insertReferralPartner)", /guardVendorReferralFee\([\s\S]*?\)[\s\S]*?verdict\.allowed/.test(ref) && ref.indexOf("guardVendorReferralFee") > 0 && ref.indexOf("guardVendorReferralFee") < ref.indexOf("insertReferralPartner(db")
+    && INLINE_PARTNER_INSERT.test(src("lib/referrals/referral-record.ts")))
+  check("REGRESSION CONTROL (lane SP) — createPartner no longer holds a second referral_partners insert, and the finder still sees that shape in a specimen",
+    !INLINE_PARTNER_INSERT.test(ref) && INLINE_PARTNER_INSERT.test('const { data } = await db\n    .from("referral_partners")\n    .insert({ agent_id })'))
   check("a blocked settlement fee throws the RESPA kickback notice", /respaKickbackNotice\(\)/.test(ref))
   const page = src("app/portal/[contactId]/vendors/page.tsx")
   check("portal computes a per-vendor disclosure via resolveVendorDisclosure", /resolveVendorDisclosure\(/.test(page) && /disclosureByVendor/.test(page))

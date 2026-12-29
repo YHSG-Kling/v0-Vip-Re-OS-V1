@@ -97,9 +97,108 @@ interface DerivedConversationAnalytics {
   requiresHumanReview: boolean
 }
 
-/** Message senders that are the AGENT side of the thread; everything else
- *  (contact, client, lead, vendor, unknown) is the contact side. */
-const AGENT_SIDE = new Set(['agent', 'ai_assistant', 'system'])
+// ── THE ONE reply-gap rule (wave 159 round QZ, lane R5 — CLAUDE.md §6, one vocabulary per function) ─────────────────────────
+//
+// "How long did the agent side take to answer?" is measured at each contact-side → agent-side transition in a
+// chronological thread. It was a private loop inside deriveConversationAnalytics below; the Communications inbox needed the
+// same number and showed a hardcoded "45 min" instead (app/dashboard/communications/page.tsx → app/actions/communications.ts
+// getCommunicationStats). Both now read these exports, so the two cannot disagree on what a reply is.
+//
+// PURE: no I/O. A thread with no such transition has no measurement — the result is null, never 0.
+
+/** Message senders that are the AGENT side of a thread; every other sender (contact, client, lead, vendor) is the contact side. */
+// "ai" is the one spelling for an AI-authored message (CLAUDE.md §6). "ai_assistant" was a second spelling written by
+// app/actions/ai-chat.ts and the call-transcript rows of app/actions/ai-communication-hub.ts; those writers now write "ai"
+// (live public.messages held 0 rows when they were merged, so no stored row carries the old spelling).
+const AGENT_SIDE_SENDERS: ReadonlySet<string> = new Set(["agent", "ai", "system"])
+
+export interface ReplyGapMessage {
+  sender_type?: string | null
+  /** messages.direction ('inbound' | 'outbound') — used only when sender_type is not recorded. */
+  direction?: string | null
+  created_at: string
+}
+
+/** The side a message is on. sender_type decides when recorded; otherwise an OUTBOUND message is the agent side. */
+function isAgentSide(m: ReplyGapMessage): boolean {
+  const sender = (m.sender_type ?? "").trim()
+  if (sender) return AGENT_SIDE_SENDERS.has(sender)
+  return m.direction === "outbound"
+}
+
+/** Seconds between each contact-side message and the agent-side message that directly follows it (one thread, oldest first). */
+function replyGapsSeconds(thread: readonly ReplyGapMessage[]): number[] {
+  const gaps: number[] = []
+  for (let i = 1; i < thread.length; i++) {
+    const prev = thread[i - 1]
+    const cur = thread[i]
+    if (isAgentSide(prev) || !isAgentSide(cur)) continue
+    const seconds = (new Date(cur.created_at).getTime() - new Date(prev.created_at).getTime()) / 1000
+    if (Number.isFinite(seconds) && seconds >= 0) gaps.push(seconds)
+  }
+  return gaps
+}
+
+/**
+ * The average reply time, in whole minutes, across many threads at once. Messages are grouped by conversation_id (else
+ * contact_id; a message with neither cannot be placed in a thread and is skipped) and ordered by created_at inside each.
+ * `avgMinutes` is null when no reply was measured — "no replies in the window", never "replies take 0 minutes".
+ */
+export function averageReplyMinutes(
+  messages: ReadonlyArray<ReplyGapMessage & { conversation_id?: string | null; contact_id?: string | null }>,
+): { avgMinutes: number | null; replies: number } {
+  const threads = new Map<string, ReplyGapMessage[]>()
+  for (const m of messages) {
+    const key = m.conversation_id ? `c:${m.conversation_id}` : m.contact_id ? `p:${m.contact_id}` : null
+    if (!key || !m.created_at) continue
+    const list = threads.get(key)
+    if (list) list.push(m)
+    else threads.set(key, [m])
+  }
+  const gaps: number[] = []
+  for (const thread of threads.values()) {
+    thread.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+    gaps.push(...replyGapsSeconds(thread))
+  }
+  if (gaps.length === 0) return { avgMinutes: null, replies: 0 }
+  return { avgMinutes: Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length / 60), replies: gaps.length }
+}
+
+/**
+ * THE ONE "awaiting your reply" rule (wave 159 round QZ, lane SF), on the same thread key and the same agent-side test as
+ * averageReplyMinutes above, so "replied" means one thing on the Communications screen. A thread is AWAITING a reply when
+ * its latest message is contact-side. For each such thread this returns its latest contact-side message, `waitingSince`
+ * (the FIRST contact-side message after the last agent-side one — how long the person has been waiting, which is the
+ * one age the screen prints) and how many contact-side messages are unanswered. A thread whose last word is the agent's is
+ * not awaiting anything, however recent its inbound messages are.
+ *
+ * Before it, app/actions/ai-communication-hub.ts prioritizeInbox listed the 50 newest INBOUND messages as "awaiting your
+ * response" — answered or not, one row per message — and the page's "Oldest" read the first of those after an urgency sort.
+ * The panel said four threads waited 17–24 days while each of them had been answered the same day. PURE: no I/O; oldest
+ * waiting first.
+ */
+export function threadsAwaitingReply<M extends ReplyGapMessage & { id: string; conversation_id?: string | null; contact_id?: string | null }>(
+  messages: ReadonlyArray<M>,
+): Array<{ latest: M; waitingSince: string; unanswered: number }> {
+  const threads = new Map<string, M[]>()
+  for (const m of messages) {
+    const key = m.conversation_id ? `c:${m.conversation_id}` : m.contact_id ? `p:${m.contact_id}` : null
+    if (!key || !m.created_at) continue
+    const list = threads.get(key)
+    if (list) list.push(m)
+    else threads.set(key, [m])
+  }
+  const out: Array<{ latest: M; waitingSince: string; unanswered: number }> = []
+  for (const thread of threads.values()) {
+    thread.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+    let i = thread.length
+    while (i > 0 && !isAgentSide(thread[i - 1])) i--
+    const run = thread.slice(i)
+    if (run.length === 0) continue
+    out.push({ latest: run[run.length - 1], waitingSince: run[0].created_at, unanswered: run.length })
+  }
+  return out.sort((a, b) => new Date(a.waitingSince).getTime() - new Date(b.waitingSince).getTime())
+}
 
 const SENTIMENT_RANK: Record<string, number> = { negative: -1, neutral: 0, positive: 1 }
 
@@ -139,16 +238,7 @@ function deriveConversationAnalytics(
   // Measured at each contact→agent transition in the chronological thread. A
   // thread with no such transition has no measurement, so the metric stays
   // null rather than pretending 0 seconds.
-  const gaps: number[] = []
-  for (let i = 1; i < messages.length; i++) {
-    const prev = messages[i - 1]
-    const cur = messages[i]
-    const prevIsContact = !AGENT_SIDE.has(prev.sender_type ?? '')
-    const curIsAgent = AGENT_SIDE.has(cur.sender_type ?? '')
-    if (!prevIsContact || !curIsAgent) continue
-    const seconds = (new Date(cur.created_at).getTime() - new Date(prev.created_at).getTime()) / 1000
-    if (Number.isFinite(seconds) && seconds >= 0) gaps.push(seconds)
-  }
+  const gaps = replyGapsSeconds(messages)
   const responseTimeAvgSeconds =
     gaps.length > 0 ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length) : null
 

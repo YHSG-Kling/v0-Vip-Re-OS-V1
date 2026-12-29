@@ -31,13 +31,18 @@ export function PartnerCommandStrip({ brokerageId }: PartnerCommandStripProps) {
       const supabase = createClient()
       const priorityActions: PriorityAction[] = []
 
-      // Check for vendors with low ratings
-      const { data: lowRatedVendors } = await supabase
-        .from("vendors")
-        .select("id")
+      // Check for vendors with low ratings — from the vendor_ratings review rollup; an unrated vendor is not low-rated.
+      // TOMBSTONE: filtered on vendors.rating; survivor: the rollup (pattern of app/dashboard/vendors/page.tsx).
+      const { data: lowRows } = await supabase
+        .from("vendor_ratings")
+        .select("vendor_id")
         .eq("brokerage_id", brokerageId)
-        .lt("rating", 3)
-        .eq("status", "active")
+        .lt("review_avg", 3)
+        .gt("review_count", 0)
+      const lowIds = (lowRows ?? []).map((r: { vendor_id: string }) => r.vendor_id)
+      const { data: lowRatedVendors } = lowIds.length
+        ? await supabase.from("vendors").select("id").eq("brokerage_id", brokerageId).eq("status", "active").in("id", lowIds)
+        : { data: [] as Array<{ id: string }> }
 
       if (lowRatedVendors && lowRatedVendors.length > 0) {
         priorityActions.push({

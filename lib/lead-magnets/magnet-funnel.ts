@@ -415,7 +415,7 @@ Typed JSON matching the schema you were given. Exactly one deliverable has role 
 
 COMPLIANCE BOUNDARY
 Fair housing applies to everything public (the page, the form, the promise lines, the thank-you): never reference or imply race,
-colour, religion, national origin, sex, familial status, disability (or any state-protected class); no school-quality claims, no
+color, religion, national origin, sex, familial status, disability (or any state-protected class); no school-quality claims, no
 "safe neighbourhood", no "perfect for families / retirees / young professionals", no steering, no "exclusive community".
 Never ask about age, marital or family status, children, religion, origin, disability, gender or income source on the form.
 Consent wording is NOT yours: the OS renders the one consent component (purposes + channels) on every form.
@@ -794,7 +794,7 @@ OUTPUT CONTRACT
 Typed JSON matching the schema you were given.
 
 COMPLIANCE BOUNDARY
-Fair housing applies (this is public marketing copy): no reference to race, colour, religion, national origin, sex, familial
+Fair housing applies (this is public marketing copy): no reference to race, color, religion, national origin, sex, familial
 status, disability or any protected class; no school-quality claims, no "safe" or "family" neighbourhood language, no steering.
 No legal, tax or lending advice — describe the step and point to the right professional.
 
@@ -823,7 +823,7 @@ OUTPUT CONTRACT
 Typed JSON matching the schema you were given.
 
 COMPLIANCE BOUNDARY — WRITTEN IN, NOT SCANNED AFTER
-Fair housing: never reference or imply race, colour, religion, national origin, sex, familial status, disability or any
+Fair housing: never reference or imply race, color, religion, national origin, sex, familial status, disability or any
 protected class; no "safe neighbourhood", no school-quality claims, no "perfect for families / retirees", no steering. Name
 the brokerage as required by advertising rules in the closing line.
 
@@ -1123,7 +1123,7 @@ export async function createMagnetFunnel(brief: MagnetFunnelBrief, deps: FunnelD
     const followUpPolicy = {
       decided_by: "the AI ISA follow-up arbiter (lib/ai-isa/followup-arbiter.ts) — reasoning over signals, never a fixed timetable", fixed_schedule: false,
       first_value_moment: composed.followUp.firstValueMoment, signals_to_watch: composed.followUp.signalsToWatch, handoff_when: composed.followUp.handoffWhen,
-      guardrails: ["consent + suppression (C15/C16) before every send", "STOP / unsubscribe honoured on every channel", "never names a life event", "a person takes over on positive intent"],
+      guardrails: ["consent + suppression (C15/C16) before every send", "STOP / unsubscribe honored on every channel", "never names a life event", "a person takes over on positive intent"],
       undelivered: "lead_magnet_promise_undelivered → the arbiter (C4)",
     }
     const attribution = { utm_campaign: `magnet-${(composed.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40)) || "funnel"}`, params: Object.values(LEAD_MAGNET_ATTRIBUTION_PARAMS), capture: "captureFormSubmission verifies campaign_id against the tenant and records the converted touchpoint", reader: "getMagnetPerformance (attributedConversions)" }

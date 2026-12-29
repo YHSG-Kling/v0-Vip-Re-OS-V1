@@ -32,9 +32,10 @@ import { blankStrings, stripComments } from "./strip-comments"
 import {
   DECLICK_SECONDS, JOIN_DISSOLVE_SECONDS, STITCH_SAMPLE_RATE, TRIM_AUDIO_FADE_SECONDS,
   buildStitchPlan, parseFfmpegProbe, stitchCanvasFrom, stitchEncodeArgs, type MediaProbe,
+  DELIVERY_RENDER_OPTIONS, // wave 159 (159P): moved from lib/video/cinema-finish.ts beside the stitch's conform/encode
 } from "../lib/video/stitch-graph"
 import {
-  CINEMA_MOTION_BLUR, DELIVERY_RENDER_OPTIONS, cinemaCaptionStyle, cinemaFrame, cinemaMotionBlurAt, cinemaMotionBlurFor,
+  CINEMA_MOTION_BLUR, cinemaCaptionStyle, cinemaFrame, cinemaMotionBlurAt, cinemaMotionBlurFor,
   cinemaMotionBlurWindows, cinemaTypeScale, kenBurnsPeakStreakPx, blurSamplesForStreak, BLUR_VISIBLE_STREAK_PX,
 } from "../lib/video/cinema-finish"
 import { MASTER_LOUDNESS, MASTER_TRIM_TOLERANCE_LU, masterTrimGainDb, parseLoudnessMeasurement } from "../lib/remotion/music-filter-graph"

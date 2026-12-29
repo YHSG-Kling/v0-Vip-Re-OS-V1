@@ -29,14 +29,20 @@ interface LeadRow {
   agent_id: string | null
   motivation_type: string | null
   persona: string | null
+  /** Wave 159 ZL — the client's own needs the them-first pick reads (optional: a lead carries timeline / kind / property,
+   *  a contact also carries the language the client stated). */
+  timeline?: string | null
+  contact_type?: string | null
+  property_type?: string | null
+  preferred_language?: string | null
 }
 
 // ─── CONDITION EVALUATOR ──────────────────────────────────────────────────────
 // Consolidated into lib/lead-assignment/rule-matcher.ts (pure) — the SAME matcher
 // powers this engine, the settings UI's routing preview, and the simulator, so
 // what the broker previews is exactly what the engine does.
-import { evaluateRuleConditions, pickAgentForRule } from "./rule-matcher"
-import { selectAgentByCapacity, resolveBrokerageMaxLoad } from "./capacity-pick"
+import { evaluateRuleConditions, pickAgentForRule, clientNeedsOf } from "./rule-matcher"
+import { selectAgentByCapacity, resolveBrokerageMaxLoad, type ClientPickReport } from "./capacity-pick"
 // TOMBSTONE (orphan doctrine §1.3 — functionality already lives elsewhere).
 // `toRoutingProfiles`, `ROUTING_PROFILE_COLUMNS` and the type `AgentProfileForRouting`
 // were imported here and read by NOTHING in this file: the profile load they served
@@ -101,12 +107,15 @@ export async function resolveAgentByRules(
 
     let pool = rule.agent_ids ?? []
     if (pool.length === 0 && rule.team_id) {
-      const { data: members } = await supabase
+      const { data: members, error: membersError } = await supabase
         .from("agents")
         .select("id")
         .eq("brokerage_id", brokerageId)
         .eq("team_id", rule.team_id)
         .eq("is_active", true)
+      // Wave 159 ZL — read, not swallowed: a refused roster is "nobody could see the team", not "the team is empty" (which
+      // would quietly fall through to the next rule or the default and route on facts nobody saw). Held.
+      if (membersError) return { agentId: null, ruleId: rule.id, method: null, error: `the team for rule "${rule.name}" could not be read (${membersError.message})` }
       pool = (members ?? []).map((m) => m.id)
     } else if (pool.length > 0) {
       // A DEACTIVATED AGENT NEVER COLLECTS A NEW LEAD (wave 81A). The team
@@ -122,14 +131,20 @@ export async function resolveAgentByRules(
         .eq("brokerage_id", brokerageId)
         .eq("is_active", true)
         .in("id", pool)
-      pool = liveError ? [] : ((live ?? []) as Array<{ id: string }>).map((m) => m.id)
+      // Wave 159 ZL — a refused read HOLDS (error) rather than emptying the pool and falling through to another route.
+      if (liveError) return { agentId: null, ruleId: rule.id, method: null, error: `the agents named by rule "${rule.name}" could not be verified as active (${liveError.message})` }
+      pool = ((live ?? []) as Array<{ id: string }>).map((m) => m.id)
     }
     if (pool.length === 0) continue
 
     // Apply the rule's METHOD. Every branch except round_robin used to be
     // pool[0], so a broker who chose "Load Balance" or "Specialization" sent
     // every matching lead to the same agent, forever.
-    const pick = pickAgentForRule(rule as never, pool, lead, await loadRoutingProfiles(supabase, brokerageId, pool))
+    let profiles: Awaited<ReturnType<typeof loadRoutingProfiles>>
+    try { profiles = await loadRoutingProfiles(supabase, brokerageId, pool) } catch (e) {
+      return { agentId: null, ruleId: rule.id, method: null, error: e instanceof Error ? e.message : String(e) }
+    }
+    const pick = pickAgentForRule(rule as never, pool, lead, profiles)
 
     if (pick.kind === "manual") {
       // A deliberate hold, not a routing failure. Falling through to
@@ -140,18 +155,29 @@ export async function resolveAgentByRules(
       }
     }
 
-    const agentId = pick.kind === "agent"
-      ? pick.agentId
-      : await selectAgentByCapacity(
-          supabase, brokerageId, pick.candidates,
-          await resolveBrokerageMaxLoad(supabase, brokerageId),
-        )
-    if (!agentId) continue   // nobody in this rule's pool is routable
+    // Wave 159 ZL — the capacity step is the shared picker asked them-first: the client's needs before agent load, with its words.
+    const chosen: ClientPickReport & { agentId: string | null } = pick.kind === "agent"
+      ? { agentId: pick.agentId, explanation: "round robin — the next agent in the rule's rotation", unreadable: [] }
+      : { agentId: null, explanation: "", unreadable: [] }
+    if (pick.kind !== "agent") {
+      chosen.agentId = await selectAgentByCapacity(
+        supabase, brokerageId, pick.candidates,
+        await resolveBrokerageMaxLoad(supabase, brokerageId),
+        { needs: clientNeedsOf(lead), profiles, report: chosen },
+      )
+    }
+    const agentId = chosen.agentId
+    if (!agentId) {
+      // Everyone in the pool was unreadable: held, not "try the next rule" on facts nobody saw.
+      if (chosen.unreadable.length > 0) return { agentId: null, ruleId: rule.id, method: null, error: `rule "${rule.name}": ${chosen.explanation}` }
+      continue   // nobody in this rule's pool is routable
+    }
 
     return {
       agentId,
       ruleId: rule.id,
       method: rule.team_id ? `team_${pick.method}` : pick.method,
+      reason: chosen.explanation,
     }
   }
 

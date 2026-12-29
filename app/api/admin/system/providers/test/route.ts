@@ -32,7 +32,9 @@ async function testZenrows(): Promise<TestResponse> {
 }
 
 async function testBatchdata(): Promise<TestResponse> {
-  const key = process.env.BATCHDATA_API_KEY
+  // Wave 157 (157K round 3): even the credential test takes its key from the ONE release point (an empty-body auth check is a free
+  // account read — never a purchase), so no other line in the tree holds the platform BatchData key.
+  const key = (await (await import("@/lib/external/batchdata-tokens")).platformBatchDataKey("search", "account_read")).token
   if (!key) return { ok: false, message: "BATCHDATA_API_KEY not set" }
   // BatchData uses bearer auth — hit the property search endpoint with an empty body.
   const res = await callConnector({
@@ -114,7 +116,13 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const result = await timed(tester)
+    // D22 (wave 157, lane 157O.2): POLICY_AUTOMATABLE — a free credential probe (the one billed check refuses itself above), decided
+    // for this staff session ('providers'), re-read at execution and receipted; it used to leave no record at all.
+    const { governPlatformSessionAct } = await import("@/lib/platform/approval-tiers-platform")
+    const governed = await governPlatformSessionAct("http:/api/admin/system/providers/test", { type: "provider_credential", id: provider },
+      () => timed(tester), { succeeded: (r) => r.ok, summarize: (r) => ({ provider, ok: r.ok, message: r.message, latencyMs: r.latencyMs ?? null }) })
+    if (!governed.ok) return NextResponse.json({ ok: false, message: governed.error }, { status: 403 })
+    const result = governed.result
     // Wave 156 (156G): an accepted credential is NOT "connected" for a provider the platform keeps dormant (PROVIDER_ACTIVATION,
     // owner ruling R9) — the console must say it is not routed, never show it as a live connection.
     const { PROVIDER_ACTIVATION } = await import("@/lib/ai-isa/property-lookup-rail")

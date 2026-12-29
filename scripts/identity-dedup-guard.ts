@@ -97,7 +97,15 @@ async function main() {
   const pi = stripped("lib/kernel/person-identity.ts")
   check("the person store is tenant-keyed (resolvePerson refuses without a brokerage)", /export async function resolvePerson\(/.test(pi) && /brokerage/i.test(pi.slice(pi.indexOf("export async function resolvePerson("), pi.indexOf("export async function resolvePerson(") + 1800)))
   const fbm = pp.slice(pp.indexOf("async function findBestMatch("))
-  check("the three-table dedup never reaches across tenants (findBestMatch pins brokerage_id)", /\.eq\(['"]brokerage_id['"], brokerageId\)/.test(fbm))
+  // Wave 159 Dec 23 (lane ID) — PIN MOVED: the contacts and open-leads reads are THE identity verdict's finder now
+  // (findIdentityTiers, tenant-pinned inside findCaptureCandidates / findOpenLeadsForPerson); the raw tier stays here, scoped by
+  // the brokerage's own markets or its stamped brokerage_id.
+  const fbmFn = fbm.slice(0, Math.max(0, fbm.indexOf("async function recordPersonIdentity(")))
+  check("the three-table dedup never reaches across tenants (findBestMatch pins brokerage_id)",
+    /findIdentityTiers\(supabase as never, \{ brokerageId,/.test(fbmFn) && /\.eq\('brokerage_id', brokerageId\)/.test(fbmFn) && /`brokerage_id\.eq\.\$\{brokerageId\}`/.test(fbmFn)
+    && (fbmFn.match(/\.or\(scopeFilters\)/g) ?? []).length === 2)
+  check("the raw tier never splices the person's e-mail or phone into an or-string (REGRESSION CONTROL: the old `email.eq.${…}` filter is recognised in a specimen)",
+    fbmFn.length > 500 && !/email\.eq\.\$\{/.test(fbmFn) && !/phone\.eq\.\$\{/.test(fbmFn) && /email\.eq\.\$\{/.test("identityFilters.push(`email.eq.${record.email}`)"))
   const preAt = pp.indexOf("if (preEnrichDuplicate) {")
   const spendAt = pp.indexOf("await enrichWithPeopleData(")
   check("a person the tenant already holds is parked BEFORE the paid enrichment (no double charge)", preAt > 0 && spendAt > preAt && /duplicate_pre_enrich/.test(pp.slice(preAt, spendAt)))

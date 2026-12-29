@@ -15,8 +15,8 @@ import { Badge } from "@/components/ui/badge"
 import { useToast } from "@/hooks/use-toast"
 import { affordabilityRead, preApprovalStatus, clientAffordabilityFraming } from "@/lib/buyer-offers/affordability"
 // Wave 156 (156H round 2): the payment is the ONE engine's, over the buyer's OWN figures — no default rate (lib/calculators/buyer-payment.ts).
-import { buyerPaymentFor, calculatorNeeds } from "@/lib/calculators/buyer-payment"
-import { LoanAssumptionsFields, useLoanAssumptions } from "@/app/components/calculators/LoanAssumptionsFields"
+import { buyerPaymentFor } from "@/lib/calculators/buyer-payment"
+import { LoanAssumptionsFields, loanAssumptionsHint, useLoanAssumptions } from "@/app/components/calculators/LoanAssumptionsFields"
 import { signalAffordabilityChecked, requestOfferHelp, requestPreApprovalRefresh } from "@/app/actions/buyer-offer-tools"
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`
@@ -160,7 +160,8 @@ export function BuyerOfferToolsCard({
             {line("mortgageInsurance") > 0 && <span>Mortgage insurance: {money(line("mortgageInsurance"))}</span>}
           </div>
         ) : (
-          <ul className="list-disc pl-5 text-xs text-muted-foreground">{calculatorNeeds(outcome).map((n) => <li key={n}>{n}</li>)}</ul>
+          // In the form's own labels — the engine's said "Down payment ($)" under a "Down payment (%)" field (wave 159 QZ, lane FE).
+          <p className="text-xs text-muted-foreground">{loanAssumptionsHint(outcome, "see this home's monthly payment")}</p>
         )}
         {read.headroomToPreApproval != null && (
           <p className="text-xs text-muted-foreground">

@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { TrendingUp, Brain, DollarSign, AlertTriangle } from "lucide-react"
 import type { AgentPLRow } from "@/app/actions/pl-truth-engine"
 import { usd } from "@/lib/format/money"
+import { monthWord } from "@/lib/finance/brokerage-books-figures"
 
 interface Props {
   rows: AgentPLRow[]
@@ -30,9 +31,18 @@ function roiBadge(roi: number | null) {
 export function AgentPLTable({ rows, monthYear }: Props) {
   if (rows.length === 0) {
     return (
-      <Card>
-        <CardContent className="pt-6 text-center text-sm text-muted-foreground">
-          No agent P&amp;L data for {monthYear}. Run the nightly brokerage-pl-rollup cron to populate.
+      // A title like every card on the page (wave 159 round QZ, lane XD): the bare sentence read as an orphan line. The title
+      // names the card and the month; the sentence says when it fills in.
+      <Card data-agent-pl-empty>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-sm flex items-center gap-2">
+            <DollarSign className="h-4 w-4 text-emerald-600" aria-hidden />
+            {`Agent P&L — ${monthWord(monthYear)}`}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="text-sm text-muted-foreground">
+          {/* The owner's sentence, not the operator's (wave 159 QZ, lane FQ5): it named the cron job to run. */}
+          {"Each agent's GCI, payout, AI spend and margin for the month appear here after tonight's update."}
         </CardContent>
       </Card>
     )
@@ -54,7 +64,8 @@ export function AgentPLTable({ rows, monthYear }: Props) {
       <CardHeader className="pb-3">
         <CardTitle className="text-sm flex items-center gap-2">
           <DollarSign className="h-4 w-4 text-emerald-600" />
-          Agent P&amp;L Truth — {monthYear}
+          {/* The month in words, as on the empty card ("2026-12" was the period key printed raw) — lane XD. */}
+          {`Agent P&L — ${monthWord(monthYear)}`}
           <span className="ml-auto text-xs font-normal text-muted-foreground">
             {rows.length} agents · {totals.txCount} transactions
           </span>
@@ -62,7 +73,7 @@ export function AgentPLTable({ rows, monthYear }: Props) {
       </CardHeader>
       <CardContent className="p-0">
         {/* Summary strip */}
-        <div className="grid grid-cols-4 divide-x border-b bg-muted/20">
+        <div className="grid grid-cols-2 sm:grid-cols-4 sm:divide-x border-b bg-muted/20">
           <div className="px-4 py-3">
             <p className="text-xs text-muted-foreground">Total GCI</p>
             <p className="text-lg font-bold">{fmt(totals.gci)}</p>

@@ -35,6 +35,30 @@ export async function OfficeExpenseRollupSection({ userId, brokerageId, userType
   const history = rollup.consolidated ? await loadExpenseSplitHistory(svc, { userId, brokerageId, userType }, { limit: 60 }) : null
   const recentSplits = history && history.ok ? history.entries.slice(0, 8) : []
 
+  // NOTHING LOGGED IS SAID, NOT TABLED (wave 159 round QZ, lane XD). With no company-books expense in the year the card drew a
+  // full table of $0.00 per office — a statement of measured zero, two cards below a P&L that (rightly) reads "Not logged".
+  // `rowsCounted` is every source row the ONE reader counted for this viewer (lib/finance/expense-rollup.ts loadExpenseRollup);
+  // zero rows is "nothing logged yet", so the card says that and where to log one. A refusal never reaches here (above); a
+  // split history on record, or one that could not be read, keeps the full card so neither is hidden.
+  if (rollup.rowsCounted === 0 && recentSplits.length === 0 && !(history && !history.ok)) {
+    return (
+      <Card data-office-expenses-empty>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2"><Building2 className="h-5 w-5" /> Expenses by office — {year}</CardTitle>
+          <CardDescription>
+            {/* An office-scoped reader counts only its own offices' rows (expense-rollup.ts rowsCounted), so it is told about
+                those, never that the whole company has logged nothing. */}
+            {rollup.consolidated
+              ? `No company expenses are logged for ${year} yet, so there is nothing to total by office. `
+              : `No expenses are logged for your ${authority.readOffices.length === 1 ? "office" : "offices"} in ${year} yet. `}
+            <a href="#log-expense" className="font-medium text-primary underline-offset-4 hover:underline">Log an expense</a>
+            {" and each office's total appears here."}
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    )
+  }
+
   let centralRows: Array<{ id: string; description: string; amount: number; expenseDate: string }> = []
   if (authority.writeCentral) {
     const { data, error } = await svc

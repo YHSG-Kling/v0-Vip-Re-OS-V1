@@ -5,7 +5,10 @@ import { useState, useTransition, useEffect } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { ClosingCostActualInput } from "./closing-cost-actual-input"
+// ClosingCostEstimateForm: merged into this file from app/dashboard/transactions/[id]/closing-cost-estimate-form.tsx (wave 157, lane 157P) — see the end of this file.
+// DealDetailsEditor: merged into this file from app/dashboard/transactions/[id]/deal-details-editor.tsx (wave 157, lane 157P) — see the end of this file.
 import { TaxProrationCard } from "./tax-proration-card"
+// DealNetSheetCard: merged into this file from app/dashboard/transactions/[id]/deal-net-sheet-card.tsx (wave 157, lane 157P) — see the end of this file.
 import { RepairCoPilotPanel } from "@/app/components/features/transactions/repair-copilot-panel"
 import { resolveInterventionAction, rescanDealHealthAction } from "@/app/actions/deal-health-actions"
 import { analyzeTransactionHealth } from "@/app/actions/ai-transaction-coordinator"
@@ -16,11 +19,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Input } from "@/components/ui/input"
-import { ClosingDatesPanel } from "./closing-dates-panel"
+import { ClosingDatesPanel, ContingenciesPanel } from "./closing-dates-panel"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
+import { TITLE_ISSUE_KINDS, TITLE_ISSUE_NOTE_MAX, TITLE_ISSUE_PARTIES, TITLE_ISSUE_STATUSES, openTitleIssues, parseTitleIssues, titleIssueKind, titleIssueNote } from "@/lib/title-portal/constants"
 import { TransactionStage, STAGE_TRANSITIONS } from "@/lib/transactions/transaction-stages"
 import {
   checkStageAdvancement,
@@ -384,9 +388,9 @@ interface TransactionDetailClientProps {
     status: string
     paid_date: string | null
   }>
-  // READER (orphan doctrine §1.2) for cost_breakdown_tracking — the AI-generated
-  // closing-cost line items generateCostBreakdown() writes
-  // (lib/application/transactions.ts) and no surface ever showed. Uses the
+  // READER (orphan doctrine §1.2) for cost_breakdown_tracking — the closing-cost line items the
+  // deterministic estimate writes (app/actions/transactions/closing-cost-estimate.ts; wave 157 retired
+  // the model-authored generateCostBreakdown). Uses the
   // live columns (schema-snapshot.ts:260).
   closingCosts?: Array<{
     id: string
@@ -481,7 +485,7 @@ type LoanStage = typeof LOAN_STAGES[number]
 // gated and receipted by lane 155R28 with nothing in the product calling them. These are the fields the dialogs below send —
 // each one a key the door's own whitelist admits (TITLE_ESCROW_FIELDS / PARTICIPANT_FIELDS / updateDeadline's list there).
 // The earnest-money fields are NOT here: they have their own editor (updateEarnestMoneyAction). title_issues is NOT here: it
-// is the JSON triage trackTitleIssues writes. The door is the gate; the page shows its refusal text and never says "saved"
+// is a checked list with its own editor (TitleIssuesEditor, end of this file — wave 159 round QZ, lane YH). The door is the gate; the page shows its refusal text and never says "saved"
 // unless the door returned success.
 const TITLE_ESCROW_EDIT_FIELDS = [
   { key: "title_company_name", label: "Title company", type: "text" },
@@ -536,6 +540,15 @@ function deriveLoanStatus(info: TransactionDetailClientProps["lenderInfo"]): Loa
 }
 
 // ─── COMPONENT ─────────────────────────────────────────────────────────────────
+
+/** A compliance item's status in plain words (wave 159 round QZ, lane QQ) — never the stored code. */
+const COMPLIANCE_STATUS_WORDS: Record<string, string> = {
+  pending: "Waiting on evidence",
+  needs_review: "Evidence submitted — waiting for a reviewer",
+  fail: "Not met",
+  pass: "Verified",
+  waived: "Waived",
+}
 
 export function TransactionDetailClient({
   transaction,
@@ -735,6 +748,7 @@ export function TransactionDetailClient({
         reason: advanceReason || undefined,
         overrideReason: overrideReason.trim(),
         overrideEvidence: targetStage === "CLOSED" && overrideEvidenceRef.trim() ? { kind: "external_reference", ref: overrideEvidenceRef.trim() } : null,
+        expectedVersion: transaction.updated_at, // OC-4: a compliance officer's override is version-checked (others ignore it)
       })
       if (result.success) {
         setShowBlockersModal(false)
@@ -765,7 +779,7 @@ export function TransactionDetailClient({
   const [inspectionCost, setInspectionCost] = useState("")
   // ATTACHING THE INSPECTION REPORT. The card already renders a link when
   // `report_url` is set and there was no way to set it: uploadInspectionReportAction
-  // (app/actions/transaction-inspections.ts:253) was imported by this file and
+  // (app/actions/transaction-inspections.ts:254) was imported by this file and
   // called by nothing, so every inspection report reached the transaction by
   // email and never reached the file. The action also files the report as a
   // `transaction_documents` row of type `inspection_report`, which is what the
@@ -1094,6 +1108,12 @@ export function TransactionDetailClient({
   const [showRepairForm, setShowRepairForm] = useState(false)
   const [newRepairItem, setNewRepairItem] = useState("")
   const [newRepairCost, setNewRepairCost] = useState("")
+
+  // WAVE 159 round QZ (lane QQ, QZ05): evidence for a compliance item — the deal's agent and its assigned coordinator SUPPLY it;
+  // a reviewer (or the deterministic rule, for a matching signed document) verifies it. Nobody marks their own item verified here.
+  const [evidenceFor, setEvidenceFor] = useState<string | null>(null)
+  const [evidenceDocId, setEvidenceDocId] = useState<string>("")
+  const [evidenceNote, setEvidenceNote] = useState("")
 
   // Deal Health Prediction — loaded once on mount, no blocking
   const [dealPrediction, setDealPrediction] = useState<any>(null)
@@ -1622,9 +1642,11 @@ export function TransactionDetailClient({
 
   // ─── CONTRACT REVIEW HANDLERS ─────────────────────────────────────────────────
 
+  // WAVE 157 (157R.1, ruling D03): a claim only — the server reads the deal's property state (else the brokerage's canonical
+  // state) and refuses when neither is on file. The hard-coded 'FL' fallback that stood here is gone: never a guessed state.
   const getState = () => transaction.property_state || (() => {
     const m = (transaction.property_address || '').split(',').pop()?.trim().match(/\b([A-Z]{2})\b/)
-    return m?.[1] || 'FL'
+    return m?.[1] || null
   })()
 
   const handleReviewDocuments = async () => {
@@ -1709,6 +1731,13 @@ export function TransactionDetailClient({
               <p className="text-sm text-muted-foreground">
                 ${transaction.purchase_price?.toLocaleString()} | {transaction.deal_type ?? "Purchase"}
               </p>
+              <DealDetailsEditor
+                transactionId={transaction.id}
+                details={{ property_address: transaction.property_address, property_city: transaction.property_city, property_state: transaction.property_state, property_zip: transaction.property_zip, client_name: transaction.client_name }}
+                version={transaction.updated_at ?? null}
+                closed={["closed", "funded", "lost", "archived"].includes(String(transaction.status ?? "").toLowerCase()) || ["CLOSED", "LOST"].includes(String(transaction.stage ?? "").toUpperCase())}
+                correction={String(userType ?? "").toLowerCase() === "compliance_officer"}
+              />
             </div>
             {/* ── ORPHAN-ROUTE SWEEP (lane G) — THE LINK THIS HEADER OWED. ─────
                 /dashboard/transactions/[id]/milestones is the ad-hoc milestone
@@ -1927,7 +1956,11 @@ export function TransactionDetailClient({
                               agentId: transaction.agent_id,
                             })
                             if (result.success) {
-                              toast.success("Transaction closed")
+                              // Wave 159 round Z, lane ZA2 (P6): the close says what happened to the commission — a held exception is a
+                              // warning that names its findings and that it is in finance's payout review (never an amount).
+                              const commission = result.data?.commission ?? null
+                              if (commission?.frozen) toast.warning(commission.message, { duration: 12000 })
+                              else toast.success(commission?.message ?? "Transaction closed")
                               router.refresh()
                             } else {
                               toast.error(result.error ?? "Failed to close transaction")
@@ -2071,6 +2104,9 @@ export function TransactionDetailClient({
 
             {/* Closing dates — contract (on / on or before) vs expected vs actual (wave 148, lane 148I — owner ruling 21) */}
             <ClosingDatesPanel transactionId={transaction.id} />
+
+            {/* The contract's contingencies — "Mark removed" / "Undo"; the label the listing reads (wave 159 round QZ, lane YI) */}
+            <ContingenciesPanel transactionId={transaction.id} />
 
             {/* Health Card */}
             <Card>
@@ -3381,6 +3417,9 @@ export function TransactionDetailClient({
                     </div>
                   )}
 
+                  {/* Title issues — the structured list, written through the same update door. */}
+                  <TitleIssuesEditor titleEscrow={titleEscrow} />
+
                   {/* Earnest Money Section - Editable */}
                   <div className="space-y-4">
                     <h4 className="text-sm font-medium">Earnest Money</h4>
@@ -3450,6 +3489,8 @@ export function TransactionDetailClient({
               </Card>
               {/* WAVE 145 (lane 145Z — m873): the settlement agent's proration instruction and the line it produces. */}
               <TaxProrationCard transactionId={transaction.id} />
+              {/* WAVE 157 (157R.1, D02): the deal's seller net sheet — the assigned TC reaches it here; the action re-checks who may. */}
+              <DealNetSheetCard transactionId={transaction.id} brokerageId={brokerageId} purchasePrice={transaction.purchase_price ?? null} propertyState={transaction.property_state} />
             </TabsContent>
 
             {/* Deposits Tab */}
@@ -4759,12 +4800,49 @@ export function TransactionDetailClient({
                             )}
                           />
                           <div className="flex-1">
-                            <p className="text-sm">{a.check_label ?? a.check_type}</p>
+                            <p className="text-sm">{a.check_label ?? "Compliance item"}</p>
                             <p className="text-xs text-muted-foreground">
-                              {a.check_type} | {a.status}{a.is_blocking ? " (Blocking)" : ""}
+                              {COMPLIANCE_STATUS_WORDS[a.status] ?? "Status unknown"}{a.is_blocking ? " · holds the closing" : ""}
                             </p>
                             {a.failure_reason && (
                               <p className="text-xs text-red-600 mt-1">{a.failure_reason}</p>
+                            )}
+                            {a.status === "needs_review" && a.resolution_notes && (
+                              <p className="text-xs text-muted-foreground mt-1">{a.resolution_notes}</p>
+                            )}
+                            {a.status !== "pass" && a.status !== "waived" && evidenceFor !== a.id && (
+                              <Button size="sm" variant="outline" className="mt-2 min-h-touch text-xs sm:min-h-0 sm:h-7" onClick={() => { setEvidenceFor(a.id); setEvidenceDocId(""); setEvidenceNote("") }}>
+                                {a.status === "needs_review" ? "Add more evidence" : "Submit evidence"}
+                              </Button>
+                            )}
+                            {evidenceFor === a.id && (
+                              <div className="mt-2 space-y-2 rounded-md border p-3">
+                                <Label className="text-xs" htmlFor={`evidence-doc-${a.id}`}>Document from this deal</Label>
+                                <Select value={evidenceDocId || "none"} onValueChange={(v) => setEvidenceDocId(v === "none" ? "" : v)}>
+                                  <SelectTrigger id={`evidence-doc-${a.id}`} className="h-8 text-xs"><SelectValue placeholder="Choose a document" /></SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="none">No document — describe the evidence below</SelectItem>
+                                    {documents.filter((d) => d.status !== "missing" && d.status !== "requested" && d.status !== "rejected").map((d) => (
+                                      <SelectItem key={d.id} value={d.id}>{d.doc_label ?? "Deal document"}</SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <Label className="text-xs" htmlFor={`evidence-note-${a.id}`}>What it shows</Label>
+                                <Textarea id={`evidence-note-${a.id}`} rows={2} className="text-xs" value={evidenceNote} onChange={(e) => setEvidenceNote(e.target.value)}
+                                  placeholder="For example: seller signed and initialed every page on March 3; copy uploaded to the deal." />
+                                <p className="text-xs text-muted-foreground">A reviewer verifies it — the compliance officer or a broker who is not on this deal. You cannot verify your own evidence.</p>
+                                <div className="flex gap-2">
+                                  <Button size="sm" className="min-h-touch text-xs sm:min-h-0 sm:h-7" disabled={isPending} onClick={() => {
+                                    startTransition(async () => {
+                                      const { submitComplianceEvidence } = await import("@/app/actions/transaction-compliance")
+                                      const res = await submitComplianceEvidence({ checkId: a.id, transactionId: transaction.id, documentId: evidenceDocId || null, source: "deal_upload", note: evidenceNote })
+                                      if (res.success) { toast.success(res.message ?? "Evidence submitted"); setEvidenceFor(null); router.refresh() }
+                                      else toast.error(res.error ?? "The evidence could not be submitted")
+                                    })
+                                  }}>Send for review</Button>
+                                  <Button size="sm" variant="ghost" className="min-h-touch text-xs sm:min-h-0 sm:h-7" onClick={() => setEvidenceFor(null)}>Cancel</Button>
+                                </div>
+                              </div>
                             )}
                           </div>
                         </div>
@@ -4893,7 +4971,7 @@ export function TransactionDetailClient({
                               setNewCommRate("")
                               router.refresh()
                             } else {
-                              toast.error("Failed to add commission split")
+                              toast.error((result && "error" in result && typeof result.error === "string" && result.error) || "Failed to add commission split")
                             }
                           })
                         }}
@@ -4913,7 +4991,8 @@ export function TransactionDetailClient({
                       <div className="grid grid-cols-2 gap-2 text-xs text-green-700">
                         <span>Gross Commission</span>
                         <span className="font-semibold text-right">
-                          ${(transaction.purchase_price * (transaction.commission_percentage ?? 3) / 100).toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                          {/* WAVE 157 (D02): no assumed 3% — a deal with no commission % on file says so. */}
+                          {transaction.commission_percentage == null ? "not on file" : `$${(transaction.purchase_price * transaction.commission_percentage / 100).toLocaleString(undefined, { maximumFractionDigits: 0 })}`}
                         </span>
                         <span>Total Distributed</span>
                         <span className="font-semibold text-right">
@@ -4987,10 +5066,10 @@ export function TransactionDetailClient({
                 </CardContent>
               </Card>
 
-              {/* READER (orphan doctrine §1.2) for cost_breakdown_tracking —
-                  generateCostBreakdown()'s AI-estimated closing-cost line
-                  items had no reader anywhere before this lane. */}
-              {closingCosts.length > 0 && (
+              {/* READER (orphan doctrine §1.2) for cost_breakdown_tracking. Wave 157 (lane 157O.3): its writer is now the
+                  DETERMINISTIC estimate (ClosingCostEstimateForm below → saveClosingCostEstimateAction); the model-authored
+                  generateCostBreakdown is retired. The card renders with no lines too, so the estimate can be started here. */}
+              {(
                 <Card className="mt-4">
                   <CardHeader className="pb-3">
                     <CardTitle className="text-sm font-medium flex items-center gap-2">
@@ -4999,6 +5078,13 @@ export function TransactionDetailClient({
                     </CardTitle>
                   </CardHeader>
                   <CardContent>
+                    <div className="mb-3">
+                      <ClosingCostEstimateForm
+                        transactionId={transaction.id}
+                        defaultSide={transaction.deal_type === "seller" ? "seller" : "buyer"}
+                        recordedPrice={typeof transaction.purchase_price === "number" && transaction.purchase_price > 0 ? transaction.purchase_price : null}
+                      />
+                    </div>
                     {(["buyer", "seller"] as const).map((party) => {
                       const rows = closingCosts.filter((c) => c.party === party)
                       if (rows.length === 0) return null
@@ -5140,32 +5226,19 @@ export function TransactionDetailClient({
                             </span>
                           </>
                         )}
-                        {titleEscrow.title_issues && (
+                        {openTitleIssues(parseTitleIssues(titleEscrow.title_issues)).length > 0 && (
                           <>
                             <span className="text-muted-foreground">Issues</span>
-                            {titleIssueSummary ? (
-                              <span className="flex flex-wrap items-center gap-1">
-                                {titleIssueSummary.critical.length > 0 && (
-                                  <Badge variant="destructive" className="w-fit text-[10px] px-1.5 py-0">
-                                    {titleIssueSummary.critical.length} critical
-                                  </Badge>
-                                )}
-                                {titleIssueSummary.moderate.length > 0 && (
-                                  <Badge variant="secondary" className="w-fit text-[10px] px-1.5 py-0">
-                                    {titleIssueSummary.moderate.length} moderate
-                                  </Badge>
-                                )}
-                                {titleIssueSummary.totalUnresolved === 0 && (
-                                  <Badge variant="outline" className="w-fit text-[10px] px-1.5 py-0">
-                                    all resolved
-                                  </Badge>
-                                )}
-                              </span>
-                            ) : (
-                              <Badge variant="destructive" className="w-fit text-[10px] px-1.5 py-0">
-                                {titleEscrow.title_issues}
+                            <span className="flex flex-wrap items-center gap-1">
+                              <Badge variant="secondary" className="w-fit text-[10px] px-1.5 py-0">
+                                {openTitleIssues(parseTitleIssues(titleEscrow.title_issues)).length} open
                               </Badge>
-                            )}
+                              {!!titleIssueSummary?.critical.length && (
+                                <Badge variant="destructive" className="w-fit text-[10px] px-1.5 py-0">
+                                  {titleIssueSummary.critical.length} critical
+                                </Badge>
+                              )}
+                            </span>
                           </>
                         )}
                         {titleEscrow.earnest_money_amount && (
@@ -6065,6 +6138,409 @@ export function TransactionDetailClient({
           </SheetFooter>
         </SheetContent>
       </Sheet>
+    </div>
+  )
+}
+
+// ═══ MOVED HERE VERBATIM from app/dashboard/transactions/[id]/deal-net-sheet-card.tsx (wave 157, lane 157P) — that file is deleted; this file was its only importer. ═══
+// Its imports this file did not already have:
+import { calculateSellerNet } from "@/app/actions/calculators"
+// WAVE 157 (lane 157R.1, owner ruling D02): the seller net sheet ON THE DEAL, so the TC assigned to this deal can prepare it
+// (the agent, the team lead and oversight can too). The deal id comes from this session-gated page; WHO may price it is decided
+// by the action (calculateSellerNet → computeInternalSellerNet: an assigned TC is re-checked against the deal's assignment).
+// The listing commission is the brokerage's term on file; when none is on file, the figure entered here is used and LABELLED a
+// scenario input — never a default.
+
+
+type Result = Awaited<ReturnType<typeof calculateSellerNet>>
+const fmt = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`
+
+function DealNetSheetCard(props: { transactionId: string; brokerageId: string; purchasePrice: number | null; propertyState: string | null }) {
+  const [price, setPrice] = useState(props.purchasePrice ? String(props.purchasePrice) : "")
+  const [payoff, setPayoff] = useState("")
+  const [titleEscrow, setTitleEscrow] = useState("")
+  const [transferTax, setTransferTax] = useState("")
+  const [scenarioPct, setScenarioPct] = useState("")
+  const [result, setResult] = useState<Result | null>(null)
+  const [pending, start] = useTransition()
+
+  const run = () => start(async () => {
+    const r = await calculateSellerNet({
+      // TOMBSTONE (wave 159, lane 159C): `mortgageBalance: payoff === "" ? 0 : …` sent a blank payoff as 0 ("paid off"). SURVIVOR:
+      // calculateSellerNet's mortgagePayoff (app/actions/calculators.ts) — blank is "payoff statement needed", never 0.
+      homeValue: Number(price), mortgagePayoff: payoff, location: "", state: props.propertyState ?? "",
+      brokerageId: props.brokerageId, transactionId: props.transactionId,
+      titleEscrowFees: titleEscrow === "" ? undefined : Number(titleEscrow),
+      transferTaxAmount: transferTax === "" ? undefined : Number(transferTax),
+      listingCommissionPct: scenarioPct === "" ? undefined : Number(scenarioPct),
+    })
+    setResult(r)
+  })
+
+  return (
+    <Card data-testid="deal-net-sheet">
+      <CardHeader><CardTitle className="text-base">Seller net sheet</CardTitle></CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1"><Label>Sale price ($)</Label><Input type="number" value={price} onChange={(e) => setPrice(e.target.value)} /></div>
+          <div className="space-y-1"><Label>Mortgage payoff ($ — from the payoff statement; blank = unknown)</Label><Input type="number" value={payoff} placeholder="Payoff statement needed" onChange={(e) => setPayoff(e.target.value)} /></div>
+          <div className="space-y-1"><Label>Title, escrow and settlement ($ — from the quote)</Label><Input type="number" value={titleEscrow} onChange={(e) => setTitleEscrow(e.target.value)} /></div>
+          <div className="space-y-1"><Label>Transfer tax ($ — blank uses a cited statute where one exists)</Label><Input type="number" value={transferTax} onChange={(e) => setTransferTax(e.target.value)} /></div>
+          <div className="space-y-1"><Label>Listing commission — scenario % (used only if no commission term is on file)</Label><Input type="number" value={scenarioPct} placeholder="the term on file" onChange={(e) => setScenarioPct(e.target.value)} /></div>
+        </div>
+        <Button type="button" onClick={run} disabled={pending || !price}>{pending ? "Calculating…" : "Prepare net sheet"}</Button>
+        {result && !result.success && <p className="text-amber-800">{result.error}</p>}
+        {result && result.success && (
+          <div className="space-y-1">
+            {Object.entries(result.cost_breakdown).map(([k, v]) => <p key={k} className="flex justify-between"><span>{k}</span><span>{fmt(Number(v))}</span></p>)}
+            <p className="flex justify-between font-semibold"><span>{result.proceeds_label}</span><span>{fmt(result.net_proceeds)}</span></p>
+            {result.assumptions.map((a) => <p key={a.key} className="text-xs text-muted-foreground">{a.label}: {a.display} ({a.basis.replace(/_/g, " ")})</p>)}
+            {result.notes.map((n) => <p key={n} className="text-xs">{n}</p>)}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+// ═══ MOVED HERE VERBATIM from app/dashboard/transactions/[id]/deal-details-editor.tsx (wave 157, lane 157P) — that file is deleted; this file was its only importer. ═══
+// Its imports this file did not already have:
+import { updateTransaction } from "@/app/actions/transactions"
+// THE DEAL DETAIL EDITOR (wave 157, lane 157O.3 — owner D26 "finish the deal detail editor as a real product door"). The UI half
+// of app/actions/transactions.ts updateTransaction, which was the only door that corrects a deal's own descriptive details and had
+// no caller. Only the fields that door admits are offered (property address / city / state / zip, client name); status, closing
+// date, commission, contract date and the agent each keep their own governed door and are never sent from here. The server
+// decides who may edit (the deal desk, the session's tenant) and leaves the receipt (transaction.details.update) and the timeline
+// entry; this control only sends what CHANGED, shows the server's refusal verbatim, and keeps the draft so the person can retry.
+
+type Details = {
+  property_address: string
+  property_city: string | null
+  property_state: string | null
+  property_zip: string | null
+  client_name: string | null
+}
+const FIELDS: Array<[keyof Details, string]> = [
+  ["property_address", "Property address"],
+  ["property_city", "City"],
+  ["property_state", "State"],
+  ["property_zip", "ZIP"],
+  ["client_name", "Client name"],
+]
+
+// WAVE 159 ROUND Y (lane Y6, G159-N13): a CLOSED or ended deal's record changes only as a correction entry, and a compliance
+// officer's change is always a compliance correction — both send the reason and the version this page opened (updated_at). The
+// server decides; these props only say when the reason box is required, so the person is asked for it before the save, not after.
+function DealDetailsEditor({ transactionId, details, version, closed, correction }: { transactionId: string; details: Details; version: string | null; closed: boolean; correction: boolean }) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const [reason, setReason] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState<string | null>(null)
+  const needsReason = closed || correction
+
+  const start = () => {
+    setDraft(Object.fromEntries(FIELDS.map(([k]) => [k, (details[k] ?? "") as string])))
+    setReason("")
+    setError(null)
+    setSaved(null)
+    setOpen(true)
+  }
+
+  const save = () => {
+    const changes: Record<string, string> = {}
+    for (const [k] of FIELDS) {
+      const next = (draft[k] ?? "").trim()
+      if (next !== ((details[k] ?? "") as string).trim()) changes[k] = next
+    }
+    if (Object.keys(changes).length === 0) { setOpen(false); return }
+    if (changes.property_address === "") { setError("The property address cannot be empty."); return }
+    if (needsReason && !reason.trim()) { setError(closed ? "This deal is closed — say why the record is being corrected. It is kept on the deal's history." : "A compliance correction needs a written reason — it is kept with the change."); return }
+    setError(null)
+    startTransition(async () => {
+      const result = await updateTransaction(transactionId, changes as Parameters<typeof updateTransaction>[1], needsReason ? { reason: reason.trim(), expectedVersion: version } : undefined)
+      if (!result?.success) {
+        setError((result && "error" in result && typeof result.error === "string" ? result.error : null) ?? "The deal details were not saved.")
+        return
+      }
+      setSaved(`${needsReason ? "Corrected" : "Saved"}: ${Object.keys(changes).map((k) => FIELDS.find(([f]) => f === k)?.[1] ?? k).join(", ")}.${needsReason ? " The change and its reason are on the deal's history." : ""}`)
+      setOpen(false)
+      router.refresh()
+    })
+  }
+
+  if (!open) {
+    return (
+      <span className="inline-flex items-center gap-2">
+        <button type="button" onClick={start} className="text-xs underline text-muted-foreground">Edit deal details</button>
+        {saved ? <span className="text-xs text-green-700">{saved}</span> : null}
+      </span>
+    )
+  }
+
+  return (
+    <div className="mt-2 space-y-2 rounded-md border p-3 text-xs">
+      <div className="grid grid-cols-2 gap-2">
+        {FIELDS.map(([k, label]) => (
+          <label key={k} className="flex flex-col gap-0.5">
+            <span className="text-muted-foreground">{label}</span>
+            <input value={draft[k] ?? ""} onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.value }))} className="rounded border px-1.5 py-0.5" />
+          </label>
+        ))}
+      </div>
+      {needsReason ? (
+        <label className="flex flex-col gap-0.5">
+          <span className="text-muted-foreground">{closed ? "This deal is closed: the change is added to its history as a correction. Why is it being corrected?" : "Reason for this compliance correction"}</span>
+          <input value={reason} onChange={(e) => setReason(e.target.value)} className="rounded border px-1.5 py-0.5" />
+        </label>
+      ) : null}
+      <p className="text-muted-foreground">Status, closing date, commission and the agent change through their own controls on this page. A signed contract or a signed original is never changed here.</p>
+      <div className="flex items-center gap-2">
+        <button type="button" disabled={pending} onClick={save} className="rounded bg-primary px-2 py-1 text-primary-foreground disabled:opacity-50">
+          {pending ? "Saving…" : needsReason ? "Save correction" : "Save details"}
+        </button>
+        <button type="button" disabled={pending} onClick={() => setOpen(false)} className="underline text-muted-foreground">Cancel</button>
+      </div>
+      {error ? <p className="text-destructive">{error}</p> : null}
+    </div>
+  )
+}
+
+// ═══ MOVED HERE VERBATIM from app/dashboard/transactions/[id]/closing-cost-estimate-form.tsx (wave 157, lane 157P) — that file is deleted; this file was its only importer. ═══
+// Its imports this file did not already have:
+import { saveClosingCostEstimateAction } from "@/app/actions/transactions/closing-cost-estimate"
+// The deal page's DETERMINISTIC closing-cost estimate control (wave 157, lane 157O.3) — the UI half of
+// app/actions/transactions/closing-cost-estimate.ts saveClosingCostEstimateAction, the survivor of the retired model-authored
+// generateCostBreakdown. Every figure here is the person's own (from their quotes / Loan Estimate) or the deal's recorded
+// price; a blank line is "not included", never a default. The server's refusal is shown verbatim, and the entered figures stay
+// in the form so the person can fix the one that is missing and save again (recovery is a re-run: it replaces only the open
+// estimate lines, never an actual already recorded).
+
+const LINES = [
+  ["lenderFees", "Lender fees"],
+  ["titleInsurance", "Title insurance"],
+  ["settlementFees", "Escrow / settlement / attorney"],
+  ["recordingFees", "Recording fees"],
+  ["prepaidsEscrows", "Prepaids & escrows"],
+  ["inspections", "Inspections & appraisal"],
+  ["otherCosts", "Other costs"],
+  ["transferTaxAmount", "Transfer tax (your figure)"],
+] as const
+
+function ClosingCostEstimateForm({ transactionId, defaultSide, recordedPrice }: { transactionId: string; defaultSide: "buyer" | "seller"; recordedPrice: number | null }) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [open, setOpen] = useState(false)
+  const [side, setSide] = useState<"buyer" | "seller">(defaultSide)
+  const [scenarioPrice, setScenarioPrice] = useState("")
+  const [values, setValues] = useState<Record<string, string>>({})
+  const [message, setMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const num = (s: string | undefined) => {
+    const t = (s ?? "").trim()
+    if (t === "") return null
+    const n = Number(t)
+    return Number.isFinite(n) && n >= 0 ? n : NaN
+  }
+
+  const save = () => {
+    setMessage(null)
+    setError(null)
+    const payload: Record<string, number | null> = {}
+    for (const [k] of LINES) {
+      const n = num(values[k])
+      if (Number.isNaN(n)) { setError("Every figure must be a number of 0 or more."); return }
+      payload[k] = n
+    }
+    const sp = num(scenarioPrice)
+    if (Number.isNaN(sp)) { setError("The scenario price must be a number."); return }
+    startTransition(async () => {
+      const r = await saveClosingCostEstimateAction({ transactionId, side, scenarioPrice: sp, ...payload })
+      if (!r.ok) { setError(r.error); return }
+      setMessage(`Estimate saved — ${r.written} line${r.written === 1 ? "" : "s"}, $${r.total.toLocaleString(undefined, { maximumFractionDigits: 0 })} (${r.priceBasis === "scenario" ? "scenario price" : "the deal's recorded price"}).`)
+      router.refresh()
+    })
+  }
+
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="text-xs underline text-muted-foreground">
+        Estimate closing costs from your quotes
+      </button>
+    )
+  }
+
+  return (
+    <div className="space-y-2 rounded-md border p-3 text-xs">
+      <p className="text-muted-foreground">
+        Enter the figures you have from quotes or the Loan Estimate. Blank lines are left out — nothing is assumed.
+        {recordedPrice ? ` The deal's recorded price ($${recordedPrice.toLocaleString()}) is used unless you enter a scenario price.` : " This deal has no recorded price — enter a scenario price."}
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1">
+          Side
+          <select value={side} onChange={(e) => setSide(e.target.value as "buyer" | "seller")} className="rounded border px-1 py-0.5">
+            <option value="buyer">buyer</option>
+            <option value="seller">seller</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-1">
+          Scenario price
+          <input type="number" min={0} value={scenarioPrice} onChange={(e) => setScenarioPrice(e.target.value)} className="w-28 rounded border px-1 py-0.5" placeholder="optional" />
+        </label>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {LINES.map(([k, label]) => (
+          <label key={k} className="flex items-center justify-between gap-2">
+            <span>{label}</span>
+            <input type="number" min={0} value={values[k] ?? ""} onChange={(e) => setValues((v) => ({ ...v, [k]: e.target.value }))} className="w-24 rounded border px-1 py-0.5" />
+          </label>
+        ))}
+      </div>
+      <div className="flex items-center gap-2">
+        <button type="button" disabled={pending} onClick={save} className="rounded bg-primary px-2 py-1 text-primary-foreground disabled:opacity-50">
+          {pending ? "Saving…" : "Save estimate"}
+        </button>
+        <button type="button" disabled={pending} onClick={() => setOpen(false)} className="underline text-muted-foreground">Close</button>
+      </div>
+      {message ? <p className="text-green-700">{message}</p> : null}
+      {error ? <p className="text-destructive">{error}</p> : null}
+    </div>
+  )
+}
+
+// ── TITLE ISSUES (wave 159 round QZ, lane YH — owner ruling 2026-12-26 "Title issues and the seller should see") ──────────────
+// The writer the seller's view reads: each item is a kind and a party from lib/title-portal/constants.ts, a short note and
+// open/resolved, stored as the JSON array the one parser reads, through updateTitleEscrow (which checks it — checkTitleIssues).
+// A legacy plain-text value shows as one unclassified item to classify. A recorded item is resolved, never removed.
+type TitleIssueRow = { type: string; party: string; text: string; status: string; severity?: string; isNew?: boolean }
+
+const TITLE_PARTY_LABELS: Record<string, string> = { seller: "Seller", property: "The property", buyer: "Buyer", lender: "Lender" }
+
+function titleIssueRows(raw: string | null): TitleIssueRow[] {
+  return parseTitleIssues(raw).map((i) => ({
+    type: titleIssueKind(i) ?? "",
+    party: typeof i.party === "string" ? i.party : "",
+    text: titleIssueNote(i),
+    status: i.status === "resolved" ? "resolved" : "open",
+    ...(typeof i.severity === "string" ? { severity: i.severity } : {}),
+  }))
+}
+
+function TitleIssuesEditor({ titleEscrow }: { titleEscrow: TransactionDetailClientProps["titleEscrow"] }) {
+  const router = useRouter()
+  const raw = titleEscrow?.title_issues ?? null
+  const [open, setOpen] = useState(false)
+  const [rows, setRows] = useState<TitleIssueRow[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const recorded = titleIssueRows(raw)
+  const change = (n: number, patch: Partial<TitleIssueRow>) => setRows((prev) => prev.map((r, i) => (i === n ? { ...r, ...patch } : r)))
+
+  async function save() {
+    if (!titleEscrow?.id) return
+    setSaving(true)
+    setError(null)
+    try {
+      const { updateTitleEscrow } = await import("@/app/actions/transactions")
+      const items = rows.map(({ isNew: _isNew, ...r }) => r)
+      const result: DealDoorResult = await updateTitleEscrow(titleEscrow.id, { title_issues: JSON.stringify(items) })
+      if (!result?.success) { setError(result?.error || "The title issues were not saved."); return }
+      toast.success("Title issues saved")
+      setOpen(false)
+      router.refresh()
+    } catch {
+      setError("The title issues were not saved.")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="space-y-2 py-4 border-t" data-title-issues="">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-sm font-medium">Title issues</h4>
+        {titleEscrow?.id && (
+          <Button size="sm" variant="outline" className="text-xs h-9" onClick={() => { setRows(titleIssueRows(raw)); setError(null); setOpen(true) }}>
+            <PenLine className="h-3 w-3 mr-1" />
+            {recorded.length ? "Edit title issues" : "Add title issues"}
+          </Button>
+        )}
+      </div>
+      {recorded.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {titleEscrow?.id ? "No title issues recorded." : "Add title & escrow first, then record any title issues."}
+        </p>
+      ) : (
+        <ul className="space-y-1">
+          {recorded.map((r, n) => (
+            <li key={n} className="text-sm break-words">
+              <span className="font-medium">{TITLE_ISSUE_KINDS[r.type]?.label ?? "Not classified — choose a kind"}</span>
+              <span className="text-muted-foreground">
+                {r.party ? ` · ${TITLE_PARTY_LABELS[r.party] ?? r.party}` : ""} · {r.status}
+                {r.text ? ` — ${r.text}` : ""}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Title issues</DialogTitle>
+            <DialogDescription>
+              The seller sees the kind of each open issue that is about them or the property — never your note. A recorded issue
+              is marked resolved rather than removed.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2 max-h-[60vh] overflow-y-auto">
+            {error && <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">{error}</div>}
+            {rows.map((r, n) => (
+              <div key={n} className="space-y-2 rounded-lg border p-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <Select value={r.type} onValueChange={(v) => change(n, { type: v })}>
+                    <SelectTrigger aria-label="Kind of issue"><SelectValue placeholder="Kind" /></SelectTrigger>
+                    <SelectContent>
+                      {Object.entries(TITLE_ISSUE_KINDS).map(([value, k]) => <SelectItem key={value} value={value}>{k.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Select value={r.party} onValueChange={(v) => change(n, { party: v })}>
+                    <SelectTrigger aria-label="Whose issue it is"><SelectValue placeholder="Whose" /></SelectTrigger>
+                    <SelectContent>
+                      {TITLE_ISSUE_PARTIES.map((p) => <SelectItem key={p} value={p}>{TITLE_PARTY_LABELS[p]}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <Select value={r.status} onValueChange={(v) => change(n, { status: v })}>
+                    <SelectTrigger aria-label="Status"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {TITLE_ISSUE_STATUSES.map((v) => <SelectItem key={v} value={v}>{v === "open" ? "Open" : "Resolved"}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Textarea aria-label="Short note" rows={2} maxLength={Math.max(TITLE_ISSUE_NOTE_MAX, r.text.length)} placeholder="Short note" value={r.text} onChange={(e) => change(n, { text: e.target.value })} />
+                {r.isNew && (
+                  <Button size="sm" variant="ghost" className="text-xs h-9" onClick={() => setRows((prev) => prev.filter((_, i) => i !== n))}>Remove</Button>
+                )}
+              </div>
+            ))}
+            <Button size="sm" variant="outline" className="text-xs h-9" onClick={() => setRows((prev) => [...prev, { type: "", party: "", text: "", status: "open", isNew: true }])}>
+              <Plus className="h-3 w-3 mr-1" />
+              Add an issue
+            </Button>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={save} disabled={saving || rows.length === 0}>
+              {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              Save title issues
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

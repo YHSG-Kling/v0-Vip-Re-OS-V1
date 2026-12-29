@@ -47,6 +47,7 @@ import { gatewayChat }         from "@/lib/ai/gateway-chat"
 export type { HealthCategory } from "./category-weights"
 import { CATEGORY_WEIGHTS, type HealthCategory } from "./category-weights"
 import { resolveModel } from "@/lib/ai/resolve-model"
+import { TITLE_ISSUE_KINDS, titleIssuesForModel } from "@/lib/title-portal/constants"
 
 export interface ComponentScore {
   category:    HealthCategory
@@ -332,8 +333,10 @@ async function scoreTitle(
     }
     
     // Check for title issues
-    if (titleEscrow.title_issues) {
-      issues.push(`Title issues identified: ${titleEscrow.title_issues.substring(0, 50)}...`)
+    // THE one parser (lib/title-portal/constants.ts): a stored "[]" or an all-resolved list is no issue; kinds only, never the notes.
+    const openIssues = titleIssuesForModel(titleEscrow.title_issues)
+    if (openIssues.length > 0) {
+      issues.push(`Title issues open: ${openIssues.length} (${openIssues.map((i) => TITLE_ISSUE_KINDS[i.kind]?.label ?? "not classified").join(", ")})`)
       score = Math.min(score, 35)
     }
     

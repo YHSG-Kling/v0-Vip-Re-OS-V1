@@ -76,6 +76,21 @@ export async function bookSellerListingAppointment(
 ): Promise<BookSellerListingAppointmentResult> {
   const svc = createServiceClient()
 
+  // ── Step -1: THE ONE LEAD-TIME POLICY (wave 157, lane 157M.1) ─────────────────
+  // Measured at base 968ce599: this AI-ISA milestone booked a listing appointment at whatever time it was handed — no
+  // minimum at all — and started the seven-part drip against it. It now asks the policy every listing-appointment door
+  // asks, in the zone the conversation recorded, BEFORE anything is converted or written. The ISA can never grant the
+  // short-notice exception (that is the agent's explicit acknowledgment): a too-soon request is refused with words the
+  // ISA relays — the seller's wish is not lost, it goes to the agent, who can book it through the calendar door.
+  {
+    const { decideListingAppointmentBooking, resolveListingAppointmentTimeZone } = await import("@/lib/home-value/listing-appointment")
+    const zone = resolveListingAppointmentTimeZone({ appointmentZone: params.timezoneName, propertyState: (params.propertyData?.state as string | undefined) ?? null })
+    const lead = decideListingAppointmentBooking({ startAt: params.startAt, timeZone: zone.zone, zoneSource: zone.source })
+    if (!lead.ok) {
+      return { success: false, error: `${lead.message} (An earlier meeting can only be booked by the agent as a short-notice exception.)` }
+    }
+  }
+
   // ── Step 0: REFUSE a lead under representation (honest guard) ────────────────
   // scheduleISAAppointment owns this guard for leads, but once converted we book on
   // the contact (the lead may already be inactive). Check the lead's representation

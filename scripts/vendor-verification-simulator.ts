@@ -68,7 +68,7 @@ function sourceLayer() {
   const orch = src("lib/kernel/vendor-orchestration.ts")
   check("the orchestration bench excludes un-approved vendors", /\.not\("status", "in", "\(pending,inactive,archived\)"\)/.test(orch))
   const ver = src("lib/kernel/vendor-verification.ts")
-  check("the approval queue proposes a GATED admin brief, deduped per ISO week", /proposeClientMessage/.test(ver) && /VENDOR APPROVALS — \$\{isoWeekKey/.test(ver))
+  check("the approval queue proposes a GATED admin brief, deduped per ISO week", /proposeClientMessage/.test(ver) && /VENDOR APPROVALS — \$\{isoWeekOf/.test(ver))
   const cron = src("app/api/cron/vendor-orchestration/route.ts")
   check("the daily vendor cron runs the approval queue", /runVendorApprovalQueueAll/.test(cron))
   const reg = src("lib/kernel/manager-registry.ts")

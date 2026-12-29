@@ -59,12 +59,19 @@ export async function GET(request: NextRequest) {
       scanned: 0, converted: 0, expired: 0, remindersAttempted: 0, remindersSent: 0,
       errors: [(e as Error)?.message ?? "lifecycle sweep threw"],
     }))
+    // STEP 4 (wave 157, lane 157E — cron_manager stewards the window) — SPONSOR CONVERSION. Runs AFTER the lifecycle step so a
+    // payer's ended / suspended / un-cancelled row is already current: a payer live again closes its open offers once; an offer past
+    // its 30-day window expires (nothing charged, nothing moved); a payer whose plan is ending with no offers yet for the cycle (a
+    // portal cancellation, a non-renewal, a payment failed past grace) has them issued. lib/kernel/sponsor-conversion.ts.
+    const sponsorConversion = await (async () => (await import("@/lib/kernel/sponsor-conversion")).runSponsorConversionSweep(svc))().catch((e: unknown) => ({
+      reconciled: 0, expired: 0, issued: 0, escalated: 0, errors: [(e as Error)?.message ?? "sponsor conversion sweep threw"],
+    }))
     await recordCronSuccessAction({
       context_id: contextId,
-      records_processed: summary.stepsSent + lifecycle.expired + lifecycle.converted + lifecycle.remindersSent,
-      metadata: { ...(summary as any), seatSync, lifecycle },
+      records_processed: summary.stepsSent + lifecycle.expired + lifecycle.converted + lifecycle.remindersSent + sponsorConversion.issued + sponsorConversion.expired + sponsorConversion.reconciled + sponsorConversion.escalated,
+      metadata: { ...(summary as any), seatSync, lifecycle, sponsorConversion },
     })
-    return NextResponse.json({ message: "Dunning sweep complete", summary, seatSync, lifecycle })
+    return NextResponse.json({ message: "Dunning sweep complete", summary, seatSync, lifecycle, sponsorConversion })
   } catch (e) {
     const message = e instanceof Error ? e.message : "Dunning sweep failed"
     await recordCronFailureAction({ context_id: contextId, error: message })

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { getSupabase } from "@/services/supabase"
+import { getSupabase } from "@/lib/supabase/client"
 import { requireAdminMaintenanceAccess } from "@/lib/auth/require-admin-maintenance-access"
 
 export async function GET(request: Request) {

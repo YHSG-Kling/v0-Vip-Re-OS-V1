@@ -55,6 +55,17 @@ export function tierLabelForPoints(points: number): string {
 }
 
 /**
+ * THE TIER CHIP — a tier label worth a badge, or null below the first rung (wave 159 round QZ, lane SA). "Unranked" is the
+ * ladder's floor, not a standing, and as a chip it read as a verdict beside a real rank: "#2 this month · 170 pts" beside
+ * "Unranked" (the Academy), and the month's #1 agent tagged "Unranked" (Intelligence). Every tier badge asks this first, so
+ * the floor renders as no chip — and the distance to the first rung (nextTierForPoints) is the standing where the page has room.
+ */
+export function tierChipLabel(label: string | null | undefined): string | null {
+  const l = typeof label === "string" ? label.trim() : ""
+  return l === "" || l === TIER_LABEL.unranked ? null : l
+}
+
+/**
  * The next rung and the distance to it. Null at the top of the THRESHOLD ladder —
  * diamond is conferred by a broker, not earned by a count, so there is no honest
  * "points to Diamond" number to print.

@@ -11,6 +11,7 @@
 
 import {
   scrapeRedditPosts,
+  // WAVE 158 (158B follow-up): restored behind THE source-rights gate (sourceRightsDecision, lib/intent/movement-source-registry.ts).
   scrapeFacebookGroupPosts,
   scrapeInstagramPosts,
   scrapeCraigslistPosts,
@@ -26,6 +27,7 @@ import { parseCraigslistHtml, buildRealtySiteChatterUrl, parseContactAgentChatte
 // coverage registry claims is one the classifier actually produces.
 import { intentSignalsFromText, distressSignalsFromText, intentTypeFromText, matchResolvedKeyword, type ResolvedKeywords } from "./scrape-keywords"
 import { buildAgentSeekingPhrases, buildNewConstructionPhrases } from "./source-intent-map"
+import { sourceRightsDecision, type SourceAuthorization, type SourceRightsRefusalCode, type SourceVisibility } from "@/lib/intent/movement-source-registry"
 
 export interface SocialMarket {
   city: string | null
@@ -82,9 +84,28 @@ function nameFromHandle(handle: unknown): { firstName: string | null; lastName: 
 
 // ─── Pure normalizers (testable) ──────────────────────────────────────────────
 
+/**
+ * WAVE 159 ROUND Y (lane Y10 — owner ruling DG-06; the integrator: "ZERO automated Reddit calls and no handle→person
+ * resolution", superseding the 2026-12-07 "keep Reddit for … users" ruling): a Reddit post's AUTHOR is never kept. Every author
+ * field the actor returns is dropped before the record exists, so no handle reaches raw_scraped_leads, an identity lookup
+ * (lib/lead-pipeline/social-identity-resolve.ts builds no Reddit profile URL) or a person. What a kept post IS: an ANONYMOUS
+ * housing-need observation (subject kind anonymous_question, its thread link as proof) — viable as evidence, never Lead-capable
+ * (raw-record-types.ts LEAD_CAPABLE_SUBJECT_KINDS), so it can never become an identifiable outbound lead.
+ */
+export function withoutRedditAuthor(post: Record<string, any> | null | undefined): Record<string, any> {
+  const out: Record<string, any> = {}
+  for (const [k, v] of Object.entries(post ?? {})) if (!/^(?:author\w*|username|user|user_?name|profile\w*|avatar\w*)$/i.test(k)) out[k] = v
+  return out
+}
+/** The anonymous-evidence envelope every Reddit record carries (see above). */
+const redditEvidenceEnvelope = (url: string | null): NonNullable<NormalizedScrapedRecord["envelope"]> => ({ subjectKind: "anonymous_question", proofUrls: url ? [url] : [] })
+
 export function normalizeRedditPost(post: Record<string, any>, market: SocialMarket): NormalizedScrapedRecord {
-  const text = `${post.title ?? ""} ${post.body ?? post.text ?? ""}`
+  // 159F5: the Apify Reddit actor names the post body `selftext` (the manual door and the content cron both read it) — it was
+  // missing here, so a post's own words never reached the intent read or the first-person check below.
+  const text = `${post.title ?? ""} ${post.body ?? post.text ?? post.selftext ?? ""}`
   const intent = detectIntent(text)
+  const url = post.url ?? post.permalink ?? null
   return {
     sourceRecordId: `reddit-${post.id ?? post.post_id ?? post.url ?? `dig-${stableContentDigest(post)}`}`,
     source: "reddit_intent",
@@ -93,10 +114,11 @@ export function normalizeRedditPost(post: Record<string, any>, market: SocialMar
     intentSignals: withTextSignals(intent === "seller" ? ["selling"] : intent === "buyer" ? ["looking_to_buy"] : [], text),
     city: market.city,
     state: market.state,
-    username: (post.author ?? post.username) ?? undefined,
-    sourceUrl: post.url ?? null,
+    // Y10: no `username` — a handle is never kept (see withoutRedditAuthor).
+    sourceUrl: url,
     motivationScore: 40,
-    rawPayload: post,
+    rawPayload: withoutRedditAuthor(post),
+    envelope: redditEvidenceEnvelope(url),
   }
 }
 
@@ -190,14 +212,132 @@ export function normalizeGoogleResult(result: Record<string, any>, market: Socia
 
 // ─── Thin fetch wrappers (real Apify) ──────────────────────────────────────────
 
-export async function sourceReddit(subreddits: string[], keywords: string[], market: SocialMarket): Promise<{ records: NormalizedScrapedRecord[]; cost: number }> {
-  const r = await scrapeRedditPosts({ subreddits, keywords, limit: 50 }).catch(() => ({ posts: [], cost: 0 }))
-  return { records: (r.posts ?? []).map((p) => normalizeRedditPost(p, market)).filter(isViableRecord), cost: r.cost ?? 0 }
+// ── WAVE 159 (lane 159F5 — R2D-03): REDDIT THROUGH THE ONE SOURCE-RIGHTS GATE ──────────────────────────────────────────────────
+// The owner: "reddit needs to be kept for scraping both content and users." It stays — on the same terms as every other community
+// source. Each subreddit is a TARGET (https://www.reddit.com/r/<name>) asked of sourceRightsDecision (lib/intent/movement-source-
+// registry.ts, THE ONE GATE) under its acquisition key (reddit_intent / reddit_relocation); only the subreddits it allows reach the
+// scraper, every refusal is named, and no rights at all means NO call. What comes back is read by THE one public-statement reader
+// (lib/acquisition-plays/public-statement.ts readPublicStatement): an author who says they are under 18 is dropped and names no
+// one; a post that is not a first-person housing need is a TOPIC signal and names no one. A kept post is a RAW LEAD for the
+// brokerage (the raw-lead pipeline's own identity / consent gates still decide any outreach) — never a Contact.
+// Before this both Reddit sourcers called the scraper straight through: no rights, no minor or first-person check.
+
+/** Apify bills a STARTED run at a flat figure (lib/external/apify-client.ts) — the pre-flight estimate a spend ceiling checks. */
+export const REDDIT_RUN_ESTIMATE_USD = 0.5
+
+/** PURE. The gate's target for a subreddit name ("r/Pensacola", "pensacola" → https://www.reddit.com/r/pensacola); null when unusable. */
+export function redditTarget(subreddit: string): string | null {
+  const name = String(subreddit ?? "").trim().replace(/^\/?r\//i, "").replace(/\/+$/, "")
+  return /^[A-Za-z0-9_]{2,40}$/.test(name) ? `https://www.reddit.com/r/${name.toLowerCase()}` : null
 }
 
-export async function sourceFacebook(groupUrl: string, keywords: string[], market: SocialMarket): Promise<{ records: NormalizedScrapedRecord[]; cost: number }> {
+/** `platform_unauthorized` — refused by the PLATFORM's Reddit authorization (Y10, DG-06), before the workspace's own gate. */
+export interface RedditRefusal { subreddit: string; code: SourceRightsRefusalCode | "platform_unauthorized"; reason: string; ownerMustRecord: string | null }
+export interface RedditSourceResult { records: NormalizedScrapedRecord[]; cost: number; refused: RedditRefusal[]; topicSignals: number; minorsDropped: number; called: boolean }
+
+/** PURE. Which subreddits the gate allows (with the authorization each rides on), and each refusal in words. */
+export function gateSubreddits(sourceKey: "reddit_intent" | "reddit_relocation", subreddits: readonly string[], rights?: SourceRightsInput): { allowed: Array<{ subreddit: string; authorizationId: string }>; refused: RedditRefusal[] } {
+  const allowed: Array<{ subreddit: string; authorizationId: string }> = []
+  const refused: RedditRefusal[] = []
+  for (const sub of Array.from(new Set(subreddits.map((x) => String(x ?? "").trim()).filter(Boolean)))) {
+    const target = redditTarget(sub)
+    const d = sourceRightsDecision({ sourceKey, target: target ?? sub, visibility: rights?.visibility ?? null, authorizations: rights?.authorizations ?? [], now: rights?.now ?? new Date() })
+    if (d.allowed && target) allowed.push({ subreddit: target.split("/r/")[1], authorizationId: d.authorization.id })
+    else if (!d.allowed) refused.push({ subreddit: sub, code: d.code, reason: d.reason, ownerMustRecord: d.ownerMustRecord })
+  }
+  return { allowed, refused }
+}
+
+/**
+ * Y10 (DG-06) — THE PLATFORM'S REDDIT AUTHORIZATION, asked BEFORE the workspace's own gate (lib/content-intel/reddit-scraper.ts
+ * decideRedditAccess — the one platform gate). A workspace's recorded moderator permission (basis group_admin_written_permission)
+ * never opens it: it is named in the refusal as supplementary. No platform agreement covering the post search for housing-need
+ * signals = every subreddit refused = ZERO calls. A record that cannot be read refuses (fail closed).
+ */
+export async function redditPlatformGate(subreddits: readonly string[], rights?: SourceRightsInput): Promise<{ covered: Set<string>; refused: RedditRefusal[] }> {
+  const covered = new Set<string>()
+  const refused: RedditRefusal[] = []
+  const names = Array.from(new Set(subreddits.map((x) => String(x ?? "").trim()).filter(Boolean)))
+  let mod: typeof import("@/lib/content-intel/reddit-scraper") | null = null
+  try { mod = await import("@/lib/content-intel/reddit-scraper") } catch { mod = null }
+  const state = mod ? (rights?.redditPlatform ?? await mod.loadRedditLicenseState()) : null
+  const now = rights?.now ?? new Date()
+  for (const sub of names) {
+    const moderatorPermission = (rights?.authorizations ?? []).some((a) => a.basis === "group_admin_written_permission" && !a.revokedAt && String(a.scope ?? "").toLowerCase() === (redditTarget(sub) ?? ""))
+    // Wave 159 round Y review (B3): through authorizeRedditCall - the one door - so the license AND the rate slot are both taken;
+    // the pure decideRedditAccess alone never counted a request against the agreement's per-minute limit.
+    const d = mod && state ? await mod.authorizeRedditCall({ state, now, endpoint: "subreddit_post_search", purpose: "lead_signal", subreddit: sub, moderatorPermission }) : null
+    if (d?.allowed) { const t = redditTarget(sub); if (t) covered.add(t.split("/r/")[1]); continue }
+    refused.push({ subreddit: sub, code: "platform_unauthorized", reason: d && !d.allowed ? d.reason : "The platform's Reddit authorization could not be checked, so nothing is collected from Reddit.", ownerMustRecord: "PENDING PLATFORM — the platform's data/licensing owner records Reddit's commercial data agreement (endpoints, purposes, rate limit, retention, deletion, AI use) and a second staff member co-signs it." })
+  }
+  return { covered, refused }
+}
+
+/** The post's own words as the Reddit actor returns them (title + selftext / body). */
+export function redditPostText(post: Record<string, unknown> | null | undefined): string {
+  const p = (post ?? {}) as Record<string, unknown>
+  return `${String(p.title ?? "")}\n\n${String(p.selftext ?? p.body ?? p.text ?? "")}`.trim()
+}
+
+/** The first-person / minor filter over normalized Reddit records (readPublicStatement), stamping the authorization ridden on. */
+async function keepFirstPersonNeeds(records: NormalizedScrapedRecord[], authBySub: Map<string, string>, fallbackAuth: string | null): Promise<{ records: NormalizedScrapedRecord[]; topicSignals: number; minorsDropped: number }> {
+  const { readPublicStatement } = await import("@/lib/acquisition-plays/public-statement")
+  const kept: NormalizedScrapedRecord[] = []
+  let topicSignals = 0, minorsDropped = 0
+  for (const rec of records) {
+    const raw = (rec.rawPayload as Record<string, unknown> | null) ?? {}
+    const reading = readPublicStatement(redditPostText(raw))
+    if (reading.minorAuthor) { minorsDropped++; continue }
+    if (!(reading.firstPerson && reading.statesHousingNeed)) { topicSignals++; continue }
+    const sub = String(raw.subreddit ?? raw.parsedCommunityName ?? raw.communityName ?? "").replace(/^r\//i, "").toLowerCase()
+    const authId = authBySub.get(sub) ?? fallbackAuth
+    kept.push(authId ? stampAuthorization(rec, authId) : rec)
+  }
+  return { records: kept, topicSignals, minorsDropped }
+}
+
+export async function sourceReddit(subreddits: string[], keywords: string[], market: SocialMarket, rights?: SourceRightsInput): Promise<RedditSourceResult> {
+  // Y10 (DG-06): the platform's agreement first — a subreddit it does not cover never reaches the workspace's gate or the scraper.
+  const platform = await redditPlatformGate(subreddits, rights)
+  if (platform.covered.size === 0) return { records: [], cost: 0, refused: platform.refused, topicSignals: 0, minorsDropped: 0, called: false }
+  const tenant = gateSubreddits("reddit_intent", subreddits.filter((x) => platform.covered.has((redditTarget(x) ?? "").split("/r/")[1] ?? "")), rights)
+  const gate = { allowed: tenant.allowed, refused: [...platform.refused, ...tenant.refused] }
+  if (gate.allowed.length === 0) return { records: [], cost: 0, refused: gate.refused, topicSignals: 0, minorsDropped: 0, called: false }
+  const r = await scrapeRedditPosts({ subreddits: gate.allowed.map((a) => a.subreddit), keywords, limit: 50 }).catch(() => ({ posts: [], cost: 0 }))
+  const normalized = (r.posts ?? []).map((p) => normalizeRedditPost(p, market)).filter(isViableRecord)
+  const kept = await keepFirstPersonNeeds(normalized, new Map(gate.allowed.map((a) => [a.subreddit, a.authorizationId])), gate.allowed.length === 1 ? gate.allowed[0].authorizationId : null)
+  return { records: kept.records, cost: r.cost ?? 0, refused: gate.refused, topicSignals: kept.topicSignals, minorsDropped: kept.minorsDropped, called: true }
+}
+
+// ── WAVE 158 (lane 158B follow-up — decision W158-03): SOURCE RIGHTS, NOT PLATFORM NAMES ───────────────────────────────────────
+// TOMBSTONE: `closedGroupSourceRefusal` (a blanket refusal of every Facebook group and every Nextdoor URL by HOST NAME) is deleted.
+// It read the brief's "closed or login-gated groups (Facebook groups, Nextdoor)" as "every Facebook group", which the directive does
+// not say (it names Facebook groups and Nextdoor as sources to use, and forbids CLOSED groups and UNAUTHORIZED collection).
+// SURVIVOR: lib/intent/movement-source-registry.ts sourceRightsDecision — THE ONE GATE: a target is collected only when its
+// visibility is proven public (logged out) AND a source authorization for exactly that target is recorded by a tenant admin or
+// platform staff member from their session. Anything else is a typed refusal naming the failed condition, with ZERO provider calls.
+
+/** What the caller hands a gated sourcer: the tenant's recorded authorizations (lib/intent/movement-signals.ts
+ *  loadSourceAuthorizations) and, when the capture itself proved it (a sign-in wall seen), the visibility. Absent → refused. */
+export interface SourceRightsInput {
+  authorizations: readonly SourceAuthorization[]; now?: Date; visibility?: SourceVisibility | null
+  /** Y10 (DG-06): the platform's Reddit authorization record, pre-read (lib/content-intel/reddit-scraper.ts loadRedditLicenseState);
+   *  read on demand when absent. Structural here — that module is server-only and this one is not. */
+  redditPlatform?: { licenses: any[]; readError: string | null }
+}
+
+/** A gated sourcer's refusal (records empty, cost zero — nothing was called), naming the condition and what the owner must record. */
+export interface SourceRefused { records: NormalizedScrapedRecord[]; cost: number; refused: SourceRightsRefusalCode; reason: string; ownerMustRecord: string | null }
+
+/** Stamp each record with the authorization it was collected under — a revocation withdraws exactly these (raw_data). */
+const stampAuthorization = (r: NormalizedScrapedRecord, authorizationId: string): NormalizedScrapedRecord =>
+  ({ ...r, rawPayload: { ...((r.rawPayload as Record<string, unknown> | null) ?? {}), source_authorization_id: authorizationId } }) as NormalizedScrapedRecord
+
+export async function sourceFacebook(groupUrl: string, keywords: string[], market: SocialMarket, rights?: SourceRightsInput): Promise<{ records: NormalizedScrapedRecord[]; cost: number; authorizationId?: string; refused?: undefined } | SourceRefused> {
+  const d = sourceRightsDecision({ sourceKey: "facebook_group", target: groupUrl, visibility: rights?.visibility ?? null, authorizations: rights?.authorizations ?? [], now: rights?.now ?? new Date() })
+  if (!d.allowed) return { records: [], cost: 0, refused: d.code, reason: d.reason, ownerMustRecord: d.ownerMustRecord }
   const r = await scrapeFacebookGroupPosts({ groupUrl, keywords, limit: 100 }).catch(() => ({ posts: [], cost: 0 }))
-  return { records: (r.posts ?? []).map((p) => normalizeFacebookPost(p, market)).filter(isViableRecord), cost: r.cost ?? 0 }
+  return { records: (r.posts ?? []).map((p) => normalizeFacebookPost(p, market)).filter(isViableRecord).map((x) => stampAuthorization(x, d.authorization.id)), cost: r.cost ?? 0, authorizationId: d.authorization.id }
 }
 
 export async function sourceInstagram(hashtags: string[], market: SocialMarket): Promise<{ records: NormalizedScrapedRecord[]; cost: number }> {
@@ -522,6 +662,7 @@ export async function sourceLinkedInRelocation(market: SocialMarket): Promise<{ 
 
 export function normalizeRedditRelocationPost(post: Record<string, any>, market: SocialMarket): NormalizedScrapedRecord {
   const text = `${post.title ?? ""} ${post.body ?? post.text ?? post.selftext ?? ""}`
+  const url = post.url ?? post.permalink ?? null
   return {
     sourceRecordId: `reddit-reloc-${post.id ?? post.post_id ?? post.url ?? `dig-${stableContentDigest(post)}`}`,
     source: "reddit_relocation",
@@ -530,17 +671,18 @@ export function normalizeRedditRelocationPost(post: Record<string, any>, market:
     intentSignals: ["relocating", "looking_for_realtor"],
     city: market.city,
     state: market.state,
-    username: (post.author ?? post.username) ?? undefined,
-    sourceUrl: post.url ?? post.permalink ?? null,
+    // Y10: no `username` — a handle is never kept (see withoutRedditAuthor).
+    sourceUrl: url,
     motivationScore: 54,
-    rawPayload: post,
+    rawPayload: withoutRedditAuthor(post),
+    envelope: redditEvidenceEnvelope(url),
   }
 }
 
 /** Territory-centric relocation query — fixed phrase set, independent of configured keywords. */
-export async function sourceRedditRelocation(market: SocialMarket): Promise<{ records: NormalizedScrapedRecord[]; cost: number }> {
+export async function sourceRedditRelocation(market: SocialMarket, rights?: SourceRightsInput): Promise<RedditSourceResult> {
   const where = [market.city, market.state].filter(Boolean).join(", ")
-  if (!where) return { records: [], cost: 0 }
+  if (!where) return { records: [], cost: 0, refused: [], topicSignals: 0, minorsDropped: 0, called: false }
   const { phrases } = buildAgentSeekingPhrases(market)
   const keywords = [
     `moving to ${market.city ?? where}`,
@@ -549,8 +691,17 @@ export async function sourceRedditRelocation(market: SocialMarket): Promise<{ re
   ]
   // General relocation subreddits + a city-named community when one plausibly exists.
   const subreddits = ["moving", "relocating", "IWantOut", market.city ? `${market.city.toLowerCase().replace(/\s+/g, "")}` : undefined].filter(Boolean) as string[]
-  const r = await scrapeRedditPosts({ subreddits, keywords, limit: 50 }).catch(() => ({ posts: [], cost: 0 }))
-  return { records: (r.posts ?? []).map((p) => normalizeRedditRelocationPost(p, market)).filter(isViableRecord), cost: r.cost ?? 0 }
+  // 159F5 (R2D-03): the same gate and the same first-person / minor read as sourceReddit (see above).
+  // Y10 (DG-06): the platform's agreement first, exactly as sourceReddit.
+  const platform = await redditPlatformGate(subreddits, rights)
+  if (platform.covered.size === 0) return { records: [], cost: 0, refused: platform.refused, topicSignals: 0, minorsDropped: 0, called: false }
+  const tenant = gateSubreddits("reddit_relocation", subreddits.filter((x) => platform.covered.has((redditTarget(x) ?? "").split("/r/")[1] ?? "")), rights)
+  const gate = { allowed: tenant.allowed, refused: [...platform.refused, ...tenant.refused] }
+  if (gate.allowed.length === 0) return { records: [], cost: 0, refused: gate.refused, topicSignals: 0, minorsDropped: 0, called: false }
+  const r = await scrapeRedditPosts({ subreddits: gate.allowed.map((a) => a.subreddit), keywords, limit: 50 }).catch(() => ({ posts: [], cost: 0 }))
+  const normalized = (r.posts ?? []).map((p) => normalizeRedditRelocationPost(p, market)).filter(isViableRecord)
+  const kept = await keepFirstPersonNeeds(normalized, new Map(gate.allowed.map((a) => [a.subreddit, a.authorizationId])), gate.allowed.length === 1 ? gate.allowed[0].authorizationId : null)
+  return { records: kept.records, cost: r.cost ?? 0, refused: gate.refused, topicSignals: kept.topicSignals, minorsDropped: kept.minorsDropped, called: true }
 }
 
 // ── Facebook "recommend a realtor" lane ───────────────────────────────────────────────────
@@ -573,20 +724,24 @@ export function normalizeFacebookRecommendRealtorPost(post: Record<string, any>,
   }
 }
 
-/** Territory-centric "recommend a realtor" query against the market's local FB groups. */
+/** Territory-centric "recommend a realtor" query against the market's local FB groups — each group passes THE source-rights gate
+ *  (sourceRightsDecision) first; a refused group makes no call and is named in `refused`. */
 export async function sourceFacebookRecommendRealtor(
-  groupUrls: string[], market: SocialMarket,
-): Promise<{ records: NormalizedScrapedRecord[]; cost: number }> {
-  if (groupUrls.length === 0) return { records: [], cost: 0 }
+  groupUrls: string[], market: SocialMarket, rights?: SourceRightsInput,
+): Promise<{ records: NormalizedScrapedRecord[]; cost: number; refused: Array<{ target: string; code: SourceRightsRefusalCode; reason: string; ownerMustRecord: string | null }> }> {
+  const refused: Array<{ target: string; code: SourceRightsRefusalCode; reason: string; ownerMustRecord: string | null }> = []
+  if (groupUrls.length === 0) return { records: [], cost: 0, refused }
   const keywords = ["recommend a realtor", "need an agent", "looking for a realtor", "recommend a real estate agent"]
   const all: NormalizedScrapedRecord[] = []
   let cost = 0
   for (const groupUrl of groupUrls) {
+    const g = sourceRightsDecision({ sourceKey: "facebook_recommend_realtor", target: groupUrl, visibility: rights?.visibility ?? null, authorizations: rights?.authorizations ?? [], now: rights?.now ?? new Date() })
+    if (!g.allowed) { refused.push({ target: groupUrl, code: g.code, reason: g.reason, ownerMustRecord: g.ownerMustRecord }); continue }
     const r = await scrapeFacebookGroupPosts({ groupUrl, keywords, limit: 50 }).catch(() => ({ posts: [], cost: 0 }))
     cost += r.cost ?? 0
-    all.push(...(r.posts ?? []).map((p) => normalizeFacebookRecommendRealtorPost(p, market)).filter(isViableRecord))
+    all.push(...(r.posts ?? []).map((p) => normalizeFacebookRecommendRealtorPost(p, market)).filter(isViableRecord).map((x) => stampAuthorization(x, g.authorization.id)))
   }
-  return { records: all, cost }
+  return { records: all, cost, refused }
 }
 
 // ── Agent-seeking phrase intent — cross-source (Google/Apify today) ──────────────────────────

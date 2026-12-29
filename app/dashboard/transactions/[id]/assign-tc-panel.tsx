@@ -20,8 +20,11 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Badge } from "@/components/ui/badge"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { Loader2, UserCog, CheckCircle2 } from "lucide-react"
 import { assignTransactionCoordinator } from "@/app/actions/multi-persona"
+import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { useToast } from "@/hooks/use-toast"
 import { useRouter } from "next/navigation"
 
@@ -47,11 +50,15 @@ export function AssignTCPanel({
 }: AssignTCPanelProps) {
   const [open, setOpen] = useState(false)
   const [selectedTC, setSelectedTC] = useState<string>("")
+  const [reason, setReason] = useState("")
   const [isPending, startTransition] = useTransition()
   const { toast } = useToast()
   const router = useRouter()
 
-  const canAssign = ["broker", "admin", "tc"].includes(userType)
+  // WAVE 159 round Y (lane Y5, G159-N12): the button follows the SERVER's gate (lib/transactions/tc-pool.ts authorizeTcAssigner) —
+  // the tenant admin roster, never a coordinator seat (it listed `tc`, so one coordinator could hand itself another's deal) and
+  // never the compliance officer, whose tenant-wide scope is read-only. The server refuses either way; the panel no longer offers it.
+  const canAssign = isAdminOrBroker({ user_type: userType }) && userType !== "compliance_officer"
   if (!canAssign) return null
 
   const currentTC = availableTCs.find((tc) => tc.id === currentCoordinatorId)
@@ -60,9 +67,10 @@ export function AssignTCPanel({
     if (!selectedTC) return
     startTransition(async () => {
       try {
-        await assignTransactionCoordinator({ transactionId, coordinatorId: selectedTC })
+        await assignTransactionCoordinator({ transactionId, coordinatorId: selectedTC, reason })
         toast({ title: "TC assigned", description: "Transaction coordinator has been assigned." })
         setOpen(false)
+        setReason("")
         router.refresh()
       } catch (err: any) {
         toast({ title: "Error", description: err.message || "Failed to assign TC.", variant: "destructive" })
@@ -136,6 +144,12 @@ export function AssignTCPanel({
                   )}
                 </SelectContent>
               </Select>
+              {currentTC ? (
+                <div className="space-y-1">
+                  <Label htmlFor="tc-reassign-reason">Why reassign? (kept on the record)</Label>
+                  <Input id="tc-reassign-reason" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} placeholder="For example: covering while the usual coordinator is on leave" />
+                </div>
+              ) : null}
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setOpen(false)}>

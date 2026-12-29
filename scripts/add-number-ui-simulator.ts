@@ -47,8 +47,10 @@ console.log("\n── tenant actions: allowance status → search → purchase �
 console.log("\n── the AI-call settings UI exposes Add-a-Number ──")
 {
   const ui = src("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
-  check("renders an 'Add a Number' card",
-    ui.includes("Add a Number"))
+  // Pin updated (wave 159 round QZ, lane SD): the search is no longer a separate "Add a Number" card — it is the Pick path of
+  // the one step-1 card (pick-or-port-card.tsx pickPanel). Same rule: the page renders the number search.
+  check("renders the number search (the Pick path of the one step-1 card)",
+    ui.includes("pickPanel={numberSearch}") && ui.includes('id="pick-a-number"') && ui.includes("Find local numbers"))
   check("wires search + purchase + allowance refresh",
     ui.includes("searchBrokerageNumbersAction") &&
     ui.includes("purchaseBrokerageNumberAction") &&

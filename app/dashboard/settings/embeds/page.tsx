@@ -6,7 +6,9 @@
  */
 
 import { listMyEmbeds } from "@/app/actions/embed-widgets"
+import { getEmbedDomainsPanel } from "@/app/actions/custom-domains"
 import { EmbedsListClient } from "./embeds-list-client"
+import { VerifiedWebsitesPanel } from "./verified-websites-panel"
 
 export const dynamic = "force-dynamic"
 
@@ -16,7 +18,7 @@ export const metadata = {
 }
 
 export default async function EmbedsPage() {
-  const { widgets, canCreateBrokerageWide } = await listMyEmbeds()
+  const [{ widgets, canCreateBrokerageWide }, domainsPanel] = await Promise.all([listMyEmbeds(), getEmbedDomainsPanel()])
 
   return (
     <div className="container mx-auto px-4 py-6 max-w-5xl">
@@ -32,6 +34,12 @@ export default async function EmbedsPage() {
         widgets={widgets}
         canCreateBrokerageWide={canCreateBrokerageWide}
       />
+
+      {domainsPanel.ok ? (
+        <VerifiedWebsitesPanel initial={domainsPanel.panel} />
+      ) : (
+        <p className="text-sm text-muted-foreground mt-10">{domainsPanel.error}</p>
+      )}
     </div>
   )
 }

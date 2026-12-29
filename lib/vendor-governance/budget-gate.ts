@@ -13,6 +13,15 @@
 //
 // Fail-open: a budget read error never blocks a customer flow (advisory cap).
 //
+// ── WAVE 159 (round QZ, lane QD — EV-SPEND-01): FAIL CLOSED FOR PAID DATA ──────────────────────────────────────────────────
+// The advisory contract above is right for a CONSENTED communication (a broken budget system never silences a client), and it
+// stays the default. It is WRONG for a paid data PURCHASE, where "nobody could read the spend" must never read as "under the cap"
+// (CLAUDE.md §4). A purchase door now asks `failClosed: true`, and then: an unreadable tier, an unreadable spend ledger or a
+// thrown read refuses (allowed:false, `refusal` says which); a tenant with NO approved cap (no plan tier on file, or a tier the
+// ceiling table does not price) refuses — "no cap means no paid call". The paid-data doors that ask it: the Versium contact leg
+// (property-lookup-rail.ts runVersiumContactLeg), the enrichment drain's paid-lane pre-flight (enrichment-orchestrator.ts), and
+// every reserving paid egress (paid-egress.ts runPaidEgress with `reserve`).
+//
 // ── WHY THE TIER READ DESTRUCTURES `error` (wave 19) ─────────────────────────
 // checkVendorBudget performs TWO reads. The ledger read always honoured the
 // fail-open contract below; the plan-tier read did not. It was written
@@ -57,7 +66,17 @@ export { evaluateVendorBudget, vendorBudgetForTier, MONTHLY_VENDOR_BUDGET_USD }
  */
 export interface VendorBudgetResult extends VendorBudgetEval, VendorBudgetDegradation {
   planTier: string
+  /** Wave 159 (lane QD): set only on a FAIL-CLOSED refusal (`failClosed: true`) — why no paid call may be made, in plain words. */
+  refusal?: string
 }
+
+/** Wave 159 (lane QD): the plain reasons a fail-closed budget check refuses (one spelling, read by the guards). */
+export const BUDGET_REFUSAL = Object.freeze({
+  unreadableTier: "the tenant's plan tier could not be read, so its spending cap is unknown — no paid call is made",
+  unreadableSpend: "this month's spend could not be read, so the cap cannot be checked — no paid call is made",
+  noApprovedCap: "no approved spending cap is on file for this tenant (no plan tier with a priced ceiling) — no paid call is made",
+  unreadable: "the budget could not be checked — no paid call is made",
+})
 
 /**
  * The tier assumed when the tenant's own plan tier could not be read.
@@ -84,12 +103,21 @@ function startOfMonthIso(now = new Date()): string {
 /**
  * Check a brokerage's month-to-date vendor spend against its plan-tier ceiling.
  * `addCost` lets callers pre-flight ("if this $0.50 render goes through, are we
- * over?"). Never throws — returns allowed:true on any read error (advisory cap).
+ * over?"). Never throws — returns allowed:true on any read error (advisory cap), unless the caller asks
+ * `failClosed` (a paid data purchase — wave 159 lane QD), when any read error or a missing cap refuses.
  */
 export async function checkVendorBudget(params: {
   brokerageId: string
   addCost?: number
+  /** Wave 159 (lane QD): a PAID DATA purchase asks fail-closed — unreadable or uncapped refuses (see the header). Default: advisory. */
+  failClosed?: boolean
 }): Promise<VendorBudgetResult> {
+  const closed = params.failClosed === true
+  const refuse = (refusal: string, base: Omit<VendorBudgetResult, "allowed" | "refusal">): VendorBudgetResult => ({ ...base, allowed: false, refusal })
+  // Nothing could be read (tier refused, or the client threw): built once HERE, outside the fail-open branches below, so each of those
+  // branches still states its own advisory contract (which half degraded) in its own words.
+  const nothingReadRefusal = (refusal: string): VendorBudgetResult =>
+    refuse(refusal, { spent: 0, budget: DEFAULT_VENDOR_BUDGET, percent: 0, softWarning: false, planTier: ASSUMED_TIER_ON_UNREADABLE, degraded: true, degradedTier: true, degradedSpend: true })
   try {
     const supabase = createServiceClient()
 
@@ -100,6 +128,7 @@ export async function checkVendorBudget(params: {
       .maybeSingle()
 
     if (tierError) {
+      if (closed) return nothingReadRefusal(BUDGET_REFUSAL.unreadableTier)
       // Fail open — the SAME contract the ledger branch below has always held,
       // now applied to the read that used to drop its error. We never learned
       // the ceiling, so we cannot honestly measure anything against it: no
@@ -120,6 +149,11 @@ export async function checkVendorBudget(params: {
     const tierAssumed = !brokerage?.plan_tier
     const planTier = brokerage?.plan_tier ?? ASSUMED_TIER_ON_UNREADABLE
     const budget = vendorBudgetForTier(planTier)
+    // Wave 159 (lane QD): NO APPROVED CAP → NO PAID CALL. An absent tier, or a tier the ceiling table does not price (it would fall to
+    // the default silently), is not an approved cap for a purchase. Refused before the ledger is read.
+    if (closed && (tierAssumed || !Object.prototype.hasOwnProperty.call(MONTHLY_VENDOR_BUDGET_USD, planTier))) {
+      return refuse(BUDGET_REFUSAL.noApprovedCap, { spent: 0, budget, percent: 0, softWarning: false, planTier, degradedTier: tierAssumed })
+    }
 
     const { data: rows, error } = await supabase
       .from("vendor_usage_tracking")
@@ -128,6 +162,7 @@ export async function checkVendorBudget(params: {
       .gte("created_at", startOfMonthIso())
 
     if (error) {
+      if (closed) return refuse(BUDGET_REFUSAL.unreadableSpend, { spent: 0, budget, percent: 0, softWarning: false, planTier, degraded: true, degradedTier: tierAssumed, degradedSpend: true })
       // Fail open — a ledger read error must never take a customer flow down.
       // `degraded` tells egress pre-flights this verdict is fail-open so they can
       // ledger the breakage (and still send). The ceiling here IS real (it was
@@ -144,6 +179,7 @@ export async function checkVendorBudget(params: {
     const spent = (rows ?? []).reduce((s, r: any) => s + (r?.request_metadata?.platform_paid === true ? 0 : (Number(r.total_cost) || 0)), 0)
     return { ...evaluateVendorBudget(spent, budget, params.addCost ?? 0), planTier, degradedTier: tierAssumed }
   } catch {
+    if (closed) return nothingReadRefusal(BUDGET_REFUSAL.unreadable)
     // Same fail-open contract for a thrown failure (client construction, network).
     return {
       allowed: true, spent: 0, budget: DEFAULT_VENDOR_BUDGET, percent: 0, softWarning: false,

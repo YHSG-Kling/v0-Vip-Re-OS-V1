@@ -18,12 +18,17 @@
  *     action_type 'escalated', of the SYSTEM_HEALTH_ALERT lifecycle event, and
  *     of the escalation notification. None of those exists anywhere else in the
  *     tree. There is no survivor to merge onto.
- *   · /api/errors/collect — remote intake. It authorizes on
- *     `x-internal-api-secret` (INTERNAL_API_SECRET) as well as a session, the
- *     same service-to-service shape as /api/intelligence/*. collectError() is
- *     called in-process by four modules already; the HTTP door exists for
- *     callers that are not in this process, and nothing in this repo can prove
- *     none exists. UNRESOLVED (CLAUDE.md §1).
+ *   · /api/errors/collect — remote intake, two paths. The SESSION path has its
+ *     in-tree caller since wave 159 (round QZ, lane QH): the six client error
+ *     boundaries (app/error.tsx, app/global-error.tsx, app/dashboard/error.tsx,
+ *     app/dashboard/agent/error.tsx, app/settings/error.tsx and
+ *     app/crm/contacts/[contactId]/error.tsx) file a client-only render error
+ *     (no digest) through lib/errors/error-classifier.ts reportBoundaryError.
+ *     The SERVICE path authorizes on `x-internal-api-secret`
+ *     (INTERNAL_API_SECRET), the same service-to-service shape as
+ *     /api/intelligence/*; collectError() is called in-process by four modules
+ *     already, that half exists for callers that are not in this process, and
+ *     nothing in this repo can prove none exists. UNRESOLVED (CLAUDE.md §1).
  *
  * If any of the three is ever retired, the missing half must be BUILT here
  * first — a retryErrorGroup() and an escalateErrorGroup() beside

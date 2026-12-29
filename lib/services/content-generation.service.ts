@@ -3,7 +3,7 @@
 import { runPipelineSimple } from "@/lib/ai"
 import { createClient } from "@/lib/supabase/server"
 import { isValidUUID } from "@/lib/validations"
-import { CONTENT_TYPES, type ContentType } from "@/lib/constants"
+import { CONTENT_TYPES, type ContentType, LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { handleError, ValidationError, NotFoundError } from "@/lib/errors"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { publicPriceEventLabel } from "@/lib/listings/price-improvement-label"
@@ -173,7 +173,7 @@ async function gatherContextData(params: ContentGenerationParams) {
     // indistinguishable from "no such listing", and the prompt goes out either way.
     const { data: property, error: propertyError } = await supabase
       .from("listings")
-      .select("*")
+      .select(LISTING_PUBLIC_COLUMNS)
       .eq("id", params.propertyId)
       .maybeSingle()
 

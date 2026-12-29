@@ -1,12 +1,14 @@
 import { Suspense } from "react"
 import { redirect } from "next/navigation"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
+import { createClient } from "@/lib/supabase/server"
+import { loadOwnMailRecord } from "@/lib/direct-mail/return-preview"
 import { MailDashboard } from "./mail-dashboard"
 
 export const dynamic = "force-dynamic"
 
 export const metadata = {
-  title: "Direct Mail | VIP Agents AI",
+  title: "Direct Mail", // the root layout appends the configured product name
   description: "Manage direct mail campaigns, recipients, tracking, and responses",
 }
 
@@ -21,11 +23,14 @@ export default async function DirectMailPage() {
   if (!ctx.brokerageId) redirect("/dashboard/onboarding")
 
   const brokerageId = ctx.brokerageId
+  // The new-campaign preview's only response-rate input: this agent's OWN recorded mailing results in this tenant,
+  // read here with the session's client (agent and tenant from the session, never from the browser).
+  const ownMailRecord = await loadOwnMailRecord(await createClient(), { agentId: ctx.agentId, brokerageId })
 
   return (
     <div className="flex flex-col h-full">
       <Suspense fallback={<MailLoadingSkeleton />}>
-        <MailDashboard brokerageId={brokerageId} />
+        <MailDashboard brokerageId={brokerageId} ownMailRecord={ownMailRecord} />
       </Suspense>
     </div>
   )

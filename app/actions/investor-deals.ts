@@ -77,20 +77,27 @@ async function resolveBrokerageId(authUserId: string): Promise<string> {
   return selectTenantBrokerageId(grantsResult.grants) ?? ""
 }
 
-async function authAndScope(contactId: string) {
-  if (!isValidUUID(contactId)) return { brokerageId: "", userId: "", error: "Invalid contact id" as const }
+async function authAndScope(contactId: string, intent: "read" | "write") {
+  if (!isValidUUID(contactId)) return { brokerageId: "", userId: "", error: "Invalid contact id" as string }
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { brokerageId: "", userId: "", error: "Unauthorized" as const }
+  if (!user) return { brokerageId: "", userId: "", error: "Unauthorized" as string }
   const brokerageId = await resolveBrokerageId(user.id)
-  if (!brokerageId) return { brokerageId: "", userId: user.id, error: "No brokerage for user" as const }
+  if (!brokerageId) return { brokerageId: "", userId: user.id, error: "No brokerage for user" as string }
+  // Wave 159 lane A2: a tenant seat is not reach over THIS buyer. The ONE contact gate (lib/auth/contact-access.ts — the
+  // contact's agent, the team lead of their team, an office admin of their office, the owner) decides, before the matcher
+  // runs, the persisted match is read, or a candidate is dismissed. Its refusal is relayed in English.
+  const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+  const access = await assertCanActOnContact(contactId, { intent })
+  if (!access.ok) return { brokerageId: "", userId: user.id, error: access.error }
+  if (access.contact.brokerage_id !== brokerageId) return { brokerageId: "", userId: user.id, error: "This buyer is not in your brokerage." }
   return { brokerageId, userId: user.id, error: null }
 }
 
 export async function findInvestorDealsAction(params: {
   contactId: string
 }): Promise<{ success: boolean; reason?: string; matchCount?: number; qualifiedCount?: number; error?: string }> {
-  const { brokerageId, error } = await authAndScope(params.contactId)
+  const { brokerageId, error } = await authAndScope(params.contactId, "write")
   if (!brokerageId) return { success: false, error: error ?? undefined }
 
   const result = await runInvestorOffMarketMatch(createServiceClient(), { brokerageId, contactId: params.contactId })
@@ -112,7 +119,7 @@ export async function findInvestorDealsAction(params: {
 export async function getInvestorDealMatchAction(params: {
   contactId: string
 }): Promise<{ success: boolean; match?: any; error?: string }> {
-  const { brokerageId, userId, error } = await authAndScope(params.contactId)
+  const { brokerageId, userId, error } = await authAndScope(params.contactId, "read")
   if (!brokerageId) return { success: false, error: error ?? undefined }
   const audience = await resolveActorAudience(userId)
   const match = await getInvestorDealMatch(createServiceClient(), { contactId: params.contactId, brokerageId }, audience)
@@ -131,7 +138,7 @@ export async function dismissInvestorOffMarketCandidateAction(params: {
   contactId: string
   candidateId: string
 }): Promise<{ success: boolean; error?: string }> {
-  const { brokerageId, userId, error } = await authAndScope(params.contactId)
+  const { brokerageId, userId, error } = await authAndScope(params.contactId, "write")
   if (!brokerageId) return { success: false, error: error ?? undefined }
   return ledgered({ userId, brokerageId }, { action: "crm.investor_offmarket_candidate.dismiss", subject: { type: "contact", id: params.contactId }, riskClass: "LOW_RISK_WRITE", detail: { candidate_id: params.candidateId } }, async () => {
   if (!isValidUUID(params.candidateId)) return { success: false, error: "Invalid candidate id" }

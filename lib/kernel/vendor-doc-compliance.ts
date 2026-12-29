@@ -127,8 +127,8 @@ export async function runVendorDocCompliance(svc: Svc, params: { brokerageId: st
     .eq("brokerage_id", params.brokerageId).not("compliance_credentials", "is", null).limit(2000)
   const rows = (vendors ?? []) as any[]
 
-  const { isoWeekKey } = await import("@/lib/recruiting/switch-propensity-scout")
-  const week = isoWeekKey(now)
+  const { isoWeekOf } = await import("@/lib/format/dates") // wave 159 (159P): the ISO-week survivor; the recruiting scout's isoWeekKey now returns this survivor's answer
+  const week = isoWeekOf(now)
 
   for (const v of rows) {
     out.scanned += 1

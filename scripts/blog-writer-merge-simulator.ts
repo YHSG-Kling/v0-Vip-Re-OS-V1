@@ -160,7 +160,8 @@ const BW: any = {
   allow: true,
   gate: async (_u: string, _f: string, c: any) => { BW.featureClients.push(c ? "client" : "cookie"); return { allowed: true } },
   featureClients: [] as string[],
-  session: async () => ({ isAuthenticated: true, userId: USER_A, brokerageId: A }),
+  // wave 159 (159F6): a STAFF seat — the door sits behind the staff-seat floor, which reads userType (fixture only)
+  session: async () => ({ isAuthenticated: true, userId: USER_A, brokerageId: A, userType: "agent" }),
 }
 ;(globalThis as any).__BW = BW
 

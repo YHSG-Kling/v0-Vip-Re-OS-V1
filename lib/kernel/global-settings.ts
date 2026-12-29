@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-roster"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { maskStaffSecret } from "@/lib/platform/staff-action-gate"
 
 // ─── TYPES ───────────────────────────────────────────────────────────────────
 
@@ -215,15 +216,70 @@ async function ensureGlobalSettingsRow(
 
 // ─── EXPORTED FUNCTIONS ───────────────────────────────────────────────────────
 
+/**
+ * WAVE 159 (lane 159A0b, §7.2 — "getGlobalSettings returns the SMTP password and the CRM key to roster seats"). The settings
+ * READ handed the whole row — `smtp_password` and `ghl_api_key` included — to every caller, and both server actions that wrap
+ * it (getGlobalSettings and fetchGlobalSettings, both in app/actions/settings/global-settings-actions.ts since wave 159 lane 159P
+ * merged get-global-settings.ts there) are
+ * public HTTP endpoints whose response lands in the browser of any roster seat (a team lead, the compliance officer…) and of
+ * platform staff acting as the tenant. A stored secret is now returned to NO ONE: both fields come back null, and the view says
+ * only whether each is configured. Nothing in app/ or lib/ read either field off this result (the senders read their own
+ * credential stores), so no legitimate path loses a value it used.
+ */
+/**
+ * WAVE 159 (lane 159A4 — owner ruling "secrets are never shown in clear", one masker). EVERY global_settings column that holds a
+ * secret. The redaction runs over the LIVE row (the read is `select("*")`), so it must cover a secret column the row TYPE no
+ * longer declares. test:wave159-a4 holds this list to the schema snapshot's secret-shaped columns of the table, so a new secret
+ * column cannot be added beside it unredacted.
+ * TOMBSTONE (wave 159 round QZ, 2026-12-16): the retired CRM key column was a third entry here while it was still live. m771
+ * dropped it (ledger 20261216170309; supabase/migrations/m771-airtable-retired-drop-global-settings-airtable-api-key.sql:1),
+ * so no row carries it and nothing read its masked form. The name survives only where a dropped name must still be refused:
+ * SNAPSHOT_FORBIDDEN_FIELDS (lib/platform/config-snapshots.ts:27).
+ */
+export const GLOBAL_SETTINGS_SECRET_FIELDS = ["smtp_password", "ghl_api_key"] as const
+
+type GlobalSettingsView = GlobalSettingsRow & {
+  smtp_password: null
+  ghl_api_key: null
+  /** Whether a password is stored — "configured: yes/no", never the value. */
+  smtp_password_configured: boolean
+  /** Whether a CRM key is stored — "configured: yes/no", never the value. */
+  ghl_api_key_configured: boolean
+  /** Each secret column in THE masker's configured form (maskStaffSecret, no tail): "••••" when stored, "" when not. */
+  secrets_masked: Record<(typeof GLOBAL_SETTINGS_SECRET_FIELDS)[number], string>
+}
+
+/** The ONE redaction: every stored secret becomes null + the masker's configured form, never a value. */
+function redactGlobalSettingsSecrets(row: GlobalSettingsRow): GlobalSettingsView {
+  const live = row as unknown as Record<string, unknown>
+  const out: Record<string, unknown> = { ...live }
+  const masked = {} as Record<(typeof GLOBAL_SETTINGS_SECRET_FIELDS)[number], string>
+  for (const field of GLOBAL_SETTINGS_SECRET_FIELDS) {
+    const v = live[field]
+    masked[field] = maskStaffSecret(typeof v === "string" ? v : null, { tail: false })
+    if (field in out) out[field] = null
+  }
+  return {
+    ...(out as GlobalSettingsRow),
+    smtp_password: null,
+    ghl_api_key: null,
+    smtp_password_configured: masked.smtp_password !== "",
+    ghl_api_key_configured: masked.ghl_api_key !== "",
+    secrets_masked: masked,
+  }
+}
+
 export async function getGlobalSettings(params: {
   userId: string
   /** Optional ctx-resolved client (acting-context db) for the gate's users-row
    *  read — required for act-as, harmless otherwise. Row I/O stays on the
    *  service client regardless (see ensureGlobalSettingsRow). */
   db?: SupabaseLike
-}): Promise<GlobalSettingsRow> {
+}): Promise<GlobalSettingsView> {
   const { brokerageId } = await requireBrokerAdmin(params.userId, params.db)
-  return ensureGlobalSettingsRow(brokerageId, params.userId)
+  // Fail closed: a seat with no tenant has no settings row to read (and must never seed one under a null brokerage).
+  if (!brokerageId) throw new Error("Forbidden: no brokerage on this seat")
+  return redactGlobalSettingsSecrets(await ensureGlobalSettingsRow(brokerageId, params.userId))
 }
 
 export async function updateGlobalSettings(params: {
@@ -272,4 +328,26 @@ export async function updateGlobalSettings(params: {
   if (error) {
     throw error
   }
+
+  // THE WEBSITE'S HALF (wave 159 round QZ, lane TD — orphan doctrine §1.2, BUILD the missing half). The public website and the
+  // pages that draw the tenant's mark (app/site/[slug], /blog, /recruiting, /p, the rail's brand tile) read brokerages.primary_color
+  // and brokerages.logo_url; nothing in the app wrote them, so "The branding you save here updates it" on Website & branding was
+  // false — the form saved to global_settings and the website never changed. The brand color (only a #rrggbb value, the website's
+  // own rule) and the logo are carried onto the brokerage row by the same gated writer, for the same tenant. The UPDATE is
+  // `.select()`ed and counted: a write that matched no row is refused, never reported as saved (CLAUDE.md §3).
+  const site = brandMirrorFor(params.updates)
+  if (site) {
+    const { data: mirrored, error: siteError } = await svc.from("brokerages").update(site).eq("id", brokerageId).select("id")
+    if (siteError) throw siteError
+    if (!mirrored || (mirrored as unknown[]).length !== 1) throw new Error("Your website's branding was not updated: your brokerage record was not found.")
+  }
+}
+
+/** PURE — which brokerage columns a branding save carries onto the website's row (wave 159 round QZ, lane TD). Only fields the save
+ *  names: a color that is not #rrggbb is not carried (the website would ignore it and show its default); an empty logo clears it. */
+function brandMirrorFor(updates: { primary_color?: unknown; app_logo_url?: unknown }): { primary_color?: string; logo_url?: string | null } | null {
+  const out: { primary_color?: string; logo_url?: string | null } = {}
+  if (typeof updates.primary_color === "string" && /^#[0-9a-f]{6}$/i.test(updates.primary_color.trim())) out.primary_color = updates.primary_color.trim()
+  if (updates.app_logo_url !== undefined) out.logo_url = typeof updates.app_logo_url === "string" && updates.app_logo_url.trim() ? updates.app_logo_url.trim() : null
+  return Object.keys(out).length ? out : null
 }

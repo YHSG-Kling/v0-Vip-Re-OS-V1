@@ -6,7 +6,7 @@
 // (impersonated) identity plus the acting db, so the tenant resolves from the
 // impersonated seat's own users row instead of the staff row (NULL brokerage).
 import { resolveWriteContext } from '@/lib/platform/acting-context';
-import { updateGlobalSettings as kernelUpdateGlobalSettings } from '@/lib/kernel';
+import { updateGlobalSettings as kernelUpdateGlobalSettings } from '@/lib/kernel/global-settings';
 import { sanitizeCssColor } from '@/lib/format/style';
 
 // Non-secret fields the settings forms are allowed to write. SMTP + API keys are

@@ -54,6 +54,9 @@ export const VIDEO_COMPOSITION_FILES: Record<string, string> = {
   // Lane 78D — props-driven timeline (memoryVideoChapterLayout); checked by
   // its own rule in the callers, never by the const-chain tiler.
   MemoryVideoReel: "remotion/MemoryVideoReel.tsx",
+  // Wave 159 (159V) — props-driven like the memory film (fullPresentationTimeline); checked by its own rule in the
+  // callers, never by the const-chain tiler.
+  FullListingPresentation: "remotion/FullListingPresentation.tsx",
   // Single-segment slides — the WHOLE duration is one continuous body (an
   // avatar PIP rides over it via avatarStartFrame/avatarEndFrame, not a
   // Sequence chain). The callers check these by their own rule.
@@ -71,6 +74,9 @@ export const NON_CHAIN_COMPOSITIONS: ReadonlySet<string> = new Set([
   // Lane 78D: every slot is computed from props (lib/video/memory-video-
   // composition.ts) and the length from calculateMetadata — no const chain.
   "MemoryVideoReel",
+  // Wave 159 (159V): the full presentation's parts are computed from props (lib/video/full-presentation-
+  // composition.ts fullPresentationTimeline) and the length from calculateMetadata — no const chain.
+  "FullListingPresentation",
   // Lane 79C: the hook / beat scene windows come from the BODY-VISUAL plan
   // (lib/video/body-visual-model.ts sceneWindowsFromPlan — each scene gets
   // the frames its words take) or the even split when no plan is staged;

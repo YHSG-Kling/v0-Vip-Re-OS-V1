@@ -30,18 +30,18 @@ export interface NewsApiAiArticle {
 }
 
 export async function resolveNewsApiAiKey(
-  svc: { from: (t: string) => any },
+  svc: { from: (t: string) => any } | null, // null = the caller may not read the tenant's key (not a staff seat): platform key only
   brokerageId: string | null,
 ): Promise<string | null> {
-  if (brokerageId) {
-    const { data: cred } = await svc
+  if (svc && brokerageId) {
+    const { data: cred, error: credErr } = await svc // a refused read is not "no tenant key": never the platform's key in its place
       .from("integration_credentials")
       .select("api_key")
       .eq("brokerage_id", brokerageId)
       .eq("provider_name", "newsapi_ai")
       .eq("is_active", true)
       .maybeSingle()
-    if (cred?.api_key) return decryptSecret(cred.api_key as string)
+    if (credErr || cred?.api_key) return credErr ? null : decryptSecret(cred.api_key as string)
   }
   return process.env.NEWSAPI_AI_KEY || null
 }

@@ -62,6 +62,8 @@ export function MessagesClient({
 }: MessagesClientProps) {
   const [composerValue, setComposerValue] = useState("")
   const [optimisticMessages, setOptimisticMessages] = useState<PortalMessage[]>([])
+  // Where a message went when it could not go to an agent's thread (no assigned agent), or why it went nowhere.
+  const [deliveryNote, setDeliveryNote] = useState<string | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
 
@@ -122,6 +124,9 @@ export function MessagesClient({
           transactionId: transactionContext?.id,
         }),
       })
+
+      const reply = (await res.json().catch(() => null)) as { notice?: string; error?: string } | null
+      setDeliveryNote((res.ok ? reply?.notice : reply?.error) ?? null)
 
       if (!res.ok) {
         // Remove optimistic message on error
@@ -220,6 +225,10 @@ export function MessagesClient({
           transactionId={transactionContext?.id}
           onDraft={handleUseDraft}
         />
+      )}
+
+      {deliveryNote && (
+        <p role="status" className="mx-4 mb-2 rounded-lg border bg-muted px-3 py-2 text-sm">{deliveryNote}</p>
       )}
 
       {/* Message Composer - Sticky bottom */}

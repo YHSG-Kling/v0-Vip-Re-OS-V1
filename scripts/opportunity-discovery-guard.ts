@@ -242,7 +242,7 @@ async function main() {
   {
     ok(mv.MOVEMENT_DECISION_SYSTEM.includes(od.OPPORTUNITY_COMBINATION_BRIEF), "the movement manager's decision prompt carries the combination brief (one model call, no second)")
     const brief = od.OPPORTUNITY_COMBINATION_BRIEF
-    ok(/behavioural researcher with a conscience/.test(brief) && /NONE of them alone/.test(brief) && /never raise/.test(brief) && /never exploit hardship/.test(brief) && /Paid research is a cost/.test(brief), "the brief names the role, the single-observation rule, the policy ceiling, the never-exploit rule and the cost rule")
+    ok(/behavioral researcher with a conscience/.test(brief) && /NONE of them alone/.test(brief) && /never raise/.test(brief) && /never exploit hardship/.test(brief) && /Paid research is a cost/.test(brief), "the brief names the role, the single-observation rule, the policy ceiling, the never-exploit rule and the cost rule")
     const sig = blankStrings(src("lib/intent/movement-signals.ts"))
     // WAVE 150 (150JNAD): re-asserted to the RULE — the hook returns the reading and the menu (now beside the C37 moment and the
     // C38 plays); the pinned literal `{ reading, menu }` was a waypoint.

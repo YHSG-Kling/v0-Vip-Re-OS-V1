@@ -173,7 +173,7 @@ async function main() {
   })
   async function gtConn() {
     const conn = { apiKey: "gt-key-xxxxxx", apiSecret: "gt-user-1", accountId: "4242", config: {}, brokerageId: B1 }
-    return { status: "connected" as const, conn }
+    return { status: "credential_found" as const, conn }
   }
   {
     const rec = recorder([
@@ -234,7 +234,7 @@ async function main() {
   }
 
   // StackAdapt
-  const saConn = async () => ({ status: "connected" as const, conn: { apiKey: "sa-token-xxxxxx", accountId: "adv-1", config: {}, brokerageId: B1 } })
+  const saConn = async () => ({ status: "credential_found" as const, conn: { apiKey: "sa-token-xxxxxx", accountId: "adv-1", config: {}, brokerageId: B1 } })
   const saAnswers = (over: Partial<Record<string, Partial<GatewayResponse>>> = {}) => recorder([
     { match: (r) => gqlOp(r) === "VipAccount", res: over.VipAccount ?? { data: { data: { tokenInfo: { name: "t" }, advertiser: { id: "adv-1", isArchived: false } } } } },
     { match: (r) => gqlOp(r) === "VipGeo", res: over.VipGeo ?? { data: { data: { geos: { nodes: [{ id: "geo-dma-539", administrativeLevel: "DMA_REGION" }] } } } } },
@@ -353,12 +353,23 @@ async function main() {
       ["lib/kernel/approval-sources.ts", "export async function approveContentSource", /src\.approve\(ctx\.userId\)/],
       ["lib/ads/facebook-audience-sync.ts", "export async function approveAudience", /status:\s*"approved",\s*updated_at/],
     ]
+    // PIN MOVED (wave 159 round QZ pass 11, lane YF — owner ruling OI-P7-3: the Command Center card, the Approvals page and the
+    // Studio decide a marketing piece through ONE function, lib/kernel/approval-authority.ts decideContentPieceApproval, which asks
+    // requirePublishApprover for an ad's approval). The rule held is unchanged — the C5 check runs BEFORE the approval write — and
+    // a door may reach it through that one function (each door's own private hop is named, and the hop is held to call it).
+    const ONE = code("lib/kernel/approval-authority.ts")
+    const oneBody = ONE.slice(ONE.indexOf("export async function decideContentPieceApproval"))
+    const oneAsksC5 = oneBody.indexOf("requirePublishApprover(") > 0 && oneBody.indexOf("requirePublishApprover(") < oneBody.indexOf("\nexport ", 10)
+    check("C5 THE ONE FUNCTION (OI-P7-3) asks requirePublishApprover for an approval", ONE.includes("export async function decideContentPieceApproval") && oneAsksC5)
+    const hop: Record<string, string> = { "lib/ads/ad-creator.ts": "decideCreativeHere(", "lib/kernel/approval-sources.ts": "decidePieceAtCard(" }
     for (const [f, start, write] of doors) {
       const src = code(f)
       const body = src.slice(src.indexOf(start))
-      const gate = body.indexOf("requirePublishApprover(")
+      const via = hop[f]
+      const hopAsksOne = !via || new RegExp(`async function ${via.replace("(", "\\(")}[\\s\\S]*?decideContentPieceApproval\\(`).test(src)
+      const gate = via ? body.indexOf(via) : body.indexOf("requirePublishApprover(")
       const w = body.search(write)
-      check(`C5 door ${f} (${start.replace(/export async function |case /, "")}): requirePublishApprover runs BEFORE the approval write`, gate > 0 && w > gate, `gate@${gate} write@${w}`)
+      check(`C5 door ${f} (${start.replace(/export async function |case /, "")}): ${via ? `the one function (${via.slice(0, -1)} → decideContentPieceApproval → requirePublishApprover)` : "requirePublishApprover"} runs BEFORE the approval write`, gate > 0 && w > gate && hopAsksOne, `gate@${gate} write@${w} hop=${hopAsksOne}`)
     }
     check("POSITIVE CONTROL: the order finder flags a door whose write precedes the gate", (() => { const s = `approval_status: "approved" … requirePublishApprover(`; return !(s.indexOf("requirePublishApprover(") < s.search(/approval_status:\s*"approved"/)) })())
   }

@@ -21,10 +21,11 @@
 
 import { Suspense } from "react"
 import { MailUnsubscribeClient } from "./token-client"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
+// A tenant's public page: an absolute title and no platform pitch (wave 159 round QZ, lane SC1d — tenantPageMetadata).
 export const metadata = {
-  title: "Stop receiving mail",
-  description: "Manage the mail you receive from us",
+  ...tenantPageMetadata("Stop receiving mail", null, "Manage the mail you receive from us"),
   // This page exists to be typed in off paper, never to be indexed.
   robots: { index: false, follow: false },
 }

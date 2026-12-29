@@ -28,11 +28,10 @@
 
 import { Suspense } from 'react'
 import { UnsubscribeClient } from './unsubscribe-client'
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
-export const metadata = {
-  title: 'Unsubscribe',
-  description: 'Manage your communication preferences',
-}
+// A tenant's public page: an absolute title and no platform pitch (wave 159 round QZ, lane SC1d — tenantPageMetadata).
+export const metadata = tenantPageMetadata('Unsubscribe', null, 'Manage your communication preferences')
 
 export default function UnsubscribePage() {
   return (

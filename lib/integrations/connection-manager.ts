@@ -54,6 +54,7 @@
  * collapse in a nicer coat.
  */
 
+import { CREDENTIAL_FOUND, type CredentialFound } from "@/lib/connections/connection-truth"
 import { createServiceClient } from "@/lib/supabase/service"
 import { decryptSecret } from "@/lib/security/secret-crypto"
 import { secretFromConfig, openConfigSecrets } from "@/lib/connections/credential-secret"
@@ -132,7 +133,7 @@ export interface ResolveConnectionInput {
  * just "something went wrong".
  */
 export type ConnectionResolutionResult =
-  | { status: "connected"; connection: ResolvedConnection }
+  | { status: CredentialFound; connection: ResolvedConnection }
   | { status: "not_connected" }
   | {
       status: "unreadable"
@@ -234,7 +235,7 @@ export async function resolveConnectionResult(
         // nothing to say. Only that continues the walk.
       } else if (data) {
         return {
-          status: "connected",
+          status: CREDENTIAL_FOUND,
           connection: {
             provider: canon, source: "agent_api_credentials", scope: "agent", credentialId: data.id,
             // decryptSecret is BACKWARD-COMPATIBLE (lib/security/secret-crypto.ts): a
@@ -277,7 +278,7 @@ export async function resolveConnectionResult(
         // the row's config once, here, so the shared reading below and the returned config both carry the plaintext.
         ;(data as { config: unknown }).config = openConfigSecrets((data as { config: unknown }).config, decryptSecret)
         return {
-          status: "connected",
+          status: CREDENTIAL_FOUND,
           connection: {
             provider: canon, source: "platform_credentials", scope, credentialId: data.id,
             // ── THE SECRET WAS NEVER MISSING — IT WAS BEING THROWN AWAY ──────
@@ -321,7 +322,7 @@ export async function resolveConnectionResult(
       }
     } else if (data) {
       return {
-        status: "connected",
+        status: CREDENTIAL_FOUND,
         connection: {
           provider: canon, source: "integration_credentials", scope: "brokerage", credentialId: data.id,
           // Same backward-compatible read as the agent tier — connectCrmAction
@@ -383,5 +384,5 @@ export async function resolveConnection(
   input: ResolveConnectionInput
 ): Promise<ResolvedConnection | null> {
   const result = await resolveConnectionResult(input)
-  return result.status === "connected" ? result.connection : null
+  return result.status === CREDENTIAL_FOUND ? result.connection : null
 }

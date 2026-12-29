@@ -141,34 +141,50 @@ export interface DealTeam {
   dealName: string | null
 }
 
-async function agentIdToUser(supabase: Svc, agentId: string | null | undefined): Promise<string | null> {
-  if (!agentId) return null
-  const { data } = await supabase.from("agents").select("user_id").eq("id", agentId).maybeSingle()
-  return (data as { user_id?: string | null } | null)?.user_id ?? null
-}
-
-/** Resolve a deal's Transaction Coordinator user + agent user + buyer contact. Best-effort. */
+/**
+ * Resolve a deal's Transaction Coordinator user + agent user + buyer contact, inside the tenant.
+ *
+ * THREE ID CLASSES, TWO CROSSINGS (CLAUDE.md §3 — none of the three is another):
+ *   · transactions.agent_id is an agents.id → the person through lib/kernel/agent-identity.ts (agents.user_id, tenant-pinned);
+ *   · the deal's coordinator is a transaction_coordinators row (transactions.coordinator_id, or a transaction_assignments row) →
+ *     the person through lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds (transaction_coordinators.user_id,
+ *     tenant-pinned, ACTIVE rows only). The deal's own coordinator_id comes first, so `coordinatorUserId` is the primary one.
+ * This used to read coordinator_id as an agents.id, or else a users.id, and never crossed transaction_coordinators — so a real
+ * assignment resolved to nobody: the huddle's task, the closing-gift task, the lender-insurance and closing-compliance tasks
+ * and the deal-team bell all went without their coordinator.
+ * FAIL CLOSED: every read's error is read. A member that cannot be read is null and said so here — never a guess from
+ * another id class, and never another tenant's row.
+ *
+ * TOMBSTONE: the local `agentIdToUser` (agents.id → agents.user_id, read with no tenant pin and its error unread) was a duplicate
+ * of the one agents-id crossing and is gone — survivor: lib/kernel/agent-identity.ts:124 `resolveUserIdsForAgentRecords`
+ * (tenant-pinned, error read). The coordinator's survivor: lib/auth/agent-work-oversight.ts:378 `resolveDealCoordinatorUserIds`.
+ */
 export async function resolveTransactionTeamUsers(supabase: Svc, transactionId: string, brokerageId: string): Promise<DealTeam> {
   // Tenant pin (wave 152, lane 152E Outside-lane 7 → made UNCONDITIONAL by lane 152K): the integrated `if (brokerageId)` pin let a
   // missing tenant id decay into "any tenant's deal" (test:conditional-tenant-predicate). Every caller holds its tenant — the
   // compliance runner and the huddle (verified), the manager-signal handlers (ctx.brokerageId, the signal's own tenant), the
   // appraisal-negotiation door (args.brokerageId) — so the pin is required, and a missing one reads as no deal team.
   if (!brokerageId) return { agentUserId: null, coordinatorUserId: null, buyerContactId: null, dealName: null }
-  const { data: t } = await supabase
+  const { data: t, error: dealError } = await supabase
     .from("transactions")
-    .select("agent_id, coordinator_id, buyer_contact_id, contact_id, deal_name")
+    .select("agent_id, buyer_contact_id, contact_id, deal_name")
     .eq("id", transactionId)
     .eq("brokerage_id", brokerageId)
     .maybeSingle()
-  if (!t) return { agentUserId: null, coordinatorUserId: null, buyerContactId: null, dealName: null }
+  if (dealError) console.error(`[deal-team] transaction ${transactionId} could not be read — no deal team resolved: ${dealError.message}`)
+  if (dealError || !t) return { agentUserId: null, coordinatorUserId: null, buyerContactId: null, dealName: null }
   const row = t as Record<string, unknown>
-  const agentUserId = await agentIdToUser(supabase, row.agent_id as string | null)
-  // coordinator_id may be an agents.id (→ user_id) or already a users.id — handle both.
-  let coordinatorUserId = await agentIdToUser(supabase, row.coordinator_id as string | null)
-  if (!coordinatorUserId && row.coordinator_id) {
-    const { data: u } = await supabase.from("users").select("id").eq("id", row.coordinator_id as string).maybeSingle()
-    coordinatorUserId = (u as { id?: string } | null)?.id ?? null
-  }
+  const agentRecordId = (row.agent_id as string | null) ?? null
+  const { resolveUserIdsForAgentRecords } = await import("@/lib/kernel/agent-identity")
+  const { resolveDealCoordinatorUserIds } = await import("@/lib/auth/agent-work-oversight")
+  const [agents, coordinators] = await Promise.all([
+    resolveUserIdsForAgentRecords(supabase, brokerageId, agentRecordId ? [agentRecordId] : []),
+    resolveDealCoordinatorUserIds(supabase, brokerageId, [transactionId]),
+  ])
+  if (!agents.ok) console.error(`[deal-team] transaction ${transactionId}: the deal's agent could not be resolved — treated as none: ${agents.error}`)
+  if (!coordinators.ok) console.error(`[deal-team] transaction ${transactionId}: the deal's coordinator could not be resolved — treated as none: ${coordinators.error}`)
+  const agentUserId = agents.ok && agentRecordId ? agents.userIdByAgentId.get(agentRecordId) ?? null : null
+  const coordinatorUserId = coordinators.ok ? coordinators.userIdsByDeal.get(transactionId)?.[0] ?? null : null
   return {
     agentUserId,
     coordinatorUserId,

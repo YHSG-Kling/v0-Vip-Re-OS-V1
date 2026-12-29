@@ -25,11 +25,12 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select"
-import { BadgeCheck, Download, Ban, Eraser, Loader2 } from "lucide-react"
+import { BadgeCheck, Download, Ban, Eraser, EyeOff, Loader2 } from "lucide-react"
 import {
   verifyDSARIdentityAction,
   fulfillExportRequestAction,
   fulfillDeleteRequestAction,
+  fulfillOptOutRequestAction,
   denyDSARRequestAction,
   type DSARIdentityMethod,
 } from "@/app/actions/privacy/data-subject-requests"
@@ -51,6 +52,10 @@ const EXPORTABLE = new Set(["export", "access", "portability", "correction"])
 // deletion request with no way to answer it from the product. 'delete' is the
 // live request_type CHECK value (scripts/check-vocabularies.ts).
 const ERASABLE = new Set(["delete"])
+// OPT-OUT — wave 157 (lane 157I). The comment above said opt_out_* "route to their own fulfillment action"; none
+// existed until fulfillOptOutRequestAction. It stops website recognition, unlinks the person's visitor sessions and
+// cancels the newsletter enrollment an identification produced; it deletes nothing.
+const OPT_OUTS = new Set(["opt_out_sale", "opt_out_sharing"])
 const OPEN_STATUSES = new Set(["received", "in_progress"])
 
 export interface DSARRowActionsProps {
@@ -78,6 +83,8 @@ export function DSARRowActions({
 
   const [eraseOpen, setEraseOpen] = useState(false)
   const [erasing, setErasing] = useState(false)
+
+  const [optingOut, setOptingOut] = useState(false)
 
   const isOpen = OPEN_STATUSES.has(status)
 
@@ -156,6 +163,25 @@ export function DSARRowActions({
     }
   }
 
+  async function handleOptOut() {
+    setOptingOut(true)
+    try {
+      const res = await fulfillOptOutRequestAction(requestId)
+      // Read the verdict: the server refuses an unverified or already-closed request, and keeps the request OPEN when
+      // any step was refused — a silent close here would report an opt-out that was not applied.
+      if (!res.ok) {
+        toast.error(res.error ?? "Could not apply the opt-out")
+        return
+      }
+      toast.success(res.summary ?? "Opt-out applied")
+      router.refresh()
+    } catch (e: any) {
+      toast.error(e?.message ?? "Could not apply the opt-out")
+    } finally {
+      setOptingOut(false)
+    }
+  }
+
   async function handleDeny() {
     setDenying(true)
     try {
@@ -195,6 +221,13 @@ export function DSARRowActions({
         <Button size="sm" variant="outline" className="h-7 gap-1 text-xs" onClick={() => setEraseOpen(true)}>
           <Eraser className="h-3.5 w-3.5" />
           Erase
+        </Button>
+      )}
+
+      {identityVerified && OPT_OUTS.has(requestType) && (
+        <Button size="sm" variant="outline" className="h-8 gap-1 text-xs" onClick={handleOptOut} disabled={optingOut}>
+          {optingOut ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <EyeOff className="h-3.5 w-3.5" />}
+          Apply opt-out
         </Button>
       )}
 

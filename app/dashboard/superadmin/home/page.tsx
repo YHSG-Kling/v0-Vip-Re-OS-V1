@@ -8,7 +8,7 @@ import {
 } from "lucide-react"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { resolvePlatformRole } from "@/lib/platform/require-capability"
+import { resolvePlatformRole } from "@/lib/auth/platform-guard"
 import { platformStaffCan, isPlatformStaffRole, type PlatformCapability } from "@/lib/platform/platform-staff-roster"
 import { PLATFORM_ANNOUNCEMENT_TYPE } from "@/lib/notifications/platform-staff"
 import { resolvePlatformManager, type PlatformManagerKey } from "@/lib/kernel/manager-registry"

@@ -336,10 +336,10 @@ export default async function VoiceISAPage() {
       <Tabs defaultValue="active" className="w-full">
         <div className="overflow-x-auto -mx-4 sm:mx-0 px-4 sm:px-0">
           <TabsList className="flex min-w-max sm:grid sm:w-full sm:grid-cols-4">
-            <TabsTrigger value="active" className="min-w-[140px] sm:min-w-0 min-h-[44px]">AI-ISA Active / Paused</TabsTrigger>
-            <TabsTrigger value="today" className="min-w-[120px] sm:min-w-0 min-h-[44px]">Today&apos;s Calls</TabsTrigger>
-            <TabsTrigger value="completed" className="min-w-[110px] sm:min-w-0 min-h-[44px]">Completed</TabsTrigger>
-            <TabsTrigger value="failed" className="min-w-[140px] sm:min-w-0 min-h-[44px]">Failed / No Answer</TabsTrigger>
+            <TabsTrigger value="active" className="min-w-[140px] sm:min-w-0 min-h-touch">AI-ISA Active / Paused</TabsTrigger>
+            <TabsTrigger value="today" className="min-w-[120px] sm:min-w-0 min-h-touch">Today&apos;s Calls</TabsTrigger>
+            <TabsTrigger value="completed" className="min-w-[110px] sm:min-w-0 min-h-touch">Completed</TabsTrigger>
+            <TabsTrigger value="failed" className="min-w-[140px] sm:min-w-0 min-h-touch">Failed / No Answer</TabsTrigger>
           </TabsList>
         </div>
 

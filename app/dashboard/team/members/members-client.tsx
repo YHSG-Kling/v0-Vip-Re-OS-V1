@@ -7,14 +7,14 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Users, UserPlus, Loader2, Trash2 } from "lucide-react"
+import { Users, UserPlus, Loader2, Trash2, CalendarRange } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
-import { listTeamMembers, addTeamMember, removeTeamMember, type TeamMemberRow } from "@/app/actions/admin/team-members"
+import { listTeamMembers, addTeamMember, removeTeamMember, correctTeamMembershipDates, type TeamMemberRow } from "@/app/actions/admin/team-members"
 import { TEAM_ROLES, SOURCE_OF_FUNDS, isTeamRole, type TeamRole } from "@/lib/teams/membership"
 
 type Opt = { id: string; name: string }
 
-export function TeamMembersClient({ teams, agents }: { teams: Opt[]; agents: Opt[] }) {
+export function TeamMembersClient({ teams, agents, canCorrectDates = false }: { teams: Opt[]; agents: Opt[]; canCorrectDates?: boolean }) {
   const { toast } = useToast()
   const [teamId, setTeamId] = useState<string>(teams[0]?.id ?? "")
   const [members, setMembers] = useState<TeamMemberRow[]>([])
@@ -25,15 +25,30 @@ export function TeamMembersClient({ teams, agents }: { teams: Opt[]; agents: Opt
   const [split, setSplit] = useState("30")
   const [source, setSource] = useState<string>("agent")
   const [pending, startTransition] = useTransition()
+  // MEMBERSHIP DATES (wave 159 Dec 23 round B, lane MN2 — P1-1): the door a team-of-record hold names. Ended memberships are listed
+  // on request so a row ended on the wrong day can be corrected too.
+  const [showEnded, setShowEnded] = useState(false)
+  const [editing, setEditing] = useState<{ id: string; from: string; to: string; reason: string } | null>(null)
 
-  async function refresh(id: string) {
+  async function refresh(id: string, ended: boolean = showEnded) {
     if (!id) { setMembers([]); return }
     setLoading(true)
-    const r = await listTeamMembers(id)
+    const r = await listTeamMembers(id, { includeEnded: ended })
     setLoading(false)
     setMembers(r.ok ? r.rows : [])
+    if (!r.ok) toast({ title: "Couldn't load the roster", description: r.error, variant: "destructive" })
   }
-  useEffect(() => { refresh(teamId) }, [teamId])
+  useEffect(() => { refresh(teamId) }, [teamId, showEnded])
+
+  function saveDates() {
+    if (!editing) return
+    const e = editing
+    startTransition(async () => {
+      const r = await correctTeamMembershipDates({ memberId: e.id, effectiveFrom: e.from, effectiveTo: e.to.trim() ? e.to : null, reason: e.reason })
+      if (r.ok) { toast({ title: "Membership dates corrected", description: r.note }); setEditing(null); refresh(teamId) }
+      else toast({ title: "Couldn't correct the dates", description: r.error, variant: "destructive" })
+    })
+  }
 
   function add() {
     const splitPercent = Number(split)
@@ -115,7 +130,17 @@ export function TeamMembersClient({ teams, agents }: { teams: Opt[]; agents: Opt
           </Card>
 
           <Card>
-            <CardHeader className="pb-3"><CardTitle className="text-base">Roster · {members.length}</CardTitle></CardHeader>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">Roster · {members.length}</CardTitle>
+              <CardDescription>
+                A membership&apos;s start and end dates decide which team is paid on a deal closed in that window.
+                {canCorrectDates ? " A finance admin corrects them here when a calculation is held on its team of record." : ""}
+              </CardDescription>
+              <label className="flex items-center gap-2 text-xs text-muted-foreground mt-1">
+                <input type="checkbox" checked={showEnded} onChange={(e) => setShowEnded(e.target.checked)} />
+                Show ended memberships
+              </label>
+            </CardHeader>
             <CardContent>
               {loading ? (
                 <div className="py-6 text-center"><Loader2 className="h-4 w-4 animate-spin inline" /></div>
@@ -124,15 +149,40 @@ export function TeamMembersClient({ teams, agents }: { teams: Opt[]; agents: Opt
               ) : (
                 <div className="divide-y rounded-lg border">
                   {members.map((m) => (
-                    <div key={m.id} className="flex items-center justify-between px-3 py-2.5">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-sm font-medium truncate">{m.agent_name ?? m.agent_id.slice(0, 8)}</span>
-                        <Badge variant="outline" className="text-[11px] capitalize">{(m.role ?? "member").replace(/_/g, " ")}</Badge>
-                        <Badge className="text-[11px] bg-emerald-100 text-emerald-700 border-emerald-200">{m.split_percent}% · {m.source_of_funds}</Badge>
+                    <div key={m.id} className="px-3 py-2.5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-sm font-medium truncate">{m.agent_name ?? m.agent_id.slice(0, 8)}</span>
+                          <Badge variant="outline" className="text-[11px] capitalize">{(m.role ?? "member").replace(/_/g, " ")}</Badge>
+                          <Badge className="text-[11px] bg-emerald-100 text-emerald-700 border-emerald-200">{m.split_percent}% · {m.source_of_funds}</Badge>
+                          <span className="text-[11px] text-muted-foreground">
+                            {m.effective_from ? `from ${m.effective_from.slice(0, 10)}` : "no start date"} · {m.effective_to ? `to ${m.effective_to.slice(0, 10)}` : "no end date"}{m.is_active ? "" : " · ended"}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          {canCorrectDates && (
+                            <Button size="sm" variant="ghost" onClick={() => setEditing({ id: m.id, from: (m.effective_from ?? "").slice(0, 10), to: (m.effective_to ?? "").slice(0, 10), reason: "" })} disabled={pending} aria-label="Correct membership dates">
+                              <CalendarRange className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          {m.is_active && (
+                            <Button size="sm" variant="ghost" className="text-destructive" onClick={() => remove(m)} disabled={pending}>
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </div>
                       </div>
-                      <Button size="sm" variant="ghost" className="text-destructive" onClick={() => remove(m)} disabled={pending}>
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                      {editing?.id === m.id && (
+                        <div className="grid grid-cols-1 md:grid-cols-4 gap-2 items-end rounded-md border p-2">
+                          <div className="space-y-1"><Label>Start date</Label><Input type="date" value={editing.from} onChange={(e) => setEditing({ ...editing, from: e.target.value })} /></div>
+                          <div className="space-y-1"><Label>End date (empty = still on the team)</Label><Input type="date" value={editing.to} onChange={(e) => setEditing({ ...editing, to: e.target.value })} /></div>
+                          <div className="space-y-1"><Label>Why</Label><Input value={editing.reason} placeholder="e.g. moved to another team on this date" onChange={(e) => setEditing({ ...editing, reason: e.target.value })} /></div>
+                          <div className="flex gap-2">
+                            <Button size="sm" onClick={saveDates} disabled={pending}>{pending ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : null}Save dates</Button>
+                            <Button size="sm" variant="ghost" onClick={() => setEditing(null)} disabled={pending}>Cancel</Button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

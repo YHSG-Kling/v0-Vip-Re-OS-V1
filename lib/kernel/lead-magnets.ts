@@ -1211,6 +1211,7 @@ export async function captureFormSubmission(
   // Hoisted so the autonomous enroller below can resolve the persona whether the
   // contact already existed or was created by this capture.
   let capturedContactType: string | null = null
+  let capturedContactTags: string[] | null = null
   let capturedContactPersona: string | null = null
   let consentWarnings: string[] = []
 
@@ -1288,10 +1289,12 @@ export async function captureFormSubmission(
       captureAction = c8.action ?? "merged"
       consentWarnings = c8.warnings
       // The enroller's persona inputs, read back off the canonical row (a returning person keeps their own).
-      const { data: row, error: rowErr } = await supabase.from("contacts").select("contact_type, contact_persona").eq("id", contactId).eq("brokerage_id", input.brokerageId).maybeSingle()
+      const { data: row, error: rowErr } = await supabase.from("contacts").select("contact_type, contact_persona, tags").eq("id", contactId).eq("brokerage_id", input.brokerageId).maybeSingle()
       if (rowErr) console.warn("[lead-magnets] captured contact read-back refused (the enroller resolves no persona):", rowErr.message)
       capturedContactType = (row as { contact_type?: string | null } | null)?.contact_type ?? resolvedContactType ?? null
       capturedContactPersona = (row as { contact_persona?: string | null } | null)?.contact_persona ?? null
+      const rowTags = (row as { tags?: unknown } | null)?.tags
+      capturedContactTags = Array.isArray(rowTags) ? rowTags.filter((t): t is string => typeof t === "string") : null
     } else {
       console.error(`[lead-magnets] consented intake REFUSED for brokerage ${input.brokerageId}: ${c8.refused ?? "?"} — ${c8.reason ?? ""}`)
     }
@@ -1528,7 +1531,7 @@ export async function captureFormSubmission(
         if (notifyByEmail && agentEmail) {
           try {
             const { dispatchEmail } = await import("@/lib/providers/dispatch")
-            const { DEFAULT_PRODUCT_BRAND } = await import("@/lib/platform/product-brand")
+            const { PLATFORM_CONTROLLER_NAME } = await import("@/lib/kernel/compliance/consent-component")
             const fromEmail = process.env.SENDGRID_FROM_EMAIL ?? "noreply@vip-re.com"
             const magnetName = ((form as any).name as string | undefined) ?? "your lead capture form"
             const contactLine = [data.email, data.phone].filter(Boolean).join(" · ")
@@ -1537,7 +1540,8 @@ export async function captureFormSubmission(
               agentId:        form.agent_id ?? undefined,
               systemSource:   "lead_magnet_notify",
               channelPurpose: "transactional",
-              from:           `${DEFAULT_PRODUCT_BRAND.name} <${fromEmail}>`,
+              // WAVE 159 (159I, owner OC-27): the platform address sends as the COMPANY (VIPAgents.ai), never the unnamed product.
+              from:           `${PLATFORM_CONTROLLER_NAME} <${fromEmail}>`,
               to:             agentEmail,
               subject:        `New lead: ${submitterName} submitted "${magnetName}"`,
               html:           `<p><strong>${submitterName}</strong> just submitted <strong>${magnetName}</strong>.</p>` +
@@ -1568,6 +1572,7 @@ export async function captureFormSubmission(
       contactId,
       source: input.source ?? CONTACT_SOURCE_LEAD_MAGNET,
       contactType: capturedContactType,
+      contactTags: capturedContactTags,
       contactPersona: capturedContactPersona,
       enrolledBy: form.agent_id ?? null,
       firstStepDelayMs: 0,   // a magnet download is a warm moment — follow up now

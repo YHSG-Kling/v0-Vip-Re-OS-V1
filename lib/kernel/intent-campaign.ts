@@ -304,8 +304,10 @@ export async function runTerritoryIntelligencePhase(
       // only link was a shared city, and the visitor's city is not even known (trackBehavior writes "Unknown" because
       // no IP-geolocation exists). A fabricated behavior attributed to a visitor is a fictional person-level fact.
       // No survivor by design — the discovered address still feeds the property enrichment above and the raw ingest
-      // in scrapeExternalBehavior; trackExternalActivity itself stays (app/actions/lead-intelligence.ts:2803), gated
-      // and now uncalled — an owner question (wire to a REAL observation of a known visitor, or retire).
+      // in scrapeExternalBehavior. WAVE 157 (lane 157H, owner ruling D19/D25): trackExternalActivity is no longer a public server
+      // action — its survivor is lib/intent/external-activity.ts trackExternalActivity, which admits only a source the server
+      // verified (first caller: the tenant's connected IDX account, app/actions/lead-intelligence.ts syncIDXBrokerActivity) and
+      // routes an anonymous visitor to aggregate only — this city-match attribution can no longer be expressed through it.
     }
 
     try {

@@ -5,8 +5,8 @@
 // listing page, etc. just make sure the whole platform is properly coded and
 // working for production.").
 //
-// FOUND: app/listing/[slug]/page.tsx serves a listing ONLY through
-// listings.slug (app/actions/listing-landing.ts getListingBySlug), and the
+// FOUND: the public page served a listing by its address slug only through
+// listings.slug (resolved today by resolvePublicListing below), and the
 // column had NO production writer — the demo seed (lib/platform/demo-tenant.ts)
 // was the only place a slug was ever set, and saveListingDraftAction's
 // allow-list lets an agent type one by hand. So a real listing had no public
@@ -95,4 +95,33 @@ export async function ensureMissingListingSlugs(svc: any, limit = 100): Promise<
     else if (out.created) created++
   }
   return { scanned: rows.length, created, errors }
+}
+
+/** A public listing as the gated read below returns it. */
+export interface PublicListingRow {
+  id: string; brokerage_id: string | null; status: string | null
+  address: string | null; city: string | null; state: string | null; zip: string | null; list_price: number | null
+}
+
+/**
+ * ONE PUBLIC LISTING BY ITS KEY — listing id, listings.slug or MLS number (wave 159 round QZ, lane SC3c: the lookup the
+ * retired app/listing/[slug] page had and app/listings/[listingId] lacked). Every arm carries the SAME gate as the id page
+ * (the caller's public statuses, never archived), so a key reaches nothing the id page could not show. The key is only
+ * ever a .eq() operand. An MLS number two tenants carry names no one listing → null (fail closed). A refused read is
+ * ok:false, never "no such listing". `svc` is the service client: an anonymous visitor has no SELECT on listings.
+ */
+export async function resolvePublicListing(svc: any, key: string, statuses: readonly string[]): Promise<{ ok: true; listing: PublicListingRow | null } | { ok: false; reason: string }> {
+  const k = String(key ?? "").trim()
+  if (!k || k.length > 128) return { ok: true, listing: null }
+  const columns = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(k) ? ["id"] : ["slug", "mls_number"]
+  for (const column of columns) {
+    const { data, error } = await svc.from("listings")
+      .select("id, brokerage_id, status, address, city, state, zip, list_price")
+      .eq(column, k).in("status", [...statuses]).is("deleted_at", null)
+      .limit(2)
+    if (error) return { ok: false, reason: error.message }
+    const rows = (data ?? []) as PublicListingRow[]
+    if (rows.length > 0) return { ok: true, listing: rows.length === 1 ? rows[0] : null }
+  }
+  return { ok: true, listing: null }
 }

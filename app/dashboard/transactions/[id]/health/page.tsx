@@ -37,6 +37,7 @@ import {
 import { DealHealthRing } from "@/components/deal-health/DealHealthRing"
 import { createClient } from "@/lib/supabase/client"
 import { toast } from "sonner"
+import { resolveInterventionAction } from "@/app/actions/deal-health-actions"
 
 interface HealthScore {
   id: string
@@ -218,22 +219,19 @@ export default function TransactionHealthPage() {
     }
   }
 
+  // THE ONE RESOLVE DOOR (wave 159 round QZ, lane SQ-PI — packet m1598). This was a browser UPDATE through the row policy, and
+  // a policy refusal matches 0 rows with no error, so "marked as resolved" showed while nothing changed. m1598 narrows the
+  // signed-in UPDATE to the deal's agent and the tenant-admin roster; the assigned coordinator this page serves would then be
+  // refused in silence. It now goes through resolveInterventionAction (app/actions/deal-health-actions.ts) — the deal page's
+  // door: session caller, the deal-work gate, a tenant-pinned and counted write — and shows its refusal instead of success.
   const handleResolveIntervention = async (interventionId: string) => {
     setResolvingId(interventionId)
     try {
-      const supabase = createClient()
-      const { data: { user } } = await supabase.auth.getUser()
-
-      const { error: updateError } = await supabase
-        .from("proactive_interventions")
-        .update({
-          resolved: true,
-          resolved_at: new Date().toISOString(),
-          resolved_by: user?.id || null,
-        })
-        .eq("id", interventionId)
-
-      if (updateError) throw updateError
+      const r = await resolveInterventionAction({ interventionId })
+      if (!r.success) {
+        toast.error(r.error ?? "Failed to resolve intervention")
+        return
+      }
 
       toast.success("Intervention marked as resolved")
       mutate(`health/${transactionId}`)

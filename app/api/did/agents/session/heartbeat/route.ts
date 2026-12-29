@@ -30,7 +30,7 @@ export async function POST(request: NextRequest) {
   }
 
   const body = await request.json().catch(() => null) as
-    | { contactId?: string; liveSessionId?: string }
+    | { contactId?: string; liveSessionId?: string; probe?: boolean }
     | null
   const contactId = body?.contactId
   const liveSessionId = body?.liveSessionId
@@ -75,11 +75,22 @@ export async function POST(request: NextRequest) {
   // must be ACTIVE, belong to this contact and to this contact's brokerage. Anything else is answered like a closed session.
   const { createServiceClient } = await import("@/lib/supabase/service")
   const { data: live, error: liveErr } = await createServiceClient().from("live_agent_sessions")
-    .select("id, brokerage_id, contact_id, status").eq("id", liveSessionId).maybeSingle()
-  const row = live as { id: string; brokerage_id: string | null; contact_id: string | null; status: string | null } | null
-  if (liveErr || !row || row.status !== "active" || row.contact_id !== contact.id || !row.brokerage_id || row.brokerage_id !== contact.brokerage_id) {
+    .select("id, brokerage_id, contact_id, status, metadata").eq("id", liveSessionId).maybeSingle()
+  const row = live as { id: string; brokerage_id: string | null; contact_id: string | null; status: string | null; metadata: Record<string, unknown> | null } | null
+  if (liveErr || !row || row.contact_id !== contact.id || !row.brokerage_id || row.brokerage_id !== contact.brokerage_id) {
     return NextResponse.json({ ok: true })
   }
+  // Z16 (wave 159 Dec 23, lane MD): THIS contact's session was ENDED (a withdrawn face or voice — lib/did/live-session-metering.ts
+  // tearDownLikenessSessions — the sweeper, or an explicit end): the player is told, in the one grammar
+  // (lib/did/context-markers.ts liveSessionEndedSignal), and stops. Another contact's or tenant's row is still answered blank.
+  if (row.status !== "active") {
+    const { liveSessionEndedSignal } = await import("@/lib/did/context-markers")
+    const reason = row.metadata && typeof row.metadata.terminated_reason === "string" ? row.metadata.terminated_reason : null
+    return NextResponse.json({ ok: true, ...liveSessionEndedSignal(reason) })
+  }
+  // A STATUS PROBE (the player's watchLiveSession) asks only whether the session still stands: no proof of life is stamped, so
+  // no receipt and nothing billed.
+  if (body?.probe === true) return NextResponse.json({ ok: true })
   // LAW 5: ONE receipt per heartbeat — FINANCIAL, because each stamp extends the duration the sweeper bills to the tenant's
   // invoice. Tenant = the brokerage of the record the gate proved (the contact's, equal to the session row's), actor = the
   // signed-in caller, subject = the session row. No key: each heartbeat is a new proof of life. heartbeatLiveAgentSession is a

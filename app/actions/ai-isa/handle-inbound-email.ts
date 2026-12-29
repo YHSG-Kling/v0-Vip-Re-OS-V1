@@ -19,7 +19,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { shouldStopAutoResponding, haltEngagementForNegativeReply } from '@/lib/ai-isa/conversation-handler'
 import { evaluateLeadQualification, persistQualificationSignals } from '@/lib/ai-isa/qualification-evaluator'
 import { dispatchEmail } from '@/lib/providers/dispatch'
-import { evaluateOutbound } from '@/lib/kernel'
+import { evaluateOutbound } from '@/lib/kernel/compliance'
 import { checkMaxTouches } from '@/lib/ai-isa/isa-outreach-logger'
 import { loadBrandVoicePrompt } from '@/lib/ai-isa/brand-voice-prompt'
 import { buildISATools } from '@/lib/ai-isa/tools'
@@ -33,6 +33,8 @@ import { loadBrandPlaybookContext } from '@/lib/ai-isa/brand-playbook-context'
 import { TENANT_ADMIN_USER_TYPES } from '@/lib/auth/resolve-user-role'
 import type { MessageType, Persona } from '@/lib/kernel/types'
 import { getAgentContext } from '@/lib/identity/get-agent-context'
+import { secretsEqual } from '@/lib/security/constant-time' // R2C-14 rest (159X3): the ONE constant-time compare
+import { fenceUntrustedSource } from '@/lib/repurpose/refurbish-idea' // the ONE untrusted-text fence (Dec 23 review C, P1-2)
 
 /**
  * processInboundEmail
@@ -77,14 +79,33 @@ export async function processInboundEmail(params: {
   const isTrustedInternal =
     !!cronSecret &&
     !!params.internalSecret &&
-    params.internalSecret === cronSecret
+    secretsEqual(params.internalSecret, cronSecret)
 
   let callerBrokerageId: string | null = null
+  // WAVE 159 (lane 159A3, §7.2 processInboundEmail): the SESSION mode admitted ANY signed-in seat of the tenant — a plain agent,
+  // a vendor, a consumer — to drive a lead's inbound reply: an opt-out/DNC write, a model call and an outbound email to the
+  // lead, for a lead the caller may not even see. Leads belong to the BROKERAGE and are worked on the lead desk (CLAUDE.md §5),
+  // so a session caller must now be ADMITTED by lib/auth/lead-visibility.ts resolveLeadVisibility and the lead must sit in
+  // that desk's row scope (leadRowInScope) — both BEFORE the sentinel, the halt, the model or the send. A read_only act-as
+  // grant never sends, and platform staff send only while acting as the tenant (the contact gate's rule). Unresolved → refuse.
+  let deskScope: import('@/lib/auth/lead-visibility').LeadRowScope | null = null
   if (!isTrustedInternal) {
     const ctx = await getAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, responded: false, error: 'Unauthorized' }
     }
+    if (ctx.isImpersonating && ctx.impersonationMode !== 'full') {
+      return { success: false, responded: false, error: 'A read-only support session cannot reply to a lead.' }
+    }
+    const { resolveLeadVisibility } = await import('@/lib/auth/lead-visibility')
+    const lv = await resolveLeadVisibility(supabase as never, { userId: ctx.userId, userType: ctx.userType, brokerageId: ctx.brokerageId })
+    if (!lv.allowed) {
+      return { success: false, responded: false, error: lv.status === 'unresolved' ? 'The lead desk could not be verified, so nothing was sent.' : 'Leads are worked by the brokerage lead desk.' }
+    }
+    if (lv.via === 'platform_staff' && !ctx.isImpersonating) {
+      return { success: false, responded: false, error: 'Platform staff can reply to a tenant lead only while acting as the tenant with full access.' }
+    }
+    deskScope = lv.scope
     callerBrokerageId = ctx.brokerageId
   }
 
@@ -93,15 +114,30 @@ export async function processInboundEmail(params: {
   // halt all engagement immediately, set DNC, and notify the agent.
   let leadForDncQuery = supabase
     .from('leads')
-    .select('brokerage_id')
+    .select('brokerage_id, agent_id, contact_id')
     .eq('id', params.leadId)
   if (callerBrokerageId) {
     leadForDncQuery = leadForDncQuery.eq('brokerage_id', callerBrokerageId)
   }
-  const { data: leadForDnc } = await leadForDncQuery.maybeSingle()
+  const { data: leadForDnc, error: leadForDncErr } = await leadForDncQuery.maybeSingle()
+  if (leadForDncErr) {
+    return { success: false, responded: false, error: 'The lead could not be read, so nothing was sent.' }
+  }
 
   if (!leadForDnc) {
     return { success: false, responded: false, error: 'Lead not found' }
+  }
+  // FAIL CLOSED (wave 159 Dec 23, after lane AL): a lead with no brokerage is no tenant's lead. The intent classifier, its
+  // instruction screen and the hold below all run only under a tenant, so a tenantless lead used to skip them and reach the reply
+  // model and the send. Leads belong to the brokerage (CLAUDE.md §5); nobody's lead is answered automatically.
+  if (!leadForDnc.brokerage_id) {
+    return { success: false, responded: false, error: 'This lead belongs to no brokerage, so nothing was sent. A person should read it.' }
+  }
+  if (deskScope) {
+    const { leadRowInScope } = await import('@/lib/auth/lead-visibility')
+    if (!leadRowInScope(deskScope, leadForDnc as { brokerage_id: string | null; agent_id: string | null })) {
+      return { success: false, responded: false, error: 'That lead is outside your lead desk.' }
+    }
   }
 
   // ── AI SENTINEL: license-risk sentiment gate — runs BEFORE everything else ──
@@ -219,6 +255,7 @@ export async function processInboundEmail(params: {
         leadId: params.leadId,
         brokerageId: leadForDnc.brokerage_id,
         message: params.body,
+        subject: params.subject, // screened with the body (Dec 23 review C, P1-2) — it reaches the reply model too
       })
       // PROVENANCE IS PART OF THE REASON. `classifierSource` says which layer
       // classified (the model, or the keyword floor); `classifierDegraded` says
@@ -240,9 +277,40 @@ export async function processInboundEmail(params: {
           contactId: routed.contactId,
         }
       }
+      if (routed.outcome === 'halted') {
+        return { success: true, responded: false, reason: 'negative_reply_halted' }
+      }
+      // FAIL CLOSED (Dec 23 review C, P1-1): the reply path is reached ONLY on an explicit "nurtured, no conversion intent" verdict
+      // (`none`, or the bare positive held while the model was down). Every other outcome — instructions in the message (the
+      // classifier's screen), a refused or missing lead read, a converter that refused — used to fall through to the reply model, the
+      // send and qualification on a message nobody had judged. It is held for a person instead.
+      const { inboundVerdictNeedsPerson, holdInboundForPerson, heldWhy } = await import('@/lib/lead-intent/inbound-lead-intent')
+      if (inboundVerdictNeedsPerson(routed)) {
+        const instructions = routed.reason === 'instruction_held'
+        await recordInboundReplyTurn(supabase, { brokerageId: leadForDnc.brokerage_id, leadId: params.leadId, subject: params.subject, body: params.body })
+        await holdInboundForPerson(supabase, {
+          lead: { id: params.leadId, brokerage_id: leadForDnc.brokerage_id, agent_id: leadForDnc.agent_id ?? null, contact_id: leadForDnc.contact_id ?? null },
+          from: params.fromEmail, subject: params.subject, body: params.body,
+          why: heldWhy(routed),
+          // The classifier already wrote the instruction hold's activity row; every other hold writes its own here.
+          writeActivity: !instructions, titleWhy: '(the classifier could not judge it)',
+        })
+        return { success: true, responded: false, reason: instructions ? 'held_for_person:instructions_in_message' : `held_for_person:classifier_${routed.reason ?? routed.outcome}` }
+      }
     } catch (err) {
-      // Non-blocking: a classifier failure must never break the inbound reply path.
-      console.error('[handle-inbound-email] intent classifier failed:', err)
+      // WAVE 159 (lane AL follow-up): FAIL CLOSED. This catch used to log and fall through to the reply path, so a classifier that
+      // THREW (its screen included) let the reply model, the send and keyword qualification run on a message nobody had judged. A
+      // throw now holds the message for a person: the reason is written on the lead's activity, nothing below runs.
+      const why = err instanceof Error ? err.message : String(err)
+      console.error('[handle-inbound-email] intent classifier failed — held for a person:', why)
+      const { holdInboundForPerson } = await import('@/lib/lead-intent/inbound-lead-intent')
+      await recordInboundReplyTurn(supabase, { brokerageId: leadForDnc.brokerage_id, leadId: params.leadId, subject: params.subject, body: params.body })
+      await holdInboundForPerson(supabase, {
+        lead: { id: params.leadId, brokerage_id: leadForDnc.brokerage_id, agent_id: leadForDnc.agent_id ?? null, contact_id: leadForDnc.contact_id ?? null },
+        from: params.fromEmail, subject: params.subject, body: params.body,
+        why: `the intent classifier failed on this reply (${why.slice(0, 300)})`, writeActivity: true, titleWhy: '(the classifier failed)',
+      })
+      return { success: true, responded: false, reason: 'held_for_person:classifier_failed' }
     }
   }
 
@@ -394,9 +462,11 @@ export async function processInboundEmail(params: {
       content: [t.subject, t.body_snippet].filter(Boolean).join(' — '),
       at: t.created_at as string,
     })),
+    // The lead's earlier words are untrusted too (Dec 23 review C, P1-2): a held reply is now recorded as a turn, so it is FENCED here
+    // — its instruction lines dropped — and never reaches the model as a bare user turn.
     ...(replyTurns ?? []).map((t) => ({
       role: 'user' as const,
-      content: t.summary ?? '',
+      content: t.summary ? fenceUntrustedSource(t.summary, 1000).fenced : '',
       at: t.created_at as string,
     })),
   ]
@@ -525,6 +595,9 @@ export async function processInboundEmail(params: {
   }
   const { text: replyBody } = await generateText({
     feature: 'ai_isa_response',
+    // WAVE 159 (lane 159F3, R2C-06): the tenant rides the call so affordAI runs the fair-use check and ai_tool_usage books
+    // the cost row against the brokerage whose lead this reply answers — without it the spend was unmetered (§5: a wrong invoice).
+    brokerageId: lead.brokerage_id,
     system: missionSection ? `${systemPrompt}\n\n${missionSection}` : systemPrompt,
     // The CRM actions ride the same rung (the protective opt-out mounts at every rung).
     tools: {
@@ -551,7 +624,8 @@ export async function processInboundEmail(params: {
       ...conversationMessages,
       {
         role: 'user',
-        content: `Subject: ${params.subject}\n\n${params.body}`,
+        // FENCED as data (Dec 23 review C, P1-2): the subject and body used to reach the model raw, with the CRM tools mounted.
+        content: fenceUntrustedSource(`Subject: ${params.subject}\n\n${params.body}`, 8000).fenced,
       },
     ],
   })
@@ -563,29 +637,7 @@ export async function processInboundEmail(params: {
   // ai_isa_activities (lead_id, outcome 'replied' — the unified inbox's lead
   // lane reads these as the lead's inbound turns) and the most recent email
   // send is stamped replied (isa_outreach_log's designed semantic).
-  await sentinelWrite(supabase, supabase.from('ai_isa_activities').insert({
-    brokerage_id: lead.brokerage_id,
-    lead_id: params.leadId,
-    contact_id: null, // leads are NOT contacts
-    activity_type: 'email',
-    channel: 'email',
-    outcome: 'replied',
-    summary: `${params.subject} — ${params.body}`.slice(0, 500),
-    created_at: new Date().toISOString(),
-  }), { table: "ai_isa_activities", flow: "ai_isa_activities_write", reason: "inbound-turn echo for the unified inbox; the reply itself is processed regardless" })
-  const { data: lastSend } = await supabase
-    .from('isa_outreach_log')
-    .select('id')
-    .eq('lead_id', params.leadId)
-    .eq('channel', 'email')
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
-  if (lastSend) {
-    await sentinelWrite(supabase, supabase.from('isa_outreach_log')
-      .update({ status: 'replied', replied_at: new Date().toISOString() })
-      .eq('id', lastSend.id), { table: "isa_outreach_log", flow: "isa_outreach_log_write", reason: "replied stamp on the last send (reporting)" })
-  }
+  await recordInboundReplyTurn(supabase, { brokerageId: lead.brokerage_id, leadId: params.leadId, subject: params.subject, body: params.body })
 
   // ── Send reply via kernel dispatch ───────────────────────��───────�����────────
   // assembleEmail() runs inside dispatchEmail() — do NOT pre-assemble.
@@ -655,6 +707,41 @@ export async function processInboundEmail(params: {
     responsePreview: replyBody.slice(0, 200),
   }
 }
+
+/** The lead's inbound turn on the LEAD-class ledgers: ai_isa_activities outcome 'replied' (the unified inbox's lead lane reads it as
+ *  the lead's inbound turn) and the replied stamp on the last email send (isa_outreach_log's designed semantic). Shared by the reply
+ *  path and the hold (Dec 23 review C, P1-3) — a held reply is still a reply, and the inbox shows it. */
+async function recordInboundReplyTurn(
+  supabase: ReturnType<typeof createServiceClient>,
+  p: { brokerageId: string; leadId: string; subject: string; body: string },
+): Promise<void> {
+  await sentinelWrite(supabase, supabase.from('ai_isa_activities').insert({
+    brokerage_id: p.brokerageId,
+    lead_id: p.leadId,
+    contact_id: null, // leads are NOT contacts
+    activity_type: 'email',
+    channel: 'email',
+    outcome: 'replied',
+    summary: `${p.subject} — ${p.body}`.slice(0, 500),
+    created_at: new Date().toISOString(),
+  }), { table: "ai_isa_activities", flow: "ai_isa_activities_write", reason: "inbound-turn echo for the unified inbox; the reply itself is processed regardless" })
+  const { data: lastSend } = await supabase
+    .from('isa_outreach_log')
+    .select('id')
+    .eq('lead_id', p.leadId)
+    .eq('channel', 'email')
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (lastSend) {
+    await sentinelWrite(supabase, supabase.from('isa_outreach_log')
+      .update({ status: 'replied', replied_at: new Date().toISOString() })
+      .eq('id', lastSend.id), { table: "isa_outreach_log", flow: "isa_outreach_log_write", reason: "replied stamp on the last send (reporting)" })
+  }
+}
+
+// TOMBSTONE (wave 159, lane TR2): the module-private holdInboundForPerson lived here — survivor: holdInboundForPerson
+// (lib/lead-intent/inbound-lead-intent.ts), now shared with the SMS and call-in doors; this door records the reply turn first.
 
 /**
  * Module-private (a 'use server' file's EXPORTS are public endpoints — this is

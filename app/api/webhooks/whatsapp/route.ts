@@ -151,35 +151,39 @@ async function handleInboundWhatsapp(params: {
   // app/api/webhooks/sendgrid-events/route.ts; unresolved falls through to the
   // staging insert with a null tenant, this handler's documented behaviour for an
   // unmappable account.
-  const { data: byMetaRows } = await svc
+  // WAVE 159 DEC 23 (lane ID, owner: "correct the remaining household identity-matching defect"; §6 "a shared sender number is not
+  // proof of one person"). TOMBSTONE — what stood here took the FIRST of two rows (`limit(2)` then `[0]` — the "one distinct
+  // tenant" test is always true once the read is tenant-pinned) on the whatsapp_id and then on a last-ten-digits `ilike` of
+  // contacts.phone, with both errors unread: a household number held by two people filed one person's message on the other, and
+  // a refused read minted a duplicate "WhatsApp Lead". The survivor: a whatsapp_id already stamped on exactly ONE contact is that
+  // contact (the stamp is this sender's own id); otherwise THE sender verdict (lib/contact-pipeline/contact-capture.ts
+  // resolveSenderIdentity — both phone fields, both North American forms, bestCaptureMatch). Two holders → AMBIGUOUS, a refused
+  // read → UNRESOLVED: nothing attached, nobody minted, the Data Steward's identity review carries the candidate ids.
+  const { data: byMetaRows, error: byMetaErr } = await svc
     .from("contacts")
     .select("id, brokerage_id")
     .contains("metadata", { whatsapp_id: params.senderWaId })
     .eq("brokerage_id", tenantId)
     .limit(2)
-  const metaCandidates = (byMetaRows ?? []) as Array<{ id: string; brokerage_id: string | null }>
-  const byMeta = new Set(metaCandidates.map((c) => c.brokerage_id)).size === 1 ? metaCandidates : []
-  if (byMeta.length > 0) {
-    contactId = byMeta[0].id
+  if (byMetaErr) {
+    console.error(`[whatsapp] sender read refused (${byMetaErr.message}) — nothing attached, nobody created`)
+    return
   }
+  const metaCandidates = (byMetaRows ?? []) as Array<{ id: string; brokerage_id: string | null }>
+  if (metaCandidates.length === 1) contactId = metaCandidates[0].id
+  let heldCandidates: Array<{ type: "contact" | "lead"; id: string }> | null = metaCandidates.length > 1 ? metaCandidates.map((c) => ({ type: "contact" as const, id: c.id })) : null
+  let heldReasons: string[] = heldCandidates ? ["whatsapp_id_on_several_contacts"] : []
 
-  // Fallback: phone-digits match (strip + and non-digits, compare last 10) —
-  // same brokerage scoping as the metadata match above.
-  if (!contactId && phoneDigits.length >= 10) {
-    const last10 = phoneDigits.slice(-10)
-    // Same rule, and it matters MORE here: a last-10-digit `ilike` is a fuzzy
-    // match, not an identity — across tenants it can hit several people. One
-    // distinct tenant or nothing.
-    const { data: byPhoneRows } = await svc
-      .from("contacts")
-      .select("id, phone, brokerage_id")
-      .ilike("phone", `%${last10}%`)
-      .eq("brokerage_id", tenantId)
-      .limit(2)
-    const phoneCandidates = (byPhoneRows ?? []) as Array<{ id: string; phone: string | null; brokerage_id: string | null }>
-    const byPhone = new Set(phoneCandidates.map((c) => c.brokerage_id)).size === 1 ? phoneCandidates : []
-    if (byPhone.length > 0) {
-      contactId = byPhone[0].id
+  if (!contactId && !heldCandidates && phoneDigits.length >= 10) {
+    const { resolveSenderIdentity } = await import("@/lib/contact-pipeline/contact-capture")
+    const who = await resolveSenderIdentity(svc as never, { brokerageId: tenantId, phone: `+${phoneDigits}`, leads: "none" })
+    if (who.kind === "held" && who.verdict === "unresolved") {
+      console.error(`[whatsapp] sender identity unresolved (${who.reason}) — nothing attached, nobody created`)
+      return
+    }
+    if (who.kind === "held") { heldCandidates = who.candidates as Array<{ type: "contact" | "lead"; id: string }>; heldReasons = who.reasons }
+    if (who.kind === "match" && who.type === "contact") {
+      contactId = who.id
       // Backfill the WhatsApp ID into metadata for future direct matching.
       //
       // 🐛 READ-MERGE-WRITE, NOT A BARE WRITE. `.update({ metadata: {...} })`
@@ -195,13 +199,13 @@ async function handleInboundWhatsapp(params: {
       // the wipe is unrecoverable because none of those writers keeps a copy.
       // SURVIVOR PATTERN: lib/kernel/conversation-memory.ts:310 — select the
       // current metadata, spread it, overwrite the ONE key. Same spelling here.
-      const { data: waCur } = await svc.from("contacts").select("metadata").eq("id", contactId).eq("brokerage_id", tenantId).maybeSingle()
+      const waCur = who.row as { metadata?: Record<string, unknown> | null }
       const waMetadata = {
-        ...(((waCur as any)?.metadata ?? {}) as Record<string, any>),
+        ...((waCur?.metadata ?? {}) as Record<string, any>),
         whatsapp_id: params.senderWaId,
       }
       // The error is READ. A refused backfill means every later WhatsApp message
-      // from this number re-runs the fuzzy phone match instead of matching
+      // from this number re-runs the phone verdict instead of matching
       // directly — silently, and forever.
       const { error: waBackfillError } = await svc
         .from("contacts")
@@ -212,6 +216,20 @@ async function handleInboundWhatsapp(params: {
         console.error(`[whatsapp] whatsapp_id backfill REFUSED for contact ${contactId}:`, waBackfillError.message)
       }
     }
+  }
+
+  if (heldCandidates && heldCandidates.length > 0) {
+    console.warn(`[whatsapp] sender held by ${heldCandidates.length} records — the message attaches to nobody and nobody is created`)
+    try {
+      const { recordIdentityReview } = await import("@/lib/contact-pipeline/contact-capture")
+      const review = await recordIdentityReview(svc as never, {
+        brokerageId: tenantId, entity: heldCandidates[0], verdict: "ambiguous", reasons: heldReasons, candidates: heldCandidates, source: "inbound_whatsapp",
+      })
+      for (const w of review.warnings) console.warn(`[whatsapp] identity review: ${w}`)
+    } catch (err) {
+      console.error("[whatsapp] identity review threw (nothing was attached):", err instanceof Error ? err.message : String(err))
+    }
+    return
   }
 
   // Create new contact if none matched.
@@ -231,7 +249,10 @@ async function handleInboundWhatsapp(params: {
       })
       .select("id")
       .single()
-    if (error || !newContact) return
+    if (error || !newContact) {
+      console.error(`[whatsapp] the new sender's contact was refused (${error?.message ?? "no row"}) — the message is not recorded`)
+      return
+    }
     contactId = newContact.id
     // ENRICH NOW (wave 142, lane 142D — owner: "enrichment should happen as soon as a new contact or form
     // submission comes in"). This door inserts the contact WITH a phone — the one identifier the rail can

@@ -5,6 +5,7 @@ import { generateTextRouted } from "@/lib/ai/models"
 // endpoint, so the AI cost ledger's tenant can only come from the SESSION
 // (CLAUDE.md §4) — never from an id the caller supplied.
 import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 export async function askRelationshipAI(params: {
   question: string
@@ -16,7 +17,9 @@ export async function askRelationshipAI(params: {
 
   // Tenant for the AI cost ledger — SESSION (§4). Every argument here is
   // caller-supplied copy; none of it can name a payer.
-  const spendActor = await getAgentContext()
+  const spendActor = await getStaffAgentContext()
+  // wave 159 (159F6): a brokerage staff tool — a refused or signed-out seat spends nothing
+  if (!spendActor.isAuthenticated || !spendActor.brokerageId) return { success: false, error: "Relationship advice is a brokerage staff tool. Sign in with a staff account." }
   return ledgered(spendActor, { action: "crm.relationship_advice.ask", subject: { type: "user", id: spendActor.userId }, riskClass: "LOW_RISK_WRITE" }, async () => {
 
   if (!question?.trim()) {

@@ -4,7 +4,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { toLibraryScriptType } from "@/app/types/video-generation"
 import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
-import { requireCaller } from "@/lib/auth/require-caller"
+import { requireCaller, requireStaffCaller } from "@/lib/auth/require-caller"
 // TOMBSTONE (dead-import tranche): `callConnector`
 // (lib/agentic-os/connector-gateway.ts) was imported here and never called —
 // this file makes no outbound HTTP of its own. The provider call for its render
@@ -25,6 +25,9 @@ import {
   buildComplianceSystemBlocks,
   precheckBriefForFairHousing,
   postcheckScript,
+  detectFairHousingRedFlags,
+  scriptHardFairHousingFlags,
+  escalateScriptToHumanReview,
 } from "@/lib/video/script-compliance"
 import type { ScriptType, ApprovalStatus, VideoScript, ScriptVariation, VideoEventType } from "@/app/types/video-generation"
 import { VIDEO_EVENT_TYPES, PERFORMANCE_THRESHOLDS } from "@/app/types/video-generation"
@@ -49,6 +52,11 @@ import { VIDEO_EVENT_TYPES, PERFORMANCE_THRESHOLDS } from "@/app/types/video-gen
 // Until that ruling, this page says "$500 per lead" beside its figure so the
 // reader can see which estimate they are looking at.
 const VIDEO_LEAD_VALUE_ESTIMATE = 500
+
+/** 159F5 (R2D-05): a render HELD by createVideoProject's compliance scan, returned as the hold in words — never thrown as a crash. */
+function renderHeld(created: { error?: string | null; complianceReviewId?: string | null }): { success: false; complianceHold: true; complianceReviewId: string | null; error: string } {
+  return { success: false, complianceHold: true, complianceReviewId: created.complianceReviewId ?? null, error: created.error ?? "Compliance HOLD: this script is held for a human compliance review and was not rendered." }
+}
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 // THE ONE speaking-pace vocabulary (§6). The word counts a duration tier asks
 // for are DERIVED from its declared seconds at WORDS_PER_MINUTE — never a
@@ -171,10 +179,31 @@ export async function getVideoScriptById(scriptId: string): Promise<VideoScript 
   // "Template: …" line in the detail sheet could not render for any script, ever.
   // getVideoScriptLibrary (above) already does this mapping for the list; the
   // by-id read simply never got the other half.
+  // THE WRITER RULE, ASKED READ-ONLY (lane YL — CLAUDE.md §5: a hard fair-housing finding is never self-approved). The detail
+  // sheet says in plain words why THIS viewer cannot approve their own script — and how to clear a hard finding — before the
+  // button is pressed: the same verdict the approve door asks (scriptSelfApprovalVerdict over scriptHardFairHousingFlags), with
+  // the SESSION seat. It writes nothing. Not answered (a throw) = null: the screen claims nothing and the door still asks.
+  let writerApproval: VideoScript["writer_approval"] = null
+  try {
+    const text = String((data as { script_content?: string | null }).script_content ?? "")
+    const findings = scriptHardFairHousingFlags(text)
+    const { scriptSelfApprovalVerdict } = await import("@/lib/kernel/approval-authority")
+    const v = await scriptSelfApprovalVerdict(supabase, {
+      brokerageId: auth.brokerageId, userId: auth.userId, userType: auth.userType,
+      script: { agentId: (data as { agent_id?: string | null }).agent_id ?? null, createdBy: (data as { created_by?: string | null }).created_by ?? null },
+      hardFairHousingFlags: findings,
+    })
+    const refused = v.self && !v.allowed
+    writerApproval = { refused, reason: v.self && !v.allowed ? v.reason : null, hardFairHousingFindings: findings }
+  } catch (e) {
+    console.error("[video-generation] the writer rule could not be asked for the detail sheet:", e instanceof Error ? e.message : String(e))
+  }
+
   return {
     ...data,
     template: data.video_templates ?? null,
     variation_count: Array.isArray(data.script_variations) ? data.script_variations.length : 0,
+    writer_approval: writerApproval,
   } as VideoScript
 }
 
@@ -195,7 +224,7 @@ export async function saveVideoScript(data: {
   aiGenerated?: boolean
   createdBy?: string  // ignored — derived from session
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) throw new Error(auth.error)
   const brokerageId = auth.brokerageId
   const createdBy = auth.userId
@@ -341,8 +370,8 @@ export async function updateScriptApprovalStatus(
 
   // THE ROLE GATE, merged in from the deleted routes. An approval is the last
   // human stop before a script can spend provider credits and reach a client's
-  // screen; the author must not be the approver. Resolved from the session's own
-  // users row — never from an argument.
+  // screen. Resolved from the session's own users row — never from an argument.
+  // Who may approve their OWN script is one rule (scriptSelfApprovalVerdict, below).
   const { data: callerUser, error: callerUserError } = await supabase
     .from("users")
     .select("user_type")
@@ -353,9 +382,46 @@ export async function updateScriptApprovalStatus(
   if (callerUserError) {
     throw new Error(`Could not verify your role — approval refused (${callerUserError.message})`)
   }
-  if (!isAdminOrBroker({ user_type: (callerUser as { user_type?: string } | null)?.user_type ?? "" })) {
-    throw new Error("Only brokers and admins can change a script's approval status")
-  }
+  const callerType = (callerUser as { user_type?: string } | null)?.user_type ?? ""
+
+  // REACH (wave 159, lane 159A4). The roster admitted a team lead and every office broker to approve ANY script of the
+  // tenant — and an approval releases the render (VIDEO_SCRIPT_APPROVED below). The script is judged by its agent
+  // (agent_id → agents), else its author (created_by → users), through the one record rule: a team lead's own team, an
+  // office broker's offices, the compliance reviewer tenant-wide (script review is that seat's documented duty). A script
+  // with neither is tenant work — a tenant-wide seat's. Asked BEFORE the update and the event.
+  const { data: target, error: targetErr } = await supabase
+    .from("video_scripts_library")
+    .select("id, agent_id, created_by, script_content")
+    .eq("id", scriptId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (targetErr) throw new Error("That script could not be read — approval refused.")
+  if (!target) throw new Error("That script was not found in your brokerage.")
+  // THE ONE DECISION (wave 159 round QZ pass 12, lane AA — the owner, 2026-12-26: "an agent can approve their video script"): the
+  // reach rule, the role gate and the writer rule this door asked inline, in the same order and with the same refusals, now ONE
+  // kernel function (lib/kernel/approval-authority.ts decideVideoScriptApproval) — so the Studio's approval card counts a script
+  // by the answer this door enforces. In order:
+  //   · REACH (wave 159, lane 159A4) — the roster admitted a team lead and every office broker to approve ANY script of the tenant,
+  //     and an approval releases the render (VIDEO_SCRIPT_APPROVED below); the one record rule judges the script by its agent, else
+  //     its author;
+  //   · THE ROLE GATE (lane YF) — a seat outside the tenant-admin roster (isAdminOrBroker) changes ONLY its own script;
+  //   · WHEN THE WRITER MAY APPROVE (lane 159F5's R2D-P2g refusal — scriptSelfApprovalVerdict): the script's own agent approves it
+  //     unless its text carries a hard fair-housing finding (CLAUDE.md §5 — read here, by the one finder); any other writer is
+  //     refused, except the sole seat of a one-person workspace, whose self-approval the ledger records — never for a script with a
+  //     hard finding (lane YL). Rejecting or returning one's own script to draft asks the first two only.
+  // TOMBSTONE (lane AA): the inline assertOverseesAgentWork / isAdminOrBroker / scriptSelfApprovalVerdict steps that stood here moved,
+  // unchanged, into decideVideoScriptApproval (survivor: lib/kernel/approval-authority.ts decideVideoScriptApproval).
+  const authority = await import("@/lib/kernel/approval-authority")
+  const text = String((target as { script_content?: string | null }).script_content ?? "")
+  const decided = await authority.decideVideoScriptApproval(supabase, {
+    brokerageId,
+    viewer: { userId: actorUserId, userType: callerType },
+    script: { agentId: (target as { agent_id: string | null }).agent_id ?? null, createdBy: (target as { created_by: string | null }).created_by ?? null },
+    hardFairHousingFlags: approvalStatus === "approved" ? scriptHardFairHousingFlags(text) : [],
+    decision: approvalStatus === "approved" ? "approve" : "reject",
+  })
+  if (!decided.ok) throw new Error(decided.reason)
+  const soleSeat: { basis: string } | null = decided.soleSeat
 
   const now = new Date().toISOString()
   const decision: Record<string, unknown> = {
@@ -375,17 +441,35 @@ export async function updateScriptApprovalStatus(
     decision.rejection_reason = complianceReviewNotes ?? null
   }
 
-  const { data: script, error } = await supabase
-    .from("video_scripts_library")
-    .update(decision)
-    .eq("id", scriptId)
-    .eq("brokerage_id", brokerageId)
-    .select()
-    .single()
+  const writeDecision = async () => {
+    const { data, error } = await supabase
+      .from("video_scripts_library")
+      .update(decision)
+      .eq("id", scriptId)
+      .eq("brokerage_id", brokerageId)
+      .select()
+      .single()
 
-  if (error) {
-    console.error("[video-generation] Error updating approval status:", error)
-    throw error
+    if (error) {
+      console.error("[video-generation] Error updating approval status:", error)
+      throw error
+    }
+    return data
+  }
+  // OI-P7-8 (lane YF): a sole-seat self-approval is recorded on the action ledger AS ONE — who, why the exception applied, which
+  // rule permitted it (law 5). Every other decision keeps its lifecycle event below.
+  let script: Awaited<ReturnType<typeof writeDecision>>
+  if (soleSeat) {
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    const r = await ledgerSessionAction({
+      brokerageId, action: authority.SCRIPT_SOLE_SEAT_SELF_APPROVAL_ACTION, actor: { type: "user", userId: actorUserId },
+      subject: { type: "video_script", id: scriptId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED",
+      detail: { sole_seat_self_approval: true, basis: soleSeat.basis, door: "video_library", rule: "scriptSelfApprovalVerdict" },
+    }, writeDecision)
+    if (r && typeof r === "object" && (r as { success?: unknown }).success === false) throw new Error(String((r as { error?: unknown }).error ?? "The approval was not recorded — nothing was approved."))
+    script = r as Awaited<ReturnType<typeof writeDecision>>
+  } else {
+    script = await writeDecision()
   }
 
   // Write lifecycle event
@@ -437,6 +521,91 @@ export async function updateScriptApprovalStatus(
 
   revalidatePath("/dashboard/videos/library")
   return script
+}
+
+/**
+ * CHANGE THE FLAGGED WORDING, THEN ANOTHER COMPLIANCE PASS (wave 159 round QZ pass 11, lane YL — the user, 2026-12-27: "if there is
+ * a hard fair housing flag, the user/agent will get a message about the reason for the rejection, what needs changing, then an
+ * edit box to make the change, then gets another pass through compliance to approve the change so that the agent doesn't have to
+ * wait for someone to approve"). The edit box on the video library's detail sheet writes HERE: the script's text is replaced in
+ * place, the SAME hard fair-housing scan every approval door reads runs again on the new text (scriptHardFairHousingFlags), and
+ * the SAME writer rule is asked again (scriptSelfApprovalVerdict) — so once the scan clears, the agent approves their own script
+ * through the ordinary door, with no one to wait for. While a hard finding stands the answer names it again, and nothing is
+ * approved here: this door changes text, never approval_status beyond returning the script to review.
+ *
+ * WHO MAY CHANGE IT: the same gate the approval writer above runs — the SESSION seat and tenant, the one reach rule over the
+ * script's agent (or author), and a seat outside the tenant-admin roster only for its own script. An approved script is not
+ * changed here (its approval was of that text). Every change leaves a lifecycle row (law 5).
+ */
+export async function reviseVideoScriptContent(
+  scriptId: string,
+  scriptContent: string,
+): Promise<
+  | { ok: true; scriptContent: string; writerApproval: NonNullable<VideoScript["writer_approval"]> }
+  | { ok: false; error: string }
+> {
+  if (!isValidUUID(scriptId)) return { ok: false, error: "Invalid script ID" }
+  const text = String(scriptContent ?? "").trim()
+  if (!text) return { ok: false, error: "The script cannot be empty — nothing was changed." }
+  if (text.length > 20_000) return { ok: false, error: "The script is longer than 20,000 characters — nothing was changed." }
+
+  const auth = await requireCaller()
+  if (!auth.ok) return { ok: false, error: auth.error }
+  const brokerageId = auth.brokerageId
+  const actorUserId = auth.userId
+  const supabase = createServiceClient()
+
+  const { data: callerUser, error: callerUserError } = await supabase.from("users").select("user_type").eq("id", actorUserId).maybeSingle()
+  if (callerUserError) return { ok: false, error: "Your role could not be read — nothing was changed." }
+  const callerType = (callerUser as { user_type?: string } | null)?.user_type ?? ""
+  const { data: script, error: scriptErr } = await supabase
+    .from("video_scripts_library")
+    .select("id, agent_id, created_by, approval_status")
+    .eq("id", scriptId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (scriptErr) return { ok: false, error: "That script could not be read — nothing was changed." }
+  if (!script) return { ok: false, error: "That script was not found in your brokerage." }
+  const t = script as { agent_id: string | null; created_by: string | null; approval_status: string | null }
+  if (t.approval_status === "approved") return { ok: false, error: "This script is already approved, so its text is not changed here — make a copy and save it as a new script." }
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const owner = t.agent_id ? { agentId: t.agent_id } : (t.created_by ?? { agentId: null })
+  const reach = await assertOverseesAgentWork(supabase, { userId: actorUserId, brokerageId, userType: callerType }, owner, "script")
+  if (!reach.ok) return { ok: false, error: reach.error }
+  if (!isAdminOrBroker({ user_type: callerType }) && reach.basis !== "own work") return { ok: false, error: "Only the script's own agent, or a broker or admin over them, can change it." }
+
+  // THE SECOND PASS: the one finder, on the new text — stored as the review note, so the next reader sees what still stands.
+  const findings = scriptHardFairHousingFlags(text)
+  const now = new Date().toISOString()
+  const { data: changedScript, error: saveErr } = await supabase
+    .from("video_scripts_library")
+    .update({ script_content: text, approval_status: "pending_review", compliance_review_notes: findings.length ? findings.join("; ") : null, updated_at: now })
+    .eq("id", scriptId)
+    .eq("brokerage_id", brokerageId)
+    .select("id")
+  if (saveErr) return { ok: false, error: "The change could not be saved — nothing was changed." }
+  // A write that matched nothing also resolves (CLAUDE.md §3): count what came back.
+  if (!changedScript || changedScript.length === 0) return { ok: false, error: "The script could not be found to change — nothing was changed. Open it again." }
+
+  await sentinelWrite(supabase, import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({
+    entityType: "video_script",
+    entityId: scriptId,
+    brokerageId,
+    event: KernelEvent.SCRIPT_GENERATED,
+    actorUserId,
+    metadata: { revision: "fair_housing_edit", hard_fair_housing_findings: findings.length, approval_status: "pending_review" },
+    auditOnly: true,
+  }).then(k.asWriteResult)), { table: "lifecycle_events", flow: "lifecycle_events_echo", reason: "lifecycle_events audit echo of a change the caller already made; a lost row is ledgered (service client) or logged (user client), never silently dropped" })
+
+  // The writer rule, asked again for THIS seat over the new text: clear → the ordinary Approve is theirs; still flagged → said again.
+  const { scriptSelfApprovalVerdict } = await import("@/lib/kernel/approval-authority")
+  const v = await scriptSelfApprovalVerdict(supabase, {
+    brokerageId, userId: actorUserId, userType: callerType,
+    script: { agentId: t.agent_id, createdBy: t.created_by },
+    hardFairHousingFlags: findings,
+  })
+  revalidatePath("/dashboard/videos/library")
+  return { ok: true, scriptContent: text, writerApproval: { refused: v.self && !v.allowed, reason: v.self && !v.allowed ? v.reason : null, hardFairHousingFindings: findings } }
 }
 
 // ============================================
@@ -551,7 +720,7 @@ export async function createScriptVariation(data: {
     throw new Error("Invalid script library ID")
   }
 
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) throw new Error(auth.error)
   const brokerageId = auth.brokerageId
   const createdBy = auth.userId
@@ -630,7 +799,7 @@ export async function createScriptVariation(data: {
 
 // TOMBSTONE (wave 146, lane 146G — owner ruling 15; eight-step proof row `getVideoQueue` in
 // scripts/manager-duplicate-proof-guard.ts): getVideoQueue DELETED here → survivor
-// app/actions/link-to-video.ts:511 getVideoQueue — the session-gated, tenant-scoped reader of
+// app/actions/link-to-video.ts:514 getVideoQueue — the session-gated, tenant-scoped reader of
 // video_generation_queue (brokerage + its teams, with the project's rendered file embedded). This twin had
 // no importer and no unique behaviour: after its auth gate it always returned [] (its own note: the queue has
 // no agent_id column), so nothing was merged.
@@ -656,7 +825,7 @@ export async function recordVideoEngagementEvent(data: {
     throw new Error(`Invalid event type: ${data.eventType}`)
   }
 
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) throw new Error(auth.error)
 
   const supabase = createServiceClient()
@@ -1284,7 +1453,7 @@ export async function generateVideoScript(params: {
 }) {
   // Auth gate — this function burns paid Claude inference under our API
   // key. Previously open: any caller could trigger script generation.
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   // ── THE TIER GATE ──────────────────────────────────────────────────────────
@@ -1330,6 +1499,22 @@ export async function generateVideoScript(params: {
         error: `Key points contain a Fair Housing violation: ${keyPointCheck.reason}`,
       }
     }
+  }
+  // 159F5 (R2D-05): persona, purpose and the contact name are FREE TEXT whenever they are not one of our keys — the prompt below
+  // interpolates `personaDescriptions[personaKey] || personaKey` (and the same for the purpose), and `Contact Name:` verbatim. They
+  // reached the writing prompt with no fair-housing pre-check ("first-time buyers who are not families with kids" as a persona).
+  // Gated on the same terms as the description, BEFORE the model is called.
+  const KNOWN_PURPOSES: readonly string[] = ["welcome", "market_update", "personalized_buyer", "personalized_seller", "holiday_greeting", "thank_you", "listing_preview", "open_house"]
+  const KNOWN_PERSONAS: readonly string[] = ["first_time_buyer", "luxury_buyer", "investor", "downsizer", "relocator", "seller"]
+  const freeText: Array<[string, string | undefined]> = [
+    ["Persona", params.persona && !KNOWN_PERSONAS.includes(params.persona) ? params.persona : undefined],
+    ["Purpose", params.purpose && !KNOWN_PURPOSES.includes(params.purpose) ? params.purpose : undefined],
+    ["Contact name", params.contactName],
+  ]
+  for (const [label, text] of freeText) {
+    if (!text?.trim()) continue
+    const check = await precheckBriefForFairHousing(actor, text, journeyType)
+    if (check.blocked) return { success: false, complianceBlocked: true, error: `${label} contains a Fair Housing violation: ${check.reason}` }
   }
 
   try {
@@ -1423,8 +1608,26 @@ Return ONLY the script text, no formatting or labels.`
 
     const script = response.text.trim()
 
-    // Advisory — the agent sees what slipped through, next to a Regenerate button.
-    const complianceWarnings = [...((await postcheckScript(actor, script, journeyType)) ?? []), ...scanForAiTells(script)]
+    // THE POST-CHECK, AND THE HUMAN WHEN IT FINDS A HARD FLAG (wave 159, lane 159F5 — R2D-05; CLAUDE.md §5). Warnings pass
+    // through beside a Regenerate button, as before. A HARD fair-housing flag used to come back as one more warning line and
+    // nothing else — escalateScriptToHumanReview (lib/video/script-compliance.ts, the survivor of the human lane) had no caller
+    // here — so no person ever saw it. Now the script is filed at approval_status 'pending_review' (the Marketing Approvals
+    // queue), its render is HELD (lib/video/video-render-hold.ts finds that row and refuses the paid render until a person
+    // clears it), and the screen is told so in the FIRST warning line. The HARD flag is detectFairHousingRedFlags — the one
+    // deterministic protected-class finder the post-check itself starts from (no database, cannot be lost to an outage); the
+    // brokerage's own blocking words and an "unknown" verdict ride as warnings here, and the render hold re-evaluates — and
+    // holds — at the paid render.
+    const complianceWarnings: string[] = [...((await postcheckScript(actor, script, journeyType)) ?? []), ...scanForAiTells(script)]
+    const hardFlags = detectFairHousingRedFlags(script, journeyType)
+    if (hardFlags.length > 0) {
+      const escalated = await escalateScriptToHumanReview({
+        actor, script, videoType: purposeKey, title: `Video script — ${purposeKey}`, redFlags: hardFlags, warnings: complianceWarnings.filter((w) => !hardFlags.includes(w)),
+      })
+      const holdMessage = escalated.ok
+        ? "Compliance HOLD: this script has a Fair Housing red flag, so it was sent to a human reviewer (Marketing Approvals). It cannot be made into a video until a reviewer approves it."
+        : `Compliance HOLD: this script has a Fair Housing red flag and cannot be made into a video. It could not be filed for review (${escalated.error ?? "unknown error"}) — edit it and generate a new one.`
+      return { success: true, script, complianceWarnings: [holdMessage, ...complianceWarnings], complianceHold: true, complianceReviewId: escalated.reviewId ?? null }
+    }
 
     return { success: true, script, complianceWarnings }
   } catch (error: any) {
@@ -1470,7 +1673,7 @@ export async function generateVideoFromScript(params: {
   userId?: string  // ignored — derived from session
 }) {
   // Auth gate — the provider call burns paid credits under our key.
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   // ── THE TIER GATE, ON THE PAID RENDER ──────────────────────────────────────
@@ -1579,6 +1782,10 @@ export async function generateVideoFromScript(params: {
     // users(id) today and is scheduled to re-point to agents(id); see
     // scripts/agent-id-repoint-guard.ts), so adding a second writer that passes
     // a users id would have grown a backlog that is only allowed to shrink.
+    // 159F5 (R2D-05): EVERY script reaching this paid render — generated, free text or a library draft — passes the one render
+    // scan inside createVideoProject (evaluateVideoRenderHold: hard fair-housing flags, the brokerage's blocking words, an
+    // unevaluable script; a hold files the human review). A HOLD is not a crash: it used to be thrown as a generic failure and the
+    // screen lost the reason and the review it filed. It is returned below as the hold, in words, with the review id.
     const { createVideoProject } = await import("@/app/actions/video/create-video-project")
     const created = await createVideoProject({
       brokerageId:      auth.brokerageId ?? "",
@@ -1601,6 +1808,7 @@ export async function generateVideoFromScript(params: {
     })
 
     if (!created.success || !created.project) {
+      if (created.complianceHold) return renderHeld(created)
       console.error("[v0] Video project error:", created.error)
       throw new Error(created.error ?? "Failed to create video project")
     }
@@ -1732,6 +1940,9 @@ export async function generateVideoFromScript(params: {
             provider_status:   "processing",
             provider_metadata: { provider: "did", mode: "talk", talk_id: didJobId },
             error_message:     null,
+            // updated_at moves with provider_metadata (wave 159 round QZ, fix lane FP3 — FP1 note 3): the Video Studio's cut save and
+            // every other compare-and-set on ai_video_projects.updated_at (lib/video/video-staging.ts saveVideoStudioCut) see this write.
+            updated_at:        new Date().toISOString(),
           })
           .eq("id", project.id)
         // The queue row follows the project via the m365 trigger — it is not
@@ -1798,14 +2009,21 @@ export async function saveVideoTemplate(data: {
   const auth = await requireCaller()
   if (!auth.ok) throw new Error(auth.error)
 
-  const supabase = createServiceClient()
-
-  const { data: callerUser } = await supabase
-    .from("users").select("user_type").eq("id", auth.userId).maybeSingle()
-  const isAdmin = isAdminOrBroker({ user_type: callerUser?.user_type ?? "" })
-  if (!isAdmin) {
-    throw new Error("Forbidden: only brokerage admins can save video templates (global library)")
+  // CROSS-TENANT WRITE (wave 159, lane 159A4, §7.2). "Brokerage admins only" did NOT prevent the pollution the note above
+  // names: the library is GLOBAL, so a broker or team lead of tenant A published a template into EVERY tenant's picker
+  // (getVideoTemplates reads it for all of them). A write to a cross-tenant library is the PLATFORM's — the platform
+  // 'marketing' capability, write, through the one platform gate (lib/auth/platform-guard.ts) — and a tenant seat is
+  // refused in words until tenant-owned templates exist: OWNER SQL PACKET
+  // supabase/migrations/m1351-video-templates-tenant-library.sql (NOT APPLIED) adds the tenant column that makes them possible.
+  const { requirePlatformCapability } = await import("@/lib/auth/platform-guard")
+  const platform = await requirePlatformCapability("marketing", { requireWrite: true })
+  if (!platform.ok || !platform.userId) {
+    throw new Error("Video templates are a shared library for every brokerage, so only the platform's marketing team can add one. Brokerage-owned templates are not available yet.")
   }
+
+  const supabase = createServiceClient()
+  // TOMBSTONE (wave 159, 159A4): the `isAdminOrBroker` users read that stood here was the tenant-roster gate the platform
+  // capability above replaced — survivor: requirePlatformCapability("marketing", { requireWrite: true }) a few lines up.
 
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction({ brokerageId: auth.brokerageId, action: "marketing.video_template.save", actor: { type: "user", userId: auth.userId }, subject: { type: "video_template" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { category: data.category, library: "global" } }, async () => {

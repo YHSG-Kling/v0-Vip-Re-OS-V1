@@ -101,7 +101,7 @@ export async function createVendorSubscriptionCheckout(tier: VendorTier, opts?: 
         currency: "usd",
         recurring: { interval: "month" },
         unit_amount: monthlyPriceUsd * 100,
-        product_data: { name: `VIP Agents Vendor — ${cap.tier} tier` },
+        product_data: { name: `${(await import("@/lib/kernel/compliance/consent-component")).PLATFORM_CONTROLLER_NAME} Vendor — ${cap.tier} tier` },
       },
       quantity: 1,
     }],
@@ -138,5 +138,5 @@ export async function createVendorBillingPortalSession(returnUrl?: string): Prom
 
 // TOMBSTONE (orphan doctrine §1, wave 155 lane 155R5): applyVendorSubscriptionEvent DELETED from this "use server" file —
 // as an export here it was a public HTTP endpoint that let any caller suspend or reinstate any vendor by profile id, with
-// no Stripe signature and no session (CLAUDE.md §4). SURVIVOR: app/api/webhooks/stripe/vendor/route.ts:181
+// no Stripe signature and no session (CLAUDE.md §4). SURVIVOR: app/api/webhooks/stripe/vendor/route.ts:182
 // applyVendorSubscriptionEvent (non-exported, behind verifyStripeWebhook + the platform-signer refusal, ledgered).

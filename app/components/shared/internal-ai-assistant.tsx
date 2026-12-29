@@ -27,7 +27,7 @@ declare class SpeechRecognition extends EventTarget {
 }
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport } from "ai"
-import { useEffect, useRef, useState, useCallback } from "react"
+import { useEffect, useRef, useState, useCallback, type ReactNode } from "react"
 import { X, Send, Minimize2, Sparkles, ChevronDown, FileText, StickyNote, CheckCircle2, AlertTriangle, Loader2, Zap, Mic, MicOff, Phone, Volume2 } from "lucide-react"
 import { useEnterToSubmit } from "@/hooks/use-enter-to-submit"
 import { IntentAffordance } from "@/app/components/shared/intent-affordance"
@@ -525,15 +525,30 @@ interface InternalAIAssistantProps {
     /** Free-form label for non-entity pages, e.g. "calendar" / "marketing" */
     pageLabel?:     string
   }
+  /**
+   * WAVE 159 QZ (lane QX, QZ22): "describe what you want" for THIS page — the one C17 affordance bound to the page's screen
+   * (Design, Video, Marketing, a contact, a deal, the Academy, Settings), built by PageContextAssistant. Shown first in the
+   * panel; absent on every other page (the panel is exactly as before).
+   */
+  contextualCreate?: { label: string; node: ReactNode } | null
+  /**
+   * Who opens the panel. "floating" (the default — the portals mount the assistant with no header of their own): its own
+   * launcher in the dock. "header": inside the app shell, whose header carries the assistant's button at every width — the
+   * floating launcher there was a second door to the same panel and covered page content (round-QZ screen reviewers:
+   * leads, transactions, financials, superadmin pages at 1440). The panel and its events are the same either way.
+   */
+  launcher?: "floating" | "header"
 }
 
-export function InternalAIAssistant({ role, wakeWord, userId, pageContext }: InternalAIAssistantProps) {
+export function InternalAIAssistant({ role, wakeWord, userId, pageContext, contextualCreate, launcher = "floating" }: InternalAIAssistantProps) {
   const [open, setOpen] = useState(false)
   const [minimized, setMinimized] = useState(false)
 
-  // Allow FloatingChatFAB / ⌘K verbs / any descendant to open the panel
-  // by dispatching `vip:toggle-ai-assistant` on the window. Avoids forcing
-  // a controlled `open` prop through every layout caller.
+  // Allow the shell (the header's AI button, the voice launcher's long press —
+  // app/components/layout/shell-context.tsx) / ⌘K verbs / any descendant to open
+  // the panel by dispatching `vip:toggle-ai-assistant` / `vip:open-ai-assistant` /
+  // `vip:close-ai-assistant` on the window. Avoids forcing a controlled `open`
+  // prop through every layout caller.
   useEffect(() => {
     const onToggle = () => {
       setOpen(prev => !prev)
@@ -543,13 +558,21 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext }: Int
       setOpen(true)
       setMinimized(false)
     }
+    const onClose = () => setOpen(false)
     window.addEventListener("vip:toggle-ai-assistant", onToggle)
     window.addEventListener("vip:open-ai-assistant", onOpen)
+    window.addEventListener("vip:close-ai-assistant", onClose)
     return () => {
       window.removeEventListener("vip:toggle-ai-assistant", onToggle)
       window.removeEventListener("vip:open-ai-assistant", onOpen)
+      window.removeEventListener("vip:close-ai-assistant", onClose)
     }
   }, [])
+  // THE PANEL IS THE ONE TRUTH of "is the assistant open" (wave 159 round QZ, lane FC): the shell mirrors it from this
+  // event, so the voice launcher steps beside the open panel instead of under it.
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("vip:ai-assistant-state", { detail: { open } }))
+  }, [open])
   const [input, setInput] = useState("")
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<NoteDraft[]>([])
@@ -984,15 +1007,18 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext }: Int
   // ─── Render ─────────────────────────────────────────────────────────────────
   return (
     <>
-      {/* FAB */}
-      {!open && (
+      {/* FAB — only where nothing else opens the panel (launcher "floating"); inside the shell the header's button does */}
+      {!open && launcher === "floating" && (
         <button
           onClick={() => setOpen(true)}
           aria-label="Open AI Assistant"
+          title={contextualCreate ? `Open AI Assistant — describe what you want on ${contextualCreate.label}` : "Open AI Assistant"}
+          data-floating-launcher=""
           style={{
+            // The launcher dock (app/globals.css, wave 159 round QZ lane FC): slot 1, above the phone's bottom navigation.
             position: "fixed",
-            bottom: "24px",
-            right: "24px",
+            bottom: "var(--launcher-base, 24px)",
+            right: "var(--launcher-right, 24px)",
             zIndex: 9999,
             width: "52px",
             height: "52px",
@@ -1014,9 +1040,10 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext }: Int
       {open && (
         <div
           style={{
+            // The open panel takes the launcher's place in the dock — above the phone's bottom navigation, never over it.
             position: "fixed",
-            bottom: "24px",
-            right: "24px",
+            bottom: "var(--launcher-base, 24px)",
+            right: "var(--launcher-right, 24px)",
             zIndex: 9999,
             width: "400px",
             maxWidth: "calc(100vw - 32px)",
@@ -1027,7 +1054,7 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext }: Int
             display: "flex",
             flexDirection: "column",
             overflow: "hidden",
-            maxHeight: minimized ? "56px" : "560px",
+            maxHeight: minimized ? "56px" : "min(560px, calc(100dvh - var(--launcher-base, 24px) - 16px))",
             transition: "max-height 0.25s ease",
           }}
         >
@@ -1067,6 +1094,19 @@ export function InternalAIAssistant({ role, wakeWord, userId, pageContext }: Int
               <X style={{ width: "16px", height: "16px" }} />
             </button>
           </div>
+
+          {!minimized && contextualCreate && (
+            <section
+              aria-label={`Describe what you want on ${contextualCreate.label}`}
+              style={{ padding: "12px 14px", borderBottom: "1px solid #e2e8f0", background: "#f8fafc", maxHeight: "min(400px, 55vh)", overflowY: "auto", flexShrink: 0 }}
+            >
+              <p style={{ fontSize: "13px", fontWeight: 600, color: "#0f172a", margin: "0 0 2px" }}>Describe what you want</p>
+              <p style={{ fontSize: "12px", color: "#475569", margin: "0 0 8px" }}>
+                On {contextualCreate.label}: I&rsquo;ll make an editable draft or propose the change, and nothing happens until you say yes.
+              </p>
+              {contextualCreate.node}
+            </section>
+          )}
 
           {!minimized && (
             <>

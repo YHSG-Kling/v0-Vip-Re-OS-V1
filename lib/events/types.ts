@@ -44,7 +44,8 @@ export const EVENT_TYPES = {
   // listing-lifecycle.ts handlePriceReduction (the Reduce Price sheet's follow-up task, after updateListing writes the price).
   // TOMBSTONE (wave 154, lane 154A3): TRANSACTION_MILESTONE_OVERDUE ("transaction.milestone_overdue") was a second spelling nothing
   // wrote and, after the merge, nothing reads. SURVIVOR: KernelEvent.MILESTONE_OVERDUE — lib/orchestrator/internal.ts orchestrateEvent case.
-  TRANSACTION_CONTINGENCY_CLEARED: "transaction.contingency_cleared",
+  // TOMBSTONE (wave 157, lane 157O.3): TRANSACTION_CONTINGENCY_CLEARED ("transaction.contingency_cleared") — no emitter, ever; its
+  // dormant consumer is retired. SURVIVOR for contingency deadlines: lib/transactions/deadline-monitor.ts raiseMilestoneOverdue.
   TRANSACTION_CLOSING_SOON: "transaction.closing_soon",
   // TOMBSTONE (wave 155, lane 155B2): TRANSACTION_CLOSED ("transaction.closed") — no emitter on this vocabulary. SURVIVORS: the kernel
   // close (KernelEvent.TRANSACTION_CLOSED, lib/kernel/transactions.ts) and lib/reputation/review-ask.ts for the review ask.

@@ -120,6 +120,8 @@ const STUBS: Record<string, string> = {
   "@/lib/kernel/lifecycle": `exports.transitionLifecycle = async () => ({ ok: true })`,
   "@/lib/commission/ledger-sync": `exports.syncStampToAgentLedger = async () => ({ ok: true })`,
   "@/lib/brokerage": `exports.getDefaultCommissionStructure = async () => null`,
+  // wave 158 (lane 158P): the subjects now import the defining module, not the barrel — the same stub on that specifier.
+  "@/lib/brokerage/get-default-commission-structure": `exports.getDefaultCommissionStructure = async () => null`,
   "@/lib/notifications/transaction-parties-packet": `exports.rosterForPrincipal = async () => []`,
 }
 
@@ -462,6 +464,8 @@ async function main() {
         "@/lib/branding/business-registration": `
         exports.redactDraftForClient = (d) => ({ ...(d || {}) })
         exports.BUSINESS_REGISTRATION_SETTINGS_PATH = "/settings/branding#business-registration"
+        // wave 159 (lane R4): the status read now lists its blockers from the one rule (a number, then missing details)
+        exports.registrationBlockers = (a) => [...(a.hasNumber === false ? ["A phone number"] : []), ...((a && a.profileMissing) || [])]
       `,
         "@/lib/voice/a2p-registration": `
         exports.validateA2pProfile = () => ({ ok: true, value: {} })

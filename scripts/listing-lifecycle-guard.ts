@@ -253,7 +253,7 @@ async function main(): Promise<void> {
     const ALLOW: Record<string, string> = {
       "app/api/showings/feedback/[token]/route.ts": "token-gated feedback for a showing that happened — the buyer agent's link, not anonymous browsing; it must keep working after the listing closes",
       "app/actions/listing-landing.ts::logLandingSession": "attribution read: stamps brokerage_id on the visit row; prints nothing about the listing",
-      "app/actions/listing-landing.ts::getNeighborhoodData": "address-only read behind the landing page, which itself resolves through getListingBySlug (active, not archived)",
+      "app/actions/listing-landing.ts::getNeighborhoodData": "row gate for the stored neighborhood report (active, not archived); prints nothing from the listing row",
       "app/actions/listing-landing.ts::getLandingSourceBreakdown": "agent analytics (tenant-checked), not an anonymous surface",
       "app/actions/listing-landing.ts::trackCtaClick": "attribution write path; prints nothing",
     }

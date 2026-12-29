@@ -54,7 +54,7 @@ interface VoiceNoteResult {
   note: string
   sentiment: "positive" | "neutral" | "negative" | string
   nextStep: string | null
-  tasks: Array<{ id: string; title: string; due_date: string | null }>
+  tasks: Array<{ id: string; title: string; due_date: string | null; note?: string }>
   noteRecorded: boolean
   tasksRequested: number
 }
@@ -264,6 +264,7 @@ export function VoiceNoteCard({ contactId }: { contactId: string }) {
                   <li key={t.id} className="text-sm text-muted-foreground">
                     Task created: {t.title}
                     {t.due_date ? ` — due ${new Date(t.due_date).toLocaleDateString()}` : ""}
+                    {t.note ? ` — ${t.note}` : ""}
                   </li>
                 ))}
               </ul>

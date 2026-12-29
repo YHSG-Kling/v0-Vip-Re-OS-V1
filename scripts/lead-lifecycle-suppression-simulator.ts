@@ -101,10 +101,12 @@ console.log("\n── suppression is a flag; lifecycle_state has no value for it
   check("the opt-out no longer writes an impossible lifecycle_state",
     !/lifecycle_state: 'do_not_contact'/.test(h))
   check("it sets BOTH suppression flags",
-    /call_stop_flag: true/.test(h) && /dnc_status: true/.test(h))
+    // WORDING MOVED (wave 160 F1): dnc_status is written by the one opt-out writer (channel 'all'), no longer by hand here.
+    /call_stop_flag: true/.test(h) && /recordStopEverywhere\(/.test(h) && /updates\.dnc_status = true/.test(src("lib/ai-isa/opt-out-writer.ts")))
   check("it hands the ISA back (ai_isa_owner: false)", /ai_isa_owner: false/.test(h))
+  // WORDING MOVED (wave 160 F1): the result is read through `flagError` and the writer's `stop.error`.
   check("it no longer discards the update result",
-    /const \{ error: suppressError \}/.test(h) && /if \(suppressError\)/.test(h))
+    /error: suppressError \}/.test(h) && /suppressError\?\.message/.test(h) && /stop\.error/.test(h))
 }
 
 console.log("\n── the opt-out reaches the agent's timeline ──")

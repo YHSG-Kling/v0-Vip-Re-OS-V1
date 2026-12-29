@@ -21,6 +21,11 @@ import { parseAIJsonResponse } from "@/lib/ai/parse-json-response"
 // The ONE way a notifications row gets its tenant — the recipient's
 // users.brokerage_id, the exact value badge-counts compares against.
 import { resolveRecipientBrokerageId } from "@/lib/notifications/recipient-tenant"
+import { admitPending, isPendingState } from "@/lib/kernel/approval-pending"
+
+/** The one sentence for a social post that is no longer awaiting a person (lane YN) — the Campaign Center's own words. */
+const POST_ALREADY_DECIDED = "Already decided, or not found — nothing was approved."
+const POST_NOT_REJECTED = "Already decided, or not found — nothing was rejected."
 
 /**
  * Tenant guard — requires authenticated session with a brokerage.
@@ -408,6 +413,7 @@ export async function scheduleSocialPost(params: {
  * Approve a social post
  */
 export async function approveSocialPost(postId: string, _approverUserId?: string) {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   // The result family is restored at the export's boundary (lib/kernel/action-ledger.ts resultFamily): this export's refusals come
   // from two scopes, so its callers could no longer read the fields of its result. The body below is unchanged.
   const { resultFamily: familyOf } = await import("@/lib/kernel/action-ledger")
@@ -443,16 +449,21 @@ export async function approveSocialPost(postId: string, _approverUserId?: string
   const ledgered = async () => {
     const { data: current, error: currentError } = await supabase
       .from("social_posts")
-      .select("status, scheduled_for, user_id")
+      .select("status, scheduled_for, user_id, approval_status")
       .eq("id", postId)
       .eq("brokerage_id", auth.brokerageId)
       .maybeSingle()
     if (currentError) throw currentError
+    // ONLY A POST STILL AWAITING A PERSON (wave 159 round QZ pass 11, lane YN). TOMBSTONE: this door had no pending guard of its
+    // own — it re-approved an approved post (a second approver and time over the first), approved a REJECTED one back to life,
+    // and a write that matched nothing (CLAUDE.md §3) read as an approval. It now reads the post at its pending spelling
+    // (lib/kernel/approval-pending.ts PIECE_PENDING.social), holds the write to that state, and COUNTS the rows it changed.
+    if (!isPendingState("social", current as Record<string, unknown> | null)) return { success: false, error: POST_ALREADY_DECIDED }
     // "pending_approval" was never a valid status, so this arm could never
     // match. Approval-pending posts are drafts; the gate is approval_status.
     const needsScheduling = current?.status === "draft"
 
-    const { data: post, error } = await supabase
+    const { data: released, error } = await admitPending(supabase
       .from("social_posts")
       .update({
         approval_status: "approved",
@@ -465,11 +476,12 @@ export async function approveSocialPost(postId: string, _approverUserId?: string
         }),
       })
       .eq("id", postId)
-      .eq("brokerage_id", auth.brokerageId)
+      .eq("brokerage_id", auth.brokerageId), "social")
       .select()
-      .maybeSingle()
 
     if (error) throw error
+    if (!Array.isArray(released) || released.length !== 1) return { success: false, error: POST_ALREADY_DECIDED }
+    const post = released[0]
 
     // TELL THE AUTHOR — ported 2026-09-03 from the deleted duplicate
     // app/actions/social-publishing.ts handleContentApproved (orphan doctrine
@@ -528,13 +540,31 @@ export async function rejectSocialPost(postId: string, _rejectorUserId?: string,
 
   const ownsPost = await verifySocialPostInBrokerage(postId, auth.brokerageId)
   if (!ownsPost.ok) return { success: false, error: "Forbidden" }
+
+  // A REJECT IS A DECISION (wave 159 round QZ, integration after lane YN; OI-P7-3 "one approver list at every door"). TOMBSTONE:
+  // this door asked only that the caller hold a seat in the post's brokerage, so any seat (an ISA, another agent) could reject any
+  // post, and it rewrote an APPROVED or already-published post to rejected/cancelled. It now asks the same authority as
+  // approveSocialPost above (requirePublishApprover, contract C5), reads the post at its pending spelling
+  // (lib/kernel/approval-pending.ts PIECE_PENDING.social), holds the write to that state, and COUNTS the rows it changed.
+  const { requirePublishApprover } = await import("@/lib/kernel/approval-authority")
+  const authority = await requirePublishApprover({ brokerageId: auth.brokerageId, assetKind: "social_post", assetTable: "social_posts", assetId: postId, approverUserId: auth.userId, client: createServiceClient() })
+  if (!authority.ok) return { success: false, error: authority.reason }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async () => {
 
   const supabase = await createClient()
 
   try {
-    const { data: post, error } = await supabase
+    const { data: current, error: currentError } = await supabase
+      .from("social_posts")
+      .select("approval_status")
+      .eq("id", postId)
+      .eq("brokerage_id", auth.brokerageId)
+      .maybeSingle()
+    if (currentError) throw currentError
+    if (!isPendingState("social", current as Record<string, unknown> | null)) return { success: false, error: POST_NOT_REJECTED }
+
+    const { data: rejected, error } = await admitPending(supabase
       .from("social_posts")
       .update({
         approval_status: "rejected",
@@ -543,11 +573,12 @@ export async function rejectSocialPost(postId: string, _rejectorUserId?: string,
         updated_at: new Date().toISOString(),
       })
       .eq("id", postId)
-      .eq("brokerage_id", auth.brokerageId)
+      .eq("brokerage_id", auth.brokerageId), "social")
       .select()
-      .maybeSingle()
 
     if (error) throw error
+    if (!Array.isArray(rejected) || rejected.length !== 1) return { success: false, error: POST_NOT_REJECTED }
+    const post = rejected[0]
 
     revalidatePath("/dashboard/social")
     return { success: true, data: post }
@@ -1254,8 +1285,8 @@ export async function retryFailedPost(postId: string, userId: string) {
   if (!auth.ok) return { success: false, error: auth.error }
   if (userId && userId !== auth.userId) return { success: false, error: "Forbidden" }
 
+  { const gate = await (await import("@/lib/social/coordinated-posting")).reconcileBeforeResend(createServiceClient(), auth.brokerageId, postId); if (!gate.resend) { revalidatePath("/dashboard/social"); return { success: false, error: gate.why } } } // WAVE 157 (157C, D17 ruling 4): an UNKNOWN publish outcome is reconciled with the provider BEFORE a person's retry — already live → recorded, not re-sent; unaskable → held for a person; proven absent → retried once (lib/social/coordinated-posting.ts reconcileBeforeResend). One line: the file:line pins below stay true.
   const supabase = await createClient()
-
   try {
     const { data: post, error } = await supabase
       .from("social_posts")

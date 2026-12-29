@@ -575,10 +575,17 @@ function kioskLayer() {
   const retIdx = body.lastIndexOf("return {")
   const retLit = retIdx < 0 ? "" : body.slice(retIdx + 7, matchBrace(body, body.indexOf("{", retIdx)) + 1)
 
+  // WORDING MOVED (2026-12-28): the kiosk now prints a home's facts, its price among them, for a home the public site already
+  // shows (wave 159 round QZ lane YB, 962687800). The rule is unchanged — the public payload names nothing the public listing page
+  // would not — so the price may sit only in the `facts` member, and that member only behind the public-visibility link
+  // (`showingHref`, set from lib/listings/listing-status-sync.ts isListingPubliclyVisible). The second P5 negative below holds it.
+  const factsLit = /facts:\s*showingHref\s*\?\s*\{[^{}]*\}\s*:\s*null/.exec(retLit)?.[0] ?? ""
+  const priceGated = factsLit !== "" && /const showingHref = [^\n]*isListingPubliclyVisible\(listingRow\)/.test(body)
   check("P5", "the returned payload carries no tenant or row ids beyond the event itself",
     retLit !== "" &&
     !/brokerage_id/.test(retLit) && !/agent_id/.test(retLit) &&
-    !/listing_id/.test(retLit) && !/email/.test(retLit) && !/list_price/.test(retLit))
+    !/listing_id/.test(retLit) && !/email/.test(retLit) &&
+    !/list_price/.test(retLit.replace(factsLit, "")) && (!/list_price/.test(retLit) || priceGated))
   check("P6", "...and it does carry what a public event page must render",
     /eventId:/.test(retLit) && /eventDate:/.test(retLit) &&
     /listing:/.test(retLit) && /branding/.test(retLit) && /agent/.test(retLit))
@@ -815,6 +822,10 @@ const MUTATIONS: Array<{ id: string; file: string; note: string; find: string; r
   { id: "P5", file: OH, note: "put the tenant id back into the public payload",
     find: `  return {\n    eventId: event.id,`,
     replace: `  return {\n    brokerage_id: event.brokerage_id,\n    eventId: event.id,` },
+
+  { id: "P5", file: OH, note: "print the price of a home the public site does not show",
+    find: `          facts: showingHref ? {`,
+    replace: `          facts: true ? {` },
 
   { id: "P7", file: OH, note: "look an agents.id up in the users id space again",
     find: `      .eq("id", agentRow.user_id)`,

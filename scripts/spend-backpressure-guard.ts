@@ -199,6 +199,41 @@ async function main() {
   check("positive control: prePullRefusal(null) is null (nothing to refuse)", prePullRefusal(null) === null && prePullRefusal(undefined) === null)
   check("the planner consumes the ONE verdict reading (prePullRefusal, at the source door) rather than re-spelling it; the verdict type is lane 151C's", /prePullRefusal\(value\)/.test(stripped("lib/lead-pipeline/source-discovery-planner.ts")) && /import \{ prePullRefusal \} from "@\/lib\/vendor-governance\/budget-eval"/.test(stripped("lib/lead-pipeline/source-discovery-planner.ts")) && /type PrePullValueVerdict \} from "\.\/pre-pull-value"/.test(stripped("lib/lead-pipeline/source-discovery-planner.ts")) && !/holdReason|worthwhile:/.test(stripped("lib/vendor-governance/budget-eval.ts")))
 
+  // ═══ Wave 157: a provider's QUOTA refusal is a status code, not digits anywhere ═══
+  console.log("\nG — the quota stop reads 402 / 429 as status codes (a quoted id is not a quota limit)")
+  {
+    // A quota refusal STOPS EVERY POOLED PULL for the rest of the cycle (cycle.providerStopped — the cycle is the deps object the cron
+    // builds once). The rule bounded 402 / 429 by non-DIGITS only, so a hex letter either side still matched: any provider error that
+    // quoted a request id containing "a402f" stopped the cycle. DRIVEN through the real lane: the provider throws on the first pull;
+    // a second pull in the SAME cycle is requested, or not, by what the lane made of that error.
+    const cycleAfter = async (message: string) => {
+      let attempts = 0
+      const { deps } = makeDeps({ search: async () => { attempts++; throw new Error(message) }, approval: () => ({ allowed: true, maxSpendUsd: 1000, approvedAt: "2026-11-01T00:00:00Z" }), spentSinceApproval: () => 0 })
+      const first = await runPooledBatchDataLane("batchdata_motivated", want("q1"), deps)
+      const afterFirst = attempts
+      const second = await runPooledBatchDataLane("batchdata_motivated", want("q2"), deps)
+      return { afterFirst, secondAttempts: attempts - afterFirst, firstErrors: first.errors.join(" | "), secondErrors: second.errors.join(" | ") }
+    }
+    const q429 = await cycleAfter("BatchData property search: 429 Too Many Requests")
+    const q402 = await cycleAfter("BatchData skip trace: 402 Payment Required")
+    check("POSITIVE: the provider answers 429 (or 402) → the cycle STOPS: the next pull in that cycle is not requested, and its error says the provider reported a limit",
+      q429.afterFirst >= 1 && q429.secondAttempts === 0 && /quota|limit|not requested|deferred/i.test(q429.secondErrors) && q402.afterFirst >= 1 && q402.secondAttempts === 0, JSON.stringify({ q429, q402 }).slice(0, 400))
+    const ID_402 = "BatchData property search: 500 request a402f1c2-7c1e-4b2a-9d3e-0a1b2c3d4e5f failed"
+    const ID_429 = "BatchData property search: 400 unknown field on record c429e17b-11aa-4c55-8f00-9d3e0a1b2c3d"
+    const i402 = await cycleAfter(ID_402), i429 = await cycleAfter(ID_429), plain = await cycleAfter("BatchData property search: network ECONNRESET")
+    check("NEGATIVE: a provider error that merely QUOTES an id containing those digits does NOT stop the cycle — the next pull is still requested (CONTROL: so is one after a plain network error)",
+      i402.secondAttempts >= 1 && i429.secondAttempts >= 1 && plain.secondAttempts >= 1, JSON.stringify({ i402, i429, plain }).slice(0, 400))
+    // The rule as it is WRITTEN in the file, beside the rule as it was — over many random ids.
+    const written = /const PROVIDER_QUOTA_RE = \/(.+)\/([a-z]*)\n/.exec(readFileSync(join(process.cwd(), "lib/lead-pipeline/pooled-pull.ts"), "utf8"))
+    const NOW_RE = written ? new RegExp(written[1], written[2]) : /$^/
+    const OLD = /(?:^|[^\d])(?:402|429)(?:[^\d]|$)|\bquota\b|\brate[ -]?limit/i
+    const { randomUUID } = await import("node:crypto")
+    let oldHits = 0, newHits = 0
+    for (let i = 0; i < 20_000; i++) { const m = `BatchData property search: 500 request ${randomUUID()} failed`; if (OLD.test(m)) oldHits++; if (NOW_RE.test(m)) newHits++ }
+    check(`POSITIVE CONTROL: the rule as it was (digits bounded by non-digits only) reads both quoted-id errors as a quota limit, and misreads ${oldHits} of 20,000 errors that carry one random id; the rule as written now misreads ${newHits} — and still reads 'quota', 'rate limit', 'HTTP 429' and '(402)'`,
+      !!written && OLD.test(ID_402) && OLD.test(ID_429) && oldHits > 0 && newHits === 0 && ["monthly quota exceeded", "rate limit reached", "Rate-limit hit", "HTTP 429", "provider answered (402)", "status=429"].every((m) => NOW_RE.test(m)) && !["listing 14290 not found", "zip 40214 is not served"].some((m) => NOW_RE.test(m)), `old ${oldHits} · new ${newHits}`)
+  }
+
   console.log(`\nSPEND BACKPRESSURE — RESULT: ${passed} passed, ${failed} failed ${failed === 0 ? "✅ SPEND_BACKPRESSURE_PASS" : "❌ SPEND_BACKPRESSURE_FAIL"}`)
   if (failed > 0) process.exit(1)
 }

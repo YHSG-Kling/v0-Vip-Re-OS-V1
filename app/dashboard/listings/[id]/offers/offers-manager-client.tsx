@@ -917,7 +917,7 @@ export function OffersManagerClient({ listing, initialOffers, currentUserId, bro
                       agent_id: listing.agent_id,
                     }}
                     agentId={listing.agent_id ?? currentUserId}
-                    county={listing.city ?? undefined}
+                    /* 158F: the listing CITY was passed here as the county — removed; the person enters the county */
                     mortgagePayoff={mortgagePayoff}
                     commissionRate={commissionRatePercent}
                   />

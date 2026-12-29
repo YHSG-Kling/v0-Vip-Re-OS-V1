@@ -289,7 +289,7 @@ console.log("\n[Layer 1 · tenant gate on ai_video_projects — structural]")
 
   for (const fn of ["deleteSnippet", "getSnippetById", "getRepurposedContentLogs", "generateCaptionVariations", "getFilteredRepurposeHistory"]) {
     const slice = body(repurpose, fn)
-    check(`${fn} gates on requireCaller`, calls(slice, "requireCaller"))
+    check(`${fn} gates on requireCaller`, calls(slice, "requireCaller") || calls(slice, "requireStaffCaller")) // wave 159 (159F6): the staff-seat floor wraps requireCaller
   }
   for (const fn of ["deleteSnippet", "getSnippetById", "getRepurposedContentLogs"]) {
     const sliceL = body(repurposeL, fn)
@@ -566,8 +566,8 @@ console.log("\n[Layer 1 · defect fixes hold]")
   //     generateVideoScript; the assertion follows the survivor.
   const genBody = body(genScript, "generateVideoScript")
   check("generateVideoScript (survivor) exists and authenticates before it spends",
-    genBody.length > 0 && calls(genBody, "requireCaller"))
-  check("improveScript authenticates before it spends", calls(body(create, "improveScript"), "requireCaller"))
+    genBody.length > 0 && (calls(genBody, "requireCaller") || calls(genBody, "requireStaffCaller")))
+  check("improveScript authenticates before it spends", calls(body(create, "improveScript"), "requireCaller") || calls(body(create, "improveScript"), "requireStaffCaller"))
   check(
     "generateVideoScript (survivor) does not trust a caller-supplied brokerageId",
     genBody.length > 0 && !/brokerageId:\s*params\.brokerageId/.test(genBody),

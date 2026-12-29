@@ -1,7 +1,7 @@
 'use server'
 
 import { createClient } from "@/lib/supabase/server"
-import { getQuizForStep, submitQuizAttempt } from "@/lib/kernel"
+import { getQuizForStep, submitQuizAttempt } from "@/lib/kernel/agent-onboarding"
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 
 export async function fetchQuiz(stepId: string): Promise<{

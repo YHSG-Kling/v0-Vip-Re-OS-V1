@@ -81,7 +81,12 @@ async function main() {
         property_addresses_viewed: ["123 Main St"], location: "Austin, TX", detected_via_zenrows: true,
         scraped_at: iso(20), search_criteria_json: null,
       }], error: null },
-      lead_idx_property_interactions: { data: [], error: null },
+      // Wave 157 (157H): external_behavior has no legitimate writer left and is no longer read; the connected-IDX activity the
+      // external-activity entry admits (this table) is the behavioural source the timeline folds.
+      lead_idx_property_interactions: { data: [{
+        interaction_type: "listing_saved", property_address: null, mls_number: "MLS-1", property_details: null,
+        interaction_metadata: null, occurred_at: iso(20), view_duration_seconds: null, requested_showing: false, saved: true,
+      }], error: null },
       // Lane 97B: behavioral-summary's score DECAYS — the 20-day-old property view
       // above (3-day half-life) is now worth ~nothing, as it should be. A fresh dated
       // first-party signal keeps this assertion about the WIRING, not about age.

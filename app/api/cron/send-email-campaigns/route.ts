@@ -19,6 +19,10 @@ export const maxDuration = 300
  * campaigns) never went out. Each due campaign now ships through the ONE
  * sender (consent-gated dispatchEmail per recipient, honest sent counts,
  * double-send claimed via the 'sending' status).
+ *
+ * WAVE 159 (lane Y10 — DG-08): this cron is the EXECUTOR, never the approver. A due campaign goes out only on a recorded
+ * authority (a person's approval of its current revision, or a standing automation policy covering its exact class);
+ * otherwise it is HELD_UNAPPROVED (paused, approval pending, approvers notified, an owner task) — `summary.campaignsHeld`.
  */
 export async function GET(request: NextRequest) {
   const unauth = verifyCronAuth(request)

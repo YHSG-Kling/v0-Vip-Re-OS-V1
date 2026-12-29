@@ -196,6 +196,39 @@ export function resolveThumbnailProps(
  *  by design — see the header above. */
 export const MAX_AUTO_REQUEUE_ATTEMPTS = 2
 
+// ── A GRANT CHECK THAT COULD NOT RUN IS A HOLD, NOT A FAILURE (wave 159 Dec 23, lane MD2c — the MD2 P2-2 residual) ─────
+// The render door (lib/video/reel-voiceover.ts stagedVoiceoverRefusal / stagedLikenessRefusal) FAILS a row whose voice or face
+// permission could not be read, so the requeue asks again. Those two retries were all it had: on the 5-minute queue cron a read
+// outage of about 15 minutes spent them, the row stayed `failed`, and nothing revisited it — a composite whose clip had finished
+// (and whose poller had moved on) was lost. A hold therefore has ITS OWN bound, MAX_GRANT_HOLD_ATTEMPTS (about three hours of
+// ticks), read from the row's error_message (the door's own words, GRANT_CHECK_HOLD_PATTERN); once that is spent the row is
+// left `failed` with a NAMED reason (grantHoldSpentMessage), not the hold's "will be tried again".
+/** The render door's hold wording — both doors say it ("… could not be checked …, so it/this video was held and will be tried again"). */
+export const GRANT_CHECK_HOLD_PATTERN = /could not be checked[\s\S]*held and will be tried again/
+/** Requeues a held row may take: 36 ticks of the 5-minute queue cron (lib/kernel/cron-dispatch.ts) — about three hours. */
+export const MAX_GRANT_HOLD_ATTEMPTS = 36
+
+/** PURE. Is this failure the render door's hold (a permission check that could not RUN)? */
+export function isGrantCheckHold(errorMessage: string | null | undefined): boolean {
+  return GRANT_CHECK_HOLD_PATTERN.test(errorMessage ?? "")
+}
+
+/** PURE. The door's hold, or the named end a spent hold was given (grantHoldSpentMessage) — what the person is told it is. */
+export function isGrantCheckFailure(errorMessage: string | null | undefined): boolean {
+  return isGrantCheckHold(errorMessage) || /^Not made: the voice or face permission on this video could not be checked on \d+ tries/.test(errorMessage ?? "")
+}
+
+/** PURE. How many automatic requeues a failed row with this error may take: a hold's own bound, else MAX_AUTO_REQUEUE_ATTEMPTS. */
+export function autoRequeueBudgetFor(errorMessage: string | null | undefined): number {
+  return isGrantCheckHold(errorMessage) ? MAX_GRANT_HOLD_ATTEMPTS : MAX_AUTO_REQUEUE_ATTEMPTS
+}
+
+/** PURE. The named failure a hold ends in when its bound is spent — no longer "will be tried again". */
+export function grantHoldSpentMessage(errorMessage: string | null | undefined, attempts: number): string {
+  const last = (errorMessage ?? "").replace(/,? so (it|this video) was held and will be tried again\.?/i, ".").trim()
+  return `Not made: the voice or face permission on this video could not be checked on ${attempts} tries (about ${Math.round((attempts * 5) / 60)} hours), so nothing was rendered and it is no longer retried. Request the video again once the check can run. Last check: ${last}`.slice(0, 1000)
+}
+
 /** The minimal shape `shouldAutoRequeueFailedRender` needs from a
  *  `remotion_composition_renders` row. */
 export interface FailedRenderRow {
@@ -240,10 +273,14 @@ export function shouldAutoRequeueFailedRender(
     return { requeue: false, reason: `render is '${row.render_status}', not 'failed' — nothing to requeue` }
   }
   const attempts = row.retry_count ?? 0
-  if (attempts >= MAX_AUTO_REQUEUE_ATTEMPTS) {
+  // A hold (the door could not ask) has its own, longer bound — see GRANT_CHECK_HOLD_PATTERN above.
+  const budget = autoRequeueBudgetFor(row.error_message)
+  if (attempts >= budget) {
     return {
       requeue: false,
-      reason: `already auto-retried ${attempts}/${MAX_AUTO_REQUEUE_ATTEMPTS} times — needs a human look, not another blind retry`,
+      reason: budget === MAX_GRANT_HOLD_ATTEMPTS
+        ? `the permission check could not run on ${attempts}/${MAX_GRANT_HOLD_ATTEMPTS} tries — left failed with a named reason`
+        : `already auto-retried ${attempts}/${MAX_AUTO_REQUEUE_ATTEMPTS} times — needs a human look, not another blind retry`,
     }
   }
   const failure = classifyRenderFailure(row.error_message)
@@ -259,7 +296,7 @@ export function shouldAutoRequeueFailedRender(
       reason: `doomed retry — still missing required content props (${missingProps.join(", ")}); requeueing would fail identically`,
     }
   }
-  return { requeue: true, reason: `transient failure, content-contract satisfied, ${MAX_AUTO_REQUEUE_ATTEMPTS - attempts} auto-retr${MAX_AUTO_REQUEUE_ATTEMPTS - attempts === 1 ? "y" : "ies"} remaining` }
+  return { requeue: true, reason: `${budget === MAX_GRANT_HOLD_ATTEMPTS ? "permission check could not run (a hold)" : "transient failure"}, content-contract satisfied, ${budget - attempts} auto-retr${budget - attempts === 1 ? "y" : "ies"} remaining` }
 }
 
 // ── A CLAIMED RENDER THAT NEVER FINISHED (wave 153, lane 153J) ───────────────

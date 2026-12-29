@@ -3,40 +3,51 @@ import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import { loadCommandCenter } from "@/lib/kernel/command-center"
 import { isTenantScopeRefusal } from "@/lib/kernel/tenant-scope"
-import { resolveEgressScope, resolveEgressScopeForViewer, describeScope } from "@/lib/kernel/egress-scope"
+import { resolveEgressScope, describeScope } from "@/lib/kernel/egress-scope"
 import Link from "next/link"
 import { computeManagerTrust } from "@/lib/kernel/outcome-learning"
 import { loadDealPlayLift } from "@/lib/kernel/deal-play-outcomes"
 import { createServiceClient } from "@/lib/supabase/service"
-import { CommandCenterClient } from "./command-center-client"
+import { CommandCenterClient, DecisionQueueProvider, DecisionRail, DecisionsJump, AuthorityControls, type AuthorityControlsProps } from "./command-center-client"
 import { TrustMeter } from "./trust-meter"
 import { EarnedAutonomyPanel } from "./earned-autonomy-panel"
 import { AutonomyAccuracyCard } from "./autonomy-accuracy-card"
-import { QuarterlyReviewCard } from "./quarterly-review-card"
+import { QuarterlyReviewCard, YourAgentsCard, teamDoorLabel } from "./quarterly-review-card"
+import { ScopeSwitcher } from "./scope-switcher"
 import { ActingAsLog } from "./acting-as-log"
 import { CoverageCard } from "./coverage-card"
 import { AiTeammatesPanel } from "./ai-teammates-panel"
 import { TeamAnnouncementComposer } from "./team-announcement-composer"
 import { AutonomyHaltBanner } from "./autonomy-halt-banner"
 import { CriticalSetupMeter } from "@/app/components/onboarding/critical-setup-meter"
+import { seesTenantSetupChecklist } from "@/lib/onboarding/critical-setup"
 import { loadTenantAutonomyHalt } from "@/lib/managers/autonomy-gate"
 import { listEarnedAutonomyAction, listPolicyDecisionsAction } from "@/app/actions/document-kernel-review"
 import { PolicyDecisionsPanel } from "./policy-decisions-panel"
 import { getQuarterlyReviewAction } from "@/app/actions/quarterly-review"
 import { listAiTeammatesAction } from "@/app/actions/ai-teammates"
-import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { isAdminOrBroker, AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { pieceDecisionsAtCard, CONTENT_PIECE_QUEUES, type ContentQueue } from "@/lib/kernel/approval-sources"
 import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-roster"
+import { resolveCommandCenterEntry } from "@/lib/kernel/command-center-entry"
 import { RoleGateNotice } from "@/app/components/shared/role-gate-notice"
+import { userTypeLabel } from "@/lib/kernel/tier-role-matrix"
+import { plainScopeBasis } from "@/app/components/layout/plain-label"
+import { namedScopeLabel, basisOnce } from "@/app/components/layout/plain-label" // MOVED from ./words.ts (wave 159 QZ lane FK)
 import { listMissionsAction } from "@/app/actions/missions"
 import { MissionsCard } from "./missions-card"
-import { ExceptionsFirstPanel } from "./exceptions-first-panel"
+import { ExceptionsFirstPanel, AuthorityInspectorPanel, LOWER_FOLD, commandCenterRoleShape, commandCenterScopeOptions, decisionRailFor, handledAutomaticallyFor, nextActionVerdictFor, setupLeadFor, workspaceSignals, type DelegatedDecisions, type AuthorityInspectorView, type HeroSuggestion, type PieceDecisions } from "./exceptions-first-panel"
+import { commandCenterWorkspaces, getNavigationForRole } from "@/app/config/navigation-config"
+import { toCanonicalRoles } from "@/lib/security/types"
+import { LEAD_DESK_USER_TYPES } from "@/lib/auth/lead-visibility"
 import { AllocationCard } from "./allocation-card"
 import { MANAGERS, type ManagerKey } from "@/lib/kernel/manager-registry"
 import { MISSION_TYPES } from "@/lib/kernel/missions"
+import { resolveAgentWorkListScope, type AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 
 export const metadata = {
-  title:       "Agent Command Center | Kernel OS Admin",
-  description: "Live managed-agent sessions + the agent-action approval queue across the multi-manager runtime.",
+  title:       "Command Center",
+  description: "What needs you right now: ranked decisions, the AI managers' work and the approval queue.",
 }
 
 /**
@@ -44,11 +55,11 @@ export const metadata = {
  * Auth-gated (admin/broker/superadmin); superadmin sees platform-wide, others
  * are scoped to their brokerage. All data via loadCommandCenter() — no mock data.
  */
-export default async function CommandCenterPage({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
+export default async function CommandCenterPage({ searchParams }: { searchParams: Promise<{ view?: string; authority?: string }> }) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect("/login")
-  const { view } = await searchParams
+  const { view, authority: authorityParam } = await searchParams
 
   const { data: userData } = await supabase
     .from("users")
@@ -75,31 +86,30 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // Earned Autonomy — is for the tenancy's PRINCIPAL, whatever shape the
   // tenancy has. A solo agent IS their own broker; a team lead governs a team
   // signup. Only brokerage/multi_location tiers require the broker/admin seat.
-  let mayEnter = isAdminOrBroker({ user_type: userType })
-  // WAVE 150 (lane 150DAC, C34): on a multi-location tenant the OFFICE head / team lead enters by the hierarchy
-  // (a leadership grant or the managing-broker / team-lead fact), whatever their user_type — resolved once here and
-  // reused below as the base scope.
-  let viewerScope: Awaited<ReturnType<typeof resolveEgressScopeForViewer>> | null = null
+  // ONE RULE (wave 159 round QZ, integrator, from lane FC's cross-lane note): the entry verdict — the admin roster, the C34
+  // hierarchy on a multi-location tenant (wave 150, lane 150DAC), and the tier (a solo_agent tenant's seat; a team tenant's
+  // team lead by teams.team_lead_id = the session's users.id) — is lib/kernel/command-center-entry.ts
+  // resolveCommandCenterEntry, the same function the menu's badge route asks, so the menu never offers what this page refuses.
+  // The inline copy that lived here let a missing tenant row or a NULL plan_tier decay to "solo_agent" and admit any seat; the
+  // shared rule grants nothing for an unknown tier (fail closed — only a refused read was closed here before).
+  const entry = await resolveCommandCenterEntry(
+    createServiceClient(),
+    { userId: user.id, userType, platformRole: userData?.platform_role, brokerageId },
+  )
+  const mayEnter = entry.mayEnter
+  const viewerScope = entry.viewerScope
+  // The tenant's plan tier — read once by the entry rule: the page's role shape (wave 159, 159K1) reuses it.
+  const planTier = entry.planTier
+  const planTierRefused = entry.planTierRefused
+  // WAVE 159 round QZ (lane FA — the reviewer: "Larkhaven Realty Group appears nowhere on the page"): the tenant's name for the
+  // masthead. A refused read names nobody.
+  let tenantName: string | null = null
   if (!isSuperadmin && brokerageId) {
-    viewerScope = await resolveEgressScopeForViewer(createServiceClient(), { userType, userId: user.id, brokerageId })
-    if (!mayEnter && viewerScope.multiLocation && viewerScope.scope.kind !== "agent") mayEnter = true
+    const { data: brk, error: brkErr } = await createServiceClient().from("brokerages").select("name").eq("id", brokerageId).maybeSingle()
+    if (brkErr) console.error(`[command-center] tenant name read refused: ${brkErr.message}`)
+    tenantName = String((brk as { name?: string | null } | null)?.name ?? "").trim() || null
   }
-  if (!mayEnter && brokerageId) {
-    const svcGate = createServiceClient()
-    const { data: brk } = await svcGate.from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle()
-    const tier = String((brk as any)?.plan_tier ?? "solo_agent")
-    if (tier === "solo_agent") mayEnter = true
-    else if (tier === "team") {
-      // teams.team_lead_id is users.id (FK auth.users(id)) — compare against the
-      // auth user id directly. The prior agents.id comparison never matched, so
-      // team leads were silently locked out of their own Command Center.
-      const { data: lead } = await svcGate.from("teams").select("id")
-        .eq("brokerage_id", brokerageId).eq("team_lead_id", user.id)
-        .is("deleted_at", null).limit(1).maybeSingle()
-      if (lead) mayEnter = true
-    }
-  }
-  if (!mayEnter) return <RoleGateNotice surface="The Command Center" audience="brokerage admins and team leads" />
+  if (!mayEnter) return <RoleGateNotice surface="The Command Center" audience="brokerage admins and team leads" viewerRole={userTypeLabel(userType).toLowerCase()} elsewhere="your approvals are under Approvals in the menu" />
 
   // Resolve the egress scope so the surface shows the right slice. superadmin = platform-wide (no
   // scope). For everyone else, resolve their office (agents.location_id) + team so a multi-location
@@ -133,10 +143,21 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // (location admin / team lead / agent) cannot widen scope — their base scope caps what they see.
   // WAVE 150 (lane 150DAC, C34): a hierarchy head of SEVERAL offices / teams may drill into ONE of their own
   // (the options are only their own ids, so a URL can never widen past the base scope).
+  // WAVE 159 (lane 159K1 — "multi-office owner with office filter, no cross-office detail leak to office brokers"): the
+  // drill-down is ALSO cut to the 159A0 list scope (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope — the SESSION
+  // viewer, read once). A refused scope holds the filter entirely (fail closed); a narrower one offers only its own offices,
+  // teams and people, so neither the menu nor a hand-typed ?view= can open another office's detail.
+  let listScope: AgentWorkListScope | null = null
+  let listScopeRefusal: string | null = null
+  if (!isSuperadmin && brokerageId) {
+    const ls = await resolveAgentWorkListScope(createServiceClient(), { userId: user.id, brokerageId, userType })
+    if (ls.ok) listScope = ls.scope
+    else listScopeRefusal = ls.error
+  }
   const ownOffices = baseScope?.kind === "location" ? (baseScope.locationIds ?? []) : []
   const ownTeams = baseScope?.kind === "location" || baseScope?.kind === "team" ? (baseScope.teamIds ?? []) : []
   const narrowSwitch = ownOffices.length + ownTeams.length > 1
-  const canSwitch = !!brokerageId && (!baseScope || baseScope.kind === "brokerage" || narrowSwitch)
+  const canSwitch = !!brokerageId && !listScopeRefusal && (!baseScope || baseScope.kind === "brokerage" || narrowSwitch)
   let effectiveScope = baseScope
   let currentView = "all"
   const scopeOptions: import("./scope-switcher").ScopeOption[] = [{ value: "all", label: narrowSwitch ? `All of ${baseScope ? describeScope(baseScope).toLowerCase() : "my scope"}` : "Whole brokerage" }]
@@ -162,8 +183,11 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     for (const t of (teams ?? []) as any[]) scopeOptions.push({ value: `team:${t.id}`, label: `Team — ${t.name}` })
     for (const a of (agentsList ?? []) as any[]) {
       const displayName = [(a.users as any)?.first_name, (a.users as any)?.last_name].filter(Boolean).join(" ")
-      scopeOptions.push({ value: `agent:${a.user_id}`, label: `Agent — ${displayName || a.user_id}` })
+      scopeOptions.push({ value: `agent:${a.user_id}`, label: `Agent — ${displayName || "name not recorded"}` })
     }
+    // Cut to the list scope BEFORE a ?view= is validated against the offered options.
+    // (Platform staff have no tenant list scope; their drill-down is unchanged.)
+    if (!isSuperadmin) scopeOptions.splice(0, scopeOptions.length, ...commandCenterScopeOptions(scopeOptions, listScope))
 
     // Apply a valid drill-down only if it matches an offered option (prevents scope-escalation via URL).
     if (view && scopeOptions.some((o) => o.value === view)) {
@@ -190,9 +214,59 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     }
   }
 
-  const scopeLabel = effectiveScope
+  const scopeWordsLabel = effectiveScope
     ? describeScope(effectiveScope)
     : (isSuperadmin ? "Platform — all brokerages" : "Your brokerage")
+
+  // WAVE 159 round QZ (lane QU0 — the round-Z review: "Showing: This location — office admin pinned to 0000c101-…"). The
+  // hierarchy's basis keeps ids for its proofs; the "Showing:" line prints NAMES (plainLabel's plainScopeBasis never prints a
+  // UUID). Names come from the list scope's office names and one tenant-scoped team read; a refused read is logged and leaves
+  // "an office" / "a team" — never the id.
+  const scopeNames: Record<string, string> = { ...(listScope?.officeNames ?? {}) }
+  // WAVE 159 round QZ (lane FA): the offices / teams this view and the base scope cover are named too — the pill, the Viewing
+  // select and the "Showing:" line say "Harbor Office", never "One office" (plain-label.ts namedScopeLabel).
+  const idsOf = (sc: typeof baseScope) => sc ? {
+    offices: [...new Set([...(sc.locationIds ?? []), ...(sc.locationId ? [sc.locationId] : [])])],
+    teams: [...new Set([...(sc.teamIds ?? []), ...(sc.teamId ? [sc.teamId] : [])])],
+  } : { offices: [] as string[], teams: [] as string[] }
+  const effIds = idsOf(effectiveScope), baseIds = idsOf(baseScope)
+  const basisIds = [...new Set([
+    ...(baseScope?.basis ?? []).flatMap((b) => b.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) ?? []),
+    ...effIds.offices, ...effIds.teams, ...baseIds.offices, ...baseIds.teams,
+  ])]
+  const unnamed = basisIds.filter((id) => !scopeNames[id])
+  if (brokerageId && unnamed.length) {
+    const [{ data: nLocs, error: nLocErr }, { data: nTeams, error: nTeamErr }] = await Promise.all([
+      supabase.from("locations").select("id, name").eq("brokerage_id", brokerageId).in("id", unnamed),
+      supabase.from("teams").select("id, name").eq("brokerage_id", brokerageId).in("id", unnamed),
+    ])
+    const nErr = nLocErr ?? nTeamErr
+    if (nErr) console.error(`[command-center] office / team names read refused — the scope line says "an office" / "a team": ${nErr.message}`)
+    for (const r of [...((nLocs ?? []) as Array<{ id: string; name: string | null }>), ...((nTeams ?? []) as Array<{ id: string; name: string | null }>)]) {
+      if (r?.id && String(r.name ?? "").trim()) scopeNames[r.id] = String(r.name).trim()
+    }
+  }
+  const nameScope = (sc: typeof baseScope, fallback: string, agentName: string | null = null) => sc
+    ? namedScopeLabel({ kind: sc.kind, officeIds: idsOf(sc).offices, teamIds: idsOf(sc).teams, agentName }, scopeNames, fallback)
+    : fallback
+  const viewedAgent = currentView.startsWith("agent:")
+    ? (scopeOptions.find((o) => o.value === currentView)?.label.replace(/^Agent — /, "") ?? null)
+    : null
+  const scopeLabel = nameScope(effectiveScope, scopeWordsLabel, viewedAgent && viewedAgent !== "name not recorded" ? viewedAgent : null)
+  // The first Viewing option of a head of several offices / teams names them ("All of North office and South office").
+  if (narrowSwitch && scopeOptions[0]?.value === "all" && baseScope) {
+    scopeOptions[0] = { ...scopeOptions[0], label: `All of ${nameScope(baseScope, describeScope(baseScope).toLowerCase())}` }
+  }
+  // The scope's own name is said ONCE: the label carries it, so the reasons say "this office" / "this team".
+  // THE REASON NAMES THE OFFICE WHEN THE PILL DOES NOT (wave 159 round QZ pass 9k, lane WK2 — the review, office broker at 390:
+  // "'Yours because you are its managing broker' has no office named before 'its'; only the dropdown names it"). With a Viewing
+  // filter the masthead pill names the role only (ExceptionsFirstPanel scopeFilter, lane WK), so no label carries the name and
+  // the reason must: "Yours because you are managing broker of Harbor Office." — the page's one in-page statement of the office
+  // (WK rule 5: the shell's banner plus at most one). Without a filter the pill names it and the reason keeps "its" / "it".
+  const pillNamesScope = !(scopeLabel && canSwitch)
+  const labelNames = (!pillNamesScope ? [] : effectiveScope?.kind === "location" ? effIds.offices : effectiveScope?.kind === "team" ? effIds.teams : [])
+    .map((id) => scopeNames[id]).filter((n): n is string => !!n)
+  const scopeBasisWords = basisOnce(plainScopeBasis(baseScope?.basis, scopeNames), labelNames, effectiveScope?.kind === "team" ? "team" : "office").slice(0, 2)
 
   // PLATFORM IS ASKED FOR, NOT INFERRED FROM AN ABSENT ID. This used to read
   // `brokerageId: isSuperadmin ? undefined : brokerageId`, and loadCommandCenter
@@ -240,9 +314,20 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     if (!visit.ok) console.error(`[command-center] last-visit not recorded: ${visit.error}`)
   }
 
+  // MANAGER TRUST IS BROKERAGE-WIDE (wave 159 round QZ pass 9k, lane WK2 — the review, office broker and team lead: the page says
+  // the brokerage-wide areas are hidden from this view, then shows Manager trust counts "across the brokerage"). Measured: its
+  // record reads agent_client_messages by brokerage_id alone (lib/kernel/outcome-learning.ts computeManagerTrust selects
+  // agent_kind, status, approved_by, send_error — no office, team or agent column), the accuracy glance reads the tenant alone
+  // (loadAccuracyGateReport(brokerageId)) and a standing permission covers the whole tenant. Nothing it holds can be cut to one
+  // office or team, so the page's EXISTING rule applies — the one the loader states for every brokerage-wide aggregate
+  // (lib/kernel/command-center.ts loadCommandCenter: `brokerageWide = !scope || scope.kind === "brokerage"`, withheld from a
+  // narrower scope): a narrower view does not load the counts or draw them, and the "not shown in this view" note names it
+  // (ExceptionsFirstPanel pageWithheld). Who may see what is unchanged: the same view already withholds every area that covers the
+  // whole brokerage. A seat holding standing permissions keeps the door to revoke them (below).
+  const trustScoped = !!effectiveScope && effectiveScope.kind !== "brokerage"
   // THE TRUST METER — per-manager human-approval rates + the broker's own rejection
   // reasons (outcome learning made visible; brokerage scope only).
-  const trust = brokerageId && !isSuperadmin
+  const trust = brokerageId && !isSuperadmin && !trustScoped
     ? await computeManagerTrust(brokerageId).catch(() => null)
     : null
 
@@ -269,7 +354,8 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // measured prediction accuracy, not toggled. The full per-domain report lives
   // on Manager Trust; this compact glance puts it on the operator's one screen.
   let autonomyAccuracy: import("@/lib/managers/accuracy-gate").AutonomyAccuracySummary | null = null
-  if (brokerageId && !isSuperadmin) {
+  // Tenant-wide counts: not loaded for a narrower view (trustScoped above).
+  if (brokerageId && !isSuperadmin && !trustScoped) {
     try {
       const { loadAccuracyGateReport, loadAccuracyHoldRollup, summarizeAutonomyAccuracy } =
         await import("@/lib/managers/accuracy-gate")
@@ -317,11 +403,14 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
 
   // ACTING-AS LOG — the assumed-view audit trail made visible (last 14d).
   let actingAsRows: import("./acting-as-log").ActingAsRow[] = []
+  // A refused read is SAID (wave 159 round QZ, fix lane FQ1 — CLAUDE.md §3: supabase-js resolves refusals): it rendered as
+  // "No one assumed another member's view", the same words as a read that found nothing.
+  let actingAsRefused = false
   if (qbr?.ok && brokerageId) {
     try {
       const svc = createServiceClient()
       const since14 = new Date(Date.now() - 14 * 86_400_000).toISOString()
-      const { data: views } = await svc.from("lifecycle_events")
+      const { data: views, error: viewsError } = await svc.from("lifecycle_events")
         .select("actor_user_id, entity_type, entity_id, created_at")
         .eq("brokerage_id", brokerageId)
         .eq("event_type", "acting_as_view")
@@ -332,13 +421,15 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
       const { data: names } = ids.length > 0
         ? await svc.from("users").select("id, first_name, last_name").in("id", ids)
         : { data: [] }
+      if (viewsError) actingAsRefused = true
       const nameById = new Map(((names ?? []) as any[]).map((u) => [u.id, [u.first_name, u.last_name].filter(Boolean).join(" ") || "Member"]))
       actingAsRows = ((views ?? []) as any[]).map((v) => ({
         actorName: nameById.get(v.actor_user_id) ?? "A principal",
-        targetLabel: v.entity_type === "agent" ? (nameById.get(v.entity_id) ?? "an agent") : `team ${String(v.entity_id).slice(0, 8)}`,
+        // Never a raw id on screen (the round-QZ rule): a team the log does not name reads "a team".
+        targetLabel: v.entity_type === "agent" ? (nameById.get(v.entity_id) ?? "an agent") : "a team",
         at: v.created_at,
       }))
-    } catch { /* visibility is additive */ }
+    } catch { actingAsRefused = true }
   }
 
   // MISSIONS (wave 104, lane 104F) — the durable objectives the OS owns, with the attention set
@@ -361,8 +452,12 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
   // principal: per-category % over the registry of items whole engines no-op
   // without (markets → scrape pipeline, assignment rules → Engine 2, providers
   // → egress, …). Server-composed from real tables; dismissals are UI-only.
+  // WAVE 159 round QZ (lane QU0): only the tenant's PRINCIPAL, viewing the whole brokerage, is shown the tenant's setup and the
+  // quarterly review (seesTenantSetupChecklist) — an office broker or a team lead saw "Finish your setup 33%" with the
+  // brokerage's billing / seats / territory steps their seat cannot do. The base scope decides, never a drill-down.
+  const tenantPrincipalView = seesTenantSetupChecklist({ userType, scopeKind: baseScope?.kind ?? null, isPlatform: isSuperadmin })
   let setupReadiness: import("@/lib/onboarding/critical-setup").CriticalSetupReadiness | null = null
-  if (brokerageId && !isSuperadmin) {
+  if (brokerageId && !isSuperadmin && tenantPrincipalView) {
     try {
       const { loadCriticalSetupFacts, composeSetupReadiness } = await import("@/lib/onboarding/critical-setup")
       const facts = await loadCriticalSetupFacts(createServiceClient(), { brokerageId })
@@ -370,115 +465,409 @@ export default async function CommandCenterPage({ searchParams }: { searchParams
     } catch { /* the meter is additive — never blocks the Command Center */ }
   }
 
+  // THE ROLE SHAPE (wave 159, 159K1) — solo agent and assistant, team leader, brokerage with office staff, multi-office owner
+  // (with the office filter above) or office broker — from the facts this page already resolved, never from a URL.
+  const roleShape = commandCenterRoleShape({
+    isPlatform: isSuperadmin,
+    planTier,
+    multiLocation,
+    listScopeKind: listScope?.kind ?? null,
+    leadsTeam: userType === "team_lead" || baseScope?.kind === "team",
+  })
+
+  // THE DECISION RAIL AND THE WORKSPACES (wave 159 round Z, lane ZC — Z01 / Z02). Both are decided HERE, from the SESSION's seat:
+  // the rail holds only decisions this seat may act on — cards with Approve / Edit / Reject for the roster the decision door
+  // itself admits, and COUNTS for a seat that may not decide (and for platform staff), never a draft (decisionRailFor); the
+  // workspaces are the pages already in this seat's own menu, never a page the menu withholds (commandCenterWorkspaces over
+  // getNavigationForRole), each with the live count the loader already read for this seat's scope (counts, not content).
+  // THE DELEGATED DECISIONS AND THE AUTHORITY INSPECTOR (wave 159 round QZ, lane QA — directive §2 and §13): the client messages
+  // THIS person may decide, judged server-side by the one delegated-authority rule the decision door re-applies at execution
+  // (lib/kernel/approval-authority.ts listDecisionCardsForActor), and the read-only "who may decide" answer for a chosen kind of
+  // decision (inspectDecisionAuthority). Tenant and person from the SESSION. Without the cards the rail keeps the roster rule and
+  // the door still re-checks every decision; a refused inspection is SAID.
+  // WHAT THIS SEAT DECIDES ON THE APPROVALS PAGE (wave 159 round QZ pass 8, lane VE — the review, team lead: "Decisions for you 0"
+  // and "Follow only" for a newsletter the lead may decide at /approvals). For a seat outside the Command Center door's roster, the
+  // Approvals page's OWN checks are asked — never run — for each waiting newsletter, blog post, podcast episode and ad
+  // (lib/kernel/approval-queue-aggregator.ts approvalsPageDecidableIds: viewerMayDecide, and an ad's requirePublishApprover), and
+  // what they admit is counted as this seat's, with that page as its door. No authority moves: the Command Center door still
+  // refuses this seat, and the Approvals page still re-checks every decision. A check that cannot run claims nothing.
+  let approvalsPage: string[] = []
+  if (!isSuperadmin && brokerageId && !AGENT_ACTION_APPROVER_USER_TYPES.has(userType)) {
+    const shared = data.pendingActions.filter((a) => a.queue === "newsletter" || a.queue === "blog" || a.queue === "podcast" || a.queue === "ad_creative")
+    if (shared.length) {
+      try {
+        const { approvalsPageDecidableIds } = await import("@/lib/kernel/approval-queue-aggregator")
+        approvalsPage = await approvalsPageDecidableIds({ userId: user.id, brokerageId, userType }, shared.map((a) => ({ id: a.id, queue: a.queue })))
+      } catch (e) {
+        console.error(`[command-center] approvals-page check refused — nothing is counted as yours there: ${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+  }
+  let delegated: DelegatedDecisions | null = null
+  let inspector: AuthorityInspectorView | null = null
+  let controls: AuthorityControlsProps | null = null
+  let routeOf: ((messageId: string) => Promise<string | null>) | null = null
+  if (!isSuperadmin && brokerageId) {
+    try {
+      const authority = await import("@/lib/kernel/approval-authority")
+      const svcA = createServiceClient()
+      // Who the one selection routes a client message to (nothing recorded) — the next best action names them when it is not yours.
+      routeOf = async (messageId) => {
+        const sel = await authority.selectDecisionActor(svcA, { brokerageId, domain: "routine_message", resource: { kind: "client_message", id: messageId }, record: "none" }).catch(() => null)
+        if (!sel?.ok) return null
+        return sel.decided ? `${sel.decided.name} (${sel.decided.seatWords})` : "no one who may decide it is available right now"
+      }
+      const cards = await authority.listDecisionCardsForActor(svcA, { userId: user.id, brokerageId }, { onlyIds: data.pendingActions.filter((a) => a.queue === "client_message").map((a) => a.id) })
+      if (cards.ok) delegated = { actionIds: cards.actionIds, cards: cards.cards }
+      const keys = Object.keys(authority.DECISION_DOMAINS) as Array<keyof typeof authority.DECISION_DOMAINS>
+      // THE KIND OF DECISION THAT WAITS ON THIS SEAT (wave 159 round QZ pass 9b, lane WF — the review, team lead: "Where it is
+      // decided" read "Command Center decision cards" — the routine client-message door — beside "1 newsletter … is decided on the
+      // Approvals page", and the hero's "a broker, the brokerage owner or an admin decides it"). With no ?authority= chosen, the
+      // inspector opens on the domain of what waits on this seat: a newsletter, blog post, podcast episode or ad — the queues the
+      // Approvals page decides (approvalsPage above) — is a marketing piece, DECISION_DOMAINS.campaign; otherwise routine messages.
+      const chosen = keys.includes(authorityParam as never) ? (authorityParam as keyof typeof authority.DECISION_DOMAINS) : approvalsPage.length > 0 ? "campaign" : "routine_message"
+      const general = await authority.inspectDecisionAuthority(svcA, { userId: user.id, brokerageId }, { domain: chosen })
+      const act = authority.DECISION_DOMAINS[chosen].protectedActs[0] ?? null
+      const guarded = act ? await authority.inspectDecisionAuthority(svcA, { userId: user.id, brokerageId }, { domain: chosen, act }) : null
+      // The open escalations this person may act on — who each waits on, why, and since when (scoped by the door's own rule).
+      const esc = await authority.listOpenEscalationsForActor(svcA, { userId: user.id, brokerageId })
+      inspector = {
+        domains: keys.map((k) => ({ key: k, label: authority.DECISION_DOMAINS[k].label })), chosen,
+        general: general.ok ? general : null,
+        protectedAct: act && guarded?.ok ? { words: guarded.actWords ?? "act on it", inspection: guarded } : null,
+        refusal: general.ok ? null : `Who may decide could not be shown — ${general.reason}.`,
+        escalations: esc.ok ? { items: esc.items, refusal: null } : { items: [], refusal: `The open escalations could not be shown — ${esc.reason}.` },
+      }
+      // What this person may RECORD: their own availability and backups, and (a seat that may sign) the AI ISA's standing grants.
+      const ctl = await authority.loadAuthorityControls(svcA, { userId: user.id, brokerageId })
+      if (ctl.ok) controls = { me: ctl.me, backupChoices: ctl.backupChoices, maySignGrants: ctl.maySignGrants, grants: ctl.grants, purposeChoices: ctl.purposeChoices, routineGrant: ctl.maySignGrants ? ctl.routineGrant : null, routineCovered: ctl.routineCovered, voiceDropGap: ctl.voiceDropGap }
+    } catch {
+      // Additive — the rail and the door stand without them; the inspector SAYS it could not answer rather than vanishing.
+      inspector = { domains: [], chosen: "routine_message", general: null, protectedAct: null, refusal: "Who may decide could not be shown right now. Every decision is still checked when it is made." }
+    }
+  }
+  // THE CARD DOOR'S ANSWER PER PIECE (wave 159 round QZ pass 11, lane YL — the integrator's ruling: the rail must agree with its
+  // door; "each card draws Approve/Reject exactly when the one decision admits the viewer"). For every tenant seat, roster or not,
+  // each waiting marketing piece is asked the card door's own check per outcome (lib/kernel/approval-sources.ts
+  // pieceDecisionsAtCard → decideContentPieceApproval — asked, never run), with the SESSION seat and tenant. What it admits is
+  // handed as a card drawing only those outcomes; a check that cannot run hands nothing and is said (fail closed).
+  let pieces: PieceDecisions | null = null
+  const noPieceChecked = (): PieceDecisions => Object.fromEntries(data.pendingActions.filter((a) => CONTENT_PIECE_QUEUES.has(a.queue as ContentQueue)).map((a) => [a.id, { approve: false, reject: false, approveWhy: null, unread: true as const }]))
+  if (!isSuperadmin) {
+    if (!brokerageId) pieces = noPieceChecked() // no tenant on the seat: the door would refuse every piece — nothing is offered
+    else {
+      try {
+        pieces = await pieceDecisionsAtCard({ userId: user.id, brokerageId, userType }, data.pendingActions.map((a) => ({ id: a.id, queue: a.queue })))
+      } catch (e) {
+        console.error(`[command-center] card decision check refused — no piece is offered a button: ${e instanceof Error ? e.message : String(e)}`)
+        pieces = noPieceChecked()
+      }
+    }
+  }
+  const railRead = decisionRailFor({ actions: data.pendingActions, userType, isPlatform: isSuperadmin, delegated, approvalsPage, pieces })
+  // WHO DECIDES WHAT WAITS ON SOMEONE ELSE (lane YL): one clause per kind that waits, written from the code's role sets
+  // (lib/kernel/approval-authority.ts commandCenterDecidersSentence) — never a typed roster. A sentence that cannot be written is
+  // said as such, never replaced by a roster.
+  const waitingOn = railRead.authority.waitingOnQueues ?? []
+  let deciders: string | null = null
+  if (waitingOn.length) {
+    try {
+      deciders = await (await import("@/lib/kernel/approval-authority")).commandCenterDecidersSentence(waitingOn)
+    } catch (e) {
+      console.error(`[command-center] who-decides sentence could not be written: ${e instanceof Error ? e.message : String(e)}`)
+      deciders = "Who decides these could not be named right now. Every decision is still checked when it is made."
+    }
+  }
+  const rail = { ...railRead, authority: { ...railRead.authority, deciders } }
+  // "Where it is decided" reads the SAME rail (wave 159 round QZ pass 9, lane WC — the review, team lead: the inspector said
+  // "Command Center decision cards" while the hero's door was the Approvals page): what this seat decides on the Approvals page is
+  // named there too. The rule, the reason and the people open on arrival when the viewer chose a kind of decision (?authority=).
+  // Only on the domain those items belong to (lane WF): the Approvals page's queues are marketing pieces (DECISION_DOMAINS.campaign);
+  // "What waits on you now … is decided on the Approvals page" under the client-message door said two doors for one question.
+  if (inspector) inspector = { ...inspector, open: !!authorityParam, approvalsPageKinds: inspector.chosen === "campaign" ? (rail.authority.approvalsPage?.kinds ?? null) : null }
+  // THE NEXT BEST ACTION'S VERDICT is the rail's (lane QU0 cross-lane: the dark card said "Decide now" while the rail said a broker
+  // decides the same item) — "Decide now" exactly when the rail holds this viewer's card for one of the item's drafts. Only where
+  // the inspector renders below: "See who decides" links to it, so without it (platform staff) the card keeps its own door.
+  const topItem = data.exceptionsFirst?.exceptions[0] ?? null
+  let verdict = inspector ? nextActionVerdictFor({ item: topItem, rail, approvalsPage }) : null
+  if (verdict && !verdict.mayDecide && routeOf) {
+    const firstMessage = (topItem?.evidence.ids ?? []).find((id) => data.pendingActions.some((a) => a.id === id && a.queue === "client_message"))
+    if (firstMessage) verdict = { ...verdict, decidedBy: await routeOf(firstMessage) }
+  }
+  const ownNavigation = getNavigationForRole(toCanonicalRoles([userType]))
+  const workspaceLinks = commandCenterWorkspaces(ownNavigation, { leadDesk: LEAD_DESK_USER_TYPES.has(userType), platform: isSuperadmin })
+
+  // YOUR AGENTS (wave 159 round QZ, lane FR-A — the review, team lead: "the team lead's own board shows nothing about the team's
+  // agents, pipeline or activity"; office broker: "no office agents"). The adoption pulse for the agents of the viewer's OWN list
+  // scope (the 159A0 resolver above, from the SESSION — a team lead's team, an office broker's offices), never the tenant's. The
+  // tenant's principal keeps it in the quarterly review below. The viewer is not listed as their own stall. A refused read is said.
+  let agentPulse: { pulse: import("@/lib/intelligence/adoption-pulse").PulseEntry[]; refused: boolean; unit: "team" | "office" } | null = null
+  if (brokerageId && !isSuperadmin && !tenantPrincipalView && listScope && (listScope.kind === "teams" || listScope.kind === "offices")) {
+    const unit = listScope.kind === "teams" ? "team" as const : "office" as const
+    const scopedAgentIds = listScope.agentIds
+    if (scopedAgentIds.length === 0) agentPulse = { pulse: [], refused: false, unit }
+    else {
+      const svcP = createServiceClient()
+      const { data: ags, error: agErr } = await svcP.from("agents").select("id, user_id").eq("brokerage_id", brokerageId).eq("is_active", true).in("id", scopedAgentIds)
+      if (agErr) {
+        console.error(`[command-center] your agents read refused: ${agErr.message}`)
+        agentPulse = { pulse: [], refused: true, unit }
+      } else {
+        const { loadAdoptionPulse } = await import("@/lib/intelligence/quarterly-review-loader")
+        const others = ((ags ?? []) as Array<{ id: string; user_id: string | null }>).filter((a) => a.user_id !== user.id)
+        const r = await loadAdoptionPulse(svcP, others)
+        if (!r.ok) console.error(`[command-center] your agents pulse refused: ${r.error}`)
+        agentPulse = r.ok ? { pulse: r.pulse, refused: false, unit } : { pulse: [], refused: true, unit }
+      }
+    }
+  }
+  // The next steps are pages already in this seat's own menu (never a page the menu withholds).
+  const ownHref = (pred: (href: string) => boolean): string | null => {
+    const walk = (items: ReadonlyArray<{ href?: string; children?: ReadonlyArray<unknown> }>): string | null => {
+      for (const it of items) {
+        if (it.href && pred(it.href)) return it.href
+        const inner = it.children ? walk(it.children as ReadonlyArray<{ href?: string; children?: ReadonlyArray<unknown> }>) : null
+        if (inner) return inner
+      }
+      return null
+    }
+    return walk((ownNavigation?.sidebarItems ?? []) as ReadonlyArray<{ href?: string; children?: ReadonlyArray<unknown> }>)
+  }
+  const coachHref = ownHref((h) => h === "/dashboard/coaching/sessions") ?? ownHref((h) => h === "/dashboard/coaching")
+  const teamHref = ownHref((h) => h === "/dashboard/team")
+  const firstStall = agentPulse && !agentPulse.refused ? agentPulse.pulse[0] ?? null : null
+  const heroSuggestion: HeroSuggestion | null = firstStall
+    // `action` — the step itself, from this seat's own menu (coachHref above): the hero leads with it when nothing ranked is this
+    // seat's to decide (exceptions-first-panel.tsx, data-hero="others-decide"; wave 159 round QZ pass 6, lane TA).
+    // The secondary link is the "Your agents" card's own team door, under the card's own label (teamDoorLabel — wave 159 round QZ
+    // pass 7, lane UH: "See your agents" here and "Open your team" on the card named one place twice). With no team page in this
+    // seat's menu it points to the card itself.
+    ? { title: `check in with ${firstStall.name}`, why: `${firstStall.reasons.join("; ").replace(/^./, (c) => c.toUpperCase())}.`, href: teamHref ?? "#your-agents", label: teamHref ? teamDoorLabel(agentPulse?.unit ?? "team") : "See your agents", action: coachHref ? { href: coachHref, label: "Plan a coaching session" } : null }
+    : null
+  const signals = workspaceSignals({ actions: isSuperadmin ? [] : data.pendingActions, exceptions: data.exceptionsFirst?.exceptions ?? [], setupPct: setupReadiness?.overallPct ?? null })
+  const workspaceStrip = { tiles: workspaceLinks.offered.map((w) => ({ ...w, signal: signals[w.key] ?? null })), absent: workspaceLinks.absent, platform: isSuperadmin }
+  // YOUR AGENTS BESIDE A SHORT RAIL (wave 159 round QZ pass 9b, lane WF — the review, team lead at 1440: the right column ended
+  // under a review rail of a few lines and stood empty beside the workspaces). A review seat's rail holds counts, never cards
+  // (decisionRailFor), so its own agents read in that column, under the rail; a deciding seat's rail is long and keeps the
+  // column, so its agents stay among the cards beside it. On a phone either way follows the rail in reading order.
+  const agentsCard = agentPulse ? <YourAgentsCard pulse={agentPulse.pulse} refused={agentPulse.refused} unit={agentPulse.unit} coachHref={coachHref} teamHref={teamHref} /> : null
+  const agentsBesideRail = !!agentsCard && rail.authority.mode === "review"
+  const decisionRail = <DecisionRail authority={rail.authority} heldSendTotals={isSuperadmin ? null : (data.heldSendTotals ?? null)} autoHandled={handledAutomaticallyFor(data.exceptionsFirst)} />
+  // The rail's column: a review seat's short rail carries its own agents under it (lane WF); a deciding seat's rail stands alone.
+  const railSlot = agentsBesideRail ? <div className="flex flex-col gap-6" data-rail-with-agents="">{decisionRail}{agentsCard}</div> : decisionRail
+  // WHAT WAITS ON SOMEONE ELSE (wave 159 round QZ, lane SC1 — the review, team lead: "1 item needs you" and NEEDS YOU 1 beside
+  // "Decisions for you 0" and a hero that said "Not yours to decide"). Every ranked item that stands for drafts gets the same
+  // verdict the hero gets (nextActionVerdictFor over the SAME rail); an item none of whose drafts this seat may decide is counted
+  // as waiting on someone else, never as needing this seat. Only where the inspector renders, as for the hero's verdict.
+  const notYours = inspector
+    ? (data.exceptionsFirst?.exceptions ?? []).filter((x) => { const v = nextActionVerdictFor({ item: x, rail, approvalsPage }); return !!v && !v.mayDecide }).map((x) => x.key)
+    : []
+  // …and an item this seat decides on the Approvals page is its own, with that page as its door (the same verdict, row by row).
+  const decidedElsewhere = inspector
+    ? (data.exceptionsFirst?.exceptions ?? []).filter((x) => !!nextActionVerdictFor({ item: x, rail, approvalsPage })?.door).map((x) => x.key)
+    : []
+  // UNFINISHED SETUP LEADS THE PAGE (wave 159 round QZ, fix lane FQ1): the same readiness the checklist renders gives the hero its
+  // "Finish setup — N of M done" and next step, and the checklist is the first card under the hero — it sat after the panel,
+  // below the fold, while an empty tenant's hero read "All clear".
+  const setupLead = setupLeadFor(setupReadiness)
+  // OFFICES (wave 150, lane 150DAC — C34). A multi-location viewer reads WHICH offices this view covers and why (the hierarchy's
+  // own basis) and has the door to Settings → Offices (lane 150C's surface — linked, never copied). A scope the reader could not
+  // resolve is said in words, never shown as brokerage-wide. Said ONCE, under the masthead's scope pill (lane WC, pass 9).
+  const scopeNote = brokerageId && !isSuperadmin && (multiLocation || scopeRefusal || scopeOptions.some((o) => o.value.startsWith("location:")))
+    ? (
+      <span data-offices-in-view="">
+        {scopeBasisWords.length ? <span>Yours because {scopeBasisWords.join("; ")}. </span> : null}
+        {scopeRefusal ? <span role="status" className="text-destructive">{plainScopeBasis([scopeRefusal], scopeNames).join(" ")} </span> : null}
+        {/* A READABLE TARGET (wave 159 round QZ pass 9i, lane WK — the review, owner: "a thin 12px link" inside the 12px caption):
+            44px tall and body-sized words, in the caption's line. */}
+        <Link href="/dashboard/settings/offices" className="inline-flex min-h-touch items-center text-sm font-medium text-primary underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
+          Offices and access
+        </Link>
+      </span>
+    )
+    : null
+  const setupCard = setupLead && setupReadiness ? <CriticalSetupMeter readiness={setupReadiness} heading="Finish your setup" foldSteps /> : null
+  // THE OWNER'S LOWER FOLD (wave 159 round QZ pass 9i, lane WK — the review, owner at 360: ~8,900px, the quarter review and "Who
+  // may decide" suggested for a fold). The tenant principal's page only — the seat whose page carries the quarter review and the
+  // setup checklist; every other seat's page is unchanged. What this page adds to the fold, named in its summary, in page order:
+  // the agents card when it sits under the decisions, the quarter review, a policy card with nothing flagged (a flagged one needs
+  // a person and stays — data-needs-person), "Who may decide" and manager trust. Every card the fold hides is named in it.
+  const policyFlagged = !!(policyDecisions?.ok && policyDecisions.groups && policyDecisions.groups.some((g) => g.rows.length > 0))
+  // Manager trust is drawn only for a brokerage-wide view (trustScoped above). A narrower view keeps the standing permissions a
+  // broker granted — the one door to revoke them (EarnedAutonomyPanel is revokeAutonomyGrantAction's only caller) — as their own
+  // card when there are any; with none there is nothing to revoke and nothing is drawn.
+  const trustShown = !trustScoped && !!(trust || autonomyAccuracy || (earned?.ok && earned.grants))
+  const grantsDoor = trustScoped && !!(earned?.ok && earned.grants && earned.grants.length > 0)
+  // THE OFFICE'S LOWER FOLD (wave 159 round QZ pass 9k, lane WK2 — the review, office broker at 390: ~6,400px with every lower
+  // block open; fix: "give the office view the owner's 'More on this page' disclosure below the decisions, collapsed on narrow
+  // widths; nothing deleted; same component"). The office broker's page (roleShape "office_broker") takes the same fold, by the
+  // same rule and the same names; nothing it hides is deleted, and what needs a person stays in view.
+  const foldLower = (tenantPrincipalView || roleShape === "office_broker") && !isSuperadmin
+    ? { also: [agentsCard && !agentsBesideRail ? "your agents" : null, qbr?.ok && tenantPrincipalView ? "the quarter review" : null, policyDecisions?.ok && policyDecisions.groups && !policyFlagged ? "policy decisions" : null, inspector ? "who may decide" : null, trustShown ? "manager trust" : null, grantsDoor ? "standing permissions" : null].filter((n): n is string => !!n) }
+    : null
+
+  // MORE TOOLS (wave 159 round QZ, lane SC1 — the review, owner: "after the decisions come about 15 more sections of forms with
+  // buttons that all look alike"; its fix: "put Announce, Resource allocation, Missions, standing grants, availability and
+  // coverage under one 'More tools' disclosure"). The tools a person USES — not the work that waits on them — fold into ONE
+  // disclosure under the decisions, so the decisions, the people and the managers' standup are no longer 15 cards apart.
+  // NOTHING THAT NEEDS A PERSON IS FOLDED AWAY: a tool that holds something waiting on a decision (a mission that needs one, an
+  // open allocation recommendation) or that could not be read OPENS the disclosure, and its summary says why.
+  const showAllocation = !!(data.allocationBoard && brokerageId && !isSuperadmin && isAdminOrBroker({ user_type: userType }))
+  const openRecommendations = showAllocation && data.allocationBoard && !data.allocationBoard.degraded ? data.allocationBoard.open : 0
+  const toolsAttention: string[] = []
+  if (missions && !missions.ok) toolsAttention.push("the missions could not be listed")
+  else if (missions?.ok && missions.data.readRefused) toolsAttention.push("the missions could not be read")
+  else if (missions?.ok && missions.data.attention.length > 0) toolsAttention.push(missions.data.attention.length === 1 ? "1 mission needs a decision" : `${missions.data.attention.length} missions need a decision`)
+  if (openRecommendations > 0) toolsAttention.push(openRecommendations === 1 ? "1 allocation recommendation waits for a decision" : `${openRecommendations} allocation recommendations wait for a decision`)
+  const toolNames = [
+    controls ? "your availability and stand-ins" : null,
+    controls?.maySignGrants ? "what the AI ISA may send on its own" : null,
+    brokerageId && !isSuperadmin ? "announcements" : null,
+    showAllocation ? "resource allocation" : null,
+    missions ? "missions" : null,
+    teammates?.ok ? "AI teammates" : null,
+    qbr?.ok ? "assumed views and coverage" : null,
+  ].filter((n): n is string => !!n)
+
   return (
-    <>
-      {/* EXCEPTIONS FIRST (wave 108D) — the page LEADS with the sentence and the ranked list. */}
-      {data.exceptionsFirst && (
-        <div className="mx-6 mt-4">
-          <ExceptionsFirstPanel view={data.exceptionsFirst} />
-        </div>
-      )}
+    <DecisionQueueProvider initial={rail.actions} live={rail.authority.mode === "decide"}>
+      {/* EXCEPTIONS FIRST (wave 108D) — the page LEADS with the sentence and the ranked list (wave 159: always rendered, so a
+          view the loader could not build is SAID, never a missing card). The cards in `after` read BESIDE the decision rail on a
+          wide screen (lane SC1): the viewer's agents, the quarter, what the AI team has earned and the policy decisions — facts, not
+          tools. */}
+      <div className="mx-4 mt-4 sm:mx-6">
+        <ExceptionsFirstPanel view={data.exceptionsFirst} shape={roleShape} scopeLabel={scopeLabel} scopeHeld={listScopeRefusal} workspaces={workspaceStrip} rail={railSlot} verdict={verdict} agentsUnit={agentPulse ? agentPulse.unit : null} queueWaiting={rail.actions.length} approvalsPageYours={rail.authority.approvalsPage?.yours ?? 0} tenantName={tenantName} setup={setupLead} setupCard={setupCard} suggestion={heroSuggestion} notYours={notYours} elsewhere={decidedElsewhere}
+          scopeNote={scopeNote}
+          // THE FILTER WITH THE SCOPE IT NARROWS (wave 159 round QZ pass 9f, lane WH — the review, owner at every width: "Viewing"
+          // floated alone between "More tools" and "Your AI managers"). The same ScopeSwitcher, the same options and current view,
+          // drawn under the masthead's scope pill; only a seat that may switch has one (canSwitch — a refused scope holds it).
+          scopeFilter={scopeLabel && canSwitch ? <ScopeSwitcher label={scopeLabel} canSwitch={canSwitch} options={scopeOptions} current={currentView} /> : null}
+          decisionsJump={isSuperadmin ? null : <DecisionsJump canDecide={rail.authority.mode === "decide" && rail.authority.canDecide} approvalsPage={rail.authority.approvalsPage?.yours ?? 0} />}
+          after={<>
+            {agentsBesideRail ? null : agentsCard}
+            {qbr?.ok && tenantPrincipalView && (
+              <QuarterlyReviewCard review={qbr.review} pulse={qbr.pulse} />
+            )}
+            {/* TOMBSTONE — AutonomyAccuracyCard and EarnedAutonomyPanel were two cards of their own here (lane WF): they are PARTS
+                of the one "Manager trust" card now (TrustMeter's children, below the panel) — the same components and data. */}
+            {policyDecisions?.ok && policyDecisions.groups && <PolicyDecisionsPanel groups={policyDecisions.groups} whole={listScope?.kind === "tenant"} />}
+            {/* TOMBSTONE — "Who may decide" was the last card of `after` (lane WC); it moved to the panel's `trailing` slot below
+                (lane WH), the same component and view, in the same place in reading order. */}
+          </>}
+          // WHO MAY DECIDE reads beside the decisions it explains (wave 159 round QZ pass 9, lane WC), and FLOWS AROUND the rail
+          // (pass 9f, lane WH — the review, owner at 1280 / 1440: as a card beside the rail it stayed narrow for its whole height,
+          // a tall blank column under the rail's end). `trailing` gives it no formatting context and `reflow` drops its box from
+          // 1280px, so its lines take the full width once the rail ends; the hero's "See who decides" still lands on it.
+          trailing={inspector ? <AuthorityInspectorPanel view={inspector} reflow /> : null}
+          foldLower={foldLower}
+          // Manager trust covers the whole brokerage (trustScoped): a narrower view names it with the areas it does not show.
+          pageWithheld={trustScoped && brokerageId && !isSuperadmin ? ["Manager trust"] : null}
+        />
+      </div>
       {tenantHalt?.halted && (
-        <div className="mx-6 mt-4">
+        <div className="mx-4 mt-4 sm:mx-6">
           <AutonomyHaltBanner reason={tenantHalt.reason} haltedAt={tenantHalt.haltedAt} />
         </div>
       )}
-      {setupReadiness && setupReadiness.overallPct < 100 && (
-        <div className="mx-6 mt-4">
-          <CriticalSetupMeter readiness={setupReadiness} heading="Finish your setup" />
-        </div>
-      )}
-      {trust && <TrustMeter outcomes={trust.outcomes} feedback={trust.feedback} />}
-      {/* ANNOUNCE TO MY TEAM — the principal's internal broadcast composer.
-          Page entry is already principal-gated (mayEnter above, the same
-          tier-parity rule); the server action re-enforces it. In-app only. */}
-      {brokerageId && !isSuperadmin && (
-        <div className="mx-6 mt-4">
-          <TeamAnnouncementComposer canChooseScope={isAdminOrBroker({ user_type: userType })} />
-        </div>
-      )}
-      {/* RESOURCE ALLOCATION (wave 106A) — the open recommendations a human decides; admin roster only. */}
-      {data.allocationBoard && brokerageId && !isSuperadmin && isAdminOrBroker({ user_type: userType }) && (
-        <div className="mx-6 mt-4">
-          <AllocationCard board={data.allocationBoard} />
-        </div>
-      )}
-      {missions?.ok && (
-        <div id="missions" className="mx-6 mt-4">
-          <MissionsCard active={missions.data.active} attention={missions.data.attention} readRefused={missions.data.readRefused} delegations={missions.data.delegations} delegationsRefused={missions.data.delegationsRefused} verdicts={missions.data.verdicts} managers={missionManagers} missionTypes={MISSION_TYPES} />
-        </div>
-      )}
-      {missions && !missions.ok && (
-        <div className="mx-6 mt-4 rounded-lg border p-3 text-sm text-red-700">Missions could not be listed: {missions.error}</div>
-      )}
-      {earned?.ok && earned.grants && (
-        <div className="mx-6 mt-4">
-          <EarnedAutonomyPanel grants={earned.grants} />
-        </div>
-      )}
-      {policyDecisions?.ok && policyDecisions.groups && (
-        <div className="mx-6 mt-4">
-          <PolicyDecisionsPanel groups={policyDecisions.groups} />
-        </div>
-      )}
-      {autonomyAccuracy && (
-        <div className="mx-6 mt-4">
-          <AutonomyAccuracyCard summary={autonomyAccuracy} />
-        </div>
-      )}
-      {teammates?.ok && (
-        <div className="mx-6 mt-4">
-          <AiTeammatesPanel
-            teammates={teammates.teammates}
-            limit={teammates.limit}
-            autonomousUnlocked={teammates.autonomousUnlocked}
-          />
-        </div>
-      )}
-      {qbr?.ok && (
-        <div className="mx-6 mt-4">
-          <QuarterlyReviewCard review={qbr.review} pulse={qbr.pulse} />
-        </div>
-      )}
-      {qbr?.ok && (
-        <div className="mx-6 mt-4 grid gap-4 lg:grid-cols-2">
-          <ActingAsLog rows={actingAsRows} />
-          <CoverageCard agents={coverageAgents} active={activeCoverages} />
-        </div>
+      {/* TOMBSTONE — "Who may decide" (AuthorityInspectorPanel) had its own gutter wrapper here; it moved into the panel's
+          `after` cards above (lane WC, pass 9), on the panel's own gutter, and then (lane WH, pass 9f) into its `trailing` slot.
+          Survivor: the ExceptionsFirstPanel `trailing={inspector ? <AuthorityInspectorPanel view={inspector} reflow /> : null}`
+          above — the same component and view. */}
+      {/* Inside the page's gutter like every other card (wave 159 round QZ, lane QU0: it ran edge to edge, out of line) — the
+          panel's own gutter, 16 px on a phone and 24 px from sm (pass 7, lane UH: it sat on 24 px under the panel's 16 px). */}
+      {/* ONE CARD FOR MANAGER TRUST (wave 159 round QZ pass 9b, lane WF — the review: "Autonomy is earned", "Earned autonomy:" and
+          "Manager trust" were three look-alike cards). The accuracy gate's glance and the standing permissions are parts of the
+          trust card (trust-meter.tsx); drawn when any part has something to say, and a record that could not be counted is said. */}
+      {/* In the owner's lower fold below 1024px (lane WK — LOWER_FOLD; the panel's "More on this page" names it). */}
+      {trustShown && <div className={foldLower ? LOWER_FOLD : undefined} data-lower={foldLower ? "trust" : undefined}><div className="mx-4 mt-4 sm:mx-6"><TrustMeter outcomes={trust ? trust.outcomes : null} feedback={trust ? trust.feedback : {}}>
+        {autonomyAccuracy && <AutonomyAccuracyCard summary={autonomyAccuracy} />}
+        {earned?.ok && earned.grants && <EarnedAutonomyPanel grants={earned.grants} />}
+      </TrustMeter></div></div>}
+      {/* A narrower view (lane WK2): Manager trust's counts are not drawn — the panel's "not shown in this view" note names it —
+          and the standing permissions keep their door, said to cover the whole brokerage. */}
+      {grantsDoor && earned?.ok && earned.grants && <div className={foldLower ? LOWER_FOLD : undefined} data-lower={foldLower ? "grants" : undefined}><section aria-label="Standing permissions" className="mx-4 mt-4 space-y-2 rounded-panel border border-border bg-card p-4 shadow-panel sm:mx-6" data-grants-door="brokerage">
+        <p className="text-sm text-muted-foreground">These cover the whole brokerage, not one {roleShape === "team" ? "team" : "office"}.</p>
+        <EarnedAutonomyPanel grants={earned.grants} />
+      </section></div>}
+      {toolNames.length > 0 && (
+        <details id="more-tools" open={toolsAttention.length > 0} className="group mx-4 mt-4 sm:mx-6">
+          <summary className="flex min-h-touch cursor-pointer list-none flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-panel border border-border bg-card px-5 py-3 shadow-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 [&::-webkit-details-marker]:hidden">
+            <span className="min-w-0">
+              <span className="block font-display text-title font-normal text-vip-ink">More tools</span>
+              <span className="block text-sm text-muted-foreground">{toolNames.join(" · ").replace(/^./, (c) => c.toUpperCase())}</span>
+              {toolsAttention.length > 0 ? <span role="status" className="mt-1 block text-sm font-medium text-warning">Opened because {toolsAttention.join(" and ")}.</span> : null}
+            </span>
+            <span aria-hidden="true" className="text-sm font-medium text-primary">
+              <span className="group-open:hidden">Show</span><span className="hidden group-open:inline">Hide</span>
+            </span>
+          </summary>
+          {controls ? (
+            <div className="mt-4">
+              <AuthorityControls {...controls} />
+            </div>
+          ) : null}
+          {/* ANNOUNCE TO MY TEAM — the principal's internal broadcast composer.
+              Page entry is already principal-gated (mayEnter above, the same
+              tier-parity rule); the server action re-enforces it. In-app only. */}
+          {brokerageId && !isSuperadmin && (
+            <div className="mt-4">
+              <TeamAnnouncementComposer />
+            </div>
+          )}
+          {/* RESOURCE ALLOCATION (wave 106A) — the open recommendations a human decides; admin roster only. */}
+          {showAllocation && data.allocationBoard && (
+            <div className="mt-4">
+              <AllocationCard board={data.allocationBoard} />
+            </div>
+          )}
+          {missions?.ok && (
+            <div id="missions" className="mt-4">
+              <MissionsCard active={missions.data.active} attention={missions.data.attention} readRefused={missions.data.readRefused} delegations={missions.data.delegations} delegationsRefused={missions.data.delegationsRefused} verdicts={missions.data.verdicts} managers={missionManagers} missionTypes={MISSION_TYPES} />
+            </div>
+          )}
+          {missions && !missions.ok && (
+            <div className="mt-4 rounded-lg border p-3 text-sm text-red-700">Missions could not be listed: {missions.error}</div>
+          )}
+          {teammates?.ok && (
+            <div className="mt-4">
+              <AiTeammatesPanel
+                teammates={teammates.teammates}
+                limit={teammates.limit}
+                autonomousUnlocked={teammates.autonomousUnlocked}
+              />
+            </div>
+          )}
+          {/* Assumed views over coverage, each the full width (lane SC1 — side by side, the short log left a blank block under
+              itself beside the taller coverage form at 1440, and squeezed its label at 390). */}
+          {qbr?.ok && (
+            <div className="mt-4 space-y-4">
+              <ActingAsLog rows={actingAsRows} refused={actingAsRefused} />
+              <CoverageCard agents={coverageAgents} active={activeCoverages} />
+            </div>
+          )}
+        </details>
       )}
       {lift && (lift.playedTotal > 0 || lift.verdict !== "insufficient") && (
-        <div className={"mx-6 mt-4 rounded-lg border p-3 text-sm " + (lift.verdict === "lift" ? "border-emerald-200 bg-emerald-50/50" : "bg-muted/20")}>
+        <div className={"mx-4 mt-4 rounded-lg border p-3 text-sm sm:mx-6 " + (lift.verdict === "lift" ? "border-emerald-200 bg-emerald-50/50" : "bg-muted/20")}>
           <span className="font-semibold">
-            {lift.verdict === "lift" ? "📈 Deal Play lift" : lift.verdict === "no_lift" ? "Deal Play — no clear lift yet" : "Deal Play — still learning"}
+            {lift.verdict === "lift" ? "Deal Play lift" : lift.verdict === "no_lift" ? "Deal Play — no clear lift yet" : "Deal Play — still learning"}
           </span>
           <span className="text-muted-foreground"> · {lift.why}</span>
         </div>
       )}
-      {/* OFFICES (wave 150, lane 150DAC — C34). A multi-location viewer sees WHICH offices this view covers and why
-          (the hierarchy's own basis), and the door to Settings → Offices (lane 150C's surface — linked, never copied).
-          A scope the reader could not resolve is said in words, never shown as brokerage-wide. */}
-      {brokerageId && !isSuperadmin && (multiLocation || scopeRefusal || scopeOptions.some((o) => o.value.startsWith("location:"))) && (
-        <section aria-label="Offices in this view" className="mx-6 mt-4 rounded-lg border p-3 text-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p>
-              <span className="font-medium">Showing: {scopeLabel}</span>
-              {baseScope?.basis?.length ? <span className="text-muted-foreground"> — {baseScope.basis.slice(0, 2).join("; ")}</span> : null}
-            </p>
-            <Link href="/dashboard/settings/offices" className="inline-flex min-h-9 items-center rounded-md border px-3 font-medium underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-              Offices and access
-            </Link>
-          </div>
-          {scopeRefusal && <p role="status" className="mt-1 text-red-700">{scopeRefusal}</p>}
-        </section>
-      )}
+      {/* TOMBSTONE — the "Offices in this view" box (wave 150, lane 150DAC — C34) that sat here, under the tools, moved INTO the
+          masthead in wave 159 round QZ pass 9, lane WC (the review, office broker: the scope stated four times — the header chip,
+          the shell's banner, the masthead pill and this box). Survivor: `scopeNote` (page.tsx:609), passed to ExceptionsFirstPanel
+          and rendered under its scope pill (exceptions-first-panel.tsx:636, data-scope-caption="basis") — the same basis, the same
+          refusal, the same door to Settings → Offices; the label it repeated is the pill itself. */}
+      {/* The board reads the rail's queue: only a seat that may decide receives items (review seats and platform staff: rail.actions
+          is empty, so no draft they may not act on reaches the browser). */}
       <CommandCenterClient
-        data={data}
+        data={{ ...data, pendingActions: rail.actions }}
         scope={isSuperadmin ? "platform" : "brokerage"}
-        scopeLabel={scopeLabel}
-        canSwitch={canSwitch}
-        scopeOptions={scopeOptions}
-        currentView={currentView}
+        handled={handledAutomaticallyFor(data.exceptionsFirst)}
+        decide={isSuperadmin ? null : { canDecide: rail.authority.mode === "decide" && rail.authority.canDecide, approvalsPage: rail.authority.approvalsPage?.yours ?? 0 }}
       />
-    </>
+    </DecisionQueueProvider>
   )
 }

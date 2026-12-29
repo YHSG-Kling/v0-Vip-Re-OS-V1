@@ -33,6 +33,8 @@ export async function GET(req: NextRequest) {
   const supabase = createServiceClient()
   const errors: string[] = []
   let processed = 0
+  let clientEngagement: { candidates: number; updated: number; skippedFresh: number; failed: number } | null = null
+  let outerFailed = false
 
   try {
     const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
@@ -77,6 +79,17 @@ export async function GET(req: NextRequest) {
         errors.push(`Contact ${contactId}: ${err.message}`)
       }
     }
+
+    // THE PAST-CLIENT ENGAGEMENT SCORE (wave 157, lane 157O.3 — owner D26 "the engagement-score scheduler"). The past-clients
+    // screen and the referrals sphere maths read client_engagement_scores; this nightly pass keeps it current through the ONE
+    // scorer the person's "Recalculate score" also uses (lib/sphere/client-engagement-score.ts). At most once a day per client
+    // (a client scored within 20 h is skipped), bounded per run, every per-client failure listed in `errors` and left stale so
+    // the next night retries it. The run record below (records_processed + metadata.clientEngagement) is the receipt.
+    const { recalculateClientEngagementScores } = await import("@/lib/sphere/client-engagement-score")
+    const sweep = await recalculateClientEngagementScores(supabase, { now: new Date(ranAt), limit: 200 })
+    clientEngagement = { candidates: sweep.candidates, updated: sweep.updated, skippedFresh: sweep.skippedFresh, failed: sweep.failures.length }
+    processed += sweep.updated
+    for (const f of sweep.failures) errors.push(`Client engagement score ${f.contactId} (${f.brokerageId}): ${f.error}`)
   } catch (err: any) {
     errors.push(`Engagement scores cron failed: ${err.message}`)
     // PLATFORM-WIDE FAILURE, WRITTEN DELIBERATELY UNTENANTED — the one place in
@@ -110,12 +123,17 @@ export async function GET(req: NextRequest) {
       // failure to FILE it is reported beside it and never replaces it.
       console.error("[EngagementScores] automation_errors insert refused:", engagement_scores_log_error.message)
     }
+    outerFailed = true
     await recordCronFailureAction({ context_id: contextId, error: err, stage: "main-processing" })
   }
 
   if (errors.length === 0) {
-    await recordCronSuccessAction({ context_id: contextId, records_processed: processed, metadata: { ranAt, errors } })
+    await recordCronSuccessAction({ context_id: contextId, records_processed: processed, metadata: { ranAt, errors, clientEngagement } })
+  } else if (!outerFailed) {
+    // Per-item failures (wave 157): the run still did work, but "some clients were not scored" must not read as a clean run —
+    // the failure is recorded with the count, and each failed client stays stale for the next night's retry.
+    await recordCronFailureAction({ context_id: contextId, error: new Error(`${errors.length} item(s) failed: ${errors.slice(0, 3).join(" · ")}`), stage: "per-item" })
   }
 
-  return NextResponse.json({ ok: errors.length === 0, ranAt, processed, skipped: 0, errors })
+  return NextResponse.json({ ok: errors.length === 0, ranAt, processed, skipped: 0, errors, clientEngagement })
 }

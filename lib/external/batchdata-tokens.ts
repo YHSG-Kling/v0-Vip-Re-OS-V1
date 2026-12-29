@@ -64,3 +64,31 @@ export function resolveBatchDataToken(purpose: BatchDataTokenPurpose): string | 
   }
 }
 
+
+// ─── WAVE 157 (lane 157K, ratified D04 + D25): THE ONE PLACE THE PLATFORM KEY IS RELEASED ─────────────────────────────────────
+// Every platform BatchData request (the REST builders in batchdata-client.ts, the MCP client in batchdata-mcp.ts, BatchRank) asks
+// HERE for its token, naming what it buys. The rule is the chooser's (lib/ai-isa/property-lookup-rail.ts decidePlatformProviderUse):
+// a REDUNDANT capability (an active provider serves it) gets no key — no dormant failover; a UNIQUE one gets the key exactly as before
+// while the owner's licence confirmation is pending, and none once the owner sets survivorDoors "closed". A free account read (wallet,
+// subscription list, tool list) is released without a capability judgement. A tenant's OWN key never comes through here.
+
+/** What a platform BatchData request buys: a route-table capability, or a free account read. */
+export type BatchDataKeyUse = import("@/lib/ai-isa/property-lookup-rail").ProviderCapability | "account_read"
+
+/** Is a token for this purpose configured at all? (Presence only — the key itself is released by platformBatchDataKey.) */
+export function batchDataTokenConfigured(purpose: BatchDataTokenPurpose): boolean {
+  return !!resolveBatchDataToken(purpose)
+}
+
+export async function platformBatchDataKey(purpose: BatchDataTokenPurpose, use: BatchDataKeyUse): Promise<{ token: string | null; refusal: string | null }> {
+  const token = resolveBatchDataToken(purpose)
+  if (!token) return { token: null, refusal: null } // unconfigured — each caller's existing unconfigured path answers
+  if (use === "account_read") return { token, refusal: null }
+  const { decidePlatformProviderUse } = await import("@/lib/ai-isa/property-lookup-rail")
+  const u = decidePlatformProviderUse("batchdata", use)
+  if (!u.allowed) {
+    console.info(`[batchdata] platform key not released for ${use}: ${u.reason}`)
+    return { token: null, refusal: u.customerMessage }
+  }
+  return { token, refusal: null }
+}

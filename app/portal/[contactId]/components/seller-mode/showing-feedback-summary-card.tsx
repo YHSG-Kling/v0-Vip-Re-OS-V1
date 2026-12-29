@@ -17,9 +17,11 @@ interface FeedbackSummary {
 interface ShowingFeedbackSummaryCardProps {
   contactId: string
   summary: FeedbackSummary
+  /** The feedback read was REFUSED: say so, never "No feedback yet". */
+  unavailable?: boolean
 }
 
-export function ShowingFeedbackSummaryCard({ contactId, summary }: ShowingFeedbackSummaryCardProps) {
+export function ShowingFeedbackSummaryCard({ contactId, summary, unavailable = false }: ShowingFeedbackSummaryCardProps) {
   const { positivePatterns, commonConcerns, pricingSignal, averageRating, totalFeedback } = summary
 
   const pricingConfig: Record<string, { label: string; color: string; icon: React.ReactNode }> = {
@@ -46,7 +48,11 @@ export function ShowingFeedbackSummaryCard({ contactId, summary }: ShowingFeedba
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        {totalFeedback === 0 ? (
+        {unavailable ? (
+          <p role="status" className="text-sm text-amber-700 text-center py-4">
+            We couldn&apos;t load your showing feedback just now. Nothing was changed — reload the page to try again.
+          </p>
+        ) : totalFeedback === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-4">
             No feedback yet. Feedback will appear here after showings.
           </p>

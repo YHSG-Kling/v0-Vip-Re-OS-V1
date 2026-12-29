@@ -35,8 +35,9 @@ import { createServiceClient } from "@/lib/supabase/service"
 
 /** Stable public slug — powers /site/demo-showcase, the live demo website. */
 export const DEMO_TENANT_SLUG = "demo-showcase"
-/** The product's own showcase brokerage (product brand default: "VIP Agents"). */
-export const DEMO_TENANT_NAME = "VIP Agents Showcase Realty"
+/** The product's own showcase brokerage — a fictional TENANT, so it carries a brokerage's name, never the platform's or a real
+ *  subscriber's (159I, OC-27). Used only when the demo tenant is first provisioned (found again by is_demo, never by name). */
+export const DEMO_TENANT_NAME = "Demo Showcase Realty"
 /** RFC-2606 reserved domain — the invite bounces harmlessly; nobody real. */
 export const DEMO_OWNER_EMAIL = "showcase.owner@demo-showcase.example.com"
 // TOMBSTONE (orphan doctrine §1.3) — this name is no longer exported: DEMO_TAG.
@@ -84,6 +85,9 @@ export interface SeedDemoDataResult {
 
 export interface DemoTenantSnapshot {
   exists: boolean
+  /** WAVE 159 round QZ (lane FJ): true when the demo brokerage could not be READ — "exists: false" then means "unknown", and the
+   *  card says the status is unavailable instead of "No demo tenant yet" and offers no Create button (a refused read is not absence). */
+  unreadable?: boolean
   brokerage?: DemoTenantRef
   counts?: Record<DemoSeededTable, number>
   lastReset?: { action: string; actor_email: string | null; created_at: string } | null
@@ -275,7 +279,14 @@ type Service = ReturnType<typeof createServiceClient>
  *  billed tenant (lib/did/platform-live-agent.ts) — the only brokerage row the
  *  platform holds — rather than under a real tenant's ledger. */
 export async function findDemoBrokerage(svc: Service): Promise<DemoTenantRef | null> {
-  const { data } = await svc
+  return (await readDemoBrokerage(svc)).brokerage
+}
+
+/** The same read with its refusal kept (wave 159 round QZ, lane FJ): supabase-js RESOLVES a refusal, and a refused read returned
+ *  as null is byte-identical to "there is no demo tenant" — which the status card then printed while the directory itself was
+ *  unreadable. findDemoBrokerage above keeps its null-on-anything contract for its callers. */
+async function readDemoBrokerage(svc: Service): Promise<{ brokerage: DemoTenantRef | null; error: string | null }> {
+  const { data, error } = await svc
     .from("brokerages")
     .select("id, name, slug, status, created_at")
     .eq("is_demo", true)
@@ -283,7 +294,8 @@ export async function findDemoBrokerage(svc: Service): Promise<DemoTenantRef | n
     .order("created_at", { ascending: true })
     .limit(1)
     .maybeSingle()
-  return (data as DemoTenantRef | null) ?? null
+  if (error) return { brokerage: null, error: error.message }
+  return { brokerage: (data as DemoTenantRef | null) ?? null, error: null }
 }
 
 /**
@@ -364,16 +376,23 @@ export async function seedDemoData(brokerageId: string): Promise<SeedDemoDataRes
 /** Read-only status for the superadmin card: existence, row counts, last reset. */
 export async function getDemoTenantSnapshot(): Promise<DemoTenantSnapshot> {
   const svc = createServiceClient()
-  const brokerage = await findDemoBrokerage(svc)
+  const read = await readDemoBrokerage(svc)
+  if (read.error) {
+    console.error("[demo-tenant] demo brokerage read refused:", read.error)
+    return { exists: false, unreadable: true }
+  }
+  const brokerage = read.brokerage
   if (!brokerage) return { exists: false }
 
   const counts = {} as Record<DemoSeededTable, number>
+  let countsRefused = false
   await Promise.all(
     DEMO_SEEDED_TABLES.map(async (table) => {
-      const { count } = await svc
+      const { count, error } = await svc
         .from(table)
         .select("id", { count: "exact", head: true })
         .eq("brokerage_id", brokerage.id)
+      if (error) countsRefused = true
       counts[table] = count ?? 0
     }),
   )
@@ -391,7 +410,8 @@ export async function getDemoTenantSnapshot(): Promise<DemoTenantSnapshot> {
   return {
     exists: true,
     brokerage,
-    counts,
+    // A refused count is not a zero: the card then shows no counts rather than "0 Contacts".
+    counts: countsRefused ? undefined : counts,
     lastReset: (lastReset as DemoTenantSnapshot["lastReset"]) ?? null,
   }
 }

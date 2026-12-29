@@ -25,6 +25,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
 import { createClient } from "@/lib/supabase/client"
 import { toast } from "sonner"
+// RecalculateEngagementButton: merged into this file from app/lifetime-customers/recalculate-engagement-button.tsx (wave 157, lane 157P) — see the end of this file.
 import {
   Heart,
   Sparkles,
@@ -322,14 +323,15 @@ export default function LifetimeCustomersPage() {
       //
       // Empty is the honest answer for a user with no agents row: the actions
       // reject an invalid uuid and say so, instead of appearing to work.
-      // The users-class id is already carried separately as currentUserId — see
-      // the NPV call below, which correctly passes authUser.id.
+      // The users-class id is already carried separately as currentUserId. (The
+      // NPV call below passes neither id: its seat comes from the session.)
       setCurrentAgentId(agentRow?.id ?? "")
       setCurrentBrokerageId(userRow?.brokerage_id ?? "")
 
-      // Pull the NPV-ranked sphere (latest snapshots per contact for this agent).
-      // The NPV scorer uses user_id (not agents.id) for agent_id; pass authUser.id.
-      const npvRes = await getAgentLifetimeNpvRanked({ agentId: authUser.id, limit: 100 })
+      // Pull the NPV-ranked sphere (latest row per contact for this agent). The action takes the agent seat and the
+      // tenant from the SESSION — it has no agent parameter. (It used to be handed authUser.id "because the scorer
+      // uses user_id": it does not — lifetime_customer_npv_scores.agent_id FKs agents(id), so that matched nothing.)
+      const npvRes = await getAgentLifetimeNpvRanked({ limit: 100 })
       if (npvRes.success && npvRes.rows) setNpvRows(npvRes.rows)
     }
     resolveAgent()
@@ -1058,6 +1060,15 @@ export default function LifetimeCustomersPage() {
                                 <Badge variant="outline" className={badge.className}>
                                   {badge.label}
                                 </Badge>
+                                <RecalculateEngagementButton
+                                  contactId={client.id}
+                                  onScored={(s) => {
+                                    setClients((prev) => prev.map((c) => c.id === client.id
+                                      ? { ...c, client_engagement_scores: [{ ...(c.client_engagement_scores?.[0] ?? {}), engagement_score: s.engagementScore, referral_potential_score: s.referralPotentialScore } as NonNullable<PastClient["client_engagement_scores"]>[number]] }
+                                      : c))
+                                    toast.success(`Engagement score recalculated: ${s.engagementScore}`)
+                                  }}
+                                />
                               </div>
                               {transaction && (
                                 <p className="text-xs text-muted-foreground truncate">
@@ -2221,5 +2232,41 @@ export default function LifetimeCustomersPage() {
         </Dialog>
       </div>
     </div>
+  )
+}
+
+// ═══ MOVED HERE VERBATIM from app/lifetime-customers/recalculate-engagement-button.tsx (wave 157, lane 157P) — that file is deleted; this file was its only importer. ═══
+// Its imports this file did not already have:
+import { calculateEngagementScore } from "@/app/actions/lifetime-customer-touchpoints"
+// "Recalculate score" for ONE past client (wave 157, lane 157O.3 — owner D26: the engagement-score scheduler is a real product
+// door). It calls app/actions/lifetime-customer-touchpoints.ts calculateEngagementScore — the session-gated door (the contact
+// proven in the session tenant, one receipt per press) over the ONE scorer the nightly scheduler also runs
+// (lib/sphere/client-engagement-score.ts). The refusal is shown in plain words and the button stays for a retry.
+
+function RecalculateEngagementButton({ contactId, onScored }: { contactId: string; onScored: (score: { engagementScore: number; referralPotentialScore: number }) => void }) {
+  const [pending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+
+  return (
+    <span className="inline-flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        aria-label="Recalculate engagement score"
+        title="Recalculate engagement score"
+        disabled={pending}
+        className="text-muted-foreground hover:text-foreground disabled:opacity-50"
+        onClick={() => {
+          setError(null)
+          startTransition(async () => {
+            const r = await calculateEngagementScore(contactId)
+            if (!r.success) { setError(r.error); return }
+            onScored({ engagementScore: r.engagementScore, referralPotentialScore: r.referralPotentialScore })
+          })
+        }}
+      >
+        {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+      </button>
+      {error ? <span className="text-[10px] text-destructive">{error}</span> : null}
+    </span>
   )
 }

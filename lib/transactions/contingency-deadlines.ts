@@ -13,6 +13,9 @@
 // The planner is PURE (unit-tested); ensureContingencyDeadlines does the idempotent I/O.
 
 import type { SupabaseClient } from "@supabase/supabase-js"
+import type { withActionLedger } from "@/lib/kernel/action-ledger"
+import { OVERRIDE_REASON_MIN_CHARS } from "@/lib/kernel/status-override"
+import { TRANSACTION_STATUSES_IN_ESCROW, isInEscrow } from "@/lib/transactions/transaction-status"
 
 type Svc = SupabaseClient<any, any, any>
 
@@ -133,4 +136,195 @@ export async function ensureContingencyDeadlines(
   const { error } = await svc.from("transaction_deadlines").insert(rows)
   if (error) return { planned: plan.length, inserted: 0 }
   return { planned: plan.length, inserted: rows.length }
+}
+
+// ═══ THE THREE STANDARD CONTINGENCIES: what the contract has, what was removed, and what the listing reads ══════════════════
+// (wave 159 round QZ, lane YI — owner, verbatim, 2026-12-26: "Listing status after a compliance-gate deal should go
+// active-under contract.") The deal already carries every fact (scripts/schema-snapshot.ts transactions): the period in days
+// (inspection_period_days m387, appraisal_contingency_days, financing_contingency_days — nullable integers, so 0 is told from
+// NULL), the deadline (*_deadline, m214), the removal moment (*_contingency_removed_at, m214) and financing_type. The days and
+// deadlines are written by the offer bridge (lib/transactions/contract-terms.ts copyContractTerms + offer-bridge.ts
+// deriveContractDeadlines); the removal moment by recordContingencyRemoval below, the deal page's "Mark removed" — the ONE writer.
+
+const STANDARD_CONTINGENCIES = [
+  { kind: "inspection", label: "Inspection", days: "inspection_period_days", deadline: "inspection_deadline", removedAt: "inspection_contingency_removed_at" },
+  { kind: "appraisal", label: "Appraisal", days: "appraisal_contingency_days", deadline: "appraisal_deadline", removedAt: "appraisal_contingency_removed_at" },
+  { kind: "financing", label: "Financing", days: "financing_contingency_days", deadline: "financing_deadline", removedAt: "financing_contingency_removed_at" },
+] as const
+
+type StandardContingencyKind = (typeof STANDARD_CONTINGENCIES)[number]["kind"]
+
+/** Every column the contingency state reads, for a select list (financing_type first: financing is not a contingency of a cash deal).
+ *  SPELLED AS ONE LITERAL on purpose: the column-grant census (scripts/packet-register.ts resolveSelectText, behind
+ *  scripts/wave159-b-guard.ts §H) reads a select list held in an imported string constant, and a list it cannot read is counted as
+ *  a possible reader of listings' private columns. It is exactly STANDARD_CONTINGENCIES' columns in order, after financing_type —
+ *  scripts/wave159-yi-guard.ts YI2 holds the two equal. */
+export const DEAL_CONTINGENCY_COLUMNS: string = "financing_type, inspection_period_days, inspection_deadline, inspection_contingency_removed_at, appraisal_contingency_days, appraisal_deadline, appraisal_contingency_removed_at, financing_contingency_days, financing_deadline, financing_contingency_removed_at"
+
+/** The deal's contingency facts as a row carries them (any subset; an absent column reads as "not recorded"). */
+export type DealContingencyFacts = Record<string, unknown>
+
+export interface ContingencyState {
+  kind: StandardContingencyKind
+  label: string
+  days: number | null
+  deadline: string | null
+  removedAt: string | null
+  /** The contract has it: its days are above 0 or its deadline is set (financing: and the deal is not cash), or a removal is on file. */
+  inContract: boolean
+  /** Explicitly waived: its days are 0 (the schema tells 0 from NULL; the bridge then derives the contract date as the deadline). */
+  waived: boolean
+  /** In the contract and no removal recorded. A deadline that passed with no removal STAYS open — removal is a signed act. */
+  open: boolean
+  deadlinePassed: boolean
+}
+
+const whole = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === "") return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+const calendarDay = (v: unknown): string | null => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null)
+
+/** PURE — the three standard contingencies of one deal. `today` is a calendar day (YYYY-MM-DD); a deadline before it has passed. */
+export function dealContingencyStates(deal: DealContingencyFacts | null | undefined, today: string = new Date().toISOString().slice(0, 10)): ContingencyState[] {
+  const row = deal ?? {}
+  const cash = String(row.financing_type ?? "").trim().toLowerCase() === "cash"
+  return STANDARD_CONTINGENCIES.map((c) => {
+    const days = whole(row[c.days])
+    const deadline = calendarDay(row[c.deadline])
+    const removed = row[c.removedAt]
+    const removedAt = removed === null || removed === undefined || removed === "" ? null : String(removed)
+    const applies = !(c.kind === "financing" && cash)
+    const waived = applies && days === 0 && !removedAt
+    const inContract = applies && !waived && ((days !== null && days > 0) || deadline !== null || removedAt !== null)
+    const open = inContract && !removedAt
+    return { kind: c.kind, label: c.label, days, deadline, removedAt, inContract, waived, open, deadlinePassed: open && deadline !== null && deadline < today }
+  })
+}
+
+export type UnderContractLabel = "Active Under Contract" | "Pending" | "Under Contract"
+
+/**
+ * THE ONE LABEL RULE for a home under contract (owner ruling 2026-12-26) — the public listing page, the seller portal and every
+ * agent-facing listing badge that shows `pending` read it here, and nowhere else:
+ *   · any contingency OPEN                                   → "Active Under Contract";
+ *   · contingencies recorded and every one removed or waived → "Pending";
+ *   · the deal records nothing about contingencies, or no deal could be read → "Under Contract" (fail closed: we cannot tell).
+ * `listings.status` stays `pending` throughout — one value (lib/listings/listing-status-sync.ts statusForStage); these are words.
+ */
+export function underContractLabel(deal: DealContingencyFacts | null | undefined): UnderContractLabel {
+  const states = dealContingencyStates(deal)
+  if (states.some((s) => s.open)) return "Active Under Contract"
+  if (states.some((s) => s.inContract || s.waived)) return "Pending"
+  return "Under Contract"
+}
+
+/**
+ * The contingency facts of each listing's deal IN ESCROW (under contract, pending, clear to close), newest first, pinned to the
+ * listing's own brokerage. Reads the contingency columns and nothing financial. The caller chooses the client: the public pages
+ * use the service client on a listing they already showed; an agent's screen uses the session's. A refused read is returned
+ * as `error` and every label then reads "Under Contract" — never a guess.
+ */
+export async function readListingContractFacts(
+  db: Svc,
+  brokerageId: string | null | undefined,
+  listingIds: string[],
+): Promise<{ byListing: Record<string, DealContingencyFacts>; error: string | null }> {
+  const ids = [...new Set(listingIds.filter(Boolean))]
+  if (!brokerageId || ids.length === 0) return { byListing: {}, error: null }
+  try {
+    const { data, error } = await db
+      .from("transactions")
+      .select(`listing_id, status, ${DEAL_CONTINGENCY_COLUMNS}`)
+      .eq("brokerage_id", brokerageId)
+      .in("listing_id", ids)
+      .in("status", [...TRANSACTION_STATUSES_IN_ESCROW])
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false })
+    if (error) return { byListing: {}, error: error.message }
+    const byListing: Record<string, DealContingencyFacts> = {}
+    for (const r of (data ?? []) as unknown as DealContingencyFacts[]) {
+      const id = String(r.listing_id ?? "")
+      if (id && !byListing[id]) byListing[id] = r
+    }
+    return { byListing, error: null }
+  } catch (e) {
+    return { byListing: {}, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+export type ContingencyRemovalResult =
+  | { ok: true; removedAt: string | null; states: ContingencyState[]; label: UnderContractLabel }
+  | { ok: false; error: string }
+
+/**
+ * RECORD A CONTINGENCY REMOVAL — or undo one, with its reason (owner ruling 2026-12-26). The deal page's "Mark removed" / "Undo"
+ * (app/actions/transactions.ts recordDealContingencyRemoval, behind the deal desk gate). Rules:
+ *   · only a contingency the contract HAS (dealContingencyStates.inContract), only on a deal in escrow;
+ *   · the moment is the SERVER's clock (`now`), never the caller's;
+ *   · the write is pinned to the tenant AND compare-and-set on the column (remove: still NULL; undo: still set), and COUNTED —
+ *     a write that matched no row is said, never success (CLAUDE.md §3);
+ *   · evidence through withActionLedger (law 5): who, which contingency, before and after, the reason for an undo.
+ * Never throws.
+ */
+export async function recordContingencyRemoval(
+  svc: Svc,
+  input: { brokerageId: string; transactionId: string; actorUserId: string; kind: string; action: "remove" | "undo"; reason?: string | null; now?: Date },
+  deps: { ledger: typeof withActionLedger },
+): Promise<ContingencyRemovalResult> {
+  try {
+    const spec = STANDARD_CONTINGENCIES.find((c) => c.kind === input.kind)
+    if (!spec) return { ok: false, error: `Unknown contingency '${String(input.kind)}' — inspection, appraisal or financing.` }
+    if (input.action !== "remove" && input.action !== "undo") return { ok: false, error: "Record a removal, or undo one." }
+    if (!input.actorUserId) return { ok: false, error: "A contingency removal is recorded by a signed-in person." }
+    const reason = (input.reason ?? "").trim()
+    if (input.action === "undo" && reason.length < OVERRIDE_REASON_MIN_CHARS) {
+      return { ok: false, error: `Tell us why the removal is being undone (at least ${OVERRIDE_REASON_MIN_CHARS} characters).` }
+    }
+    const { data: row, error } = await svc.from("transactions").select(`id, status, updated_at, ${DEAL_CONTINGENCY_COLUMNS}`)
+      .eq("id", input.transactionId).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (error) return { ok: false, error: `the deal could not be read: ${error.message}` }
+    if (!row) return { ok: false, error: "Transaction not found in your brokerage" }
+    const facts = row as unknown as DealContingencyFacts
+    if (!isInEscrow(String(facts.status ?? ""))) return { ok: false, error: "This deal is not under contract, so no contingency removal is recorded on it." }
+    const now = (input.now ?? new Date()).toISOString()
+    const before = dealContingencyStates(facts, now.slice(0, 10)).find((s) => s.kind === spec.kind)!
+    if (input.action === "remove") {
+      if (!before.inContract) return { ok: false, error: `The contract has no ${spec.label.toLowerCase()} contingency on file (no days and no deadline), so there is nothing to remove.` }
+      if (before.removedAt) return { ok: false, error: `The ${spec.label.toLowerCase()} contingency is already recorded as removed.` }
+    } else if (!before.removedAt) return { ok: false, error: `The ${spec.label.toLowerCase()} contingency is not recorded as removed, so there is nothing to undo.` }
+    const after = input.action === "remove" ? now : null
+    type W = { ok: true } | { ok: false; error: string }
+    const w = await deps.ledger<W>(
+      {
+        brokerageId: input.brokerageId, action: "transaction.contingency_removal.record",
+        actor: { type: "user", userId: input.actorUserId },
+        subject: { type: "transaction", id: input.transactionId }, reasonCode: "HUMAN_REQUESTED",
+        reasonDetail: `${spec.kind} ${input.action}${reason ? `: ${reason}` : ""}`.slice(0, 500),
+        idempotencyKey: `contingency_removal:${input.transactionId}:${spec.kind}:${input.action}:${String(facts.updated_at ?? "v0")}`,
+        riskClass: "LEGAL", systemSource: "contingency-removal",
+        detail: { kind: spec.kind, action: input.action, column: spec.removedAt, before: before.removedAt, after, reason: reason || null, deadline: before.deadline, deadline_passed: before.deadlinePassed },
+      },
+      async () => {
+        let q = svc.from("transactions").update({ [spec.removedAt]: after, updated_at: now })
+          .eq("id", input.transactionId).eq("brokerage_id", input.brokerageId)
+        q = input.action === "remove" ? q.is(spec.removedAt, null) : q.not(spec.removedAt, "is", null)
+        const { data: moved, error: wErr } = await q.select("id")
+        if (wErr) return { ok: false, error: wErr.message }
+        if ((moved?.length ?? 0) !== 1) return { ok: false, error: "the deal did not change — someone else changed this contingency first, or the deal is not in your brokerage" }
+        return { ok: true }
+      },
+      {
+        settle: (x) => (x.ok ? { status: "executed", outcome: `contingency_${input.action}:${spec.kind}` } : { status: "failed", outcome: "not_changed", error: x.error }),
+        replay: (claim) => ({ ok: false, error: claim.kind === "refused" ? `not recorded, nothing changed (${claim.error})` : "this change was already recorded" }),
+      },
+      { client: svc as never },
+    )
+    if (!w.ok) return { ok: false, error: w.error }
+    const merged = { ...facts, [spec.removedAt]: after }
+    return { ok: true, removedAt: after, states: dealContingencyStates(merged, now.slice(0, 10)), label: underContractLabel(merged) }
+  } catch (e) {
+    return { ok: false, error: `threw: ${e instanceof Error ? e.message : String(e)}` }
+  }
 }

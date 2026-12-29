@@ -10,7 +10,7 @@
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
-import { classifyStaleWorkflowRun, WORKFLOW_RUN_STALE_HOURS } from "./stale-run-policy"
+import { classifyStaleWorkflowRun, WORKFLOW_RUN_STALE_HOURS } from "@/lib/video/video-pipeline-reaper-policy" // wave 159 (159P): stale-run-policy.ts merged onto the one stale-run rule there
 
 type Svc = ReturnType<typeof createServiceClient>
 

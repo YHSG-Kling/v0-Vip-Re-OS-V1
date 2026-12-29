@@ -61,11 +61,45 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    // WAVE 157 (157R.2, D08 / W157-32): HELD SENDS PAST THEIR REVIEW WINDOW EXPIRE DURABLY — one terminal row each (who: the
+    // deterministic rule; when; why: the tenant's window and the hold's age), never a send. The expired hold stays in the approval
+    // queue until a person re-drafts or dismisses it (lib/providers/dispatch.ts expireAgedHeldSends). Tenants are those with a hold
+    // older than the shortest window a tenant may set; each tenant's own window then decides.
+    let heldExpired = 0, heldRemaining = 0
+    try {
+      const { HELD_SEND_EXPIRY_MIN_DAYS } = await import("@/lib/kernel/held-send-expiry")
+      const now = new Date()
+      // The tenants to sweep: every tenant holding a held send at least the shortest window old. Paged (keyset on id) — no cap.
+      const oldHolds: Array<{ brokerage_id: string | null }> = []
+      let holdErr: { message: string } | null = null
+      for (let after: string | null = null; ;) {
+        let q = supabase.from("agent_action_ledger").select("id, brokerage_id").eq("action", "comms.decision.wait")
+          .lte("created_at", new Date(now.getTime() - HELD_SEND_EXPIRY_MIN_DAYS * 86_400_000).toISOString())
+        if (after) q = q.gt("id", after)
+        const { data, error } = await q.order("id", { ascending: true }).limit(1000)
+        if (error) { holdErr = error; break }
+        const page = (data ?? []) as Array<{ id: string; brokerage_id: string | null }>
+        oldHolds.push(...page)
+        if (page.length < 1000) break
+        after = page[page.length - 1].id
+      }
+      if (holdErr) errors.push(`held-send expiry read refused: ${holdErr.message}`)
+      const { expireAgedHeldSends } = await import("@/lib/providers/dispatch")
+      for (const brokerageId of Array.from(new Set(((oldHolds ?? []) as Array<{ brokerage_id: string | null }>).map((r) => r.brokerage_id).filter((b): b is string => !!b)))) {
+        const r = await expireAgedHeldSends(supabase, { brokerageId, now, trigger: "approval-push cron" })
+        heldExpired += r.expired
+        heldRemaining += r.remaining // 157R.2 round 2: a run that hit its limit carries on next run — counted, never reported done
+        errors.push(...r.errors.map((e) => `${brokerageId}: ${e}`))
+      }
+    } catch (e: any) {
+      errors.push(`held-send expiry sweep: ${e?.message ?? String(e)}`)
+    }
+
     await recordCronSuccessAction({
-      context_id: contextId, records_processed: agentAlerts + managerEscalations,
-      metadata: { agentAlerts, managerEscalations, brokerages: brokerages.length, errors: errors.slice(0, 20) },
+      context_id: contextId, records_processed: agentAlerts + managerEscalations + heldExpired,
+      metadata: { agentAlerts, managerEscalations, heldExpired, heldExpiryRemaining: heldRemaining, brokerages: brokerages.length, errors: errors.slice(0, 20) },
     }).catch(() => {})
-    return NextResponse.json({ ok: true, agentAlerts, managerEscalations, brokerages: brokerages.length, errors: errors.length })
+    return NextResponse.json({ ok: true, agentAlerts, managerEscalations, heldExpired, heldExpiryRemaining: heldRemaining, brokerages: brokerages.length, errors: errors.length })
   } catch (e: any) {
     await recordCronFailureAction({ context_id: contextId, error: e, stage: "main-processing" }).catch(() => {})
     return NextResponse.json({ ok: false, error: e?.message ?? String(e), errors }, { status: 500 })

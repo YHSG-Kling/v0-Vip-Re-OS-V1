@@ -6,8 +6,14 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
-import { Calculator, Loader2, TrendingUp, AlertCircle } from "lucide-react"
+import { Calculator, Loader2, AlertCircle } from "lucide-react"
 import { generateSellerNetSheet } from "@/app/actions/ai-listing-presentation"
+import type { SellerNetOptions } from "@/lib/offers/net-sheet-calc"
+
+// WAVE 158 (lane 158F): this card prints the ONE calculator's typed result (lib/offers/net-sheet-calc.ts buildSellerNetOptions).
+// TOMBSTONE: it used to render a model-written sheet, default the state to "FL", send the listing's CITY as its county, pre-fill the
+// commission from the page and suggest "6" — every one an invented input. Now: the state is the listing's or nothing; the commission is
+// the executed agreement (read by the action) or an example the person types; a missing input prints "not provided", never $0.
 
 interface SellerNetSheetCardProps {
   offer: {
@@ -21,61 +27,51 @@ interface SellerNetSheetCardProps {
     agent_id: string | null
   }
   agentId: string
-  // Optional pre-filled values
+  /** A payoff figure already on file for this listing (dollars) — prefilled, editable. */
   mortgagePayoff?: number
+  /** Ignored since wave 158: a commission is never prefilled — the action reads the executed agreement itself. */
   commissionRate?: number
   county?: string
-}
-
-interface NetSheetResult {
-  estimatedProceeds: number
-  breakdown: {
-    salePrice: number
-    totalCommission: number
-    closingCosts: number
-    mortgagePayoff: number
-    transferTaxes: number
-    otherDeductions: number
-  }
-  explanation: string
-  comparisonNote?: string
 }
 
 export function SellerNetSheetCard({
   offer,
   listing,
   agentId,
-  mortgagePayoff: initialMortgage = 0,
-  commissionRate: initialCommission = 6,
+  mortgagePayoff: initialMortgage,
   county: initialCounty = "",
 }: SellerNetSheetCardProps) {
   const [isPending, startTransition] = useTransition()
-  const [result, setResult] = useState<NetSheetResult | null>(null)
+  const [result, setResult] = useState<SellerNetOptions | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const [showForm, setShowForm] = useState(false)
 
-  // Form state for required params
-  const [mortgagePayoff, setMortgagePayoff] = useState(initialMortgage.toString())
-  const [commissionRate, setCommissionRate] = useState(initialCommission.toString())
+  const [mortgagePayoff, setMortgagePayoff] = useState(initialMortgage != null && initialMortgage > 0 ? String(initialMortgage) : "")
+  const [commissionRate, setCommissionRate] = useState("")
   const [county, setCounty] = useState(initialCounty)
 
-  const state = listing.state ?? "FL"
-  const canGenerate = !!agentId && offer.offer_price > 0 && !!state
+  const state = listing.state ?? null
+  const canGenerate = offer.offer_price > 0
 
   function handleGenerate() {
     startTransition(async () => {
+      const payoff = mortgagePayoff.trim() === "" ? null : parseFloat(mortgagePayoff)
+      const pct = commissionRate.trim() === "" ? null : parseFloat(commissionRate)
       const res = await generateSellerNetSheet({
         agentId,
+        listingId: listing.id,
         salePrice: offer.offer_price,
-        mortgagePayoff: parseFloat(mortgagePayoff) || 0,
-        commissionRate: parseFloat(commissionRate) || 6,
+        mortgagePayoff: payoff != null && Number.isFinite(payoff) ? payoff : null,
+        commissionRate: pct != null && Number.isFinite(pct) ? pct : null,
         state,
-        county: county || undefined,
-        additionalCosts: [],
+        county: county.trim() || null,
       })
-
-      if (res.success && res.netSheet) {
-        setResult(res.netSheet as unknown as NetSheetResult)
+      if (res.success && "netSheet" in res && res.netSheet) {
+        setResult(res.netSheet as SellerNetOptions)
+        setError(null)
         setShowForm(false)
+      } else {
+        setError(("error" in res && res.error) || "The net sheet could not be prepared.")
       }
     })
   }
@@ -92,16 +88,14 @@ export function SellerNetSheetCard({
         <CardContent>
           <div className="p-3 bg-amber-50 rounded-lg flex items-start gap-2">
             <AlertCircle className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
-            <p className="text-xs text-amber-700">
-              Missing required data to calculate net sheet.
-              {!state && " State is required."}
-              {!agentId && " Agent ID is required."}
-            </p>
+            <p className="text-xs text-amber-700">This offer has no price yet, so there is nothing to calculate.</p>
           </div>
         </CardContent>
       </Card>
     )
   }
+
+  const option = result?.options[0] ?? null
 
   return (
     <Card>
@@ -111,9 +105,9 @@ export function SellerNetSheetCard({
             <Calculator className="h-4 w-4 text-indigo-600" />
             Seller Net Sheet
           </CardTitle>
-          {result && (
-            <Badge variant="outline" className="text-xs text-green-700 border-green-300">
-              Calculated
+          {option && (
+            <Badge variant="outline" className="text-xs">
+              {option.partial ? "Partial — inputs missing" : "All lines provided"}
             </Badge>
           )}
         </div>
@@ -122,7 +116,8 @@ export function SellerNetSheetCard({
         {!result && !showForm && (
           <div className="space-y-3">
             <p className="text-xs text-muted-foreground">
-              Calculate estimated proceeds for this ${offer.offer_price.toLocaleString()} offer.
+              Estimate what the seller keeps from this ${offer.offer_price.toLocaleString()} offer. Lines you have not provided stay marked
+              &ldquo;not provided&rdquo; — they are never counted as $0.
             </p>
             <Button size="sm" onClick={() => setShowForm(true)} className="w-full">
               <Calculator className="h-3.5 w-3.5 mr-1.5" />
@@ -135,43 +130,26 @@ export function SellerNetSheetCard({
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label className="text-xs">Mortgage Payoff</Label>
-                <Input
-                  type="number"
-                  placeholder="0"
-                  value={mortgagePayoff}
-                  onChange={(e) => setMortgagePayoff(e.target.value)}
-                  className="h-8 text-sm"
-                />
+                <Label className="text-xs">Mortgage payoff ($, from the payoff statement)</Label>
+                <Input type="number" placeholder="leave blank if not known" value={mortgagePayoff} onChange={(e) => setMortgagePayoff(e.target.value)} className="h-8 text-sm" />
               </div>
               <div>
-                <Label className="text-xs">Commission Rate (%)</Label>
-                <Input
-                  type="number"
-                  placeholder="6"
-                  value={commissionRate}
-                  onChange={(e) => setCommissionRate(e.target.value)}
-                  className="h-8 text-sm"
-                />
+                <Label className="text-xs">Example commission (%) — optional</Label>
+                <Input type="number" placeholder="only if you want an example" value={commissionRate} onChange={(e) => setCommissionRate(e.target.value)} className="h-8 text-sm" />
               </div>
             </div>
+            <p className="text-[11px] text-muted-foreground">
+              A signed listing agreement on this listing sets the commission. A figure you type here is shown only as your example, never as the agreed rate.
+            </p>
             <div>
               <Label className="text-xs">County (optional)</Label>
-              <Input
-                placeholder="e.g., Miami-Dade"
-                value={county}
-                onChange={(e) => setCounty(e.target.value)}
-                className="h-8 text-sm"
-              />
+              <Input placeholder="the property's county" value={county} onChange={(e) => setCounty(e.target.value)} className="h-8 text-sm" />
             </div>
+            {error && <p className="text-xs text-red-700">{error}</p>}
             <div className="flex gap-2">
               <Button size="sm" onClick={handleGenerate} disabled={isPending} className="flex-1">
-                {isPending ? (
-                  <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                ) : (
-                  <Calculator className="h-3.5 w-3.5 mr-1.5" />
-                )}
-                Generate Net Sheet
+                {isPending ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Calculator className="h-3.5 w-3.5 mr-1.5" />}
+                Prepare Net Sheet
               </Button>
               <Button size="sm" variant="outline" onClick={() => setShowForm(false)}>
                 Cancel
@@ -180,71 +158,44 @@ export function SellerNetSheetCard({
           </div>
         )}
 
-        {result && (
+        {result && option && (
           <div className="space-y-4">
-            {/* Estimated Proceeds */}
-            <div className="p-4 bg-green-50 rounded-lg">
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-xs text-green-700">Estimated Net Proceeds</span>
-                <TrendingUp className="h-4 w-4 text-green-600" />
-              </div>
-              <p className="text-2xl font-bold text-green-700">
-                ${result.estimatedProceeds.toLocaleString()}
-              </p>
+            <div className="p-4 bg-muted/40 rounded-lg">
+              <p className="text-xs text-muted-foreground">{option.proceedsLabel}</p>
+              <p className="text-2xl font-bold">${option.proceedsBeforeMissing.toLocaleString()}</p>
             </div>
 
-            {/* Breakdown */}
             <div className="space-y-2 text-xs">
               <div className="flex justify-between py-1 border-b">
-                <span className="text-muted-foreground">Sale Price</span>
-                <span className="font-medium">${result.breakdown.salePrice.toLocaleString()}</span>
+                <span className="text-muted-foreground">Offer price</span>
+                <span className="font-medium">${option.price.toLocaleString()}</span>
               </div>
-              <div className="flex justify-between py-1 border-b">
-                <span className="text-muted-foreground">Commission ({commissionRate}%)</span>
-                <span className="font-medium text-red-600">
-                  -${result.breakdown.totalCommission.toLocaleString()}
-                </span>
-              </div>
-              {result.breakdown.mortgagePayoff > 0 && (
-                <div className="flex justify-between py-1 border-b">
-                  <span className="text-muted-foreground">Mortgage Payoff</span>
-                  <span className="font-medium text-red-600">
-                    -${result.breakdown.mortgagePayoff.toLocaleString()}
+              {option.lines.map((l) => (
+                <div key={l.key} className="flex justify-between gap-3 py-1 border-b">
+                  <span className="text-muted-foreground" title={l.figure.status === "provided" ? l.figure.label : l.figure.ask}>
+                    {l.figure.status === "provided" ? l.figure.label : l.label}
+                  </span>
+                  <span className={l.figure.status === "provided" ? "font-medium text-red-600 shrink-0" : "text-muted-foreground shrink-0"}>
+                    {l.figure.status === "provided" ? `-$${l.figure.amount.toLocaleString()}` : "not provided"}
                   </span>
                 </div>
-              )}
-              <div className="flex justify-between py-1 border-b">
-                <span className="text-muted-foreground">Closing Costs</span>
-                <span className="font-medium text-red-600">
-                  -${result.breakdown.closingCosts.toLocaleString()}
-                </span>
-              </div>
-              {result.breakdown.transferTaxes > 0 && (
-                <div className="flex justify-between py-1 border-b">
-                  <span className="text-muted-foreground">Transfer Taxes ({state})</span>
-                  <span className="font-medium text-red-600">
-                    -${result.breakdown.transferTaxes.toLocaleString()}
-                  </span>
-                </div>
-              )}
+              ))}
             </div>
 
-            {/* AI Explanation */}
-            {result.explanation && (
-              <div className="p-3 bg-muted/40 rounded-lg">
-                <p className="text-xs text-muted-foreground">{result.explanation}</p>
-              </div>
+            {result.refusals.length > 0 && (
+              <ul className="text-xs text-amber-700 list-disc pl-4 space-y-1">
+                {result.refusals.map((r) => <li key={r}>{r}</li>)}
+              </ul>
             )}
+            <div className="p-3 bg-muted/40 rounded-lg space-y-1">
+              <p className="text-xs font-medium">Still needed</p>
+              <ul className="text-xs text-muted-foreground list-disc pl-4 space-y-1">
+                {result.requiredInputs.map((r) => <li key={r}>{r}</li>)}
+              </ul>
+              <p className="text-[11px] text-muted-foreground">{result.disclaimer}</p>
+            </div>
 
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setResult(null)
-                setShowForm(true)
-              }}
-              className="w-full text-xs"
-            >
+            <Button size="sm" variant="outline" onClick={() => { setResult(null); setShowForm(true) }} className="w-full text-xs">
               Recalculate with Different Values
             </Button>
           </div>

@@ -23,6 +23,22 @@ import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 type ActionResult<T> = ({ success: true } & T) | { success: false; error: string }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/**
+ * WAVE 159 (lane A2): mayAttestClosing's STAFF arm admits the whole roster on any deal of the tenant (a team lead on another
+ * team's deal, a broker on another office's). The roster is a role, not reach: a seat that passes ONLY by that arm (it is not an
+ * agent on the deal and not its coordinator) must also pass the ONE deal desk (lib/transactions/role-guard.ts decideDealDesk —
+ * office-aware), asked before any further service-client read. The refusal is the desk's own English.
+ * WAVE 159 (lane 159A1, CLAUDE.md §1): the rule itself moved to the closing question's root, where every door of that roster asks
+ * it — lib/commission/closing-verification.ts closingStaffReach (the same three steps, the desk's reason relayed). This keeps the
+ * name and the desk's English for this file's two doors and delegates; no second copy of the rule remains here.
+ */
+async function staffReachOnDeal(actor: { userId: string; brokerageId: string; userType: string; agentId: string | null }, transactionId: string, deal: { agentIds: Array<string | null | undefined>; coordinatorUserId: string | null }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { closingStaffReach } = await import("@/lib/commission/closing-verification")
+  const r = await closingStaffReach(actor, transactionId, deal)
+  return r.ok ? r : { ok: false, error: r.error.replace(/^forbidden: /, "") }
+}
+const NOT_ON_DEAL = "Only this deal's agent, its transaction coordinator or the brokerage's staff can open its closing record."
+
 export async function getNoCdaClosingProofAction(input: { transactionId: string }): Promise<ActionResult<{ proof: NoCdaClosingProof; attestation: { status: string | null; reason: string | null } }>> {
   if (!UUID.test(String(input?.transactionId ?? ""))) return { success: false, error: "invalid_transaction" }
   const s = await resolveSessionActor()
@@ -35,14 +51,16 @@ export async function getNoCdaClosingProofAction(input: { transactionId: string 
   if (tErr) return { success: false, error: `transaction_read_refused: ${tErr.message}` }
   if (!txn) return { success: false, error: "transaction_not_found" }
   const t = txn as Record<string, any>
-  let coordinatorUserId: string | null = null
-  if (t.coordinator_id) {
-    const { data: tc, error: tcErr } = await db.from("transaction_coordinators").select("user_id").eq("id", t.coordinator_id).eq("brokerage_id", brokerageId).maybeSingle()
-    if (tcErr) return { success: false, error: `coordinator_read_refused: ${tcErr.message}` }
-    coordinatorUserId = (tc as { user_id?: string | null } | null)?.user_id ?? null
-  }
+  // transactions.coordinator_id FKs transaction_coordinators.id; the PERSON is crossed through the ONE coordinator crossing
+  // (lib/auth/agent-work-oversight.ts — tenant-pinned, ACTIVE rows only: an inactive coordinator row is not the deal's coordinator).
+  const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
+  const coordinator = await resolveUserIdsForCoordinatorRecords(db, brokerageId, [t.coordinator_id])
+  if (!coordinator.ok) return { success: false, error: `coordinator_read_refused: ${coordinator.error}` }
+  const coordinatorUserId: string | null = t.coordinator_id ? coordinator.userIdByCoordinatorId.get(t.coordinator_id) ?? null : null
   const { mayAttestClosing, closingAttestationState } = await import("@/lib/commission/closing-verification")
-  if (!mayAttestClosing(s.actor, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })) return { success: false, error: "forbidden" }
+  if (!mayAttestClosing(s.actor, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })) return { success: false, error: NOT_ON_DEAL }
+  const reach = await staffReachOnDeal(s.actor, input.transactionId, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })
+  if (!reach.ok) return { success: false, error: reach.error }
 
   // the ONE switch
   const { data: brk, error: bErr } = await db.from("brokerages").select("offers_cda, non_cda_payout_default").eq("id", brokerageId).maybeSingle()
@@ -128,14 +146,16 @@ export async function getSettlementReconciliationAction(input: { transactionId: 
   if (tErr) return { success: false, error: `transaction_read_refused: ${tErr.message}` }
   if (!txn) return { success: false, error: "transaction_not_found" }
   const t = txn as Record<string, any>
-  let coordinatorUserId: string | null = null
-  if (t.coordinator_id) {
-    const { data: tc, error: tcErr } = await db.from("transaction_coordinators").select("user_id").eq("id", t.coordinator_id).eq("brokerage_id", brokerageId).maybeSingle()
-    if (tcErr) return { success: false, error: `coordinator_read_refused: ${tcErr.message}` }
-    coordinatorUserId = (tc as { user_id?: string | null } | null)?.user_id ?? null
-  }
+  // transactions.coordinator_id FKs transaction_coordinators.id; the PERSON is crossed through the ONE coordinator crossing
+  // (lib/auth/agent-work-oversight.ts — tenant-pinned, ACTIVE rows only: an inactive coordinator row is not the deal's coordinator).
+  const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
+  const coordinator = await resolveUserIdsForCoordinatorRecords(db, brokerageId, [t.coordinator_id])
+  if (!coordinator.ok) return { success: false, error: `coordinator_read_refused: ${coordinator.error}` }
+  const coordinatorUserId: string | null = t.coordinator_id ? coordinator.userIdByCoordinatorId.get(t.coordinator_id) ?? null : null
   const { mayAttestClosing } = await import("@/lib/commission/closing-verification")
-  if (!mayAttestClosing(s.actor, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })) return { success: false, error: "forbidden" }
+  if (!mayAttestClosing(s.actor, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })) return { success: false, error: NOT_ON_DEAL }
+  const reach = await staffReachOnDeal(s.actor, input.transactionId, { agentIds: [t.agent_id, t.buyer_agent_id, t.seller_agent_id], coordinatorUserId })
+  if (!reach.ok) return { success: false, error: reach.error }
 
   // which side this viewer sits on — staff (the TC, the tenant roster, compliance) see both and the commission lines
   const userType = String(s.actor.userType ?? "").toLowerCase()

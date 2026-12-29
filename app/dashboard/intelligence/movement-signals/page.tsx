@@ -23,5 +23,5 @@ export default async function MovementSignalsPage() {
     )
   }
   // WAVE 151 (151E, rows 28 / 29): the documented existing-contact doors and the "they told us a date" form ride the same read.
-  return <MovementSignalsClient records={result.records} sources={result.sources} freshnessNote={result.freshnessNote} verifications={result.verifications} verificationNote={result.verificationNote} verificationPolicy={result.verificationPolicy} changeDoors={result.changeDoors} deadlineKinds={result.deadlineKinds} />
+  return <MovementSignalsClient records={result.records} sources={result.sources} freshnessNote={result.freshnessNote} verifications={result.verifications} verificationNote={result.verificationNote} verificationPolicy={result.verificationPolicy} changeDoors={result.changeDoors} deadlineKinds={result.deadlineKinds} sourceRights={result.sourceRights} sourceRightsNote={result.sourceRightsNote} />
 }

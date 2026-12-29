@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { redirect } from "next/navigation"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { siteUrl } from "@/lib/platform/site-url"
 import { listAffiliatesAction } from "./actions"
 import { AffiliatesManager } from "./affiliates-manager"

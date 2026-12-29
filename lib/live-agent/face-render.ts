@@ -46,6 +46,8 @@ import {
   SIMLI_DEFAULT_MAX_IDLE_TIME_S,
 } from "@/lib/providers/simli/client"
 import { SIMLI_USD_PER_STREAMING_MINUTE } from "@/lib/video/realism-profile"
+import type { StartLiveAgentSessionParams, ProviderSessionCloser } from "@/lib/did/live-session-metering"
+import type { LogMediaUsageParams } from "@/lib/usage/log-media-usage"
 
 /** The two face-render providers this OS supports live. Structurally
  *  identical to lib/video/realism-profile.ts's StreamingFaceProvider (that
@@ -153,11 +155,20 @@ export async function resolveFaceRenderProvider(params: {
 }): Promise<FaceRenderProvider[]> {
   void params.agentId // reserved — see doc comment above
   const svc = createServiceClient()
-  const { data } = await svc
+  const { data, error } = await svc
     .from("brokerage_settings")
     .select("live_agent_face_provider_order")
     .eq("brokerage_id", params.brokerageId)
     .maybeSingle()
+  // Wave 159 (159X1): a REFUSED read is not "no row". Reading it as the default order
+  // (which admits every backup) would switch the Simli fail-over back on for a tenant
+  // that turned it off, whenever the settings read fails. Fail closed: the primary
+  // alone, so the door falls through to its existing text fail-over. A row that is
+  // genuinely absent still reads as the column DEFAULT (m627), as it always did.
+  if (error) {
+    console.error(`[face-render] provider order unreadable for this brokerage — backups withheld: ${error.message}`)
+    return [DEFAULT_FACE_PROVIDER_ORDER[0]]
+  }
   return normalizeProviderOrder(data?.live_agent_face_provider_order)
 }
 
@@ -193,13 +204,30 @@ export interface FaceRenderAdapter {
   isConfigured(): boolean
   estimateUsdPerMinute(): number
   startSession(params: FaceRenderSessionParams): Promise<FaceRenderSessionResult>
+  /** Z16 (wave 159 Dec 23, lane MD): END an open provider session when its likeness is withdrawn — the provider's own answer,
+   *  never a claimed close. ABSENT on every adapter today: no D-ID or Simli session-close call is verified for this repo, so the
+   *  withdrawal records `attempted: false` and the browser stops the player at its next status poll. Add it here, on the adapter,
+   *  once a provider page verifies the call — the withdrawal doors pick it up through providerSessionClosers() below. */
+  closeSession?: ProviderSessionCloser
+}
+
+/** Z16: the close seam the withdrawal doors hand lib/did/voice-consent.ts — one entry per face-render adapter that HAS a
+ *  verified close (none today). The D-ID side has no adapter object (TOMBSTONE above); a D-ID close lands as `did` here. */
+export function providerSessionClosers(adapters: Partial<Record<"did" | "simli", FaceRenderAdapter>> = { simli: simliFaceRenderAdapter }): Partial<Record<"did" | "simli", ProviderSessionCloser>> {
+  const out: Partial<Record<"did" | "simli", ProviderSessionCloser>> = {}
+  for (const p of ["did", "simli"] as const) {
+    const close = adapters[p]?.closeSession
+    if (close) out[p] = close
+  }
+  return out
 }
 
 export const simliFaceRenderAdapter: FaceRenderAdapter = {
   isConfigured: simliConfigured,
   estimateUsdPerMinute: () => SIMLI_USD_PER_STREAMING_MINUTE,
   async startSession(params): Promise<FaceRenderSessionResult> {
-    const face = await ensureSimliFaceForAgent(params.agentId)
+    // P1-1 (lane MD2): the face of the twin whose grant the door checked — never the agent's default in its place.
+    const face = await ensureSimliFaceForAgent(params.agentId, undefined, params.twinId ?? null)
     if (!face.ok) return { ok: false, provider: "simli", error: face.error }
     // A face enqueued on THIS call is still generating on Simli's side (async,
     // "can take a couple of hours" per docs.simli.com) — minting a session
@@ -207,6 +235,11 @@ export const simliFaceRenderAdapter: FaceRenderAdapter = {
     // same-brain text chat for this session; the cached id serves the next.
     if (face.created) {
       return { ok: false, provider: "simli", error: "Simli face enqueued for this agent; it is still generating — text chat for this session" }
+    }
+    // Wave 159 (159M): a CACHED face is minted on only when Simli says it is built — a face still building (or whose
+    // readiness could not be read) gives the browser a startup_error, so this session is text chat instead.
+    if (!face.ready) {
+      return { ok: false, provider: "simli", error: "Simli face for this agent is not built yet (or its readiness could not be read) — text chat for this session" }
     }
 
     const token = await mintSimliSessionToken({
@@ -223,6 +256,86 @@ export const simliFaceRenderAdapter: FaceRenderAdapter = {
       payload: { sessionToken: token.sessionToken, faceId: face.faceId },
     }
   },
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// THE FAIL-OVER DOOR (wave 159, lane 159M) — what BOTH session doors do once D-ID has failed, at EITHER of its two steps.
+//
+// WHY SIMLI NEVER CAME UP: the doors tried Simli only when ensureDIDAgent failed. ensureDIDAgent answers a returning agent
+// from the cached did_agent_id WITHOUT calling D-ID (lib/did/agents.ts — cache hit per twin / per agent), so in a D-ID
+// outage, or with the D-ID account out of credit, the step that fails is issueClientKey — and that branch returned 502
+// straight to text chat. Every agent who had ever had a live D-ID session could never reach the backup. The doors now
+// call this door from both D-ID failure branches.
+//
+// What it adds over the old inline branch, each a defect the old branch had:
+//   · the metering row is REQUIRED — the Simli turn relay and the TTS leg resolve everything off live_agent_sessions by
+//     id, so a face handed out with liveSessionId null was a face that could never answer; it is refused instead and the
+//     door falls to text chat;
+//   · the session is COUNTED on live_avatar_sessions (the per-tenant abuse hard-cap the D-ID leg already books) — a Simli
+//     session was uncounted, so a tenant at its cap kept opening backup sessions.
+// The metering writers are passed in by the doors (they already import them) so this module's import graph — which the
+// settings card reaches through lib/settings/brokerage-settings-columns.ts — does not grow.
+// ─────────────────────────────────────────────────────────────────────────
+
+export interface SimliFailoverInput {
+  providerOrder: readonly FaceRenderProvider[]
+  brokerageId: string
+  agentId: string
+  contactId: string | null
+  surface: "site" | "widget" | "portal"
+  twinId?: string | null
+  agentName: string
+  /** Which D-ID step failed — recorded on the session-count row. */
+  didFailedAt: "agent" | "client_key"
+  /** usage_events.feature — the SAME value the door's D-ID success path books. */
+  feature: "portal_widget" | "embed_widget"
+}
+
+export interface SimliFailoverDeps {
+  startLiveAgentSession: (p: StartLiveAgentSessionParams) => Promise<{ ok: true; id: string } | { ok: false; error: string }>
+  logMediaUsage: (p: LogMediaUsageParams) => Promise<void>
+  /**
+   * WAVE 159 Dec 23 round B (lane MD2, P0-2) — THE GRANT, ASKED AGAIN ONCE THE ROW EXISTS. A withdrawal that landed while the
+   * session was being minted ended every session it could SEE — and this one had no row yet, so its face stayed on screen. The
+   * door re-asks the grant after the row is written; a refusal (or a check that could not run) must END that row (the door's
+   * closure does, through lib/did/live-session-metering.ts terminateLiveAgentSession) and no token is handed out. Optional so a
+   * caller that cannot re-ask still gets the old behavior; both session doors pass it.
+   */
+  confirmAfterRow?: (liveSessionId: string) => Promise<{ ok: true } | { ok: false; error: string }>
+}
+
+export type SimliFailoverResult =
+  | { ok: true; sessionToken: string; faceId: string; liveSessionId: string }
+  | { ok: false; reason: "not_in_provider_order" | "not_configured" | "refused" | "metering_row_refused" | "withdrawn_during_mint"; error: string }
+
+export async function openSimliFailover(
+  adapter: FaceRenderAdapter,
+  input: SimliFailoverInput,
+  deps: SimliFailoverDeps,
+): Promise<SimliFailoverResult> {
+  if (!input.providerOrder.includes("simli")) return { ok: false, reason: "not_in_provider_order", error: "this brokerage has the lightweight live face turned off" }
+  if (!adapter.isConfigured()) return { ok: false, reason: "not_configured", error: "SIMLI_API_KEY is not configured" }
+  const started = await adapter.startSession({ agentId: input.agentId, twinId: input.twinId ?? null, agentName: input.agentName })
+  if (!started.ok) return { ok: false, reason: "refused", error: started.error }
+  const sessionToken = typeof started.payload.sessionToken === "string" ? started.payload.sessionToken : ""
+  const faceId = typeof started.payload.faceId === "string" ? started.payload.faceId : ""
+  if (!sessionToken || !faceId) return { ok: false, reason: "refused", error: "Simli returned no session token or face id" }
+  const row = await deps.startLiveAgentSession({
+    brokerageId: input.brokerageId, agentId: input.agentId, contactId: input.contactId, surface: input.surface, provider: "simli",
+    // Z16: whose face this session shows (the Simli face, the twin) — a withdrawal ends exactly these sessions.
+    likenessId: faceId, twinId: input.twinId ?? null,
+  }).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }))
+  if (!row.ok) return { ok: false, reason: "metering_row_refused", error: `the live session row was not opened (${row.error}) — a face with no session row cannot answer` }
+  if (deps.confirmAfterRow) {
+    const confirmed = await deps.confirmAfterRow(row.id).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }))
+    if (!confirmed.ok) return { ok: false, reason: "withdrawn_during_mint", error: confirmed.error }
+  }
+  await deps.logMediaUsage({
+    brokerageId: input.brokerageId, metric: "live_avatar_sessions", quantity: 1, agentId: input.agentId,
+    contactId: input.contactId, sessionRef: row.id, feature: input.feature,
+    metadata: { init_success: true, provider: "simli", fail_over_from: "did", did_failed_at: input.didFailedAt },
+  }).catch(() => {})
+  return { ok: true, sessionToken, faceId, liveSessionId: row.id }
 }
 
 // TOMBSTONE (wave 62 integration): a `FACE_RENDER_ADAPTERS` provider→adapter

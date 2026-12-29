@@ -25,6 +25,18 @@ type Conversation = {
   party?: "lead"
   lead_id?: string
   lead_name?: string
+  /** Wave 159 round Z (ZD3, P7): the thread's outcome (getConversations) — a chip here, the explanation in the thread header. */
+  outcome?: { status: string; label: string; explanation: string } | null
+}
+
+/** The outcome chip's tone — an exception (overdue / not checked) reads louder than a settled thread. */
+const OUTCOME_TONE: Record<string, string> = {
+  verified: "bg-emerald-100 text-emerald-700",
+  open: "bg-sky-100 text-sky-700",
+  overdue: "bg-red-100 text-red-700",
+  unknown: "bg-amber-100 text-amber-800",
+  untracked: "bg-muted text-muted-foreground",
+  withdrawn: "bg-muted text-muted-foreground",
 }
 
 interface ConversationListProps {
@@ -242,6 +254,11 @@ export default function ConversationList({
                   {badge && (
                     <span className={cn("text-[10px] px-1.5 py-0.5 rounded-full font-medium", badge.className)}>
                       {badge.label}
+                    </span>
+                  )}
+                  {convo.outcome && convo.outcome.status !== "no_inbound" && (
+                    <span title={convo.outcome.explanation} className={cn("text-[10px] px-1.5 py-0.5 rounded-full font-medium", OUTCOME_TONE[convo.outcome.status] ?? "bg-muted text-muted-foreground")}>
+                      {convo.outcome.label}
                     </span>
                   )}
                 </div>

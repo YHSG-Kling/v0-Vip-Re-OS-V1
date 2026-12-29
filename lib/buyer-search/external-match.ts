@@ -101,11 +101,13 @@ export async function runExternalMarketWatchForBuyer(
     return { external: 0, source: "none", reason: "idx_and_rentcast_excluded_by_setting" }
   }
 
-  const criteria = await loadBuyerCriteria(svc, contactId)
+  // Wave 159 (lane AL): pinned to THIS tenant — unpinned, a caller naming another brokerage read this buyer's criteria and re-stamped
+  // their match row (the upsert is on contact_id,property_id) with its own brokerage_id.
+  const criteria = await loadBuyerCriteria(svc, contactId, { brokerageId })
   if (!criteria) return { external: 0, source: "none", reason: "no criteria" }
 
   // saved_properties.user_id is NOT NULL — resolve the buyer's agent user.
-  const { data: c } = await svc.from("contacts").select("agent_id").eq("id", contactId).maybeSingle()
+  const { data: c } = await svc.from("contacts").select("agent_id").eq("id", contactId).eq("brokerage_id", brokerageId).maybeSingle()
   let userId: string | null = null
   const agentId = (c as { agent_id: string | null } | null)?.agent_id ?? null
   if (agentId) {

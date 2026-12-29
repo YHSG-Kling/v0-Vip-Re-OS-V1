@@ -103,7 +103,10 @@ export function LifetimeNpvPanel({ rows, agentUserId, brokerageId }: Props) {
     bronze:   rows.filter((r) => r.tier === "bronze").length,
     dormant:  rows.filter((r) => r.tier === "dormant").length,
   }
-  const totalNpvDollars = rows.reduce((s, r) => s + r.npvDollars, 0)
+  // Only rows with a figure are added; the rest are COUNTED and said (no commission history to price a referral) —
+  // a not-estimated row is never added as $0 and never as an assumed amount.
+  const totalNpvDollars = rows.reduce((s, r) => s + (r.npvDollars ?? 0), 0)
+  const notEstimatedCount = rows.filter((r) => r.npvDollars == null).length
   const dueCount = rows.filter((r) => {
     const d = daysFromIso(r.nextTouchpointDue)
     return d != null && d <= 7
@@ -125,6 +128,9 @@ export function LifetimeNpvPanel({ rows, agentUserId, brokerageId }: Props) {
         <div className="flex items-center justify-between mt-1">
           <p className="text-xs text-muted-foreground">
             5-year projected referral GCI · {rows.length} contact{rows.length === 1 ? "" : "s"} scored · <strong>{formatUsd(totalNpvDollars)}</strong> total NPV
+            {notEstimatedCount > 0 && (
+              <> · <span className="text-amber-700">{notEstimatedCount} not estimated — no commission recorded, so not in this total</span></>
+            )}
             {dueCount > 0 && (
               <> · <span className="text-amber-700">{dueCount} due this week</span></>
             )}
@@ -213,8 +219,10 @@ export function LifetimeNpvPanel({ rows, agentUserId, brokerageId }: Props) {
                       </div>
                     </div>
                     <div className="text-right flex flex-col items-end gap-0.5 shrink-0">
-                      <p className="text-sm font-bold tabular-nums">{formatUsd(r.npvDollars)}</p>
-                      <p className="text-[10px] text-muted-foreground">5-yr NPV</p>
+                      {r.npvDollars != null
+                        ? <p className="text-sm font-bold tabular-nums" title={r.npvWords}>{formatUsd(r.npvDollars)}</p>
+                        : <p className="text-[11px] text-amber-700 max-w-[140px] text-right">{r.npvWords}</p>}
+                      <p className="text-[10px] text-muted-foreground">5-yr NPV{r.npvDollars != null ? ` · ${r.npvNote}` : ""}</p>
                       {dueDays != null && (
                         <span className={cn(
                           "text-[10px] px-1.5 py-0.5 rounded-full whitespace-nowrap",

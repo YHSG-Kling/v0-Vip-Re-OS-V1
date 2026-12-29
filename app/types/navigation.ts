@@ -34,7 +34,8 @@ export interface BadgeCounts {
   active_deals: number
   vendor_pending_jobs: number
   lender_pipeline_count: number
-  title_open_orders: number
+  /** the title company's files that need its action (a title issue, or a pending deal) — app/title/components/os/title-operations-panel.tsx titleFileNeedsAction */
+  title_files_need_action: number
   [key: string]: number
 }
 

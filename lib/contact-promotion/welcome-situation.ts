@@ -215,7 +215,7 @@ export interface WelcomeSituationResult {
  * may subtract from this array.
  */
 export const FAIR_HOUSING_WRITING_FLOOR: readonly string[] = Object.freeze([
-  "Fair Housing is a constraint on what you WRITE, not a review afterwards. Never reference or imply race, colour, religion, national origin, sex, gender, sexual orientation, familial status, children, age, disability, or source of income — not about the recipient, not about anyone else, not about an area.",
+  "Fair Housing is a constraint on what you WRITE, not a review afterwards. Never reference or imply race, color, religion, national origin, sex, gender, sexual orientation, familial status, children, age, disability, or source of income — not about the recipient, not about anyone else, not about an area.",
   "Never describe who a place is 'for', 'perfect for', 'ideal for', or 'great for'. Describe the SERVICE you provide, never the kind of person who belongs somewhere.",
   "Do not use safety, crime, 'good'/'bad' area, church proximity, or school quality as a description of a place — those are the standard steering proxies and they are prohibited here even when the recipient raised them.",
 ])
@@ -376,7 +376,7 @@ export function buildWelcomeSituation(
     )
   }
 
-  // ── TIMELINE. Buckets only (§5). An unrecognised value produces NO fact. ───
+  // ── TIMELINE. Buckets only (§5). An unrecognized value produces NO fact. ───
   const timeline = clean(contact.timeline)
   if (timeline) {
     const phrase = TIMELINE_BUCKET_PHRASE[timeline]

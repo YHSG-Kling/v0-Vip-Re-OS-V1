@@ -136,7 +136,7 @@ export function MessageComposer({
             placeholder={placeholder}
             disabled={disabled || status === "sending"}
             className={cn(
-              "min-h-[44px] max-h-24 resize-none pr-12",
+              "min-h-touch max-h-24 resize-none pr-12",
               isOverLimit && "border-destructive focus-visible:ring-destructive"
             )}
             rows={1}

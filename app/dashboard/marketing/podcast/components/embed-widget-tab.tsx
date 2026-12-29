@@ -38,7 +38,7 @@ export function EmbedWidgetTab({ episodes, agentId }: Props) {
   const [episodeId, setEpisodeId] = useState<string>("")
   const [theme, setTheme] = useState<Theme>("light")
   const [width, setWidth] = useState<string>("100%")
-  const [origin, setOrigin] = useState("https://app.vipreos.com")
+  const [origin, setOrigin] = useState("") // the page's own origin, set on mount — never a retired domain
 
   useEffect(() => {
     if (typeof window !== "undefined") setOrigin(window.location.origin)

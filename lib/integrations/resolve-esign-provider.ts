@@ -119,8 +119,14 @@ export async function resolveESignProviderForActor(
   }
 
   // The DEFAULT with nothing connected: the platform's own DocuSign account carries the envelope
-  // (lane 89A). Only for the default — a tenant that SELECTED a vendor gets that vendor or a refusal.
-  if (isDefault && providerName === DEFAULT_ESIGN_PROVIDER && providerName === "docusign") {
+  // (lane 89A). A tenant that SELECTED a vendor and SENDS gets that vendor or a refusal. A SYNC of an
+  // envelope DocuSign already sent (ctx.provider — the webhook's retention, an addendum's status) reaches
+  // the platform's account too when the tenant holds no DocuSign credential: that is the account the
+  // envelope went out from. Without it, a completed platform-sent envelope kept nothing and answered 500
+  // to every Connect redelivery (wave 160 review). If the account does not hold the envelope, DocuSign
+  // refuses the sync and the refusal is reported.
+  const syncOfSentDocusign = ctx.provider?.toLowerCase() === "docusign"
+  if ((isDefault || syncOfSentDocusign) && providerName === DEFAULT_ESIGN_PROVIDER && providerName === "docusign") {
     const { resolvePlatformDocusignCredential } = await import("@/lib/esign/docusign-platform-account")
     const platform = await resolvePlatformDocusignCredential()
     if (platform.ok) {

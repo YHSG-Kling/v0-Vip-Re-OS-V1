@@ -1,19 +1,18 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
-import { readRoleGrants, selectVendorId } from '@/lib/auth/role-grants'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Clock, Calendar, Package, CheckCircle2 } from 'lucide-react'
 import Link from 'next/link'
-import { TitleCommandStrip } from '@/app/title/components/os/title-command-strip'; import { TitleOperationsPanel } from '@/app/title/components/os/title-operations-panel'
-import { ExternalPartnerCommandStrip } from '@/app/(external-portal)/components/os/external-partner-command-strip'
+import { TitleCommandStrip } from '@/app/title/components/os/title-command-strip'
+import { TitleOperationsPanel, titleFileBuckets, titleFileBucket, titleBanner, readTitleDesk, titleFileNeedsAction, titleNeededAction } from '@/app/title/components/os/title-operations-panel'
 import { ExternalActiveFilesPanel } from '@/app/(external-portal)/components/os/external-active-files-panel'
 import { ExternalDocStatusPanel } from '@/app/(external-portal)/components/os/external-doc-status-panel'
 import { ExternalBatchActionsPanel } from '@/app/(external-portal)/components/os/external-batch-actions-panel'
+import { SurfaceState } from '@/app/components/shared/role-gate-notice'
+import { resolveTitleVendorActor } from '@/lib/kernel/portal-auth'
 
 
-import { VENDOR_CATEGORY_TITLE } from "@/lib/kernel/vendor-categories"
 import {
   getTitleTransactionDetail,
   batchConfirmTitleMilestones,
@@ -23,90 +22,95 @@ import {
 
 export const dynamic = 'force-dynamic'
 
+/** "clear_to_close" → "Clear to close" — a status is read as words, never as its stored key. */
+const words = (v: string | null | undefined) => {
+  const s = String(v ?? '').replace(/_/g, ' ').trim()
+  return s ? s[0].toUpperCase() + s.slice(1) : 'Not recorded'
+}
+
 export default async function TitleDashboardPage() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  // Get title company/vendor ID for this user (canonical linkage via
-  // user_role_assignments). Not in the reported list but the identical shape:
-  // narrowing to the vendor-bearing grants still leaves several rows possible,
-  // because the table is UNIQUE on (user_id, role) and not on user_id.
-  const grantsResult = await readRoleGrants(supabase, user.id)
-  if (!grantsResult.ok) {
-    console.error('[title/dashboard] role grant read failed:', grantsResult.error)
+  // THE ONE GATE (CLAUDE.md §4 — a title company is a VENDOR CATEGORY on a vendor seat): lib/kernel/portal-auth.ts
+  // resolveTitleVendorActor reads the session's seats, keeps those whose category is title (lender-linkage
+  // isTitleVendorCategory — the canonical VENDOR_CATEGORY_TITLE), and READS a refused read. The page used to pick ONE
+  // vendor id out of the seat's grants (selectVendorId) and only then ask whether it was a title company, so a person
+  // holding a photographer seat and a title seat could be told they were not a title partner.
+  const gate = await resolveTitleVendorActor(supabase, null)
+  if (!gate.ok) {
+    if (gate.reason === 'unauthenticated') redirect('/login')
+    const refused = gate.reason === 'refused'
+    return (
+      <div className="p-4 sm:p-6 space-y-4">
+        <h1 className="text-2xl font-bold">Title dashboard</h1>
+        {refused ? (
+          <SurfaceState kind="unknown" title="Your title company account could not be read just now"
+            detail="Nothing is shown rather than an empty dashboard that would look like you have no files. Refresh in a moment."
+            next={{ label: 'Open title orders', href: '/title/orders' }} />
+        ) : (
+          <SurfaceState kind="empty" title="This login is not linked to a title company yet"
+            detail="A brokerage links your title company to your login when it invites you from its vendor directory. Accept that invitation to see your files here."
+            next={{ label: 'Contact support', href: '/support' }} />
+        )}
+      </div>
+    )
   }
-  const { vendorId: titleVendorId } = grantsResult.ok
-    ? selectVendorId(grantsResult.grants)
-    : { vendorId: null }
+  const actor = gate.actor
+  const titleCompanyId = actor.vendorId
+  const company = actor.companyName?.trim() || 'Your title company'
 
-  const { data: vendor } = titleVendorId
-    ? await supabase
-        .from('vendors')
-        .select('id, name, brokerage_id')
-        .eq('id', titleVendorId)
-        .eq('category', VENDOR_CATEGORY_TITLE)
-        .maybeSingle()
-    : { data: null }
+  // THE ONE SET every widget below is drawn from: the transactions this title vendor is ASSIGNED to in its own tenant
+  // (vendor_assignments — the rule requireTitleVendorActor holds for each file), each flagged when a title order on it
+  // stands at issue or exception. The tiles used to count an UNSCOPED `transactions` read — every deal row security let a
+  // vendor seat see ("16 Total Orders" for a company assigned none). The read is readTitleDesk
+  // (app/title/components/os/title-operations-panel.tsx — lifted out of this page by wave 159 round QZ lane TG), so the
+  // sidebar's "Title Orders" badge counts the SAME files this page lists. "No issue" is said only when the title-order read
+  // succeeded — the banner shows "could not be checked" otherwise.
+  const desk = await readTitleDesk(supabase, titleCompanyId, actor.brokerageId)
+  const filesError: string | null = desk.ok ? null : desk.error
+  const transactions: any[] = desk.ok ? desk.files : []
+  const issuesChecked = desk.ok ? desk.issuesChecked : true
+  const issueFiles = new Set<string>(desk.ok ? desk.files.filter((f) => f.hasTitleIssue).map((f) => f.id) : [])
+  if (filesError) console.error('[title/dashboard] assigned files unreadable:', filesError)
 
-  // This used to be `vendor?.id || user.id`. Those are different id spaces —
-  // every panel below passes this value as `vendor_id`, an FK to vendors(id),
-  // so an auth user id matched no rows at all. The page rendered a complete,
-  // entirely empty title dashboard and looked like a company with no work.
-  // No fallback: without a linked vendor there is nothing honest to show.
-  const titleCompanyId = vendor?.id ?? null
-
-  const { data: transactions } = await supabase
-    .from('transactions')
-    .select('id, property_address, status, close_date, client_name, transaction_type:deal_type')
-    .order('close_date', { ascending: true })
-    .limit(20)
-
-  // Shared with the stats grid below AND ExternalPartnerCommandStrip's
-  // pendingActions badge, so the two numbers can never drift apart.
-  const pendingOrders = (transactions || []).filter((t: any) => t.status === 'pending').length
-
-  const upcoming = (transactions || []).filter((t: any) => {
+  const facts = transactions.map((t: any) => ({ status: t.status as string, hasTitleIssue: issueFiles.has(t.id) }))
+  const buckets = titleFileBuckets(facts)
+  const openFiles = transactions.filter((t: any) => {
+    const b = titleFileBucket({ status: t.status, hasTitleIssue: issueFiles.has(t.id) })
+    return b !== 'closed' && b !== 'inactive'
+  })
+  const now = Date.now()
+  const upcoming = openFiles.filter((t: any) => {
     if (!t.close_date) return false
-    const closeDate = new Date(t.close_date)
-    const now = new Date()
-    const diff = (closeDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
+    const diff = (new Date(t.close_date).getTime() - now) / 86_400_000
     return diff >= 0 && diff <= 14
   })
+  // The alert names the files it is about (it said "these files" over one file and named none) — the addresses of the
+  // files in the SAME bucket the count came from.
+  const addressesIn = (bucket: string) => transactions
+    .filter((t: any) => titleFileBucket({ status: t.status, hasTitleIssue: issueFiles.has(t.id) }) === bucket)
+    .map((t: any) => String(t.property_address || 'Address not recorded yet'))
+  const banner = titleBanner(buckets, {
+    issuesChecked,
+    closingSoon: upcoming.length,
+    issueAddresses: addressesIn('issue'),
+    pendingAddresses: addressesIn('pending'),
+  })
 
-  // The doc-status and batch panels at the bottom of this page were mounted on
-  // hardcoded [] — they rendered forever-empty while getTitleTransactionDetail
-  // already returned this title company's documents and title-visible milestones.
-  // TOMBSTONE (wave 155, lane 155T3): the loader's identity rail used to be title_company_users (0 rows, no writer),
-  // so these panels could never fill. The title seat IS the vendor seat resolved above (TITLE IS A VENDOR CATEGORY,
-  // CLAUDE.md §4); its files are the transactions that title vendor is assigned to (vendor_assignments —
-  // lib/kernel/lender-linkage.ts titleVendorTransactionIds), and the loader re-gates each one through
-  // lib/kernel/portal-auth.ts requireTitleVendorActor(transactionId).
-  const { titleVendorTransactionIds } = await import('@/lib/kernel/lender-linkage')
-  const ownFiles = vendor?.brokerage_id
-    ? await titleVendorTransactionIds(supabase, vendor.id, vendor.brokerage_id as string)
-    : { ok: true as const, ids: [] as string[] }
-  if (!ownFiles.ok) console.error('[title/dashboard] assigned files unreadable:', ownFiles.error)
-  const titleUserRows = (ownFiles.ok ? ownFiles.ids : []).slice(0, 10).map((transaction_id) => ({ transaction_id }))
-
+  // The doc-status and batch panels read this title company's documents and title-visible milestones through
+  // getTitleTransactionDetail, which re-gates each file through portal-auth requireTitleVendorActor(transactionId).
+  const detailWindow = openFiles.slice(0, 10)
   const titleDetails = await Promise.all(
-    titleUserRows.map(async (row) => {
+    detailWindow.map(async (t: any) => {
       try {
-        return await getTitleTransactionDetail(row.transaction_id)
+        return await getTitleTransactionDetail(t.id)
       } catch {
-        // Throws when the title company is not assigned to that transaction (or the
-        // user has no brokerage). One unassigned deal contributes nothing instead of
-        // failing the whole dashboard.
         return null
       }
     })
   )
-
-  // Documents come back already aliased by the loader (file_name ← doc_label,
-  // file_url ← storage_url). Every row is a document that exists in storage, so
-  // 'uploaded' is the honest status — the loader does not select
-  // transaction_documents.status, and nothing models per-doc requiredness, so
-  // `required` stays false rather than inventing a checklist.
   const titleDocuments = titleDetails.flatMap((d, i) =>
     ((d?.documents || []) as any[]).map((doc) => ({
       id: doc.id,
@@ -116,15 +120,10 @@ export default async function TitleDashboardPage() {
       required: false,
       uploadedAt: doc.created_at,
       fileUrl: doc.file_url || undefined,
-      // Per-doc transaction, correlated by index (titleDetails preserves
-      // titleUserRows' order) — lets ExternalDocStatusPanel's upload default
-      // send the title company to the RIGHT deal's upload page.
-      transactionId: (titleUserRows || [])[i]?.transaction_id as string | undefined,
+      transactionId: detailWindow[i]?.id as string | undefined,
     }))
   )
-
-  // Batch items are the same loader's title-visible milestones. transaction_milestones
-  // has no "ready" state, so a milestone is either completed or still pending.
+  // transaction_milestones has no "ready" state, so a milestone is either completed or still pending.
   const titleBatchItems = titleDetails.flatMap((d) =>
     ((d?.milestones || []) as any[]).map((m) => ({
       id: m.id,
@@ -135,130 +134,107 @@ export default async function TitleDashboardPage() {
     }))
   )
 
-  if (!titleCompanyId) {
-    return (
-      <div className="p-6">
-        <h1 className="text-2xl font-bold mb-2">Title Dashboard</h1>
-        <Card>
-          <CardContent className="pt-6">
-            <p className="text-sm text-gray-700">
-              This account is not linked to a title company yet, so there are no
-              orders or files to show. A brokerage admin links a title company to
-              your login from the vendor directory.
-            </p>
-          </CardContent>
-        </Card>
-      </div>
-    )
-  }
-
   return (
-    <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Title Dashboard</h1>
-          <p className="text-gray-500 text-sm">Title orders and closing management</p>
+    <div className="p-4 sm:p-6 space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-bold">Title dashboard</h1>
+            <Badge variant="outline">{company}</Badge>
+          </div>
+          <p className="text-muted-foreground text-sm">The files you are assigned to, and what each one needs before closing.</p>
         </div>
-        <Link href="/title/orders"><Button size="sm" className="bg-blue-600 hover:bg-blue-700 text-white">View Orders</Button></Link>
+        {/* ONE link drawn as a button — a <button> inside an <a> is two controls for one action. */}
+        <Button asChild size="sm" className="self-start sm:self-auto"><Link href="/title/orders">View orders</Link></Button>
       </div>
 
-      {/* OS Command Strip */}
-      <TitleCommandStrip titleCompanyId={titleCompanyId} />
-      <ExternalPartnerCommandStrip
-        partnerType="title"
-        partnerId={titleCompanyId}
-        partnerName={vendor?.name ?? undefined}
-        pendingActions={pendingOrders}
-      />
+      {filesError ? (
+        <SurfaceState kind="unknown" title="Your files could not be read just now"
+          detail="This is not an empty desk — the files assigned to you did not load. Refresh in a moment."
+          next={{ label: 'Open title orders', href: '/title/orders' }} />
+      ) : transactions.length === 0 ? (
+        <SurfaceState kind="empty" title={`No files are assigned to ${company} yet`}
+          detail="When an agent adds your title company to a transaction, the file appears here with its closing date and documents."
+          next={{ label: 'Open title orders', href: '/title/orders' }} />
+      ) : (
+        <>
+          <TitleCommandStrip banner={banner} />
 
-      {/* OS Panel + Stats Grid */}
-      <div className="grid lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-1">
-          <TitleOperationsPanel titleCompanyId={titleCompanyId} />
-        </div>
-        <div className="lg:col-span-2">
-          <div className="grid grid-cols-2 gap-4">
-            {[
-              { label: 'Total Orders', value: transactions?.length || 0, icon: Package, color: 'text-blue-600' },
-              { label: 'Closing This Week', value: upcoming.length, icon: Calendar, color: 'text-orange-700' },
-              { label: 'Pending', value: pendingOrders, icon: Clock, color: 'text-yellow-700' },
-              { label: 'Completed', value: (transactions || []).filter((t: any) => t.status === 'closed').length, icon: CheckCircle2, color: 'text-green-700' },
-            ].map((stat) => (
-              <Card key={stat.label}>
-                <CardContent className="p-4 flex items-center gap-3">
-                  <stat.icon className={`w-8 h-8 ${stat.color}`} />
-                  <div>
-                    <p className="text-2xl font-bold">{stat.value}</p>
-                    <p className="text-xs text-gray-500">{stat.label}</p>
+          {/* TOMBSTONE (wave 159 round QZ, lane SF): four stat tiles — Files assigned / Open / Pending / Closed — stood beside
+              the Operations overview and printed four of its rows again. Survivor: TitleOperationsPanel
+              (app/title/components/os/title-operations-panel.tsx), which states "N files assigned to you · N open" and every
+              bucket. Its neighbour is now the per-file list the counts are about. */}
+          <div className="grid lg:grid-cols-3 gap-6">
+            <div className="min-w-0 lg:col-span-1">
+              <TitleOperationsPanel buckets={buckets} closingSoon={upcoming.length} />
+            </div>
+            {/* Active Files lists the OPEN files as rows (address, closing date, status) — it held only the 14-day
+                closings before, so "Active Files (0)" sat beside a pending file. */}
+            <div className="min-w-0 lg:col-span-2">
+              <ExternalActiveFilesPanel partnerType="title" partnerId={titleCompanyId} files={openFiles.map((t: any) => ({
+                id: t.id,
+                transactionId: t.id,
+                propertyAddress: t.property_address || 'Address not recorded yet',
+                clientName: t.client_name,
+                status: issueFiles.has(t.id) ? 'attention_needed' : t.status,
+                closeDate: t.close_date,
+                // WHAT each file needs, from the one rule the "N need action" count and the sidebar badge ask
+                // (titleNeededAction) — the tag read "Action" with no reason.
+                urgency: titleFileNeedsAction({ status: t.status, hasTitleIssue: issueFiles.has(t.id) }) ? 'high' : 'medium',
+                actionRequired: titleFileNeedsAction({ status: t.status, hasTitleIssue: issueFiles.has(t.id) }),
+                actionLabel: titleNeededAction({ status: t.status, hasTitleIssue: issueFiles.has(t.id) }) ?? undefined,
+              }))} />
+            </div>
+          </div>
+
+          {/* Two columns only when there IS a second card: with no closing in 14 days the documents card left the right
+              half of its row blank at 1440 (wave 159 round QZ, lane TG). */}
+          <div className={upcoming.length > 0 ? 'grid lg:grid-cols-2 gap-6' : 'grid gap-6'}>
+            {upcoming.length > 0 && (
+              <Card className="min-w-0">
+                <CardHeader><CardTitle className="text-base">Closings in the next 14 days</CardTitle></CardHeader>
+                <CardContent>
+                  <div className="space-y-2">
+                    {upcoming.map((t: any) => (
+                      <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 p-2 bg-orange-50 rounded-lg border border-orange-100">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium break-words">{t.property_address || 'Address not recorded yet'}</p>
+                          {t.client_name && <p className="text-xs text-muted-foreground">{t.client_name}</p>}
+                        </div>
+                        <div className="text-right">
+                          <p className="text-xs font-semibold text-orange-700">{new Date(t.close_date).toLocaleDateString('en-US')}</p>
+                          <Badge variant="outline" className="text-xs">{words(t.status)}</Badge>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </CardContent>
               </Card>
-            ))}
+            )}
+            <ExternalDocStatusPanel partnerType="title" partnerId={titleCompanyId} documents={titleDocuments} />
           </div>
-        </div>
-      </div>
 
-      <Card>
-        <CardHeader><CardTitle className="text-base">Upcoming Closings (Next 14 Days)</CardTitle></CardHeader>
-        <CardContent>
-          {upcoming.length === 0 ? (
-            <p className="text-sm text-gray-500 text-center py-4">No closings in the next 14 days</p>
-          ) : (
-            <div className="space-y-2">
-              {upcoming.map((t: any) => (
-                <div key={t.id} className="flex items-center justify-between p-2 bg-orange-50 rounded-lg border border-orange-100">
-                  <div>
-                    <p className="text-sm font-medium">{t.property_address}</p>
-                    <p className="text-xs text-gray-500">{t.client_name}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-xs font-semibold text-orange-700">{new Date(t.close_date).toLocaleDateString()}</p>
-                    <Badge variant="outline" className="text-xs">{t.status}</Badge>
-                  </div>
-                </div>
-              ))}
-            </div>
+          {/* Shown when a milestone is waiting to be processed. With none, the card said "Nothing to process" beside
+              "2 need action" (wave 159 round QZ, lane TG) — the files that need action are listed, with what each needs,
+              in Active Files above. */}
+          {titleBatchItems.some((i) => i.status !== 'completed') && (
+            <ExternalBatchActionsPanel
+              partnerType="title"
+              items={titleBatchItems}
+              onBatchConfirm={batchConfirmTitleMilestones}
+              onBatchSend={batchSendTitleMilestonesToSettlement}
+              onBatchUpdate={batchUpdateTitleMilestoneStatus}
+            />
           )}
-        </CardContent>
-      </Card>
+        </>
+      )}
 
-      {/* External Partner OS Panels */}
-      <div className="grid lg:grid-cols-2 gap-6">
-        <ExternalActiveFilesPanel partnerType="title" partnerId={titleCompanyId} files={upcoming.map((t: any) => ({
-          id: t.id,
-          transactionId: t.id,
-          propertyAddress: t.property_address,
-          clientName: t.client_name,
-          status: t.status,
-          closeDate: t.close_date,
-          urgency: 'high',
-          actionRequired: t.status === 'pending',
-        }))} />
-        <ExternalDocStatusPanel partnerType="title" partnerId={titleCompanyId} documents={titleDocuments} />
-      </div>
-
-      <ExternalBatchActionsPanel
-        partnerType="title"
-        items={titleBatchItems}
-        onBatchConfirm={batchConfirmTitleMilestones}
-        onBatchSend={batchSendTitleMilestonesToSettlement}
-        onBatchUpdate={batchUpdateTitleMilestoneStatus}
-      />
-
-      <div className="grid grid-cols-3 gap-3">
-        {[
-          { label: 'Title Orders', href: '/title/orders' },
-          { label: 'Order Status', href: '/title/status' },
-          { label: 'Documents', href: '/title/documents' },
-          { label: 'Closing Schedule', href: '/title/closing' },
-          { label: 'Client Portal', href: '/portal/title' },
-          { label: 'Settings', href: '/title/settings' },
-        ].map((a) => (
-          <Link key={a.href} href={a.href}>
-            <Button variant="outline" size="sm" className="w-full">{a.label}</Button>
-          </Link>
-        ))}
-      </div>
+      {/* TOMBSTONE (wave 159 round QZ, lane TG): a grid of six link buttons sat here — Title orders, Order status, Documents,
+          Closing schedule, Title & escrow portal, Settings. Five repeated the title sidebar item for item; survivor: the
+          title nav in app/config/navigation-config.ts (Title Orders, Order Status, Title Documents, Closing Schedule,
+          Settings) and "View orders" in this page's header. The sixth, /portal/title, is the company's own "Title & Escrow
+          Portal" — a second dashboard offered from this one; it stays reachable from the title menu (app/title/menu/page.tsx)
+          and the route is untouched. */}
     </div>
   )
 }

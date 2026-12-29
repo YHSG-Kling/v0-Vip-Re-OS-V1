@@ -170,7 +170,8 @@ export function HotLeadCard({
               </>
             )}
           </Button>
-          <Link href="/leads">
+          {/* WAVE 159 QZ09 (lane QM1): the row is a CONTACT, so it opens that contact — the lead desk (/leads) refuses an agent. */}
+          <Link href={`/crm/contacts/${lead.contacts.id}`} aria-label={`Open ${lead.contacts.first_name} ${lead.contacts.last_name}'s contact record`}>
             <Button size="sm" variant="ghost">
               <ExternalLink className="h-4 w-4" />
             </Button>

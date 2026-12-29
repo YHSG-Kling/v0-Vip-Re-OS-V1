@@ -633,7 +633,7 @@ function assertVibeRefusalIsHonest(): boolean {
   const sig = /export\s+async\s+function\s+isVibeConfigured\s*\(([^)]*)\)\s*:\s*Promise<([^>]*)>/.exec(src)
   const stillBoolean = sig !== null && /^\s*boolean\s*$/.test(sig[2])
   const cfgBody = (() => { const r = regionOf(src, "isVibeConfigured"); return r === null ? "" : bodyAfterParams(r) })()
-  const cfgUsesResult = /resolveConnectionResult\s*\(/.test(cfgBody) && /status\s*===\s*"connected"/.test(cfgBody)
+  const cfgUsesResult = /resolveConnectionResult\s*\(/.test(cfgBody) && /status\s*===\s*CREDENTIAL_FOUND\b/.test(cfgBody)
 
   // The dispatcher: consumes `unreadable` OUTSIDE any catch — a distinction that
   // only exists inside `catch` is the dead-branch defect verbatim, since
@@ -908,10 +908,10 @@ function main(): void {
       "the legacy wrapper learning to THROW on unreadable",
       {
         file: F.resolver,
-        find: `  return result.status === "connected" ? result.connection : null`,
+        find: `  return result.status === CREDENTIAL_FOUND ? result.connection : null`,
         replace:
           `  if (result.status === "unreadable") throw new Error(result.detail)\n` +
-          `  return result.status === "connected" ? result.connection : null`,
+          `  return result.status === CREDENTIAL_FOUND ? result.connection : null`,
       },
       assertLegacyWrapperShapeUnchanged,
     )
@@ -1012,11 +1012,11 @@ function main(): void {
       "the `resolveConnection` projection learning to THROW on unreadable",
       {
         file: F.manager,
-        find: `  const result = await resolveConnectionResult(input)\n  return result.status === "connected" ? result.connection : null`,
+        find: `  const result = await resolveConnectionResult(input)\n  return result.status === CREDENTIAL_FOUND ? result.connection : null`,
         replace:
           `  const result = await resolveConnectionResult(input)\n` +
           `  if (result.status === "unreadable") throw new Error(result.detail)\n` +
-          `  return result.status === "connected" ? result.connection : null`,
+          `  return result.status === CREDENTIAL_FOUND ? result.connection : null`,
       },
       assertManagerProjectionShapeUnchanged,
     )
@@ -1063,10 +1063,10 @@ function main(): void {
       "`.catch(() => null)` restored in vibe.ts (a null meaning two different facts)",
       {
         file: F.vibe,
-        find: `  const resolved = await resolveConnectionResult({ brokerageId, provider: VIBE_PROVIDER })\n  return resolved.status === "connected"`,
+        find: `  const resolved = await resolveConnectionResult({ brokerageId, provider: VIBE_PROVIDER })\n  return resolved.status === CREDENTIAL_FOUND`,
         replace:
           `  const resolved = await resolveConnectionResult({ brokerageId, provider: VIBE_PROVIDER }).catch(() => null)\n` +
-          `  return resolved?.status === "connected"`,
+          `  return resolved?.status === CREDENTIAL_FOUND`,
       },
       assertVibeRefusalIsHonest,
     )

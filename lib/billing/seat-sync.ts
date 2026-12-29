@@ -49,7 +49,7 @@ export async function reconcileSubscriptionsFromStripe(svc: any, deps: SeatSyncD
   const { data: tiers, error: tiersErr } = await svc
     .from("subscription_tiers")
     .select("id, tier_name, stripe_price_id, stripe_seat_price_id, seat_package_size")
-  if (tiersErr) { out.errors.push({ subscriptionId: "*", error: `catalogue read refused: ${tiersErr.message}` }); return out }
+  if (tiersErr) { out.errors.push({ subscriptionId: "*", error: `catalog read refused: ${tiersErr.message}` }); return out }
   const links = (tiers ?? []) as TierSeatLink[]
 
   const { data: rows, error: rowsErr } = await svc

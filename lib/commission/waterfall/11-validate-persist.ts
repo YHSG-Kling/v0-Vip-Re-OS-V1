@@ -365,6 +365,8 @@ export async function validateAndPersist(
       // WAVE 144 (lane 144D): an OUTSIDE referral payee (m850). Named only on the row that has one, so a deal without an
       // outside partner never names the column (pre-m850 a PGRST204 would refuse the WHOLE insert — CLAUDE.md §3).
       ...(dist.referral_partner_id ? { referral_partner_id: dist.referral_partner_id } : {}),
+      // WAVE 157 (lane 157F, m1120): the team share vs a member's own split — named only on the rows that carry it.
+      ...(dist.team_line_role ? { team_line_role: dist.team_line_role } : {}),
       team_id: dist.team_id,
       calculation_type: dist.calculation_type,
       calculation_value: dist.calculation_value,
@@ -408,10 +410,19 @@ export async function validateAndPersist(
     }
   ]
 
-  const { data: insertedDistributions, error: distributionsError } = await supabase
+  let { data: insertedDistributions, error: distributionsError } = await supabase
     .from('commission_distributions')
     .insert(distributionRows)
     .select('id, distribution_type, agent_id')
+  // WAVE 157 (lane 157F): before m1120 adds team_line_role, PostgREST refuses the WHOLE insert (PGRST204 / 42703). Retry the same
+  // rows without that one column — the calculation is never refused for a label; the settlement graph then falls back (said).
+  if (distributionsError && /team_line_role/.test(distributionsError.message ?? '')) {
+    const withoutRole = distributionRows.map((r) => { const { team_line_role: _omit, ...rest } = r as Record<string, unknown>; return rest })
+    ;({ data: insertedDistributions, error: distributionsError } = await supabase
+      .from('commission_distributions')
+      .insert(withoutRole)
+      .select('id, distribution_type, agent_id'))
+  }
 
   if (distributionsError) {
     await releaseCapClaim(supabase, capClaim)
@@ -776,6 +787,9 @@ async function recordCalculationEvidence(
     // when no executed client agreement states one (lib/commission/waterfall/01-resolve-rate.ts)
     gross_rate: c.grossRateEvidence ?? null,
     team_agreement: c.teamAgreement ?? null,
+    // WAVE 159 Dec 23 (lane MN — QZ12): the team the deal belongs to and where that came from. A recalculation reads THIS back
+    // (lib/commission/waterfall/08-team-split.ts resolveTeamOfRecord) — an explicit null team_id means "no team on this deal".
+    team_of_record: c.teamOfRecord ? { team_id: c.teamOfRecord.teamId, source: c.teamOfRecord.source, findings: c.teamOfRecord.findings } : null,
     applied: { agent_split_percent: c.agentSplitPercent, gross_rate_decimal: c.grossRateDecimal, resolved_from: c.resolvedFrom },
     referral: { link: c.referralLink ?? null, deduction_cents: c.referralDeductionCents ?? 0, findings: c.referralFindings ?? [] },
     revenue_share_skipped: c.revenueShareSkipped ?? null,

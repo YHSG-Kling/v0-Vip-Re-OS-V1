@@ -21,7 +21,7 @@
 //      pipeline. THE ONLY LIVE DOOR. It emits RAW_RECORD_PROMOTED, so the kernel
 //      event bus covers it (lib/kernel/event-reactor.ts, D-septies) exactly as
 //      CONTACT_CREATED covers the contact side.
-//   2. lib/kernel/crm.ts:431  createLeadOnlyRecordForAcquisitionSource — emits
+//   2. lib/kernel/crm.ts:556  createLeadOnlyRecordForAcquisitionSource — emits
 //      nothing. Hooked DIRECTLY.
 //   3. lib/lead-promotion/lead-promoter.ts:82  promoteRawRecordToLead — emits
 //      nothing. Hooked DIRECTLY.
@@ -69,10 +69,11 @@
 // into a module a plain-tsx guard reaches crashes the guard at load.
 
 import "server-only"
+import { isLeadRejected, LEAD_REJECTED_REFUSAL } from "@/app/types/lead-management"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { createServiceClient } from "@/lib/supabase/service"
 import { isLeadInLiveDeal } from "./deal-suppression"
-import { hasUsableIdentifier } from "./identifier-guard"
+import { hasUsableIdentifier, readEnrichmentPurchaseHistory, enrichmentRepurchaseRefusal } from "./identifier-guard"
 import { leadEnrichmentIsFresh, leadHasEnrichmentEvidence } from "./lead-freshness"
 // Wave 142 (lane 142D): the inline drain dispatch — pure, the drain itself is imported lazily inside it.
 import { dispatchInlineEnrichmentDrain, type InlineEnrichmentDrain, type InlineDrainDispatch } from "./inline-drain"
@@ -116,6 +117,7 @@ export const LEAD_NET_PER_BROKERAGE = 25
 
 export type LeadQueueRefusal =
   | "already_queued"
+  | "already_enriched"
   | "recently_enriched"
   | "live_deal"
   | "not_found"
@@ -170,6 +172,9 @@ export async function queueLeadEnrichment(params: {
    *  path actually performs. */
   enrichmentType?: string
   freshnessDays?: number
+  /** WAVE 159 (R-06): the users.id of the seat that asked, for `manual_request` ONLY. Without it a manual request is
+   *  treated as automatic and may not re-buy a subject already purchased. The session door gates and ledgers it. */
+  requestedByUserId?: string | null
   supabase?: SupabaseClient<any, any, any>
   /** Wave 142 (lane 142D): the INLINE drain seam — see lib/enrichment/inline-drain.ts (omitted = app-runtime default; false = cron only). */
   inlineDrain?: InlineEnrichmentDrain | false
@@ -189,7 +194,7 @@ export async function queueLeadEnrichment(params: {
 
     const { data: lead, error: readError } = await supabase
       .from("leads")
-      .select("id, first_name, last_name, email, phone, last_enriched_at, enrichment_profile")
+      .select("id, status, first_name, last_name, email, phone, last_enriched_at, enrichment_profile")
       .eq("id", leadId)
       .eq("brokerage_id", brokerageId)
       .maybeSingle()
@@ -198,6 +203,8 @@ export async function queueLeadEnrichment(params: {
     // arrive in the same shape and only one of them is a reason to give up quietly.
     if (readError) return { queued: false, reason: "error", error: readError.message }
     if (!lead) return { queued: false, reason: "not_found" }
+    // A rejected lead is closed: nothing is bought about it (wave 159 QZ pass 11, lane YK).
+    if (isLeadRejected((lead as { status?: string | null }).status)) return { queued: false, reason: "error", error: LEAD_REJECTED_REFUSAL }
 
     // Refuse at the QUEUE, not just at the drain. A stub with no identifier would
     // otherwise sit pending, be picked up by every drain, and be failed by the
@@ -219,19 +226,18 @@ export async function queueLeadEnrichment(params: {
       return { queued: false, reason: "live_deal", error: verdict.error }
     }
 
-    const { data: existing, error: existingError } = await supabase
-      .from("lead_enrichment_queue")
-      .select("id")
-      .eq("brokerage_id", brokerageId)
-      .eq("lead_id", leadId)
-      .in("status", ["pending", "processing"])
-      .limit(1)
-      .maybeSingle()
-
-    // A refused read must not be mistaken for "nothing pending" — that inversion
-    // is what turns an idempotency guard into a double-charge.
-    if (existingError) return { queued: false, reason: "error", error: existingError.message }
-    if (existing?.id) return { queued: false, reason: "already_queued" }
+    // WAVE 159 (lane 159T, R-06) — ONE history read answers both "already in flight" and "already BOUGHT", on
+    // COST evidence (identifier-guard.ts readEnrichmentPurchaseHistory / enrichmentRepurchaseRefusal). It replaces
+    // the pending/processing probe and the `status = 'completed'` probe, which let a CHARGED no-match (left
+    // `pending`/`failed` by the drain) be re-bought by a replay or by the net. A refused read must not be mistaken
+    // for "nothing bought" — it fails CLOSED.
+    const history = await readEnrichmentPurchaseHistory(supabase, {
+      brokerageId, column: "lead_id", subjectId: leadId, enrichmentType: params.enrichmentType ?? "skip_trace",
+    })
+    const refusal = enrichmentRepurchaseRefusal(history, {
+      triggerType: params.triggerType, requestedByUserId: params.requestedByUserId,
+    })
+    if (refusal) return { queued: false, reason: refusal.reason, error: refusal.error }
 
     // ── BACKLOG CAP ────────────────────────────────────────────────────────────
     // Counted over `lead_id`-bearing rows only, so a lead surge cannot be masked

@@ -18,7 +18,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { getClosingDates, recordClosingDateChange } from "@/app/actions/transactions"
+import { getClosingDates, recordClosingDateChange, getDealContingencies, recordDealContingencyRemoval } from "@/app/actions/transactions"
+import type { ContingencyState, UnderContractLabel } from "@/lib/transactions/contingency-deadlines"
 import { CLOSING_DATE_TERMS, CLOSING_DATE_TERMS_LABELS, CLOSING_DATE_CHANGE_KINDS, type ClosingDates, type ClosingDateChangeAssessment, type ClosingDateChangeKind } from "@/lib/transactions/closing-dates"
 import { OVERRIDE_REASON_MIN_CHARS } from "@/lib/kernel/status-override"
 
@@ -120,6 +121,79 @@ export function ClosingDatesPanel({ transactionId }: { transactionId: string }) 
           {error && <p className="text-xs text-red-700">{error}</p>}
           <Button size="sm" onClick={submit} disabled={pending || !ready}>{pending ? "Recording…" : "Record"}</Button>
         </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THE CONTRACT'S CONTINGENCIES ON THE DEAL (wave 159 round QZ, lane YI — owner ruling 2026-12-26). Each standard contingency the
+// contract HAS (its days or deadline on file; financing: not a cash deal) gets "Mark removed"; a recorded removal gets "Undo",
+// with a required reason. The one door is recordDealContingencyRemoval (the deal desk gate; the server's clock; counted; ledgered).
+// A deadline that passed with no removal stays OPEN — removal is a signed act — and says so. The line under the list is the
+// label the listing reads on the public page, the seller's portal and the agent's board (underContractLabel).
+
+type ContingencyView = { states: ContingencyState[]; label: UnderContractLabel; live: boolean }
+
+/** `initial` renders a state already read (the panel otherwise reads its own on mount). */
+export function ContingenciesPanel({ transactionId, initial }: { transactionId: string; initial?: ContingencyView }) {
+  const [view, setView] = useState<ContingencyView | null>(initial ?? null)
+  const [error, setError] = useState<string | null>(null)
+  const [undoKind, setUndoKind] = useState<string | null>(null)
+  const [reason, setReason] = useState("")
+  const [pending, start] = useTransition()
+
+  useEffect(() => {
+    if (initial) return
+    let live = true
+    getDealContingencies(transactionId).then((r) => { if (!live) return; if (r.ok) setView({ states: r.states, label: r.label, live: r.live }); else setError(r.error) })
+    return () => { live = false }
+  }, [transactionId, initial])
+
+  const record = (kind: string, action: "remove" | "undo") => {
+    setError(null)
+    start(async () => {
+      const r = await recordDealContingencyRemoval({ transactionId, kind, action, reason: action === "undo" ? reason : null })
+      if (!r.ok) { setError(r.error); return }
+      setView((v) => ({ states: r.states, label: r.label, live: v?.live ?? true })); setUndoKind(null); setReason("")
+    })
+  }
+
+  const fmt = (d: string | null | undefined) => (d ? new Date(d.length > 10 ? d : `${d}T12:00:00`).toLocaleDateString() : "—")
+
+  return (
+    <Card data-contingencies-panel>
+      <CardHeader className="pb-3"><CardTitle className="text-sm font-medium">Contingencies</CardTitle></CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {!view && !error && <p className="text-muted-foreground">Reading the contract&apos;s contingencies…</p>}
+        {view?.states.map((s) => (
+          <div key={s.kind} className="rounded-md border p-3 space-y-1" data-contingency={s.kind}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-medium">{s.label}</p>
+              {view.live && s.open && <Button size="sm" variant="outline" disabled={pending} onClick={() => record(s.kind, "remove")}>Mark removed</Button>}
+              {view.live && s.removedAt && undoKind !== s.kind && <Button size="sm" variant="ghost" disabled={pending} onClick={() => { setUndoKind(s.kind); setReason("") }}>Undo</Button>}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {s.removedAt ? `Removed ${fmt(s.removedAt)}${s.deadline ? ` (deadline ${fmt(s.deadline)})` : ""}`
+                : s.open ? `Open${s.deadline ? ` — deadline ${fmt(s.deadline)}` : s.days ? ` — ${s.days} days` : ""}`
+                : s.waived ? "Waived in the contract (0 days)"
+                : "Not in the contract"}
+            </p>
+            {s.deadlinePassed && <p className="text-xs font-medium text-amber-800">Deadline passed: record the removal or an extension</p>}
+            {undoKind === s.kind && (
+              <div className="space-y-2 pt-1">
+                <Textarea aria-label={`Why the ${s.label.toLowerCase()} removal is undone`} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={`Why (at least ${OVERRIDE_REASON_MIN_CHARS} characters)`} />
+                <div className="flex gap-2">
+                  <Button size="sm" disabled={pending || reason.trim().length < OVERRIDE_REASON_MIN_CHARS} onClick={() => record(s.kind, "undo")}>{pending ? "Recording…" : "Undo removal"}</Button>
+                  <Button size="sm" variant="ghost" disabled={pending} onClick={() => { setUndoKind(null); setReason("") }}>Keep it</Button>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+        {view && !view.live && <p className="text-xs text-muted-foreground">This deal is not under contract, so no removal is recorded on it.</p>}
+        {view && <p className="text-xs text-muted-foreground">The listing reads: <span className="font-medium text-foreground" data-listing-label>{view.label}</span></p>}
+        {error && <p className="text-xs text-red-700">{error}</p>}
       </CardContent>
     </Card>
   )

@@ -196,8 +196,14 @@ function payoutLadderLayer() {
     /COMMISSION_STATUS_TRANSITIONS\[oldStatus\]\?\.includes\(newStatus\)/.test(fnBody(kernel, "markCommissionPaid")))
 
   const actions = code(KERNEL_ACTIONS)
-  check("markCommissionApprovedAction attributes the approval to the SESSION, not the client",
-    /approvedBy:\s*input\.approvedBy\s*\?\?\s*ctx\.userId/.test(fnBody(actions, "markCommissionApprovedAction")))
+  // PIN MOVED (wave 159 Dec 23 round B, lane MN2 — review A, P2-3): the old pin admitted `input.approvedBy ?? ctx.userId`, so a
+  // body-supplied approver (any seat, a machine's included) was recorded in place of the session's. The approver IS the session's
+  // seat now; the body's approvedBy is ignored. Regression control: the old line fails the moved rule.
+  const sessionApprover = (body: string) => /approvedBy:\s*ctx\.userId\b/.test(body) && !/input\.approvedBy/.test(body)
+  check("markCommissionApprovedAction attributes the approval to the SESSION, not the client (a body-supplied approvedBy is ignored)",
+    sessionApprover(fnBody(actions, "markCommissionApprovedAction")))
+  check("...REGRESSION CONTROL: the old `approvedBy: input.approvedBy ?? ctx.userId` fails that rule",
+    !sessionApprover("return await markCommissionApproved({ ...input, brokerageId: ctx.brokerageId, approvedBy: input.approvedBy ?? ctx.userId, ctx })"))
 
   const btn = code(APPROVE_BTN)
   check("an approve surface exists and calls markCommissionApprovedAction",

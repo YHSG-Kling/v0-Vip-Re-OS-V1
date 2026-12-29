@@ -11,6 +11,7 @@ import {
   CheckCircle2,
 } from "lucide-react"
 import Link from "next/link"
+import { priorityLabel } from "@/lib/kernel/priority-rank"
 
 export type FinancialPriority = {
   id: string
@@ -31,6 +32,11 @@ interface FinancialCommandStripProps {
     ytdRevenue?: number
     pendingCommissions?: number
     expensesMTD?: number
+    /** What `mtdRevenue` IS on this screen (wave 159 round QZ, lane TC): the brokerage passes its company dollar, which a
+     *  bare "MTD Revenue" label read as gross revenue beside a GCI tile showing a different number. Default "MTD Revenue". */
+    mtdLabel?: string
+    /** What `pendingCommissions` is (the brokerage: commission still owed to its agents). Default "Pending". */
+    pendingLabel?: string
   }
   role: "agent" | "team_lead" | "broker" | "admin"
 }
@@ -54,6 +60,7 @@ export function FinancialCommandStrip({
     low: <CheckCircle2 className="h-5 w-5 text-green-600" />,
   }
 
+  // A figure the caller did not supply is unknown, not zero (wave 159 QZ, lane FG): "—", never an invented "$0".
   const formatCurrency = (val?: number) =>
     val != null
       ? new Intl.NumberFormat("en-US", {
@@ -61,39 +68,41 @@ export function FinancialCommandStrip({
           currency: "USD",
           maximumFractionDigits: 0,
         }).format(val)
-      : "$0"
+      : "—"
 
   return (
     <Card className="border-2 border-violet-200 bg-gradient-to-r from-violet-50 to-white">
       <CardContent className="p-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           {/* Priority Alert Section */}
+          {/* At 390 the title, the description and "See it" shared one row: the title truncated to "1 item to re…" and the
+              description clamped at "Nothing…" (wave 159 round QZ, lane SC). Below 640px the action now wraps to its own row
+              under the text, and neither the title nor the description is cut. */}
           {priority ? (
-            <div className="flex items-start gap-3 flex-1">
+            <div className="flex flex-wrap sm:flex-nowrap items-start gap-3 flex-1" data-priority-row>
               <div
                 className={`p-2 rounded-lg border ${urgencyColors[priority.urgency]}`}
               >
                 {urgencyIcons[priority.urgency]}
               </div>
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-1">
-                  <h3 className="font-semibold text-foreground truncate">
+                <div className="flex flex-wrap items-center gap-2 mb-1">
+                  <h3 className="font-semibold text-foreground break-words">
                     {priority.title}
                   </h3>
-                  <Badge
-                    variant="outline"
-                    className={`text-xs ${
-                      priority.urgency === "critical"
-                        ? "border-red-300 text-red-700"
-                        : priority.urgency === "high"
-                          ? "border-amber-300 text-amber-700"
-                          : "border-blue-300 text-blue-700"
-                    }`}
-                  >
-                    {priority.urgency}
-                  </Badge>
+                  {/* The rung in words, and only when it asks for more than a look (wave 159 round QZ, lane XD): a bare
+                      "medium" chip beside "1 item to review" said nothing the title had not. */}
+                  {(priority.urgency === "critical" || priority.urgency === "high") && (
+                    <Badge
+                      variant="outline"
+                      className={`text-xs ${priority.urgency === "critical" ? "border-red-300 text-red-700" : "border-amber-300 text-amber-700"}`}
+                      data-urgency={priority.urgency}
+                    >
+                      {priorityLabel(priority.urgency)}
+                    </Badge>
+                  )}
                 </div>
-                <p className="text-sm text-muted-foreground line-clamp-1">
+                <p className="text-sm text-muted-foreground">
                   {priority.description}
                 </p>
                 {priority.metric && (
@@ -110,21 +119,25 @@ export function FinancialCommandStrip({
                 )}
               </div>
               {priority.ctaHref ? (
-                <Link href={priority.ctaHref}>
-                  <Button size="sm" className="bg-violet-600 hover:bg-violet-700 whitespace-nowrap">
+                <div className="w-full sm:w-auto shrink-0 pl-12 sm:pl-0">
+                  <Link href={priority.ctaHref}>
+                    <Button size="sm" className="bg-violet-600 hover:bg-violet-700 whitespace-nowrap">
+                      {priority.ctaLabel}
+                      <ChevronRight className="h-4 w-4 ml-1" />
+                    </Button>
+                  </Link>
+                </div>
+              ) : priority.ctaAction ? (
+                <div className="w-full sm:w-auto shrink-0 pl-12 sm:pl-0">
+                  <Button
+                    size="sm"
+                    onClick={priority.ctaAction}
+                    className="bg-violet-600 hover:bg-violet-700 whitespace-nowrap"
+                  >
                     {priority.ctaLabel}
                     <ChevronRight className="h-4 w-4 ml-1" />
                   </Button>
-                </Link>
-              ) : priority.ctaAction ? (
-                <Button
-                  size="sm"
-                  onClick={priority.ctaAction}
-                  className="bg-violet-600 hover:bg-violet-700 whitespace-nowrap"
-                >
-                  {priority.ctaLabel}
-                  <ChevronRight className="h-4 w-4 ml-1" />
-                </Button>
+                </div>
               ) : null}
             </div>
           ) : (
@@ -147,14 +160,14 @@ export function FinancialCommandStrip({
           {periodSummary && (
             <div className="flex items-center gap-4 border-l pl-4 border-violet-200">
               <div className="text-center">
-                <p className="text-xs text-muted-foreground">MTD Revenue</p>
+                <p className="text-xs text-muted-foreground">{periodSummary.mtdLabel ?? "MTD Revenue"}</p>
                 <p className="text-sm font-semibold text-green-700">
                   {formatCurrency(periodSummary.mtdRevenue)}
                 </p>
               </div>
               {role !== "agent" && (
                 <div className="text-center">
-                  <p className="text-xs text-muted-foreground">Pending</p>
+                  <p className="text-xs text-muted-foreground">{periodSummary.pendingLabel ?? "Pending"}</p>
                   <p className="text-sm font-semibold text-amber-700">
                     {formatCurrency(periodSummary.pendingCommissions)}
                   </p>

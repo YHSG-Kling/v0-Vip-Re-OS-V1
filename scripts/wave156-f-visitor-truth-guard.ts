@@ -142,6 +142,8 @@ const OVERRIDE: Record<string, string> = {
 }
 const REPLACE: Record<string, string> = {
   "lib/kernel/index.ts": "export async function processKernelEvent(){ globalThis.__VT.calls.kernelEvents++; return { ok: true } }",
+  // wave 159 (159P): the app's kernel-barrel imports now name the defining module, so processKernelEvent arrives from notification-engine
+  "lib/kernel/notification-engine.ts": "export async function processKernelEvent(){ globalThis.__VT.calls.kernelEvents++; return { ok: true } }",
   "lib/kernel/action-ledger.ts": "export async function withActionLedger(_m, fn){ globalThis.__VT.calls.ledger++; return await fn() }; export async function ledgerSessionAction(_m, fn){ return await fn() }",
   "lib/kernel/compliance/require-contact-consent.ts": "export async function persistContactConsent(p){ globalThis.__VT.calls.consentWrites++; const id = 'consent-' + globalThis.__VT.calls.consentWrites; globalThis.__VT.mem.tables.contact_consent_events.push({ id, brokerage_id: p.brokerageId, consented: p.consented, consent_text: p.consentText }); return { consentEventId: id } }",
   "lib/kernel/person-identity.ts": "export async function resolvePerson(){ return { ok: false, reason: 'no_identity_anchor' } }; export async function linkPersonEvidence(){ return { ok: true } }",

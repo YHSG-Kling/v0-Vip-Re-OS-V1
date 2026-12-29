@@ -14,6 +14,7 @@
 
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { shouldPromptNps, submitNps } from "@/lib/platform/nps"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 /** Should the current user see the NPS survey card? False on any doubt. */
 export async function shouldPromptNpsAction(): Promise<{ prompt: boolean }> {
@@ -29,7 +30,7 @@ export async function submitNpsAction(params: {
   score: number
   verbatim?: string
 }): Promise<{ ok: true; alreadySubmitted?: boolean } | { ok: false; error: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Not authenticated" }
   if (!ctx.brokerageId) return { ok: false, error: "Only tenant workspace members can respond" }
   if (ctx.isImpersonating) return { ok: false, error: "Impersonating staff cannot submit NPS for a tenant" }

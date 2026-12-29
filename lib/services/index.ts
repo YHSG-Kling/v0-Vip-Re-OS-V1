@@ -79,5 +79,4 @@ export {
   logCommunication,
   sendCalculatorResults,
   sendCollaborativeSearchInvite,
-  sendAnniversaryMessage,
 } from "./communication.service"

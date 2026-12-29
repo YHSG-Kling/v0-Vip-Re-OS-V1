@@ -105,6 +105,23 @@ export async function recordContractAddendum(params: {
     if (rootErr) return { success: false, error: `Could not read the contract's offer: ${rootErr.message}` }
     const agentId = await resolveAgentIdInBrokerage(svc as any, caller.userId, caller.brokerageId)
     if (!root || !agentId || (root as { agent_id?: string | null }).agent_id !== agentId) return { success: false, error: "Only the contract's agent or a brokerage admin can record an addendum on it." }
+  } else if (current.transactionId) {
+    // Wave 159 lane A2: a roster seat is not tenant-wide reach. A contract on a deal is the ONE deal desk's question
+    // (office-aware); its refusal is relayed in English.
+    const { decideDealDesk } = await import("@/lib/transactions/role-guard")
+    /* X2-05 (lane 159X2): a party act — the compliance officer's review reach is refused (code "compliance_review") */ const desk = await decideDealDesk({ userId: caller.userId, role: String(caller.userType ?? ""), brokerageId: caller.brokerageId, transactionId: current.transactionId, act: "deal" })
+    if (!desk.allowed) return { success: false, error: desk.reason }
+  } else {
+    // A contract with no deal yet: the root offer's agent decides the office (an offer-less contract is tenant-wide work only).
+    let rootAgentId: string | null = null
+    if (current.rootOfferId) {
+      const { data: root, error: rootErr } = await svc.from("offers").select("id, agent_id").eq("id", current.rootOfferId).eq("brokerage_id", caller.brokerageId).maybeSingle()
+      if (rootErr) return { success: false, error: `Could not read the contract's offer: ${rootErr.message}` }
+      rootAgentId = (root as { agent_id?: string | null } | null)?.agent_id ?? null
+    }
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: rootAgentId }, "contract", { act: "deal" }) // 159F2 R2A-06: recording a contract is a party act
+    if (!reach.ok) return { success: false, error: reach.error }
   }
 
   // End of the stated day: an addendum amends a contract that already exists, so on a same-day tie it is the later act

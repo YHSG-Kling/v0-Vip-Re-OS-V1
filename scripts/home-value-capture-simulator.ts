@@ -13,12 +13,18 @@
  *    duplicate). Self-cleaning (reverse-delete, count == 0).
  */
 import { randomUUID } from "node:crypto"
-import { captureHomeValueLead } from "../app/actions/home-value-lead"
+import { createRequire } from "node:module"
+// The action reaches the public-door cap, which is `server-only`: neutralised before the dynamic import below.
+const _require = createRequire(import.meta.url)
+const soPath = _require.resolve("server-only")
+_require.cache[soPath] = { id: soPath, filename: soPath, loaded: true, exports: {} } as any
+type Capture = typeof import("../app/actions/home-value-lead").captureHomeValueLead
+const captureHomeValueLead: Capture = async (input) => (await import("../app/actions/home-value-lead")).captureHomeValueLead(input)
 
 let pass = 0, fail = 0
 const check = (n: string, c: boolean) => { if (c) { pass++; console.log(`  ✓ ${n}`) } else { fail++; console.log(`  ✗ ${n}`) } }
 
-const baseInput = (over: Partial<Parameters<typeof captureHomeValueLead>[0]> = {}) => ({
+const baseInput = (over: Partial<Parameters<Capture>[0]> = {}) => ({
   agentId: randomUUID(), brokerageId: randomUUID(), agentUserId: randomUUID(),
   fullName: "Dana Seller", email: "dana@demo.local", phone: "+15125550133",
   consentToContact: true,
@@ -49,7 +55,9 @@ async function liveLayer(): Promise<void> {
   let agentId: string | null = null
   const email = `seller+${tag}@demo.local`
   try {
-    await svc.from("brokerages").insert({ id: brokerageId, name: `${tag} Brokerage`, city: "Austin", state: "TX" })
+    // A published site (a slug) is the brokerage's opt-in for its agents' home-value pages (homeValuePageOptIn): without one the
+    // lead form takes nothing (2026-12-24).
+    await svc.from("brokerages").insert({ id: brokerageId, name: `${tag} Brokerage`, slug: tag.toLowerCase(), city: "Austin", state: "TX" })
     await svc.from("users").insert({ id: userId, brokerage_id: brokerageId, email: `agent+${tag}@demo.local`, first_name: "Hv", last_name: "Agent", user_type: "agent" })
     const { data: ar } = await svc.from("agents").insert({ user_id: userId, brokerage_id: brokerageId, is_active: true }).select("id").single()
     agentId = ar!.id as string

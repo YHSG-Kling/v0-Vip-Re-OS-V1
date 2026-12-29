@@ -42,7 +42,7 @@ on base `ebed6c44`. A price that comes from a secondary source is labelled **rep
    open, and the outcome value is still unmeasured. Ruling 19 says that if no handwritten-card provider is justified, the platform
    adjusts to another branded format through existing providers. That format is the **personal letter**: a Lob color letter in an
    envelope, with the tenant's brand, a personal-note typeface and the agent's signature. It is sent through the existing
-   `dispatchDirectMail` door, which already sends color letters (`lib/providers/dispatch.ts:1347`). §11 specifies what exists and
+   `dispatchDirectMail` door, which already sends color letters (`lib/providers/dispatch.ts:1361`). §11 specifies what exists and
    what to add. AMcards stays WAITING_EXTERNAL. No adapter is built.
 
 7. **Wave 150 (lane 150R, owner ruling R5, read 2026-11-06): four distinct global Lob templates, brand as data; the cost
@@ -79,7 +79,7 @@ does.
 | Layer | Survivor | What it does |
 |---|---|---|
 | Provider resolution | `lib/kernel/providers.ts:82` (`direct_mail: "lob"`), `:101` (in `SYSTEM_ONLY_TYPES`), `resolveProvider` at `:245` | Direct mail is **platform-only**: one vendor for the whole app, superadmin may swap it, no tenant override |
-| The one door | `lib/providers/dispatch.ts:991` `dispatchDirectMail`, inside `withActionLedger("comms.direct_mail.send")` at `:996` | Every physical send goes through here |
+| The one door | `lib/providers/dispatch.ts:1005` `dispatchDirectMail`, inside `withActionLedger("comms.direct_mail.send")` at `:1010` | Every physical send goes through here |
 | Gates, in order | autonomy `:998`; suppression (`checkSuppression`, including the address arm) `:1092`; the send-time CASS gate `:1152` (`lib/providers/mailing-cass-gate.ts:46` `needsCassCheck`); physical-touch de-conflict `:1186`; fair-housing content backstop on the merge copy `:1197`; vendor budget pre-flight `:1251` | A refusal at any gate returns before Lob is called, inside the ledgered action |
 | Booking and outcome | `logVendorUsage` `:1295`; `recordOutcomeClaim` (claimed `accepted_by_lob`) `:1319`; delivery proved by `/api/webhooks/lob-events` (shared secret `LOB_WEBHOOK_SECRET`, `app/api/webhooks/lob-events/route.ts:42`) | A Lob accept is not a delivery: the webhook proves or contradicts it |
 | Unit cost | `lib/vendor-governance/cost-normalizer.ts:63` `DIRECT_MAIL_PIECE_COST_USD` (letter $1.20, postcard $0.78, self-mailer $1.05) | The one booked price |
@@ -170,7 +170,7 @@ The premium buys a different product (an enveloped card), not a better postcard.
 
 These rules apply only if the §9 conditions clear. No new rail, no second dispatcher, no vendor-side automation:
 
-1. **One door.** AMcards becomes a provider branch inside `dispatchDirectMail` (`lib/providers/dispatch.ts:991`), chosen by
+1. **One door.** AMcards becomes a provider branch inside `dispatchDirectMail` (`lib/providers/dispatch.ts:1005`), chosen by
    **format**. Every gate in §3 runs first: autonomy, suppression, CASS, de-confliction, the fair-housing backstop and the budget
    pre-flight. The action stays `comms.direct_mail.send` in the action ledger. There is no sibling dispatcher (no AMcards
    `dispatch` module of its own); an AMcards client, if one is ever written, is a transport that only `dispatchDirectMail` calls.
@@ -281,8 +281,8 @@ when it is printed: the copy says "a note from <agent>", not "handwritten by".
 
 | Piece | Survivor | State |
 |---|---|---|
-| Color letter in an envelope through the one door | `dispatchDirectMail` letter branch, `lob.letters.create({ file, merge_variables, color })` (`lib/providers/dispatch.ts:1347`); pieceType `"letter"` and `color` (`:1033`, `:1050`) | BUILT |
-| Every gate (autonomy, suppression, CASS, de-confliction, the fair-housing backstop on merge copy, budget) and the ledger `comms.direct_mail.send` | `lib/providers/dispatch.ts:1061` onward (§3) | BUILT |
+| Color letter in an envelope through the one door | `dispatchDirectMail` letter branch, `lob.letters.create({ file, merge_variables, color })` (`lib/providers/dispatch.ts:1361`); pieceType `"letter"` and `color` (`:1047`, `:1064`) | BUILT |
+| Every gate (autonomy, suppression, CASS, de-confliction, the fair-housing backstop on merge copy, budget) and the ledger `comms.direct_mail.send` | `lib/providers/dispatch.ts:1075` onward (§3) | BUILT |
 | Booked unit | `DIRECT_MAIL_PIECE_COST_USD.letter = 1.2` (`lib/vendor-governance/cost-normalizer.ts:63`). That sits at or above Lob's published color First Class letter on every plan ($0.896 – $1.226), so the budget pre-flight cannot under-reserve | BUILT (conservative) |
 | Delivery evidence | `/api/webhooks/lob-events` (§3) | BUILT |
 | The arbiter tells formats apart | `ARBITER_FORMATS` includes `printed_letter` and `handwritten_card`; the direct-mail channel carries both (`lib/ai-isa/followup-arbiter.ts:115`, `:120`) | BUILT |

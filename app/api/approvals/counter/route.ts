@@ -47,6 +47,8 @@ export async function POST(request: Request) {
         brokerageId: auth.brokerageId,
         agentScopeId,
         reviewerUserId: auth.userId,
+        // WAVE 159 (lane 159A0b, §7.1 item 7): the SESSION seat — the reach rule before the counter is issued.
+        viewer: { userId: auth.userId, userType: auth.userType },
       },
       {
         counterPrice: price,

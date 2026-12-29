@@ -29,13 +29,15 @@ import {
   WEBHOOK_SECRET_ROTATION_OVERLAP_MS,
   buildWebhookPayload,
   generateWebhookSecret,
-  maskWebhookSecret,
+  WEBHOOK_SECRET_PREFIX,
   signWebhookPayload,
   validateTenantScopes,
   validateWebhookEventFilter,
   verifyWebhookSignature,
 } from "@/lib/platform/tenant-webhooks-core"
 import { postSignedWebhook } from "@/lib/platform/tenant-webhooks"
+// THE masker (wave 159, lane 159A4): a stored signing secret reaches a browser only as `whsec_••••` + its last four.
+import { maskStaffSecret } from "@/lib/platform/staff-action-gate"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -110,7 +112,7 @@ function toSubscriptionView(row: Record<string, unknown>): WebhookSubscriptionVi
     events: (row.events as string[] | null) ?? [],
     description: (row.description as string | null) ?? null,
     active: row.active === true,
-    secretMasked: maskWebhookSecret(String(row.secret ?? "")),
+    secretMasked: maskStaffSecret(String(row.secret ?? ""), { prefix: WEBHOOK_SECRET_PREFIX }),
     createdAt: String(row.created_at),
     lastSuccessAt: (row.last_success_at as string | null) ?? null,
     lastFailureAt: (row.last_failure_at as string | null) ?? null,
@@ -147,16 +149,17 @@ function validateEndpointUrl(url: string): string | null {
   return null
 }
 
-/** Create a subscription. The signing secret is generated server-side and returned ONCE. */
+/** Create a subscription. The signing secret is generated server-side and returned ONCE — beside the masked form every later
+ *  read shows (the one masker's, so the page never builds a mask of its own). */
 export async function createWebhookSubscription(params: {
   url: string
   events: string[]
   description?: string | null
-}): Promise<{ ok: true; id: string; secret: string } | { ok: false; error: string }> {
+}): Promise<{ ok: true; id: string; secret: string; secretMasked: string } | { ok: false; error: string }> {
   const gate = await principalGate()
   if (!gate) return { ok: false, error: "Only the tenancy principal can manage webhooks" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return ledgerSessionAction({ brokerageId: gate.brokerageId, action: "webhook.subscription.create", actor: { type: "user", userId: gate.userId }, subject: { type: "brokerage", id: gate.brokerageId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { event_count: Array.isArray(params.events) ? params.events.length : 0 } }, async (): Promise<{ ok: true; id: string; secret: string } | { ok: false; error: string }> => {
+  return ledgerSessionAction({ brokerageId: gate.brokerageId, action: "webhook.subscription.create", actor: { type: "user", userId: gate.userId }, subject: { type: "brokerage", id: gate.brokerageId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { event_count: Array.isArray(params.events) ? params.events.length : 0 } }, async (): Promise<{ ok: true; id: string; secret: string; secretMasked: string } | { ok: false; error: string }> => {
 
   const url = params.url?.trim()
   if (!url) return { ok: false, error: "url is required" }
@@ -182,7 +185,7 @@ export async function createWebhookSubscription(params: {
     .select("id")
     .single()
   if (error || !data) return { ok: false, error: error?.message ?? "insert failed" }
-  return { ok: true, id: (data as { id: string }).id, secret } // raw secret — shown once
+  return { ok: true, id: (data as { id: string }).id, secret, secretMasked: maskStaffSecret(secret, { prefix: WEBHOOK_SECRET_PREFIX }) } // raw secret — shown once
   }).then((r) => ("ok" in r ? r : { ok: false as const, error: r.error ?? "Not run" }))
 }
 
@@ -253,7 +256,7 @@ export async function updateWebhookSubscription(params: {
  * never half-done: the update names the m736 columns, so PostgREST rejects it whole.
  */
 export async function rotateWebhookSecret(id: string): Promise<
-  { ok: true; secret: string; previousValidUntil: string } | { ok: false; error: string }
+  { ok: true; secret: string; secretMasked: string; previousValidUntil: string } | { ok: false; error: string }
 > {
   const gate = await principalGate()
   if (!gate) return { ok: false, error: "Only the tenancy principal can manage webhooks" }
@@ -306,7 +309,7 @@ export async function rotateWebhookSecret(id: string): Promise<
     { client: gate.svc },
   )
   if (!res.rotated) return { ok: false, error: res.error ?? "rotation refused" }
-  return { ok: true, secret, previousValidUntil } // raw secret — shown once
+  return { ok: true, secret, secretMasked: maskStaffSecret(secret, { prefix: WEBHOOK_SECRET_PREFIX }), previousValidUntil } // raw secret — shown once
 }
 
 export async function deleteWebhookSubscription(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -345,7 +348,7 @@ export async function sendWebhookTestPing(id: string): Promise<
     entity_type: "webhook_subscription",
     entity_id: (sub as { id: string }).id,
     event_type: "ping",
-    metadata: { note: "Test ping from the VIP-RE-OS Developers settings page." },
+    metadata: { note: "Test ping from the Developers settings page." },
     created_at: new Date().toISOString(),
   })
   const post = await postSignedWebhook({

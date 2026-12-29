@@ -1,3 +1,4 @@
+import { cache } from "react"
 import { notFound } from "next/navigation"
 import { createServiceClient } from "@/lib/supabase/service"
 import { EVENT_PRODUCER_REGISTRY, REGISTRATION_QUESTIONS, isEventKind, isOnlineEvent } from "@/lib/open-house/event-registry"
@@ -22,7 +23,12 @@ import { RegistrationForm } from "./registration-form"
  *   · the consent is the ONE component (C15): its brand is the legal entity resolveConsentBrand reads (the event brand's
  *     `brokerageName`) — the words the person reads are the words the server re-renders and stores.
  */
-export async function EventRegistrationView({ eventId, siteBrokerageId }: { eventId: string; siteBrokerageId?: string | null }) {
+/**
+ * THE ONE PUBLIC READ of a registration page's event — the view below and both addresses' tabs (generateMetadata) read it, so a
+ * tab can never name the host of an event the page itself refuses: every refusal is the same notFound() in either (wave 159
+ * round QZ, lane SC1d). React's cache makes it one read per request for the tab and the page.
+ */
+export const loadRegistrationEvent = cache(async (eventId: string, siteBrokerageId?: string | null) => {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(eventId)) notFound()
   const svc = createServiceClient()
   const { data, error } = await svc.from("open_house_events").select(EVENT_EVENT_COLUMNS).eq("id", eventId).maybeSingle()
@@ -36,9 +42,12 @@ export async function EventRegistrationView({ eventId, siteBrokerageId }: { even
   const assets = (ev.marketing_assets ?? {}) as Record<string, any>
   if (assets.status !== "approved") notFound()
   const copy = (assets.approved ?? {}) as Record<string, unknown>
-
   const brand = await resolveEventBrand(svc, { id: ev.id, brokerage_id: ev.brokerage_id, agent_id: ev.agent_id, created_by: ev.created_by })
-  const title = eventDisplayTitle(ev)
+  return { ev, kind: ev.event_type, spec, copy, brand, title: eventDisplayTitle(ev) } // `kind` keeps the narrowed event kind past the return
+})
+
+export async function EventRegistrationView({ eventId, siteBrokerageId }: { eventId: string; siteBrokerageId?: string | null }) {
+  const { ev, kind, spec, copy, brand, title } = await loadRegistrationEvent(eventId, siteBrokerageId)
   const online = isOnlineEvent(ev.event_type, ev.virtual_provider)
 
   return (
@@ -59,7 +68,7 @@ export async function EventRegistrationView({ eventId, siteBrokerageId }: { even
       }}
       brand={{ name: brand.displayName, logoUrl: brand.logoUrl, primaryColor: brand.primaryColor, website: brand.website, fairHousingLine: brand.fairHousingLine }}
       consentBrandName={brand.brokerageName}
-      questions={REGISTRATION_QUESTIONS[ev.event_type].map((q) => ({ key: q.key, prompt: q.prompt, kind: q.kind, options: q.options.map((o) => ({ value: o.value, label: o.label })) }))}
+      questions={REGISTRATION_QUESTIONS[kind].map((q) => ({ key: q.key, prompt: q.prompt, kind: q.kind, options: q.options.map((o) => ({ value: o.value, label: o.label })) }))}
     />
   )
 }

@@ -104,6 +104,14 @@ export async function distributePlatformLead(params: {
     }
   }
 
+  // 3b. Z10 (wave 159, round Z, lane ZL) — A LEAD THAT ALREADY BELONGS TO A BROKERAGE IS NEVER RE-HOMED. Distribution is the one
+  //     lawful way a lead gains a tenant, and only a PARKED platform lead (brokerage_id NULL) has none: a lead some brokerage
+  //     already holds is that brokerage's, and handing it to the next subscriber in rotation would be cross-tenant reuse with no
+  //     transfer. Refused, said, and nothing is written.
+  if (lead.brokerage_id) {
+    return { success: false, reason: "already_owned_by_brokerage" }
+  }
+
   // 4. Hard suppression: phone or email on platform_suppression_list
   //    (cross-tenant DNC — never give this lead to anyone). The lead itself is
   //    NOT deleted or deactivated — it stays parked (brokerage-less, ISA-invisible)
@@ -155,7 +163,7 @@ export async function distributePlatformLead(params: {
   // 8. Stamp the lead with distribution + write rotation row atomically-ish
   const nowIso = new Date().toISOString()
 
-  const { error: updateErr } = await supabase
+  const { data: stamped, error: updateErr } = await supabase
     .from("leads")
     .update({
       brokerage_id: targetBrokerageId,
@@ -165,9 +173,24 @@ export async function distributePlatformLead(params: {
     })
     .eq("id", leadId)
     .is("distribution_brokerage_id", null) // optimistic lock — don't overwrite if already set
+    .is("brokerage_id", null) // Z10: and never a lead some brokerage already holds
+    .select("id")
 
   if (updateErr) {
     return { success: false, reason: `Lead distribution write failed: ${updateErr.message}` }
+  }
+  // RA04 / Z10 (wave 159, round Z, lane ZL) — THE LOCK IS COUNTED. A lost race RESOLVES with no error and no rows, which used to
+  // be byte-identical to a win: the loser went on to write a SECOND platform_lead_distributions row (advancing the rotation for a
+  // lead it never placed) and re-homed the person under ITS subscriber — evidence for a tenant that does not hold the lead. Zero
+  // rows now stops here; the winner's placement is read back and reported as already distributed.
+  if (!Array.isArray(stamped) || stamped.length === 0) {
+    const { data: now, error: nowErr } = await supabase
+      .from("leads").select("distribution_brokerage_id, brokerage_id").eq("id", leadId).maybeSingle()
+    const placed = (now as { distribution_brokerage_id?: string | null; brokerage_id?: string | null } | null)
+    if (nowErr || !placed?.distribution_brokerage_id) {
+      return { success: false, reason: `lead_distribution_lock_lost${nowErr ? `: ${nowErr.message}` : ""}` }
+    }
+    return { success: true, brokerageId: placed.distribution_brokerage_id, reason: "already_distributed" }
   }
 
   await sentinelWrite(supabase, supabase.from("platform_lead_distributions").insert({

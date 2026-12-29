@@ -7,6 +7,7 @@
  */
 
 import Link from "next/link"
+import { plainLabel } from "@/app/components/layout/plain-label"
 import { ShieldAlert, AlertTriangle, AlertCircle, ArrowRight, Clock } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -14,6 +15,13 @@ import type { AgentDealRisk } from "@/app/actions/deal-risk-agent"
 
 interface Props {
   atRisk: AgentDealRisk[]
+}
+
+// WAVE 159 (159K1, COPY-AUDIT): a deal-health concern's category (deal_health_scores.score_components[].category) in words.
+const RISK_CATEGORY_LABEL: Record<string, string> = {
+  general: "General", financing: "Financing", inspection: "Inspection", appraisal: "Appraisal", title: "Title", timeline: "Timeline",
+  deadline: "Deadline", deadlines: "Deadlines", documents: "Documents", communication: "Communication", contingency: "Contingency",
+  contingencies: "Contingencies", closing: "Closing", compliance: "Compliance", engagement: "Client engagement", activity: "Activity",
 }
 
 const RISK_STYLES = {
@@ -97,7 +105,7 @@ export function DealRiskWidget({ atRisk }: Props) {
                       <ul className="text-xs text-muted-foreground mt-1 space-y-0.5">
                         {d.topConcerns.slice(0, 2).map((c, idx) => (
                           <li key={idx} className="truncate">
-                            • <span className="font-medium">{c.category}:</span> {c.message}
+                            • <span className="font-medium">{plainLabel(RISK_CATEGORY_LABEL, c.category, "Risk")}:</span> {c.message}
                           </li>
                         ))}
                       </ul>

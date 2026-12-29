@@ -32,7 +32,7 @@ import {
 } from "@/app/actions/vendors/vendor-plan-subscriptions"
 
 /**
- * VENDOR PACKAGES — the brokerage's own catalogue, and who is enrolled in it.
+ * VENDOR PACKAGES — the brokerage's own catalog, and who is enrolled in it.
  *
  * ══ THIS PANEL USED TO SAY THE OPPOSITE OF WHAT IS TRUE ══
  *
@@ -189,7 +189,7 @@ export function VendorPlanCataloguePanel() {
               ? "Loading vendor packages…"
               : plans.length === 0
                 ? "No packages yet — there is nothing to enrol a vendor in."
-                : `${plans.length} package${plans.length === 1 ? "" : "s"} on your catalogue.`}
+                : `${plans.length} package${plans.length === 1 ? "" : "s"} on your catalog.`}
           </p>
           <Button size="sm" onClick={openNew} disabled={pending}>
             <Plus className="h-4 w-4 mr-1" /> New package

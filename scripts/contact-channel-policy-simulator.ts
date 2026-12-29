@@ -17,12 +17,19 @@ let pass = 0, fail = 0
 const fails: string[] = []
 const check = (n: string, c: boolean) => { if (c) { pass++; console.log(`  ✓ ${n}`) } else { fail++; fails.push(n); console.log(`  ✗ ${n}`) } }
 
-const consented = { phone: "+15125551234", email: "c@example.com", tcpa_consent: true }
+// Wave 159 (159E1, owner ruling 2026-12-07, addendum §J): contacts.tcpa_consent alone authorizes no text or call — the policy
+// reads the evidence-backed answer the loader attaches (phoneConsentEvidenceFor → phone_consent_evidence). A "consented" person
+// is one whose own consent record is on file; the flag-only row is kept as its own NEGATIVE below.
+const consented = { phone: "+15125551234", email: "c@example.com", tcpa_consent: true, phone_consent_evidence: { sms: true, voice: true } }
+const flagOnly = { phone: "+15125551234", email: "c@example.com", tcpa_consent: true }
 
 async function main() {
   console.log("\n[Voice reachability — consent + a clean line]")
   check("consented + clean line → voice reachable", voiceReachable(consented) === true)
   check("no consent → NOT voice reachable", voiceReachable({ ...consented, tcpa_consent: false }) === false)
+  check("flag alone (no consent record on file) → NOT voice reachable", voiceReachable(flagOnly) === false)
+  check("flag alone + prefers phone / voicedrop / sms → email (the flag authorizes nothing)",
+    ["phone", "voicedrop", "sms"].every((p) => resolveContactChannel({ ...flagOnly, preferred_channel: p }) === "email"))
   check("phone opt-out → NOT voice reachable", voiceReachable({ ...consented, phone_opt_out: true }) === false)
   check("call_stop_flag → NOT voice reachable", voiceReachable({ ...consented, call_stop_flag: true }) === false)
   check("no phone → NOT voice reachable", voiceReachable({ ...consented, phone: null }) === false)

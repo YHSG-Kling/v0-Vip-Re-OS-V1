@@ -30,7 +30,7 @@
 
 import { headers } from "next/headers"
 import { createServiceClient } from "@/lib/supabase/service"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { isEmailOnSuppressionList } from "@/lib/platform/suppression-list"
 import { loadProductBrand, type ProductBrand } from "@/lib/platform/product-brand"
 

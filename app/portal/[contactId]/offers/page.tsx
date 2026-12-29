@@ -660,11 +660,13 @@ export default async function OffersPage({ params }: { params: Promise<{ contact
               `listings` has no mortgage_balance column — the old
               `listing.mortgage_balance || 0` was reading undefined, so this is
               the same 0 with the fiction removed; the seller enters their real
-              payoff in the calculator itself. */}
+              payoff in the calculator itself. WAVE 158 (158F follow-up): the
+              payoff is UNKNOWN here, so it is passed as null (not provided) —
+              a 0 printed "-$0 mortgage payoff" on every seller's sheet. */}
           <NetSheetCalculator
             offerPrice={offer.offer_price || 0}
             listPrice={listPrice || 0}
-            currentMortgageBalance={0}
+            currentMortgageBalance={null}
             propertyAddress={listing.address || ""}
             state={listing.state ?? null}
           />

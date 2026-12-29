@@ -57,6 +57,7 @@ export async function triggerSignalRescrape(params: {
     try {
       const { skipTraceWithPeopleData } = await import("@/lib/external/peopledata-client")
       const r = await skipTraceWithPeopleData({
+        capability: "owner_contact", // wave 157 (157K, D04): contact-point re-check — redundant (Versium)
         name: fullName || undefined, email: contact.email ?? undefined, phone: contact.phone ?? undefined, address: addr || undefined,
       })
       out.tasks.push({ name: "pdl_skip_trace", ok: !!r.data, cost: r.cost })

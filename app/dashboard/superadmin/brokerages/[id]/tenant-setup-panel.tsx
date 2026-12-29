@@ -9,18 +9,18 @@ import { ClipboardCheck, Loader2 } from "lucide-react"
 import { getTenantSetupReadinessAction } from "@/app/actions/superadmin/tenant-setup"
 import type { SetupReadiness } from "@/lib/onboarding/setup-readiness"
 
-export function TenantSetupPanel({ brokerageId }: { brokerageId: string }) {
+export function TenantSetupPanel({ brokerageId, grantId }: { brokerageId: string; grantId: string }) {
   const [data, setData] = useState<{ readiness: SetupReadiness; ownerName: string | null; ownerRole: string } | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    getTenantSetupReadinessAction(brokerageId).then((r) => {
+    getTenantSetupReadinessAction(brokerageId, grantId).then((r) => {
       if (r.ok) setData({ readiness: r.readiness, ownerName: r.ownerName, ownerRole: r.ownerRole })
       else setErr(r.error)
       setLoading(false)
     })
-  }, [brokerageId])
+  }, [brokerageId, grantId])
 
   const r = data?.readiness
   const required = r?.items.filter((i) => i.required) ?? []

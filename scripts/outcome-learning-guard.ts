@@ -25,6 +25,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { memSupabase } from "./in-memory-supabase"
 import { stripComments, blankStrings } from "./strip-comments"
+import { LIVE_TABLES } from "./live-tables"
 
 let passed = 0, failed = 0
 const failures: string[] = []
@@ -150,7 +151,11 @@ async function main() {
     const raw = stripComments(readFileSync(join(process.cwd(), "lib/intelligence/strategy-learning.ts"), "utf8"))
     const named = [...raw.matchAll(/\.from\("([a-z_]+)"\)/g)].map((m) => m[1])
     ok(tables.length === 0 || named.length > 0, "scan sanity: stripped source still sees .from( calls")
-    const allowed = new Set(["agent_action_ledger", "leads", "contact_suppression_list", "movement_signals", "contacts"])
+    // Wave 159 lane QL: outcome_reconciliations (the provider-truth ledger) joined — the bounded learner (runBoundedLearning) learns a
+    // channel's DELIVERY from it. Every allowed name must itself be a LIVE table (CLAUDE.md §2: a retired name in a hardcoded list
+    // would read as enforced).
+    const allowed = new Set(["agent_action_ledger", "leads", "contact_suppression_list", "movement_signals", "contacts", "outcome_reconciliations"])
+    ok([...allowed].every((t) => LIVE_TABLES.includes(t)), `every allowed table is live (${[...allowed].filter((t) => !LIVE_TABLES.includes(t)).join(", ") || "all live"})`)
     ok(named.length > 0 && named.every((t) => allowed.has(t)), `strategy-learning reads only survivors (${[...new Set(named)].join(", ")})`)
     ok(!allowed.has("movement_predictions") && !/movement_predictions|window_forecasts/.test(raw), "(control) no second prediction table is named")
   }

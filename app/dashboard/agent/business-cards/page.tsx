@@ -3,12 +3,13 @@
 import { useState, useRef, useCallback, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { uploadBusinessCard, getRecentScans, confirmBusinessCardScan } from "@/app/actions/business-card/business-card-actions"
-import { createPartner, createReferral } from "@/app/actions/referrals/referral-actions"
+import { createPartner, updatePartner } from "@/app/actions/referrals/referral-actions"
 import { enrollContactInSequence, listCampaignSequences } from "@/app/actions/campaign-sequences"
 import { createClient } from "@/lib/supabase/client"
 import { useToast } from "@/hooks/use-toast"
 // PURE module (no server-only): the field list and the confidence floor the action applies,
 // read here rather than re-typed so the surface and the rule cannot drift (wave 141F).
+import { REFERRAL_PARTNER_TYPES } from "@/lib/referrals/partner-vocabulary"
 import { CARD_FIELDS, CARD_FIELD_CONFIDENCE_FLOOR, type CardField, type CardSubjectType, type PreScanChoice, type ScanEntity } from "@/lib/contacts/card-classifier"
 
 // THE PRE-SCAN CHOICE (wave 142, lane 142D; owner verbatim 2026-10-18: "before scanning, the user
@@ -37,6 +38,8 @@ const ENTITY_LABEL: Record<ScanEntity["kind"], string> = {
   contact: "Contact",
   vendor: "Vendor (bench, pending verification)",
   recruit: "Recruiting prospect",
+  // Wave 159 Dec 22 (lane SP): every card that is not an existing contact is a PARTNER (Referral Partners).
+  partner: "Partner (Referral Partners)",
   none: "No record — kept as a scan",
 }
 function entityHref(e: ScanEntity | null | undefined): string | null {
@@ -44,6 +47,7 @@ function entityHref(e: ScanEntity | null | undefined): string | null {
   if (e.kind === "contact") return `/crm?contact=${e.id}`
   if (e.kind === "vendor") return `/dashboard/vendors?vendor=${e.id}`
   if (e.kind === "recruit") return "/dashboard/agent/refer"
+  if (e.kind === "partner") return "/dashboard/referrals"
   return null
 }
 
@@ -67,7 +71,11 @@ const SUBJECT_TYPE_LABEL: Record<CardSubjectType, string> = {
 }
 
 type PostScanContact = {
-  id: string
+  /** The contacts row the card IS (an existing contact) — null when the scan filed a PARTNER instead. */
+  id: string | null
+  /** Lane SP2: the referral_partners row the scan FILED. When set, the sheet edits THAT partner (updatePartner) — it never
+   *  creates a second one for the same card. */
+  partnerId?: string | null
   name: string
   email: string
   company: string
@@ -221,7 +229,7 @@ function CardConfirmForm({ target, onDone, onCancel }: { target: ConfirmTarget; 
             id="confirm-subject-type"
             value={typePick}
             onChange={(e) => setTypePick(e.target.value as CardSubjectType | "")}
-            className="w-full min-h-[44px] rounded-md border border-border bg-background px-3 py-2 text-base focus:outline-none focus:ring-1 focus:ring-ring"
+            className="w-full min-h-touch rounded-md border border-border bg-background px-3 py-2 text-base focus:outline-none focus:ring-1 focus:ring-ring"
           >
             <option value="" disabled>Choose who this is…</option>
             {CONFIRM_TYPE_CHOICES.map((opt) => (
@@ -250,7 +258,7 @@ function CardConfirmForm({ target, onDone, onCancel }: { target: ConfirmTarget; 
                 value={values[f]}
                 onChange={(e) => setValues((p) => ({ ...p, [f]: e.target.value }))}
                 inputMode={f === "email" ? "email" : f === "phone" ? "tel" : f === "website" ? "url" : "text"}
-                className={`w-full min-h-[44px] rounded-md border bg-background px-3 py-2 text-base focus:outline-none focus:ring-1 focus:ring-ring ${low ? "border-amber-400" : "border-border"}`}
+                className={`w-full min-h-touch rounded-md border bg-background px-3 py-2 text-base focus:outline-none focus:ring-1 focus:ring-ring ${low ? "border-amber-400" : "border-border"}`}
               />
             </div>
           )
@@ -258,10 +266,10 @@ function CardConfirmForm({ target, onDone, onCancel }: { target: ConfirmTarget; 
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-col sm:flex-row gap-2">
-        <button type="button" onClick={onCancel} disabled={submitting} className="min-h-[44px] flex-1 rounded-lg border border-border py-2 text-sm text-muted-foreground hover:bg-muted transition-colors disabled:opacity-60">
+        <button type="button" onClick={onCancel} disabled={submitting} className="min-h-touch flex-1 rounded-lg border border-border py-2 text-sm text-muted-foreground hover:bg-muted transition-colors disabled:opacity-60">
           Not now
         </button>
-        <button type="button" onClick={submit} disabled={submitting} className="min-h-[44px] flex-1 rounded-lg bg-foreground py-2 text-sm font-medium text-background hover:opacity-90 disabled:opacity-60 transition-opacity">
+        <button type="button" onClick={submit} disabled={submitting} className="min-h-touch flex-1 rounded-lg bg-foreground py-2 text-sm font-medium text-background hover:opacity-90 disabled:opacity-60 transition-opacity">
           {submitting ? "Saving…" : target.contactId ? "Apply correction" : "Confirm and file"}
         </button>
       </div>
@@ -305,6 +313,8 @@ export default function BusinessCardsPage() {
     | "contractor" | "insurance_agent" | "attorney" | "property_manager" | "other"
   >("real_estate_agent")
   const [referralNotes, setReferralNotes] = useState("")
+  // Lane SP2: for the partner the scan FILED, the type is changed only when picked ("" keeps the type the card was filed under).
+  const [filedPartnerTypePick, setFiledPartnerTypePick] = useState("")
   const [referralSubmitting, setReferralSubmitting] = useState(false)
   const [referralDone, setReferralDone] = useState(false)
 
@@ -409,11 +419,14 @@ export default function BusinessCardsPage() {
         setConfirmTarget({ scanId: res.scanId, fields: res.extracted, fieldConfidence: res.fieldConfidence, contactId: null, needsSubjectType: res.needsTypeConfirmation, suggestedSubjectType: res.suggestedSubjectType })
       }
 
-      // Trigger post-scan sheet only on viable scans that produced a contact
-      if (res.viable && res.contactId) {
+      // Trigger the post-scan sheet on a viable scan that produced a contact OR filed a partner (lane SP2: a filed partner opens
+      // the sheet on THAT partner, so "Add as Referral Partner" edits it instead of creating a duplicate).
+      const filedPartnerId = res.entity?.kind === "partner" ? res.entity.id : null
+      if (res.viable && (res.contactId || filedPartnerId)) {
         const name = [extracted.first_name, extracted.last_name].filter(Boolean).join(" ")
         setPostScanContact({
-          id: res.contactId,
+          id: res.contactId ?? null,
+          partnerId: res.contactId ? null : filedPartnerId,
           name,
           email: extracted.email ?? "",
           company: extracted.company ?? "",
@@ -425,6 +438,7 @@ export default function BusinessCardsPage() {
         setReferralDone(false)
         setSequenceDone(false)
         setReferralNotes("")
+        setFiledPartnerTypePick("")
         setSelectedSequenceId("")
       }
     } finally {
@@ -442,29 +456,36 @@ export default function BusinessCardsPage() {
     if (!postScanContact) return
     setReferralSubmitting(true)
     try {
+      // Lane SP2 — THE SCAN ALREADY FILED THIS PARTNER: edit that row (type only when picked, notes appended) — never a second
+      // partner for the same card. TOMBSTONE: the sheet used to call createPartner here too, a duplicate of the scan's partner.
+      if (postScanContact.partnerId) {
+        await updatePartner({
+          partnerId: postScanContact.partnerId,
+          partnerType: filedPartnerTypePick || null,
+          notes: referralNotes.trim() || null,
+        })
+        setReferralDone(true)
+        toast({ title: "Partner updated. Their referrals can be logged from the referral pipeline." })
+        setTimeout(dismissSheet, 1200)
+        return
+      }
       // Step 1: create the partner record, get back its id
-      const partnerResult = await createPartner({
+      await createPartner({
         partnerName: postScanContact.name,
         partnerType: referralPartnerType,
         agreementType: "informal",
         notes: referralNotes.trim() || undefined,
       })
 
-      // Step 2: log the referral, linking the scanned contact as the referred person
-      // createPartner returns { id } — that id is the referral_partners row UUID
-      const [firstName, ...rest] = postScanContact.name.trim().split(" ")
-      await createReferral({
-        partnerId: partnerResult.id,
-        referralSource: "business_card_scan",
-        referredPerson: {
-          firstName: firstName ?? undefined,
-          lastName: rest.join(" ") || undefined,
-          email: postScanContact.email || undefined,
-        },
-      })
+      // TOMBSTONE (owner, 2026-12-21): a createReferral() call stood here and logged the scanned card holder as the
+      // person REFERRED by the partner record made from that same card — one person as both ends of a referral, and a
+      // bump to the partner's referrals-received counter for a referral nobody made. "They are only referrals if the
+      // current customer gives the business their name … or some other agent provides us the referrals info." The card
+      // holder is the PARTNER (the row above); their referrals are recorded when they send one, through the referral
+      // pipeline's "Referred by" picker (app/dashboard/referrals/components/os/referral-pipeline-panel.tsx).
 
       setReferralDone(true)
-      toast({ title: "Referral partner added! Check your referral pipeline." })
+      toast({ title: "Referral partner added. Their referrals can be logged from the referral pipeline." })
       setTimeout(dismissSheet, 1200)
     } catch {
       toast({ title: "Failed to create referral partner. Please try again.", variant: "destructive" })
@@ -486,7 +507,7 @@ export default function BusinessCardsPage() {
   }
 
   const handleEnrollSequence = async () => {
-    if (!postScanContact || !selectedSequenceId) return
+    if (!postScanContact?.id || !selectedSequenceId) return
     setSequenceSubmitting(true)
     try {
       const result = await enrollContactInSequence({ sequenceId: selectedSequenceId, contactId: postScanContact.id })
@@ -537,10 +558,12 @@ export default function BusinessCardsPage() {
         }
       }
     }
-    if (summary.contactId) {
+    const confirmedPartnerId = summary.entity?.kind === "partner" ? summary.entity.id : null
+    if (summary.contactId || confirmedPartnerId) {
       const f = confirmTarget?.fields ?? {}
       setPostScanContact({
-        id: summary.contactId,
+        id: summary.contactId ?? null,
+        partnerId: summary.contactId ? null : confirmedPartnerId,
         name: [f.first_name, f.last_name].filter(Boolean).join(" "),
         email: f.email ?? "",
         company: f.company ?? "",
@@ -566,7 +589,7 @@ export default function BusinessCardsPage() {
             id="card-subject-type"
             value={cardSubjectPick}
             onChange={(e) => setCardSubjectPick(e.target.value as PreScanChoice | "")}
-            className="w-full min-h-[44px] rounded-md border border-border bg-background px-3 py-2 text-base focus:outline-none focus:ring-1 focus:ring-ring"
+            className="w-full min-h-touch rounded-md border border-border bg-background px-3 py-2 text-base focus:outline-none focus:ring-1 focus:ring-ring"
             required
           >
             {PRE_SCAN_CHOICES.map((opt) => (
@@ -679,7 +702,7 @@ export default function BusinessCardsPage() {
                   href={entityHref(result.entity)!}
                   className="inline-flex items-center gap-1 text-sm text-primary underline underline-offset-2"
                 >
-                  {result.entity.kind === "contact" ? "View contact record" : result.entity.kind === "vendor" ? "Open on the vendor bench" : "Open your recruiting pipeline"}
+                  {result.entity.kind === "contact" ? "View contact record" : result.entity.kind === "vendor" ? "Open on the vendor bench" : result.entity.kind === "partner" ? "Open Referral Partners" : "Open your recruiting pipeline"}
                   <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
                   </svg>
@@ -696,7 +719,7 @@ export default function BusinessCardsPage() {
                   is kept and noted). */}
               <button
                 type="button"
-                className="min-h-[44px] text-xs text-muted-foreground underline underline-offset-2"
+                className="min-h-touch text-xs text-muted-foreground underline underline-offset-2"
                 onClick={() => setConfirmTarget({ scanId: result.scanId, fields: result.extracted, fieldConfidence: result.fieldConfidence ?? {}, contactId: result.contactId, needsSubjectType: !!result.needsTypeConfirmation, suggestedSubjectType: result.suggestedSubjectType ?? null })}
               >
                 {result.needsConfirmation ? (result.needsTypeConfirmation ? "Pick the type and confirm" : "Confirm the fields") : "Report extraction error"}
@@ -773,7 +796,7 @@ export default function BusinessCardsPage() {
                           <button
                             type="button"
                             onClick={() => setConfirmTarget({ scanId: s.id, fields: s.extracted_data as Partial<Record<CardField, string>>, fieldConfidence: s.fieldConfidence, contactId: s.contact_id, needsSubjectType: s.needsTypeConfirmation, suggestedSubjectType: s.suggestedSubjectType })}
-                            className="min-h-[44px] text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded font-medium underline underline-offset-2"
+                            className="min-h-touch text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded font-medium underline underline-offset-2"
                           >
                             {s.needsTypeConfirmation ? "Needs its type — pick and confirm" : "Needs your confirmation — confirm"}
                           </button>
@@ -848,7 +871,7 @@ export default function BusinessCardsPage() {
                   <svg className="w-4 h-4 text-green-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                   </svg>
-                  <span className="text-base font-semibold text-foreground">Contact Created</span>
+                  <span className="text-base font-semibold text-foreground">{postScanContact.partnerId ? "Partner Filed" : "Contact Created"}</span>
                 </div>
                 {postScanContact.name && (
                   <p className="text-sm text-muted-foreground leading-snug">
@@ -885,8 +908,8 @@ export default function BusinessCardsPage() {
                   className="w-full flex items-center justify-between rounded-xl border border-foreground/10 bg-muted/40 px-4 py-3 text-left hover:bg-muted/70 transition-colors"
                 >
                   <div>
-                    <p className="text-sm font-semibold text-foreground">Add as Referral Partner</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">Create a partner relationship in your referral pipeline</p>
+                    <p className="text-sm font-semibold text-foreground">{postScanContact.partnerId ? "Edit This Partner" : "Add as Referral Partner"}</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">{postScanContact.partnerId ? "The scan filed them as a partner — set the type or add a note" : "Create a partner relationship in your referral pipeline"}</p>
                   </div>
                   <svg className="w-4 h-4 text-muted-foreground shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
@@ -903,6 +926,21 @@ export default function BusinessCardsPage() {
                     {postScanContact.company && <p><span className="font-medium text-foreground">Company:</span> {postScanContact.company}</p>}
                     {postScanContact.title && <p><span className="font-medium text-foreground">Title:</span> {postScanContact.title}</p>}
                   </div>
+                  {postScanContact.partnerId ? (
+                  <div>
+                    <label className="block text-xs font-medium text-foreground mb-1">Partnership Type</label>
+                    <select
+                      value={filedPartnerTypePick}
+                      onChange={(e) => setFiledPartnerTypePick(e.target.value)}
+                      className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+                    >
+                      <option value="">Keep the type the card was filed under</option>
+                      {REFERRAL_PARTNER_TYPES.map((t) => (
+                        <option key={t.value} value={t.value}>{t.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  ) : (
                   <div>
                     <label className="block text-xs font-medium text-foreground mb-1">Partnership Type</label>
                     <select
@@ -921,6 +959,7 @@ export default function BusinessCardsPage() {
                       <option value="other">Other</option>
                     </select>
                   </div>
+                  )}
                   <div>
                     <label className="block text-xs font-medium text-foreground mb-1">Notes (optional)</label>
                     <textarea
@@ -943,7 +982,9 @@ export default function BusinessCardsPage() {
                       disabled={referralSubmitting || referralDone}
                       className="flex-1 rounded-lg bg-foreground py-2 text-sm font-medium text-background hover:opacity-90 disabled:opacity-60 transition-opacity"
                     >
-                      {referralDone ? "Partner added!" : referralSubmitting ? "Adding..." : "Create Referral Partner"}
+                      {postScanContact.partnerId
+                        ? (referralDone ? "Partner updated!" : referralSubmitting ? "Saving..." : "Save Partner")
+                        : (referralDone ? "Partner added!" : referralSubmitting ? "Adding..." : "Create Referral Partner")}
                     </button>
                   </div>
                 </div>
@@ -952,7 +993,19 @@ export default function BusinessCardsPage() {
               {/* Options 2, 3, 4 — only when no sub-form open */}
               {!showReferralForm && !showSequencePanel && (
                 <>
-                  {/* Option 2 — Open Contact Record */}
+                  {/* Option 2 — Open Contact Record (a filed PARTNER is not a contact — lane SP2: it opens on the Referrals screen) */}
+                  {postScanContact.partnerId && (
+                    <button
+                      onClick={() => { dismissSheet(); router.push("/dashboard/agent/referrals") }}
+                      className="w-full flex items-center justify-between rounded-xl border border-foreground/10 bg-muted/40 px-4 py-3 text-left hover:bg-muted/70 transition-colors"
+                    >
+                      <div>
+                        <p className="text-sm font-medium text-foreground">Open Partners</p>
+                        <p className="text-xs text-muted-foreground mt-0.5">Make them a vendor, add them to recruiting, or record that they want to buy or sell</p>
+                      </div>
+                    </button>
+                  )}
+                  {postScanContact.id && (
                   <button
                     onClick={() => {
                       dismissSheet()
@@ -968,8 +1021,10 @@ export default function BusinessCardsPage() {
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
                     </svg>
                   </button>
+                  )}
 
-                  {/* Option 3 — Add to Nurture Sequence */}
+                  {/* Option 3 — Add to Nurture Sequence (a contact's — enrollment is per contact) */}
+                  {postScanContact.id && (
                   <button
                     onClick={handleOpenSequencePanel}
                     className="w-full flex items-center justify-between rounded-xl border border-foreground/10 bg-muted/40 px-4 py-3 text-left hover:bg-muted/70 transition-colors"
@@ -982,6 +1037,7 @@ export default function BusinessCardsPage() {
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                     </svg>
                   </button>
+                  )}
 
                   {/* Option 4 — Just Keep Scanning */}
                   <button

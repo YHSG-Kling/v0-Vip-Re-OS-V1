@@ -17,7 +17,7 @@
 // superadmin_audit_log like every sibling superadmin action.
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { headers } from "next/headers"
 import { revalidatePath } from "next/cache"
 

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useRef } from "react"
+import { useState, useRef, useEffect } from "react"
 import ReactMarkdown from "react-markdown"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -27,7 +27,7 @@ import { sendFirstLookText } from "@/app/actions/instant-property-alerts"
 // buyer_portal source: an agent scheduling from the CRM is agent_input, and the wrapper edge put the whole smart-insights module on this
 // page's graph (scripts/proxy-graph-budget-guard.ts).
 import { requestShowing } from "@/app/actions/showings"
-import { updateContact } from "@/app/actions/contacts"
+import { getContactEditAccess, updateContact } from "@/app/actions/contacts"
 import { toast } from "sonner"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { draftSmartEmail } from "@/app/actions/ai-insights"
@@ -83,6 +83,16 @@ export function BuyerMatchPanel({
   const [stage, setStage] = useState(isBuyerStage(buyerStage) ? buyerStage : "")
   // Generation counter to handle rapid stage changes — only apply result from latest request
   const stageGenRef = useRef(0)
+  // WAVE 159 (lane 159A0): the stage control shows only to a seat the SERVER says may set this contact's buyer stage
+  // (app/actions/contacts.ts getContactEditAccess — the same rule updateContact enforces). Until it answers: not shown (fail closed).
+  const [canSetStage, setCanSetStage] = useState(false)
+  useEffect(() => {
+    let live = true
+    getContactEditAccess(contactId)
+      .then((r) => { if (live) setCanSetStage(r.success && r.mode === "edit" && r.fields.includes("buyer_stage")) })
+      .catch(() => { if (live) setCanSetStage(false) })
+    return () => { live = false }
+  }, [contactId])
   const [query, setQuery] = useState("")
   const [emailDialogOpen, setEmailDialogOpen] = useState(false)
   const [emailDraft, setEmailDraft] = useState("")
@@ -328,6 +338,7 @@ export function BuyerMatchPanel({
             <Home className="h-4 w-4 text-blue-600" />
             Find Homes for {firstName}
           </CardTitle>
+          {canSetStage && (
           <Select
             value={stage}
             onValueChange={async (val) => {
@@ -338,7 +349,8 @@ export function BuyerMatchPanel({
               if (stageGenRef.current !== gen) return // superseded by a later request
               if (!result.success) {
                 setStage(prev)
-                toast.error("Failed to update stage")
+                // The server's own words (who may set it, or that the contact changed) — never a generic failure.
+                toast.error(result.error ?? "The buyer stage was not changed.")
               } else {
                 toast.success("Buyer stage updated")
               }
@@ -353,6 +365,7 @@ export function BuyerMatchPanel({
               ))}
             </SelectContent>
           </Select>
+          )}
         </div>
       </CardHeader>
       <CardContent>

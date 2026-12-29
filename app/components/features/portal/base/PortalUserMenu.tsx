@@ -72,7 +72,9 @@ export default function PortalUserMenu({ contact, contactId }: PortalUserMenuPro
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" className="flex items-center gap-2 px-2">
+        {/* Below md the name is hidden (display:none removes it from the accessibility tree as well), so the
+            button would be announced by its initials alone; the label names what it opens at every width. */}
+        <Button variant="ghost" className="flex items-center gap-2 px-2" aria-label={`Account menu for ${displayName}`}>
           <Avatar className="h-8 w-8">
             <AvatarImage src={contact.avatar_url || "/placeholder.svg"} alt={displayName} />
             <AvatarFallback className="bg-primary text-primary-foreground text-sm">{initials}</AvatarFallback>

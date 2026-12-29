@@ -259,3 +259,40 @@ export async function packetReviewSectionAdmissionAction(): Promise<{ admitted: 
   if (!seat.ok) return { admitted: false, error: seat.error }
   return { admitted: seat.isSolo === true && seat.mayDecide }
 }
+
+/**
+ * wave 157 (lane 157O.2; owner: "packets auto pass when everything matches") — THE TENANT'S AUTO-PASS SWITCH. Read by anyone who may
+ * review packets; changed ONLY by a seat holding review authority (the same closingApproval rule as recordRepresentationReview — the
+ * auto-pass stands in for exactly their acceptance). Default ON; writing goes through the versioned settings merge (the policy version
+ * every auto-pass receipt names), on the session's own tenant, with one ledger receipt.
+ */
+export async function getPacketAutoPassAction(): Promise<{ ok: true; enabled: boolean; policyRef: string; mayChange: boolean } | { ok: false; error: string }> {
+  const seat = await sessionSeat()
+  if (!seat.ok) return { ok: false, error: seat.error }
+  const { readPacketAutoPassPolicy } = await import("@/lib/kernel/compliance/representation-gate")
+  const p = await readPacketAutoPassPolicy(seat.svc, seat.actor.brokerageId)
+  if (!p.readable) return { ok: false, error: "The auto-pass setting couldn't be read just now — every packet waits for a reviewer until it can." }
+  return { ok: true, enabled: p.enabled, policyRef: p.policyRef, mayChange: seat.mayDecide }
+}
+
+export async function setPacketAutoPassAction(input: { enabled: boolean }): Promise<{ ok: true; enabled: boolean; version: number | null } | { ok: false; error: string }> {
+  const seat = await sessionSeat()
+  if (!seat.ok) return { ok: false, error: seat.error }
+  if (!seat.mayDecide) return { ok: false, error: "Only your compliance reviewer or a brokerage admin can change whether matching packets pass on their own." }
+  const enabled = input?.enabled === true
+  const B = seat.actor.brokerageId
+  const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const { PACKET_AUTO_PASS_POLICY_KEY } = await import("@/lib/kernel/compliance/representation-gate")
+  const r = await ledgerSessionAction<{ ok: true; enabled: boolean; version: number | null } | { ok: false; error: string }>({
+    brokerageId: B, action: "compliance.packet_auto_pass.set", actor: { type: "user", userId: seat.actor.userId }, subject: { type: "brokerage", id: B },
+    riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { enabled },
+  }, async () => {
+    const write = await mergeBrokerageSettings(seat.svc, B, () => ({
+      [PACKET_AUTO_PASS_POLICY_KEY]: { enabled, set_by: seat.actor.userId, set_at: new Date().toISOString() },
+    }), { policy: { type: "user", userId: seat.actor.userId, reason: `packet auto-pass ${enabled ? "on" : "off"}` } })
+    if (!write.ok) return { ok: false as const, error: write.error }
+    return { ok: true as const, enabled, version: write.policyVersions.find((p) => p.key === PACKET_AUTO_PASS_POLICY_KEY)?.version ?? null }
+  }, { client: seat.svc })
+  return "ok" in r ? r : { ok: false, error: r.error ?? "This change was not recorded — nothing was saved." }
+}

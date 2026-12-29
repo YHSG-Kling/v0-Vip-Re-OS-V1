@@ -143,7 +143,9 @@ console.log(`\n── §cover · a scroll-format cover that delays the first wor
 // ═══════════════════════════════════════════════════════════════════════════
 console.log("\n── §disclosure · the footer derives its place from the ONE rule ──")
 {
-  const files = [...new Set(Object.values(VIDEO_COMPOSITION_FILES))].filter((f) => !/ListingPresentationSlide|BuyerConsultationSlide|CMAReel|ListingSectionReel|PartnersMeetingReel|NewsletterDigestVideo|PhotoWalkthroughReel|MemoryVideoReel|ProductPromoReel|AgentTalkingHeadReel|JustListedReel\.tsx$/.test(f))
+  // Wave 159 (159V): FullListingPresentation's footer is its cards' — they ARE ListingPresentationSlide (the slide stack),
+  // exactly as ListingSectionReel's is; it lays out no footer of its own.
+  const files = [...new Set(Object.values(VIDEO_COMPOSITION_FILES))].filter((f) => !/ListingPresentationSlide|BuyerConsultationSlide|CMAReel|ListingSectionReel|FullListingPresentation|PartnersMeetingReel|NewsletterDigestVideo|PhotoWalkthroughReel|MemoryVideoReel|ProductPromoReel|AgentTalkingHeadReel|JustListedReel\.tsx$/.test(f))
   // Files whose outro footer is INLINE (the shared EndCard carries it for the
   // rest — PartnersMeetingReel, NewsletterDigestVideo, PhotoWalkthroughReel,
   // TeammateExplainerReel, MemoryVideoReel; JustListedReel's mark is the badge;

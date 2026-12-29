@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { revalidatePath } from "next/cache"
 import { createServerClient, createClient } from "@/lib/supabase/server"
 import { agentIdForUser } from "@/lib/agents/agent-for-user"
@@ -14,6 +14,9 @@ import { VIEW_SIGNALS, SAVE_SIGNALS } from "@/lib/behavior-learning/signal-mappi
 // Writers resolve their own identity and their own client here — never from the payload.
 import { resolveWriteContext } from "@/lib/platform/acting-context"
 import { byPriorityDesc } from "@/lib/kernel/priority-rank"
+// generateCopilotPlan (moved here from app/actions/workflows.ts, wave 158 lane 158P) gates on these two:
+import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { assertRowBrokerageOwnership as assertOwnership, getStaffAgentContext, requireStaffCaller } from "@/lib/auth/require-caller"
 
 // =====================================================
 // THE "EVENT HANDLERS" IN THIS FILE ARE NOT EVENT HANDLERS. Owner decision, settled.
@@ -654,9 +657,17 @@ export async function generateDailyGameplan(userId: string) {
     }
   }
 
-  // Generate AI-powered gameplan summary
-  const { text: aiSummary } = await generateText({
-    brokerageId: profile.brokerage_id,
+  // Generate AI-powered gameplan summary.
+  //
+  // WAVE 159 (lane FB): AI UNAVAILABLE IS A TYPED RESULT, NOT A THROW. With no AI key configured (or the gateway out of
+  // credit) generateText threw, the action rejected, and the browser logged "500 POST /dashboard/agent" on every load of the
+  // agent home. The four lists above are plain reads the agent still needs, so the result carries them with
+  // `ai_summary: null`, `ai_unavailable: true` and the words to show (friendlyAiError). It also carries `error`, so the
+  // receipt settles FAILED exactly as before (settleToolResult reads it) — the ledger still records that the AI did not run.
+  let aiSummary: string
+  try {
+    const generated = await generateText({
+      brokerageId: profile.brokerage_id,
     model: "openai/gpt-4o-mini",
     prompt: `You are an AI real estate copilot helping agents prioritize their day.
 
@@ -675,8 +686,26 @@ ${contentToPost.map((content) => `- Video: ${content.title || "Untitled"} for ${
 ${overdueTasks?.map((task) => `- ${task.title} (${task.contacts?.first_name || "No contact"})`).join("\n") || "Nothing overdue"}
 
 Format as actionable priorities with time estimates and recommended order of execution.`,
-    temperature: 0.7,
-  })
+      temperature: 0.7,
+    })
+    aiSummary = generated.text
+  } catch (aiError) {
+    // Infra words only (a missing key, an unfunded gateway); any other provider text stays in the log, never on screen.
+    const { friendlyAiError, isAiBillingError, isAiConfigError } = await import("@/lib/ai/ai-error")
+    const words = isAiConfigError(aiError) || isAiBillingError(aiError) ? friendlyAiError(aiError) : "Your AI summary could not be written right now."
+    console.error("[copilot] daily gameplan summary unavailable:", aiError instanceof Error ? aiError.message : String(aiError))
+    return {
+      people_to_call: hotLeads || [],
+      deals_to_protect: atRiskDeals || [],
+      content_to_post: contentToPost,
+      overdue_tasks: overdueTasks || [],
+      ai_summary: null,
+      ai_unavailable: true as const,
+      ai_unavailable_reason: words,
+      error: words,
+      generated_at: new Date().toISOString(),
+    }
+  }
 
   // Track usage
   await incrementUsage(profile.brokerage_id, "llm_calls", 1)
@@ -705,12 +734,9 @@ Format as actionable priorities with time estimates and recommended order of exe
  * refusal and the server log NAME THE ROW.
  */
 export async function executeCopilotTask(taskId: string, taskType: string, params: any) {
-  const supabase = await createServerClient()
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-  if (!user) throw new Error("Not authenticated")
+  // wave 159 (159F6): the staff-seat floor — a client or vendor seat is refused before any read, write or send
+  const caller = await requireStaffCaller()
+  if (!caller.ok) throw new Error(caller.reason === "unauthenticated" ? "Not authenticated" : caller.error)
 
   /** Refuse by NAME — the row, the lane, and the field that was missing. */
   const missing = (field: string) => {
@@ -905,7 +931,7 @@ export async function suggestNextActions(agentId: string) {
     suggestions.push({
       type: "reply_to_client",
       priority: "high",
-      action: `Reply to ${unansweredMessages.length} unanswered messages`,
+      action: `Reply to ${unansweredMessages.length} unanswered ${unansweredMessages.length === 1 ? "message" : "messages"}`,
       contact_ids: unansweredMessages.map((m: any) => m.contact_id),
     })
   }
@@ -923,7 +949,7 @@ export async function suggestNextActions(agentId: string) {
     suggestions.push({
       type: "collect_feedback",
       priority: "medium",
-      action: `Get feedback on ${showingsNoFeedback.length} recent showings`,
+      action: `Get feedback on ${showingsNoFeedback.length} recent ${showingsNoFeedback.length === 1 ? "showing" : "showings"}`,
       showing_ids: showingsNoFeedback.map((s: any) => s.id),
     })
   }
@@ -948,7 +974,7 @@ export async function suggestNextActions(agentId: string) {
     suggestions.push({
       type: "check_in",
       priority: "medium",
-      action: `Check in with ${staleContacts.length} contacts (no contact in 14+ days)`,
+      action: `Check in with ${staleContacts.length} ${staleContacts.length === 1 ? "contact" : "contacts"} (no contact in 14+ days)`,
       contact_ids: staleContacts.map((c: any) => c.id),
     })
   }
@@ -1022,7 +1048,7 @@ async function sendPropertyMatches(contactId: string) {
   // tenant anchor (scope burn-down): matches come from the contact's own brokerage
   let query = supabase
     .from("listings")
-    .select("*")
+    .select(LISTING_PUBLIC_COLUMNS)
     .eq("brokerage_id", contact.brokerage_id)
     .eq("status", "active")
 
@@ -1198,6 +1224,111 @@ async function postVideoContent(videoId: string, platforms: string[]) {
   }
   
   return { success: true, message: `Content scheduled for ${posts.length} platforms`, posts }
+}
+
+// MOVED VERBATIM from app/actions/workflows.ts (wave 158, lane 158P): the CRM Copilot tab's plan writer belongs with the
+// copilot's other contact actions. In workflows.ts it dragged the AI-tool dispatcher's dynamic imports (direct mail,
+// lead-signal ingest, newsletters, content studio, ...) into app/crm/page.tsx's compiled graph for one function.
+/**
+ * Generate a 7-day copilot plan for a contact.
+ */
+export async function generateCopilotPlan(
+  contactId: string,
+  _agentId?: string // ignored — derived from session
+): Promise<{ success: boolean; plan?: any; error?: string }> {
+  try {
+    const supabase = await createClient()
+    const ctx = await getStaffAgentContext()
+
+    if (!ctx.isAuthenticated) return { success: false, error: "Not authenticated" }
+    if (!ctx.brokerageId) return { success: false, error: "No brokerage context" }
+    const brokerageId = ctx.brokerageId
+    const agentsId = ctx.agentId // agents-class (copilot.ts names the agents id agentsId — identity-class-guard)
+
+    // Verify contact ownership
+    const own = await assertOwnership("contacts", contactId, brokerageId)
+    if (!own.ok) return { success: false, error: own.error }
+
+    // Get contact info
+    const { data: contact } = await supabase
+      .from("contacts")
+      .select("first_name, last_name, contact_type, buyer_stage, status, last_contacted_at")
+      .eq("id", contactId)
+      .maybeSingle()
+
+    if (!contact) return { success: false, error: "Contact not found" }
+
+    // Generate plan via AI — use resolveModel so the Vercel AI Gateway handles routing.
+    // Never import provider SDKs directly; they require separate API keys.
+    const { generateObject } = await import("@/lib/ai/generate")
+    const { resolveModel } = await import("@/lib/ai/resolve-model")
+    const { z } = await import("zod")
+
+    const { object: plan } = await generateObject({
+      model: resolveModel("openai/gpt-4o-mini"),
+      schema: z.object({
+        plan_name: z.string(),
+        next_action: z.string(),
+        next_action_date: z.string(),
+        steps: z.array(
+          z.object({
+            day: z.number(),
+            action: z.string(),
+            channel: z.enum(["email", "sms", "call", "task", "portal"]),
+          })
+        ),
+      }),
+      prompt: `Create a 7-day follow-up plan for a contact.
+
+Contact: ${contact.first_name} ${contact.last_name}
+Type: ${contact.contact_type ?? "unknown"}
+Stage: ${contact.buyer_stage ?? contact.status ?? "new"}
+Last contacted: ${contact.last_contacted_at ? new Date(contact.last_contacted_at).toLocaleDateString() : "never"}
+
+Generate a specific 7-day plan with daily actions.`,
+    })
+
+    // Archive existing plan
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    return await ledgerSessionAction<{ success: boolean; plan?: any; error?: string }>({ brokerageId, action: "crm.copilot_plan.generate", actor: { type: "user", userId: ctx.impersonatorUserId ?? ctx.userId, agentId: agentsId }, subject: { type: "contact", id: contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { steps: plan.steps.length } }, async () => {
+    // WAVE 155 (lane 155S3 — CLAUDE.md §3): the NEW plan is written FIRST and its error is READ. This used to supersede the
+    // active plan, then insert, log a refused insert and return success:true — so a refused insert left the contact with NO
+    // active plan while the agent was told a new one was ready. A refused insert is now a failure and the old plan stands.
+    const { data: newPlan, error: planInsErr } = await supabase
+      .from("copilot_plans")
+      .insert({
+        contact_id: contactId,
+        agent_id: agentsId,
+        brokerage_id: brokerageId,
+        plan_name: plan.plan_name,
+        next_action: plan.next_action,
+        next_action_date: plan.next_action_date,
+        status: "active",
+        plan_data: plan.steps,
+      })
+      .select()
+      .single()
+    if (planInsErr || !newPlan) {
+      console.error(`[workflows] copilot plan NOT saved: ${planInsErr?.message ?? "no row returned"}`)
+      return { success: false, error: `The plan was not saved: ${planInsErr?.message ?? "no row returned"}` }
+    }
+
+    // Archive the plan(s) the new one replaces — tenant-scoped, never the row just written.
+    const { error: planArchiveErr } = await supabase
+      .from("copilot_plans")
+      .update({ status: "superseded", updated_at: new Date().toISOString() })
+      .eq("contact_id", contactId)
+      .eq("brokerage_id", brokerageId)
+      .eq("status", "active")
+      .neq("id", (newPlan as { id: string }).id)
+    if (planArchiveErr) console.error(`[workflows] prior copilot plan NOT superseded: ${planArchiveErr.message}`)
+
+    return { success: true, plan: newPlan }
+    })
+  } catch (error: any) {
+    console.error("[generateCopilotPlan] Error:", error)
+    return { success: false, error: error?.message ?? "Failed to generate plan" }
+  }
 }
 
 /**

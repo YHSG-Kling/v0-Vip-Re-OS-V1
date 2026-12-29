@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
 
   const supabase = createServiceClient()
   const errors: string[] = []
-  let scanned = 0, proposed = 0, deduped = 0, skippedNotLifetime = 0
+  let scanned = 0, proposed = 0, deduped = 0, skippedNotLifetime = 0, sphereCheckIns = 0
 
   try {
     const { data: rows, error } = await supabase.from("brokerages").select("id").limit(500)
@@ -44,14 +44,14 @@ export async function GET(req: NextRequest) {
     for (const b of (rows ?? []) as Array<{ id: string }>) {
       try {
         const r = await runReturningCustomerReengagement(b.id, {}, supabase)
-        scanned += r.scanned; proposed += r.proposed; deduped += r.deduped; skippedNotLifetime += r.skippedNotLifetime
+        scanned += r.scanned; proposed += r.proposed; deduped += r.deduped; skippedNotLifetime += r.skippedNotLifetime; sphereCheckIns += r.sphereCheckIns
       } catch (e: any) { errors.push(`${b.id}: ${e?.message ?? String(e)}`) }
     }
     await recordCronSuccessAction({
       context_id: contextId, records_processed: proposed,
-      metadata: { scanned, proposed, deduped, skippedNotLifetime, errors: errors.slice(0, 10) },
+      metadata: { scanned, proposed, deduped, skippedNotLifetime, sphereCheckIns, errors: errors.slice(0, 10) },
     }).catch(() => {})
-    return NextResponse.json({ ok: true, scanned, proposed, deduped, skippedNotLifetime })
+    return NextResponse.json({ ok: true, scanned, proposed, deduped, skippedNotLifetime, sphereCheckIns })
   } catch (e: any) {
     await recordCronFailureAction({ context_id: contextId, error: e, stage: "main-processing" }).catch(() => {})
     return NextResponse.json({ ok: false, error: e?.message ?? String(e), errors }, { status: 500 })

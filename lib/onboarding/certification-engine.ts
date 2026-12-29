@@ -152,7 +152,7 @@ async function checkPlatformFundamentalsEligibility(
  * requirement), never as "nothing required". A step with no quiz attached keeps its existing evidence rule (owner decision
  * whether every certification must carry a quiz — lane 155C notes).
  */
-async function requireAttachedQuizzesPassed(
+export async function requireAttachedQuizzesPassed(
   supabase: ReturnType<typeof createServiceClient>,
   agentId: string,
   stepIds: string[],

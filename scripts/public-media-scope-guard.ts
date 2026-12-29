@@ -31,7 +31,7 @@ import { memSupabase } from "./in-memory-supabase"
 import { CHECK_VOCABULARIES } from "./check-vocabularies"
 import {
   evaluateOlderPersonsRecord, detectOlderPersonsClaims, assessOlderPersonsClaim, validateOlderPersonsInput, communityKey,
-  OLDER_PERSONS_BASES, OLDER_PERSONS_MIN_PERCENT, OLDER_PERSONS_AUTHORITY, OLDER_PERSONS_WRITING_DIRECTIVE, type OlderPersonsVerification,
+  OLDER_PERSONS_BASES, OLDER_PERSONS_MIN_PERCENT, OLDER_PERSONS_AUTHORITY, OLDER_PERSONS_WRITING_DIRECTIVE, OLDER_PERSONS_SURVEY_MAX_AGE_YEARS, type OlderPersonsVerification,
 } from "../lib/compliance/fair-housing-older-persons"
 import { loadOlderPersonsVerifications, saveOlderPersonsVerification, removeOlderPersonsVerification, OLDER_PERSONS_TABLE } from "../lib/compliance/fair-housing-older-persons-store"
 import { scanPublicCopy, rewritePublicCopyUntilCompliant, isPublicMarketingSurface, PUBLIC_COPY_MAX_REWRITES, type CopySurface } from "../lib/kernel/marketing/public-copy-rewrite"
@@ -144,8 +144,21 @@ async function main() {
   check("the loop: an unverified claim is rewritten WITH THE REASON (the rewriter is handed the exemption fix), rechecked, and passes", fixed.ok && fixed.rewrites === 1 && !fixed.escalated && seen.some((s) => /exemption/.test(s) || /verified/.test(s)), JSON.stringify(seen))
   const stubborn = await rewritePublicCopyUntilCompliant({ text: ad, surface: "lead_magnet", olderPersons: [], rewrite: async (t) => `${t} Really.` })
   check(`the loop: a rewriter that keeps the claim is capped at ${PUBLIC_COPY_MAX_REWRITES} rewrites and ESCALATED to a human — never auto-approved`, !stubborn.ok && stubborn.escalated && stubborn.rewrites === PUBLIC_COPY_MAX_REWRITES)
-  const verifiedLoop = await rewritePublicCopyUntilCompliant({ text: ad, surface: "lead_magnet", olderPersons: [good55], rewrite: async () => { throw new Error("must not be called") } })
+  // THE SURVEY THE LOOP IS HANDED IS DATED FROM THE RUN, NOT ON A CALENDAR DAY. rewritePublicCopyUntilCompliant has no clock
+  // seam: it calls the gate without a `now`, so the exemption's two-year survey clock (24 CFR 100.307) runs on the real
+  // one. good55's survey is 2026-03-01 — right for every check above, which hands evaluateOlderPersonsRecord /
+  // scanPublicCopy the fixed NOW — but here it made this check a waypoint: measured with a shifted clock it went red on
+  // 2028-03-02, the day after that survey lapsed, and would have stayed red. Thirty days before the run is current on any
+  // day; the two-year rule on this path is asserted below, with its control.
+  const surveyDay = (yearsAgo: number, daysAgo: number) => { const t = new Date(); return new Date(Date.UTC(t.getUTCFullYear() - yearsAgo, t.getUTCMonth(), t.getUTCDate() - daysAgo)).toISOString().slice(0, 10) }
+  const surveyedRecently: OlderPersonsVerification = { ...good55, survey_completed_on: surveyDay(0, 30), certification_date: surveyDay(0, 25), verified_at: new Date(Date.now() - 20 * 86_400_000).toISOString() }
+  const verifiedLoop = await rewritePublicCopyUntilCompliant({ text: ad, surface: "lead_magnet", olderPersons: [surveyedRecently], rewrite: async () => { throw new Error("must not be called") } })
   check("the loop: with the exemption verified there is nothing to rewrite (0 rewrites)", verifiedLoop.ok && verifiedLoop.rewrites === 0)
+  // Two days past the two-year line, not one: the evaluator adds calendar years, and a survey dated Feb 29 comes due on
+  // Mar 1, so "two years and one day" is still current on that one date.
+  const lapsedLoop = await rewritePublicCopyUntilCompliant({ text: ad, surface: "lead_magnet", olderPersons: [{ ...surveyedRecently, survey_completed_on: surveyDay(OLDER_PERSONS_SURVEY_MAX_AGE_YEARS, 2) }], rewrite: async () => "Sun Palms Village has a clubhouse and a pool." })
+  check("THE TWO-YEAR RULE ON THE LOOP'S OWN CLOCK: the same record with a survey completed more than two years before the run is NOT a verified exemption — the claim is rewritten (1 rewrite), never passed", lapsedLoop.ok && lapsedLoop.rewrites === 1 && !lapsedLoop.escalated, JSON.stringify({ ok: lapsedLoop.ok, rewrites: lapsedLoop.rewrites }))
+  check("POSITIVE CONTROL: the record surveyed 30 days before the run passed the same loop with 0 rewrites (the loop reads the survey's age, it does not rewrite every 55+ claim)", verifiedLoop.ok && verifiedLoop.rewrites === 0)
   check("the writing directive tells the model not to state the claim without a verified community", /Never state or imply/.test(OLDER_PERSONS_WRITING_DIRECTIVE) && /verified/.test(OLDER_PERSONS_WRITING_DIRECTIVE))
 
   // ═══════════════════════════ C · THE STORE ═══════════════════════════

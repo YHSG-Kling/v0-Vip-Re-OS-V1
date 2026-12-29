@@ -38,7 +38,7 @@ function liveFunnelIds(snapshots: SnapshotRow[]): Map<string, string> {
   return live
 }
 
-export function TenantSnapshotsPanel({ brokerageId }: { brokerageId: string }) {
+export function TenantSnapshotsPanel({ brokerageId, grantId }: { brokerageId: string; grantId: string }) {
   const [snapshots, setSnapshots] = useState<SnapshotRow[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
@@ -51,15 +51,15 @@ export function TenantSnapshotsPanel({ brokerageId }: { brokerageId: string }) {
   const [overwrite, setOverwrite] = useState(false)
 
   function refresh() {
-    listSnapshotsAction().then((r) => { if (r.ok) setSnapshots(r.snapshots); else setErr(r.error); setLoading(false) })
+    listSnapshotsAction({ brokerageId, grantId }).then((r) => { if (r.ok) setSnapshots(r.snapshots); else setErr(r.error); setLoading(false) })
   }
-  useEffect(refresh, [])
+  useEffect(refresh, [brokerageId, grantId])
 
   function capture() {
     setErr(null); setMsg(null)
     if (!name.trim()) { setErr('Name the snapshot'); return }
     startTransition(async () => {
-      const r = await captureSnapshotAction({ sourceBrokerageId: brokerageId, name, recommendedTier: recTier || undefined })
+      const r = await captureSnapshotAction({ sourceBrokerageId: brokerageId, name, recommendedTier: recTier || undefined, grantId })
       if (!r.ok) setErr(r.error ?? 'Capture failed'); else { setMsg(`Captured "${name}"`); setName(''); setRecTier('') }
       refresh()
     })
@@ -67,7 +67,7 @@ export function TenantSnapshotsPanel({ brokerageId }: { brokerageId: string }) {
   function apply(id: string, label: string) {
     setErr(null); setMsg(null)
     startTransition(async () => {
-      const r = await applySnapshotAction({ snapshotId: id, targetBrokerageId: brokerageId, overwrite })
+      const r = await applySnapshotAction({ snapshotId: id, targetBrokerageId: brokerageId, overwrite, grantId })
       if (!r.ok) setErr(r.error ?? 'Apply failed')
       else {
         const kept = (r.preserved ?? []).length, replaced = (r.overwritten ?? []).length
@@ -77,7 +77,7 @@ export function TenantSnapshotsPanel({ brokerageId }: { brokerageId: string }) {
   }
   function remove(id: string) {
     setErr(null); setMsg(null)
-    startTransition(async () => { const r = await deleteSnapshotAction(id); if (!r.ok) setErr(r.error ?? 'Delete failed'); refresh() })
+    startTransition(async () => { const r = await deleteSnapshotAction(id, { brokerageId, grantId }); if (!r.ok) setErr(r.error ?? 'Delete failed'); refresh() })
   }
 
   return (

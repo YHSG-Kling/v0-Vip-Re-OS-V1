@@ -31,7 +31,7 @@ function ErrorList({ errors }: { errors: CsvRowError[] }) {
   )
 }
 
-export function TenantImportPanel({ brokerageId }: { brokerageId: string }) {
+export function TenantImportPanel({ brokerageId, grantId }: { brokerageId: string; grantId: string }) {
   const [mode, setMode] = useState<Mode>('contacts')
   const [csvText, setCsvText] = useState('')
   const [fileName, setFileName] = useState<string | null>(null)
@@ -59,8 +59,8 @@ export function TenantImportPanel({ brokerageId }: { brokerageId: string }) {
     setErr(null); setResult(null)
     startTransition(async () => {
       const r = mode === 'contacts'
-        ? await importTenantContactsAction({ brokerageId, csvText, dedupe: dedupe ? 'email_phone' : 'none' })
-        : await importTenantListingsAction({ brokerageId, csvText })
+        ? await importTenantContactsAction({ brokerageId, csvText, dedupe: dedupe ? 'email_phone' : 'none', grantId })
+        : await importTenantListingsAction({ brokerageId, csvText, grantId })
       setResult(r)
       if (!r.ok) setErr(r.error ?? 'Import failed')
     })

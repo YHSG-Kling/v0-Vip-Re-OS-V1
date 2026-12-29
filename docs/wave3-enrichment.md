@@ -75,7 +75,7 @@ NOTE: `enriched_at` (Lane B) and `last_enriched_at` (Lane A) are DIFFERENT colum
 
 | # | Door | emits CONTACT_CREATED/CAPTURED | queues enrichment |
 |---|------|---|---|
-| 1 | `lib/kernel/crm.ts:298` (`createOrUpdateContactFromDirectIntake`) — canonical kernel command; `createContactManually` wraps it | yes | yes (`enrichContactAfterIntake`) |
+| 1 | `lib/kernel/crm.ts:329` (`createOrUpdateContactFromDirectIntake`) — canonical kernel command; `createContactManually` wraps it | yes | yes (`enrichContactAfterIntake`) |
 | 2 | `lib/contact-pipeline/contact-capture.ts:171` + `:415` (`captureContact`) | yes | yes (own inline insert) |
 | 3 | `app/actions/home-value.ts:159` + `:337` — AVM / home-value capture | yes | no |
 | 4 | `app/actions/seller-open-house.ts:708` | yes | no |

@@ -430,7 +430,7 @@ export interface OutsideChain {
 
 /** Read the whole chain an offer belongs to — up to its root, then every descendant — inside the tenant. A refused read is a returned reason. */
 export async function loadOutsideChain(svc: Svc, brokerageId: string, anyOfferId: string): Promise<{ ok: true; chain: OutsideChain } | { ok: false; reason: string }> {
-  const cols = "id, parent_offer_id, current_round, offer_type, status, created_at, listing_id, agent_id, contact_id, property_address, metadata"
+  const cols = "id, parent_offer_id, current_round, offer_type, status, created_at, listing_id, agent_id, contact_id, property_address, metadata, offer_price, closing_date, earnest_money, response_deadline"
   let cur = anyOfferId
   let rootRow: any = null
   for (let i = 0; i < 20; i++) {

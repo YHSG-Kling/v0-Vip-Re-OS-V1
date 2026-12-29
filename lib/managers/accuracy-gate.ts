@@ -277,8 +277,14 @@ export interface AutonomyAccuracySummary {
   supervised: number
   /** Applicable domains still gathering signal (no_signal). */
   gathering: number
-  /** Sends actually HELD by the gate in the window. */
+  /** Sends actually HELD by the gate in the window: AUTOMATIC sends (an explicitly autonomous posture, no person's approval)
+   *  that the accuracy check stopped and sent to a person instead — recordAccuracyGateHold's self_heal_events rows. NOT the
+   *  drafts waiting in the approval queue (wave 159 round QZ, lane UH: the card read "0 sends held for review" beside two
+   *  drafts held for review right now). 0 when the ledger could not be read — read `heldCounted` before printing it. */
   held: number
+  /** False when the hold ledger could not be read (loadAccuracyHoldRollup returned null): the card says the count is
+   *  unavailable instead of printing the 0 above (fail closed — "nobody counted" never renders as "none held"). */
+  heldCounted: boolean
   holdWindowDays: number
   /** True when any applicable domain has a real verdict — else "still learning". */
   hasSignal: boolean
@@ -295,6 +301,7 @@ export function summarizeAutonomyAccuracy(
     supervised: applicable.filter((v) => v.state === "supervised").length,
     gathering: applicable.filter((v) => v.state === "no_signal").length,
     held: holds?.totalHolds ?? 0,
+    heldCounted: holds !== null,
     holdWindowDays: holds?.windowDays ?? 30,
     hasSignal: applicable.some((v) => v.state === "earned" || v.state === "supervised"),
   }

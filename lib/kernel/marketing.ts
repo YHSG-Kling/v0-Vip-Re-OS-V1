@@ -43,7 +43,10 @@ import { KernelEvent } from "@/lib/kernel/events"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { VIDEO_FINISHED_STATUSES, VIDEO_IN_PROGRESS_STATUSES } from "@/lib/video/video-status"
 import { canonicalCampaignPieceType, type CampaignPieceType } from "@/lib/direct-mail/piece-type"
+import { DIRECT_MAIL_PENDING_APPROVAL_STATUS } from "@/lib/kernel/approval-pending"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
+import { recruitCampaignRefusal } from "@/lib/recruiting/stale-recruit-policy"
+import { CHECK_VOCABULARIES } from "@/scripts/check-vocabularies"
 
 // ─── RESULT CONTRACT ──────────────────────────────────────────────────────────
 
@@ -641,6 +644,12 @@ export async function createDirectMailCampaign(
       piece_type:      pieceType,
       tracking_id:     trackingId,
       status:          "planning",
+      // ENTERS AT ITS PENDING SPELLING (wave 159 round QZ pass 11, lane YN — the ruling in force: a mailer is advertising, approved
+      // by a seat THE ONE decision admits before it prints). This insert wrote no approval_status, so every human-created mailer
+      // sat at NULL: no desk listed it (each reads PIECE_PENDING.direct_mail) and the send gate, which refused only the pending
+      // spellings, let it print unapproved. Now it waits where every desk looks, and lib/direct-mail/piece-type.ts
+      // campaignSendGate admits 'approved' alone.
+      approval_status: DIRECT_MAIL_PENDING_APPROVAL_STATUS,
       created_at:      new Date().toISOString(),
     })
     .select()
@@ -823,7 +832,7 @@ export async function submitDirectMailCampaign(params: {
 // This was an unwired DUPLICATE of the AI blog writer (re-exported by lib/kernel/index.ts,
 // called by nothing). It was merged onto the survivor and deleted:
 //   survivor door  app/actions/blog.ts:69 generateBlogPost (session-gated)
-//   survivor body  lib/kernel/content-creators.ts:1074 writeBlogPost
+//   survivor body  lib/kernel/content-creators.ts:1151 writeBlogPost
 // What it carried that the survivor lacked, now on the survivor: the umbrella campaign
 // verified in the tenant before it is written (verifyInTenant), and the insert on the service
 // client only after the gate (the survivor wrote through the cookie client, so the sessionless
@@ -884,7 +893,7 @@ export async function previewBlogPost(params: {
 // TOMBSTONE (§1.1). This was a SECOND blog publish door: re-exported from lib/kernel/index.ts and called by nothing. It
 // moved a post from any status straight to "published" on a service client, with the tenant taken from its argument and
 // no approval check — the one door the approval rules did not cover (lane 155J named it as the unwired gap in its
-// reopened-approval rule). SURVIVOR: app/actions/blog.ts:253 publishBlogPost — the session actor, the tenant from the
+// reopened-approval rule). SURVIVOR: app/actions/blog.ts:279 publishBlogPost — the session actor, the tenant from the
 // session, "approved before publishing", the reopened studio-asset check, and the record of the version that went out.
 // Merged onto the survivor FIRST: this door's one check the survivor lacked — a post with no content is not published.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1222,10 +1231,46 @@ export async function publishPodcastEpisode(params: {
 // Tables write: marketing_campaigns
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ── ONE CAMPAIGN-TYPE VOCABULARY (CLAUDE.md §6) — WAVE 159, lane 159K2 follow-up 2 (found by lane 159I) ─────────────────────
+// The live CHECK on marketing_campaigns.campaign_type admits ONE set of words, and the creators each spelled their own:
+// "listing" | "brand" | "event" | "seasonal" — not one of which the database accepts, so every such insert was refused WHOLE
+// (live 2026-12-07: marketing_campaigns holds 0 rows). The accepted set is now DERIVED from the generated vocabulary cache
+// (scripts/check-vocabularies.ts — machine-written from live, never hand-edited), and every creator asks THIS resolver before its
+// insert: the kernel's createMarketingCampaign below, the Studio's createCampaign (app/actions/marketing-studio.ts) and the Ad OS
+// door (app/dashboard/marketing/studio/components/ad-os/ad-os-actions.ts). An unknown spelling is refused in words, with the
+// list, before anything is written or spent. Fail closed: a cache with no list for the column refuses every type.
+// Follow-up 3: this IS the cache's own array (not a copy), and the two Studio pickers (marketing-studio-client.tsx "New Campaign",
+// ad-os/campaign-launcher-panel.tsx) build their options from that same array — they cannot import this server module — so a
+// picker can offer nothing this door refuses.
+export const MARKETING_CAMPAIGN_TYPES: readonly string[] = CHECK_VOCABULARIES.marketing_campaigns?.campaign_type ?? []
+/**
+ * THE ONE PLACE a legacy spelling a caller still sends may be mapped onto a live value. EMPTY ON PURPOSE: no caller has proven
+ * a need (the live table holds no row of any type, and the pickers that offered "listing" / "brand" / "event" / "seasonal"
+ * were corrected at the picker in follow-up 3, not guessed into a live word here). A target must be a live value — the 159K2
+ * guard holds that.
+ */
+export const CAMPAIGN_TYPE_LEGACY_SPELLINGS: Readonly<Record<string, string>> = Object.freeze({})
+/** PURE. The stored campaign_type for what a caller sent, or a refusal in plain words that lists every accepted type. */
+export function resolveMarketingCampaignType(raw: unknown): { ok: true; campaignType: string } | { ok: false; error: string } {
+  const given = typeof raw === "string" ? raw.trim() : ""
+  const spelled = Object.prototype.hasOwnProperty.call(CAMPAIGN_TYPE_LEGACY_SPELLINGS, given) ? CAMPAIGN_TYPE_LEGACY_SPELLINGS[given] : given
+  if (MARKETING_CAMPAIGN_TYPES.length === 0) {
+    return { ok: false, error: "Campaign not created — the list of campaign types the database accepts could not be read, so no type can be checked." }
+  }
+  if (MARKETING_CAMPAIGN_TYPES.includes(spelled)) return { ok: true, campaignType: spelled }
+  const words = (t: string) => t.replace(/_/g, " ")
+  return {
+    ok: false,
+    error: `Campaign not created — ${given ? `"${words(given)}" is not a campaign type the database accepts` : "no campaign type was given"}. Choose one of: ${MARKETING_CAMPAIGN_TYPES.map(words).join(", ")}.`,
+  }
+}
+
 export interface CreateMarketingCampaignInput {
   ctx:           MarketingActorContext
   campaignName:  string
-  campaignType:  "listing" | "brand" | "recruitment" | "event" | "seasonal"
+  // WAVE 159 (159I): no "recruitment" — recruiting is not a customer marketing campaign (refused below as well).
+  // 159K2 follow-up 2: one of MARKETING_CAMPAIGN_TYPES (the live CHECK) — checked by resolveMarketingCampaignType before the insert.
+  campaignType:  string
   listingId?:    string
   budgetTotal?:  number
   visibilityScope?: "agent" | "team" | "brokerage"
@@ -1252,6 +1297,10 @@ export async function createMarketingCampaign(
 ): Promise<KernelMarketingResult<{ campaignId: string }>> {
   const { ctx } = input
   if (!input.campaignName?.trim()) return { success: false, error: "Campaign name is required." }
+  const recruitRefusal = recruitCampaignRefusal(input.campaignType)
+  if (recruitRefusal) return { success: false, error: recruitRefusal }
+  const type = resolveMarketingCampaignType(input.campaignType)
+  if (!type.ok) return { success: false, error: type.error }
 
   const supabase = await createServiceClient()
   const { data, error } = await supabase
@@ -1262,7 +1311,7 @@ export async function createMarketingCampaign(
       created_by:       ctx.userId,
       team_id:          ctx.teamId ?? null,
       campaign_name:    input.campaignName.trim(),
-      campaign_type:    input.campaignType,
+      campaign_type:    type.campaignType,
       listing_id:       input.listingId    ?? null,
       // The five text[] criteria are NOT NULL DEFAULT '{}' — an explicit empty
       // array says "no criterion" in the same words the resolver reads.
@@ -1284,7 +1333,9 @@ export async function createMarketingCampaign(
     .select("id")
     .single()
 
-  if (error || !data) return { success: false, error: error?.message ?? "Insert failed" }
+  // supabase-js RESOLVES a refusal (CLAUDE.md §3): the error is read and said, and no row back is a refusal too — never a success.
+  if (error) return { success: false, error: `Campaign not created — the database refused it: ${error.message}` }
+  if (!data) return { success: false, error: "Campaign not created — the database returned no row for it." }
 
   await processKernelEvent({
     event:      KernelEvent.MARKETING_CAMPAIGN_CREATED,
@@ -1385,12 +1436,39 @@ export async function previewQrAsset(params: {
   isActive:   boolean
   expiresAt:  string | null
 }>> {
+  // WAVE 159 (lane 159X2, X2-03 — handed on by 159F3): this filtered by the tenant the CALLER passed and nothing else, so any
+  // caller of the kernel function (the bridge gated itself; nothing made the next caller do the same) returned any code's scan
+  // and lead counts. The gate now lives HERE, for every caller: the SESSION seat (getAgentContext) must sit in the tenant named,
+  // and the code's owner — its agent, or its creator when no agent is named — must be inside the ONE list scope
+  // (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope / agentWorkInListScope: own work, led teams, overseen offices,
+  // the tenant owner; a vendor or contact seat sees none). Asked BEFORE the code's figures are read. Fail closed, in words.
+  const { getAgentContext } = await import("@/lib/identity/get-agent-context")
+  const qrSeat = await getAgentContext()
+  if (!qrSeat.isAuthenticated || !qrSeat.userId) return { success: false, error: "Please sign in again." }
+  if (!qrSeat.brokerageId || qrSeat.brokerageId !== params.brokerageId) return { success: false, error: "QR code not found." }
   const supabase = await createServiceClient()
+  const { data: qrOwner, error: qrOwnerErr } = await supabase
+    .from("qr_codes")
+    .select("agent_id, created_by_user_id")
+    .eq("id", params.qrCodeId)
+    .eq("brokerage_id", qrSeat.brokerageId)
+    .maybeSingle()
+  if (qrOwnerErr) return { success: false, error: "The QR code could not be read right now." }
+  if (!qrOwner) return { success: false, error: "QR code not found." }
+  {
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const qrScope = await resolveAgentWorkListScope(supabase as never, { userId: qrSeat.userId, brokerageId: qrSeat.brokerageId, userType: qrSeat.userType })
+    if (!qrScope.ok) return { success: false, error: qrScope.error }
+    const owner = qrOwner as { agent_id: string | null; created_by_user_id: string | null }
+    if (!agentWorkInListScope(qrScope.scope, { brokerageId: qrSeat.brokerageId, agentId: owner.agent_id, userId: owner.agent_id ? null : owner.created_by_user_id })) {
+      return { success: false, error: "This QR code belongs to an agent outside your oversight." }
+    }
+  }
   const { data, error } = await supabase
     .from("qr_codes")
     .select("label, slug, target_url, purpose, scan_count, lead_count, is_active, expires_at")
     .eq("id", params.qrCodeId)
-    .eq("brokerage_id", params.brokerageId)
+    .eq("brokerage_id", qrSeat.brokerageId)
     .maybeSingle()
 
   if (error || !data) return { success: false, error: "QR code not found." }

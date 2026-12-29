@@ -81,6 +81,7 @@ export async function createAgentReferralAction(input: { receivingAgentId: strin
   return createAgentReferral(svc, {
     brokerageId: ctx.brokerageId, referringAgentId: ctx.agentId,
     receivingAgentId: input.receivingAgentId, contactId: input.contactId, feePct: input.feePct, notes: input.notes,
+    enteredByUserId: ctx.userId,
   })
   }; const r = await ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "referral.agent_referral.create", actor: { type: "user", userId: ctx.userId }, subject: { type: "contact", id: input.contactId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED" }, act); return "ok" in r ? r : { ok: false, error: r.error ?? "Not recorded" }
 }

@@ -178,7 +178,7 @@ export interface DelegationReviewVerdict extends ReviewVerdict { codes: Delegati
 export function reviewDelegation(d: DelegationUnderReview, ctx: DelegationReviewContext): DelegationReviewVerdict {
   const blocking: Array<[DelegationObjectionCode, string]> = []
   if (!d.objective?.trim()) blocking.push(["objective_required", "the delegation has no objective — nothing to work"])
-  if (ctx.capabilityOwner === null) blocking.push(["unknown_capability", `"${d.capability}" is not a catalogued capability (APP_CAPABILITY_REGISTRY)`])
+  if (ctx.capabilityOwner === null) blocking.push(["unknown_capability", `"${d.capability}" is not a cataloged capability (APP_CAPABILITY_REGISTRY)`])
   else if (ctx.capabilityOwner !== d.assignedManager) blocking.push(["capability_not_owned", `${d.assignedManager} does not own "${d.capability}" — ${ctx.capabilityOwner} does (CAPABILITY_MANAGER)`])
   if (d.authority > ctx.authorityCeiling) blocking.push(["authority_above_ceiling", `authority ${d.authority} exceeds the ceiling ${ctx.authorityCeiling}`])
   if (blocking.length > 0) return { verdict: "veto", objections: blocking.map((b) => b[1]), codes: blocking.map((b) => b[0]) }

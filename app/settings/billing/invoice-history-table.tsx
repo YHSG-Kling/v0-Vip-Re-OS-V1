@@ -41,9 +41,12 @@ interface Invoice {
 
 interface InvoiceHistoryTableProps {
   invoices: Invoice[]
+  /** What an EMPTY history says (lib/billing/plan-catalog.ts noInvoicesYetWords — why there are none and when the first one
+   *  comes). WAVE 159 round QZ (lane FQ7): "No invoices found for this period." answered a filter nobody had set. */
+  emptyWords?: string
 }
 
-export function InvoiceHistoryTable({ invoices }: InvoiceHistoryTableProps) {
+export function InvoiceHistoryTable({ invoices, emptyWords }: InvoiceHistoryTableProps) {
   const currentYear = new Date().getFullYear()
   const [selectedYear, setSelectedYear] = useState<string>("all")
 
@@ -77,8 +80,9 @@ export function InvoiceHistoryTable({ invoices }: InvoiceHistoryTableProps) {
   return (
     <Card>
       <CardHeader>
-        <div className="flex items-center justify-between">
-          <div>
+        {/* Wraps, and the year filter never shrinks: at 360–390 px it was squeezed to "All yea" (wave 159 round QZ, lane SD). */}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
             <CardTitle className="flex items-center gap-2">
               <FileText className="h-5 w-5" />
               Invoice History
@@ -86,11 +90,11 @@ export function InvoiceHistoryTable({ invoices }: InvoiceHistoryTableProps) {
             <CardDescription>View and download past invoices</CardDescription>
           </div>
           <Select value={selectedYear} onValueChange={setSelectedYear}>
-            <SelectTrigger className="w-[120px]">
+            <SelectTrigger className="w-[140px] shrink-0" aria-label="Filter invoices by year">
               <SelectValue placeholder="Filter year" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Years</SelectItem>
+              <SelectItem value="all">All years</SelectItem>
               {years.map(year => (
                 <SelectItem key={year} value={year.toString()}>
                   {year}
@@ -102,8 +106,10 @@ export function InvoiceHistoryTable({ invoices }: InvoiceHistoryTableProps) {
       </CardHeader>
       <CardContent>
         {filteredInvoices.length === 0 ? (
-          <div className="text-center py-8 text-muted-foreground">
-            No invoices found for this period.
+          <div className="text-center py-8 text-muted-foreground" role="status">
+            {invoices.length === 0
+              ? (emptyWords ?? "No invoices yet — your first one is issued when your plan renews.")
+              : `No invoices in ${selectedYear}. Choose "All years" to see every invoice.`}
           </div>
         ) : (
           <>

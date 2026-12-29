@@ -2,6 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { getAgentContext } from "@/lib/identity"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // WAVE 155 (lane 155R4, G12): each write below leaves ONE agent_action_ledger receipt through ledgerSessionAction
 // (lib/kernel/action-ledger.ts, the one helper): the SESSION user, the session's tenant (getAgentContext), the subject's opaque
@@ -109,7 +110,7 @@ export async function updateAutoResponseSettings(settings: {
 // (auth user + getAgentContext) is right for agent-surface callers and
 // structurally wrong for everyone else — a portal contact or a provider webhook
 // can never hold an agent session, which is why this being the ONLY writer left
-// the canonical scorer's behavioural 30% with no event source. The write itself
+// the canonical scorer's behavioral 30% with no event source. The write itself
 // now lives in the lib recorder so the portal/webhook call sites and this action
 // land the identical row shape; identity and tenant here stay SERVER-RESOLVED
 // (session + getAgentContext), never taken from the params.
@@ -130,7 +131,7 @@ export async function trackBehavioralEvent(params: {
 
   // behavioral_patterns is a brokerage pattern-definition CATALOG, not an event log.
   // Per-entity events belong in lead_behavioral_data (keyed by lead_id, event_type NOT NULL).
-  const { brokerageId } = await getAgentContext()
+  const { brokerageId } = await getStaffAgentContext()
   // The recorder keys cost and score on the tenant — a session with no resolvable
   // brokerage cannot record, and saying so beats a null sailing into NOT NULL.
   if (!brokerageId) {
@@ -159,13 +160,13 @@ export async function trackBehavioralEvent(params: {
   }
 
   // Recalculate lead score through the CANONICAL scorer (multi-factor baseline +
-  // the behavioural layer that reads this very event log). Behaviour tracking is
+  // the behavioral layer that reads this very event log). Behavior tracking is
   // best-effort telemetry: a scoring failure must not fail the tracking call.
   try {
     const { calculateLeadScore } = await import("@/lib/services/lead-management.service")
     await calculateLeadScore({ id: params.contactId, table: "contacts" })
   } catch (scoreErr) {
-    console.error("[ai-auto-response] scoring after behavioural event failed:", scoreErr)
+    console.error("[ai-auto-response] scoring after behavioral event failed:", scoreErr)
   }
 
   return { success: true }
@@ -198,7 +199,7 @@ export async function getLeadScore(contactId: string) {
 
   // maybeSingle, not single: "no snapshot yet" is an ordinary state for a contact
   // that has never been scored, and .single() turned it into an error the caller had
-  // to recognise by PostgREST code.
+  // to recognize by PostgREST code.
   const { data, error } = await supabase
     .from("lead_scores")
     .select("*")

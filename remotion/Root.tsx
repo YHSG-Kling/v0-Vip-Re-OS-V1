@@ -110,6 +110,7 @@ import { PostcardFront6x9 } from "./PostcardFront6x9"
 import { PostcardBack6x9 } from "./PostcardBack6x9"
 import { PartnersMeetingReel } from "./PartnersMeetingReel"
 import { MemoryVideoReel } from "./MemoryVideoReel"
+import { FullListingPresentation } from "./FullListingPresentation"
 
 // 1080×1920 = vertical 9:16 — the canonical social-reel format (TikTok / IG
 // Reels / YouTube Shorts / Pinterest Idea Pins). Horizontal 16:9 variants can
@@ -988,6 +989,34 @@ export const RemotionRoot: React.FC = () => {
           },
         }}
       />
+      {/* WAVE 159 (159V) — THE FULL PRESENTATION: the approved chapter clips in deck order, optional
+          front/back brand cards from the tenant's brand kit, a final call to action. 16530 is the CAP (551 s: the
+          listing_presentation_full body max of 540 s plus 11 s of cards and call to action) and the registry row's value
+          (supabase/migrations/m1355-the-full-presentation-is-a-registered-composition.sql, OWNER SQL PACKET);
+          the REAL length is the planned timeline (lib/video/full-presentation-composition.ts). The default
+          props name no one: no chapter, no brand identity — an unplanned render is refused by the content
+          contract before it reaches the renderer. */}
+      <Composition
+        id="FullListingPresentation"
+        component={FullListingPresentation as unknown as React.FC<Record<string, unknown>>}
+        durationInFrames={16530}
+        fps={30}
+        width={1920}
+        height={1080}
+        calculateMetadata={durationMetadata("FullListingPresentation")}
+        defaultProps={{
+          chapters:  [],
+          frontCard: null,
+          backCard:  null,
+          cta:       { headline: "" },
+          agentName: "",
+          brand: {
+            primaryColor:  "#0F172A",
+            accentColor:   "#F59E0B",
+            brokerageName: "",
+          },
+        }}
+      />
       <Composition
         id="NewsletterDigestVideo"
         component={NewsletterDigestVideo as unknown as React.FC<Record<string, unknown>>}
@@ -1301,14 +1330,15 @@ export const RemotionRoot: React.FC = () => {
         width={1080}
         height={1920}
         defaultProps={{
-          hook: "Most real-estate software is another dashboard. VIP Agents is an AI TEAM.",
+          hook: "Most real-estate software is another dashboard. This one is an AI TEAM.",
           proofs: [
             "13 accountable AI managers hand real work to each other — lead to deal to lifetime client.",
             "One command center. Every action owned, gated, and auditable.",
             "A voice admin that takes a command and executes it end to end.",
           ],
           cta: "Book a live demo — watch the AI team hand a real deal between managers.",
-          brand: { primaryColor: "#0F172A", accentColor: "#F59E0B", name: "VIP Agents", tagline: "The AI team that runs the whole business" },
+          // 159I (OC-27): no name here — the reel names the product by its one configurable name (its neutral default in preview).
+          brand: { primaryColor: "#0F172A", accentColor: "#F59E0B", tagline: "The AI team that runs the whole business" },
           ctaDomain: "vipagents.ai/get-started",
         }}
       />

@@ -31,10 +31,13 @@ import {
   Shield,
 } from "lucide-react"
 import { ClientFeedbackWidget } from "./client-feedback-widget"
-import { LoanChecklistCard } from "./loan-checklist-card"
+import { LoanChecklistCard, RelationshipCard } from "./loan-checklist-card"
+import type { RepresentationStatus } from "@/lib/kernel/compliance/active-representation"
 import { ContinuityReceiptCard } from "@/app/components/portal/continuity-receipt-card"
 import { BuyerClosingCostsCard } from "@/app/components/portal/buyer-closing-costs-card"
 import { cn } from "@/lib/utils"
+// WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through THE one label map (app/components/layout/plain-label.ts), never as written.
+import { plainLabel, PARTY_ROLE_LABEL } from "@/app/components/layout/plain-label"
 import { format } from "date-fns"
 
 interface DashboardData {
@@ -85,6 +88,8 @@ interface DashboardData {
     impactOnClosing: number
     reasons: string[]
   } | null
+  /** wave 159 (159K3, CM-17-01): the recorded relationship with the location brokerage (loadClientDashboard). */
+  relationship?: RepresentationStatus | null
   updates: Array<{
     id: string
     text: string
@@ -317,6 +322,9 @@ export default function TransactionDashboard() {
               )}
             </Card>
 
+            {/* Relationship card — the recorded agreement and the location brokerage it is tied to (CM-17-01) */}
+            <RelationshipCard relationship={data.relationship} />
+
             {/* Continuity receipt — the OS proves the file is in sync (real checks run at read time) */}
             <ContinuityReceiptCard contactId={contactId} transactionId={transactionId} />
 
@@ -379,7 +387,7 @@ export default function TransactionDashboard() {
                           <li key={item.id} className="flex items-center gap-2 text-sm">
                             <Circle className="w-3 h-3 text-muted-foreground" />
                             <span>{item.name}</span>
-                            <Badge variant="outline" className="ml-auto text-xs">{item.category}</Badge>
+                            <Badge variant="outline" className="ml-auto text-xs">{plainLabel(PARTY_ROLE_LABEL, item.category)}</Badge>
                           </li>
                         ))}
                       </ul>
@@ -504,7 +512,7 @@ export default function TransactionDashboard() {
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className="font-medium truncate">{member.name}</p>
-                        <p className="text-sm text-muted-foreground">{member.role}</p>
+                        <p className="text-sm text-muted-foreground">{plainLabel(PARTY_ROLE_LABEL, member.role)}</p>
                         {member.company && <p className="text-xs text-muted-foreground">{member.company}</p>}
                       </div>
                     </div>

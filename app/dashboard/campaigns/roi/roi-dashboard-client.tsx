@@ -1146,9 +1146,16 @@ function ClientQuestionsCard({ metrics }: { metrics: QuestionLoopMetrics | null 
           <>
             <p>Median time to an authoritative answer: {metrics.medianHoursToAuthoritativeAnswer == null ? nm : `${metrics.medianHoursToAuthoritativeAnswer.toFixed(1)} h`}</p>
             <p>Open question tasks: {metrics.openQuestionTasks} · reopened: {metrics.reopenedQuestionTasks} · knowledge to repair: {metrics.openKnowledgeRepairs}</p>
-            <p>Repeat askers ({metrics.windowDays} days): {themes.length ? themes.map(([t, n]) => `${t} ${n}`).join(", ") : nm}</p>
+            <p>Repeat askers ({metrics.windowDays} days): {themes.length ? themes.map(([t, n]) => `${t.replace(/_/g, " ")} ${n}`).join(", ") : nm}</p>
             {metrics.repeatsAroundPublication.slice(0, 5).map((r) => (
-              <p key={r.theme} className="text-xs text-muted-foreground">After the {r.theme} topic went out: {r.before} askers before · {r.after == null ? "not measurable yet" : `${r.after} after`}</p>
+              <p key={r.theme} className="text-xs text-muted-foreground">After the {r.theme.replace(/_/g, " ")} topic went out: {r.before} askers before · {r.after == null ? "not measurable yet" : `${r.after} after`}</p>
+            ))}
+            {/* Wave 159 ZD3 phase 2: each published FAQ answer, judged by repeat questions before and after it went out. */}
+            {(metrics.faqAnswers ?? []).slice(0, 5).map((f) => (
+              <div key={f.articleId} className={`border-l-2 pl-2 text-xs ${f.verdict === "keep" ? "border-emerald-500" : f.verdict === "revise" || f.verdict === "retire" ? "border-amber-500" : "border-muted"}`}>
+                <p className="font-medium text-foreground">FAQ answer: {f.title}</p>
+                <p className="text-muted-foreground">{f.explanation}</p>
+              </div>
             ))}
             {metrics.blindSpots.map((b) => <p key={b} className="text-[11px] text-muted-foreground">{b}</p>)}
           </>

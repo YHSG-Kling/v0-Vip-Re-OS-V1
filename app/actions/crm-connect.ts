@@ -124,10 +124,25 @@ export async function connectCrmAction(params: {
     }
   }
 
+  // WAVE 159 (lane QR — owner packet m1369). The two credential upserts below are `INSERT … ON CONFLICT DO UPDATE SET
+  // api_key = EXCLUDED.api_key …`, and reading EXCLUDED of a column needs SELECT on it — which m1369 takes away from
+  // `authenticated`, so on the signed-in client both writes would be refused whole (42501) and nobody could connect a CRM.
+  // Gate first, then the service client (CLAUDE.md §4). The gate is the one the tables' own write policies applied
+  // (`brokerage_id = the session tenant AND is_tenant_staff_seat()`): the seat must be brokerage staff (the code floor's
+  // roster, lib/auth/crm-contact-staff.ts — a contact or vendor seat is refused here, as row security refused it), every row
+  // is stamped with the SESSION tenant, and an agent's existing row in ANOTHER tenant is refused rather than re-stamped.
+  // brokerage_integrations holds no secret and stays on the signed-in client.
+  const { isCrmContactStaff } = await import("@/lib/auth/crm-contact-staff")
+  if (!isCrmContactStaff(member.userType)) return { ok: false, error: "Connecting a CRM is a brokerage staff action. Your account is a client or vendor account." }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
 
   if (member.agentScoped) {
     // Agent's OWN CRM — agent-scoped credential. resolveConnection reads this first.
-    const { error } = await supabase
+    const { data: prior, error: priorErr } = await svc.from("agent_api_credentials").select("brokerage_id").eq("agent_id", member.agentId).eq("service_name", params.provider).maybeSingle()
+    if (priorErr) return { ok: false, error: `Your CRM connection could not be read: ${priorErr.message}` }
+    if (prior && (prior as { brokerage_id?: string | null }).brokerage_id !== member.brokerageId) return { ok: false, error: "This CRM connection belongs to another brokerage and was not changed." }
+    const { error } = await svc
       .from("agent_api_credentials")
       .upsert(
         {
@@ -147,8 +162,8 @@ export async function connectCrmAction(params: {
     return { ok: true, scope: "agent" }
   }
 
-  // Brokerage-wide CRM (broker/owner/admin).
-  const { error: credErr } = await supabase
+  // Brokerage-wide CRM (broker/owner/admin). The conflict key carries the SESSION tenant, so the upsert cannot reach another's row.
+  const { error: credErr } = await svc
     .from("integration_credentials")
     .upsert(
       {

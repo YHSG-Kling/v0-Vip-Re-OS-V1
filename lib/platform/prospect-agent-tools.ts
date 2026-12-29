@@ -31,7 +31,7 @@
 //                              CRM migration — so the agent hands off instead.
 //   show_product_demo        → lib/platform/product-demo.ts (lane 77B) — the
 //                              scripted walkthrough of a capability, grounded in
-//                              the customer-care catalogue and the LIVE plan
+//                              the customer-care catalog and the LIVE plan
 //                              bullets, plus the pre-rendered sample clip token
 //                              on a visual surface. Never renders, never a model
 //                              call (cost posture: docs/avatar-provider-
@@ -276,7 +276,7 @@ export async function buildPlatformProspectTools(ctx: PlatformProspectToolContex
           const sent = await dispatchSms({
             to: ctx.phone, brokerageId: rep.brokerageId, userId: rep.userId,
             message: `${ctx.brand.name}: here's your signup link for the free trial — ${url} . Reply STOP to opt out.`,
-            transactional: true, systemSource: "platform_prospect_signup_link",
+            transactional: true, systemSource: "platform_prospect_signup_link", channelPurpose: "transactional", // D11: the link the person just asked for
           })
           if (!sent.success) return { success: false, error: sent.error ?? "Text could not be sent — offer to email it instead." }
         } else {
@@ -415,7 +415,7 @@ export async function buildPlatformProspectTools(ctx: PlatformProspectToolContex
 
     // ── Lane 77B — the demo the live agent IS ──────────────────────────────────
     show_product_demo: tool({
-      description: `Walk the prospect through what the product does for one topic (${PRODUCT_DEMO_TOPICS.join(", ")} — lead_engine is where leads come from and what each costs), grounded in the real capability catalogue and the live plans. Returns the beats to say in your own words and, on a visual surface, a clipToken (sample clip) and/or a stillToken (a screenshot of that part of the OS on the demo tenant) to append verbatim so the widget shows them. Free — never renders anything.`,
+      description: `Walk the prospect through what the product does for one topic (${PRODUCT_DEMO_TOPICS.join(", ")} — lead_engine is where leads come from and what each costs), grounded in the real capability catalog and the live plans. Returns the beats to say in your own words and, on a visual surface, a clipToken (sample clip) and/or a stillToken (a screenshot of that part of the OS on the demo tenant) to append verbatim so the widget shows them. Free — never renders anything.`,
       inputSchema: z.object({
         // Lane 87F — derived from the ONE topic list (§6); a hand-copied enum could not offer lead_engine.
         topic: z.enum(PRODUCT_DEMO_TOPICS).describe("The closest topic to what they asked about"),

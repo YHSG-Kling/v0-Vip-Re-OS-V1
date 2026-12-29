@@ -7,7 +7,7 @@ import { revalidatePath } from "next/cache"
 import { isValidUUID } from "@/lib/validations"
 import { handleError } from "@/lib/errors"
 import { z } from "zod"
-import { requireCaller } from "@/lib/auth/require-caller"
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 import { STANDARD_TIMELINES } from "@/constants/crm-standards"
 
 // The model's timeline answer: a bucket of the ONE vocabulary, or "unknown". Module-private ("use server": exports are endpoints).
@@ -126,7 +126,7 @@ export async function aiGenerateDripCampaign(params: {
   campaignType: "buyer_nurture" | "seller_nurture" | "lifetime_customer" | "sphere" | "investor" | "relocation"
   duration: "30_days" | "60_days" | "90_days" | "6_months" | "12_months"
 }): Promise<{ success: boolean; campaign?: any; sequenceId?: string; stepCount?: number; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!isValidUUID(params.contactId) || !isValidUUID(params.agentId)) {
@@ -333,7 +333,7 @@ export async function aiSuggestFollowUp(params: {
   contactId: string
   agentId: string
 }): Promise<{ success: boolean; suggestions?: any[]; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!isValidUUID(params.contactId) || !isValidUUID(params.agentId)) {
@@ -430,7 +430,7 @@ export async function aiBatchReengagement(params: {
   daysInactive: number
   maxLeads?: number
 }): Promise<{ success: boolean; reengagementPlan?: any; error?: string }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!isValidUUID(params.agentId)) {
@@ -520,7 +520,7 @@ export async function aiPredictConversion(params: {
   projectedTimeline?: ProjectedTimeline
   error?: string
 }> {
-  const auth = await requireCaller()
+  const auth = await requireStaffCaller()
   if (!auth.ok) return { success: false, error: auth.error }
 
   if (!isValidUUID(params.contactId)) {

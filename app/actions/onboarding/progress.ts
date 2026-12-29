@@ -15,6 +15,7 @@ import {
   getCertificationStatus,
 } from "@/lib/onboarding/certification-engine"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { onboardingCalendarDays } from "@/lib/onboarding/onboarding-roster"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -109,6 +110,13 @@ export async function getAgentProgress(
     if (!tgt || tgt.brokerage_id !== callerProfile.brokerage_id) {
       return { success: false, error: 'Forbidden' }
     }
+    // WAVE 159 (lane 159A4): the roster is a role, not a reach — another agent's progress (and the certification cards read on
+    // the service client below) only when the caller oversees that agent's work (lib/auth/agent-work-oversight.ts
+    // assertOverseesAgentWork: the owner's tenant, an office broker's office, a team lead's team; compliance reads).
+    const { createServiceClient } = await import('@/lib/supabase/service')
+    const { assertOverseesAgentWork } = await import('@/lib/auth/agent-work-oversight')
+    const reach = await assertOverseesAgentWork(createServiceClient(), { userId: user.id, brokerageId: callerProfile.brokerage_id as string, userType: (callerProfile.user_type as string | null) ?? null }, targetAgentId, 'agent')
+    if (!reach.ok) return { success: false, error: 'Forbidden' }
     targetAgentId = await resolveAgentId(supabase, targetAgentId) ?? undefined
     if (!targetAgentId) return { success: false, error: 'That user has no agent profile yet' }
   } else {
@@ -852,9 +860,10 @@ export async function getAdminOnboardingOverview(
 
   const agentStatuses: AgentOnboardingStatus[] = onboardings.map(o => {
     const agent = agentMap.get(o.agent_id)
-    const daysSinceStart = o.start_date
-      ? Math.ceil((now.getTime() - new Date(o.start_date).getTime()) / (1000 * 60 * 60 * 24))
-      : 0
+    // ONE DAY COUNT (wave 159 round QZ, integrator, after lane UD): was Math.ceil over a date read as midnight and `now`,
+    // so an agent who started Dec 21 read "4 days" at Dec 24 15:00 while the roster printed "(3 days ago)". Both now count
+    // calendar days with onboardingCalendarDays (lib/onboarding/onboarding-roster.ts).
+    const daysSinceStart = onboardingCalendarDays(o.start_date, now) ?? 0
 
     const lastActivity = o.updated_at ? new Date(o.updated_at) : null
     const isStalled = o.status !== 'completed' && lastActivity && lastActivity < sevenDaysAgo
@@ -882,12 +891,9 @@ export async function getAdminOnboardingOverview(
   const completedOnboardings = onboardings.filter(o => o.status === 'completed' && o.start_date && o.certified_at)
   const avgDaysToComplete = completedOnboardings.length > 0
     ? Math.round(
-        completedOnboardings.reduce((sum, o) => {
-          const days = Math.ceil(
-            (new Date(o.certified_at!).getTime() - new Date(o.start_date!).getTime()) / (1000 * 60 * 60 * 24)
-          )
-          return sum + days
-        }, 0) / completedOnboardings.length
+        // Same count as the roster's "Average days to finish" (was Math.ceil: Sep 20 → Nov 19 15:00 read 61, rows 60).
+        completedOnboardings.reduce((sum, o) => sum + (onboardingCalendarDays(o.start_date, o.certified_at) ?? 0), 0) /
+          completedOnboardings.length
       )
     : 0
 
@@ -904,7 +910,7 @@ export async function getAdminOnboardingOverview(
 
 // ─── Admin: Send Reminder ────────────────────────────────────────────────────
 // TOMBSTONE (wave 155, lane 155R27; CLAUDE.md §1 case 1): sendOnboardingReminder(agentId) is RETIRED onto its duplicate
-// app/actions/onboarding/onboarding-ops.ts:55 nudgeOnboardingAgentsAction — one in-app onboarding notice per agent, the
+// app/actions/onboarding/onboarding-ops.ts:69 nudgeOnboardingAgentsAction — one in-app onboarding notice per agent, the
 // roster re-read from the SESSION's brokerage, one receipt. Nothing had to be merged first: the survivor already gates the
 // same admin roster, pins the tenant and deep-links the same agent_onboarding entity. Why this copy could not stay: its one
 // caller (app/dashboard/admin/components/os/onboarding-operations-panel.tsx) passes agent_onboarding.agent_id — an

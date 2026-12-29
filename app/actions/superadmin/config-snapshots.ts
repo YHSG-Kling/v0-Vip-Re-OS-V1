@@ -15,7 +15,7 @@
 // overwrite — fail closed) and the RESULT after it, naming every `<table>.<key>` overwritten.
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { requireSuperadmin } from "@/lib/auth/platform-guard"
+import { requireSuperadmin, requireTenantSupportGrant } from "@/lib/auth/platform-guard"
 import { buildSnapshotPayload, applySnapshotPayload, payloadLeaksSecret, type SnapshotPayload, type SnapshotApplyMode } from "@/lib/platform/config-snapshots"
 import { headers } from "next/headers"
 import { revalidatePath } from "next/cache"
@@ -69,11 +69,20 @@ function counts(payload: SnapshotPayload) {
   }
 }
 
+// WAVE 159 QZ (lane QP, QZ06): the snapshot panel lives on the support view, so every door it calls runs under that view's
+// recorded grant (lib/auth/platform-guard.ts:requireTenantSupportGrant) — capture READS the customer's configuration, apply
+// WRITES it, delete removes a library entry from inside that view; all three are writes with step-up. The library LIST is the
+// one door with a second caller: the add-subscriber form (app/dashboard/superadmin/brokerages/new/manual-subscriber-form.tsx)
+// lists templates before any customer exists, so the list takes the grant when the support view sends it and reads only the
+// platform's own template library when it does not.
+
 /** Capture a snapshot from a source tenant. */
-export async function captureSnapshotAction(params: { sourceBrokerageId: string; name: string; description?: string; recommendedTier?: string }): Promise<{ ok: boolean; id?: string; error?: string }> {
+export async function captureSnapshotAction(params: { sourceBrokerageId: string; name: string; description?: string; recommendedTier?: string; grantId: string }): Promise<{ ok: boolean; id?: string; error?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
   if (!params.sourceBrokerageId || !params.name?.trim()) return { ok: false, error: "Source brokerage + name required" }
+  const access = await requireTenantSupportGrant(auth, { brokerageId: params.sourceBrokerageId, grantId: params.grantId, door: "snapshots.capture", write: true })
+  if (!access.ok) return { ok: false, error: access.error }
   const svc = createServiceClient()
 
   const payload = await buildSnapshotPayload(params.sourceBrokerageId, svc)
@@ -91,10 +100,14 @@ export async function captureSnapshotAction(params: { sourceBrokerageId: string;
   return { ok: true, id: (data as any).id }
 }
 
-/** List all snapshots (with a per-layer field count). */
-export async function listSnapshotsAction(): Promise<{ ok: true; snapshots: SnapshotRow[] } | { ok: false; error: string }> {
+/** List all snapshots (with a per-layer field count). `scope` = the support view's brokerage and grant (see above). */
+export async function listSnapshotsAction(scope?: { brokerageId: string; grantId: string }): Promise<{ ok: true; snapshots: SnapshotRow[] } | { ok: false; error: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
+  if (scope !== undefined) {
+    const access = await requireTenantSupportGrant(auth, { brokerageId: scope?.brokerageId, grantId: scope?.grantId, door: "snapshots.list" })
+    if (!access.ok) return { ok: false, error: access.error }
+  }
   const svc = createServiceClient()
   // `error` is read — a refused list used to resolve as "No snapshots yet".
   const { data, error } = await svc.from("platform_config_snapshots").select("id, name, description, source_brokerage_id, payload, captured_by, created_at").order("created_at", { ascending: false }).limit(100)
@@ -143,10 +156,12 @@ export async function listSnapshotsAction(): Promise<{ ok: true; snapshots: Snap
  * selects replace mode, audited as snapshot.apply.overwrite — intent before, result after, naming the
  * keys overwritten. FAIL CLOSED: an overwrite whose intent row cannot be written does not run.
  */
-export async function applySnapshotAction(params: { snapshotId: string; targetBrokerageId: string; overwrite?: boolean }): Promise<{ ok: boolean; mode?: SnapshotApplyMode; applied?: string[]; preserved?: string[]; overwritten?: string[]; error?: string }> {
+export async function applySnapshotAction(params: { snapshotId: string; targetBrokerageId: string; overwrite?: boolean; grantId: string }): Promise<{ ok: boolean; mode?: SnapshotApplyMode; applied?: string[]; preserved?: string[]; overwritten?: string[]; error?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
   if (!params.snapshotId || !params.targetBrokerageId) return { ok: false, error: "Snapshot + target brokerage required" }
+  const access = await requireTenantSupportGrant(auth, { brokerageId: params.targetBrokerageId, grantId: params.grantId, door: "snapshots.apply", write: true })
+  if (!access.ok) return { ok: false, error: access.error }
   const overwrite = params.overwrite === true
   const mode: SnapshotApplyMode = overwrite ? "replace" : "fill_absent"
   const svc = createServiceClient()
@@ -173,13 +188,17 @@ export async function applySnapshotAction(params: { snapshotId: string; targetBr
   return { ok: true, mode, applied, preserved, overwritten }
 }
 
-/** Delete a snapshot. */
-export async function deleteSnapshotAction(snapshotId: string): Promise<{ ok: boolean; error?: string }> {
+/** Delete a snapshot (a library entry) from inside the support view — under its grant, with step-up. */
+export async function deleteSnapshotAction(snapshotId: string, scope: { brokerageId: string; grantId: string }): Promise<{ ok: boolean; error?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
+  const access = await requireTenantSupportGrant(auth, { brokerageId: scope?.brokerageId, grantId: scope?.grantId, door: "snapshots.delete", write: true })
+  if (!access.ok) return { ok: false, error: access.error }
   const svc = createServiceClient()
-  const { error } = await svc.from("platform_config_snapshots").delete().eq("id", snapshotId)
+  // A delete that matches nothing also resolves (CLAUDE.md §3): select what was removed and count it.
+  const { data: removed, error } = await svc.from("platform_config_snapshots").delete().eq("id", snapshotId).select("id")
   if (error) return { ok: false, error: error.message }
+  if (!removed || (removed as unknown[]).length === 0) return { ok: false, error: "That snapshot was not found, so nothing was deleted." }
   await audit(auth.userId, auth.email, "snapshot.delete", snapshotId, {})
   return { ok: true }
 }

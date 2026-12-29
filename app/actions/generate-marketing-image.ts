@@ -16,7 +16,7 @@
  *   - noLogo=true: skip compositing, use brokerage name text in the prompt instead
  */
 
-import { resolveWriteContextForTenant } from "@/lib/platform/acting-context"
+import { requireStaffWriteContextForTenant } from "@/lib/auth/require-caller"
 import { createServiceClient } from "@/lib/supabase/service"
 import {
   generateImage,
@@ -98,7 +98,7 @@ export interface GenerateMarketingImageResult {
 export async function generateMarketingImage(
   input: GenerateMarketingImageInput
 ): Promise<GenerateMarketingImageResult> {
-  const ctx = await resolveWriteContextForTenant()
+  const ctx = await requireStaffWriteContextForTenant()
   if (!ctx.ok || !ctx.brokerageId) {
     return { success: false, error: "Unauthorized" }
   }

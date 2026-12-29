@@ -39,6 +39,8 @@ export interface RecruitSourceParams {
    * preview so the promotion carries which need it serves. Absent / empty = the base terms only.
    */
   targeting?: Array<{ missionId: string; territory: string; specialization: string }>
+  /** Y10 (DG-06): the platform's Reddit authorization record, pre-read (read on demand when absent). */
+  redditPlatform?: { licenses: any[]; readError: string | null }
 }
 
 /** PURE: the search terms a targeting set adds to the base switch-intent terms. */
@@ -98,9 +100,24 @@ export async function sourceRecruitProspects(params: RecruitSourceParams): Promi
     return (terr && terr !== "unassigned" && text.includes(terr)) || text.includes(`${t.specialization.trim().toLowerCase()} listing agent`)
   }) ?? null
   try {
+    // WAVE 159 ROUND Y (lane Y10 — owner ruling DG-06; the integrator: "ZERO automated Reddit calls and no handle→person
+    // resolution"): THE PLATFORM'S REDDIT AUTHORIZATION first (lib/content-intel/reddit-scraper.ts decideRedditAccess — purpose
+    // "Agent recruiting signals", the post-search endpoint). A community the recorded, co-signed agreement does not cover is never
+    // searched; none covered = ZERO calls and the refusal is named. The author handle is never kept (below).
+    // Wave 159 round Y review (B3): authorizeRedditCall (license + rate slot), never the pure decideRedditAccess alone.
+    const { loadRedditLicenseState, authorizeRedditCall } = await import("@/lib/content-intel/reddit-scraper")
+    const platformState = params.redditPlatform ?? await loadRedditLicenseState()
+    const decisions: Array<{ s: string; d: Awaited<ReturnType<typeof authorizeRedditCall>> }> = []
+    for (const s of subreddits) decisions.push({ s, d: await authorizeRedditCall({ state: platformState as never, now: new Date(), endpoint: "subreddit_post_search", purpose: "recruit_signal", subreddit: s }) })
+    const covered = decisions.filter((x) => x.d.allowed).map((x) => x.s)
+    const firstRefusal = decisions.find((x) => !x.d.allowed)?.d
+    if (covered.length === 0) {
+      result.errors.push(`reddit_agent_switch held: ${firstRefusal && !firstRefusal.allowed ? firstRefusal.reason : "no community to search"}`)
+      return result
+    }
     const { scrapeRedditPosts } = await import("@/lib/external/apify-client")
     const reddit = await scrapeRedditPosts({
-      subreddits,
+      subreddits: covered,
       keywords: terms,
       limit: 50,
     }).catch(() => ({ posts: [] as Array<Record<string, any>> }))
@@ -111,12 +128,13 @@ export async function sourceRecruitProspects(params: RecruitSourceParams): Promi
       const matched = terms.find((t) => text.includes(t))
       if (!matched) continue
       const targeted = targetingMatch(text)
-      const author = (post.author ?? post.username ?? "").toString().trim()
+      // Y10 (DG-06): the post's author fields are dropped before anything is stored — no handle, no person.
+      const { withoutRedditAuthor } = await import("@/lib/lead-pipeline/social-sourcer")
       const ok = await insertRawRecruit(params.supabase, {
         marketId: params.marketId,
         source: "reddit_agent_switch",
         sourceRecordId: `reddit-recruit-${post.post_id ?? post.url ?? `${Date.now()}-${Math.random()}`}`,
-        rawData: { post, matched_term: matched },
+        rawData: { post: withoutRedditAuthor(post), matched_term: matched },
         preview: {
           // Reddit handles are usually pseudonymous — name/email rarely present,
           // so most of these are filtered by the promotion identity gate.
@@ -125,7 +143,8 @@ export async function sourceRecruitProspects(params: RecruitSourceParams): Promi
           state: params.state,
           currentBrokerage: null,
           switchSignal: matched,
-          handle: author || null,
+          // Y10 (DG-06): a Reddit handle is never kept as a person's identity.
+          handle: null,
           sourceUrl: post.url ?? null,
           // 106E: which approved recruiting mission (territory + specialization) this signal serves.
           targeting: targeted ? { missionId: targeted.missionId, territory: targeted.territory, specialization: targeted.specialization } : null,
@@ -142,6 +161,7 @@ export async function sourceRecruitProspects(params: RecruitSourceParams): Promi
   // raw_recruit_prospects row carrying NO person (first/last name null). B3 limits Zyte / ZenRows to public real-estate-need
   // chatter and FSBO; agent recruiting is neither. Its only caller passed `brokerage_review_urls`, a key no
   // lead_scraping_motivated_params column carries, so it never ran. Survivor: the Reddit switch-intent lane above (this file,
-  // recruit-sourcer.ts:91, Apify), which carries the author handle the promotion identity gate reads.
+  // recruit-sourcer.ts:91, Apify). (Wave 159 round Y, Y10 — DG-06: that lane no longer keeps the author handle; a Reddit switch
+  // signal is an anonymous market signal, and the promotion identity gate refuses it by design.)
   return result
 }

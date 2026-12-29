@@ -65,7 +65,7 @@ re-certify; none of them is a storable value, so none needs a migration.
 | `licence_handoff`, `spouse_licence` (PCS task keys) | `lib/relocation/pcs-planner.ts:131–132` | `test:readiness-dimensions` (row 61 of the convergence table) |
 | `licence` on media rights | `lib/kernel/media-intelligence.ts`, `lib/kernel/ai-sentinel.ts`, `lib/offers/outside-agent-record.ts` | `test:media-intelligence`, `test:inbound-offer-lane` |
 | UI state `licenceNo`, `licenceExpiry`, `setLicenceNo`, `setLicenceExpiry`, helper `licenced()` | `app/portal/vendor/vendor-coverage-panel.tsx` | `test:vendor-service-area` |
-| DOM ids `form-licence`, `form-licence-exp` | `app/dashboard/admin/transaction-forms/transaction-forms-client.tsx:436–441` (`id` + `htmlFor` pairs) | `test:legal-packets` (form packets) |
+| ~~DOM ids `form-licence`, `form-licence-exp`~~ — RENAMED `form-license`, `form-license-exp` (wave 159 round QZ, lane QU: both halves of each `id` / `htmlFor` pair are in the one file, nothing outside reads them) | `app/dashboard/admin/transaction-forms/transaction-forms-client.tsx:436–441` | `test:legal-packets` (form packets), `test:wave159-qu` |
 | `licenceState` | `app/actions/settings/brokerage-identity.ts` | `test:hidden-wires`, `test:use-server-exports` |
 | `transaction-forms-client` field `licence` (4) | `app/dashboard/admin/transaction-forms/transaction-forms-client.tsx` | `test:legal-packets` |
 
@@ -210,3 +210,13 @@ every writer writes one name — with a planted direct `.licence` read as its po
 - (wave 152, 152K) The 151L census read COLUMNS, not keys inside `jsonb`: `marketing_assets.rights.licence` was missing
   from §2 and is added there. Other stored jsonb keys spelled the British way would be missed the same way — a key census
   over every `jsonb` writer's object literal is the step-1 lane's first task.
+
+## 8. Wave 159 round QZ, lane QU — the tree-wide string sweep (2026-12-16)
+
+The owner's rule widened from LICENSE to the whole family ("color not colour"): licence, behaviour, colour, centre, organise,
+practise, favour, honour, analyse, catalogue, recognise, prioritise, minimise, maximise. Lane QU Americanized every STRING
+LITERAL and JSX text node under `app/ lib/ components/` that carried one (and the comments of the files it edited), and renamed
+no code identifier and no stored value. What still carries a British form in a string is the counted exemption list of
+`scripts/wave159-qu-guard.ts` §A — each with its reason (a CHECK value, a column, a value persisted in rows, a reason code the
+m551 trigger also returns, a file whose own name carries the form) and a ceiling that may shrink, never grow. The identifiers in
+§3 above are unchanged except the two DOM-id pairs.

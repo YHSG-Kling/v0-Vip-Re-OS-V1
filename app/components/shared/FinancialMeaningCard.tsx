@@ -11,7 +11,7 @@ interface FinancialMeaningCardProps {
   preApprovalAmount?: number | null
   downPaymentPercent?: number | null
   isCashBuyer?: boolean
-  personaTone?: string // from personaGuidelines.greetingStyle
+  personaTone?: string // the contact's stored persona (contacts.contact_persona), e.g. "first_time_buyer" or "investor"
   teamHref?: string
 }
 

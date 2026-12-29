@@ -110,10 +110,13 @@ export async function importChatgptPerformanceAction(
 ): Promise<{ success: boolean; error?: string; row?: ProviderPerformanceRow }> {
   const { actor, error } = await requireActor()
   if (!actor) return { success: false, error }
-
-  return importChatgptPerformance({
-    brokerageId: actor.brokerageId,
-    campaignId,
-    csv,
-  })
+  // WAVE 159 round QZ (lane QV, RA07): the import now also stamps the campaign's reading provenance (a write on ad_campaigns),
+  // so the person's upload leaves a receipt naming who imported which campaign's report.
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction<Awaited<ReturnType<typeof importChatgptPerformanceAction>>>({ brokerageId: actor.brokerageId, action: "ads.chatgpt_campaign.import_report", actor: { type: "user", userId: actor.userId }, subject: { type: "ad_campaign", id: campaignId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { source: "report_import" } }, async () =>
+    importChatgptPerformance({
+      brokerageId: actor.brokerageId,
+      campaignId,
+      csv,
+    }))
 }

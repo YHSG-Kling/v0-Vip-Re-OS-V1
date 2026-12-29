@@ -33,7 +33,7 @@ function sourceLayer() {
   // which resolves staff from platform_role, where the roster actually lives.
   check("the action is platform-staff-gated (superadmin/support)",
     /requirePlatformCapability\(\s*"support"\s*\)/.test(act) &&
-    /@\/lib\/platform\/require-capability/.test(act))
+    /@\/lib\/auth\/platform-guard/.test(act))
   check("it runs loadSetupReadiness against the TENANT's owner identity (not the staffer)", /loadSetupReadiness\(\{\s*userId:\s*ownerUserId/.test(act) && /brokerageId,/.test(act))
   // THE RULE, NOT THE SPELLING (CLAUDE.md §2 / §4): the owner is resolved from the ONE roster
   // (TENANT_ADMIN_USER_TYPES spread into the filter), never a retyped `["broker", …]` literal —

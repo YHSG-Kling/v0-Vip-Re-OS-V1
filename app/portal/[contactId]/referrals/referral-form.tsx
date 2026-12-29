@@ -196,6 +196,8 @@ export function ReferralForm({ contactId }: ReferralFormProps) {
       <p className="text-xs text-muted-foreground text-center">
         * Phone or email required
       </p>
+      {/* WAVE 158 (158J): the notice at collection. */}
+      <p className="text-xs text-muted-foreground text-center"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="portal_referral">Privacy notice and requests</a></p>
     </form>
   )
 }

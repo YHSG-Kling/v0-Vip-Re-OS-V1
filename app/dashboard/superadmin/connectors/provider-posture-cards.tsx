@@ -227,7 +227,7 @@ export function TwilioFleetPostureCard() {
           <Phone className="h-4 w-4" /> Twilio fleet posture
         </CardTitle>
         <CardDescription className="text-xs">
-          Every tenant's telephony rail, verified against Twilio itself: credential tier, live subaccount
+          Every tenant's telephone rail, verified against Twilio itself: credential tier, live subaccount
           status (suspended = silent total voice/SMS loss), number inventory DB vs Twilio, month-to-date
           account spend, and webhook drift (VoiceUrl/SmsUrl vs the AI lane). Read-only vendor calls — on demand.
         </CardDescription>

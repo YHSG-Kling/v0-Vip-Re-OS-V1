@@ -87,6 +87,7 @@ import {
   type ScriptComplianceState,
 } from "@/lib/video/script-compliance"
 import { isSellerAuthored } from "@/lib/video/memory-video-gate"
+import { onCameraSubjectsOf, verifyOnCameraReleases } from "@/lib/video/video-staging"
 
 /** Every hold reason carries this, so a caller can grep one prefix, not four. */
 export const VIDEO_HOLD_PREFIX = "Compliance HOLD:"
@@ -269,6 +270,14 @@ export async function evaluateVideoRenderHold(params: {
    * this gate see MORE, never less.
    */
   catalogue?: ProhibitedPhraseCatalogue
+  /**
+   * The client the on-camera release check (step 0b) reads public.on_camera_releases through. Wave 159 round QZ, lane SQ-RS,
+   * owner packet m1580: no signed-in role reads that table (a release names a private person, and may name a minor and a
+   * guardian), so a caller whose `supabase` is a SESSION client passes the service client here — AFTER its own gate, with
+   * `actor.brokerageId` taken from the session. The read stays pinned to that tenant and to `projectId` (verifyOnCameraReleases). Omitted, `supabase` is used: the
+   * service-client callers (the memory-video render, the ad assembler, the staging doors) need nothing more.
+   */
+  releaseReader?: QueryableClient
 }): Promise<VideoRenderHoldDecision> {
   const journeyType = params.journeyType ?? "buyer"
   const script = params.script ?? ""
@@ -302,6 +311,21 @@ export async function evaluateVideoRenderHold(params: {
         return {
           hold: true, state: "red_flag", redFlags: [reason], warnings: [], humanVerdict: "none",
           reasons: [`${VIDEO_HOLD_PREFIX} ${reason}`],
+        }
+      }
+      // 0b. A REAL PERSON ON CAMERA IS RENDERED ONLY WITH A RECORDED RELEASE (wave 159, lane ZV). A testimonial, or any
+      //     project that lists a third party in video_metadata.on_camera_subjects, needs that person's on-camera release
+      //     (lib/video/video-staging.ts verifyOnCameraReleases) BEFORE a frame is rendered — not only before it is posted.
+      //     No release, a withdrawn one, one signed to an older text, a minor without a guardian's signature, or the release
+      //     table not switched on yet → HOLD. A person approving the SCRIPT does not stand in for the subject's own consent,
+      //     so this returns before the human-verdict lookup, exactly as the memory-video rule does.
+      const onCamera = row ? onCameraSubjectsOf({ video_type: row.video_type ?? null, video_metadata: (row.video_metadata ?? null) as Record<string, unknown> | null }) : { required: false, subjects: [] }
+      if (onCamera.required) {
+        // B5 (wave 159 round Z, lane ZRA): the video being rendered is named, so a release signed for another video does not cover it.
+        const release = await verifyOnCameraReleases(params.releaseReader ?? params.supabase, { brokerageId: params.actor.brokerageId, subjects: onCamera.subjects, use: "render", videoId: params.projectId })
+        if (!release.ok) {
+          const reason = `on-camera release: ${release.reasons.join("; ")}`
+          return { hold: true, state: "red_flag", redFlags: [reason], warnings: [], humanVerdict: "none", reasons: [`${VIDEO_HOLD_PREFIX} ${reason}`] }
         }
       }
     }

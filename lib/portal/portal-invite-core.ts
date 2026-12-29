@@ -183,10 +183,15 @@ export async function issuePortalInvite(
   }
   const brokerageId = contact.brokerage_id as string
 
-  // Derive portal view from contact_type.
-  let portalView = "lifetime"
-  if (["seller", "motivated_seller"].includes(contact.contact_type ?? "")) portalView = "seller"
-  else if (["buyer", "renter"].includes(contact.contact_type ?? ""))       portalView = "buyer"
+  // Derive portal view from contact_type. WAVE 159 (lane CV — owner §3, 2026-12-22: "Sphere is not lifetime history"; "an
+  // unknown type may stay unset"): the LIFETIME view is for a Lifetime Customer — the type a verified close writes — and for
+  // no one else. This defaulted to "lifetime", so a sphere member (no type, only a tag), a person whose type is not set yet,
+  // and a Buyer-and-Seller all opened a past-client home with no closed deal behind it. The fallback is now the buyer view
+  // (the portal home serves every view; determinePortalView still promotes a real closed transaction to lifetime).
+  const storedType = String(contact.contact_type ?? "").trim().toLowerCase()
+  let portalView = "buyer"
+  if (storedType === "lifetime_customer") portalView = "lifetime"
+  else if (["seller", "motivated_seller"].includes(storedType)) portalView = "seller"
 
   const now = new Date()
   const newExpiry = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString()
@@ -471,9 +476,9 @@ export async function createSystemPortalInvite(params: {
 // SURVIVOR: this file.
 //   · the qualification stamp      → stampQualifiedIfLeadConverted
 //                                    (lib/portal/portal-invite-core.ts:77), called from
-//                                    issuePortalInvite (lib/portal/portal-invite-core.ts:204)
+//                                    issuePortalInvite (lib/portal/portal-invite-core.ts:209)
 //   · `login_created_at`           → ensureContactPortalUser
-//                                    (lib/portal/portal-invite-core.ts:349)
+//                                    (lib/portal/portal-invite-core.ts:354)
 //   · `contact_user_id`/`has_login`→ ensureContactPortalUser, which already held both
 //   · the invite/portal grant      → issuePortalInvite (lib/portal/portal-invite-core.ts:131)
 // Five wired callers reach the survivor through

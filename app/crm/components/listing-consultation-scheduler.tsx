@@ -24,6 +24,7 @@ import {
 import { Calendar, Loader2, ClipboardCheck, Sparkles, Check } from "lucide-react"
 import { toast } from "sonner"
 import { createAppointment, suggestAppointmentSlots } from "@/app/actions/ai-calendar-management"
+import { earliestListingAppointmentAt, formatFirstEligibleListingDay, LISTING_APPOINTMENT_RULE_PLAIN } from "@/lib/home-value/listing-appointment"
 
 interface Props {
   contactId: string
@@ -49,11 +50,13 @@ interface SuggestedSlot {
   reasoning: string
 }
 
+// The listing appointment's first ELIGIBLE day (wave 157, lane 157M.1 — the one policy, seven full days out), 10:00 local.
+// It used to default to two days out, so the form's own default was a time the seven-day rule refuses.
 function defaultStart(): string {
-  const d = new Date()
-  d.setDate(d.getDate() + 2)
+  const d = new Date(earliestListingAppointmentAt(new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone))
   d.setHours(10, 0, 0, 0)
-  return d.toISOString().slice(0, 16)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
 function toDatetimeLocal(date: string, time: string): string {
@@ -72,6 +75,11 @@ export function ListingConsultationScheduler({ contactId, contactName, agentId, 
   const [location, setLocation] = useState<string>("")
   const [notes, setNotes] = useState<string>("")
   const [isPending, startTransition] = useTransition()
+  // SHORT-NOTICE EXCEPTION (owner ruling 1): shown only after the server refuses a time fewer than seven full days out.
+  const [needsException, setNeedsException] = useState<string | null>(null)
+  const [snAck, setSnAck] = useState(false)
+  const [snBy, setSnBy] = useState<"seller" | "agent">("seller")
+  const [snReason, setSnReason] = useState("")
 
   // Slot suggestion state
   const [loadingSlots, setLoadingSlots] = useState(false)
@@ -86,6 +94,9 @@ export function ListingConsultationScheduler({ contactId, contactName, agentId, 
     setNotes("")
     setSuggestedSlots([])
     setSelectedSlotIdx(null)
+    setNeedsException(null)
+    setSnAck(false)
+    setSnReason("")
   }
 
   async function handleSuggestSlots() {
@@ -101,7 +112,9 @@ export function ListingConsultationScheduler({ contactId, contactName, agentId, 
         duration,
         urgency: "medium",
       })
-      const slots: SuggestedSlot[] = (result as any)?.topSlots ?? []
+      // The action returns { suggestions: { topSlots } } — this read used `result.topSlots`, which never existed, so the
+      // panel always said "no slots" (wave 157 fix). For a listing appointment the slots are already the eligible ones.
+      const slots: SuggestedSlot[] = (result as any)?.suggestions?.topSlots ?? []
       setSuggestedSlots(slots.slice(0, 3))
       if (slots.length === 0) {
         toast.info("No specific slots suggested — pick a date and time manually below.")
@@ -145,11 +158,16 @@ export function ListingConsultationScheduler({ contactId, contactName, agentId, 
         location: location || undefined,
         notes: notes || undefined,
         type,
+        shortNotice: needsException ? { acknowledged: snAck, initiatedBy: snBy, reason: snReason } : null,
       })
       if ((result as any).success) {
-        toast.success("Appointment scheduled. The pre-listing prep workflow will trigger automatically.")
+        const presell = (result as any).presell as { mode?: string; notice?: string | null } | undefined
+        if (presell?.mode === "short_notice") toast.warning(presell.notice ?? "Short-notice appointment — the full seven-day programme will not run.")
+        else toast.success("Appointment scheduled. The pre-listing prep workflow will trigger automatically.")
         setOpen(false)
         reset()
+      } else if ((result as any).code === "short_notice_requires_exception" || (result as any).code === "exception_incomplete") {
+        setNeedsException((result as any).error ?? "This time is fewer than seven full days out.")
       } else {
         toast.error((result as any).error ?? "Couldn't schedule.")
       }
@@ -279,6 +297,28 @@ export function ListingConsultationScheduler({ contactId, contactName, agentId, 
               </div>
             </div>
 
+            {needsException && (
+              <div className="rounded-md border border-amber-300 bg-amber-50 p-3 space-y-2 text-sm dark:bg-amber-950/30">
+                <p className="text-amber-900 dark:text-amber-200">{needsException}</p>
+                <p className="text-xs text-muted-foreground">
+                  Normal listing appointments are {LISTING_APPOINTMENT_RULE_PLAIN} — the first normal day is {formatFirstEligibleListingDay(new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone)}. Book this one only if the seller really wants the earlier meeting.
+                </p>
+                <label className="flex items-center gap-2 text-xs">
+                  <input type="checkbox" checked={snAck} onChange={(e) => setSnAck(e.target.checked)} />
+                  I acknowledge the full seven-day programme will not run before this meeting
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <Select value={snBy} onValueChange={(v) => setSnBy(v as "seller" | "agent")}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="seller">The seller asked for it</SelectItem>
+                      <SelectItem value="agent">I proposed it</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Input value={snReason} onChange={(e) => setSnReason(e.target.value)} placeholder="Why so soon?" />
+                </div>
+              </div>
+            )}
             <div>
               <Label className="text-xs">Location (optional)</Label>
               <Input value={location} onChange={(e) => setLocation(e.target.value)} placeholder="Property address or video link" />

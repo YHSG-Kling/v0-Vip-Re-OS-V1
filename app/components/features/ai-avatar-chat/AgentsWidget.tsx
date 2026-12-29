@@ -56,14 +56,17 @@
 
 import { useEffect, useRef, useState, useCallback } from "react"
 import { Loader2, Mic, MicOff, Send, Video, MessageSquare, Square } from "lucide-react"
-import * as didSdk from "@d-id/client-sdk"
+// The SDK reads `window` while it loads, so it is fetched in the browser (loadDidSdk, lib/did/agent-presenter.ts)
+// — a static import here 500ed every contact portal page during SSR (wave 159 round Z, lane ZP).
+import type * as DidSdk from "@d-id/client-sdk"
 import {
-  capabilitiesFor, isDidSentiment, type DidPresenterType, type DidSentiment,
+  capabilitiesFor, isDidSentiment, loadDidSdk, loadedDidSdk, type DidPresenterType, type DidSentiment,
 } from "@/lib/did/agent-presenter"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { toast } from "sonner"
 import { SimliFaceSession } from "./SimliFaceSession"
+import { watchLiveSession, liveSessionEndedMessage, readLiveSessionEnded } from "@/lib/did/context-markers"
 
 interface AgentsWidgetProps {
   contactId: string
@@ -85,7 +88,7 @@ const CTX_PREFIX_RE = /\[\[CTX:contactId=[0-9a-f-]{36}\]\]\s*/i
 
 export function AgentsWidget({ contactId, agentFirstName, onFallbackToText }: AgentsWidgetProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
-  const managerRef = useRef<didSdk.AgentManager | null>(null)
+  const managerRef = useRef<DidSdk.AgentManager | null>(null)
   const micStreamRef = useRef<MediaStream | null>(null)
   /** What the presenter family supports — read before any control is offered. */
   const capsRef = useRef(capabilitiesFor(null))
@@ -120,6 +123,8 @@ export function AgentsWidget({ contactId, agentFirstName, onFallbackToText }: Ag
   // Simli minted a session token instead; the D-ID SDK path below is never
   // reached when this is set (boot() returns before createAgentManager).
   const [simliSession, setSimliSession] = useState<{ sessionToken: string; faceId: string; liveSessionId: string | null } | null>(null)
+  // Z16 (lane MD): the D-ID session's metering row, as state, so the status watch below starts once the boot knows it.
+  const [didLiveSessionId, setDidLiveSessionId] = useState<string | null>(null)
 
   // ── Boot D-ID Agents session ─────────────────────────────────────────────
   useEffect(() => {
@@ -164,6 +169,7 @@ export function AgentsWidget({ contactId, agentFirstName, onFallbackToText }: Ag
 
         const { didAgentId, clientKey, presenterType, greeting, greetingSentiment, liveSessionId } = data
         liveSessionIdRef.current = liveSessionId ?? null
+        if (!cancelled) setDidLiveSessionId(liveSessionId ?? null)
         greetingRef.current = (greeting ?? "").trim() || null
         greetingSentimentRef.current = isDidSentiment(greetingSentiment) ? greetingSentiment : null
 
@@ -178,7 +184,9 @@ export function AgentsWidget({ contactId, agentFirstName, onFallbackToText }: Ag
         if (cancelled) return
         didAgentIdRef.current = didAgentId
 
-        // 2. Build the manager with our callbacks
+        // 2. Build the manager with our callbacks — the SDK is fetched now, in the browser.
+        const didSdk = await loadDidSdk()
+        if (cancelled) return
         const manager = await didSdk.createAgentManager(didAgentId, {
           auth: { type: "key", clientKey },
           // Default to TextOnly so we don't burn avatar minutes until the
@@ -333,14 +341,40 @@ export function AgentsWidget({ contactId, agentFirstName, onFallbackToText }: Ag
     const id = setInterval(() => {
       const sid = liveSessionIdRef.current
       if (!sid) return
+      // A beat answered ENDED (lane MD2, P2-5 — lib/did/context-markers.ts readLiveSessionEnded, the one reader of that answer): the
+      // session was ended server-side, so this beacon stops; the status watcher below takes the face off the screen.
       void fetch("/api/did/agents/session/heartbeat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ contactId, liveSessionId: sid }),
-      }).catch(() => {})
+      }).then((r) => r.json()).then((j: unknown) => { if (readLiveSessionEnded(j)) clearInterval(id) }).catch(() => {})
     }, HEARTBEAT_MS)
     return () => clearInterval(id)
   }, [contactId, simliSession])
+
+  // ── Z16 (wave 159 Dec 23, lane MD): THE SESSION WAS ENDED SERVER-SIDE — a withdrawn face or voice
+  // (lib/did/live-session-metering.ts tearDownLikenessSessions). The D-ID stream runs browser ↔ D-ID, so the server cannot pull
+  // the face off this screen: the heartbeat door answers the ended signal to a status probe (lib/did/context-markers.ts
+  // watchLiveSession), and the player disconnects NOW — the D-ID manager, the video element, the microphone — and the contact
+  // keeps the text chat. The Simli leg runs its own watch (SimliFaceSession).
+  useEffect(() => {
+    if (simliSession || !didLiveSessionId) return
+    return watchLiveSession({
+      url: "/api/did/agents/session/heartbeat",
+      body: { contactId, liveSessionId: didLiveSessionId },
+      onEnded: (reason) => {
+        reportLiveUsage()
+        stopMicTracks()
+        managerRef.current?.unpublishMicrophoneStream?.().catch(() => {})
+        managerRef.current?.disconnect().catch(() => {})
+        managerRef.current = null
+        if (videoRef.current) videoRef.current.srcObject = null
+        setMode("text")
+        fail(liveSessionEndedMessage(reason))
+      },
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contactId, simliSession, didLiveSessionId])
 
   // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -396,7 +430,7 @@ export function AgentsWidget({ contactId, agentFirstName, onFallbackToText }: Ag
   const enterLive = useCallback(() => {
     const m = managerRef.current
     if (!m || mode === "live") return
-    m.changeMode(didSdk.ChatMode.Functional)
+    m.changeMode(loadedDidSdk().ChatMode.Functional)
     liveSinceRef.current = Date.now()
     setMode("live")
 
@@ -435,7 +469,7 @@ export function AgentsWidget({ contactId, agentFirstName, onFallbackToText }: Ag
       // a hot mic open after the avatar has stopped speaking is the kind of
       // thing a contact never forgives.
       await stopMic()
-      m.changeMode(didSdk.ChatMode.TextOnly)
+      m.changeMode(loadedDidSdk().ChatMode.TextOnly)
       if (liveSinceRef.current !== null) {
         liveSecondsRef.current += (Date.now() - liveSinceRef.current) / 1000
         liveSinceRef.current = null
@@ -675,7 +709,7 @@ function stripContextMarker(text: string): string {
 
 /** getIsInterruptAvailable() is documented but stream-type dependent; a throw
  *  or an absent method must read as "no", never as an enabled dead button. */
-function safeIsInterruptAvailable(manager: didSdk.AgentManager): boolean {
+function safeIsInterruptAvailable(manager: DidSdk.AgentManager): boolean {
   try {
     return typeof manager.getIsInterruptAvailable === "function"
       ? !!manager.getIsInterruptAvailable()

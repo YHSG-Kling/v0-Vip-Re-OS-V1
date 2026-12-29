@@ -3,6 +3,7 @@ import { redirect } from "next/navigation"
 import { Loader2 } from "lucide-react"
 import { createClient } from "@/lib/supabase/server"
 import { VoiceCloneClient } from "./voice-client"
+import { VOICE_CONSENT_WORDING } from "@/lib/did/contract"
 import { getVoiceProfiles } from "@/app/actions/video-voice"
 
 export const metadata = {
@@ -51,6 +52,7 @@ async function VoiceContent() {
       userId={user.id}
       initialProfiles={voiceProfiles}
       videoConfigured={videoConfigured}
+      consentWording={VOICE_CONSENT_WORDING}
     />
   )
 }

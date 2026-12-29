@@ -98,7 +98,11 @@ function seed360() {
       { id: "l-open", brokerage_id: B, contact_id: null, is_active: true, first_name: "Lo", last_name: "Open", email: "lo@example.com", phone: "+15125550111", preferred_channel: "sms", lead_type: "buyer", timeline: "3-6", tcpa_consent: true, email_opt_out: false, enrichment_profile: null },
       { id: "l-conv", brokerage_id: B, contact_id: "c-buyer", converted_at: daysAgo(300), is_active: true, first_name: "Ana", last_name: "Buyer", email: "ana@example.com", enrichment_profile: null },
     ],
-    contact_consent_events: [{ id: "ce1", brokerage_id: B, contact_id: "c-buyer", consent_type: "sms", consented: true, created_at: daysAgo(90), consent_source: "web_form" }],
+    contact_consent_events: [{ id: "ce1", brokerage_id: B, contact_id: "c-buyer", consent_type: "sms", consented: true, created_at: daysAgo(90), consent_source: "web_form" },
+      // Wave 159 (159E1, owner addendum §J): the flag alone authorizes nothing, so the buyer this view calls voice-reachable also has
+      // the record behind it — texts and calls, an AI voice named, bound to her number (older than ce1, so ce1 stays the latest event).
+      { id: "ce0", brokerage_id: B, contact_id: "c-buyer", consent_type: "sms", consented: true, created_at: daysAgo(120), consent_source: "web_form", channels: ["sms", "voice"],
+        purposes: ["real_estate_services", "requested_information"], consent_text: "Our brokerage may text or call me, including with an artificial or AI-generated voice.", evidence: { phone_covered: "+15125550100" } }],
     saved_properties: [{ id: "sp1", brokerage_id: B, contact_id: "c-buyer", saved_at: daysAgo(3), dismissed: false }],
     property_views: [{ id: "pv1", brokerage_id: B, contact_id: "c-buyer", last_viewed_at: daysAgo(1), view_count: 4 }],
     showings: [{ id: "sh1", brokerage_id: B, contact_id: "c-buyer", scheduled_at: daysAgo(5), status: "completed" }],

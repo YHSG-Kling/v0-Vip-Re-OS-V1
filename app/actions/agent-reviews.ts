@@ -137,7 +137,16 @@ export async function attachReviewSourceUrlAction(
   } catch {
     adminCtx = null
   }
-  const isTenantAdminOfThisBrokerage = adminCtx?.brokerageId === reviewRow.brokerage_id
+  let isTenantAdminOfThisBrokerage = adminCtx?.brokerageId === reviewRow.brokerage_id
+  // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. A team lead or an office broker edited the public review link of
+  // ANY agent in the tenant. The admin arm now needs the ONE list scope (lib/auth/agent-work-oversight.ts) with write reach and
+  // the review's agent inside it; unreadable → the admin arm does not admit (the agent's own arm below still may).
+  if (isTenantAdminOfThisBrokerage && adminCtx) {
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(service, { userId: user.id, brokerageId: adminCtx.brokerageId, userType: adminCtx.userType })
+    isTenantAdminOfThisBrokerage = listed.ok && listed.scope.canWrite
+      && (listed.scope.kind === "tenant" || (!!reviewRow.agent_id && agentWorkInListScope(listed.scope, { agentId: reviewRow.agent_id })))
+  }
 
   // ── CHECK 2: the review's own agent ────────────────────────────────────────
   // agents.id and users.id are DISJOINT (§3) — resolved through the canonical

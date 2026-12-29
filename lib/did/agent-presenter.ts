@@ -45,7 +45,8 @@
 // assumed in another, which is precisely how a widget comes to offer a button
 // for something the account cannot do.
 //
-// PURE — no I/O.
+// PURE — no I/O. The one exception is at the end of the file: `loadDidSdk()`, the browser-only load of
+// @d-id/client-sdk, which does nothing until a widget calls it.
 
 /** The three presenter families D-ID's /agents endpoint accepts. */
 export const DID_PRESENTER_TYPES = ["talk", "clip", "expressive"] as const
@@ -96,11 +97,11 @@ export const PRESENTER_CAPABILITIES: Record<DidPresenterType, PresenterCapabilit
 export function capabilitiesFor(type: DidPresenterType | null | undefined): PresenterCapabilities {
   const t = (type ?? "") as DidPresenterType
   return PRESENTER_CAPABILITIES[t] ?? {
-    // Unknown presenter type: offer NOTHING optional. An unrecognised family is
+    // Unknown presenter type: offer NOTHING optional. An unrecognized family is
     // not a reason to guess a capability on — the same allow-list discipline the
     // status classifier uses.
     microphone: false, interrupt: false, sentiment: false, streamOptions: true,
-    why: "Unrecognised presenter type — optional capabilities are withheld rather than guessed.",
+    why: "Unrecognized presenter type — optional capabilities are withheld rather than guessed.",
   }
 }
 
@@ -173,4 +174,53 @@ export function buildAgentPresenter(input: {
   }
   if (input.voice) body.voice = input.voice
   return body
+}
+
+// ── THE ONE WAY A COMPONENT REACHES @d-id/client-sdk ────────────────────────
+// Wave 159 round Z (lane ZP), measured on the running app. The SDK reads `window` while its own module
+// evaluates — `node -e "import('@d-id/client-sdk')"` → ReferenceError: window is not defined
+// (dist/index.umd.cjs:1:4887). A "use client" component is still RENDERED ON THE SERVER, so a static
+// `import * as didSdk from "@d-id/client-sdk"` evaluated the SDK during SSR and the page 500ed: every
+// contact portal page did (app/portal/[contactId]/layout.tsx → PortalChatLauncher → AgentsWidget), and
+// the public embed widget (/embed/[publicId], /get-started, /demo) imported it the same way.
+//
+// The SDK is needed only once a person asks for the live avatar, so it is fetched then: loadDidSdk() in
+// the effect that builds the AgentManager, loadedDidSdk() for the synchronous enum reads afterwards (an
+// AgentManager exists only after the load resolved, so any caller holding one may use it). Types come
+// from `import type`, which is erased and evaluates nothing — this module stays importable by the
+// server modules that read the capability table above.
+//
+// It lives HERE, in the module both widgets already import for the presenter capabilities, rather than in
+// a file of its own: the app's first-party module graph is at its budget (test:proxy-graph-budget), and
+// extending this survivor adds no module. Held by test:preview-harness (P8a): no file under app/, lib/,
+// components/ or hooks/ value-imports the SDK statically; the dynamic import() below is the only load.
+
+type DidSdkModule = typeof import("@d-id/client-sdk")
+
+let didSdkPending: Promise<DidSdkModule> | null = null
+let didSdkReady: DidSdkModule | null = null
+
+/** Fetch the SDK in the browser. Refuses on the server rather than evaluating a module that throws there. */
+export function loadDidSdk(): Promise<DidSdkModule> {
+  if (typeof window === "undefined") {
+    return Promise.reject(new Error("The live avatar SDK loads in the browser only."))
+  }
+  didSdkPending ??= import("@d-id/client-sdk").then(
+    (mod) => {
+      didSdkReady = mod
+      return mod
+    },
+    (err: unknown) => {
+      // A failed chunk fetch must not stick: the next "Talk live" tap tries again.
+      didSdkPending = null
+      throw err
+    },
+  )
+  return didSdkPending
+}
+
+/** The SDK after loadDidSdk() resolved. Every AgentManager came from it, so a manager holder may call this. */
+export function loadedDidSdk(): DidSdkModule {
+  if (!didSdkReady) throw new Error("The live avatar SDK has not loaded yet.")
+  return didSdkReady
 }

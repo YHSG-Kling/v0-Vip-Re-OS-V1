@@ -10,7 +10,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { loadSetupReadiness, normalizeSetupRole, type SetupReadiness } from "@/lib/onboarding/setup-readiness"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability, requireTenantSupportGrant } from "@/lib/auth/platform-guard"
 // The tenant-admin roster, DERIVED (CLAUDE.md §4) — the owner lookup below used to retype
 // `["broker", "broker_owner", "admin"]`; the readiness contract (lib/kernel/tenant-readiness.ts
 // adminUser) resolves the same owner from the same Set (lane 140O).
@@ -56,10 +56,10 @@ import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 //           superadmin/support only, this line becomes requireSuperadmin plus an
 //           explicit support check, and the map is what should change.
 
-async function requireStaffSupport(): Promise<{ ok: true } | { ok: false; error: string }> {
+async function requireStaffSupport(): Promise<{ ok: true; userId: string } | { ok: false; error: string }> {
   const gate = await requirePlatformCapability("support")
   if (!gate.ok) return { ok: false, error: gate.error ?? "Forbidden — platform staff only" }
-  return { ok: true }
+  return { ok: true, userId: gate.userId }
 }
 
 /**
@@ -67,12 +67,16 @@ async function requireStaffSupport(): Promise<{ ok: true } | { ok: false; error:
  * admin) and runs the role-aware readiness against THAT tenant's identity (not the staffer's), so a superadmin
  * sees exactly what the tenant still needs to be operational.
  */
-export async function getTenantSetupReadinessAction(brokerageId: string): Promise<
+export async function getTenantSetupReadinessAction(brokerageId: string, grantId: string): Promise<
   | { ok: true; readiness: SetupReadiness; ownerName: string | null; ownerRole: string }
   | { ok: false; error: string }
 > {
   const auth = await requireStaffSupport()
   if (!auth.ok) return auth
+  // WAVE 159 QZ (lane QP, QZ06): read under the support view's recorded grant — no grant, no read; one tenant_access.view
+  // row naming the case, written first (lib/auth/platform-guard.ts:requireTenantSupportGrant).
+  const access = await requireTenantSupportGrant(auth, { brokerageId, grantId, door: "setup.read" })
+  if (!access.ok) return { ok: false, error: access.error }
   const svc = createServiceClient()
 
   // Primary owner: a broker/admin on the tenant (else fall back to any active agent).

@@ -67,7 +67,7 @@ export async function resolvePdfBrand(
     ])
     if (b?.name) brokerageName = String(b.name)
     primaryColor = b?.primary_color ?? null
-    if (b?.license_number) licenseLine = `Brokerage Lic #${b.license_number}${b.license_state ? ` (${b.license_state})` : ""}`
+    if (b?.license_number) licenseLine = `Brokerage License #${b.license_number}${b.license_state ? ` (${b.license_state})` : ""}`
     const u = (userRes as any)?.data
     if (u) {
       agentName = [u.first_name, u.last_name].filter(Boolean).join(" ") || null
@@ -82,7 +82,7 @@ export async function resolvePdfBrand(
           .from("agent_licenses").select("license_number, license_state")
           .eq("agent_id", ag.id).limit(1).maybeSingle()
         if (lic?.license_number) {
-          licenseLine = `Lic #${lic.license_number}${lic.license_state ? ` (${lic.license_state})` : ""}`
+          licenseLine = `License #${lic.license_number}${lic.license_state ? ` (${lic.license_state})` : ""}`
         }
       }
     }

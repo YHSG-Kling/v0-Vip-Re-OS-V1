@@ -62,6 +62,18 @@ export function daysSince(iso: string | null | undefined, now: Date): number | n
 }
 
 /**
+ * The "Last contact" line both contact lists print — app/crm/page.tsx (the CRM rows) and app/mobile/contacts/page.tsx (the
+ * phone list): whole days since the stamp, FLOORED (`daysSince`). The CRM rows said date-fns `formatDistanceToNow`, which
+ * ROUNDS, so one contact read "2 days ago" in one list and "1 day ago" in the other (wave 159 round QZ, pass 12 rescore).
+ * Survivor for the phone list's private `lastContactLine`. A missing or unreadable stamp is said as such, never guessed.
+ */
+export function lastContactLine(at: string | null | undefined, now: Date): string {
+  const days = daysSince(at, now)
+  if (days == null) return "No contact logged yet"
+  return days < 1 ? "Last contact: within the last day" : `Last contact: ${days} ${days === 1 ? "day" : "days"} ago`
+}
+
+/**
  * `'HH:MM'` (or `'HH:MM:SS'`, seconds ignored) 24-hour time → `'h:MM AM/PM'`.
  * Returns `t` unchanged when it doesn't parse. Survivor for two
  * byte-identical private copies (SAME BODY census round 3, 2026-09-09):
@@ -239,4 +251,89 @@ export function isoWeekOf(d: Date): string {
  *  lib/gamification/leaderboard-vocabulary.ts and lib/finance/team-pl.ts. */
 export function monthLabel(now: Date): string {
   return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`
+}
+
+// ─── A DATED EVENT, as a US consumer reads it (wave 159 round QZ, lane SE) ───────────────────────────────────────────────
+// The open-house kiosk formatted its `event_date` with `new Date("2026-12-17").toLocaleDateString(...)` in the BROWSER: that
+// string parses as UTC midnight, so a tablet in a US time zone printed the day BEFORE ("Wednesday, December 16" for a Thursday
+// open house) while the server printed the right day — a hydration mismatch and a wrong date on the sign-in sheet. Its times
+// printed 24-hour ("13:00 – 15:00"). ONE formatter, ONE time-zone source: a calendar date is formatted as the calendar date it
+// is (anchored at UTC noon, so no zone can move it), and the only zone ever consulted is the EVENT's own (open_house_events
+// .timezone) — never the browser's locale or its guess. Pure and import-free like the rest of this file.
+
+/** `"YYYY-MM-DD"` (a date column) → `"Thursday, December 17"` — the same string on every server and every browser. Returns the
+ *  input unchanged when it is not a calendar date. */
+export function formatCalendarDateLong(dateOnly: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dateOnly ?? ""))
+  if (!m) return String(dateOnly ?? "")
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 12)).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })
+}
+
+/** `"YYYY-MM-DD"` (a date column — a deal's `estimated_close_date`) → `"Jan 7"`, the calendar date it is in every zone (anchored
+ *  at UTC noon, as formatCalendarDateLong). The agent home printed `new Date("2027-01-07").toLocaleDateString(...)` — UTC
+ *  midnight, so "Jan 6" in every US zone — under "Deals in escrow", while the brief beside it said "set to close Jan 7" (wave 159
+ *  round QZ pass 6, lane TA). Null when the value is not a calendar date. */
+export function formatCalendarMonthDay(dateOnly: string | null | undefined): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dateOnly ?? ""))
+  if (!m) return null
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 12)).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+}
+
+/** Whole CALENDAR days from `now`'s local date to a `"YYYY-MM-DD"` date (negative once it has passed); null when the value is not
+ *  a calendar date. It counts dates, not 24-hour spans from UTC midnight, so the count and formatCalendarMonthDay name the same
+ *  day ("Jan 7 · 14 days" seen on Dec 24 at any hour). */
+export function calendarDaysUntil(dateOnly: string | null | undefined, now: Date = new Date()): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dateOnly ?? ""))
+  if (!m) return null
+  return Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 86_400_000)
+}
+
+/** The zone's short name for a US reader ("EST", "PDT") on that calendar day, or null for a missing / unreadable zone. */
+function zoneShortName(timeZone: string | null | undefined, dateOnly: string): string | null {
+  if (!timeZone) return null
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateOnly)
+  try {
+    const at = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 17)) : new Date()
+    return new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" }).formatToParts(at).find((p) => p.type === "timeZoneName")?.value ?? null
+  } catch {
+    return null
+  }
+}
+
+/** `"13:00"`, `"15:00"` → `"1:00 – 3:00 PM"` (the period once when both ends share it, else `"11:00 AM – 1:00 PM"`), with the
+ *  event's zone after it when one is set (`"1:00 – 3:00 PM EST"`). Null with no start time. */
+export function formatTimeRange12(start: string | null | undefined, end: string | null | undefined, opts: { timeZone?: string | null; dateOnly?: string | null } = {}): string | null {
+  if (!start) return null
+  const a = formatTime24To12(String(start).slice(0, 5))
+  const b = end ? formatTime24To12(String(end).slice(0, 5)) : null
+  const zone = zoneShortName(opts.timeZone, opts.dateOnly ?? "")
+  const sameHalf = b !== null && a.slice(-2) === b.slice(-2)
+  const range = b === null ? a : sameHalf ? `${a.slice(0, -3)} – ${b}` : `${a} – ${b}`
+  return zone ? `${range} ${zone}` : range
+}
+
+/** `now` as the wall clock in an IANA zone, `"YYYY-MM-DDTHH:MM"`; null for an unreadable zone. */
+function wallClockIn(timeZone: string, now: Date = new Date()): string | null {
+  try {
+    const p = new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(now)
+    const g = (k: string) => p.find((x) => x.type === k)?.value
+    const y = g("year"), mo = g("month"), d = g("day"), h = g("hour"), mi = g("minute")
+    return y && mo && d && h && mi ? `${y}-${mo}-${d}T${h}:${mi}` : null
+  } catch {
+    return null
+  }
+}
+
+/** The zone a dated event with NO zone of its own is judged in: the last place on earth a calendar day ends (UTC−12), so an
+ *  event is never called over while it can still be running anywhere. A rule, not a guess at the reader's location. */
+const LATEST_ZONE = "Etc/GMT+12"
+
+/** Has a dated event ended at `now`? Its end is its own date at its end time (with none, the end of that day), on the wall
+ *  clock of its own zone (`timeZone`), or of the last zone on earth when it has none. An undated event never has. */
+export function eventHasEnded(event: { date: string | null | undefined; endTime?: string | null; timeZone?: string | null }, now: Date = new Date()): boolean {
+  const d = /^(\d{4}-\d{2}-\d{2})/.exec(String(event.date ?? ""))?.[1]
+  if (!d) return false
+  const until = String(event.endTime || "23:59").slice(0, 5)
+  const wall = wallClockIn(event.timeZone || LATEST_ZONE, now) ?? wallClockIn(LATEST_ZONE, now)
+  return wall !== null && wall >= `${d}T${until}`
 }

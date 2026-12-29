@@ -58,7 +58,8 @@
 import { createServiceClient } from "@/lib/supabase/service"
 import { AD_CAMPAIGN_RUNNING_STATUSES } from "@/lib/integrations/ad-campaign-vocabulary"
 import {
-  BLOG_PENDING_PUBLISH_STATUS,
+  BLOG_PENDING_PUBLISH_STATUSES,
+  EMAIL_CAMPAIGN_PENDING_APPROVAL_STATUS,
   NEWSLETTER_PENDING_APPROVAL_STATUSES,
   AD_CREATIVE_PENDING_APPROVAL_STATUSES,
   PODCAST_PENDING_APPROVAL_STATUS,
@@ -177,10 +178,10 @@ const BREACH_CANDIDATE_PROBES: Array<{
   apply: (q: any, cutoffIso: string) => any
 }> = [
   { table: "newsletter_campaigns",   apply: (q, c) => q.in("approval_status", [...NEWSLETTER_PENDING_APPROVAL_STATUSES]).lt("created_at", c) },
-  { table: "email_campaigns",        apply: (q, c) => q.eq("approval_status", "pending").lt("created_at", c) },
+  { table: "email_campaigns",        apply: (q, c) => q.eq("approval_status", EMAIL_CAMPAIGN_PENDING_APPROVAL_STATUS).lt("created_at", c) },
   { table: "ad_creative_variations", apply: (q, c) => q.in("approval_status", [...AD_CREATIVE_PENDING_APPROVAL_STATUSES]).lt("created_at", c) },
   { table: "video_snippets",         apply: (q, c) => q.eq("approval_status", VIDEO_SNIPPET_PENDING_APPROVAL_STATUS).lt("created_at", c) },
-  { table: "blog_posts",             apply: (q, c) => q.eq("publish_status", BLOG_PENDING_PUBLISH_STATUS).lt("created_at", c) },
+  { table: "blog_posts",             apply: (q, c) => q.in("publish_status", [...BLOG_PENDING_PUBLISH_STATUSES]).lt("created_at", c) },
   { table: "podcast_episodes",       apply: (q, c) => q.eq("approval_status", PODCAST_PENDING_APPROVAL_STATUS).lt("created_at", c) },
   { table: "ai_video_projects",      apply: (q, c) => q.eq("approval_status", "pending_review").lt("created_at", c) },
   { table: "offers",                 apply: (q, c) => q.eq("status", "pending").lt("created_at", c) },
@@ -277,10 +278,12 @@ const LEAD_QUALITY_QUALIFIED_SHARE_FLOOR = 0.2
  * seats grounded in their own tables) argues shift-vs-scale. Deduped weekly per tenant
  * over the bus ledger itself.
  */
-async function publishLeadQualityReferrals(client?: Svc): Promise<SlaReferralSweepResult> {
+async function publishLeadQualityReferrals(client?: Svc, now: Date = new Date()): Promise<SlaReferralSweepResult> {
   const svc = client ?? createServiceClient()
   const result: SlaReferralSweepResult = { candidates: 0, published: 0, skippedRecent: 0, errors: [] }
-  const sinceIso = new Date(Date.now() - 30 * 86_400_000).toISOString()
+  // ONE clock for the window and for currency (wave 159 round QZ, lane YE, OI-P10-7): the dispute argues LIVE budget, so a
+  // campaign whose newest reading is older than AD_READING_STALE_AFTER_MS is left out of its spend and leads — and counted.
+  const sinceIso = new Date(now.getTime() - 30 * 86_400_000).toISOString()
   // TOMBSTONE (§1.1, 2026-09-08): local `usd` lived here; survivor lib/format/money.ts:usd
   try {
     const { data: camps } = await svc.from("ad_campaigns")
@@ -295,17 +298,27 @@ async function publishLeadQualityReferrals(client?: Svc): Promise<SlaReferralSwe
     }
     const candidates = Array.from(byBrokerage.keys()).slice(0, MAX_BROKERAGES_PER_SWEEP)
     result.candidates = candidates.length
+    // EACH CAMPAIGN'S NEWEST READING, added across the tenant's campaigns (wave 159 round QZ, lane XG). A row is the platform's
+    // last-30-days total as of its sync (lib/kernel/ads.ts totalNewestAdReadings); adding every row in the window put up to
+    // 120× the real spend and leads in front of the ISA. A refused read skips the tenant — never a dispute built on a part.
+    const { totalNewestAdReadings, AD_READING_TIE_WINDOW, AD_READING_STALE_AFTER_MS } = await import("@/lib/kernel/ads")
     for (const brokerageId of candidates) {
       try {
-        let spend = 0, adLeads = 0
+        const readings: Array<{ id?: string | null; ad_campaign_id?: string | null; captured_at?: string | null; spend: number | null; leads: number | null }> = []
+        let refused: string | null = null
         for (const camp of (byBrokerage.get(brokerageId) ?? []).slice(0, 10)) {
-          const { data: perf } = await svc.from("ad_performance")
-            .select("spend, leads").eq("ad_campaign_id", camp.id).gte("captured_at", sinceIso).limit(200)
-          for (const p of (perf ?? []) as Array<{ spend: number | null; leads: number | null }>) {
-            spend += Number(p.spend) || 0
-            adLeads += Number(p.leads) || 0
-          }
+          const { data: perf, error: perfErr } = await svc.from("ad_performance")
+            .select("id, ad_campaign_id, captured_at, spend, leads").eq("ad_campaign_id", camp.id).eq("brokerage_id", brokerageId)
+            .gte("captured_at", sinceIso).order("captured_at", { ascending: false }).limit(AD_READING_TIE_WINDOW)
+          if (perfErr) { refused = perfErr.message; break }
+          readings.push(...((perf ?? []) as typeof readings))
         }
+        if (refused) { result.errors.push(`${brokerageId}: ad_performance read refused: ${refused}`); continue }
+        const totals = totalNewestAdReadings(readings, undefined, { now, staleAfterMs: AD_READING_STALE_AFTER_MS })
+        const spend = totals.spend, adLeads = totals.leads
+        const leftOut = totals.stale > 0
+          ? ` It leaves out ${totals.stale === 1 ? "1 campaign" : `${totals.stale} campaigns`} not updated in the last ${AD_READING_STALE_AFTER_MS / 3_600_000} hours.`
+          : ""
         if (spend <= 0 || adLeads < LEAD_QUALITY_MIN_PAID_LEADS) continue
         const { data: quals } = await svc.from("ai_isa_qualifications")
           .select("qualification_result").eq("brokerage_id", brokerageId).gte("qualified_at", sinceIso).limit(1000)
@@ -322,14 +335,16 @@ async function publishLeadQualityReferrals(client?: Svc): Promise<SlaReferralSwe
           fromManager: "ai_isa",
           toManager: "ads_manager",
           collabDomain: "lead_quality_spend",
-          ask: `Paid campaigns spent ${usd(spend)} for ${adLeads} reported leads in 30d (${usd(cpl)}/lead), but the qualification ledger shows ` +
+          ask: `Paid campaigns spent ${usd(spend)} for ${adLeads} reported leads in their last 30 days (${usd(cpl)}/lead, each campaign's latest reading), but the qualification ledger shows ` +
             (qualRows.length === 0
               ? `NO ISA qualification passes in the window — the CPL math has no conversion evidence behind it.`
               : `only ${qualified} of ${qualRows.length} qualification passes qualifying (${Math.round(qualifiedShare * 100)}% of the reported paid leads).`) +
+            leftOut +
             ` Argue the budget: shift spend toward what converts, or defend the CPL with the campaign evidence.`,
           payload: {
             spend_30d: Math.round(spend), ad_leads_30d: adLeads,
             cpl_30d: Math.round(cpl), qualified_30d: qualified, qual_passes_30d: qualRows.length,
+            stale_campaigns_left_out: totals.stale,
           },
           dedupe: { sweep: "lead_quality" },
         }, svc)
@@ -538,6 +553,27 @@ export const REFERRAL_EMITTERS: Record<string, ReferralEmitterInfo> = {
     what: "The over-touch cap dropped a sequence touch after MAX_DEFERS — who owns the contact's attention window, argued at the exact drop moment",
     sourceFile: "lib/campaign-sequences/step-executor.ts",
     marker: 'collabDomain: "sequence_touch_cadence"',
+  },
+  // WAVE 158 (lane 158B, registered by the integrator). Until this wave neither of these two domains had a raiser: the registry's
+  // own comments said so, and a permit or a person's own public words reached the manager that acts on them only as a row another
+  // manager happened to read. data_steward classifies the evidence (topic / property / person) and refers — it never sends.
+  evidence_property_prep_hook: {
+    key: "evidence_property_prep_hook",
+    collabDomain: "seller_signal_education_routing",
+    from: "data_steward",
+    kind: "hook",
+    what: "A permit linked at or above the person-link threshold to a person the tenant holds (with marketing consent) — the property-prep guide referred to listing_concierge; data_steward sends nothing",
+    sourceFile: "lib/intent/movement-signals.ts",
+    marker: 'collabDomain: "seller_signal_education_routing"',
+  },
+  evidence_first_person_review_hook: {
+    key: "evidence_first_person_review_hook",
+    collabDomain: "public_records_seller_signals",
+    from: "data_steward",
+    kind: "hook",
+    what: "A person's own first-party words on a contact the tenant holds — a qualified-person review referred to ai_isa; data_steward sends nothing",
+    sourceFile: "lib/intent/movement-signals.ts",
+    marker: 'collabDomain: "public_records_seller_signals"',
   },
 }
 

@@ -294,14 +294,23 @@ export async function recordReengagementDecision(svc: Db, input: { brokerageId: 
  * 'approved' (the state the audience sync reads) — counted, tenant-pinned. A rejection withdraws the draft ('deleted').
  */
 export async function settleReengagementFromQueue(svc: Db, input: { brokerageId: string; approvalItemId: string; outcome: "approved" | "rejected"; reviewerUserId: string; phase: "before" | "after" }): Promise<{ ok: true; applies: boolean } | { ok: false; error: string }> {
-  const { data, error } = await svc.from("approval_items").select("id, item_type, item_id").eq("id", input.approvalItemId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  const { data, error } = await svc.from("approval_items").select("id, item_type, item_id, agent_id").eq("id", input.approvalItemId).eq("brokerage_id", input.brokerageId).maybeSingle()
   if (error) return { ok: false, error: `the request could not be read (${error.message ?? "refused"})` }
-  const row = data as { item_type: string | null; item_id: string | null } | null
+  const row = data as { item_type: string | null; item_id: string | null; agent_id?: string | null } | null
   if (!row || row.item_type !== AUDIENCE_REENGAGEMENT_ITEM_TYPE || !row.item_id) return { ok: true, applies: false }
   if (input.phase === "before") {
-    if (input.outcome !== "approved") return { ok: true, applies: true }
+    // WAVE 159 (lane 159A4): A REJECTION IS A DECISION TOO. It used to pass with no check, so any roster seat — a team lead of
+    // another team, another office's broker — killed any agent's re-engagement request (the draft audience → 'deleted'). Both
+    // outcomes now need the permitted approver of THAT audience (requirePublishApprover — C5, narrowed to the asset's office);
+    // the requesting agent may still WITHDRAW their own request (a rejection only). Before any write.
     const who = await requirePublishApprover({ brokerageId: input.brokerageId, assetKind: "ad_audience", assetTable: "facebook_custom_audiences", assetId: row.item_id, approverUserId: input.reviewerUserId, client: svc })
-    return who.ok ? { ok: true, applies: true } : { ok: false, error: who.reason }
+    if (who.ok) return { ok: true, applies: true }
+    if (input.outcome === "rejected" && row.agent_id) {
+      const { data: requester, error: rqErr } = await svc.from("agents").select("user_id").eq("id", row.agent_id).eq("brokerage_id", input.brokerageId).maybeSingle()
+      if (rqErr) return { ok: false, error: `the requesting agent could not be read (${rqErr.message ?? "refused"})` }
+      if ((requester as { user_id?: string | null } | null)?.user_id === input.reviewerUserId) return { ok: true, applies: true }
+    }
+    return { ok: false, error: who.reason }
   }
   const next = input.outcome === "approved" ? "approved" : "deleted"
   const { data: moved, error: mErr } = await svc.from("facebook_custom_audiences").update({ status: next, updated_at: new Date().toISOString() })

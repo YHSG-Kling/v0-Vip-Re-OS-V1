@@ -63,6 +63,8 @@ import {
   ScanSearch,
 } from "lucide-react"
 import { toast } from "sonner"
+// WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through THE one label map (app/components/layout/plain-label.ts), never as written.
+import { plainLabel, SEVERITY_LABEL, STAGE_LABEL, WORDS_ONLY } from "@/app/components/layout/plain-label"
 
 interface ComplianceLog {
   id: string
@@ -77,12 +79,16 @@ interface ComplianceLog {
   resolved_at: string | null
   failure_reason: string | null
   created_at: string
+  updated_at?: string | null
   transaction?: {
     property_address: string
     stage: string
     agent_id: string
   }
 }
+
+/** wave 159 (OC-4): the version a compliance officer edits — the check's last change, else its creation (the server's own rule). */
+const versionOfLog = (l: ComplianceLog): string | null => l.updated_at ?? l.created_at ?? null
 
 interface TridViolation {
   type: string
@@ -117,6 +123,85 @@ interface ComplianceSummary {
    * what makes the resolve action reachable.
    */
   alerts: ComplianceAlert[]
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WAVE 159 (159K3, from 159L FOLLOW-UP): the HELD wire-fraud wording is shown WHERE the check blocks.
+// The blocking check `wire_fraud_disclosure` (app/actions/transaction-compliance.ts) had no wording behind it: staff could mark
+// it with nothing ever having been shown. Draft 13 is that wording and it is HELD for licensed counsel, so it is shown to STAFF
+// here as a DRAFT — labelled, versioned, hashed — never as final legal text, never to the consumer, and viewing it marks
+// nothing: this panel has no handler and calls no action. Each line below is copied VERBATIM (markdown source) from
+// docs/legal/drafts/v2026-12-04/13-WIRE-FRAUD-WARNING.md §2; scripts/wave159-k3-guard.ts fails if one drifts from the file.
+// The [[...]] variables stay unfilled on purpose: a draft is not filled in for a transaction.
+// ─────────────────────────────────────────────────────────────────────────────
+const WIRE_FRAUD_DRAFT = Object.freeze({
+  checkType: "wire_fraud_disclosure",
+  version: "v2026-12-04-draft",
+  documentId: "VIP-LEGAL-W159-13",
+  // agreementContentHash of the draft file, as its register (SUBMITTED-TEXT-SHA256.tsv) records it. The file is never READ by
+  // the app (wave159-l §C): the words are copied here and the guard holds the copy to the file.
+  sha256: "0281dd0f5ae028854d289d7dfe6911a56775d98f80c8fcbb76418c0e131c77f7",
+  heading: "**Protect your money from wire fraud.**",
+  intro:
+    'Criminals hack or imitate email accounts of real estate agents, title and escrow companies, lenders and attorneys. They send messages that look real, with new or "updated" wiring instructions, sometimes just days before closing. Money wired to a criminal is usually lost for good.',
+  points: [
+    "**`[[BROKERAGE_LEGAL_NAME]]` and its agents will never send you wiring instructions** by email, text or voicemail, and will never ask you to change instructions you already have.",
+    "**Only your title, escrow or closing company gives wiring instructions.** For this transaction that is `[[TITLE_COMPANY_NAME]]`.",
+    "**Before you wire any money, call `[[TITLE_COMPANY_NAME]]` at `[[TITLE_COMPANY_VERIFIED_PHONE]]`** or at a number you find yourself on their official website, and confirm the account number, the account name and the amount. Do not use a phone number or link from the email, text or document that sent the instructions.",
+    "**Treat any change as fraud until proven otherwise:** a new bank, a new account name, a request to hurry, or a message from an email address that is slightly different.",
+    "**After you wire, call again** to confirm the money arrived.",
+    "**If you think you were targeted or sent money to the wrong place,** call your bank immediately and ask it to recall the wire, then call `[[TITLE_COMPANY_NAME]]` and us at `[[BROKERAGE_CONTACT_PHONE]]`, and report it to the FBI's Internet Crime Complaint Center.",
+  ],
+  acknowledgment:
+    "I have read this warning. I understand that `[[BROKERAGE_LEGAL_NAME]]` will never send me wiring instructions and that I must verify any wiring instructions by phone with the title or escrow company before sending money.",
+})
+/** Markdown source → the words (bold and code marks dropped; the words themselves unchanged). */
+const draftWords = (md: string): string => md.replace(/\*\*/g, "").replace(/`/g, "")
+
+/** Read-only. Shows the held draft; records nothing, passes nothing. */
+function WireFraudDraftPanel({ compact = false }: { compact?: boolean }) {
+  const d = WIRE_FRAUD_DRAFT
+  return (
+    <section
+      aria-label="Held draft wording for the wire fraud warning"
+      className="mt-2 max-w-2xl whitespace-normal break-words rounded-md border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-50"
+      data-wire-fraud-draft={d.version}
+    >
+      <p className="text-xs font-semibold uppercase tracking-wide">
+        Draft — awaiting licensed counsel — not final legal text
+      </p>
+      <p className="mt-1 text-xs">
+        This is the wording held for review. It is not shown to clients and viewing it here does not acknowledge or pass this check.
+        Version {d.version} · {d.documentId} · SHA-256 <span className="break-all font-mono">{d.sha256}</span>
+      </p>
+      {compact ? (
+        <details className="mt-2 text-sm">
+          <summary className="cursor-pointer text-xs font-medium underline underline-offset-2">Read the held draft wording</summary>
+          <WireFraudDraftWords />
+        </details>
+      ) : (
+        <WireFraudDraftWords />
+      )}
+    </section>
+  )
+}
+
+function WireFraudDraftWords() {
+  const d = WIRE_FRAUD_DRAFT
+  return (
+    <div className="mt-2 space-y-2 text-sm">
+      <p className="font-semibold">{draftWords(d.heading)}</p>
+      <p>{d.intro}</p>
+      <ol className="list-decimal space-y-1 pl-5">
+        {d.points.map((pt) => (
+          <li key={pt}>{draftWords(pt)}</li>
+        ))}
+      </ol>
+      <p className="rounded border border-amber-300 p-2 text-xs dark:border-amber-700">
+        Acknowledgment the client would read (draft): {draftWords(d.acknowledgment)}
+      </p>
+    </div>
+  )
 }
 
 interface TransactionComplianceTabProps {
@@ -214,12 +299,13 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
         status: reviewStatus,
         resolutionNotes: resolutionNotes || undefined,
         failureReason: failureReason || undefined,
+        expectedVersion: versionOfLog(selectedLog),
       })
       if (result.success) {
         setLogs((prev) =>
           prev.map((l) =>
             l.id === selectedLog.id
-              ? { ...l, status: reviewStatus, failure_reason: failureReason || null }
+              ? { ...l, status: reviewStatus, failure_reason: failureReason || null, updated_at: result.version ?? l.updated_at }
               : l
           )
         )
@@ -242,10 +328,11 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
       brokerageId: escalateLog.brokerage_id,
       status: "needs_review",
       resolutionNotes: "Escalated for senior review",
+      expectedVersion: versionOfLog(escalateLog),
     })
     if (result.success) {
       setLogs((prev) =>
-        prev.map((l) => (l.id === escalateLog.id ? { ...l, status: "needs_review" } : l))
+        prev.map((l) => (l.id === escalateLog.id ? { ...l, status: "needs_review", updated_at: result.version ?? l.updated_at } : l))
       )
       toast.success("Check escalated for review")
       router.refresh()
@@ -262,9 +349,10 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
         transactionId: log.transaction_id,
         brokerageId: log.brokerage_id,
         status: "pass",
+        expectedVersion: versionOfLog(log),
       })
       if (result.success) {
-        setLogs((prev) => prev.map((l) => (l.id === log.id ? { ...l, status: "pass" } : l)))
+        setLogs((prev) => prev.map((l) => (l.id === log.id ? { ...l, status: "pass", updated_at: result.version ?? l.updated_at } : l)))
         setSelectedIds((prev) => { const s = new Set(prev); s.delete(log.id); return s })
         toast.success("Check marked as passed")
       } else {
@@ -431,6 +519,8 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
         transactionId,
         checkIds,
         brokerageId,
+        // wave 159 (OC-4): the version of each check as this screen shows it — a compliance officer's pass is version-checked
+        expectedVersions: Object.fromEntries(checkIds.map((id) => { const l = logs.find((x) => x.id === id); return [id, l ? versionOfLog(l) : null] })),
       })
       if (result.success) totalPassed += result.updated
       else checkIds.forEach((id) => notPassed.add(id))
@@ -536,6 +626,7 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
                       </div>
                       <Progress
                         value={score}
+                        aria-label={`Compliance score for ${address}`}
                         className={score < 60 ? "h-1.5 [&>div]:bg-red-500" : score < 80 ? "h-1.5 [&>div]:bg-amber-500" : "h-1.5 [&>div]:bg-emerald-500"}
                       />
                     </div>
@@ -689,7 +780,7 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
                           <ul className="list-disc list-inside space-y-0.5">
                             {tridResults[txnId].violations.map((v, i) => (
                               <li key={i}>
-                                [{v.severity}] {v.message ?? v.type}
+                                [{plainLabel(SEVERITY_LABEL, v.severity)}] {v.message ?? plainLabel(WORDS_ONLY, v.type)}
                               </li>
                             ))}
                           </ul>
@@ -847,6 +938,7 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
                         <TableCell>
                           {isSelectable && (
                             <Checkbox
+                              aria-label={`Select ${log.check_label}`}
                               checked={selectedIds.has(log.id)}
                               onCheckedChange={() => toggleSelect(log.id)}
                             />
@@ -856,9 +948,12 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
                         {/* Check label */}
                         <TableCell>
                           <div className="font-medium text-sm">{log.check_label}</div>
-                          <div className="text-xs text-muted-foreground">{log.check_type}</div>
+                          <div className="text-xs text-muted-foreground">{plainLabel(WORDS_ONLY, log.check_type)}</div>
                           {log.failure_reason && (
                             <div className="text-xs text-red-600 mt-0.5">{log.failure_reason}</div>
+                          )}
+                          {log.check_type === WIRE_FRAUD_DRAFT.checkType && log.status !== "pass" && (
+                            <WireFraudDraftPanel compact />
                           )}
                         </TableCell>
 
@@ -881,7 +976,7 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
                         {/* Stage */}
                         <TableCell>
                           <Badge variant="outline" className="text-xs">
-                            {log.transaction?.stage?.replace(/_/g, " ") ?? "Unknown"}
+                            {plainLabel(STAGE_LABEL, log.transaction?.stage, "Stage not recorded")}
                           </Badge>
                         </TableCell>
 
@@ -1052,6 +1147,7 @@ export function TransactionComplianceTab({ initialLogs }: TransactionComplianceT
           </DialogHeader>
 
           <div className="space-y-4 py-4">
+            {selectedLog?.check_type === WIRE_FRAUD_DRAFT.checkType && <WireFraudDraftPanel />}
             <div className="space-y-2">
               <Label>Transaction</Label>
               <p className="text-sm text-muted-foreground">

@@ -60,7 +60,15 @@ export async function getDefaultCommissionStructure(
     .eq("is_active", true)
     .maybeSingle()
 
-  if (structureError || !structure) {
+  // WAVE 157 (lane 157R.1, CLAUDE.md §3): a REFUSED read is not "none configured". The two used to share one message, so a caller
+  // that treats "nothing on file" as a reason to ask for a labelled scenario figure (lib/calculators/artifact.ts
+  // agreedCommissionOnFile) could not tell a permission / network refusal from an empty result. The refusal now says so.
+  if (structureError) {
+    throw new Error(
+      `[commission-resolver] The default commission structure for brokerage ${brokerageId} could not be read: ${structureError.message ?? String(structureError)}`
+    )
+  }
+  if (!structure) {
     throw new Error(
       `[commission-resolver] No default commission structure found for brokerage ${brokerageId}. ` +
       `Configure a default commission structure before running commission calculations.`

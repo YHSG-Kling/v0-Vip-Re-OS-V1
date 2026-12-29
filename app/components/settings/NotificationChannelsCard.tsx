@@ -12,7 +12,7 @@
 // those rules run through.
 
 import { useEffect, useState } from 'react';
-import { getGlobalSettings } from '@/app/actions/settings/get-global-settings';
+import { getGlobalSettings } from '@/app/actions/settings/global-settings-actions'; // wave 159 (159P): get-global-settings.ts merged there
 import { updateGlobalSettings } from '@/app/actions/settings/update-global-settings';
 import { SettingsCard } from './SettingsCard';
 

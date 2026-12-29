@@ -304,7 +304,8 @@ export function AIComplianceReviewPanel() {
   }
 
   return (
-    <Card>
+    // The anchor the command strip's "Check content now" lands on when nothing has been reviewed yet (lane SC).
+    <Card id="ai-compliance-review" className="scroll-mt-24">
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
           <Sparkles className="h-5 w-5 text-muted-foreground" />
@@ -413,7 +414,7 @@ export function AIComplianceReviewPanel() {
               variant="outline"
               onClick={handleQuickCheck}
               disabled={quickPending || !content.trim()}
-              className="w-full"
+              className="w-full h-auto min-h-9 whitespace-normal py-2 text-center"
             >
               {quickPending ? (
                 <>
@@ -422,8 +423,8 @@ export function AIComplianceReviewPanel() {
                 </>
               ) : (
                 <>
-                  <ShieldCheck className="mr-2 h-4 w-4" />
-                  Quick check (critical only — nothing recorded)
+                  <ShieldCheck className="mr-2 h-4 w-4 shrink-0" />
+                  Quick check for critical issues (not saved)
                 </>
               )}
             </Button>

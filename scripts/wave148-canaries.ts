@@ -209,17 +209,30 @@ group("148B", "one consent component, suppression sync, one intake door", [
     run: async () => {
       const C = await import("../lib/kernel/compliance/consent-component")
       const w = C.consentComponentWording({ door: "lead_magnet", brandName: "  Elm   Realty " })
-      const ticked = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms: true, voice: false, direct_mail: true } }, { door: "lead_magnet", brandName: "Elm Realty" })
+      // Wave 159 (lane Y9, c15:2026-12-09): Box B is ONE box for marketing texts AND calls, so the ticked marketing box is both phone
+      // channels together (a half box grants neither — asserted below as its own negative). Derived from the wording, not pinned.
+      const box = C.consentComponentWording({ door: "lead_magnet", brandName: "Elm Realty" }).boxA !== null
+      const ticked = C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms: true, voice: box, direct_mail: true } }, { door: "lead_magnet", brandName: "Elm Realty" })
       const g = C.consentGrantsFor(ticked, w, { email: true, phone: true })
       const given = g.filter((x) => x.given).map((x) => `${x.family}:${x.slot}`).sort()
       const empty = C.consentSubmissionFor(C.EMPTY_CONSENT_VALUE, { door: "lead_magnet", brandName: "Elm Realty" })
-      const none = C.consentGrantsFor(empty, w, { email: true, phone: true })
+      // Wave 159 (159E1, owner ruling G159-14): since c15:2026-12-07 the service line is a NOTICE, so an untouched form records the
+      // request it makes (the service slot) and NO other permission. The retired c15:2026-11-01 box, left unticked, still grants
+      // nothing at all — its receipts are read on its own words.
+      const noneNow = C.consentGrantsFor(empty, w, { email: true, phone: true })
+      const wOld = C.consentComponentWording({ door: "lead_magnet", brandName: "Elm Realty", version: "c15:2026-11-01" })
+      const none = [
+        ...noneNow.filter((x) => !(w.serviceIsNotice && x.slot === "service_delivery")),
+        ...C.consentGrantsFor({ ...empty, version: "c15:2026-11-01", service_delivery: false }, wOld, { email: true, phone: true }),
+      ]
       const noPhone = C.consentGrantsFor(ticked, w, { email: true, phone: false })
       return {
         positive: w.brandName === "Elm Realty" && w.version === C.CONSENT_COMPONENT_VERSION
-          && JSON.stringify(given) === JSON.stringify(["email:service_delivery", "phone:marketing_sms", "phone:service_delivery"])
+          && JSON.stringify(given) === JSON.stringify(box ? ["email:service_delivery", "phone:marketing_sms", "phone:marketing_voice", "phone:service_delivery"] : ["email:service_delivery", "phone:marketing_sms", "phone:service_delivery"])
           && ticked.marketing.direct_mail === false, // direct mail was not OFFERED (default email/sms/voice) — a box not offered cannot be ticked
-        negative: none.every((x) => x.given === false) && !noPhone.some((x) => x.family === "phone"),
+        negative: none.every((x) => x.given === false) && !noPhone.some((x) => x.family === "phone")
+          // half a Box B (texts without calls) grants neither phone marketing row
+          && (!box || !C.consentGrantsFor(C.consentSubmissionFor({ serviceDelivery: true, marketing: { email: false, sms: true, voice: false, direct_mail: false } }, { door: "lead_magnet", brandName: "Elm Realty" }), w, { email: true, phone: true }).some((x) => x.given && (x.slot === "marketing_sms" || x.slot === "marketing_voice"))),
         detail: JSON.stringify({ given, offered: ticked.offered }),
       }
     },
@@ -311,14 +324,19 @@ group("148B", "one consent component, suppression sync, one intake door", [
       const mints0 = G.__W148.mints
       return withSvc(null, async () => {
         const r1 = await cap.captureContact({ brokerageId: A, creatorUserId: "u-a1", source: "web_form", first_name: "Jane", last_name: "Doe", email: "Jane.Doe@Example.com", tcpa_consent: false } as never, { client: svc, effects } as never)
-        const r2 = await cap.captureContact({ brokerageId: A, source: "qr_scan", first_name: "Janie", last_name: "Doe", email: "jane.doe@example.com", tcpa_consent: false } as never, { client: svc, effects } as never)
+        // WAVE 159 Dec 22 (lane RF, owner §6) — RE-POINTED: "Janie" on Jane's address was called the same person; a shared email
+        // with a conflicting name now requires corroboration. The dedupe rule is held with the same first name (r2), and the
+        // household case is held below (r3: a separate contact, verdict ambiguous, Jane's record linked as the candidate).
+        const r2 = await cap.captureContact({ brokerageId: A, source: "qr_scan", first_name: "Jane", last_name: "Doe", email: "jane.doe@example.com", tcpa_consent: false } as never, { client: svc, effects } as never)
+        const nAfterR2 = rows(svc, "contacts").length, welcomesAfterR2 = welcomes.length
+        const r3 = await cap.captureContact({ brokerageId: A, source: "web_form", first_name: "Janie", last_name: "Doe", email: "JANE.DOE@example.com", tcpa_consent: false } as never, { client: svc, effects } as never) as any
         const shut = seed({ refuse: { contacts: "permission denied" } })
         let threw = ""
         try { await cap.captureContact({ brokerageId: A, source: "web_form", first_name: "Ref", last_name: "Used", email: "r@x.test", tcpa_consent: false } as never, { client: shut, effects } as never) } catch (e) { threw = e instanceof Error ? e.message : String(e) }
         return {
-          positive: r1.action === "created" && rows(svc, "contacts").length === 1,
-          negative: r2.action === "merged" && r2.contactId === r1.contactId && rows(svc, "contacts").length === 1 && welcomes.length === 1 && /refused/.test(threw) && rows(shut, "contacts").length === 0,
-          detail: JSON.stringify({ r1: r1.action, r2: r2.action, n: rows(svc, "contacts").length, welcomes: welcomes.length, threw, serviceClientMintAttempts: G.__W148.mints - mints0 }),
+          positive: r1.action === "created" && r3.action === "created" && r3.contactId !== r1.contactId && r3.identity?.verdict === "ambiguous" && (r3.identity?.candidateIds ?? []).includes(r1.contactId),
+          negative: r2.action === "merged" && r2.contactId === r1.contactId && nAfterR2 === 1 && welcomesAfterR2 === 1 && /refused/.test(threw) && rows(shut, "contacts").length === 0,
+          detail: JSON.stringify({ r1: r1.action, r2: r2.action, r3: r3.action, r3verdict: r3.identity?.verdict ?? null, nAfterR2, welcomesAfterR2, threw, serviceClientMintAttempts: G.__W148.mints - mints0 }),
           note: `service-client mint attempts during the captures: ${G.__W148.mints - mints0} (each refused by the seam; the best-effort CONTACT_SCORED fan-out)`,
         }
       })
@@ -339,7 +357,8 @@ function personaWorld(): MemClient {
   const stamp = (source: string) => ({ source, capability: "person.enrich", retrievedAt: "2026-10-01T00:00:00Z", matchConfidence: "0.9", purpose: "enrichment" })
   const RECENT = "2026-10-25T12:00:00Z"
   return memSupabase({
-    brokerages: [{ id: PB, name: "Alpha Realty" }], users: [],
+    // Wave 159 (159A4): the broker reader SITS in the tenant (the one list scope reads its users row); one office → tenant-wide.
+    brokerages: [{ id: PB, name: "Alpha Realty" }], users: [{ id: "u-broker", brokerage_id: PB, user_type: "broker" }],
     agents: [{ id: PAG1, brokerage_id: PB, user_id: "u-agent" }],
     teams: [{ id: PTEAM, brokerage_id: PB, team_lead_id: "u-tl", name: "North" }],
     contacts: [

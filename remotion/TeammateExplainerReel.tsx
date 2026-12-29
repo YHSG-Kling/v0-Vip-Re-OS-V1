@@ -37,6 +37,8 @@ import { EndCard } from "./components/EndCard"
 import { LowerThird } from "./components/LowerThird"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaFrame } from "../lib/video/cinema-finish"
+import { AdPlacementChrome } from "./components/AdPlacementChrome"
+import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
 export interface TeammateExplainerReelProps {
   /** Short eyebrow above the title (e.g. "BUYER BASICS"). 1-3 words. */
@@ -66,6 +68,9 @@ export interface TeammateExplainerReelProps {
   captionsCues?: CaptionCue[] | null
   /** Fallback: raw narration text; timing estimated in-composition. */
   captionScript?: string | null
+  /** WHO is on camera (wave 159 Dec 23 round B, lane MD2 — P1-2): an AI presenter's disclosure is printed IN THE FRAME
+   *  (lib/remotion/composition-geometry.ts presenterDisclosureOf). */
+  presenter?: { mode?: string | null; disclosure?: string | null } | null
 }
 
 const FPS   = 30
@@ -212,7 +217,7 @@ const OutroCard: React.FC<{
 
 export const TeammateExplainerReel: React.FC<TeammateExplainerReelProps> = ({
   eyebrow, title, ctaLabel, agentName, avatarVideoUrl, agentPhotoUrl,
-  qrCodeDataUrl, qrCaption, mlsClean, brand, captionsCues, captionScript,
+  qrCodeDataUrl, qrCaption, mlsClean, brand, captionsCues, captionScript, presenter,
 }) => {
   const { durationInFrames } = useVideoConfig()
   const timeline = computeAssemblyTimeline({ durationInFrames, introFrames: INTRO, outroFrames: OUTRO })
@@ -259,6 +264,11 @@ export const TeammateExplainerReel: React.FC<TeammateExplainerReelProps> = ({
           absolute frame INTRO); see CaptionLayer.visibleFromFrame. */}
       <CaptionLayer cues={captionsCues} script={captionScript} accentColor={brand.accentColor}
         visibleFromFrame={INTRO} hiddenFromFrame={INTRO + BODY} />
+
+      {/* THE PRESENTER'S DISCLOSURE, BURNED IN (lane MD2, P1-2): an AI presenter says what it is in the frame, on every frame
+          before the outro card (remotion/components/AdPlacementChrome.tsx — the one layer). */}
+      <AdPlacementChrome placement={null} brokerageName={brand.brokerageName} showEhoMark={brand.showEhoMark ?? true}
+        accentColor={brand.accentColor} hiddenFromFrame={INTRO + BODY} presenterDisclosure={presenterDisclosureOf({ presenter })} />
     </AbsoluteFill>
   )
 }

@@ -57,6 +57,7 @@
 // `first_touched_at IS NULL` predicate stands down: one first touch, owned by the welcome; the
 // contact arbiter owns every follow-up after it.
 
+import { LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import { createServiceClient } from "@/lib/supabase/service"
 import { firstTouchDecision, DEFAULT_AGENT_GRACE_MINUTES } from "@/lib/ai-isa/speed-to-lead-policy"
 import type { FirstTouchConsentInput } from "@/lib/ai-isa/speed-to-lead-policy"
@@ -179,17 +180,29 @@ export async function runSpeedToLead(
         `id, brokerage_id, created_at, distributed_at, first_touched_at, contact_id,
        email, email_verified, email_opt_out, mailing_address, mailing_address_verified, direct_mail_opt_out,
        preferred_channel, lead_score, lead_temperature, timeline, source,
-       ai_isa_owner, lifecycle_state`,
+       ai_isa_owner, lifecycle_state, status`,
       )
       .eq("brokerage_id", brokerageId)
       .eq("ai_isa_owner", true)
       .is("first_touched_at", null)
       .or(`created_at.gte.${leadCutoff},distributed_at.gte.${leadCutoff}`)
+      .or(LEAD_NOT_REJECTED_FILTER) // a rejected lead is closed: never a first touch
       .limit(50), // safety cap per sweep
   )
 
   if (leadsError) {
     await logError(supabase, brokerageId, "speed_to_lead_leads_query", leadsError.message)
+  }
+
+  // WAVE 159 (lane 159T, OC-59): THE AI ISA MASTER SWITCH, read once per sweep through the one resolver on THIS
+  // sweep's client. OFF (or unreadable — fail closed) means no lead is claimed, arbitrated or dispatched: every
+  // lead in the window is a counted skip, and the reason is filed where the console reads it. Default ON.
+  const { readAiIsaSwitch } = await import("@/lib/ai-isa/resolve-isa-settings")
+  const isaSwitch = await readAiIsaSwitch({ brokerageId }, supabase)
+  const leadsToWork = isaSwitch.on ? (leads ?? []) : []
+  if (!isaSwitch.on && (leads ?? []).length > 0) {
+    skipped += (leads ?? []).length
+    await logError(supabase, brokerageId, `speed_to_lead_${isaSwitch.code}`, isaSwitch.reason)
   }
 
   // The arbiter + the tenant's follow-up policy are loaded ONCE per sweep, and only when a lead is actually due.
@@ -198,7 +211,7 @@ export async function runSpeedToLead(
   const leadBudget = { remaining: 25 } // the sweep's model-decision ceiling (a 50-lead burst never becomes 50 model calls)
 
   let claimedLeadAt: string | null = null
-  for (const lead of leads ?? []) {
+  for (const lead of leadsToWork) {
     try {
       // CONTRACT C2 (ruling 15): re-checked per row — a conversion that landed after the select makes this a CONTACT's
       // journey (its own sweep / engagement), never a lead touch.
@@ -341,6 +354,9 @@ export async function runSpeedToLead(
     try {
       const consent: FirstTouchConsentInput = {
         tcpa_consent:      !!(contact.tcpa_consent),
+        // Wave 159 (159E1, G159-14 follow-up — addendum §J): the evidence-backed answer the ONE TCPA gate enforces; a flagged
+        // contact with no record is planned on email (fail closed). Unflagged rows are refused by the policy without a read.
+        phone_consent_evidence: contact.tcpa_consent ? await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenceFor(supabase as any, { brokerageId, contactId: contact.id }) : null,
         dnc_status:        !!(contact.dnc_status),
         phone_opt_out:     !!(contact.phone_opt_out),
         sms_opt_out:       !!(contact.sms_opt_out),

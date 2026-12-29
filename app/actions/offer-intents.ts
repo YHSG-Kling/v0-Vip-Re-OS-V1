@@ -36,6 +36,8 @@ import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { isValidUUID } from "@/lib/validations"
 
 export interface OfferIntentRow {
+  /** The brokerage listing\'s list price; null for a home that is not a brokerage listing, or a price that could not be read. */
+  list_price?: number | null
   id: string
   contact_id: string
   contact_name: string
@@ -49,7 +51,7 @@ export interface OfferIntentRow {
 }
 
 type CallerScope =
-  | { ok: true; brokerageId: string; userId: string; agentId: string | null; isAdmin: boolean }
+  | { ok: true; brokerageId: string; userId: string; agentId: string | null; isAdmin: boolean; userType: string }
   | { ok: false; error: string }
 
 /** Resolve who is calling and how wide their offer_intents view is allowed to
@@ -71,7 +73,25 @@ async function resolveCallerScope(): Promise<CallerScope> {
   const isAdmin = isAdminOrBroker({ user_type: profile?.user_type ?? "" })
   if (!agentId && !isAdmin) return { ok: false, error: "Forbidden" }
 
-  return { ok: true, brokerageId, userId: user.id, agentId, isAdmin }
+  return { ok: true, brokerageId, userId: user.id, agentId, isAdmin, userType: String(profile?.user_type ?? "") }
+}
+
+// Wave 159 lane A2: a ROSTER seat (isAdmin) is not tenant-wide reach. Its single-record reach is the ONE oversight rule over the
+// buyer's agent (lib/auth/agent-work-oversight.ts — office-aware for a broker, team-bound for a team lead, tenant-wide for the
+// owner), and its list is the same rule's list scope. Never a second resolver.
+async function rosterReachOverAgent(svc: ReturnType<typeof createServiceClient>, scope: Extract<CallerScope, { ok: true }>, agentId: string | null): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(svc, { userId: scope.userId, brokerageId: scope.brokerageId, userType: scope.userType }, { agentId }, "buyer")
+  return reach.ok ? { ok: true } : { ok: false, error: reach.error }
+}
+
+/** The list price of each brokerage listing a request names, tenant-pinned. A refused read is null ("unavailable"), logged. */
+async function listPricesFor(svc: ReturnType<typeof createServiceClient>, brokerageId: string, rows: Array<{ listing_id?: string | null }>): Promise<Map<string, number>> {
+  const ids = [...new Set(rows.map((r) => r.listing_id).filter(Boolean))] as string[]
+  if (!ids.length) return new Map()
+  const { data, error } = await svc.from("listings").select("id, list_price").eq("brokerage_id", brokerageId).in("id", ids)
+  if (error) { console.error("[offer-intents] list price read refused:", error.message); return new Map() }
+  return new Map(((data ?? []) as any[]).filter((l) => l.list_price !== null && l.list_price !== undefined).map((l) => [l.id as string, Number(l.list_price)]))
 }
 
 /**
@@ -99,6 +119,11 @@ export async function listPendingOfferIntentsForAgent(): Promise<
   if (!scope.isAdmin) {
     if (!scope.agentId) return { success: true, intents: [] }
     q = q.eq("agent_id", scope.agentId)
+  } else {
+    const { resolveAgentWorkListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listScope = await resolveAgentWorkListScope(svc, { userId: scope.userId, brokerageId: scope.brokerageId, userType: scope.userType })
+    if (!listScope.ok) return { success: false, error: listScope.error }
+    q = applyAgentWorkListScope(q, listScope.scope, { agent: "agent_id" })
   }
   const { data, error } = await q
   if (error) {
@@ -109,19 +134,26 @@ export async function listPendingOfferIntentsForAgent(): Promise<
   if (rows.length === 0) return { success: true, intents: [] }
 
   const contactIds = [...new Set(rows.map((r) => r.contact_id).filter(Boolean))]
-  const { data: contacts } = await svc
+  // The ERROR is read (wave 159 round QZ, lane FQ4): a refused names read used to fall through to "Buyer" on every row —
+  // a failure drawn as a set of nameless buyers. The requests still list (they were read); each says its name is unavailable.
+  const { data: contacts, error: contactsError } = await svc
     .from("contacts").select("id, first_name, last_name")
+    .eq("brokerage_id", scope.brokerageId)
     .in("id", contactIds.length ? contactIds : ["00000000-0000-0000-0000-000000000000"])
+  if (contactsError) console.error("[offer-intents] listPendingOfferIntentsForAgent contact names read refused:", contactsError.message)
+  const missingName = contactsError ? "Name unavailable" : "Buyer"
   const nameById = new Map(
-    ((contacts ?? []) as any[]).map((c) => [c.id, [c.first_name, c.last_name].filter(Boolean).join(" ") || "Buyer"]),
+    ((contactsError ? [] : (contacts ?? [])) as any[]).map((c) => [c.id, [c.first_name, c.last_name].filter(Boolean).join(" ") || "Buyer"]),
   )
 
+  const prices = await listPricesFor(svc, scope.brokerageId, rows)
   return {
     success: true,
     intents: rows.map((r) => ({
+      list_price: prices.get(r.listing_id) ?? null,
       id: r.id,
       contact_id: r.contact_id,
-      contact_name: nameById.get(r.contact_id) ?? "Buyer",
+      contact_name: nameById.get(r.contact_id) ?? missingName,
       listing_id: r.listing_id ?? null,
       property_address: r.property_address ?? null,
       status: r.status,
@@ -153,6 +185,10 @@ export async function listOfferIntentsForContact(
   if (contactError) return { success: false, error: "Could not verify the buyer" }
   if (!contact) return { success: false, error: "Buyer not found" }
   if (!scope.isAdmin && contact.agent_id !== scope.agentId) return { success: false, error: "Forbidden" }
+  if (scope.isAdmin) {
+    const reach = await rosterReachOverAgent(svc, scope, (contact.agent_id as string | null) ?? null)
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
 
   const { data, error } = await svc
     .from("offer_intents")
@@ -165,10 +201,11 @@ export async function listOfferIntentsForContact(
     return { success: false, error: "Could not load offer requests" }
   }
   const name = [contact.first_name, contact.last_name].filter(Boolean).join(" ") || "Buyer"
+  const prices = await listPricesFor(svc, scope.brokerageId, (data ?? []) as any[])
   return {
     success: true,
     intents: ((data ?? []) as any[]).map((r) => ({
-      id: r.id, contact_id: r.contact_id, contact_name: name,
+      id: r.id, contact_id: r.contact_id, contact_name: name, list_price: prices.get(r.listing_id) ?? null,
       listing_id: r.listing_id ?? null, property_address: r.property_address ?? null,
       status: r.status, source: r.source, offer_id: r.offer_id ?? null,
       created_at: r.created_at, acknowledged_at: r.acknowledged_at ?? null,
@@ -191,10 +228,18 @@ async function transitionIntent(
   if (!isValidUUID(intentId)) return { success: false, error: "Invalid request ID" }
   const scope = await resolveCallerScope()
   if (!scope.ok) return { success: false, error: scope.error }
+  const svc = createServiceClient()
+  if (scope.isAdmin) {
+    // The roster seat's reach over THIS request's buyer agent, read inside the session tenant BEFORE the ledger and the write.
+    const { data: intent, error: readErr } = await svc.from("offer_intents").select("id, agent_id").eq("id", intentId).eq("brokerage_id", scope.brokerageId).maybeSingle()
+    if (readErr) return { success: false, error: "Could not update this request" }
+    if (!intent) return { success: false, error: "This request was already handled, or you don't have access to it." }
+    const reach = await rosterReachOverAgent(svc, scope, ((intent as { agent_id?: string | null }).agent_id) ?? null)
+    if (!reach.ok) return { success: false, error: reach.error }
+  }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return await ledgerSessionAction({ brokerageId: scope.brokerageId, action: "offer.intent.transition", actor: { type: "user", userId: scope.userId, agentId: scope.agentId }, subject: { type: "offer_intent", id: intentId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { to_status: toStatus } }, async () => {
 
-  const svc = createServiceClient()
   let q = svc
     .from("offer_intents")
     .update({

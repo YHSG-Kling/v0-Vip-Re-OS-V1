@@ -97,6 +97,25 @@ export function savedHomeVerificationLine(row: { source?: string | null; listing
   return "Not re-checked yet — your agent confirms availability"
 }
 
+/** A saved home's market state as its card shows it (savedHomeMarketState). `words` is the buyer's wording (statusWords). */
+interface SavedHomeMarketState { status: string; words: string; underContract: boolean }
+
+/** PURE (wave 159 round QZ, lane XB). A saved TENANT listing's market state — the board is its source: the listing row's own
+ *  status, EXCEPT that a listing with a deal in escrow on it is under contract whatever its row still says (`listingsInEscrow`,
+ *  from lib/kernel/portal.ts portalListingsInEscrow, which says why the two diverge). Under contract is spelled "pending", the
+ *  listing vocabulary's own word for it (lib/listings/listing-status-sync.ts: UNDER_CONTRACT → "pending"). `null` for any other
+ *  origin, or when the listing row was not read: the card then claims nothing. */
+export function savedHomeMarketState(
+  row: { source?: string | null; listing_id?: string | null; listings?: { status?: string | null; deleted_at?: string | null } | null },
+  listingsInEscrow: ReadonlySet<string>,
+): SavedHomeMarketState | null {
+  if (savedHomeOrigin(row) !== "tenant_listing" || !row.listing_id) return null
+  const live = row.listings && "status" in row.listings ? row.listings : null
+  const status = listingsInEscrow.has(row.listing_id) ? "pending" : live ? (live.deleted_at ? "off_market" : String(live.status ?? "").trim().toLowerCase()) : ""
+  if (!status) return null
+  return { status, words: statusWords(status), underContract: status === "pending" }
+}
+
 // ─── A SHOWING ON A HOME WITH NO LISTING ROW (wave 151, lane 151J — lane-150Z convergence row 77) ────────────────────
 //
 // A buyer may ask to tour a home they saved from RentCast or a pasted link. There is NO listings row for it and there

@@ -220,6 +220,14 @@ export async function dispatchViaSms(
   // goes through the connector-gateway (single egress, healer-observable, never-throws). The
   // previous bare `fetch(...)` to api.twilio.com bypassed the gateway entirely — egress budgeting,
   // healing, retry, and probe instrumentation were lost on this path.
+  // Wave 159 (159E1, G159-14 follow-up — addendum §J): this automated text used to reach Twilio with NO gate at all. It now
+  // passes the ONE TCPA gate first, as the transactional showing request it is (a business counterparty, no contact record,
+  // nothing promotional): phone validity, quiet hours and the compliance log apply; a refusal sends nothing and leaves the
+  // agent the draft + deep link to send by hand.
+  const { enforceTCPACompliance } = await import("@/lib/communication/tcpa-gate")
+  const tcpa = await enforceTCPACompliance({ channel: "sms", phone, transactional: true, systemSource: "showing_request" })
+  if (!tcpa.allowed) return { providerRef: null, draft, sent: false, deepLink, via: null }
+
   const sms = await sendViaTwilio(
     { to: phone, message: body, from: twilio.fromNumber },
     { apiKey: twilio.accountSid, apiSecret: twilio.authToken, fromNumber: twilio.fromNumber },

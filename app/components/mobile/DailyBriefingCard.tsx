@@ -100,7 +100,7 @@ export function DailyBriefingCard({
               Last briefing: {formatDistanceToNow(new Date(lastBriefingDate), { addSuffix: true })}
             </p>
           )}
-          <Button variant="outline" size="lg" className="min-h-[44px]" onClick={handleRefresh} disabled={isRefreshing}>
+          <Button variant="outline" size="lg" className="min-h-touch" onClick={handleRefresh} disabled={isRefreshing}>
             <RefreshCw className={`h-4 w-4 mr-2 ${isRefreshing ? "animate-spin" : ""}`} />
             {isRefreshing ? "Refreshing…" : "Refresh Briefing"}
           </Button>
@@ -141,7 +141,7 @@ export function DailyBriefingCard({
               {priorityContacts.map((contact) => (
                 <div
                   key={contact.id}
-                  className="flex items-center gap-3 p-3 rounded-lg bg-muted/50 min-h-[44px]"
+                  className="flex items-center gap-3 p-3 rounded-lg bg-muted/50 min-h-touch"
                 >
                   <div className="h-8 w-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
                     <User className="h-4 w-4 text-primary" />

@@ -116,6 +116,42 @@ async function cancelSeatBundleFollowOns(svc: Svc, brokerageId: string, userId: 
   return { cancelled, truncated: rows.length === QUEUE_PAGE }
 }
 
+/**
+ * WAVE 157 (lane 157J — F12, "no stale branded piece under a dead mandate"): a seat that left the tenant HOLDS the pre-listing
+ * presell sections still SCHEDULED in its name (presentation_sections of the listing_presentations whose agent_user_id is the seat).
+ * Without this the seller drip (lib/listing-presentation/section-drip.ts deliverDueSections, which reads only 'scheduled') kept
+ * emailing "from" the departed agent, under the former tenant's name, from that agent's own mailbox. 'scheduled' → 'pending' (both in
+ * the live CHECK) with body.plan.state = 'held_sender_departed' and the reason: never sent, the row and every receipt kept, and —
+ * unlike a cancellation ('withdrawn_cancelled') — re-planned by the ONE re-planner (replanOutstandingSections) once the brokerage
+ * names the seller's new agent. Counted with .select(); a section a drip tick already claimed is not touched.
+ */
+async function holdSeatPresellSections(svc: Svc, brokerageId: string, userId: string, reason: string, now: Date): Promise<{ held: number; truncated: boolean }> {
+  const { data: pres, error: pErr } = await svc.from("listing_presentations").select("id").eq("brokerage_id", brokerageId).eq("agent_user_id", userId).limit(QUEUE_PAGE)
+  if (pErr) throw new Error(`the seat's pre-listing plans could not be read: ${pErr.message}`)
+  const ids = ((pres ?? []) as Array<{ id: string }>).map((p) => p.id)
+  if (!ids.length) return { held: 0, truncated: false }
+  const { data, error } = await svc.from("presentation_sections").select("id, body").eq("brokerage_id", brokerageId).in("presentation_id", ids).eq("status", "scheduled").limit(QUEUE_PAGE)
+  if (error) throw new Error(`the seat's scheduled pre-listing sections could not be read: ${error.message}`)
+  const rows = (data ?? []) as Array<{ id: string; body: Record<string, unknown> | null }>
+  let held = 0
+  for (const r of rows) {
+    const prior = (r.body && typeof r.body === "object" ? r.body : {}) as Record<string, unknown>
+    const plan = (prior.plan && typeof prior.plan === "object" ? prior.plan : {}) as Record<string, unknown>
+    const body = { ...prior, plan: { ...plan, state: "held_sender_departed", reason: reason.slice(0, 200), held_at: now.toISOString() } }
+    const { data: upd, error: uErr } = await svc.from("presentation_sections").update({ status: "pending", body })
+      .eq("id", r.id).eq("brokerage_id", brokerageId).eq("status", "scheduled").select("id")
+    if (uErr) throw new Error(`pre-listing section ${r.id} could not be held: ${uErr.message}`)
+    held += (upd ?? []).length
+  }
+  if (held > 0) {
+    try {
+      const { notifyBrokerageAdmins } = await import("@/lib/notifications/brokerage-admins")
+      await notifyBrokerageAdmins(svc as never, brokerageId, { type: "presell_sender_departed", title: "A seller's pre-listing plan is on hold", body: `${held} scheduled part(s) of a seller's pre-listing plan were held because the agent sending them no longer sits in this workspace. Assign the seller's new agent and re-plan — nothing was sent.`, entityType: "user", entityId: userId, priority: "high" })
+    } catch (e) { console.error("[authority-reactions] the held-presell notice was not written:", (e as Error)?.message ?? String(e)) }
+  }
+  return { held, truncated: rows.length === QUEUE_PAGE }
+}
+
 // ══ 1. SUBSCRIPTION AUTHORITY (gap rows 1–2) ═════════════════════════════════════════════════════════════════════════════
 
 export interface SubscriptionAuthorityOutcome {
@@ -198,9 +234,123 @@ export interface MembershipRecheckOutcome {
   enrollmentsPaused: number
   /** WAVE 155 (155J3): queued campaign-bundle pieces sent in this seat's name, cancelled (orchestrator_tasks bundle_follow_on). */
   followOnsCancelled?: number
+  /** WAVE 157 (157J — F12): pre-listing presell sections still scheduled in this seat's name, held (never sent under a dead mandate). */
+  presellSectionsHeld?: number
+  /** WAVE 159 round QZ (lane QM2): a LIVE seat that changed teams — delegated sends returned to the agent by the execution-time verdict. */
+  queueReturned?: number
+  /** … and the OLD team lead's open tasks on the agent's own records, rerouted (rerouteTeamMoveWork). */
+  tasksRerouted?: number
   recorded: boolean
   claim?: string
   error?: string | null
+}
+
+/**
+ * THE WORK QUEUED AROUND A SEAT THAT CHANGED TEAMS (wave 159, round QZ, lane QM2 — QZ11: "open obligations … reroute"). Called
+ * from the team-move branch of reactToMembershipChange below, for a seat that is still LIVE in the tenant:
+ *   · QUEUED SENDS — every post / newsletter still scheduled in the agent's name goes through the ONE execution-time check
+ *     (lib/marketing/agent-delegated-work.ts delegatedQueueVerdict) NOW: a piece staff queued under a grant the move ended (the
+ *     grantor no longer covers the agent) goes back to the agent with a notification, instead of waiting to be refused at its
+ *     send time. Work the agent queued themselves is "not delegated" and stays scheduled.
+ *   · TASKS — the OLD team lead's open tasks on the agent's OWN records (their contacts, deals, listings) leave the old lead, who
+ *     no longer reaches those records: to the NEW team's lead chosen by the one actor selection (lib/kernel/approval-authority.ts
+ *     selectDecisionActor, team-lead seats only — availability, recorded backup, workload) when one with an agent profile here
+ *     is eligible, otherwise to the agent who owns the records.
+ *   · APPROVALS and COMMAND-CENTER CARDS hold no assignee — they are resolved at read time (approverFor; the list scope), so the
+ *     move itself re-routes them; nothing is written for them here.
+ * A refused read or write throws (the ledger row settles failed and says why).
+ * EVERY READ HERE IS PAGED TO THE END (wave 159 round QZ, fix lane FP3 — A-P2-8). The old lead's open tasks were read unordered up
+ * to QUEUE_PAGE and only then narrowed to the mover's records: a lead with more open tasks than that kept, silently, every task the
+ * planner left out — on records they no longer reach — and the receipt said `tasks=N` as if N were all. The posts and newsletters
+ * had the same cap. Now each list is read in full by the ONE pager (lib/kernel/resolve-user-team.ts readRosterPages, ordered by
+ * id) BEFORE anything is changed, so a row that leaves the list cannot shift a page; a list too long to finish refuses in words
+ * (the ledger row settles failed with that reason) instead of reading part of it as the whole. The mover's records are matched in
+ * chunks, so a long task list never becomes one over-long `in (...)` filter.
+ */
+const OWNED_ID_CHUNK = 200
+async function rerouteTeamMoveWork(svc: Svc, brokerageId: string, userId: string, m: { fromTeamId: string | null; toTeamId: string | null }, now: Date): Promise<{ queueReturned: number; tasksRerouted: number }> {
+  const { delegatedQueueVerdict } = await import("@/lib/marketing/agent-delegated-work")
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  let queueReturned = 0
+  const posts = await readRosterPages<{ id: string; brokerage_id: string | null; post_brief: unknown; social_account_id: string | null }>((from, to) =>
+    svc.from("social_posts").select("id, brokerage_id, post_brief, social_account_id").eq("brokerage_id", brokerageId).eq("user_id", userId).eq("status", "scheduled").order("id", { ascending: true }).range(from, to))
+  if (!posts.ok) throw new Error(`the scheduled posts could not be read in full: ${posts.error}`)
+  for (const post of posts.rows) {
+    if ((await delegatedQueueVerdict(svc as never, post, now, "social_posts")).verdict === "returned") queueReturned += 1
+  }
+  const { data: ag, error: agErr } = await svc.from("agents").select("id").eq("user_id", userId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (agErr) throw new Error(`the agent profile could not be read: ${agErr.message}`)
+  const agentId = (ag as { id?: string } | null)?.id ?? null
+  if (!agentId) return { queueReturned, tasksRerouted: 0 }
+  const letters = await readRosterPages<{ id: string; brokerage_id: string | null }>((from, to) =>
+    svc.from("newsletter_campaigns").select("id, brokerage_id").eq("brokerage_id", brokerageId).eq("agent_id", agentId).eq("status", "scheduled").order("id", { ascending: true }).range(from, to))
+  if (!letters.ok) throw new Error(`the scheduled newsletters could not be read in full: ${letters.error}`)
+  for (const n of letters.rows) {
+    if ((await delegatedQueueVerdict(svc as never, n, now, "newsletter_campaigns")).verdict === "returned") queueReturned += 1
+  }
+
+  if (!m.fromTeamId || m.fromTeamId === m.toTeamId) return { queueReturned, tasksRerouted: 0 }
+  const leadAgentOf = async (teamId: string | null): Promise<{ userId: string | null; agentId: string | null }> => {
+    if (!teamId) return { userId: null, agentId: null }
+    const { data: t, error: tErr } = await svc.from("teams").select("team_lead_id").eq("id", teamId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (tErr) throw new Error(`a team's lead could not be read: ${tErr.message}`)
+    const leadUser = (t as { team_lead_id?: string | null } | null)?.team_lead_id ?? null
+    if (!leadUser) return { userId: null, agentId: null }
+    const { data: la, error: laErr } = await svc.from("agents").select("id").eq("user_id", leadUser).eq("brokerage_id", brokerageId).maybeSingle()
+    if (laErr) throw new Error(`a team lead's agent profile could not be read: ${laErr.message}`)
+    return { userId: leadUser, agentId: (la as { id?: string } | null)?.id ?? null }
+  }
+  const oldLead = await leadAgentOf(m.fromTeamId)
+  // Nothing to reroute when the old team had no lead with an agent profile, or when the person who moved WAS that lead.
+  if (!oldLead.agentId) return { queueReturned, tasksRerouted: 0 }
+  if (oldLead.userId === userId) return { queueReturned, tasksRerouted: 0 }
+  const { CLOSED_TASK_STATUSES } = await import("@/lib/agents/agent-deactivation")
+  const oldLeadAgentId = oldLead.agentId
+  const tasks = await readRosterPages<{ id: string; contact_id: string | null; transaction_id: string | null; listing_id: string | null }>((from, to) =>
+    svc.from("tasks").select("id, contact_id, transaction_id, listing_id").eq("brokerage_id", brokerageId).eq("assigned_to_agent_id", oldLeadAgentId)
+      .not("status", "in", `(${CLOSED_TASK_STATUSES.join(",")})`).order("id", { ascending: true }).range(from, to))
+  if (!tasks.ok) throw new Error(`the old team lead's open tasks could not be read in full: ${tasks.error}`)
+  const open = tasks.rows
+  if (!open.length) return { queueReturned, tasksRerouted: 0 }
+  const owned = async (table: "contacts" | "transactions" | "listings", ids: Array<string | null>): Promise<Set<string>> => {
+    const want = [...new Set(ids.filter((x): x is string => !!x))]
+    const out = new Set<string>()
+    for (let i = 0; i < want.length; i += OWNED_ID_CHUNK) {
+      const { data, error } = await svc.from(table).select("id").eq("brokerage_id", brokerageId).eq("agent_id", agentId).in("id", want.slice(i, i + OWNED_ID_CHUNK))
+      if (error) throw new Error(`the agent's ${table} could not be read: ${error.message}`)
+      for (const r of (data ?? []) as Array<{ id: string }>) out.add(r.id)
+    }
+    return out
+  }
+  const [contacts, deals, listings] = await Promise.all([owned("contacts", open.map((t) => t.contact_id)), owned("transactions", open.map((t) => t.transaction_id)), owned("listings", open.map((t) => t.listing_id))])
+  const theirs = open.filter((t) => (t.contact_id && contacts.has(t.contact_id)) || (t.transaction_id && deals.has(t.transaction_id)) || (t.listing_id && listings.has(t.listing_id)))
+  if (!theirs.length) return { queueReturned, tasksRerouted: 0 }
+  // WHICH team lead takes them is THE ONE ACTOR SELECTION's call (lib/kernel/approval-authority.ts selectDecisionActor, narrowed
+  // to team-lead seats): a team may have more than one lead; an away lead hands to their recorded backup or the next available
+  // lead who reaches the agent's records; the mover and the old lead are never chosen. Nobody eligible = the record owner.
+  const newLeadAgentId = async (): Promise<string | null> => {
+    if (!m.toTeamId) return null
+    const { selectDecisionActor } = await import("@/lib/kernel/approval-authority")
+    const sel = await selectDecisionActor(svc as never, {
+      brokerageId, domain: "routine_message", seats: ["team_lead"], record: "none", now,
+      resource: { kind: "scope", teamId: m.toTeamId, ownerAgentId: agentId, label: "The open tasks on a moved agent's records" },
+      excludeUserIds: [userId, ...(oldLead.userId ? [oldLead.userId] : [])],
+    })
+    if (!sel.ok) throw new Error(`the new team's lead could not be chosen: ${sel.reason}`)
+    if (!sel.decided) return null
+    const { data: la, error: laErr } = await svc.from("agents").select("id").eq("user_id", sel.decided.userId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (laErr) throw new Error(`the chosen team lead's agent profile could not be read: ${laErr.message}`)
+    return (la as { id?: string } | null)?.id ?? null
+  }
+  const chosen = await newLeadAgentId()
+  const to = chosen && chosen !== oldLead.agentId ? chosen : agentId
+  let tasksRerouted = 0
+  for (const t of theirs) {
+    const { data: up, error: upErr } = await svc.from("tasks").update({ assigned_to_agent_id: to, updated_at: now.toISOString() }).eq("id", t.id).eq("brokerage_id", brokerageId).eq("assigned_to_agent_id", oldLead.agentId).select("id")
+    if (upErr) throw new Error(`a task could not be rerouted: ${upErr.message}`)
+    tasksRerouted += (up ?? []).length
+  }
+  return { queueReturned, tasksRerouted }
 }
 
 /**
@@ -208,7 +358,10 @@ export interface MembershipRecheckOutcome {
  * seat no longer sits in the tenant, HOLD its queued scheduled social posts (back to draft + pending approval; content kept)
  * and pause the outreach enrollments it started. A live seat keeps its queue: every consequential door re-reads the actor at
  * action time. Scope narrowing INSIDE the tenant is recorded (scope kind + basis) but changes no queued item — PARTIAL, named
- * in the lane notes.
+ * in the lane notes — EXCEPT a TEAM move (wave 159 round QZ, lane QM2): a live seat whose team changed has its delegated sends
+ * re-checked and the old lead's open tasks on its records rerouted (rerouteTeamMoveWork above). Callers: the event reactor
+ * (USER_ROLE_CHANGED / USER_TEAM_ASSIGNED) and lib/kernel/tenant-creation.ts moveSeatToTeam, which passes `fromTeamId` — the
+ * same idempotency key, so the reactor's later echo of that move replays instead of acting twice.
  */
 export async function reactToMembershipChange(svc: Svc, p: AuthorityReactionEvent, deps: { now?: Date } = {}): Promise<MembershipRecheckOutcome> {
   const now = deps.now ?? new Date()
@@ -243,6 +396,14 @@ export async function reactToMembershipChange(svc: Svc, p: AuthorityReactionEven
       detail: { event: p.event, decision, basis, decided_by: "users seat read + resolveViewerHierarchy" },
     },
     async () => {
+      if (decision === "live") {
+        // A LIVE seat that changed TEAMS (wave 159 round QZ, lane QM2 — QZ11): its queue is re-checked here, now, rather than only
+        // when each item comes due. Any other live change keeps its queue (every consequential door re-reads the actor).
+        const { KernelEvent } = await import("@/lib/kernel/events")
+        if (p.event !== KernelEvent.USER_TEAM_ASSIGNED) return { decision, basis, postsHeld: 0, enrollmentsPaused: 0, recorded: true }
+        const w = await rerouteTeamMoveWork(svc, p.brokerageId, userId, { fromTeamId: str(m.fromTeamId) || null, toTeamId: str(m.teamId) || null }, now)
+        return { decision, basis, postsHeld: 0, enrollmentsPaused: 0, queueReturned: w.queueReturned, tasksRerouted: w.tasksRerouted, recorded: true }
+      }
       if (decision !== "gone") return { decision, basis, postsHeld: 0, enrollmentsPaused: 0, recorded: true }
       const { data: held, error: hErr } = await svc.from("social_posts")
         .update({ status: "draft", approval_status: "pending", error_message: "Held: the author's seat changed and no longer covers this account. Re-approve to publish.", updated_at: now.toISOString() })
@@ -254,12 +415,14 @@ export async function reactToMembershipChange(svc: Svc, p: AuthorityReactionEven
       // (lib/sphere/lifetime-touch-arbitration.ts executeLifetimeFollowOn) re-reads the responsible seat and SUSPENDS until a person
       // reassigns the relationship — a recheck, by design, not a cancel.
       const f = await cancelSeatBundleFollowOns(svc, p.brokerageId, userId, `the sender's seat changed (${p.event}: ${basis})`, now)
-      return { decision, basis, postsHeld: (held ?? []).length, enrollmentsPaused: e.paused, followOnsCancelled: f.cancelled, recorded: true }
+      const ps = await holdSeatPresellSections(svc, p.brokerageId, userId, `the sending agent left the workspace (${p.event})`, now)
+      return { decision, basis, postsHeld: (held ?? []).length, enrollmentsPaused: e.paused, followOnsCancelled: f.cancelled, presellSectionsHeld: ps.held, recorded: true }
     },
     {
       settle: (r) => r.decision === "unreadable"
         ? { status: "skipped", outcome: "seat_unreadable", error: r.basis }
-        : { status: "executed", outcome: r.decision === "gone" ? `queue_held:posts=${r.postsHeld},enrollments=${r.enrollmentsPaused}${r.followOnsCancelled ? `,follow_ons=${r.followOnsCancelled}` : ""}` : "seat_live_no_change" },
+        : { status: "executed", outcome: r.decision === "gone" ? `queue_held:posts=${r.postsHeld},enrollments=${r.enrollmentsPaused}${r.followOnsCancelled ? `,follow_ons=${r.followOnsCancelled}` : ""}${r.presellSectionsHeld ? `,presell=${r.presellSectionsHeld}` : ""}`
+          : (r.queueReturned || r.tasksRerouted) ? `seat_live_team_move:returned=${r.queueReturned ?? 0},tasks=${r.tasksRerouted ?? 0}` : "seat_live_no_change" },
       replay: (claim) => ({ decision, basis, postsHeld: 0, enrollmentsPaused: 0, ...notActed(claim) }),
     },
     { client: svc as never },

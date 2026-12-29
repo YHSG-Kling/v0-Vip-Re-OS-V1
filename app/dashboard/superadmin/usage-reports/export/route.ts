@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import { loadUsageReportRows, usageReportCsv } from "../usage-report-data"
 

@@ -15,6 +15,8 @@ export interface ContactChannelSignals {
   email?: string | null
   phone?: string | null
   tcpa_consent?: boolean | null
+  /** Wave 159 (159E1): the evidence-backed answer (phoneConsentEvidenceFor) — absent → email (fail closed). */
+  phone_consent_evidence?: { sms?: boolean; voice?: boolean } | null
   email_opt_out?: boolean | null
   sms_opt_out?: boolean | null
   phone_opt_out?: boolean | null
@@ -25,7 +27,7 @@ export interface ContactChannelSignals {
 
 /** True when a live AI CALL or a voice drop is permitted (consent + a clean, opted-in line). */
 export function voiceReachable(c: ContactChannelSignals): boolean {
-  return !!c.phone && c.tcpa_consent === true && !c.phone_opt_out && !c.call_stop_flag
+  return !!c.phone && c.tcpa_consent === true && c.phone_consent_evidence?.voice === true && !c.phone_opt_out && !c.call_stop_flag
 }
 
 /**
@@ -43,7 +45,7 @@ export function resolveContactChannel(c: ContactChannelSignals): string {
     return voiceReachable(c) ? 'voicedrop' : 'email'
   }
   if (preferred === 'sms') {
-    if (c.sms_opt_out || !c.tcpa_consent || !c.phone) return 'email'
+    if (c.sms_opt_out || !c.tcpa_consent || c.phone_consent_evidence?.sms !== true || !c.phone) return 'email'
     return 'sms'
   }
   if (preferred === 'direct_mail') {

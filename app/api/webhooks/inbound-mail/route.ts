@@ -45,7 +45,7 @@ import { removeOrRecordOrphan } from "@/lib/storage/put-and-sign"
 import { resolveUserByInboundIdentifier } from "@/lib/inbound-mail/resolve-user-provider"
 import { fetchGmailMessagesSinceHistory, fetchOutlookMessage } from "@/lib/inbound-mail/oauth-fetchers"
 import { requireTenantedUnambiguousTenant } from "@/lib/kernel/unambiguous-tenant"
-import { processInboundCommunication, recordInboundCommunication } from "@/lib/communications/inbound-record"
+import { processInboundCommunication, proposeSpherePartnerIntentOnInbound, recordInboundCommunication } from "@/lib/communications/inbound-record"
 
 export async function POST(request: NextRequest) {
   const rawBody = await request.text()
@@ -165,16 +165,32 @@ export async function POST(request: NextRequest) {
     // True only when the CONTACT is the sender (a FROM match). A TO match is our own mail to them — never their reply.
     let contactIsSender = false
 
+    // Set when the sender's identity could not be settled — the message attaches to nobody and is NOT landed as an unknown sender.
+    let senderHeld: string | null = null
     if (email.fromEmail) {
       if (brokerageId) {
         // Tenant already established by the credential — resolve the sender WITHIN it.
-        const { data: c } = await supabase
-          .from("contacts")
-          .select("id")
-          .eq("brokerage_id", brokerageId)
-          .eq("email", email.fromEmail)
-          .maybeSingle()
-        if (c) { contactId = c.id as string; contactIsSender = true }
+        // WAVE 159 DEC 23 (lane ID, owner: "correct the remaining household identity-matching defect"; §6). TOMBSTONE — what stood
+        // here was `.eq("email", fromEmail).maybeSingle()` with the error unread: case-sensitive, and two contacts sharing one
+        // household address made the read REFUSE, the refusal read as "unknown sender", and the person was landed again as a new
+        // lead. The survivor is THE sender verdict (lib/contact-pipeline/contact-capture.ts resolveSenderIdentity: the address
+        // case-insensitively, bestCaptureMatch): one holder is that contact; two holders, or a refused read, hold the message —
+        // attached to nobody, nobody minted, the Data Steward's identity review carrying the candidate ids.
+        const { resolveSenderIdentity, recordIdentityReview } = await import("@/lib/contact-pipeline/contact-capture")
+        const who = await resolveSenderIdentity(supabase as never, { brokerageId, email: email.fromEmail, leads: "none" })
+        if (who.kind === "match" && who.type === "contact") { contactId = who.id; contactIsSender = true }
+        else if (who.kind === "held") {
+          senderHeld = `${who.verdict}: ${who.reason}`
+          console.warn(`[inbound-mail] sender identity ${who.verdict} — attached to nobody, not landed as an unknown sender`)
+          const first = who.candidates[0] as { type: "contact" | "lead"; id: string } | undefined
+          if (first) {
+            const review = await recordIdentityReview(supabase as never, {
+              brokerageId, entity: first, verdict: "ambiguous", reasons: who.reasons,
+              candidates: who.candidates as Array<{ type: "contact" | "lead"; id: string }>, source: "inbound_email",
+            }).catch((e: unknown) => ({ warnings: [`identity review threw: ${e instanceof Error ? e.message : String(e)}`] }))
+            for (const w of review.warnings) console.warn(`[inbound-mail] identity review: ${w}`)
+          }
+        }
       } else {
         // No credential-derived tenant, so the sender's email is all we have to go on.
         // An email address is not unique across tenants: the same person can be a
@@ -446,6 +462,25 @@ export async function POST(request: NextRequest) {
     // webhook door is) — resolveInboundMailboxOwner reads resolvedCredential's
     // own scope (user → team → brokerage cascade, lib/inbound-mail/
     // resolve-user-provider.ts's existing mailbox/user binding table).
+    // LANE FX-C — A KNOWN SPHERE PARTNER IS NOT AN UNKNOWN SENDER: THE verdict over the tenant's sphere partners first; a match
+    // whose keeping agent is active is kept on the partner's timeline and PROPOSED to that agent (nothing recorded for them,
+    // nothing answered) — and is not landed as an unknown sender. Anything less proceeds exactly as before. A From that failed
+    // authentication is never believed to be a partner.
+    if (senderHeld) {
+      results.push({ email_from: email.fromEmail, uploads: 0 })
+      continue
+    }
+    if (!contactId && brokerageId && email.fromEmail && resolvedCredential && email.senderAuth !== "fail") {
+      const partnerProposal = await proposeSpherePartnerIntentOnInbound(supabase, {
+        brokerageId, sender: { email: email.fromEmail, name: email.fromName ?? null }, channel: "email",
+        providerRef: email.messageId ?? null, subject: email.subject ?? null, body: email.bodyText ?? "",
+      })
+      for (const w of partnerProposal.warnings) console.warn(`[inbound-mail] sphere partner check: ${w}`)
+      if (partnerProposal.proposed) {
+        results.push({ email_from: email.fromEmail, uploads: 0 })
+        continue
+      }
+    }
     if (!contactId && brokerageId && email.fromEmail && resolvedCredential) {
       try {
         const { identifyAndRouteUnknownSender, resolveInboundMailboxOwner } =

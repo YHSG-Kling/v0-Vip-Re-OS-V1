@@ -45,7 +45,8 @@ export async function syncContactToLofty(
       lastName: contact.lastName,
       email: contact.email,
       phone: contact.phone,
-      source: contact.source ?? "VIP RE OS",
+      // WAVE 159 (159I, OC-27): the TENANT's label (lib/crm/sync.ts passes the brokerage's own name) — never the platform's.
+      source: contact.source,
       tags: contact.tags ?? [],
     },
     shape: { connector: "lofty", fields: [{ canonical: "id", aliases: ["leadId", "contactId"], required: false }] },

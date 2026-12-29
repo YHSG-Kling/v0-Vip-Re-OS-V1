@@ -23,6 +23,14 @@ export interface MobileApprovalItem {
   proposedAt:   string | null
   ageHours:     number
   slaLevel:     ApprovalSlaLevel
+  /** WAVE 159 round QZ (lane QA): the delegated-authority card facts for the viewer (approval-authority.ts
+   *  listDecisionCardsForActor) — whose work it is, why the viewer may decide it, who else may, who it is routed to. */
+  ownerName?:   string
+  whyYou?:      string
+  alternates?:  string[]
+  routedTo?:    string | null
+  /** The version of the message the card shows — the decision door refuses if it changed since (EV-AUTH-04). */
+  revision?:    string | null
 }
 
 export interface MobileApprovalQueue {
@@ -34,14 +42,20 @@ export interface MobileApprovalQueue {
 /** Load the broker's pending approval deliverables, SLA-sorted (most urgent first). */
 export async function loadMobileApprovalQueue(
   brokerageId: string, client?: ReturnType<typeof createServiceClient>,
+  /** WAVE 159 round QZ (lane QA): the decisions THIS viewer may take (listDecisionCardsForActor). Given, the queue holds exactly
+   *  those — an empty list holds nothing, never the whole tenant. Absent: the tenant's queue (the cron and the simulators). */
+  scoped?: { onlyIds: readonly string[]; cards?: Readonly<Record<string, { ownerName: string; whyYou: string; alternates: readonly string[]; routedTo: string | null; revision?: string | null }>> },
 ): Promise<MobileApprovalQueue> {
   const supabase = client ?? createServiceClient()
   const now = new Date()
+  if (scoped && scoped.onlyIds.length === 0) return { brokerageId, items: [], counts: { total: 0, breached: 0, due: 0 } }
 
-  const { data } = await supabase
+  let q = supabase
     .from("agent_client_messages")
     .select("id, agent_kind, audience, channel, subject, body, proposed_at")
     .eq("brokerage_id", brokerageId).eq("status", "proposed")
+  if (scoped) q = q.in("id", [...scoped.onlyIds])
+  const { data } = await q
     .order("proposed_at", { ascending: true })
     .limit(200)
 
@@ -63,6 +77,7 @@ export async function loadMobileApprovalQueue(
       proposedAt: m.proposed_at ?? null,
       ageHours: sla.ageHours,
       slaLevel: sla.level,
+      ...(scoped?.cards?.[m.id] ? { ownerName: scoped.cards[m.id].ownerName, whyYou: scoped.cards[m.id].whyYou, alternates: [...scoped.cards[m.id].alternates], routedTo: scoped.cards[m.id].routedTo, revision: scoped.cards[m.id].revision ?? null } : {}),
     }
   }).sort((a, b) => rank[a.slaLevel] - rank[b.slaLevel] || (a.proposedAt ?? "").localeCompare(b.proposedAt ?? ""))
 
@@ -156,7 +171,7 @@ async function alreadyNotified(
 export async function enqueueApprovalNotifications(
   brokerageId: string, client?: ReturnType<typeof createServiceClient>,
   opts: { escalationHours?: number } = {},
-): Promise<{ agentAlerts: number; managerEscalations: number }> {
+): Promise<{ agentAlerts: number; managerEscalations: number; machineReleased?: number }> {
   const supabase = client ?? createServiceClient()
   const escalationHours = opts.escalationHours ?? MANAGER_ESCALATION_HOURS
   const now = Date.now()
@@ -177,13 +192,34 @@ export async function enqueueApprovalNotifications(
   const { resolveOrgRecipients } = await import("@/lib/kernel/org-recipients")
   const managerIds = await resolveOrgRecipients(supabase, brokerageId, { limit: 20 })
 
-  let agentAlerts = 0, managerEscalations = 0
+  let agentAlerts = 0, managerEscalations = 0, machineReleased = 0
+  const { selectDecisionActor, parseMachineGrants } = await import("@/lib/kernel/approval-authority")
+  // WAVE 159 round QZ (lane QA): where the tenant RECORDED a standing grant for the AI ISA, the AI ISA may release a low-risk
+  // routine message itself (the sender's machine door re-checks the grant, consent, quiet hours, the cap and the format, and
+  // records why it held anything). This sweep is only the EXECUTOR — the grant is the authority, never the schedule. No grant in
+  // force: nothing is attempted and every message goes to a person below.
+  const { data: st } = await supabase.from("brokerage_settings").select("settings").eq("brokerage_id", brokerageId).maybeSingle()
+  const t0 = Date.now()
+  const grantsInForce = parseMachineGrants((st as { settings?: unknown } | null)?.settings).some((g) => !g.revoked_at && Date.parse(g.effective_from) <= t0 && Date.parse(g.expires_at) > t0)
   for (const m of messages) {
+    if (grantsInForce) {
+      const { releaseClientMessageAsMachine } = await import("@/lib/agents/agent-client-messages")
+      const released = await releaseClientMessageAsMachine({ brokerageId, messageId: m.id, actor: { kind: "ai_isa" } }, supabase).catch(() => null)
+      if (released?.ok) { machineReleased += 1; continue }
+    }
     const label = (m.agent_kind && m.agent_kind in MANAGERS) ? MANAGERS[m.agent_kind as ManagerKey].label : "A manager"
     const ageHours = m.proposed_at ? (now - new Date(m.proposed_at).getTime()) / 3_600_000 : 0
 
-    // TIER 1 — the responsible agent (front line).
-    const agentUserId = await resolveResponsibleAgentUserId(supabase, m)
+    // WAVE 159 round QZ (lane QA, directive §13): THE ONE ACTOR SELECTION decides who is alerted — the person the decision is
+    // ROUTED to (assigned first; an away primary's recorded backup in scope), recorded on the ledger; tier 2 goes to the OTHER
+    // people who may decide it in scope, never the owner by default; nobody eligible = a durable escalation row (the selection
+    // writes it). Only when the selection itself cannot run does the legacy responsible-agent alert stand in (a missed bell is
+    // never a decision — the door re-checks every approval).
+    const selection = await selectDecisionActor(supabase as never, { brokerageId, domain: "routine_message", resource: { kind: "client_message", id: m.id }, record: "route" }).catch(() => null)
+    const selected = selection && selection.ok ? selection : null
+
+    // TIER 1 — the person it is routed to (front line).
+    const agentUserId = selected ? (selected.decided?.userId ?? null) : await resolveResponsibleAgentUserId(supabase, m)
     if (agentUserId && !(await alreadyNotified(supabase, agentUserId, m.id, "approval_needed"))) {
       const { error } = await supabase.from("notifications").insert({
         user_id: agentUserId, brokerage_id: brokerageId, type: "approval_needed",
@@ -196,7 +232,10 @@ export async function enqueueApprovalNotifications(
 
     // TIER 2 — manager escalation, only past the 4h threshold.
     if (ageHours >= escalationHours) {
-      for (const mid of managerIds) {
+      // The people who may decide it in scope and are AVAILABLE (an away person is told only when nobody else is).
+      const availableEligible = selected ? selected.eligible.filter((c) => c.available).map((c) => c.userId) : []
+      const escalateTo = selected ? (availableEligible.length ? availableEligible : selected.eligible.map((c) => c.userId)) : managerIds
+      for (const mid of escalateTo) {
         if (mid === agentUserId) continue // the agent is the manager — don't double-notify
         if (await alreadyNotified(supabase, mid, m.id, "approval_escalation")) continue
         const { error } = await supabase.from("notifications").insert({
@@ -209,5 +248,5 @@ export async function enqueueApprovalNotifications(
       }
     }
   }
-  return { agentAlerts, managerEscalations }
+  return { agentAlerts, managerEscalations, machineReleased }
 }

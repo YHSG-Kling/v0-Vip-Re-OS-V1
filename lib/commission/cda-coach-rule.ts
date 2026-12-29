@@ -75,8 +75,18 @@ export function allowedFigureSet(f: CoachFigures): Set<string> {
 
 /** Every money / percentage / large number written in a sentence, normalized the way allowedFigureSet writes them. */
 const FIGURE_RE = /(?:\$\s?)?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s?(%|percent)?/g
+/** A money or percent mark with no digits beside it ("two percent", "a few $"): a quantity in words, which no allowed set holds. */
+const UNIT_WITHOUT_DIGITS_RE = /[$%]|\bper\s?cent/i
+const UNLISTED_FIGURE = "a quantity in words"
 
-function figuresIn(sentence: string): string[] {
+/**
+ * `everyNumber` is the STRICT reading (wave 159, lane 159C, the mail-notes follow-up — the direct-mail notes, lib/direct-mail/campaign-notes.ts).
+ * The coach's default lets a small bare whole number through, because a step number or a count of lines is not a figure. A surface
+ * whose rule is "the model states no quantity nobody entered" cannot: "about 5 leads" and "a 3x return" are both invented. Strict:
+ * every run of digits is a figure; a money or percent mark makes it a DIFFERENT figure from the bare number (so "$500" and "500%"
+ * are not the entered count 500); and a money or percent mark with no digits beside it is a figure no allowed set can hold.
+ */
+function figuresIn(sentence: string, everyNumber = false): string[] {
   const found: string[] = []
   for (const m of sentence.matchAll(FIGURE_RE)) {
     const raw = m[1].replace(/,/g, "")
@@ -85,9 +95,11 @@ function figuresIn(sentence: string): string[] {
     // a step number (01-10), a page or a count of lines is not a figure; money and percentages are
     const isPct = !!m[2] || (m[0].includes("%"))
     const isMoney = m[0].trim().startsWith("$")
-    if (!isPct && !isMoney && n < 1000 && !m[1].includes(".")) continue
-    found.push(String(Math.round(n * 100) / 100))
+    if (!everyNumber && !isPct && !isMoney && n < 1000 && !m[1].includes(".")) continue
+    const written = String(Math.round(n * 100) / 100)
+    found.push(everyNumber ? `${isMoney ? "$" : ""}${written}${isPct ? "%" : ""}` : written)
   }
+  if (everyNumber && UNIT_WITHOUT_DIGITS_RE.test(sentence.replace(FIGURE_RE, " "))) found.push(UNLISTED_FIGURE)
   return found
 }
 
@@ -95,12 +107,12 @@ function figuresIn(sentence: string): string[] {
  * PURE — THE FILTER. Each sentence of the model's words is kept only if every figure in it is one the agent typed or the contract
  * states; a sentence carrying any other figure is WITHHELD and replaced by a note. The coach explains; the agent types the number.
  */
-export function filterCoachWords(text: string, allowed: Set<string>): { sentences: string[]; withheld: number } {
+export function filterCoachWords(text: string, allowed: Set<string>, opts: { everyNumber?: boolean } = {}): { sentences: string[]; withheld: number } {
   const sentences = String(text ?? "").split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean)
   const kept: string[] = []
   let withheld = 0
   for (const s of sentences) {
-    const figs = figuresIn(s)
+    const figs = figuresIn(s, opts.everyNumber === true)
     if (figs.every((f) => allowed.has(f) || allowed.has(Number(f).toLocaleString("en-US")))) kept.push(s)
     else { withheld++; kept.push("[a figure was withheld — the coach explains the arithmetic; the agent types the number]") }
   }

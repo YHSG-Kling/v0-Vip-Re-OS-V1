@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { listPlanTiersAction, listAIOverageTermsAction, listOverageTermsChangeLogAction } from "@/app/actions/superadmin/plan-catalog"
 import { PlanCatalogManager } from "./plan-catalog-manager"
 import { AIOverageTermsCard } from "./ai-overage-terms-card"

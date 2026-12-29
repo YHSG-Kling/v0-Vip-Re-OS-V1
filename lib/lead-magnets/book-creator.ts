@@ -322,8 +322,8 @@ const defaultBrandResolver: NonNullable<BookDeps["brandResolver"]> = async (svc,
   // The compliance block (names, license line, EHO) stays resolvePdfBrand's — every client PDF carries it.
   const base = await resolvePdfBrand(svc, { brokerageId, agentUserId })
   // + THE BRAND CASCADE (wave 144 — lane 144H Outside-lane 4, owner ruling 15): the lead-magnet PDF carries the logo, the
-  // brand colours and the APPROVED tagline too, vetted by the SAME helper the KDP cover uses (approvedBookBrandAssets). Any
-  // failure leaves the PDF on the names + colour it always carried — the book is never held for its brand.
+  // brand colors and the APPROVED tagline too, vetted by the SAME helper the KDP cover uses (approvedBookBrandAssets). Any
+  // failure leaves the PDF on the names + color it always carried — the book is never held for its brand.
   try {
     const { resolveBrandContext } = await import("@/lib/branding/resolve-brand-context")
     const b = await resolveBrandContext({ brokerageId, agentUserId })
@@ -339,7 +339,7 @@ const defaultBrandResolver: NonNullable<BookDeps["brandResolver"]> = async (svc,
       logo: assets.logo ? new Uint8Array(assets.logo) : null,
     }
   } catch (e) {
-    console.warn("[book-creator] brand cascade unavailable for the lead-magnet PDF (names + colour only):", (e as Error)?.message ?? String(e))
+    console.warn("[book-creator] brand cascade unavailable for the lead-magnet PDF (names + color only):", (e as Error)?.message ?? String(e))
     return base
   }
 }

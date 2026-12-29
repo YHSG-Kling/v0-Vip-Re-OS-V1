@@ -47,6 +47,7 @@ import {
 } from "../lib/offers/closing-cost-accuracy"
 import { summarizeClosingCostRows } from "../lib/analytics/prediction-accuracy"
 import { decideNetSheetPolicy, defaultProvenance } from "../lib/offers/net-sheet-calc"
+import { stripComments } from "./strip-comments"
 
 let pass = 0, fail = 0
 const fails: string[] = []
@@ -99,13 +100,19 @@ function estimatorLayer() {
     payoff.pending === true && payoff.low === 0 && /payoff pending/.test(payoff.note ?? "") && /overstate/.test(payoff.note ?? "")
     && tx.payoffKnown === false)
   const ownerTitle = tx.lines.find((l) => l.label === "Owner's title insurance (seller share)")!
-  check("TX owner's title: SELLER-customary → full band lands on the seller ($2,500–$3,500)",
-    ownerTitle.low === 2_500 && ownerTitle.high === 3_500 && ownerTitle.source === "regional_estimate")
+// RESTATED (wave 159, lane 159C, G159-06 "the same engine"): this module now prints THE ONE ENGINE's seller share
+  // (lib/offers/net-sheet-calc.ts estimateClosingCosts) — the cited rule where one exists — so the expectation is the cited figure,
+  // derived by hand from the schedule, at the same strength (exact equality).
+  // TDI basic premium (eff. 2026-03-01), above $100,000: (500,000 − 100,000) × 0.00494 + 780 = 1,976 + 780 = $2,756.
+  check("TX owner's title: SELLER-customary → the PROMULGATED premium lands fully on the seller ($2,756 at $500k, TDI schedule)",
+    ownerTitle.low === 2_756 && ownerTitle.high === 2_756 && ownerTitle.source === "cited_rule" && /Texas Department of Insurance/.test(ownerTitle.sourceLabel ?? ""))
   const transfer = tx.lines.find((l) => l.label === "Transfer / deed tax (seller share)")!
-  check("TX transfer: no transfer tax → 0 band, still labeled", transfer.low === 0 && transfer.high === 0 && transfer.sourceLabel === tx.regionLabel)
-  check("every regional line carries 'regional estimate — Texas conventions'",
-    tx.lines.filter((l) => l.source === "regional_estimate").length >= 4
-    && tx.lines.filter((l) => l.source === "regional_estimate").every((l) => l.sourceLabel === "regional estimate — Texas conventions"))
+  check("TX transfer: no transfer tax → 0 band, still labeled (with the constitutional citation and its read date)", transfer.low === 0 && transfer.high === 0 && transfer.source === "cited_rule" && /Tex\. Const\. art\. VIII, § 29/.test(transfer.sourceLabel ?? "") && /read \d{4}-\d{2}-\d{2}/.test(transfer.sourceLabel ?? ""))
+  check("every regional line carries 'regional estimate — Texas conventions', every cited line its citation and read date (≥ 4 such lines, ≥ 1 of each)",
+    tx.lines.filter((l) => l.source === "regional_estimate" || l.source === "cited_rule").length >= 4
+    && tx.lines.some((l) => l.source === "regional_estimate") && tx.lines.some((l) => l.source === "cited_rule")
+    && tx.lines.filter((l) => l.source === "regional_estimate").every((l) => l.sourceLabel === "regional estimate — Texas conventions")
+    && tx.lines.filter((l) => l.source === "cited_rule").every((l) => /read \d{4}-\d{2}-\d{2}/.test(l.sourceLabel ?? "")))
   const credit = tx.lines.find((l) => l.label === "Buyer closing-cost credit")!
   check("buyer credit is a deal fact per the accepted offer", credit.source === "deal_fact" && credit.low === 5_000)
   const proration = tx.lines.find((l) => l.label === "Property-tax proration")!
@@ -141,7 +148,14 @@ function estimatorLayer() {
   // DE split transfer: the seller's half of 4% on $400k ≈ $8k.
   const de = estimateSellerClosingCosts({ salePrice: 400_000, state: "Delaware", commission: null })
   const deTransfer = de.lines.find((l) => l.label === "Transfer / deed tax (seller share)")!
-  check("DE (full-name input): seller's half of the 4% transfer tax = $8,000", de.regionState === "DE" && deTransfer.low === 8_000 && deTransfer.high === 8_000)
+// RESTATED (wave 159, lane 159C, G159-06 "the same engine"): this module now prints THE ONE ENGINE's seller share
+  // (lib/offers/net-sheet-calc.ts estimateClosingCosts) — the cited rule where one exists — so the expectation is the cited figure,
+  // derived by hand from the schedule, at the same strength (exact equality).
+  // 30 Del. C. § 5402: the state's 2.5% (where the county / town levies its 1.5%), split half each: 400,000 × 2.5% ÷ 2 = $5,000. The
+  // county / town 1.5% needs the town — PENDING, never folded into a guessed 4%.
+  check("DE (full-name input): seller's half of the 2.5% STATE transfer tax = $5,000; the county / town share is PENDING without the town",
+    de.regionState === "DE" && deTransfer.low === 5_000 && deTransfer.high === 5_000 && deTransfer.source === "cited_rule"
+    && de.lines.some((l) => /county \/ town realty transfer tax/.test(l.label) && l.pending === true))
 
   // TN: one of the two buyer-pays-transfer conventions — seller band 0 with the honest note.
   const tn = estimateSellerClosingCosts({ salePrice: 400_000, state: "TN", commission: null })
@@ -152,6 +166,8 @@ function estimatorLayer() {
   // CA 'varies' owner-title custom → honestly wide seller band (0.5–1×).
   const ca = estimateSellerClosingCosts({ salePrice: 500_000, state: "CA", commission: null })
   const caTitle = ca.lines.find((l) => l.label === "Owner's title insurance (seller share)")!
+  // Wave 159 (159C): the line now comes from THE ONE ENGINE (lib/offers/net-sheet-calc.ts estimateClosingCosts), which prices a
+  // convention-set 'varies' payer with these same factors (shareOutByCustom) — so this assertion stands exactly as it was written.
   check("CA owner-title 'varies' → seller band spans half-to-full (honest width, no faked custom)",
     caTitle.low === 500 && caTitle.high === 2_250)
 
@@ -184,8 +200,9 @@ function estimatorLayer() {
 function netSheetKeepOneLayer() {
   console.log("\n[net-sheet keep-one — the closing-cost section feeds the canonical seller surface]")
   const section = deriveNetSheetClosingCostSection(500_000, "TX")!
-  check("section: REGIONAL lines only — no commission, no payoff, no pending proration (the net sheet's own inputs)",
-    !!section && section.lines.every((l) => l.source === "regional_estimate" && !l.pending)
+  // RESTATED (wave 159, 159C, G159-06): the section is the ENGINE's closing-cost lines — a cited rule or the regional convention.
+  check("section: the engine's closing-cost lines only (cited rule or regional) — no commission, no payoff, no pending proration (the net sheet's own inputs)",
+    !!section && section.lines.every((l) => (l.source === "regional_estimate" || l.source === "cited_rule") && !l.pending)
     && !section.lines.some((l) => l.label === "Real estate commission" || l.label === "Mortgage payoff" || l.label === "Buyer closing-cost credit"))
   check("section band sums its lines; midpoint is the band midpoint; the regional label rides along",
     section.low === section.lines.reduce((s, l) => s + l.low, 0)
@@ -222,9 +239,16 @@ function netSheetKeepOneLayer() {
     /deriveNetSheetClosingCostSection/.test(dash) && /closingCostSection=\{closingCostSection\}/.test(dash)
     && /netSheetCosts\.otherProratedFees = closingCostSection\.midpoint/.test(dash))
   const portal = src("app/components/portal/NetSheetCalculator.tsx")
-  check("portal calculator: closing-costs default derives from the regional band; MANUAL OVERRIDE preserved; provenance rendered",
-    /deriveNetSheetClosingCostSection/.test(portal) && /closingCostsOverridden/.test(portal)
-    && /regionLabel/.test(portal) && /settlement statement is\s*(?:\n\s*)?the authority/.test(portal))
+  // WAVE 158 (158F follow-up, owner ruling on bands): the band is no longer the portal's closing-cost DEFAULT. It is a labelled,
+  // cited REFERENCE RANGE that is never added into the proceeds; the closing line is the person's own quote or "not provided".
+  // Restated, not loosened: the band must still be derived and shown with its region + citation + settlement-statement authority,
+  // and now additionally must NOT be used as a figure (no midpoint read, no "overridden" default state).
+  const portalCode = stripComments(portal)
+  check("portal calculator: the regional band is derived and shown as a labelled, cited REFERENCE (never the closing figure); settlement statement is the authority",
+    /deriveNetSheetClosingCostSection/.test(portalCode) && /regionLabel/.test(portalCode)
+    && /REGIONAL_BAND_REFERENCE_NOTE/.test(portalCode) && /REGIONAL_CONVENTION_CITATION/.test(portalCode)
+    && /settlement statement is\s*(?:\n\s*)?the authority/.test(portal)
+    && !/\.midpoint\b/.test(portalCode) && !/closingCostsOverridden/.test(portalCode))
   check("seller portal offers page passes the listing's state (no new page — mounted on the existing net surface)",
     /state=\{listing\.state \?\? null\}/.test(src("app/portal/[contactId]/offers/page.tsx")))
 }
@@ -255,7 +279,8 @@ function accuracyLayer() {
     lines.length === 2
     && lines.some((l) => l.key === "commission" && l.withinBand && l.deltaFromMid === 0)
     && lines.some((l) => l.key === "seller_title_settlement" && l.withinBand
-        && l.estimateLow === 2_500 + 180 && l.estimateHigh === 3_500 + 700)
+        // RESTATED (wave 159, 159C, G159-06): the TDI premium $2,756 + the seller's half of the escrow band (TREC 20-18 ¶12A) $175–$350.
+        && l.estimateLow === 2_756 + 175 && l.estimateHigh === 2_756 + 350)
     && !lines.some((l) => l.key === "mortgage_payoff") && !lines.some((l) => l.key === "seller_transfer_tax"))
   const missLines = mapSellerAccuracyLines(est.lines, {
     commission: null, mortgagePayoff: null, titleEscrow: 10_000, transferTax: null, netToSeller: 250_000,

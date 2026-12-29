@@ -413,9 +413,11 @@ export async function runFinancingPitStop(
   // The PREFERRED LENDER BENCH — same table + ranking the vendor-orchestration Lender path
   // uses (vendors category 'Lender'). rankVendors is preferred-first then rating.
   const { data: benchRows } = await supabase.from("vendors")
-    .select("id, name, category, email, rating")
+    .select("id, name, category, email")
     .eq("brokerage_id", brokerageId).eq("category", VENDOR_CATEGORY_LENDER).limit(200)
-  const bench: BenchVendor[] = (benchRows ?? []) as BenchVendor[]
+  // TOMBSTONE: rating was vendors.rating; survivor withReviewRatings (lib/kernel/vendor-rating-governance.ts).
+  const { withReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+  const bench: BenchVendor[] = (await withReviewRatings(supabase, brokerageId, benchRows as any[])) as BenchVendor[]
   const preferredBench = rankVendors(bench, {})
 
   // Active deals for this brokerage.

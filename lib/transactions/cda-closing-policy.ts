@@ -399,6 +399,19 @@ export async function loadEffectiveCdaModes(
  */
 export const PRELIMINARY_STATEMENT_DOC_TYPES = ["preliminary_closing_disclosure", "settlement_statement"] as const
 
+/**
+ * WAVE 158 (lane 158F, W157 §9 #16): THE ONE closing-statement doc_type vocabulary. The same artifact was spelled in three
+ * places (lib/commission/cda-correction.ts CDA_STATEMENT_DOC_TYPES, lib/offers/closing-cost-accuracy.ts
+ * STATEMENT_DOC_TYPES_OTHER_RAIL plus an inline list, lib/net-sheet/net-sheet-guard-runner.ts an inline list), and the lists
+ * disagreed: two readers of "the final statement" did not accept `final_closing_disclosure`, which app/actions/cda-portal.ts and
+ * the title portal WRITE. Every reader now derives from these two lists (CLAUDE.md §6); the stored values are not renamed.
+ *   FINAL — the executed settlement statement / final CD (the figures a reconciliation reads as ACTUALS).
+ *   PRELIMINARY — PRELIMINARY_STATEMENT_DOC_TYPES above (the title company's draft for review).
+ */
+export const FINAL_STATEMENT_DOC_TYPES = ["final_settlement_statement", "final_closing_disclosure", "closing_disclosure"] as const
+/** Every spelling of a closing statement, preliminary or final. */
+export const CLOSING_STATEMENT_DOC_TYPES = [...FINAL_STATEMENT_DOC_TYPES, ...PRELIMINARY_STATEMENT_DOC_TYPES] as const
+
 function isPreliminaryStatementDocType(docType: string | null | undefined): boolean {
   return !!docType && (PRELIMINARY_STATEMENT_DOC_TYPES as readonly string[]).includes(docType)
 }
@@ -701,9 +714,12 @@ export function cdaDeadlineVerdict(input: {
  * TITLE VENDOR assigned to THIS transaction with a person seated on it (the title portal's identity —
  * lib/kernel/portal-auth.ts requireTitleVendorActor; title is a vendor category, CLAUDE.md §4; lane 155T3
  * retired the writer-less title_company_users rail; deal_team_members holds no title rows at HEAD, see the
- * tombstone in lib/transactions/role-guard.ts). Outside → the verified title email through the existing
-
- * outbound email integration. A requested route the facts cannot honour is refused by name.
+ * tombstone in lib/transactions/role-guard.ts). Outside → the title e-mail RECORDED on the deal (its Title & Escrow details) through
+ * the existing outbound email integration. A requested route the facts cannot honour is refused by name.
+ *
+ * RENAMED (wave 159, lane 159A2, R2A-01): the e-mail route's reason was "verified_title_email" for an address nobody verified — the
+ * check behind it is a shape regex, and the address was whatever the CALLER typed. The door now passes only the recorded address,
+ * and the reason says what is true of it: "title_email_on_record" (CLAUDE.md §2: a label must not claim a check that did not run).
  */
 export function cdaDeliveryRoute(input: {
   titlePortalUserId?: string | null
@@ -714,13 +730,31 @@ export function cdaDeliveryRoute(input: {
   const email = (input.titleEmail ?? "").trim()
   const hasEmail = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)
   if (input.requested === "portal") return hasPortal ? { route: "portal", reason: "title_on_deal_team" } : { route: "none", reason: "title_not_on_deal_team" }
-  if (input.requested === "email") return hasEmail ? { route: "email", reason: "verified_title_email" } : { route: "none", reason: "title_email_missing_or_invalid" }
+  if (input.requested === "email") return hasEmail ? { route: "email", reason: "title_email_on_record" } : { route: "none", reason: "title_email_missing_or_invalid" }
   if (hasPortal) return { route: "portal", reason: "title_on_deal_team" }
-  if (hasEmail) return { route: "email", reason: "verified_title_email" }
+  if (hasEmail) return { route: "email", reason: "title_email_on_record" }
   return { route: "none", reason: "no_title_recipient" }
 }
 
-/** PURE — a delivery already recorded is never repeated on retry; an explicit re-send needs a reason. */
+/**
+ * PURE — THE RECIPIENT IS THE DEAL'S RECORD; A TYPED ADDRESS IS ONLY A CONFIRMATION (wave 159, lane 159A2, R2A-01). The release of a
+ * disbursement authorization e-mailed whatever address the request carried, and a re-send could carry a new one. Now the recipient
+ * is the address recorded on the deal; an address the sender typed must equal it (trimmed, case-insensitive) or nothing is sent.
+ * A new closer is a change to the RECORD, made first through its own door. No address typed → the recorded one, unconfirmed.
+ */
+export function confirmTitleRecipient(input: {
+  recorded: string | null | undefined
+  supplied?: string | null
+}): { ok: true; recipient: string | null } | { ok: false; reason: "supplied_address_not_on_record" } {
+  const norm = (s: string | null | undefined) => (s ?? "").trim().toLowerCase()
+  const recorded = norm(input.recorded)
+  const supplied = norm(input.supplied)
+  if (supplied && supplied !== recorded) return { ok: false, reason: "supplied_address_not_on_record" }
+  return { ok: true, recipient: recorded || null }
+}
+
+/** PURE — a delivery already recorded is never repeated on retry; an explicit re-send needs a reason. The re-send's recipient is
+ *  the deal's RECORDED one (the door passes only that — confirmTitleRecipient above), never a new address carried by the request. */
 export function deliveryIdempotency(input: {
   sentToTitleAt?: string | null
   sentRecipient?: string | null

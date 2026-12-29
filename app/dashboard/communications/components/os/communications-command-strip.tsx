@@ -40,12 +40,12 @@ export function CommunicationsCommandStrip({
   urgentCount = 0,
 }: CommunicationsCommandStripProps) {
   return (
-    <div className="flex flex-wrap items-center gap-2 p-3 bg-muted/30 border rounded-lg">
+    <div className="flex flex-wrap items-center gap-2 p-3 bg-muted/30 border rounded-lg min-w-0 max-w-full">
       {/* Primary Actions */}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button className="gap-2">
-            <Plus className="h-4 w-4" />
+          <Button className="gap-2 min-h-11 sm:min-h-9">
+            <Plus className="h-4 w-4" aria-hidden="true" />
             New Message
             <ChevronDown className="h-3 w-3" />
           </Button>
@@ -67,52 +67,60 @@ export function CommunicationsCommandStrip({
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Button variant="outline" size="sm" className="gap-2" onClick={onQuickReply}>
-        <Zap className="h-4 w-4" />
+      <Button variant="outline" size="sm" className="gap-2 min-h-11 sm:min-h-9" onClick={onQuickReply}>
+        <Zap className="h-4 w-4" aria-hidden="true" />
         Quick Reply
       </Button>
 
-      {/* Navigation Links */}
-      <div className="flex items-center gap-1 ml-auto">
-        <Link href="/dashboard/communications/inbox">
-          <Button variant="ghost" size="sm" className="gap-2">
-            <Inbox className="h-4 w-4" />
+      {/* Navigation — Inbox and Sequences stay on the bar; the rest live in one "More" menu so the row never leaves a
+          390 px viewport (wave 159 QZ, lane R5: seven peer buttons pushed "Intelligence" and "AI Chat" past the right
+          edge and made the page scroll sideways). The bar wraps rather than overflows. */}
+      <div className="flex flex-wrap items-center gap-1 sm:ml-auto">
+        <Button asChild variant="ghost" size="sm" className="gap-2 min-h-11 sm:min-h-9">
+          <Link href="/dashboard/communications/inbox">
+            <Inbox className="h-4 w-4" aria-hidden="true" />
             Inbox
             {unreadCount > 0 && (
               <span className="ml-1 px-1.5 py-0.5 text-xs bg-primary text-primary-foreground rounded-full">
                 {unreadCount}
               </span>
             )}
-          </Button>
-        </Link>
-        
-        <Link href="/dashboard/communications/outreach">
-          <Button variant="ghost" size="sm" className="gap-2">
-            <Send className="h-4 w-4" />
-            Outreach
-          </Button>
-        </Link>
-
-        <Link href="/dashboard/communications/sequences">
-          <Button variant="ghost" size="sm" className="gap-2">
-            <Users className="h-4 w-4" />
+          </Link>
+        </Button>
+        <Button asChild variant="ghost" size="sm" className="gap-2 min-h-11 sm:min-h-9">
+          <Link href="/dashboard/communications/sequences">
+            <Users className="h-4 w-4" aria-hidden="true" />
             Sequences
-          </Button>
-        </Link>
-
-        <Link href="/dashboard/communications/intelligence">
-          <Button variant="ghost" size="sm" className="gap-2">
-            <Zap className="h-4 w-4" />
-            Intelligence
-          </Button>
-        </Link>
-
-        <Link href="/dashboard/chat">
-          <Button variant="ghost" size="sm" className="gap-2">
-            <MessageSquare className="h-4 w-4" />
-            AI Chat
-          </Button>
-        </Link>
+          </Link>
+        </Button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="sm" className="gap-1 min-h-11 sm:min-h-9">
+              More
+              <ChevronDown className="h-3 w-3" aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem asChild>
+              <Link href="/dashboard/communications/outreach">
+                <Send className="h-4 w-4 mr-2" aria-hidden="true" />
+                Outreach
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link href="/dashboard/communications/intelligence">
+                <Zap className="h-4 w-4 mr-2" aria-hidden="true" />
+                Intelligence
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link href="/dashboard/chat">
+                <MessageSquare className="h-4 w-4 mr-2" aria-hidden="true" />
+                AI Chat
+              </Link>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       {/* Urgent Indicator */}

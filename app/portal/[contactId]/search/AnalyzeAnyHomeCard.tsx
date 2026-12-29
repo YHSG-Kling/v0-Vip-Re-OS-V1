@@ -15,8 +15,8 @@ import { Badge } from "@/components/ui/badge"
 import { useToast } from "@/hooks/use-toast"
 import { affordabilityRead, clientAffordabilityFraming, preApprovalStatus } from "@/lib/buyer-offers/affordability"
 // Wave 156 (156H round 2): the payment is the ONE engine's over the buyer's own figures (no default rate) — lib/calculators/buyer-payment.ts.
-import { buyerPaymentFor, calculatorNeeds } from "@/lib/calculators/buyer-payment"
-import { LoanAssumptionsFields, useLoanAssumptions } from "@/app/components/calculators/LoanAssumptionsFields"
+import { buyerPaymentFor } from "@/lib/calculators/buyer-payment"
+import { LoanAssumptionsFields, loanAssumptionsHint, useLoanAssumptions } from "@/app/components/calculators/LoanAssumptionsFields"
 import type { AddressAnalysis } from "@/lib/buyer-offers/address-analysis"
 import { analyzeAddressForBuyer, signalAffordabilityChecked } from "@/app/actions/buyer-offer-tools"
 
@@ -120,7 +120,8 @@ export function AnalyzeAnyHomeCard({
             </div>
             {framing && <p className="text-xs text-muted-foreground">{framing.line}</p>}
             <LoanAssumptionsFields values={loan.values} set={loan.set} idPrefix="aah" />
-            {outcome && !outcome.ok && <ul className="list-disc pl-5 text-xs text-muted-foreground">{calculatorNeeds(outcome).map((n) => <li key={n}>{n}</li>)}</ul>}
+            {/* In the form's own labels — the engine's said "Down payment ($)" under a "Down payment (%)" field (wave 159 QZ, lane FE). */}
+            {outcome && !outcome.ok && <p className="text-xs text-muted-foreground">{loanAssumptionsHint(outcome, "see this home's monthly payment")}</p>}
             {outcome?.ok && outcome.disclaimers.map((d) => <p key={d} className="text-[11px] text-muted-foreground">{d}</p>)}
             <p className="text-[11px] text-muted-foreground">{analysis.estimateNote}</p>
 

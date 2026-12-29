@@ -119,7 +119,7 @@ function sourceLayer() {
   check("canAccessFeature selects rollout_percentage + computes the tenant bucket", fa.includes("rollout_percentage") && fa.includes("rolloutBucket("))
   const gov = src("app/dashboard/admin/feature-governance/feature-governance-client.tsx")
   check("governance board writes rollout_percentage (superadmin-gated)", gov.includes("rollout_percentage") && gov.includes("handleRolloutChange"))
-  const rc = src("lib/platform/require-capability.ts")
+  const rc = src("lib/auth/platform-guard.ts")
   check("ONE server gate resolves role canonically + answers via platformStaffCan", rc.includes("resolvePlatformRole") && rc.includes("platformStaffCan(role, capability)"))
   for (const [page, cap] of [
     ["app/dashboard/superadmin/ai-ops/page.tsx", "ai_ops"],

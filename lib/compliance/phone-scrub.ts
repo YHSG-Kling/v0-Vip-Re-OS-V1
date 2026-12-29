@@ -15,12 +15,32 @@
 // cascade by quality, and each line's persisted gate columns (dnc_status / phone_status /
 // phone_verified) are derived so the EXISTING gates enforce them. A TCPA-litigator number is
 // suppressed exactly like a DNC number (dnc_status=true) — you never want to dial someone who
-// sues over TCPA; the human-readable reason is kept in phone_status.
+// sues over TCPA. The DNC-vs-litigator reason stays on the elected line's `disposition` (and in the
+// runner's returned `dispositions`); it is NOT written to phone_status.
+//
+// WHY phone_status IS NOT THE DISPOSITION (Wave 159 round QZ, integration): contacts.phone_status and
+// leads.phone_status carry CHECK (phone_status IN ('invalid','reassigned','unknown','valid'))
+// (scripts/check-vocabularies.ts; m1505 for leads). The disposition vocabulary (clean / dnc /
+// tcpa_litigator / unreachable) is not in it, so writing it made Postgres refuse the WHOLE contact
+// update (23514) the moment a live scrub verdict existed — the DNC suppression this engine exists to
+// record was lost with it. phone_status now carries the LINE's state in the CHECK's own vocabulary
+// (one vocabulary, CLAUDE.md §6): reachable → 'valid', known unreachable → 'invalid' (the tcpa-gate
+// and phone-reachability both refuse it), not measured → 'unknown'. Suppression is dnc_status's job.
 //
 // HONEST: a number we couldn't scrub (provider deferred / unknown) is ranked below known-clean but
 // ABOVE known-bad, and is never asserted verified — we don't fabricate a disposition.
 
 export type PhoneDisposition = "clean" | "unknown" | "unreachable" | "dnc" | "tcpa_litigator"
+
+/** The persisted line state — exactly the contacts/leads phone_status CHECK vocabulary minus 'reassigned' (a scrub never learns that). */
+type PhoneLineStatus = "valid" | "invalid" | "unknown"
+
+/** A line's persisted phone_status: what reachability says about the LINE, never the suppression reason. */
+function lineStatusOf(c: ScrubCandidate): PhoneLineStatus {
+  if (c.reachable === true) return "valid"
+  if (c.reachable === false) return "invalid"
+  return "unknown"
+}
 
 /** A candidate number with its scrub results. null = "not known" (unscrubbed / provider deferred). */
 export interface ScrubCandidate {
@@ -38,7 +58,7 @@ export interface ElectedLine {
   suppressed: boolean
   // persisted column values
   dnc_status: boolean
-  phone_status: PhoneDisposition
+  phone_status: PhoneLineStatus
   phone_verified: boolean
 }
 
@@ -82,7 +102,7 @@ function toLine(c: ScrubCandidate): ElectedLine {
     disposition,
     suppressed,
     dnc_status: suppressed,              // litigator suppressed via the existing DNC lever
-    phone_status: disposition,           // human-readable reason (valid statuses recognized by the resolver)
+    phone_status: lineStatusOf(c),       // the line's state in the CHECK vocabulary — never the disposition (see header)
     phone_verified: c.reachable === true,
   }
 }

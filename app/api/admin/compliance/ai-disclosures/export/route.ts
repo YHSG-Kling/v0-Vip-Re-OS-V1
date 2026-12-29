@@ -73,7 +73,8 @@ export async function GET(request: NextRequest) {
     ...ledger.entries.map((e) => [
       e.messageId, e.managerLabel, e.audience, e.channel, e.recipientName, e.recipientContactId,
       e.subject, e.status, e.proposedAt, e.approvedBy, e.approvedAt, e.sentAt,
-      e.channelAllowedNow === null ? "n/a" : e.channelAllowedNow ? "allowed" : "suppressed",
+      // Wave 159 (159E1 follow-up 3): an unread record is its own state in the file too — never "suppressed".
+      e.consentNotLoaded ? "consent not loaded" : e.channelAllowedNow === null ? "n/a" : e.channelAllowedNow ? "allowed" : "suppressed",
       e.suppressionReason,
     ].map(cell).join(",")),
   ]

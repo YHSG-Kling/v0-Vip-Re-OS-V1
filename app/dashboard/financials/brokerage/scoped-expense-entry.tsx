@@ -74,18 +74,20 @@ export function ScopedExpenseEntry({ teams, canLogAgentScope, offices }: {
   }
 
   return (
-    <Card>
+    <Card id="log-expense" className="scroll-mt-24">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Receipt className="w-5 h-5 text-orange-600" />
           Log Operating Expense
         </CardTitle>
         <CardDescription>
-          Company expenses feed the monthly P&amp;L expense lines above; with more than one office, each is recorded to its office and all offices roll up to the company total. Team expenses stay on the team&apos;s own book and agent expenses on the agent&apos;s — neither rolls up.
+          Company expenses feed your monthly P&amp;L once a deal closes; with more than one office, each is recorded to its office and all offices roll up to the company total. Team expenses stay on the team&apos;s own book and agent expenses on the agent&apos;s — neither rolls up.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {/* Two fields a row at most: in a half-width card four a row clipped "Choose the office" to "Choose th" and the
+            date to "12/16/202" (wave 159 QZ, lane FQ5). One a row on a phone. */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="space-y-1.5">
             <Label htmlFor="exp-scope">Scope</Label>
             <Select value={scope} onValueChange={(v) => setScope(v as ExpenseScope)}>

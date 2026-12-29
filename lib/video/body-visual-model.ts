@@ -470,6 +470,21 @@ export const PURPOSE_BODY_VISUAL_RULES: Record<VideoPurpose, PurposeBodyVisualRu
     why: "A narrated slide: the slide's copy is the content, the presenter is the corner (owner rule: material stays the star).",
     sources: ["finish-spec.ts ListingPresentationSlide / BuyerConsultationSlide: circle_pip"],
   },
+  // Wave 159 (159V): the WHOLE presentation — the approved section chapters end to end between the tenant's front and
+  // back cards and a call to action (remotion/FullListingPresentation.tsx). Every chapter is a listing_presentation_section
+  // render, so the body rule is the section's: the slide's copy is the content, the presenter is the corner; the cards
+  // that open and close it are brand cards.
+  listing_presentation_full: {
+    arc: ["hook", "beat", "beat", "cta"],
+    allowed: ["avatar_pip", "kinetic_text", "stat_card", "chart", "screenshot", "background", "brand_card"],
+    required: ["kinetic_text"],
+    prefer: { hook: ["brand_card", "kinetic_text"], beat: ["avatar_pip", "kinetic_text", "stat_card", "chart", "screenshot"], proof: ["stat_card", "chart", "kinetic_text"], cta: ["brand_card", "kinetic_text"] },
+    backgrounds: ["solid_brand"],
+    broll: BROLL_NEVER("The whole is the narrated slides end to end; a cutaway between chapters would interrupt the seller's own walkthrough.", [SRC_OVERLAYS]),
+    avatarShare: { min: 0.5, max: 1, fullMax: 0 },
+    why: "The seller's whole pre-listing presentation: the chapters' narrated slides with the presenter in the corner, opened and closed by the tenant's brand cards.",
+    sources: ["finish-spec.ts FullListingPresentation: no stock bookends, the chapters carry their own finish", "listing_presentation_section above"],
+  },
   testimonial: {
     arc: ["hook", "beat", "proof", "cta"],
     allowed: ["kinetic_text", "client_footage", "property_photos", "broll", "background", "brand_card"],
@@ -629,6 +644,8 @@ export const COMPOSITION_TREATMENTS: Record<string, BodyTreatment[]> = {
   PartnersMeetingReel:       ["stat_card", "kinetic_text", "brand_card"],
   ProductPromoReel:          ["screenshot", "kinetic_text", "chart", "brand_card"],
   ListingSectionReel:        ["avatar_pip", "kinetic_text", "brand_card"],
+  // Wave 159 (159V): the chapter clips are ListingSectionReel renders; its own cards mount ListingPresentationSlide.
+  FullListingPresentation:   ["avatar_pip", "kinetic_text", "brand_card"],
   // ── Fixed-body ──
   CMAReel:                   ["chart", "kinetic_text", "brand_card"],
   AffordabilitySnapshotReel: ["kinetic_text", "property_photos", "brand_card"],
@@ -665,6 +682,7 @@ export const COMPOSITION_BACKGROUNDS: Record<string, BackgroundKind[]> = {
   PartnersMeetingReel:       ["brand_gradient", "solid_brand"],
   ProductPromoReel:          ["brand_gradient", "subtle_motion"],
   ListingSectionReel:        ["solid_brand"],
+  FullListingPresentation:   ["solid_brand"],
   CMAReel:                   ["brand_gradient"],
   AffordabilitySnapshotReel: ["solid_brand"],
   ListingPresentationSlide:  ["solid_brand"],

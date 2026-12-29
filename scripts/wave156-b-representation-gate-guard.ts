@@ -619,6 +619,10 @@ async function sectionM() {
   check("NEGATIVE CONTROL: the same agent in a brokerage (not principal) sees status and reasons but may NOT decide", v2.success && v2.mayDecide === false)
   const q = await act.listRepresentationReviewQueueAction()
   check("the agent's queue is their own packets only (empty before the loop raised one)", q.success && q.items.length === 0, q)
+  // wave 157 (157O.2): this fixture's packet agrees on every covered term, so under the owner's auto-pass ruling (default ON) it would pass
+  // with no reviewer and never reach the queue. This check is about the QUEUE, so the tenant's switch is turned off here — the auto-pass
+  // itself is proved by scripts/wave157-o2-guard.ts §D.
+  G.__B.mem.tables.brokerage_settings = [{ id: u(701), brokerage_id: B, settings: { packet_auto_pass: { enabled: false } } }]
   await loopModRun()
   const q2 = await act.listRepresentationReviewQueueAction()
   check("…and lists the packet once the loop put it in review, with its state", q2.success && q2.items.length === 1 && q2.items[0].state === "awaiting_review", q2)

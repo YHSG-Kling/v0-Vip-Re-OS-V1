@@ -6,6 +6,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { KernelEvent } from "@/lib/kernel/events"
 import { revalidatePath } from "next/cache"
 import { requireLenderVendorActor, PortalAuthError } from "@/lib/kernel/portal-auth"
+import { readDealAgentCard } from "@/lib/portal/deal-agent-card"
 // TOMBSTONE: the module-private copy of this list is gone. SURVIVOR:
 // lib/lenders/visible-milestones.ts:25 — the same five names, now shared with the
 // lender portal's display so the entitlement and the query cannot drift (§6).
@@ -41,6 +42,9 @@ export async function getLenderTransactionDetail(transactionId: string, _lenderI
   // getLenderTransactionDetail always threw "Transaction not found" and the
   // whole lender portal page was dead, not just the agent card.
   // `contacts` genuinely HAS first_name/last_name/email/phone — left as is.
+  // TOMBSTONE (wave 159 round QZ, the m1585 review P1): the `agents:agent_id(…)` embed left this signed-in select — once
+  // m1585 takes the vendor seat's agents read away, it answered null with no error and the agent card vanished. SURVIVOR:
+  // lib/portal/deal-agent-card.ts readDealAgentCard, read below through the service client after the gate above.
   const { data: transaction, error: txnError } = await supabase
     .from("transactions")
     .select(`
@@ -53,16 +57,14 @@ export async function getLenderTransactionDetail(transactionId: string, _lenderI
       loan_amount,
       buyer_contact_id,
       agent_id,
-      contacts:buyer_contact_id(id, first_name, last_name, email, phone),
-      agents:agent_id(
-        id, phone_mobile, phone_office,
-        users:user_id(first_name, last_name, email, phone)
-      )
+      contacts:buyer_contact_id(id, first_name, last_name, email, phone)
     `)
     .eq("id", transactionId)
     .single()
 
   if (txnError || !transaction) throw new Error("Transaction not found")
+
+  const agentCard = await readDealAgentCard(createServiceClient(), actor.brokerageId, (transaction as { agent_id?: string | null }).agent_id)
 
   const { data: milestones } = await supabase
     .from("transaction_milestones")
@@ -85,25 +87,9 @@ export async function getLenderTransactionDetail(transactionId: string, _lenderI
     daysUntilClose = Math.ceil((closeDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
   }
 
-  // Flattened to the shape the page already renders
-  // (app/portal/lender/[transactionId]/page.tsx:345-359 reads
-  // transaction.agents.first_name / last_name / email / phone), so no consumer
-  // changes — but the values are now real. Phone prefers the agent's own
-  // client-facing numbers; users.phone is the fallback.
-  const a = (transaction as any).agents as Record<string, any> | null
-  const u = (a?.users ?? null) as Record<string, any> | null
-  const transactionWithAgent = {
-    ...(transaction as any),
-    agents: a
-      ? {
-          id: a.id,
-          first_name: u?.first_name ?? null,
-          last_name: u?.last_name ?? null,
-          email: u?.email ?? null,
-          phone: a.phone_mobile ?? a.phone_office ?? u?.phone ?? null,
-        }
-      : null,
-  }
+  // The shape the page already renders (app/portal/lender/[transactionId]/page.tsx reads
+  // transaction.agents.first_name / last_name / email / phone); readDealAgentCard flattens it.
+  const transactionWithAgent = { ...(transaction as any), agents: agentCard }
 
   return {
     transaction: transactionWithAgent,

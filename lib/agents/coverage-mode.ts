@@ -32,13 +32,23 @@ export function coverageRedirect(agent: {
  *  any read failure returns the original choice. */
 export async function redirectForCoverage(svc: Svc, agentId: string, now = new Date()): Promise<string> {
   try {
-    const { data: a } = await svc.from("agents")
-      .select("covering_agent_id, coverage_until").eq("id", agentId).maybeSingle()
+    const { data: a, error: aErr } = await svc.from("agents")
+      .select("covering_agent_id, coverage_until, brokerage_id").eq("id", agentId).maybeSingle()
+    if (aErr) return agentId
     const covered = coverageRedirect({
       coveringAgentId: (a as any)?.covering_agent_id ?? null,
       coverageUntil: (a as any)?.coverage_until ?? null,
     }, now)
-    return covered ?? agentId
+    if (!covered || covered === agentId) return agentId
+    // Z11 (wave 159, round Z, lane ZL) — THE COVER MUST BE ABLE TO TAKE THE WORK: an ACTIVE agent of the SAME brokerage. The
+    // redirect used to trust covering_agent_id blindly, so a cover who had since been deactivated — or an id from another
+    // tenant — received the lead. Unverifiable (refused read, no row, inactive, other tenant) → the original choice stands.
+    const tenant = (a as any)?.brokerage_id ?? null
+    if (!tenant) return agentId
+    const { data: cover, error: coverErr } = await svc.from("agents")
+      .select("id").eq("id", covered).eq("brokerage_id", tenant).eq("is_active", true).maybeSingle()
+    if (coverErr || !cover) return agentId
+    return covered
   } catch {
     return agentId
   }

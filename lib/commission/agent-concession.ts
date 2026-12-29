@@ -27,7 +27,7 @@
 //
 // AI never computes or approves a concession: an agent requests, a finance admin decides, the deterministic waterfall applies.
 
-import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
+import { isBrokerageFinanceAdmin, booksReachUserType } from "@/lib/auth/resolve-user-role"
 
 // ─── Vocabulary (mirrors the m850 CHECKs; adding a member needs the matching migration) ──────────────────────────────
 
@@ -435,6 +435,15 @@ export async function decideAgentConcession(
   }
   const before = toRecord(current as Record<string, unknown>)
   if (before.approvalStatus !== "requested") return { ok: false, error: `not_pending: this concession is ${before.approvalStatus}` }
+  // WAVE 159 (lane 159A1 — reach audit §7.2, Q33 "owners tenant wide, brokers per location"): the roster says WHO decides; lane
+  // 159A0's rule says WHOSE — the conceding agent must be inside the seat's reach (an office broker decides their offices'). A
+  // concession naming no agent is the whole tenant's (tenant-wide seats only). A refused read refuses.
+  {
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const agentId = (current as { concession_agent_id?: string | null }).concession_agent_id ?? null
+    const reach = await assertOverseesAgentWork(db as never, { userId: actor.userId, brokerageId: actor.brokerageId, userType: booksReachUserType(actor) }, { agentId }, "concession")
+    if (!reach.ok) return { ok: false, error: `forbidden: ${reach.error}` }
+  }
   const now = new Date().toISOString()
   let updated: Record<string, unknown> | null = null
   const result = await ledger(

@@ -35,8 +35,8 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { revalidatePath } from "next/cache"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   createEducationalResource,
   assignResource,
@@ -50,7 +50,7 @@ import {
 type Actor = { ok: true; userId: string; brokerageId: string } | { ok: false; error: string }
 
 async function resolveActor(): Promise<Actor> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated) return { ok: false, error: "Not authenticated" }
   if (!ctx.brokerageId) return { ok: false, error: "Your account is not linked to a brokerage yet." }
   return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId }

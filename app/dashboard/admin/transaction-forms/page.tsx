@@ -55,7 +55,7 @@ export default async function TransactionFormsPage() {
         <p className="text-sm text-muted-foreground max-w-2xl">
           Your brokerage&apos;s own form packets: state forms, addenda, representation disclosures and your branded
           templates. Share a packet with the whole brokerage or with one team. Agents see only the packets their brokerage and
-          their own team share, in the Form Wizard. You can also add a licensed packet from the VIPAgents catalogue to your library.
+          their own team share, in the Form Wizard. You can also add a licensed packet from the VIPAgents catalog to your library.
         </p>
       </header>
 

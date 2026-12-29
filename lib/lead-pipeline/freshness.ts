@@ -49,7 +49,7 @@ const SIGNAL_CLASSES = [
   "market_article",         // a cited market-level fact (evidence-only subject)
   "owner_profile_pull",     // an owner / property record bought from a list vendor (a standing population)
   "investor_population",    // a cash-buyer / buy-box population (standing)
-  "first_party_behavior",   // the tenant's own observed behaviour (site dwell, own email engagement, own inbox)
+  "first_party_behavior",   // the tenant's own observed behavior (site dwell, own email engagement, own inbox)
   "verified_relationship",  // a verified owner ↔ person relationship
 ] as const
 export type SignalClass = (typeof SIGNAL_CLASSES)[number]
@@ -98,7 +98,7 @@ export const FRESHNESS_POLICIES: Readonly<Record<SignalClass, FreshnessPolicy>> 
   investor_population: { signalClass: "investor_population", anchor: "last_verified_at", freshDays: 90, staleDays: 365, beyondStale: "stale", updateCadenceDays: 30, undated: "kept",
     why: "a cash-buyer population is standing; it is re-verified, not re-dated" },
   first_party_behavior: { signalClass: "first_party_behavior", anchor: "signal_at", freshDays: 30, staleDays: 90, beyondStale: "stale", updateCadenceDays: null, undated: "kept",
-    why: "the tenant's own observed behaviour is live; three months of silence is a different state" },
+    why: "the tenant's own observed behavior is live; three months of silence is a different state" },
   verified_relationship: { signalClass: "verified_relationship", anchor: "last_verified_at", freshDays: 365, staleDays: 730, beyondStale: "stale", updateCadenceDays: null, undated: "kept",
     why: "a verified owner ↔ person relationship holds for a year before it must be re-verified" },
 })
@@ -124,7 +124,7 @@ const SOURCE_SIGNAL_CLASS: Readonly<Record<SourceKey, SignalClass>> = Object.fre
   inbound_email_unknown: "first_party_behavior", rental_to_buyer_graduation: "first_party_behavior",
 })
 
-/** Trigger / behaviour tokens that REFINE the class (a BatchData pull stamps every quickList the parcel is on). */
+/** Trigger / behavior tokens that REFINE the class (a BatchData pull stamps every quickList the parcel is on). */
 const FILING_TOKENS = new Set(["pre_foreclosure", "foreclosure", "lis_pendens", "notice_of_default", "tax_lien", "involuntary_lien", "probate", "divorce", "bankruptcy", "auction", "eviction", "code_violation", "tax_delinquent"])
 const LISTING_TOKENS = new Set(["expired", "expired_listing", "canceled_listing", "failed_listing", "price_reduced", "withdrawn", "fsbo", "fsbo_listing", "listing_expired"])
 const TRANSFER_TOKENS = new Set(["sold", "deed", "deed_transfer", "ownership_transfer", "sale_recorded", "quitclaim", "recent_sale", "new_owner"])
@@ -138,7 +138,7 @@ export interface SignalDescriptor {
 
 /**
  * PURE — the signal class of one observation. The subject kind wins for the evidence-only subjects (a market article
- * is a market article whichever feed carried it); the trigger / behaviour tokens refine a vendor pull (a parcel on the
+ * is a market article whichever feed carried it); the trigger / behavior tokens refine a vendor pull (a parcel on the
  * pre-foreclosure list is a FILING, a parcel on the expired list a LISTING EVENT, a recent sale a TRANSFER); otherwise the
  * source's default. An unregistered source is judged as an expressed-intent post (fail toward recent, never toward stale).
  */

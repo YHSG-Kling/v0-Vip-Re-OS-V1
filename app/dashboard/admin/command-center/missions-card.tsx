@@ -22,6 +22,21 @@ import type { MissionRow, MissionType } from "@/lib/kernel/missions"
 import type { MissionVerdictLine } from "@/lib/kernel/mission-controller"
 import type { DelegationRow } from "@/lib/kernel/manager-delegation"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
+import { plainLabel, PRIORITY_LABEL } from "@/app/components/layout/plain-label"
+import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
+
+// WAVE 159 (159K1, COPY-AUDIT): what kind of answer an objective came back as (lib/kernel/broker-objectives.ts parse kinds), in words.
+const OBJECTIVE_KIND_LABEL: Record<string, string> = { investigation: "Investigation", directive: "Proposal for your approval", delegation: "Delegated to the managers" }
+// The mission states (lib/kernel/missions.ts MISSION_STATES) and types (MISSION_TYPES) in words — the stored key never shows.
+const MISSION_STATE_LABEL: Record<string, string> = {
+  PROPOSED: "proposed", PLANNING: "planning", ACTIVE: "active", WAITING: "waiting", BLOCKED: "blocked", APPROVAL_REQUIRED: "needs approval",
+  ESCALATED: "escalated", COMPLETED: "completed", FAILED: "failed", CANCELLED: "cancelled",
+}
+const MISSION_TYPE_LABEL: Record<string, string> = {
+  agent_goal: "Agent goal", brokerage_objective: "Brokerage objective", workflow: "Workflow", campaign: "Campaign", transaction: "Transaction",
+  recruiting: "Recruiting", compliance: "Compliance", custom: "Custom",
+}
+const stateWords = (s: string) => plainLabel(MISSION_STATE_LABEL, s).toLowerCase()
 
 export interface MissionsCardProps {
   active: MissionRow[]
@@ -92,9 +107,9 @@ function MissionLine({ m, label, pending, onDecide, onBlock, onControl, verdict,
   return (
     <li className="rounded-md border p-2 text-xs space-y-1">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="outline" className={STATE_TONE[m.state] ?? ""}>{m.state.toLowerCase().replace("_", " ")}</Badge>
+        <Badge variant="outline" className={STATE_TONE[m.state] ?? ""}>{stateWords(m.state)}</Badge>
         <span className="font-medium">{m.objective}</span>
-        <span className="text-muted-foreground">· {label(m.owner_manager)} · {m.mission_type.replace("_", " ")} · {m.priority}</span>
+        <span className="text-muted-foreground">· {label(m.owner_manager)} · {plainLabel(MISSION_TYPE_LABEL, m.mission_type)} ·{plainLabel(PRIORITY_LABEL, m.priority)} priority</span>
         {m.deadline && <span className="text-muted-foreground">· due {new Date(m.deadline).toLocaleDateString()}</span>}
       </div>
       {openBlockers.length > 0 && (
@@ -149,10 +164,14 @@ export function MissionsCard({ active, attention, readRefused, managers, mission
   const decideDelegation = (delegationId: string, decision: DelegationDecision) => {
     setNote(null)
     startTransition(async () => {
-      const reason = window.prompt(decision === "dissent" ? "What is the objection?" : `Why ${decision} this delegation?`) ?? ""
-      const r = await decideDelegationAction({ delegationId, decision, reason })
-      setNote(r.ok ? `Delegation is now ${r.data.status.toLowerCase()}.` : r.error)
-      if (r.ok) router.refresh()
+      try {
+        const reason = window.prompt(decision === "dissent" ? "What is the objection?" : `Why ${decision} this delegation?`) ?? ""
+        const r = await decideDelegationAction({ delegationId, decision, reason })
+        setNote(r.ok ? `Delegation is now ${r.data.status.toLowerCase()}.` : r.error)
+        if (r.ok) router.refresh()
+      } catch {
+        setNote(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
   const line = (m: MissionRow) => <MissionLine key={m.id} m={m} label={label} pending={pending} onDecide={decide} onBlock={block} onControl={control} verdict={verdicts[m.id]} delegations={delegations[m.id] ?? []} onDelegation={decideDelegation} />
@@ -160,33 +179,45 @@ export function MissionsCard({ active, attention, readRefused, managers, mission
   const decide = (missionId: string, decision: "approve" | "cancel") => {
     setNote(null)
     startTransition(async () => {
-      const reason = window.prompt(decision === "approve" ? "Why approve / resume this mission?" : "Why reject this mission?") ?? ""
-      const r = await decideMissionAction({ missionId, decision, reason })
-      const cascade = r.ok ? r.data.cascade : undefined
-      const cascadeNote = cascade && (cascade.approved.length || cascade.refused.length)
-        ? ` ${cascade.approved.length} child mission(s) approved with it${cascade.refused.length ? `; ${cascade.refused.length} refused by their own gate — ${cascade.refused.map((c) => `${c.owner}: ${c.reason}`).join("; ")}` : ""}.`
-        : ""
-      setNote(r.ok ? `Mission is now ${r.data.state.toLowerCase().replace("_", " ")}.${cascadeNote}` : r.error)
-      if (r.ok) router.refresh()
+      try {
+        const reason = window.prompt(decision === "approve" ? "Why approve / resume this mission?" : "Why reject this mission?") ?? ""
+        const r = await decideMissionAction({ missionId, decision, reason })
+        const cascade = r.ok ? r.data.cascade : undefined
+        const cascadeNote = cascade && (cascade.approved.length || cascade.refused.length)
+          ? ` ${cascade.approved.length} child mission(s) approved with it${cascade.refused.length ? `; ${cascade.refused.length} refused by their own gate — ${cascade.refused.map((c) => `${c.owner}: ${c.reason}`).join("; ")}` : ""}.`
+          : ""
+        setNote(r.ok ? `Mission is now ${stateWords(r.data.state)}.${cascadeNote}` : r.error)
+        if (r.ok) router.refresh()
+      } catch {
+        setNote(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
   const block = (missionId: string, clear: boolean) => {
     setNote(null)
     startTransition(async () => {
-      const key = clear ? (active.find((m) => m.id === missionId)?.blockers ?? []).find((b) => !b.cleared_at)?.key ?? "" : (window.prompt("Blocker key (e.g. lender_docs)") ?? "").trim()
-      if (!key) { setNote("A blocker needs a key."); return }
-      const reason = window.prompt(clear ? "Why is it unblocked?" : "What is it blocked on?") ?? ""
-      const r = await blockMissionAction({ missionId, key, reason, clear })
-      setNote(r.ok ? (clear ? "Blocker cleared." : "Mission blocked — its owner manager is told.") : r.error)
-      if (r.ok) router.refresh()
+      try {
+        const key = clear ? (active.find((m) => m.id === missionId)?.blockers ?? []).find((b) => !b.cleared_at)?.key ?? "" : (window.prompt("Blocker key (e.g. lender_docs)") ?? "").trim()
+        if (!key) { setNote("A blocker needs a key."); return }
+        const reason = window.prompt(clear ? "Why is it unblocked?" : "What is it blocked on?") ?? ""
+        const r = await blockMissionAction({ missionId, key, reason, clear })
+        setNote(r.ok ? (clear ? "Blocker cleared." : "Mission blocked — its owner manager is told.") : r.error)
+        if (r.ok) router.refresh()
+      } catch {
+        setNote(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
   const control = (missionId: string) => {
     setNote(null)
     startTransition(async () => {
-      const r = await controlMissionAction({ missionId })
-      setNote(r.ok ? `Controller: ${r.data.line}${r.data.moved ? ` — moved to ${r.data.state.toLowerCase().replace("_", " ")}.` : ""}` : r.error)
-      if (r.ok) router.refresh()
+      try {
+        const r = await controlMissionAction({ missionId })
+        setNote(r.ok ? `Controller: ${r.data.line}${r.data.moved ? ` — moved to ${stateWords(r.data.state)}.` : ""}` : r.error)
+        if (r.ok) router.refresh()
+      } catch {
+        setNote(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
   // WAVE 108E — the broker's plain-words objective (investigation / proposal / delegation).
@@ -195,18 +226,26 @@ export function MissionsCard({ active, attention, readRefused, managers, mission
   const submitObjective = () => {
     setNote(null); setAnswer(null)
     startTransition(async () => {
-      const r = await submitBrokerObjectiveAction({ text: ask })
-      if (!r.ok) { setNote(r.error); return }
-      setAnswer({ headline: r.data.headline, lines: r.data.lines, kind: r.data.kind, state: r.data.state })
-      setAsk(""); router.refresh()
+      try {
+        const r = await submitBrokerObjectiveAction({ text: ask })
+        if (!r.ok) { setNote(r.error); return }
+        setAnswer({ headline: r.data.headline, lines: r.data.lines, kind: r.data.kind, state: r.data.state })
+        setAsk(""); router.refresh()
+      } catch {
+        setNote(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
   const create = () => {
     setNote(null)
     startTransition(async () => {
-      const r = await createMissionAction({ objective, ownerManager: owner as ManagerKey, missionType: type as MissionType })
-      setNote(r.ok ? `Mission proposed: "${r.data.objective}" (${label(r.data.owner_manager)} owns it).` : r.error)
-      if (r.ok) { setObjective(""); router.refresh() }
+      try {
+        const r = await createMissionAction({ objective, ownerManager: owner as ManagerKey, missionType: type as MissionType })
+        setNote(r.ok ? `Mission proposed: "${r.data.objective}" (${label(r.data.owner_manager)} owns it).` : r.error)
+        if (r.ok) { setObjective(""); router.refresh() }
+      } catch {
+        setNote(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
 
@@ -238,26 +277,28 @@ export function MissionsCard({ active, attention, readRefused, managers, mission
         {!readRefused && active.length === 0 && <p className="text-xs text-muted-foreground">No missions yet — give the OS an objective below.</p>}
         <div className="space-y-1 border-t pt-2">
           <div className="flex flex-wrap items-center gap-2">
-            <input value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask the OS — e.g. Find out why listing appointments dropped last month · Increase listing GCI 15%" className="h-8 min-w-[260px] flex-1 rounded-md border bg-background px-2 text-xs" />
-            <Button size="sm" className="h-8 text-xs" disabled={pending || !ask.trim()} onClick={submitObjective}>Give objective</Button>
+            {/* A placeholder is not a label — it disappears on the first keystroke — and the two selects below had no name at
+                all (measured on the running app, wave 159 lane ZP). Every control here names itself. */}
+            <input aria-label="Ask the OS" value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask the OS — e.g. Find out why listing appointments dropped last month · Increase listing GCI 15%" className="h-11 lg:h-8 min-w-0 sm:min-w-[260px] w-full sm:w-auto flex-1 rounded-md border bg-background px-2 text-xs" />
+            <Button size="sm" className="min-h-touch lg:min-h-0 lg:h-8 text-xs" disabled={pending || !ask.trim()} onClick={submitObjective}>Give objective</Button>
           </div>
           <p className="text-[11px] text-muted-foreground">An investigation returns ranked evidence; an increase with a territory or spend cap returns a proposal that waits for your approval; a % goal is delegated to the managers as proposed child missions. Nothing runs without approval.</p>
           {answer && (
             <div className="rounded border border-dashed p-1.5 text-xs">
-              <div className="font-medium">{answer.kind} · {answer.state.toLowerCase().replace("_", " ")} — {answer.headline}</div>
+              <div className="font-medium">{plainLabel(OBJECTIVE_KIND_LABEL, answer.kind)} · {stateWords(answer.state)} —{answer.headline}</div>
               {answer.lines.length > 0 && <ul className="mt-1 space-y-0.5 text-muted-foreground">{answer.lines.map((l, i) => <li key={i}>{l}</li>)}</ul>}
             </div>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t pt-2">
-          <input value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="Objective — e.g. Close 24 sides this year" className="h-8 min-w-[220px] flex-1 rounded-md border bg-background px-2 text-xs" />
-          <select value={type} onChange={(e) => setType(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs">
-            {missionTypes.map((t) => <option key={t} value={t}>{t.replace("_", " ")}</option>)}
+          <input aria-label="Mission objective" value={objective} onChange={(e) => setObjective(e.target.value)} placeholder="Objective — e.g. Close 24 sides this year" className="h-11 lg:h-8 min-w-0 sm:min-w-[220px] w-full sm:w-auto flex-1 rounded-md border bg-background px-2 text-xs" />
+          <select aria-label="Mission type" value={type} onChange={(e) => setType(e.target.value)} className="h-11 lg:h-8 rounded-md border bg-background px-2 text-xs">
+            {missionTypes.map((t) => <option key={t} value={t}>{plainLabel(MISSION_TYPE_LABEL, t)}</option>)}
           </select>
-          <select value={owner} onChange={(e) => setOwner(e.target.value)} className="h-8 rounded-md border bg-background px-2 text-xs">
+          <select aria-label="Manager who owns the mission" value={owner} onChange={(e) => setOwner(e.target.value)} className="h-11 lg:h-8 rounded-md border bg-background px-2 text-xs">
             {managers.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
           </select>
-          <Button size="sm" className="h-8 text-xs" disabled={pending || !objective.trim() || !owner} onClick={create}>Propose mission</Button>
+          <Button size="sm" className="min-h-touch lg:min-h-0 lg:h-8 text-xs" disabled={pending || !objective.trim() || !owner} onClick={create}>Propose mission</Button>
         </div>
         {note && <p className="text-xs text-muted-foreground">{note}</p>}
       </CardContent>

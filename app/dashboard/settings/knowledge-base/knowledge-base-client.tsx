@@ -152,7 +152,7 @@ const fetcher = async () => {
 /**
  * The AI BRAIN'S OWN CORPUS, which this screen never showed.
  *
- * Knowledge Ops (admin command centre) counts knowledge_articles — published,
+ * Knowledge Ops (admin command center) counts knowledge_articles — published,
  * drafts, stale — and its only button says "Manage Knowledge Base" and lands
  * here. Until now this page managed help_topics_kb ONLY, so every one of those
  * counted articles was unreachable: complete CRUD server-side, a control that
@@ -1067,7 +1067,7 @@ export function KnowledgeBaseClient({
                   id="art-excerpt"
                   value={artExcerpt}
                   onChange={(e) => setArtExcerpt(e.target.value)}
-                  placeholder="One-line summary shown in the help centre..."
+                  placeholder="One-line summary shown in the help center..."
                 />
               </div>
 

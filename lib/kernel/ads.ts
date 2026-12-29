@@ -76,11 +76,11 @@ import {
 } from "@/lib/integrations/ad-campaign-vocabulary"
 import { incrementFeatureUsage } from "@/lib/kernel/0.1-feature-access"
 import { mayUseFeature } from "@/lib/billing/billing-access"
-import {
-  listSocialBaselines,
-  computeOrganicLift,
-  type SocialBaseline,
-} from "@/lib/marketing/social-baselines"
+// TYPE ONLY at the top (wave 159 round QZ, lane XG): lib/marketing/social-baselines.ts is `import "server-only"`, which THROWS
+// outside a React Server Component build. Read eagerly, it made this whole kernel unloadable by every simulator-driven module that
+// must reach the ONE ad_performance reader below (lib/managers/deliberation.ts, lib/kernel/brokerage-twin.ts, … say "NOT
+// server-only"). The two values are loaded where they are used, inside loadAdsWorkspace — the same module, the same functions.
+import type { SocialBaseline } from "@/lib/marketing/social-baselines"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -265,12 +265,19 @@ export interface AdsWorkspaceData {
   /** facebook_custom_audiences rows, each with its recent audience_sync_runs. */
   audiences: any[]
   /**
-   * The ad_performance ROWS the summary below was computed from, newest
-   * captured_at first. The summary is not a substitute: a surface needs the
-   * rows to break spend/clicks down per campaign, and dropping them would
-   * turn a populated Performance tab into an empty one.
+   * ONE ad_performance row per campaign — that campaign's NEWEST reading (newestAdReadingPerCampaign below), newest first.
+   * Each is the ad platform's own last-30-days total as of its captured_at, so a surface prints a campaign's figures from its
+   * one row and never adds a campaign's rows together (wave 159 round QZ, lane XG: this was every row read, and the screen
+   * summed up to 120 snapshots of the same 30 days). The summary is not a substitute: a surface still needs the readings to
+   * break spend and clicks down per campaign.
    */
   performance: any[]
+  /**
+   * Each campaign's newest reading added up ACROSS campaigns (totalNewestAdReadings below) — never one campaign's snapshots —
+   * and ONLY the campaigns whose newest reading is CURRENT (wave 159 round QZ, lane YE, OI-P10-7): a reading older than
+   * AD_READING_STALE_AFTER_MS leaves these totals and is counted in `campaignsLeftOut`. `performance` still holds it, so the
+   * campaign keeps showing its own figures.
+   */
   performanceSummary: {
     totalSpend: number
     totalImpressions: number
@@ -278,7 +285,27 @@ export interface AdsWorkspaceData {
     totalLeads: number
     avgCtr: number
     avgCpl: number
+    /** Campaigns whose newest reading is current and is added into the totals above. */
+    campaignsCounted: number
+    /** Campaigns with a reading that the totals leave out because it is stale (readingCurrency.staleCampaigns). */
+    campaignsLeftOut: number
   }
+  /**
+   * WHICH READINGS ARE CURRENT (wave 159 round QZ, lane YE, OI-P10-7). `asOf` is the caller's clock (the page's one
+   * `new Date()`); a campaign whose newest reading is older than `staleAfterHours` at that instant — eight missed 6-hour syncs —
+   * is STALE: listed here with its reading's date, still shown with its own figures, and left out of performanceSummary.
+   */
+  readingCurrency: {
+    asOf: string
+    staleAfterHours: number
+    staleCampaigns: Array<{ campaignId: string; capturedAt: string | null }>
+  }
+  /**
+   * The bound on the readings read (ADS_WORKSPACE_READING_LIMIT) and whether it cut the read. Null when it did not. When it
+   * did, every campaign the bound left without its newest reading was read on its own (newest first), so the figures stay each
+   * campaign's newest reading; `note` says so in words the screen prints.
+   */
+  performanceReadCut: { limit: number; rowsRead: number; campaignsReadAlone: number; note: string } | null
   accountConnections: Array<{
     platform: string
     is_active: boolean
@@ -327,6 +354,12 @@ export interface AdsWorkspaceData {
 // Input types
 export interface LoadAdsWorkspaceInput {
   ctx: AdsActorContext
+  /**
+   * The CALLER's clock — the instant the headline totals are current as of (wave 159 round QZ, lane YE). Required, never read
+   * here: the page takes one `new Date()` and a guard passes the preview clock, so there is no second clock. A missing or
+   * unreadable value refuses the load (errorKind "input") rather than guessing which readings are current.
+   */
+  now: Date | string | number
 }
 
 export interface CreateAdCampaignInput {
@@ -388,6 +421,198 @@ export interface CreateAudienceSegmentInput {
 // performance summary in one read for the ads dashboard; a future filtered
 // performance query should define its input WITH the command.
 
+// ─── THE ONE ad_performance READER (wave 159 round QZ, lane XG) ──────────────
+//
+// An ad_performance row is a SNAPSHOT of the ad platform's TRAILING window — never one day's delivery. Every connector asks for
+// ONE total over a window that ends when it asks: Meta `date_preset=last_30d` with no time_increment
+// (lib/ads/connectors/meta.ts), Google `segments.date DURING LAST_30_DAYS` with the rows folded into one
+// (lib/ads/connectors/google.ts), and ChatGPT, StackAdapt, Vibe and GroundTruth each fold their report rows into one total from
+// 30 days back (lib/providers/openai-ads.ts, stackadapt-ads.ts, vibe.ts, groundtruth-ads.ts). The ingest INSERTS a new row on
+// every pass (lib/ads/ad-performance-ingest.ts insertAdPerformanceReading; lib/kernel/cron-dispatch.ts, every 6 hours), and the
+// table has no report-date column and no unique key. So one campaign holds up to 120 snapshots of the SAME 30 days a month,
+// and a reader that adds a campaign's rows together counts the same dollars once per pass.
+//
+// THE RULE: a campaign's figure is its NEWEST reading. Readings of DIFFERENT campaigns may be added together; one campaign's
+// readings never are. Every reader of the table reduces through these two functions — there is no second reduction. A reader
+// that needs a TIME comparison keeps its rows and takes each campaign's newest reading inside each window; nothing adds
+// snapshots. (A report a person imported — lib/ads/chatgpt-campaign.ts importChatgptPerformance — is a snapshot too: one total
+// over whatever dates that export covered.)
+
+/** What the reader needs from a row; every other column rides along untouched. */
+export interface AdReadingKey {
+  id?: string | null
+  ad_campaign_id?: string | null
+  captured_at?: string | null
+}
+
+const adReadingTime = (r: AdReadingKey): number => {
+  const t = r.captured_at ? Date.parse(String(r.captured_at)) : Number.NaN
+  return Number.isFinite(t) ? t : Number.NEGATIVE_INFINITY
+}
+const adReadingSerial = (r: AdReadingKey): string =>
+  JSON.stringify(Object.keys(r).sort().map((k) => [k, (r as Record<string, unknown>)[k] ?? null]))
+
+/**
+ * Newest first, as a TOTAL order: the later captured_at wins; an undated reading ranks below every dated one (it can still be a
+ * campaign's only reading); equal times fall to the higher id, and equal ids to the row's own sorted serialization. So the same
+ * rows always yield the same reading, in whatever order a page returned them.
+ */
+function compareAdReadingsNewestFirst(a: AdReadingKey, b: AdReadingKey): number {
+  const ta = adReadingTime(a), tb = adReadingTime(b)
+  if (ta !== tb) return tb > ta ? 1 : -1
+  const ia = String(a.id ?? ""), ib = String(b.id ?? "")
+  if (ia !== ib) return ia < ib ? 1 : -1
+  const sa = adReadingSerial(a), sb = adReadingSerial(b)
+  return sa === sb ? 0 : sa < sb ? 1 : -1
+}
+
+// ─── CURRENT TOTALS vs HISTORICAL WINDOWS (wave 159 round QZ, lane YE · OI-P10-7, the integrator's ruling) ─────────────
+//
+// A campaign whose newest reading is older than 48 hours — eight missed 6-hour syncs (lib/kernel/cron-dispatch.ts runs the
+// ingest every 6 hours) — is STALE. A stale campaign stops counting in a CURRENT total: the ads workspace headline figures and
+// the Ads Manager's live budget, rotation and rebalance decisions, which never act on a stale reading. It still shows, with its
+// own figures, and the total says how many campaigns it leaves out.
+//
+// A HISTORICAL window is not a current total: the monthly ROI recalculation, a closed period's roll-up, the brokerage twin's
+// history, the broker objective's window-to-window comparison and the ROI ledger read the readings INSIDE their own window, and
+// staleness relative to now must not change them. So staleness is an OPTION a current reader passes — `{ now, staleAfterMs:
+// AD_READING_STALE_AFTER_MS }`, with `now` from the caller (a page's one `new Date()`, a cron's run, the preview clock) — and a
+// reader that passes nothing gets exactly the window behaviour above. Nothing here reads a clock.
+
+/** OI-P10-7: a reading older than this, measured from the caller's `now`, is stale for a CURRENT total. 48 h = 8 × 6 h. */
+export const AD_READING_STALE_AFTER_MS = 48 * 3_600_000
+
+/** What a CURRENT reader passes. A historical reader passes nothing (and never names AD_READING_STALE_AFTER_MS). */
+export interface AdReadingCurrency {
+  /** The caller's clock. Never defaulted here — there is no second clock. */
+  now: Date | string | number
+  /** Always AD_READING_STALE_AFTER_MS: passed, not defaulted, so leaving the option out can only mean "a window". */
+  staleAfterMs: number
+}
+
+/** The instant of a currency option, or null when it cannot be read (a caller refuses then — never "everything is current"). */
+function adReadingCurrencyInstant(now: Date | string | number | null | undefined): number | null {
+  if (now == null || now === "") return null
+  const t = now instanceof Date ? now.getTime() : typeof now === "number" ? now : Date.parse(String(now))
+  return Number.isFinite(t) ? t : null
+}
+
+/**
+ * PURE — is this reading stale at `current.now`? Older than `staleAfterMs` is stale (exactly 48 h is not); an UNDATED reading is
+ * stale (nobody can say it is current — fail closed); a reading dated after `now` is not. Throws on an unreadable option: a
+ * current total asked for without a clock it can read is a caller's defect, said loudly rather than read as "all current".
+ */
+function adReadingIsStale(reading: AdReadingKey, current: AdReadingCurrency): boolean {
+  const now = adReadingCurrencyInstant(current?.now)
+  const after = Number(current?.staleAfterMs)
+  if (now === null || !Number.isFinite(after) || after <= 0) throw new RangeError("adReadingIsStale: a current total needs a readable `now` and a positive `staleAfterMs`")
+  const t = adReadingTime(reading)
+  if (t === Number.NEGATIVE_INFINITY) return true
+  return now - t > after
+}
+
+export interface NewestAdReadings<R> {
+  /** Campaign id → that campaign's newest reading — STALE ones included (a stale campaign still shows its own figures). */
+  byCampaign: Map<string, R>
+  /** The same readings, newest first. */
+  readings: R[]
+  /** Rows handed in. */
+  rowsRead: number
+  /** Rows with no ad_campaign_id — no campaign's reading, so never counted. The writer always stamps one
+   *  (lib/ads/ad-performance-ingest.ts toAdPerformanceRow), so a non-zero count is a finding, not a figure. */
+  unattributed: number
+  /** Campaign id → its newest reading, for the campaigns whose newest reading is STALE at the currency option's `now`. Always
+   *  empty when no option was passed (a historical window): a current reader acts on `byCampaign` minus these. */
+  stale: Map<string, R>
+}
+
+/** PURE — each campaign's newest reading. The ONE reduction of ad_performance rows. `current` (a CURRENT reader only) marks
+ *  which of those newest readings are stale; it never changes which reading is a campaign's newest. */
+export function newestAdReadingPerCampaign<R extends AdReadingKey>(rows: ReadonlyArray<R> | null | undefined, current?: AdReadingCurrency): NewestAdReadings<R> {
+  const byCampaign = new Map<string, R>()
+  let rowsRead = 0, unattributed = 0
+  for (const r of rows ?? []) {
+    rowsRead++
+    const k = r && r.ad_campaign_id ? String(r.ad_campaign_id) : ""
+    if (!k) { unattributed++; continue }
+    const held = byCampaign.get(k)
+    if (!held || compareAdReadingsNewestFirst(r, held) < 0) byCampaign.set(k, r)
+  }
+  const stale = new Map<string, R>()
+  if (current) for (const [k, r] of byCampaign) if (adReadingIsStale(r, current)) stale.set(k, r)
+  return { byCampaign, readings: [...byCampaign.values()].sort(compareAdReadingsNewestFirst), rowsRead, unattributed, stale }
+}
+
+export interface AdReadingTotals {
+  spend: number
+  impressions: number
+  clicks: number
+  leads: number
+  conversions: number
+  revenue: number
+  /** Campaigns with a reading (each counted once). */
+  campaigns: number
+  /** Campaigns whose newest reading carries NO spend — that money is unknown, never $0. */
+  unpriced: number
+  /** The newest and the oldest of the readings added: each campaign's figures are as of its OWN reading. */
+  newestAt: string | null
+  oldestAt: string | null
+  rowsRead: number
+  unattributed: number
+  /** The readings that were added, newest first (for evidence refs). */
+  readings: AdReadingKey[]
+  /** CURRENT totals only: campaigns (passing the filter) whose newest reading is stale and so was NOT added. 0 for a window. */
+  stale: number
+  /** Those stale campaigns' newest readings, newest first — the campaigns a current total says it leaves out. */
+  staleReadings: AdReadingKey[]
+}
+
+const adReadingNumber = (v: unknown): number | null => (v == null || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null)
+
+/**
+ * PURE — each campaign's newest reading, added up ACROSS campaigns. One campaign's snapshots are never added together, so a
+ * campaign synced 120 times counts once. `filter` narrows which campaigns count (e.g. one marketing campaign's ad campaigns).
+ * `current` makes it a CURRENT total (OI-P10-7): a campaign whose newest reading is stale is left out and counted in `stale`.
+ * A historical window passes no `current` and is unchanged by how old its readings are.
+ */
+export function totalNewestAdReadings<R extends AdReadingKey>(
+  rows: ReadonlyArray<R> | null | undefined,
+  filter?: (campaignId: string) => boolean,
+  current?: AdReadingCurrency,
+): AdReadingTotals {
+  const newest = newestAdReadingPerCampaign(rows, current)
+  const out: AdReadingTotals = { spend: 0, impressions: 0, clicks: 0, leads: 0, conversions: 0, revenue: 0, campaigns: 0, unpriced: 0, newestAt: null, oldestAt: null, rowsRead: newest.rowsRead, unattributed: newest.unattributed, readings: [], stale: 0, staleReadings: [] }
+  for (const [campaignId, r] of newest.byCampaign) {
+    if (filter && !filter(campaignId)) continue
+    if (newest.stale.has(campaignId)) { out.stale++; out.staleReadings.push(r); continue }
+    const row = r as unknown as Record<string, unknown>
+    const spend = adReadingNumber(row.spend)
+    if (spend == null) out.unpriced++
+    out.spend += spend ?? 0
+    out.impressions += adReadingNumber(row.impressions) ?? 0
+    out.clicks += adReadingNumber(row.clicks) ?? 0
+    out.leads += adReadingNumber(row.leads) ?? 0
+    out.conversions += adReadingNumber(row.conversions) ?? 0
+    out.revenue += adReadingNumber(row.revenue_attributed) ?? 0
+    out.campaigns++
+    out.readings.push(r)
+    const at = r.captured_at ? String(r.captured_at) : null
+    if (at && (!out.newestAt || adReadingTime(r) > Date.parse(out.newestAt))) out.newestAt = at
+    if (at && (!out.oldestAt || adReadingTime(r) < Date.parse(out.oldestAt))) out.oldestAt = at
+  }
+  out.readings.sort(compareAdReadingsNewestFirst)
+  out.staleReadings.sort(compareAdReadingsNewestFirst)
+  return out
+}
+
+/** The most readings loadAdsWorkspace reads in its one pass (it asked for every row the brokerage ever synced, unbounded). 1,000
+ *  is the PostgREST max-rows a Supabase project ships with: a larger bound would be cut by the server without a word, and the
+ *  cut could not be seen here. */
+const ADS_WORKSPACE_READING_LIMIT = 1000
+/** Readings asked for when ONE campaign's newest is read on its own: the newest few, so a tie at the newest captured_at is
+ *  decided by the reader's tie-break rather than by whichever row the database returned first. */
+export const AD_READING_TIE_WINDOW = 5
+
 // ─── COMMAND 1: loadAdsWorkspace ──────────────────────────────────────────────
 // Loads all campaigns, audiences, performance summary, and account connection status
 // for the ads dashboard. Returns unified workspace view.
@@ -401,6 +626,11 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
 
   if (!ctx.brokerageId || !ctx.userId) {
     return { success: false, error: "brokerageId and userId required", errorKind: "input" }
+  }
+  // The caller's clock (wave 159 round QZ, lane YE): without one, no reading can be called current — refuse, never guess.
+  const nowMs = adReadingCurrencyInstant(input.now)
+  if (nowMs === null) {
+    return { success: false, error: "now required: the instant the ad totals are current as of", errorKind: "input" }
   }
 
   // Feature access check.
@@ -482,13 +712,18 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
 
     if (audiencesError) throw audiencesError
 
-    // Load performance rows. Filtered by brokerage_id in its own right (the
+    // Load the readings. Filtered by brokerage_id in its own right (the
     // table carries the column) AND by the brokerage-filtered campaign ids —
     // on the service client the explicit filter is the whole tenant boundary,
-    // so it is stated rather than inherited. Ordered newest-first so the
-    // surface's most-recent capture reads first.
+    // so it is stated rather than inherited. Newest first and BOUNDED
+    // (wave 159 round QZ, lane XG): each campaign needs only its newest
+    // reading (newestAdReadingPerCampaign above), and the read had no bound at
+    // all. When the bound cuts it, a campaign whose newest reading fell past the
+    // bound is read ON ITS OWN, so a disconnected campaign's last reading is
+    // never dropped for the live ones' fresher rows — and the cut is SAID.
     const campaignIds = campaigns?.map((c) => c.id) || []
     let performanceData: any[] = []
+    let performanceReadCut: AdsWorkspaceData["performanceReadCut"] = null
 
     if (campaignIds.length > 0) {
       const { data: performance, error: performanceError } = await supabase
@@ -497,16 +732,50 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
         .eq("brokerage_id", ctx.brokerageId)
         .in("ad_campaign_id", campaignIds)
         .order("captured_at", { ascending: false })
+        .limit(ADS_WORKSPACE_READING_LIMIT)
 
       if (performanceError) throw performanceError
 
-      performanceData = performance || []
+      const read: any[] = performance || []
+      if (read.length >= ADS_WORKSPACE_READING_LIMIT) {
+        const reached = newestAdReadingPerCampaign(read).byCampaign
+        const unreached = campaignIds.filter((id) => !reached.has(String(id)))
+        for (const id of unreached) {
+          const { data: own, error: ownError } = await supabase
+            .from("ad_performance")
+            .select("*")
+            .eq("brokerage_id", ctx.brokerageId)
+            .eq("ad_campaign_id", id)
+            .order("captured_at", { ascending: false })
+            .limit(AD_READING_TIE_WINDOW)
+          if (ownError) throw ownError
+          read.push(...(own || []))
+        }
+        const alone = unreached.filter((id) => newestAdReadingPerCampaign(read).byCampaign.has(String(id))).length
+        performanceReadCut = {
+          limit: ADS_WORKSPACE_READING_LIMIT,
+          rowsRead: read.length,
+          campaignsReadAlone: alone,
+          note: alone === 0
+            ? `Only the newest ${ADS_WORKSPACE_READING_LIMIT.toLocaleString("en-US")} results were read at once; every campaign with a result has its latest one among them.`
+            : `Only the newest ${ADS_WORKSPACE_READING_LIMIT.toLocaleString("en-US")} results were read at once; ${alone === 1 ? "1 campaign" : `${alone} campaigns`} whose latest result is older ${alone === 1 ? "was" : "were"} read on ${alone === 1 ? "its" : "their"} own, so every campaign still shows its latest result.`,
+        }
+        console.warn(`[loadAdsWorkspace] ad_performance read cut at ${ADS_WORKSPACE_READING_LIMIT} for brokerage ${ctx.brokerageId}; ${alone} campaign(s) read alone`)
+      }
+
+      // ONE reading per campaign — its newest. Never a campaign's rows added together.
+      performanceData = newestAdReadingPerCampaign(read).readings
     }
 
-    const totalSpend = performanceData.reduce((sum, p) => sum + (p.spend || 0), 0)
-    const totalImpressions = performanceData.reduce((sum, p) => sum + (p.impressions || 0), 0)
-    const totalClicks = performanceData.reduce((sum, p) => sum + (p.clicks || 0), 0)
-    const totalLeads = performanceData.reduce((sum, p) => sum + (p.leads || 0), 0)
+    // A CURRENT total (OI-P10-7): a campaign whose newest reading is older than AD_READING_STALE_AFTER_MS at the caller's `now`
+    // is left out of the headline figures and listed in readingCurrency — `performanceData` keeps its reading for display.
+    const currency: AdReadingCurrency = { now: nowMs, staleAfterMs: AD_READING_STALE_AFTER_MS }
+    const totals = totalNewestAdReadings(performanceData, undefined, currency)
+    const staleIds = new Set(totals.staleReadings.map((r) => String(r.ad_campaign_id)))
+    const totalSpend = totals.spend
+    const totalImpressions = totals.impressions
+    const totalClicks = totals.clicks
+    const totalLeads = totals.leads
     const avgCtr = totalImpressions > 0 ? (totalClicks / totalImpressions) * 100 : 0
     const avgCpl = totalLeads > 0 ? totalSpend / totalLeads : 0
 
@@ -537,15 +806,19 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
     // service-client read in this function states. It logs and returns [] on a
     // view error rather than throwing, so a missing baseline can never take
     // the campaigns tab down with it.
+    // Loaded HERE, not at the top of the file: the module is `import "server-only"` (see the type import above).
+    const { listSocialBaselines, computeOrganicLift } = await import("@/lib/marketing/social-baselines")
     const organicBaselines = await listSocialBaselines(ctx.brokerageId)
 
-    // One comparison per platform that has paid rows. Campaign id → platform,
-    // because ad_performance carries the campaign, not the platform.
+    // One comparison per platform that has paid readings — each campaign's newest, added across that platform's campaigns.
+    // Campaign id → platform, because ad_performance carries the campaign, not the platform.
     const platformByCampaign = new Map<string, string>(
       (campaigns || []).map((c): [string, string] => [c.id as string, c.platform as string]),
     )
     const paidByPlatform = new Map<string, { impressions: number; clicks: number }>()
     for (const row of performanceData) {
+      // A stale reading is not today's paid click-through: it stays out of the comparison as it stays out of the totals.
+      if (staleIds.has(String(row.ad_campaign_id))) continue
       const platform = platformByCampaign.get(row.ad_campaign_id)
       if (!platform) continue
       const acc = paidByPlatform.get(platform) ?? { impressions: 0, clicks: 0 }
@@ -604,7 +877,15 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
         totalLeads,
         avgCtr,
         avgCpl,
+        campaignsCounted: totals.campaigns,
+        campaignsLeftOut: totals.stale,
       },
+      readingCurrency: {
+        asOf: new Date(nowMs).toISOString(),
+        staleAfterHours: AD_READING_STALE_AFTER_MS / 3_600_000,
+        staleCampaigns: totals.staleReadings.map((r) => ({ campaignId: String(r.ad_campaign_id), capturedAt: r.captured_at ? String(r.captured_at) : null })),
+      },
+      performanceReadCut,
       accountConnections: accountConnections || [],
       unconnectableAdPlatforms: AD_PLATFORMS_WITHOUT_CONNECTIONS,
       organicBaselines,
@@ -1856,4 +2137,55 @@ export async function adCampaignLaunchCapability(input: {
     marketingCampaignId: typeof di.marketingCampaignId === "string" ? di.marketingCampaignId : undefined,
   })
   return r.success && r.campaignId ? { ok: true, campaignId: r.campaignId, locations: locations.length, lifetimeBudget } : { ok: false, reason: r.error ?? "createAdCampaign refused" }
+}
+
+// ─── THE KPI TILES — the summary above, WORDED (wave 159 round QZ, lane R4) ───────────────────────────────────────────
+// Pure: no read, no write, no provider. The Ads workspace (app/dashboard/campaigns/ads) used to compute these a second
+// time in the client from the same rows, and printed "Avg CTR 0.00%" and "CPL $0.00" for a brokerage with no campaigns —
+// a ratio with nothing under it read as a measured result. "Nobody checked" never renders as fine (CLAUDE.md §4): with no
+// ad results every tile says "—", and a ratio whose base is zero (click-through with no impressions, cost per lead with
+// no leads) is "—", never 0. The page words them here and hands the tiles down; the client only prints them.
+
+export type AdsKpiKey = "spend" | "impressions" | "clicks" | "ctr" | "leads" | "cpl"
+
+export interface AdsKpiTile {
+  key: AdsKpiKey
+  label: string
+  /** What the tile prints: a measured value, or ADS_KPI_NOT_MEASURED. */
+  value: string
+  /** false when there is nothing to measure — the tile prints "—", not a zero. */
+  measured: boolean
+}
+
+/** The one spelling of "not measured" on these tiles. */
+export const ADS_KPI_NOT_MEASURED = "—"
+
+/**
+ * The tiles, in order. `resultRows` is how many readings the summary was computed from — one per campaign, its newest
+ * (AdsWorkspaceData.performance) — and zero means no ad has produced a result yet, so nothing on the row is a measurement.
+ * When there ARE readings but every one is stale (summary.campaignsCounted 0 — lane YE, OI-P10-7), the totals hold nothing
+ * current: every tile is "—" and the note says why, while each campaign below still shows its own last figures.
+ */
+export function presentAdsKpis(summary: AdsWorkspaceData["performanceSummary"] | null | undefined, resultRows: number): { tiles: AdsKpiTile[]; note: string | null } {
+  const s = summary ?? null
+  const allStale = !!s && resultRows > 0 && s.campaignsCounted === 0
+  const any = !!s && resultRows > 0 && !allStale
+  const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const count = (n: number) => Math.round(n).toLocaleString("en-US")
+  const tile = (key: AdsKpiKey, label: string, measured: boolean, value: () => string): AdsKpiTile =>
+    ({ key, label, measured, value: measured ? value() : ADS_KPI_NOT_MEASURED })
+  const tiles: AdsKpiTile[] = [
+    tile("spend", "Total spend", any, () => usd(s!.totalSpend)),
+    tile("impressions", "Impressions", any, () => count(s!.totalImpressions)),
+    tile("clicks", "Clicks", any, () => count(s!.totalClicks)),
+    tile("ctr", "Click-through rate", any && s!.totalImpressions > 0, () => `${s!.avgCtr.toFixed(2)}%`),
+    tile("leads", "Leads", any, () => count(s!.totalLeads)),
+    tile("cpl", "Cost per lead", any && s!.totalLeads > 0, () => usd(s!.avgCpl)),
+  ]
+  return {
+    tiles,
+    note: any ? null
+      : allStale ? `No campaign has updated in the last ${AD_READING_STALE_AFTER_MS / 3_600_000} hours, so these totals count none of them — each campaign below shows its own last figures.`
+      : "No ad results yet — these fill in once a campaign runs.",
+  }
 }

@@ -60,7 +60,7 @@ const F = {
   oversightPg: "app/dashboard/superadmin/subscriptions/page.tsx",
   tierSurvivor:"app/actions/superadmin/brokerage-management.ts",
   tierSurfUI:  "app/dashboard/superadmin/brokerages/[id]/brokerage-actions.tsx",
-  capGate:     "lib/platform/require-capability.ts",
+  capGate:     "lib/auth/platform-guard.ts",
 } as const
 
 // ── comment stripping ────────────────────────────────────────────────────────

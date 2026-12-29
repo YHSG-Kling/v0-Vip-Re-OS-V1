@@ -9,7 +9,8 @@ import { KernelEvent } from "@/lib/kernel/events"
 import { markOpenHouseCompleted } from "@/app/actions/seller-listing/execution-engine"
 import { ingestOpenHouseAttendeeSignalAction } from "@/app/actions/lead-signal-ingest"
 import { interestLevelToSignalScale } from "@/lib/lead-intelligence/interest-level"
-import { requireCallerWithAgent as requireCaller } from "@/lib/auth/require-caller"
+import { requireCallerWithAgent as requireCaller, requireStaffCallerWithAgent } from "@/lib/auth/require-caller"
+import { siteBrandColor } from "@/lib/platform/product-brand"
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
 
@@ -237,7 +238,7 @@ export async function inviteFarmContacts(params: {
 
   // THE TENANT IS THE EVENT'S, RESOLVED THROUGH THE RECORD — same rule as the
   // invitation rows above (and the worked rationale at
-  // app/actions/open-house.ts:481-498). A tracking row is filed against
+  // app/actions/open-house.ts:482-499). A tracking row is filed against
   // `event_id`, so it belongs to whichever brokerage owns that open house.
   // `evOwn.event.brokerage_id` is the event row's own value, read by
   // verifyEventOwnership() and already proven equal to auth.brokerageId by its
@@ -611,7 +612,7 @@ export async function createOpenHouseEvent(params: {
   description?: string
   maxAttendees?: number
 }) {
-  const auth = await requireCaller()
+  const auth = await requireStaffCallerWithAgent()
   if (!auth.ok) return { success: false, error: auth.error }
 
   const own = await verifyListingOwnership(params.listingId, auth.brokerageId)
@@ -772,7 +773,7 @@ export async function checkInAttendee(params: {
         // An open-house visitor tours a for-sale listing — a buyer-side contact unless they SAID otherwise (ruling 12).
         contact_type: intent ?? "buyer",
         ...(params.situation?.timeline ? { timeline: params.situation.timeline } : {}),
-        preferred_channel: safePhone ? "phone" : "email",
+        // preferred_channel: not written — the check-in asks no channel; a phone on file is not a preference (stated only; Dec 23 review C, P2-3)
         isa_reengage_allowed: false,
         welcomeOrigin: origin,
         consents: c15.grants,
@@ -1209,18 +1210,31 @@ export async function generateOpenHouseAISummary(params: { eventId: string }) {
  */
 export async function getOpenHouseEventPublic(eventId: string): Promise<{
   eventId: string
+  /** The event's calendar date, `YYYY-MM-DD` — machine-readable (the kiosk's `<time dateTime>`); never formatted in a browser. */
   eventDate: string
-  startTime: string | null
-  endTime: string | null
-  listing: { address: string; city: string | null; state: string | null } | null
+  /** WAVE 159 ROUND QZ (lane SE): the date and times as a US visitor reads them, formatted HERE, once, by the one formatter
+   *  (lib/format/dates.ts) in the event's own zone — the kiosk formatted `eventDate` in the tablet's browser, which printed the
+   *  day before in a US zone (and a hydration mismatch), and printed its times 24-hour. */
+  dateLabel: string
+  timeLabel: string | null
+  /** The event is over (its date and end time have passed on its own zone's clock) — the kiosk stops taking sign-ins and offers
+   *  a private showing instead. A `scheduled` row whose date has passed is a real state (nobody marked it completed). */
+  ended: boolean
+  /** Where a visitor asks for a private showing of this home: the listing's PUBLIC page and its showing request (the existing
+   *  lead path, app/listings/[listingId]/public-showing-form.tsx) — only while that listing is publicly visible, so this names
+   *  no listing the public site would not already show. Null otherwise. */
+  privateShowingHref: string | null
+  listing: { address: string; city: string | null; state: string | null; facts?: { price: number | null; beds: number | null; baths: number | null; sqft: number | null } | null } | null
   brokerageName: string | null
   branding: { appName: string | null; logoUrl: string | null; primaryColor: string | null } | null
-  agent: { displayName: string | null; photoUrl: string | null } | null
+  agent: { displayName: string | null; photoUrl: string | null; phone?: string | null; phoneIsOffice?: boolean } | null
   /** wave 147 (lane 147Z): a broker open's sign-ins are cooperating agents — the kiosk asks no consumer consent of them
    *  (app/api/open-house/attend/route.ts records the visit and creates no consumer contact). */
   brokerOpen: boolean
 } | null> {
   if (!isValidUUID(eventId)) return null
+  // Loaded here, not at the top: an import there would move every line below it, and other files' tombstones name lines of this one.
+  const [{ eventHasEnded, formatCalendarDateLong, formatTimeRange12 }, { isListingPubliclyVisible }] = await Promise.all([import("@/lib/format/dates"), import("@/lib/listings/listing-status-sync")])
 
   const serviceClient = createServiceClient()
 
@@ -1229,7 +1243,7 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
   const { data: event, error: eventErr } = await serviceClient
     .from("open_house_events")
     .select(
-      "id, event_date, start_time, end_time, status, brokerage_id, agent_id, event_type, listings:listing_id (address, city, state, brokerages:brokerage_id (name))"
+      "id, event_date, start_time, end_time, timezone, status, brokerage_id, agent_id, event_type, listings:listing_id (id, address, city, state, status, deleted_at, list_price, bedrooms, bathrooms, sqft, brokerages:brokerage_id (name, primary_color, phone))"
     )
     .eq("id", eventId)
     .in("status", ["scheduled", "marketing", "active"])
@@ -1238,34 +1252,46 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
   if (eventErr || !event) return null
 
   const listingRow = (event.listings ?? null) as unknown as
-    | { address: string | null; city: string | null; state: string | null; brokerages?: { name: string | null } | null }
+    | { id?: string | null; address: string | null; city: string | null; state: string | null; status?: string | null; deleted_at?: string | null; list_price?: number | null; bedrooms?: number | null; bathrooms?: number | null; sqft?: number | null; brokerages?: { name: string | null; primary_color?: string | null; phone?: string | null } | null }
     | null
+  const eventRow = event as unknown as { event_date: string; start_time: string | null; end_time: string | null; timezone?: string | null }
+  // The one row predicate (lib/listings/listing-status-sync.ts isListingPubliclyVisible): a public status AND not archived.
+  const showingHref = listingRow?.id && isListingPubliclyVisible(listingRow) ? `/listings/${encodeURIComponent(String(listingRow.id))}#schedule` : null
 
-  // Agent display identity: agents.id -> agents.user_id -> users. Name and photo
-  // only; the ids and the email stay on the server.
-  let agent: { displayName: string | null; photoUrl: string | null } | null = null
+  // Agent display identity: agents.id -> agents.user_id -> users. Name, photo and the
+  // phone the public listing and agent pages already print; the ids and the email stay on the server.
+  let agent: { displayName: string | null; photoUrl: string | null; phone: string | null; phoneIsOffice: boolean } | null = null
   if (event.agent_id) {
     const { data: agentRow } = await serviceClient
       .from("agents")
-      .select("user_id, photo_url")
+      .select("user_id, photo_url, phone_office, phone_mobile")
       .eq("id", event.agent_id)
       .maybeSingle()
 
     if (agentRow?.user_id) {
       const { data: userRow } = await serviceClient
         .from("users")
-        .select("first_name, last_name")
+        .select("first_name, last_name, phone")
         .eq("id", agentRow.user_id)
         .maybeSingle()
 
       const displayName =
         [userRow?.first_name, userRow?.last_name].filter(Boolean).join(" ") || null
-      agent = { displayName, photoUrl: agentRow.photo_url ?? null }
+      // The one order (brand cascade, the listing page): the agent's office line, mobile, seat phone; else the brokerage's, said as such.
+      const own = [agentRow.phone_office, agentRow.phone_mobile, userRow?.phone].map((p) => String(p ?? "").trim()).find(Boolean) ?? null
+      const office = own ? null : String(listingRow?.brokerages?.phone ?? "").trim() || null
+      agent = { displayName, photoUrl: agentRow.photo_url ?? null, phone: own ?? office, phoneIsOffice: !!office }
     }
   }
 
   // Brokerage branding, scoped to THIS event's brokerage — never "the first
   // settings row in the table".
+  // THE BROKERAGE'S OWN COLOR FIRST (wave 159 round QZ, lane XF): the kiosk read only global_settings.primary_color, so a
+  // brokerage that set its color where every other public page reads it (brokerages.primary_color — the listing page's
+  // --tenant, the agent page's brand) got the kiosk's fixed blue beside its teal listing page. The order is the brand
+  // cascade's (lib/branding/resolve-brand-context.ts: brokerage over global_settings), by the public site's #rrggbb rule.
+  const brokerageColorRead = siteBrandColor(listingRow?.brokerages?.primary_color)
+  const brokerageColor = brokerageColorRead.isSet ? brokerageColorRead.color : null
   let branding: { appName: string | null; logoUrl: string | null; primaryColor: string | null } | null = null
   if (event.brokerage_id) {
     const { data: settings } = await serviceClient
@@ -1278,18 +1304,25 @@ export async function getOpenHouseEventPublic(eventId: string): Promise<{
       branding = {
         appName: settings.app_name ?? null,
         logoUrl: settings.app_logo_url ?? null,
-        primaryColor: settings.primary_color ?? null,
+        primaryColor: brokerageColor ?? settings.primary_color ?? null,
       }
     }
   }
+  if (!branding && brokerageColor) branding = { appName: null, logoUrl: null, primaryColor: brokerageColor }
 
   return {
     eventId: event.id,
     eventDate: event.event_date,
-    startTime: event.start_time ?? null,
-    endTime: event.end_time ?? null,
+    dateLabel: formatCalendarDateLong(eventRow.event_date),
+    timeLabel: formatTimeRange12(eventRow.start_time, eventRow.end_time, { timeZone: eventRow.timezone ?? null, dateOnly: eventRow.event_date }),
+    ended: eventHasEnded({ date: eventRow.event_date, endTime: eventRow.end_time, timeZone: eventRow.timezone ?? null }),
+    privateShowingHref: showingHref,
     listing: listingRow?.address
-      ? { address: listingRow.address, city: listingRow.city ?? null, state: listingRow.state ?? null }
+      ? {
+          address: listingRow.address, city: listingRow.city ?? null, state: listingRow.state ?? null,
+          // The home's facts, only for a home the public site already shows (the showing link's own rule).
+          facts: showingHref ? { price: listingRow.list_price ?? null, beds: listingRow.bedrooms ?? null, baths: listingRow.bathrooms ?? null, sqft: listingRow.sqft ?? null } : null,
+        }
       : null,
     brokerageName: listingRow?.brokerages?.name ?? null,
     branding,

@@ -1,5 +1,5 @@
 /**
- * lib/forms/platform-form-packets.ts — THE PLATFORM-PROVIDED FORM CATALOGUE (a source brokerages add FROM — never an owner of
+ * lib/forms/platform-form-packets.ts — THE PLATFORM-PROVIDED FORM CATALOG (a source brokerages add FROM — never an owner of
  * what agents fill).
  *
  * WAVE 144 (lane 144C) — OWNERSHIP CONVERGED. Owner ruling 3, verbatim essentials: "Form packets are NOT platform-owned. The
@@ -8,9 +8,9 @@
  * platform OWNER that handed packets straight to every tenant's agents (a `platform/{id}/…` path the wizard filled directly).
  * That door is closed:
  *   · the registry (m807 `platform_form_packets`) and its license / approval record are KEPT, unchanged, as a clearly labelled
- *     CATALOGUE of genuinely platform-provided packets — no m807 row is dropped or rewritten;
+ *     CATALOG of genuinely platform-provided packets — no m807 row is dropped or rewritten;
  *   · an agent never sees or fills a `platform/…` path any more (lib/forms/form-path-scope.ts refuses it for a tenant actor);
- *   · a BROKERAGE (or a team lead, for their team) ADDS a catalogue packet to its OWN library — addPlatformPacketToLibrary below
+ *   · a BROKERAGE (or a team lead, for their team) ADDS a catalog packet to its OWN library — addPlatformPacketToLibrary below
  *     copies the master into the tenant's own folder and writes a `brokerage_form_library` row carrying
  *     `source_platform_packet_id` and the license it came under — and its agents see it there, through their memberships, like
  *     any packet the brokerage uploaded itself (lib/forms/tenant-form-packets.ts).
@@ -19,7 +19,7 @@
  * guards the COPY (only a master usable right now is added to a library), not a tenant fill. The survivor for "may this agent fill
  * this packet" is lib/forms/tenant-form-packets.ts:usableTenantPacketPaths.
  *
- * THE CATALOGUE RULES (each is a CHECK in m807 AND a test in scripts/closing-compliance-guard.ts section F)
+ * THE CATALOG RULES (each is a CHECK in m807 AND a test in scripts/closing-compliance-guard.ts section F)
  *   · A packet is offered to a brokerage ONLY when status = 'approved' by a named platform human, with a recorded LICENSE basis,
  *     a license not past its expiry, and at least one fillable form field. A scanned (field-less) PDF cannot be approved.
  *   · The blank master is previewed only through a short-lived signed URL, never a public URL.
@@ -37,14 +37,14 @@ import { FORM_PACKET_BUCKET, FORM_PACKET_TYPES, registerCopiedPacket, type FormP
 
 type Svc = SupabaseClient<any, any, any>
 
-/** The ONE bucket forms live in. Catalogue masters are a prefix of it, not a new bucket. */
-// ONE spelling of the bucket (§6, wave 145 lane 145A): the catalogue lives in the tenant bucket under platform/, so its constant IS
+/** The ONE bucket forms live in. Catalog masters are a prefix of it, not a new bucket. */
+// ONE spelling of the bucket (§6, wave 145 lane 145A): the catalog lives in the tenant bucket under platform/, so its constant IS
 // the tenant constant (lib/forms/tenant-form-packets.ts FORM_PACKET_BUCKET) — kept as an export for its importers, never a 2nd literal.
 export const PLATFORM_PACKET_BUCKET = FORM_PACKET_BUCKET
 export const PLATFORM_PACKET_ROOT = "platform"
 /** Largest PDF a packet may be. */
 export const PLATFORM_PACKET_MAX_BYTES = 25 * 1024 * 1024
-/** How long a brokerage admin's preview link for a catalogue master lives. */
+/** How long a brokerage admin's preview link for a catalog master lives. */
 export const PLATFORM_PACKET_PREVIEW_TTL_SECONDS = 15 * 60
 
 /** THE SAME vocabulary as brokerage_form_library.packet_type — imported, never restated (one vocabulary for "what kind of packet"). */
@@ -103,7 +103,7 @@ export interface PacketQuestion {
 }
 
 /**
- * PURE. May this catalogue packet be offered to a brokerage for THIS question (or added to its library), right now?
+ * PURE. May this catalog packet be offered to a brokerage for THIS question (or added to its library), right now?
  * Unapproved, retired, out of license, or not fillable → never. A packet pinned to a state is offered only
  * for that state; an unknown deal state sees only the state-neutral packets (never "all states").
  */
@@ -122,7 +122,7 @@ function packetUsable(row: Pick<PlatformPacketRow, "status" | "state" | "packet_
 
 const todayIso = (now: Date = new Date()) => now.toISOString().slice(0, 10)
 
-// ── THE CATALOGUE READ (a brokerage admin choosing what to add to their OWN library) ───────────────────────────────────────────
+// ── THE CATALOG READ (a brokerage admin choosing what to add to their OWN library) ───────────────────────────────────────────
 
 export interface PlatformPacketView {
   packetId: string
@@ -139,7 +139,7 @@ export interface PlatformPacketView {
 }
 
 /**
- * The approved, in-license catalogue packets offered to a TENANT for this question — read by the tenant's library page (what a
+ * The approved, in-license catalog packets offered to a TENANT for this question — read by the tenant's library page (what a
  * brokerage admin may add to its own library), never by an agent's wizard. A refused read is an error, never "no packets".
  */
 export async function listPlatformPacketsForTenant(
@@ -177,7 +177,7 @@ export async function usablePlatformPaths(svc: Svc, paths: string[], now: Date =
 }
 
 /**
- * ADD a catalogue packet to a brokerage's (or one team's) OWN library: the master is COPIED into the owner's folder and registered
+ * ADD a catalog packet to a brokerage's (or one team's) OWN library: the master is COPIED into the owner's folder and registered
  * in brokerage_form_library with `source_platform_packet_id` and the license it was approved under. From then on it is the
  * brokerage's packet — offered to its agents through their memberships, retired by the brokerage, not by the platform.
  * Refused, by name: a packet that is not usable right now (draft, retired, out of license, not fillable), an actor without the
@@ -188,21 +188,21 @@ export async function addPlatformPacketToLibrary(
   actor: PacketActor,
   input: { packetId: string; teamId?: string | null; state?: string | null; now?: Date },
 ): Promise<{ ok: true; packet: TenantPacketRow; existing: boolean } | { ok: false; error: string }> {
-  if (!parsePlatformPacketPath(`${PLATFORM_PACKET_ROOT}/${input.packetId}/x.pdf`)) return { ok: false, error: "That is not a catalogue packet id." }
+  if (!parsePlatformPacketPath(`${PLATFORM_PACKET_ROOT}/${input.packetId}/x.pdf`)) return { ok: false, error: "That is not a catalog packet id." }
   const { data: row, error } = await svc.from("platform_form_packets").select(PACKET_COLUMNS).eq("id", input.packetId).maybeSingle()
-  if (error) return { ok: false, error: `The catalogue packet could not be read: ${error.message}` }
-  if (!row) return { ok: false, error: "No such catalogue packet." }
+  if (error) return { ok: false, error: `The catalog packet could not be read: ${error.message}` }
+  if (!row) return { ok: false, error: "No such catalog packet." }
   const packet = row as PlatformPacketRow
   // ONLY A MASTER USABLE RIGHT NOW IS COPIED — the registry's own admission (exactly the registered object; approved, in license,
   // fillable), the same rule that once admitted a tenant fill and now admits the copy.
   const gate = await usablePlatformPaths(svc, [packet.storage_path], input.now)
   if (!gate.ok) return { ok: false, error: gate.error }
   if (!gate.usable.has(packet.storage_path)) {
-    return { ok: false, error: `That catalogue packet cannot be added: ${packetUsable({ ...packet, state: null }, { today: todayIso(input.now) }).reason ?? "it is not usable right now"}.` }
+    return { ok: false, error: `That catalog packet cannot be added: ${packetUsable({ ...packet, state: null }, { today: todayIso(input.now) }).reason ?? "it is not usable right now"}.` }
   }
   const state = (packet.state ?? input.state ?? "").trim().toUpperCase()
-  if (!state) return { ok: false, error: "This catalogue packet is state-neutral — choose the state your brokerage will use it for." }
-  if (packet.state && input.state && input.state.trim().toUpperCase() !== packet.state) return { ok: false, error: `This catalogue packet is for ${packet.state}.` }
+  if (!state) return { ok: false, error: "This catalog packet is state-neutral — choose the state your brokerage will use it for." }
+  if (packet.state && input.state && input.state.trim().toUpperCase() !== packet.state) return { ok: false, error: `This catalog packet is for ${packet.state}.` }
   return registerCopiedPacket(svc, actor, {
     teamId: input.teamId || null, sourcePlatformPacketId: packet.id, sourcePath: packet.storage_path, fileName: packet.file_name,
     name: packet.name, state, packetType: packet.packet_type, formCode: packet.form_code, description: packet.description,

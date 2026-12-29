@@ -185,27 +185,29 @@ function branchBody(openMarker: string): string {
   return src.slice(braceStart)
 }
 
-const vendorBranch = branchBody('if (cardSubjectType === "vendor")')
-const agentBranch = branchBody('if (cardSubjectType === "agent")')
-const sphereUnknownBranch = branchBody('if (cardSubjectType === "sphere" || cardSubjectType === "unknown")')
-
-check("found the vendor branch to scan (positive control — an empty branch would falsely pass)", vendorBranch.length > 40)
-check("found the agent branch to scan (positive control)", agentBranch.length > 40)
-check("found the sphere/unknown branch to scan (positive control)", sphereUnknownBranch.length > 40)
-
-check("the VENDOR branch never calls captureContact", !vendorBranch.includes("captureContact("))
-check("the AGENT branch never calls captureContact", !agentBranch.includes("captureContact("))
-check("the SPHERE/UNKNOWN branch never calls captureContact", !sphereUnknownBranch.includes("captureContact("))
-check("the VENDOR branch returns before falling through", vendorBranch.includes("return {"))
-check("the AGENT branch returns before falling through", agentBranch.includes("return {"))
-check("the SPHERE/UNKNOWN branch returns before falling through", sphereUnknownBranch.includes("return {"))
+// MOVED PIN (wave 159 Dec 22, lane SP; owner, verbatim: "There are many partners including when a busienss card is scanned";
+// "a partner can become a vendor and part of the vendor marketplace and a user of the platform"). OLD RULE: three branches
+// (vendor → vendors row, agent → recruits row, sphere/unknown → nothing) each returned before the one captureContact. NEW RULE:
+// ONE branch — every card that is not an existing contact files a PARTNER and returns before the one captureContact; only a card
+// THE identity verdict matches to an existing contact reaches it (a merge — no duplicate, no downgrade).
+const partnerBranch = branchBody("if (!isExistingContact)")
+check("found the partner branch to scan (positive control — an empty branch would falsely pass)", partnerBranch.length > 40)
+check("the PARTNER branch never calls captureContact", !partnerBranch.includes("captureContact("))
+check("the PARTNER branch returns before falling through", partnerBranch.includes("return {"))
+check("the PARTNER branch files the partner through the one partner store (fileRelationshipPartner)", /fileRelationshipPartner\(supabase, \{/.test(partnerBranch))
+check("only an EXISTING contact reaches captureContact: the verdict that gates the branch is THE identity verdict `match`",
+  /const isExistingContact = contactIdentity\.verdict === "match"/.test(src) && src.indexOf("if (!isExistingContact)") < src.search(/\bcaptureContact\s*\(/))
+const vendorInsert = /\.from\("vendors"\)\.insert\(/
+check("no scan creates a vendors row (the OLD vendor branch) — becoming a vendor is a later promotion of the partner", !vendorInsert.test(src))
+check("REGRESSION CONTROL — the finder sees the retired vendor insert in a specimen of the OLD branch",
+  vendorInsert.test('const { data: vendor, error: vendorError } = await supabase.from("vendors").insert({'))
 
 // potential_contact must still be REACHABLE (not accidentally deleted) — the positive
 // control for the contact_type distinction the ruling permits.
 // RE-ASSERTED (wave 149, lane 149A — owner ruling 3, m935): this pinned the WAYPOINT `contact_type: … ? "prospect"`. 'prospect'
 // is a PLATFORM person, never a tenant contact type, and a card states no intent. The RULE: a potential_contact card still
 // reaches the surviving captureContact call (the class is kept on the scan row + its signal), and no contact is typed 'prospect'.
-check("potential_contact still reaches the surviving captureContact call, and no card writes contact_type 'prospect' (owner ruling 3)",
+check("the surviving captureContact call is still reachable (lane SP: by a card that IS an existing contact), and no card writes contact_type 'prospect' (owner ruling 3)",
   /captureContact\(/.test(src) && !/contact_type:\s*[^,\n]*["']prospect["']/.test(src)
   && /business_card_potential_contact_candidate/.test(readFileSync(join(process.cwd(), "lib/kernel/signal-registry.ts"), "utf8")))
 check("POSITIVE CONTROL — the 'prospect' finder sees the retired shape",

@@ -530,6 +530,9 @@ function fakeClient(script: TableScript, authUser: { id: string } | null = { id:
       is: (...a: any[]) => { calls.push({ table, op: "is", args: a }); return builder },
       not: (...a: any[]) => builder,
       order: (..._a: any[]) => builder,
+      // Wave 159 round Z (ZRB A8): the roster reads are paged (lib/kernel/resolve-user-team.ts readRosterPages, `.range`).
+      // This scripted client ignores filters, so a page is the table's script — fewer than a page's rows ends the read.
+      range: (..._a: any[]) => builder,
       limit: (..._a: any[]) => builder,
       update: (..._a: any[]) => builder,
       maybeSingle: async () => ({ data: (res.data ?? [])[0] ?? null, error: res.error ?? null }),
@@ -578,12 +581,18 @@ console.log("\n[…and on a MULTI-TEAM tenant it is NOT the whole brokerage]")
     from: (t: string) => {
       const rows =
         t === "teams" ? (teamsCall++ === 0 ? [{ id: TEAM_A }] : [{ id: TEAM_A }, { id: TEAM_B }])
-        : t === "agents" ? [{ id: "agent-in-team-a" }]
-        : t === "team_members" ? [{ agent_id: "agent-also-in-team-a" }]
+        // Wave 159, round Z (lane ZA2, team transfer): the roster is now the PRECEDENCE rule over ONE tenant read of the four
+        // sources (lib/kernel/resolve-user-team.ts resolveTenantAgentTeams), so each row carries the columns that rule reads.
+        // This scripted client ignores filters — these rows ARE the tenant's agents, roster rows and user records.
+        : t === "agents" ? [{ id: "agent-in-team-a", user_id: "u-a1", team_id: TEAM_A }, { id: "agent-also-in-team-a", user_id: "u-a2", team_id: null },
+            { id: "agent-moved-to-b", user_id: "u-moved", team_id: TEAM_B }]
+        : t === "team_members" ? [{ agent_id: "agent-also-in-team-a", team_id: TEAM_A, is_active: true, effective_from: "2025-01-01", effective_to: null },
+            { agent_id: "agent-moved-to-b", team_id: TEAM_A, is_active: true, effective_from: "2025-01-01", effective_to: null }]
+        : t === "users" ? [{ id: "u-moved", team_id: TEAM_B }]
         : []
       const b: any = {
         select: () => b, eq: () => b, in: () => b, is: () => b, not: () => b,
-        order: () => b, limit: () => b, update: () => b,
+        order: () => b, range: () => b, limit: () => b, update: () => b,
         maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
         then: (r: any, j: any) => Promise.resolve({ data: rows, error: null }).then(r, j),
       }
@@ -597,9 +606,13 @@ console.log("\n[…and on a MULTI-TEAM tenant it is NOT the whole brokerage]")
     res.allowed === true && res.scope.kind === "team", JSON.stringify(res))
   if (res.allowed && res.scope.kind === "team") {
     check("it names the actor's team only", res.scope.teamIds.join(",") === TEAM_A)
-    check("its agent roster is the UNION of agents.team_id and team_members",
+    // Wave 159, round Z (lane ZA2): was "the UNION of agents.team_id and team_members" — the union is what kept a transferred
+    // agent on the OLD team through a stale active roster row. Both inclusions are still asserted; the stale row now is not.
+    check("its agent roster is the PRECEDENCE rule's answer — an agent on team A by agents.team_id AND one on team A only by an active roster row are both in",
       res.scope.agentIds.includes("agent-in-team-a") && res.scope.agentIds.includes("agent-also-in-team-a"),
       res.scope.agentIds.join(","))
+    check("…and an agent whose own user record moved them to team B is OUT, though their old roster row on team A is still active (users.team_id outranks it — public.resolve_team_id's order)",
+      !res.scope.agentIds.includes("agent-moved-to-b"), res.scope.agentIds.join(","))
 
     // The filter that carries it.
     const q = fakeClient({})

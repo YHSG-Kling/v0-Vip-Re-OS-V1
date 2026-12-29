@@ -29,7 +29,7 @@ Conventions. **Owner action** = what you do. **Verify** = how you know. A verifi
 - **Verify:** `vercel env ls production | grep -E 'DEMO_MODE|DEMO_PASSWORD|INBOUND_SKIP_SIG_VERIFY|ALLOW_PROD_MAINTENANCE_ROUTES'` prints nothing.
 
 ### 1.6 Sender identity
-- **Owner action:** Set `SENDGRID_FROM_EMAIL`, `OUTBOUND_EMAIL_FROM` and `NEWSLETTER_FROM_DOMAIN` to an address/domain you have **authenticated in SendGrid** (Settings → Sender Authentication). Two of them ship with literal fallbacks (`noreply@vipre.io`, `platform.com`) that are not yours to send from.
+- **Owner action:** Set `SENDGRID_FROM_EMAIL`, `OUTBOUND_EMAIL_FROM` and `NEWSLETTER_FROM_DOMAIN` to an address/domain you have **authenticated in SendGrid** (Settings → Sender Authentication). None of the three falls back to a stand-in sender any more (the `noreply@vipre.io` and `platform.com` literals were removed in wave 153): an unset or placeholder value is refused by name and that path sends nothing (`lib/email/orchestrate-email-preset-send.ts`, `app/actions/ai-newsletter.ts`, `app/api/cron/publish-newsletters/route.ts`, `lib/providers/messaging/index.ts`), so a missing value shows up as refused sends.
 - **Verify:** SendGrid shows the domain as authenticated; send one test message to a seed inbox and read the SPF/DKIM/DMARC results in the headers.
 
 ### 1.7 Domain, certificate and response headers

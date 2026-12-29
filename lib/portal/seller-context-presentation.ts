@@ -18,7 +18,8 @@
 
 // signal-mapping is a PURE leaf (no kernel, no Supabase, no server-only) — safe here.
 import { isPositiveShowingInterest, isNegativeShowingInterest } from "@/lib/behavior-learning/signal-mapping"
-import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
+// transaction-status is a PURE leaf (no imports at all) — the one in-escrow rule (wave 159 round QZ, lane XB).
+import { isInEscrow } from "@/lib/transactions/transaction-status"
 
 export interface ListingData {
   id: string
@@ -34,9 +35,16 @@ export interface ListingData {
   listing_status: string | null
   listing_date: string | null
   go_live_date: string | null
-  /** Computed DOM (days on market) — derived from go_live_date when this
-   *  row is hydrated. Materialized here so consumers can read it directly
-   *  without re-computing. NULL when go_live_date is unset. */
+  /** The MLS live-date evidence (lib/listings/compute-dom.ts MlsLiveDateColumns) — readSellerListing selects all five so a
+   *  feed-verified listing can say "Live on the MLS" (wave 159 QZ, lane FP2 — review C). Optional: other hydrators omit them. */
+  mls_live_date_actual?: string | null
+  go_live_confirmed_at?: string | null
+  go_live_confirmed_source?: string | null
+  mls_live_date_basis?: string | null
+  mls_live_timezone?: string | null
+  /** Computed DOM (days on market) — computeDaysOnMarketForListing: from the verified MLS live date, else the planned
+   *  go_live_date. Materialized here so consumers can read it directly
+   *  without re-computing. NULL when neither date is set. */
   dom: number | null
   bedrooms: number | null
   bathrooms: number | null
@@ -99,15 +107,52 @@ export interface SellerContext {
   contactName: string
   listing: ListingData | null
   metrics: ListingMetrics | null
+  /** True when the listing_metrics read was REFUSED — `metrics` is then null because nobody could read it, which is not
+   *  "no rollup row" (wave 159 round QZ, lane FQ3: the status card printed 0 views either way). Absent = not refused. */
+  metricsUnavailable?: boolean
   transactionId: string | null
+  /** The status of the seller's OWN deal on this listing (transactions.status), read through the kernel's deal gate —
+   *  null when there is no deal (wave 159 round QZ, lane XB). */
+  dealStatus?: string | null
+  /** True when that deal read was REFUSED: whether an offer was accepted is then unknown, and the page says so rather than
+   *  presenting the listing's own status as the whole story. Absent = not refused. */
+  dealUnavailable?: boolean
+  /** The words for a stage under contract, by the one rule (lib/transactions/contingency-deadlines.ts underContractLabel), judged
+   *  on the server from the seller's own deal (wave 159 round QZ, lane YI). Absent / null: the stage's own label. */
+  contractStageLabel?: string | null
   agentId: string | null
 }
 
 // ─── LISTING STATUS HELPERS ───────────────────────────────────────────────────
 
+/**
+ * PURE (wave 159 round QZ, lane XB) — the stage the seller's portal shows, as a LISTING_STATUS_CONFIG key.
+ *
+ * `listings.status` moves only through the listing's own lifecycle machine (lib/kernel/lifecycle.ts → statusForStage). An
+ * accepted offer that becomes a deal through the compliance gate (app/actions/buyer-offer/submit-to-compliance.ts →
+ * lib/transactions/offer-bridge.ts createTransactionFromOffer) moves the TRANSACTION to under contract and leaves the listing
+ * row "active" — the agent's listings board already derives its row from the deal for that reason (lane FQ4,
+ * app/dashboard/listings/page.tsx dealsByListing). Helen's home read "Active · Your Home Is Live · told when an offer
+ * arrives" while the lender and title portals showed the same house under contract with a title item open. So: a deal of the
+ * seller's IN ESCROW (isInEscrow — under_contract, pending, clear_to_close) makes the stage "under_contract"; otherwise the
+ * listing's own status; no listing at all is "pre_listing".
+ */
+export function sellerListingStage(listingStatus: string | null | undefined, dealStatus: string | null | undefined, hasListing = true): string {
+  if (isInEscrow(dealStatus)) return "under_contract"
+  if (!hasListing) return "pre_listing"
+  return (listingStatus ?? "").trim() || "active"
+}
+
+/** PURE — the words for the seller's stage: a stage under contract (`under_contract`, or the listing's own `pending`) reads the
+ *  one rule's label the server judged (contractStageLabel); every other stage its LISTING_STATUS_CONFIG label (wave 159 QZ, YI). */
+export function sellerStageLabel(stage: string, contractStageLabel?: string | null): string {
+  if ((stage === "under_contract" || stage === "pending") && contractStageLabel) return contractStageLabel
+  return (LISTING_STATUS_CONFIG[stage] ?? LISTING_STATUS_CONFIG.active).label
+}
+
 export const LISTING_STATUS_CONFIG: Record<string, { label: string; color: string }> = {
   active: { label: "Active", color: "bg-green-100 text-green-800" },
-  pending: { label: "Pending", color: "bg-amber-100 text-amber-800" },
+  pending: { label: "Under Contract", color: "bg-amber-100 text-amber-800" }, // wave 159 QZ, lane YD (OI-P10-1): the words when no deal's contingencies are read (fail closed); lane YI: sellerStageLabel prints the one rule's words (underContractLabel) when the server judged them
   under_contract: { label: "Under Contract", color: "bg-blue-100 text-blue-800" },
   coming_soon: { label: "Coming Soon", color: "bg-purple-100 text-purple-800" },
   sold: { label: "Sold", color: "bg-slate-100 text-slate-600" },
@@ -151,9 +196,11 @@ export function deriveOverallSentiment(
   return 'neutral'
 }
 
-export function calculateDOM(listingDate: string | null): number {
-  return computeDaysOnMarket(listingDate) ?? 0
-}
+// calculateDOM DELETED (Wave 159 round QZ, orphan doctrine §1.3 — the function already lives elsewhere). It was
+// `computeDaysOnMarket(listingDate) ?? 0`, byte-for-byte the survivor lib/listings/compute-dom.ts:45
+// `computeDaysOnMarketOrZero`. Its last caller, app/components/portal/ListingStatsCard.tsx, now reads
+// app/components/features/portal/portal-facts.ts:116 `listingMarketLine` (over the same compute-dom.ts), which prints NO
+// count when no live date is known instead of a fabricated 0.
 
 // formatPrice DELETED (duplicates round 5, lane 59C) — byte-identical to
 // lib/format/money.ts:148 `usdOrNAOnNullish()`. Survivor: lib/format/money.ts:148.

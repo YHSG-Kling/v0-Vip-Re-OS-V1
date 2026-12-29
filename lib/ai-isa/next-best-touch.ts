@@ -37,6 +37,8 @@ export interface ContactConsentState {
   email?: string | null
   phone?: string | null
   tcpa_consent?: boolean | null
+  /** Wave 159 (159E1): the evidence-backed answer (phoneConsentEvidenceFor) — absent → no text / call permitted (fail closed). */
+  phone_consent_evidence?: { sms?: boolean; voice?: boolean } | null
   email_opt_out?: boolean | null
   sms_opt_out?: boolean | null
   phone_opt_out?: boolean | null
@@ -52,8 +54,8 @@ export function permittedContactChannels(c: ContactConsentState): TouchChannel[]
   const out: TouchChannel[] = []
   if (c.email && !c.email_opt_out) { out.push("email"); out.push("newsletter") }
   const voiceOk = !!c.phone && c.tcpa_consent === true && !c.phone_opt_out
-  if (voiceOk && !c.sms_opt_out) out.push("sms")
-  if (voiceOk && !c.call_stop_flag) { out.push("phone"); out.push("voicedrop") }
+  if (voiceOk && c.phone_consent_evidence?.sms === true && !c.sms_opt_out) out.push("sms")
+  if (voiceOk && c.phone_consent_evidence?.voice === true && !c.call_stop_flag) { out.push("phone"); out.push("voicedrop") }
   if (c.mailing_address && !c.direct_mail_opt_out) out.push("direct_mail")
   return out
 }

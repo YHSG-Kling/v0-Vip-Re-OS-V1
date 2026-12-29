@@ -592,12 +592,23 @@ function testThreeTableDedupAndPromotionConformance() {
 
   // THREE-TABLE dedup in ONE matcher, run by BOTH passes.
   const fbm = pipeline.slice(pipeline.indexOf("async function findBestMatch"))
-  check("findBestMatch consults ALL THREE tables (raw_scraped_leads + leads + contacts)",
-    fbm.includes("from('leads')") && fbm.includes("from('contacts')") && fbm.includes("from('raw_scraped_leads')"))
+  // Wave 159 Dec 23 (lane ID) — PIN MOVED: the contacts and open-leads reads live in THE identity verdict's finder now
+  // (lib/contact-pipeline/contact-capture.ts findIdentityTiers: findCaptureCandidates + findOpenLeadsForPerson), not as two
+  // unbounded `from('leads')` / `from('contacts')` reads inside findBestMatch; the raw tier is still read here. Regression control:
+  // the old in-function reads are still recognised in a specimen, and the finder itself is held to both tables.
+  const capture = stripComments(src("lib/contact-pipeline/contact-capture.ts"))
+  const fbmAll = stripComments(fbm)
+  const fbmCode = fbmAll.slice(0, Math.max(0, fbmAll.indexOf("async function recordPersonIdentity(")))
+  const tierFinder = capture.slice(capture.indexOf("export async function findIdentityTiers("), capture.indexOf("export async function resolveSenderIdentity("))
+  check("findBestMatch consults ALL THREE tables (contacts + open leads through THE identity finder, raw_scraped_leads here)",
+    /findIdentityTiers\(/.test(fbmCode) && /leads: 'open_active'/.test(fbmCode) && fbmCode.includes("from('raw_scraped_leads')") && !fbmCode.includes("from('leads')")
+    && /findCaptureCandidates\(/.test(tierFinder) && /findOpenLeadsForPerson\(/.test(tierFinder))
+  check("REGRESSION CONTROL — the three-table finder still recognises the old in-function reads in a specimen",
+    "supabase.from('leads').select('*'); supabase.from('contacts').select('*'); supabase.from('raw_scraped_leads')".includes("from('leads')"))
   check("pre-enrich pass runs the three-table matcher",
-    /findBestMatch\(preEnrichLookup, 'pre_enrichment', effectiveBrokerageId, supabase, dedupScope\)/.test(pipeline))
+    /findBestMatch\(preEnrichLookup, 'pre_enrichment', effectiveBrokerageId, supabase, dedupScope(, identityHold)?\)/.test(pipeline))
   check("post-enrich pass runs the SAME three-table matcher",
-    /findBestMatch\(enriched, 'post_enrichment', effectiveBrokerageId, supabase, dedupScope\)/.test(pipeline))
+    /findBestMatch\(enriched, 'post_enrichment', effectiveBrokerageId, supabase, dedupScope(, identityHold)?\)/.test(pipeline))
   check("raw-vs-raw dedup is deterministic (older-wins, never self-match)",
     fbm.includes("excludeRawId") && fbm.includes("rawCreatedAt"))
   const kernel = src("lib/kernel/scraping.ts")

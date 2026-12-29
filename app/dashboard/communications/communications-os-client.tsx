@@ -8,7 +8,7 @@ import { ResponsePressurePanel } from "@/app/dashboard/communications/components
 import { SentimentUrgencyPanel } from "@/app/dashboard/communications/components/os/sentiment-urgency-panel"
 import { SequenceExecutionPanel } from "@/app/dashboard/communications/components/os/sequence-execution-panel"
 import { AiReplyCoachPanel } from "@/app/dashboard/communications/components/os/ai-reply-coach-panel"
-
+import type { PanelEmptyState } from "@/app/dashboard/communications/components/os/response-pressure-panel"
 
 import { ConversationActionPanel } from "./components/os/conversation-action-panel"
 import { CommunicationHealthPanel } from "./components/os/communication-health-panel"
@@ -66,8 +66,9 @@ interface PressureItem {
   subject?: string
   preview: string
   waitingHours: number
-  urgency: "critical" | "high" | "medium" | "low"
-  sentiment?: string
+  /** null: the model did not read this message (unavailable or refused) — shown as "Not analyzed", never as "medium". */
+  urgency: "critical" | "high" | "medium" | "low" | null
+  sentiment?: string | null
   contactId: string
   conversationId: string
   /** contacts.lead_temperature, joined server-side — feeds AiReplyCoachPanel's
@@ -79,8 +80,9 @@ interface SentimentItem {
   id: string
   contactName: string
   contactId: string
-  sentiment: "very_positive" | "positive" | "neutral" | "negative" | "very_negative"
-  urgency: "critical" | "high" | "medium" | "low"
+  /** null: not analyzed — the row says so instead of drawing a tone nobody read. */
+  sentiment: "very_positive" | "positive" | "neutral" | "negative" | "very_negative" | "urgent" | null
+  urgency: "critical" | "high" | "medium" | "low" | null
   trend: "improving" | "stable" | "declining"
   lastMessage: string
   requiresAction: boolean
@@ -103,11 +105,15 @@ interface InboxStats {
   totalUnread: number
   emailUnread: number
   smsUnread: number
-  voicemailCount: number
-  urgentCount: number
-  avgResponseTime: number
-  responseTimeTrend: "up" | "down" | "stable"
-  oldestUnreadHours: number
+  /** null: voicemail is not tracked for this inbox — shown as "—", never as a reassuring 0. */
+  voicemailCount: number | null
+  /** Critical messages among those awaiting a reply; null when none of them was read for urgency. */
+  urgentCount: number | null
+  /** Minutes, from the messages ledger (lib/intelligence/conversation-insights.ts averageReplyMinutes); null when no reply was measured in the window. */
+  avgResponseTime: number | null
+  responseTimeTrend: "up" | "down" | "stable" | null
+  /** The awaiting-reply queue the Response Pressure panel draws: its count and its longest wait (null: the read failed). */
+  awaitingReply: { count: number; oldestHours: number | null } | null
   // Social media stats
   socialChannels?: SocialChannelCount[]
   totalSocialUnread?: number
@@ -130,6 +136,8 @@ interface CommunicationsOSClientProps {
    *  messages ledger; null when the read was refused, rendered as unavailable
    *  rather than as zeros). */
   outboundStats?: { total: number; sms: number; email: number; call: number } | null
+  /** What each empty panel says — the cause and the next step, decided by the page from what it read. */
+  emptyStates?: { pressure?: PanelEmptyState; sentiment?: PanelEmptyState; sequences?: PanelEmptyState }
 }
 
 export function CommunicationsOSClient({
@@ -145,6 +153,7 @@ export function CommunicationsOSClient({
   inboxStats,
   connectedSocialAccounts = [],
   outboundStats = null,
+  emptyStates = {},
 }: CommunicationsOSClientProps) {
   const router = useRouter()
   const [selectedConversation, setSelectedConversation] = useState<PressureItem | null>(null)
@@ -304,7 +313,13 @@ export function CommunicationsOSClient({
 
   return (
     <div className="min-h-screen bg-background">
-      <div className="p-6 space-y-6">
+      <div className="p-4 sm:p-6 space-y-6">
+        {/* The page names itself (wave 159 round QZ, lane TF): the body had no heading and the only title was "Communications OS". */}
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold text-foreground">All communications</h1>
+          <p className="text-sm text-muted-foreground">Email, texts and calls in one place: who is waiting on you, how each conversation reads, and the sequences running for your contacts.</p>
+        </div>
+
         {/* Command Strip */}
         <CommunicationsCommandStrip
           onComposeEmail={handleComposeEmail}
@@ -312,7 +327,7 @@ export function CommunicationsOSClient({
           onStartCall={handleStartCall}
           onQuickReply={handleQuickReply}
           unreadCount={grandTotalUnread}
-          urgentCount={inboxStats.urgentCount}
+          urgentCount={inboxStats.urgentCount ?? 0}
         />
 
         {/* Inbox Radar - Now includes social channels */}
@@ -321,10 +336,9 @@ export function CommunicationsOSClient({
           emailUnread={inboxStats.emailUnread}
           smsUnread={inboxStats.smsUnread}
           voicemailCount={inboxStats.voicemailCount}
-          urgentCount={inboxStats.urgentCount}
           avgResponseTime={inboxStats.avgResponseTime}
           responseTimeTrend={inboxStats.responseTimeTrend}
-          oldestUnreadHours={inboxStats.oldestUnreadHours}
+          awaitingReply={inboxStats.awaitingReply}
           socialChannels={inboxStats.socialChannels}
           totalSocialUnread={inboxStats.totalSocialUnread}
         />
@@ -332,7 +346,8 @@ export function CommunicationsOSClient({
         {/* Outbound volume strip — last 30 days, from the messages ledger */}
         {outboundStats && (
           <div className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg border bg-card px-4 py-2 text-sm">
-            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Sent (30d)</span>
+            {/* The ledger count is every message in the window, both directions — so it is labeled "messages", not "sent". */}
+            <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Messages (30d)</span>
             <span><span className="font-semibold">{outboundStats.total}</span> total</span>
             <span className="text-muted-foreground">{outboundStats.email} email</span>
             <span className="text-muted-foreground">{outboundStats.sms} SMS</span>
@@ -348,6 +363,7 @@ export function CommunicationsOSClient({
             onReply={handleReply}
             onGenerateResponse={handleGenerateResponse}
             onMarkRead={handleMarkRead}
+            empty={emptyStates.pressure}
           />
 
           {/* Sentiment & Urgency Panel */}
@@ -355,6 +371,7 @@ export function CommunicationsOSClient({
             items={sentimentItems}
             onViewConversation={handleViewConversation}
             onPrioritize={handlePrioritize}
+            empty={emptyStates.sentiment}
           />
 
           {/* Sequence Execution Panel */}
@@ -365,6 +382,7 @@ export function CommunicationsOSClient({
             onSkipStep={handleSkipStep}
             onRemove={handleRemoveEnrollment}
             onViewSequence={handleViewSequence}
+            empty={emptyStates.sequences}
           />
         </div>
 

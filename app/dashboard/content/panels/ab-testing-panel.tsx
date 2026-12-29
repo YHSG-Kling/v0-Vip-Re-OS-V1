@@ -30,7 +30,7 @@ export function AbTestingPanel({ drafts, onChanged }: { drafts: any[]; onChanged
   }, [])
   useEffect(() => { void loadSaved() }, [loadSaved])
 
-  // analyse / record
+  // analyze / record
   const [testId, setTestId] = useState("")
   const [analysis, setAnalysis] = useState<any>(null)
   const [rateA, setRateA] = useState("")
@@ -196,11 +196,11 @@ export function AbTestingPanel({ drafts, onChanged }: { drafts: any[]; onChanged
 
           <div className="space-y-2">
             <p className="text-xs text-muted-foreground">
-              Analyse derives the winner from tracked performance. Record results if you measured them elsewhere.
+              Analyze derives the winner from tracked performance. Record results if you measured them elsewhere.
             </p>
             <Button variant="outline" onClick={handleAnalyze} disabled={isPending || !testId.trim()}>
               {isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
-              Analyse from tracked performance
+              Analyze from tracked performance
             </Button>
           </div>
 

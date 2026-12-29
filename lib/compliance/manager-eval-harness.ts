@@ -26,9 +26,8 @@
  */
 import { buildListingCreative, type ListingAdKind } from "@/lib/ads/listing-ad-producer"
 import { buildTestimonialMessage } from "@/lib/agents/closing-testimonial-producer"
-import { buildTourFollowUpMessage } from "@/lib/agents/tour-followup-producer"
 import { buildOfferStrategyMessage } from "@/lib/agents/offer-strategy-producer"
-import { buildBuyerWelcomeFallback } from "@/lib/agents/buyer-welcome-producer"
+import { buildBuyerWelcomeFallback, buildTourFollowUpMessage } from "@/lib/agents/buyer-welcome-producer" // wave 159 (159P): the tour follow-up merged there
 import { buildRecruitOutreach } from "@/lib/agents/recruit-outreach-producer"
 import { buildVendorIntro, buildVendorReviewRequest } from "@/lib/agents/vendor-loop-producer"
 import { findSuggestedPriceLeaks } from "@/lib/cma/customer-facing-guard"

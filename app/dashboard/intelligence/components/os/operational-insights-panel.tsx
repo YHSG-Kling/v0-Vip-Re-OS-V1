@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import Link from "next/link"
+import { priorityLabel } from "@/lib/kernel/priority-rank"
 import {
   Activity,
   ArrowRight,
@@ -95,13 +96,14 @@ export function OperationalInsightsPanel({
               key={insight.id}
               className={`rounded-lg border border-l-4 ${getTypeColor(insight.type)} p-3 space-y-2`}
             >
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
                   {getTypeIcon(insight.type)}
                   <span className="font-medium text-sm">{insight.title}</span>
                 </div>
-                <Badge className={`text-xs ${getPriorityColor(insight.priority)}`}>
-                  {insight.priority}
+                {/* The rung in words ("Medium priority"), not the stored token ("medium") — lib/kernel/priority-rank.ts (lane XD). */}
+                <Badge className={`shrink-0 text-xs ${getPriorityColor(insight.priority)}`}>
+                  {priorityLabel(insight.priority) ?? insight.priority}
                 </Badge>
               </div>
 

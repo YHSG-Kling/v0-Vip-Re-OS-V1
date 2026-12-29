@@ -33,7 +33,16 @@ export async function listClientAgreementFeesAction(input: { transactionId: stri
   const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
   const t = txn as Record<string, unknown>
   const staff = TENANT_ADMIN_USER_TYPES.has(String(s.actor.userType ?? "").toLowerCase()) || String(s.actor.userType ?? "").toLowerCase() === "compliance_officer"
-  if (!staff && (!s.actor.agentId || ![t.agent_id, t.buyer_agent_id, t.seller_agent_id].includes(s.actor.agentId))) return { success: false, error: "forbidden" }
+  const onDeal = !!s.actor.agentId && [t.agent_id, t.buyer_agent_id, t.seller_agent_id].includes(s.actor.agentId)
+  if (!staff && !onDeal) return { success: false, error: "forbidden" }
+  // WAVE 159 (lane 159A1, row 53): "tenant staff" is a roster, not a reach — a team lead read another team's deal fees, an office
+  // broker another office's. A seat that is not an agent on the deal is now asked the ONE deal desk (lib/transactions/role-guard.ts
+  // decideDealDesk: office- and team-aware; the compliance officer tenant-wide). Its refusal is relayed in its own words.
+  if (!onDeal) {
+    const { decideDealDesk } = await import("@/lib/transactions/role-guard")
+    const desk = await decideDealDesk({ userId: s.actor.userId, role: String(s.actor.userType ?? "").toLowerCase(), brokerageId: s.actor.brokerageId, transactionId: input.transactionId })
+    if (!desk.allowed) return { success: false, error: desk.reason }
+  }
   const { loadClientAgreementFeesForTransaction, CLIENT_FEE_KINDS, CLIENT_FEE_KIND_LABEL } = await import("@/lib/commission/client-agreement-fees")
   const r = await loadClientAgreementFeesForTransaction(db, s.actor.brokerageId, input.transactionId)
   if (!r.ok) return { success: false, error: r.error }

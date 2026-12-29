@@ -46,15 +46,15 @@ import type { ContactType as CanonicalContactType } from "@/lib/contact-types"
 /**
  * REPOINTED (§1/§6, 2026-09-01) onto the ONE contact_type vocabulary —
  * lib/contact-types.ts CONTACT_TYPES / ContactType, the roster the live
- * contacts_contact_type_check enforces (m593 APPLIED: lead, prospect,
- * lifetime_customer, sphere, vendor, referral_partner, buyer, seller, both,
- * other) — the same alias treatment ContactStatus / ContactTimeline in this
+ * contacts_contact_type_check enforces (m1361 APPLIED 2026-12-16: buyer, seller,
+ * both, lifetime_customer — sphere / referral_partner are contacts.tags TAGS now,
+ * a vendor is refused, other is NULL) — the same alias treatment ContactStatus / ContactTimeline in this
  * file already have, and the same repoint made to types/contact.ts the same
  * day. The eight-member union that stood here named FOUR values the database
  * refuses on write (23514, silently resolved — §3): lender, commercial, agent,
  * tc. Where each lives instead: lender → vendors.category='lender' /
  * users.user_type='lender'; commercial → contacts.property_type='commercial';
- * agent → contact_type='referral_partner' (internal agents are agents-table
+ * agent → the contacts.tags TAG 'referral_partner' (internal agents are agents-table
  * rows); tc → users.user_type='tc' + contacts.tc_user_id.
  */
 export type ContactType = CanonicalContactType

@@ -121,6 +121,7 @@ function defaultConfig(agentId: string, brokerageId: string): HomeValuePageConfi
     labelBuyAfterSell: null,
     workingHours: DEFAULT_WORKING_HOURS,
     showScheduler: true,
+    isActive: true,
   }
 }
 
@@ -423,6 +424,28 @@ export function HomeValuePageBuilderClient({
                     placeholder="Helping Austin homeowners maximize their equity for over 15 years..."
                     className="resize-none text-sm"
                   />
+                </section>
+
+                <Separator />
+
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h2 className="text-sm font-semibold text-foreground">
+                        Page is live
+                      </h2>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {config.isActive !== false
+                          ? "Homeowners can request a value from your link and embed."
+                          : "Paused: your link and embed refuse new requests until you turn this back on and save."}
+                      </p>
+                    </div>
+                    <Switch
+                      checked={config.isActive !== false}
+                      onCheckedChange={(v) => set("isActive", v)}
+                      aria-label="Page is live"
+                    />
+                  </div>
                 </section>
 
                 <Separator />

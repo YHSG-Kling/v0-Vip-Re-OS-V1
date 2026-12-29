@@ -1,10 +1,10 @@
 "use client"
 
 import { useState } from "react"
-import KPIBar from "./components/KPIBar"
+import { AlertTriangle, Activity, Flag, TrendingUp } from "lucide-react" // for KPIBar, defined at the end of this file (wave 159 QZ lane FK)
 import HealthTab from "./components/HealthTab"
 import ComplianceTab from "./components/ComplianceTab"
-import type { ReviewContact } from "./components/FairHousingReviewCard"
+import type { ReviewContact } from "./components/ComplianceTab" // MOVED from ./components/FairHousingReviewCard.tsx (wave 159 QZ lane FK)
 import CoachingTab from "./components/CoachingTab"
 import VoiceTab from "./components/VoiceTab"
 
@@ -169,6 +169,74 @@ export default function IntelligenceClient({
         {activeTab === "voice" && (
           <VoiceTab voiceInsights={voiceInsights} />
         )}
+      </div>
+    </div>
+  )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MOVED FROM app/dashboard/communications/intelligence/components/KPIBar.tsx (wave 159 QZ lane FK, import budget) — the
+// page's four-number KPI strip (average health score, flags pending today, fair-housing flags, escalations in 7 days).
+// Its only importer was this file; it is a local component now (was the file's default export), otherwise byte-for-byte.
+// Its icons are imported above.
+interface KPIBarProps {
+  avgHealthScore: number        // 0-1 float → display ×100
+  pendingFlagsToday: number
+  fairHousingPending: number
+  escalationsLast7Days: number
+}
+
+function healthColor(score: number) {
+  if (score >= 70) return "text-green-700 bg-green-50 border-green-200"
+  if (score >= 50) return "text-yellow-700 bg-yellow-50 border-yellow-200"
+  return "text-red-700 bg-red-50 border-red-200"
+}
+
+function KPIBar({ avgHealthScore, pendingFlagsToday, fairHousingPending, escalationsLast7Days }: KPIBarProps) {
+  const healthPct = Math.round(avgHealthScore * 100)
+
+  return (
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {/* 1 — Avg Health Score */}
+      <div className={`rounded-lg border p-4 ${healthColor(healthPct)}`}>
+        <div className="flex items-center gap-2 mb-1">
+          <Activity className="h-4 w-4 shrink-0" />
+          <span className="text-xs font-medium uppercase tracking-wide">Avg Health Score</span>
+        </div>
+        <p className="text-3xl font-bold">{healthPct}<span className="text-base font-normal">%</span></p>
+        <p className="text-xs mt-1 opacity-70">
+          {healthPct >= 70 ? "Healthy" : healthPct >= 50 ? "Needs attention" : "Critical"}
+        </p>
+      </div>
+
+      {/* 2 — Pending Flags Today */}
+      <div className="rounded-lg border border-border bg-card p-4 text-card-foreground">
+        <div className="flex items-center gap-2 mb-1 text-muted-foreground">
+          <Flag className="h-4 w-4 shrink-0" />
+          <span className="text-xs font-medium uppercase tracking-wide">Pending Flags Today</span>
+        </div>
+        <p className="text-3xl font-bold text-foreground">{pendingFlagsToday}</p>
+        <p className="text-xs mt-1 text-muted-foreground">Awaiting review</p>
+      </div>
+
+      {/* 3 — Fair Housing Flags (always red) */}
+      <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">
+        <div className="flex items-center gap-2 mb-1">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span className="text-xs font-medium uppercase tracking-wide">Fair Housing Flags</span>
+        </div>
+        <p className="text-3xl font-bold">{fairHousingPending}</p>
+        <p className="text-xs mt-1 opacity-70">Pending review</p>
+      </div>
+
+      {/* 4 — Escalations Recommended */}
+      <div className="rounded-lg border border-border bg-card p-4 text-card-foreground">
+        <div className="flex items-center gap-2 mb-1 text-muted-foreground">
+          <TrendingUp className="h-4 w-4 shrink-0" />
+          <span className="text-xs font-medium uppercase tracking-wide">Escalations (7d)</span>
+        </div>
+        <p className="text-3xl font-bold text-foreground">{escalationsLast7Days}</p>
+        <p className="text-xs mt-1 text-muted-foreground">Recommended this week</p>
       </div>
     </div>
   )

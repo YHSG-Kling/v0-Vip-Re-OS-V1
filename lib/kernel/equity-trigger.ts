@@ -618,6 +618,7 @@ export async function runEquityTrigger(
       entityId: contactId,
       recipientContactId: contactId,
       audience: "agent",
+      bodyIsForClient: true,
       subject: draft.subject ?? fallback.subject,
       body: draft.body,
       rationale: `${tag} — Sphere Manager: ${brief}`,

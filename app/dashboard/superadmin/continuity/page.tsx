@@ -8,7 +8,7 @@
  * Read-only by design — repairs run themselves; this seat watches the watchers.
  */
 
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import { loadFlowActionStats, composeRepairAutonomy, EARNED_AUTONOMY_HEALS } from "@/lib/kernel/self-heal-ledger"
 import { loadRecentShapeChanges } from "@/lib/kernel/schema-memory"

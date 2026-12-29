@@ -141,7 +141,9 @@ export default async function AiDisclosureLedgerPage() {
                     <td className="py-2 pr-3">{statusBadge(e.status)}</td>
                     <td className="py-2 pr-3">{e.approvedBy ? <span title={e.approvedBy} className="text-green-700">✓ approved</span> : <span className="text-muted-foreground">—</span>}</td>
                     <td className="py-2 pr-3">
-                      {e.channelAllowedNow === null ? <span className="text-muted-foreground">—</span>
+                      {/* Wave 159 (159E1 follow-up 3): a record nobody could read is a third state, said in words — never "suppressed". */}
+                      {e.consentNotLoaded ? <span className="text-amber-700" title={e.suppressionReason ?? ""}>consent not loaded</span>
+                        : e.channelAllowedNow === null ? <span className="text-muted-foreground">—</span>
                         : e.channelAllowedNow ? <span className="text-green-700">allowed</span>
                         : <span className="text-red-700" title={e.suppressionReason ?? ""}>suppressed</span>}
                     </td>

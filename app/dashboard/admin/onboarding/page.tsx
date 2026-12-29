@@ -59,11 +59,32 @@ export default async function AdminOnboardingOsPage({
     return <RoleGateNotice surface="Onboarding administration" audience="your broker, brokerage admins, team leads and the compliance officer" />
   }
 
+  // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. A team lead (or one office's broker) saw the adoption metrics,
+  // the stalled-agent list and every recent onboarding of the WHOLE tenant. The ONE list scope (lib/auth/agent-work-oversight.ts)
+  // is resolved before any agent read: tenant-wide (the owner; the compliance officer, read only) sees every agent; a narrower
+  // seat sees — and is measured over — only the agents of its teams or offices. Unreadable → the page refuses.
+  const { resolveAgentWorkListScope, agentWorkInListScope, applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(service, { userId: user.id, brokerageId: userData.brokerage_id, userType: userData.user_type ?? null })
+  if (!listed.ok) {
+    return <RoleGateNotice surface="Onboarding administration" audience="your broker, brokerage admins, team leads and the compliance officer" />
+  }
+  const scope = listed.scope
+  const tenantWide = scope.kind === "tenant"
+
   // ONE roster for both broker-facing onboarding surfaces (this console and the
   // /dashboard/onboarding/admin/agents table). It also derives `isStalled`
   // honestly: agent_onboarding.status can only be in_progress|completed|paused,
   // so the old `status === "stalled"` filter here was permanently 0.
-  const roster = await loadOnboardingRoster(service, userData.brokerage_id)
+  const fullRoster = await loadOnboardingRoster(service, userData.brokerage_id)
+  const scopedAgents = tenantWide ? fullRoster.agents : fullRoster.agents.filter((a) => agentWorkInListScope(scope, { agentId: a.agentId, userId: a.userId ?? null }))
+  const roster = tenantWide ? fullRoster : {
+    ...fullRoster,
+    agents: scopedAgents,
+    inProgressCount: scopedAgents.filter((a) => a.status === "in_progress").length,
+    completedCount: scopedAgents.filter((a) => a.status === "completed").length,
+    stalledCount: scopedAgents.filter((a) => a.isStalled).length,
+    avgCompletion: scopedAgents.length ? Math.round(scopedAgents.reduce((s, a) => s + a.percentComplete, 0) / scopedAgents.length) : 0,
+  }
 
   // Fetch setup blockers (incomplete integrations)
   // brokerage_integrations real cols: provider_type, status (connected/error/not_configured),
@@ -79,10 +100,12 @@ export default async function AdminOnboardingOsPage({
   // panel's {status, score} shape (status CHECK: passed|in_progress|not_started).
   const { data: trainingRows } = await service
     .from("learning_assignments")
-    .select("status, quiz_score")
+    .select("status, quiz_score, agent_user_id")
     .eq("brokerage_id", userData.brokerage_id)
     .not("agent_user_id", "is", null)
-  const trainingProgress = (trainingRows || []).map((r: { status: string | null; quiz_score: number | null }) => ({
+  const trainingProgress = ((trainingRows || []) as Array<{ status: string | null; quiz_score: number | null; agent_user_id: string | null }>)
+    .filter((r) => tenantWide || (!!r.agent_user_id && agentWorkInListScope(scope, { userId: r.agent_user_id })))
+    .map((r) => ({
     status: r.status === "completed" ? "passed" : r.status === "in_progress" ? "in_progress" : "not_started",
     score: r.quiz_score,
   }))
@@ -95,10 +118,12 @@ export default async function AdminOnboardingOsPage({
   const providerReadiness = await getBrokerageProviderReadiness(service, userData.brokerage_id)
 
   // Fetch health metrics
-  const { data: recentOnboardings } = await service
-    .from("agent_onboarding")
-    .select("id, status, completion_percentage, created_at")
-    .eq("brokerage_id", userData.brokerage_id)
+  // The list scope applied IN the query (applyAgentWorkListScope — the tenant pin, and narrower than the tenant, the scope's
+  // agents and people only).
+  const { data: recentOnboardings } = await applyAgentWorkListScope(
+    service.from("agent_onboarding").select("id, status, completion_percentage, created_at"),
+    scope, { agent: "agent_id", user: "user_id" },
+  )
     .order("created_at", { ascending: false })
     .limit(10)
 

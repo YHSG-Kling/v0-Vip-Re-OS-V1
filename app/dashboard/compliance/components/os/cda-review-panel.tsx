@@ -50,13 +50,27 @@ import {
   runSignatureCheckForCdaAction,
 } from "@/app/actions/cda-portal"
 import { listCdasForComplianceReviewAction, type CdaReviewItem } from "@/app/actions/cda-portal-list"
+import { cdaMissingDocWords, explainCdaRefusal, type CdaStep } from "@/lib/transactions/cda-signing-policy"
 import { toast } from "sonner"
+
+/**
+ * WAVE 159 round Z (lane ZD3, integrator request from ZA2): a refused step is told in words with what to do next — never the
+ * door's code ("forbidden", "not_found", "cannot_approve_from_status:…"). The words live beside the verdicts that refuse
+ * (lib/transactions/cda-signing-policy.ts explainCdaRefusal); this screen decides nothing about approval.
+ */
+function toastCdaRefusal(step: CdaStep, res: unknown) {
+  const copy = explainCdaRefusal(step, res && typeof res === "object" && "error" in res ? (res as { error?: unknown }).error : undefined)
+  toast.error(copy.message, copy.next ? { description: copy.next } : undefined)
+}
 
 type Mode = "request_changes" | "manual_override" | "send_to_title" | null
 
 export function CdaReviewPanel() {
   const [items, setItems] = useState<CdaReviewItem[]>([])
   const [loading, setLoading] = useState(true)
+  // A refused read is NOT an empty queue (CLAUDE.md §4 fail closed — wave 159 round QZ, lane SC): it used to be dropped
+  // (`if (res.success)` and nothing else), so a failed read drew "No commission disbursement authorization is waiting".
+  const [loadFailed, setLoadFailed] = useState(false)
   const [pending, startTransition] = useTransition()
 
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -65,14 +79,13 @@ export function CdaReviewPanel() {
   // Send-to-title recipient. The closing agent is a person at a title company /
   // escrow / closing attorney, not a stored platform user, so it is captured here.
   const [titleEmail, setTitleEmail] = useState("")
-  const [titleName, setTitleName] = useState("")
 
   useEffect(() => { void reload() }, [])
 
   async function reload() {
     setLoading(true)
     const res = await listCdasForComplianceReviewAction()
-    if (res.success) setItems(res.items)
+    if (res.success) { setItems(res.items); setLoadFailed(false) } else setLoadFailed(true)
     setLoading(false)
   }
 
@@ -84,7 +97,7 @@ export function CdaReviewPanel() {
 
   function closeDialog() {
     setActiveId(null); setMode(null); setReason("")
-    setTitleEmail(""); setTitleName("")
+    setTitleEmail("")
   }
 
   function handleApprove(cdaId: string) {
@@ -94,13 +107,7 @@ export function CdaReviewPanel() {
         toast.success("CDA approved")
         void reload()
       } else {
-        if ("error" in res && res.error === "signature_check_failed_use_manual_override") {
-          toast.error("Required signatures missing — use Manual Override with a reason if you still need to approve")
-        } else if ("error" in res && res.error === "contract_check_failed_use_manual_override") {
-          toast.error("CDA split doesn't match the agent's brokerage contract — use Manual Override with a reason if it's intentional")
-        } else {
-          toast.error("error" in res ? res.error : "Approval failed")
-        }
+        toastCdaRefusal("approve", res)
       }
     })
   }
@@ -118,7 +125,7 @@ export function CdaReviewPanel() {
     startTransition(async () => {
       const res = await runSignatureCheckForCdaAction({ cdaId })
       if (!res.success) {
-        toast.error("error" in res ? res.error : "The signature check could not be run")
+        toastCdaRefusal("signature_check", res)
         return
       }
       if (res.passed) {
@@ -145,9 +152,7 @@ export function CdaReviewPanel() {
         )
         void reload()
       } else {
-        toast.error("error" in res && res.error === "forbidden_broker_only"
-          ? "Only the broker (or a broker/admin) can sign the CDA"
-          : ("error" in res ? res.error : "Signing failed"))
+        toastCdaRefusal("sign", res)
       }
     })
   }
@@ -158,14 +163,15 @@ export function CdaReviewPanel() {
       const email = titleEmail.trim()
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast.error("Enter a valid closing-agent email"); return }
       startTransition(async () => {
+        // The typed address is a CONFIRMATION (wave 159, R2A-01): the server sends to the closing agent's e-mail RECORDED on the
+        // deal and refuses, in words, an address that does not match it.
         const res = await sendCdaToTitleAction({
           cdaId: activeId,
           recipientEmail: email,
-          recipientName: titleName.trim() || undefined,
           method: "email",
         })
-        if (res.success) { toast.success(`CDA delivered to ${email}`); closeDialog(); void reload() }
-        else toast.error("error" in res ? res.error : "Send failed")
+        if (res.success) { toast.success(`CDA delivered to ${"recipient" in res && res.recipient ? res.recipient : email}`); closeDialog(); void reload() }
+        else toastCdaRefusal("send", res)
       })
       return
     }
@@ -174,7 +180,7 @@ export function CdaReviewPanel() {
       startTransition(async () => {
         const res = await requestCdaChangesAction({ cdaId: activeId, reason: reason.trim() })
         if (res.success) { toast.success("Sent back to agent"); closeDialog(); void reload() }
-        else toast.error("error" in res ? res.error : "Action failed")
+        else toastCdaRefusal("send_back", res)
       })
     } else if (mode === "manual_override") {
       if (reason.trim().length < 10) { toast.error("Manual override reason must be ≥ 10 characters"); return }
@@ -184,10 +190,14 @@ export function CdaReviewPanel() {
           // After override is recorded, run approval — gate is now satisfied
           const ok = await approveCdaAction({ cdaId: activeId })
           if (ok.success) toast.success("Manual override + approval complete")
-          else toast.error("Override recorded; approval still failed")
+          else {
+            // The override is on the record; the approval's own refusal is said, in words, after it.
+            const copy = explainCdaRefusal("approve", "error" in ok ? ok.error : undefined)
+            toast.error(`Override recorded, but the CDA was not approved. ${copy.message}`, copy.next ? { description: copy.next } : undefined)
+          }
           closeDialog()
           void reload()
-        } else toast.error("error" in res ? res.error : "Override failed")
+        } else toastCdaRefusal("override", res)
       })
     }
   }
@@ -210,7 +220,8 @@ export function CdaReviewPanel() {
         <div className="flex items-center justify-between">
           <CardTitle className="flex items-center gap-2 text-base">
             <ShieldCheck className="h-5 w-5 text-muted-foreground" />
-            CDA Approval Queue
+            {/* Spelled out once (lane FQ5: "CDA" was never explained on the page). */}
+            Commission disbursement authorizations (CDA)
           </CardTitle>
           <div className="flex items-center gap-2">
             {submitted.length > 0 && <Badge className="bg-orange-700 text-white">{submitted.length} Pending</Badge>}
@@ -226,12 +237,17 @@ export function CdaReviewPanel() {
           <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading…
           </div>
+        ) : loadFailed ? (
+          <div className="space-y-2 text-sm text-red-800" role="alert" data-cda-read-failed>
+            <p>We couldn&apos;t read the authorizations waiting for review, so none are shown. Nothing was changed.</p>
+            <Button size="sm" variant="outline" onClick={() => void reload()}>Try again</Button>
+          </div>
         ) : items.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-center">
             <div className="rounded-full bg-green-500/10 p-3 mb-3">
               <ShieldCheck className="h-6 w-6 text-green-600" />
             </div>
-            <p className="text-sm text-muted-foreground">No CDAs awaiting review, signature or delivery</p>
+            <p className="text-sm text-muted-foreground">No commission disbursement authorization is waiting for review, signature or delivery.</p>
           </div>
         ) : (
           <>
@@ -293,21 +309,17 @@ export function CdaReviewPanel() {
                   This is the disbursement authorization. The closing agent uses it to split funds at
                   closing, so it has to reach them — approving and signing it is not delivery.
                 </p>
+                <p className="text-sm text-muted-foreground">
+                  It goes only to the closing agent&apos;s email recorded on the deal&apos;s Title &amp; Escrow details. Type that
+                  address to confirm it. If the closer has changed, update the deal&apos;s Title &amp; Escrow record first.
+                </p>
                 <div className="space-y-1">
-                  <Label className="text-xs font-semibold">Closing agent email *</Label>
+                  <Label className="text-xs font-semibold">Confirm the closing agent email on record *</Label>
                   <Input
                     type="email"
                     value={titleEmail}
                     onChange={e => setTitleEmail(e.target.value)}
                     placeholder="closer@titlecompany.com"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs font-semibold">Name (optional)</Label>
-                  <Input
-                    value={titleName}
-                    onChange={e => setTitleName(e.target.value)}
-                    placeholder="Sarah Lee, First American Title"
                   />
                 </div>
               </>
@@ -404,7 +416,7 @@ function CdaRow({ item, pending, compact, onApprove, onOpenDialog, onBrokerSign,
         {sigFailed && item.missingDocs && item.missingDocs.length > 0 && !compact && (
           <div className="mt-2 text-xs text-amber-700 space-y-0.5">
             {item.missingDocs.slice(0, 3).map((d, i) => (
-              <div key={i}>• {d.document_type}: {d.reason}</div>
+              <div key={i}>• {cdaMissingDocWords(d)}</div>
             ))}
             {item.missingDocs.length > 3 && (
               <div className="text-muted-foreground">+{item.missingDocs.length - 3} more</div>

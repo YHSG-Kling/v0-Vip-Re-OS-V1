@@ -262,9 +262,15 @@ function main() {
     /if \(!ctx\.ok\) return \{ error: ctx\.error \}/.test(ugs) &&
     /kernelUpdateGlobalSettings\(\{ userId: ctx\.userId, db: ctx\.db/.test(ugs) &&
     !/auth\.getUser\(\)/.test(ugs))
-  const ggs = read("app/actions/settings/get-global-settings.ts")
+  // wave 159 (159P): get-global-settings.ts merged into global-settings-actions.ts (its getGlobalSettings + fetchGlobalSettings
+  // run one reader, readActingGlobalSettings). That file also holds WRITERS, so the read assertion is held to the three READ
+  // spans — the file as a whole names resolveWriteContext for its writers, and must.
+  const gsa = read("app/actions/settings/global-settings-actions.ts")
+  const readSpan = (name: string) => { const i = gsa.search(new RegExp(`\\n(?:export\\s+)?async function ${name}\\b`)); if (i < 0) return ""; const rest = gsa.slice(i + 1); const n = rest.search(/\n(?:export\s|async\s+function\s|function\s|const\s|interface\s|\/\/ ─)/); return n < 0 ? rest : rest.slice(0, n) }
+  const ggs = ["readActingGlobalSettings", "fetchGlobalSettings", "getGlobalSettings"].map(readSpan)
   check("get-global-settings (read) rides resolveActingContext — read_only may still SEE",
-    /resolveActingContext/.test(ggs) && /userId: ctx\.userId, db: ctx\.db/.test(ggs) && !/resolveWriteContext/.test(ggs))
+    ggs.every((s) => s.length > 0) && /resolveActingContext/.test(ggs[0]) && /userId: ctx\.userId, db: ctx\.db/.test(ggs[0]) &&
+    /readActingGlobalSettings\(\)/.test(ggs[1]) && /readActingGlobalSettings\(\)/.test(ggs[2]) && !ggs.some((s) => /resolveWriteContext/.test(s)))
 
   // ── W2. RULING WAVE — brokerage identity (finance-gated) ──────────────────
   console.log("\n[closure 2 — brokerage-identity.ts: full grant walks it, gate on the IMPERSONATED identity]")
@@ -324,7 +330,7 @@ function main() {
     ["app/actions/settings/integrations.ts", "upsertPlatformCredential"],
     ["app/actions/settings/listing-task-templates.ts", "updateListingTaskTemplate"],
     ["app/actions/settings/manage-notification-rules.ts", "createRule"],
-    ["app/actions/settings/update-notification-rules.ts", "updateNotificationRules"],
+    ["app/actions/settings/manage-notification-rules.ts", "updateNotificationRules"], // wave 159 (159P): update-notification-rules.ts merged here
     ["app/actions/settings/provider-settings-actions.ts", "saveProviderOverride"],
     ["app/actions/settings/reputation-preferences.ts", "saveReputationPreferences"],
     ["app/actions/settings/revenue-share-setting.ts", "setRevenueShareEnabled"],
@@ -367,7 +373,7 @@ function main() {
     (rep.match(/\.eq\("brokerage_id", ctx\.brokerageId\)/g) ?? []).length >= 3 &&
     /if \(!saved \|\| saved\.length === 0\)/.test(rep))
   const READERS: string[] = [
-    "app/actions/settings/get-global-settings.ts",
+    "app/actions/settings/global-settings-actions.ts", // wave 159 (159P): get-global-settings.ts merged here
     "app/actions/settings/list-commission-structures.ts",
     "app/actions/settings/list-email-templates.ts",
     "app/actions/settings/list-notification-rules.ts",

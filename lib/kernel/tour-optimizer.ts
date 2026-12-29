@@ -367,6 +367,120 @@ export function composeTourRecap(
   return { loved, liked, maybe, no, rated, total, perHome, nextStep, body }
 }
 
+// ─── PURE: the buyer's NEXT STEP, planned from the recap (wave 159, ZD2 — RA10 / P16) ──────────────────────────────
+// The recap used to END in a sentence ("let's talk through the ones you loved") and nothing planned the step. THE PLAN below is
+// what the Shopping Agent hands on: which stage the buyer is at (keep shopping → a second showing → offer prep → the deal desk),
+// to WHICH manager, about which homes, on a channel the buyer CONSENTED to (or none — a person decides), with the lender only when
+// the buyer already works with a lender VENDOR (CLAUDE.md §4: a lender is a vendor category, never a user type) — never an
+// automatic lender introduction. Leads belong to the brokerage: an unassigned buyer goes to the lead desk, never to an agent; an
+// agent outside the buyer's office is never handed the buyer. The buyer's own words travel only after the fair-housing scan.
+
+export type BuyerNextStage = "keep_shopping" | "second_showing" | "ask_lender_consent" | "offer_prep" | "deal_desk" | "lead_desk"
+export type BuyerChannel = "email" | "sms" | "voice"
+
+/** What the door read about the buyer (tenant-pinned), handed to the pure planner. */
+export interface BuyerJourneyFacts {
+  /** The assigned agent's USER id (agents.user_id) — null when the contact is unassigned (the brokerage's to place). */
+  agentUserId: string | null
+  contactLocationId: string | null
+  agentLocationId: string | null
+  /** The consent record's answer per channel for a property follow-up (answerConsentQuestion), with its reason. */
+  consent: Record<BuyerChannel, { allowed: boolean; reason: string }>
+  /** contacts.lender_status (cash | needs_pre_approval | pre_approved | unknown). */
+  lenderStatus: string | null
+  /** A verified pre-approval on file (checkFinancialVerification), and the lender VENDOR behind it when the record names one. */
+  preApproval: { verified: boolean; expired: boolean; lenderVendorId: string | null; lenderIsLenderVendor: boolean }
+  /** An accepted offer: the buyer's deal under contract. */
+  underContract: { transactionId: string; stage: string } | null
+  /** What the buyer said they want (their saved criteria phrases). */
+  statedCriteria: string[]
+}
+
+export interface BuyerNextStepPlan {
+  stage: BuyerNextStage
+  /** The manager the Shopping Agent hands to (itself when the step stays in the search). */
+  to: "shopping_agent" | "deal_coordinator" | "ai_isa"
+  signalType: string
+  /** The homes this step is about (from the buyer's own ratings). */
+  homes: string[]
+  why: string[]
+  /** A channel the buyer consented to for this follow-up — null when none is (a person decides; nothing is sent). */
+  channel: BuyerChannel | null
+  channelWhy: string
+  consent: Record<BuyerChannel, boolean>
+  /** The lender VENDOR to bring into offer prep — only one the buyer already works with. */
+  lender: { vendorId: string } | null
+  /** Who may act on it: the assigned agent in the buyer's office, or nobody (the lead desk / the brokerage places them). */
+  scope: { agentUserId: string | null; locationId: string | null; refused: string | null }
+  /** Fair-housing-safe words for tuning the next set (the buyer's notes and criteria, scanned). */
+  tuning: string[]
+  /** What the fair-housing scan removed from the buyer's words before they travelled (labels, never the words). */
+  fairHousingRemoved: string[]
+  /** The deal under contract a deal-desk step is about (wave 159 lane QL: the intake binds to THIS deal) — null for every other stage. */
+  deal: { transactionId: string; stage: string } | null
+}
+
+/**
+ * PURE — plan the buyer's next step from the recap and what the door read. `scan` is the buyer-search fair-housing scanner
+ * (lib/buyer-search/fair-housing.ts scanFairHousing) — required, so an unscanned word can never travel by default.
+ * @proofSeam scripts/wave159-zd2-guard.ts (wave 159 round Z) drives planBuyerNextStep directly on fixture inputs; its production caller is in this file.
+ */
+export function planBuyerNextStep(
+  stops: readonly RecapStopRating[],
+  recap: Pick<TourRecap, "loved" | "liked" | "total">,
+  f: BuyerJourneyFacts,
+  scan: (text: string) => { clean: string; flagged: string[] },
+): BuyerNextStepPlan {
+  const removed = new Set<string>()
+  const tuning: string[] = []
+  for (const raw of [...stops.map((s) => s.note ?? ""), ...f.statedCriteria]) {
+    if (!raw || !raw.trim()) continue
+    const r = scan(raw.trim())
+    for (const l of r.flagged) removed.add(l)
+    if (r.clean.trim()) tuning.push(r.clean.trim())
+  }
+  const consent: Record<BuyerChannel, boolean> = { email: !!f.consent.email?.allowed, sms: !!f.consent.sms?.allowed, voice: !!f.consent.voice?.allowed }
+  const channel = (["email", "sms", "voice"] as const).find((c) => consent[c]) ?? null
+  const channelWhy = channel
+    ? `the buyer's consent record covers a follow-up by ${channel === "voice" ? "telephone" : channel === "sms" ? "text message" : "email"}`
+    : `no consented channel for this follow-up (${(["email", "sms", "voice"] as const).map((c) => f.consent[c]?.reason).filter(Boolean)[0]?.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "on file") ?? "no consent on record"}) — the agent decides how to reach them; nothing is sent`
+  const lovedHomes = stops.filter((s) => s.interestLevel === "love_it").map((s) => s.propertyAddress)
+  const likedHomes = stops.filter((s) => s.interestLevel === "like_it").map((s) => s.propertyAddress)
+  const base = { consent, channel, channelWhy, tuning, fairHousingRemoved: [...removed], lender: null as BuyerNextStepPlan["lender"], deal: null as BuyerNextStepPlan["deal"] }
+
+  // Leads belong to the brokerage: an unassigned buyer is the lead desk's to qualify and place — never an agent's by default.
+  if (!f.agentUserId) {
+    return { ...base, stage: "lead_desk", to: "ai_isa", signalType: "buyer_recap_lead_desk", homes: [...lovedHomes, ...likedHomes], scope: { agentUserId: null, locationId: f.contactLocationId, refused: null },
+      why: ["no agent is assigned to this buyer yet — leads belong to the brokerage, so the lead desk places them before an agent sees the recap"] }
+  }
+  // Location scope: an agent outside the buyer's office is never handed the buyer.
+  if (f.contactLocationId && f.agentLocationId && f.contactLocationId !== f.agentLocationId) {
+    return { ...base, stage: "lead_desk", to: "ai_isa", signalType: "buyer_recap_office_mismatch", homes: [...lovedHomes, ...likedHomes], scope: { agentUserId: null, locationId: f.contactLocationId, refused: "the assigned agent works from another office" },
+      why: ["the assigned agent works from another office than the buyer's — the brokerage re-places the buyer before anyone is handed the recap"] }
+  }
+  const scope = { agentUserId: f.agentUserId, locationId: f.contactLocationId, refused: null }
+  if (f.underContract) {
+    return { ...base, deal: { transactionId: f.underContract.transactionId, stage: f.underContract.stage }, stage: "deal_desk", to: "deal_coordinator", signalType: "buyer_deal_desk_handoff", homes: lovedHomes, scope,
+      why: [`the buyer's offer was accepted (stage ${f.underContract.stage.toLowerCase().replace(/_/g, " ")}) — the deal desk takes the contract to closing with the tour context`] }
+  }
+  if (recap.loved > 0) {
+    const lenderOk = f.preApproval.verified && !f.preApproval.expired && (f.lenderStatus === "pre_approved" || f.lenderStatus === null || f.lenderStatus === "unknown")
+    if (f.lenderStatus === "cash" || lenderOk) {
+      const lender = lenderOk && f.preApproval.lenderVendorId && f.preApproval.lenderIsLenderVendor ? { vendorId: f.preApproval.lenderVendorId } : null
+      return { ...base, lender, stage: "offer_prep", to: "deal_coordinator", signalType: "buyer_offer_prep_handoff", homes: lovedHomes, scope,
+        why: [`they loved ${lovedHomes.length === 1 ? "one home" : `${lovedHomes.length} homes`} on this tour`, f.lenderStatus === "cash" ? "they are buying with cash" : "a verified pre-approval is on file", lender ? "their own lender (a lender vendor on the bench) is brought into the offer" : "no lender vendor is named on the pre-approval — the agent confirms who to coordinate with"] }
+    }
+    return { ...base, stage: "ask_lender_consent", to: "shopping_agent", signalType: "buyer_recap_lender_question", homes: lovedHomes, scope,
+      why: [`they loved ${lovedHomes.length === 1 ? "one home" : `${lovedHomes.length} homes`}`, f.preApproval.expired ? "their pre-approval has expired" : "no verified pre-approval is on file", "the agent ASKS whether they would like a lender introduction — nobody's details go to a lender without the buyer saying yes"] }
+  }
+  if (recap.liked > 0) {
+    return { ...base, stage: "second_showing", to: "shopping_agent", signalType: "buyer_recap_second_showing", homes: likedHomes, scope,
+      why: [`they liked ${likedHomes.length === 1 ? "one home" : `${likedHomes.length} homes`} but loved none — a second look at ${likedHomes.length === 1 ? "it" : "those"} before anything else`] }
+  }
+  return { ...base, stage: "keep_shopping", to: "shopping_agent", signalType: "buyer_recap_retune", homes: [], scope,
+    why: [recap.total ? `nothing on this tour of ${recap.total} stood out` : "the tour carried no ratings", tuning.length ? "the next set is tuned to what they wrote" : "the agent asks what mattered most"] }
+}
+
 /** Stable idempotency signature for a tour's recap (used in card metadata + audits). */
 export function tourRecapSignature(tourId: string): string {
   return `tour_recap:${tourId}`
@@ -515,16 +629,18 @@ export async function optimizeTourRoute(
     .eq("id", tourId), { table: "tours", flow: "tours_write", reason: "drive-time total / idempotency stamp; recomputed on the next optimize" })
 
   // Persist the route to showing_routes (the table that exists for exactly this).
-  // agent_id on showing_routes FKs agents.id; tours.agent_id is the agent's users.id, so
-  // resolve the agents row. If we can't, we still optimized tour_stops + tours — the
-  // showing_routes row is the audit trail, best-effort.
+  // agent_id on showing_routes FKs agents.id, and so does tours.agent_id (scripts/schema-fk-map.ts: tours.agent_id →
+  // agents). Wave 159: this used to look the agents row up BY user_id with the tour's agents.id — two disjoint id
+  // spaces (CLAUDE.md §3), so it never matched and the route row was never written. Confirm the agents row is in the
+  // tour's tenant, by its own id. If we can't, we still optimized tour_stops + tours — the showing_routes row is the
+  // audit trail, best-effort.
   let routeId: string | undefined
   let agentRowId: string | null = null
   if ((tour as any).agent_id) {
     const { data: agentRow } = await supabase
       .from("agents")
       .select("id")
-      .eq("user_id", (tour as any).agent_id)
+      .eq("id", (tour as any).agent_id)
       .eq("brokerage_id", (tour as any).brokerage_id)
       .maybeSingle()
     agentRowId = (agentRow as any)?.id ?? null
@@ -570,6 +686,111 @@ export interface PushRecapResult {
   loved: number
   liked: number
   total: number
+  /** Wave 159 (lane AL): the seller side — the buyer said on this tour that they also need to sell (the existing-contact door's answer). */
+  sellerHandoff?: { status: string; reason: string; recordId: string | null }
+}
+
+/** PURE (wave 159, lane AL). Words in the AGENT's tour notes saying the buyer also needs to sell ("we need to sell our house first",
+ *  "selling our condo", "list my townhouse"). tour_stops.buyer_note is written by staff (app/actions/tour-planner.ts rateTourStop /
+ *  completeTour), so this is the agent relaying the buyer — the caller files it as such, never as the buyer's own statement (Dec 23
+ *  review C, P1-4). NOT matched: a negation ("we don't need to sell", "not selling our home"), selling someone ON something ("sell them
+ *  on the school district"), and a remark about the HOME or THE sellers ("this one is going to sell fast", "the sellers need to sell").
+ *  Returns the matched words only (never the whole note — the rest of it is not evidence of this, and may name protected classes). */
+function buyerSellerIntentWords(notes: readonly (string | null | undefined)[]): string | null {
+  const HOME = String.raw`(?:current\s+|own\s+|old\s+)?(?:home|house|place|condo|townhouse|townhome)`
+  // Between the subject and the verb, only words that keep the subject the person ("we'll ALSO need to…"); any other word (a
+  // negation, "think this one is") breaks the match. After "sell", an object that is their home, or the sentence ends.
+  const BETWEEN = String.raw`(?:\s+(?:really|also|still|will|would|definitely|probably|just|actually|both|all|may|might|eventually|first))*`
+  const AFTER_SELL = String.raw`(?=\s+(?:our|my)\s+${HOME}\b|\s+(?:first|too|also|as\s+well|before|soon|eventually)\b|\s*(?:[.!?,;:)]|$))`
+  const SAYS = [
+    new RegExp(String.raw`\b(?:we|i)(?:'(?:ll|d|re|m|ve))?${BETWEEN}\s+(?:need|have|want|plan(?:ning)?|(?:are\s+|am\s+)?going|got)\s+to\s+sell${AFTER_SELL}(?:\s+(?:our|my)\s+${HOME})?`, "i"),
+    new RegExp(String.raw`\b(?:sell|selling|list|listing)\s+(?:our|my)\s+${HOME}\b`, "i"),
+  ]
+  const NEGATED = /(?:\b(?:not|never|no)\b|n't\b)/i
+  for (const n of notes) {
+    const text = String(n ?? "")
+    for (const re of SAYS) {
+      const m = text.match(re)
+      if (!m || m.index === undefined) continue
+      // A negation in the three words before the match ("we are NOT selling our home", "I DON'T think we need to sell").
+      const before = text.slice(0, m.index).trim().split(/\s+/).slice(-3).join(" ")
+      if (NEGATED.test(before)) continue
+      return m[0].trim().slice(0, 160)
+    }
+  }
+  return null
+}
+
+/**
+ * The facts the next-step plan rests on, read tenant-pinned (wave 159, ZD2 — RA10). Every refusal is READ: an unreadable contact
+ * returns `{ ok: false }` (no plan, no hand-off — nobody checked ≠ checked and fine); an unreadable consent record answers every
+ * channel "not allowed" with its reason; an unreadable agent, vendor or deal row is treated as absent and said in `notes`.
+ * @proofSeam scripts/wave159-zd2-guard.ts (wave 159 round Z) drives readBuyerJourneyFacts directly on fixture inputs; its production caller is in this file.
+ */
+export async function readBuyerJourneyFacts(
+  supabase: Svc,
+  a: { brokerageId: string; contactId: string; now?: Date },
+): Promise<{ ok: true; facts: BuyerJourneyFacts; notes: string[] } | { ok: false; reason: string }> {
+  const notes: string[] = []
+  const { data: c, error: cErr } = await supabase.from("contacts").select("id, agent_id, location_id, lender_status").eq("id", a.contactId).eq("brokerage_id", a.brokerageId).maybeSingle()
+  if (cErr) return { ok: false, reason: `the buyer could not be read (${cErr.message})` }
+  if (!c) return { ok: false, reason: "the buyer is not in this workspace" }
+  const contact = c as { agent_id: string | null; location_id: string | null; lender_status: string | null }
+  let agentUserId: string | null = null, agentLocationId: string | null = null
+  if (contact.agent_id) {
+    const { data: ag, error: agErr } = await supabase.from("agents").select("user_id, location_id, is_active").eq("id", contact.agent_id).eq("brokerage_id", a.brokerageId).maybeSingle()
+    if (agErr) notes.push(`the assigned agent could not be read (${agErr.message}) — treated as unassigned`)
+    else if (ag && (ag as { is_active?: boolean | null }).is_active !== false) { agentUserId = (ag as { user_id: string | null }).user_id ?? null; agentLocationId = (ag as { location_id: string | null }).location_id ?? null }
+  }
+  const { consentScopeFor, answerConsentQuestion } = await import("@/lib/kernel/compliance/require-contact-consent")
+  const scope = await consentScopeFor(supabase as never, { brokerageId: a.brokerageId, contactId: a.contactId })
+  const consent = Object.fromEntries((["email", "sms", "voice"] as const).map((ch) => {
+    const ans = answerConsentQuestion(scope, { channel: ch, purpose: "property_inquiry" })
+    return [ch, { allowed: ans.allowed, reason: ans.reason }]
+  })) as BuyerJourneyFacts["consent"]
+  const { checkFinancialVerification } = await import("@/lib/buyer-lifecycle/financial-verification")
+  const fin = await checkFinancialVerification({ contactId: a.contactId, asOfDate: a.now }).catch((e: unknown) => { notes.push(`the pre-approval record could not be read (${e instanceof Error ? e.message : String(e)})`); return null })
+  const verified = !!fin?.isVerified && (fin.verificationType === "pre_approval" || fin.verificationType === "proof_of_funds")
+  const expired = !!fin?.expiresAt && fin.expiresAt.getTime() < (a.now ?? new Date()).getTime()
+  const vendorRef = (fin?.signals ?? []).map((x) => (x.metadata as Record<string, unknown> | undefined)?.lender_vendor_id).find((v) => typeof v === "string") as string | undefined
+  let lenderIsLenderVendor = false
+  if (vendorRef) {
+    const { data: v, error: vErr } = await supabase.from("vendors").select("id, category, status").eq("id", vendorRef).eq("brokerage_id", a.brokerageId).maybeSingle()
+    if (vErr) notes.push(`the lender vendor could not be read (${vErr.message})`)
+    const { isLenderVendorCategory } = await import("@/lib/kernel/lender-linkage")
+    lenderIsLenderVendor = !!v && isLenderVendorCategory((v as { category: string | null }).category)
+  }
+  const { data: deal, error: dErr } = await supabase.from("transactions").select("id, stage").eq("brokerage_id", a.brokerageId).eq("contact_id", a.contactId).in("stage", ["UNDER_CONTRACT", "INSPECTION", "APPRAISAL", "FINANCING_PENDING", "CLOSING_PREP"]).limit(1).maybeSingle()
+  if (dErr) notes.push(`the buyer's deals could not be read (${dErr.message}) — no deal-desk hand-off`)
+  // What the buyer SAID they want, in their own words (recordStatedCriteriaTurn's utterance ledger), newest first.
+  const { data: crit, error: crErr } = await supabase.from("buyer_criteria_utterances").select("literal_text, created_at").eq("brokerage_id", a.brokerageId).eq("contact_id", a.contactId).order("created_at", { ascending: false }).limit(5)
+  if (crErr) notes.push(`the buyer's stated criteria could not be read (${crErr.message})`)
+  const statedCriteria = ((crit ?? []) as Array<{ literal_text?: string | null }>).map((r) => r.literal_text ?? "").filter((x) => typeof x === "string" && x.trim())
+  return {
+    ok: true, notes,
+    facts: {
+      agentUserId, contactLocationId: contact.location_id ?? null, agentLocationId, consent, lenderStatus: contact.lender_status ?? null,
+      preApproval: { verified, expired, lenderVendorId: vendorRef ?? null, lenderIsLenderVendor },
+      underContract: deal ? { transactionId: (deal as { id: string }).id, stage: String((deal as { stage: string }).stage) } : null,
+      statedCriteria,
+    },
+  }
+}
+
+/**
+ * PURE (wave 159, ZD2 — P16): the recap's LAST LINE, written from the planned step — what the buyer reads as their next step.
+ * Buyer-facing words only: no manager names, no lead-desk talk, no lender pushed (the lender line is a QUESTION), no figure.
+ */
+function buyerFacingNextStep(plan: Pick<BuyerNextStepPlan, "stage" | "homes">): string {
+  const one = plan.homes.length === 1 ? plan.homes[0] : null
+  switch (plan.stage) {
+    case "offer_prep": return one ? `If ${one} is the one, the next step is talking through an offer together — whenever you're ready.` : `If one of the homes you loved is the one, the next step is talking through an offer together — whenever you're ready.`
+    case "ask_lender_consent": return `Before an offer, it helps to have financing lined up — are you already working with a lender, or would you like an introduction?`
+    case "second_showing": return one ? `Want a second look at ${one}? Reply here and we'll set one up.` : `Want a second look at the homes you liked? Reply here and we'll set those up.`
+    case "deal_desk": return `Your closing team has today's notes, so everything you saw carries forward to closing.`
+    case "lead_desk": return `Thanks for touring today — we'll be in touch about what comes next.`
+    default: return `Thanks for touring today — tell me what mattered most and I'll tune the next set to match.`
+  }
 }
 
 /**
@@ -586,7 +807,7 @@ export interface PushRecapResult {
 export async function pushTourRecap(
   tourId: string,
   client?: Svc,
-  opts: { now?: Date; copyGenerator?: CopyGenerator } = {},
+  opts: { now?: Date; copyGenerator?: CopyGenerator; reassess?: typeof import("@/lib/intent/movement-signals").reassessExistingContact } = {},
 ): Promise<PushRecapResult> {
   const supabase = client ?? (await import("@/lib/supabase/service")).createServiceClient()
   const now = opts.now ?? new Date()
@@ -635,6 +856,11 @@ export async function pushTourRecap(
   buyerFirstName = (contact as any)?.first_name ?? null
 
   const recap = composeTourRecap(ratings, { buyerFirstName })
+  // THE NEXT STEP, PLANNED (wave 159, ZD2 — RA10 / P16): what the Shopping Agent hands on, to whom, on which consented channel.
+  const journey = await readBuyerJourneyFacts(supabase, { brokerageId: (tour as any).brokerage_id, contactId: (tour as any).contact_id, now })
+  const { scanFairHousing } = await import("@/lib/buyer-search/fair-housing")
+  const plan = journey.ok ? planBuyerNextStep(ratings, recap, journey.facts, (t) => scanFairHousing(t)) : null
+  if (!journey.ok) console.error(`[tour-optimizer] tour ${tourId}: no next-step plan — ${journey.reason}`)
   base.loved = recap.loved
   base.liked = recap.liked
   base.total = recap.total
@@ -647,6 +873,7 @@ export async function pushTourRecap(
     recap.loved > 0 ? `They loved ${recap.loved}` : "They are still weighing options",
     recap.liked > 0 ? `They liked ${recap.liked}` : "No clear favorites yet",
     "This is a friendly recap with a low-pressure next step",
+    ...(plan ? [`The planned next step: ${buyerFacingNextStep(plan)}`] : []),
   ]
   const warmNextStep = (
     await generatePersonaCopy(
@@ -657,7 +884,7 @@ export async function pushTourRecap(
         persona: { ...persona, audience: "buyer", situation: "buyer who just finished a home tour" },
         words: 30,
       },
-      { body: recap.nextStep },
+      { body: plan ? buyerFacingNextStep(plan) : recap.nextStep },
       { generator: opts.copyGenerator },
     )
   ).body
@@ -696,10 +923,39 @@ export async function pushTourRecap(
         per_home: recap.perHome,
         portal_url: portalUrl,
         buyer_safe: true,
+        next_step_plan: plan ? { stage: plan.stage, to: plan.to, homes: plan.homes, why: plan.why, channel: plan.channel, channel_why: plan.channelWhy, consent: plan.consent, lender_vendor_id: plan.lender?.vendorId ?? null, scope: plan.scope, tuning: plan.tuning, fair_housing_removed: plan.fairHousingRemoved } : { unavailable: journey.ok ? null : journey.reason },
       },
     },
     supabase,
   )
+  // The hand-off: a manager signal carrying the plan's context and consent (never the lead desk's scores, never another
+  // buyer's data). A step that stays with the Shopping Agent is its own work, recorded on the card above.
+  if (plan && plan.to !== "shopping_agent") {
+    const { publishManagerSignal } = await import("@/lib/kernel/manager-signals")
+    const sig = await publishManagerSignal({
+      brokerageId: (tour as any).brokerage_id, fromManager: "shopping_agent", toManager: plan.to, signalType: plan.signalType,
+      message: `Tour recap → ${plan.stage.replace(/_/g, " ")}: ${plan.why[0]}`, entityType: "tour", entityId: tourId, contactId: (tour as any).contact_id,
+      payload: { stage: plan.stage, homes: plan.homes, why: plan.why, channel: plan.channel, consent: plan.consent, lender_vendor_id: plan.lender?.vendorId ?? null, scope: plan.scope, tuning: plan.tuning, ...(plan.deal ? { transaction_id: plan.deal.transactionId, deal_stage: plan.deal.stage } : {}) },
+    }, supabase)
+    if (!sig.ok) console.error(`[tour-optimizer] tour ${tourId}: the ${plan.stage} hand-off was not filed — ${sig.reason}`)
+  }
+
+  // THE SELLER SIDE (wave 159, lane AL): a buyer who, the agent's tour notes say, also needs to sell opens the seller path ONCE through
+  // the canonical existing-contact door (reassessExistingContact, seller_appointment_request — one C9 record on the SAME contact:
+  // never a new lead or contact, so the contact's agent stays the agent of record). Idempotent on the tour (the record's reference).
+  // The notes are the AGENT's (Dec 23 review C, P1-4): the record is filed as the agent relaying the buyer (notedBy "agent" — an
+  // inference from staff's note, lower than the person's own words) and captured by staff, never as reported by the buyer themselves.
+  const sellerWords = buyerSellerIntentWords(ratings.map((r) => r.note))
+  let sellerHandoff: PushRecapResult["sellerHandoff"]
+  if (sellerWords) {
+    const reassess = opts.reassess ?? (await import("@/lib/intent/movement-signals")).reassessExistingContact
+    const r = await reassess(supabase as never, {
+      brokerageId: (tour as any).brokerage_id, contactId: (tour as any).contact_id, capturedBy: "staff",
+      change: { kind: "seller_appointment_request", referenceId: `tour:${tourId}`, notedBy: "agent", summary: `the buyer's agent noted on a home tour that the buyer may also need to sell ("${sellerWords}") — the agent's note, not the buyer's own words`, at: now.toISOString(), quote: sellerWords },
+    }).catch((e: unknown) => ({ status: "refused" as const, reason: e instanceof Error ? e.message : String(e), recordId: null }))
+    sellerHandoff = { status: r.status, reason: r.reason, recordId: r.recordId ?? null }
+    if (r.status === "refused") console.error(`[tour-optimizer] tour ${tourId}: the seller side was not opened — ${r.reason}`)
+  }
 
   // Stamp tours.report_sent_at + report_url ONLY when unset — finalizeTour() already
   // stamps them at lock-in for the itinerary report, and that record must not be
@@ -712,7 +968,7 @@ export async function pushTourRecap(
     if (reportStampErr) console.error(`[tour-optimizer] tour report NOT stamped sent: ${reportStampErr.message}`)
   }
 
-  return { ...base, ok: true, pushed: pushed.pushed, cardId: pushed.id }
+  return { ...base, ok: true, pushed: pushed.pushed, cardId: pushed.id, ...(sellerHandoff ? { sellerHandoff } : {}) }
 }
 
 // ─── RUNNER (brokerage sweep — used by the cron) ──────────────────────────────────

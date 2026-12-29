@@ -28,7 +28,7 @@
  *   lib/kernel/compliance/check-suppression.ts `checkSuppression`
  *     ← reads contacts.email_unsubscribed / email_opt_out / sms_* / dnc_status
  *       and `contact_suppression_list`
- *     ← called by lib/providers/dispatch.ts:337 (email) and :561 (SMS) before
+ *     ← called by lib/providers/dispatch.ts:337 (email) and :575 (SMS) before
  *       EVERY send, and it fails closed on an unreadable row.
  *   lib/lead-intent/lead-opt-out.ts + app/actions/ai-isa/process-opt-out.ts
  *     ← the writers of that lane.

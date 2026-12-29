@@ -196,7 +196,7 @@ export async function runReferralAppreciation(brokerageId: string, svc: any): Pr
         status: "proposed",
         subject: msg.subject,
         body: msg.body,
-        rationale: `${tag} Referrer kept in the loop — privacy-tasteful milestone update (no deal details).`,
+        rationale: `${tag} Referrer kept in the loop — privacy-tasteful milestone update (no deal details). ${(await import("@/lib/agents/agent-client-messages")).CLIENT_READY_NOTE}`,
       })
       if (referrerUpdateErr) console.error(`[referral-appreciation] referrer update proposal NOT saved: ${referrerUpdateErr.message}`)
       out.updatesProposed++

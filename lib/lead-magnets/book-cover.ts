@@ -8,7 +8,7 @@
 // 1,600 px wide, ≥ 1.6:1, RGB, JPEG / TIFF only).
 //
 // NO ART IS NOT NO COVER: when the image rail is unavailable (no entitlement, no provider key, a refusal) the cover is a
-// typographic cover on the brand colour, and the rights record says "typographic_only" — the book is never held for want
+// typographic cover on the brand color, and the rights record says "typographic_only" — the book is never held for want
 // of a picture, and nothing claims an AI image that was not made.
 //
 // The image request names NO people (fair housing: a cover that pictures who a home is "for" steers), no logos, no text.
@@ -57,7 +57,7 @@ export async function composeBookCover(input: { title: string; subtitle: string 
   let usedArt = false
   if (input.art && input.art.length > 0) {
     try {
-      base = await sharp(input.art, { failOn: "none" }).rotate().resize(W, H, { fit: "cover", position: "centre" }).removeAlpha().toBuffer()
+      base = await sharp(input.art, { failOn: "none" }).rotate().resize(W, H, { fit: "cover", position: "center" }).removeAlpha().toBuffer()
       usedArt = true
     } catch {
       base = await sharp({ create: { width: W, height: H, channels: 3, background: brand } }).png().toBuffer()
@@ -71,7 +71,7 @@ export async function composeBookCover(input: { title: string; subtitle: string 
   const textLayer = h("div", {
     style: { display: "flex", flexDirection: "column", justifyContent: "space-between", width: "100%", height: "100%", padding: "190px 120px 170px", color: "#FFFFFF", textAlign: "center" },
   },
-    // Over art the title sits in a dark panel at the top; with no art it is centred on the colour with an accent rule — a
+    // Over art the title sits in a dark panel at the top; with no art it is centered on the color with an accent rule — a
     // typographic cover is a designed object, not an empty one.
     // (No `undefined` style values: satori calls .trim() on every value and throws on one — so the two variants are spread in.)
     h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center", ...(usedArt ? {} : { flex: 1, justifyContent: "center" }), background: usedArt ? "rgba(0,0,0,0.5)" : "transparent", padding: usedArt ? "70px 60px" : "0", borderRadius: 8 } },
@@ -86,7 +86,7 @@ export async function composeBookCover(input: { title: string; subtitle: string 
   )
   const layer = Buffer.from(await new ImageResponse(textLayer as never, { width: W, height: H }).arrayBuffer())
   const layers: Array<{ input: Buffer; top: number; left: number }> = [{ input: layer, top: 0, left: 0 }]
-  // THE BRAND'S OWN LOGO — contained in a light band so it reads over art or colour; an unreadable file is skipped.
+  // THE BRAND'S OWN LOGO — contained in a light band so it reads over art or color; an unreadable file is skipped.
   let usedLogo = false
   if (input.logo && input.logo.length > 0) {
     try {

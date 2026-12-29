@@ -16,7 +16,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import {
   FileText,
-  Plus,
   Search,
   Grid,
   List,
@@ -51,10 +50,11 @@ import {
   getScriptVariations,
   createScriptVariation,
   updateScriptApprovalStatus,
+  reviseVideoScriptContent,
   recordVideoEngagementEvent,
 } from "@/app/actions/video-generation"
 import { VideoGenerationButtons } from "@/app/components/video/VideoGenerationButtons"
-import { VideosDashboard } from "@/app/components/features/video/VideosDashboard"
+import { VideosDashboard, VideoLibraryHeader, VideoLibraryEmptyState, FILM_SCRIPT_LABEL } from "@/app/components/features/video/VideosDashboard"
 
 // ─── TYPES ───────────────────────────────────────────────────────────────────
 //
@@ -72,6 +72,8 @@ import { VideosDashboard } from "@/app/components/features/video/VideosDashboard
 // this page is typed without a second import. Naming it as well would be a dead
 // import, which is the census category this edit came out of.
 import type { VideoScript } from "@/app/types/video-generation"
+import type { YouTubeQueueStatus } from "@/app/actions/youtube-backfill"
+import { scriptCardExcerpt } from "@/lib/video/script-structure"
 
 // ─── CONSTANTS ───────────────────────────────────────────────────────────────
 
@@ -147,6 +149,9 @@ function VideoLibraryContent() {
   // Approval decision state — the library showed approval badges with no way to
   // move a script through them.
   const [approvingScriptId, setApprovingScriptId] = useState<string | null>(null)
+  // Lane YL: the edit box for a script with a hard fair-housing finding — its draft text, and whether a save is running.
+  const [flaggedDraft, setFlaggedDraft] = useState<{ id: string; text: string } | null>(null)
+  const [savingFlaggedId, setSavingFlaggedId] = useState<string | null>(null)
 
   // Distribution performance for the video a script produced.
   const [performance, setPerformance] = useState<{
@@ -163,7 +168,21 @@ function VideoLibraryContent() {
 
   useEffect(() => {
     loadScripts()
+    void loadYouTubeQueueStatus()
   }, [brokerage?.id])
+
+  // The YouTube queue's own answer (wave 159 round QZ, lane TC): may this viewer send, and is there a FINISHED video to send.
+  // The header's button read the approved-SCRIPT count and stood enabled beside "No AI video made yet".
+  const [youtubeQueueStatus, setYouTubeQueueStatus] = useState<YouTubeQueueStatus | undefined>(undefined)
+  async function loadYouTubeQueueStatus() {
+    if (!brokerage?.id) return
+    try {
+      const { youtubeQueueStatusAction } = await import("@/app/actions/youtube-backfill")
+      setYouTubeQueueStatus(await youtubeQueueStatusAction())
+    } catch (e) {
+      setYouTubeQueueStatus({ success: false, error: (e as Error)?.message ?? "unreadable" })
+    }
+  }
 
   async function loadScripts() {
     if (!brokerage?.id) return
@@ -208,13 +227,15 @@ function VideoLibraryContent() {
 
   // ─── Open Script Detail ────────────────────────────────────────────────────
 
-  async function openScriptDetail(script: VideoScript) {
+  async function openScriptDetail(script: VideoScript, opts: { toFilm?: boolean } = {}) {
     // Full details including variations, brokerage-scoped from the session.
     const full = await getVideoScriptById(script.id)
 
     if (full) {
       setSelectedScript(full)
       setDrawerOpen(true)
+      // "Film this script" lands on the drawer's "Generate video" section, not on the script text above it (lane TC).
+      if (opts.toFilm) setTimeout(() => document.getElementById("script-generate-video")?.scrollIntoView({ block: "start", behavior: "smooth" }), 200)
     } else {
       const { toast } = await import("sonner")
       toast.error("Could not load this script.")
@@ -271,6 +292,33 @@ function VideoLibraryContent() {
       toast.error(error?.message ?? "Could not create variation")
     } finally {
       setCreatingVariation(false)
+    }
+  }
+
+  // ─── Change the flagged wording, then the check again (lane YL) ────────────
+  // The user, 2026-12-27: a hard fair-housing finding shows the reason, what needs changing and an edit box; the change gets
+  // another pass through compliance, so the agent approves it without waiting on anyone. The save is the server's
+  // (reviseVideoScriptContent): it re-runs the scan and re-asks the writer rule, and this sheet shows what it answered.
+  async function handleReviseFlagged(script: VideoScript, text: string) {
+    const { toast } = await import("sonner")
+    setSavingFlaggedId(script.id)
+    try {
+      const r = await reviseVideoScriptContent(script.id, text)
+      if (!r.ok) {
+        toast.error(r.error)
+        return
+      }
+      const patch = { script_content: r.scriptContent, approval_status: "pending_review" as const, writer_approval: r.writerApproval }
+      setScripts((prev) => prev.map((s) => (s.id === script.id ? { ...s, ...patch } : s)))
+      setSelectedScript((prev) => (prev && prev.id === script.id ? { ...prev, ...patch } : prev))
+      setFlaggedDraft(null)
+      if (r.writerApproval.hardFairHousingFindings.length > 0) toast.warning("Saved. The check still finds wording that needs changing — see the list.")
+      else if (!r.writerApproval.refused) toast.success("The check cleared — you can approve the script now.")
+      else toast.success(`The check cleared. ${r.writerApproval.reason ?? ""}`.trim())
+    } catch {
+      toast.error("The change could not be saved — nothing was changed.")
+    } finally {
+      setSavingFlaggedId(null)
     }
   }
 
@@ -474,6 +522,7 @@ function VideoLibraryContent() {
       toast.error(r.error)
       return
     }
+    void loadYouTubeQueueStatus()
     if (r.note) toast.warning(r.note)
     else if (r.queued > 0) toast.success(`${r.queued} approved video${r.queued === 1 ? "" : "s"} queued for YouTube${r.alreadyQueued ? ` (${r.alreadyQueued} already queued)` : ""}.`)
     else toast.message(r.skipped.length ? `Nothing queued — ${r.skipped.map((s) => s.reason).slice(0, 2).join("; ")}` : "Nothing new to queue: every approved marketing video is already queued or on the channel.")
@@ -507,28 +556,18 @@ function VideoLibraryContent() {
   return (
     <div className="min-h-screen bg-background">
       <div className="container mx-auto py-8 px-4">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h1 className="text-3xl font-bold text-foreground">My Videos</h1>
-            <p className="text-muted-foreground mt-1">
-              Manage your scripts, pipeline, and video analytics
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={() => { void handleQueueYouTube() }}>
-              <Share2 className="h-4 w-4 mr-2" />
-              Send approved videos to YouTube
-            </Button>
-            <Button onClick={() => router.push("/dashboard/videos/create")}>
-              <Plus className="h-4 w-4 mr-2" />
-              Create Video
-            </Button>
-          </div>
-        </div>
+        {/* Header — wraps below sm, "Create video" first; the YouTube queue is offered to a viewer it serves and is disabled until
+            a video is approved AND filmed (VideoLibraryHeader in app/components/features/video/VideosDashboard.tsx, wave 159 QZ
+            lanes FG and TC). */}
+        <VideoLibraryHeader
+          approvedScripts={stats.approved}
+          queueStatus={youtubeQueueStatus}
+          onCreate={() => router.push("/dashboard/videos/create")}
+          onQueueYouTube={() => { void handleQueueYouTube() }}
+        />
 
         {/* Tab Navigation */}
-        <div className="flex gap-1 border-b mb-8">
+        <div className="flex gap-1 border-b mb-8 overflow-x-auto">
           <Link
             href="/dashboard/videos/library"
             className="flex items-center gap-2 px-4 py-2 text-sm font-medium border-b-2 border-primary text-primary"
@@ -552,55 +591,58 @@ function VideoLibraryContent() {
           </Link>
         </div>
 
-        {/* Stats */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-          <Card>
+        {/* Stats beside the AI Videos snapshot — one row at lg, so the snapshot no longer sits alone in a max-w-md column
+            with a ~640px blank block beside it (wave 159 QZ, lane FG). */}
+        {/* items-start (QZ FQ6): the AI Videos card is as tall as its own rows, not stretched to the 2×2 stats block. */}
+        <div className="mb-8 grid items-start gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-2 gap-4 lg:col-span-2">
+          <Card className="py-0">
             <CardContent className="p-4">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-lg bg-blue-100">
                   <FileText className="h-5 w-5 text-blue-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-muted-foreground">Total Scripts</p>
+                  <p className="text-sm text-muted-foreground">All scripts</p>
                   <p className="text-2xl font-bold">{stats.total}</p>
                 </div>
               </div>
             </CardContent>
           </Card>
-          <Card>
+          <Card className="py-0">
             <CardContent className="p-4">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-lg bg-green-100">
                   <CheckCircle2 className="h-5 w-5 text-green-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-muted-foreground">Approved</p>
+                  <p className="text-sm text-muted-foreground">Approved scripts</p>
                   <p className="text-2xl font-bold">{stats.approved}</p>
                 </div>
               </div>
             </CardContent>
           </Card>
-          <Card>
+          <Card className="py-0">
             <CardContent className="p-4">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-lg bg-amber-100">
                   <Clock className="h-5 w-5 text-amber-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-muted-foreground">Pending Review</p>
+                  <p className="text-sm text-muted-foreground">Scripts pending review</p>
                   <p className="text-2xl font-bold">{stats.pending}</p>
                 </div>
               </div>
             </CardContent>
           </Card>
-          <Card>
+          <Card className="py-0">
             <CardContent className="p-4">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-lg bg-slate-100">
                   <FileText className="h-5 w-5 text-slate-600" />
                 </div>
                 <div>
-                  <p className="text-sm text-muted-foreground">Drafts</p>
+                  <p className="text-sm text-muted-foreground">Draft scripts</p>
                   <p className="text-2xl font-bold">{stats.draft}</p>
                 </div>
               </div>
@@ -616,15 +658,18 @@ function VideoLibraryContent() {
             This is the page the /dashboard/video redirect chain actually
             lands on, and the natural place for an at-a-glance summary above
             the full script grid below. */}
-        <div className="mb-6 max-w-md">
-          <VideosDashboard />
+        <VideosDashboard approvedScripts={stats.approved} />
         </div>
 
-        {/* Filters */}
-        <Card className="mb-6">
+        {/* Filters — only when there is something to filter: at 0 scripts the card offered a search and three
+            filters over nothing (wave 159 QZ, lane FG). */}
+        {scripts.length > 0 && (
+        <Card className="mb-6 py-0">
           <CardContent className="p-4">
-            <div className="flex flex-col md:flex-row gap-4">
-              <div className="flex-1 relative">
+            {/* QZ FQ6: no dead band above the inputs (Card's own py-6 around p-4), and below md the selects fill a two-column
+                grid — search on its own row, then Type | Status, then Source | view — instead of half-width stacked boxes. */}
+            <div className="grid grid-cols-2 gap-3 md:flex md:flex-row md:gap-4">
+              <div className="relative col-span-2 md:flex-1">
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
                   value={searchQuery}
@@ -634,7 +679,7 @@ function VideoLibraryContent() {
                 />
               </div>
               <Select value={typeFilter} onValueChange={setTypeFilter}>
-                <SelectTrigger className="w-[180px]">
+                <SelectTrigger className="w-full md:w-[180px]">
                   <SelectValue placeholder="Script Type" />
                 </SelectTrigger>
                 <SelectContent>
@@ -647,7 +692,7 @@ function VideoLibraryContent() {
                 </SelectContent>
               </Select>
               <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger className="w-[180px]">
+                <SelectTrigger className="w-full md:w-[180px]">
                   <SelectValue placeholder="Status" />
                 </SelectTrigger>
                 <SelectContent>
@@ -659,7 +704,7 @@ function VideoLibraryContent() {
                 </SelectContent>
               </Select>
               <Select value={templateFilter} onValueChange={setTemplateFilter}>
-                <SelectTrigger className="w-[180px]">
+                <SelectTrigger className="w-full md:w-[180px]">
                   <SelectValue placeholder="Source" />
                 </SelectTrigger>
                 <SelectContent>
@@ -668,7 +713,7 @@ function VideoLibraryContent() {
                   <SelectItem value="custom">Custom</SelectItem>
                 </SelectContent>
               </Select>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-end gap-2">
                 <Button
                   variant={viewMode === "grid" ? "default" : "outline"}
                   size="icon"
@@ -687,21 +732,24 @@ function VideoLibraryContent() {
             </div>
           </CardContent>
         </Card>
+        )}
 
         {/* Script Grid/List */}
         {loading ? (
           <Loading />
+        ) : scripts.length === 0 ? (
+          // THE empty state — one message, one button (VideoLibraryEmptyState, beside VideoLibraryHeader).
+          <VideoLibraryEmptyState onCreate={() => router.push("/dashboard/videos/create")} />
         ) : filteredScripts.length === 0 ? (
+          // Scripts exist; the search or a filter matched none of them. Not "no scripts" — a search did run.
           <Card>
-            <CardContent className="p-16 text-center">
-              <FileText className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-              <h3 className="text-lg font-medium text-foreground mb-2">No scripts found</h3>
-              <p className="text-muted-foreground mb-4">
-                Create your first AI-generated script
-              </p>
-              <Button onClick={() => router.push("/dashboard/videos/create")}>
-                <Plus className="h-4 w-4 mr-2" />
-                Create Script
+            <CardContent className="p-10 text-center">
+              <p className="text-muted-foreground mb-3">No scripts match your search or filters.</p>
+              <Button
+                variant="outline"
+                onClick={() => { setSearchQuery(""); setTypeFilter("all"); setStatusFilter("all"); setTemplateFilter("all") }}
+              >
+                Clear search and filters
               </Button>
             </CardContent>
           </Card>
@@ -780,12 +828,14 @@ function VideoLibraryContent() {
                       </DropdownMenu>
                     </div>
 
-                    <h3 className="font-medium text-foreground mb-2 line-clamp-1">
+                    {/* The title wraps (QZ FQ6: "December in Port Wren: what buyers are…" was cut at both widths); the excerpt is
+                        the script's own opening, after a first sentence that only restates the title (scriptCardExcerpt). */}
+                    <h3 className="font-medium text-foreground mb-2 leading-snug">
                       {script.title}
                     </h3>
 
                     <p className="text-sm text-muted-foreground line-clamp-3 mb-4">
-                      {script.script_content.slice(0, 150)}...
+                      {scriptCardExcerpt(script.title, script.script_content, 150)}
                     </p>
 
                     <div className="flex items-center justify-between pt-3 border-t">
@@ -805,6 +855,19 @@ function VideoLibraryContent() {
                         </span>
                       </div>
                     </div>
+                    {/* The step between "Approved scripts" and a video (wave 159 round QZ, lane TC): an approved script said
+                        nothing about filming it, so the library read "2 approved" beside "No AI video made yet" with no path
+                        between them. The button opens the script, where "Generate video" films it. */}
+                    {script.approval_status === "approved" && (
+                      <Button
+                        size="sm"
+                        className="mt-3 w-full"
+                        data-film-script
+                        onClick={(e) => { e.stopPropagation(); void openScriptDetail(script, { toFilm: true }) }}
+                      >
+                        {FILM_SCRIPT_LABEL}
+                      </Button>
+                    )}
                   </CardContent>
                 </Card>
               )
@@ -827,7 +890,7 @@ function VideoLibraryContent() {
                   >
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
-                        <h3 className="font-medium text-foreground truncate">
+                        <h3 className="font-medium text-foreground leading-snug">
                           {script.title}
                         </h3>
                         {script.ai_generated && (
@@ -837,8 +900,8 @@ function VideoLibraryContent() {
                           </Badge>
                         )}
                       </div>
-                      <p className="text-sm text-muted-foreground truncate">
-                        {script.script_content.slice(0, 100)}...
+                      <p className="text-sm text-muted-foreground line-clamp-2">
+                        {scriptCardExcerpt(script.title, script.script_content, 100)}
                       </p>
                     </div>
                     <Badge className={cn("text-xs shrink-0", typeConfig?.color)}>
@@ -858,6 +921,17 @@ function VideoLibraryContent() {
                     <span className="text-sm text-muted-foreground shrink-0">
                       {new Date(script.created_at).toLocaleDateString()}
                     </span>
+                    {script.approval_status === "approved" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="shrink-0"
+                        data-film-script
+                        onClick={(e) => { e.stopPropagation(); void openScriptDetail(script, { toFilm: true }) }}
+                      >
+                        {FILM_SCRIPT_LABEL}
+                      </Button>
+                    )}
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
                         <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" aria-label="Script actions">
@@ -981,7 +1055,7 @@ function VideoLibraryContent() {
                     Gated on `approved` for the same reason the approval control
                     below exists — an unapproved script must not reach a paid
                     provider render. */}
-                <div className="space-y-2 pt-4 border-t">
+                <div id="script-generate-video" className="scroll-mt-4 space-y-2 pt-4 border-t">
                   <Label>Generate video</Label>
                   {selectedScript.approval_status === "approved" ? (
                     <VideoGenerationButtons
@@ -1053,8 +1127,44 @@ function VideoLibraryContent() {
                     missing between the badge and the video. */}
                 <div className="space-y-2 pt-4 border-t">
                   <Label>Approval</Label>
+                  {/* THE WRITER RULE, SAID BEFORE THE BUTTON (lane YL — CLAUDE.md §5). The by-id read asked the approve door's own
+                      verdict (scriptSelfApprovalVerdict) for this viewer: when it refuses — a hard fair-housing finding in the
+                      viewer's own script, or a staff writer's own script — the sheet says why and what to do, and draws no Approve
+                      the door would refuse. Not asked (null): nothing is claimed, and the button stays (the door still asks). */}
+                  {selectedScript.writer_approval?.refused && selectedScript.writer_approval.reason ? (
+                    <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-writer-approval="refused">
+                      <p>{selectedScript.writer_approval.reason}</p>
+                      {selectedScript.writer_approval.hardFairHousingFindings.length > 0 && (
+                        <>
+                          <p className="mt-2 text-xs font-medium">What needs changing:</p>
+                          <ul className="mt-1 list-disc pl-5 text-xs">
+                            {selectedScript.writer_approval.hardFairHousingFindings.map((f) => (
+                              <li key={f}>{f.replace(/^FairHousing:\s*/, "")}</li>
+                            ))}
+                          </ul>
+                          {/* THE EDIT BOX (lane YL — the user, 2026-12-27): change the wording here and save; the check runs again. */}
+                          <div className="mt-3 space-y-2" data-flagged-edit="">
+                            <Label htmlFor={`flagged-edit-${selectedScript.id}`} className="text-xs text-amber-900">Change the flagged wording</Label>
+                            <Textarea
+                              id={`flagged-edit-${selectedScript.id}`}
+                              className="min-h-[10rem] bg-white text-sm text-foreground"
+                              value={flaggedDraft?.id === selectedScript.id ? flaggedDraft.text : (selectedScript.script_content ?? "")}
+                              onChange={(e) => setFlaggedDraft({ id: selectedScript.id, text: e.target.value })}
+                            />
+                            <Button
+                              size="sm"
+                              disabled={savingFlaggedId === selectedScript.id || !(flaggedDraft?.id === selectedScript.id && flaggedDraft.text.trim() && flaggedDraft.text !== selectedScript.script_content)}
+                              onClick={() => flaggedDraft && handleReviseFlagged(selectedScript, flaggedDraft.text)}
+                            >
+                              {savingFlaggedId === selectedScript.id ? "Checking…" : "Save and check again"}
+                            </Button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ) : null}
                   <div className="flex items-center gap-2 flex-wrap">
-                    {selectedScript.approval_status !== "approved" && (
+                    {selectedScript.approval_status !== "approved" && !selectedScript.writer_approval?.refused && (
                       <Button
                         size="sm"
                         disabled={approvingScriptId === selectedScript.id}

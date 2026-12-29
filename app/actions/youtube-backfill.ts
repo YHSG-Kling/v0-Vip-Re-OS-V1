@@ -37,3 +37,33 @@ export async function queueApprovedVideosToYouTubeAction(): Promise<
     return { success: false, error: (e as Error)?.message ?? "Failed to queue the videos for YouTube" }
   }
 }
+
+/**
+ * May this viewer be offered "Send approved videos to YouTube", and is there anything to send? (wave 159 round QZ, lane TC.)
+ * The library's button counted approved SCRIPTS and stood enabled beside "No AI video made yet": a script is not a video, and the
+ * queue sends only rendered files. This read answers from the SAME reader the queue uses (lib/video/youtube-publish.ts
+ * readApprovedFinishedMarketingVideos), behind the SAME session gate — tenant from the session, tenant-admin roster — so the
+ * button and the action can never disagree. A pure read: nothing is written, nothing is queued. A refused read is an error,
+ * never a 0 ("nobody checked" must not render as "nothing to send").
+ */
+export type YouTubeQueueStatus =
+  | { success: true; canQueue: false; finishedVideos: null; notYetQueued: null }
+  | { success: true; canQueue: true; finishedVideos: number; notYetQueued: number }
+  | { success: false; error: string }
+
+export async function youtubeQueueStatusAction(): Promise<YouTubeQueueStatus> {
+  try {
+    const ctx = await getAgentContext()
+    if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) return { success: false, error: "Not authenticated" }
+    const supabase = await createClient()
+    const admin = await resolveTenantAdmin(supabase, ctx.userId, { user_type: ctx.userType, brokerage_id: ctx.brokerageId })
+    if (!admin.ok) return { success: false, error: `Could not resolve your permissions: ${admin.error}` }
+    if (!admin.isTenantAdmin) return { success: true, canQueue: false, finishedVideos: null, notYetQueued: null }
+    const { readApprovedFinishedMarketingVideos, isQueuedOrOnYouTube } = await import("@/lib/video/youtube-publish")
+    const read = await readApprovedFinishedMarketingVideos(createServiceClient(), ctx.brokerageId)
+    if (read.error) return { success: false, error: `Couldn't check your finished videos: ${read.error}` }
+    return { success: true, canQueue: true, finishedVideos: read.rows.length, notYetQueued: read.rows.filter((r) => !isQueuedOrOnYouTube(r)).length }
+  } catch (e) {
+    return { success: false, error: (e as Error)?.message ?? "Couldn't check your finished videos" }
+  }
+}

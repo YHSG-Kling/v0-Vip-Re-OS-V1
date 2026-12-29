@@ -22,7 +22,7 @@
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { revalidatePath } from "next/cache"
 import { createServiceClient } from "@/lib/supabase/service"
-import { requireSuperadmin } from "@/lib/auth/platform-guard"
+import { requireSuperadmin, requireTenantSupportGrant } from "@/lib/auth/platform-guard"
 import {
   normalizeActiveListingSources,
   type ActiveListingSource,
@@ -35,13 +35,18 @@ export interface BrokerageActiveListingSourcesState {
 }
 
 /** Read-only: does this brokerage's PLATFORM-managed column currently include the billed
- *  BatchData on-market pull? Superadmin-gated like every other tenant-detail read on this page. */
+ *  BatchData on-market pull? Superadmin-gated like every other tenant-detail read on this page.
+ *  WAVE 159 QZ (lane QP, QZ06): read under the support view's recorded grant (lib/auth/platform-guard.ts:
+ *  requireTenantSupportGrant) — no grant, no read, and every read is one tenant_access.view row naming the case. */
 export async function getBrokerageActiveListingSourcesAction(
   brokerageId: string,
+  grantId: string,
 ): Promise<BrokerageActiveListingSourcesState> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return { ok: false, sources: [], error: auth.error }
   if (!brokerageId) return { ok: false, sources: [], error: "brokerageId required" }
+  const access = await requireTenantSupportGrant(auth, { brokerageId, grantId, door: "listing_sources.read" })
+  if (!access.ok) return { ok: false, sources: [], error: access.error }
 
   const svc = createServiceClient()
   const { data, error } = await svc
@@ -67,10 +72,14 @@ export async function getBrokerageActiveListingSourcesAction(
 export async function setBrokerageActiveListingSourcesAction(params: {
   brokerageId: string
   sources: ActiveListingSource[]
+  /** The support view's recorded grant (QZ06): a write under the case, with step-up. */
+  grantId: string
 }): Promise<BrokerageActiveListingSourcesState> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return { ok: false, sources: [], error: auth.error }
   if (!params.brokerageId) return { ok: false, sources: [], error: "brokerageId required" }
+  const access = await requireTenantSupportGrant(auth, { brokerageId: params.brokerageId, grantId: params.grantId, door: "listing_sources.set", write: true })
+  if (!access.ok) return { ok: false, sources: [], error: access.error }
 
   const normalized = normalizeActiveListingSources(params.sources)
   const svc = createServiceClient()

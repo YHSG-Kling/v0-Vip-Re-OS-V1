@@ -90,8 +90,16 @@ const read = (rel: string) => stripComments(readFileSync(join(root, rel), "utf8"
      "AI tools: imports tool + jsonSchema from the installed `ai` package")
   ok(/listBatchDataMcpTools/.test(src) && /callBatchDataMcp/.test(src),
      "AI tools: wraps the official client's discovery (listTools) + call (callTool) via batchdata-mcp.ts")
-  ok(/meterVendorSpend/.test(src),
-     "AI tools: meters every tool call into the vendor cost ledger")
+  // Wave 158 (lane 158D): the surface's own fire-and-forget meterVendorSpend moved INTO the governed door
+  // (runGovernedCopilotTool → governProviderToolCall → runPaidEgress books vendor_usage_tracking on success). The surface is
+  // registry-gated and SUSPENDED today (BatchData License §32: no feeding its data to an AI) — executed in scripts/wave158-d-guard.ts.
+  const rail = read("lib/ai-isa/property-lookup-rail.ts")
+  ok(/runGovernedCopilotTool\(\{/.test(src) && /runPaidEgress<GovernedProviderTransportResult>\(/.test(rail),
+     "AI tools: every tool call walks the governed door, which books the vendor cost ledger through the paid-egress door")
+  ok(/connectionState\(op/.test(src) && !/meterVendorSpend\(/.test(src),
+     "AI tools: built only while its registry row is activated, and no second direct spend booking beside the governed door")
+  ok(/meterVendorSpend\(/.test("void meterVendorSpend({ vendorName: 'batchdata' })"),
+     "positive control: the direct-booking finder still matches the old shape")
   ok(!/@ai-sdk\/mcp/.test(src),
      "AI tools: does NOT import the version-mismatched @ai-sdk/mcp (ai@6 has no MCP export; not installed)")
 
@@ -240,17 +248,18 @@ const read = (rel: string) => stripComments(readFileSync(join(root, rel), "utf8"
     }
   }
 
-  // Token-strategy wiring — batchdata-client.ts request builders read through the
+  // Token-strategy wiring — batchdata-client.ts request builders read through the (wave 157, 157K: platformBatchDataKey, which reads
+  // resolveBatchDataToken and releases the key only by the one D04 rule)
   // resolver rather than the raw env var, for every purpose this wave touched.
   const clientSrc = read("lib/external/batchdata-client.ts")
-  const searchCallSites = (clientSrc.match(/resolveBatchDataToken\("search"\)/g) ?? []).length
-  const skipTraceCallSites = (clientSrc.match(/resolveBatchDataToken\("skip_trace"\)/g) ?? []).length
-  const listingCallSites = (clientSrc.match(/resolveBatchDataToken\("listing"\)/g) ?? []).length
+  const searchCallSites = (clientSrc.match(/platformBatchDataKey\("search"/g) ?? []).length
+  const skipTraceCallSites = (clientSrc.match(/platformBatchDataKey\("skip_trace"/g) ?? []).length
+  const listingCallSites = (clientSrc.match(/platformBatchDataKey\("listing"/g) ?? []).length
   ok(searchCallSites >= 4,     `token wiring: batchdata-client.ts reads "search" purpose at ${searchCallSites} call sites (want >= 4)`)
   ok(skipTraceCallSites >= 1,  `token wiring: batchdata-client.ts reads "skip_trace" purpose at ${skipTraceCallSites} call site(s)`)
   ok(listingCallSites >= 1,    `token wiring: batchdata-client.ts reads "listing" purpose at ${listingCallSites} call site(s)`)
   const mcpSrc = read("lib/external/batchdata-mcp.ts")
-  ok(/resolveBatchDataToken\("mcp"\)/.test(mcpSrc), "token wiring: batchdata-mcp.ts reads the \"mcp\" purpose")
+  ok(/platformBatchDataKey\("mcp"/.test(mcpSrc), "token wiring: batchdata-mcp.ts reads the \"mcp\" purpose")
 }
 
 // ─── 7. WAVE 69 — the six scraping-frozen orphan exports, wired to real readers ────────

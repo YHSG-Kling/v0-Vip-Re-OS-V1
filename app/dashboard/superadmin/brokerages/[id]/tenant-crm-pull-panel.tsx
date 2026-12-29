@@ -41,7 +41,7 @@ const PROVIDERS: Array<{ key: CrmImportProvider; label: string; keyHint: string;
   { key: "gohighlevel", label: "GoHighLevel", keyHint: "GHL API key", extra: "locationId" },
 ]
 
-export function TenantCrmPullPanel({ brokerageId }: { brokerageId: string }) {
+export function TenantCrmPullPanel({ brokerageId, grantId }: { brokerageId: string; grantId: string }) {
   const [connected, setConnected] = useState<string[]>([])
   const [provider, setProvider] = useState<CrmImportProvider>("followupboss")
   const [apiKey, setApiKey] = useState("")
@@ -53,8 +53,8 @@ export function TenantCrmPullPanel({ brokerageId }: { brokerageId: string }) {
   const [pending, start] = useTransition()
 
   useEffect(() => {
-    getCrmImportStatusAction(brokerageId).then((r) => { if (r.ok) setConnected(r.connected) })
-  }, [brokerageId])
+    getCrmImportStatusAction(brokerageId, grantId).then((r) => { if (r.ok) setConnected(r.connected) })
+  }, [brokerageId, grantId])
   const meta = PROVIDERS.find((p) => p.key === provider)!
 
   function pickProvider(p: CrmImportProvider) {
@@ -65,14 +65,14 @@ export function TenantCrmPullPanel({ brokerageId }: { brokerageId: string }) {
     setMsg(null); setErr(null)
     start(async () => {
       const r = await setCrmImportCredentialAction({
-        brokerageId, provider, apiKey,
+        brokerageId, provider, apiKey, grantId,
         apiUrl: meta.extra === "apiUrl" ? extra || undefined : undefined,
         locationId: meta.extra === "locationId" ? extra || undefined : undefined,
       })
       if (!r.ok) { setErr(r.error ?? "Failed to save the key"); return }
       setMsg(`${meta.label} connected for this subscriber — preview the import when ready.`)
       setApiKey(""); setExtra("")
-      const s = await getCrmImportStatusAction(brokerageId)
+      const s = await getCrmImportStatusAction(brokerageId, grantId)
       if (s.ok) setConnected(s.connected)
     })
   }
@@ -80,7 +80,7 @@ export function TenantCrmPullPanel({ brokerageId }: { brokerageId: string }) {
   function runPreview() {
     setMsg(null); setErr(null); setPreview(null); setCursor(null)
     start(async () => {
-      const r = await previewCrmImportAction({ brokerageId, provider })
+      const r = await previewCrmImportAction({ brokerageId, provider, grantId })
       if (!r.ok) { setErr(r.error ?? "Preview failed"); if (r.previewToken) setPreview(r); return }
       setPreview(r)
     })
@@ -90,7 +90,7 @@ export function TenantCrmPullPanel({ brokerageId }: { brokerageId: string }) {
     if (!preview?.previewToken) { setErr("Preview the import first."); return }
     setMsg(null); setErr(null)
     start(async () => {
-      const r = await runCrmImportAction({ brokerageId, provider, cursor: resume ? cursor : null, previewToken: preview.previewToken })
+      const r = await runCrmImportAction({ brokerageId, provider, cursor: resume ? cursor : null, previewToken: preview.previewToken, grantId })
       setCursor(r.nextCursor)
       if (!r.ok && r.pagesPulled === 0) { setErr(r.error ?? "Import failed"); return }
       setMsg(

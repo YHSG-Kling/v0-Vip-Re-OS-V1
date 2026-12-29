@@ -62,7 +62,7 @@ export function CallRecordingPlayer({
         // feature works and the call simply had no audio.
         onError={() =>
           setFailed(
-            "This recording could not be loaded. It may still be processing at the telephony provider, or the brokerage's phone credentials may have changed.",
+            "This recording could not be loaded. It may still be processing at the telephone provider, or the brokerage's phone credentials may have changed.",
           )
         }
       >

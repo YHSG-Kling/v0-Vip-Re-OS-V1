@@ -86,7 +86,7 @@ export async function distributeVideo(
   if (!isCanonicalVideoStatus(status)) {
     return {
       success: false,
-      error: `This video's status is "${rawStatus}", which is not a status this system recognises, so it cannot be distributed.`,
+      error: `This video's status is "${rawStatus}", which is not a status this system recognizes, so it cannot be distributed.`,
     }
   }
 

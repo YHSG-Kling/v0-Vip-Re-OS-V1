@@ -109,6 +109,18 @@ export async function GET(request: Request) {
       console.error("[cron/publish-social-posts] topic media job failed:", (e as Error).message)
     }
 
+    // RECONCILE BEFORE RETRY (wave 157, lane 157C): a coordinated destination whose publish timed out after dispatch is
+    // 'unknown' on the ledger. Ask the provider FIRST (lib/social/coordinated-posting.ts reconcileCoordinatedUnknownPublishes):
+    // found → the receipt is recorded with the provider's id; proven absent → released for ONE retry under the same key; anything
+    // else → held for a person. Never a blind second post. Best-effort: a refusal is printed, never allowed to hold the due posts.
+    try {
+      const { reconcileCoordinatedUnknownPublishes } = await import("@/lib/social/coordinated-posting")
+      const rc = await reconcileCoordinatedUnknownPublishes(supabase, { now })
+      if (rc.scanned || rc.errors.length) console.log(`[cron/publish-social-posts] coordinated reconcile: ${rc.found} found, ${rc.released} released, ${rc.held} held${rc.errors.length ? `; ${rc.errors.slice(0, 3).join(" | ")}` : ""}`)
+    } catch (e) {
+      console.error("[cron/publish-social-posts] coordinated reconcile failed:", (e as Error).message)
+    }
+
     // SELECT social_posts WHERE status='scheduled' AND approval_status='approved'
     // AND scheduled_for <= now() ORDER BY scheduled_for ASC LIMIT 20
     const { data: posts, error } = await supabase
@@ -160,6 +172,17 @@ export async function GET(request: Request) {
         continue
       }
 
+      // Step 0a — WAVE 157 (lane 157B, D16): A POST STAFF QUEUED FOR AN AGENT NEEDS ITS GRANT AND ITS APPROVED VERSION NOW. A removed /
+      // suspended / moved staff seat, a revoked or expired grant, or an edit after approval returns the post to the agent (draft +
+      // notification) instead of publishing; an unreadable check holds it for the next tick (lib/marketing/agent-delegated-work.ts).
+      const { delegatedQueueVerdict } = await import("@/lib/marketing/agent-delegated-work")
+      const delegated = await delegatedQueueVerdict(supabase as never, post as { id: string; brokerage_id?: string | null; post_brief?: unknown; social_account_id?: string | null }, now)
+      if (delegated.verdict === "unverified" || delegated.verdict === "returned") {
+        if (delegated.verdict === "unverified") console.error(`[publish-social-posts] post ${post.id} held: ${delegated.why}`)
+        results.push({ postId: post.id, status: "skipped", error: delegated.why })
+        continue
+      }
+
       // Step 0b — WAVE 154 (lane 154H2, directive H10.7): A TOPIC-BORN POST IS NEVER PUBLISHED LATE. A post written from a trending
       // pool topic (lib/repurpose/refurbish-run.ts stamps post_brief.source 'topic_refurbish' + topic_expires_at) whose freshness window
       // ended while it waited for approval is CLOSED (cancelled, with the reason) — never posted as stale "breaking" content.
@@ -171,6 +194,34 @@ export async function GET(request: Request) {
         if (closeErr) console.error(`[publish-social-posts] expired topic post ${post.id} NOT closed (still held — not published): ${closeErr.message}`)
         results.push({ postId: post.id, status: "skipped", error: "topic expired before publication" })
         continue
+      }
+
+      // Step 0c — WAVE 157 (lane 157C, owner D17): A COORDINATED ("Post to All") DESTINATION IS RE-AUTHORIZED AT SEND TIME. The
+      // tenant switch, the owner's opt-in for THIS account, the provider permission, the token, the owner's seat, the workspace's
+      // standing and the approved content version are all re-read (lib/social/coordinated-posting.ts coordinatedEgressVerdict).
+      // Anything that no longer holds posts NOTHING (no provider call) and says why in plain words; an unreadable check holds the
+      // row for a later tick. A passing check names the receipt key: one publish per destination and content version.
+      let coordinatedLedger: { idempotencyKey: string; detail: Record<string, unknown> } | null = null
+      const { isCoordinatedPost, coordinatedEgressVerdict } = await import("@/lib/social/coordinated-posting")
+      const coordinated = isCoordinatedPost(post)
+      if (coordinated) {
+        const v = await coordinatedEgressVerdict(supabase, post, now, { seatStanding: (await import("@/lib/kernel/sponsor-conversion")).makeSponsorshipSeatStanding(now) })
+        if (!v.ok) {
+          if (v.final) {
+            const { error: refuseErr } = await supabase.from("social_posts")
+              .update({ status: "cancelled", error_message: `Not posted — ${v.why}`, updated_at: new Date().toISOString() })
+              .eq("id", post.id).eq("brokerage_id", post.brokerage_id).eq("status", "scheduled")
+            if (refuseErr) console.error(`[publish-social-posts] coordinated post ${post.id} refusal NOT recorded (still not posted): ${refuseErr.message}`)
+          } else {
+            const { error: holdErr } = await supabase.from("social_posts")
+              .update({ error_message: `Held — ${v.why}`, updated_at: new Date().toISOString() })
+              .eq("id", post.id).eq("brokerage_id", post.brokerage_id).eq("status", "scheduled")
+            if (holdErr) console.error(`[publish-social-posts] coordinated post ${post.id} hold note NOT recorded (still not posted): ${holdErr.message}`)
+          }
+          results.push({ postId: post.id, status: "skipped", platform: post.platform, error: v.why })
+          continue
+        }
+        coordinatedLedger = { idempotencyKey: v.idempotencyKey, detail: v.detail }
       }
 
       try {
@@ -268,13 +319,22 @@ export async function GET(request: Request) {
         // N platform publishes, per-platform logging. Content is already
         // compliance-checked above.
         if (post.platform === "all") {
-          const { data: accounts } = await supabase
+          // WAVE 157 (lane 157C, owner D17): "every platform" means every platform of the AUTHOR'S OWN connected accounts. This read
+          // used to take every active account of the brokerage — every other agent's personally connected account included — and
+          // posted to all of them with no setting and no owner opt-in. Reaching other agents is the coordinated-posting door
+          // (lib/social/coordinated-posting.ts), opt-in per destination and OFF by default. A post with no author fans out nowhere.
+          if (!post.user_id) throw new Error("platform=all names no author — whose accounts would it post to? Not posted")
+          const { data: accounts, error: allAcctErr } = await supabase
             .from("social_media_accounts")
-            .select("platform, access_token, account_id")
+            .select("platform, access_token, account_id, user_id")
             .eq("brokerage_id", post.brokerage_id)
+            .eq("user_id", post.user_id)
             .eq("is_active", true)
+          if (allAcctErr) throw new Error(`the author's connected accounts could not be read (${allAcctErr.message}) — not posted`)
           // Stored tokens are enc:v1 envelopes (legacy plaintext passes through) — decrypt before use.
-          const targets = ((accounts ?? []) as Array<{ platform: string; access_token: string; account_id: string }>).map((a) => decryptSecretFields(a, ["access_token"]))
+          // 157C round 2: only connections that name a REAL provider identity (never the placeholder / a Page not yet chosen).
+          const { connectionIdentityVerdict: identityOf } = await import("@/lib/social/coordinated-posting")
+          const targets = ((accounts ?? []) as Array<{ platform: string; access_token: string; account_id: string; user_id: string | null }>).filter((a) => identityOf(a).ok).map((a) => decryptSecretFields(a, ["access_token"]))
           if (targets.length === 0) {
             await sentinelWrite(supabase, supabase.from("social_posts").update({
               status: "failed", error_message: "platform=all but no connected social accounts", updated_at: new Date().toISOString(),
@@ -346,13 +406,21 @@ export async function GET(request: Request) {
         // Step 3: SELECT social_media_accounts WHERE id = post.social_account_id
         const { data: account, error: accountError } = await supabase
           .from("social_media_accounts")
-          .select("platform, access_token, refresh_token, account_id")
+          .select("platform, access_token, refresh_token, account_id, user_id")
           .eq("id", post.social_account_id).eq("brokerage_id", post.brokerage_id) // wave 156 (156N): only the POST's tenant's token — social_account_id arrives from request bodies
           .eq("is_active", true)
           .maybeSingle()
 
         if (accountError || !account) {
           throw new Error(`No active account found for social_account_id: ${post.social_account_id}`)
+        }
+        // 157C round 2 — A TENANT CONNECTION MUST NAME A REAL PROVIDER IDENTITY. A row still carrying the connect placeholder (the
+        // user's own id), a Facebook login whose Page was never chosen, a personal profile or an unconfirmed identity reaches NO
+        // provider: the post fails here with the plain reason and the fix (lib/social/coordinated-posting.ts connectionIdentityVerdict).
+        {
+          const { connectionIdentityVerdict } = await import("@/lib/social/coordinated-posting")
+          const idv = connectionIdentityVerdict(account as { platform: string; account_id: string | null; user_id: string | null })
+          if (!idv.ok) throw new Error(`Not posted — ${idv.why}`)
         }
 
         // Step 4: Append required real-estate disclosures (brokerage name +
@@ -397,6 +465,8 @@ export async function GET(request: Request) {
           // 'published' flip failed is replayed on the next run, never re-posted.
           brokerageId: post.brokerage_id, postId: post.id,
           cycle: `${post.id}:${post.platform}:${account.account_id}`, actorUserId: post.user_id ?? null,
+          // 157C: a coordinated destination is keyed by destination + content version, and its receipt names owner / campaign.
+          ...(coordinatedLedger ? { idempotencyKey: coordinatedLedger.idempotencyKey, detail: coordinatedLedger.detail } : {}),
         })
 
         if (publishResult.success) {
@@ -413,6 +483,20 @@ export async function GET(request: Request) {
             })
             .eq("id", post.id)
           if (publishedStatusErr) console.error(`[publish-social-posts] post published but NOT marked published (may be re-published): ${publishedStatusErr.message}`)
+
+          // 157C — ONE RECEIPT PER DESTINATION AND VERSION: a coordinated row whose publish REPLAYED an id this destination already
+          // has a receipt for (a duplicate row, a re-run after a lost status flip, a reconciled post) records no second receipt,
+          // catalog version, engagement row or published event — the post is simply marked with the id it already has.
+          if (coordinated && publishResult.externalPostId) {
+            const { data: prior, error: priorErr } = await supabase.from("social_publish_log").select("id")
+              .eq("brokerage_id", post.brokerage_id).eq("account_id", post.social_account_id)
+              .eq("external_post_id", publishResult.externalPostId).eq("publish_status", "published").limit(1)
+            if (priorErr) console.error(`[publish-social-posts] coordinated post ${post.id}: prior receipt check refused (${priorErr.message}) — recording a receipt`)
+            else if (Array.isArray(prior) && prior.length > 0) {
+              results.push({ postId: post.id, status: "published", platform: post.platform, externalPostId: publishResult.externalPostId })
+              continue
+            }
+          }
 
           // THE VERSION THAT WENT OUT (owner ruling 20 — wave 145, lane 145Z; lane 145G Outside-lane 4): the exact text is
           // recorded against the post's humanized final (or as its own version), with the post's approval as the evidence.
@@ -436,6 +520,7 @@ export async function GET(request: Request) {
             brokerage_id: post.brokerage_id,
             platform: post.platform,
             account_id: post.social_account_id,
+            campaign_id: post.marketing_campaign_id ?? null,
             publish_status: "published",
             external_post_id: publishResult.externalPostId,
             published_at: new Date().toISOString(),
@@ -492,6 +577,29 @@ export async function GET(request: Request) {
 
         // Get current retry count
         const retryCount = (post.error_count || 0) + 1
+
+        // 157C: a coordinated destination whose outcome is UNKNOWN (timed out after dispatch, or the ledger refused to replay an
+        // unknown) is NOT "failed" — it may be live. It stays 'publishing' (the cron never re-picks it) until the reconciler above
+        // has asked the provider; the ledger row is the truth it reads.
+        // Round 2: the same for EVERY post whose ledger row says the outcome is unknown — a person's retry is then reconciled first
+        // (app/actions/social-media-automation.ts retryFailedPost → reconcileBeforeResend), never sent blind.
+        {
+          const { isOutcomeUnknownError } = await import("@/lib/social/coordinated-posting")
+          let unknownOnLedger = coordinated
+          if (!unknownOnLedger && isOutcomeUnknownError(postError?.message)) {
+            const { data: unk, error: unkErr } = await supabase.from("agent_action_ledger").select("id")
+              .eq("brokerage_id", post.brokerage_id).eq("action", "marketing.social.publish").eq("subject_id", post.id).eq("status", "unknown").limit(1)
+            unknownOnLedger = !unkErr && Array.isArray(unk) && unk.length > 0
+          }
+          if (unknownOnLedger && isOutcomeUnknownError(postError?.message)) {
+            const { error: unknownErr } = await supabase.from("social_posts")
+              .update({ status: "publishing", error_message: "Outcome unknown — the provider did not confirm. Checking with the provider before any retry; it will not be posted twice.", error_count: retryCount, updated_at: new Date().toISOString() })
+              .eq("id", post.id).eq("brokerage_id", post.brokerage_id)
+            if (unknownErr) console.error(`[publish-social-posts] post ${post.id} unknown outcome NOT recorded: ${unknownErr.message}`)
+            results.push({ postId: post.id, status: "failed", platform: post.platform, error: "outcome unknown — reconciling" })
+            continue
+          }
+        }
 
         // UPDATE social_posts SET status='failed', error_message, retry_count+1
         const { error: failedStatusErr } = await supabase

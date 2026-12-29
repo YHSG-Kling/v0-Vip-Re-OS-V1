@@ -574,7 +574,9 @@ const assertions: Assertion[] = [
     },
     breaks: [
       { file: F.service, find: `  const { error: historyError } = await supabase.from("listing_stage_history").insert({`, replace: `  await supabase.from("listing_stage_history").insert({` },
-      { file: F.service, find: `    .eq("id", listingId)\n    .eq("brokerage_id", gate.brokerageId)\n  if (stageError) {`, replace: `    .eq("id", listingId)\n  if (stageError) {` },
+      // Re-pointed (wave 159, lane 159F2): the listings stage UPDATE moved ahead of the history writes as a counted compare-and-set
+      // (`.eq("lifecycle_stage", gate.fromStage)` + `.select("id")`); the break still strips its brokerage pin — the same defect.
+      { file: F.service, find: `    .eq("id", listingId)\n    .eq("brokerage_id", gate.brokerageId)\n    .eq("lifecycle_stage", gate.fromStage as string)`, replace: `    .eq("id", listingId)\n    .eq("lifecycle_stage", gate.fromStage as string)` },
     ],
   },
   {

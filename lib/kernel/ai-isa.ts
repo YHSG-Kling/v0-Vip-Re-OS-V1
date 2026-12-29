@@ -44,6 +44,7 @@
 // lifecycle_events       — all major state transitions (insert)
 // contact_suppression_list — opt-out / stop handling (insert)
 
+import { isLeadRejected, LEAD_REJECTED_REFUSAL, LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import type { ActorRole, LeadLifecycleStage } from "@/lib/kernel/types"
@@ -368,6 +369,7 @@ export async function loadAiIsaWorkspace(
         .eq("brokerage_id", ctx.brokerageId)
         .eq("ai_isa_owner", true)
         .eq("is_active", true)
+        .or(LEAD_NOT_REJECTED_FILTER)
         .order("last_activity_at", { ascending: false })
         .limit(limit),
 
@@ -496,7 +498,7 @@ export async function evaluateAiIsaEligibility(
       .from("leads")
       .select(`
         id, lifecycle_state, tcpa_consent, tcpa_consent_source, call_stop_flag,
-        ai_outreach_paused, opted_out_at, minimum_viable_for_isa,
+        ai_outreach_paused, opted_out_at, minimum_viable_for_isa, status,
         first_name, last_name, email, phone, brokerage_id
       `)
       .eq("id", leadId)
@@ -514,6 +516,9 @@ export async function evaluateAiIsaEligibility(
     if (lead.lifecycle_state === "representation") {
       blockers.push("Lead is under representation — AI ISA cannot act on represented leads")
     }
+
+    // A rejected lead is closed (wave 159 QZ pass 11, lane YK): the ISA does not pick it up.
+    if (isLeadRejected((lead as { status?: string | null }).status)) blockers.push(LEAD_REJECTED_REFUSAL)
 
     // BLOCKER 2: DNC / hard stop
     if (lead.call_stop_flag) {
@@ -619,7 +624,7 @@ export async function assignAiIsaToLeadAfterGate(
     // its source.
     const { data: lead, error: fetchErr } = await supabase
       .from("leads")
-      .select("id, contact_id, is_active, call_stop_flag, opted_out_at, lifecycle_state")
+      .select("id, contact_id, status, is_active, call_stop_flag, opted_out_at, lifecycle_state")
       .eq("id", leadId)
       .eq("brokerage_id", ctx.brokerageId)
       .maybeSingle()
@@ -1288,63 +1293,25 @@ export async function routeHistoryToCanonicalEntity(
     // the ONE list first; SURVIVOR: lib/ai-isa/opt-out-utils.ts:22 REVOCATION_KEYWORDS, read through isRevocationKeyword.
     const { isRevocationKeyword } = await import("@/lib/ai-isa/opt-out-utils")
     if (isRevocationKeyword(inboundText)) {
-      // Suppress the channel. Live schema is contact-keyed
-      // (no entity_type/entity_id columns). For lead-stage suppressions
-      // we resolve to the converted contact via leads.contact_id if one
-      // exists; otherwise we leave contact_id null and rely on the lead
-      // opt-out flag (set below) to enforce suppression upstream.
-      let suppressContactId: string | null = null
-      if (entityType === "contact") {
-        suppressContactId = entityId
-      } else {
-        const { data: leadLink } = await supabase
-          .from("leads")
-          .select("contact_id")
-          .eq("id", entityId)
-          .eq("brokerage_id", ctx.brokerageId)
-          .maybeSingle()
-        suppressContactId = leadLink?.contact_id ?? null
-      }
-      // FAIL CLOSED, same as the contact opt-out below: an inbound STOP whose
-      // suppression row was refused must not be acknowledged as honoured.
-      const { error: suppressErr } = await supabase.from("contact_suppression_list").insert({
-        brokerage_id: ctx.brokerageId,
-        contact_id: suppressContactId,
-        channel,
-        suppression_reason: "tcpa_opt_out",
-        source: inboundText.slice(0, 200),
-        created_at: now,
+      // THE ONE opt-out writer (wave 160 F1a). TOMBSTONE: a hand-written contact_suppression_list insert plus a bare
+      // contacts.dnc_status update stood here — a registry re-scrub could erase that stop. SURVIVOR:
+      // lib/ai-isa/opt-out-writer.ts recordStopEverywhere (flags, suppression list, withdrawn consent, linked contact).
+      const { recordStopEverywhere } = await import("@/lib/ai-isa/opt-out-writer")
+      const stop = await recordStopEverywhere(supabase, ctx.brokerageId, {
+        entityType, entityId, source: channel === "email" ? "inbound_email" : "inbound_sms", rawMessage: inboundText.slice(0, 500),
       })
-      if (suppressErr) {
-        console.error(`[ai-isa] TCPA suppression row REFUSED for ${entityType} ${entityId}:`, suppressErr.message)
-        return { success: false, error: `Opt-out suppression write refused: ${suppressErr.message}` }
+      // FAIL CLOSED: an inbound STOP whose write was refused must not be acknowledged as honoured.
+      if (stop.error) {
+        console.error(`[ai-isa] opt-out REFUSED for ${entityType} ${entityId}:`, stop.error)
+        return { success: false, error: `Opt-out write refused: ${stop.error}` }
       }
-
-      // Mark the lead/contact as opted out
       if (entityType === "lead") {
-        const { error: leadOptOutErr } = await supabase
+        const { error: pauseErr } = await supabase
           .from("leads")
-          .update({ opted_out_at: now, ai_outreach_paused: true, updated_at: now })
+          .update({ ai_outreach_paused: true, updated_at: now })
           .eq("id", entityId)
           .eq("brokerage_id", ctx.brokerageId)
-        if (leadOptOutErr) {
-          console.error(`[ai-isa] lead opt-out write REFUSED for ${entityId}:`, leadOptOutErr.message)
-          return { success: false, error: `Lead opt-out write refused: ${leadOptOutErr.message}` }
-        }
-      } else {
-        // FAIL CLOSED (CLAUDE.md §4). supabase-js RESOLVES a refused UPDATE, so
-        // this discarded result let a rejected opt-out return `{ success: true }`
-        // — the inbound "STOP" was acknowledged to the caller while the contact
-        // row still permitted outreach.
-        const { error: dncError } = await supabase
-          .from("contacts")
-          .update({ dnc_status: true, isa_reengage_allowed: false, updated_at: now })
-          .eq("id", entityId)
-          .eq("brokerage_id", ctx.brokerageId)
-        if (dncError) {
-          console.error(`[ai-isa] contact opt-out write REFUSED for ${entityId}:`, dncError.message)
-          return { success: false, error: `Contact opt-out write refused: ${dncError.message}` }
-        }
+        if (pauseErr) return { success: false, error: `Lead outreach pause refused: ${pauseErr.message}` }
       }
     }
 
@@ -1397,7 +1364,11 @@ export async function resolveLeadChannel(
     }
 
     // Prefer phone when TCPA consent is present
-    if (lead.phone && lead.tcpa_consent) {
+    // Wave 159 (159E1, G159-14 follow-up — addendum §J): leads.tcpa_consent alone authorizes nothing. The answer is the one the
+    // ONE TCPA gate enforces for a lead-keyed call (lead-channel-policy: a lead is reached by email / direct mail only), so a
+    // flagged lead is never planned on the phone.
+    const leadPhoneRefusal = (await import("@/lib/ai-isa/lead-channel-policy")).channelRefusalForRecipient({ contactId: null, leadId }, "voice")
+    if (lead.phone && lead.tcpa_consent && !leadPhoneRefusal) {
       return { success: true, data: { channel: "phone", phoneNumber: lead.phone, email: lead.email, blocked: false, blockReason: null } }
     }
 
@@ -1410,8 +1381,8 @@ export async function resolveLeadChannel(
     // fallback. TCPA covers texts as well as calls, so SMS to an unconsented
     // number is a violation. (A consented phone already returned "phone"
     // above, so this branch is always the unconsented case.) Block instead.
-    if (lead.phone && !lead.tcpa_consent) {
-      return { success: true, data: { channel: null, phoneNumber: null, email: null, blocked: true, blockReason: "Phone present but no TCPA consent; SMS/phone gated" } }
+    if (lead.phone && (!lead.tcpa_consent || leadPhoneRefusal)) {
+      return { success: true, data: { channel: null, phoneNumber: null, email: null, blocked: true, blockReason: leadPhoneRefusal ?? "Phone present but no TCPA consent; SMS/phone gated" } }
     }
 
     return { success: true, data: { channel: null, phoneNumber: null, email: null, blocked: true, blockReason: "No contact channel available" } }

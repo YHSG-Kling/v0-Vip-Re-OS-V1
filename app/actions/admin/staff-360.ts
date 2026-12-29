@@ -27,6 +27,10 @@ import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { revalidatePath } from "next/cache"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+// WAVE 159 (lane 159A4, reach audit): "the caller's brokerage" was the whole scope — a team lead read any person's activity and
+// workload and assigned them classes. The person must sit in the caller's reach (the ONE rule; a staff seat with no team and
+// no office is the tenant owner's to oversee).
+import { assertOverseesAgentWork } from "@/lib/auth/agent-work-oversight"
 
 /** Roles whose queue is the approval/review desk. */
 const REVIEW_ROLES = new Set(["compliance_officer", "compliance_manager", "admin", "broker", "broker_admin"])
@@ -58,6 +62,8 @@ export async function getStaff360Action(
   const brokerageId = caller.brokerage_id as string
 
   const svc = createServiceClient()
+  const reach = await assertOverseesAgentWork(svc, { userId: user.id, brokerageId, userType: callerRole }, targetUserId, "person's profile")
+  if (!reach.ok) return { ok: false, error: reach.error }
   const { data: target } = await svc
     .from("users")
     .select("user_type, role, brokerage_id, created_at")
@@ -168,6 +174,8 @@ export async function assignAcademyModuleToStaffAction(
   if (!caller?.brokerage_id) return { ok: false, error: "No brokerage on your profile" }
 
   const svc = createServiceClient()
+  const reach = await assertOverseesAgentWork(svc, { userId: user.id, brokerageId: caller.brokerage_id as string, userType: callerRole }, input?.targetUserId, "person")
+  if (!reach.ok) return { ok: false, error: reach.error }
 
   // CROSS-TENANT GUARD: the TARGET must belong to the caller's brokerage.
   // Verifying only the module let a manager write a learning_assignments row

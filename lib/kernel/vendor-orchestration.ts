@@ -254,10 +254,12 @@ export async function runVendorOrchestration(
   // (awaiting or denied verification) is never put in front of an agent. Legacy null-status rows are
   // treated as active for backward-compatibility (they predate the verification gate).
   const { data: benchRows } = await supabase.from("vendors")
-    .select("id, name, category, email, rating, estimated_turnaround_days, preferred")
+    .select("id, name, category, email, estimated_turnaround_days, preferred")
     .eq("brokerage_id", brokerageId)
     .not("status", "in", "(pending,inactive,archived)").limit(500)
-  const bench: BenchVendor[] = (benchRows ?? []) as BenchVendor[]
+  // TOMBSTONE: rating was vendors.rating; survivor withReviewRatings (lib/kernel/vendor-rating-governance.ts).
+  const { withReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+  const bench: BenchVendor[] = (await withReviewRatings(supabase, brokerageId, benchRows as any[])) as BenchVendor[]
 
   // PREFERENCE IS REAL AGAIN. This used to be a SECOND query against `vendors`
   // standing in for a `preferred` flag the bench did not have — approval status
@@ -359,7 +361,7 @@ export async function runVendorOrchestration(
         audience: "agent",
         subject: `Book ${gap.label} — ${vendor.name} for ${t.deal_name ?? "this deal"} (${stageLabel(t.stage)})`,
         body: copy.body,
-        rationale: `${ratPrefix} — bench pick ${vendor.name}${vendor.rating != null ? ` (rating ${vendor.rating})` : ""} for the ${gap.label} gap at stage ${t.stage}; preference-first ranked; staging is settings-optional. Approve to send the quote request; nothing auto-books.`,
+        rationale: `${ratPrefix} — bench pick ${vendor.name}${vendor.rating != null ? ` (rating ${Number(vendor.rating).toFixed(1)})` : ""} for the ${gap.label} gap at stage ${t.stage}; preference-first ranked; staging is settings-optional. Approve to send the quote request; nothing auto-books.`,
         channel: "portal",
       }, supabase)
       if (res.ok) result.proposed += 1

@@ -20,14 +20,23 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { applyTenantScope, type TenantScope } from "@/lib/kernel/tenant-scope"
 import { evaluateApprovalSla, type ApprovalSlaLevel } from "./approval-sla"
 import {
-  BLOG_PENDING_PUBLISH_STATUS,
+  BLOG_PENDING_PUBLISH_STATUSES,
+  BLOG_REJECTED_PUBLISH_STATUS,
   NEWSLETTER_PENDING_APPROVAL_STATUSES,
   AD_CREATIVE_PENDING_APPROVAL_STATUSES,
+  DIRECT_MAIL_PENDING_APPROVAL_STATUS,
+  SOCIAL_POST_PENDING_APPROVAL_STATUS,
   PODCAST_PENDING_STATUS,
   PODCAST_PENDING_APPROVAL_STATUS,
 } from "./approval-pending"
+import { newsletterReadableBody, newsletterReadingText } from "./newsletter/section-types"
+import { CONTENT_PIECE_KINDS, type ContentPieceKind } from "@/lib/kernel/approval-authority"
 
 type Svc = ReturnType<typeof createServiceClient>
+
+// TOMBSTONE (wave 159 round QZ pass 11, lane YF — OI-P7-9): NEWSLETTER_READING_CAP moved, with the one hold rule it feeds, to
+// lib/kernel/newsletter/section-types.ts (NEWSLETTER_READING_CAP · newsletterReadableBody · newsletterUnreadHold), so the card and
+// the approve transition read one cap.
 
 export type ContentQueue = "social" | "newsletter" | "direct_mail" | "ad_creative" | "predictive_listing" | "transaction_task" | "transaction_smart_task" | "agent_followup" | "blog" | "podcast"
 
@@ -69,13 +78,13 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
     queue: "social",
     table: "social_posts",
     select: "id, brokerage_id, content, media_urls, hashtags, platform, post_type, scheduled_for, listing_id, ai_generated, created_at",
-    pending: (q) => q.eq("approval_status", "pending").not("status", "in", "(published,cancelled,failed)"),
+    pending: (q) => q.eq("approval_status", SOCIAL_POST_PENDING_APPROVAL_STATUS).not("status", "in", "(published,cancelled,failed)"),
     toAction: (s, now) => {
       const sla = evaluateApprovalSla(s.created_at ?? null, now, { deadlineIso: (s.scheduled_for as string | null) ?? null })
       const platform = String(s.platform ?? "social")
       return {
         id: s.id, queue: "social", brokerageId: s.brokerage_id, actionType: "approve_social_post",
-        rationale: `${s.ai_generated ? "AI-drafted" : "Drafted"} ${platform === "all" ? "multi-platform" : platform} post${s.listing_id ? " for a listing" : ""} — review the creative + caption before it posts to a public feed.`,
+        rationale: `${s.ai_generated ? "AI-drafted" : "Drafted"} ${platform === "all" ? "multi-platform" : platform} post${s.listing_id ? " for a listing" : ""} — review its image and caption before it posts to a public feed.`,
         actionInput: {
           content: s.content ?? null, media_urls: Array.isArray(s.media_urls) ? s.media_urls : [],
           hashtags: Array.isArray(s.hashtags) ? s.hashtags : [], platform, post_type: s.post_type ?? null,
@@ -85,7 +94,7 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       }
     },
     approve: (userId) => ({ approval_status: "approved", approved_by: userId, approved_at: nowIso(), updated_at: nowIso() }),
-    approveGuard: (q) => q.eq("approval_status", "pending"),
+    approveGuard: (q) => q.eq("approval_status", SOCIAL_POST_PENDING_APPROVAL_STATUS),
     reject: () => ({ approval_status: "rejected", status: "cancelled", error_message: "Rejected in Command Center", updated_at: nowIso() }),
   },
 
@@ -98,12 +107,20 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
     toAction: (n, now) => {
       const sla = evaluateApprovalSla(n.created_at ?? null, now, { deadlineIso: (n.send_date as string | null) ?? null })
       const body = String(n.content ?? "")
+      // THE WHOLE ISSUE, READABLE (wave 159 round QZ pass 8, lane VE — the review: the card asked the approver to review the body
+      // and showed only the subject; a stored issue is a JSON section list, which the 1,200-character `content_preview` cut
+      // mid-JSON). `body_text` is the issue as a person reads it (newsletterReadingText, capped by newsletterReadableBody), from the content
+      // this read already loads; the card shows an excerpt and the whole of it on request. Past NEWSLETTER_READING_CAP it is cut and flagged, and
+      // the card holds Approve — nothing is approved unread. `content_preview` is unchanged: it is what the Fair Housing
+      // pre-flight reads (lib/kernel/command-center.ts COPY_KEYS) and what the registry simulator pins.
+      const reading = newsletterReadableBody(newsletterReadingText(n.content))
       return {
         id: n.id, queue: "newsletter", brokerageId: n.brokerage_id, actionType: "approve_newsletter",
-        rationale: `${n.is_ai_generated ? "AI-drafted" : "Drafted"} newsletter "${n.campaign_name ?? n.subject_line ?? "Untitled"}" — review the subject + body before it emails your subscribers.`,
+        rationale: `${n.is_ai_generated ? "AI-drafted" : "Drafted"} newsletter "${n.campaign_name ?? n.subject_line ?? "Untitled"}" — review its subject line and text before it emails your subscribers.`,
         actionInput: {
           campaign_name: n.campaign_name ?? null, subject_line: n.subject_line ?? null,
           content_preview: body.length > 1200 ? body.slice(0, 1200) + "…" : body,
+          body_text: reading.text, body_truncated: !reading.whole,
           send_date: n.send_date ?? null, is_ai_generated: !!n.is_ai_generated,
         },
         status: "proposed", proposedAt: n.created_at ?? null, ageHours: sla.ageHours, slaLevel: sla.level,
@@ -119,12 +136,12 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
     queue: "direct_mail",
     table: "direct_mail_campaigns",
     select: "id, brokerage_id, campaign_name, copy_text, design_url, piece_type, quantity, target_audience, mailing_date, is_ai_generated, status, created_at",
-    pending: (q) => q.eq("status", "planning").eq("approval_status", "pending"),
+    pending: (q) => q.eq("status", "planning").eq("approval_status", DIRECT_MAIL_PENDING_APPROVAL_STATUS),
     toAction: (d, now) => {
       const sla = evaluateApprovalSla(d.created_at ?? null, now, { deadlineIso: (d.mailing_date as string | null) ?? null })
       return {
         id: d.id, queue: "direct_mail", brokerageId: d.brokerage_id, actionType: "approve_direct_mail",
-        rationale: `${d.is_ai_generated ? "AI-drafted" : "Drafted"} ${d.piece_type ?? "mail"} campaign "${d.campaign_name ?? "Untitled"}"${d.quantity ? ` (${d.quantity} pieces)` : ""} — review the design + copy before it prints and mails.`,
+        rationale: `${d.is_ai_generated ? "AI-drafted" : "Drafted"} ${d.piece_type ?? "mail"} campaign "${d.campaign_name ?? "Untitled"}"${d.quantity ? ` (${d.quantity} pieces)` : ""} — review its design and text before it prints and mails.`,
         actionInput: {
           campaign_name: d.campaign_name ?? null, copy_text: d.copy_text ?? null, design_url: d.design_url ?? null,
           piece_type: d.piece_type ?? null, quantity: d.quantity ?? null, target_audience: d.target_audience ?? null,
@@ -148,7 +165,10 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       const sla = evaluateApprovalSla(c.created_at ?? null, now)
       return {
         id: c.id, queue: "ad_creative", brokerageId: c.brokerage_id, actionType: "approve_ad_creative",
-        rationale: `Paid-ad creative "${c.variation_name ?? c.headline ?? "Untitled"}" — review the headline + copy + CTA before it can run as a paid ad.`,
+        // round QZ (lane FR-B): named by its HEADLINE, as the studio's catalog names it (one name per creative on every screen)
+        // PLAIN WORDS (wave 159 round QZ pass 9f, lane WH — the review, owner: "headline + copy + CTA" on the decision card). The
+        // card shows this sentence to a person; every source's rationale says what to review in words ("button", not "CTA").
+        rationale: `Paid-ad creative "${c.headline ?? c.variation_name ?? "Untitled"}" — review its headline, text and button before it can run as a paid ad.`,
         actionInput: {
           ad_campaign_id: c.ad_campaign_id ?? null, variation_name: c.variation_name ?? null,
           headline: c.headline ?? null, primary_text: c.primary_text ?? null, description: c.description ?? null,
@@ -176,7 +196,9 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       const sla = evaluateApprovalSla(r.created_at ?? null, now, { deadlineIso: (r.scheduled_send_at as string | null) ?? null })
       return {
         id: r.id, queue: "predictive_listing", brokerageId: r.brokerage_id, actionType: "approve_predictive_touch",
-        rationale: `Predicted-seller ${r.channel ?? "outreach"} (PLS ${r.triggering_pls_score ?? "?"}) — review before it reaches the homeowner.`,
+        // Plain words (lane WH): the score is predictive_listing_scores' rollup — how likely the owner is to list — named so; a row
+        // without one says nothing ("PLS ?" did).
+        rationale: `Predicted-seller ${r.channel ?? "outreach"}${r.triggering_pls_score != null ? ` (likely-to-list score ${r.triggering_pls_score})` : ""} — review before it reaches the homeowner.`,
         actionInput: {
           contact_id: r.contact_id ?? null, channel: r.channel ?? null, pls_score: r.triggering_pls_score ?? null,
           subject: r.message_subject ?? null, body: r.message_body ?? null, scheduled_send_at: r.scheduled_send_at ?? null,
@@ -279,11 +301,11 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
   blog: {
     queue: "blog",
     table: "blog_posts",
-    // Canonical: the stager writes publish_status='draft' (marketing.ts) — the
-    // prior 'pending_review' filter matched nothing, so B's blog source was dark
-    // AND its approve-guard could never fire. Both now use the shared constant.
+    // Canonical: the stagers write publish_status='draft' — the prior 'pending_review'-only filter matched none of them, so B's
+    // blog source was dark AND its approve-guard could never fire. Lane YM (wave 159 round QZ pass 11): the bench and the
+    // editor's "submit for review" write 'pending_review', so both filters admit BOTH spellings (BLOG_PENDING_PUBLISH_STATUSES).
     select: "id, brokerage_id, title, slug, excerpt, content, featured_image_url, publish_status, created_at",
-    pending: (q) => q.eq("publish_status", BLOG_PENDING_PUBLISH_STATUS),
+    pending: (q) => q.in("publish_status", [...BLOG_PENDING_PUBLISH_STATUSES]),
     toAction: (b, now) => {
       const sla = evaluateApprovalSla(b.created_at ?? null, now)
       const body = String(b.content ?? b.excerpt ?? "")
@@ -295,8 +317,13 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       }
     },
     approve: () => ({ publish_status: "approved" }),
-    approveGuard: (q) => q.eq("publish_status", BLOG_PENDING_PUBLISH_STATUS),
-    reject: () => ({ publish_status: "archived" }),
+    approveGuard: (q) => q.in("publish_status", [...BLOG_PENDING_PUBLISH_STATUSES]),
+    // ONE REJECTION SPELLING (wave 159 round QZ pass 11, lane YN — §6). TOMBSTONE: this patch wrote publish_status 'archived', a
+    // second spelling of the canonical rejection. It was UNREACHABLE: rejectContentSource (below) returns through the canonical
+    // transition for every MARKETING_ASSET_QUEUES queue — blog included — before it reaches `src.reject`, so no Command Center
+    // rejection ever wrote it. Survivor: lib/kernel/approval-queue-aggregator.ts:280 applyMarketingAssetRejection (publish_status
+    // BLOG_REJECTED_PUBLISH_STATUS). The member stays only because ContentSource requires one, and it now names the same value.
+    reject: () => ({ publish_status: BLOG_REJECTED_PUBLISH_STATUS }),
   },
 
   // ── Podcast episodes — generated, then deliverable-gated before distribution.
@@ -318,7 +345,7 @@ export const CONTENT_SOURCES: Record<ContentQueue, ContentSource> = {
       const sla = evaluateApprovalSla(p.created_at ?? null, now)
       return {
         id: p.id, queue: "podcast", brokerageId: p.brokerage_id, actionType: "approve_podcast_episode",
-        rationale: `Podcast episode "${p.title ?? "Untitled"}" is generated — review before it distributes to Spotify/Apple/etc.`,
+        rationale: `Podcast episode "${p.title ?? "Untitled"}" is generated — review it before it goes out to the podcast apps.`,
         actionInput: { title: p.title ?? null, description: p.description ?? null, audio_url: p.audio_url ?? null },
         status: "proposed", proposedAt: p.created_at ?? null, ageHours: sla.ageHours, slaLevel: sla.level,
       }
@@ -341,12 +368,22 @@ export async function loadContentApprovalActions(
   // social posts, newsletters and direct-mail campaigns onto one Command Center —
   // on the service client, where RLS is not there to catch it. A TenantScope makes
   // the platform case something a caller writes down.
-  params: { scope: TenantScope; limit: number; now: Date },
+  // `owners` (wave 159 round QZ, lane FR-A): a team / office / agent scope's own agents (agents.id + users.id). Given, each
+  // table is cut by its owner column (CONTENT_OWNER — the column the decision door's gate reads), and a table whose items carry
+  // no agent or user owner (social, ad creatives, a deal's smart task) contributes nothing: an unowned item is the tenant-wide
+  // seat's (fail closed). Absent: every pending item in the tenant scope, exactly as before.
+  params: { scope: TenantScope; limit: number; now: Date; owners?: { agentIds: readonly string[]; userIds: readonly string[] } | null },
 ): Promise<ContentApprovalAction[]> {
   const sources = Object.values(CONTENT_SOURCES)
   const results = await Promise.all(sources.map(async (src) => {
     try {
       let q = supabase.from(src.table).select(src.select).order("created_at", { ascending: true }).limit(params.limit)
+      if (params.owners) {
+        const owner = CONTENT_OWNER[src.queue]
+        const ids = !owner || owner.form === "deal" ? [] : owner.form === "agent" ? params.owners.agentIds : params.owners.userIds
+        if (!owner || ids.length === 0) return [] as ContentApprovalAction[]
+        q = q.in(owner.col, [...ids])
+      }
       q = src.pending(q)
       q = applyTenantScope(q, params.scope)
       const { data } = await q
@@ -386,25 +423,152 @@ const MARKETING_ASSET_QUEUES = new Set<ContentQueue>(["newsletter", "blog", "pod
  * logical status. Social is handled by its own self-scoping action elsewhere —
  * this covers newsletter + direct_mail.
  */
+/** WAVE 159 (lane 159A0b): whose item each content table holds — the owner column and its id class (agents.id / users.id). A
+ *  smart task is a deal's (transaction_tasks.transaction_id → transactions.agent_id); an ad creative is decided by its own
+ *  authority hierarchy (requirePublishApprover) and the social queue by its own action. */
+const CONTENT_OWNER: Partial<Record<ContentQueue, { col: string; form: "agent" | "user" | "deal" }>> = {
+  newsletter: { col: "agent_id", form: "agent" }, direct_mail: { col: "agent_id", form: "agent" }, podcast: { col: "agent_id", form: "agent" },
+  predictive_listing: { col: "agent_id", form: "agent" }, transaction_task: { col: "agent_id", form: "agent" }, agent_followup: { col: "agent_id", form: "agent" },
+  blog: { col: "agent_user_id", form: "user" }, transaction_smart_task: { col: "transaction_id", form: "deal" },
+}
+
+/**
+ * WAVE 159 (lane 159A0b, §7.1 item 8 + candidate row approveContentSource :389). THE GATE both decisions ask first.
+ *   · The tenant check read `!ctx.isSuperadmin && ctx.brokerageId && row.brokerage_id !== ctx.brokerageId` — a caller whose
+ *     brokerage was null SKIPPED it and released or rejected any tenant's item (fail open, :398 / :438). A non-superadmin with
+ *     no brokerage is now refused, and the row is read INSIDE the session tenant (a refused read refuses).
+ *   · Any approver of the tenant released any office's item. With `ctx.userType` (the SESSION seat — the Command Center passes
+ *     it), the item's owner is crossed to the ONE reach rule (lib/auth/agent-work-oversight.ts assertOverseesAgentWork): an
+ *     office broker decides their offices' agents' items, the tenant owner (or a one-office tenant) every item; an item with
+ *     no owner only a tenant-wide seat. Absent userType = a system caller.
+ */
+async function gateContentRow(
+  svc: ReturnType<typeof createServiceClient>, queue: ContentQueue, src: ContentSource, id: string,
+  ctx: { userId: string; brokerageId: string | null; isSuperadmin: boolean; userType?: string | null },
+): Promise<{ ok: true; row: { id: string; brokerage_id: string } & Record<string, unknown> } | { ok: false; error: string }> {
+  if (!ctx.isSuperadmin && !ctx.brokerageId) return { ok: false, error: "no brokerage on your account — nothing to decide" }
+  const owner = CONTENT_OWNER[queue]
+  let q = svc.from(src.table).select(owner ? `id, brokerage_id, ${owner.col}` : "id, brokerage_id").eq("id", id)
+  if (!ctx.isSuperadmin) q = q.eq("brokerage_id", ctx.brokerageId as string)
+  const { data: row, error } = await q.maybeSingle()
+  if (error) return { ok: false, error: "the item could not be read — nothing was decided" }
+  if (!row) return { ok: false, error: "not found" }
+  const r = row as unknown as { id: string; brokerage_id: string } & Record<string, unknown>
+  if (!ctx.isSuperadmin && r.brokerage_id !== ctx.brokerageId) return { ok: false, error: "outside your brokerage" }
+  if (ctx.userType === undefined || !owner || ctx.isSuperadmin) return { ok: true, row: r }
+  let who: string | { agentId: string | null } | null
+  const v = (r[owner.col] as string | null) ?? null
+  if (owner.form === "deal") {
+    if (!v) who = { agentId: null }
+    else {
+      const { data: t, error: tErr } = await svc.from("transactions").select("agent_id").eq("id", v).eq("brokerage_id", r.brokerage_id).maybeSingle()
+      if (tErr) return { ok: false, error: "the item's deal could not be read — nothing was decided" }
+      who = { agentId: ((t as { agent_id: string | null } | null)?.agent_id) ?? null }
+    }
+  } else who = owner.form === "agent" ? { agentId: v } : v
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(svc, { userId: ctx.userId, brokerageId: r.brokerage_id, userType: ctx.userType }, who, "item")
+  return reach.ok ? { ok: true, row: r } : { ok: false, error: reach.error }
+}
+
+/**
+ * THE MARKETING PIECES THIS DOOR DECIDES BY THE ONE RULE (wave 159 round QZ pass 11, lane YF — owner ruling OI-P7-3: "The Command
+ * Center card, /approvals, and the Studio story's Approve button decide through ONE function in the existing approval-authority
+ * kernel … No door keeps its own role list"). For these queues the SESSION seat (ctx.userType — the Command Center passes it) is
+ * put to lib/kernel/approval-authority.ts decideContentPieceApproval, the same function the Approvals page asks: the piece's
+ * owner read inside the tenant and crossed to the ONE reach rule, and to approve, the piece's publishing approval (an ad's C5
+ * check; a newsletter's, blog post's or podcast episode's publication policy — OI-P7-4). The ad creative's own
+ * requirePublishApprover call that stood here moved INTO that function (TOMBSTONE — survivor: decideContentPieceApproval).
+ * A compliance officer's decision of a piece is the recorded, version-checked compliance write, which carries the version the
+ * officer saw — the Approvals page runs it; this card has no version to hand in, so it sends the officer there, in words.
+ */
+// Lane YM (item 4): derived from the kernel's ONE list (lib/kernel/approval-authority.ts CONTENT_PIECE_KINDS) — no copy of it here.
+export const CONTENT_PIECE_QUEUES: ReadonlySet<ContentQueue> = new Set<ContentQueue>(CONTENT_PIECE_KINDS)
+
+// TOMBSTONE (lane YL): the card's own copy of the compliance officer's pointer (COMPLIANCE_WRITE_ELSEWHERE — "…on the Approvals
+// page…", said for a mailer too, which that page does not list) merged onto the one sentence, lib/kernel/approval-authority.ts
+// complianceDecisionPointer, true per kind.
+
+async function decidePieceAtCard(
+  svc: ReturnType<typeof createServiceClient>, queue: ContentQueue, id: string, decision: "approve" | "reject",
+  ctx: { userId: string; brokerageId: string | null; isSuperadmin: boolean; userType?: string | null },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (ctx.userType === undefined) return { ok: true } // a system caller (no session seat) — gateContentRow's tenant check stands alone
+  if (!ctx.brokerageId) return { ok: false, error: "no brokerage on your account — nothing to decide" }
+  const { decideContentPieceApproval, complianceDecisionPointer } = await import("@/lib/kernel/approval-authority")
+  const d = await decideContentPieceApproval({ brokerageId: ctx.brokerageId, viewer: { userId: ctx.userId, userType: ctx.userType }, kind: queue as ContentPieceKind, id, decision, client: svc })
+  if (!d.ok) return { ok: false, error: d.reason }
+  if (d.via === "compliance_write") return { ok: false, error: complianceDecisionPointer(queue as ContentPieceKind) }
+  return { ok: true }
+}
+
+/** One card's answer: which outcomes its door admits for this seat, the door's own words when Approve is closed, and `unread`
+ *  when the check could not run (both outcomes closed — fail closed). */
+type PieceCardDecision = { approve: boolean; reject: boolean; approveWhy: string | null; unread?: true }
+/** The most piece cards one Command Center load asks about (each asks twice: approve, reject). */
+const PIECE_CARD_DECISION_CAP = 50
+
+/**
+ * WHAT THE CARD'S DOOR WOULD ADMIT, PER OUTCOME — asked, never decided (wave 159 round QZ pass 11, lane YL — the integrator's ruling:
+ * the Command Center rail must agree with its door; "each card draws Approve/Reject exactly when the one decision admits the
+ * viewer"). READ ONLY: for each marketing piece card (CONTENT_PIECE_QUEUES) the SAME check the card's door runs before it writes
+ * (decidePieceAtCard → decideContentPieceApproval), once to approve and once to reject, with the SESSION seat. An outcome is open
+ * only when the door would admit it; a compliance officer's decision is the Approvals page's recorded write, never the card's, so
+ * the door refuses it here and the outcome is closed. FAIL CLOSED: a check that refuses closes that outcome, with the door's own
+ * words for Approve; a check that throws, and a card past the cap (PIECE_CARD_DECISION_CAP — not asked), close both and are
+ * marked `unread`, so the rail says they could not be checked rather than that someone else decides them.
+ */
+export async function pieceDecisionsAtCard(
+  seat: { userId: string; brokerageId: string; userType: string | null },
+  items: ReadonlyArray<{ id: string; queue: string }>,
+): Promise<Record<string, PieceCardDecision>> {
+  const out: Record<string, PieceCardDecision> = {}
+  const asked = items.filter((x) => CONTENT_PIECE_QUEUES.has(x.queue as ContentQueue) && !!x.id)
+  const UNREAD = "who may decide this could not be checked — nothing is offered until it can"
+  const none = () => { for (const it of asked) out[it.id] = { approve: false, reject: false, approveWhy: UNREAD, unread: true }; return out }
+  if (!seat.userId || !seat.brokerageId) return none()
+  let svc: Svc
+  try { svc = createServiceClient() } catch (e) {
+    console.error("[approval-sources] card decision check could not start:", e instanceof Error ? e.message : String(e))
+    return none()
+  }
+  const ctx = { userId: seat.userId, brokerageId: seat.brokerageId, isSuperadmin: false, userType: seat.userType }
+  const ask = async (queue: ContentQueue, id: string, decision: "approve" | "reject"): Promise<{ ok: true } | { ok: false; error: string; unread?: true }> => {
+    try { return await decidePieceAtCard(svc, queue, id, decision, ctx) } catch (e) {
+      console.error("[approval-sources] card decision check refused:", e instanceof Error ? e.message : String(e))
+      return { ok: false, error: UNREAD, unread: true }
+    }
+  }
+  for (let n = 0; n < asked.length; n++) {
+    const it = asked[n]
+    if (n >= PIECE_CARD_DECISION_CAP) { out[it.id] = { approve: false, reject: false, approveWhy: UNREAD, unread: true }; continue }
+    const q = it.queue as ContentQueue
+    const [approve, reject] = await Promise.all([ask(q, it.id, "approve"), ask(q, it.id, "reject")])
+    const unread = (!approve.ok && !!approve.unread) || (!reject.ok && !!reject.unread)
+    out[it.id] = unread
+      ? { approve: false, reject: false, approveWhy: UNREAD, unread: true }
+      : { approve: approve.ok, reject: reject.ok, approveWhy: approve.ok ? null : approve.error }
+  }
+  return out
+}
+
 export async function approveContentSource(
-  queue: ContentQueue, id: string, ctx: { userId: string; brokerageId: string | null; isSuperadmin: boolean },
+  queue: ContentQueue, id: string, ctx: { userId: string; brokerageId: string | null; isSuperadmin: boolean; userType?: string | null },
 ): Promise<ContentApprovalResult> {
   const src = CONTENT_SOURCES[queue]
   if (!src) return { ok: false, error: "unknown queue" }
   const svc = createServiceClient()
 
-  const { data: row } = await svc.from(src.table).select("id, brokerage_id").eq("id", id).maybeSingle()
-  if (!row) return { ok: false, error: "not found" }
-  if (!ctx.isSuperadmin && ctx.brokerageId && (row as any).brokerage_id !== ctx.brokerageId) return { ok: false, error: "outside your brokerage" }
+  const piece = CONTENT_PIECE_QUEUES.has(queue)
+  const gate = await gateContentRow(svc, queue, src, id, piece ? { ...ctx, userType: undefined } : ctx)
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const row = gate.row
 
-  // CONTRACT C5 (wave 146, lane 146E — owner ruling 9: "the tenants approve their own ads/posts, etc. assets"): an ad
-  // creative's RELEASE is decided by the real authority hierarchy (lib/kernel/approval-authority.ts) on the ROW's own
-  // tenant — the campaign owner, their team lead / the brokerage as oversight, the brokerage only where policy or a
-  // recorded legal requirement requires it. Platform staff are not a tenant's approver.
-  if (queue === "ad_creative") {
-    const { requirePublishApprover } = await import("@/lib/kernel/approval-authority")
-    const authority = await requirePublishApprover({ brokerageId: (row as { brokerage_id: string }).brokerage_id, assetKind: "ad_creative", assetTable: "ad_creative_variations", assetId: id, approverUserId: ctx.userId, client: svc })
-    if (!authority.ok) return { ok: false, error: authority.reason }
+  // OI-P7-3 (lane YF): a marketing piece — newsletter, blog post, podcast episode, mailer, ad creative — is decided by THE ONE
+  // function (decidePieceAtCard → decideContentPieceApproval), BEFORE any write below.
+  if (piece) {
+    const decided = await decidePieceAtCard(svc, queue, id, "approve", ctx)
+    if (!decided.ok) return decided
   }
 
   // Marketing-asset releases (newsletter/blog/podcast/direct_mail) ride the ONE
@@ -421,7 +585,7 @@ export async function approveContentSource(
     return res.ok ? { ok: true, status: "approved" } : { ok: false, error: res.error }
   }
 
-  let q = svc.from(src.table).update(src.approve(ctx.userId)).eq("id", id)
+  let q = svc.from(src.table).update(src.approve(ctx.userId)).eq("id", id).eq("brokerage_id", row.brokerage_id)
   q = src.approveGuard(q)
   const { data: updated, error } = await q.select("id").maybeSingle()
   if (error) return { ok: false, error: error.message }
@@ -430,15 +594,20 @@ export async function approveContentSource(
 }
 
 export async function rejectContentSource(
-  queue: ContentQueue, id: string, ctx: { userId: string; brokerageId: string | null; isSuperadmin: boolean },
+  queue: ContentQueue, id: string, ctx: { userId: string; brokerageId: string | null; isSuperadmin: boolean; userType?: string | null },
 ): Promise<ContentApprovalResult> {
   const src = CONTENT_SOURCES[queue]
   if (!src) return { ok: false, error: "unknown queue" }
   const svc = createServiceClient()
 
-  const { data: row } = await svc.from(src.table).select("id, brokerage_id").eq("id", id).maybeSingle()
-  if (!row) return { ok: false, error: "not found" }
-  if (!ctx.isSuperadmin && ctx.brokerageId && (row as any).brokerage_id !== ctx.brokerageId) return { ok: false, error: "outside your brokerage" }
+  const piece = CONTENT_PIECE_QUEUES.has(queue)
+  const gate = await gateContentRow(svc, queue, src, id, piece ? { ...ctx, userType: undefined } : ctx)
+  if (!gate.ok) return { ok: false, error: gate.error }
+  // OI-P7-3 (lane YF): the same ONE function decides a rejection (the reach rule alone — a rejection publishes nothing).
+  if (piece) {
+    const decided = await decidePieceAtCard(svc, queue, id, "reject", ctx)
+    if (!decided.ok) return decided
+  }
 
   // Marketing-asset rejections ride the same canonical transition, so the two
   // surfaces can't write different columns.
@@ -448,7 +617,8 @@ export async function rejectContentSource(
     return res.ok ? { ok: true, status: "rejected" } : { ok: false, error: res.error }
   }
 
-  const { error } = await svc.from(src.table).update(src.reject(ctx.userId)).eq("id", id)
+  const { data: rejected, error } = await svc.from(src.table).update(src.reject(ctx.userId)).eq("id", id).eq("brokerage_id", gate.row.brokerage_id).select("id")
   if (error) return { ok: false, error: error.message }
+  if (((rejected ?? []) as unknown[]).length === 0) return { ok: false, error: "not found" }
   return { ok: true, status: "rejected" }
 }

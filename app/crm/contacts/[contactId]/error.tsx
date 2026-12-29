@@ -4,6 +4,7 @@ import { useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card"
+import { reportBoundaryError } from "@/lib/errors/error-classifier"
 import { AlertTriangle, ArrowLeft, RefreshCw, Users } from "lucide-react"
 
 export default function ContactError({
@@ -17,6 +18,7 @@ export default function ContactError({
 
   useEffect(() => {
     console.error("[ContactDetail] Error boundary:", error)
+    reportBoundaryError("contact_detail", error) // a client-only error (no digest) reaches POST /api/errors/collect under the session
   }, [error])
 
   return (

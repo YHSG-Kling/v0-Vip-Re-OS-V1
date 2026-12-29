@@ -114,17 +114,17 @@ export async function POST(req: NextRequest) {
     }
     if (invalidBody) return NextResponse.json({ error: "Invalid request body" }, { status: 400 })
     if (unreadable) return NextResponse.json({ error: "We could not check that code right now. Please try again." }, { status: 503 })
-    return NextResponse.json({ error: "That code was not recognised." }, { status: 404 })
+    return NextResponse.json({ error: "That code was not recognized." }, { status: 404 })
   }
   // Anything that is not the explicit global request is the narrow one. An
-  // unrecognised value must never widen a suppression the person did not ask for.
+  // unrecognized value must never widen a suppression the person did not ask for.
   const request: MailUnsubRequest = body.request === "all" ? "all" : "mail"
 
   const result = await applyMailUnsubscribe({ rawToken: token, request })
 
   if (!result.ok) {
     if (result.reason === "malformed" || result.reason === "not_found") {
-      return NextResponse.json({ error: "That code was not recognised." }, { status: 404 })
+      return NextResponse.json({ error: "That code was not recognized." }, { status: 404 })
     }
     // "unreadable" and "write_refused" are OUR failure. A 5xx, and the detail is
     // logged rather than returned — the person cannot act on it and it describes

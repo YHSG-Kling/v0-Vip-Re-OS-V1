@@ -120,7 +120,11 @@ console.log("\n── 3b · the house is valued ONCE, not twice ──")
     /input\.cma \?\? await runAiCma\(/.test(BUILDER_SRC),
     "`??` and not `||` — a legitimately zero-valued field must not fall through to a second paid run")
   check("the chain forwards step 1's valuation into that seam",
-    /previousStepOutputs\.generate_cma\?\.valuation/.test(CHAIN) && /cma:\s*args\.cma/.test(CHAIN))
+    // Wave 157 round 3 (lane 157M.1): the mapping is ONE helper, cmaForBuilder, shared with the safety net's direct build —
+    // the rule held is "step 1's output reaches the seam and its .valuation is what is read", inline or through that helper.
+    (/previousStepOutputs\.generate_cma\?\.valuation/.test(CHAIN) ||
+      (/cma:\s*cmaForBuilder\(\s*ctx\.previousStepOutputs\.generate_cma\s*\)/.test(CHAIN) && /function cmaForBuilder\([\s\S]{0,300}\.valuation/.test(CHAIN))) &&
+    /cma:\s*args\.cma/.test(CHAIN))
   check("step 1's output is READ — the step comment has claimed 'uses CMA output' since it was written",
     /previousStepOutputs\.generate_cma/.test(CHAIN))
 

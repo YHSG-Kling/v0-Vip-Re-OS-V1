@@ -7,7 +7,7 @@ import { createImportRecord, runImport, listImports } from '@/app/actions/lead-i
 
 type Step = 'upload' | 'map' | 'importing' | 'summary'
 
-type ImportResult = { created: number; merged: number; failed: number }
+type ImportResult = { created: number; merged: number; failed: number; lifetimeFromPriorClose?: number; pastClientRowsFlagged?: number; pastClientsNote?: string | null }
 
 type ImportRecord = {
   id: string
@@ -103,6 +103,9 @@ export default function ImportPage() {
   const [fieldMap, setFieldMap] = useState<Record<string, string>>({})
   /** What the brokerage paid for this list, as typed (blank = not a purchased list). */
   const [listCost, setListCost] = useState('')
+  /** Lane FX-C (owner ruling 1/8): the ONE declaration — "These are my past clients". Never assumed; the importer ticks it. */
+  const [pastClients, setPastClients] = useState(false)
+  const [priorBrokerage, setPriorBrokerage] = useState('')
   const [result, setResult] = useState<ImportResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [history, setHistory] = useState<ImportRecord[]>([])
@@ -165,7 +168,7 @@ export default function ImportPage() {
           fieldMap,
           listCostUsd,
         })
-        const res = await runImport({ importId, rows, fieldMap })
+        const res = await runImport({ importId, rows, fieldMap, pastClients: pastClients ? { declared: true, priorBrokerage: priorBrokerage.trim() || null } : null })
         setResult(res)
         setStep('summary')
         // Refresh history
@@ -184,6 +187,8 @@ export default function ImportPage() {
     setFileName('')
     setFieldMap({})
     setListCost('')
+    setPastClients(false)
+    setPriorBrokerage('')
     setResult(null)
     setError(null)
   }
@@ -340,6 +345,41 @@ export default function ImportPage() {
             </p>
           </div>
 
+          {/* THE PAST-CLIENTS DECLARATION (lane FX-C — owner ruling 1/8, "that would be a contact type lifetime customer"). Ticked,
+              each row with a closing date (Close / Closing / Sold / Sale / Settlement Date) becomes a Lifetime Customer assigned to
+              you; a row without a usable date is kept and flagged for review. It records no transaction of this brokerage, counts
+              in no production, and is never consent to message anyone. */}
+          <div className="mb-6 max-w-xl rounded-md border border-border p-4">
+            <label className="flex items-start gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                checked={pastClients}
+                onChange={(e) => setPastClients(e.target.checked)}
+                className="mt-0.5"
+                aria-describedby="past-clients-help"
+              />
+              <span className="font-semibold">These are my past clients — people I closed a sale or purchase with</span>
+            </label>
+            <p id="past-clients-help" className="mt-1 text-xs text-muted-foreground">
+              Each row with a closing date becomes a Lifetime Customer assigned to you. Rows without a usable closing date are kept and flagged for review. This records no transaction for the brokerage and is not permission to message anyone.
+            </p>
+            {pastClients && (
+              <div className="mt-3">
+                <label htmlFor="prior-brokerage" className="block text-xs font-medium text-foreground mb-1">
+                  Closed at a previous brokerage? <span className="font-normal text-muted-foreground">(optional — its name)</span>
+                </label>
+                <input
+                  id="prior-brokerage"
+                  type="text"
+                  maxLength={120}
+                  value={priorBrokerage}
+                  onChange={(e) => setPriorBrokerage(e.target.value)}
+                  className="w-72 rounded-md border border-input bg-background px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
+            )}
+          </div>
+
           <button
             onClick={handleImport}
             disabled={isPending}
@@ -375,6 +415,13 @@ export default function ImportPage() {
               </div>
             ))}
           </div>
+          {(result.lifetimeFromPriorClose || result.pastClientRowsFlagged || result.pastClientsNote) ? (
+            <p className="mb-6 text-sm text-muted-foreground">
+              {result.lifetimeFromPriorClose ? `${result.lifetimeFromPriorClose} past client(s) added as Lifetime Customers. ` : ''}
+              {result.pastClientRowsFlagged ? `${result.pastClientRowsFlagged} past-client row(s) had no usable closing date — kept and flagged for review. ` : ''}
+              {result.pastClientsNote ?? ''}
+            </p>
+          ) : null}
           <div className="flex gap-3">
             <button onClick={reset} className="rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-muted transition-colors">
               Import another file

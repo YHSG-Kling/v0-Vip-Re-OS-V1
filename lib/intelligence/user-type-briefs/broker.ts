@@ -318,7 +318,8 @@ export async function generateBrokerBrief(params: {
     { label: "Compliance flags 7d", value: complianceEvents.length, href: "/dashboard/compliance" },
     { label: "Agents at flight risk", value: retentionAtRisk, href: "/dashboard/admin/command-center" },
     { label: "Agent tiers", value: agentTiersLine, href: "/dashboard/intelligence" },
-    { label: "Contribution margin YTD (ledger)", value: contributionMarginLine, href: "/dashboard/financials/brokerage" },
+    // The one measured outcome in this brief (read off the ledger): it answers "What value it generated" (lane 158K).
+    { lens: "value", label: "Contribution margin YTD (ledger)", value: contributionMarginLine, href: "/dashboard/financials/brokerage" },
     ...(summaryDrifts > 0 ? [{ label: "Money summaries off the ledger", value: summaryDrifts, href: "/dashboard/financials/brokerage" }] : []),
     ...(curriculumPending > 0 ? [{ label: "AI curriculum pending", value: curriculumPending, href: "/dashboard/admin/command-center" }] : []),
     // Standup digest — one metric per reporting manager (label = manager, value = 24h activity)

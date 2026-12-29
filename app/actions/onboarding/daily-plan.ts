@@ -61,6 +61,12 @@ export async function getAgentDailyActionPlan(agentId: string): Promise<AgentJou
       brokerage_id: caller.brokerageId,
     })
     if (!admin.ok || !admin.isTenantAdmin) return empty
+    // WAVE 159 (lane 159A4): the roster is a role, not a reach — a teammate's journey is read only when the caller oversees that
+    // agent's work (lib/auth/agent-work-oversight.ts assertOverseesAgentWork: the owner's tenant, an office broker's office, a
+    // team lead's team; compliance reads tenant-wide). Before the onboarding, pipeline and contact reads.
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId }, "agent")
+    if (!reach.ok) return empty
   }
 
   const { data: ob, error: obErr } = await svc.from("agent_onboarding").select("agent_id, brokerage_id, current_day, completion_percentage, status, start_date").eq("agent_id", agentId).maybeSingle()

@@ -40,16 +40,29 @@ interface ClientActionCardProps {
    *  the price-review lane. The dispatcher re-derives the real contact_type
    *  server-side; this only shapes the UI. */
   audience: "buyer" | "seller"
+  /** Start as one "Make a request" button that opens the form in place (wave 159 round QZ, lane XB — the seller home: the
+   *  open form outweighed the listing status above it). Absent: the form is open, as before. */
+  folded?: boolean
+  /** The seller's home has an accepted offer (wave 159 round QZ, lane YA — seller-home.tsx: the deal in escrow, or the listing
+   *  status the lifecycle writes at UNDER_CONTRACT, "pending" — "accepted offer, off the active market",
+   *  lib/listings/listing-status-sync.ts). The card then offers no price review and no free-text request: the dispatcher sends a
+   *  price ask to the agent's queue in any status (lib/portal/client-action-dispatch.ts — no status test). A question about the
+   *  contract or closing belongs in Messages, so that is what it offers (since lane YH an advisory message sent from this card
+   *  is delivered there too). Sellers only; absent, the card is as before. */
+  underContract?: boolean
 }
 
 interface ActionOutcome {
   ok: boolean
   outcome?: string
   spoken?: string
+  delivered?: boolean
+  desk?: boolean
   error?: string
 }
 
-export function ClientActionCard({ contactId, audience }: ClientActionCardProps) {
+export function ClientActionCard({ contactId, audience, folded = false, underContract = false }: ClientActionCardProps) {
+  const [open, setOpen] = useState(!folded)
   const [mode, setMode] = useState<Mode>(audience === "seller" ? "seller_ask" : "showing")
   const [message, setMessage] = useState("")
   const [address, setAddress] = useState("")
@@ -129,6 +142,53 @@ export function ClientActionCard({ contactId, audience }: ClientActionCardProps)
           { key: "free", label: "Something else" },
         ]
 
+  const description = audience === "seller"
+    ? "Ask for a price review or any change on your listing — your agent reviews and confirms every request."
+    : "Ask to tour a home or send any request — it goes straight onto your agent's desk."
+
+  // Accepted offer (sellers): one sentence from what the status means and ONE link to the door that reaches the agent (after
+  // every hook above).
+  if (audience === "seller" && underContract) {
+    return (
+      <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between" data-client-action-under-contract="">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-primary shrink-0" />
+            <h2 className="font-semibold text-base text-foreground">Questions about your sale</h2>
+          </div>
+          <p className="text-sm text-muted-foreground leading-relaxed">
+            You have an accepted offer, so your home is off the active market. Ask your agent about the contract or closing in Messages — your agent sees it.
+          </p>
+        </div>
+        <Button size="sm" variant="outline" className="shrink-0" asChild>
+          <Link href={`/portal/${contactId}/messages`}>
+            <MessageCircleQuestion className="mr-2 h-4 w-4" />
+            Ask about the contract or closing
+          </Link>
+        </Button>
+      </div>
+    )
+  }
+
+  // Folded: the heading, the one sentence and ONE button that opens the same form here (after every hook above).
+  if (!open) {
+    return (
+      <div className="flex flex-col gap-3 rounded-xl border bg-card p-4 sm:flex-row sm:items-center sm:justify-between" data-client-action-folded="">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-primary shrink-0" />
+            <h2 className="font-semibold text-base text-foreground">Make a Request</h2>
+          </div>
+          <p className="text-sm text-muted-foreground leading-relaxed">{description}</p>
+        </div>
+        <Button size="sm" variant="outline" className="shrink-0" aria-expanded={false} onClick={() => setOpen(true)}>
+          <Send className="mr-2 h-4 w-4" />
+          Make a request
+        </Button>
+      </div>
+    )
+  }
+
   return (
     <div className="rounded-xl border bg-card p-5">
       <div className="flex items-center gap-2 mb-1">
@@ -136,9 +196,7 @@ export function ClientActionCard({ contactId, audience }: ClientActionCardProps)
         <h2 className="font-semibold text-base text-foreground">Make a Request</h2>
       </div>
       <p className="text-sm text-muted-foreground mb-3 leading-relaxed">
-        {audience === "seller"
-          ? "Ask for a price review or any change on your listing — your agent reviews and confirms every request."
-          : "Ask to tour a home or send any request — it goes straight onto your agent's desk."}
+        {description}
       </p>
 
       <div className="flex flex-wrap gap-2 mb-3">
@@ -184,6 +242,7 @@ export function ClientActionCard({ contactId, audience }: ClientActionCardProps)
               />
             </div>
             <Textarea
+              maxLength={1700}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               rows={2}
@@ -195,10 +254,11 @@ export function ClientActionCard({ contactId, audience }: ClientActionCardProps)
         {mode === "seller_ask" && (
           <>
             <Textarea
+              maxLength={1700}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               rows={3}
-              placeholder='e.g. "Can we lower the price? Showings have slowed down."'
+              placeholder='e.g. "Could we review the price together?"'
             />
             <Input
               value={newPrice}
@@ -211,6 +271,7 @@ export function ClientActionCard({ contactId, audience }: ClientActionCardProps)
 
         {mode === "free" && (
           <Textarea
+            maxLength={1700}
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             rows={3}
@@ -243,30 +304,35 @@ export function ClientActionCard({ contactId, audience }: ClientActionCardProps)
         >
           {result.error ? (
             result.error
-          ) : result.spoken ? (
-            result.spoken
-          ) : result.outcome === "advisory" ? (
-            <span>
-              That reads like a question — your{" "}
-              <Link href={`/portal/${contactId}/assistant`} className="underline font-medium">
-                assistant
-              </Link>{" "}
-              or{" "}
-              <Link href={`/portal/${contactId}/messages`} className="underline font-medium">
-                agent
-              </Link>{" "}
-              can answer it directly.
-            </span>
-          ) : result.outcome === "search" ? (
-            <span>
-              On it —{" "}
-              <Link href={`/portal/${contactId}/search`} className="underline font-medium">
-                open your search
-              </Link>{" "}
-              to see matching homes.
-            </span>
           ) : (
-            "Request sent — your agent will follow up."
+            <span>
+              {result.spoken || "Request sent — your agent will follow up."}
+              {result.delivered && !result.desk && (
+                <>
+                  {" "}
+                  <Link href={`/portal/${contactId}/messages`} className="underline font-medium">
+                    Open Messages
+                  </Link>
+                </>
+              )}
+              {result.outcome === "advisory" && (
+                <>
+                  {" · For a quick answer, ask your "}
+                  <Link href={`/portal/${contactId}/assistant`} className="underline font-medium">
+                    assistant
+                  </Link>
+                  .
+                </>
+              )}
+              {result.outcome === "search" && (
+                <>
+                  {" · "}
+                  <Link href={`/portal/${contactId}/search`} className="underline font-medium">
+                    Open your search
+                  </Link>
+                </>
+              )}
+            </span>
           )}
           {result.ok && result.outcome && result.outcome !== "advisory" && result.outcome !== "search" && (
             <Badge variant="outline" className="ml-2 text-[10px] align-middle">

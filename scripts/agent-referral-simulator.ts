@@ -41,7 +41,16 @@ function pureLayer() {
 function sourceLayer() {
   console.log("\n[wiring — referral record, close-credit, directory, UI]")
   const lib = src("lib/referrals/agent-referral.ts")
-  check("createAgentReferral writes an agent→agent referral (referring + receiving)", /referring_agent_id: input\.referringAgentId/.test(lib) && /agent_id: input\.receivingAgentId/.test(lib))
+  // Wave 159 Dec 23 (lane ID) — PIN MOVED: the direct `referrals` insert is TOMBSTONED onto THE ONE referral workflow
+  // (lib/referrals/referral-record.ts recordReferral → runReferralIntake's agent-to-agent hand-off → insertReferralRecord).
+  // The rule is unchanged — referring + receiving recorded — and asserted on the survivor, with a regression control.
+  const libCode = stripComments(lib)
+  const record = stripComments(src("lib/referrals/referral-record.ts"))
+  const directInsert = /from\("referrals"\)\.insert\(/
+  check("createAgentReferral writes an agent→agent referral (referring + receiving) through THE ONE workflow",
+    /recordReferral\(/.test(libCode) && /referringAgentId: input\.referringAgentId/.test(libCode) && /requestedAgentId: input\.receivingAgentId/.test(libCode) && !directInsert.test(libCode)
+    && /referring_agent_id: input\.referringAgentId, referral_fee_pct: input\.referralFeePct/.test(record))
+  check("REGRESSION CONTROL — the finder sees the old direct insert in a specimen", directInsert.test(`await svc.from("referrals").insert({ agent_id: input.receivingAgentId })`))
   check("can't refer to yourself", /referringAgentId === input\.receivingAgentId/.test(lib))
   check("directory lists same-brokerage agents with location (for the map)", /listReferralAgents[\s\S]*?location_id[\s\S]*?locations:location_id/.test(lib))
   const closer = src("lib/agents/referral-closer.ts")
@@ -92,6 +101,17 @@ async function liveLayer() {
   } finally {
     // Restore the transaction, then delete seeded rows.
     if (origTxn) await svc.from("transactions").update({ status: (origTxn as any).status, commission_amount: (origTxn as any).commission_amount, contact_id: (origTxn as any).contact_id }).eq("id", txnId)
+    // Wave 159 Dec 23 (lane ID): the referral now rides the action ledger (`referral.intake.record`, provider_ref = the referral);
+    // its ledger row goes too, or the next run REPLAYS a referral this run deleted.
+    for (const c of cleanup) if (c.table === "referrals") {
+      const { data: led } = await svc.from("agent_action_ledger").select("id").eq("action", "referral.intake.record").eq("provider_ref", c.id)
+      for (const l of (led ?? []) as Array<{ id: string }>) cleanup.push({ table: "agent_action_ledger", id: l.id })
+      // …and the REFERRAL_RECEIVED it emitted (the event row, and the Sphere signal the reactor raised from it).
+      const { data: ev } = await svc.from("lifecycle_events").select("id").eq("brokerage_id", brokerageId).filter("metadata->>referral_id", "eq", c.id)
+      for (const e of (ev ?? []) as Array<{ id: string }>) cleanup.push({ table: "lifecycle_events", id: e.id })
+      const { data: sg } = await svc.from("manager_signals").select("id").eq("brokerage_id", brokerageId).filter("payload->>referral_id", "eq", c.id)
+      for (const g of (sg ?? []) as Array<{ id: string }>) cleanup.push({ table: "manager_signals", id: g.id })
+    }
     for (const c of cleanup.reverse()) await svc.from(c.table).delete().eq("id", c.id)
     let left = 0
     for (const c of cleanup) { const { count } = await svc.from(c.table).select("id", { count: "exact", head: true }).eq("id", c.id); left += count ?? 0 }

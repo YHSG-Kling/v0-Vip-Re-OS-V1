@@ -17,7 +17,7 @@
  *             AND has_brokerage_access(brokerage_id)
  *             AND (is_brokerage_admin() OR is_compliance_officer_role()))
  *
- * so a tenant READS the federal catalogue and its own words, and WRITES only its
+ * so a tenant READS the federal catalog and its own words, and WRITES only its
  * own. The screens this file feeds never offer a federal row for editing — RLS
  * refuses it regardless, but a button that cannot work should not be drawn.
  *
@@ -71,7 +71,7 @@ export interface CompliancePhraseView {
 
 export interface CompliancePhraseListResult {
   ok: boolean
-  /** brokerage_id IS NULL — the platform catalogue. Read-only here, always. */
+  /** brokerage_id IS NULL — the platform catalog. Read-only here, always. */
   federal: CompliancePhraseView[]
   /** brokerage_id = this session's brokerage — the tenant's own additions. */
   own: CompliancePhraseView[]
@@ -98,7 +98,7 @@ const PHRASE_WRITE_ROLES = [
   "broker_owner",
   "compliance_officer",
   "compliance_manager",
-  // is_platform_admin() — platform staff may also write the federal catalogue,
+  // is_platform_admin() — platform staff may also write the federal catalog,
   // though this action only ever writes tenant rows.
   "superadmin",
   "super_admin",
@@ -139,7 +139,7 @@ function toView(row: Record<string, unknown>): CompliancePhraseView {
     notes: (row.notes as string | null) ?? null,
     isActive: (row.is_active as boolean) ?? true,
     updatedAt: (row.updated_at as string | null) ?? null,
-    // The ONLY thing that separates the platform catalogue from a tenant's own
+    // The ONLY thing that separates the platform catalog from a tenant's own
     // words. Not a role check, not a category — the column.
     scope: brokerageId === null ? "federal" : "brokerage",
   }
@@ -149,7 +149,7 @@ function toView(row: Record<string, unknown>): CompliancePhraseView {
  * Every phrase this session is allowed to see, split by scope.
  *
  * ONE query. RLS already returns federal ∪ own; adding a brokerage filter here
- * would drop the federal catalogue on the floor (see (a) above). Inactive rows
+ * would drop the federal catalog on the floor (see (a) above). Inactive rows
  * are included on purpose — a paused word is a word the broker turned off and
  * may want back, and hiding it would look like it was deleted.
  */
@@ -167,13 +167,13 @@ export async function listCompliancePhrases(): Promise<CompliancePhraseListResul
     .order("phrase", { ascending: true })
 
   if (error) {
-    // A refusal is NOT an empty catalogue, and must never be shown as one.
+    // A refusal is NOT an empty catalog, and must never be shown as one.
     return {
       ok: false,
       federal: [],
       own: [],
       canManage: gate.canManage,
-      error: `Could not read the prohibited-phrase catalogue: ${error.message}`,
+      error: `Could not read the prohibited-phrase catalog: ${error.message}`,
     }
   }
 
@@ -224,7 +224,7 @@ function normaliseInput(
 
   // COMPILE WHAT THE SCANNER WILL COMPILE, BEFORE IT REACHES THE TABLE.
   // scanForProhibitedPhrases does `new RegExp(phrase_pattern || phrase, "gi")`
-  // inside a loop over the whole catalogue and deliberately does not catch, so a
+  // inside a loop over the whole catalog and deliberately does not catch, so a
   // single uncompilable row aborts EVERY scan — including scans of content that
   // has nothing to do with this phrase. Note the fallback: with no pattern, the
   // PHRASE ITSELF is compiled, so "**reduced**" is as dangerous as a bad pattern.
@@ -256,7 +256,7 @@ function normaliseInput(
  * Add a phrase for the CALLER'S OWN brokerage.
  *
  * `brokerage_id` is set from the session and is not an argument. A client that
- * could name the brokerage could name NULL and write the federal catalogue —
+ * could name the brokerage could name NULL and write the federal catalog —
  * RLS refuses that (`brokerage_id IS NOT NULL` is in the INSERT predicate), but
  * the parameter should not exist in the first place.
  */
@@ -312,7 +312,7 @@ export async function addCompliancePhrase(
  *
  * The `.eq("brokerage_id", …)` here is the opposite case from the list: this
  * write must be confined to the tenant's rows, and a federal row (brokerage_id
- * NULL) can never match a uuid — which is exactly the behaviour wanted. RLS
+ * NULL) can never match a uuid — which is exactly the behavior wanted. RLS
  * refuses it too; this makes the refusal deterministic rather than incidental.
  */
 export async function updateCompliancePhrase(

@@ -83,14 +83,15 @@ export interface DailyTask { title: string; detail: string; estimatedMinutes?: n
 export interface DailyActionPlan { greeting: string; priorityTasks: DailyTask[]; learningTip: string; motivation: string }
 
 const PHASE_TIP: Record<number, string> = {
-  1: "Quick win: a complete profile + connected MLS is what makes your first lead take you seriously.",
+  // "contact", not "lead": leads belong to the brokerage and an agent works CONTACTS (CLAUDE.md §5; wave 159 round QZ pass 8, lane VF).
+  1: "Quick win: a complete profile + connected MLS is what makes your first contact take you seriously.",
   2: "Agents who complete their first showing in week 3 close their first deal ~40% faster.",
   3: "Your first offer is a milestone — write it in the platform even as a draft to build the muscle.",
   4: "Set a closing goal in the platform; agents who write down a goal hit it far more often.",
 }
 const PHASE_MOTIVATION: Record<number, string> = {
   1: "You're building the foundation — every step here pays off all year.",
-  2: "This is where it gets real. First lead, first showing — you're on your way.",
+  2: "This is where it gets real. First contact, first showing — you're on your way.",
   3: "You're in the transaction zone. Keep one deal moving and momentum follows.",
   4: "Home stretch of your first 90 — you're becoming the agent you set out to be.",
 }
@@ -116,7 +117,10 @@ export function buildDailyActionPlan(input: {
     tasks.push({ title: s.name, detail: (s.instructions?.trim() || `Complete this onboarding step — it's on your plan for day ${s.dayNumber}.`), estimatedMinutes: s.estimatedMinutes ?? null, stepId: s.id })
   }
   if (tasks.length < 3 && input.contactsToFollow > 0) tasks.push({ title: `Follow up with your ${input.contactsToFollow} contact${input.contactsToFollow === 1 ? "" : "s"}`, detail: "Go to CRM → Contacts and send the next touch to a contact who's due before 10 AM.", estimatedMinutes: 10 })
-  if (tasks.length < 3 && input.activePipeline === 0) tasks.push({ title: "Start your pipeline", detail: "Reach out to contacts in your CRM and log your first buyer or seller consultation.", estimatedMinutes: 15 })
+  // With NO contact yet the first step is to add one (wave 159 round QZ pass 9, lane XA — the review, empty tenant: "Reach out to
+  // contacts in your CRM" sat over a card saying "No contacts yet"). `contactsToFollow` is the agent's whole contact count
+  // (app/actions/onboarding/daily-plan.ts counts contacts.agent_id = the agent), so 0 means the CRM is empty.
+  if (tasks.length < 3 && input.activePipeline === 0) tasks.push({ title: "Start your pipeline", detail: input.contactsToFollow > 0 ? "Reach out to contacts in your CRM and log your first buyer or seller consultation." : "Add your first contact, then log your first buyer or seller consultation.", estimatedMinutes: 15 })
   if (tasks.length < 3) tasks.push({ title: "Sharpen one skill", detail: "Spend 10 minutes on a lesson relevant to your current stage in the learning center.", estimatedMinutes: 10 })
 
   return {

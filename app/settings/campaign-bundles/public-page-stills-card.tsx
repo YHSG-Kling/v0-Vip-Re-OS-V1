@@ -7,7 +7,7 @@
 // zestimate page."). Sits beside the Zestimate card. The tenant pastes the
 // address of a public page — a listing page, its own site or landing page, a
 // market / community / news / HOA / school / city / review page — and the OS
-// captures it through the ONE seam (robots.txt honoured, rate-limited, public
+// captures it through the ONE seam (robots.txt honored, rate-limited, public
 // internet only, source and capture date recorded) into this brokerage's
 // marketing assets, PENDING. A human approves or rejects it through the
 // EXISTING marketing_assets rail (app/actions/marketing-studio.ts approveAsset
@@ -72,7 +72,7 @@ export function PublicPageStillsCard() {
       <div>
         <h3 className="text-sm font-semibold text-gray-900">Public page stills — listings, your site, market &amp; community pages</h3>
         <p className="text-xs text-gray-600 mt-1">
-          Paste the address of a public page — a listing page, your own site or landing page, a market report, a community, news, HOA, school or city page, a review page. The OS captures it (robots.txt honoured, rate-limited, public internet only, source and capture date recorded) into your marketing assets, pending your approval. Once approved it is general material: campaigns and their videos, product videos, demos, training and guides, and your image library. Online home-value estimate pages are not captured here — the Zestimate has its own card, and other sites&apos; estimates stay text on the comparison card.
+          Paste the address of a public page — a listing page, your own site or landing page, a market report, a community, news, HOA, school or city page, a review page. The OS captures it (robots.txt honored, rate-limited, public internet only, source and capture date recorded) into your marketing assets, pending your approval. Once approved it is general material: campaigns and their videos, product videos, demos, training and guides, and your image library. Online home-value estimate pages are not captured here — the Zestimate has its own card, and other sites&apos; estimates stay text on the comparison card.
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">

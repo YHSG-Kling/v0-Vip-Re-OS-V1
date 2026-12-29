@@ -15,7 +15,7 @@
 // runner is simulator-driven (not server-only).
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { isLifetimeRelationshipType } from "@/lib/contact-types"
+import { isLifetimeRelationshipType, isSphereManaged } from "@/lib/contact-types"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
 
 type Svc = ReturnType<typeof createServiceClient>
@@ -36,20 +36,39 @@ export interface ContactLite {
   first_name?: string | null
   last_name?: string | null
   contact_type?: string | null
+  /** Since m1361 the sphere is a TAG — a caller that holds the row passes its tags too. */
+  tags?: readonly string[] | null
   lifecycle_state?: string | null
   buyer_stage?: string | null
   nurture_status?: string | null
 }
 
-/** PURE: is this a past client we'd re-engage (and not one who asked us to stop)? */
+/**
+ * PURE: is this a PAST client we'd re-engage (and not one who asked us to stop)? Every arm is completed-business evidence:
+ * the verified-close stamp (lifecycle_state), a closed buyer stage, or the lifetime TYPE. MOVED PIN (wave 159, lane CV —
+ * owner §3, 2026-12-22): the type arm no longer reads the 'sphere' TAG — a sphere friend is not a past client, so the
+ * "a past client is active again" draft and the lifetime change action's homeowner playbook are never theirs.
+ */
 export function isReengageableLifetime(c: ContactLite): boolean {
   if ((c.nurture_status ?? "") === "withdrawn") return false
   return (
     (c.lifecycle_state ?? "") === "lifetime_customer" ||
     c.buyer_stage === "BUYER_CLOSED" ||
     c.buyer_stage === "BUYER_LIFETIME" ||
-    isLifetimeRelationshipType(c.contact_type)
+    isLifetimeRelationshipType(c.contact_type, c.tags ?? null)
   )
+}
+
+/**
+ * PURE: a SPHERE MEMBER the Sphere Manager looks after who is NOT a past client (no completed business on file), and who has
+ * not asked us to stop. The follow-up arbiter records their life-change signal for the Sphere's gated loop (subjectClass
+ * 'sphere'); this loop answers it with a plain, approval-gated check-in from the Sphere Manager — never a past-client claim,
+ * never a deal recall, never a buyer/seller pitch built on a deal that did not happen (owner §3: "Preserve useful
+ * relationship-specific Sphere Manager support without fabricating transaction history").
+ */
+function isSphereMemberOnly(c: ContactLite): boolean {
+  if ((c.nurture_status ?? "") === "withdrawn") return false
+  return !isReengageableLifetime(c) && isSphereManaged(c.contact_type, c.tags ?? null)
 }
 
 /** PURE: whole months between an ISO date and now (0 when missing/invalid). */
@@ -181,9 +200,18 @@ export function composeReEngagement(params: {
   /** Most recent prior reactivation of this contact (signal_reactivations.isa_reactivated_at). */
   lastReactivatedAt?: string | null
   now?: Date
+  /**
+   * WHO they are to us (wave 159, lane CV). 'past_client' (default) — completed business on file. 'sphere' — a sphere
+   * member with none: the Sphere Manager keeps the relationship, the draft is the plain check-in, and the rationale says
+   * plainly that this is NOT a past client. No deal is recalled (there is none) and no "back in the market" pitch is made.
+   */
+  relationship?: "past_client" | "sphere"
 }): ReEngagementDraft {
-  const { contactName, memory, signalType } = params
-  const managerKey = reEngagementManager(signalType, memory)
+  const { contactName, signalType } = params
+  const sphereOnly = params.relationship === "sphere"
+  // A sphere member has no deal memory to recall, whatever a caller passed.
+  const memory: DealMemory = sphereOnly ? { dealCount: 0, role: "unknown", lastDealType: null, lastPriceBand: null, lastCloseMonthsAgo: null, lastArea: null } : params.memory
+  const managerKey: ManagerKey = sphereOnly ? "sphere_of_influence" : reEngagementManager(signalType, memory)
   const audience = audienceForManager(managerKey)
   const name = contactName.trim() || "there"
 
@@ -230,7 +258,9 @@ export function composeReEngagement(params: {
   }
   const provenanceLine = provenance.length > 0 ? ` [${provenance.join(", ")}]` : ""
 
-  const rationale = `${REENGAGE_TAG} — ${mgrLabel}: a past client is active again (${signalType ?? "reactivation signal"})${provenanceLine}. Drafted with their prior-deal memory for approval — the same-day, remembered re-engagement no competitor offers.`
+  const rationale = sphereOnly
+    ? `${REENGAGE_TAG} — ${mgrLabel}: a sphere relationship shows a new signal (${signalType ?? "reactivation signal"})${provenanceLine}. NOT a past client — no completed business is on file, so nothing is recalled; a plain check-in drafted for approval.`
+    : `${REENGAGE_TAG} — ${mgrLabel}: a past client is active again (${signalType ?? "reactivation signal"})${provenanceLine}. Drafted with their prior-deal memory for approval — the same-day, remembered re-engagement no competitor offers.`
 
   return { managerKey, audience, subject, body, rationale }
 }
@@ -240,6 +270,8 @@ export interface ReturningCustomerResult {
   proposed: number
   deduped: number
   skippedNotLifetime: number
+  /** Sphere members (no completed business) answered with the Sphere Manager's plain check-in — never a past-client draft. */
+  sphereCheckIns: number
 }
 
 /**
@@ -268,7 +300,7 @@ export async function runReturningCustomerReengagement(
     .order("triggered_at", { ascending: true })
     .limit(opts.limit ?? 200)
 
-  const res: ReturningCustomerResult = { scanned: 0, proposed: 0, deduped: 0, skippedNotLifetime: 0 }
+  const res: ReturningCustomerResult = { scanned: 0, proposed: 0, deduped: 0, skippedNotLifetime: 0, sphereCheckIns: 0 }
   const since = new Date(now.getTime() - REENGAGE_DEDUPE_DAYS * 86_400_000).toISOString()
 
   for (const sig of (signals ?? []) as Array<{
@@ -292,15 +324,18 @@ export async function runReturningCustomerReengagement(
 
     const { data: contact } = await supabase
       .from("contacts")
-      .select("id, first_name, last_name, contact_type, lifecycle_state, buyer_stage, nurture_status")
+      .select("id, first_name, last_name, contact_type, tags, lifecycle_state, buyer_stage, nurture_status")
       .eq("id", sig.contact_id)
       .maybeSingle()
 
-    if (!contact || !isReengageableLifetime(contact as ContactLite)) {
+    // A past client, or (wave 159, lane CV) a sphere member the Sphere Manager looks after — never one mistaken for the other.
+    const sphereOnly = !!contact && isSphereMemberOnly(contact as ContactLite)
+    if (!contact || (!isReengageableLifetime(contact as ContactLite) && !sphereOnly)) {
       res.skippedNotLifetime += 1
       await markProcessed() // not a returning lifetime customer — consume so we don't re-scan it
       continue
     }
+    if (sphereOnly) res.sphereCheckIns += 1
 
     // Dedup — one returning-customer re-engagement per contact per window.
     const { data: dup } = await supabase
@@ -350,6 +385,7 @@ export async function runReturningCustomerReengagement(
       signalData: sig.signal_data,
       lastReactivatedAt,
       now,
+      relationship: sphereOnly ? "sphere" : "past_client",
     })
 
     const proposed = await proposeClientMessage({

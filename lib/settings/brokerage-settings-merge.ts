@@ -52,8 +52,10 @@ type MergeSettingsResult =
 
 const DEFAULT_ATTEMPTS = 5
 
-/** The next updated_at: now, but strictly after the version read (clocks and same-ms writes). */
-function nextVersion(previous: string | null | undefined, now: Date): string {
+/** The next updated_at: now, but strictly after the version read (clocks and same-ms writes). EXPORTED (wave 159 round QZ, fix
+ *  lane FP1) so every compare-and-set on a row's updated_at stamps the SAME way — the seat spend cap on brokerages.billing_metadata
+ *  (app/actions/billing.ts setSeatSpendCapAction) and the Video Studio cut (lib/video/video-staging.ts saveVideoStudioCut). */
+export function nextVersion(previous: string | null | undefined, now: Date): string {
   const prev = previous ? Date.parse(previous) : NaN
   const t = Number.isFinite(prev) && prev >= now.getTime() ? prev + 1 : now.getTime()
   return new Date(t).toISOString()

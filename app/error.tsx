@@ -16,8 +16,39 @@
 // segments. It never bounces to /login: the user is still signed in.
 
 import { useEffect } from "react"
+import { usePathname } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { AlertTriangle } from "lucide-react"
+import { reportBoundaryError } from "@/lib/errors/error-classifier"
+
+/** A client portal's own segment under /portal/<contactId> — the words after /portal/ that are routes, not a person. */
+const PORTAL_ROUTES = new Set(["invite", "login", "listing-plan", "lender", "title", "vendor"])
+
+/**
+ * PURE — the second door, chosen by WHICH portal the failing page belongs to, read from the PATH only (wave 159 round QZ, lane
+ * SH — SH8: "Back to Dashboard" sent a vendor, a lender, a title officer and a client to the staff dashboard, and on a failing
+ * portal home it looped). Never a query parameter. Where the failing page IS that home, the door is the portal's working list.
+ */
+function recoveryDoorFor(pathname: string | null): { href: string; label: string } {
+  const path = (pathname ?? "/").split("?")[0].replace(/\/+$/, "") || "/"
+  const seg = path.split("/").filter(Boolean)
+  const away = (home: { href: string; label: string }, list: { href: string; label: string }) =>
+    path === home.href ? list : home
+  if (seg[0] === "vendor" || (seg[0] === "portal" && seg[1] === "vendor")) {
+    return away({ href: "/vendor/jobs", label: "Open my jobs" }, { href: "/vendor/dashboard", label: "Back to the vendor portal" })
+  }
+  if (seg[0] === "lender" || (seg[0] === "portal" && seg[1] === "lender")) {
+    return away({ href: "/lender/dashboard", label: "Back to the lender portal" }, { href: "/lender/pipeline", label: "Open the loan pipeline" })
+  }
+  if (seg[0] === "title" || (seg[0] === "portal" && seg[1] === "title")) {
+    return away({ href: "/title/dashboard", label: "Back to the title portal" }, { href: "/title/orders", label: "Open title orders" })
+  }
+  if (seg[0] === "portal" && seg[1] && !PORTAL_ROUTES.has(seg[1]) && /^[A-Za-z0-9-]{1,64}$/.test(seg[1])) {
+    const home = `/portal/${seg[1]}`
+    return path === home ? { href: "/support", label: "Get help" } : { href: home, label: "Back to your portal" }
+  }
+  return { href: "/dashboard", label: "Back to Dashboard" }
+}
 
 export default function RootError({
   error,
@@ -26,8 +57,10 @@ export default function RootError({
   error: Error & { digest?: string }
   reset: () => void
 }) {
+  const door = recoveryDoorFor(usePathname())
   useEffect(() => {
     console.error("[Root] Error boundary:", error)
+    reportBoundaryError("root", error) // a client-only error (no digest) reaches POST /api/errors/collect under the session
   }, [error])
 
   return (
@@ -35,12 +68,12 @@ export default function RootError({
       <AlertTriangle className="h-10 w-10 text-destructive" />
       <h2 className="text-lg font-semibold">This page hit a snag</h2>
       <p className="text-sm text-muted-foreground max-w-sm">
-        Something went wrong loading this page. Try again, or head back to your dashboard.
+        Something went wrong loading this page. Try again, or take the way out below.
       </p>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap justify-center gap-2">
         <Button onClick={reset} variant="outline">Try Again</Button>
         <Button asChild variant="ghost">
-          <a href="/dashboard">Back to Dashboard</a>
+          <a href={door.href}>{door.label}</a>
         </Button>
       </div>
     </div>

@@ -18,6 +18,7 @@
 // The verdict is deterministic statistics (two-proportion z-test + Wilson 95 % intervals) — no model.
 
 import { loadLedgerAttribution, strategyRefOf } from "@/lib/intelligence/roi-ledger"
+import { BOUNDED_LEARNING, LEARNING_DOMAINS, learningChannelFamily, loadExperimentPolicy, parseLearnedWeights, stableShare, type LearnedWeight, type LearnedWeights, type LearningDomain } from "@/lib/kernel/experiments"
 
 type Svc = { from: (t: string) => any }
 
@@ -441,7 +442,165 @@ async function tenantMovementOutcomeLearning(svc: Svc, brokerageId: string, opts
   return { ok: true, learning: movementOutcomeLearning(rows), rows: rows.length }
 }
 
-export interface StrategyLearningRun { strategies: number; pairs: number; proposed: number; existing: number; errors: string[]; movement?: { rows: number; cells: number; holdoutVerdict: StrategyVerdict; spendPerIncrementalMove: number | null; learning: MovementOutcomeLearning } }
+export interface StrategyLearningRun { strategies: number; pairs: number; proposed: number; existing: number; errors: string[]; movement?: { rows: number; cells: number; holdoutVerdict: StrategyVerdict; spendPerIncrementalMove: number | null; learning: MovementOutcomeLearning }; bounded?: BoundedLearningRun }
+
+// ── BOUNDED LEARNING — the tenant-level update (wave 159, lane QL; gates QZ15 · RA03 · RA08) ────────────────────────────────────────
+// The WRITE side of lib/kernel/experiments.ts boundedChoice: once a week, per tenant, from THIS tenant's closed outcomes only, each
+// option's weight (a readiness play; a bundle channel family) takes ONE bounded step toward what was measured:
+//   · a floor: an option with fewer than BOUNDED_LEARNING.tenantMinSample outcomes is held and marked "low sample" (never applied);
+//   · a baseline: the option against the INDEPENDENT holdout (movement_outreach_holdout — watched, never contacted) when the holdout
+//     meets the floor, and against the pooled other options; a significant two-proportion verdict (strategySignificance, 95 %) only;
+//   · a negative control: an A/A split of the same population by a stable hash — a "significant" A/A difference means the
+//     measurement is not trustworthy this run, and NO weight moves (frozen, said);
+//   · a guardrail: an option whose opt-out / decline rate is significantly above the others' can only go DOWN (customer benefit over
+//     raw engagement — EVAL-SPEC "reward misalignment");
+//   · a step cap (maxStep) and a range (±maxWeight); "no difference" at the floor decays the weight toward zero by the same step.
+// Metrics are never mixed: plays learn ENGAGEMENT (a response, appointment or move — movement_signals.outcome); channels learn
+// DELIVERY (provider-confirmed arrival — outcome_reconciliations.verdict). No cross-tenant rows are read; the weights are written to
+// THIS tenant's settings.experiments.learned through the ONE settings writer, versioned (tenant_policy_versions = the rollback).
+
+export interface LearningObservation {
+  option: string
+  /** The subject (person) for plays, the touch for channels — what one sample is. */
+  subject: string
+  good: boolean
+  /** An opt-out / decline after the option — the guardrail metric (absent for delivery). */
+  harm?: boolean
+  /** The subject sat in the independent holdout (watched, never contacted). */
+  holdout?: boolean
+}
+
+export interface BoundedLearningUpdate {
+  domain: LearningDomain
+  metric: "engagement" | "delivery"
+  weights: Record<string, LearnedWeight>
+  /** Set when NO weight moved this run (the negative control failed), with why. */
+  frozen: string | null
+  negativeControl: { a: number; b: number; significance: StrategySignificance; passed: boolean }
+  changes: Array<{ option: string; from: number; to: number; n: number; verdict: string; why: string }>
+  lowSample: string[]
+  /** Observations whose option is not in the domain's whitelist (never learned from). */
+  dropped: number
+}
+
+const pct = (k: number, n: number) => (n > 0 ? `${((k / n) * 100).toFixed(1)}%` : "n/a")
+const OPTION_WORDS: Readonly<Record<string, string>> = Object.freeze({ invite: "invitations", explain: "plain explanations", match: "matched homes", clarify: "one easy question", email: "email", sms: "text messages", voice: "telephone", mail: "mail" })
+
+/**
+ * PURE — ONE bounded update of a domain's weights from this tenant's observations (see the block comment above).
+ * @proofSeam scripts/wave159-ql-guard.ts drives it directly; its production caller is runBoundedLearning below.
+ */
+export function boundedLearningUpdate(input: { domain: LearningDomain; metric: "engagement" | "delivery"; observations: readonly LearningObservation[]; previous: LearnedWeights; at: string; minSample?: number }): BoundedLearningUpdate {
+  const L = BOUNDED_LEARNING
+  const min = input.minSample ?? L.tenantMinSample
+  const allowed = LEARNING_DOMAINS[input.domain] as readonly string[]
+  const treated = input.observations.filter((o) => !o.holdout && allowed.includes(o.option))
+  const held = input.observations.filter((o) => o.holdout)
+  const dropped = input.observations.filter((o) => !o.holdout && !allowed.includes(o.option)).length
+  const stat = (xs: readonly LearningObservation[], f: (o: LearningObservation) => boolean) => ({ exposures: xs.length, conversions: xs.filter(f).length })
+  // THE NEGATIVE CONTROL: the same population split in two by a stable hash must NOT differ. If it does, nothing moves.
+  const A = treated.filter((o) => stableShare(input.domain, o.subject) < 0.5), B = treated.filter((o) => stableShare(input.domain, o.subject) >= 0.5)
+  const aa = strategySignificance(stat(A, (o) => o.good), stat(B, (o) => o.good), min)
+  const passed = aa.verdict !== "a_better" && aa.verdict !== "b_better"
+  const frozen = passed ? null : `negative control failed: an A/A split of the same population differs (${aa.why}) — the measurement is not trusted this run, so no weight moves`
+  const weights: Record<string, LearnedWeight> = {}
+  const changes: BoundedLearningUpdate["changes"] = []
+  const lowSample: string[] = []
+  const words = (o: string) => OPTION_WORDS[o] ?? o
+  for (const option of allowed) {
+    const prev = input.previous[option]?.w ?? 0
+    const mine = treated.filter((o) => o.option === option), rest = treated.filter((o) => o.option !== option)
+    const n = mine.length
+    const keep = (verdict: string, why: string): void => { weights[option] = { w: prev, n, metric: input.metric, baseline: input.previous[option]?.baseline ?? "pooled", verdict, at: input.at, why } }
+    if (frozen) { keep("frozen", `held at ${prev}: ${frozen}`); continue }
+    if (n < min) { lowSample.push(option); keep("low_sample", `low sample: ${n} of the ${min} needed — held, and not applied until the floor is met`); continue }
+    const good = (o: LearningObservation) => o.good
+    const vsPooled = strategySignificance(stat(mine, good), stat(rest, good), min)
+    const vsHoldout = held.length >= min ? strategySignificance(stat(mine, good), stat(held, good), min) : null
+    const harmKnown = input.observations.some((o) => o.harm !== undefined)
+    const harmSig = harmKnown ? strategySignificance(stat(mine, (o) => o.harm === true), stat(rest, (o) => o.harm === true), min) : null
+    const harmWorse = harmSig?.verdict === "a_better"
+    const worseThanWaiting = vsHoldout?.verdict === "b_better"
+    const direction = harmWorse || worseThanWaiting || vsPooled.verdict === "b_better" ? -1 : vsPooled.verdict === "a_better" ? 1 : 0
+    const target = direction * L.maxWeight
+    const to = +Math.max(-L.maxWeight, Math.min(L.maxWeight, prev + Math.max(-L.maxStep, Math.min(L.maxStep, target - prev)))).toFixed(4)
+    const verdict = harmWorse ? "harm_guardrail" : worseThanWaiting ? "worse_than_holdout" : direction > 0 ? "better" : direction < 0 ? "worse" : "no_difference"
+    const measuredAs = input.metric === "delivery" ? "arrived" : "responded"
+    const versus = vsHoldout ? `${pct(stat(held, good).conversions, held.length)} for people we only watched (${held.length})` : `${pct(stat(rest, good).conversions, rest.length)} for the other options (${rest.length})`
+    const why = `${words(option)} ${measuredAs} ${pct(stat(mine, good).conversions, n)} of the time (${n}) vs ${versus}${harmWorse ? `; opt-outs and declines ran higher (${pct(stat(mine, (o) => o.harm === true).conversions, n)})` : ""} — ${verdict === "no_difference" ? "no significant difference at 95%" : `significant at 95% (${vsHoldout && worseThanWaiting ? vsHoldout.why : harmWorse ? harmSig!.why : vsPooled.why})`}; the weight moved from ${prev} to ${to} (at most ${L.maxStep} a week)`
+    weights[option] = { w: to, n, metric: input.metric, baseline: vsHoldout ? "holdout" : "pooled", verdict, at: input.at, why: why.slice(0, 300) }
+    if (to !== prev) changes.push({ option, from: prev, to, n, verdict, why })
+  }
+  return { domain: input.domain, metric: input.metric, weights, frozen, negativeControl: { a: A.length, b: B.length, significance: aa, passed }, changes, lowSample, dropped }
+}
+
+export interface BoundedLearningRun { ok: boolean; written: boolean; frozen: string | null; updates: BoundedLearningUpdate[]; errors: string[]; policyVersion: number | null }
+
+/**
+ * The weekly bounded update for ONE tenant (rides runStrategyLearning — app/api/cron/network-intelligence, per tenant). Every read is
+ * pinned to brokerageId; a refused read skips that domain (said), never learns from zeros. Fails closed: an unreadable experiments
+ * policy writes nothing; the kill switch or `disabled ⊇ ["bounded_learning"]` freezes every weight (re-checked inside the write).
+ * @proofSeam scripts/wave159-ql-guard.ts and scripts/outcome-learning-guard.ts drive it for one tenant; its production caller is runStrategyLearning below (this file), which the network-intelligence cron reaches.
+ */
+export async function runBoundedLearning(svc: Svc, brokerageId: string, opts: { now?: Date; windowDays?: number } = {}): Promise<BoundedLearningRun> {
+  const run: BoundedLearningRun = { ok: false, written: false, frozen: null, updates: [], errors: [], policyVersion: null }
+  if (!brokerageId) { run.errors.push("no brokerage"); return run }
+  const now = opts.now ?? new Date()
+  const sinceIso = new Date(now.getTime() - (opts.windowDays ?? 90) * 86_400_000).toISOString()
+  const policy = await loadExperimentPolicy(svc, brokerageId)
+  if (!policy.readable) { run.errors.push("the experiments policy could not be read — nothing learned, nothing written"); return run }
+  if (policy.killSwitch || policy.disabled.includes(BOUNDED_LEARNING.key)) { run.ok = true; run.frozen = policy.killSwitch ? "the experiments kill switch is on — no weight moves" : "bounded learning is disabled for this brokerage — no weight moves"; return run }
+  const inputs: Array<{ domain: LearningDomain; metric: "engagement" | "delivery"; observations: LearningObservation[] }> = []
+  // Plays — ENGAGEMENT: one subject, one best outcome (OUTCOME_RANK); landed = a response, appointment or move (rank ≥ engaged).
+  const mv = await svc.from("movement_signals").select("id, contact_id, lead_id, outcome, decision, moment")
+    .eq("brokerage_id", brokerageId).not("outcome", "is", null).gte("outcome_at", sinceIso).limit(LEDGER_LIMIT)
+  if (mv.error) run.errors.push(`movement_signals: ${mv.error.message} — readiness plays not learned this run`)
+  else {
+    const best = new Map<string, { option: string; outcome: string; holdout: boolean }>()
+    for (const r of (mv.data ?? []) as Array<{ id: string; contact_id: string | null; lead_id: string | null; outcome: string; decision: { holdout?: { arm?: string } } | null; moment: { recommended?: { play?: string } } | null }>) {
+      const subject = r.contact_id ?? r.lead_id ?? r.id
+      const cur = best.get(subject)
+      if (!cur || (OUTCOME_RANK[r.outcome] ?? 0) > (OUTCOME_RANK[cur.outcome] ?? 0)) best.set(subject, { option: String(r.moment?.recommended?.play ?? "none"), outcome: r.outcome, holdout: r.decision?.holdout?.arm === "holdout" })
+    }
+    inputs.push({ domain: "readiness_play", metric: "engagement", observations: [...best.entries()].map(([subject, b]) => ({ option: b.option, subject, good: (OUTCOME_RANK[b.outcome] ?? 0) >= (OUTCOME_RANK.engaged ?? 4), harm: b.outcome === "opted_out" || b.outcome === "declined", holdout: b.holdout })) })
+  }
+  // Channels — DELIVERY: one touch per reconciled row; confirmed = the provider says it arrived.
+  const rc = await svc.from("outcome_reconciliations").select("id, channel, verdict")
+    .eq("brokerage_id", brokerageId).in("verdict", ["confirmed", "contradicted"]).gte("created_at", sinceIso).limit(LEDGER_LIMIT)
+  if (rc.error) run.errors.push(`outcome_reconciliations: ${rc.error.message} — bundle channels not learned this run`)
+  else inputs.push({ domain: "bundle_channel", metric: "delivery", observations: ((rc.data ?? []) as Array<{ id: string; channel: string | null; verdict: string }>).map((r) => ({ option: learningChannelFamily(r.channel), subject: r.id, good: r.verdict === "confirmed" })) })
+  if (inputs.length === 0) return run
+  const at = now.toISOString()
+  // What a weight DOES (boundedChoice applies it only at its sample floor): a quiet week, a first week of low samples or a frozen run
+  // changes nothing that applies, so it writes nothing and leaves no policy version — the low-sample verdicts ride back on the run.
+  const sig = (w: LearnedWeights | undefined) => JSON.stringify(Object.entries(w ?? {}).filter(([, v]) => !!v && v.w !== 0).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, v!.w, v!.n >= BOUNDED_LEARNING.tenantMinSample]))
+  const preview = inputs.map((i) => boundedLearningUpdate({ ...i, previous: policy.learned?.[i.domain] ?? {}, at }))
+  if (preview.every((u) => sig(u.weights) === sig(policy.learned?.[u.domain]))) {
+    run.ok = true; run.updates = preview; run.frozen = preview.find((u) => u.frozen)?.frozen ?? null; run.policyVersion = policy.version ?? null
+    return run
+  }
+  const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+  // The update is computed INSIDE the merge from the value it replaces, so each write moves a weight at most one step from what the
+  // database held at write time (a concurrent writer is merged onto, never stepped twice); the kill switch is re-read there too.
+  const write = await mergeBrokerageSettings(svc, brokerageId, (cur) => {
+    const exp = (cur.experiments && typeof cur.experiments === "object" ? cur.experiments : {}) as Record<string, unknown>
+    if (exp.kill_switch === true || (Array.isArray(exp.disabled) && exp.disabled.map(String).includes(BOUNDED_LEARNING.key))) { run.frozen = "the experiments policy was switched off before the write — nothing written"; run.updates = []; return {} }
+    const prev = parseLearnedWeights(exp.learned)
+    run.updates = inputs.map((i) => boundedLearningUpdate({ ...i, previous: prev[i.domain] ?? {}, at }))
+    // Write only what MOVED what applies — a weight, or a sample falling below the floor (which must stop the weight applying).
+    const moved = run.updates.filter((u) => sig(u.weights) !== sig(prev[u.domain]))
+    if (moved.length === 0) return {}
+    const learned = { ...((exp.learned && typeof exp.learned === "object" && !Array.isArray(exp.learned)) ? exp.learned as Record<string, unknown> : {}) }
+    for (const u of moved) learned[u.domain] = u.weights
+    return { experiments: { ...exp, learned } }
+  }, { now: () => now, policy: { type: "manager", managerKey: "data_steward", reason: "bounded learning — the weekly per-tenant update of learned play and channel weights (lib/intelligence/strategy-learning.ts runBoundedLearning)" } })
+  if (!write.ok) { run.errors.push(`learned weights not written: ${write.error}`); return run }
+  run.ok = true
+  run.written = (write.policyVersions ?? []).some((v) => v.key === "experiments")
+  run.frozen = run.frozen ?? (run.updates.find((u) => u.frozen)?.frozen ?? null)
+  run.policyVersion = write.policyVersions.find((v) => v.key === "experiments")?.version ?? null
+  return run
+}
 
 const MAX_STRATEGIES = 6
 
@@ -473,6 +632,15 @@ export async function runStrategyLearning(svc: Svc, brokerageId: string, opts: {
       else if (w.existing) run.existing++
       else run.proposed++
     }
+  }
+  // WAVE 159 (lane QL): the bounded weight update rides the same weekly per-tenant run (its own reads, floors and controls).
+  // Never throws into the weekly run: a failure here is reported, and the strategy comparison below still runs.
+  try {
+    const bounded = await runBoundedLearning(svc, brokerageId, { now: opts.now, windowDays })
+    run.bounded = bounded
+    for (const e of bounded.errors) run.errors.push(`bounded learning: ${e}`)
+  } catch (e) {
+    run.errors.push(`bounded learning threw: ${e instanceof Error ? e.message : String(e)} — no weight written`)
   }
   const all = await tenantStrategyStats(svc, brokerageId, { sinceIso })
   if (!all.ok) { run.errors.push(all.error); return run }

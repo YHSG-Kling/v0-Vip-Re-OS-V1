@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react"
 import Link from "next/link"
+import { SurfaceState } from "@/app/components/shared/role-gate-notice"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -175,7 +176,7 @@ export function OperationsClient({ role, firstName }: Props) {
               loading={loading}
             >
               {data?.todayShowings.length === 0 ? (
-                <EmptyState message="No showings scheduled today." />
+                <SurfaceState kind="empty" title="No showings scheduled today." next={{ label: "Open your calendar", href: "/dashboard/calendar" }} />
               ) : (
                 <div className="divide-y divide-border">
                   {(data?.todayShowings ?? []).map((s) => (
@@ -217,7 +218,7 @@ export function OperationsClient({ role, firstName }: Props) {
               urgentCount={data?.pendingHandoffs.length}
             >
               {data?.pendingHandoffs.length === 0 ? (
-                <EmptyState message="No pending AI handoffs." />
+                <SurfaceState kind="empty" title="No pending AI handoffs." next={{ label: "Open your contacts", href: "/crm" }} />
               ) : (
                 <div className="divide-y divide-border">
                   {(data?.pendingHandoffs ?? []).map((h) => (
@@ -251,7 +252,7 @@ export function OperationsClient({ role, firstName }: Props) {
               loading={loading}
             >
               {data?.pendingDrafts.length === 0 ? (
-                <EmptyState message="No drafts waiting for review." />
+                <SurfaceState kind="empty" title="No drafts waiting for review." next={{ label: "Open the marketing studio", href: "/dashboard/marketing/studio" }} />
               ) : (
                 <div className="divide-y divide-border">
                   {(data?.pendingDrafts ?? []).map((d) => (
@@ -642,10 +643,5 @@ function StatusBadge({ status }: { status: string }) {
   )
 }
 
-function EmptyState({ message }: { message: string }) {
-  return (
-    <div className="py-8 text-center">
-      <p className="text-sm text-muted-foreground">{message}</p>
-    </div>
-  )
-}
+// TOMBSTONE (wave 158, lane 158K): the private `EmptyState({ message })` is DELETED — merged onto the shared five-state
+// component SurfaceState (app/components/shared/role-gate-notice.tsx), which also names the next action.

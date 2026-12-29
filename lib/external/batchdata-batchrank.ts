@@ -16,7 +16,7 @@
 // error into the caller. Document in .env.example: BatchRank is custom-priced; contact
 // BatchData sales before turning this on.
 
-import { resolveBatchDataToken } from "@/lib/external/batchdata-tokens"
+import { platformBatchDataKey } from "@/lib/external/batchdata-tokens"
 
 export interface BatchRankCandidate {
   addressKey: string
@@ -79,7 +79,10 @@ export async function rankCandidatesWithBatchRank(
   if (process.env.BATCHDATA_BATCHRANK_ENABLED !== "true") {
     return unchanged(`BatchRank is disabled (set ${BATCHRANK_ENABLED_ENV}=true to enable — custom-priced, contact BatchData sales first)`)
   }
-  const token = resolveBatchDataToken("batchrank")
+  // Wave 157 (157K, D04): the dedicated BatchRank token is released only by the one rule — seller propensity is UNIQUE to BatchData.
+  const released = await platformBatchDataKey("batchrank", "motivated_seller_list")
+  if (released.refusal) return unchanged(released.refusal)
+  const token = released.token
   if (!token) {
     return unchanged("No BatchRank search token provisioned (set BATCHDATA_BATCHRANK_TOKEN)")
   }

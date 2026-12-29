@@ -76,12 +76,28 @@ const DELIBERATELY_NOT_COPIED: Record<string, string> = {
 /** Chainable mock: `agents` returns agentRow; contacts.insert captures the row. */
 function mockSupabase(agentRow: any, captured: { contact?: any }) {
   const make = (table: string) => {
+    // Wave 159 QZ10 (lane QM1): the survivor now asks whether the lead already converted (a fresh `leads.contact_id` read and
+    // a promotion-marker probe — both find nothing here) and links the lead with a compare-and-set update it COUNTS
+    // (`.is("contact_id", null).select("id")`), so the mock answers those too: the link lands on the one lead row.
+    let op: "select" | "insert" | "update" | "delete" = "select"
     const b: any = {
       select: () => b,
       eq: () => b,
-      insert: (row: any) => { captured.contact = row; return b },
+      like: () => b,
+      // QZ10 follow-up: the survivor asks whether the person is ALREADY a contact here (the named duplicate, the same email,
+      // the same number) — these reads find nothing in this fixture, so every conversion below still writes a new contact.
+      ilike: () => b,
+      in: () => b,
+      order: () => b,
+      is: () => b,
+      limit: () => b,
+      // Only the CONTACT insert is the captured row (the conversion's action-ledger row is an insert too — LAW 5).
+      insert: (row: any) => { op = "insert"; if (table === "contacts") captured.contact = row; return b },
+      update: () => { op = "update"; return b },
+      delete: () => { op = "delete"; return b },
       maybeSingle: async () => ({ data: table === "agents" ? agentRow : null, error: null }),
       single: async () => ({ data: { id: "contact-1" }, error: null }),
+      then: (resolve: any) => resolve(op === "update" && table === "leads" ? { data: [{ id: "lead-1" }], error: null } : { data: [], error: null }),
     }
     return b
   }
@@ -125,6 +141,9 @@ async function main(): Promise<void> {
   // Values the converter validates/normalizes need real tokens, not sentinels.
   Object.assign(fullLead, {
     id: "lead-1",
+    // WAVE 159 ZL (Z10): the converter refuses a lead that is not the converting brokerage's (no cross-tenant promotion without
+    // a transfer), so the fixture lead is the tenant's own — the same tenant every call below converts it for.
+    brokerage_id: "brk-1",
     // WAVE 148 (C20, lane 148F; carried onto the stored side of mergeLifeEvents by lane 148Z): the lead's life events are an ARRAY —
     // a retired spelling canonicalises on the way across, a spelling the map does not know is kept untouched, nothing is dropped.
     life_events: [{ type: "divorce", detected_at: "2026-10-01T00:00:00.000Z" }, { type: "won_the_lottery" }],
@@ -205,7 +224,7 @@ async function main(): Promise<void> {
     (await (async () => {
       const c2: { contact?: any } = {}
       await createContactFromLead(mockSupabase({ location_id: null, team_id: null }, c2),
-        { leadId: "l", lead: { ...fullLead, lead_temperature: "cool" }, agentId: "a", brokerageId: "b" })
+        { leadId: "l", lead: { ...fullLead, brokerage_id: "b", lead_temperature: "cool" }, agentId: "a", brokerageId: "b" })
       return c2.contact?.lead_temperature
     })()) === null)
 
@@ -229,7 +248,7 @@ async function main(): Promise<void> {
     (await (async () => {
       const c3: { contact?: any } = {}
       await createContactFromLead(mockSupabase(null, c3),
-        { leadId: "L9", lead: { ...fullLead, notes: null }, agentId: "a", brokerageId: "b" })
+        { leadId: "L9", lead: { ...fullLead, brokerage_id: "b", notes: null }, agentId: "a", brokerageId: "b" })
       return c3.contact?.notes
     })()) === "Promoted from lead L9")
 

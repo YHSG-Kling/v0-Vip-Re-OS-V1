@@ -116,17 +116,29 @@ export async function POST(request: NextRequest) {
     const opt = detectOptOutIntent(speech)
     if (opt.isOptOut && opt.confidence === "high" && ((call as any).contact_id || (call as any).lead_id)) {
       const ack = "Understood — I've recorded that, and we won't call again. Sorry to have bothered you. Goodbye."
+      // The signature-verified door's writer (wave 146) — not the "use server" action. Wave 160 F1b: the result is READ,
+      // and a refused (or thrown) write is never closed or counted as honoured.
+      const { processOptOutFromVerifiedInbound, raiseSpokenOptOutNotRecorded, OPT_OUT_NOT_RECORDED_LINE, OPT_OUT_HANGUP_LINE } = await import("@/lib/ai-isa/opt-out-writer")
+      // Leads are NOT contacts — the opt-out lands on the right entity class.
+      const entity = { entityType: (call as any).contact_id ? "contact" as const : "lead" as const, entityId: ((call as any).contact_id ?? (call as any).lead_id) as string }
+      let refusal: string | null = null
       try {
-        // The signature-verified door's writer (wave 146) — not the "use server" action.
-        const { processOptOutFromVerifiedInbound } = await import("@/lib/ai-isa/opt-out-writer")
-        await processOptOutFromVerifiedInbound({
-          // Leads are NOT contacts — the opt-out lands on the right entity class.
-          entityType: (call as any).contact_id ? "contact" : "lead",
-          entityId: (call as any).contact_id ?? (call as any).lead_id,
-          channel: opt.channel === "all" ? "all" : "phone",
+        const result = await processOptOutFromVerifiedInbound({
+          ...entity, channel: opt.channel === "all" ? "all" : "phone",
           source: "inbound_call", rawMessage: speech.slice(0, 300), brokerageId: ctx.brokerageId,
         })
-      } catch { /* the hangup still honors the request; the flag write is retried by the sweep */ }
+        if (!result.success) refusal = result.error ?? "refused"
+      } catch (e) { refusal = e instanceof Error ? e.message : String(e) }
+      if (refusal) {
+        await raiseSpokenOptOutNotRecorded(svc, { ...entity, brokerageId: ctx.brokerageId, callId: (call as any).id, agentUserId: ctx.agentUserId ?? null, error: refusal })
+        const heard = appendTranscript(transcript, speech, ctx.forwardNumber ? OPT_OUT_NOT_RECORDED_LINE : OPT_OUT_HANGUP_LINE)
+        if (ctx.forwardNumber) {
+          await finishCall(svc, (call as any).id, heard, "transferred")
+          return xml(twimlTransfer(OPT_OUT_NOT_RECORDED_LINE, ctx.forwardNumber))
+        }
+        await finishCall(svc, (call as any).id, heard)
+        return xml(twimlHangup(OPT_OUT_HANGUP_LINE))
+      }
       await finishCall(svc, (call as any).id, appendTranscript(appendTranscript(transcript, speech, ack), null, ""), "opt_out")
       return xml(twimlHangup(ack))
     }
@@ -232,12 +244,14 @@ export async function POST(request: NextRequest) {
  *  qualification). Best-effort — the voice webhook never 500s over post-call. */
 async function maybeRoutePostCall(svc: any, call: any): Promise<void> {
   try {
+    // A transcript held for a person gets no automated follow-up (lane TR2); the rest of the post-call work still runs.
+    let held = false
     if (call?.lead_id) {
       const { routeLeadCallIntent } = await import("@/lib/ai-isa/lead-call-intent")
-      await routeLeadCallIntent(svc, call.id)
+      held = (await routeLeadCallIntent(svc, call.id)).held === true
     }
     const { routePostCallOutcome } = await import("@/lib/ai-isa/post-call-outcome")
-    await routePostCallOutcome(svc, call.id)
+    await routePostCallOutcome(svc, call.id, { held })
   } catch { /* best-effort — the voice webhook never 500s over post-call work */ }
 }
 

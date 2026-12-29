@@ -31,10 +31,37 @@ const PRESSURE_COPY: Record<string, { label: string; cls: string }> = {
   insufficient_data: { label: "Not enough feedback yet", cls: "bg-muted text-muted-foreground" },
 }
 
-export function SellerSentimentPanel({ listingId }: { listingId: string }) {
+/**
+ * WAVE 159 round QZ (lane FR-D, from the running app): "Build summary" was a live button beside the page's own "1 completed
+ * showing, no feedback collected yet" — offering to summarise feedback that did not exist. The page now hands over what the
+ * 7-day window holds (page.tsx sentimentWindowFacts, the builder's own window): with no feedback in it the button is disabled
+ * and the reason is printed (a title-only reason never shows on a phone). `feedbackInWindow: null` means the read could not
+ * say — the button stays and the action's own gate answers. The summary needs NO AI model (ratings, counts and keyword themes
+ * without one — lib/listings/showing-sentiment.ts), so it is not hidden when AI is off; it says the themes are keyword-matched.
+ */
+function windowDay(iso: string | null | undefined): string | null {
+  if (!iso) return null
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("en-US", { month: "short", day: "numeric" })
+}
+
+export function SellerSentimentPanel({ listingId, feedbackInWindow = null, awaitingFeedbackAt = null, aiConfigured = true, className }: {
+  listingId: string
+  /** showing_feedback rows on this listing's showings in the last 7 days; null = unknown. */
+  feedbackInWindow?: number | null
+  /** The latest completed showing with no feedback (its scheduled_at), for the reason line. */
+  awaitingFeedbackAt?: string | null
+  aiConfigured?: boolean
+  className?: string
+}) {
   const [summary, setSummary] = useState<ShowingSentimentSummary | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [isPending, startTransition] = useTransition()
+  const nothingToSummarise = feedbackInWindow === 0 && !summary
+  const awaitingDay = windowDay(awaitingFeedbackAt)
+  const emptyReason = awaitingDay
+    ? `No showing feedback in the last 7 days — collect feedback on the ${awaitingDay} showing first.`
+    : "No showing feedback in the last 7 days — the summary builds once buyers' agents send some."
 
   function handleRun() {
     setError(null)
@@ -63,21 +90,36 @@ export function SellerSentimentPanel({ listingId }: { listingId: string }) {
   const pressure = summary ? (PRESSURE_COPY[summary.pricingPressure] ?? PRESSURE_COPY.insufficient_data) : null
   const round = (n: number | null) => (n === null || Number.isNaN(n) ? "—" : n.toFixed(1))
 
+  // Round QZ pass 6 (lane TB): with nothing in its window the panel is ONE line under the work — a titled card, a paragraph of
+  // description and a disabled button stood above the one showing and its Collect Feedback at 390. The reason is the line.
+  if (nothingToSummarise) {
+    return (
+      <p className={`flex items-start gap-2 text-sm text-muted-foreground ${className ?? ""}`} role="status" data-seller-sentiment="empty-window">
+        <HeartPulse className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
+        <span data-sentiment-empty-reason=""><span className="font-medium text-foreground">Seller sentiment.</span> {emptyReason}</span>
+      </p>
+    )
+  }
+
   return (
-    <Card className="mb-4">
+    <Card className={className} data-seller-sentiment={nothingToSummarise ? "empty-window" : "ready"}>
       <CardHeader className="pb-2">
-        <div className="flex items-start justify-between gap-3">
-          <div>
+        {/* Stacks below sm: at 390 the description was squeezed into ~150 px beside the button and ran to seven lines. */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 space-y-1">
             <CardTitle className="text-sm flex items-center gap-2">
-              <HeartPulse className="h-4 w-4 text-rose-600" />
+              <HeartPulse className="h-4 w-4 text-rose-600" aria-hidden="true" />
               Seller sentiment — last 7 days
             </CardTitle>
             <CardDescription className="text-xs">
               The same summary the Monday seller update sends, on demand. Aggregates this
               listing&apos;s showing feedback into themes, objections and a pricing signal.
             </CardDescription>
+            {nothingToSummarise ? (
+              <p className="text-xs text-foreground" role="status" data-sentiment-empty-reason="">{emptyReason}</p>
+            ) : null}
           </div>
-          <Button size="sm" variant="outline" onClick={handleRun} disabled={isPending}>
+          <Button size="sm" variant="outline" className="self-start sm:shrink-0" onClick={handleRun} disabled={isPending || nothingToSummarise}>
             {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : summary ? "Refresh" : "Build summary"}
           </Button>
         </div>
@@ -96,8 +138,7 @@ export function SellerSentimentPanel({ listingId }: { listingId: string }) {
             <>
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-muted-foreground">
-                  {summary.showingCount} showing{summary.showingCount === 1 ? "" : "s"} ·{" "}
-                  {summary.feedbackCount} with feedback
+                  {`${summary.showingCount} showing${summary.showingCount === 1 ? "" : "s"} · ${summary.feedbackCount} with feedback${aiConfigured ? "" : " · themes matched by keyword"}`}
                 </span>
                 {pressure && (
                   <Badge className={pressure.cls} variant="secondary">{pressure.label}</Badge>

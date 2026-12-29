@@ -206,44 +206,55 @@ export function ExternalDocStatusPanel({
   const completedRequired = documents.filter((d) => d.required && (d.status === "approved" || d.status === "uploaded")).length
   const progressPercent = requiredCount > 0 ? Math.round((completedRequired / requiredCount) * 100) : 100
 
-  // Partner-specific document title per Kernel OS contract
+  // Partner-specific document title per Kernel OS contract. Not "Required …": no caller models requiredness (every row
+  // arrives `required: false`), so a heading that promised a checklist sat over a list that is only what is on file.
   const getDocumentTitle = () => {
     switch (partnerType) {
       case "vendor":
-        return "Required Vendor Documents"
+        return "Vendor documents"
       case "lender":
-        return "Required Lender Documents"
+        return "Lender documents"
       case "title":
-        return "Required Title Company Documents"
+        return "Title company documents"
       default:
-        return "Document Status"
+        return "Document status"
     }
   }
 
+  // min-w-0: this card sits in a grid column beside ExternalActiveFilesPanel; a grid item's min-width is auto, so a nowrap
+  // file name set its width and the empty-state line ran off a 390 px screen (wave 159 round QZ, lane SF).
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-base flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="min-w-0 text-base flex items-center gap-2">
             <FileText className="h-4 w-4" />
             {getDocumentTitle()}
           </CardTitle>
-          <span className="text-xs text-muted-foreground">
-            {completedCount}/{documents.length} Complete
-          </span>
+          {/* "0/0 Complete" claimed a checklist with nothing on it. The count says what is ON FILE; the required share is
+              shown only when a caller marks a document required. */}
+          {documents.length > 0 && (
+            <span className="text-xs text-muted-foreground">
+              {requiredCount > 0 ? `${completedRequired}/${requiredCount} required uploaded` : `${completedCount} of ${documents.length} on file`}
+            </span>
+          )}
         </div>
-        <div className="mt-2">
-          <Progress value={progressPercent} className="h-2" />
-          <p className="text-xs text-muted-foreground mt-1">
-            {progressPercent}% of required documents uploaded
-          </p>
-        </div>
+        {/* With nothing marked required, a full bar and "100% uploaded" would claim a check that never ran. */}
+        {requiredCount > 0 && (
+          <div className="mt-2">
+            <Progress value={progressPercent} className="h-2" />
+            <p className="text-xs text-muted-foreground mt-1">
+              {progressPercent}% of required documents uploaded
+            </p>
+          </div>
+        )}
       </CardHeader>
       <CardContent>
         {documents.length === 0 ? (
           <div className="text-center py-6 text-muted-foreground">
             <FileText className="h-8 w-8 mx-auto mb-2 opacity-50" />
-            <p className="text-sm">No documents required</p>
+            {/* "on this file" named a file the dashboard never selected — it aggregates every file the partner is on. */}
+            <p className="text-sm">No documents are on your files yet. Documents you or the agent upload to a file appear here.</p>
           </div>
         ) : (
           <div className="space-y-2">
@@ -253,24 +264,24 @@ export function ExternalDocStatusPanel({
                   className="p-3 bg-muted/50 rounded-lg cursor-pointer hover:bg-muted transition-colors"
                   onClick={() => setExpandedDoc(expandedDoc === doc.id ? null : doc.id)}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 flex-1 min-w-0 basis-40">
                       {getStatusIcon(doc.status)}
                       <div className="min-w-0">
-                        <p className="text-sm font-medium truncate">
+                        <p className="text-sm font-medium break-words">
                           {doc.name}
                           {doc.required && <span className="text-red-600 ml-1">*</span>}
                         </p>
                         <p className="text-xs text-muted-foreground">{doc.type}</p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2">
                       {getStatusBadge(doc.status)}
                       {doc.status === "pending" && (onUpload || uploadHrefFor(doc)) && (
                         <Button
                           variant="outline"
                           size="sm"
-                          className="h-7"
+                          className="h-9 md:h-7"
                           onClick={(e) => {
                             e.stopPropagation()
                             if (onUpload) { onUpload(doc.type, { partnerId, partnerType }); return }
@@ -287,7 +298,7 @@ export function ExternalDocStatusPanel({
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="h-7 w-7 p-0"
+                            className="h-9 w-9 p-0 md:h-7 md:w-7"
                             onClick={(e) => {
                               e.stopPropagation()
                               // onView is void-returning (see its own JSDoc) — when a
@@ -309,7 +320,7 @@ export function ExternalDocStatusPanel({
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="h-7 w-7 p-0"
+                            className="h-9 w-9 p-0 md:h-7 md:w-7"
                             onClick={(e) => {
                               e.stopPropagation()
                               void handleDownload(doc)

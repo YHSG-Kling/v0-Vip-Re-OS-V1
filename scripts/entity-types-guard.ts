@@ -94,19 +94,26 @@ console.log("\n━━━ B · the action, stripped source ━━━")
   ok(insert.length > 100 && /needs_type_confirmation: needsTypeConfirmation/.test(insert) && /\.\.\.preScanClassification/.test(insert) && /needsConfirmation \? "pending" : "approved"/.test(insert), "the scan row records needs_type_confirmation + the pre-scan classification; a held scan is review_status 'pending'")
   ok(/card_subject_type: pick\.type, classified_by: "picker" as const/.test(src) && /card_subject_type: suggestion!\.subjectType, classified_by: suggestion!\.source/.test(src), "an explicit pick is stored as classified_by 'picker'; \"auto\" stores the reader/notes SUGGESTION with its own tier — never 'picker'")
   ok(/subjectTypePick: pick\.kind === "explicit" \? pick\.type : undefined, human: false/.test(src), "only an EXPLICIT pick routes at upload; \"auto\" never reaches routeClassifiedCard un-confirmed")
-  // the branches
-  const vendor = branchBody(src, 'if (cardSubjectType === "vendor")')
-  const agent = branchBody(src, 'if (cardSubjectType === "agent")')
-  const sphere = branchBody(src, 'if (cardSubjectType === "sphere" || cardSubjectType === "unknown")')
-  ok(vendor.length > 40 && agent.length > 40 && sphere.length > 40, "positive control: the three branches were found")
-  ok(/vendor_id: vendor\.id,\s*routed_entity_type: "vendor"/.test(vendor) && /entity: \{ kind: "vendor", id: vendor\.id \}/.test(vendor), "VENDOR card → vendors row; the scan carries vendor_id + routed_entity_type 'vendor'; the result says entity vendor")
-  ok(/recruit_id: recruit\.id,\s*routed_entity_type: "recruit"/.test(agent) && /entity: \{ kind: "recruit", id: recruit\.id \}/.test(agent) && /\.from\("recruits"\)\.insert/.test(agent), "AGENT card → recruits row (never a tenant login, never a contact); the scan carries recruit_id + 'recruit'; the result says entity recruit")
-  ok(/routed_entity_type: "none"/.test(sphere) && /entity: \{ kind: "none", id: null \}/.test(sphere), "SPHERE / UNKNOWN card → no record, said in a typed column ('none') and in the result")
-  ok(!vendor.includes("captureContact(") && !agent.includes("captureContact(") && !sphere.includes("captureContact("), "none of the three branches calls captureContact")
-  ok(/routed_entity_type: "contact",?\s*\}\)\s*\.eq\("id", scanRef\.id\)/.test(src) && /contact_id: contactId,/.test(src) && /entity: \{ kind: "contact", id: contactId \}/.test(src), "CONTACT / POTENTIAL_CONTACT → captureContact, the ONE case the scan is rightly a contact id (typed 'contact')")
+  // the branches — MOVED PIN (wave 159 Dec 22, lane SP; owner, verbatim: "There are many partners including when a busienss card
+  // is scanned"; "a partner can become a vendor and part of the vendor marketplace and a user of the platform"). OLD RULE: a
+  // vendor card → a vendors row, an agent card → a recruits row, a sphere / unknown card → nothing ('none'), a contact card →
+  // captureContact. NEW RULE: a card that IS an existing contact (THE identity verdict says `match`) stays that contact — the one
+  // captureContact merges onto it; EVERY other card files ONE partner (referral_partners, fileRelationshipPartner) — typed 'none'
+  // until m1590 lets the column say 'partner', the partner named in extracted_data and in the result (entity partner). No scan
+  // creates a vendors or a recruits row: becoming a vendor is a promotion of the partner (createVendorRecord fromPartnerId).
+  const partnerBranch = branchBody(src, "if (!isExistingContact)")
+  ok(partnerBranch.length > 40, "positive control: the partner branch was found")
+  ok(/fileRelationshipPartner\(supabase, \{/.test(partnerBranch) && /routed_to: "referral_partner", referral_partner_id: partner\.partnerId/.test(partnerBranch) && /routed_entity_type: "none"/.test(partnerBranch) && /entity: \{ kind: "partner", id: partner\.partnerId \}/.test(partnerBranch), "a card that is not an existing contact → ONE partner; the scan names it (extracted_data) and the result says entity partner")
+  const retiredInsert = /\.from\("(vendors|recruits)"\)\.(insert|upsert)/
+  ok(!retiredInsert.test(src), "no scan creates a vendors or a recruits row any more (owner 2026-12-22: a partner BECOMES a vendor later)")
+  ok(retiredInsert.test('const { data: vendor, error: vendorError } = await supabase.from("vendors").insert({') && retiredInsert.test('await supabase.from("recruits").insert({'), "REGRESSION CONTROL: the finder sees the two retired inserts (the OLD vendor / recruit branches)")
+  const verdictAt = src.indexOf("bestCaptureMatch(contactCandidates, cardPerson)"), branchAt = src.indexOf("if (!isExistingContact)")
+  ok(verdictAt > -1 && verdictAt < branchAt && /const isExistingContact = contactIdentity\.verdict === "match" && !!contactIdentity\.id/.test(src) && /await findCaptureCandidates\(supabase, brokerageId, cardPerson\)/.test(src), "the existing-contact exception is THE identity verdict over the tenant's contacts, decided BEFORE the partner branch (a refused read throws — fail closed)")
+  ok(!partnerBranch.includes("captureContact("), "the partner branch never calls captureContact")
+  ok(/routed_entity_type: "contact",?\s*\}\)\s*\.eq\("id", scanRef\.id\)/.test(src) && /contact_id: contactId,/.test(src) && /entity: \{ kind: "contact", id: contactId \}/.test(src), "an EXISTING CONTACT → captureContact (merge, no duplicate, no downgrade), the ONE case the scan is rightly a contact id (typed 'contact')")
   ok((src.match(/\bcaptureContact\s*\(/g) ?? []).length === 1, "exactly ONE captureContact call site (the identity/dedup layer)")
   // identity / dedup
-  ok(/await crosswalkBusinessIdentity\(\{[^\n]*entityKind: "vendor"/.test(vendor) && /await crosswalkBusinessIdentity\(\{[^\n]*entityKind: "recruit"/.test(agent), "the vendor + agent branches run the B2B2C identity crosswalk (a business identity matched against the tenant's contacts)")
+  ok(/await crosswalkBusinessIdentity\(\{[^\n]*entityKind: cardSubjectType/.test(partnerBranch) && /cardSubjectType === "vendor" \|\| cardSubjectType === "agent"/.test(partnerBranch), "a vendor's or an agent's card still runs the B2B2C identity crosswalk (a business identity matched against the tenant's contacts)")
   // The marker lands on the BODY brace — the helper's first `{` is its `args: {` parameter type, which
   // branchBody would otherwise return (the 2026-10-19 run: two false accusations from a 200-char slice).
   const helper = branchBody(src, "}): Promise<IdentityCrosswalkEvidence | null> {")
@@ -116,7 +123,12 @@ console.log("\n━━━ B · the action, stripped source ━━━")
   const targetProjection = /\btarget:\s*"(contact|vendor|recruit)"/
   ok(!targetProjection.test(src), "NO return projects the pre-142 `target` (a sphere card reported as \"contact\")")
   ok(targetProjection.test('return { ...resultBase, contactId: null, target: "contact" }'), "POSITIVE CONTROL: the finder catches the old projection")
-  ok((src.match(/entity: \{ kind: "(contact|vendor|recruit|none)"/g) ?? []).length >= 6, "every return names `entity: { kind … }` (≥ 6 sites)")
+  // RE-ASSERTED (lane SP): the count was pinned (≥ 6) while three branches stood; the RULE is that every return of the routing body
+  // names its entity — derived from the body, so retiring branches cannot fail it and a return without one still does.
+  const routeBody = branchBody(src.slice(src.indexOf("async function routeClassifiedCard(")), "}): Promise<ScanResultShape> {")
+  const routeReturns = routeBody.match(/\breturn \{[^\n]*/g) ?? []
+  ok(routeReturns.length >= 2 && routeReturns.every((r) => /entity: \{ kind: "(contact|vendor|recruit|partner|none)"/.test(r)), `every return of the routing body names \`entity: { kind … }\` (${routeReturns.length} returns)`)
+  ok(!["return { ...resultBase, contactId: null }"].every((r) => /entity: \{ kind: "(contact|vendor|recruit|partner|none)"/.test(r)), "POSITIVE CONTROL: a return without an entity is caught")
   // confirm
   const confirm = src.slice(src.indexOf("export async function confirmBusinessCardScan"))
   ok(/const storedPick: CardSubjectType \| null = row\.classified_by === "picker" \? row\.card_subject_type : null/.test(confirm) && /const subjectType: CardSubjectType \| null = params\.subjectType \?\? storedPick/.test(confirm), "confirm resolves the type from the human: the pick named now, else the pick stored BEFORE the scan (classified_by 'picker')")
@@ -127,7 +139,8 @@ console.log("\n━━━ B · the action, stripped source ━━━")
   ok(/vendor_id, recruit_id, routed_entity_type/.test(reader) && /const entity: ScanEntity \| null = routed === "contact"/.test(reader) && /routed === "none" \? \{ kind: "none", id: null \}/.test(reader) && /needsTypeConfirmation: pending && ed\.needs_type_confirmation === true/.test(reader), "getRecentScans reads the typed m789 columns and returns `entity` + the type hold (pre-m789 rows: a contact link is a contact, anything else is unknown — never \"contact\")")
   // the pure module holds the vocabulary; the server file exports only endpoints
   const cls = stripped(CLASSIFIER)
-  ok(/export type PreScanChoice = CardSubjectType \| "auto"/.test(cls) && /export type ScanEntity = \{ kind: "contact" \| "vendor" \| "recruit" \| "none"; id: string \| null \}/.test(cls) && /export function resolvePreScanChoice\(/.test(cls), "PreScanChoice / ScanEntity / resolvePreScanChoice live in the PURE classifier module, shared by action and surface")
+  // MOVED PIN (wave 159 Dec 22, lane SP): ScanEntity gained `partner` — a scanned card that is not an existing contact is a partner.
+  ok(/export type PreScanChoice = CardSubjectType \| "auto"/.test(cls) && /export type ScanEntity = \{ kind: "contact" \| "vendor" \| "recruit" \| "partner" \| "none"; id: string \| null \}/.test(cls) && /export function resolvePreScanChoice\(/.test(cls), "PreScanChoice / ScanEntity / resolvePreScanChoice live in the PURE classifier module, shared by action and surface")
   ok(!/^export (type|interface|const|function) /m.test(src.replace(/^export async function /gm, "")), "the \"use server\" file exports endpoints only (every export async)")
 }
 

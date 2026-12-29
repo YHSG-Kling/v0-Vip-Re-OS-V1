@@ -25,6 +25,7 @@ import {
   REGISTRATION_COMPANY_TYPES,
   REGISTRATION_JOB_POSITIONS,
   REGISTRATION_DEFAULTS,
+  registrationOptionLabel,
 } from '@/lib/branding/business-registration';
 
 type Field = { key: string; label: string; placeholder?: string; type?: string; options?: readonly string[]; hint?: string };
@@ -118,7 +119,9 @@ export function BusinessRegistrationCard() {
   if (!view) return <SettingsCard title="Business registration"><p className="text-sm text-gray-500">Loading…</p></SettingsCard>;
 
   const canEdit = view.canEdit;
-  const input = (f: Field, value: string, onChange: (v: string) => void, source?: string) => (
+  // A blank field pulled from another layer says WHAT it files with (lane SD): "(from the owner seat)" over an empty box read as
+  // "missing". The value is the derivation the filing uses (view.derived, from the same deriveA2pProfile).
+  const input = (f: Field, value: string, onChange: (v: string) => void, source?: string, fallback?: string) => (
     <div key={f.key}>
       <label className="block text-sm font-medium text-gray-700 mb-1">
         {f.label}
@@ -127,13 +130,18 @@ export function BusinessRegistrationCard() {
       {f.options ? (
         <select disabled={!canEdit} value={value} onChange={(e) => onChange(e.target.value)} className="w-full px-3 py-2 border border-gray-300 rounded-lg">
           <option value="">— choose —</option>
-          {f.options.map((o) => <option key={o} value={o}>{o.replace(/_/g, ' ')}</option>)}
+          {f.options.map((o) => <option key={o} value={o}>{registrationOptionLabel(o)}</option>)}
         </select>
       ) : (
         <input disabled={!canEdit} type={f.type ?? 'text'} value={value} placeholder={f.key === 'ein' && view.einOnFile ? `${view.einMasked} on file` : f.placeholder}
           onChange={(e) => onChange(e.target.value)} autoComplete="off" className="w-full px-3 py-2 border border-gray-300 rounded-lg" />
       )}
       {f.hint && f.key === 'ein' && view.einOnFile ? <p className="text-xs text-gray-500 mt-1">{f.hint}</p> : null}
+      {!value && fallback ? (
+        <p className="text-xs text-gray-600 mt-1" data-registration-fallback={f.key}>
+          Files as <span className="font-medium text-gray-800">{f.options ? registrationOptionLabel(fallback) : fallback}</span> unless you enter another.
+        </p>
+      ) : null}
     </div>
   );
 
@@ -166,7 +174,7 @@ export function BusinessRegistrationCard() {
           <div className="grid gap-3 sm:grid-cols-2">
             {REGISTRATION_FIELDS.filter((f) => isPublic || (f.key !== 'stockExchange' && f.key !== 'stockTicker')).map((f) => {
               const profileKey = f.key.startsWith('rep') ? `contact${f.key.slice(3)}` : f.key;
-              return input(f, reg[f.key] ?? '', (v) => setReg((p) => ({ ...p, [f.key]: v })), reg[f.key] ? undefined : view.sources[profileKey]);
+              return input(f, reg[f.key] ?? '', (v) => setReg((p) => ({ ...p, [f.key]: v })), reg[f.key] ? undefined : view.sources[profileKey], view.derived?.[profileKey]);
             })}
           </div>
           <p className="text-xs text-gray-500 mt-2">

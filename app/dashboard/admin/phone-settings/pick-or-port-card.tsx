@@ -6,24 +6,30 @@
  *
  * One choice, two paths, one outcome:
  *   PICK — a new LOCAL number near the office. The picker already exists (the
- *          "Add a Number" card, id="pick-a-number", wave 82D); this card sends
- *          the person there rather than drawing a second picker.
+ *          number search in phone-settings-client.tsx, wave 82D); it now opens
+ *          INLINE here as `pickPanel` (wave 159 round QZ, lane SD). The step had
+ *          two number cards — this one and a separate "Add a Number" card — and
+ *          three controls for one action (Pick a local number, "Go to the number
+ *          search below", Find local numbers). TOMBSTONE: the scroll-to button
+ *          and the second card are gone; SURVIVOR: this card, whose Pick path is
+ *          the search itself. The search code is still the client's (its state
+ *          and purchase flow are unchanged); no second picker was drawn.
  *   PORT — keep the number clients already call. Twilio's Porting API files the
  *          request; Twilio e-mails the Letter of Authorization to the person
  *          who signs; an hourly check follows the port and connects the number
  *          to the AI line the moment it completes.
- * Either way, business registration (A2P 10DLC) files itself from the
- * brokerage profile and the phone test unlocks on carrier approval.
+ * Either way, business registration (A2P 10DLC) files itself once the business
+ * profile is complete, and the phone test unlocks on carrier approval.
  * Every refusal from the server is shown as written — never "done" when it wasn't.
  */
 
-import { useEffect, useState, useTransition } from "react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { useEffect, useState, useTransition, type ReactNode } from "react"
+import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
-import { PhoneIncoming, MapPin, Loader2, AlertTriangle, CheckCircle2 } from "lucide-react"
+import { MapPin, Loader2, AlertTriangle, CheckCircle2 } from "lucide-react"
 import { getPortInStatusAction, submitPortInAction, checkPortabilityAction, type PortInStatusView } from "@/app/actions/phone-port-in"
 import type { PortInRegistrationPrefill } from "@/lib/voice/number-port-in"
 
@@ -37,7 +43,7 @@ const PHASE_TONE: Record<string, string> = {
   waiting_for_signature: "border-amber-200 bg-amber-50 text-amber-800",
 }
 
-export function PickOrPortCard({ agents }: { agents: PickOrPortAgentOption[] }) {
+export function PickOrPortCard({ agents, pickPanel = null }: { agents: PickOrPortAgentOption[]; pickPanel?: ReactNode }) {
   const [mode, setMode] = useState<"pick" | "port">("pick")
   const [ports, setPorts] = useState<PortInStatusView[]>([])
   const [defaultDate, setDefaultDate] = useState("")
@@ -65,7 +71,7 @@ export function PickOrPortCard({ agents }: { agents: PickOrPortAgentOption[] }) 
       if (!r.ok) { setError(r.error); return }
       setError(null)
       const blocked = r.verdicts.filter((v) => !v.portable)
-      setMissing(blocked.map((v) => `${v.phoneNumber} cannot be ported${v.notPortableReason ? `: ${v.notPortableReason}` : ""}`))
+      setMissing(blocked.map((v) => `${v.phoneNumber} cannot be moved${v.notPortableReason ? `: ${v.notPortableReason}` : ""}`))
       setPinNumbers(r.verdicts.filter((v) => v.pinAndAccountNumberRequired).map((v) => v.phoneNumber))
     })
   }
@@ -83,40 +89,48 @@ export function PickOrPortCard({ agents }: { agents: PickOrPortAgentOption[] }) 
   }
 
   return (
-    <Card className="mx-6">
-      <CardHeader className="pb-3">
-        <CardTitle className="text-sm flex items-center gap-2">
-          <PhoneIncoming className="h-4 w-4" />
-          Your business number — pick one or bring yours
-        </CardTitle>
-        <CardDescription className="text-xs">
-          Pick a new local number near your office, or port the number your clients already call.
-          Either way we register your business with the carriers automatically and unlock the phone
-          test the moment they approve.
-        </CardDescription>
-      </CardHeader>
+    <Card>
+      {/* TOMBSTONE (wave 159 round QZ, lane WA): the card's own title ("Your business number — pick one or bring yours") and its
+          paragraph repeated step 1's heading and hint, and the paragraph promised "we register your business with the carriers
+          automatically" with no word of the business details the filing needs. SURVIVOR: step 1's heading and hint at
+          app/dashboard/admin/phone-settings/phone-settings-client.tsx:444 (StepHeading n={1}); when registration files is said by
+          step 2's card (./a2p-card.tsx). */}
       <CardContent className="space-y-3 text-sm">
-        <div className="flex gap-2">
-          <Button size="sm" variant={mode === "pick" ? "default" : "outline"} onClick={() => setMode("pick")}>Pick a local number</Button>
-          <Button size="sm" variant={mode === "port" ? "default" : "outline"} onClick={() => setMode("port")}>Port my number</Button>
+        {/* A SEGMENTED CHOICE, NOT TWO BUTTONS (wave 159 round QZ, lane WE). The selected path was drawn as a filled primary
+            Button — the same look as "Find local numbers" under it — so the card seemed to hold two primary actions. The two
+            paths are now one two-part switch: the selected half is marked (aria-pressed, a white raised segment), and the only
+            filled button in the panel is the action itself. Porting stays the second path.
+            STACKED BELOW sm (lane WG): at 390 the two halves wrapped onto two cramped lines; each is now a full-width 44px row, and
+            side by side from sm up. The unselected half is slate-800 on the tray, not a faded label. */}
+        <div className="flex w-full flex-col gap-0.5 rounded-md border border-slate-400 bg-slate-100 p-0.5 sm:inline-flex sm:w-auto sm:flex-row" role="group" aria-label="How to get the number" data-testid="pick-or-port-switch">
+          {(["pick", "port"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={mode === m}
+              onClick={() => setMode(m)}
+              className={`min-h-11 rounded px-4 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-vip-blue ${mode === m ? "bg-white text-vip-midnight shadow-sm ring-1 ring-vip-midnight" : "text-slate-800 hover:bg-white/60 hover:text-slate-900"}`}
+            >
+              {m === "pick" ? "Pick a local number" : "Move my number instead"}
+            </button>
+          ))}
         </div>
 
         {mode === "pick" && (
-          <div className="rounded border p-3 text-xs space-y-2">
-            <p className="flex items-center gap-1.5"><MapPin className="h-3.5 w-3.5" />
-              We search your own area code first, then the numbers nearest your office (by distance), then your city and state.
-              Toll-free is optional and off by default.
+          <div className="rounded border p-3 space-y-3">
+            {/* shrink-0: at 390 px the pin was squeezed to a dot beside the long sentence. */}
+            <p className="flex items-start gap-1.5 text-sm text-slate-700"><MapPin className="h-3.5 w-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>We search your own area code first, then the numbers nearest your office (by distance), then your city and state.
+              Toll-free is optional and off by default.</span>
             </p>
-            <Button size="sm" variant="outline" onClick={() => document.getElementById("pick-a-number")?.scrollIntoView({ behavior: "smooth" })}>
-              Find local numbers
-            </Button>
+            {pickPanel}
           </div>
         )}
 
         {mode === "port" && (
           <form key={JSON.stringify(prefill)} className="grid gap-3 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); submit(e.currentTarget) }}>
             <div className="space-y-1 sm:col-span-2">
-              <Label htmlFor="port-numbers" className="text-xs">Number(s) to port — local or mobile (toll-free ports go through Twilio support)</Label>
+              <Label htmlFor="port-numbers" className="text-xs">Number(s) to move — local or mobile (Twilio support moves toll-free numbers)</Label>
               <Input id="port-numbers" name="phoneNumbers" placeholder="+15125551234, +15125559876" onBlur={(e) => checkPortable(e.target.value)} autoComplete="off" />
             </div>
             <div className="space-y-1">
@@ -140,7 +154,7 @@ export function PickOrPortCard({ agents }: { agents: PickOrPortAgentOption[] }) 
             </div>
             {pinNumbers.map((n) => (
               <div key={n} className="space-y-1">
-                <Label htmlFor={`pin-${n}`} className="text-xs">Port-out PIN for {n} (from your current carrier)</Label>
+                <Label htmlFor={`pin-${n}`} className="text-xs">PIN to move {n} (your carrier calls it a port-out PIN)</Label>
                 <Input id={`pin-${n}`} name={`pin:${n}`} autoComplete="off" />
               </div>
             ))}
@@ -164,7 +178,7 @@ export function PickOrPortCard({ agents }: { agents: PickOrPortAgentOption[] }) 
               <p className="sm:col-span-2 text-[11px] text-muted-foreground">Pre-filled from Settings → Branding → Business registration — change anything your carrier bill shows differently.</p>
             )}
             <div className="space-y-1">
-              <Label htmlFor="port-date" className="text-xs">Target port date (at least 7 days out)</Label>
+              <Label htmlFor="port-date" className="text-xs">Target move date (at least 7 days out)</Label>
               <Input id="port-date" name="targetPortInDate" type="date" defaultValue={defaultDate} />
             </div>
             {agents.length > 0 && (
@@ -182,7 +196,7 @@ export function PickOrPortCard({ agents }: { agents: PickOrPortAgentOption[] }) 
             </div>
             <div className="sm:col-span-2">
               <Button size="sm" type="submit" disabled={isPending}>
-                {isPending ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Filing…</> : "Request the port"}
+                {isPending ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />Filing…</> : "Request the move"}
               </Button>
             </div>
           </form>

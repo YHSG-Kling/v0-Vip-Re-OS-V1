@@ -118,6 +118,10 @@ export interface OrchestrateSendResult {
    *  Caller stamps it on direct_mail_campaigns for per-piece audit. */
   complianceEventId?: string | null
   error?:       string
+  /** WAVE 158 (158H — W157 §9 #5 / C21): EXACTLY what the provider was handed, so the caller can store the mailed artifact
+   *  (bytes or refs + hash) beside the delivery record: a rendered letter's HTML, a rendered postcard's side URLs, or the
+   *  static template id(s) it fell back to. Present only when a dispatch was attempted. */
+  mailed?: { kind: "rendered_html" | "rendered_image_urls" | "provider_template"; content: string; templateSource: string }
 }
 
 export async function orchestrateRenderAndSend(
@@ -385,5 +389,10 @@ export async function orchestrateRenderAndSend(
     variantPick,
     complianceEventId,
     error:          dispatch.error,
+    mailed: {
+      kind: !rendered ? "provider_template" : backTemplateForLob ? "rendered_image_urls" : "rendered_html",
+      content: backTemplateForLob ? JSON.stringify({ front: templateForLob, back: backTemplateForLob }) : templateForLob,
+      templateSource,
+    },
   }
 }

@@ -1,6 +1,6 @@
 import Link from "next/link"
 import { redirect } from "next/navigation"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import {
   classifyEngagement,
@@ -29,7 +29,7 @@ export const dynamic = "force-dynamic"
 //   • auth.users.last_sign_in_at — Supabase Auth's own sign-in stamp, read via
 //     svc.auth.admin.listUsers() (the same admin API lib/kernel/users.ts already
 //     uses) and joined to tenants through public.users.brokerage_id — users.id
-//     IS the auth uid (require-capability queries users by auth uid).  ← CHOSEN
+//     IS the auth uid (requirePlatformCapability queries users by auth uid).  ← CHOSEN
 //   • user_activity — rejected: no brokerage_id, and it is not login evidence.
 //     Its one remaining writer is services/supabaseService.ts:logUserActivity,
 //     which inserts whatever caller-supplied row it is handed and is not tied to

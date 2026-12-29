@@ -9,7 +9,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { headers } from "next/headers"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import {
   getTwilioFleetPosture,
   getSendgridPosture,

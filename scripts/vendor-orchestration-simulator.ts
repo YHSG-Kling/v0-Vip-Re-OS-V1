@@ -116,7 +116,8 @@ function layer1() {
   check("the retired bridge is gone — no resolvePreferredVendorIds, no second vendor table",
     !/resolvePreferredVendorIds/.test(orchSrc) && !/vendor_directory/.test(orchSrc))
   check("preference is the broker's actual `preferred` flag, not approval standing in for it",
-    /\.select\("id, name, category, email, rating, estimated_turnaround_days, preferred"\)/.test(orchSrc)
+    /\.select\("id, name, category, email, estimated_turnaround_days, preferred"\)/.test(orchSrc)
+    && /withReviewRatings\(supabase, brokerageId, benchRows/.test(orchSrc)
     && /\.filter\(\(r\) => r\.preferred === true\)/.test(orchSrc))
   check("…and it comes from the SAME read as the bench — no second query to drift",
     (orchSrc.match(/from\("vendors"\)/g) ?? []).length === 1)

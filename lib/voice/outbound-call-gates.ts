@@ -89,9 +89,19 @@ export interface OutboundCallGateContext {
   managerKey?: ManagerKey | null
   /** A human approved this call (approval queue) — bypasses the autonomy gate. */
   humanApproved?: boolean
+  /** Lane AU follow-up: 'conversation' when the AI returns a call the person ASKED for (the callback cron) — the same exemption a
+   *  reply inside the person's own thread has at the dispatcher (dispatch.ts autonomyGate). Unset = the AI calls on its own. */
+  channelPurpose?: "conversation" | null
   /** Minutes to price the budget pre-flight against. Default 3 (the figure the
    *  Twilio-native lane has always estimated for an AI ISA call). */
   estimatedMinutes?: number
+  /** Wave 159 (159E1, bridge-call P0): a LIVE HUMAN is the caller — the agent-initiated whisper bridge, where the agent speaks
+   *  to the consumer in their own voice. The consumer is judged by EVERY gate in this stack all the same (suppression, recorded
+   *  opt-out, do-not-call, the lead-stage rule, quiet hours in the CONSUMER's zone); the one difference is the TCPA gate's
+   *  autodialer / artificial-voice rule (prior express written consent), which a person dialling by hand is not subject to —
+   *  and the over-touch counter, which governs AUTOMATED touches and is not a consumer-protection rule for a call a person
+   *  chose to make. Unset (the default) = an AI voice; never set it for anything an AI speaks on. */
+  liveHumanCall?: boolean
 }
 
 export type OutboundCallGateKey =
@@ -114,38 +124,23 @@ export interface OutboundCallGate {
 }
 
 // ─── 1. AUTONOMY — the autonomous-send trust boundary ─────────────────────────
-// Carried across from dispatch.ts:autonomyGate with its semantics intact: only a
-// governed MANAGER acting unattended is gated; a human-approved send bypasses;
-// absence of a posture signal ALLOWS (an unconfigured manager keeps working).
-// An explicit `autonomous` posture is additionally contingent on the domain's
-// measured prediction-accuracy rail, and that hold is ledgered.
+// ONE GATE (lane AU follow-up, wave 159 Dec 23 — architectural law 2): this was a copy of dispatch.ts:autonomyGate without its
+// machine rule, so the AI ISA's own CALL to a client sat outside the standing-grant rule its email, text, portal note and voice
+// drop obey. It now asks THE dispatcher's gate (autonomyHoldFor, channel 'ai_call'): only a governed MANAGER acting unattended is
+// gated; a human-approved call bypasses; an explicit `autonomous` posture still waits on the accuracy rail; and the AI ISA calling a
+// client on its own needs a standing grant that names 'ai_call' — a recorded posture informs and never authorises, and each call the
+// grant lets through leaves the release receipt its daily cap counts. A person's own dial names no manager and is never gated.
 async function runAutonomyGate(ctx: OutboundCallGateContext): Promise<OutboundCallRefusal | null> {
-  const {
-    managerForDispatch, resolveManagerAutonomy, autonomyDecision, HUMAN_APPROVED_SYSTEM_SOURCE,
-  } = await import("@/lib/managers/autonomy-gate")
-
-  const managerKey = managerForDispatch(ctx.managerKey ?? null, ctx.systemSource)
-  if (!managerKey) return null
-
-  const humanApproved = ctx.humanApproved === true || ctx.systemSource === HUMAN_APPROVED_SYSTEM_SOURCE
-  const effective = await resolveManagerAutonomy(ctx.brokerageId, managerKey)
-
-  let accuracyGate: { held: boolean; reason: string | null } | undefined
-  if (effective === "autonomous" && !humanApproved) {
-    try {
-      const { loadAccuracyHoldForManager } = await import("@/lib/managers/accuracy-gate")
-      accuracyGate = await loadAccuracyHoldForManager(ctx.brokerageId, managerKey, undefined, {
-        record: true,
-        systemSource: ctx.systemSource,
-      })
-    } catch { accuracyGate = undefined }
-  }
-
-  const decision = autonomyDecision({ managerKey, effective, humanApproved, accuracyGate })
-  if (decision.allow) return null
+  const { autonomyHoldFor } = await import("@/lib/providers/dispatch")
+  const held = await autonomyHoldFor({
+    brokerageId: ctx.brokerageId, managerKey: ctx.managerKey ?? null, humanApproved: ctx.humanApproved,
+    systemSource: ctx.systemSource, contactId: ctx.contactId, leadId: ctx.leadId ?? null,
+    channelPurpose: ctx.channelPurpose === "conversation" ? "conversation" : "campaign",
+  }, "ai_call")
+  if (!held) return null
   return {
     ok: false,
-    error: `Outbound held: ${decision.reason}`,
+    error: held.error ?? "Outbound held by the autonomy gate",
     blocked: true,
     blockReason: "autonomy_held",
   }
@@ -245,6 +240,11 @@ async function runTcpaGate(ctx: OutboundCallGateContext): Promise<OutboundCallRe
     systemSource: ctx.systemSource ?? null,
     humanApproved: ctx.humanApproved === true,
     transactional: ctx.transactional ?? false,
+    // WAVE 158 (158J): this stack dials the AI ISA — its voice is an AI (or the agent's cloned) voice, an "artificial voice"
+    // under FCC 24-17. The TCPA gate refuses when the contact's governing voice consent names only a person's call.
+    // Wave 159 (159E1): only a caller that says a live human speaks (the agent's whisper bridge) is judged as a person's call —
+    // do-not-call, recorded opt-out, revocation and quiet hours still apply to it in full (lib/communication/tcpa-gate.ts).
+    ...(ctx.liveHumanCall === true ? { liveHumanCall: true } : { artificialVoice: true }),
   })
   if (gate.allowed) return null
   return {
@@ -262,6 +262,9 @@ async function runTcpaGate(ctx: OutboundCallGateContext): Promise<OutboundCallRe
 // which is what the broker cockpit reads.
 async function runDeconflictGate(ctx: OutboundCallGateContext): Promise<OutboundCallRefusal | null> {
   if (!ctx.contactId && !ctx.leadId && !ctx.toNumber) return null
+  // Wave 159 (159E1): a live human's own call is not an automated touch — the over-touch policy paces what the platform sends,
+  // and re-judging the bridge at answer time would otherwise count the call's own first leg against itself.
+  if (ctx.liveHumanCall === true) return null
   const { evaluateDeconflict } = await import("@/lib/kernel/deconflict")
   const { DECONFLICT_GATE_KEY } = await import("@/lib/campaign-sequences/deferral-policy")
   const decision = await evaluateDeconflict({

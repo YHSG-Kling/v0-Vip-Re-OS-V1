@@ -24,6 +24,13 @@
 //                    consent_basis stated by the door). Aggregated into buyer-demand categories × city, counted by
 //                    DISTINCT contacts and shown only at FIRST_PARTY_MIN_CONTACTS or more; the literal words, the contact
 //                    and the agent never leave this function — the idea carries a category label and a count.
+//   · site_search    WAVE 159 ROUND Z (lane ZD1): the tenant's OWN site and portal search log (property_search_log — written by
+//                    app/actions/idx-search.ts smartSearch, the portal's and the CRM's natural-language search). The words typed
+//                    (query_text) are never READ — the select does not name the column; only the parsed features and city, the
+//                    searcher's id (to count DISTINCT people, then dropped) and how many results came back. Same privacy floor and
+//                    window as first_party; the idea files under the SAME stored kind and dedup key as a consented statement for
+//                    the same category, so the ONE intake merges the two channels into one topic (two provenance entries).
+//                    Zero external fetches: a first-party alternate the discovery ladder runs while a platform is held.
 //   · keyword_intel  The existing keyword_intelligence rows (lib/competitive-intel/content-intel-scan.ts). Their stored
 //                    `keyword` is an ARTICLE TITLE (someone else's wording) — never used as a title here; the idea is
 //                    reworded from the niche + an extracted keyphrase, and the number is classified by
@@ -72,6 +79,8 @@ export const SEARCH_DEMAND_SOURCE_KINDS = {
   search_console: "search_demand_search_console",
   first_party: "search_demand_first_party",
   keyword_intel: "search_demand_keyword_intel",
+  // ONE stored kind for first-party search demand (§6): the site's own search log files beside consented statements, never a second spelling.
+  site_search: "search_demand_first_party",
 } as const
 export type SearchDemandProducer = keyof typeof SEARCH_DEMAND_SOURCE_KINDS
 
@@ -357,6 +366,75 @@ export async function firstPartyDemandProducer(db: Db, a: { brokerageId: string;
   return { ...base, rowsRead: rows.length, ideas, status: ideas.length ? "ran" : "nothing_found", reason: null }
 }
 
+// ── PRODUCER 5 (wave 159 round Z, lane ZD1): THE TENANT'S OWN SITE AND PORTAL SEARCH LOG → SEARCH DEMAND ────────────────────
+
+interface SiteSearchRow { contact_id: string | null; created_at: string | null; extracted_filters: Record<string, any> | null; result_count: number | null }
+
+/** PURE — logged searches → demand categories × city: DISTINCT searchers, searches, and searches that came back empty. A search with no
+ *  searcher id cannot be counted as a distinct person and is not counted at all (the caller says how many). Nothing typed is read. */
+function aggregateSiteSearchDemand(rows: readonly SiteSearchRow[]): Array<{ label: string; city: string | null; contacts: number; searches: number; empty: number; lastAt: string | null }> {
+  const g = new Map<string, { label: string; city: string | null; who: Set<string>; searches: number; empty: number; lastAt: string | null }>()
+  for (const r of rows) {
+    if (!r.contact_id) continue
+    const f = (r.extracted_filters ?? {}) as Record<string, any>
+    const city = typeof f.city === "string" ? clean(f.city) || null : null
+    const labels = new Set<string>()
+    for (const w0 of Array.isArray(f.features) ? f.features : []) { const w = clean(w0).toLowerCase(); if (w && /^[a-z][a-z \-]{1,30}$/.test(w)) labels.add(`homes with a ${w}`) }
+    for (const label of labels) {
+      const k = `${label}|${(city ?? "").toLowerCase()}`
+      const e = g.get(k) ?? { label, city, who: new Set<string>(), searches: 0, empty: 0, lastAt: null }
+      e.who.add(r.contact_id)
+      e.searches++
+      if (r.result_count === 0) e.empty++
+      if (r.created_at && (!e.lastAt || r.created_at > e.lastAt)) e.lastAt = r.created_at
+      g.set(k, e)
+    }
+  }
+  return [...g.values()].map((e) => ({ label: e.label, city: e.city, contacts: e.who.size, searches: e.searches, empty: e.empty, lastAt: e.lastAt })).sort((a, b) => b.contacts - a.contacts)
+}
+
+async function siteSearchDemandProducer(db: Db, a: { brokerageId: string; now: Date; state?: string | null }): Promise<ProducerReport> {
+  const base = { producer: "site_search" as const, rowsRead: 0, ideas: [] as TopicIdea[], caveats: [] as string[] }
+  const since = iso(new Date(a.now.getTime() - FIRST_PARTY_WINDOW_DAYS * DAY_MS))
+  // query_text is deliberately NOT selected: what a visitor typed never enters this function.
+  const { data, error } = await db.from("property_search_log")
+    .select("contact_id, created_at, extracted_filters, result_count")
+    .eq("brokerage_id", a.brokerageId)
+    .gte("created_at", since)
+    .limit(2000)
+  if (error) return { ...base, status: "refused", reason: `property_search_log read refused: ${error.message ?? "unknown"} — site search demand unknown, not zero` }
+  const rows = (data ?? []) as SiteSearchRow[]
+  const anonymous = rows.filter((r) => !r.contact_id).length
+  if (anonymous) base.caveats.push(`${anonymous} logged search${anonymous === 1 ? "" : "es"} without a searcher not counted (distinct people cannot be told apart)`)
+  const groups = aggregateSiteSearchDemand(rows)
+  const kept = groups.filter((x) => x.contacts >= FIRST_PARTY_MIN_CONTACTS)
+  const held = groups.length - kept.length
+  if (held) base.caveats.push(`${held} searched categor${held === 1 ? "y" : "ies"} held below the ${FIRST_PARTY_MIN_CONTACTS}-person privacy floor`)
+  const ideas: TopicIdea[] = kept.map((x) => {
+    const scarce = x.searches > 0 && x.empty / x.searches >= 0.5
+    return {
+      sourceKind: SEARCH_DEMAND_SOURCE_KINDS.site_search,
+      title: `${x.label.charAt(0).toUpperCase()}${x.label.slice(1)}${x.city ? ` in ${x.city}` : ""}: what buyers should know before they search`,
+      angle: scarce
+        ? `Most of these searches found nothing (${x.empty} of ${x.searches}) — explain what is actually available${x.city ? ` in ${x.city}` : ""} and how to widen the search`
+        : "People search your own site for this — an educational guide and a better saved search",
+      categories: ["buyer_advice", ...demandCategoriesOf(x.label).filter((c) => c !== "buyer_advice")],
+      geo: x.city ? { city: x.city, state: a.state ?? null, label: x.city } : null,
+      sourceUrl: null,
+      publishedAt: x.lastAt,
+      observedAt: iso(a.now),
+      expiresAt: iso(new Date(a.now.getTime() + TOPIC_TTL_DAYS * DAY_MS)),
+      evidence: { kind: "measured", metric: "site_searches", value: x.contacts, unit: "distinct_contacts", note: `${x.contacts} different people searched your own site or portal for this in the last ${FIRST_PARTY_WINDOW_DAYS} days (${x.searches} searches, ${x.empty} found nothing) — this tenant only; what they typed is never read and no searcher is part of the topic` },
+      rights: "first_party",
+      // Its own observation (the channel + category): a consented statement for the same category is a DIFFERENT observation of one
+      // topic, while tomorrow's recount of the same log is the same observation again (linked, counted once).
+      brief: { observation_key: `site_search:${x.label}:${(x.city ?? "").toLowerCase()}`, transport: "site_search_log" },
+      dedupKey: `fp:${x.label}:${(x.city ?? "").toLowerCase()}`,
+    }
+  })
+  return { ...base, rowsRead: rows.length, ideas, status: ideas.length ? "ran" : "nothing_found", reason: null }
+}
+
 // ── PRODUCER 4: THE EXISTING keyword_intelligence ROWS ────────────────────────────────────────────────────────────
 
 const NICHE_LABEL: Readonly<Record<string, string>> = { buyer_advice: "Buying a home", seller_advice: "Selling a home", finance: "Mortgages and money", market_education: "Understanding the market", neighborhood: "Neighborhood life", home_improvement: "Improving a home" }
@@ -437,6 +515,7 @@ export async function runSearchDemandScan(
     await trendsProducer(deps.trends ?? null, { geo: a.geo ?? {}, now }),
     await searchConsoleProducer(deps.searchConsole ?? null, { site: a.site ?? null, now }),
     await firstPartyDemandProducer(db, { brokerageId: a.brokerageId, now, state: a.geo?.state ?? null }),
+    await siteSearchDemandProducer(db, { brokerageId: a.brokerageId, now, state: a.geo?.state ?? null }),
     await keywordIntelProducer(db, { brokerageId: a.brokerageId, now }),
   ]
   const ideas = producers.flatMap((p) => p.ideas)
@@ -447,15 +526,19 @@ export async function runSearchDemandScan(
 }
 
 /**
- * The cron's walk: tenants with consented first-party statements in the window (the one connected producer today), each
- * scanned under its own id. Trends / Search Console stay `not_connected` / `owner_held` until their grants exist.
+ * The cron's walk: tenants with consented first-party statements OR logged site/portal searches in the window (the connected
+ * producers today), each scanned under its own id. Trends / Search Console stay `not_connected` / `owner_held` until their grants exist.
+ * WAVE 159 ROUND Z (ZD1): a refused site-search walk read is said in `walkRefusals` and the consented tenants still run.
  */
-export async function runSearchDemandCron(db: Db, deps: SearchDemandDeps, now: Date = new Date()): Promise<{ tenants: number; ideas: number; stored: number; statuses: Record<string, number>; error: string | null }> {
+export async function runSearchDemandCron(db: Db, deps: SearchDemandDeps, now: Date = new Date()): Promise<{ tenants: number; ideas: number; stored: number; statuses: Record<string, number>; error: string | null; walkRefusals: string[] }> {
   const since = iso(new Date(now.getTime() - FIRST_PARTY_WINDOW_DAYS * DAY_MS))
   const { data, error } = await db.from("buyer_criteria_utterances").select("brokerage_id").not("consent_basis", "is", null).gte("created_at", since).limit(5000)
-  if (error) return { tenants: 0, ideas: 0, stored: 0, statuses: {}, error: `buyer_criteria_utterances read refused: ${error.message ?? "unknown"}` }
-  const tenants = [...new Set(((data ?? []) as Array<{ brokerage_id: string | null }>).map((r) => r.brokerage_id).filter((x): x is string => !!x))]
-  const out = { tenants: tenants.length, ideas: 0, stored: 0, statuses: {} as Record<string, number>, error: null as string | null }
+  if (error) return { tenants: 0, ideas: 0, stored: 0, statuses: {}, error: `buyer_criteria_utterances read refused: ${error.message ?? "unknown"}`, walkRefusals: [] }
+  const walkRefusals: string[] = []
+  const { data: searched, error: searchedErr } = await db.from("property_search_log").select("brokerage_id").gte("created_at", since).limit(5000)
+  if (searchedErr) walkRefusals.push(`property_search_log read refused: ${searchedErr.message ?? "unknown"} — tenants with only site searches were not walked`)
+  const tenants = [...new Set([...((data ?? []) as Array<{ brokerage_id: string | null }>), ...(searchedErr ? [] : ((searched ?? []) as Array<{ brokerage_id: string | null }>))].map((r) => r.brokerage_id).filter((x): x is string => !!x))]
+  const out = { tenants: tenants.length, ideas: 0, stored: 0, statuses: {} as Record<string, number>, error: null as string | null, walkRefusals }
   for (const b of tenants) {
     const { data: br, error: brErr } = await db.from("brokerages").select("city, state").eq("id", b).maybeSingle()
     if (brErr) console.error(`[search-demand] brokerage geo read refused for ${b}:`, brErr.message)

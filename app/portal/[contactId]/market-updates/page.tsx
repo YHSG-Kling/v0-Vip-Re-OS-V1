@@ -19,6 +19,7 @@ import {
   RefreshCw,
 } from "lucide-react"
 import { HomeValueChart } from "./home-value-chart"
+import { bedsBathsOf } from "@/app/components/features/portal/portal-facts"
 
 export default async function MarketUpdatesPage({
   params,
@@ -221,8 +222,12 @@ export default async function MarketUpdatesPage({
                   <div>
                     <p className="font-medium">{comp.address}</p>
                     <p className="text-sm text-muted-foreground">
-                      {comp.beds} bed, {comp.baths} bath
-                      {comp.sqft && ` · ${comp.sqft.toLocaleString()} sqft`}
+                      {/* Either spelling, and nothing printed for an unknown count (it read "undefined bed" for a comp stored
+                          as bedrooms/bathrooms) — portal-facts.ts bedsBathsOf, wave 159 round QZ, lane FE. */}
+                      {(() => {
+                        const { beds, baths } = bedsBathsOf(comp)
+                        return [beds !== null ? `${beds} bed` : null, baths !== null ? `${baths} bath` : null, comp.sqft ? `${Number(comp.sqft).toLocaleString()} sqft` : null].filter(Boolean).join(" · ")
+                      })()}
                     </p>
                   </div>
                   <div className="text-right">

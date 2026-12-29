@@ -59,7 +59,7 @@ export async function buildEsignAnchorPlanAction(input: EsignAnchorPlanInput): P
   if (!seat.ok) return { success: false, error: seat.error }
   const actor = { brokerageId: seat.actor.brokerageId, teamId: seat.actor.teamId, userId: user.id }
   const { checkFormPathsInScope } = await import("@/lib/forms/form-path-scope")
-  const scope = await checkFormPathsInScope(svc, [input.filledPath], actor)
+  const scope = await checkFormPathsInScope(svc, [input.filledPath], actor, authClient)
   if (!scope.ok) return { success: false, error: scope.error ?? "that form is not in your library" }
   try {
     const { data: file, error } = await svc.storage.from(FORMS_BUCKET).download(input.filledPath)

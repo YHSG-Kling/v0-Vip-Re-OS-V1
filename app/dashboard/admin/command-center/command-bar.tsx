@@ -12,12 +12,16 @@ import { useState, useTransition } from "react"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { runTeamCommand } from "@/app/actions/command-center"
+import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 
+// Every example is GENERIC (wave 159 round QZ, fix lane FQ1): the chips named "the Hendersons", "44 Birch" and "12 Oak Street"
+// on every tenant — an empty brokerage included — so they read as records this brokerage holds. A chip is a shape of question,
+// never a client or an address the tenant does not have; the person types their own names.
 const EXAMPLES = [
   "What should I do today?",
-  "What do you know about the Hendersons?",
-  "Anything happening near 44 Birch?",
-  "Cut a reel for 12 Oak Street",
+  "Which deals are at risk this week?",
+  "Which past clients haven't we talked to lately?",
+  "Draft a reel for my newest listing",
 ]
 
 export function CommandBar() {
@@ -30,8 +34,12 @@ export function CommandBar() {
     if (!q || pending) return
     setResult(null)
     start(async () => {
-      const r = await runTeamCommand(q)
-      setResult(r)
+      try {
+        const r = await runTeamCommand(q)
+        setResult(r)
+      } catch {
+        setResult({ ok: false, spoken: SERVER_UNREACHABLE_LINE })
+      }
     })
   }
 
@@ -47,20 +55,33 @@ export function CommandBar() {
             disabled={pending}
             placeholder="Tell the team what to do…"
             aria-label="Command your AI team"
-            className="flex-1 rounded-md border border-slate-300 bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400 disabled:opacity-60"
+            aria-describedby="command-bar-hint"
+            className="min-h-touch min-w-0 flex-1 rounded-md border border-slate-300 bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400 disabled:opacity-60"
           />
-          <Button onClick={submit} disabled={pending || !text.trim()}>
+          <Button onClick={submit} disabled={pending || !text.trim()} className="min-h-touch">
             {pending ? "Working…" : "Send"}
           </Button>
         </div>
+        {/* WHY SEND IS OFF (wave 159 round QZ pass 9, lane WC — the review: "Send" looked disabled and gave no hint). It is off
+            until there is something to send, and says so; the input points to this line (aria-describedby). */}
+        <p id="command-bar-hint" className="text-xs text-muted-foreground" data-command-hint={text.trim() ? "ready" : "empty"}>
+          {pending
+            ? "Working on it — the answer appears below."
+            : text.trim()
+              ? "Press Send or Enter. A request that acts is proposed into the approval queue first — nothing sends on its own."
+              : "Type an instruction or pick an example below — Send turns on once there is text."}
+        </p>
 
         {!result && !pending && (
           <div className="flex flex-wrap gap-1.5">
             {EXAMPLES.map((ex) => (
+              // 44 px at EVERY width, 14 px text (wave 159 round QZ pass 9i, lane WK — the review at 1440: the chips were ~24px tall
+              // with 12px words; lane FR-A's 44px stopped at lg). The same chips, the same examples.
               <button
                 key={ex}
+                type="button"
                 onClick={() => setText(ex)}
-                className="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] text-slate-600 hover:bg-slate-200"
+                className="inline-flex min-h-touch items-center rounded-full bg-slate-100 px-3.5 py-1 text-sm text-slate-700 hover:bg-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {ex}
               </button>

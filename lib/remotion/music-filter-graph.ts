@@ -13,12 +13,37 @@
  * `videoSeconds` is for. PURE — no I/O, no ffmpeg, no server-only.
  */
 
+import { compositionBookends } from "../video/duration-model"
+
 /** Default fade lengths (seconds). Short enough to stay invisible at any
  *  composition length (the shortest music-eligible reel is 12s — ComingSoonReel
  *  — so 1.2s in / 1.5s out never overlaps at typical volumes), long enough that
  *  neither edge reads as a hard cut. */
 export const DEFAULT_MUSIC_FADE_IN_SECONDS = 1.2
 export const DEFAULT_MUSIC_FADE_OUT_SECONDS = 1.5
+
+/**
+ * Music fades DERIVED from the composition's own bookends: the bed swells under
+ * the cover card (fade-in ≈ 80 % of the intro, 0.8-2 s) and resolves across the
+ * outro card (fade-out = the outro, 1.5-3 s) — the voice ends, the music carries
+ * the last picture out (an L-cut on the bed). An unregistered composition keeps
+ * the mixer's defaults (the two constants above).
+ *
+ * WAVE 159 (lane 159P): MOVED here from lib/video/cinema-finish.ts, whose header already named this
+ * file as the AUDIO MASTER's home ("MASTER_LOUDNESS + music fades derived from the composition's own
+ * intro/outro lengths"). The music pass (lib/remotion/render-coordinator.ts) was the only server caller,
+ * and it imported the whole Remotion-side finish layer — grade, cuts, blur windows, the Ken Burns
+ * planner — for this one function. Same body, same name, same output for every composition.
+ */
+export function cinemaMusicFades(compositionId: string, fps = 30): { fadeInSeconds: number; fadeOutSeconds: number } {
+  const { introFrames, outroFrames } = compositionBookends(compositionId)
+  const f = fps > 0 ? fps : 30
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+  return {
+    fadeInSeconds: introFrames > 0 ? Number(clamp((introFrames / f) * 0.8, 0.8, 2).toFixed(2)) : DEFAULT_MUSIC_FADE_IN_SECONDS,
+    fadeOutSeconds: outroFrames > 0 ? Number(clamp(outroFrames / f, 1.5, 3).toFixed(2)) : DEFAULT_MUSIC_FADE_OUT_SECONDS,
+  }
+}
 
 export interface MusicFilterGraphInput {
   /** Loop the music to fill the video if the track is shorter. */

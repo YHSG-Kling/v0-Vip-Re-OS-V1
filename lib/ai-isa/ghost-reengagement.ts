@@ -1,7 +1,8 @@
+import { LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from '@/lib/supabase/service'
 import { KernelEvent } from '@/lib/kernel/events'
-import { processKernelEvent } from '@/lib/kernel'
+import { processKernelEvent } from '@/lib/kernel/notification-engine'
 import { logISAOutreach } from '@/lib/ai-isa/isa-outreach-logger'
 import { initiateAIISAContactEngagement } from '@/app/actions/ai-isa/initiate-contact-engagement'
 import { ghostQuietVerdict, ghostReengagementStopReason, ghostReengagementPhase, shouldSendGhostOutreach, cadenceProfileFor } from '@/lib/ai-isa/reengagement-policy'
@@ -37,6 +38,7 @@ export async function detectGhostLeads(
       .eq('brokerage_id', brokerageId)
       .eq('lifecycle_state', 'isa_qualifying')
       .eq('is_active', true)
+      .or(LEAD_NOT_REJECTED_FILTER)
       .not('reengagement_status', 'in', '("completed","opted_out","handed_to_sphere")')
       .or(`last_activity_at.lt.${cutoff},and(last_activity_at.is.null,created_at.lt.${cutoff})`),
   )

@@ -31,7 +31,10 @@ export default async function IntelligencePage() {
     redirect("/dashboard/onboarding")
   }
 
-  const agentId = agentContext.agentId!
+  // A tenant admin (the broker owner) has NO agents row: agentId is null, and every agent-scoped read below is skipped
+  // rather than handed null (it was `agentContext.agentId!` — a non-null assertion over a value that is null for the
+  // very seat this page is built for). Their rail shows the brokerage's top agents, not an agent's points card.
+  const agentId: string | null = agentContext.agentId ?? null
   const brokerageId = agentContext.brokerageId!
 
   // THE PERIOD LABEL COMES FROM THE SHARED VOCABULARY, not from a format string
@@ -64,9 +67,11 @@ export default async function IntelligencePage() {
     thisWeekAIMetrics,
     lastWeekAIMetrics,
     teamActivity,
+    patternCheckEvidence,
   ] = await Promise.all([
-    loadValueDrivenDashboard(agentId, "month").catch(() => null),
-    calculateTrustCapital(agentId, 30).catch(() => ({ trust_capital_score: 50, metrics: {}, insights: {} })),
+    agentId ? loadValueDrivenDashboard(agentId, "month").catch(() => null) : Promise.resolve(null),
+    // A refused or unrunnable score is null — NOT { trust_capital_score: 50 }, the algorithm's base shown as a measurement.
+    agentId ? calculateTrustCapital(agentId, 30).catch(() => null) : Promise.resolve(null),
     getActivePatterns("all").catch(() => []),
     getPatternAccuracyStats().catch(() => ({ correct: 0, incorrect: 0, pending: 0, accuracy_rate: 0 })),
     // scope was "agent" — a value the populator has never written and the scope
@@ -78,7 +83,7 @@ export default async function IntelligencePage() {
       periodLabel,
       limit: 10,
     }).catch(() => ({ ok: false, rankings: [], currentAgentId: null, brokerageId: "", scope: "brokerage", metricType: "points", periodLabel })),
-    getAgentPointsAndTier(agentId).catch(() => ({
+    !agentId ? Promise.resolve(null) : getAgentPointsAndTier(agentId).catch(() => ({
       agentId,
       agentName: "",
       points: 0,
@@ -89,7 +94,7 @@ export default async function IntelligencePage() {
       progressPercent: 0,
       underStrain: false,
     })),
-    getAgentBadges(agentId).catch(() => ({ ok: false as const, badges: [] })),
+    agentId ? getAgentBadges(agentId).catch(() => ({ ok: false as const, badges: [] })) : Promise.resolve({ ok: false as const, badges: [] }),
     getWeeklyMetrics(brokerageId, thisWeekStart).catch(() => ({
       totalFeedback: 0,
       positiveCount: 0,
@@ -114,7 +119,22 @@ export default async function IntelligencePage() {
       .eq("is_active", true)
       .order("gamification_points", { ascending: false })
       .limit(20),
+    // EVIDENCE THAT A PATTERN CHECK RAN (wave 159 QZ, lane R5). "Exception Patterns — All clear" rendered for a tenant the
+    // detector had never looked at. Any pattern_detections row for this brokerage (any status) proves the detector has
+    // reviewed it, so "no active exception" is then a result; none on record → "Not checked yet"; a refusal → unknown.
+    supabase
+      .from("pattern_detections")
+      .select("id", { count: "exact", head: true })
+      .eq("brokerage_id", brokerageId),
   ])
+  const exceptionsChecked: boolean | null = patternCheckEvidence.error ? null : (patternCheckEvidence.count ?? 0) > 0
+
+  // TRUST CAPITAL ONLY WHEN THERE IS SOMETHING TO SCORE. calculateTrustCapital starts every agent at a 50-point base, so an
+  // agent with no value delivered, no closing, no referral and no recipient read "50/100 · Building" — a default midpoint
+  // shown as a measurement. With no evidence (or no score at all) the page says "Not enough data yet".
+  const trustMetrics = (trustCapital?.metrics ?? {}) as Record<string, number | undefined>
+  const trustHasEvidence = ["value_given", "closed_deals", "referral_count", "recipients_helped"].some((k) => (trustMetrics[k] ?? 0) > 0)
+  const trustCapitalScore: number | null = trustCapital && trustHasEvidence ? trustCapital.trust_capital_score : null
 
   // AI-search citation observations — written daily by the citation monitor
   // (lib/kernel/ai-search-citation-monitor.ts) for this brokerage's published
@@ -132,8 +152,11 @@ export default async function IntelligencePage() {
     ? []
     : ((citationRows ?? []) as CitationObservationRow[])
 
-  // Process patterns for component props
-  const highPriorityPatterns = patterns.filter(p => p.confidence >= 0.75)
+  // Process patterns for component props.
+  // THE ONE HIGH-PRIORITY RULE (wave 159 round QZ, lane TF): "2 high priority" said nothing about WHICH two cards. Each pattern
+  // now carries the verdict, so the count, the radar, the filter and the mark on the card are all this one line.
+  const isHighPriority = (p: { confidence: number }) => p.confidence >= 0.75
+  const highPriorityPatterns = patterns.filter(isHighPriority)
   const processedPatterns = patterns.map(p => ({
     id: p.id,
     patternName: p.pattern_name,
@@ -145,8 +168,10 @@ export default async function IntelligencePage() {
     status: p.status,
     recommendedAction: p.recommended_action,
     predictedEvent: p.predicted_event,
+    predictionLabel: p.prediction_label ?? null,
     predictedWithinDays: p.predicted_within_days,
     probability: p.probability,
+    highPriority: isHighPriority(p),
   }))
 
   // The action returns rows already flattened (lib/gamification/leaderboard-vocabulary:
@@ -192,7 +217,7 @@ export default async function IntelligencePage() {
   // Process team activity for heatmap
   const teamMembers = (teamActivity.data || []).map((agent, index) => ({
     id: agent.id,
-    name: [(agent.users as any)?.first_name, (agent.users as any)?.last_name].filter(Boolean).join(" ") || "Unknown",
+    name: [(agent.users as any)?.first_name, (agent.users as any)?.last_name].filter(Boolean).join(" ") || "Unnamed agent",
     points: agent.gamification_points || 0,
     tier: tierLabelForPoints(agent.gamification_points || 0),
     activityScore: Math.min(100, Math.round(((agent.gamification_points || 0) / 500) * 100)),
@@ -220,7 +245,7 @@ export default async function IntelligencePage() {
 
   // Next badge to earn — the catalog is ordered by required_points ascending.
   const nextBadge = allBadges.find((b) => !b.earned) ?? null
-  const nextBadgeProgress = nextBadge ? {
+  const nextBadgeProgress = nextBadge && pointsData ? {
     id: nextBadge.id,
     name: nextBadge.name,
     description: nextBadge.description || "",
@@ -241,16 +266,15 @@ export default async function IntelligencePage() {
   // Generate operational insights from real data
   const operationalInsights = generateOperationalInsights(
     valueDashboard,
-    trustCapital,
-    patterns.length,
-    highPriorityPatterns.length
+    { score: trustCapitalScore, insights: trustCapital?.insights },
   )
 
   return (
     <>
     <IntelligenceOSClient
-      trustCapitalScore={trustCapital.trust_capital_score}
-      totalValueDelivered={valueDashboard?.valueMetrics?.total_value_delivered || 0}
+      trustCapitalScore={trustCapitalScore}
+      totalValueDelivered={valueDashboard?.valueMetrics ? valueDashboard.valueMetrics.total_value_delivered ?? 0 : null}
+      exceptionsChecked={exceptionsChecked}
       activePatternCount={patterns.length}
       highPriorityPatterns={highPriorityPatterns.length}
       accuracyStats={accuracyStats}
@@ -268,6 +292,8 @@ export default async function IntelligencePage() {
       pointDrivers={pointDrivers}
       operationalInsights={operationalInsights}
       brokerageId={brokerageId}
+      // A seat with no agents row has no agent book: trust and value given are scored per agent (lane XD).
+      agentBook={agentId != null}
     />
     {/* GEO / AI-search visibility — citation outcomes for published pages.
         Hidden when the citation monitor has no observations yet. */}
@@ -282,64 +308,52 @@ export default async function IntelligencePage() {
 
 function generateOperationalInsights(
   valueDashboard: any,
-  trustCapital: any,
-  patternCount: number,
-  highPriorityCount: number
+  trustCapital: { score: number | null; insights?: any },
 ) {
   const insights = []
 
-  // Trust capital insight
-  if (trustCapital.trust_capital_score < 50) {
+  // Trust capital insight — none when there is no score (not enough data, or no agent book for this seat).
+  if (trustCapital.score === null) {
+    // no claim either way
+  } else if (trustCapital.score < 50) {
     insights.push({
       id: "trust-low",
       type: "risk" as const,
-      title: "Trust Capital Below Target",
+      title: "Client trust below target",
       description: trustCapital.insights?.value_given_assessment || "Focus on delivering more value to build trust",
       priority: "high" as const,
       actionUrl: "/dashboard/analytics",
       actionLabel: "View Metrics",
     })
-  } else if (trustCapital.trust_capital_score >= 75) {
+  } else if (trustCapital.score >= 75) {
     insights.push({
       id: "trust-high",
       type: "milestone" as const,
-      title: "High Trust Capital Achieved",
-      description: trustCapital.insights?.strength || "Strong trust capital score",
+      title: "High client trust",
+      description: trustCapital.insights?.strength || "Strong client trust score",
       priority: "low" as const,
     })
   }
 
-  // Pattern insights
-  if (highPriorityCount > 3) {
-    insights.push({
-      id: "patterns-urgent",
-      type: "risk" as const,
-      title: `${highPriorityCount} High-Priority Patterns`,
-      description: "Multiple patterns require immediate attention",
-      priority: "high" as const,
-      actionUrl: "/dashboard/patterns",
-      actionLabel: "Review Patterns",
-    })
-  } else if (patternCount > 0) {
-    insights.push({
-      id: "patterns-active",
-      type: "trend" as const,
-      title: `${patternCount} Active Patterns Detected`,
-      description: "AI has identified behavioral patterns in your pipeline",
-      priority: "medium" as const,
-      actionUrl: "/dashboard/patterns",
-      actionLabel: "View Patterns",
-    })
-  }
+  // TOMBSTONE (wave 159 round QZ, lane XD — CLAUDE.md §1 case 3, owner ruling "if there is nothing new, then dont show
+  // those sections"): the two PATTERN insights are gone. "N Active Patterns Detected" (patterns-active) and "N High-Priority
+  // Patterns" (patterns-urgent) restated counts this page already prints three times. The survivors:
+  //   · the count — app/dashboard/intelligence/components/os/pattern-radar.tsx ("Active Patterns" / "High Priority" tiles) and
+  //     intelligence-command-strip.tsx ("N active patterns", and "N patterns need review" past five);
+  //   · which cards — behavior-patterns-panel.tsx ("N high priority — marked below", each card marked "High priority");
+  //   · the way to them — behavior-patterns-panel.tsx "View All Patterns" (/dashboard/patterns).
+  // With nothing else to say the insights card is not drawn (intelligence-os-client.tsx showInsights).
 
-  // Value delivery insight
-  if (valueDashboard?.valueMetrics?.totalValueDelivered > 5000) {
+  // Value delivery insight. The dashboard's key is total_value_delivered (app/actions/analytics.ts loadValueDrivenDashboard);
+  // this read `totalValueDelivered`, a second spelling that is never written, so the insight could not fire (CLAUDE.md §6).
+  const totalValueDelivered = Number(valueDashboard?.valueMetrics?.total_value_delivered ?? 0)
+  if (totalValueDelivered > 5000) {
     insights.push({
       id: "value-high",
       type: "opportunity" as const,
       title: "Strong Value Delivery",
-      description: `$${valueDashboard.valueMetrics.totalValueDelivered.toLocaleString()} in value delivered this period`,
-      metric: `$${(valueDashboard.valueMetrics.totalValueDelivered / 1000).toFixed(1)}k`,
+      description: `$${totalValueDelivered.toLocaleString()} in value delivered this period`,
+      metric: `$${(totalValueDelivered / 1000).toFixed(1)}k`,
       trend: "up" as const,
       priority: "low" as const,
     })

@@ -32,11 +32,16 @@ interface ApprovalItem {
   approved_at?: string
   notes?: string
   updated_at: string
+  /** The version a decision is checked against when it is not `status` (a campaign: its raw updated_at). */
+  version?: string
   /** "deals" = offer responses — rendered in their own section, never among
    *  marketing content (lib/kernel/approval-queue-aggregator.ts). */
   section?: "deals"
-  /** Action lanes. Offers carry ["approve","reject","counter"]. */
+  /** Action lanes. Offers carry ["approve","reject","counter"]. A marketing piece carries only the buttons THE ONE rule admits
+   *  for this seat (lib/kernel/approval-queue-aggregator.ts approvalsPageButtons — owner ruling OI-P7-10). */
   actions?: Array<"approve" | "reject" | "counter">
+  /** Why a button is missing — one plain sentence written from the rule (OI-P7-10). */
+  decisionNote?: string
   /** WHY THIS WAS FLAGGED — the content guardian's findings, decoded from
    *  approval_items.review_notes by the aggregator. Absent on sources that carry
    *  no review record. */
@@ -134,6 +139,7 @@ export default function ApprovalsPage() {
           id: item.id,
           agent_id: item.agent_id,
           notes: `Approved ${item.type}`,
+          version: item.version ?? item.status,
         }),
       })
 
@@ -166,6 +172,7 @@ export default function ApprovalsPage() {
           id: item.id,
           agent_id: item.agent_id,
           reason: reason?.trim() || `Rejected ${item.type}`,
+          version: item.version ?? item.status,
         }),
       })
 
@@ -699,6 +706,9 @@ function ApprovalItemCard({
   onReject: () => void
   formatTimeAgo: (date: string) => string
 }) {
+  // OI-P7-10 (lane YF): only the buttons the rule admits for this seat; unset = the default pair.
+  const canApprove = !item.actions || item.actions.includes("approve")
+  const canReject = !item.actions || item.actions.includes("reject")
   return (
     <Card className="hover:border-primary transition-colors">
       <CardContent className="p-4">
@@ -713,8 +723,10 @@ function ApprovalItemCard({
               <span className="text-xs text-muted-foreground">{formatTimeAgo(item.created_at)}</span>
             </div>
             <p className="text-sm text-foreground line-clamp-2 leading-relaxed">{item.content}</p>
+            {item.decisionNote ? <p className="mt-2 text-xs text-muted-foreground" data-approvals-decision-note="">{item.decisionNote}</p> : null}
           </div>
           <div className="flex gap-2 shrink-0">
+            {canApprove ? (
             <Button
               size="sm"
               variant="default"
@@ -731,6 +743,8 @@ function ApprovalItemCard({
                 </>
               )}
             </Button>
+            ) : null}
+            {canReject ? (
             <Button
               size="sm"
               variant="outline"
@@ -747,6 +761,7 @@ function ApprovalItemCard({
                 </>
               )}
             </Button>
+            ) : null}
           </div>
         </div>
       </CardContent>

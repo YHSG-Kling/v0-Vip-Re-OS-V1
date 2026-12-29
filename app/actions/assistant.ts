@@ -1,5 +1,5 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { createServerClient } from "@/lib/supabase/server"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
 // THE SPEND ACTOR. Every export in this "use server" file is a public HTTP
@@ -220,6 +220,7 @@ export async function handleAutomationTriggered(payload: any) {
 // tenant; this file keeps the SESSION half below, module-private (no public
 // endpoint takes a brokerage from the browser any more).
 import { writeSmartSuggestion, type SuggestionPriority } from "@/lib/assistant/smart-suggestion"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 interface SuggestionInput {
   user_id: string
@@ -399,7 +400,7 @@ export async function generateAssistantSuggestions(
   // Tenant for the AI cost ledger AND for the rows — SESSION, never a
   // parameter (§4). Threaded into the per-page helpers below, which reach a
   // model.
-  const spendActor = await getAgentContext()
+  const spendActor = await getStaffAgentContext()
   return ledgered(spendActor, { action: "ai.assistant_suggestions.generate", subject: { type: context.entity_type ?? "page", id: context.entity_id ?? null, ref: context.entity_id ? null : context.page }, riskClass: "LOW_RISK_WRITE", detail: { page: context.page } }, async () => {
   if (!spendActor.isAuthenticated || !spendActor.brokerageId) {
     return { suggestions: [], persisted: 0, skipped: 0, error: "Not authenticated" }
@@ -682,7 +683,7 @@ async function getListingSuggestions(listingId: string): Promise<RuleSuggestion[
   // Errors READ (§3) — these three reads discarded theirs, so a refused read
   // was "nothing to suggest". RLS-bound: a listing outside the caller's tenant
   // reads as absent here, which is the refusal we want.
-  const { data: listing, error: listingError } = await supabase.from("listings").select("*").eq("id", listingId).maybeSingle()
+  const { data: listing, error: listingError } = await supabase.from("listings").select(LISTING_PUBLIC_COLUMNS).eq("id", listingId).maybeSingle()
   if (listingError) {
     console.error("[assistant] listing suggestions read failed:", listingError.message)
     return []

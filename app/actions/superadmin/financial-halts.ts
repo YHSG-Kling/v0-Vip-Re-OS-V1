@@ -8,7 +8,7 @@
  * financial discrepancy (tenant policy financial_writer_halts). The tenant's finance admins release it
  * on their own command center (app/actions/os-health.ts releaseFinancialWriterHaltAction). This file is
  * the second, PLATFORM-side door: platform staff holding the 'billing' capability with WRITE access
- * (lib/platform/require-capability.ts requirePlatformCapability — gate first, then the service client,
+ * (lib/auth/platform-guard.ts requirePlatformCapability — gate first, then the service client,
  * CLAUDE.md §4) see every halted writer across tenants and may release one — only with EVIDENCE of what
  * reconciled it, only when the writer is actually halted, through the ONE release writer
  * (releaseFinancialWriterHalt, releasedAs "platform_staff" — a versioned tenant-policy change attributed
@@ -17,7 +17,7 @@
  */
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { FINANCIAL_WRITERS, listHaltedFinancialWriters, releaseFinancialWriterHalt, type FinancialWriterKey } from "@/lib/kernel/os-health"
 
 export async function listHaltedFinancialWritersAction(): Promise<{ ok: true; rows: Array<{ brokerageId: string; brokerageName: string | null; writer: string; label: string; reason: string | null; incident: string | null; setAt: string | null }> } | { ok: false; error: string }> {

@@ -433,7 +433,8 @@ function ManageCreditAccountDialog({
     listPartnersWithReferrals()
       .then((res) => {
         if (cancelled) return
-        setPartners((res.partners ?? []) as PartnerOption[])
+        // Lane SP2: the partner list now carries retired partners too (marked on the Referrals screen); only ACTIVE ones are offered.
+        setPartners(((res.partners ?? []) as Array<PartnerOption & { active?: boolean | null }>).filter((p) => p.active !== false))
       })
       .catch((e: any) => {
         if (!cancelled) toast.error(e?.message || "Could not load credit partners")

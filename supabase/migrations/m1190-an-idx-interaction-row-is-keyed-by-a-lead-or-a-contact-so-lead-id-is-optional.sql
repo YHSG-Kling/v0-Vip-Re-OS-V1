@@ -1,0 +1,32 @@
+-- APPLIED LIVE 2026-12-01 via Supabase MCP (project hrvaqgvukzxfskkcrwbt) (wave 157, integration of lane 157H) — applied by the integrator (relaxing: one NOT NULL dropped on a table holding 0 rows; no table, column, policy or storage object added or removed), read back the same minute.
+--
+-- m1190 — AN IDX INTERACTION ROW IS KEYED BY A LEAD **OR** A CONTACT, SO lead_id IS OPTIONAL.
+--
+-- Owner statement (wave 157): "wire external activity action." Lane 157H made lead_idx_property_interactions the survivor for
+-- activity observed through a tenant's connected IDX account, and its ONE writer in the tree
+-- (lib/intent/external-activity.ts writeContactActivityRow) writes a CONTACT-keyed row: contact_id set, lead_id not set — the
+-- product rule is that agents work Contacts, and a qualified person is a Contact, not a lead.
+--
+-- THE DEFECT (found at integration, 2026-12-01, by reading the live table — the in-memory proof cannot see it):
+--   live column   lead_id uuid NOT NULL
+--   live CHECK    lead_idx_property_interactions_one_entity: (lead_id IS NOT NULL) <> (contact_id IS NOT NULL)
+-- The CHECK says a row carries EXACTLY ONE of the two keys. The NOT NULL says lead_id is always present. Together they admit only
+-- lead-keyed rows with a NULL contact_id: a contact-keyed row is refused by the NOT NULL (23502), and a row carrying both is refused
+-- by the CHECK. So every real insert from the external-activity door would have been refused, and the door — which fails closed —
+-- would have recorded nothing. The NOT NULL is the leftover of the table's older lead-only shape; the CHECK is the current rule.
+--
+-- WHAT THIS CHANGES: lead_id may be NULL. The one_entity CHECK is untouched and still requires exactly one key, so a row with
+-- neither key, or with both, is still refused. Nothing else changes: same columns, same FKs (lead_id → leads ON DELETE RESTRICT,
+-- contact_id → contacts ON DELETE CASCADE), same row-security policy (lead_idx_property_interactions_tenant).
+--
+-- BEFORE (read 2026-12-01 00:40:58 UTC, database clock): 0 rows; lead_id is_nullable = NO; the five constraints above; one policy.
+--
+-- READER: lib/lead-intelligence/behavioral-summary.ts (by contact_id) and the data-subject export / erasure
+-- (lib/intent/external-activity.ts collectExternalActivityForSubject / eraseExternalActivityForSubject, by contact_id and by the
+-- contact's leads).
+--
+-- ROLLBACK (valid only while no contact-keyed row exists — check first: select count(*) from public.lead_idx_property_interactions
+-- where lead_id is null):
+--   ALTER TABLE public.lead_idx_property_interactions ALTER COLUMN lead_id SET NOT NULL;
+
+ALTER TABLE public.lead_idx_property_interactions ALTER COLUMN lead_id DROP NOT NULL;

@@ -222,3 +222,10 @@ export function resolveComingSoonWindow(
     timezone: tz,
   }
 }
+
+// ─── folded from app/lib/listing-utils.ts, wave 159 round QZ: one module per domain / import cap ──────────────────────────────
+// TOMBSTONE: app/lib/listing-utils.ts is gone. Its one export, calculateDaysOnMarket(goLiveDate) — marked @deprecated there,
+// "DOM helper delegates to the canonical lib/listings/compute-dom.ts" — was a one-line forwarder to computeDaysOnMarket above:
+// a second spelling of this function (CLAUDE.md §6). Survivor: lib/listings/compute-dom.ts:34 computeDaysOnMarket. Its one caller,
+// app/listing/[slug]/page.tsx, now calls computeDaysOnMarket with the same listings.go_live_date argument — same result. (Its
+// formatPrice had already gone to lib/format/money.ts usd(), round 5 lane 59C.)

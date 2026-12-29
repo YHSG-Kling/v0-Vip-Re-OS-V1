@@ -79,7 +79,11 @@ export function RepresentationReviewPanel({ record, subjectId }: { record: Recor
         <Badge className={VERDICT_STYLE[d.verdict] ?? ""}>{VERDICT_LABEL[d.verdict] ?? d.verdict}</Badge>
         <span className="text-xs text-muted-foreground">Checked {new Date(d.checkedAt).toLocaleString()} · evidence {d.evidenceHash.slice(0, 12)}…</span>
         {d.approval && <span className="text-xs text-emerald-800">Approved {new Date(d.approval.at).toLocaleString()}</span>}
+        {d.autoPass && <span className="text-xs text-emerald-800">Passed automatically — every compared term agrees ({d.autoPass.comparedTerms.join(", ")}; {d.autoPass.policyRef})</span>}
       </div>
+      {!d.autoPass && (d.autoPassBlockers?.length ?? 0) > 0 && (
+        <p className="text-xs text-muted-foreground">Why this packet did not pass on its own: {d.autoPassBlockers!.slice(0, 6).join("; ")}{d.autoPassBlockers!.length > 6 ? "…" : ""}</p>
+      )}
       <p className="text-xs text-muted-foreground">{data.whoMayApprove}</p>
 
       <div>

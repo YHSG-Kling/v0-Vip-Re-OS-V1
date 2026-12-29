@@ -274,8 +274,15 @@ console.log("\n[the TENANT'S BILLING PAGE agrees with the seat ladder]")
     const s = code(f)
     check(`${f} no longer tests only for -1`, !/max_agents === -1|maxAgents === -1/.test(s),
       "NULL is how the live multi_location tier spells unlimited")
+    // PIN MOVED, ASSERTION KEPT (wave 159 round QZ, lane FQ7): a surface may also reach the fold through
+    // revenueSeatWords — the matrix's one seat sentence — which is proved below to call that same fold.
     check(`${f} folds through the shared normalizer`,
-      /normalizeCatalogSeatLimit|formatSeatLimit/.test(s))
+      /normalizeCatalogSeatLimit|formatSeatLimit|formatTenantSeatLimit|revenueSeatWords/.test(s))
+  }
+  {
+    const body = /export function revenueSeatWords[\s\S]*?\n\}/.exec(matrix)?.[0] ?? ""
+    check("…and revenueSeatWords, where a surface uses it, is itself the fold (formatTenantSeatLimit + normalizeCatalogSeatLimit)",
+      /formatTenantSeatLimit\(/.test(body) && /normalizeCatalogSeatLimit\(/.test(body), body ? undefined : "revenueSeatWords is absent")
   }
   check("the billing page passes NULL through instead of `|| 1`",
     !/max_agents \|\| 1/.test(code("app/settings/billing/page.tsx")))
@@ -472,7 +479,10 @@ console.log("\n[a workspace with no AGENT is inert, and says so]")
   check("the seat resolver reports the roles in use, from BOTH sources",
     /rolesInUse/.test(usage) && /assignments\b/.test(usage))
   check("…restricted to seat HOLDERS — a suspended user's role is not in use",
-    /for \(const u of holders\) \{[\s\S]{0,200}rolesInUse\.add/.test(usage) && /const working = users\.filter\(\(u\) => u\.status !== "suspended"\)/.test(usage))
+    // Wave 159 QZ (lane QC1, gate QZ35): "working" became ONE predicate (holdsWorkingSeatStatus — suspended, inactive or removed
+    // members hold no seat). The rule is unchanged for a suspended user; asserted on the predicate, not on its former spelling.
+    /for \(const u of holders\) \{[\s\S]{0,200}rolesInUse\.add/.test(usage) && (/const working = users\.filter\(\(u\) => u\.status !== "suspended"\)/.test(usage)
+      || (/const working = users\.filter\(holdsWorkingSeatStatus\)/.test(usage) && /export function holdsWorkingSeatStatus\([^)]*\)[^{]*\{[^}]*u\.status !== "suspended"/.test(usage))))
   const panel = src("app/dashboard/settings/components/os/user-access-panel.tsx")
   check("the panel shows the advisory", /agentRoleAdvisory/.test(panel))
   // Comment-stripped: the fix documents the phrase it replaced, so a raw search

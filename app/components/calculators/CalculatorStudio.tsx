@@ -1,7 +1,7 @@
 "use client"
 
-// app/components/calculators/CalculatorStudio.tsx — BUILD AND PUBLISH CALCULATOR ARTIFACTS IN THE COMMAND CENTER (wave 156,
-// lane 156H). Mounted on the Command tab of the existing Marketing Studio, beside the Content and Channel Command Center.
+// app/components/calculators/CalculatorStudio.tsx — BUILD AND PUBLISH CALCULATOR ARTIFACTS IN THE MARKETING STUDIO (wave 156,
+// lane 156H). Mounted on the studio's own Calculators tab (round QZ pass 2 moved it there from the Command tab).
 //
 // It authors through createCalculatorArtifactAction (a DRAFT lead magnet, magnet_type "calculator", settings.calculator),
 // publishes through the EXISTING publish door publishLeadMagnetAction (fair-housing scan of the public copy, the C5 approver,
@@ -92,7 +92,7 @@ export default function CalculatorStudio() {
           </select>
         </label>
         <label className="space-y-1 text-sm">Display name<input className={input} value={brand.displayName} placeholder="Defaults to your brokerage name" onChange={(e) => setBrand({ ...brand, displayName: e.target.value })} /></label>
-        <label className="space-y-1 text-sm">Brand colour (#RRGGBB)<input className={input} value={brand.primaryColor} placeholder="Defaults to your website colour" onChange={(e) => setBrand({ ...brand, primaryColor: e.target.value })} /></label>
+        <label className="space-y-1 text-sm">Brand color (#RRGGBB)<input className={input} value={brand.primaryColor} placeholder="Defaults to your website color" onChange={(e) => setBrand({ ...brand, primaryColor: e.target.value })} /></label>
         <label className="space-y-1 text-sm">Logo URL (https)<input className={input} value={brand.logoUrl} onChange={(e) => setBrand({ ...brand, logoUrl: e.target.value })} /></label>
         <label className="space-y-1 text-sm">Tagline<input className={input} value={brand.tagline} onChange={(e) => setBrand({ ...brand, tagline: e.target.value })} /></label>
         <label className="space-y-1 text-sm">Explanatory video URL (https)<input className={input} value={explainer.videoUrl} onChange={(e) => setExplainer({ ...explainer, videoUrl: e.target.value })} /></label>
@@ -108,13 +108,16 @@ export default function CalculatorStudio() {
       <fieldset className="space-y-1 text-sm">
         <legend className="font-medium">Publish on</legend>
         <p className="text-xs text-muted-foreground">Publishing puts the calculator on its landing page inside your website, and your website lists it with your other free resources.</p>
-        <label className="inline-flex items-center gap-1"><input type="checkbox" checked={qr} onChange={(e) => setQr(e.target.checked)} />QR code</label>
+        <label className="inline-flex min-h-touch items-center gap-2"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={qr} onChange={(e) => setQr(e.target.checked)} />QR code</label>
       </fieldset>
       {optional.length > 0 && (
+        // round QZ pass 2 (lane FQ2): the legend said "Hide optional fields" over boxes that read like fields to INCLUDE, so nobody
+        // could tell whether a tick hid or showed one (reviewer S1). A tick now SHOWS the field to visitors; the stored config keeps
+        // its hiddenFields list — an unticked box is a hidden field, exactly as before.
         <fieldset className="space-y-1 text-sm">
-          <legend className="font-medium">Hide optional fields</legend>
+          <legend className="font-medium">Show these optional fields to visitors</legend>
           {optional.map((f) => (
-            <label key={f.key} className="mr-4 inline-flex items-center gap-1"><input type="checkbox" checked={hidden.includes(f.key)} onChange={(e) => setHidden(e.target.checked ? [...hidden, f.key] : hidden.filter((h) => h !== f.key))} />{f.label}</label>
+            <label key={f.key} className="mr-4 inline-flex min-h-touch items-center gap-2"><input type="checkbox" className="h-5 w-5 shrink-0 accent-primary" checked={!hidden.includes(f.key)} onChange={(e) => setHidden(e.target.checked ? hidden.filter((h) => h !== f.key) : [...hidden, f.key])} />{f.label}</label>
           ))}
         </fieldset>
       )}

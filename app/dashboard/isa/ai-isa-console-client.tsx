@@ -8,6 +8,7 @@ import { toast } from 'sonner'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { acceptAIISAHandoff } from '@/app/actions/ai-isa/accept-handoff'
+import { setCallStopHold } from '@/app/actions/contacts/update-channel-controls'
 import { QUALIFICATION_RESULTS, type QualificationResult } from '@/lib/ai-isa/qualification-core'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -367,12 +368,19 @@ export function AIISAConsoleClient({ records, pendingDrafts, userId, brokerageId
   }
 
   async function handleComplianceHold(leadId: string, hold: boolean) {
-    const { error } = await supabase
-      .from('leads')
-      .update({ call_stop_flag: hold, updated_at: new Date().toISOString() })
-      .eq('id', leadId)
-    if (error) { toast.error('Failed to update compliance hold'); return }
-    toast.success(hold ? 'Compliance hold applied' : 'Compliance hold removed')
+    // TOMBSTONE (wave 159 follow-up 2, lane 159A0): a BROWSER-client `leads.update({ call_stop_flag: hold })` stood here — tenant
+    // and reach left to RLS, the row never counted, and "Remove Hold" cleared a stop the PERSON asked for exactly as it cleared a
+    // staff hold. Both directions now go through the server door app/actions/contacts/update-channel-controls.ts:292 setCallStopHold:
+    // tenant from the session, the lead-desk rule for reach (agents never see leads), a 0-row update refused, and only a STAFF hold
+    // lifted — with a written reason, ledgered; a person's own stop is refused in words that say how it is lifted, shown here.
+    let res = await setCallStopHold({ subject: 'lead', id: leadId, hold })
+    if (!hold && !res.success && res.needsReason) {
+      const reason = window.prompt("This is a staff compliance hold. Why is it being lifted? (Kept with the lead's record.)")
+      if (!reason || !reason.trim()) { toast.error('The hold stays on — lifting a staff hold needs a written reason.'); return }
+      res = await setCallStopHold({ subject: 'lead', id: leadId, hold: false, reason })
+    }
+    if (!res.success) { toast.error(res.error ?? 'The compliance hold was not changed.'); return }
+    toast.success(hold ? (res.changed === false ? 'Calls were already stopped for this lead' : 'Compliance hold applied') : 'Compliance hold removed')
     router.refresh()
   }
 

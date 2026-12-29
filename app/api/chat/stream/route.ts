@@ -58,6 +58,7 @@ import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { streamTextRouted, AIFairUseError } from "@/lib/ai/models"
 import { isValidUUID } from "@/lib/validations"
 import { checkThemFirstCompliance } from "@/app/actions/ai-chat"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 export async function POST(req: NextRequest) {
   try {
@@ -74,7 +75,7 @@ export async function POST(req: NextRequest) {
     }
 
     // THE TENANT, FROM THE SESSION. Never from the body — see header.
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }

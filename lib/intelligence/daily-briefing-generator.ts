@@ -13,10 +13,14 @@
  * Uses Claude to generate an action-oriented summary with priorities.
  */
 
+import { LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { generateTextRouted } from "@/lib/ai/models"
 import { KernelEvent } from "@/lib/kernel/events"
+import { TRANSACTION_STATUSES_IN_ESCROW } from "@/lib/transactions/transaction-status"
+import { todayInTimeZone, ymdOf } from "@/lib/listings/compute-dom"
+import { timeZoneForState } from "@/lib/fatigue/after-hours"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -172,12 +176,11 @@ export async function generateDailyBriefing(
       .order("due_date", { ascending: true })
       .limit(20),
 
-    // Transactions: active deals
     supabase
       .from("transactions")
       .select("id, deal_name, property_address, stage, purchase_price, close_date, health_score")
       .eq("agent_id", agentsId)
-      .not("stage", "in", '("closed","cancelled")')
+      .in("status", [...TRANSACTION_STATUSES_IN_ESCROW]) // Transactions: active deals = IN ESCROW, the one definition the "Active Deals" tile counts (wave 159 FB; the old stage filter passed stored-UPPERCASE "CLOSED")
       .limit(10),
 
     // Leads: new leads by score
@@ -186,6 +189,7 @@ export async function generateDailyBriefing(
       .select("id, first_name, last_name, lead_score, lead_stage, source, last_contacted_at")
       .eq("agent_id", agentsId)
       .eq("lead_stage", "new")
+      .or(LEAD_NOT_REJECTED_FILTER)
       .order("lead_score", { ascending: false })
       .limit(5),
 
@@ -241,12 +245,11 @@ export async function generateDailyBriefing(
     dealHealthScores = healthData || []
   }
 
-  // Calculate overdue tasks
-  const tasksOverdue = tasks.filter((t) => {
-    const dueDate = new Date(t.due_date)
-    const todayDate = new Date(today)
-    return dueDate < todayDate
-  }).length
+  // Calculate overdue tasks — THE one rule (isTaskOverdue), judged on the brokerage's own calendar day (dueDay). It compared
+  // the due date against the UTC day, so on the evening of Dec 24 in Florida (already Dec 25 in UTC) a task due Dec 24 was
+  // counted overdue and the hero said "Overdue — was due Dec 24" (wave 159 round QZ pass 8, lane VF).
+  const dueDay = await tenantDueDay(supabase, brokerageId)
+  const tasksOverdue = tasks.filter((t) => isTaskOverdue(t.due_date, dueDay)).length
 
   // Identify deals at risk
   const dealsAtRisk: DealAtRisk[] = dealHealthScores
@@ -765,13 +768,24 @@ ${JSON.stringify(dataSnapshot, null, 2)}`
     console.error("[DailyBriefing] AI generation failed:", error)
     // Fallback to basic briefing
     aiResponse = {
-      summary: `You have ${tasks.length} pending tasks and ${transactions.length} active deals. ${tasksOverdue > 0 ? `${tasksOverdue} tasks are overdue.` : ""}`,
+      // WAVE 159 round Z (lane ZP): the running app said "You have 1 pending tasks" — each count now takes its own noun.
+      summary: `You have ${tasks.length} pending ${tasks.length === 1 ? "task" : "tasks"} and ${transactions.length} active ${transactions.length === 1 ? "deal" : "deals"}. ${tasksOverdue > 0 ? `${tasksOverdue} ${tasksOverdue === 1 ? "task is" : "tasks are"} overdue.` : ""}`.trim(),
       top_priority_actions: tasks.slice(0, 3).map((t) => ({
         priority: t.priority === "high" ? "high" : "medium",
         action: t.title,
-        context: t.description || "Task requires attention",
+        // When the task has no description, say WHEN it is due — "Task requires attention" said nothing (wave 159 round QZ,
+        // fix lane FQ1). The overdue test is the one tasksOverdue above counts by, on the same day (dueDay).
+        context: t.description || taskDueWords(t.due_date, dueDay),
+        // The task itself is the one-click path (wave 159 round QZ, lane FR-A — the review: the "Next best action" card for an
+        // overdue task had no button). buildAgentPriorityCtas turns this into "Open task" → /dashboard/tasks/{id}.
+        entity_type: "task",
+        entity_id: t.id,
+        action_type: "complete_task",
       })) as PriorityAction[],
-      market_pulse: "Review your active pipeline for opportunities.",
+      // No market line is invented when the AI could not write one (wave 159 round QZ, lane R1): the constant "Review your
+      // active pipeline for opportunities." printed as "Market pulse:" on the agent home beside the real Market Pulse card —
+      // two market modules, one of them not about the market. Empty: the command strip says the pulse is not written today.
+      market_pulse: "",
       hot_leads: leads.slice(0, 3).map((l) => ({
         name: `${l.first_name || ""} ${l.last_name || ""}`.trim() || "Unknown",
         status: l.lead_stage || "new",
@@ -939,4 +953,41 @@ export async function markBriefingOpened(agentId: string): Promise<void> {
     .eq("user_id", briefingUserId)
     .eq("briefing_date", today)
     .is("opened_at", null), { table: "ai_daily_briefings", flow: "ai_daily_briefings_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
+}
+
+/** PURE — the calendar day (yyyy-mm-dd) a brokerage in `state` is living on at `now`: its state's zone
+ *  (lib/fatigue/after-hours.ts timeZoneForState), the UTC day when the state is absent or unknown — the rule's earlier
+ *  behavior, never a guessed zone. Brokerages carry no time-zone column (lib/transactions/cda-closing-policy.ts
+ *  resolveTenantTimeZone derives the zone from `brokerages.state` the same way). */
+/** @proofSeam scripts/wave159-vf-guard.ts (A1) calls this pure helper by name to hold the evening-of-Dec-24 day. */
+export function tenantLocalDay(state: string | null | undefined, now: Date = new Date()): string {
+  return todayInTimeZone(timeZoneForState(state), now)
+}
+
+/** The brokerage's own calendar day, read from its `state`. A refused or absent read falls back to the UTC day (the rule's
+ *  earlier behavior), and the refusal is read, never swallowed into a guess (CLAUDE.md §3). */
+async function tenantDueDay(supabase: ReturnType<typeof createServiceClient>, brokerageId: string, now: Date = new Date()): Promise<string> {
+  if (!brokerageId) return tenantLocalDay(null, now)
+  const { data, error } = await supabase.from("brokerages").select("state").eq("id", brokerageId).maybeSingle()
+  if (error) console.warn("[DailyBriefing] brokerage state unreadable — judging due dates on the UTC day:", error.message)
+  return tenantLocalDay(error ? null : ((data as { state?: string | null } | null)?.state ?? null), now)
+}
+
+/** PURE — THE overdue rule, ONE comparison: the task's due CALENDAR DAY is before `today` (both yyyy-mm-dd). A date-only due
+ *  date is its own day; a timestamp is judged by its date part, so one due later the same day is not overdue. No due date
+ *  (or an unreadable one) is never overdue. */
+/** @proofSeam scripts/wave159-vf-guard.ts (A2) calls this pure rule by name; the briefing's overdue count and taskDueWords call it in-file. */
+export function isTaskOverdue(dueDate: string | null | undefined, today: string): boolean {
+  const due = ymdOf(dueDate)
+  return due !== null && due < today
+}
+
+/** PURE — a task's due date in words for a briefing line: "Overdue — was due Dec 14" / "Due Dec 17" / "No due date set". The
+ *  tense comes from isTaskOverdue and nothing else. */
+/** @proofSeam scripts/wave159-r1-fq13-guard.ts (R11) calls this pure wording helper by name to hold "Overdue — was due …" / "Due …" / "No due date set"; the briefing also calls it in-file. */
+export function taskDueWords(dueDate: string | null | undefined, today: string): string {
+  const due = ymdOf(dueDate)
+  if (!due) return "No due date set"
+  const words = new Date(`${due}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+  return isTaskOverdue(due, today) ? `Overdue — was due ${words}` : `Due ${words}`
 }

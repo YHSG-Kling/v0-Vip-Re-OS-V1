@@ -65,17 +65,32 @@ export const googleConnector: AdConnector = {
     if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token) return { ok: false, error: "google credential not connected" }
     const customerId = String(cred.accountId).replace(/-/g, "")
     const s = args.structure as { budget?: Record<string, unknown>; campaign?: Record<string, unknown>; adGroup?: Record<string, unknown>; ad?: Record<string, unknown> }
-    if (!s.budget || !s.campaign) return { ok: false, error: "incomplete ad structure" }
+    // WAVE 160 (Batch 0, truth before features): the campaign goes out WITH its ad group and ad, or not at all. This used to
+    // send only the budget and the campaign and return ok, so the Ads Manager recorded a published campaign that had no ad
+    // group and no ad — nothing that could ever serve. The four creates now travel in ONE atomic googleAds:mutate (Google
+    // applies all or none), linked by temporary resource names, and success needs all four results back.
+    if (!s.budget || !s.campaign || !s.adGroup || !s.ad) return { ok: false, error: "incomplete ad structure — a campaign is sent with its budget, ad group and ad, never alone" }
+    // A display campaign needs a responsive DISPLAY ad (images, logos), which buildGoogleAdStructure does not build: refuse it
+    // rather than send a search ad Google will reject, or a campaign that cannot serve.
+    if (s.campaign.advertising_channel_type !== "SEARCH") return { ok: false, error: "a Google display campaign needs a responsive display ad with images, which this connector does not build yet — nothing was created" }
+    const budgetRn = `customers/${customerId}/campaignBudgets/-1`
+    const campaignRn = `customers/${customerId}/campaigns/-2`
+    const adGroupRn = `customers/${customerId}/adGroups/-3`
     try {
-      // Atomic mutate: budget + campaign in one request (temp resource ids).
       const res = await adsPost(cred, `/customers/${customerId}/googleAds:mutate`, { mutateOperations: [
-          { campaignBudgetOperation: { create: { ...s.budget, resourceName: `customers/${customerId}/campaignBudgets/-1` } } },
-          { campaignOperation: { create: { ...s.campaign, campaignBudget: `customers/${customerId}/campaignBudgets/-1` } } },
+          { campaignBudgetOperation: { create: { ...s.budget, resourceName: budgetRn } } },
+          { campaignOperation: { create: { ...s.campaign, resourceName: campaignRn, campaignBudget: budgetRn } } },
+          { adGroupOperation: { create: { ...s.adGroup, resourceName: adGroupRn, campaign: campaignRn } } },
+          { adGroupAdOperation: { create: { adGroup: adGroupRn, status: "PAUSED", ad: s.ad } } },
         ] })
       const json: any = await res.json().catch(() => null)
       if (!res.ok) return { ok: false, error: json?.error?.message ?? `campaign create failed (${res.status})` }
-      const campRn = json?.mutateOperationResponses?.find((r: any) => r.campaignResult)?.campaignResult?.resourceName
-      return { ok: true, externalCampaignId: campRn ? String(campRn).split("/").pop() : undefined }
+      const results: any[] = Array.isArray(json?.mutateOperationResponses) ? json.mutateOperationResponses : []
+      const campRn = results.find((r) => r?.campaignResult)?.campaignResult?.resourceName
+      const missing = [["campaign", campRn], ["ad group", results.find((r) => r?.adGroupResult)?.adGroupResult?.resourceName], ["ad", results.find((r) => r?.adGroupAdResult)?.adGroupAdResult?.resourceName]]
+        .filter(([, rn]) => !rn).map(([label]) => label)
+      if (missing.length) return { ok: false, error: `Google answered without the ${missing.join(", ")} — the campaign is not recorded as published; check the account before retrying` }
+      return { ok: true, externalCampaignId: String(campRn).split("/").pop() }
     } catch (e) {
       return { ok: false, error: (e as Error).message }
     }

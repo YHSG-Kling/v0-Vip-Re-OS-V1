@@ -73,7 +73,11 @@ function sourceLayer() {
   const author = src("lib/education/curriculum-author.ts")
   check("mines REAL signal (objection drills + compliance flags)", /objection_training_sessions[\s\S]*?compliance_flags/.test(author))
   check("authors via the model, grounded in real evidence (no generic filler)", /generateObjectRouted[\s\S]*?CurriculumSchema/.test(author) && /evidence/i.test(author))
-  check("persists a GATED DRAFT on the CANONICAL learning_modules (not a parallel table)", /from\("learning_modules"\)\.insert\([\s\S]*?status: "pending_review"[\s\S]*?gap_tags: \[gap\.topicKey\]/.test(author))
+  // Wave 159 round QZ (lane QE): the one gated insert moved into persistCourseDraft (shared with the coaching arbiter's
+  // course author), so the rule is read along that path: the insert is pending_review and tags the topic first, and the
+  // curriculum author hands it the gap's own topic key.
+  const authorCode = code("lib/education/curriculum-author.ts")
+  check("persists a GATED DRAFT on the CANONICAL learning_modules (not a parallel table)", /from\("learning_modules"\)\.insert\([\s\S]*?status: "pending_review"[\s\S]*?gap_tags: \[d\.topicKey\b/.test(authorCode) && /persistCourseDraft\(svc, brokerageId, \{[\s\S]*?topicKey: gap\.topicKey\b/.test(authorCode))
   check("idempotent per gap tag (no duplicate module for a topic)", /contains\("gap_tags", \[gap\.topicKey\]\)/.test(author))
   // The author rides the EDUCATION owner's weekly cron (wave 142G moved it off recruit-outreach, the talent-pipeline
   // host) — the rule, not the host's name: the cron that runs it is owned by recruiting_manager in CRON_MANAGER.

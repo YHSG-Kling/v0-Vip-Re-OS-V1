@@ -475,7 +475,7 @@ export function CreateEpisodeDialog({
                   <Icon className="h-4 w-4" />
                   <span className="hidden sm:inline">{step.label}</span>
                 </button>
-                {index < STEPS.length - 1 && <ChevronRight className="h-4 w-4 text-gray-300 mx-1" />}
+                {index < STEPS.length - 1 && <ChevronRight className="h-4 w-4 text-gray-500 mx-1" />}
               </div>
             )
           })}

@@ -126,7 +126,7 @@ console.log("\n[the bridge reads the terms and writes them]")
 // are empty anyway, so a live run would prove nothing either way.
 console.log("\n[an upload whose follow-up fails leaves nothing behind]")
 
-type StubOpts = { signFails?: boolean; removeFails?: boolean; insertFails?: boolean }
+type StubOpts = { signFails?: boolean; removeFails?: boolean; removeSilentlyRefused?: boolean; insertFails?: boolean }
 function makeStorageStub(opts: StubOpts) {
   const calls = { uploaded: 0, signed: 0, removed: [] as string[], worklist: [] as Record<string, unknown>[] }
   const client = {
@@ -142,6 +142,8 @@ function makeStorageStub(opts: StubOpts) {
           },
           async remove(paths: string[]) {
             if (opts.removeFails) return { data: null, error: { message: "remove denied" } }
+            // What storage really answers when row security refuses a remove: no error, an EMPTY list.
+            if (opts.removeSilentlyRefused) return { data: [], error: null }
             calls.removed.push(...paths)
             return { data: paths.map(p => ({ name: p })), error: null }
           },
@@ -211,6 +213,20 @@ function makeStorageStub(opts: StubOpts) {
   check("the compensator is reusable by a caller that fails for its OWN reason",
     undo.orphanRemoved === true && standalone.calls.removed.includes("b/l/row-never-created.pdf"),
     "a lane that cannot fill a NOT-NULL column has the same object to undo and must not re-implement the undo")
+
+  // A REFUSED REMOVE RESOLVES (round QZ, SQ-ST review P2; CLAUDE.md §3). Row security answers a refused remove with
+  // `error: null` and an empty list — once m1571 runs, client-documents has no session DELETE policy, and documents.ts,
+  // portal-settings.ts and vendor-w9.ts undo through the session client. Before this fix the compensator read "no error"
+  // as "removed": the object stayed in the bucket, nothing was written to the worklist, and the caller was told it was gone.
+  const silent = makeStorageStub({ signFails: true, removeSilentlyRefused: true })
+  const ghost = await putAndSign(silent.client as never, {
+    bucket: "client-documents", path: "b/l/../ghost.pdf", body: Buffer.from("x"), brokerageId: "brok-2",
+  })
+  check("a remove refused SILENTLY (no error, empty list) is not reported as removed — it is recorded as an orphan",
+    ghost.ok === false && ghost.orphanRemoved === false && ghost.orphanRecorded === true
+    && silent.calls.worklist.length === 1 && silent.calls.worklist[0]?.object_path === "b/l/../ghost.pdf"
+    && String(silent.calls.worklist[0]?.detail ?? "").includes("matched no object"),
+    "an empty remove answer is byte-identical to a refusal; only the object coming back proves it went")
 }
 
 // ── 5 · THE SWEEPER TELLS "CLEAN" APART FROM "COULD NOT LOOK" ──────────────

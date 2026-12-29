@@ -31,6 +31,7 @@
 // is GEOGRAPHY + the CTV media type only — the documented genders / age_ranges / income_ranges / audiences
 // fields are never sent (a housing ad is never narrowed by a protected class).
 
+import { CREDENTIAL_FOUND, type CredentialFound } from "@/lib/connections/connection-truth"
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveConnectionResult, type ResolvedConnection } from "@/lib/integrations/connection-manager"
@@ -88,7 +89,7 @@ export type GroundtruthCredential = Pick<ResolvedConnection, "apiKey" | "apiSecr
 }
 
 export type GroundtruthCredentialResolution =
-  | { status: "connected"; conn: GroundtruthCredential }
+  | { status: CredentialFound; conn: GroundtruthCredential }
   | { status: "not_connected"; reason: string }
   | { status: "unreadable"; detail: string; reason: string }
 
@@ -105,9 +106,9 @@ export async function resolveGroundtruthCredential(brokerageId: string): Promise
   if (resolved.status === "unreadable") {
     return { status: "unreadable", detail: resolved.detail, reason: `groundtruth_connection_unreadable — the GroundTruth credential could not be READ (${resolved.detail}); this is not "not connected"` }
   }
-  const conn = resolved.status === "connected" ? resolved.connection : null
+  const conn = resolved.status === CREDENTIAL_FOUND ? resolved.connection : null
   if (!conn || !conn.apiKey || !conn.apiSecret) return { status: "not_connected", reason: "groundtruth_not_connected" }
-  return { status: "connected", conn: { ...conn, brokerageId } }
+  return { status: CREDENTIAL_FOUND, conn: { ...conn, brokerageId } }
 }
 
 class GroundtruthError extends Error {

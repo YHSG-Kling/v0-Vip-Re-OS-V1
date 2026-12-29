@@ -593,6 +593,15 @@ export function mintQrPersonalGrant(sealer: QrGrantSealer, input: { qrCodeId: st
   }
 }
 
+/**
+ * WAVE 157 (lane 157I) — THE SAME GRANT ON A LINK TO THE TENANT'S OWN SITE. A link the product places in a Contact's own email
+ * or SMS, and the hand-off link from the signed-in portal, carry THIS grant (one token format, one verifier — mint with
+ * mintQrPersonalGrant, open with openQrPersonalGrant) with its code slot set to this scope instead of a QR code id. A QR
+ * grant therefore never opens as a site link and a site link never opens as a QR scan (the scope is checked on open).
+ * Minted by lib/lead-intelligence/personal-site-link.ts withPersonalSiteGrant; resolved by the one first-party resolver.
+ */
+export const SITE_LINK_GRANT_SCOPE = "site-link"
+
 /** The scan URL carrying a personal grant (what a personal piece encodes / links). */
 export function qrPersonalScanUrl(scanUrl: string, grant: string): string {
   return `${scanUrl}&g=${encodeURIComponent(grant)}`

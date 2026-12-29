@@ -61,8 +61,35 @@ interface LedgerRow {
 const RERUN = "test:manager-duplicate-proofs, test:no-orphan-actions, test:use-server-exports, test:sessionless-use-server-census and every proof naming the touched file, run one at a time (lane 146G notes)"
 /** @proofSeam the census is held to this ledger; lane 146G's notes carry the same rows as a table. */
 export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
-  addContactNote: { verdict: "kept", class: "owner_decision", survivor: "app/actions/contacts.ts:559", dependency: "communications.ts:391 (0 importers) pushes the note to GoHighLevel (syncContactToGHL + addGHLContactNote) before the local save; contacts.ts:559 is the canonical contact_notes writer (2 importers). Whether notes still sync to GHL is an owner decision (144I Still open 3): merging adds a vendor egress to the canonical writer, retiring drops it." },
-  approveSocialPost: { verdict: "kept", class: "lane_domain", survivor: null, dependency: "both wired — listing-media.ts:329 (listing social panel) and social-media-automation.ts:464 (command center, social dashboard); app/actions/social* is lane 146E's domain and the approval door is contract C5 (approverFor)." },
+  // RETIRED (wave 157, lane 157O.3 — owner D25 "merge-before-retire" answered the 144I owner decision: notes still sync, on the
+  // canonical writer). The communications.ts namesake's CRM mirror was merged onto lib/crm/sync.ts syncContactNoteToCRM, called by
+  // the survivor, BEFORE the twin was deleted; scripts/wave157-o3-guard.ts W157-39 drives it.
+  addContactNote: { verdict: "retired", retiredTwins: [{
+    twin: "app/actions/communications.ts", survivor: "app/actions/contacts.ts:654",
+    steps: {
+      file_function: "app/actions/communications.ts:391 addContactNote({ contactId, note, category }) (wave-157 base 968ce599)",
+      intended_behaviour: "pin a note to a contact and mirror it to the external CRM (GoHighLevel)",
+      candidate_survivor: "app/actions/contacts.ts:654 addContactNote — the canonical contact_notes writer the CRM note box (app/crm/page.tsx) and the voice assistant call",
+      survivor_covers: "the same contact_notes row (with author_user_id and is_private the twin never wrote), the contact proven in the session tenant, and the CRM mirror through lib/crm/sync.ts syncContactNoteToCRM on the tenant's own GHL credential with one receipt per note",
+      callers_migrated: "the twin had 0 importers and no string-keyed mention — nothing to migrate; the survivor's two callers now carry the mirror",
+      unique_behaviour: "MERGED FIRST: the GHL mirror (syncContactToGHL + addGHLContactNote), the contact-in-tenant proof, the external ids returned. NOT merged: the PLATFORM env credential (a tenant's notes went to the product's own GHL location — now the tenant's own connection only), mirroring a private note, and the unused `category` (no column)",
+      retired_with_tombstone: "communications.ts — tombstone names app/actions/contacts.ts:654",
+      guards_rerun: RERUN + " — wave 157 lane 157O.3: scripts/wave157-o3-guard.ts W157-39 (the survivor's mirror driven, its disappearance caught)",
+    } }] },
+  // RETIRED (wave 159 round QZ, integration after lane YN; OI-P7-3 "one approver list at every door"). Was: kept, lane_domain —
+  // "both wired — listing-media.ts (listing social panel) and social-media-automation.ts (command center, social dashboard)".
+  approveSocialPost: { verdict: "retired", retiredTwins: [{
+    twin: "app/actions/listing-media.ts", survivor: "app/actions/social-media-automation.ts:415",
+    steps: {
+      file_function: "app/actions/listing-media.ts approveSocialPost(postId) — the listing media panel's Approve on a social post",
+      intended_behaviour: "a person approves a pending social post so it can be scheduled and published",
+      candidate_survivor: "app/actions/social-media-automation.ts:415 approveSocialPost — the social dashboard's, Command Center's and Campaign Center's approve door",
+      survivor_covers: "machine refusal, session tenant, the approver authority (requirePublishApprover, contract C5), the pending-only write counted to one row, scheduling of a draft, the author's notification, and the action ledger",
+      callers_migrated: "one caller: app/dashboard/listings/[id]/media/components/social-panel.tsx now imports approveSocialPost from social-media-automation; same { success, error } result",
+      unique_behaviour: "none — the twin's machine refusal and tenant gate are already on the survivor; its receipt action listing.social_post.approve is replaced by the survivor's ledgered decision. NOT kept on purpose: its any-seat admission and its write by id alone",
+      retired_with_tombstone: "listing-media.ts — tombstone names app/actions/social-media-automation.ts:415",
+      guards_rerun: RERUN + " — scripts/wave155-uncalled-platform-doors-guard.ts holds the no-call-site + tombstone rule for this twin too",
+    } }] },
   // checkCompliance — RECORDED AS RETIRED (wave 155 convergence). Lane 155R29 removed the row once the name stopped being a duplicate
   // and left this history in a comment; the wave-146 governance canary reads VERDICTS from this ledger's data, never from comments,
   // so a retirement with proof is recorded as one. Only link-to-video.ts checkCompliance (the video-script review) exports the name now.
@@ -79,15 +106,16 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
       guards_rerun: RERUN + " — wave 155 lane 155R29: scripts/wave155-uncalled-platform-doors-guard.ts holds the no-call-site + tombstone rule",
     } }] },
   checkInAttendee: { verdict: "retired", retiredTwins: [{
-    twin: "app/actions/open-house-automation.ts", survivor: "app/actions/seller-open-house.ts:661",
+    // PIN MOVED 2026-12-26 (integrator): :661 → :662. Lane YB's 962687800 added one line above checkInAttendee in seller-open-house.ts; the function and the tombstone that names it are unchanged.
+    twin: "app/actions/open-house-automation.ts", survivor: "app/actions/seller-open-house.ts:662",
     steps: {
       file_function: "app/actions/open-house-automation.ts:1651 checkInAttendee (wave-146 base bf67aa63)",
       intended_behaviour: "record an open-house attendee check-in against the event's brokerage",
-      candidate_survivor: "app/actions/seller-open-house.ts:661 checkInAttendee — the kiosk check-in the event-day tab calls",
+      candidate_survivor: "app/actions/seller-open-house.ts:662 checkInAttendee — the kiosk check-in the event-day tab calls",
       survivor_covers: "same open_house_attendees insert with the event-derived brokerage and the (event, email) dedupe, plus: refuses a completed / cancelled event, REQUIRES TCPA consent, records it on contact_consent_events, emits OPEN_HOUSE_ATTENDEE_CAPTURED",
       callers_migrated: "the twin had 0 importers (named / dynamic / namespace / barrel, runtime and scripts) and no string-keyed mention — nothing to migrate",
       unique_behaviour: "two behaviours only, both deliberately NOT merged: tcpa_consent defaulted to TRUE when optInFollowUp was omitted (consent without an affirmative act — the survivor refuses it) and an interest level stamped at sign-in (the survivor leaves it NULL by design; the follow-up path scores interest). mapInterestLevelText stays (recordVisitor uses it)",
-      retired_with_tombstone: "open-house-automation.ts DIGITAL CHECK-IN block — tombstone names app/actions/seller-open-house.ts:661",
+      retired_with_tombstone: "open-house-automation.ts DIGITAL CHECK-IN block — tombstone names app/actions/seller-open-house.ts:662",
       guards_rerun: RERUN,
     } }] },
   completeMilestone: { verdict: "retired", retiredTwins: [{
@@ -181,15 +209,15 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
         guards_rerun: RERUN,
       } }] },
   getVideoQueue: { verdict: "retired", retiredTwins: [{
-    twin: "app/actions/video-generation.ts", survivor: "app/actions/link-to-video.ts:511",
+    twin: "app/actions/video-generation.ts", survivor: "app/actions/link-to-video.ts:514",
     steps: {
       file_function: "app/actions/video-generation.ts:631 getVideoQueue(_agentId) (wave-146 base bf67aa63)",
       intended_behaviour: "read the caller's video generation queue",
-      candidate_survivor: "app/actions/link-to-video.ts:511 getVideoQueue — the content studio's queue reader",
+      candidate_survivor: "app/actions/link-to-video.ts:514 getVideoQueue — the content studio's queue reader",
       survivor_covers: "session-gated, tenant-scoped read of video_generation_queue (brokerage + its teams) with the project's rendered file embedded",
       callers_migrated: "the twin had 0 importers and no string-keyed mention — nothing to migrate",
       unique_behaviour: "none: after its auth gate it always returned [] (its own note: the queue has no agent_id column)",
-      retired_with_tombstone: "video-generation.ts — tombstone names app/actions/link-to-video.ts:511",
+      retired_with_tombstone: "video-generation.ts — tombstone names app/actions/link-to-video.ts:514",
       guards_rerun: RERUN,
     } }] },
   getVideoTemplates: { verdict: "kept", class: "both_wired", survivor: null, dependency: "listing-media.ts:243 (listing media page) and video-generation.ts:447 (video templates page)." },
@@ -231,7 +259,21 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
       retired_with_tombstone: "ai-content-generation.tsx — tombstone names app/actions/content-studio.ts:337",
       guards_rerun: RERUN + " — wave 155 lane 155R29: its own guard scripts/wave155-uncalled-platform-doors-guard.ts holds the no-call-site + tombstone rule",
     } }] },
-  scheduleListingAppointment: { verdict: "kept", class: "homonym", survivor: null, dependency: "listing-lifecycle.ts:40 books a CONTACT appointment (optional real Zoom on the booker's scope, starts listing prep); seller-listing/execution-engine.ts:214 books the listing-stage appointment ≥ 5 days out (voice). Different behaviour; listing_concierge decides convergence." },
+  // RETIRED (wave 157, lane 157O.3 — owner D25, W157-40): the listing-lifecycle.ts namesake retired onto createAppointment after
+  // scripts/wave157-o3-guard.ts §40 read AT PARITY (create / reschedule / cancel). seller-listing/execution-engine.ts keeps the name
+  // (the voice stage hop) — no longer a duplicate.
+  scheduleListingAppointment: { verdict: "retired", retiredTwins: [{
+    twin: "app/actions/listing-lifecycle.ts", survivor: "app/actions/ai-calendar-management.ts:97", survivorName: "createAppointment",
+    steps: {
+      file_function: "app/actions/listing-lifecycle.ts:40 scheduleListingAppointment({ listing_id, contact_id, appointment_date, appointment_time, notes, meeting_mode }) (wave-157 integration head)",
+      intended_behaviour: "book a seller's listing appointment on a listing, move the listing to APPOINTMENT_SET with its time and calendar link, optionally on Zoom, and start the listing prep",
+      candidate_survivor: "app/actions/ai-calendar-management.ts:97 createAppointment — the agent calendar and the listing-consultation scheduler call it",
+      survivor_covers: "the same booking under 157M.1's one lead-time policy, the listing and contact proven in the tenant, the agent and listing on the row, Zoom, the listing's gated stage / appointment_at / appointment_event_id (lib/application/listing-lifecycle.ts recordListingAppointmentOnListing), one listing.appointment.schedule receipt, the prep start — and a reschedule / cancel keeping the listing in step",
+      callers_migrated: "the twin had 0 importers — nothing to migrate",
+      unique_behaviour: "MERGED FIRST: tenant proof of listing + contact, agent_user_id, Zoom, the listing writes, the receipt. NOT merged: the prep origin label listing_consult (the same chain runs as agent_calendar)",
+      retired_with_tombstone: "listing-lifecycle.ts — tombstone names app/actions/ai-calendar-management.ts:97",
+      guards_rerun: RERUN + " — wave 157 lane 157O.3: scripts/wave157-o3-guard.ts §40, scripts/wave155-uncalled-platform-doors-guard.ts §B5",
+    } }] },
   // scheduleOpenHouse — RECORDED AS RETIRED (wave 155 convergence; see checkCompliance above). Only
   // seller-listing/execution-engine.ts (voice) exports the name now.
   scheduleOpenHouse: { verdict: "retired", retiredTwins: [{
@@ -258,18 +300,22 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
       retired_with_tombstone: "workflows.ts — tombstone names app/actions/ai-communication-hub.ts:54",
       guards_rerun: RERUN + " — wave 155 lane 155R29: its own guard scripts/wave155-uncalled-platform-doors-guard.ts holds the no-call-site + tombstone rule",
     } }] },
-  submitVendorInvoice: { verdict: "kept", class: "money_legal", survivor: null, dependency: "vendor-payments.ts:297 flips an existing invoice draft → submitted (0 importers); multi-persona.ts:1967 creates an invoice from a booking (vendor bookings panel). Different money operations — Finance." },
+  submitVendorInvoice: { verdict: "kept", class: "money_legal", survivor: null, dependency: "vendor-payments.ts submitVendorInvoice flips an existing invoice draft → submitted (wave 157: wired on the vendor charges / bills panels for drafts, leadership or the raising agent, draft only); multi-persona.ts:1967 creates an invoice from a booking (vendor bookings panel). Different money operations — Finance." },
   unsaveProperty: { verdict: "kept", class: "both_wired", survivor: null, dependency: "idx-search.ts:340 (persona properties dashboard) and smart-insights.ts:888 (portal property detail)." },
+  // PIN MOVED (wave 159 round QZ pass 11, lane YN): the survivor's export line :1361 → :1371 (lane YN's pending guard on
+  // approveSocialPost, above it); same file, name and tombstone.
+  // PIN MOVED again (round QZ, integration after lane YN): :1371 → :1391 — rejectSocialPost, above it, now asks the approver
+  // authority and holds its write to a pending post. Same file, name and tombstone.
   updateSocialPost: { verdict: "retired", retiredTwins: [{
-    twin: "app/actions/social-publishing.ts", survivor: "app/actions/social-media-automation.ts:1360",
+    twin: "app/actions/social-publishing.ts", survivor: "app/actions/social-media-automation.ts:1391",
     steps: {
       file_function: "app/actions/social-publishing.ts:308 updateSocialPost(postId, params) (wave-155 base 6e562189)",
       intended_behaviour: "edit a draft / scheduled social post's content, media, schedule or platform",
-      candidate_survivor: "app/actions/social-media-automation.ts:1360 updateSocialPost — the post composer's edit (post-composer-dialog.tsx:61 import, :355 call)",
+      candidate_survivor: "app/actions/social-media-automation.ts:1391 updateSocialPost — the post composer's edit (post-composer-dialog.tsx:61 import, :355 call)",
       survivor_covers: "session gate (requireBrokerage), only draft / scheduled posts, a receipt (social.post.update), and now the tenant pin and the own-post rule",
       callers_migrated: "the twin had 0 importers and no string-keyed mention — nothing to migrate",
       unique_behaviour: "MERGED first: the per-user rule (an ordinary agent edits only their own post) and the tenant pin. NOT merged on purpose: the caller-supplied status (an author could move a post past review; approvers are compliance, TC, team lead, admin)",
-      retired_with_tombstone: "social-publishing.ts — tombstone names app/actions/social-media-automation.ts:1360",
+      retired_with_tombstone: "social-publishing.ts — tombstone names app/actions/social-media-automation.ts:1391",
       guards_rerun: RERUN + " — wave 155 lane 155R29: its own guard scripts/wave155-uncalled-platform-doors-guard.ts holds the no-call-site + tombstone rule",
     } }] },
 }

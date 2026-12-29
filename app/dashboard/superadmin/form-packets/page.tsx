@@ -1,13 +1,13 @@
 /**
- * app/dashboard/superadmin/form-packets/page.tsx — THE VIPAGENTS FORM CATALOGUE (platform-provided packets).
+ * app/dashboard/superadmin/form-packets/page.tsx — THE VIPAGENTS FORM CATALOG (platform-provided packets).
  *
  * Wave 143, lane 143B built this as platform Media handed straight to every subscriber's FormWizard. Wave 144 (lane 144C, owner
  * ruling 3: "Form packets are NOT platform-owned … The brokerage or team uploads approved form packets … into THEIR OWN tenant/team
- * bucket and shares them with their agents") makes it a CATALOGUE: load a PDF (it registers as a DRAFT with its fillable-field
+ * bucket and shares them with their agents") makes it a CATALOG: load a PDF (it registers as a DRAFT with its fillable-field
  * count), record the license it is held under, approve it — and a BROKERAGE may then add it to its OWN library (a copy in its own
- * folder, app/dashboard/admin/transaction-forms), where its agents see it through their memberships. No agent sees a catalogue
+ * folder, app/dashboard/admin/transaction-forms), where its agents see it through their memberships. No agent sees a catalog
  * packet directly. Core: lib/forms/platform-form-packets.ts. Gated on superadmin before the service client (§4 gate first).
- * No tenant predicate BY DESIGN — catalogue content has no tenant.
+ * No tenant predicate BY DESIGN — catalog content has no tenant.
  */
 import Link from "next/link"
 import { redirect } from "next/navigation"
@@ -53,9 +53,9 @@ export default async function PlatformFormPacketsPage() {
     <div className="p-6 space-y-4">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold">Form packets — VIPAgents catalogue</h1>
+          <h1 className="text-xl font-semibold">Form packets — VIPAgents catalog</h1>
           <p className="text-sm text-muted-foreground">
-            Licensed fillable packets the platform provides as a catalogue. Packets belong to brokerages and teams: an approved catalogue packet is offered to a brokerage&apos;s admins, who may add it to their OWN library (a copy in their own folder, shared with their brokerage or one team). Agents never see a catalogue packet directly. A retired or expired packet can no longer be added.
+            Licensed fillable packets the platform provides as a catalog. Packets belong to brokerages and teams: an approved catalog packet is offered to a brokerage&apos;s admins, who may add it to their OWN library (a copy in their own folder, shared with their brokerage or one team). Agents never see a catalog packet directly. A retired or expired packet can no longer be added.
           </p>
         </div>
         <Link href="/dashboard/superadmin/home" className="text-sm underline">Home</Link>

@@ -110,6 +110,11 @@ const DISPOSITIONS: Record<string, Disposition> = {
 /** Files whose constants are the arbiter's POLICY (it reads them as guidance, inside the judgment). */
 const POLICY_FILES = new Set(["lib/ai-isa/followup-policy.ts"])
 /** Names that are not schedules at all (counters, research cadences) — each with why. */
+/** Floors whose NAME the floor pattern cannot see, each named exactly (file#constant — never a widened pattern) with WHY it only
+ *  stops a send. WAVE 157 (157J): 157R.2's held-send review window. */
+const NAMED_FLOORS: Record<string, string> = {
+  "lib/kernel/held-send-expiry.ts#HELD_SEND_EXPIRY_DEFAULT_DAYS": "a floor: the default review window after which an UNREVIEWED held send EXPIRES on the record and is never sent (owner D08; lib/providers/dispatch.ts approveHeldSend / expireAgedHeldSends) — it only stops a send, never causes one; a tenant sets it within HELD_SEND_EXPIRY_MIN_DAYS..MAX_DAYS",
+}
 const NOT_A_SCHEDULE: Record<string, string> = {
   outreachLast30Days: "a COUNT of past outreach (a reading), not a schedule",
   cadenceMinutes: "lib/intent/movement-source-*: how often a PUBLIC DATASET is polled (research) — never a touch to a person (lane H's)",
@@ -123,6 +128,8 @@ function classify(h: Hit): { cls: "floor" | "policy" | "disposed" | "not_schedul
   const d = DISPOSITIONS[`${h.file}#${bare}`]
   if (d) return { cls: "disposed", why: `${d.kind} · ${d.owner} · ${d.reason}` }
   if (FLOOR_NAME.test(bare)) return { cls: "floor", why: "a floor / window / bound — it stops or bounds a send" }
+  const named = NAMED_FLOORS[`${h.file}#${bare}`]
+  if (named) return { cls: "floor", why: named }
   return { cls: "defect", why: "a fixed outbound schedule with no arbiter in front of it (C29)" }
 }
 

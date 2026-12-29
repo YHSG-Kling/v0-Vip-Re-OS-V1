@@ -68,6 +68,10 @@ export async function getSellerCoaching(
     const sevenDays  = 7 * 24 * 60 * 60 * 1000
     const isFresh    = Date.now() - updatedAt < sevenDays
     if (isFresh) return cached as SellerCoachingContent
+    // NO AI PROVIDER → NO MODEL CALL AND NO THROW (wave 159 round QZ, lane FR-C) — the buyer half's rule
+    // (lib/intelligence/coaching-engine.ts getBuyerCoaching): generateTextRouted throws without the gateway key, and that throw
+    // took /dashboard/coaching to its error screen. A stale row is served as it stands until a provider can refresh it.
+    if (!process.env.AI_GATEWAY_API_KEY) return cached as SellerCoachingContent
     // STALE — regenerate INTO THE SCOPE THE STALE ROW CAME FROM. Same defect and
     // same fix as the buyer half at lib/intelligence/coaching-engine.ts:64 (§6 —
     // one vocabulary per function): the refresh used to always write the
@@ -80,7 +84,42 @@ export async function getSellerCoaching(
   //    scoped to `brokerageId`: a per-brokerage row on first view would multiply
   //    model spend across tenants for identical generic coaching. The brokerage
   //    half of this feature is the LOOKUP predicate above.
+  // No AI provider: the static playbook, labelled not-AI (ai_generated false), nothing cached (lane FR-C).
+  if (!process.env.AI_GATEWAY_API_KEY) return staticSellerCoaching(listingStage, persona)
   return generateSellerCoachingWithAI(listingStage, persona, "")
+}
+
+/** The static seller playbook (no model) — the parse fallback below, and what a page gets when no AI provider is configured. */
+const STATIC_SELLER_PLAYBOOK = {
+  talking_points: [
+    "Confirm seller's timeline and next availability",
+    "Review stage milestones and what to expect",
+    "Set clear expectations for this step",
+  ],
+  avoid_pitfalls: [
+    "Making promises about timeline you cannot guarantee",
+    "Skipping the stage briefing — sellers feel lost without context",
+  ],
+  seller_needs_now: "Your seller needs reassurance that the process is on track and you are in control.",
+}
+
+function staticSellerCoaching(listingStage: string, persona: SellerPersona): SellerCoachingContent {
+  const stageLabel = listingStage.replace(/_/g, " ").toLowerCase()
+  return {
+    listing_stage:            listingStage,
+    persona:                  persona ?? null,
+    coaching_headline:        `Coaching for ${stageLabel}`,
+    coaching_body:            "Keep your seller informed at every step of this stage with clear, consistent updates.",
+    suggested_talking_points: [...STATIC_SELLER_PLAYBOOK.talking_points],
+    avoid_pitfalls:           [...STATIC_SELLER_PLAYBOOK.avoid_pitfalls],
+    seller_needs_now:         STATIC_SELLER_PLAYBOOK.seller_needs_now,
+    common_objections:        [],
+    next_action_prompt:       "Schedule a follow-up with your seller within 24 hours.",
+    estimated_stage_duration: null,
+    success_signals:          [],
+    risk_signals:             [],
+    ai_generated:             false,
+  }
 }
 
 /**
@@ -125,17 +164,11 @@ async function generateSellerCoachingWithAI(
     const clean = text.trim().replace(/^```json?\s*/i, "").replace(/\s*```$/i, "")
     ai = JSON.parse(clean) as AIPayload
   } catch {
+    // MERGED onto STATIC_SELLER_PLAYBOOK above (lane FR-C) — the same three lines, now one copy shared with the no-provider path.
     ai = {
-      talking_points:   [
-        "Confirm seller's timeline and next availability",
-        "Review stage milestones and what to expect",
-        "Set clear expectations for this step",
-      ],
-      avoid_pitfalls:   [
-        "Making promises about timeline you cannot guarantee",
-        "Skipping the stage briefing — sellers feel lost without context",
-      ],
-      seller_needs_now: "Your seller needs reassurance that the process is on track and you are in control.",
+      talking_points:   [...STATIC_SELLER_PLAYBOOK.talking_points],
+      avoid_pitfalls:   [...STATIC_SELLER_PLAYBOOK.avoid_pitfalls],
+      seller_needs_now: STATIC_SELLER_PLAYBOOK.seller_needs_now,
     }
   }
 

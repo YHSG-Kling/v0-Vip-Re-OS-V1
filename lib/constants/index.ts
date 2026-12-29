@@ -147,12 +147,12 @@ export type LeadTemperature = (typeof LEAD_TEMPERATURES)[number]
 // so the merge LOSES NOTHING (§1.1 — merge onto the survivor before deleting).
 //
 // "manual" IS LOAD-BEARING AND WAS MISSING FROM ALL THREE. It is what the
-// product's own kernel writes by default — lib/kernel/crm.ts:396
+// product's own kernel writes by default — lib/kernel/crm.ts:456
 // `params.source_label ?? "manual"`, reached from app/actions/contacts.ts
 // createContact. Wiring the old 10-value list as-is would have started REFUSING
 // the default value the product writes on every manually-added contact.
 export const LEAD_SOURCES = [
-  "manual",          // kernel default — lib/kernel/crm.ts:396. Do not remove.
+  "manual",          // kernel default — lib/kernel/crm.ts:456. Do not remove.
   "website",
   "referral",
   "open_house",
@@ -764,4 +764,35 @@ export { FILE_LIMITS } from "@/lib/storage/file-limits"
 //
 // Nothing merged: every survivor already carries the whole setting.
 
-
+/**
+ * A LISTING'S PUBLIC FACTS — every column of public.listings EXCEPT its three private terms (commission_rate,
+ * seller_walkaway_price, showing_instructions). Wave 159 round QZ, lane QR — finding R2E-04, OWNER SQL m1388.
+ *
+ * m1388 Part B takes SELECT on the three terms away from the end-user roles, so a session-client `select("*")`, an embed
+ * `listings(*)` or a write that asks for its row back with `.select()` is refused WHOLE (42501), not trimmed. A reader that
+ * wants "the listing" asks for THIS list instead, and a reader that needs a term asks the read door
+ * (lib/auth/agent-work-oversight.ts readListingPrivateTerms — the listing's own agent, the team lead, the office's broker,
+ * compliance, the assigned coordinator). Whitespace is dropped by supabase-js before the request is sent.
+ * scripts/wave159-qr-guard.ts holds this list to scripts/schema-snapshot.ts minus the packet's `restricted` list, both ways:
+ * a new column fails it until it is added here (or ruled private), and a restricted name here fails it.
+ *
+ * TYPED `"*"` ON PURPOSE — the VALUE is the list below. postgrest-js infers a row type from the TYPE of the select string, and on
+ * this repo's untyped clients `*` infers `any`: the row type every site had while it read `*`, so moving a site here changes what
+ * it sends and nothing it compiles against. Typed as this 70-name literal, every site would get a 70-key row type it was never
+ * checked against; typed `string`, postgrest-js returns its "Received a generic string" error type. A site that embeds it —
+ * `.select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)` — keeps the type it had too: a template passed to `.select()` is
+ * contextually typed by its `Query extends string` parameter, so it types as the `listings(*)` it replaced. The call sites
+ * spell `.select(` plainly so every column scanner under scripts/ still sees them.
+ */
+export const LISTING_PUBLIC_COLUMNS = `
+  address, agent_id, appointment_at, appointment_event_id, appointment_notes, bathrooms, bedrooms, brokerage_id,
+  city, contact_id, created_at, created_via, deleted_at, dotloop_loop_id, estimated_close_date, expiration_date,
+  external_provider_source, external_provider_transaction_id, flood_zone, go_live_confirmed_at,
+  go_live_confirmed_source, go_live_date, has_pool, has_septic, has_solar, hoa_dues, id, last_price_change_at,
+  last_provider_sync_at, legal_description, legal_description_provenance, legal_description_source, lifecycle_stage,
+  list_price, listing_agent_email, listing_agent_name, listing_date, location_id, lot_size, lot_size_unit,
+  marketing_budget, marketing_tier_id, metadata, mls_link, mls_live_date_actual, mls_live_date_basis,
+  mls_live_timezone, mls_number, open_house_event_date, open_house_marketing_date, photos, primary_photo_url,
+  property_type, public_remarks, seller_contact_id, showing_count, slug, sold_date, sold_price, sqft,
+  stage_entered_at, stage_updated_at, state, status, sub_category, team_id, transaction_provider_ref, updated_at,
+  year_built, zip` as string as "*"

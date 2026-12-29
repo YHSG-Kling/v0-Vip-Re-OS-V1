@@ -4,7 +4,7 @@
 // impersonated seat when acting-as), whose users row carries the real tenant;
 // the raw staff auth id has none and was refused by the kernel's admin gate.
 import { resolveActingContext } from "@/lib/platform/acting-context"
-import { listNotificationRules as kernelListNotificationRules } from "@/lib/kernel"
+import { listNotificationRules as kernelListNotificationRules } from "@/lib/kernel/notification-rules"
 
 // UUID validation regex
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

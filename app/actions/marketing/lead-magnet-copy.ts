@@ -15,6 +15,7 @@
 
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { landingPageCopy, landingPageCopyFromTopics, magnetDeliverableCopy, prepareMagnetDeliverable, magnetHasDeliverable, type MagnetType, type LandingCopy, type MagnetDeliverable } from "@/lib/marketing/lead-magnet-copy"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 const VALID: MagnetType[] = ["home_valuation", "buyer_guide", "seller_guide", "market_report", "listing_alert", "open_house", "generic_form"]
 
@@ -30,7 +31,7 @@ export async function generateLeadMagnetCopyAction(input: { magnetType: string; 
   fairHousing?: { rewrites: number; escalated: boolean; findings: string[] }
   error?: string
 }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "unauthorized" }
   const brokerageId = ctx.brokerageId
   const userId = ctx.userId ?? null

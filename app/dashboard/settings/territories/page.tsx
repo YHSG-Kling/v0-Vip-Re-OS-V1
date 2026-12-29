@@ -1,7 +1,8 @@
 import { redirect } from "next/navigation"
 import { createClient } from "@/lib/supabase/server"
 import { getTerritorySettings } from "@/app/actions/settings/territories"
-import { TerritoriesClient } from "./territories-client"
+import { TerritoriesClient, TerritoryRoutingPanel } from "./territories-client"
+import { getTerritoryRoutingTerms } from "@/app/actions/admin/lead-routing-settings"
 import { getAcquisitionPlanView } from "@/app/actions/acquisition-plan"
 import { AcquisitionPlanPanel } from "./acquisition-plan-panel"
 
@@ -22,11 +23,14 @@ export default async function TerritoriesSettingsPage() {
   const { data: auth } = await supabase.auth.getUser()
   if (!auth?.user) redirect("/login")
 
-  const [view, acquisition] = await Promise.all([getTerritorySettings(), getAcquisitionPlanView()])
+  const [view, acquisition, routing] = await Promise.all([getTerritorySettings(), getAcquisitionPlanView(), getTerritoryRoutingTerms()])
 
   return (
     <>
       <TerritoriesClient view={view} />
+      {/* Wave 159 Y5 (G159-N11): which agent territories receive leads — the routing admins only; anyone else is refused by the
+          door's gate (requireRoutingAdmin) and the panel is simply not shown. */}
+      {routing.ok ? <TerritoryRoutingPanel view={routing} /> : null}
       {/* Wave 150 (lane 150EFG): the Source Discovery Planner — preview, quote, approve (never a paid call without it). */}
       {/* A non-admin seat is refused by the action's gate ("Forbidden…") — the panel is simply not theirs to see. */}
       {acquisition.error?.startsWith("Forbidden") ? null : <AcquisitionPlanPanel view={acquisition} />}

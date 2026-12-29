@@ -24,6 +24,7 @@
 // drives it directly. proposeLeadNurture uses the caller-supplied service client.
 
 import type { createServiceClient } from "@/lib/supabase/service"
+import { admitPending } from "@/lib/kernel/approval-pending"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -389,13 +390,13 @@ async function proposePostcard(
 ): Promise<NonNullable<LeadNurtureResult["postcard"]>> {
   // Idempotency — skip if a still-gated (pending/planning) proposed postcard for
   // this lead already exists.
-  const { data: existing } = await supabase
+  // Lane YN: "still gated" is the mailer's ONE pending spelling (lib/kernel/approval-pending.ts PIECE_PENDING.direct_mail).
+  const { data: existing } = await admitPending(supabase
     .from("direct_mail_campaigns")
     .select("id, qr_code_id")
     .eq("brokerage_id", args.brokerageId)
     .eq("lead_id", args.leadId)
-    .eq("target_audience", "ai_isa_seller_nurture")
-    .eq("approval_status", "pending")
+    .eq("target_audience", "ai_isa_seller_nurture"), "direct_mail")
     .maybeSingle()
   if (existing?.id) {
     return {

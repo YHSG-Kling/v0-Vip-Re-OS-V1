@@ -54,9 +54,9 @@ export default function HelpPageContent({
   const faqs = [
     {
       icon: Home,
-      question: "How do I schedule a showing?",
+      question: "How do I request a showing?",
       answer:
-        "Navigate to the Properties tab, find a property you like, and click 'Schedule Showing'. You can select your preferred dates and times.",
+        "Open the Properties tab, find a home you like, and choose 'Request a showing'. You can pick your preferred date and time.",
     },
     {
       icon: DollarSign,

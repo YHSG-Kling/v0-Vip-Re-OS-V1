@@ -15,7 +15,7 @@
  * publishManagerSignal itself. Best-effort: never throws into a completion path.
  */
 import { classifyRenderFailure } from "./render-failure-census"
-import { MAX_AUTO_REQUEUE_ATTEMPTS } from "./render-decision"
+import { autoRequeueBudgetFor, isGrantCheckFailure } from "./render-decision"
 import { presentTenantMessage } from "@/lib/errors"
 
 /**
@@ -52,9 +52,11 @@ export function presentRenderFailure(row: {
 }): { sentence: string; referenceId: string | null } | null {
   if (row.render_status !== "failed" && row.render_status !== "cancelled") return null
   const c = classifyRenderFailure(row.error_message)
-  const cause = RENDER_FAILURE_CAUSE[c.bucket] ?? OUR_SIDE
+  // A permission check that could not run is said as that (lane MD2c) — not as a fault of the rendering service.
+  const cause = isGrantCheckFailure(row.error_message) ? "the permission for its presenter's face or voice could not be checked" : RENDER_FAILURE_CAUSE[c.bucket] ?? OUR_SIDE
   const transient = (c.signature?.retry ?? "transient") === "transient"
-  const retrying = row.render_status === "failed" && transient && (row.retry_count ?? 0) < MAX_AUTO_REQUEUE_ATTEMPTS
+  // A hold (the render door could not ask a permission) is retried on its own, longer bound (lane MD2c) — said as retrying.
+  const retrying = row.render_status === "failed" && transient && (row.retry_count ?? 0) < autoRequeueBudgetFor(row.error_message)
   const fixable = c.bucket === "content_contract" ? "Add the missing details and request the video again"
     : c.bucket === "media_decode" || c.bucket === "asset_load_timeout" ? "Replace the photo or clip and request the video again"
     : c.bucket === "not_renderable" ? "Choose another template"

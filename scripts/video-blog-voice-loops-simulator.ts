@@ -201,8 +201,15 @@ const ownershipHelper = (s: Record<string, string>) =>
   fnBody(codeOnly(s[ROUTE]), "async function assertVideoBelongsToTenant", ["async function aggregateVideoPerformance"])
 const aggregateHelper = (s: Record<string, string>) =>
   fnBody(codeOnly(s[ROUTE]), "async function aggregateVideoPerformance", ["async function checkPerformanceThresholds"])
+// PIN MOVED (wave 159 Dec 23, lane ID — the household identity rule): the ledger block's header was `if (contactId || leadId) {`.
+// A caller the identity verdict HOLDS (ambiguous / unresolved on a shared household number) is now recorded too — the call row
+// attaches to NOBODY and carries the candidate ids — so the block opens on `|| identityHeld`, and the scoring row below is gated
+// on a person being attached as well as on THIS delivery having created the call. Every probe and negative control is unchanged
+// in what it proves; the C3 mutation targets the new gate literally, so it still flips the probe red.
+const LEDGER_BLOCK_HEAD = "if (contactId || leadId || identityHeld) {"
+const SCORING_GATE = "if (insertedCall?.id && !alreadyRecorded && (contactId || leadId)) {"
 const ledgerBlock = (s: Record<string, string>) =>
-  fnBody(codeOnly(s[INBOUND]), "if (contactId || leadId) {", ["── RECORDING"])
+  fnBody(codeOnly(s[INBOUND]), LEDGER_BLOCK_HEAD, ["── RECORDING"])
 
 const PROBES: Probe[] = [
   // ── LOOP 1 ────────────────────────────────────────────────────────────────
@@ -356,7 +363,7 @@ const PROBES: Probe[] = [
   },
   {
     name: "C3 the scoring row is gated on THIS delivery having created the call, so the retry cannot fork ai_isa_calls either",
-    run: (s) => /if \(insertedCall\?\.id && !alreadyRecorded\) \{/.test(ledgerBlock(s))
+    run: (s) => ledgerBlock(s).includes(SCORING_GATE)
       && /voice_call_id: insertedCall\.id,/.test(ledgerBlock(s)),
   },
   {
@@ -512,7 +519,7 @@ const MUTATIONS: Mutation[] = [
   {
     name: "the scoring row is written on every delivery, forking ai_isa_calls instead of voice_calls",
     probe: "C3",
-    mutate: (s) => ({ ...s, [INBOUND]: s[INBOUND].replace("if (insertedCall?.id && !alreadyRecorded) {", "if (true) {") }),
+    mutate: (s) => ({ ...s, [INBOUND]: s[INBOUND].replace(SCORING_GATE, "if (true) {") }),
   },
   {
     name: "the old re-read-by-vendor-id shape comes back (which is how the retry found the FIRST row)",

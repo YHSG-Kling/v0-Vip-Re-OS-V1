@@ -30,7 +30,7 @@
  * item's old destination is still one click away rather than silently removed.
  *
  * NO ROLE GATE HERE, on purpose. The neighbouring /dashboard/settings control
- * centre redirects anyone who is not broker/admin — which on the live data
+ * center redirects anyone who is not broker/admin — which on the live data
  * excludes the one real team lead, teamlead@vip.demo, whose user_type is 'agent'
  * while `teams.team_lead_id` says they run a team. Gating this page by user_type
  * would lock the very person the ruling is about out of their own brand. The
@@ -59,7 +59,7 @@ export default async function DashboardSettingsTeamsPage() {
       <div>
         <h1 className="text-3xl font-bold tracking-tight">Team Settings</h1>
         <p className="text-muted-foreground mt-1">
-          Your team&apos;s own logo, colours and contact details — and what they inherit from the
+          Your team&apos;s own logo, colors and contact details — and what they inherit from the
           brokerage when you leave them blank. Also the team&apos;s commission split, which the
           payout calculation applies to every closing by an agent on this team, the{" "}
           <strong>cap</strong> that stops the team collecting it once an agent has paid that much in

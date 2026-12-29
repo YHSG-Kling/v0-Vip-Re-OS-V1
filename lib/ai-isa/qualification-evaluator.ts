@@ -173,7 +173,7 @@ export async function persistQualificationSignals(
   //         "use server" export for the lead desk: an inbound-email webhook has no session, so the call was refused on every
   //         lead and the score was never refreshed. Here the pure scorer runs on the tenant-pinned row this function already
   //         holds a service client for, and the score write names what it could not save.
-  const { calculateLeadScore } = await import('@/lib/lead-governance')
+  const { calculateLeadScore } = await import('@/lib/lead-governance/multi-factor-scorer')
   const { data: fullLead, error: fullLeadErr } = await supabase.from('leads').select('*').eq('id', leadId).eq('brokerage_id', lead.brokerage_id).maybeSingle()
   if (fullLeadErr) console.error(`[qualification-evaluator] lead not read for scoring: ${fullLeadErr.message}`)
   const govResult = fullLead && !fullLeadErr ? { score: calculateLeadScore(fullLead as never).finalScore } : null

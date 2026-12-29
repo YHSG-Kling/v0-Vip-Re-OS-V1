@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server"
 import { bookedGenerateObject } from "@/lib/ai/generate"
 import { z } from "zod"
 import { isValidUUID } from "@/lib/validations"
-import { requireCaller, requireCallerTenant } from "@/lib/auth/require-caller"
+import { requireCaller, requireStaffCallerTenant } from "@/lib/auth/require-caller"
 import { handleError } from "@/lib/errors"
 import { revalidatePath } from "next/cache"
 import { AGENT_GOAL_TYPES, isAgentGoalType, type AgentGoalType } from "@/lib/goals/goal-types"
@@ -18,7 +18,7 @@ const generateObject = bookedGenerateObject("ai_agent_goals")
  * caller's own brokerage — a mismatch, no session or no brokerage refuses (fail closed).
  */
 async function refuseForeignTenant(brokerageId: string): Promise<string | null> {
-  const caller = await requireCallerTenant(brokerageId)
+  const caller = await requireStaffCallerTenant(brokerageId)
   return caller.ok ? null : caller.error
 }
 
@@ -80,7 +80,7 @@ export async function upsertAgentGoal(params: {
     return { success: false, error: "Invalid IDs" }
   }
   // The same session-tenant rule as refuseForeignTenant, keeping the caller (the mission's created_by).
-  const caller = await requireCallerTenant(params.brokerageId)
+  const caller = await requireStaffCallerTenant(params.brokerageId)
   if (!caller.ok) return { success: false, error: caller.error }
 
   // GATE THE VOCABULARY BEFORE THE WRITE. goalType was typed `string` and passed
@@ -272,9 +272,22 @@ export async function aiRecommendGoals(params: {
 
     const { data: agent } = await supabase
       .from("agents")
-      .select("years_experience, ytd_transactions, ytd_gci, listings_active")
+      .select("years_experience, ytd_transactions, ytd_gci")
       .eq("id", params.agentId)
       .maybeSingle()
+
+    // ACTIVE LISTINGS, COUNTED FROM THE ROWS (wave 159 round QZ, integrator): this read agents.listings_active, which nothing
+    // writes (live 2026-12-24: 0 of 5 rows set; only the privileged-column trigger names it), so the model was always told
+    // "0". Same predicate as the agent's public page (app/p/[agentSlug]/page.tsx): status active, not archived. A refused
+    // count is "Unknown", never 0.
+    const { count: activeListingCount, error: activeListingError } = await supabase
+      .from("listings")
+      .select("id", { count: "exact", head: true })
+      .eq("agent_id", params.agentId)
+      .eq("brokerage_id", params.brokerageId)
+      .eq("status", "active")
+      .is("deleted_at", null)
+    if (activeListingError) console.warn("[ai-agent-goals] active listings not counted:", activeListingError.message)
 
     const { object: recommendations } = await generateObject({
       model: "openai/gpt-4o",
@@ -299,7 +312,7 @@ export async function aiRecommendGoals(params: {
 Years of experience: ${agent?.years_experience ?? "Unknown"}
 YTD transactions: ${agent?.ytd_transactions ?? 0}
 YTD GCI: $${agent?.ytd_gci?.toLocaleString() ?? 0}
-Active listings: ${agent?.listings_active ?? 0}
+Active listings: ${activeListingError || activeListingCount == null ? "Unknown" : activeListingCount}
 Cap status: ${earningsRow?.cap_status ?? "Unknown"}
 Prior year gross commission: $${earningsRow?.gross_commission?.toLocaleString() ?? 0}
 Prior year transactions: ${earningsRow?.transaction_count ?? 0}

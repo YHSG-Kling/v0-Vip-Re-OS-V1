@@ -59,7 +59,18 @@ export async function run() {
   const core = strippedRepo("lib/enrichment/contact-enrichment-core.ts") ?? ""
   const queueBody = exportedAsyncBodies(core).find((f) => f.name === "queueContactEnrichment")?.body ?? ""
   const dispatch = strippedRepo("lib/kernel/cron-dispatch.ts") ?? ""
-  c.step("ONE RAIL: the queue writer refuses a duplicate (already_queued), a fresh enrichment (recently_enriched) and a live deal (live_deal) BEFORE any spend; the drain is the registered cron /api/cron/enrichment-processor (the backstop the ruling keeps)", /already_queued/.test(queueBody) && /recently_enriched/.test(queueBody) && /live_deal/.test(queueBody) && /enrichment-processor/.test(dispatch), "")
+  // WAVE 159 (lane 159T) moved the duplicate refusal: `already_queued` is no longer a literal in queueContactEnrichment — the writer
+  // calls the SHARED verdict (identifier-guard.ts enrichmentRepurchaseRefusal), which answers already_queued for a live row. The rule is
+  // asserted at its new home, and ORDER is asserted (every refusal precedes the queue INSERT, i.e. before any spend).
+  const guardSrc = strippedRepo("lib/enrichment/identifier-guard.ts") ?? ""
+  const INSERT = '.from("lead_enrichment_queue").insert('
+  const before = (body: string, gate: string, write: string) => { const g = body.indexOf(gate), w = body.indexOf(write); return g >= 0 && w >= 0 && g < w }
+  const gatesBeforeInsert = ["recently_enriched", "isContactInLiveDeal(", "enrichmentRepurchaseRefusal("].every((g) => before(queueBody, g, INSERT))
+  const { enrichmentRepurchaseRefusal } = await import("../../lib/enrichment/identifier-guard")
+  const liveVerdict = enrichmentRepurchaseRefusal({ kind: "ok", live: true, bought: [], lastBoughtAt: null } as never, { triggerType: "web_form" })
+  const emptyVerdict = enrichmentRepurchaseRefusal({ kind: "ok", live: false, bought: [], lastBoughtAt: null } as never, { triggerType: "web_form" })
+  c.step("POSITIVE CONTROL: the order finder accepts a gate-before-write body and rejects a write-before-gate body; the shared verdict answers already_queued for a live row and null for an empty history", before(`gate(); ${INSERT}`, "gate(", INSERT) && !before(`${INSERT} gate(`, "gate(", INSERT) && liveVerdict?.reason === "already_queued" && emptyVerdict === null, JSON.stringify(liveVerdict))
+  c.step("ONE RAIL: the queue writer refuses a duplicate (already_queued, via the shared enrichmentRepurchaseRefusal), a fresh enrichment (recently_enriched) and a live deal (live_deal) BEFORE the queue insert, i.e. before any spend; the drain is the registered cron /api/cron/enrichment-processor (the backstop the ruling keeps)", gatesBeforeInsert && /live_deal/.test(queueBody) && /["']already_queued["']/.test(guardSrc) && /enrichment-processor/.test(dispatch), `gates before insert: ${gatesBeforeInsert}`)
   const inlineDrain = /\b(processEnrichmentQueue|enrichContactRecord)\s*\(/.test(queueBody) || /\b(processEnrichmentQueue|enrichContactRecord|drainEnrichment\w*)\s*\(/.test(strippedRepo("lib/contact-pipeline/contact-capture.ts") ?? "")
   console.log(`    measured: inline drain at a capture door = ${inlineDrain ? "yes" : "NO — the queue row waits for the cron (the 142D contract)"}`)
 

@@ -98,7 +98,8 @@ registerHooks({
   },
 })
 fileStub("@/lib/auth/require-caller", "lib/auth/require-caller.ts",
-  "export const requireCaller = async () => ({ ok: true, ...globalThis.__147F.ctx }); export const requireCallerWithAgent = async () => ({ ok: true, ...globalThis.__147F.ctx })")
+  // wave 159 (159F6): the staff-seat floor's helpers — the fixture seat is broker_owner (staff), so they pass as the wrapped helpers do
+  "export const requireCaller = async () => ({ ok: true, ...globalThis.__147F.ctx }); export const requireCallerWithAgent = async () => ({ ok: true, ...globalThis.__147F.ctx }); export const requireStaffCaller = requireCaller; export const requireStaffCallerWithAgent = requireCallerWithAgent; export const requireStaffCallerTenant = requireCaller")
 fileStub("@/lib/platform/acting-context", "lib/platform/acting-context.ts",
   "export const resolveWriteContextForTenant = async () => ({ ok: true, ...globalThis.__147F.ctx }); export const resolveActingContext = async () => ({ ok: true, ...globalThis.__147F.ctx })")
 fileStub("@/lib/billing/billing-access", "lib/billing/billing-access.ts",
@@ -474,38 +475,106 @@ function topLevelFunctions(code: string): Array<{ name: string; start: number; e
 interface CensusInputs { files: Map<string, string>; chain: Set<string> }
 interface WriteHit { key: string; file: string; fn: string; target: string; ledgered: boolean }
 
-/** Every server-action function's consequential writes, and whether it reaches the ledger. */
+/** WAVE 159 (lane 159F2): every call of one of `names` (type arguments allowed — `withComplianceWrite<null>(`) in a masked body,
+ *  with the extent of its argument list and whether an argument is a CALLBACK (an arrow or a function expression). */
+function libCalls(mask: string, names: readonly string[]): Array<{ open: number; close: number; callback: boolean }> {
+  if (names.length === 0) return []
+  const re = new RegExp(`\\b(?:${names.map((n) => n.replace(/\$/g, "\\$")).join("|")})\\s*(?:<[^>()]*>)?\\s*\\(`, "g")
+  const out: Array<{ open: number; close: number; callback: boolean }> = []
+  for (const m of mask.matchAll(re)) {
+    const open = (m.index ?? 0) + m[0].length - 1
+    let depth = 0, close = mask.length
+    for (let i = open; i < mask.length; i++) {
+      const ch = mask[i]
+      if (ch === "(") depth++
+      else if (ch === ")") { depth--; if (depth === 0) { close = i; break } }
+    }
+    out.push({ open, close, callback: topLevelArgs(mask.slice(open + 1, close)).some(isFunctionArg) })
+  }
+  return out
+}
+
+/** The argument list split on its depth-0 commas. */
+function topLevelArgs(args: string): string[] {
+  const out: string[] = []
+  let depth = 0, from = 0
+  for (let i = 0; i < args.length; i++) {
+    const ch = args[i]
+    if (ch === "(" || ch === "{" || ch === "[") depth++
+    else if (ch === ")" || ch === "}" || ch === "]") depth--
+    else if (ch === "," && depth === 0) { out.push(args.slice(from, i)); from = i + 1 }
+  }
+  out.push(args.slice(from))
+  return out
+}
+
+/** Whether one argument IS a function (an arrow or a function expression) — not merely CONTAINS one: an object literal holding
+ *  `.filter((k) => …)` is data handed to the callee, and the callee does not run the caller's writes inside it. */
+function isFunctionArg(arg: string): boolean {
+  const a = arg.trimStart().replace(/^async\b\s*/, "")
+  if (/^function\b/.test(a) || /^[A-Za-z_$][\w$]*\s*=>/.test(a)) return true
+  if (!a.startsWith("(")) return false
+  let depth = 0
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === "(") depth++
+    else if (a[i] === ")") { depth--; if (depth === 0) return /^\s*(?::[^{=]*?)?=>/.test(a.slice(i + 1)) }
+  }
+  return false
+}
+
+/** Every server-action function's consequential writes, and whether it reaches the ledger.
+ *  THE WRAPPER RULE (wave 159, lane 159F2): a DERIVED ledgered lib function called with a CALLBACK (lib/auth/agent-work-oversight.ts
+ *  withComplianceWrite: authorize → claim → run the door's write → settle) evidences the writes INSIDE that callback — and only
+ *  those: a write beside the wrapper, in the same function, is judged on its own. A derived ledgered lib function called without a
+ *  callback keeps the function-level rule (it ledgers the act the function performs). Controls below. */
 function censusWrites(inp: CensusInputs, ledgeredLib: Set<string>): WriteHit[] {
   const hits: WriteHit[] = []
+  const libNames: string[] = [...ledgeredLib]
   for (const [file, raw] of inp.files) {
     const code = blankComments(raw)
     if (!/^\s*["']use server["']/.test(code)) continue
     const masked = blankStrings(code)
     const fns = topLevelFunctions(code)
-    // A same-file function holding a door (directly or through another same-file function) counts as a door.
+    // A same-file function holding a door (directly, through a derived ledgered lib function, or through another same-file
+    // function) counts as a door for its CALLERS. Its OWN writes are function-level ledgered only when it holds a door other than
+    // a wrapper callback (`own`); behind a wrapper alone they are judged site by site.
     const local = new Set<string>()
+    const own = new Set<string>()
+    const calls = new Map<string, Array<{ open: number; close: number; callback: boolean }>>()
+    for (const f of fns) calls.set(f.name, libCalls(masked.slice(f.start, f.end), libNames.filter((n) => n !== f.name)))
     for (let round = 0; round < 3; round++) {
       for (const f of fns) {
         const body = masked.slice(f.start, f.end)
-        if (DOOR_RE.test(body) || [...local, ...ledgeredLib].some((n) => n !== f.name && new RegExp(`\\b${n}\\s*\\(`).test(body))) local.add(f.name)
+        const lib = calls.get(f.name) ?? []
+        const viaLocal = [...local].some((n) => n !== f.name && new RegExp(`\\b${n}\\s*\\(`).test(body))
+        if (DOOR_RE.test(body) || viaLocal || lib.some((c) => !c.callback)) own.add(f.name)
+        if (own.has(f.name) || lib.length > 0) local.add(f.name)
       }
     }
     for (const f of fns) {
       const bodyCode = code.slice(f.start, f.end)
       const bodyMask = masked.slice(f.start, f.end)
-      const targets = new Set<string>()
+      const wrappers = (calls.get(f.name) ?? []).filter((c) => c.callback)
+      const sites = new Map<string, boolean[]>()
+      const site = (t: string, inside: boolean): void => { const s = sites.get(t) ?? []; s.push(inside); sites.set(t, s) }
+      const inWrapper = (at: number): boolean => wrappers.some((w) => at > w.open && at < w.close)
       for (const m of bodyCode.matchAll(FROM_RE)) {
         if (!inp.chain.has(m[1])) continue
         const at = m.index ?? 0
         if (!/\.from\(/.test(bodyMask.slice(at, at + 7))) continue // the `.from(` token is inside a string specimen
         const next = bodyMask.indexOf(".from(", at + 6)
         const stmt = bodyMask.slice(at, Math.min(next === -1 ? bodyMask.length : next, at + 700))
-        if (WRITE_RE.test(stmt)) targets.add(m[1])
+        if (WRITE_RE.test(stmt)) site(m[1], inWrapper(at))
       }
-      for (const [name, re] of SEND_TOKENS) if (re.test(bodyMask)) targets.add(`send:${name}`)
-      if (targets.size === 0) continue
-      const ledgered = local.has(f.name)
-      for (const t of targets) hits.push({ key: `${file}::${f.name}::${t}`, file, fn: f.name, target: t, ledgered })
+      for (const [name, re] of SEND_TOKENS) {
+        const g = new RegExp(re.source, "g")
+        for (const m of bodyMask.matchAll(g)) site(`send:${name}`, inWrapper(m.index ?? 0))
+      }
+      if (sites.size === 0) continue
+      for (const [t, inside] of sites) {
+        const ledgered = own.has(f.name) || inside.every(Boolean)
+        hits.push({ key: `${file}::${f.name}::${t}`, file, fn: f.name, target: t, ledgered })
+      }
     }
   }
   return hits
@@ -632,6 +701,21 @@ async function partTwo(): Promise<void> {
       by("wrapped")[0]?.ledgered === true && by("viaHelper")[0]?.ledgered === true && by("viaLib")[0]?.ledgered === true)
     check("POSITIVE CONTROL (writes): a TOMBSTONE, a string specimen and a non-chain table are NOT writes (stripped + blankStrings)",
       h.every((x) => x.fn !== "(module)") && by("other").length === 0 && h.length === 5)
+  }
+  // ── the WRAPPER rule (wave 159, lane 159F2): a write inside the CALLBACK of a derived ledgered wrapper is ledgered; the same
+  //    write BESIDE the wrapper is not; and an arrow nested in a DATA argument does not make a call a wrapper ──
+  {
+    const spec = new Map<string, string>([["app/actions/zz-wrap.ts", [
+      `"use server"`,
+      `export async function insideWrap() { return libWrap<null>(svc, viewer, req, async () => { const { data } = await svc.from("chain_t").update({ a: 1 }).eq("id", 1).select("id"); return data }) }`,
+      `export async function besideWrap() { await svc.from("chain_t").update({ a: 1 }).eq("id", 1); return libWrap<null>(svc, viewer, req, async () => null) }`,
+      `export async function besideWrapPlain() { await svc.from("chain_t").update({ a: 1 }).eq("id", 1); return libWrap(svc, viewer, req, function () { return null }) }`,
+      `export async function dataArrow() { await svc.from("chain_t").update({ a: 1 }).eq("id", 1); await libWrap({ fields: keys.filter((k) => k !== "x") }) }`,
+    ].join("\n")]])
+    const h = censusWrites({ files: spec, chain: new Set(["chain_t"]) }, new Set(["libWrap"]))
+    const led = (fn: string): boolean | undefined => h.find((x) => x.fn === fn)?.ledgered
+    check("POSITIVE + NEGATIVE CONTROL (wrapper rule): a write inside a derived ledgered wrapper's callback is ledgered; the same write beside it (generic or plain call) is an offender; a data argument holding an arrow keeps the call-level rule",
+      led("insideWrap") === true && led("besideWrap") === false && led("besideWrapPlain") === false && led("dataArrow") === true && h.length === 4, JSON.stringify(h))
   }
 
   // ── II.1 consequential writes ──

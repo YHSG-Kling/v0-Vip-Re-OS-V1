@@ -187,8 +187,60 @@ async function attemptReplay(svc: Svc, letter: DeadLetterRow, tenantPush?: Tenan
     return replayParkedTenantPush(svc, letter, tenantPush)
   }
 
+  // WAVE 159 round Z (lane ZB, Z18 / RA13): the two webhook doors whose failed write used to be a log line and nothing else.
+  if (letter.event_kind === "whisper_bridge_status") return replayParkedWhisperBridgeStatus(letter)
+  if (letter.event_kind === "stripe_vendor_event") return replayParkedStripeVendorEvent(svc, letter)
+
   // Unknown kind: never replay blindly — age it to abandonment + escalation.
   return { result: "unmatched", flow: "ingress_unknown_kind", action: "none" }
+}
+
+/** A bridged call's status callback whose write did not land (app/api/twiml/whisper-bridge/route.ts). Replayed through the SAME
+ *  two tenant-pinned writes the route runs; anything short of both landing stays unmatched, so it ages to abandonment and a
+ *  person (bounded — never an endless daily failure). An out-of-order replay cannot move a final status back (the writer's rule). */
+async function replayParkedWhisperBridgeStatus(letter: DeadLetterRow): Promise<ReplayAttempt> {
+  const base: ReplayAttempt = { result: "unmatched", flow: "whisper_bridge_status_orphan", action: "replay_whisper_bridge_status" }
+  const p = letter.payload ?? {}
+  const brokerageId = typeof p.brokerage_id === "string" ? p.brokerage_id : ""
+  const callSid = typeof p.call_sid === "string" ? p.call_sid : ""
+  const callStatus = typeof p.call_status === "string" ? p.call_status : ""
+  if (!brokerageId || !callSid || !callStatus) return base // nothing to match on — ages to abandonment
+  const duration = typeof p.call_duration === "string" ? p.call_duration : null
+  const { updateWhisperBridgeStatus, stampWhisperAgentHeard } = await import("@/lib/voice/whisper-bridge-status")
+  const w = await updateWhisperBridgeStatus({ callSid, status: callStatus, duration: duration ? Number.parseInt(duration, 10) : undefined, outcome: callStatus, brokerageId })
+  const h = await stampWhisperAgentHeard({ callSid, brokerageId, callStatus, callDuration: duration })
+  return w.success && h.ok ? { ...base, result: "replayed", brokerageId } : { ...base, brokerageId }
+}
+
+/** A vendor payout / subscription event the Stripe webhook could not record (app/api/webhooks/stripe/vendor/route.ts). A PAYOUT
+ *  event re-runs the same monotonic applier (a repeat is a replay, an older event a stale transition — both terminal, nothing
+ *  moves twice), then the earnings release a failed payout needs. A SUBSCRIPTION event is never re-applied blind: its receipt
+ *  (stripe_vendor:<event id>) decides — executed or skipped means it landed; otherwise it ages to a person. */
+async function replayParkedStripeVendorEvent(svc: Svc, letter: DeadLetterRow): Promise<ReplayAttempt> {
+  const base: ReplayAttempt = { result: "unmatched", flow: "stripe_vendor_event_orphan", action: "replay_stripe_vendor_event" }
+  const p = letter.payload ?? {}
+  if (p.lane === "payout") {
+    if (!p.event_type || !p.stripe_object_id || !p.event_created_at || !p.signer_owner_type) return base
+    const { applyVendorPayoutProviderEvent, releaseEarningsOfFailedPayout } = await import("@/lib/vendors/vendor-payout-events")
+    const r = await applyVendorPayoutProviderEvent(svc as never, {
+      eventType: String(p.event_type), stripeObjectId: String(p.stripe_object_id), eventCreatedAtIso: String(p.event_created_at),
+      signer: { ownerType: String(p.signer_owner_type), ownerId: String(p.signer_owner_id ?? "") },
+    })
+    if (r.outcome === "error") return base
+    if ((r.outcome === "applied" || r.outcome === "replay") && r.status === "failed") {
+      const release = await releaseEarningsOfFailedPayout(svc as never, r.payoutId)
+      if (!release.ok) return base
+    }
+    return { ...base, result: "replayed" }
+  }
+  if (p.lane === "subscription" && typeof p.event_id === "string" && p.event_id) {
+    const { data, error } = await svc.from("agent_action_ledger").select("status, brokerage_id").eq("idempotency_key", `stripe_vendor:${p.event_id}`).maybeSingle()
+    if (error) return base
+    const row = data as { status?: string; brokerage_id?: string | null } | null
+    if (row && (row.status === "executed" || row.status === "skipped")) return { ...base, result: "replayed", brokerageId: row.brokerage_id ?? null }
+    return { ...base, brokerageId: row?.brokerage_id ?? null }
+  }
+  return base
 }
 
 /** The tenant-push replay's provider seams — the SAME four the tenant door builds (app/api/webhooks/batchdata-smart-search/route.ts

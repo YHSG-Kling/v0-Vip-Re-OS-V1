@@ -189,6 +189,8 @@ Counsel completes one column per state in `[[STATE_LIST]]`. Each row names the r
 
 ## 6. Document versions and redline ledger
 
+**Wave 159 subscriber set (lane 159L, 2026-12-07).** The twelve documents SUB-01 to SUB-12 are DRAFTS for licensed counsel, in `docs/legal/drafts/v2026-12-07/`. They are OWNER-HELD: nothing in this packet is an approved or signed agreement, and a model's proposal is never one. Release gate G159-R3 stays NOT MET until counsel signs the exact words of each document in §8 and the approval records in §9.11 exist.
+
 | Document | Version | Date | Author | Change |
 |---|---|---|---|---|
 | Packet 1 — Platform Subscription and Services Agreement | 0.1.0-draft | 2026-11-09 | lane 151A2 | First complete draft from code at `b2c93720`. |
@@ -198,6 +200,20 @@ Counsel completes one column per state in `[[STATE_LIST]]`. Each row names the r
 | Packet 5 — Acceptable Use and Marketing Compliance | 0.1.0-draft | 2026-11-09 | lane 151A2 | First complete draft; persona and demographic rulings preserved. |
 | Packet 6 — Tenant-Owned Provider Connection Schedule | 0.1.0-draft | 2026-11-09 | lane 151A2 | First complete draft; per-provider variations only where required. |
 | This review packet | 0.1.0-draft | 2026-11-09 | lane 151A2 | First draft. |
+| Subscriber set SUB-00 — Index, publication status and the procedure that publishes a version | v2026-12-07-draft | 2026-12-07 | lane 159L | First draft. Names the twelve documents, their keys, where each is shown and signed, the approval record type each needs, and the before / do / after / rollback procedure. |
+| SUB-01 — Platform Terms of Service | v2026-12-07-draft | 2026-12-07 | lane 159L | First draft for a nationwide US multi-tenant service with AI assistants; an AI never accepts or signs for a person (§5). |
+| SUB-02 — Subscription Agreement and Automatic Renewal Terms | v2026-12-07-draft | 2026-12-07 | lane 159L | First draft. Clear and conspicuous renewal terms, affirmative consent in its own box, online cancellation; the renewal sentence on the sign-up is built from the plan's own numbers (`lib/platform/public-tiers.ts::subscriptionRenewalTerms`). |
+| SUB-03 — Platform Privacy Notice | v2026-12-07-draft | 2026-12-07 | lane 159L | First draft. VIPAgents.ai as controller for its own subscribers and site visitors; state privacy rights; the Global Privacy Control signal. |
+| SUB-04 — Consumer Privacy Notice (template a brokerage adopts) | v2026-12-07-draft | 2026-12-07 | lane 159L | First draft. The brokerage is the controller of its consumers' data; VIPAgents.ai its processor. |
+| SUB-05 — Cookie Notice | v2026-12-07-draft | 2026-12-07 | lane 159L | First draft. |
+| SUB-06 — Data Processing Addendum | v2026-12-07-draft | 2026-12-07 | lane 159L | First draft. Subscriber = controller, VIPAgents.ai = processor; required at sign-up for every business plan. |
+| SUB-07 — AI, Voice-Clone and Likeness Rules | v2026-12-07-draft | 2026-12-07 | lane 159L | First draft. |
+| SUB-08 — Acceptable Use Policy | v2026-12-07-draft | 2026-12-07 | lane 159L | First draft. |
+| SUB-09 — Calling and Texting Consent Terms | v2026-12-07-draft | 2026-12-07 | lane 159L | First draft, including artificial and AI-generated voice (FCC 24-17). |
+| SUB-09 — Calling and Texting Consent Terms (revised, same label) | v2026-12-07-draft | 2026-12-07 | lane 159L | Part B and A3 re-read against the consumer form component as it now ships (C15 version `c15:2026-12-07`, lane 159E1): a notice with no box for the request, then separate, unchecked, optional text, call and email boxes; the notice never covers a text or an automated or artificial-voice call. New text fingerprint (the generated module was regenerated). Counsel questions 4–6 added. |
+| SUB-10 — Fair Housing Statement | v2026-12-07-draft | 2026-12-07 | lane 159L | First draft. |
+| SUB-11 — Property Estimate, Net Sheet and AVM Disclaimers | v2026-12-07-draft | 2026-12-07 | lane 159L | First draft. |
+| SUB-12 — Electronic Records and Signature Consent | v2026-12-07-draft | 2026-12-07 | lane 159L | First draft. |
 
 **Redline procedure.** Counsel redlines in the Markdown files directly or in a copy. Each accepted redline bumps the document's patch version (0.1.1, 0.1.2 …) and adds a row here with the clause numbers changed and the reason. A change to a clause that cites code requires the engineer who owns that code to confirm the citation still holds; the guard checks the file and symbol exist, not that the sentence is still true. When counsel approves a document, its version becomes 1.0.0, the content hash is recorded in §7, and the banner is removed by the integrator in the same commit that records the approval.
 
@@ -213,8 +229,25 @@ Counsel completes one column per state in `[[STATE_LIST]]`. Each row names the r
 | Packet 4 (Part C — subprocessors) | DRAFT | — | — | — | — |
 | Packet 5 | DRAFT | — | — | — | — |
 | Packet 6 | DRAFT | — | — | — | — |
+| SUB-01 Platform Terms of Service | DRAFT | — | — | — | — |
+| SUB-02 Subscription Agreement and Automatic Renewal Terms | DRAFT | — | — | — | — |
+| SUB-03 Platform Privacy Notice | DRAFT | — | — | — | — |
+| SUB-04 Consumer Privacy Notice (template) | DRAFT | — | — | — | — |
+| SUB-05 Cookie Notice | DRAFT | — | — | — | — |
+| SUB-06 Data Processing Addendum | DRAFT | — | — | — | — |
+| SUB-07 AI, Voice-Clone and Likeness Rules | DRAFT | — | — | — | — |
+| SUB-08 Acceptable Use Policy | DRAFT | — | — | — | — |
+| SUB-09 Calling and Texting Consent Terms | DRAFT | — | — | — | — |
+| SUB-10 Fair Housing Statement | DRAFT | — | — | — | — |
+| SUB-11 Property Estimate, Net Sheet and AVM Disclaimers | DRAFT | — | — | — | — |
+| SUB-12 Electronic Records and Signature Consent | DRAFT | — | — | — | — |
 
 Nothing in this table may read APPROVED until the sign-off sheet below is complete for that document and the acceptance wiring in §9 exists. Draft legal content cannot be activated as approved: the version the acceptance flow publishes must be one whose row here reads APPROVED, and the hash the flow records must equal the hash here.
+
+The code agrees with this table by construction: a text carrying the draft banner can never bind
+(`lib/legal/subscription-agreement.ts::legalDocumentBinding`), and a version binds only with an approved, active approval record
+naming its approver, for its own approval type, with the exact version label and text fingerprint. Ten of the twelve have no
+approval type until OWNER SQL PACKET m1353 is applied (NOT APPLIED).
 
 ## 8. Sign-off sheet
 
@@ -230,6 +263,13 @@ One block per document. A signature here is a statement that the signer has read
 | Security lead | | Packet 4 Parts B, F, G; Packet 1 §12 | | | |
 | Engineering lead (citations) | | Packets 2, 3, 4, 6 — every cited file and symbol still describes the behavior | | | |
 | Product owner (pricing and tiers) | | Packet 1 §4–5; §10 of this packet | | | |
+| Owner | | Subscriber set SUB-01 … SUB-12; the decisions D1–D4, D6–D13, D17 in SUB-00 §6 | | | |
+| Qualified legal counsel (commercial) | | SUB-01, SUB-02, SUB-07, SUB-08, SUB-12 | | | |
+| Qualified legal counsel (privacy) | | SUB-03, SUB-04, SUB-05, SUB-06 | | | |
+| Qualified legal counsel (telemarketing and messaging) | | SUB-09 | | | |
+| Qualified legal counsel (real estate regulatory) | | SUB-10, SUB-11 | | | |
+| Engineering lead (citations) | | SUB-00 and every clause map — every cited file and symbol still describes the behavior | | | |
+| Product owner (pricing and tiers) | | SUB-02 and the renewal sentence the sign-up shows | | | |
 
 ## 9. Publication and acceptance procedure
 
@@ -254,6 +294,68 @@ This section describes the procedure by concept. The acceptance wiring itself is
 **9.9 PDF previews.** The repository already renders PDFs: `pdf-lib` is a dependency and `lib/documents/client-document-producer.ts` is the one producer that writes client PDFs into the private documents bucket. A preview of an approved packet would be produced by rendering the Markdown to text or HTML and handing it to that producer (or a one-off script using the same library), stored in the documents bucket and served by signed URL. This lane adds no renderer; the note records the path so nobody builds a second one.
 
 **9.10 Proof.** `scripts/legal-packets-guard.ts` runs in the guard chain and checks: every packet file exists and is substantive (required sections present, word count above a stated floor); the DRAFT banner is on the first lines of every file; no price literal appears outside a `[[PRICE_*]]` variable; no British spelling of license appears; no model name appears; every variable used in a file is listed in that file's variables table; every cited file path exists and every cited symbol is defined in it, read from comment-stripped source; and the subprocessor list names only providers present in the code's own registries. Each finder has a positive control.
+
+**9.11 The subscriber document set (wave 159, lane 159L) — what exists now.** The wiring §9 describes by concept now exists for
+the v2026-12-07 set, extending the survivors §9.5 and §9.7 name (no second acceptance store):
+
+- **Publication surface (§9.8).** `app/legal/page.tsx` renders one document by exact key and version
+  (`/legal?document=<key>&version=<label>#document`) with its status, version, Document ID and text fingerprint, and names who is
+  responsible for the data on that site (`lib/legal/subscription-agreement.ts::resolvePrivacyController`, which takes the platform's
+  name and the platform-or-tenant decision from the consent kernel, so the page and every form's controller line agree). Outside
+  production a draft shows under its draft label; in production a version without an approval record is not shown as published.
+- **Sign-up clickwrap.** `app/get-started/trial-funnel-form.tsx` shows four separate, unchecked, required boxes — terms (with the
+  Acceptable Use Policy, AI Rules, Calling and Texting Terms, Fair Housing Statement and Electronic Records Consent), the
+  subscription agreement with its renewal sentence (price, cadence, automatic renewal until canceled, setup fee, how to cancel),
+  the privacy and cookie notices, and the data processing addendum for a business — each linking the exact versions, and a
+  separate optional marketing-email box that is never one of them. The button stays disabled until every required box is checked.
+- **The acceptance record (§9.4).** `app/actions/public/tos-acceptance.ts::recordTosAcceptanceAction` admits only a person's own
+  browser submission, rebuilds the renewal sentence from the catalog and compares it with what was shown, and writes one receipt
+  per document into `platform_tos_acceptances`: `tos_version` = `<key>@<version>#<first 12 of the fingerprint>`, `content_sha256`
+  = the full fingerprint, the network address and browser, the time; insert-if-absent, never rewritten.
+  `app/actions/auth/signup-brokerage.ts::signupBrokerageAction` checks the receipts BEFORE the account is created and links them to
+  the new user and tenant with a `superadmin_audit_log` row (`platform_legal.receipts_linked`), which also carries the renewal
+  sentence shown.
+- **Re-acceptance (§9.5).** `checkCurrentUserTosStatusAction` and the existing banner ask a signed-in person again only on a
+  material change: an approved version they have not accepted is in force, or a document they acknowledged has a new version or
+  fingerprint. The organization's subscription agreement is re-signed by its signatory on Billing (existing in-app signature).
+- **An AI never accepts or signs for a person.** The submission must carry the person-browser marker; no AI path names an
+  acceptance door (`scripts/wave159-l-guard.ts` K6, N1, N2).
+- **Proof.** `npx tsx --conditions=react-server scripts/wave159-l-guard.ts` (186 passed, 0 failed at this branch's head) and the
+  component render `scripts/wave159-l-screens.ts` (labeled "Component render, not a live app").
+
+**9.12 The switch that publishes a version — owner and counsel action (G159-R3).** There is no separate legal publish flag: the
+switch is the existing approval record (an approved and active `platform_contract_templates` row, the m959 rule), and production is
+read from the hosting environment (`lib/legal/subscription-agreement.ts::legalBindingRequired`).
+
+- **Before.** (1) Counsel approves exact words; the owner answers the decisions counsel requires (SUB-00 §6). (2) The approved
+  words are committed as a NEW version folder with the same keys, every variable filled and the draft header removed by counsel's
+  instruction — a draft folder is never edited into an approved one. (3) The generator (`scripts/generate-platform-legal-texts.ts`)
+  is pointed at the new folder and run; `scripts/wave159-l-guard.ts` passes. (4) For the ten documents without an approval type the
+  owner applies m1353 (its BEFORE / AFTER readbacks), the integrator regenerates the vocabulary cache, and the same change sets each
+  document's approval type in `lib/legal/subscription-agreement.ts`.
+- **Do.** (5) Record one approval row per document: its approval type, the exact public text, the version label, the fingerprint
+  the generator printed, approved, the approver, the date — for the subscription agreement through the existing staff flow
+  (`upsertSubscriptionContractTemplateAction`, `approveSubscriptionContractTemplateAction`), for the others by owner SQL until a
+  writer exists. (6) Activate each row (`setSubscriptionContractTemplateActiveAction`, or owner SQL); activation refuses a text with
+  the draft banner. (7) Deploy steps 3–4. (8) Fill §7 and §8 above for that version.
+- **After.** (9) /legal shows "Approved version"; production sign-up offers the approved versions and the held notice disappears;
+  each new receipt reads binding. (10) Every signed-in person without a receipt for the approved version is asked by the banner;
+  each organization's signatory re-signs on Billing. (11) Read back on the ToS Acceptance Log: new receipts show the document
+  title, version and "same text".
+- **Rollback.** (12) Deactivate the approval row. The version stops binding at once: production sign-up is held again and /legal
+  stops showing it as published. Receipts already written stay as evidence of what was shown; nothing deletes them. To withdraw a
+  version entirely, point the generator back to the previous folder and deploy. m1353 has its own ROLLBACK block (the CHECK part
+  only while no row uses a new value).
+
+**9.13 The consumer consent component the documents describe.** Since 2026-12-07 every public form shows C15 version
+`c15:2026-12-07` (lane 159E1): a notice with no box for the reply about the person's request, then separate, unchecked, optional
+text, call and email boxes; every line is a draft pending counsel and shows the held label. SUB-09 Part B, draft 07 (v2026-12-04)
+and clause-map rows CM-07-01, CM-07-06, CM-07-07 describe exactly that (`scripts/wave159-l-guard.ts` G2, G3). Draft 07 §4.1's
+proposed AI-voice sentence ships word for word in the call box; nothing it proposed is missing. Open for counsel (CM-07-08; SUB-09
+questions 4–6): whether the notice is enough for an automated informational text about the person's own request (the product
+requires the text box today); whether the text box, which names only "Reply STOP to opt out, HELP for help", must add "or tell us
+any other way"; which of the request notice and the phone-field note survives (they say nearly the same thing one after the
+other); and whether consents under `c15:2026-11-01` cover any artificial-voice call (the product answers no, fail closed).
 
 ## 10. Example tenant-facing packet (placeholder pricing)
 

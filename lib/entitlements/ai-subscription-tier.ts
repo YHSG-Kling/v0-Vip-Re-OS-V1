@@ -68,13 +68,13 @@ export async function syncAiSubscriptionTier(
   if (!brokerageId) return refused("no brokerage id — the AI entitlement needs the tenant the caller minted, resolved or gated on; nothing was written")
   if (!tier) return refused("no plan tier — the AI entitlement names the tier it covers; nothing was written")
 
-  // 1. THE TENANT'S ADMIN SEAT — the roster, derived, never restated (§4). First by created_at:
-  //    the owner the provisioner seated. A refused read is a refusal, not "no admin yet".
-  const { data: admins, error: adminErr } = await svc
-    .from("users").select("id").eq("brokerage_id", brokerageId).is("deleted_at", null)
-    .in("user_type", [...TENANT_ADMIN_USER_TYPES]).order("created_at", { ascending: true }).limit(1)
-  if (adminErr) return refused(`admin seat unreadable (${adminErr.message}) — nothing was written`)
-  const adminUserId = ((admins ?? []) as Array<{ id: string }>)[0]?.id ?? null
+  // 1. THE TENANT'S ADMIN SEAT — the roster, derived, never restated (§4): the owner the provisioner seated, read from the
+  //    tenant-creation record through the ONE owner-of-record reader (the oldest roster seat stands in only when the record
+  //    names nobody). A refused read is a refusal, not "no admin yet".
+  const { resolveOwnerOfRecordSeat } = await import("@/lib/kernel/resolve-user-office")
+  const owner = await resolveOwnerOfRecordSeat(svc, brokerageId, { roster: [...TENANT_ADMIN_USER_TYPES], excludeDeleted: true })
+  if (!owner.ok) return refused(`admin seat unreadable (${owner.error}) — nothing was written`)
+  const adminUserId = owner.seat?.id ?? null
   if (!adminUserId) return { status: "skipped", detail: "no tenant admin seat yet (readiness item adminUser) — the AI entitlement is written once one exists", rowId: null, adminUserId: null, tier }
 
   // 2. THE EXISTING ROW — one per brokerage. A refused read, or two rows, is reported, never read as "absent".

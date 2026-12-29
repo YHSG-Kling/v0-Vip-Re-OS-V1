@@ -260,10 +260,18 @@ canary({
 //      writer; same property may be lawfully researched per tenant without sharing person details."
 // ═════════════════════════════════════════════════════════════════════════════
 const T1 = "11111111-1111-4111-8111-111111111150", T2 = "22222222-2222-4222-8222-222222222150", MARKET = "33333333-3333-4333-8333-333333333150"
+// THE POST'S OWN TIME IS READ ONCE PER RUN, NOT ONCE PER RECORD. A replay is the SAME post arriving again: its source id is
+// new each time (minted from the clock and a random number — that is the point of the canary), its content is not. This
+// fixture used to stamp `created_utc` from the clock inside rawRec(), so two "replays" built on either side of a
+// one-second tick were two different posts: the producer keys a volatile-id observation by a digest of its content, the
+// post's time is content, and the canary read "2 rows, 8 replays" where it expected one row and nine. Measured: red in
+// test:wave151-canaries on a clean tree with nothing changed (a run that happened to straddle a tick), and red EVERY time
+// under a clock that advances 250 ms per read. The rule it ran into is asserted in the canary's negative half.
+const POSTED_UTC = Math.floor(Date.now() / 1000) - 3600
 const rawRec = (over: Record<string, unknown> = {}) => ({
   sourceRecordId: `reddit-${Date.now()}-${Math.random()}`, source: "reddit_relocation", behaviorType: "social_intent", intentType: "buyer", intentSignals: ["moving to"],
   firstName: "Dana", lastName: "Whitfield", email: "dana.whitfield@example.org", city: "Pensacola", state: "FL", zip: "32501",
-  sourceUrl: "https://www.reddit.com/r/Pensacola/comments/abc", rawPayload: { title: "Moving to Pensacola", text: "Looking for a neighbourhood near the base", created_utc: Math.floor(Date.now() / 1000) - 3600 },
+  sourceUrl: "https://www.reddit.com/r/Pensacola/comments/abc", rawPayload: { title: "Moving to Pensacola", text: "Looking for a neighbourhood near the base", created_utc: POSTED_UTC },
   ...over,
 }) as any
 const rawDb = () => memSupabase({ raw_scraped_leads: [], scraper_executions: [], lifecycle_events: [], lead_scraping_markets: [] }, { unique: { raw_scraped_leads: [["idempotency_key"]] } })
@@ -271,7 +279,7 @@ const GEO = { city: "Pensacola", state: "FL", zip_codes: ["32501"] }
 canary({
   n: 3, title: "Ten replayed acquisition events → one observation, ≤1 paid lookup / Lead promotion; per-tenant research, no shared person",
   positiveHalf: "ingestRawSourceBatch (THE one RawData producer) given the same observation ten times (each with a fresh clock/random source id) writes ONE row (9 counted as replays) with one pending row for processRawRecord; two tenants researching one observation get one row each",
-  negativeHalf: "ten DISTINCT events stay ten (the key is not a constant); a source no vendor contract names is refused (skipped_rights); the stripped-source writer census finds raw_scraped_leads written only by the producer (+ the demo seed) — and the finder sees a planted writer",
+  negativeHalf: "ten DISTINCT events stay ten (the key is not a constant); the same words posted one second LATER are another observation (the post's own time is content — two rows, no replay); a source no vendor contract names is refused (skipped_rights); the stripped-source writer census finds raw_scraped_leads written only by the producer (+ the demo seed) — and the finder sees a planted writer",
   blindSpot: "the live global UNIQUE (source, source_record_id) is an owner DROP INDEX (m961 footer) — modelled, not live; provider-side paid lookups are not exercised (processRawRecord's at-most-once rests on the one pending row)",
   run: async () => {
     const { ingestRawSourceBatch } = await import("../lib/kernel/scraping")
@@ -283,6 +291,10 @@ canary({
       const distinct = await ingestRawSourceBatch({ brokerageId: T1, marketId: MARKET, source: "reddit_relocation", sourceFamily: "social_intent", sourceChannel: "reddit_relocation", records: Array.from({ length: 10 }, (_, i) => rawRec({ envelope: { externalEventId: `evt-${i}` } })), executionId: "exec-1", marketGeo: GEO, client: dbD as any } as any)
       const dbT = rawDb()
       for (const b of [T1, T2]) await ingestRawSourceBatch({ brokerageId: b, marketId: MARKET, source: "reddit_relocation", sourceFamily: "social_intent", sourceChannel: "reddit_relocation", records: [rawRec({ sourceRecordId: "reddit-t3_same" })], executionId: "e", marketGeo: GEO, client: dbT as any } as any)
+      // The rule the per-record timestamp ran into: the SAME words posted one second later are ANOTHER observation (the key
+      // is a digest of the content, and the post's own time is content). CONTROL for the positive half's "one row".
+      const dbS = rawDb()
+      const secondApart = await ingestRawSourceBatch({ brokerageId: T1, marketId: MARKET, source: "reddit_relocation", sourceFamily: "social_intent", sourceChannel: "reddit_relocation", records: [rawRec(), rawRec({ rawPayload: { ...rawRec().rawPayload, created_utc: POSTED_UTC + 1 } })], executionId: "exec-1", marketGeo: GEO, client: dbS as any } as any)
       const dbR = rawDb()
       const unk = await ingestRawSourceBatch({ brokerageId: T1, marketId: MARKET, source: "mystery_feed", sourceFamily: "x", sourceChannel: "mystery_feed", records: [rawRec({ source: "mystery_feed" })], executionId: "e", marketGeo: GEO, client: dbR as any } as any)
       const writerRe = /from\(\s*['"]raw_scraped_leads['"]\s*\)\s*\.(insert|upsert)\(/
@@ -293,9 +305,9 @@ canary({
       const tenants = new Set(rows(dbT, "raw_scraped_leads").map((r) => r.brokerage_id))
       return {
         positive: r1.length === 1 && inserted === 1 && replayed === 9 && r1.filter((r) => r.processing_status === "pending").length === 1 && !!r1[0]?.idempotency_key && rows(dbT, "raw_scraped_leads").length === 2 && tenants.size === 2,
-        negative: distinct.inserted === 10 && unk.skipped_rights === 1 && rows(dbR, "raw_scraped_leads").length === 0
+        negative: distinct.inserted === 10 && secondApart.inserted === 2 && secondApart.replayed === 0 && unk.skipped_rights === 1 && rows(dbR, "raw_scraped_leads").length === 0
           && writers.length > 0 && writers.every((f) => f === "lib/kernel/scraping.ts" || f === "lib/platform/deal-room-demo.ts") && writerRe.test(`await svc.from("raw_scraped_leads").insert({ x: 1 })`),
-        detail: JSON.stringify({ rows: r1.length, inserted, replayed, distinct: distinct.inserted, unk, writers }),
+        detail: JSON.stringify({ rows: r1.length, inserted, replayed, distinct: distinct.inserted, secondApart: { inserted: secondApart.inserted, replayed: secondApart.replayed }, unk, writers }),
         note: `10 replays → ${r1.length} row (${replayed} replays counted); raw_scraped_leads writers in app/ + lib/: ${writers.join(", ")}`,
         state: "built",
       }

@@ -29,6 +29,18 @@ interface MarginBreakdownPanelProps {
     revenue: number
     margin: number
   }[]
+  /** The last line's label. Optional by design: "Net Profit" for a caller whose deductions include operating
+   *  expenses; the brokerage books page passes its own words because its deductions are the ledger's payouts and
+   *  costs only, and its P&L card states net profit separately (wave 159 QZ, lane FQ5). */
+  netLabel?: string
+  /** The card's subtitle. Default "From gross to net"; the brokerage books say "before operating expenses" (lane TC). */
+  description?: string
+  /** The trend said in words, shown under the header in place of the bare `netMarginTrend` chip (lane TC). */
+  netMarginTrendNote?: string | null
+  /** What the `bySource` rows ARE, in words (wave 159 round QZ, lane XD). Optional: the default heading is "Margin by
+   *  Source" with bare figures. The brokerage books pass offices whose dollar figure is GCI, so "Margin by Source" over an
+   *  office's GCI read as a margin it was not; they name the heading and the two units. */
+  bySourceLabels?: { title: string; revenue: string; margin: string }
 }
 
 export function MarginBreakdownPanel({
@@ -37,6 +49,10 @@ export function MarginBreakdownPanel({
   netMargin,
   netMarginTrend,
   bySource,
+  netLabel = "Net Profit",
+  description = "From gross to net",
+  netMarginTrendNote,
+  bySourceLabels,
 }: MarginBreakdownPanelProps) {
   const formatCurrency = (val: number) =>
     new Intl.NumberFormat("en-US", {
@@ -80,14 +96,14 @@ export function MarginBreakdownPanel({
             </div>
             <div>
               <CardTitle className="text-base">Margin Breakdown</CardTitle>
-              <CardDescription>From gross to net</CardDescription>
+              <CardDescription>{description}</CardDescription>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <span className={`text-xl font-bold ${getMarginColor(netMargin)}`}>
               {formatPercent(netMargin)}
             </span>
-            {netMarginTrend !== undefined && (
+            {netMarginTrend !== undefined && netMarginTrendNote === undefined && (
               <Badge
                 variant="outline"
                 className={`text-xs flex items-center gap-1 ${
@@ -103,6 +119,7 @@ export function MarginBreakdownPanel({
             )}
           </div>
         </div>
+        {netMarginTrendNote && <p className="text-xs text-muted-foreground" data-margin-trend-note>{netMarginTrendNote}</p>}
       </CardHeader>
       <CardContent className="space-y-4">
         {/* Waterfall Breakdown */}
@@ -128,8 +145,9 @@ export function MarginBreakdownPanel({
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium">{item.label}</span>
                   <div className="flex items-center gap-2">
-                    <span className="text-sm text-red-600">
-                      -{formatCurrency(item.value)}
+                    {/* A zero deduction is "$0", never "-$0" (wave 159 QZ, lane FQ5). */}
+                    <span className={`text-sm ${item.value > 0 ? "text-red-600" : "text-muted-foreground"}`}>
+                      {item.value > 0 ? `-${formatCurrency(item.value)}` : formatCurrency(item.value)}
                     </span>
                     {item.trend !== undefined && (
                       <Badge variant="outline" className="text-xs">
@@ -157,7 +175,7 @@ export function MarginBreakdownPanel({
           <div className="flex items-center justify-between p-3 rounded-lg bg-violet-50 border border-violet-200">
             <div className="flex items-center gap-2">
               <Percent className="h-4 w-4 text-violet-600" />
-              <span className="font-medium text-violet-800">Net Profit</span>
+              <span className="font-medium text-violet-800">{netLabel}</span>
             </div>
             <span className={`text-lg font-bold ${runningTotal >= 0 ? "text-violet-600" : "text-red-600"}`}>
               {formatCurrency(runningTotal)}
@@ -168,17 +186,17 @@ export function MarginBreakdownPanel({
         {/* Margin by Source */}
         {bySource && bySource.length > 0 && (
           <div>
-            <h4 className="text-sm font-medium mb-2">Margin by Source</h4>
+            <h4 className="text-sm font-medium mb-2">{bySourceLabels?.title ?? "Margin by Source"}</h4>
             <div className="space-y-2">
               {bySource.slice(0, 4).map((source) => (
                 <div
                   key={source.source}
-                  className="flex items-center justify-between p-2 rounded-lg bg-muted/30"
+                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 p-2 rounded-lg bg-muted/30"
                 >
-                  <span className="text-sm">{source.source}</span>
+                  <span className="min-w-0 text-sm">{source.source}</span>
                   <div className="flex items-center gap-3">
-                    <span className="text-sm text-muted-foreground">
-                      {formatCurrency(source.revenue)}
+                    <span className="text-sm text-muted-foreground tabular-nums">
+                      {formatCurrency(source.revenue)}{bySourceLabels ? ` ${bySourceLabels.revenue}` : ""}
                     </span>
                     <Badge
                       variant="outline"
@@ -190,7 +208,7 @@ export function MarginBreakdownPanel({
                             : "border-red-200 text-red-700"
                       }`}
                     >
-                      {formatPercent(source.margin)}
+                      {formatPercent(source.margin)}{bySourceLabels ? ` ${bySourceLabels.margin}` : ""}
                     </Badge>
                   </div>
                 </div>

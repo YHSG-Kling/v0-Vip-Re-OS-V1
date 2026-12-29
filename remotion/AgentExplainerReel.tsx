@@ -48,6 +48,8 @@ import { QrOutroBadge } from "./components/QrOutroBadge"
 import { AvatarPIP } from "./components/AvatarPIP"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaDisclosureStyle } from "../lib/video/cinema-finish"
+import { AdPlacementChrome } from "./components/AdPlacementChrome"
+import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
 export interface AgentExplainerReelProps {
   /** Short eyebrow above title (e.g. "FIRST-TIME BUYER"). 1-3 words. */
@@ -102,6 +104,9 @@ export interface AgentExplainerReelProps {
   bodyVisualPlan?: BodyVisualPlan | null
   /** The avatar clip is a keyed (transparent webm) presenter — see remotion/components/AvatarPIP.tsx. */
   avatarVideoTransparent?: boolean | null
+  /** WHO is on camera (wave 159 Dec 23 round B, lane MD2 — P1-2): staged by the studio or the Director's render worker. An AI
+   *  presenter's disclosure is printed IN THE FRAME (lib/remotion/composition-geometry.ts presenterDisclosureOf). */
+  presenter?: { mode?: string | null; disclosure?: string | null } | null
 }
 
 const FPS    = 30
@@ -157,7 +162,7 @@ const BulletPanel: React.FC<{
 export const AgentExplainerReel: React.FC<AgentExplainerReelProps> = ({
   eyebrow, title, bullets, ctaLabel, agentName, avatarVideoUrl, agentPhotoUrl, brand,
   captionsCues, captionScript, qrCodeDataUrl, qrCaption, mlsClean, avatarDurationSeconds,
-  bodyVisualPlan, avatarVideoTransparent,
+  bodyVisualPlan, avatarVideoTransparent, presenter,
 }) => {
   const frame   = useCurrentFrame()
   const showEho = brand.showEhoMark ?? true
@@ -257,6 +262,11 @@ export const AgentExplainerReel: React.FC<AgentExplainerReelProps> = ({
           starts at COVER, not frame 0; see CaptionLayer.visibleFromFrame. */}
       <CaptionLayer cues={captionsCues} script={captionScript} accentColor={brand.accentColor}
         visibleFromFrame={COVER} hiddenFromFrame={COVER + BODY} />
+
+      {/* THE PRESENTER'S DISCLOSURE, BURNED IN (lane MD2, P1-2): an AI presenter says what it is in the frame, on every frame
+          before the CTA card (remotion/components/AdPlacementChrome.tsx — the one layer). */}
+      <AdPlacementChrome placement={null} brokerageName={brand.brokerageName} showEhoMark={showEho}
+        accentColor={brand.accentColor} hiddenFromFrame={COVER + BODY} presenterDisclosure={presenterDisclosureOf({ presenter })} />
     </AbsoluteFill>
   )
 }

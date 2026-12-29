@@ -69,28 +69,60 @@ export interface TeamQueryResult {
 }
 
 /**
+ * WAVE 159 (lane 159A0b — the tool-call team-command rows lane 159A3 handed over: team_query :729, voice_followup :733,
+ * start_marketing :734). WHICH contacts the asker may be told about. Given, a spoken name is matched ONLY among the candidates
+ * it admits — BEFORE anything else about the person is read — so a contact outside the asker's reach is never named, never read
+ * about and never acted on, and a name a colleague's client shares resolves to the asker's own. The caller builds it from the
+ * ONE list rule (lib/kernel/voice-delegation.ts speakerReach → lib/auth/agent-work-oversight.ts). Omitted: every contact of the
+ * tenant (the warm-handoff runner, which names a contact it already holds; the simulators).
+ */
+export type ContactAdmit = (candidate: { id: string; agent_id: string | null }) => boolean
+
+/** The ONE spoken-name lookup: the tenant's contacts whose first or last name contains the query, narrowed by `admit`, best
+ *  match first. A refused read is `{ ok: false }` — never "nobody matches". Wider candidate window when narrowed, so the
+ *  asker's own client is not crowded out by the tenant's other matches. */
+export async function findContactByName(
+  supabase: Svc, brokerageId: string, personQuery: string, admit?: ContactAdmit,
+): Promise<{ ok: true; contact: Record<string, any> | null } | { ok: false }> {
+  const needle = personQuery.replace(/[%,()]/g, "")
+  const { data, error } = await supabase.from("contacts")
+    .select("id, agent_id, first_name, last_name, nurture_status, intent_score, engagement_score, equity_estimate, referral_score, last_life_event_detected, updated_at")
+    .eq("brokerage_id", brokerageId)
+    .or(`first_name.ilike.%${needle}%,last_name.ilike.%${needle}%`)
+    .limit(admit ? 200 : 25)
+  if (error) return { ok: false }
+  const rows = ((data ?? []) as Array<{ id: string; agent_id?: string | null; first_name: string | null; last_name: string | null }>)
+    .filter((c) => !admit || admit({ id: c.id, agent_id: c.agent_id ?? null }))
+  return { ok: true, contact: matchContactByName(rows, personQuery) }
+}
+
+/**
  * Ask the whole team about a person. Every fact from a real table; managers with
  * nothing to contribute stay silent. Read-only — reporting, never acting.
+ *
+ * WAVE 159 (lane 159A0b): `admit` narrows the name match to the asker's reach (findContactByName); `recruits: false` leaves out
+ * the talent-pipeline line (a recruit is a prospective teammate — the tenant-wide seat's business, never an agent's).
  */
 export async function runTeamQuery(
   brokerageId: string,
   personQuery: string,
-  opts: { now?: Date } = {},
+  opts: { now?: Date; admit?: ContactAdmit; recruits?: boolean } = {},
   client?: Svc,
 ): Promise<TeamQueryResult> {
   const supabase = client ?? createServiceClient()
   const now = opts.now ?? new Date()
 
-  const { data: candidates } = await supabase.from("contacts")
-    .select("id, first_name, last_name, nurture_status, intent_score, engagement_score, equity_estimate, referral_score, last_life_event_detected, updated_at")
-    .eq("brokerage_id", brokerageId)
-    .or(`first_name.ilike.%${personQuery.replace(/[%,()]/g, "")}%,last_name.ilike.%${personQuery.replace(/[%,()]/g, "")}%`)
-    .limit(25)
-  const contact = matchContactByName((candidates ?? []) as any[], personQuery)
+  const found = await findContactByName(supabase, brokerageId, personQuery, opts.admit)
+  if (!found.ok) {
+    return { found: false, contactId: null, contactName: null, spoken: "I couldn't search the contacts just now — try again in a moment.", contributions: [] }
+  }
+  const contact = found.contact
   if (!contact) {
     return {
       found: false, contactId: null, contactName: null,
-      spoken: `I checked with the whole team — nobody has a contact matching "${personQuery}". Want me to spell-check that or search leads instead?`,
+      spoken: opts.admit
+        ? `I checked with the whole team — none of the contacts you work with matches "${personQuery}". Want me to spell-check that or search leads instead?`
+        : `I checked with the whole team — nobody has a contact matching "${personQuery}". Want me to spell-check that or search leads instead?`,
       contributions: [],
     }
   }
@@ -110,8 +142,10 @@ export async function runTeamQuery(
     supabase.from("ai_isa_calls").select("appointment_set, created_at").eq("contact_id", contact.id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
     supabase.from("marketing_campaign_touchpoints").select("channel, sent_at").eq("contact_id", contact.id).order("sent_at", { ascending: false }).limit(5),
     supabase.from("sequence_enrollments").select("status, current_step, campaign_sequences(name)").eq("contact_id", contact.id).eq("status", "active").limit(3),
-    supabase.from("recruits").select("id").eq("brokerage_id", brokerageId)
-      .or(`first_name.ilike.%${personQuery.replace(/[%,()]/g, "")}%,last_name.ilike.%${personQuery.replace(/[%,()]/g, "")}%`).limit(1).maybeSingle(),
+    opts.recruits === false
+      ? Promise.resolve({ data: null })
+      : supabase.from("recruits").select("id").eq("brokerage_id", brokerageId)
+        .or(`first_name.ilike.%${personQuery.replace(/[%,()]/g, "")}%,last_name.ilike.%${personQuery.replace(/[%,()]/g, "")}%`).limit(1).maybeSingle(),
   ])
 
   // AI ISA — propensity + last dial.

@@ -310,7 +310,7 @@ as a fifth provider without removing a survivor, would we pay twice for this fac
 
 **Shared mechanisms** (cited once here, then by name in the table):
 
-- **The router.** `CONTACT_PROVIDER_ROUTES` (`lib/ai-isa/property-lookup-rail.ts:334`) and `routeCapability` (`:473`) walk
+- **The router.** `CONTACT_PROVIDER_ROUTES` (`lib/ai-isa/property-lookup-rail.ts:341`) and `routeCapability` (`:473`) walk
   cheapest-first, except the owner-ordered home value (`OWNER_ORDERED_CAPABILITIES`, `:451`).
 - **The dedup rule.** `lib/enrichment/provider-dedup.ts` (owner, wave 144): canonical record → field completeness → verified prior
   data → freshness → required gap → cheaper provider → cost gate → append, with no silent overwrite.
@@ -323,7 +323,7 @@ as a fifth provider without removing a survivor, would we pay twice for this fac
 
 | # | Fact | Survivor (one verified source) | Fallback / gap-fill | Freshness | Booked unit | DealMachine | Dup? |
 |---|---|---|---|---|---|---|---|
-| F1 | Structure: beds, baths, sqft, year built, lot, type | Lookup rail rungs `PROPERTY_LOOKUP_RUNG_ORDER` (`property-lookup-rail.ts:1008`): cache → tenant IDX → RentCast record → public records → BatchData | Versium gap-only (year built, dwelling type, purchase date) on the `property_facts` route (`:369`) | RentCast record cached 30 d; assessor facts change yearly | RentCast $0.074 / request | Yes (property refreshed daily) | **Yes** |
+| F1 | Structure: beds, baths, sqft, year built, lot, type | Lookup rail rungs `PROPERTY_LOOKUP_RUNG_ORDER` (`property-lookup-rail.ts:1081`): cache → tenant IDX → RentCast record → public records → BatchData | Versium gap-only (year built, dwelling type, purchase date) on the `property_facts` route (`:369`) | RentCast record cached 30 d; assessor facts change yearly | RentCast $0.074 / request | Yes (property refreshed daily) | **Yes** |
 | F2 | Tax bill, assessed value, HOA (public calculators) | RentCast property record, purpose `public_facts`. Never BatchData (rail header) | Public records | 30 d cache | RentCast $0.074 | Yes (annual tax, HOA) | **Yes** |
 | F3 | Home value (AVM point + range) | RentCast, **owner-ordered**: `requestPropertyValuation` (`lib/avm/provider-chain.ts:301`) | BatchData only after a named RentCast miss | AVM cached 14 d | RentCast $0.074 | `estimated_value` (no range documented) | **Yes**, and it would contradict the owner's order |
 | F4 | Comparable sales | RentCast `getRentcastComps` (`lib/property/rentcast.ts:1276`) | — | 14 d | RentCast $0.074 | `POST /v1/comps` | **Yes** |
@@ -331,17 +331,17 @@ as a fifth provider without removing a survivor, would we pay twice for this fac
 | F6 | Last sale, sale history | RentCast property detail (`getRentcastPropertyDetail`, `lib/property/rentcast.ts:859`) | BatchData record | 30 d | RentCast $0.074 | Yes (`last_sale_date`, `last_sale_amount`) | **Yes** |
 | F7 | Owner name, owner mailing address | RentCast property detail ("features, sale history, owner"); BatchData property search for the skip-trace key | — | 30 d | as F6 | Yes (owner name, mailing address) | **Yes** |
 | F8 | Mortgage, liens, equity | BatchData (equity, lien and tax-default signals in `BATCHDATA_SELLER_SIGNAL_SOURCES`, `lib/external/batchdata-seller-signals.ts:358`) | — | BatchData cadence UNKNOWN | BatchData list record | Yes (four mortgage slots, liens, equity) | **Yes** |
-| F9 | Distress / potential-seller signals | BatchData quickLists, the `motivated_seller_list` route (`property-lookup-rail.ts:373`) | — | polled | BatchData property-search record | Yes, but narrower (no suppression, no dated transitions) | **Yes** |
+| F9 | Distress / potential-seller signals | BatchData quickLists, the `motivated_seller_list` route (`property-lookup-rail.ts:397`) | — | polled | BatchData property-search record | Yes, but narrower (no suppression, no dated transitions) | **Yes** |
 | F10 | Property-change push (listing transitions, active-listing suppression) | BatchData smart-search webhook (`app/api/webhooks/batchdata-smart-search/route.ts`) | poll-and-diff | push, once provisioned | contract | **None.** DealMachine webhooks are CRM events | No; DealMachine cannot replace it |
 | F11 | Active listing status | The tenant's IDX / MLS (canonical). RentCast listing data is labelled property data, not a verified active listing (ruling 8) | RentCast listings, never cached | live | — | MLS status (12-month window) | No (neither is canonical; the MLS is) |
 | F12 | Mailing-address deliverability (CASS) | Lob US verification, `verifyUsAddress` (`lib/providers/lob/client.ts:96`), plus the send-time gate | — | per send | Lob AV (see `PROVIDER-COST-REPORT.md` D4) | `POST /v1/addresses/validate` | **Yes** |
-| F13 | Map / route display | `map_render`: Mapbox → Google (`property-lookup-rail.ts:394`) | Google Maps | per render | Mapbox static image | lat / long only | No |
+| F13 | Map / route display | `map_render`: Mapbox → Google (`property-lookup-rail.ts:418`) | Google Maps | per render | Mapbox static image | lat / long only | No |
 
 ### 9.2 Person facts
 
 | # | Fact | Survivor (one verified source) | Fallback / gap-fill | Freshness | Booked unit | DealMachine | Dup? |
 |---|---|---|---|---|---|---|---|
-| F14 | Phone / email for an owner or person | `owner_contact` (`property-lookup-rail.ts:335`): Versium → BatchData → PeopleData, first match wins; gap-only (`contactPointsToBuy`) | the next provider on a miss | Versium unpublished; PDL monthly | $0.05 / $0.07 / $0.25 per match | Yes: `phones[]`, `emails[]`, monthly refresh, $0.0060–$0.0099 per person credit | **Yes**. This is the only fact where DealMachine is measurably cheaper, and the license blocks it |
+| F14 | Phone / email for an owner or person | `owner_contact` (`property-lookup-rail.ts:342`): Versium → BatchData → PeopleData, first match wins; gap-only (`contactPointsToBuy`) | the next provider on a miss | Versium unpublished; PDL monthly | $0.05 / $0.07 / $0.25 per match | Yes: `phones[]`, `emails[]`, monthly refresh, $0.0060–$0.0099 per person credit | **Yes**. This is the only fact where DealMachine is measurably cheaper, and the license blocks it |
 | F15 | Reverse lookup (phone / email → who) | `reverse_contact` (`:346`): Versium → BatchData → PeopleData | as F14 | as F14 | as F14 | Enrich by phone / email | **Yes** |
 | F16 | Phone line type / carrier | BatchData skip-trace inline flags; Twilio Lookups `lookupPhone` (`lib/providers/messaging/index.ts:265`) | — | per lookup | — | type, carrier | **Yes** |
 | F17 | DNC / TCPA-litigator status | `dnc_tcpa` (`:354`), enforced by `enforceTCPACompliance` (`lib/communication/tcpa-gate.ts:132`) with a freshness check | — | per check | BatchData MCP call | A monthly-snapshot flag ("not a live registry check") and `POST /v1/phones/dnc`; litigators excluded | **Yes**, and weaker. The gate stays the authority |
@@ -363,7 +363,7 @@ as a fifth provider without removing a survivor, would we pay twice for this fac
 
 | # | Fact | Survivor (one verified source) | Fallback | Booked unit | DealMachine | AMcards | Dup? |
 |---|---|---|---|---|---|---|---|
-| F31 | Printed postcard / letter / self-mailer | Lob through `dispatchDirectMail` (`lib/providers/dispatch.ts:991`) | — | `DIRECT_MAIL_PIECE_COST_USD` (`lib/vendor-governance/cost-normalizer.ts:63`) | 4×6 postcards $0.70–$0.75 plus a seat | not its product | **Yes** (DealMachine), with no saving |
+| F31 | Printed postcard / letter / self-mailer | Lob through `dispatchDirectMail` (`lib/providers/dispatch.ts:1005`) | — | `DIRECT_MAIL_PIECE_COST_USD` (`lib/vendor-governance/cost-normalizer.ts:63`) | 4×6 postcards $0.70–$0.75 plus a seat | not its product | **Yes** (DealMachine), with no saving |
 | F32 | Folded greeting card in an envelope (handwriting style, signature) | **None.** The Lob notecard postcard stands in (`app/actions/reputation-kernel.ts:287`) | Lob notecard postcard | postcard $0.78 | None | Yes ($1.57 + postage as a member). Terms and value WAITING_EXTERNAL | No. This is the one gap a second mail provider would fill |
 
 **Counts.** These are derived from the "Dup?" column, whose cells all lead with one of five tokens: **Yes** / Partly / Free
@@ -524,7 +524,7 @@ u is also **unconfirmed** (it needs the measured test, §10.8).
 | Contact (phone + email) | **Tracerfy** Normal Trace, bulk, $0.02 a hit (the Growth plan's $700 flat is cheaper above 35,000 hits) | $400 | $600 | $700 | one hit returns phones and emails; misses free |
 | Contact | Tracerfy instant lookup, 5 credits ($0.10) | $2,000 | $3,000 | $4,000 | real-time path only; **not** the batch path |
 | Contact | DataZapp email + phone, separate matches, $0.025 – $0.03 each | $1,000 – $1,200 | $1,500 – $1,800 | $2,000 – $2,400 | assumes email and phone each hit at h; prepay "as low as $0.02" would lower this; $1,000 prepaid floor |
-| Contact | Versium Contact Append, 1 credit a matched output (email 1, phone 1), $0.02 – $0.05 | $800 – $2,000 | $1,200 – $3,000 | $1,600 – $4,000 | today's first rung (`property-lookup-rail.ts:344`) |
+| Contact | Versium Contact Append, 1 credit a matched output (email 1, phone 1), $0.02 – $0.05 | $800 – $2,000 | $1,200 – $3,000 | $1,600 – $4,000 | today's first rung (`property-lookup-rail.ts:363`) |
 | Contact | BatchData skip trace plan, $2,000 / mo flat (100,000; annual) | $2,000 | $2,000 | $2,000 | today's second rung (`:345`); flat whatever h is |
 | Contact | PeopleData at $0.28 (Pro entry) | $5,600 | $8,400 | $11,200 | person profile; tiers unconfirmed today |
 | Contact | DealMachine Scale $599 / 100k credits (property + person) | $599 | $599 | $599 | **license-blocked** (§3.4); shown for completeness |

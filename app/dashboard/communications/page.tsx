@@ -7,14 +7,20 @@ import { getConversations, prioritizeInbox } from "@/app/actions/ai-communicatio
 // for the OS header strip (session-tenanted inside the action).
 import { getCommunicationStats } from "@/app/actions/communications"
 import { CommunicationsOSClient } from "./communications-os-client"
+import { pluralize } from "@/lib/utils"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 
 export const metadata = {
-  title: "Communications OS",
+  title: "All communications",
   description: "Unified communications command center — inbox, outreach, AI-assisted messaging across all channels including social media",
 }
 
 // Supported social platforms for DM tracking
+/** A person's name in words — "Unnamed contact" when neither part is recorded (it printed "Unknown" / "undefined undefined"). */
+function personName(p: { first_name?: string | null; last_name?: string | null }): string {
+  return [p.first_name, p.last_name].map((s) => String(s ?? "").trim()).filter(Boolean).join(" ") || "Unnamed contact"
+}
+
 const SOCIAL_PLATFORMS = [
   { platform: "facebook", label: "Facebook" },
   { platform: "instagram", label: "Instagram" },
@@ -88,24 +94,31 @@ export default async function CommunicationsOSPage() {
       .eq("brokerage_id", brokerageId)
       .eq("is_active", true)
       .order("name"),
-    // Active sequence enrollments
-    service
-      .from("sequence_enrollments")
-      .select(`
+    // Active sequence enrollments — TENANT-SCOPED (wave 159 QZ, lane R5). This read ran on the SERVICE client with no
+    // brokerage predicate, so the panel listed the 20 newest active enrollments of EVERY tenant, contact names included.
+    // An agent sees the enrollments of their own contacts only (contacts.agent_id — agents see contacts, CLAUDE.md §5);
+    // the one contacts FK on sequence_enrollments makes the inner embed unambiguous (no PGRST201).
+    (() => {
+      const agentOnly = role === "agent"
+      let q = service
+        .from("sequence_enrollments")
+        .select(`
         id,
         status,
         current_step,
         enrolled_at,
         sequence_id,
         contact_id,
-        contacts(first_name, last_name),
+        ${agentOnly ? "contacts!inner" : "contacts"}(first_name, last_name, agent_id),
         campaign_sequences(name, id, 
           campaign_sequence_steps(count)
         )
       `)
-      .eq("status", "active")
-      .order("enrolled_at", { ascending: false })
-      .limit(20),
+        .eq("brokerage_id", brokerageId)
+        .eq("status", "active")
+      if (agentOnly) q = q.eq("contacts.agent_id", agentId)
+      return q.order("enrolled_at", { ascending: false }).limit(20)
+    })(),
     // Unread count by channel (traditional channels)
     service
       .from("conversations")
@@ -126,8 +139,16 @@ export default async function CommunicationsOSPage() {
       .in("type", ["facebook", "instagram", "linkedin", "twitter", "tiktok", "youtube", "pinterest", "google_business", "social_dm"])
       .gt("unread_count", 0),
     // 30-day outbound message volume (session-tenanted inside the action)
-    getCommunicationStats({ startDate: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString() }),
+    // An agent's numbers are their own messages (messages.agent_id → agents.id); a lead or admin sees the brokerage's.
+    getCommunicationStats({
+      startDate: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
+      ...(role === "agent" ? { agentId } : {}),
+    }),
   ])
+
+  // The 30-day messages ledger read (null when refused — rendered as unavailable, never as zeros).
+  const commStats =
+    commStatsResult.success && "stats" in commStatsResult && commStatsResult.stats ? commStatsResult.stats : null
 
   // Process conversations
   const conversations = conversationsResult.success
@@ -140,8 +161,9 @@ export default async function CommunicationsOSPage() {
     : []
 
   const inboxSummary = prioritizedResult.success
-    ? (prioritizedResult as any).summary ?? { total: 0, critical: 0, highPriority: 0, requiresAction: 0 }
-    : { total: 0, critical: 0, highPriority: 0, requiresAction: 0 }
+    ? (prioritizedResult as any).summary ?? { total: 0, critical: 0, highPriority: 0, requiresAction: 0, analyzed: 0 }
+    : { total: 0, critical: 0, highPriority: 0, requiresAction: 0, analyzed: 0 }
+  if (!prioritizedResult.success) console.error("[communications] awaiting-reply queue read failed:", (prioritizedResult as any).error)
 
   // Process templates
   const templates = (templatesRes.data ?? []).map((t: any) => ({
@@ -152,10 +174,11 @@ export default async function CommunicationsOSPage() {
     channel: t.template_type ?? "all",
   }))
 
-  // Process sequence enrollments
+  // Process sequence enrollments (a refused read is logged and said in the panel, never shown as "nobody enrolled")
+  if (sequenceEnrollmentsRes.error) console.error("[communications] sequence enrollments read failed:", sequenceEnrollmentsRes.error.message)
   const sequenceEnrollments = (sequenceEnrollmentsRes.data ?? []).map((e: any) => ({
     id: e.id,
-    contactName: e.contacts ? `${e.contacts.first_name} ${e.contacts.last_name}` : "Unknown",
+    contactName: e.contacts ? personName(e.contacts) : "Unnamed contact",
     contactId: e.contact_id,
     sequenceName: e.campaign_sequences?.name ?? "Unknown Sequence",
     sequenceId: e.sequence_id,
@@ -200,20 +223,28 @@ export default async function CommunicationsOSPage() {
 
   const totalSocialUnread = socialChannels.reduce((sum, c) => sum + c.unread, 0)
 
-  // Build pressure items from prioritized messages
-  const pressureItems = prioritizedMessages.slice(0, 20).map((msg: any) => ({
+  // Build pressure items from the AWAITING-REPLY queue (one row per thread whose last word is the contact's —
+  // app/actions/ai-communication-hub.ts prioritizeInbox → lib/intelligence/conversation-insights.ts threadsAwaitingReply).
+  // Wave 159 round QZ (lane SF): the wait is measured from `waiting_since` (the first unanswered message), the ONE age the
+  // list and the "Awaiting your reply" tile both print; the preview is messages.BODY (it read `content`, a column messages
+  // does not have, so every preview was blank); and an urgency or tone the model never produced is null — "Not analyzed" —
+  // never the "medium" a failed analysis used to default to.
+  const hoursSince = (iso: string | null | undefined) =>
+    iso ? Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / (1000 * 60 * 60))) : 0
+  const urgencyOf = (msg: any) =>
+    !msg.analysis ? null :
+    msg.analysis.urgency === "critical" ? "critical" as const :
+    msg.priority <= 2 ? "high" as const :
+    msg.priority <= 3 ? "medium" as const : "low" as const
+  const pressureItems = prioritizedMessages.map((msg: any) => ({
     id: msg.id,
-    contactName: msg.contacts ? `${msg.contacts.first_name} ${msg.contacts.last_name}` : "Unknown",
+    contactName: msg.contacts ? personName(msg.contacts) : "Unnamed contact",
     channel: msg.type as "email" | "sms" | "voicemail" | "facebook" | "instagram" | "linkedin" | "twitter",
     subject: msg.subject,
-    preview: msg.content?.slice(0, 100) ?? "",
-    waitingHours: msg.created_at
-      ? Math.round((Date.now() - new Date(msg.created_at).getTime()) / (1000 * 60 * 60))
-      : 0,
-    urgency: msg.analysis?.urgency === "critical" ? "critical" as const :
-             msg.priority <= 2 ? "high" as const :
-             msg.priority <= 3 ? "medium" as const : "low" as const,
-    sentiment: msg.analysis?.sentiment,
+    preview: String(msg.body ?? "").slice(0, 140),
+    waitingHours: hoursSince(msg.waiting_since ?? msg.created_at),
+    urgency: urgencyOf(msg),
+    sentiment: msg.analysis?.sentiment ?? null,
     contactId: msg.contact_id,
     conversationId: msg.conversation_id,
     // contacts.lead_temperature — already on the row via prioritizeInbox's
@@ -223,19 +254,50 @@ export default async function CommunicationsOSPage() {
     leadTemperature: msg.contacts?.lead_temperature as "hot" | "warm" | "cold" | undefined,
   }))
 
-  // Build sentiment items
-  const sentimentItems = prioritizedMessages.slice(0, 15).map((msg: any) => ({
-    id: msg.id,
-    contactName: msg.contacts ? `${msg.contacts.first_name} ${msg.contacts.last_name}` : "Unknown",
-    contactId: msg.contact_id,
-    sentiment: (msg.analysis?.sentiment ?? "neutral") as any,
-    urgency: msg.analysis?.urgency === "critical" ? "critical" as const :
-             msg.priority <= 2 ? "high" as const :
-             msg.priority <= 3 ? "medium" as const : "low" as const,
-    trend: "stable" as const,
-    lastMessage: msg.content?.slice(0, 100) ?? "",
-    requiresAction: msg.analysis?.requiresImmediateAction ?? false,
-  }))
+  // Build sentiment items — ONE row per contact (a contact with an SMS and an email thread waiting was listed twice), the
+  // tone the model read or null ("Not analyzed"; it defaulted to "neutral" and drew a half-full bar for a message nobody
+  // read), and the message itself so the row says what the tone is about.
+  const seenContacts = new Set<string>()
+  const sentimentItems = prioritizedMessages
+    .filter((msg: any) => {
+      const key = msg.contact_id ?? msg.id
+      if (seenContacts.has(key)) return false
+      seenContacts.add(key)
+      return true
+    })
+    .slice(0, 15)
+    .map((msg: any) => ({
+      id: msg.id,
+      contactName: msg.contacts ? personName(msg.contacts) : "Unnamed contact",
+      contactId: msg.contact_id,
+      sentiment: (msg.analysis?.sentiment ?? null) as any,
+      urgency: urgencyOf(msg),
+      trend: "stable" as const,
+      lastMessage: String(msg.body ?? "").slice(0, 140),
+      requiresAction: msg.analysis?.requiresImmediateAction ?? false,
+    }))
+
+  // EMPTY STATES THAT NAME THE CAUSE (wave 159 QZ, lane R5). "All caught up!" / "No sentiment data available yet" were said
+  // identically to an agent with a busy inbox and to a tenant with no mailbox connected — three blank cards, no next step.
+  // The cause is read from what this page loaded: no messages at all in 30 days → connect an inbox; messages but none
+  // waiting → genuinely caught up; a refused read → said as one.
+  const messagesInWindow = commStats ? commStats.total : null
+  const connectInbox = { label: "Connect inbox", href: "/settings/connections" }
+  const emptyStates = {
+    pressure:
+      messagesInWindow === null
+        ? { line: "Your messages could not be read just now, so nothing waiting is shown — refresh in a moment.", action: { label: "Open inbox", href: "/dashboard/communications/inbox" } }
+        : messagesInWindow === 0
+          ? { line: "No messages in the last 30 days. Connect your mailbox or phone number to see replies here.", action: connectInbox }
+          : { line: `No message is waiting on your reply (${pluralize(messagesInWindow, "message")} in the last 30 days).`, action: { label: "Open inbox", href: "/dashboard/communications/inbox" } },
+    sentiment:
+      messagesInWindow === 0
+        ? { line: "Tone is read from incoming messages. None arrived in the last 30 days — connect an inbox to start.", action: connectInbox }
+        : { line: "No incoming message needs a tone check right now." },
+    sequences: sequenceEnrollmentsRes.error
+      ? { line: "Sequence enrollments could not be read just now — this is not an empty list.", action: { label: "Open sequences", href: "/dashboard/campaigns/sequences" } }
+      : { line: "No contact is in an active sequence. Enroll a contact in a sequence to see each step here.", action: { label: "Browse sequences", href: "/dashboard/campaigns/sequences" } },
+  }
 
   return (
     <CommunicationsOSClient
@@ -252,11 +314,20 @@ export default async function CommunicationsOSPage() {
         totalUnread,
         emailUnread,
         smsUnread,
-        voicemailCount: 0,
-        urgentCount: inboxSummary.critical,
-        avgResponseTime: 45,
-        responseTimeTrend: "stable" as const,
-        oldestUnreadHours: pressureItems[0]?.waitingHours ?? 0,
+        // Voicemail is not a channel this inbox reads yet: "—", never a reassuring 0.
+        voicemailCount: null,
+        // null when no awaiting message was read for urgency — the strip then claims nothing, never "0 urgent".
+        urgentCount: inboxSummary.analyzed > 0 ? inboxSummary.critical : null,
+        // Computed from the messages ledger by THE ONE reply-gap rule (lib/intelligence/conversation-insights.ts averageReplyMinutes) — it was the
+        // constant 45, shown identically to a busy agent and to a tenant with no messages at all. null = none measured.
+        avgResponseTime: commStats?.avgResponseMinutes ?? null,
+        // No earlier window is read, so there is no trend to show.
+        responseTimeTrend: null,
+        // THE AWAITING-REPLY TILE reads the SAME list the Response Pressure panel draws — its count and its oldest wait —
+        // so the tile and the list cannot disagree (it printed the wait of the FIRST row after an urgency sort as "Oldest").
+        awaitingReply: prioritizedResult.success
+          ? { count: pressureItems.length, oldestHours: pressureItems.length ? Math.max(...pressureItems.map((p: { waitingHours: number }) => p.waitingHours)) : null }
+          : null,
         // Social media stats
         socialChannels,
         totalSocialUnread,
@@ -267,15 +338,16 @@ export default async function CommunicationsOSPage() {
         accountName: a.account_name,
       }))}
       outboundStats={
-        commStatsResult.success && "stats" in commStatsResult && commStatsResult.stats
+        commStats
           ? {
-              total: commStatsResult.stats.total,
-              sms: commStatsResult.stats.sms,
-              email: commStatsResult.stats.email,
-              call: commStatsResult.stats.call,
+              total: commStats.total,
+              sms: commStats.sms,
+              email: commStats.email,
+              call: commStats.call,
             }
           : null
       }
+      emptyStates={emptyStates}
     />
   )
 }

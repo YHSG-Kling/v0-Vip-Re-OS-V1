@@ -3,17 +3,21 @@
  * scripts/agent-deactivation-simulator.ts   (npm run test:agent-deactivation)
  * ─────────────────────────────────────────────────────────────────────────────
  * AGENT OFF-BOARDING — a deactivated agent's book is never orphaned. Proves the
- * ownership split + reassign/archive engine end-to-end.
+ * ownership split + the reassign / hold engine end-to-end. Owner, 2026-12-22 ("Agent keeps
+ * them"): the agent's own book is HELD for them (the archive write), never handed to the
+ * successor, whatever the retired disposition says; their sphere partners are held too
+ * (scripts/wave159-fx-a-guard.ts drives that rule on the in-memory client, live key or not).
  *
  * Layer 1 (pure): classifyContactOwnership — agent_book only when the agent personally
  *   sourced it (source_agent_id matches agents.id OR users.id); everything else is the
- *   conservative system_acquired (so archiving requires positive proof of ownership).
+ *   conservative system_acquired (so holding a contact for the agent requires positive proof of
+ *   ownership); classifyPartnerCustody — only partner_type 'sphere' (m1591) is the agent's sphere; the agreement never decides.
  *
  * Layer 2 (live, gated by SUPABASE_SERVICE_ROLE_KEY): seed a target agent + a successor +
  *   a system-acquired contact, an agent-book contact, an agent-book contact WITH an
- *   in-flight deal, and a lead → plan → execute(disposition=archive):
+ *   in-flight deal, and a lead → plan → execute (the retired disposition passed as 'archive'):
  *     · system-acquired contact  → REASSIGNED to the successor (brokerage asset)
- *     · agent-book (no deal)      → ARCHIVED (status=archived, automation off)
+ *     · agent-book (no deal)      → HELD for the agent (status=archived, automation off)
  *     · agent-book (in-flight deal) → FORCE-REASSIGNED (never archived mid-deal)
  *     · lead                       → REASSIGNED to the successor
  *     · agent                      → is_active=false
@@ -21,7 +25,10 @@
  *     · recruiting_manager → deal_coordinator:agent_book_reassigned published
  *   idempotent rerun; reverse-delete every seeded row; cleanup count == 0.
  */
-import { classifyContactOwnership } from "../lib/agents/agent-deactivation"
+import { classifyContactOwnership, classifyPartnerCustody, isHeldForDepartedAgent, AGENT_CUSTODY_HOLD_NOTE } from "../lib/agents/agent-deactivation"
+import * as contactTypes from "../lib/contact-types"
+/** Lane FX-B's SPHERE_PARTNER_TYPE once it is on this tree, else the owner's ruling ('sphere', m1591). */
+const SPHERE_TYPE = String((contactTypes as Record<string, unknown>).SPHERE_PARTNER_TYPE ?? "sphere")
 
 let passed = 0, failed = 0
 const failures: string[] = []
@@ -32,7 +39,7 @@ function report() {
   console.log("\n──────────────────────────────────────────────────")
   console.log(` RESULT: ${passed} passed, ${failed} failed`)
   if (failed > 0) { console.log(" ✗ Failures:"); for (const f of failures) console.log(`   - ${f}`); process.exit(1) }
-  console.log(" AGENT_DEACTIVATION_PASS — no orphaned book; system reassigned, contract book archived, in-flight deals never dropped")
+  console.log(" AGENT_DEACTIVATION_PASS — no orphaned book; system reassigned, the agent's own book held for them (owner 2026-12-22), in-flight deals never dropped")
 }
 
 function pureLayer() {
@@ -43,12 +50,20 @@ function pureLayer() {
   check("source_agent_id null → system_acquired (conservative default)", classifyContactOwnership({ source_agent_id: null }, agent) === "system_acquired")
   check("source_agent_id a DIFFERENT agent → system_acquired", classifyContactOwnership({ source_agent_id: "agent-99" }, agent) === "system_acquired")
   check("agent with null userId still matches on agentId", classifyContactOwnership({ source_agent_id: "agent-1" }, { agentId: "agent-1", userId: null }) === "agent_book")
+  // Wave 159 FX-A (owner, 2026-12-22, "Agent keeps them"): partners split by custody — partner_type 'sphere' (m1591) is the
+  // agent's; the agreement never decides ('informal' is offered to professional partners too).
+  check("partner_type 'sphere' → sphere_partner (agent custody)", classifyPartnerCustody({ partner_type: SPHERE_TYPE }) === "sphere_partner")
+  check("a professional partner type → professional_partner (the brokerage's bench) — an 'informal' agreement does not change that",
+    ["mortgage_broker", "title_company", "home_inspector", "real_estate_agent"].every((t) => classifyPartnerCustody({ partner_type: t }) === "professional_partner" && classifyPartnerCustody({ partner_type: t, agreement_type: "informal" } as { partner_type: string }) === "professional_partner"))
+  check("partner with NO type → professional_partner (conservative: agent custody needs positive proof)", classifyPartnerCustody({ partner_type: null }) === "professional_partner")
+  check("a held partner is recognised by the hold note on an inactive row; an active row or another note is not",
+    isHeldForDepartedAgent({ active: false, notes: `2026-12-22: ${AGENT_CUSTODY_HOLD_NOTE}` }) && !isHeldForDepartedAgent({ active: true, notes: AGENT_CUSTODY_HOLD_NOTE }) && !isHeldForDepartedAgent({ active: false, notes: "bought or sold with us" }))
 }
 
 async function liveLayer() {
   const hasCreds = !!process.env.SUPABASE_SERVICE_ROLE_KEY && !!(process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL)
   if (!hasCreds) { console.log("\n[Layer 2 · live] ⏭  Skipped — SUPABASE_SERVICE_ROLE_KEY not set (pure layer ran)."); return }
-  console.log("\n[Layer 2 · live — reassign / archive engine]")
+  console.log("\n[Layer 2 · live — reassign / hold engine]")
   const { createServiceClient } = await import("../lib/supabase/service")
   const { planAgentDeactivation, executeAgentDeactivation } = await import("../lib/agents/agent-deactivation")
   const { consumeManagerSignals } = await import("../lib/kernel/manager-signals")
@@ -235,7 +250,7 @@ async function liveLayer() {
 
 async function main() {
   console.log("══════════════════════════════════════════════════")
-  console.log(" Agent deactivation (reassign / archive) simulator")
+  console.log(" Agent deactivation (brokerage book reassigned / agent book held) simulator")
   console.log("══════════════════════════════════════════════════")
   pureLayer()
   await liveLayer()

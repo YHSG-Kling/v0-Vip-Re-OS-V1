@@ -35,7 +35,10 @@ export async function GET(request: NextRequest) {
 
   try {
     const svc = createServiceClient()
-    const summary = await runProspectFollowupSweep(svc)
+    // 159I: WHO ASKED — this registered platform automation, and only because verifyCronAuth (above) verified the cron secret.
+    // dispatchPlatformEmail refuses a send without it (lib/platform/platform-marketing-loop.ts PLATFORM_SEND_AUTOMATIONS).
+    const { PLATFORM_FOLLOWUP_AUTOMATION_KEY } = await import("@/lib/platform/platform-marketing-loop")
+    const summary = await runProspectFollowupSweep(svc, { initiator: { kind: "platform_automation", key: PLATFORM_FOLLOWUP_AUTOMATION_KEY, verifiedBy: "cron_secret" } })
     await recordCronSuccessAction({
       context_id: contextId,
       records_processed: summary.introsSent + summary.nudgesSent,

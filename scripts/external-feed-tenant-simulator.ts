@@ -241,23 +241,29 @@ console.log("\n═══ 2. app/api/webhooks/inbound-suppression/route.ts (rulin
 }
 
 // ═══ 3. RULING 3 — the public listing landing page ════════════════════════
-console.log("\n═══ 3. app/actions/listing-landing.ts + app/listing/[slug]/page.tsx (ruling 3) ═══")
+console.log("\n═══ 3. app/actions/listing-landing.ts + app/listings/[listingId]/page.tsx (ruling 3) ═══")
 {
   const ACTION = "app/actions/listing-landing.ts"
-  const PAGE = "app/listing/[slug]/page.tsx"
+  const PAGE = "app/listings/[listingId]/page.tsx"
   const asrc = code(ACTION)
   const psrc = code(PAGE)
   check("both files were read", asrc.length > 500 && psrc.length > 500,
     "an empty read makes every assertion below vacuously true")
 
   checkWithMutation(
-    "the brokerage id is a REQUIRED parameter — not optional, not defaulted",
+    "the brokerage id is NOT a parameter — no caller can name (or omit) the tenant",
     asrc,
-    (s) => /getSimilarListings\(listingId: string, zip: string, brokerageId: string\)/.test(s) &&
-           !/getSimilarListings\([^)]*brokerageId\?/.test(s) &&
-           !/getSimilarListings\([^)]*brokerageId: string = /.test(s),
-    ["brokerageId: string)", "brokerageId?: string)"],
+    (s) => /getSimilarListings\(listingId: string\)/.test(s) && !/getSimilarListings\([^)]*brokerageId/.test(s),
+    ["getSimilarListings(listingId: string)", "getSimilarListings(listingId: string, brokerageId?: string)"],
     "an optional tenant parameter whose callers never pass it is indistinguishable from no tenancy at all — which is exactly how this shipped",
+  )
+
+  checkWithMutation(
+    "the tenant is the SUBJECT listing's own row, and a listing with none yields nothing (fail closed)",
+    asrc,
+    (s) => /\.select\("brokerage_id, zip"\)\.eq\("id", listingId\)/.test(s) && /!subject\?\.brokerage_id \|\| !subject\.zip\) return \[\]/.test(s),
+    ["!subject?.brokerage_id || ", ""],
+    "listings.brokerage_id is nullable; the falsy path must yield nothing rather than reaching the query with a blank tenant",
   )
 
   checkWithMutation(
@@ -270,31 +276,15 @@ console.log("\n═══ 3. app/actions/listing-landing.ts + app/listing/[slug]/
   )
 
   checkWithMutation(
-    "the DTO surfaces the listing's tenant so the caller has something to pass",
-    asrc,
-    (s) => /brokerage_id: string \| null/.test(s) && /brokerage_id: \(listing\.brokerage_id as string \| null\) \?\? null/.test(s),
-    ["brokerage_id: (listing.brokerage_id as string | null) ?? null", "// removed"],
-    "the column was already being READ and then dropped, which is why the page had nothing to pass and the scope never applied",
-  )
-
-  checkWithMutation(
-    "the ONE caller now passes the tenant",
+    "the ONE caller names only the listing",
     psrc,
-    (s) => /getSimilarListings\(listing\.id, listing\.zip, listing\.brokerage_id\)/.test(s),
-    ["getSimilarListings(listing.id, listing.zip, listing.brokerage_id)", "getSimilarListings(listing.id, listing.zip)"],
-    "this is the defect verbatim: the caller that never passed the parameter",
-  )
-
-  checkWithMutation(
-    "an untenanted listing renders NO similar listings — fail closed, never everyone's",
-    psrc,
-    (s) => /listing\.brokerage_id\s*\n?\s*\?\s*getSimilarListings\(/.test(s) && /Promise\.resolve\(\[\]\)/.test(s),
-    ["Promise.resolve([])", "getSimilarListings(listing.id, listing.zip, \"\")"],
-    "listings.brokerage_id is nullable; the falsy path must yield nothing rather than reaching the query with a blank tenant",
+    (s) => /getSimilarListings\(listing\.id\)/.test(s),
+    ["getSimilarListings(listing.id)", "getSimilarListings(\"\")"],
+    "the public page asks for the homes like THIS listing and nothing else",
   )
 
   check("NEGATIVE CONTROL — the other readers in this file were not swept up",
-    /export async function getListingBySlug/.test(asrc) &&
+    /export async function getLandingPageBySlug/.test(asrc) &&
     /export async function getNeighborhoodData/.test(asrc) &&
     /export async function logLandingSession/.test(asrc),
     "a fix that quietly removed neighbouring exports would move the number without doing the work")

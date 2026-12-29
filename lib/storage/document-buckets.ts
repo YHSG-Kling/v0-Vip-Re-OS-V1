@@ -76,7 +76,7 @@ export const PUBLIC_MEDIA_BUCKETS: Readonly<Record<string, string>> = {
   "agent-media":        "Agent headshots, brand imagery and content-studio assets shown on public agent pages.",
   "business-cards":     "Generated business-card images — the entire point is that anyone can open the link.",
   "brokerage-assets":   "Brokerage logos and brand marks composited into public marketing.",
-  "media":              "Voice/MMS audio a telephony carrier fetches UNAUTHENTICATED at delivery time (lib/providers/dispatch.ts).",
+  "media":              "Voice/MMS audio a telephone carrier fetches UNAUTHENTICATED at delivery time (lib/providers/dispatch.ts).",
   "video-assets":       "TTS audio and rendered video the Remotion workers and public players fetch by URL.",
   "twin-avatars":       "The agent's own avatar image; the resulting twin speaks in published marketing video.",
   "twin-voice-samples": "The agent's own voice sample for their twin. UNRESOLVED: a voice print is closer to biometric than to marketing — public is defensible only because the clone it trains speaks publicly anyway. Flagged for the owner rather than silently reclassified.",

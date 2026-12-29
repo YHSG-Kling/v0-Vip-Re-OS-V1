@@ -12,7 +12,8 @@ import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import { AdsDashboardClient } from "./ads-dashboard-client"
 import { IntentAffordance } from "@/app/components/shared/intent-affordance"
-import { getAdConnections } from "@/lib/ads/connection-status"
+import { adConnectionForCampaign, getAdConnections } from "@/lib/ads/connection-status"
+import type { ConnectionTruth } from "@/lib/connections/connection-truth"
 import { listAudienceTemplates } from "@/app/actions/fb-audience-templates"
 import { isVibeConfigured } from "@/lib/providers/vibe"
 import { isOpenaiAdsConfigured } from "@/lib/providers/openai-ads"
@@ -20,7 +21,7 @@ import type { CtvEligibleVideo } from "./ctv-lane"
 import type { ChatgptEligibleListing } from "./chatgpt-lane"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 import { VIDEO_FINISHED_STATUSES } from "@/lib/video/video-pipeline-reaper-policy"
-import { loadAdsWorkspace } from "@/lib/kernel/ads"
+import { loadAdsWorkspace, presentAdsKpis } from "@/lib/kernel/ads"
 
 export const dynamic = "force-dynamic"
 
@@ -145,13 +146,21 @@ export default async function AdsCampaignsPage() {
   // ── Canonical workspace read (kernel) ────────────────────────────────────
   // Entitlement-gated, error-checked, brokerage-scoped. Returns campaigns (with
   // their marketing campaign + creative variations), audiences (with sync runs),
-  // the ad_performance rows newest-first, and a spend/CTR/CPL summary.
+  // ONE ad_performance reading per campaign — its newest, the platform's last 30
+  // days as of that sync (wave 159 round QZ, lane XG: the rows used to be summed)
+  // — and a spend/CTR/CPL summary added across those readings. The summary is
+  // CURRENT as of `now` (wave 159 round QZ, lane YE, OI-P10-7): a campaign whose
+  // newest reading is older than 48 hours is left out of it and listed in
+  // workspace.readingCurrency. This is the page's ONE clock read; the client
+  // never reads its own.
+  const now = new Date()
   const workspaceResult = await loadAdsWorkspace({
     ctx: {
       brokerageId: profile.brokerage_id,
       agentId: user.id,
       userId: user.id,
     },
+    now,
   })
 
   // A refusal is rendered as a refusal. It is not flattened into an empty
@@ -174,6 +183,14 @@ export default async function AdsCampaignsPage() {
   // account_name} over the connectable-platform vocabulary. Two consumers, two
   // shapes — deliberately not collapsed.
   const adConnections = await getAdConnections(profile.brokerage_id)
+  // Wave 159 round QZ (lane SF): the account each campaign RUNS on, through the one lookup the launch precheck reads, so
+  // a live campaign on a disconnected account says its status and results are as of the last sync instead of reading
+  // "Live" beside "Not connected". A platform this card does not judge (streaming TV, ChatGPT) gets no entry.
+  const campaignAccountTruth: Record<string, ConnectionTruth> = {}
+  for (const c of workspace.campaigns) {
+    const conn = adConnectionForCampaign(adConnections, c.platform)
+    if (conn) campaignAccountTruth[c.id] = conn.truth
+  }
 
   // Prebuilt one-click audience templates (static catalog) surfaced as a
   // gallery in the Audiences tab — agents pick a template to pre-fill the
@@ -215,20 +232,22 @@ export default async function AdsCampaignsPage() {
   const openaiAdsConnected = await isOpenaiAdsConfigured(profile.brokerage_id)
 
   return (
-    <>
-    {/* C17 (wave 148D): say or type the ad you want — "create an ad for my new listing". */}
-    <div className="mx-auto w-full max-w-7xl px-4 pt-4">
-      <IntentAffordance screen="ads" title="Tell me the ad you want" />
-    </div>
+    // C17 (wave 148D): say or type the ad you want — "create an ad for my new listing". Rendered by the client UNDER the
+    // page title (wave 159 round QZ, lane R4: the title came third, below this prompt and the ad accounts).
     <AdsDashboardClient
+      assistant={<IntentAffordance screen="ads" title="Tell me the ad you want" />}
       userId={user.id}
       brokerageId={profile.brokerage_id}
       userRole={profile.user_type || "agent"}
       agentName={agentName}
       campaigns={workspace.campaigns}
       performanceData={workspace.performance}
+      performanceReadCut={workspace.performanceReadCut}
+      readingCurrency={workspace.readingCurrency}
+      kpis={presentAdsKpis(workspace.performanceSummary, workspace.performance.length)}
       audiences={workspace.audiences}
       adConnections={adConnections}
+      campaignAccountTruth={campaignAccountTruth}
       audienceTemplates={audienceTemplates}
       vibeConnected={vibeConnected}
       ctvEligibleVideos={(ctvVideos || []) as CtvEligibleVideo[]}
@@ -236,6 +255,5 @@ export default async function AdsCampaignsPage() {
       openaiAdsConnected={openaiAdsConnected}
       organicLift={workspace.organicLift}
     />
-    </>
   )
 }

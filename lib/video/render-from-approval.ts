@@ -112,7 +112,7 @@ async function twinReadiness(svc: any, brokerageId: string, agentId: string, age
     if (!presenter.canRender) return { canRender: false, consentOk: false, reason: "no D-ID actor id or avatar source (Settings → Voice & Avatar)" }
     if (presenter.actorId) return { canRender: true, consentOk: true }
     const { requireConsentForVideoAvatarSource } = await import("@/lib/did/avatar-consent-gate")
-    const consent = await requireConsentForVideoAvatarSource(svc, agentId, presenter.avatarImageUrl)
+    const consent = await requireConsentForVideoAvatarSource(svc, agentId, presenter.avatarImageUrl, { agentsOwnFace: true })
     return consent.ok
       ? { canRender: true, consentOk: true }
       : { canRender: true, consentOk: false, reason: consent.refusal.message }

@@ -223,7 +223,7 @@ export async function arbitrateLifetimeTouch(svc: Svc, a: LifetimeTouchInput, de
     return { verdict: "halt", reason: `no lawful channel: ${why || r.halt.reason}`, waitHours: null, routed: false, source: r.decision.source, record: { ...preRecord, next: { kind: "no_follow_on", reason: "no lawful channel — the AI ISA's consented engagement continues on whatever is lawful" } } }
   }
   const chosen = screened.eligible.find((c) => c.id === r.choice) ?? null
-  const record = fa.resolveNextActionRecord({ event, owner, candidates, gates, refused: screened.refused, chosen, held: chosen ? null : { waitHours: r.decision.waitHours, rationale: r.decision.rationale }, decidedBy, timing, next: plans[chosen?.id ?? "wait"] ?? { kind: "no_follow_on", reason: "unrecognised choice" } })
+  const record = fa.resolveNextActionRecord({ event, owner, candidates, gates, refused: screened.refused, chosen, held: chosen ? null : { waitHours: r.decision.waitHours, rationale: r.decision.rationale }, decidedBy, timing, next: plans[chosen?.id ?? "wait"] ?? { kind: "no_follow_on", reason: "unrecognized choice" } })
   const route = deps.routeToAgent ?? (async (s, x) => fa.routeToAgent(s, x))
   const routeAgent = (title: string) => route(svc, {
     brokerageId: a.brokerageId, contactId: a.contactId, agentId: a.agentId, now: a.now, transactionId: a.transactionId ?? null,

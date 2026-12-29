@@ -13,7 +13,7 @@
 // tenant). A finance admin records it from the executed paper; AI never does.
 
 import { isBrokerageFinanceAdmin } from "@/lib/auth/resolve-user-role"
-import { calendarDay, type AgreementActor } from "./agent-agreements"
+import { calendarDay, assertAgreementAgentReach, type AgreementActor } from "./agent-agreements"
 
 type Db = { from: (t: string) => any }
 
@@ -52,6 +52,10 @@ export async function recordReferralAgreement(
   const { data: ref, error: rErr } = await db.from("referrals").select("*").eq("id", input.referralId).eq("brokerage_id", actor.brokerageId).maybeSingle()
   if (rErr) return { ok: false, error: `referral_read_refused: ${rErr.message}` }
   if (!ref) return { ok: false, error: "referral_not_found" }
+  // WAVE 159 (lane 159A1, Q33): the referral's agent — the receiving agent, else the referring one — inside the seat's reach.
+  const refRow = ref as { agent_id?: string | null; referring_agent_id?: string | null }
+  const reach = await assertAgreementAgentReach(db, actor, refRow.agent_id ?? refRow.referring_agent_id ?? null, "referral")
+  if (!reach.ok) return reach
   if ((ref as Record<string, unknown>).referral_agreement_document_id) return { ok: false, error: "already_recorded: this referral's executed agreement is on record — it is evidence and is not replaced" }
   return ledgered(db, actor, "finance.referral_agreement.recorded", "referral", input.referralId, input.documentId,
     `executed referral agreement recorded (signed ${day})`, { referral_id: input.referralId, document_id: input.documentId, executed_on: day }, async () => {

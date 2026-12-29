@@ -3,6 +3,7 @@
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from '@/lib/supabase/service'
 import { getAgentContext } from '@/lib/identity/get-agent-context'
+import { secretsEqual } from '@/lib/security/constant-time' // R2C-14 rest (159X3): the ONE constant-time compare
 
 /**
  * AI-ISA handoff acceptance — the VOICE channel's entry into the canonical
@@ -45,7 +46,7 @@ export async function acceptAIISAHandoff(params: {
   const ctx = await getAgentContext()
   const cronSecret = process.env.CRON_SECRET
   const isSystemCaller =
-    params.actorUserId === 'system' && !!cronSecret && !!params.internalSecret && params.internalSecret === cronSecret
+    params.actorUserId === 'system' && !!cronSecret && !!params.internalSecret && secretsEqual(params.internalSecret, cronSecret)
   if (!isSystemCaller) {
     if (!ctx.isAuthenticated || !ctx.brokerageId) {
       return { success: false, error: 'Unauthorized' }

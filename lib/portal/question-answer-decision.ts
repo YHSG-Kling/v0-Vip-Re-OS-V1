@@ -186,15 +186,18 @@ export async function loadDealContext(db: Db, a: { brokerageId: string; contactI
     if (error) { out.blindSpots.push(`${table} read refused (${error.message})`); return [] }
     return (data ?? []) as Array<Record<string, any>>
   }
+  // the deals' coordinators, through the ONE coordinator crossing (lib/auth/agent-work-oversight.ts — tenant-pinned, ACTIVE rows only)
+  const { resolveUserIdsForCoordinatorRecords } = await import("@/lib/auth/agent-work-oversight")
   const [coords, lenders, titles, milestones, receipts, assigns] = await Promise.all([
-    read("transaction_coordinators", "id, user_id", "id", coordIds),
+    resolveUserIdsForCoordinatorRecords(db, a.brokerageId, coordIds),
     read("transaction_lenders", "id, transaction_id, lender_name, underwriting_status, clear_to_close_date, updated_at"),
     read("transaction_title_escrow", "id, transaction_id, title_company_name, title_status, title_commitment_date, closing_scheduled_date, updated_at"),
     read("transaction_milestones", "id, transaction_id, milestone_type, milestone_name, status, completed_at, updated_at"),
     read("trid_disclosure_receipts", "id, transaction_id, verification_status, effective_receipt_date, received_at, created_at"),
     read("vendor_assignments", "id, transaction_id, vendor_id, assignment_type, status"),
   ])
-  const coordUser = new Map(coords.map((r) => [String(r.id), (r.user_id as string | null) ?? null]))
+  if (!coords.ok) out.blindSpots.push(`the deal's coordinator could not be read (${coords.error})`)
+  const coordUser = coords.ok ? coords.userIdByCoordinatorId : new Map<string, string>()
   const { resolveClosingDates } = await import("@/lib/transactions/closing-dates")
   for (const d of deals) {
     const id = String(d.id)

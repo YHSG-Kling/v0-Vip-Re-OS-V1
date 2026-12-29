@@ -561,7 +561,7 @@ console.log("\n[B4 · behaviour: the session → actor door and the ONE minting 
   check("B4 like the SQL twin, a NULL status reads as active; an unknown account is refused", (await ra(U.nullStatus)).ok && !(await ra(randomUUID())).ok)
   const agentDoor = await ra(U.member)
   check("B4 the session → actor door hands a staff seat its canonical team (the FormPathActor a door builds from it)", agentDoor.ok && agentDoor.actor.teamId === T1 && agentDoor.actor.brokerageId === B1)
-  const viaDoor = agentDoor.ok ? await checkFormPathsInScope(svc, [`brokerage/${B1}/a.pdf`, `teams/${T1}/a.pdf`, `teams/${T2}/a.pdf`, `brokerage/${B2}/a.pdf`], { brokerageId: agentDoor.actor.brokerageId, teamId: agentDoor.actor.teamId, userId: agentDoor.actor.userId }) : null
+  const viaDoor = agentDoor.ok ? await checkFormPathsInScope(svc, [`brokerage/${B1}/a.pdf`, `teams/${T1}/a.pdf`, `teams/${T2}/a.pdf`, `brokerage/${B2}/a.pdf`], { brokerageId: agentDoor.actor.brokerageId, teamId: agentDoor.actor.teamId, userId: agentDoor.actor.userId }, null) : null
   check("B4 a staff seat via the door: own brokerage + own team admitted; another team and another tenant refused", !!viaDoor && viaDoor.refused.length === 2 && viaDoor.refused.includes(`teams/${T2}/a.pdf`) && viaDoor.refused.includes(`brokerage/${B2}/a.pdf`))
   // the ONE minting door
   const actorOf = (o: Partial<PacketActor>): PacketActor => ({ userId: randomUUID(), brokerageId: B1, userType: "agent", teamId: null, ledTeamId: null, oversight: false, ...o })

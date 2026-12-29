@@ -20,6 +20,19 @@ interface Props {
     ai_market_signals: string | null
   } | null
   feedbackCards: any[]
+  /** Completed showings on this listing (from the list beside this panel), so the empty state never asks for what is done. */
+  completedShowings?: number
+}
+
+/**
+ * PURE. The panel's line when there are no aggregated analytics yet. WAVE 159 round QZ (lane FE, measured on the running app):
+ * "No analytics yet. Complete showings to see aggregated feedback." sat beside "Showings (1) — Completed", telling the agent to
+ * do what was already done. With a completed showing it now says what IS missing — the feedback — and where to collect it.
+ */
+export function feedbackEmptyLine(completedShowings: number | null | undefined): string {
+  const done = typeof completedShowings === "number" && completedShowings > 0 ? Math.floor(completedShowings) : 0
+  if (done === 0) return "No analytics yet. Feedback is summarized here once showings are completed and buyers' agents respond."
+  return `${done} completed ${done === 1 ? "showing" : "showings"}, no feedback collected yet — use Collect Feedback on ${done === 1 ? "it" : "each one"} in the list.`
 }
 
 function Stars({ value }: { value: number | null }) {
@@ -52,19 +65,17 @@ function DistBar({ label, count, total }: { label: string; count: number; total:
   )
 }
 
-export default function FeedbackSummaryPanel({ analytics, feedbackCards }: Props) {
+export default function FeedbackSummaryPanel({ analytics, feedbackCards, completedShowings }: Props) {
   const [expandedCard, setExpandedCard] = useState<string | null>(null)
 
   if (!analytics) {
-    return (
-      <Card className="h-fit">
-        <CardHeader className="pb-3">
+    return ( // gap-0 (round QZ pass 6, lane TB): the primitive's gap-6 left a blank band under the title; pb-2 is the gap
+      <Card className="h-fit gap-0" data-feedback-summary="empty">
+        <CardHeader className="pb-2">
           <CardTitle className="text-base">Feedback Summary</CardTitle>
         </CardHeader>
         <CardContent>
-          <p className="text-sm text-muted-foreground">
-            No analytics yet. Complete showings to see aggregated feedback.
-          </p>
+          <p className="text-sm text-muted-foreground">{feedbackEmptyLine(completedShowings)}</p>
         </CardContent>
       </Card>
     )

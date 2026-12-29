@@ -61,6 +61,7 @@ import {
 } from "../lib/video/duration-model"
 import { narrationWindowBudget, narrationWindowSeconds } from "../lib/video/narration-window"
 import { MEMORY_VIDEO_COVER_SECONDS, MEMORY_VIDEO_OUTRO_SECONDS } from "../lib/video/memory-video-composition"
+import { fullPresentationTimeline } from "../lib/video/full-presentation-composition" // wave 159 (159V): the full presentation's bookends
 import {
   WORDS_PER_MINUTE, NARRATION_HEADROOM, narrationBudget, fitNarrationToBudget, narrationLengthDirective,
   spokenWords, spokenSentences,
@@ -376,6 +377,16 @@ function sourcesSection() {
       check(`${id}: its registered bookends equal the memory cover/outro constants it lays out with, and no hardcoded body literal survives`,
         spec.introFrames === MEMORY_VIDEO_COVER_SECONDS * 30 && spec.outroFrames === MEMORY_VIDEO_OUTRO_SECONDS * 30
         && /memoryVideoCoverFrames\(fps\)/.test(source) && !HARDCODED_BODY.test(source))
+    } else if (id === "FullListingPresentation") {
+      // Wave 159 (159V): the same shape as the memory film. The registry row's bookends ARE the full presentation's
+      // own plan (lib/video/full-presentation-composition.ts fullPresentationTimeline): the front card in front, the
+      // back card + the call to action behind — derived here from that ONE function with both cards staged, never
+      // restated. The composition lays itself out with the same call, so the fact holds by construction.
+      const parts = fullPresentationTimeline({ chapters: [{ durationSeconds: 1 }], frontCard: {}, backCard: {} }, 30).parts
+      const sum = (kinds: string[]) => parts.filter((p) => kinds.includes(p.kind)).reduce((n, p) => n + p.frames, 0)
+      check(`${id}: its registered bookends equal its own plan's cards (front ${sum(["front_card"])}f; back + call to action ${sum(["back_card", "cta"])}f) it lays out with, and no hardcoded body literal survives`,
+        spec.introFrames === sum(["front_card"]) && spec.outroFrames === sum(["back_card", "cta"]) && spec.introFrames > 0
+        && /fullPresentationTimeline\(props, fps\)/.test(source) && !HARDCODED_BODY.test(source))
     } else {
       check(`${id}: reads its bookends from the ONE registry (compositionBookends("${id}")) and no hardcoded body literal survives`,
         new RegExp(`compositionBookends\\("${id}"\\)`).test(source) && !HARDCODED_BODY.test(source))

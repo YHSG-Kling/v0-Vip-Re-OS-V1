@@ -10,6 +10,7 @@
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
+import { HOME_VALUE_PUBLIC_CAP, decidePublicDoor, homeValuePageOptIn, publicCallerIp } from "@/lib/security/public-rate-limit"
 import { captureConsentedContact, consentGrantsFromComponent, resolveConsentBrand } from "@/lib/contact-pipeline/contact-capture"
 
 export interface HomeValueLeadInput {
@@ -52,15 +53,23 @@ export async function captureHomeValueLead(input: HomeValueLeadInput): Promise<{
   // brokerage_id off ONE row). They are a CONSISTENCY KEY, not a grant: before any write
   // they must still name ONE agent of ONE brokerage, or a forged body could file a contact
   // into one tenant under another tenant's agent, or notify a user of a different tenant.
-  const { data: agentRow, error: agentErr } = await svc
-    .from("agents")
-    .select("id")
-    .eq("id", input.agentId)
-    .eq("brokerage_id", input.brokerageId)
-    .eq("user_id", input.agentUserId)
-    .maybeSingle()
-  if (agentErr) return { success: false, error: `Could not verify the agent for this home value request: ${agentErr.message}` }
-  if (!agentRow) return { success: false, error: "That agent is not part of that brokerage — the home value request was not recorded" }
+  // Wave 159 (lane SC3e): the public-door cap, before the read and every write. The tenant is the verified agents row's.
+  // Integration (2026-12-24, PR review): matching ONE agents row was not enough — a page the agent PAUSED, a deactivated agent
+  // or an archived tenant still took leads here while the estimate door beside it refused. The ids must name the page that is
+  // out, by the same opt-in the estimate door runs (homeValuePageOptIn): a refused read there refuses here too (fail closed).
+  const door = await decidePublicDoor({
+    surface: "home-value-lead",
+    callerKey: await publicCallerIp(),
+    cap: HOME_VALUE_PUBLIC_CAP,
+    optIn: async () => {
+      // The opt-in re-reads the agents row by id and refuses unless it carries exactly these brokerage_id and user_id.
+      const page = await homeValuePageOptIn(svc, { agentId: input.agentId, brokerageId: input.brokerageId, agentUserId: input.agentUserId })
+      return page ? { brokerageId: page.brokerageId, basis: `${page.basis} · agents row (id, brokerage_id, user_id)` } : null
+    },
+  })
+  if (!door.allowed) {
+    return { success: false, error: door.reason === "rate_limited" ? "Too many requests from this connection. Please try again in a few minutes." : "This home value page is not taking requests right now — nothing was recorded" }
+  }
 
   // Split name
   const nameParts = input.fullName.trim().split(/\s+/)

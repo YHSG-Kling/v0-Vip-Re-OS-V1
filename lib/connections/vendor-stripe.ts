@@ -112,11 +112,12 @@ export async function setStripeOnboardingByAccount(
   accountId: string,
   complete: boolean,
 ): Promise<void> {
-  const { data: rows } = await svc
+  const { data: rows, error: readError } = await svc
     .from("platform_credentials")
     .select("id, config")
     .eq("platform", "stripe")
     .eq("account_id", accountId)
+  if (readError) throw new Error(`Stripe onboarding flag not set — credential read refused: ${readError.message}`)
 
   // `stripe_onboarding_complete` hard-gates initiateVendorPayout immediately
   // before stripe.transfers.create(). A silently refused DEMOTE (true → false)

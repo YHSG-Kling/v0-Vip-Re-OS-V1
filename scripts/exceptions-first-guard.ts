@@ -75,7 +75,7 @@ async function main() {
   console.log("\nA. counts carry their denominator; a refused count is said")
   const a = counted(12421, 40)
   const v = composeExceptionsFirst({ scope: "brokerage", activity: a, readings: Object.fromEntries(EXCEPTION_CATEGORY_ORDER.map((k) => [k, { status: "published", items: [] }])) as any })
-  check("A1 headline leads with the counted activity and the exception count", v.headline.startsWith("12,421 activities occurred since your last visit. You need to care about 0."), v.headline)
+  check("A1 headline leads with the counted activity and the exception count", v.headline.startsWith("12,421 actions ran since your last visit. Nothing needs you."), v.headline)
   check("A2 the denominator is published beside the number", v.activity.status === "counted" && v.activity.denominator.includes("agent_action_ledger"))
   const refusedCount: ActivityCount = { status: "refused", reason: "permission denied", windowStart: "x", windowEnd: "y", windowSource: "default_24h", denominator: "agent_action_ledger rows" }
   const h = exceptionsHeadline(refusedCount, 3, [])
@@ -134,8 +134,20 @@ async function main() {
   check("D4 the team's ad overspend read is narrowed by ad_campaigns.team_id", teamSvc.calls.some((c) => c.table === "ad_campaigns" && c.op === "eq" && c.args[0] === "team_id" && c.args[1] === "team1"))
   check("D5 withheld categories do not read their tables for a team", !teamSvc.calls.some((c) => c.table === "billing_invoices" || c.table === "missions" || c.table === "self_heal_events"))
   check("D6 withheld is not refused — the headline does not call a withheld category unreadable", !tv.headline.includes("NOT counted as clear"), tv.headline)
-  const narrow = await loadExceptionsFirst(fakeSvc({}), { brokerageId: "b1", scope: "narrow", teamId: null, viewerUserId: null, scopedEntityIds: [], now, twin: null, pendingActions: [], clientDecisions: [], economicGraph: null, cronOwners: [] })
-  check("D7 an office / agent scope withholds every category and refuses the brokerage count", narrow.categories.every((c) => c.status === "withheld") && narrow.activity.status === "refused")
+  // PIN MOVED, RULE KEPT (wave 159 round QZ, lane FR-A): an office / agent scope never reads a BROKERAGE-WIDE area or count. It now
+  // reads the two areas whose inputs the loader already cut to the scope's own entities (approvals, client decisions), and its
+  // ledger count is narrowed by those entities exactly as a team's is; with no resolved entities it still refuses.
+  const narrowSvc = fakeSvc({ agent_action_ledger: { data: [], error: null, count: 3 } })
+  const narrow = await loadExceptionsFirst(narrowSvc, { brokerageId: "b1", scope: "narrow", teamId: null, viewerUserId: null, scopedEntityIds: ["c9"], now, twin: twinStub({}), pendingActions: [], clientDecisions: [], economicGraph: null, cronOwners: [] })
+  const nst = (k: ExceptionCategoryKey) => narrow.categories.find((c) => c.key === k)?.status
+  check("D7 an office / agent scope withholds every brokerage-wide area (twin, ads, books, missions, OS health) and reads only its own approvals and decisions",
+    (["transaction_at_risk", "agent_capacity", "campaign_overspend", "billing_anomaly", "mission_decision", "os_health"] as ExceptionCategoryKey[]).every((k) => nst(k) === "withheld")
+      && nst("human_intervention") === "published" && nst("compliance_approval") === "published"
+      && !narrowSvc.calls.some((c) => c.table === "billing_invoices" || c.table === "missions" || c.table === "self_heal_events" || c.table === "ad_campaigns"), narrow.categories.map((c) => `${c.key}:${c.status}`).join(", "))
+  check("D7b the office count is narrowed by the office's subjects — never the brokerage's",
+    narrow.activity.status === "counted" && narrowSvc.calls.some((c) => c.table === "agent_action_ledger" && c.op === "in" && c.args[0] === "subject_id" && c.args[1].join(",") === "c9"))
+  const unresolved = await loadExceptionsFirst(fakeSvc({}), { brokerageId: "b1", scope: "narrow", teamId: null, viewerUserId: null, scopedEntityIds: null, now, twin: null, pendingActions: [], clientDecisions: [], economicGraph: null, cronOwners: [] })
+  check("D7c POSITIVE CONTROL: an office scope with no resolved subjects still refuses the count (fail closed)", unresolved.activity.status === "refused")
 
   // ── E. nothing auto-handled hidden ──
   console.log("\nE. Σ buckets + unbucketed === total")
@@ -213,9 +225,15 @@ async function main() {
   check("G3 the page renders the panel BEFORE every other card (leads with the sentence)", panelAt > 0 && panelAt < page.indexOf("<AutonomyHaltBanner") && panelAt < page.indexOf("<MissionsCard") && panelAt < page.indexOf("<CommandCenterClient"))
   check("G4 the page passes the session user as the viewer", /viewerUserId: user\.id/.test(page))
   const client = src("app/dashboard/admin/command-center/command-center-client.tsx")
-  const collapseRe = /<details[^>]*open=\{!data\.exceptionsFirst\}[\s\S]{0,400}Handled automatically/
-  check("G5 the manager standup collapses under 'Handled automatically' when the panel leads", collapseRe.test(client))
-  check("G5c positive control — the collapse matcher misses a plain section", !collapseRe.test(client.replace(/open=\{!data\.exceptionsFirst\}/, "")))
+  // PIN MOVED (wave 159 round QZ pass 7, lane UH): the standup's summary names the standup ("Manager standup") instead of
+  // restating the panel's "Handled automatically" count (the review counted that phrase three times on one screen). The rule —
+  // the standup collapses when the panel leads — is unchanged.
+  const collapseRe = /<details[^>]*open=\{!data\.exceptionsFirst\}[\s\S]{0,400}Manager standup/
+  check("G5 the manager standup collapses under its 'Manager standup' summary when the panel leads", collapseRe.test(client))
+  // PIN MOVED (wave 159 round QZ pass 9b, lane WF): the board now has TWO disclosures that close when the panel leads — the one
+  // "Your AI managers" fold and, inside it, the standup's own. The control strips the collapse from EVERY disclosure (not only the
+  // first), so it still proves the matcher misses a plain, always-open section. The rule is unchanged.
+  check("G5c positive control — the collapse matcher misses a plain section", !collapseRe.test(client.replace(/open=\{!data\.exceptionsFirst\}/g, "")))
   check("G6 every category door's anchor exists (#approval-queue, #missions, #exception-center)",
     client.includes('id="approval-queue"') && page.includes('id="missions"') && src("app/dashboard/brokerage/page.tsx").includes('id="exception-center"'))
 

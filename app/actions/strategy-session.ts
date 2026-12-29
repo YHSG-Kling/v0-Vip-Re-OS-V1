@@ -173,6 +173,18 @@ export async function setSellerFloorAction(input: {
     if (!own || (own as { id: string }).id !== (listing as { agent_id?: string | null }).agent_id) {
       return { ok: false, error: "Only the listing's agent or brokerage staff can set the seller's floor" }
     }
+  } else {
+    // WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. A team lead or an office broker set ANY listing's confidential
+    // walk-away floor. The staff arm now needs the ONE list scope with write reach (lib/auth/agent-work-oversight.ts) and the
+    // listing's agent inside it — the owner's tenant, an office broker's office, a team lead's team. Before the receipt and
+    // the update.
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(svc, { userId: gate.userId, brokerageId: gate.brokerageId, userType: caller.userType })
+    if (!listed.ok) return { ok: false, error: listed.error }
+    const listingAgent = (listing as { agent_id?: string | null }).agent_id ?? null
+    if (!listed.scope.canWrite || (listed.scope.kind !== "tenant" && !(listingAgent && agentWorkInListScope(listed.scope, { agentId: listingAgent })))) {
+      return { ok: false, error: "That listing belongs to an agent outside the teams or offices you oversee." }
+    }
   }
   const floor = input.floor != null && input.floor > 0 ? Math.round(input.floor) : null
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")

@@ -140,8 +140,13 @@ function main(): void {
     const fn = vg.slice(vg.indexOf("export async function updateScriptApprovalStatus"))
     const body = fn.slice(0, fn.indexOf("\nexport ", 1) > 0 ? fn.indexOf("\nexport ", 1) : fn.length)
 
+    // PIN MOVED (wave 159 round QZ pass 12, lane AA): the door's reach rule, role gate and writer rule moved, unchanged, into ONE
+    // kernel function the door and the Studio's catalog both ask (lib/kernel/approval-authority.ts decideVideoScriptApproval); the
+    // door throws its refusal. Same rule: the role gate guards the path the library surface calls — read where it now lives.
+    const kernel = code("lib/kernel/approval-authority.ts")
+    const scriptRule = kernel.slice(kernel.indexOf("export async function decideVideoScriptApproval"), kernel.indexOf("export function approvalsPageListsPiece"))
     check("THE ROLE GATE now guards the path the library surface calls — it used to\n    exist only on the endpoint nothing pointed at",
-      body.includes("isAdminOrBroker("))
+      body.includes("decideVideoScriptApproval(") && /if \(!decided\.ok\) throw new Error\(decided\.reason\)/.test(body) && scriptRule.includes("isAdminOrBroker("))
     check("...resolving the role from the SESSION's own users row, not an argument",
       /\.from\("users"\)[\s\S]{0,160}\.eq\("id", actorUserId\)/.test(body))
     check("...and an unreadable role REFUSES — supabase-js resolves a refusal, so an\n    unchecked read would look exactly like a broker",

@@ -192,12 +192,12 @@ export async function getServiceStatuses(): Promise<{
       lastCheckedAt: null,
       readStatus: "unavailable",
       readDetail:
-        "This session has no brokerage. service_status RLS is (brokerage_id IS NULL) OR (brokerage_id = current_user_brokerage_id()); with no tenant to anchor the second arm there is no scope to read under, so the catalogue is not read at all.",
+        "This session has no brokerage. service_status RLS is (brokerage_id IS NULL) OR (brokerage_id = current_user_brokerage_id()); with no tenant to anchor the second arm there is no scope to read under, so the catalog is not read at all.",
     }
   }
 
   const supabase = await createClient()
-  // SCOPE, NOT `.eq`. `service_status` is the PLATFORM catalogue: all 13 live
+  // SCOPE, NOT `.eq`. `service_status` is the PLATFORM catalog: all 13 live
   // rows carry brokerage_id IS NULL and nothing in the tree ever inserts a
   // per-tenant one, so `.eq("brokerage_id", <uuid>)` matched zero rows and this
   // page told every brokerage admin "no service is registered" over a full
@@ -230,7 +230,7 @@ export async function getServiceStatuses(): Promise<{
   const typedServices = (services ?? []) as ServiceStatus[]
 
   if (typedServices.length === 0) {
-    // Neither the platform catalogue nor a tenant row is visible, so NOTHING
+    // Neither the platform catalog nor a tenant row is visible, so NOTHING
     // has been measured. Reporting "operational" here is the defect this rail
     // exists to prevent.
     return {
@@ -240,7 +240,7 @@ export async function getServiceStatuses(): Promise<{
       lastCheckedAt: null,
       readStatus: "empty",
       readDetail:
-        "No service is registered in service_status — neither the platform catalogue nor a row for this brokerage — so no health check has ever run. System status is UNKNOWN, not operational.",
+        "No service is registered in service_status — neither the platform catalog nor a row for this brokerage — so no health check has ever run. System status is UNKNOWN, not operational.",
     }
   }
 
@@ -703,7 +703,7 @@ async function readSLASummary(
 
   // Service display names. A refused read here would silently downgrade every
   // label to its raw key, so it is reported rather than swallowed.
-  // Same platform-catalogue scope as getServiceStatuses: `.eq("brokerage_id",…)`
+  // Same platform-catalog scope as getServiceStatuses: `.eq("brokerage_id",…)`
   // matched none of the 13 untenanted rows, so EVERY service label in the SLA
   // report silently degraded to its raw key. lib/platform/service-catalogue-scope.ts
   const { data: services, error: servicesError } = await supabase

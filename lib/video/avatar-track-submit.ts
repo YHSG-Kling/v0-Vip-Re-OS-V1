@@ -226,22 +226,21 @@ export async function submitAvatarTrack(
     if (!asset) return { submitted: false, reason: "the agent has no READY avatar asset (Settings → Voice & Avatar)" }
 
     // ── PRECONDITION 2: consent, where the asset's SOURCE makes it required ──
-    // ONE spelling of that rule (§6) — lib/did/contract.ts owns it. A
-    // photo-sourced V2 twin needs no consent and demanding one would block a
-    // legitimate avatar; a video-sourced V3 twin may not be rendered without a
-    // verified one. The partial unique index on status='verified' guarantees at
+    // ONE spelling of that rule (§6) — lib/did/contract.ts owns it. Since wave
+    // 159 round QZ (lane VT) it is required for EVERY source — a photo twin is
+    // the same person's face, so it is not rendered without a verified consent
+    // either. The partial unique index on status='verified' guarantees at
     // most one row, which is what makes maybeSingle() safe here.
     const { consentRequiredFor } = await import("@/lib/did/contract")
     const sourceType: "photo" | "video" = asset.source_type === "video" ? "video" : "photo"
     if (consentRequiredFor(sourceType)) {
-      const { data: consent, error: consentErr } = await supabase
-        .from("agent_did_consents")
-        .select("id")
-        .eq("agent_id", args.agentRecordId)
-        .eq("status", "verified")
-        .maybeSingle()
-      if (consentErr) return { submitted: false, reason: `agent_did_consents unreadable: ${consentErr.message}` }
-      if (!consent) return { submitted: false, reason: "the agent's avatar is video-sourced and has no VERIFIED D-ID consent on file" }
+      // THE ONE READ (lib/did/consent.ts readOnCameraConsent, lane MD2c): a consent its owner withdrew is no consent here either.
+      const { readOnCameraConsent } = await import("@/lib/did/consent")
+      const consent = await readOnCameraConsent(supabase as never, args.agentRecordId)
+      if (consent.state === "unreadable") return { submitted: false, reason: `agent_did_consents unreadable: ${consent.detail}` }
+      if (consent.state === "withdrawn") return { submitted: false, reason: `the agent withdrew their on-camera consent (${consent.revokedAt}), so their ${sourceType}-sourced avatar is not submitted` }
+      // Never recorded refuses too (owner ruling 28, "Require consent for both" — no pre-gate exception), with the next step.
+      if (consent.state !== "verified") return { submitted: false, reason: `the agent's avatar (${sourceType}-sourced) has no VERIFIED D-ID consent on file — the agent records their on-camera consent in Settings → Twin Studio (/dashboard/settings/twin-studio); nothing was deleted` }
     }
 
     // ── PRECONDITION 3: something to render WITH ────────────────────────────
@@ -249,6 +248,8 @@ export async function submitAvatarTrack(
     const presenter = await resolveAgentPresenterMedia(
       { agentUserId: args.agentUserId, brokerageId: args.brokerageId }, supabase,
     )
+    // A refused read is said as one (lane MD2d, P2-5) — never "this agent has no avatar".
+    if (presenter.unreadable) return { submitted: false, reason: `the agent's presenter could not be read (${presenter.unreadable}) — not sent to D-ID` }
     if (!presenter.canRender) return { submitted: false, reason: "no D-ID actor id or avatar source resolved for this agent" }
 
     // ── SUBMIT ──────────────────────────────────────────────────────────────
@@ -266,6 +267,8 @@ export async function submitAvatarTrack(
       expression: presenter.expression ?? "neutral",
       submitOnly: true,
       transparentBackground: keyedWanted,
+      // Wave 159 (159V): a presentation chapter speaks under the `presentation_clips` consent, not narration's.
+      voiceUse: args.videoType === "presentation_chapter" ? "presentation_clips" : "video_narration",
     })
     if (submitted.status === "error" || !submitted.videoId) {
       return { submitted: false, reason: `D-ID submit refused: ${submitted.note ?? "no job id returned"}` }
@@ -331,6 +334,11 @@ export async function submitAvatarTrack(
         entity_type:  args.request.entity_type,
         entity_id:    args.request.entity_id,
         ...(args.voiceoverUrl ? { voiceover_url: args.voiceoverUrl } : {}),
+        // WHICH PHOTO the clip was made from (wave 159 Dec 23, lane MD2c — P2-d). A photo clip has no D-ID face id
+        // (provider_avatar_id is null), so this is the only record of whose face is in it: the bare url (no signed token) the
+        // resolver handed D-ID. lib/video/avatar-render-orchestrator.ts stamps it on the render, and the render door judges
+        // THAT photo's grant — not whichever photo the agent has as default by the time the clip finishes.
+        ...(!presenter.actorId && presenter.avatarImageUrl ? { presenter_source: (await import("@/lib/remotion/composition-geometry")).bareMediaUrl(presenter.avatarImageUrl) } : {}),
       },
     }).select("id").maybeSingle()
 

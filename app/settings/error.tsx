@@ -6,6 +6,7 @@
 
 import { useEffect } from "react"
 import { Button } from "@/components/ui/button"
+import { reportBoundaryError } from "@/lib/errors/error-classifier"
 import { AlertTriangle } from "lucide-react"
 
 export default function SettingsError({
@@ -17,6 +18,7 @@ export default function SettingsError({
 }) {
   useEffect(() => {
     console.error("[Settings] Error boundary:", error)
+    reportBoundaryError("settings", error) // a client-only error (no digest) reaches POST /api/errors/collect under the session
   }, [error])
 
   return (

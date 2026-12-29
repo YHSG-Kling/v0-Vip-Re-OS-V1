@@ -260,7 +260,7 @@ function fakeSvc() {
       const q: any = {
         insert(row: any) { inserts.push({ table, row }); return q },
         select() { return q }, eq() { return q }, is() { return q }, in() { return q }, limit() { return q },
-        maybeSingle: async () => ({ data: { id: `${table}-new` }, error: null }),
+        maybeSingle: async () => ({ data: { id: `${table}-new`, ...(table === "contacts" ? { agent_id: "agent-of-contact" } : {}) }, error: null }),
         single: async () => ({ data: { id: `${table}-new` }, error: null }),
       }
       return q
@@ -291,7 +291,7 @@ function fakeSvc() {
   }, { convertLead: async () => { converted++; return { ok: true, contactId: "x" } } })
   const row = svc.inserts.find((i) => i.table === "tasks")?.row
   check("EXECUTED (positive control): a CONTACT's ask is unchanged — no conversion, assignee stays ai_isa",
-    r.ok && converted === 0 && row?.contact_id === "contact-2" && row?.assignee_type === "ai_isa")
+    r.ok && converted === 0 && row?.contact_id === "contact-2" && row?.assignee_type === "ai_isa" && row?.assigned_to_agent_id === "agent-of-contact") // TR2c: tasks.assigned_to_agent_id is NOT NULL
 }
 {
   const svc = fakeSvc()

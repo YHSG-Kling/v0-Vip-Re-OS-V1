@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { CheckCheck, RotateCcw, XCircle, Mail, Phone, Clock, Send, MessageSquarePlus, Loader2, CheckCircle2, History, ChevronDown, ChevronUp } from "lucide-react"
 import {
-  markShowingCompleted,
+  markShowingCompleted, recordShowingBuyerAgent,
   showingTimeConfirm,
   showingTimeReschedule,
   showingTimeDecline,
@@ -42,9 +42,71 @@ interface Props {
   agentUserId: string
   mode: { mode: "showingtime" | "manual"; credentialId?: string }
   onUpdate: (showings: any[]) => void
+  /** The ONE showing whose "Collect Feedback" is the page's primary button (null = another action is primary). Omitted: the
+   *  first completed showing with no feedback (firstShowingNeedingFeedback). */
+  primaryFeedbackId?: string | null
+  /** Told when a feedback request was created, so the page can move its primary button on. */
+  onFeedbackRequested?: (showingId: string) => void
 }
 
-export default function ConfirmedShowingsList({ showings, listing, brokerageId, agentUserId, mode, onUpdate }: Props) {
+/** The fields of a getContacts row the picker prints. `id` is contacts.id (the PK createShowing reads), not contact_id. */
+export interface ShowingContact { id: string; first_name: string | null; last_name: string | null; email: string | null; phone?: string | null }
+
+const contactName = (c: ShowingContact) => `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim() || "(no name)"
+
+/**
+ * WHO IS TOURING (wave 159 round QZ, lane SC3b): the dialog asked for a "Buyer Contact ID" UUID. The list is
+ * app/actions/contacts.ts getContacts — tenant and seat from the session, an agent's own contacts, never the lead pool
+ * (CLAUDE.md §5). A refused read says so; it is never drawn as "no contacts".
+ */
+export function ShowingContactPicker({ contacts, error, query, selected, onQuery, onSelect }: {
+  /** null while the first read is out. */
+  contacts: ShowingContact[] | null
+  error: string | null
+  query: string
+  selected: ShowingContact | null
+  onQuery: (q: string) => void
+  onSelect: (c: ShowingContact) => void
+}) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor="showing-contact-search">Buyer (from your contacts)</Label>
+      <Input id="showing-contact-search" placeholder="Search by name, email or phone" value={query} onChange={e => onQuery(e.target.value)} />
+      {selected && <p className="text-xs font-medium" data-showing-contact-selected="">Selected: {contactName(selected)}</p>}
+      {error ? (
+        <p role="alert" className="text-xs text-destructive">Your contacts could not be read: {error}</p>
+      ) : contacts === null ? (
+        <p role="status" className="text-xs text-muted-foreground">Loading your contacts…</p>
+      ) : contacts.length === 0 ? (
+        <p className="text-xs text-muted-foreground">{query.trim() ? "No contact of yours matches that search." : "You have no contacts yet."}</p>
+      ) : (
+        <ul className="max-h-40 overflow-y-auto rounded-md border divide-y" aria-label="Your contacts">
+          {contacts.map(c => (
+            <li key={c.id}>
+              <button
+                type="button"
+                data-contact-id={c.id}
+                aria-pressed={selected?.id === c.id}
+                onClick={() => onSelect(c)}
+                className={`w-full min-h-11 px-3 py-1.5 text-left hover:bg-muted ${selected?.id === c.id ? "bg-muted" : ""}`}
+              >
+                <span className="block text-sm font-medium">{contactName(c)}</span>
+                <span className="block truncate text-xs text-muted-foreground">{c.email || c.phone || "no email or phone on file"}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/** PURE — the first completed showing that still needs feedback collected (not already requested): the page's next step. */
+export function firstShowingNeedingFeedback(showings: readonly any[], requested: ReadonlySet<string> = new Set()): string | null {
+  return showings.find((s) => s?.status === "completed" && !(Array.isArray(s.showing_feedback) ? s.showing_feedback.length : s.showing_feedback) && !requested.has(s.id))?.id ?? null
+}
+
+export default function ConfirmedShowingsList({ showings, listing, brokerageId, agentUserId, mode, onUpdate, primaryFeedbackId, onFeedbackRequested }: Props) {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [dialog, setDialog] = useState<"complete" | "reschedule" | "decline" | "cancel" | null>(null)
   const [cancelError, setCancelError] = useState<string | null>(null)
@@ -56,11 +118,16 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
   const [sendingConfirmId, setSendingConfirmId] = useState<string | null>(null)
   const [collectingFeedbackId, setCollectingFeedbackId] = useState<string | null>(null)
   const [confirmSent, setConfirmSent] = useState<Set<string>>(new Set())
+  // WAVE 159 (lane 159X2, X2-06): a confirmation the dispatcher did not send says so, with its reason — never a silent no-op.
+  const [confirmError, setConfirmError] = useState<Record<string, string>>({})
   const [feedbackRequested, setFeedbackRequested] = useState<Set<string>>(new Set())
+  const [feedbackError, setFeedbackError] = useState<Record<string, string>>({})
   // Communications timeline (showing_communications reader) — expanded per showing on demand.
   const [openCommsId, setOpenCommsId] = useState<string | null>(null)
   const [commsLoading, setCommsLoading] = useState(false)
   const [comms, setComms] = useState<Record<string, any[]>>({})
+  // The showing whose buyer's agent is being recorded (round QZ pass 6, lane TB) — one inline form at a time.
+  const [agentFormId, setAgentFormId] = useState<string | null>(null)
 
   function open(id: string, d: "complete" | "reschedule" | "decline" | "cancel") {
     setActiveId(id)
@@ -79,6 +146,9 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
       const res = await aiSendShowingConfirmation(showingId)
       if (res.success) {
         setConfirmSent(prev => new Set([...prev, showingId]))
+        setConfirmError(prev => { const next = { ...prev }; delete next[showingId]; return next })
+      } else {
+        setConfirmError(prev => ({ ...prev, [showingId]: String((res as { error?: string | null }).error ?? "The confirmation was not sent.") }))
       }
     } catch (err) {
       console.error("Send confirmation failed:", err)
@@ -106,15 +176,22 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
     }
   }
 
+  // A refusal is SAID beside the button (round QZ, lane FR-D: now the row's primary action, it failed silently — the
+  // handler read only `res.success` and a refused request looked like a click that did nothing).
   async function handleCollectFeedback(showingId: string) {
     setCollectingFeedbackId(showingId)
     try {
       const res = await aiCollectShowingFeedback(showingId)
       if (res.success) {
         setFeedbackRequested(prev => new Set([...prev, showingId]))
+        onFeedbackRequested?.(showingId)
+        setFeedbackError(prev => { const next = { ...prev }; delete next[showingId]; return next })
+      } else {
+        setFeedbackError(prev => ({ ...prev, [showingId]: String((res as { error?: string | null }).error ?? "The feedback request was not created.") }))
       }
     } catch (err) {
       console.error("Collect feedback failed:", err)
+      setFeedbackError(prev => ({ ...prev, [showingId]: "The feedback request could not reach the server. Try again." }))
     } finally {
       setCollectingFeedbackId(null)
     }
@@ -195,6 +272,8 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
     })
   }
 
+  const primaryId = primaryFeedbackId !== undefined ? primaryFeedbackId : firstShowingNeedingFeedback(showings, feedbackRequested)
+
   if (showings.length === 0) {
     return (
       <div className="px-6 py-8 text-center text-sm text-muted-foreground">
@@ -208,23 +287,43 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
       <ul className="divide-y divide-border">
         {showings.map((s) => {
           const badge = STATUS_BADGE[s.status] ?? { label: s.status, variant: "secondary" as const }
-          const displayTime = s.scheduled_at
-            ? new Date(s.scheduled_at).toLocaleString("en-US", {
-                month: "short", day: "numeric", year: "numeric",
-                hour: "numeric", minute: "2-digit",
-              })
+          // The row is titled by WHEN the showing was (wave 159 round QZ, lane FR-D): its one completed showing was headed
+          // "Buyer's agent not recorded" — a missing field as the title. The buyer's agent is the line under it.
+          const at = s.scheduled_at ? new Date(s.scheduled_at) : null
+          const displayTime = at && !Number.isNaN(at.getTime())
+            ? `${at.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })} · ${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`
             : s.scheduled_date
-              ? `${s.scheduled_date}${s.scheduled_time ? ` ${s.scheduled_time}` : ""}`
-              : "—"
+              ? `${s.scheduled_date}${s.scheduled_time ? ` · ${s.scheduled_time}` : ""}`
+              : "Time not recorded"
+          // The next step on a completed showing with no feedback is to collect it — the filled button (the Feedback
+          // Summary card points at it), ONE per page; everywhere else it stays an outline action.
+          const feedbackIsNextStep = s.id === primaryId
 
           return (
             <li key={s.id} className="flex flex-col gap-2 px-6 py-4">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex flex-col gap-0.5">
-                  <span className="font-medium text-foreground">
-                    {s.buyer_agent_name ?? "Unknown Agent"}
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="flex items-center gap-1.5 font-medium text-foreground" data-showing-time="">
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />{displayTime} showing
                   </span>
-                  <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
+                  <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                    {/* A stand-in NAME where a fact belongs read as a person called "Unknown Agent" (wave 159 round QZ, lane FE):
+                        an unrecorded buyer's agent says so, on the secondary line. */}
+                    {s.buyer_agent_name?.trim() ? (
+                      <span className="text-foreground">{s.buyer_agent_name.trim()}</span>
+                    ) : (
+                      <span data-buyer-agent-missing="">
+                        Buyer&apos;s agent not recorded
+                        {agentFormId !== s.id && (
+                          <>
+                            {" · "}
+                            <button type="button" className="inline-flex min-h-11 items-center font-medium text-primary underline-offset-2 hover:underline sm:min-h-0" onClick={() => setAgentFormId(s.id)} data-add-buyer-agent="">
+                              Add buyer&apos;s agent
+                            </button>
+                          </>
+                        )}
+                      </span>
+                    )}
                     {s.buyer_agent_email && (
                       <span className="flex items-center gap-1">
                         <Mail className="h-3 w-3" />{s.buyer_agent_email}
@@ -235,13 +334,18 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
                         <Phone className="h-3 w-3" />{s.buyer_agent_phone}
                       </span>
                     )}
-                    <span className="flex items-center gap-1">
-                      <Clock className="h-3 w-3" />{displayTime}
-                    </span>
                   </div>
                 </div>
-                <Badge variant={badge.variant}>{badge.label}</Badge>
+                <Badge variant={badge.variant} className="shrink-0">{badge.label}</Badge>
               </div>
+
+              {agentFormId === s.id && (
+                <BuyerAgentForm
+                  showingId={s.id}
+                  onCancel={() => setAgentFormId(null)}
+                  onSaved={(a) => { updateShowing(s.id, { buyer_agent_name: a.name, buyer_agent_email: a.email, buyer_agent_phone: a.phone }); setAgentFormId(null) }}
+                />
+              )}
 
               {/* Feedback snippet if present */}
               {s.showing_feedback?.[0]?.ai_summary && (
@@ -268,16 +372,18 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
                     ) : (
                       <Send className="h-3.5 w-3.5" />
                     )}
-                    {confirmSent.has(s.id) ? "Confirmation Sent" : "Send Confirmation"}
+                    {confirmSent.has(s.id) ? "Confirmation e-mailed" : "Send Confirmation"}
                   </Button>
                 )}
+                {confirmError[s.id] ? <p className="text-xs text-destructive">{confirmError[s.id]}</p> : null}
 
                 {/* AI: Collect Feedback — for completed showings */}
                 {(s.status === "completed" || s.status === "confirmed") && (
                   <Button
                     size="sm"
-                    variant="outline"
+                    variant={feedbackIsNextStep ? "default" : "outline"}
                     className="gap-1.5"
+                    data-next-step={feedbackIsNextStep ? "" : undefined}
                     onClick={() => handleCollectFeedback(s.id)}
                     disabled={collectingFeedbackId === s.id || feedbackRequested.has(s.id)}
                   >
@@ -291,6 +397,7 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
                     {feedbackRequested.has(s.id) ? "Feedback Requested" : "Collect Feedback"}
                   </Button>
                 )}
+                {feedbackError[s.id] ? <p className="text-xs text-destructive" role="alert">{feedbackError[s.id]}</p> : null}
 
                 {/* Manual mode */}
                 {mode.mode === "manual" && s.status !== "completed" && s.status !== "cancelled" && (
@@ -458,5 +565,54 @@ export default function ConfirmedShowingsList({ showings, listing, brokerageId, 
         </DialogContent>
       </Dialog>
     </>
+  )
+}
+
+/**
+ * Round QZ pass 6 (lane TB): the inline form behind "Add buyer's agent" — the showing said "Buyer's agent not recorded" and offered
+ * no way to record it, while Collect Feedback goes to that agent. Writes through recordShowingBuyerAgent (app/actions/seller-showings.ts),
+ * which gates on the listing's reach and never overwrites an agent already on record; a refusal is printed, never swallowed.
+ */
+function BuyerAgentForm({ showingId, onSaved, onCancel }: {
+  showingId: string
+  onSaved: (a: { name: string | null; email: string | null; phone: string | null }) => void
+  onCancel: () => void
+}) {
+  const [name, setName] = useState("")
+  const [email, setEmail] = useState("")
+  const [phone, setPhone] = useState("")
+  const [error, setError] = useState<string | null>(null)
+  const [saving, startSaving] = useTransition()
+  const id = (f: string) => `buyer-agent-${f}-${showingId}`
+  function save() {
+    setError(null)
+    startSaving(async () => {
+      const r = await recordShowingBuyerAgent({ showingId, name, email, phone }).catch(() => ({ success: false as const, error: "Could not reach the server — nothing was saved." }))
+      if (!r.success) { setError(r.error ?? "The buyer's agent was not saved."); return }
+      onSaved(r.buyerAgent)
+    })
+  }
+  return (
+    <form className="grid gap-2 rounded-md border border-border bg-muted/30 p-3 sm:grid-cols-3" onSubmit={(e) => { e.preventDefault(); save() }} data-buyer-agent-form="">
+      <div className="space-y-1">
+        <Label htmlFor={id("name")} className="text-xs">Buyer&apos;s agent</Label>
+        <Input id={id("name")} value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" autoComplete="off" required />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={id("email")} className="text-xs">Email (feedback goes here)</Label>
+        <Input id={id("email")} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="agent@brokerage.com" autoComplete="off" />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={id("phone")} className="text-xs">Phone</Label>
+        <Input id={id("phone")} type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="off" />
+      </div>
+      {error && <p className="text-xs text-destructive sm:col-span-3" role="alert">{error}</p>}
+      <div className="flex gap-2 sm:col-span-3">
+        <Button type="submit" size="sm" disabled={saving || !name.trim()}>
+          {saving ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : null}Save
+        </Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onCancel} disabled={saving}>Cancel</Button>
+      </div>
+    </form>
   )
 }

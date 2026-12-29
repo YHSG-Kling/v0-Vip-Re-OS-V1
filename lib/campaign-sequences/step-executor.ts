@@ -228,11 +228,18 @@ export async function executeSequenceStep(
   if (TCPA_CHANNELS.has(step.channel) && contactId) {
     const { data: contactRow } = await supabase
       .from("contacts")
-      .select("tcpa_consent, dnc_status")
+      .select("tcpa_consent, dnc_status, phone")
       .eq("id", contactId)
       .single()
+    // Wave 159 (159E1, G159-14 follow-up — addendum §J): the flag alone authorizes nothing. A sequence step is a campaign, so
+    // it needs the evidence-backed answer the ONE TCPA gate enforces (a consent record covering marketing for this number);
+    // a voice drop or an AI call is an artificial voice. Fails closed (an unreadable record → no evidence → skipped).
+    const evidenced = await (await import("@/lib/kernel/compliance/require-contact-consent")).phoneConsentEvidenced(supabase as any, {
+      brokerageId, contactId, channel: step.channel === "sms" ? "sms" : "voice", promotional: true,
+      artificialVoice: step.channel !== "sms", phone: (contactRow as { phone?: string | null } | null)?.phone ?? null,
+    })
 
-    if (!contactRow?.tcpa_consent || contactRow?.dnc_status) {
+    if (!contactRow?.tcpa_consent || !evidenced || contactRow?.dnc_status) {
       await logAndSkip(supabase, { enrollmentId, enrollment, step, contactId, reason: "SMS/voice: No TCPA consent or DNC" })
       return await advanceEnrollment(supabase, enrollment, step, "skipped")
     }

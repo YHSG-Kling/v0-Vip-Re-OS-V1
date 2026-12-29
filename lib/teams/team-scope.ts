@@ -35,7 +35,7 @@ type Svc = ReturnType<typeof createServiceClient>
 // two spellings. That survivor fixed a DIFFERENT bug this copy did not
 // (multiple led teams answered non-deterministically); this copy's own fix — a
 // REFUSED read must report `{ ok: false, error }`, never collapse to "leads
-// nobody" — is now merged ONTO the survivor at lib/kernel/resolve-user-team.ts:139,
+// nobody" — is now merged ONTO the survivor, resolveLedTeamId at lib/kernel/resolve-user-team.ts:159,
 // which returns exactly the `{ ok, teamId } | { ok: false, error }` shape this
 // file used to. All three callers (commission-agreement.ts, team-members.ts,
 // qr-management.ts) now import the survivor directly; nothing in the tree

@@ -7,12 +7,14 @@
  *
  * WHAT IS ASSERTED (pure modules + STRIPPED-source census — CLAUDE.md §2):
  *   1  the vocabulary: CONTACT_INTENTS = buyer | seller | both; contact_type = the intents + the relationship classes that are
- *      NOT intent (lifetime_customer, sphere, vendor, referral_partner, other); 'lead' / 'prospect' are not storable;
+ *      NOT intent (since m1361, APPLIED 2026-12-16: lifetime_customer alone — sphere / referral_partner became a TAG, vendor a
+ *      not-a-consumer refusal, other NULL); 'lead' / 'prospect' are not storable;
  *   2  the ONE intent reader (normalizeContactIntent) maps every spelling writers used (buying / selling / buyer and seller …)
  *      and answers NULL for a non-intent (prospect, lead, investor — a persona — distress — a situation — unknown);
  *   3  the lead → contact decision: unknown intent → NULL (never 'prospect'), 'both' → 'both';
  *   4  the lead-desk intent types are the canonical intent (no 'buying' / 'distress' / 'investor' spelling);
- *   5  m935 carries its stamp, backfills, and writes EXACTLY CONTACT_TYPES into contacts_contact_type_check;
+ *   5  m935 carries its stamp, backfills, and admits every CONTACT_TYPES value and neither 'lead' nor 'prospect'; the NEWEST
+ *      migration writing contacts_contact_type_check (m1361 today) writes EXACTLY CONTACT_TYPES;
  *   6  CENSUS over lib/ + app/: no write of contact_type 'lead' / 'prospect', no contact_type filter naming them. Writers in a
  *      file another lane owns are PUBLISHED as pending Outside-lane items — RED the moment m935 is APPLIED while one remains
  *      (the database would then refuse that write, 23514).
@@ -39,10 +41,16 @@ const same = (a: readonly string[], b: readonly string[]) => [...a].sort().join(
 
 console.log("\n[1 — the vocabulary: intent is buyer | seller | both]")
 check("CONTACT_INTENTS is exactly buyer, seller, both", same(CONTACT_INTENTS, ["buyer", "seller", "both"]))
-check("contact_type = the three intents + the five relationship classes that are not intent", same(CONTACT_TYPES, [...CONTACT_INTENTS, ...RELATIONSHIP_CONTACT_TYPES]), CONTACT_TYPES.join(","))
+check(`contact_type = the three intents + the relationship classes that are not intent (${RELATIONSHIP_CONTACT_TYPES.join(", ")})`,
+  same(CONTACT_TYPES, [...CONTACT_INTENTS, ...RELATIONSHIP_CONTACT_TYPES]) && RELATIONSHIP_CONTACT_TYPES.every((t) => !(CONTACT_INTENTS as readonly string[]).includes(t)), CONTACT_TYPES.join(","))
 check("'lead' and 'prospect' are NOT storable contact types", !isStorableContactType("lead") && !isStorableContactType("prospect"))
-check("POSITIVE CONTROL — the storable test still admits an intent and a relationship class", isStorableContactType("both") && isStorableContactType("sphere"))
-check("contactIntentOf reads an intent from contact_type and NULL from a relationship class", contactIntentOf("seller") === "seller" && contactIntentOf("sphere") === null && contactIntentOf(null) === null)
+// m1361 (wave 159, lane CT): the relationship class in this control was 'sphere' until m1361 took it out of the CHECK (it is a
+// TAG now). The control keeps its shape — the storable test still admits an intent AND a relationship class — on the survivor.
+check("m1361 — 'sphere', 'referral_partner', 'vendor' and 'other' are NOT storable contact types",
+  ["sphere", "referral_partner", "vendor", "other"].every((v) => !isStorableContactType(v)))
+check("POSITIVE CONTROL — the storable test still admits an intent and a relationship class", isStorableContactType("both") && isStorableContactType("lifetime_customer"))
+check("contactIntentOf reads an intent from contact_type and NULL from a relationship class (and from a legacy one)",
+  contactIntentOf("seller") === "seller" && contactIntentOf("lifetime_customer") === null && contactIntentOf("sphere") === null && contactIntentOf(null) === null)
 
 console.log("\n[2 — the ONE intent reader]")
 const spellings: Array<[string, string | null]> = [["buyer", "buyer"], ["Buying", "buyer"], ["home_buyer", "buyer"], ["selling", "seller"], ["SELLER", "seller"],
@@ -75,7 +83,28 @@ const m935Applied = /^-- ── APPLIED LIVE /.test(line1)
 check("m935 exists with a valid line-1 stamp (lane stamp, or APPLIED LIVE once applied)", !!m935f && (/^-- WRITTEN, NOT APPLIED \(wave 149, lane 149A\)/.test(line1) || m935Applied), line1)
 const sql935 = m935.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n")
 const arr = [...(sql935.match(/ADD CONSTRAINT\s+contacts_contact_type_check[\s\S]*?ARRAY\[([^\]]*)\]/)?.[1] ?? "").matchAll(/'([a-z_]+)'/g)].map((m) => m[1])
-check("m935 writes EXACTLY CONTACT_TYPES into contacts_contact_type_check", same(arr, CONTACT_TYPES), arr.join(","))
+// REWRITTEN (wave 159, lane CT — CLAUDE.md §2, "do not pin an assertion to a WAYPOINT"): this asserted "m935 writes EXACTLY
+// CONTACT_TYPES" — true only while m935 was the newest migration to rewrite the CHECK. m1361 (APPLIED 2026-12-16) narrowed it
+// to the owner's four, so the pin went red BECAUSE the work finished. The RULE, held now in two parts at the same strength:
+// (a) m935 — the intent ruling this section is about — admitted every value CONTACT_TYPES still holds and neither 'lead' nor
+//     'prospect'; (b) EXACT equality moves to whichever migration is NEWEST to write contacts_contact_type_check (ARRAY[…]
+//     or IN (…) — both forms are parsed), so the next narrowing re-points it without anyone editing this line.
+check("m935 admitted every CONTACT_TYPES value and neither 'lead' nor 'prospect'",
+  arr.length > 0 && CONTACT_TYPES.every((t) => arr.includes(t)) && !arr.includes("lead") && !arr.includes("prospect"), arr.join(","))
+const migNum = (n: string) => Number(/^m(\d+)/.exec(n)?.[1] ?? -1)
+const sqlOf = (text: string) => text.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n")
+const checkValues = (sql: string): string[] =>
+  [...(/ADD CONSTRAINT\s+contacts_contact_type_check([\s\S]*?);/.exec(sql)?.[1] ?? "").matchAll(/'([a-z_]+)'/g)].map((m) => m[1])
+const ctWriters = migs.filter((n) => /^m\d+.*\.sql$/.test(n) && /ADD CONSTRAINT\s+contacts_contact_type_check/.test(sqlOf(raw(`supabase/migrations/${n}`))))
+  .sort((a, b) => migNum(a) - migNum(b))
+const newestCt = ctWriters[ctWriters.length - 1] ?? ""
+const newestVals = newestCt ? checkValues(sqlOf(raw(`supabase/migrations/${newestCt}`))) : []
+check(`the NEWEST migration writing contacts_contact_type_check (${newestCt || "none"}) writes EXACTLY CONTACT_TYPES`,
+  newestVals.length > 0 && same(newestVals, CONTACT_TYPES), `newest=[${[...newestVals].sort().join(",")}] code=[${[...CONTACT_TYPES].sort().join(",")}]`)
+check("POSITIVE CONTROL — the CHECK parser reads both forms, and the equality refuses a vocabulary one value wider",
+  same(checkValues(`ALTER TABLE x ADD CONSTRAINT contacts_contact_type_check\n  CHECK (contact_type IS NULL OR contact_type IN ('buyer', 'seller'));`), ["buyer", "seller"])
+  && same(checkValues(`ADD CONSTRAINT contacts_contact_type_check CHECK (contact_type = ANY (ARRAY['both'::text, 'lead'::text]));`), ["both", "lead"])
+  && !same([...CONTACT_TYPES, "sphere"], CONTACT_TYPES))
 check("m935 backfills 'lead' / 'prospect' rows (a linked lead's stated intent, else NULL) before the CHECK", /SET contact_type = l\.lead_type/.test(sql935) && /SET contact_type = NULL\s+WHERE contact_type IN \('lead', 'prospect'\)/.test(sql935)
   && sql935.indexOf("SET contact_type = NULL") < sql935.indexOf("ADD CONSTRAINT"))
 

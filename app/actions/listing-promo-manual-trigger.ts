@@ -18,7 +18,6 @@
  * Returns the reactor's result shape so the UI can surface a toast with
  * the right outcome string ('rendering' / 'already_queued' / 'failed').
  */
-import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { createServiceClient } from "@/lib/supabase/service"
 import {
   dispatchListingPromoVideo,
@@ -26,6 +25,7 @@ import {
   type ListingPromoResult,
 } from "@/lib/video/listing-promo-reactor"
 import { resolveAgentRecordToUserId } from "@/lib/kernel/agent-identity-resolver"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 export interface ManualTriggerInput {
   listingId:    string
@@ -39,7 +39,7 @@ export interface ManualTriggerInput {
 export async function manuallyTriggerListingPromo(
   input: ManualTriggerInput,
 ): Promise<ListingPromoResult | { ok: false; status: "skipped"; reason: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { ok: false, status: "skipped", reason: "not authenticated" }
   }

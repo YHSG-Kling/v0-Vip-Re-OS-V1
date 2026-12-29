@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation"
 import Link from "next/link"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { listTenantTransitionLogAction } from "@/app/actions/superadmin/tenant-transition-log"
 import { Badge } from "@/components/ui/badge"
 

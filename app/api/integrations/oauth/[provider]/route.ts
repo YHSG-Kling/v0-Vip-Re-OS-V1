@@ -177,7 +177,7 @@ export async function GET(
 ) {
   try {
     const { provider: providerParam } = await params
-    const provider = providerParam as ProviderName
+    const provider = providerParam as ProviderName; const telephone = await twilioConnectAuthorize(request, providerParam); if (telephone) return telephone
     const searchParams = request.nextUrl.searchParams
     const code = searchParams.get("code")
     const state = searchParams.get("state")
@@ -457,27 +457,42 @@ export async function GET(
         try {
           const { data: agentRow } = await supabase.from("agents").select("id").eq("user_id", stateData.userId).maybeSingle()
           if (agentRow?.id) {
-            const { error: mirrorErr } = await supabase
-              .from("agent_api_credentials")
-              .upsert(
-                {
-                  agent_id: agentRow.id,
-                  brokerage_id: stateData.brokerageId,
-                  service_name: storedPlatform,
-                  service_type: "personal_email",
-                  access_token: encryptSecret(tokens.access_token),
-                  refresh_token: encryptSecret(tokens.refresh_token),
-                  token_expires_at: expiresAt,
-                  config: { email: connectedEmail, scope: tokens.scope },
-                  is_active: true,
-                  updated_at: new Date().toISOString(),
-                },
-                { onConflict: "agent_id,service_name" }
-              )
+            const mirrorRow = {
+              agent_id: agentRow.id,
+              brokerage_id: stateData.brokerageId,
+              service_name: storedPlatform,
+              service_type: "personal_email",
+              access_token: encryptSecret(tokens.access_token),
+              refresh_token: encryptSecret(tokens.refresh_token),
+              token_expires_at: expiresAt,
+              config: { email: connectedEmail, scope: tokens.scope },
+              is_active: true,
+              updated_at: new Date().toISOString(),
+            }
+            // WAVE 159 (lane QR — owner packet m1369). This was `.upsert(…, { onConflict: "agent_id,service_name" })`, i.e.
+            // `ON CONFLICT DO UPDATE SET access_token = EXCLUDED.access_token …`; reading EXCLUDED of a column needs SELECT on it,
+            // which m1369 takes away from `authenticated`, so the mirror would be refused whole (42501). The same write as an
+            // UPDATE of the (agent_id, service_name) row, and an INSERT only when none matched, needs no SELECT on a secret column
+            // and stays on THIS signed-in client — the table's own row security still decides it, so nobody's reach changes. A
+            // racing callback's INSERT meets the unique key (23505) and is re-run as the UPDATE.
+            // An UPDATE that matches nothing also resolves (CLAUDE.md §3), so the rows it returns are COUNTED.
+            const mirrorUpdate = async (): Promise<{ rows: number; failure: string | null }> => {
+              const { data, error } = await supabase.from("agent_api_credentials").update(mirrorRow).eq("agent_id", agentRow.id).eq("service_name", storedPlatform).select("id")
+              return { rows: (data ?? []).length, failure: error ? error.message : null }
+            }
+            let mirror = await mirrorUpdate()
+            if (!mirror.failure && mirror.rows === 0) {
+              const { error: insertErr } = await supabase.from("agent_api_credentials").insert(mirrorRow)
+              mirror = { rows: insertErr ? 0 : 1, failure: insertErr ? insertErr.message : null }
+              if (insertErr?.code === "23505") {
+                mirror = await mirrorUpdate()
+                if (!mirror.failure && mirror.rows === 0) mirror.failure = "the mailbox row exists but this seat may not change it"
+              }
+            }
             // The personal-email adapter sends from THIS row — a refused mirror
             // means the agent's mail does not go from their mailbox. Non-fatal
             // (the owner-scoped token is saved) but never silent.
-            if (mirrorErr) console.error(`[OAuth] agent-scoped mailbox credential NOT mirrored for agent ${agentRow.id}: ${mirrorErr.message}`)
+            if (mirror.failure) console.error(`[OAuth] agent-scoped mailbox credential NOT mirrored for agent ${agentRow.id}: ${mirror.failure}`)
           }
         } catch (agentCredErr) {
           console.error("[OAuth] Failed to mirror agent-scoped credential:", agentCredErr)
@@ -670,5 +685,52 @@ export async function GET(
     const baseUrl = getBaseUrl(request)
     const { provider } = await params
     return redirectWithResult(baseUrl, false, provider, "Internal server error")
+  }
+}
+
+// ─── TWILIO CONNECT: THE AUTHORIZE URL (wave 159 · round QZ · lane TW) ───────────────────────────────────────────────────
+// Twilio Connect is this door's one non-code OAuth: after the person authorizes our Connect App at Twilio, Twilio sends their
+// browser to /api/integrations/oauth/twilio-connect (TWILIO_CONNECT_AUTHORIZE_PATH) with `AccountSid` and the `state` we minted
+// (startTelephoneConnectAction, app/actions/voice-tenancy.ts) — or `error=unauthorized_client` when they declined. There is no
+// code to exchange and no token to keep: the connected AccountSid is used with OUR platform token. Answered here, ahead of the
+// code-exchange path, so integration authorizations keep ONE door (it was written as its own route first and folded here before
+// it landed). A signed-in page (/api/integrations is a protected prefix): the tenant and the person come from the SESSION, the
+// state must have been minted for them, and this browser must hold the single-use nonce cookie. Only the AccountSid is stored;
+// the person is redirected at once to a URL that does not carry it. The rule is completeTelephoneConnect
+// (lib/voice/twilio-tenancy.ts); this is its shell. Returns null for every other provider.
+async function twilioConnectAuthorize(request: NextRequest, slot: string): Promise<NextResponse | null> {
+  // Every other provider's request passes straight through; a Telephone module that cannot load never takes another provider's
+  // authorization down with it (the twilio-connect slot then answers 400 below, honestly: "does not support OAuth").
+  const T = await import("@/lib/voice/twilio-tenancy").catch(() => null)
+  if (!T || slot !== T.TWILIO_CONNECT_PROVIDER) return null
+  try {
+    const q = request.nextUrl.searchParams
+    const jar = await cookies()
+    const cookieNonce = jar.get(T.TWILIO_CONNECT_NONCE_COOKIE)?.value ?? null
+    // Single use: the nonce is gone after this request whatever happens.
+    jar.delete(T.TWILIO_CONNECT_NONCE_COOKIE)
+    const { getAgentContext } = await import("@/lib/identity")
+    const ctx = await getAgentContext()
+    if (!ctx.isAuthenticated) return NextResponse.redirect(new URL("/login", request.url))
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const run = async () => {
+      const d = await T.completeTelephoneConnect(createServiceClient(), {
+        query: { AccountSid: q.get("AccountSid"), state: q.get("state"), error: q.get("error") },
+        session: { userId: ctx.userId || null, brokerageId: ctx.brokerageId, userType: ctx.userType, isImpersonating: ctx.isImpersonating },
+        cookieNonce,
+      })
+      return { ...d, ok: d.outcome === "connected", error: d.outcome === "connected" ? undefined : d.reason ?? d.outcome }
+    }
+    // A consequential write leaves evidence (law 5): who connected which owner's account, and what happened — never the SID.
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    const done = ctx.brokerageId
+      ? await ledgerSessionAction({ brokerageId: ctx.brokerageId, action: "platform.telephone_connection.connect", actor: { type: "user", userId: ctx.userId }, subject: { type: "provider_credential", ref: "phone:twilio_connect" }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, run)
+      : await run()
+    const path = "path" in done && typeof done.path === "string" ? done.path : "/settings/phone?telephone=refused"
+    return NextResponse.redirect(new URL(path, request.url))
+  } catch (error) {
+    // Never the OAuth tech-stack page for a Telephone attempt, and never a claim that it worked.
+    console.error("[OAuth] Twilio Connect authorize failed:", error instanceof Error ? error.message : "unknown error")
+    return NextResponse.redirect(new URL("/settings/phone?telephone=not_saved", request.url))
   }
 }

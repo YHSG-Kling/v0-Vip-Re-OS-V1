@@ -475,6 +475,20 @@ export async function fulfillExportRequestAction(requestId: string): Promise<
   noteFailure("showings", showings.error)
   noteFailure("contact_consent_events", consents.error)
 
+  // WAVE 157 (integration) — THE SUBJECT'S OWN PRIVACY EVIDENCE AND VOICE CONSENTS. privacy_acceptances (m1066 / m1185: which
+  // notice version was shown, acknowledged, consented to or revoked — with the time, the address and browser it came from, the
+  // text, and who recorded it) and agent_voice_consents (m1125: the consent under which this person's cloned voice may speak)
+  // are records ABOUT this person, and the export left them out: it told the subject "this is everything" while it was not.
+  // Whole rows on purpose (the completeness rule further down). A refused read aborts the export like every other source.
+  const subjectUserId: string | null = (user.data as { id?: string } | null)?.id ?? null
+  const privacyEvidence = await svc.from("privacy_acceptances").select("*").eq("brokerage_id", req.brokerage_id)
+    .or(`contact_id.in.(${idList})${subjectUserId ? `,user_id.eq.${subjectUserId}` : ""}`)
+  noteFailure("privacy_acceptances", privacyEvidence.error)
+  const voiceConsents = subjectUserId
+    ? await svc.from("agent_voice_consents").select("*").eq("brokerage_id", req.brokerage_id).eq("consented_by_user_id", subjectUserId)
+    : { data: [] as Array<Record<string, unknown>>, error: null }
+  noteFailure("agent_voice_consents", voiceConsents.error)
+
   // THE SUBJECT'S PROTECTED / SENSITIVE ATTRIBUTES (wave 147, lane 147A — owner ruling 2 + the right to know). The segregated
   // research store (m864) holds vendor-modeled protected fields about this person; a right-to-know export that omitted them
   // would tell the subject "this is everything" while it is not. Read through THE purpose-gated reader (purpose
@@ -504,6 +518,11 @@ export async function fulfillExportRequestAction(requestId: string): Promise<
   const { collectVisitorDataForSubject } = await import("@/lib/privacy/visitor-data-erasure")
   const visitorData = await collectVisitorDataForSubject(svc, { brokerageId: req.brokerage_id as string, contactIds: subjectContactIds, email: email as string })
   if (!visitorData.ok) failedSources.push(`website visitor data: ${visitorData.error}`)
+  // WAVE 157 (lane 157H): the subject's CONNECTED-INTEGRATION activity (the tenant's IDX account — saved, shared, viewed,
+  // showing requests) admitted by lib/intent/external-activity.ts. external_behavior rides the visitor selector above.
+  const { collectExternalActivityForSubject } = await import("@/lib/intent/external-activity")
+  const externalActivity = await collectExternalActivityForSubject(svc, { brokerageId: req.brokerage_id as string, contactIds: subjectContactIds })
+  if (!externalActivity.ok) failedSources.push(`external activity: ${externalActivity.error}`)
   if (failedSources.length > 0) {
     return {
       ok: false,
@@ -558,11 +577,17 @@ export async function fulfillExportRequestAction(requestId: string): Promise<
     offers:              offers.data ?? [],
     showings:            showings.data ?? [],
     consent_history:     consents.data ?? [],
+    // Wave 157: every privacy notice shown to, acknowledged by, consented to or revoked by the subject, and the consents
+    // under which their cloned voice may be used — each row as stored (time, version, where it came from, who recorded it).
+    privacy_evidence:    privacyEvidence.data ?? [],
+    voice_consents:      voiceConsents.data ?? [],
     // Wave 147 (147A): every protected / sensitive attribute held about the subject, each with its source, date, basis and the
     // rights it is held under — vendor-MODELED values are labelled as such, never presented as facts about the person.
     protected_attributes: protectedAttributes,
     // Wave 156 (156F): website visits — sessions, behavioral signals, pages and searches, off-site activity, identification evidence.
     website_visitor_data: visitorData.ok ? visitorData.data : null,
+    // Wave 157 (157H): activity observed through the brokerage's connected integrations (IDX), each row with its provenance.
+    external_activity: externalActivity.ok ? externalActivity.rows : null,
     ccpa_categories_disclosed: [
       "identifiers (email, phone, name)",
       "commercial information (transactions, offers)",
@@ -694,6 +719,13 @@ export async function fulfillDeleteRequestAction(requestId: string): Promise<
     return { ok: false, error: `Contact(s) anonymized but the website visitor data was NOT erased (${visitorErasure.error}). The request was NOT marked fulfilled.` }
   }
   const visitorRows = Object.values(visitorErasure.deleted).reduce((a, n) => a + n, 0)
+  // WAVE 157 (lane 157H): the erasure reaches the subject's connected-integration activity too (counted; fail closed).
+  const { eraseExternalActivityForSubject } = await import("@/lib/intent/external-activity")
+  const externalErasure = await eraseExternalActivityForSubject(svc, { brokerageId: req.brokerage_id as string, contactIds: anonymizedRows.map((contactRow) => String(contactRow.id)) })
+  if (!externalErasure.ok) {
+    return { ok: false, error: `Contact(s) anonymized but the connected-integration activity was NOT erased (${externalErasure.error}). The request was NOT marked fulfilled.` }
+  }
+  const externalRows = Object.values(externalErasure.deleted).reduce((a, n) => a + n, 0)
 
   // ZERO ROWS is a legitimate outcome (the subject has no contact row in this
   // brokerage) but it is a different fact from "anonymized", so it is stated as
@@ -702,6 +734,7 @@ export async function fulfillDeleteRequestAction(requestId: string): Promise<
     ? `No contact record matched ${email} in this brokerage — nothing to anonymize. Transaction records retained per state real-estate retention rules.`
     : `${anonymizedRows.length} contact record(s) anonymized and verified (${piiFields.length} PII fields cleared per record). Transaction records retained per state real-estate retention rules.`)
     + ` Website visitor data: ${visitorRows} row(s) deleted.`
+    + ` Source-derived activity (IDX activity, derived signals, movement records, scored profile): ${externalRows} row(s) deleted.`
 
   const { error: closeErr } = await svc
     .from("data_subject_requests")
@@ -765,4 +798,82 @@ export async function denyDSARRequestAction(params: {
 
   revalidatePath("/dashboard/admin/privacy/requests")
   return { ok: true }
+}
+
+// ── ADMIN: FULFILL AN OPT-OUT (wave 157, lane 157I) ─────────────────────────
+//
+// THE MISSING FULFILLMENT. opt_out_sale / opt_out_sharing were accepted by
+// submitDataSubjectRequestAction and listed in the queue, and the row actions
+// said they "route to their own fulfillment action" — no such action existed, so
+// an opt-out could only be denied or left to age past its clock. This is it.
+//
+// WHAT IT DOES (lib/lead-intelligence/visitor-identity-resolver.ts
+// revokeVisitorIdentity, inside the request's tenant only): records the
+// `website_tracking` opt-out on the subject's contact and lead rows FIRST (from
+// then on no credential links them to a website session again), clears every
+// identifier-graph edge (sessions, visitor signals, the visitor-identify
+// evidence) and cancels the newsletter auto-enrollment an identification
+// produced (automatic sources only) and any sequence an identification started.
+// It deletes nothing (that is a delete request), never removes a suppression, and closes the request
+// only after every statement was counted. The product sells and shares no
+// visitor data with any third party; this is the conservative reading of the
+// opt-out — the final legal policy is counsel's.
+export async function fulfillOptOutRequestAction(requestId: string): Promise<
+  { ok: boolean; error?: string; summary?: string }
+> {
+  const auth = await requireFulfillmentRole()
+  if (!auth.ok) return auth
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const done = await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "privacy.data_subject_request.fulfill_opt_out", actor: { type: "user", userId: auth.userId }, subject: { type: "data_subject_request", id: requestId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: boolean; error?: string; summary?: string }> => {
+    const svc = createServiceClient()
+    const { data: req, error: reqErr } = await svc
+      .from("data_subject_requests")
+      .select("id, subject_email, brokerage_id, identity_verified, request_type, status")
+      .eq("id", requestId)
+      .maybeSingle()
+    if (reqErr) return { ok: false, error: reqErr.message }
+    if (!req) return { ok: false, error: "Request not found" }
+    if (req.brokerage_id !== auth.brokerageId) return { ok: false, error: "Forbidden" }
+    if (req.request_type !== "opt_out_sale" && req.request_type !== "opt_out_sharing") return { ok: false, error: "This is not an opt-out request" }
+    if (!(DSAR_OPEN_STATUSES as readonly string[]).includes(String(req.status))) return { ok: false, error: "This request is already closed" }
+    if (!req.identity_verified) return { ok: false, error: "Verify identity before applying the opt-out" }
+
+    const email = String(req.subject_email ?? "").trim().toLowerCase()
+    if (!email) return { ok: false, error: "The request carries no email to match" }
+    const literal = email.replace(/[\\%_]/g, (ch) => `\\${ch}`)
+    const [{ data: contacts, error: cErr }, { data: leads, error: lErr }] = await Promise.all([
+      svc.from("contacts").select("id").eq("brokerage_id", auth.brokerageId).ilike("email", literal),
+      svc.from("leads").select("id").eq("brokerage_id", auth.brokerageId).ilike("email", literal),
+    ])
+    if (cErr || lErr) return { ok: false, error: `The subject's records could not be read (${(cErr ?? lErr)?.message}). Nothing was changed.` }
+    const contactIds = ((contacts ?? []) as Array<{ id: string }>).map((r) => r.id)
+    const leadIds = ((leads ?? []) as Array<{ id: string }>).map((r) => r.id)
+
+    const { revokeVisitorIdentity } = await import("@/lib/lead-intelligence/visitor-identity-resolver")
+    const revoked = await revokeVisitorIdentity(svc, { brokerageId: auth.brokerageId, contactIds, leadIds })
+    if (!revoked.ok) return { ok: false, error: `The opt-out was not fully applied (${revoked.error}). ${revoked.optOutRecorded} record(s) were marked so no new link is made. The request was NOT closed.` }
+
+    // WAVE 157 (157R.2 round 2, D07): THE SAME REQUEST WITHDRAWS THE CONTACT'S PRIVACY CONSENT for tracking / sharing (cookie_policy)
+    // in the privacy evidence (lib/privacy/privacy-notice-evidence.ts revokeContactPrivacyConsents) — one `revoked` row per standing
+    // consent, recorded by this staff member, naming this request — so the opt-out above and the consent record agree. A text /
+    // call consent (tcpa_consent) is NOT a sale / sharing opt-out and is left to its own STOP channel. A refusal keeps the request open.
+    const { revokeContactPrivacyConsents } = await import("@/lib/privacy/privacy-notice-evidence")
+    const withdrawn = await revokeContactPrivacyConsents(svc, { brokerageId: auth.brokerageId, contactIds, purposes: ["cookie_policy"], byUserId: auth.userId, requestId })
+    if (!withdrawn.ok) return { ok: false, error: `Website recognition was stopped, but the privacy consent record could not be updated (${withdrawn.error}). The request was NOT closed — apply it again.` }
+
+    const summary = contactIds.length + leadIds.length === 0
+      ? `No contact or lead matched ${email} in this brokerage — nothing to opt out. No visitor data is sold or shared.`
+      : `Opt-out applied to ${revoked.optOutRecorded} record(s): website recognition stopped; ${revoked.sessionsUnlinked} session(s) and ${revoked.signalsUnlinked} visitor signal(s) unlinked; ${revoked.evidenceDeleted} identification evidence row(s) removed; ${revoked.outreachCancelled} automatic newsletter enrollment(s) that came from an identification cancelled (${revoked.outreachKept} other subscription(s), including any the person made themselves, kept); ${revoked.sequencesCancelled} sequence enrollment(s) started by an identification cancelled. ${withdrawn.revoked} tracking / sharing privacy consent(s) withdrawn on the record. The suppression list was not reduced. No visitor data is sold or shared.`
+    const { error: closeErr, count } = await svc
+      .from("data_subject_requests")
+      .update({ status: "fulfilled", fulfilled_at: new Date().toISOString(), fulfilled_by: auth.userId, response_summary: summary }, { count: "exact" })
+      .eq("id", requestId)
+      .eq("brokerage_id", auth.brokerageId)
+      .in("status", [...DSAR_OPEN_STATUSES])
+    if (closeErr) return { ok: false, error: `The opt-out was applied but the request could not be closed: ${closeErr.message}` }
+    if ((count ?? 0) === 0) return { ok: false, error: "The opt-out was applied but no open request matched to close." }
+    revalidatePath("/dashboard/admin/privacy/requests")
+    return { ok: true, summary }
+  })
+  return "ok" in done ? done : { ok: false, error: done.error ?? "The opt-out was not applied" }
 }

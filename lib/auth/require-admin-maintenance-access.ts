@@ -5,7 +5,7 @@
 import "server-only"
 import { createClient } from "@/lib/supabase/server"
 import { NextResponse } from "next/server"
-import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+// (wave 159: the tenant-roster import isAdminOrBroker left with the tenant gate — survivor: requireSuperadmin, below.)
 
 export async function requireAdminMaintenanceAccess(request: Request): Promise<
   { authorized: true } | { authorized: false; response: NextResponse }
@@ -44,16 +44,17 @@ export async function requireAdminMaintenanceAccess(request: Request): Promise<
     }
   }
 
-  // Require admin or broker role
-  const { data: profile } = await supabase
-    .from("users")
-    .select("user_type")
-    .eq("id", user.id)
-    .single()
-
-  // TRUE ADMIN GATE (operational maintenance): repointed to the ONE tenant
-  // roster. 'superadmin' was dead here — 0 live rows store that user_type.
-  if (!profile || !isAdminOrBroker({ user_type: profile.user_type })) {
+  // WAVE 159 (lane 159A0b, §7.2 — "requireAdminMaintenanceAccess admits tenant roster seats to platform maintenance"). This
+  // gate asked the TENANT roster (isAdminOrBroker: broker, broker_owner, admin, team_lead, compliance_officer…), so any
+  // tenant's team lead or compliance officer reached PLATFORM maintenance: app/api/migrate/verify counts every tenant's
+  // contacts, users, deals, listings, agents and vendors on a service client, and app/api/seed/users upserts GLOBAL users
+  // rows typed admin / broker. Neither is a tenant's business. Now only PLATFORM STAFF pass — the superadmin identity decided
+  // from both identity columns by the ONE platform gate (lib/auth/platform-guard.ts requireSuperadmin →
+  // lib/platform/platform-staff-roster.ts isPlatformSuperadminIdentity; CLAUDE.md §4: platform staff live in platform_role,
+  // never user_type='superadmin'). A seat that cannot be read refuses (fail closed).
+  const { requireSuperadmin } = await import("@/lib/auth/platform-guard")
+  const staff = await requireSuperadmin()
+  if (!staff.ok || staff.userId !== user.id) {
     return {
       authorized: false,
       response: NextResponse.json({ error: "Forbidden" }, { status: 403 }),

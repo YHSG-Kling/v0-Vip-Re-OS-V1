@@ -237,6 +237,17 @@ export async function completeAISessionStep(params: {
     agentId: params.agentId,
   })
 
+  // R2C-13 (wave 159, lane 159X3): THE SERVER'S FIGURES ONLY. A step that carries an onboarding quiz is complete only when the
+  // server grader (submitQuizAttempt → lib/academy/quiz.ts gradeQuiz) has STORED a passing attempt for it — the same rule the
+  // certification check applies (lib/onboarding/certification-engine.ts requireAttachedQuizzesPassed, one function, two callers).
+  // A browser-sent `quizScore` is no longer written: quiz_score is set only by the grader. A read that is refused refuses.
+  {
+    const { requireAttachedQuizzesPassed } = await import("@/lib/onboarding/certification-engine")
+    const missing: string[] = []
+    await requireAttachedQuizzesPassed(supabase as never, params.agentId, [params.stepId], missing)
+    if (missing.length > 0) throw new Error(`This step is not complete yet: ${missing.join("; ")}.`)
+  }
+
   const now = new Date().toISOString()
 
   const { error: upsertError } = await supabase
@@ -252,9 +263,7 @@ export async function completeAISessionStep(params: {
         ...(params.data?.timeSpentMinutes !== undefined && {
           time_spent_minutes: params.data.timeSpentMinutes,
         }),
-        ...(params.data?.quizScore !== undefined && {
-          quiz_score: params.data.quizScore,
-        }),
+        // quiz_score: never from the caller (R2C-13 above) — submitQuizAttempt writes it from the graded answers.
         ...(params.data?.notes !== undefined && {
           notes: params.data.notes,
         }),

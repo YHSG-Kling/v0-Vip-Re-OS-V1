@@ -26,6 +26,8 @@ import {
   resolveAutonomyRatchetAction,
 } from "@/app/actions/document-kernel-review"
 import { ManagerChip, relTime } from "@/app/components/shared/ManagerChip"
+import { plainLabel, STATUS_LABEL } from "@/app/components/layout/plain-label"
+import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 
 // Coordination-kind visual vocabulary so the feed reads as a negotiation, not a log.
 const KIND_STYLE: Record<
@@ -65,6 +67,8 @@ function ProposalActions({
         const r = await fn()
         if (r.ok) onResolved(line.id, r.message ?? "resolved")
         else setError(r.blockers?.length ? `Blocked: ${r.blockers.join("; ")}` : r.error ?? "Failed")
+      } catch {
+        setError(SERVER_UNREACHABLE_LINE)
       } finally {
         setBusy(null)
       }
@@ -94,7 +98,8 @@ function ProposalActions({
   }
 
   if (line.signalType === "stage_advance_candidate") {
-    const toStage = String(line.payload?.to_stage ?? "").replace(/_/g, " ")
+    // WAVE 159 (159K1): the stage in words (the shell's status vocabulary), never the stored key with its underscores dropped.
+    const toStage = plainLabel(STATUS_LABEL, String(line.payload?.to_stage ?? ""), "the next stage").toLowerCase()
     return (
       <div className="space-y-1 pt-1">
         <div className="flex flex-wrap items-center gap-2">
@@ -115,7 +120,7 @@ function ProposalActions({
   }
 
   if (line.signalType === "autonomy_ratchet_proposal") {
-    const shape = String(line.payload?.deadline_type ?? line.payload?.shape ?? "this move").replace(/_/g, " ")
+    const shape = plainLabel({}, String(line.payload?.deadline_type ?? line.payload?.shape ?? "this move")).toLowerCase()
     return (
       <div className="space-y-1 pt-1">
         <div className="flex flex-wrap items-center gap-2">
@@ -147,9 +152,11 @@ export function ManagerTalkFeed({ talk: initialTalk }: { talk: ManagerTalkLine[]
   // Wave 150 (lane 150DAC): an empty feed SAYS so — a section that vanished read as "not built".
   if (!talk || talk.length === 0) {
     return (
-      <section aria-label="Managers talking" className="space-y-1">
-        <h2 className="text-lg font-semibold">Managers talking</h2>
-        <p className="text-sm text-muted-foreground">No manager-to-manager messages yet in this view.</p>
+      // ONE line when there is nothing to list (wave 159 round QZ, fix lane FQ1).
+      <section aria-label="Managers talking">
+        {/* The label and the sentence are two parts of one line ("Managers talking · No … yet"), so the empty state is said in the
+            vocabulary scripts/command-center-surface-guard.ts recognises (lane R1). */}
+        <p className="text-sm text-muted-foreground"><span className="font-medium text-foreground">Managers talking</span> · No manager-to-manager messages yet in this view.</p>
       </section>
     )
   }
@@ -162,7 +169,8 @@ export function ManagerTalkFeed({ talk: initialTalk }: { talk: ManagerTalkLine[]
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-75" />
           <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-green-500" />
         </span>
-        <h2 className="text-lg font-semibold">Managers talking</h2>
+        {/* h3: a part of "Your AI managers" (command-center-client.tsx, lane WF). */}
+        <h3 className="text-lg font-semibold">Managers talking</h3>
         <span className="text-xs text-muted-foreground">
           {talk.length} recent{open > 0 ? ` · ${open} awaiting` : ""}
         </span>

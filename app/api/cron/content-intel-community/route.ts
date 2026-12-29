@@ -13,6 +13,13 @@
  *
  * SPEND: no paid request without a recorded per-run budget (source_config.max_run_usd); a source without one is HELD and
  * makes no call. A shared per-tick fetch budget bounds the whole run. Auth: CRON_SECRET.
+ *
+ * WAVE 159 (lane 159G, acceptance 62 — "no unauthorized Nextdoor/Facebook scrape"; the directive supersedes R1/R2 here):
+ * before ANY fetch, every configured URL is decided by THE ONE SOURCE-RIGHTS GATE (lib/intent/movement-source-registry.ts
+ * sourceRightsDecision / sourceNeverAuthorizable, through lib/content-intel/public-chatter-topics.ts
+ * ideaCollectionRightsDecision). Nextdoor's terms allow manual collection only, so a Nextdoor URL is HELD for good
+ * (held_rights) with ZERO requests, and the run report names the next legal source on the discovery ladder — which runs on
+ * its own schedule, so the tenant's content intelligence never stops because one platform is unavailable.
  */
 import { NextResponse, type NextRequest } from "next/server"
 import { verifyCronAuth } from "@/lib/cron-auth"
@@ -50,9 +57,11 @@ export async function GET(req: NextRequest) {
 
   const { resolveActivePullGate } = await import("@/lib/lead-pipeline/scrape-territories")
   const pullGate = await resolveActivePullGate(svc)
-  const { researchCommunityPostTopics } = await import("@/lib/content-intel/public-chatter-topics")
+  const { researchCommunityPostTopics, ideaSourceRightsKey, ideaCollectionRightsDecision } = await import("@/lib/content-intel/public-chatter-topics")
+  const { loadSourceAuthorizations } = await import("@/lib/intent/movement-signals")
+  const authsByTenant = new Map<string, Awaited<ReturnType<typeof loadSourceAuthorizations>>>()
   const tickBudget = { fetchesLeft: TICK_FETCHES }
-  const results: Array<{ source_id: string; status: string; urls: number; fetched: number; inserted: number; merged: number; excluded: number; held: number; cost_usd: number; reason?: string }> = []
+  const results: Array<{ source_id: string; status: string; urls: number; fetched: number; inserted: number; merged: number; excluded: number; held: number; cost_usd: number; reason?: string; next_legal_source?: { key: string; label: string; runs: string } | null }> = []
 
   for (const s of (sources ?? []) as CommunitySourceRow[]) {
     const urls = Array.isArray(s.source_config?.community_post_urls) ? (s.source_config!.community_post_urls as unknown[]).filter((u): u is string => typeof u === "string" && /^https:\/\//.test(u)).slice(0, URLS_PER_SOURCE) : []
@@ -60,6 +69,16 @@ export async function GET(req: NextRequest) {
     const row = { source_id: s.id, status: "ok", urls: urls.length, fetched: 0, inserted: 0, merged: 0, excluded: 0, held: 0, cost_usd: 0 } as (typeof results)[number]
     if (!s.brokerage_id) { results.push({ ...row, status: "held", reason: "community topic research is per tenant — a platform-wide source is not run" }); continue }
     if (!pullGate.check({ brokerageId: s.brokerage_id }).allowed) { results.push({ ...row, status: "skipped_inactive_tenant" }); continue }
+    // THE ONE SOURCE-RIGHTS GATE — before the budget, before any request. A refused read of the tenant's authorizations is
+    // "none on file" (fail closed) and is said.
+    if (!authsByTenant.has(s.brokerage_id)) authsByTenant.set(s.brokerage_id, await loadSourceAuthorizations(svc as never, s.brokerage_id))
+    const auths = authsByTenant.get(s.brokerage_id)!
+    const rightsNow = new Date()
+    const verdicts = [...new Set(urls.map((u) => ideaSourceRightsKey({ communityPostUrl: u })))].map((key) => ideaCollectionRightsDecision({
+      sourceKey: key, targets: urls.filter((u) => ideaSourceRightsKey({ communityPostUrl: u }) === key), authorizations: auths.authorizations, now: rightsNow,
+    }))
+    const heldRights = verdicts.find((v) => !v.allowed)
+    if (heldRights) { results.push({ ...row, status: "held_rights", reason: `${auths.error ? `source authorizations unreadable (${auths.error}) — ` : ""}${heldRights.reason}`, next_legal_source: heldRights.nextLegalSource }); continue }
     const budget = typeof s.source_config?.max_run_usd === "number" && (s.source_config.max_run_usd as number) > 0 ? (s.source_config.max_run_usd as number) : null
     if (budget === null) { results.push({ ...row, status: "held_budget", reason: "no per-run budget recorded (source_config.max_run_usd) — no paid request without one" }); continue }
     let spent = 0

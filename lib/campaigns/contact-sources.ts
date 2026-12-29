@@ -21,7 +21,7 @@
 // and persona (first_time/divorce/probate/fsbo/downsize/…) are independent, and m294
 // corrects an earlier migration of mine that conflated them.
 
-import { LIFETIME_CUSTOMER_TYPE, isLifetimeRelationshipType } from "@/lib/contact-types"
+import { LIFETIME_CUSTOMER_TYPE, isLifetimeRelationshipType, isRelationshipOnly } from "@/lib/contact-types"
 
 /** Canonical capture sources that a campaign sequence can be keyed on. */
 export const CONTACT_SOURCE_HOME_VALUE = "home_value"
@@ -122,34 +122,42 @@ export function isCampaignPersona(v: string | null | undefined): v is CampaignPe
 // two simulators) now import it from there — one name, one import path.
 
 /**
- * PURE — the campaign contact_type for a contact. Defaults to `buyer`, matching
- * the resolver engage-contact.ts already uses for situational portal messages:
- * an unknown type is treated as a buyer rather than dropped, so a capture never
- * falls out of the funnel.
+ * PURE — the campaign audience type for a contact, or NULL when the contact has none.
  *
- * Retired spellings still resolve — `isLifetimeRelationshipType` canonicalises
- * first — so a legacy `past_client` row is still enrolled in the lifetime
- * sequence rather than being handed a first-time-buyer drip.
+ * Defaults to `buyer` for an UNTYPED contact with no relationship tag, matching the resolver engage-contact.ts already
+ * uses for situational portal messages: an unknown type is treated as a buyer rather than dropped, so a capture never falls
+ * out of the funnel. Retired spellings still resolve — a legacy `past_client` row is still a lifetime customer.
+ *
+ * MOVED PIN (wave 159, lane CV — owner §3, 2026-12-22: "Sphere is not lifetime history"). Lane CT enrolled a tag-only
+ * sphere contact in the LIFETIME sequence — the post-close drip that speaks of the deal they closed with us, which a friend
+ * never did. Now: only a lifetime customer by TYPE gets the lifetime audience, and a RELATIONSHIP-ONLY contact (sphere /
+ * referral-partner tag, no type) gets NULL — the owner's "unknown type may stay unset" — so only a sequence that names no
+ * contact_type admits them (auto-enroll.ts sequenceAdmitsAudience), and the Sphere Manager keeps the relationship. A
+ * relationship-only contact is never defaulted to `buyer` either: the tag is positive evidence they are not a prospect.
  */
-export function contactTypeForContact(contactType: string | null | undefined): CampaignContactType {
+export function contactTypeForContact(contactType: string | null | undefined, tags?: readonly string[] | null): CampaignContactType | null {
   const t = (contactType ?? "").trim().toLowerCase()
   if (t === "seller") return "seller"
   if (t === "both") return "both"
-  if (isLifetimeRelationshipType(t)) return LIFETIME_CUSTOMER_TYPE
+  if (isLifetimeRelationshipType(t, tags)) return LIFETIME_CUSTOMER_TYPE // the TYPE alone decides — a tag never confers lifetime
+  if (isRelationshipOnly(t, tags)) return null
   return "buyer"
 }
 
 /**
  * PURE — the contact_type a home-value capture implies. Someone asking what
  * their home is worth is a seller, whatever their type said on the way in — but
- * a known lifetime customer stays lifetime.
+ * a known lifetime customer stays lifetime. A relationship-only contact (no type) who asks what their home is worth has
+ * stated that intent themselves, so they are a seller for this capture's sequence too.
  */
 export function contactTypeForSource(
   source: CampaignKeyedSource,
   contactType: string | null | undefined,
-): CampaignContactType {
-  const resolved = contactTypeForContact(contactType)
-  if (source === CONTACT_SOURCE_HOME_VALUE && resolved === "buyer") return "seller"
+  tags?: readonly string[] | null,
+): CampaignContactType | null {
+  // tags: a capture that MERGES into a returning contact reads its row back — a relationship-only contact is never a lifetime audience.
+  const resolved = contactTypeForContact(contactType, tags)
+  if (source === CONTACT_SOURCE_HOME_VALUE && (resolved === "buyer" || resolved === null)) return "seller"
   return resolved
 }
 
@@ -182,6 +190,10 @@ const PERSONA_ALIASES: Record<string, CampaignPersona> = {
   upsizing: "upsize",
   relocation: "relocated",
   veteran: "military",
+  // WAVE 159 (lane 159T, OC-14): a PCS move is the military persona, never a contact type (the owner names "military/PCS").
+  pcs: "military",
+  military_pcs: "military",
+  relocating: "relocated",
   pre_foreclosure: "foreclosure",
   expired_listing: "expired",
   for_sale_by_owner: "fsbo",

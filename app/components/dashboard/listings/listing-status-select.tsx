@@ -19,9 +19,13 @@ import { StatusChangeDialog, type StatusChange } from "@/components/status/statu
 // the server refuses them too (app/actions/listings-kernel.ts updateListingStatus).
 // C23 (wave 148, lane 148I — owner ruling 13): EVERY value is shown (a gated one disabled, with why); picking a manual one
 // opens the reason dialog (proof for Sold), and the server door asks the same decision (decideStatusOverride).
+// `pending` is ONE value (wave 159 round QZ, lane YI — owner ruling 2026-12-26): the listing under contract. The board's badge
+// beside this picker words it by the contract's contingencies ("Active Under Contract" / "Pending" / "Under Contract",
+// lib/transactions/contingency-deadlines.ts underContractLabel), so the picker says what the value is: "Pending (under contract)".
+// The words are derived from the canonical label; the stored value and every other reader of LISTING_STATUS_LABELS are unchanged.
 const STATUS_OPTIONS = LISTING_STATUSES.map((value) => ({
   value,
-  label: LISTING_STATUS_LABELS[value],
+  label: value === "pending" ? `${LISTING_STATUS_LABELS.pending} (under contract)` : LISTING_STATUS_LABELS[value],
   gated: !isManuallySettableListingStatus(value),
 }))
 
@@ -53,11 +57,16 @@ export function ListingStatusSelect({ listingId, currentStatus }: ListingStatusS
   return (
     <>
       <Select value={status} onValueChange={(v) => { if (v !== status) setTarget(v) }} disabled={isPending}>
+        {/* The control is NAMED for what it does — "Change status" — and never prints the status itself: beside the row's own
+            "Active" badge a second "Active" read as a second status (wave 159 round QZ, lane TC). The current value is still
+            the picker's selected item and stays in the accessible name ("Change status, now Active"). */}
         <SelectTrigger
-          className="h-7 text-xs w-36 border-0 bg-transparent hover:bg-muted focus:ring-0 focus:ring-offset-0"
+          className="h-7 text-xs w-auto gap-1 border-0 bg-transparent hover:bg-muted focus:ring-0 focus:ring-offset-0"
           onClick={(e) => e.preventDefault()}
+          data-status-picker
         >
-          <SelectValue />
+          <span>Change status</span>
+          <span className="sr-only">, now <SelectValue /></span>
         </SelectTrigger>
         <SelectContent>
           {STATUS_OPTIONS.map((opt) => (

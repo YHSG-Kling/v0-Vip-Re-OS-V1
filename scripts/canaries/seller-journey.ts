@@ -46,9 +46,9 @@ export async function run() {
 
   // ── 2 · lead → AI qualification → contact (guarded at the conversion write) ──
   const { convertLeadToContact } = await import("../../lib/kernel/crm")
-  const early = await convertLeadToContact({ leadId: L, brokerageId: B, agentId: AG, tcpaConsent: true, consentSource: CANARY_TAG })
+  const early = await convertLeadToContact({ leadId: L, brokerageId: B, agentId: AG })
   await svc.from("leads").update({ lead_stage: "qualified", lead_score: 82, lead_temperature: "hot", updated_at: nowIso() }).eq("id", L).eq("brokerage_id", B).select("id")
-  const conv = await convertLeadToContact({ leadId: L, brokerageId: B, agentId: AG, tcpaConsent: true, consentSource: CANARY_TAG })
+  const conv = await convertLeadToContact({ leadId: L, brokerageId: B, agentId: AG })
   const CT = conv.contactId ?? ""
   c.rule("144B", "LEAD → CONTACT IS GUARDED AT ITS WRITE: the conversion door refuses the unqualified lead and converts it only after the AI qualification verdict, under the tenant, to the assigned agent (leads belong to the brokerage until then)", !early.success && conv.success && (svc.tables.contacts ?? []).some((x) => x.id === CT && x.brokerage_id === B && x.agent_id === AG), early.error ?? "")
   const sellerContact = (svc.tables.contacts ?? []).find((x) => x.id === CT)

@@ -123,7 +123,7 @@ const DOMAIN_API_RESOURCES: Readonly<Record<string, ResourceDef>> = Object.freez
   capability: {
     readScope: "capability:read",
     requestScope: "capability:request",
-    // The catalogue — vendor-anonymous, each entry with its owning manager and whether THIS
+    // The catalog — vendor-anonymous, each entry with its owning manager and whether THIS
     // credential's scopes reach it. Never a provider name.
     read: async (q, _c, scopes) => {
       const rows = (Object.keys(APP_CAPABILITY_REGISTRY) as AppCapability[])
@@ -258,7 +258,7 @@ export async function serveDomainApi(req: Request, resource: string, deps: Domai
     const capability = String(body.capability ?? "")
     if (!Object.prototype.hasOwnProperty.call(APP_CAPABILITY_REGISTRY, capability)) {
       await evidence("invalid_input", { why: "unknown_capability", capability })
-      return json({ error: "Unknown capability — GET /api/v1/capability lists the catalogue", version: DOMAIN_API_VERSION }, 400)
+      return json({ error: "Unknown capability — GET /api/v1/capability lists the catalog", version: DOMAIN_API_VERSION }, 400)
     }
     const capDef = APP_CAPABILITY_REGISTRY[capability as AppCapability]
     if (!hasScope(caller.scopes, capDef.scope)) {

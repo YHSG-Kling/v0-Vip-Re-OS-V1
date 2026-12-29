@@ -69,6 +69,23 @@ export function priorityRank(priority: string | null | undefined): number {
 }
 
 /**
+ * THE priority in words, for a person (wave 159 round QZ, lane XD). The financial banner, the financial action list and the
+ * intelligence insights each printed the stored token bare ("medium") as a chip. One reading of the same rungs as
+ * PRIORITY_RANK: `urgent` and `critical` are one rung, so they read the same. Unknown → null (the caller decides; never a
+ * guessed rung).
+ */
+export function priorityLabel(priority: string | null | undefined): string | null {
+  switch ((priority ?? "").toLowerCase()) {
+    case "critical":
+    case "urgent": return "Urgent"
+    case "high": return "High priority"
+    case "medium": return "Medium priority"
+    case "low": return "Low priority"
+    default: return null
+  }
+}
+
+/**
  * Comparator: most urgent first. Ties return 0, so a stable sort (every
  * supported runtime — ES2019 Array.prototype.sort) keeps whatever secondary
  * order the rows arrived in: the SQL ORDER BY on created_at / due_date that

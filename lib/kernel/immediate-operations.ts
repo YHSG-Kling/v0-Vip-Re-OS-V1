@@ -415,7 +415,7 @@ export async function handleOperationFailureEscalated(
   }
 
   if (!isImmediateOperation(p.operation)) {
-    return escalate("An operation needs a human", `A routed failure named an unrecognised operation ("${String(p.operation ?? "").slice(0, 40)}") — nothing automated may act on it.`, `signal ${signal.id}: unrecognised operation payload`)
+    return escalate("An operation needs a human", `A routed failure named an unrecognized operation ("${String(p.operation ?? "").slice(0, 40)}") — nothing automated may act on it.`, `signal ${signal.id}: unrecognized operation payload`)
   }
   const operation = p.operation
   const label = OPERATION_LABEL[operation]

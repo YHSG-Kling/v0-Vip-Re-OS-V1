@@ -65,7 +65,7 @@ function broadcastAdContact(brokerageId: string): KernelContact {
 // NOT exported — a "use server" module may only export async functions, and this
 // is an internal gate, not an endpoint.
 async function resolveAdActor(): Promise<
-  { ok: true; userId: string; brokerageId: string } | { ok: false; error: string }
+  { ok: true; userId: string; brokerageId: string; userType: string } | { ok: false; error: string }
 > {
   const session = await getAgentContext()
   if (!session.isAuthenticated) {
@@ -74,7 +74,22 @@ async function resolveAdActor(): Promise<
   if (!session.brokerageId) {
     return { ok: false, error: "No brokerage on this account" }
   }
-  return { ok: true, userId: session.userId, brokerageId: session.brokerageId }
+  // userType (the SESSION seat) rides along for the one approval rule (approve/rejectCreativeVariation — OI-P7-3, lane YF).
+  return { ok: true, userId: session.userId, brokerageId: session.brokerageId, userType: session.userType }
+}
+
+/** OI-P7-3 (wave 159 round QZ pass 11, lane YF): an ad creative's decision at the Studio's door is THE ONE function the Command
+ *  Center card and the Approvals page ask (lib/kernel/approval-authority.ts decideContentPieceApproval — the reach rule over the
+ *  campaign's agent, and to approve, the ad's publishing approval, C5). A compliance officer's decision of a piece is the recorded,
+ *  version-checked compliance write the Approvals page runs; this door has no version to carry, so it says where. */
+async function decideCreativeHere(actor: { userId: string; brokerageId: string; userType: string }, variationId: string, decision: "approve" | "reject"): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { decideContentPieceApproval, complianceDecisionPointer } = await import("@/lib/kernel/approval-authority")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const d = await decideContentPieceApproval({ brokerageId: actor.brokerageId, viewer: { userId: actor.userId, userType: actor.userType }, kind: "ad_creative", id: variationId, decision, client: createServiceClient() })
+  if (!d.ok) return { ok: false, error: d.reason }
+  // TOMBSTONE (lane YL): this door's inline copy of the pointer merged onto the one sentence (complianceDecisionPointer).
+  if (d.via === "compliance_write") return { ok: false, error: complianceDecisionPointer("ad_creative") }
+  return { ok: true }
 }
 
 // ─── createAdCampaign ─────────────────────────────────────────────────────────
@@ -536,6 +551,7 @@ export async function approveCreativeVariation(
   variationId: string,
   _brokerageId: string
 ): Promise<{ success: boolean; error?: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   // ── 0. Session gate — approval is what makes a creative launchable ──────────
   const actor = await resolveAdActor()
   if (!actor.ok) return { success: false, error: actor.error }
@@ -559,13 +575,12 @@ export async function approveCreativeVariation(
     return { success: true }
   }
 
-  // ── 1b. WHO may approve (contract C5 — owner ruling 9, wave 146 lane 146E) ──
-  // The creative's campaign owner approves their own; the team lead / brokerage approve as oversight; the brokerage
-  // is REQUIRED only where the tenant's policy or a recorded legal requirement says so. Session user + tenant only.
-  const { requirePublishApprover } = await import("@/lib/kernel/approval-authority")
-  const { createServiceClient } = await import("@/lib/supabase/service")
-  const authority = await requirePublishApprover({ brokerageId, assetKind: "ad_creative", assetTable: "ad_creative_variations", assetId: variationId, approverUserId: userId, client: createServiceClient() })
-  if (!authority.ok) return { success: false, error: authority.reason }
+  // ── 1b. WHO may approve (contract C5 — owner ruling 9, wave 146 lane 146E; ONE rule at every door — OI-P7-3, lane YF) ──
+  // The creative's campaign owner approves their own; the team lead / an admin over their office approve as oversight; the
+  // brokerage is REQUIRED only where the tenant's policy or a recorded legal requirement says so. Session user + tenant only.
+  // TOMBSTONE: the requirePublishApprover call that stood here moved INTO decideContentPieceApproval (decideCreativeHere above).
+  const authority = await decideCreativeHere(actor, variationId, "approve")
+  if (!authority.ok) return { success: false, error: authority.error }
 
   // ── 2. Compliance gate — must pass before approval is granted ───────────────
   // Reconstruct the ad copy text from the stored variation for compliance eval.
@@ -661,6 +676,11 @@ export async function rejectCreativeVariation(
   const actor = await resolveAdActor()
   if (!actor.ok) return { success: false, error: actor.error }
   const { userId, brokerageId } = actor
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never decides (N25)
+  // ── 0b. WHO may reject (OI-P7-3, lane YF): the same ONE rule as the approval — the reach rule over the campaign's agent. Before,
+  // any seat of the brokerage rejected any office's creative here (the RLS client scoped the tenant and nothing else).
+  const authority = await decideCreativeHere(actor, variationId, "reject")
+  if (!authority.ok) return { success: false, error: authority.error }
 
   const supabase = await createClient()
 

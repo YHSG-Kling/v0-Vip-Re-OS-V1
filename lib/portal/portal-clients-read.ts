@@ -63,6 +63,40 @@ export interface PendingPortalInviteRow {
   invitedByName: string | null
 }
 
+/**
+ * WHICH CONTACTS HAVE A PORTAL LOGIN — ONE answer for the contacts book and User Management (wave 159 round QZ, lane SC).
+ *
+ * A portal client IS a users row (`user_type = PORTAL_CLIENT_USER_TYPE`, users.id === the auth uid): that is the row User
+ * Management lists under "Portal clients" (app/dashboard/admin/users/page.tsx groupOf). The contacts book counted only
+ * `contacts.has_login`, so the same brokerage read "Portal clients (2)" on User Management and "0 With a portal login" on
+ * My Contacts. Live (2026-12-24): 4 contact-typed users rows, each with a same-brokerage contact of the same email, and NOT
+ * ONE contact carrying the link-back stamp — the ensure hook (lib/portal/portal-invite-core.ts ensureContactPortalUser) and
+ * the staff backfill (app/actions/superadmin/portal-clients.ts) heal that stamp, and until they run the flag says nothing.
+ *
+ * A contact has a portal login when ANY of these holds — the stamp first, the users row second:
+ *   1. `contact_user_id` is set — the link-back the ensure hook writes, and the column every portal action authorizes on
+ *      (the roster above reads it: `contact_user_id.not.is.null`);
+ *   2. `has_login` is true — the flag the same hook writes in the same statement;
+ *   3. its email equals the email of one of the brokerage's portal-client users rows (case and spaces ignored) — the unhealed
+ *      shape, resolved the way the backfill resolves it (the contact's email against the login's), and only against rows of
+ *      THIS brokerage that User Management itself lists as portal clients.
+ * PURE. The caller reads both lists (tenant from the session) and must READ each error: a refused users read is not "no logins".
+ */
+export const PORTAL_CLIENT_USER_TYPE = "contact"
+
+export function contactsWithPortalLogin(
+  contacts: ReadonlyArray<{ id: string; email?: string | null; contact_user_id?: string | null; has_login?: boolean | null }>,
+  portalUsers: ReadonlyArray<{ id: string; email?: string | null }>,
+): Set<string> {
+  const norm = (e: string | null | undefined) => (typeof e === "string" ? e.trim().toLowerCase() : "")
+  const loginEmails = new Set(portalUsers.map((u) => norm(u.email)).filter((e) => e.length > 0))
+  const out = new Set<string>()
+  for (const c of contacts) {
+    if (c.contact_user_id || c.has_login === true || (norm(c.email) && loginEmails.has(norm(c.email)))) out.add(c.id)
+  }
+  return out
+}
+
 export async function composePortalClientsRead(
   svc: Svc,
   brokerageId: string,

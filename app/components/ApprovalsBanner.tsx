@@ -3,83 +3,82 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
-import { ArrowRight, Loader2 } from "lucide-react"
+import { ArrowRight } from "lucide-react"
 
+/**
+ * The approvals waiting on this viewer — /api/approvals/pending, which reads THE SAME helper the agent's Today's focus brief
+ * reads (lib/kernel/approval-queue-aggregator.ts pendingApprovalsForViewer), so the banner and "What needs your judgment" can
+ * no longer disagree (wave 159, lane FB).
+ *
+ * At ZERO it renders nothing: the brief's "What needs your judgment" already says "Nothing is waiting on your decision", and a
+ * second, louder "All caught up!" card was the same sentence twice. While it loads it renders nothing too (no layout jump for a
+ * banner that will usually be absent). A queue that could not be read says so in one line — never silence that reads as zero.
+ *
+ * Layout (wave 159, lane FB): at 360/390 px the heading wrapped one word per line and "Review them" ran out of the card. The
+ * row stacks below `sm` and the button goes full width there.
+ */
 export function ApprovalsBanner() {
   const [count, setCount] = useState<number | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
 
   const fetchPendingCount = async () => {
     try {
       const response = await fetch("/api/approvals/pending")
       const data = await response.json().catch(() => ({}))
       if (response.ok) {
-        setCount(data.total || 0)
+        setCount(typeof data.total === "number" ? data.total : 0)
+        setFailed(false)
       } else {
-        console.error("[v0] Failed to fetch approval count:", data.error)
+        console.error("[approvals] Failed to fetch approval count:", data.error)
+        setFailed(true)
       }
     } catch (error) {
-      console.error("[v0] Failed to fetch approval count:", error)
-    } finally {
-      setLoading(false)
+      console.error("[approvals] Failed to fetch approval count:", error)
+      setFailed(true)
     }
   }
 
   useEffect(() => {
     fetchPendingCount()
-
     // Auto-refresh every 5 minutes
     const interval = setInterval(fetchPendingCount, 5 * 60 * 1000)
-
     return () => clearInterval(interval)
   }, [])
 
-  if (loading) {
+  return <ApprovalsBannerView count={count} failed={failed} />
+}
+
+/** PURE view of the count. */
+function ApprovalsBannerView({ count, failed }: { count: number | null; failed: boolean }) {
+  if (failed && count === null) {
     return (
-      <div className="bg-muted border border-border rounded-lg p-4 flex items-center justify-center">
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-        <span className="ml-2 text-sm text-muted-foreground">Checking approvals...</span>
-      </div>
+      <p role="status" className="text-sm text-muted-foreground">
+        Your approval queue could not be checked just now.{" "}
+        <Link href="/approvals" className="text-primary underline-offset-2 hover:underline">Open approvals</Link>
+      </p>
     )
   }
-
-  if (count === null) return null
-
-  if (count === 0) {
-    return (
-      <div className="bg-gradient-to-r from-emerald-50 to-teal-50 border-2 border-emerald-200 rounded-lg p-6 flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 bg-emerald-500 rounded-full flex items-center justify-center text-2xl">
-            🎉
-          </div>
-          <div>
-            <h3 className="font-semibold text-emerald-900 text-lg">All caught up!</h3>
-            <p className="text-sm text-emerald-700">No items waiting for your approval</p>
-          </div>
-        </div>
-      </div>
-    )
-  }
+  if (!count) return null
 
   return (
-    <div className="bg-gradient-to-r from-amber-50 to-orange-50 border-2 border-amber-300 rounded-lg p-6 flex items-center justify-between shadow-md hover:shadow-lg transition-shadow">
-      <div className="flex items-center gap-4">
-        <div className="w-14 h-14 bg-amber-500 rounded-full flex items-center justify-center text-3xl animate-pulse">
+    <div className="flex flex-col gap-3 rounded-lg border-2 border-amber-300 bg-gradient-to-r from-amber-50 to-orange-50 p-4 shadow-md sm:flex-row sm:items-center sm:justify-between sm:p-6">
+      <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-500 text-xl sm:h-14 sm:w-14 sm:text-3xl" aria-hidden="true">
           🎯
         </div>
-        <div>
-          <h3 className="font-bold text-amber-900 text-xl">
+        <div className="min-w-0">
+          <h3 className="text-base font-bold text-amber-900 sm:text-xl">
             {count} {count === 1 ? "item" : "items"} waiting for your approval
           </h3>
-          <p className="text-sm text-amber-700 mt-1">Review and take action on pending items</p>
+          <p className="mt-1 text-sm text-amber-700">Review and take action on pending items</p>
         </div>
       </div>
-      <Link href="/approvals">
-        <Button size="lg" className="bg-amber-700 hover:bg-amber-800 text-white font-semibold shadow-md">
+      <Button asChild size="lg" className="w-full shrink-0 bg-amber-700 font-semibold text-white shadow-md hover:bg-amber-800 sm:w-auto">
+        <Link href="/approvals">
           Review them
           <ArrowRight className="ml-2 h-5 w-5" />
-        </Button>
-      </Link>
+        </Link>
+      </Button>
     </div>
   )
 }

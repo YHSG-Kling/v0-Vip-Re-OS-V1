@@ -104,16 +104,30 @@ const fbmStart = code.indexOf("async function findBestMatch")
 const fbmEnd   = code.indexOf("async function logDeduplication")
 const fbmBody  = fbmStart >= 0 && fbmEnd > fbmStart ? code.slice(fbmStart, fbmEnd) : ""
 check("findBestMatch exists and its body was actually sliced (not a silent empty string)", fbmBody.length > 200)
-check("findBestMatch queries ALL THREE canonical tables — raw_scraped_leads AND leads AND contacts",
-  /\.from\('leads'\)/.test(fbmBody) && /\.from\('contacts'\)/.test(fbmBody) && /\.from\('raw_scraped_leads'\)/.test(fbmBody))
-check("findBestMatch scopes leads AND contacts to the record's own brokerage (no cross-tenant PII merge)",
-  (fbmBody.match(/\.eq\('brokerage_id', brokerageId\)/g) ?? []).length >= 2)
+// Wave 159 Dec 23 (lane ID) — PINS MOVED. findBestMatch no longer reads leads and contacts itself and scores them with the fuzzy
+// matcher (the household defect: a spouse on the shared phone, a family on one e-mail, merged onto a guess). The contact and
+// open-lead candidates come from THE identity verdict's finders (lib/contact-pipeline/contact-capture.ts findIdentityTiers,
+// tenant-pinned there), raw_scraped_leads is still read here, and THE verdict decides. The rules held are unchanged: all three
+// canonical tables, each pinned to the record's own brokerage. Driven: scripts/household-identity-pipeline-guard.ts.
+const ccCode = stripComments(readFileSync("lib/contact-pipeline/contact-capture.ts", "utf8"))
+const tiersBody = ccCode.slice(ccCode.indexOf("export async function findIdentityTiers("), ccCode.indexOf("export async function resolveSenderIdentity("))
+const candBody = ccCode.slice(ccCode.indexOf("export async function findCaptureCandidates("), ccCode.indexOf("function fillIfEmpty("))
+check("findBestMatch reaches ALL THREE canonical tables — raw_scraped_leads here, and leads AND contacts through THE identity verdict's finders (findIdentityTiers)",
+  /findIdentityTiers\(supabase as never, \{ brokerageId,/.test(fbmBody) && /leads: 'open_active'/.test(fbmBody) && /\.from\('raw_scraped_leads'\)/.test(fbmBody)
+  && tiersBody.length > 200 && /findCaptureCandidates\(svc, p\.brokerageId,/.test(tiersBody) && /svc\.from\('leads'\)\.select\('\*'\)\.eq\('brokerage_id', p\.brokerageId\)/.test(tiersBody)
+  && (candBody.match(/supabase\.from\('contacts'\)\.select\('\*'\)\.eq\('brokerage_id', brokerageId\)/g) ?? []).length >= 3)
+check("findBestMatch scopes leads AND contacts to the record's own brokerage (no cross-tenant PII merge) — the tenant passed to the finders is the record's, and the raw reads carry the same scope",
+  /findIdentityTiers\(supabase as never, \{ brokerageId,/.test(fbmBody) && (fbmBody.match(/\.or\(scopeFilters\)/g) ?? []).length >= 2)
+check("findBestMatch DECIDES with THE verdict (judgeIdentityTiers / bestCaptureMatch), never the fuzzy auto-merge score (REGRESSION CONTROL: the finder sees the old decider in a specimen)",
+  /judgeIdentityTiers\(/.test(fbmBody) && /bestCaptureMatch\(/.test(fbmBody) && !/isConfidentMatch\(/.test(fbmBody) && !/\.from\('(leads|contacts)'\)/.test(fbmBody)
+  && /isConfidentMatch\(/.test("if (isConfidentMatch(match) && match.score > best.score) best = match"))
 check("pre-enrich AND post-enrich both call the identical findBestMatch (one function, table set can never drift between passes)",
   idxPreEnrichDedup >= 0 && idxPostEnrichDedup >= 0)
 
-// The matcher itself: a name-only match must never auto-merge two different
-// people (the identity anchor requirement behind BOTH dedupe passes).
-console.log("\n[Layer 2b · the matcher pre/post-enrich dedupe actually calls]")
+// The fuzzy matcher itself: a name-only match must never auto-merge two different people. Since wave 159 Dec 23 (lane ID) the
+// dedupe passes no longer call it (THE identity verdict decides — above); it remains the merge-SUGGESTION scorer
+// (app/actions/crm.ts), so its own rule is still held here.
+console.log("\n[Layer 2b · the fuzzy matcher (merge suggestions — the dedupe passes now ask THE identity verdict)]")
 const nameOnly = calculateFuzzyMatch(
   { first_name: "Maria", last_name: "Gonzalez", email: null, phone: null },
   { first_name: "Maria", last_name: "Gonzalez", email: null, phone: null },
@@ -318,8 +332,10 @@ check("opposite-missing-baseline.json no longer carries raw_scraped_leads.dedupe
 console.log("\n[Layer 8 · PeopleData identity resolution for handle-only raw leads]")
 
 // 8a — deriveSocialProfileUrl: pure per-platform mapping + negative controls.
-check("reddit handle maps to a reddit.com profile URL",
-  deriveSocialProfileUrl("reddit_intent", "throwaway123") === "https://www.reddit.com/user/throwaway123")
+// Wave 159 round Y (lane Y10 — owner ruling DG-06, superseding the wave-72 Reddit mapping): a Reddit author is NEVER resolved to
+// a person. The positive mapping is proved on the platforms that keep it (Instagram / Facebook / LinkedIn, below).
+check("DG-06: a reddit handle resolves to NO profile URL (no handle→person), for every Reddit source key",
+  deriveSocialProfileUrl("reddit_intent", "throwaway123") === null && deriveSocialProfileUrl("reddit_relocation", "throwaway123") === null)
 check("instagram handle maps to an instagram.com profile URL",
   deriveSocialProfileUrl("instagram_intent", "@jane_realtor") === "https://www.instagram.com/jane_realtor")
 check("facebook handle maps to a facebook.com profile URL",
@@ -327,7 +343,9 @@ check("facebook handle maps to a facebook.com profile URL",
 check("linkedin handle maps to a linkedin.com/in profile URL",
   deriveSocialProfileUrl("linkedin_relocation", "jane-doe") === "https://www.linkedin.com/in/jane-doe")
 check("an already-full profile URL passes through unchanged (never re-wrapped)",
-  deriveSocialProfileUrl("reddit_intent", "https://www.reddit.com/user/already_a_url") === "https://www.reddit.com/user/already_a_url")
+  deriveSocialProfileUrl("instagram_intent", "https://www.instagram.com/already_a_url") === "https://www.instagram.com/already_a_url")
+check("DG-06: a pasted Reddit profile link does not pass through either (not under a Reddit key, not under another key)",
+  deriveSocialProfileUrl("reddit_intent", "https://www.reddit.com/user/already_a_url") === null && deriveSocialProfileUrl("instagram_intent", "https://www.reddit.com/user/already_a_url") === null)
 check("NEGATIVE CONTROL: a source with no handle concept (e.g. a BatchData quicklist) resolves to null — the resolver never invents a URL shape it cannot back",
   deriveSocialProfileUrl("batchdata_motivated", "some_id") === null)
 check("an empty/whitespace handle resolves to null regardless of source",

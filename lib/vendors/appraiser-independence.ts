@@ -73,7 +73,7 @@ export const APPRAISER_VENDOR_CATEGORY: VendorCategory = VENDOR_CATEGORY_APPRAIS
 
 /** PURE — is this trade the one §5 governs? Tolerant of the loose spellings
  *  `toVendorCategory` already normalises ("Appraiser", "appraiser"), because a
- *  gate that only recognises one casing is a gate that stops biting. */
+ *  gate that only recognizes one casing is a gate that stops biting. */
 function isAppraiserTrade(category: string | null | undefined): boolean {
   return toVendorCategory(category) === APPRAISER_VENDOR_CATEGORY
 }
@@ -279,7 +279,7 @@ export const APPRAISER_REACH_ROUTES: readonly AppraiserReachRoute[] = [
     reachesVendor: false,
     authorship: "model_authored",
     finding:
-      "SAFE as written. Both return to the AGENT's screen and neither is addressed to, or delivered to, a vendor. Recorded rather than dropped so a later change that starts sending them is recognisable as a change of class.",
+      "SAFE as written. Both return to the AGENT's screen and neither is addressed to, or delivered to, a vendor. Recorded rather than dropped so a later change that starts sending them is recognizable as a change of class.",
   },
   {
     file: "app/actions/ai-vendor-management.ts",

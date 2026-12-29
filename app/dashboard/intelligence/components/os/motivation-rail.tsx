@@ -13,6 +13,7 @@ import {
   ArrowRight,
   Award,
 } from "lucide-react"
+import { tierChipLabel } from "@/lib/gamification/tiers"
 
 interface BadgeProgress {
   id: string
@@ -83,10 +84,15 @@ export function MotivationRail({
             <Zap className="h-4 w-4 text-primary" />
             Your Progress
           </CardTitle>
-          <Badge className={`${getTierColor(currentTier)} border`}>
-            <Trophy className="h-3 w-3 mr-1" />
-            {currentTier}
-          </Badge>
+          {/* Below the first rung there is no tier to badge (tierChipLabel); "Progress to Bronze" below says where it starts. */}
+          {tierChipLabel(currentTier) ? (
+            <Badge className={`${getTierColor(currentTier)} border`}>
+              <Trophy className="h-3 w-3 mr-1" />
+              {tierChipLabel(currentTier)}
+            </Badge>
+          ) : (
+            <span className="text-sm text-muted-foreground">No tier yet</span>
+          )}
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -95,13 +101,13 @@ export function MotivationRail({
           <div className="text-3xl font-bold text-primary">
             {currentPoints.toLocaleString()}
           </div>
-          <p className="text-sm text-muted-foreground">total points</p>
+          <p className="text-sm text-muted-foreground">total points, all time</p>
         </div>
 
         {/* Tier Progress — stands down for a strained agent (no streak pressure, wave 103) */}
         {underStrain && (
           <p className="text-sm text-muted-foreground" data-testid="motivation-strain-notice">
-            Your {currentTier} standing is safe. Focus on your clients this week — the ladder will be here when you are ready.
+            {tierChipLabel(currentTier) ? `Your ${tierChipLabel(currentTier)} standing is safe.` : "Your standing is safe."} Focus on your clients this week — the ladder will be here when you are ready.
           </p>
         )}
         {!underStrain && nextTier && pointsToNextTier > 0 && (

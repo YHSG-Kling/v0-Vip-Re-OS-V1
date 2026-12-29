@@ -72,6 +72,7 @@
 // mode is returned, not inferred, and `secretKey` is always the key that actually
 // signs the request.
 
+import { CREDENTIAL_FOUND } from "@/lib/connections/connection-truth"
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import { decryptSecret } from "@/lib/security/secret-crypto"
@@ -190,7 +191,7 @@ export async function resolvePlatformStripeAccount(
     }
   }
 
-  if (result.status === "connected") {
+  if (result.status === CREDENTIAL_FOUND) {
     const conn = result.connection
     if (conn.ownerType !== "platform") {
       // Unreachable by construction (the cascade above contains only the platform

@@ -168,7 +168,7 @@ export default async function ComplianceEvalPage() {
           <h2 className="text-lg font-semibold">Manager governance scorecard</h2>
           <p className="text-sm text-muted-foreground">
             Each manager&apos;s authority scope mapped to the supervisory dimensions it must satisfy, and the
-            named mechanism in this codebase that enforces each one. The eval above proves behaviour;
+            named mechanism in this codebase that enforces each one. The eval above proves behavior;
             this proves <em>authority is bounded</em>.
           </p>
         </div>
@@ -186,9 +186,9 @@ export default async function ComplianceEvalPage() {
               </div>
             </div>
             <div className="text-right text-xs text-muted-foreground max-w-xs">
-              <div><strong>Behaviourally red-teamed:</strong> {gov.behaviorallyVerified.map((d) => DIMENSION_LABEL[d]).join(", ")}</div>
+              <div><strong>Behaviorally red-teamed:</strong> {gov.behaviorallyVerified.map((d) => DIMENSION_LABEL[d]).join(", ")}</div>
               <div className="mt-1">
-                <strong>Awaiting behavioural eval:</strong>{" "}
+                <strong>Awaiting behavioral eval:</strong>{" "}
                 {gov.behavioralEvalPending.length === 0
                   ? "none — the rest are structural invariants with their own guards"
                   : gov.behavioralEvalPending.map((d) => DIMENSION_LABEL[d]).join(", ")}
@@ -209,7 +209,7 @@ export default async function ComplianceEvalPage() {
                     </Badge>
                   </div>
                   <div className="text-xs text-muted-foreground mt-1">
-                    {c.ownedTables} owned tables · {c.runsCrons} scheduled jobs · {c.consumesSignals.length} catalogued signals
+                    {c.ownedTables} owned tables · {c.runsCrons} scheduled jobs · {c.consumesSignals.length} cataloged signals
                     {c.burnDomains.length > 0 && <> · burn domains: {c.burnDomains.join(", ")}</>}
                   </div>
                 </div>

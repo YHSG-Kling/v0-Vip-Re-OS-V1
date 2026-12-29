@@ -17,26 +17,26 @@ import {
   setBrokerageActiveListingSourcesAction,
 } from '@/app/actions/superadmin/active-listing-sources'
 
-export function ListingSourcesPanel({ brokerageId }: { brokerageId: string }) {
+export function ListingSourcesPanel({ brokerageId, grantId }: { brokerageId: string; grantId: string }) {
   const [enabled, setEnabled] = useState<boolean | null>(null)
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
   function refresh() {
-    getBrokerageActiveListingSourcesAction(brokerageId).then((r) => {
+    getBrokerageActiveListingSourcesAction(brokerageId, grantId).then((r) => {
       if (r.ok) setEnabled(r.sources.includes('batchdata_on_market'))
       else setErr(r.error ?? 'Failed to load')
       setLoading(false)
     })
   }
-  useEffect(refresh, [brokerageId])
+  useEffect(refresh, [brokerageId, grantId])
 
   function toggle(next: boolean) {
     setErr(null)
     startTransition(async () => {
       const r = await setBrokerageActiveListingSourcesAction({
-        brokerageId,
+        brokerageId, grantId,
         sources: next ? ['batchdata_on_market'] : [],
       })
       if (!r.ok) setErr(r.error ?? 'Failed')

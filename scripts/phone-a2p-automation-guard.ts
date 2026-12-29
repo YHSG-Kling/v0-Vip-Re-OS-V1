@@ -153,8 +153,11 @@ async function main() {
   {
     const np = stripped("lib/voice/number-provisioning.ts")
     const i = (s: string) => np.indexOf(s)
+    // The ROW is the insert (wave 159 QZ, lane QC2): provisionNumber now READS tenant_phone_numbers before the purchase (the
+    // owner packet m1495 office-number probe), so "the first .from(tenant_phone_numbers)" stopped meaning "the row write".
+    const ROW = '.from("tenant_phone_numbers").insert('
     check("provisionNumber: allowance gate → purchase → tenant_phone_numbers row (tenant + scope ownership) → webhook bind → kickCarrierRegistration, in that order",
-      i("evaluateTenantNumberProvisioning") > -1 && i("evaluateTenantNumberProvisioning") < i("purchaseIncomingPhoneNumber(") && i("purchaseIncomingPhoneNumber(") < i('.from("tenant_phone_numbers")') && i("bindNumberToTwilioLane(svc, numberRowId)") > i('.from("tenant_phone_numbers")') && i('kickCarrierRegistration(svc, { brokerageId: params.brokerageId, phoneNumber: targetNumber, trigger: "purchased" })') > i("bindNumberToTwilioLane(svc, numberRowId)"))
+      i("evaluateTenantNumberProvisioning") > -1 && i(ROW) > -1 && i("evaluateTenantNumberProvisioning") < i("purchaseIncomingPhoneNumber(") && i("purchaseIncomingPhoneNumber(") < i(ROW) && i("bindNumberToTwilioLane(svc, numberRowId)") > i(ROW) && i('kickCarrierRegistration(svc, { brokerageId: params.brokerageId, phoneNumber: targetNumber, trigger: "purchased" })') > i("bindNumberToTwilioLane(svc, numberRowId)"))
     check("OWNERSHIP is written on the row the live schema holds (tenant_phone_numbers brokerage_id + scope_type + agent_user_id — both the purchase and the attach insert)", (np.match(/brokerage_id: params\.brokerageId,\s*\n\s*scope_type: params\.scopeType/g) ?? []).length === 2 && (np.match(/agent_user_id: params\.scopeType === "agent" \? params\.agentUserId/g) ?? []).length === 2)
     check("a ported / BYO number takes the SAME path (attachOwnedNumber → kickCarrierRegistration with its trigger)", /kickCarrierRegistration\(svc, \{ brokerageId: params\.brokerageId, phoneNumber: cleaned, trigger: params\.source === "ported_in" \? "ported_in" : "manually_added" \}\)/.test(np))
     check("A2P REQUIREMENT DECIDED per number by the ONE rule: local → 10DLC, 8xx → toll-free verification", !isTollFreeNumber("+15125551212") && isTollFreeNumber("+18885550100") && /isTollFreeNumber\(args\.phoneNumber\) \? "tollfree" : "10dlc"/.test(stripped("lib/voice/a2p-registration.ts")))

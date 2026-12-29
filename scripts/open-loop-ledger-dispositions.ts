@@ -92,7 +92,7 @@ export const MANUAL_DISPOSITIONS: Record<string, Disposition> = {
   "147F-SO-01": { s: "carried", k: "missing-code", o: "lane148Z", r: "The frozen ratchet: 151 unledgered consequential writes + 36 refusal-blind replay hooks sit in the census baseline (it may only fall). Each needs withActionLedger at its door — Law 5 debt, no lane owns the whole list." },
   "147F-SO-02": { s: "closed", e: ["app/actions/open-house.ts#virtual_open_house", "app/actions/seller-open-house.ts#brokerOpen"], by: `${Z147}; ruling 20 (Zoom attendance) — lane 148H` },
   "147F-SO-03": { s: "closed", e: ["app/api/open-house/attend/route.ts#captureConsentedContact"], by: Z147 },
-  "147F-SO-04": { s: "closed", e: ["app/actions/listing-landing.ts#const byId = /^[0-9a-f]{8}-"], by: `${Z147} — parameterised .eq lookup`, lc: true },
+  "147F-SO-04": { s: "closed", e: ["lib/listings/listing-slug.ts#const columns = /^[0-9a-f]{8}-"], by: `${Z147} — parameterised .eq lookup; since wave 159 round QZ (lane SC3c) the one public listing resolver, resolvePublicListing, where getListingBySlug was consolidated`, lc: true },
   "147F-SO-05": { s: "closed", e: ["app/components/dashboard/listings/lifecycle/archive-listing-control.tsx#archiveListing"], by: Z147 },
   "147F-SO-06": { s: "carried", k: "owner-decision", o: "owner", r: "Per-MLS Coming Soon permission is an attested tenant decision in lib/compliance/coming-soon-policy.ts (MLS rules vary) — not a code gap." },
   "147F-SO-07": { s: "carried", k: "missing-credentials", o: "owner", e: ["env:RENTCAST_API_KEY"], r: "Feed-driven activation needs RENTCAST_API_KEY or the tenant's IDX connection; without either the verdict is 'unverifiable' and the human launch door is the path." },

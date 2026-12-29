@@ -17,8 +17,9 @@ import { Label } from "@/components/ui/label"
 import { Badge } from "@/components/ui/badge"
 import { CheckCircle2, Loader2, User, Briefcase, Building2, MapPin, Tag, Sparkles, AlertTriangle } from "lucide-react"
 import { signupBrokerageAction, type CanonicalTier, type SignupBrokerageResult } from "@/app/actions/auth/signup-brokerage"
-import { formatTierPrice, tierPriceLabel, type PublicTier } from "@/lib/platform/public-tiers"
+import { formatTierPrice, tierPriceLabel, subscriptionRenewalTerms, SELF_SERVE_TRIAL_DAYS, type PublicTier } from "@/lib/platform/public-tiers"
 import { recordTosAcceptanceAction, getCurrentTosVersionAction } from "@/app/actions/public/tos-acceptance"
+import { capturePlatformProspectAction } from "@/app/actions/superadmin/platform-growth"
 import { checkFunnelCouponAction } from "./actions"
 // Lane 79D — the seat band is lane 79A's ONE derivation (client-reachable pure
 // module); the form never restates a seat number. The routing rule itself
@@ -42,17 +43,31 @@ const TIER_ICON: Record<string, typeof User> = {
 /** id+name of the LIVE funnel snapshot per tier (resolved server-side on the page). */
 export type FunnelSnapshotMap = Record<string, { id: string; name: string }>
 
+/** WAVE 159 (lane 159L resumed) — the sign-up's legal boxes as the server planned them (lib/legal/subscription-agreement.ts
+ *  planSignupClickwrap, on app/get-started/page.tsx): one REQUIRED box per group, each beside links to the exact versions. Plain
+ *  data only — this client file never imports the server module. */
+export type SignupLegalPlanView = {
+  groups: Array<{ group: string; shortName: string; label: string; documents: Array<{ key: string; title: string; versionLabel: string; documentId: string; href: string; binding: boolean; statusLabel: string }> }>
+  bindingRequired: boolean
+  allBinding: boolean
+  heldNotice: string | null
+}
+/** The platform's own marketing-email wording (getPlatformMarketingConsent) — a SEPARATE, optional box, never a legal one. */
+type MarketingConsentView = { key: string; version: string; text: string; heldLabel: string | null }
+
 type CouponState =
   | { status: "idle" }
   | { status: "checking" }
   | { status: "valid"; code: string; summary: string }
   | { status: "invalid"; message: string }
 
-export function TrialFunnelForm({ tiers = [], funnelSnapshots = {}, initialTier = null, initialZip = null }: {
+export function TrialFunnelForm({ tiers = [], funnelSnapshots = {}, initialTier = null, initialZip = null, legal = null, marketing = null }: {
   tiers?: PublicTier[]
   funnelSnapshots?: FunnelSnapshotMap
   initialTier?: string | null
   initialZip?: string | null
+  legal?: SignupLegalPlanView | null
+  marketing?: MarketingConsentView | null
 }) {
   const defaultTier = (initialTier && tiers.some((t) => t.tierName === initialTier)
     ? initialTier
@@ -87,7 +102,18 @@ export function TrialFunnelForm({ tiers = [], funnelSnapshots = {}, initialTier 
   const [firstName, setFirstName]         = useState("")
   const [lastName, setLastName]           = useState("")
   const [email, setEmail]                 = useState("")
-  const [tosAccepted, setTosAccepted]     = useState(false)
+  // WAVE 159 (lane 159L resumed) — THE CLICKWRAP. Every required box starts UNCHECKED (an empty map); the person checks each one.
+  // The account can be requested only when every group the server planned has its documents and its box checked.
+  const [acks, setAcks] = useState<Record<string, boolean>>({})
+  const legalGroups = legal?.groups ?? []
+  const tosAccepted = legalGroups.length > 0 && legalGroups.every((g) => g.documents.length > 0 && acks[g.group] === true)
+  // Marketing email: a separate, OPTIONAL box (unchecked) — never one of the required acknowledgments, never needed to sign up.
+  const [mktGiven, setMktGiven] = useState(false)
+  // The automatic-renewal sentence beside the subscription box — the tier row's own numbers, the same function the server uses
+  // to check what was shown (lib/platform/public-tiers.ts subscriptionRenewalTerms).
+  const renewalTerms = selectedTier
+    ? subscriptionRenewalTerms({ tier: { ...selectedTier, customPriced: selectedTier.customPriced || customPricing }, activation, billingCycle, trialDays: SELF_SERVE_TRIAL_DAYS })
+    : null
   // Solo-agent only: routes broker-side steps (CDA signature, compliance) in-app vs external.
   const [brokerageOnPlatform, setBrokerageOnPlatform] = useState(false)
   const [teamOnPlatform, setTeamOnPlatform]           = useState(false)
@@ -123,8 +149,21 @@ export function TrialFunnelForm({ tiers = [], funnelSnapshots = {}, initialTier 
       const tosV = await getCurrentTosVersionAction()
       // WAVE 155 (lane 155R21): the result is READ — an acceptance the door refused or the database rejected stops the
       // signup with the honest reason instead of provisioning an account with no acceptance on record.
-      const tosRecorded = await recordTosAcceptanceAction({ email, version: tosV.ok ? tosV.version : "2026-07-01" })
+      // WAVE 159 (lane 159L resumed): the person's own boxes, the exact version of every linked document, and the plan and renewal
+      // sentence shown — the server re-derives and checks each one, then writes one receipt per document.
+      const legalSubmission = legal ? {
+        acknowledgments: Object.fromEntries(legal.groups.map((g) => [g.group, acks[g.group] === true])),
+        documentVersions: Object.fromEntries(legal.groups.flatMap((g) => g.documents.map((d) => [d.key, d.versionLabel]))),
+        via: "person_browser_clickwrap",
+        offer: { tier, activation, billingCycle, customPricingRequested: customPricing, shownTerms: renewalTerms ?? "" },
+      } : null
+      const tosRecorded = await recordTosAcceptanceAction({ email, version: tosV.ok ? tosV.version : "2026-07-01", legal: legalSubmission })
       if (!tosRecorded.ok) { setError(tosRecorded.error ?? "Your acceptance of the terms could not be recorded — please try again."); return }
+      // The OPTIONAL marketing box, recorded on the platform's prospect row only when ticked; it is never part of the acceptance
+      // above and its failure never stops the sign-up.
+      if (marketing && mktGiven) {
+        await capturePlatformProspectAction({ name: `${firstName} ${lastName}`.trim(), email, company: brokerageName, roleInterest: tier, source: "get_started", marketingConsent: { given: true, version: marketing.version } }).catch(() => null)
+      }
       const r = await signupBrokerageAction({
         brokerageName, adminFirstName: firstName, adminLastName: lastName, adminEmail: email,
         tier, brokerageCity: city || undefined, brokerageState: state || undefined,
@@ -467,22 +506,71 @@ export function TrialFunnelForm({ tiers = [], funnelSnapshots = {}, initialTier 
         </CardContent>
       </Card>
 
+      {/* 4 — THE CLICKWRAP (wave 159, lane 159L resumed). One REQUIRED box per group, none checked in advance; the links to the
+          exact versions sit OUTSIDE each label, so opening a document never checks its box. */}
+      <Card data-signup-clickwrap="required">
+        <CardHeader className="pb-3">
+          <div className="text-xs uppercase tracking-wider text-muted-foreground">4. Review and accept the documents</div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {legal?.heldNotice && (
+            <p role="note" className="rounded-md border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-900">
+              {legal.heldNotice}{legal.bindingRequired && !legal.allBinding ? <> <a href="/demo" className="underline font-medium">Book a call</a> and a person will help you.</> : null}
+            </p>
+          )}
+          {!legal ? (
+            <p role="alert" className="rounded-md border border-red-200 bg-red-50 p-2.5 text-xs text-red-700">
+              The legal documents could not be loaded, so an account cannot be created right now. Reload the page, or <a href="/demo" className="underline">book a call</a>.
+            </p>
+          ) : legal.groups.map((g) => {
+            const unavailable = g.documents.length === 0 || (g.group === "subscription" && !renewalTerms)
+            return (
+              <div key={g.group} className="space-y-1.5" data-acknowledgment={g.group}>
+                <label htmlFor={`gs-ack-${g.group}`} className={`flex items-start gap-2 text-sm ${unavailable ? "text-muted-foreground" : ""}`}>
+                  <input id={`gs-ack-${g.group}`} type="checkbox" required className="mt-0.5 h-4 w-4 shrink-0" checked={acks[g.group] === true} disabled={unavailable}
+                    onChange={(e) => setAcks((prev) => ({ ...prev, [g.group]: e.target.checked }))} aria-describedby={`gs-ack-${g.group}-docs`} />
+                  <span><span className="sr-only">Required. </span>{g.label}</span>
+                </label>
+                {g.group === "subscription" && (
+                  <p className="ml-6 rounded-md bg-muted/40 p-2 text-xs" data-renewal-terms="shown">
+                    {renewalTerms ?? "The plan's price could not be loaded, so the subscription cannot be accepted yet. Reload the page."}
+                  </p>
+                )}
+                <ul id={`gs-ack-${g.group}-docs`} className="ml-6 space-y-0.5 text-xs text-muted-foreground">
+                  {g.documents.map((d) => (
+                    <li key={d.key}>
+                      <a href={d.href} target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-2">{d.title}</a>
+                      {" "}— version {d.versionLabel}{d.binding ? "" : <span className="text-amber-800"> · {d.statusLabel}</span>}
+                    </li>
+                  ))}
+                  {g.documents.length === 0 && <li>Not available yet — licensed counsel has not approved this document.</li>}
+                </ul>
+              </div>
+            )
+          })}
+        </CardContent>
+      </Card>
+
+      {/* Marketing email — a SEPARATE, OPTIONAL choice. Not one of the required boxes above, unchecked, and not needed to sign up. */}
+      {marketing && (
+        <fieldset className="rounded-lg border border-dashed p-4" data-marketing-consent="optional">
+          <legend className="px-1 text-xs uppercase tracking-wider text-muted-foreground">Optional — not needed to sign up</legend>
+          <label htmlFor="gs-marketing-consent" className="flex items-start gap-2 text-xs text-muted-foreground" data-consent-wording={marketing.key} data-consent-version={marketing.version}>
+            <input id="gs-marketing-consent" type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={mktGiven} onChange={(e) => setMktGiven(e.target.checked)} />
+            <span>Optional. {marketing.text}{marketing.heldLabel ? <span className="block font-medium">{marketing.heldLabel}</span> : null}</span>
+          </label>
+        </fieldset>
+      )}
+
       {error && (
-        <div className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>
+        <div role="alert" className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>
       )}
 
       <div className="flex flex-col md:flex-row md:items-center md:justify-end gap-3">
-        <div className="flex flex-col gap-1">
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
-            <input type="checkbox" required checked={tosAccepted} onChange={(e) => setTosAccepted(e.target.checked)} />
-            I agree to the Terms of Service and Privacy Policy (acceptance is recorded with the current terms version).
-          </label>
-          {/* Something to READ beside the checkbox (wave 144 — owner ruling 18; lane 144H Outside-lane 5). Outside the label so
-              opening it never ticks the box. */}
-          <a href="/legal" target="_blank" rel="noreferrer" className="text-xs text-muted-foreground underline underline-offset-2">
-            Read the copyright and licensing notice
-          </a>
-        </div>
+        {/* Something to READ beside the acceptance (wave 144 — owner ruling 18; lane 144H Outside-lane 5). */}
+        <a href="/legal#copyright" target="_blank" rel="noreferrer" className="text-xs text-muted-foreground underline underline-offset-2">
+          Read the copyright and licensing notice
+        </a>
         <Button type="submit" size="lg" disabled={isPending || !tosAccepted}>
           {isPending ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" />{salesAssisted ? "Sending…" : "Provisioning…"}</> : salesAssisted ? "Get my quote" : activation === "paid" ? "Activate now" : "Start free trial"}
         </Button>
@@ -494,6 +582,8 @@ export function TrialFunnelForm({ tiers = [], funnelSnapshots = {}, initialTier 
           ? "You'll complete payment on the next screen (we email the checkout too). Cancel any time from your billing page."
           : "No charge for 14 days. Cancel any time from your billing page."}
       </p>
+      {/* WAVE 158 (158J): the notice at collection, beside the terms acceptance. */}
+      <p className="text-xs text-muted-foreground text-center"><a href="/privacy/request#notice" className="underline underline-offset-2" data-privacy-notice-link="brokerage_signup">Privacy notice and requests</a></p>
     </form>
   )
 }

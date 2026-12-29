@@ -105,7 +105,8 @@ function normalizeContact(contact?: EvaluateKernelOutboundParams["contact"]): Ke
     buyer_stage: contact?.buyer_stage,
     lifecycle_state: contact?.lifecycle_state,
     status: contact?.status,
-    tcpa_consent: contact?.tcpa_consent ?? true,
+    // Wave 159 (159E1, G159-14 follow-up): a contact that names no consent has none — this defaulted to TRUE (fail open).
+    tcpa_consent: contact?.tcpa_consent ?? false,
     tcpa_consent_date: contact?.tcpa_consent_date,
     tcpa_marked_by: contact?.tcpa_marked_by,
     tcpa_marked_at: contact?.tcpa_marked_at,

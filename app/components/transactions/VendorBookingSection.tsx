@@ -567,7 +567,7 @@ export function VendorBookingSection({ transactionId, transactionStage, initialB
                     className={`w-full text-left px-3 py-2 text-xs hover:bg-muted transition-colors ${selectedVendor?.id === v.id ? "bg-primary/10 border-l-2 border-primary" : ""}`}
                   >
                     <p className="font-medium">{v.name}</p>
-                    <p className="text-muted-foreground capitalize">{v.category?.replace(/_/g, " ")}{v.rating ? ` · ${v.rating}/5` : ""}</p>
+                    <p className="text-muted-foreground capitalize">{v.category?.replace(/_/g, " ")}{v.rating ? ` · ${Number(v.rating).toFixed(1)}/5` : " · not yet rated"}</p>
                   </button>
                 ))}
               </div>
@@ -641,7 +641,7 @@ export function VendorBookingSection({ transactionId, transactionStage, initialB
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-xs text-muted-foreground">
                           Best match: <span className="font-medium text-foreground">{bestMatch.name}</span>
-                          {bestMatch.rating ? ` · ${bestMatch.rating}/5` : ""}
+                          {bestMatch.rating ? ` · ${Number(bestMatch.rating).toFixed(1)}/5` : " · not yet rated"}
                         </p>
                         <Button
                           size="sm"

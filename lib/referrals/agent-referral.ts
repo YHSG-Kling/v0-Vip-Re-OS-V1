@@ -75,6 +75,8 @@ export interface CreateAgentReferralInput {
   /** The agreed referral fee % — negotiated between the agents, never assumed by the platform. */
   feePct: number
   notes?: string
+  /** users.id of the session that entered it — recorded on the action ledger, never the credit. */
+  enteredByUserId?: string | null
 }
 
 /** Create an agent-to-agent referral. The fee % is whatever the two agents agree — the platform never
@@ -85,26 +87,34 @@ export async function createAgentReferral(svc: Svc, input: CreateAgentReferralIn
   // a referral created here can never be one the engine would skip for having no valid percent.
   const feePct = agreedReferralPct(input.feePct)
   if (feePct === null) return { ok: false, error: "Enter the agreed referral fee (1-100%)." }
-  // One open referral per (contact, referring→receiving) — don't double-book the same hand-off.
-  const { data: existing } = await svc.from("referrals").select("id")
-    .eq("brokerage_id", input.brokerageId).eq("referred_contact_id", input.contactId)
-    .eq("referring_agent_id", input.referringAgentId).not("status", "in", "(closed,lost)").limit(1).maybeSingle()
-  if (existing) return { ok: true, referralId: (existing as any).id }
-
-  const { data, error } = await svc.from("referrals").insert({
-    brokerage_id: input.brokerageId,
-    agent_id: input.receivingAgentId,           // the agent who now works the client
-    referring_agent_id: input.referringAgentId, // the agent who sent them (earns the fee)
-    referred_contact_id: input.contactId,
-    referral_fee_pct: feePct,
-    referral_source: "agent_referral",
+  // WAVE 159 DEC 23 (lane ID, owner directive §5 "one referral workflow"). TOMBSTONE — what stood here read for an open hand-off
+  // (error unread) and inserted the referrals row directly, with the contact id and the receiving agent id from the request body
+  // unchecked against the tenant. The survivor is THE ONE referral workflow, lib/referrals/referral-record.ts recordReferral →
+  // runReferralIntake's agent-to-agent hand-off branch: the contact and the receiving agent are read in THIS tenant (fail closed),
+  // one OPEN hand-off per (client, referring agent) is still the rule (existingReferralFor), the row is written by the one insert
+  // (insertReferralRecord: referring_agent_id + referral_fee_pct), on the action ledger, and REFERRAL_RECEIVED is emitted once.
+  const { recordReferral } = await import("@/lib/referrals/referral-record")
+  const recorded = await recordReferral(svc as never, {
+    brokerageId: input.brokerageId,
+    channel: "staff_referral",
+    enteredByUserId: input.enteredByUserId ?? null,
+    referrer: {},
+    referringAgentId: input.referringAgentId,
+    referralFeePct: feePct,
+    referredContactId: input.contactId,
+    referred: {},
+    requestedAgentId: input.receivingAgentId, // the agent who now works the client
+    referralSource: "agent_referral",
     // referrals.status CHECK: received/contacted/qualified/assigned/under_contract/closed/lost —
     // a fresh referral starts 'received' (the closer treats anything not closed/lost as open).
     status: "received",
     notes: input.notes ?? null,
-  }).select("id").single()
-  if (error) return { ok: false, error: error.message }
-  const referralId = (data as any).id as string
+  })
+  for (const w of recorded.warnings) console.warn(`[createAgentReferral] ${w}`)
+  if (!recorded.ok || !recorded.referralId) return { ok: false, error: recorded.reason ?? "The referral could not be recorded." }
+  // The same open hand-off already existed (or this exact one replayed): that row, nothing new — no second edge, no second look.
+  if (recorded.duplicate || recorded.replay) return { ok: true, referralId: recorded.referralId }
+  const referralId = recorded.referralId
 
   // RELATIONSHIP GRAPH (wave 102, lane 102B): the hand-off IS a referred_by fact (contact → the
   // referring agent). The graph's `agent` entity is a USERS id (agents.id and users.id are disjoint,

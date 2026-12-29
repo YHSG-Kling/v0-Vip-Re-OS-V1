@@ -2,11 +2,8 @@
 'use server'
 
 import { createClient } from '@/lib/supabase/server'
-import {
-  listAutomationErrors,
-  listCalendarSyncLogs,
-  getObservabilityDashboard,
-} from '@/lib/kernel'
+import { requirePlatformCapability } from '@/lib/auth/platform-guard'
+import { listAutomationErrors, listCalendarSyncLogs, getObservabilityDashboard } from '@/lib/kernel/observability'
 // ONE VOCABULARY (§6) for "p95 over a sorted-ascending latency array" — the
 // same pure helper the agent_assistant_tool_calls reader uses, rather than a
 // second spelling of the same rank math here.
@@ -45,12 +42,14 @@ export async function fetchAutomationErrors(params: {
   limit?: number
   offset?: number
 }) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user?.id) throw new Error('Unauthorized')
+  // GATE AT THE DOOR (CLAUDE.md §4): platform staff name a TARGET tenant here, so the platform gate runs in this exported
+  // action before the id is forwarded. lib/kernel/observability.ts gates again; this is the copy a reader and
+  // `test:tenant-scope` can see without following the import.
+  const gate = await requirePlatformCapability('sentinel')
+  if (!gate.ok) throw new Error(gate.error)
 
   return await listAutomationErrors({
-    userId: user.id,
+    userId: gate.userId,
     brokerageId: params.brokerageId,
     type: 'automation',
     severity: parseSeverity(params.severity),
@@ -67,12 +66,11 @@ export async function fetchCalendarSyncLogs(params: {
   limit?: number
   offset?: number
 }) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user?.id) throw new Error('Unauthorized')
+  const gate = await requirePlatformCapability('sentinel')
+  if (!gate.ok) throw new Error(gate.error)
 
   return await listCalendarSyncLogs({
-    userId: user.id,
+    userId: gate.userId,
     brokerageId: params.brokerageId,
     limit: params.limit || 50,
     offset: params.offset || 0,

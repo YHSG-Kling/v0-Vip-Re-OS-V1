@@ -16,6 +16,7 @@ const PRODUCER_LABEL: Record<string, string> = {
   search_console: "Search Console (your own site)",
   first_party: "Your portal & site searches (consented)",
   keyword_intel: "Keyword intelligence",
+  site_search: "Searches on your own site and portal (counted, never read)",
 }
 const STATUS_LABEL: Record<string, string> = {
   ran: "Live", nothing_found: "Nothing new", not_connected: "Not connected", owner_held: "Needs your connection", refused: "Unavailable",

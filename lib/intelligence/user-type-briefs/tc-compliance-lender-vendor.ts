@@ -21,7 +21,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { generateTextRouted } from "@/lib/ai/models"
 import type { UserTypeBrief, BriefPriority, BriefMetric } from "./types"
-import { parseMarketPulseMetrics as parseMarketPulse } from "./types"
+import { parseMarketPulseMetrics as parseMarketPulse, vendorJobCounts, vendorJobBriefMetrics } from "./types"
 
 // ─── TC Brief ─────────────────────────────────────────────────────────────────
 
@@ -73,6 +73,18 @@ export async function generateComplianceBrief(params: {
       .in("status", ["pending", "needs_review"]),
   ])
 
+  // A REFUSED READ IS NOT AN EMPTY QUEUE (wave 159 round QZ, integrator, from lane TC's note). The three reads were taken
+  // as `count ?? 0`, so a refusal printed "0 checks awaiting review" — "nobody could look" rendered as "nothing to look
+  // at" (CLAUDE.md §4). Like the vendor brief below, an unreadable queue is said and nothing is cached for it.
+  const refused = [pendingApprovalsRes.error, criticalViolationsRes.error, openComplianceCheckRes.error].find(Boolean)
+  if (refused) {
+    console.error("[compliance brief] a compliance read was refused:", refused.message)
+    return {
+      userId: params.userId, userType: "compliance_officer", brokerageId: params.brokerageId, briefingDate: today,
+      summary: "The compliance queue could not be read just now, so this is not a clear day — refresh in a moment.",
+      priorities: [], metrics: [], generatedAt: new Date().toISOString(),
+    }
+  }
   const pendingCount = pendingApprovalsRes.count ?? 0
   const violations = (criticalViolationsRes.data ?? []) as unknown as Array<{
     id: string
@@ -103,10 +115,12 @@ export async function generateComplianceBrief(params: {
     })
   }
 
+  // Plain words (wave 159 round QZ, lane TC): "Open total" and "Flags 7d" were shorthand. The first two are compliance CHECKS
+  // (status pending; pending + needs_review), the third the gate refusals of the last seven days.
   const metrics: BriefMetric[] = [
-    { label: "Pending review", value: pendingCount, href: "/dashboard/compliance" },
-    { label: "Open total", value: openCount },
-    { label: "Flags 7d", value: violations.length },
+    { label: "Checks awaiting review", value: pendingCount, href: "/dashboard/compliance" },
+    { label: "Open checks", value: openCount },
+    { label: "Flags, last 7 days", value: violations.length },
   ]
 
   const summary = await synthesize("compliance officer", priorities, metrics, { brokerageId: params.brokerageId, userId: params.userId })
@@ -150,16 +164,23 @@ export async function generateLenderBrief(params: {
   const lenderVendor = ((roleRows ?? []) as any[]).map((r) => r.vendors).find((v) => v && isLenderVendorCategory(v.category))
   const txnIds = lenderFilterIds(lenderVendor ? await lenderVendorTransactionIds(supabase, lenderVendor.id, params.brokerageId) : [])
 
+  // OPEN = not in TRANSACTION_STATUSES_TERMINAL over `status` — the rule the lender dashboard's "Open files" tile reads
+  // (app/lender/dashboard/page.tsx). This brief filtered `stage` on (closed, cancelled), a second column and a second
+  // list, so "Active loans 4" sat over "Open files 3" for the same lender and a closed loan read as "stalled" (wave 159
+  // round QZ, lane SF).
+  const { TRANSACTION_STATUSES_TERMINAL } = await import("@/lib/transactions/transaction-status")
+  const notTerminal = `(${(TRANSACTION_STATUSES_TERMINAL as readonly string[]).join(",")})`
   const [activeLoansRes, closingsThisWeekRes, stuckLoansRes] = await Promise.all([
     supabase
       .from("transactions")
       .select("id", { count: "exact", head: true })
       .in("id", txnIds)
-      .not("stage", "in", "(closed,cancelled)"),
+      .not("status", "in", notTerminal),
     supabase
       .from("transactions")
       .select("id, property_address, close_date, stage")
       .in("id", txnIds)
+      .not("status", "in", notTerminal)
       .gte("close_date", today)
       .lte("close_date", sevenDaysOut)
       .order("close_date", { ascending: true })
@@ -169,7 +190,7 @@ export async function generateLenderBrief(params: {
       .select("id, property_address, stage, updated_at")
       .in("id", txnIds)
       .lt("updated_at", new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString())
-      .not("stage", "in", "(closed,cancelled)")
+      .not("status", "in", notTerminal)
       .limit(5),
   ])
 
@@ -191,7 +212,9 @@ export async function generateLenderBrief(params: {
       title: `Closing in ${days}d: ${c.property_address ?? "transaction"}`,
       body: `Currently in ${c.stage} — confirm CD ready and clear-to-close on file`,
       severity: days <= 2 ? "critical" : days <= 5 ? "high" : "medium",
-      ctas: [{ label: "Open transaction", href: `/dashboard/transactions/${c.id}` }],
+      // The lender's OWN door to the file (app/lender/underwriting/[transactionId], gated by requireLenderVendorActor).
+      // /dashboard/transactions/<id> is the brokerage staff's deal page — a vendor seat is turned away from it.
+      ctas: [{ label: "Open closing file", href: `/lender/underwriting/${c.id}` }],
     })
   }
 
@@ -199,9 +222,10 @@ export async function generateLenderBrief(params: {
     priorities.push({
       id: `stuck-${stuckLoans[0].id}`,
       title: `${stuckLoans.length} loan${stuckLoans.length === 1 ? "" : "s"} stalled (5+ days)`,
-      body: stuckLoans[0].property_address ?? "Loan files with no recent activity",
+      // Every stalled file by address (it named only the first), and the pipeline page — the CTA linked to this dashboard.
+      body: stuckLoans.map((l) => l.property_address ?? "Address not recorded").join("; ") || "Loan files with no recent activity",
       severity: "high",
-      ctas: [{ label: "Review pipeline", href: "/lender/dashboard" }],
+      ctas: [{ label: "Review pipeline", href: "/lender/pipeline" }],
     })
   }
 
@@ -238,66 +262,80 @@ export async function generateVendorBrief(params: {
   const cached = await readCachedBrief(params.userId, today, params.forceRegenerate)
   if (cached) return { ...cached, userType: "vendor" }
 
-  const sevenDaysOut = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  // WAVE 159 ROUND QZ (lane SF) — THIS VENDOR'S OWN JOBS. This brief counted `vendor_assignments` for the whole BROKERAGE
+  // ("there is no user→vendor link in the schema … scoped to the brokerage's vendor-deliverable workload") — so a
+  // photographer's home said "7 Open jobs" for the lender's and title company's files, and a due-soon line named another
+  // vendor's property address. The link exists (user_role_assignments.vendor_id — the same grant the dashboard resolves,
+  // lib/auth/role-grants.ts selectVendorGrant), and a vendor's job is its own `vendor_bookings` row (the Jobs page's
+  // table). Counted by THE ONE rule the dashboard tiles use (./types.ts vendorJobCounts). A grant or bookings read that
+  // fails is said, never shown as a quiet day; nothing is cached for it.
+  const { readRoleGrants, selectVendorGrant } = await import("@/lib/auth/role-grants")
+  const grants = await readRoleGrants(supabase, params.userId)
+  const { grant } = grants.ok ? selectVendorGrant(grants.grants) : { grant: null }
+  const vendorId = (grant?.vendor_id as string | null | undefined) ?? null
+  let rows: Array<{ id: string; status: string | null; scheduled_date: string | null; service_type: string | null; transactions: { property_address: string | null } | null }> = []
+  let readError: string | null = grants.ok ? null : grants.error
+  if (!readError && vendorId) {
+    const { data, error } = await supabase
+      .from("vendor_bookings")
+      .select("id, status, scheduled_date, service_type, transactions:transaction_id(property_address)")
+      .eq("vendor_id", vendorId)
+      .eq("brokerage_id", params.brokerageId)
+      .order("created_at", { ascending: false })
+      .limit(50)
+    if (error) readError = error.message
+    else rows = (data ?? []) as unknown as typeof rows
+  }
+  if (readError) {
+    console.error("[vendor brief] own jobs unreadable:", readError)
+    return {
+      userId: params.userId, userType: "vendor", brokerageId: params.brokerageId, briefingDate: today,
+      summary: "Your jobs could not be read just now, so this is not a quiet day — refresh in a moment.",
+      priorities: [], metrics: [], generatedAt: new Date().toISOString(),
+    }
+  }
 
-  // vendor_assignments real columns: vendor_id, scheduled_date (no deliverable_due_date),
-  // status CHECK pending|confirmed|in_progress|completed|cancelled, address via transactions
-  // (no listings FK). NOTE: there is no user→vendor link in the schema (vendors has no
-  // user_id), so this brief is scoped to the brokerage's vendor-deliverable workload.
-  // Per-vendor scoping requires a vendors.user_id link — flagged for product.
-  const [openJobsRes, dueSoonRes, overdueRes] = await Promise.all([
-    supabase
-      .from("vendor_assignments")
-      .select("id", { count: "exact", head: true })
-      .eq("brokerage_id", params.brokerageId)
-      .in("status", ["pending", "confirmed", "in_progress"]),
-    supabase
-      .from("vendor_assignments")
-      .select("id, scheduled_date, transactions(property_address)")
-      .eq("brokerage_id", params.brokerageId)
-      .gte("scheduled_date", today)
-      .lte("scheduled_date", sevenDaysOut)
-      .limit(5),
-    supabase
-      .from("vendor_assignments")
-      .select("id, scheduled_date")
-      .eq("brokerage_id", params.brokerageId)
-      .lt("scheduled_date", today)
-      .neq("status", "completed")
-      .limit(5),
-  ])
-
-  const openCount = openJobsRes.count ?? 0
-  const dueSoon = (dueSoonRes.data ?? []) as unknown as Array<{ id: string; scheduled_date: string | null; transactions: { property_address: string | null } | null }>
-  const overdue = (overdueRes.data ?? []) as unknown as Array<{ id: string; scheduled_date: string | null }>
+  const now = new Date()
+  const counts = vendorJobCounts(rows, now)
+  const todayDay = now.toISOString().slice(0, 10)
+  const where = (r: (typeof rows)[number]) => [r.service_type, r.transactions?.property_address].filter(Boolean).join(" · ") || "Job"
+  const open = rows.filter((r) => r.status === "booked" || r.status === "confirmed")
+  const overdue = open.filter((r) => r.scheduled_date && String(r.scheduled_date).slice(0, 10) < todayDay)
+  const awaiting = open.filter((r) => r.status === "booked")
 
   const priorities: BriefPriority[] = []
 
-  if (overdue.length > 0) {
+  if (counts.overdue > 0) {
     priorities.push({
       id: "overdue",
-      title: `${overdue.length} deliverable${overdue.length === 1 ? "" : "s"} overdue`,
-      body: "Past-due jobs hurt brokerage SLA score — address first",
+      title: `${counts.overdue} job${counts.overdue === 1 ? "" : "s"} past the scheduled date`,
+      body: overdue.slice(0, 3).map(where).join("; "),
       severity: "critical",
       ctas: [{ label: "Open jobs", href: "/vendor/jobs?filter=overdue" }],
     })
   }
 
-  if (dueSoon.length > 0) {
+  if (counts.awaitingReply > 0) {
     priorities.push({
-      id: "due-soon",
-      title: `${dueSoon.length} deliverable${dueSoon.length === 1 ? "" : "s"} due this week`,
-      body: dueSoon[0].transactions?.property_address ?? "Property deliverables — see job list",
-      severity: "medium",
-      ctas: [{ label: "View calendar", href: "/vendor/jobs" }],
+      id: "awaiting-reply",
+      title: `${counts.awaitingReply} job request${counts.awaitingReply === 1 ? "" : "s"} waiting on your reply`,
+      body: awaiting.slice(0, 3).map(where).join("; "),
+      severity: "high",
+      ctas: [{ label: "Review requests", href: "/vendor/jobs?filter=pending" }],
     })
   }
 
-  const metrics: BriefMetric[] = [
-    { label: "Open jobs", value: openCount, href: "/vendor/jobs" },
-    { label: "Due 7d", value: dueSoon.length },
-    { label: "Overdue", value: overdue.length, href: "/vendor/jobs?filter=overdue" },
-  ]
+  if (counts.dueSoon > 0) {
+    priorities.push({
+      id: "due-soon",
+      title: `${counts.dueSoon} job${counts.dueSoon === 1 ? "" : "s"} scheduled this week`,
+      body: "See the dates and addresses on your job list.",
+      severity: "medium",
+      ctas: [{ label: "View jobs", href: "/vendor/jobs" }],
+    })
+  }
+
+  const metrics: BriefMetric[] = vendorJobBriefMetrics(counts)
 
   const summary = await synthesize("vendor", priorities, metrics, { brokerageId: params.brokerageId, userId: params.userId })
   await persistBrief(params.userId, params.brokerageId, today, summary, priorities, metrics)
@@ -329,40 +367,83 @@ async function generateTcLikeBrief(params: {
 
   const sevenDaysOut = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
 
-  const [closingsRes, atRiskRes, openInterventionsRes, activeTransactionsRes] = await Promise.all([
-    supabase
-      .from("transactions")
-      .select("id, property_address, close_date")
-      .eq("coordinator_id", params.userId)
-      .gte("close_date", today)
-      .lte("close_date", sevenDaysOut)
-      .order("close_date", { ascending: true })
-      .limit(10),
-    // TC column is coordinator_id (assigned_tc_id never existed — the embed failed).
-    supabase
-      .from("deal_health_scores")
-      .select("transaction_id, overall_score, risk_level, transactions!inner(property_address, coordinator_id)")
-      .eq("transactions.coordinator_id", params.userId)
-      .in("risk_level", ["critical", "at_risk"])
-      .order("overall_score", { ascending: true })
-      .limit(5),
-    supabase
-      .from("proactive_interventions")
-      .select("id, transaction_id, issue_detected, severity")
-      .eq("resolved", false)
-      .order("created_at", { ascending: false })
-      .limit(5),
-    supabase
-      .from("transactions")
-      .select("id", { count: "exact", head: true })
-      .eq("coordinator_id", params.userId)
-      .not("stage", "in", "(closed,cancelled)"),
-  ])
+  // WHICH DEALS ARE THIS COORDINATOR'S — the ONE assignment rule (owner ruling OC-5: a coordinator works only the deals assigned
+  // to it; lib/auth/agent-work-oversight.ts resolveAssignedWork — the viewer's ACTIVE transaction_coordinators rows, the deals
+  // naming one of them by transactions.coordinator_id or a transaction_assignments row, all inside this tenant).
+  //
+  // WHAT THIS REPLACED: three reads filtered `coordinator_id = <the viewer's users.id>`. That column FKs
+  // transaction_coordinators.id, which is not a users.id (CLAUDE.md §3), so the filter could never match a real assignment and
+  // the brief was empty for every coordinator; and the open-interventions read carried no deal and no tenant filter at all —
+  // on the service client it read every tenant's. All four reads below are pinned to the tenant AND to the assigned deals.
+  //
+  // FAIL CLOSED: an assignment that cannot be read is NOT "nothing assigned". The brief then says it could not be read, shows
+  // no deal and is not cached, so the next open reads again.
+  const { resolveAssignedWork } = await import("@/lib/auth/agent-work-oversight")
+  const assigned = await resolveAssignedWork(supabase, { userId: params.userId, brokerageId: params.brokerageId, userType: params.userType })
+  const unreadable = (what: string): UserTypeBrief => ({
+    userId: params.userId, userType: params.userType, brokerageId: params.brokerageId, briefingDate: today,
+    summary: `Your assigned deals could not be read just now (${what}), so nothing is shown rather than a list that may be wrong. Open the closing pipeline, or try again shortly.`,
+    priorities: [], metrics: [], generatedAt: new Date().toISOString(),
+  })
+  if (!assigned.ok) {
+    console.error(`[tc-brief] assigned work unreadable for user ${params.userId} in ${params.brokerageId}: ${assigned.error}`)
+    return unreadable("your assignments")
+  }
+  const dealIds = assigned.scope.dealIds
 
-  const closings = (closingsRes.data ?? []) as unknown as Array<{ id: string; property_address: string | null; close_date: string | null }>
-  const atRisk = (atRiskRes.data ?? []) as unknown as Array<{ transaction_id: string; overall_score: number; risk_level: string; transactions: { property_address: string | null } }>
-  const interventions = (openInterventionsRes.data ?? []) as unknown as Array<{ id: string; transaction_id: string; issue_detected: string | null; severity: string | null }>
-  const activeCount = activeTransactionsRes.count ?? 0
+  type Closing = { id: string; property_address: string | null; close_date: string | null }
+  type AtRisk = { transaction_id: string; overall_score: number; risk_level: string; transactions: { property_address: string | null } }
+  type Intervention = { id: string; transaction_id: string; issue_detected: string | null; severity: string | null }
+  let closings: Closing[] = []
+  let atRisk: AtRisk[] = []
+  let interventions: Intervention[] = []
+  let activeCount = 0
+  // No assigned deal is a true zero, read from the assignment — the four reads are skipped, never run unfiltered.
+  if (dealIds.length > 0) {
+    const [closingsRes, atRiskRes, openInterventionsRes, activeTransactionsRes] = await Promise.all([
+      supabase
+        .from("transactions")
+        .select("id, property_address, close_date")
+        .eq("brokerage_id", params.brokerageId)
+        .in("id", dealIds)
+        .gte("close_date", today)
+        .lte("close_date", sevenDaysOut)
+        .order("close_date", { ascending: true })
+        .limit(10),
+      supabase
+        .from("deal_health_scores")
+        .select("transaction_id, overall_score, risk_level, transactions!inner(property_address)")
+        .eq("brokerage_id", params.brokerageId)
+        .in("transaction_id", dealIds)
+        .in("risk_level", ["critical", "at_risk"])
+        .order("overall_score", { ascending: true })
+        .limit(5),
+      supabase
+        .from("proactive_interventions")
+        .select("id, transaction_id, issue_detected, severity")
+        .eq("brokerage_id", params.brokerageId)
+        .in("transaction_id", dealIds)
+        .eq("resolved", false)
+        .order("created_at", { ascending: false })
+        .limit(5),
+      supabase
+        .from("transactions")
+        .select("id", { count: "exact", head: true })
+        .eq("brokerage_id", params.brokerageId)
+        .in("id", dealIds)
+        .not("stage", "in", "(closed,cancelled)"),
+    ])
+    const reads: Array<[string, { message: string } | null]> = [["closings", closingsRes.error], ["deal health", atRiskRes.error], ["open interventions", openInterventionsRes.error], ["active deals", activeTransactionsRes.error]]
+    const refused = reads.flatMap(([what, error]) => (error ? [{ what, message: error.message }] : []))
+    if (refused.length > 0) {
+      console.error(`[tc-brief] reads refused for user ${params.userId} in ${params.brokerageId}: ${refused.map((r) => `${r.what}: ${r.message}`).join("; ")}`)
+      return unreadable(refused.map((r) => r.what).join(", "))
+    }
+    closings = (closingsRes.data ?? []) as unknown as Closing[]
+    atRisk = (atRiskRes.data ?? []) as unknown as AtRisk[]
+    interventions = (openInterventionsRes.data ?? []) as unknown as Intervention[]
+    activeCount = activeTransactionsRes.count ?? 0
+  }
 
   const priorities: BriefPriority[] = []
 
@@ -484,6 +565,19 @@ async function persistBrief(
     ), { table: "ai_daily_briefings", flow: "ai_daily_briefings_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
 }
 
+/** The empty-brief headline per role (keyed by the label each brief passes to synthesize). Each starts with QUIET_DAY_PREFIX
+ *  (./types.ts), which the focus card reads so it does not say "nothing new" a second time under it. */
+const QUIET_DAY_LINE: Readonly<Record<string, string>> = {
+  "compliance officer": "Quiet day — nothing is waiting on a compliance decision. Good time to review policies or upcoming certification renewals.",
+  "transaction coordinator": "Quiet day — no deadline or document needs you right now. Good time to get ahead on next week's closings.",
+  // It said "Good time to follow up on open pre-approvals" to a lender with none — the quiet line claims nothing it did not read.
+  lender: "Quiet day — no loan condition, closing or referral needs you right now.",
+  // It advised "update your availability and service area" with nothing to do it with — no screen edits a vendor's
+  // availability (it is derived from its bookings). The service areas are offered where they can be acted on: the vendor
+  // dashboard's "Update service areas" (wave 159 round QZ, lane TG).
+  vendor: "Quiet day — no job or request needs you right now.",
+}
+
 async function synthesize(
   userTypeLabel: string,
   priorities: BriefPriority[],
@@ -493,7 +587,8 @@ async function synthesize(
   spendActor: { brokerageId: string | null; userId: string | null } = { brokerageId: null, userId: null },
 ): Promise<string> {
   if (priorities.length === 0) {
-    return `Quiet day for ${userTypeLabel}. Nothing critical on the radar — good time to focus on growth work.`
+    // The quiet day is said in the ROLE's words: "growth work" is an agent's advice, wrong for a compliance officer or a TC.
+    return QUIET_DAY_LINE[userTypeLabel] ?? `Quiet day — nothing critical needs you as ${userTypeLabel} right now.`
   }
   try {
     const { text } = await generateTextRouted({

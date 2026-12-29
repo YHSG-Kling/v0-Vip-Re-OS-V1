@@ -10,15 +10,15 @@ import { getTenantReadinessAction, repairTenantReadinessAction } from "@/app/act
 import type { TenantReadinessReport } from "@/lib/kernel/tenant-readiness"
 import { TenantReadinessView } from "@/app/components/onboarding/tenant-readiness-view"
 
-export function TenantReadinessPanel({ brokerageId }: { brokerageId: string }) {
+export function TenantReadinessPanel({ brokerageId, grantId }: { brokerageId: string; grantId: string }) {
   const [report, setReport] = useState<TenantReadinessReport | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [pending, start] = useTransition()
 
   useEffect(() => {
-    getTenantReadinessAction(brokerageId).then((r) => { if (r.ok) setReport(r.report); else setErr(r.error); setLoading(false) })
-  }, [brokerageId])
+    getTenantReadinessAction(brokerageId, grantId).then((r) => { if (r.ok) setReport(r.report); else setErr(r.error); setLoading(false) })
+  }, [brokerageId, grantId])
 
   const repairable = report?.checks.filter((c) => c.status === "REPAIRABLE").length ?? 0
   return (
@@ -37,7 +37,7 @@ export function TenantReadinessPanel({ brokerageId }: { brokerageId: string }) {
               <TenantReadinessView report={report} staff />
               {repairable > 0 && (
                 <Button size="sm" variant="outline" disabled={pending} onClick={() => start(async () => {
-                  const r = await repairTenantReadinessAction(brokerageId)
+                  const r = await repairTenantReadinessAction(brokerageId, grantId)
                   if (r.ok) { setReport(r.report); setErr(null) } else setErr(r.error)
                 })}>
                   {pending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Wrench className="mr-2 h-4 w-4" />}

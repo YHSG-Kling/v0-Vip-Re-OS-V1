@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server"
 import { handleError } from "@/lib/errors"
 import { bookedGenerateObject } from "@/lib/ai/generate"
 import { z } from "zod"
-import { requireCaller } from "@/lib/auth/require-caller"
+import { requireStaffCaller } from "@/lib/auth/require-caller"
 
 // Wave 98 (98C): every model call in this file is BOOKED to the SESSION tenant (lib/ai/generate.ts::bookedGenerateObject).
 const generateObject = bookedGenerateObject("ai_lead_scoring")
@@ -128,7 +128,7 @@ export async function scoreLeadWithAI(params: {
   mode?: "refine" | "override"
 }) {
   try {
-    const auth = await requireCaller()
+    const auth = await requireStaffCaller()
     if (!auth.ok) return { success: false, error: auth.error }
 
     const supabase = await createClient()

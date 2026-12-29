@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 import { isValidUUID } from "@/lib/validations";
 import { getOfferLifecycleState } from "./track-offer-lifecycle";
-import { validateAcceptanceEligibility } from "@/lib/buyer-offer";
+import { validateAcceptanceEligibility } from "@/lib/buyer-offer/compliance-gate";
 // Imported from the defining modules, not the barrel (wave 144, lane 144Z — test:proxy-graph-budget: the barrel pulls every
 // sibling module into app/crm/page.tsx's graph; the same symbols, nothing else).
 import { createTransactionFromOffer } from "@/lib/transactions/offer-bridge";

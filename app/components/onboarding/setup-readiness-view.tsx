@@ -1,4 +1,5 @@
 import Link from "next/link"
+import type { ReactNode } from "react"
 import type { SetupReadiness } from "@/lib/onboarding/setup-readiness"
 
 /**
@@ -6,7 +7,7 @@ import type { SetupReadiness } from "@/lib/onboarding/setup-readiness"
  * component (SetupReadinessCard) and a client component (SetupReadinessCardClient). Renders nothing once
  * required + optional setup are fully done.
  */
-export function SetupReadinessCardView({ readiness }: { readiness: SetupReadiness }) {
+export function SetupReadinessCardView({ readiness, footer }: { readiness: SetupReadiness; footer?: ReactNode }) {
   if (readiness.isComplete && readiness.optionalDone === readiness.optionalTotal) return null
 
   const remainingRequired = readiness.items.filter((i) => i.required && !i.done)
@@ -21,7 +22,7 @@ export function SetupReadinessCardView({ readiness }: { readiness: SetupReadines
           <p className="mt-0.5 text-xs text-muted-foreground">
             {complete
               ? `Required setup done — ${optionalLeft} optional item${optionalLeft === 1 ? "" : "s"} left to sharpen your AI team.`
-              : `${readiness.requiredDone} of ${readiness.requiredTotal} required steps done — a few more and your AI team is working for you.`}
+              : `${readiness.requiredDone} of ${readiness.requiredTotal} required steps done — ${readiness.requiredTotal - readiness.requiredDone} left before your AI team is working for you.`}
           </p>
         </div>
         <div className="shrink-0 text-right">
@@ -37,8 +38,12 @@ export function SetupReadinessCardView({ readiness }: { readiness: SetupReadines
       {readiness.nextAction && (
         <Link href={readiness.nextAction.href} className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-indigo-50/60 px-3 py-2 hover:bg-indigo-50">
           <div className="min-w-0">
-            <p className="text-sm font-medium text-indigo-900">Next: {readiness.nextAction.label}</p>
-            <p className="truncate text-xs text-indigo-700/80">{readiness.nextAction.why}</p>
+            {/* "Setup step:", not "Next:" — on the agent home it sat under Today's focus, whose hero is THE next action, so two
+                "Next"s competed (wave 159 round QZ pass 8, lane VF). This card's step is a setup step and says so. */}
+            <p className="text-sm font-medium text-indigo-900">Setup step: {readiness.nextAction.label}</p>
+            {/* Wraps instead of ending in "…" (wave 159 round QZ, lane R1: "You can't put a document out for signature until your
+                license is on file — the c…" at 360 / 390 on the agent home). */}
+            <p className="break-words text-xs text-indigo-700/80">{readiness.nextAction.why}</p>
           </div>
           <span className="shrink-0 text-sm font-semibold text-indigo-700">Go →</span>
         </Link>
@@ -57,6 +62,8 @@ export function SetupReadinessCardView({ readiness }: { readiness: SetupReadines
       <Link href="/dashboard/getting-started" className="mt-3 inline-block text-xs font-medium text-indigo-600 hover:underline">
         View your full setup guide & platform overview →
       </Link>
+      {/* A caller's line about the same readiness, inside this card (the agent home's connections — wave 159 round QZ pass 7). */}
+      {footer}
     </div>
   )
 }

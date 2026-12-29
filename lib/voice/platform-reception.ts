@@ -220,7 +220,7 @@ export async function platformReceptionTools(ctx: PlatformProspectToolContext): 
 
 // TOMBSTONE (2026-08-27, §6 one-vocabulary): PROSPECT_ROLE_INTERESTS was a
 // second spelling of the SAME five-value role vocabulary the growth funnel
-// owns. Survivor: lib/platform/growth-funnel.ts:13 PROSPECT_ROLES — the list
+// owns. Survivor: lib/platform/growth-funnel.ts:23 PROSPECT_ROLES — the list
 // the DB CHECK (role_interest), validateProspectInput and the proposal tier
 // mapping already key on. One list, so a new tier value cannot land in one
 // speller and not the other (lane 76B: now read through

@@ -29,6 +29,9 @@ interface MovementRecordView {
   supersedes?: string | null
 }
 
+/** 158B follow-up: a community source that takes a recorded authorization, and its state. */
+interface SourceRightsView { sourceKey: string; what: string; state: string; live: Array<{ id: string; scope: string; basis: string; visibility: string; recordedBy: string; recordedAt: string }> }
+
 interface SourceFreshnessView {
   sourceKey: string
   lastPolledAt: string | null
@@ -55,7 +58,7 @@ interface DatasetVerificationView {
 const label = (s: string) => s.replace(/_/g, " ")
 const day = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "never")
 
-export function MovementSignalsClient({ records, sources, freshnessNote, verifications = [], verificationNote = null, verificationPolicy = null, changeDoors = [], deadlineKinds = [] }: { records: MovementRecordView[]; sources: SourceFreshnessView[]; freshnessNote: string | null; verifications?: DatasetVerificationView[]; verificationNote?: string | null; verificationPolicy?: { ttlDays: number; defaultMaxLagDays: number } | null; changeDoors?: ChangeDoorView[]; deadlineKinds?: string[] }) {
+export function MovementSignalsClient({ records, sources, freshnessNote, verifications = [], verificationNote = null, verificationPolicy = null, changeDoors = [], deadlineKinds = [], sourceRights = [], sourceRightsNote = null }: { records: MovementRecordView[]; sources: SourceFreshnessView[]; freshnessNote: string | null; verifications?: DatasetVerificationView[]; verificationNote?: string | null; verificationPolicy?: { ttlDays: number; defaultMaxLagDays: number } | null; changeDoors?: ChangeDoorView[]; deadlineKinds?: string[]; sourceRights?: SourceRightsView[]; sourceRightsNote?: string | null }) {
   const [rows, setRows] = useState(records)
   const [note, setNote] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
@@ -64,8 +67,11 @@ export function MovementSignalsClient({ records, sources, freshnessNote, verific
   const [dateForm, setDateForm] = useState<{ kind: string; date: string; quote: string }>({ kind: deadlineKinds[0] ?? "lease_end", date: "", quote: "" })
 
   const close = (id: string, outcome: "false_positive" | "declined") => {
+    // WAVE 158 (158B): an override names its reason — it tunes this SOURCE's quality score, never the person's profile.
+    const reason = typeof window !== "undefined" ? window.prompt("Why? (required — this tunes the source's quality score, never the person's profile)") : null
+    if (!reason || !reason.trim()) { setNote("Nothing recorded — an override needs a reason."); return }
     startTransition(async () => {
-      const r = await markMovementSignalOutcomeAction(id, outcome)
+      const r = await markMovementSignalOutcomeAction(id, outcome, reason)
       if (!r.success) { setNote(r.error); return }
       setRows((prev) => prev.map((x) => (x.id === id ? { ...x, outcome } : x)))
       setNote(outcome === "false_positive" ? "Marked as a false positive — the source's weight learns from it." : "Marked as declined — no one will reach out about it.")
@@ -132,6 +138,27 @@ export function MovementSignalsClient({ records, sources, freshnessNote, verific
           </ul>
         </CardContent>
       </Card>
+
+      {sourceRights.length > 0 && (
+        <Card>
+          <CardContent className="p-4 space-y-2">
+            <h2 className="text-base font-semibold text-foreground">Community sources — rights</h2>
+            <p className="text-sm text-muted-foreground">
+              A community source is read only when its posts are public to a logged-out visitor AND a brokerage admin or platform staff member has recorded the permission it rests on. A closed or login-gated group is never read. Until something is recorded, nothing is collected.
+            </p>
+            {sourceRightsNote && <p role="alert" className="text-sm text-destructive">{sourceRightsNote}</p>}
+            <ul className="space-y-1">
+              {sourceRights.map((s) => (
+                <li key={s.sourceKey} className="text-sm text-foreground">
+                  <span className="font-medium">{s.what}</span>
+                  <span className="rounded border border-border px-2 py-0.5 ml-2 text-xs text-muted-foreground">{s.state}</span>
+                  {s.live.map((a) => <span key={a.id} className="text-muted-foreground"> · {a.scope} ({label(a.basis)}, {label(a.visibility)}, recorded by {label(a.recordedBy)} {day(a.recordedAt)})</span>)}
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
 
       {changeDoors.length > 0 && (
         <Card>

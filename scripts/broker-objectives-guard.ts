@@ -133,8 +133,12 @@ function seed(tables: Record<string, Row[]>, b: string, o: { apptsPrev: number; 
   for (let i = 0; i < o.sellerCur; i++) push("leads", { source: "website", lead_type: "seller", contact_id: i % 4 === 0 ? randomUUID() : null, created_at: ago(8) })
   for (let i = 0; i < 20; i++) push("raw_scraped_leads", { source: "permits", processing_status: i < 4 ? "rejected_no_contact" : "promoted", lead_id: null, created_at: ago(40) })
   for (let i = 0; i < 20; i++) push("raw_scraped_leads", { source: "permits", processing_status: i < 4 ? "rejected_no_contact" : "promoted", lead_id: null, created_at: ago(9) })
-  push("ad_performance", { spend: 1000, leads: o.adLeadsPrev, conversions: 3, captured_at: ago(35) })
-  push("ad_performance", { spend: 1000, leads: o.adLeadsCur, conversions: 1, captured_at: ago(5) })
+  // PIN MOVED (wave 159 round QZ, lane XG): each reading now names its ad campaign, as the writer always stamps one
+  // (lib/ads/ad-performance-ingest.ts toAdPerformanceRow). A reading with none belongs to no campaign and the ONE reader
+  // (lib/kernel/ads.ts newestAdReadingPerCampaign) never counts it. The rule held is unchanged: one campaign's newest reading
+  // per window, compared window to window.
+  push("ad_performance", { ad_campaign_id: `ad-campaign-${b}`, spend: 1000, leads: o.adLeadsPrev, conversions: 3, captured_at: ago(35) })
+  push("ad_performance", { ad_campaign_id: `ad-campaign-${b}`, spend: 1000, leads: o.adLeadsCur, conversions: 1, captured_at: ago(5) })
   for (let i = 0; i < 10; i++) push("sequence_step_executions", { created_at: ago(40), replied_at: i < 3 ? ago(39) : null })
   for (let i = 0; i < 10; i++) push("sequence_step_executions", { created_at: ago(9), replied_at: i < 3 ? ago(8) : null })
   push("transactions", { status: "closed", deleted_at: null, close_date: ago(40).slice(0, 10), commission_amount: 9000 })

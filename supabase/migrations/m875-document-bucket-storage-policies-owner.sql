@@ -1,4 +1,5 @@
--- WRITTEN, NOT APPLIED (wave 146, lane 146A) — the integrator applies via Supabase MCP; DROP INDEX / DROP COLUMN and storage.objects policies are owner SQL-editor
+-- ── APPLIED LIVE 2026-12-16 THROUGH ITS SUCCESSOR, NOT AS THIS FILE: its seven CREATE POLICY statements ran word for word inside m1571 (ledger 20261216162940 m1571_a_private_document_is_reached_only_through_the_deal_contact_or_license_it_belongs_to, project hrvaqgvukzxfskkcrwbt, round QZ evidence 11-storage-applied.md); this file itself was never sent and is kept as the text OWNER-SQL §G cites. Superseded by supabase/migrations/m1571-*.sql — a wave 146 file (lane 146A), stamped by the integrator in wave 159 round QZ ──
+-- (line 1 until 2026-12-16 was the wave 146, lane 146A staged header; the policies below are now live through the successor named above)
 --
 -- m875 — THE FOUR PRIVATE DOCUMENT BUCKETS' STORAGE POLICIES (OWNER-HELD; wave 146, lane 146A — owner ruling 20 priority 1, the
 -- same release-blocking P1 class as m855 for brokerage-forms).

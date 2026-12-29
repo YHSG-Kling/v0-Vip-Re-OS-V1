@@ -40,7 +40,8 @@ async function loadReadiness(svc: any, brokerageId: string): Promise<PhoneTestRe
     svc.from("tenant_phone_numbers").select("phone_number").eq("brokerage_id", brokerageId).eq("is_active", true).limit(20),
   ])
   // A refused read is NOT "no numbers" — fail closed with the refusal named.
-  if (error) return { ready: false, lanes: [], reason: `Could not read your phone numbers (${error.message}) — the test is refused until the read succeeds.`, numbers: [] }
+  // outstanding: [] — nothing is listed as outstanding from a read that did not happen; the reason says why (lane WE).
+  if (error) return { ready: false, lanes: [], reason: `Could not read your phone numbers (${error.message}) — the test is refused until the read succeeds.`, outstanding: [], numbers: [] }
   const rows = ((numbers ?? []) as Array<{ phone_number: string }>)
   return { ...assessPhoneTestReadiness(state, rows), numbers: rows.map((n) => n.phone_number) }
 }

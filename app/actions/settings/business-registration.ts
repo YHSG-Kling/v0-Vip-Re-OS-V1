@@ -53,6 +53,11 @@ export interface BusinessRegistrationView {
   missing: string[]
   /** Where each field of the filing comes from (registration | brokerage | owner_seat | default | storefront). */
   sources: Record<string, A2pFieldSource>
+  /** The VALUE a blank registration field files with, by profile key, for the fields pulled from the owner seat, a default or
+   *  the storefront (wave 159 round QZ, lane SD): the card labelled a blank field "(from the owner seat)" and showed nothing,
+   *  so an admin could not see what would be filed. The EIN is never here (it is not derived), and the brokerage's own fields
+   *  are already shown in the identity section. */
+  derived: Record<string, string>
   lastSavedAt: string | null
 }
 
@@ -82,6 +87,9 @@ function buildView(src: Extract<Awaited<ReturnType<typeof loadBusinessRegistrati
     einMasked: maskEin(ein),
     missing: d.validation.ok ? [] : d.validation.missing,
     sources: d.sources,
+    derived: Object.fromEntries(d.derivedKeys
+      .filter((k) => k !== "ein" && (d.sources[k] === "owner_seat" || d.sources[k] === "default" || d.sources[k] === "storefront"))
+      .map((k) => [k, d.draft[k]])),
     lastSavedAt: src.registration.updatedAt ?? null,
   }
 }

@@ -33,6 +33,43 @@ function hostMatchesRegistered(pageHost: string | null, registered: readonly str
   })
 }
 
+/**
+ * WAVE 158 (158J, T56) — WHAT AN ANONYMOUS VISIT MAY CARRY. The pixel stores a visit as tenant-level traffic (page, source,
+ * campaign, when). A page URL or referrer can carry far more than that in its query string: an email or phone a marketing link
+ * appended (`?email=…`), a contact / lead id, or a CROSS-SITE click identifier (gclid, fbclid, msclkid …) that ad networks use to
+ * join this visit to the person elsewhere. None of that is needed to count traffic, and each one can name the visitor, so it is
+ * removed BEFORE the row is written: identifying and cross-site parameters are dropped, any parameter whose value looks like an
+ * email is dropped, the fragment is dropped. The path and the campaign parameters (utm_*) stay — they are what the aggregate reads
+ * (lib/kernel/site-traffic-insights.ts). An unparseable URL is stored as nothing rather than verbatim. PURE.
+ */
+const IDENTIFYING_PARAMS = new Set([
+  "email", "e", "mail", "phone", "tel", "mobile", "name", "first_name", "last_name", "fname", "lname", "full_name", "firstname", "lastname",
+  "address", "contact_id", "contactid", "lead_id", "leadid", "uid", "user_id", "userid", "visitor_id", "token", "auth", "password",
+  // cross-site click / audience identifiers
+  "gclid", "gbraid", "wbraid", "dclid", "fbclid", "msclkid", "ttclid", "twclid", "li_fat_id", "yclid", "igshid", "epik", "rdt_cid",
+  "sccid", "mc_eid", "_hsenc", "_hsmi", "mkt_tok", "_ga", "_gl", "_kx", "vero_id", "oly_enc_id", "oly_anon_id", "s_cid", "ef_id",
+])
+const EMAIL_LIKE = /[^\s@]+@[^\s@]+\.[^\s@]+/
+
+export function privacySafeVisitUrl(raw: string | null | undefined): string | null {
+  if (!raw || !raw.trim()) return null
+  let u: URL
+  try {
+    u = new URL(raw.trim())
+  } catch {
+    return null
+  }
+  if (!/^https?:$/.test(u.protocol)) return null
+  u.username = ""
+  u.password = ""
+  u.hash = ""
+  for (const key of [...new Set([...u.searchParams.keys()])]) {
+    const value = u.searchParams.getAll(key).join(" ")
+    if (IDENTIFYING_PARAMS.has(key.toLowerCase()) || EMAIL_LIKE.test(value)) u.searchParams.delete(key)
+  }
+  return u.toString()
+}
+
 export async function pageHostRegisteredForTenant(db: Db, brokerageId: string, pageUrl: string | null | undefined): Promise<boolean> {
   const pageHost = hostOf(pageUrl)
   if (!pageHost || !brokerageId) return false

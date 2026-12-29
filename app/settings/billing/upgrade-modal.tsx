@@ -25,12 +25,20 @@ import {
   EmbeddedCheckoutProvider,
 } from "@stripe/react-stripe-js"
 import { loadStripe } from "@stripe/stripe-js"
-import { startSubscriptionCheckout } from "@/app/actions/billing"
+import { startSubscriptionCheckout, changePlanTierAction } from "@/app/actions/billing"
+import { useRouter } from "next/navigation"
 import { formatSeatLimit, normalizeCatalogSeatLimit } from "@/lib/kernel/tier-role-matrix"
 import { isCustomPricedTier, customPricingDoorPath } from "@/lib/billing/plan-catalog"
 import { allowanceLine, type PlanAllowance } from "@/lib/usage/metric-labels"
 
-const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!)
+// WAVE 159 round QZ (lane FJ): `loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!)` threw "Expected publishable key to
+// be of type string, got type undefined" on every load of the billing page where the key is not set, and the Upgrade button
+// then opened a checkout that could never start. With no key there is no Stripe promise, and the plan card disables the
+// button and says why (ONLINE_PAYMENT_READY).
+const STRIPE_PUBLISHABLE_KEY = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
+const stripePromise = STRIPE_PUBLISHABLE_KEY ? loadStripe(STRIPE_PUBLISHABLE_KEY) : null
+/** Whether online checkout can run in this environment (a publishable key is configured). */
+export const ONLINE_PAYMENT_READY = Boolean(STRIPE_PUBLISHABLE_KEY)
 
 interface UpgradeModalProps {
   open: boolean
@@ -39,6 +47,9 @@ interface UpgradeModalProps {
   currentTierId?: string
   brokerageId: string
   isAnnual: boolean
+  /** The tenant already has a Stripe subscription that bills (isStripeBillingLive): picking a tier REPRICES it, never opens
+   *  a second checkout. The server refuses the second checkout whatever this says. */
+  changesLiveSubscription: boolean
 }
 
 export function UpgradeModal({
@@ -48,7 +59,12 @@ export function UpgradeModal({
   currentTierId,
   brokerageId,
   isAnnual,
+  changesLiveSubscription,
 }: UpgradeModalProps) {
+  const router = useRouter()
+  const [changeTierId, setChangeTierId] = useState<string | null>(null)
+  const [changing, setChanging] = useState(false)
+  const [changeNote, setChangeNote] = useState<{ ok: boolean; text: string } | null>(null)
   const [selectedTierId, setSelectedTierId] = useState<string | null>(null)
   const [showCheckout, setShowCheckout] = useState(false)
   // wave 141H — an optional discount code. Validated on Stripe by the server action
@@ -71,6 +87,11 @@ export function UpgradeModal({
     }
     // Only allow upgrades (higher index tiers)
     if (tierIndex > currentTierIndex) {
+      if (changesLiveSubscription) {
+        setChangeNote(null)
+        setChangeTierId(tierId)
+        return
+      }
       setSelectedTierId(tierId)
       setShowCheckout(true)
     }
@@ -94,6 +115,23 @@ export function UpgradeModal({
       throw err
     }
   }, [brokerageId, selectedTierId, isAnnual, discountCodeInput])
+
+  const handleConfirmChange = async () => {
+    const target = tiers.find(t => t.id === changeTierId)
+    if (!target) return
+    setChanging(true)
+    try {
+      const res = await changePlanTierAction(target.tier_name)
+      setChangeNote(res.ok
+        ? { ok: true, text: `Your plan is now ${target.display_name}.` }
+        : { ok: false, text: res.error })
+      if (res.ok) { setChangeTierId(null); router.refresh() }
+    } catch (err) {
+      setChangeNote({ ok: false, text: (err as Error)?.message ?? "The plan could not be changed" })
+    } finally {
+      setChanging(false)
+    }
+  }
 
   const handleCloseCheckout = () => {
     setShowCheckout(false)
@@ -144,7 +182,7 @@ export function UpgradeModal({
         ) : (
           <>
           {/* Discount code (wave 141H) — checked on Stripe when the checkout starts; a bad code is refused before any charge. */}
-          <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+          <div className={changesLiveSubscription ? "hidden" : "flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2"}>
             <label htmlFor="upgrade-discount-code" className="text-sm text-muted-foreground">Have a discount code?</label>
             <input
               id="upgrade-discount-code"
@@ -159,6 +197,19 @@ export function UpgradeModal({
               <p className="text-xs text-muted-foreground">Leave blank to enter a code on the payment form.</p>
             )}
           </div>
+          {changeTierId && (
+            <div role="group" aria-label="Confirm plan change" className="rounded-lg border bg-muted p-4 text-sm space-y-2">
+              <p>
+                Move your current subscription to <span className="font-semibold">{tiers.find(t => t.id === changeTierId)?.display_name}</span>?
+                The difference is prorated on your existing subscription. No second subscription is created.
+              </p>
+              <div className="flex gap-2">
+                <Button size="sm" onClick={handleConfirmChange} disabled={changing}>{changing ? "Changing…" : "Change plan"}</Button>
+                <Button size="sm" variant="outline" onClick={() => setChangeTierId(null)} disabled={changing}>Keep current plan</Button>
+              </div>
+            </div>
+          )}
+          {changeNote && <p role="status" className={changeNote.ok ? "text-sm text-emerald-700" : "text-sm text-red-600"}>{changeNote.text}</p>}
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
             {tiers.map((tier, index) => {
               const isCurrent = tier.id === currentTierId

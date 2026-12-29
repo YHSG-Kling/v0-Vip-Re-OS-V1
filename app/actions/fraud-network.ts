@@ -5,14 +5,14 @@
  * lane 156J). Every export is a public endpoint (CLAUDE.md §4): each one resolves the caller from the SESSION first
  * (lib/auth/require-caller.ts resolveCallerIdentity — the REAL seat, never an impersonated context and never a body
  * field), gates, and only then uses the service client. Tenant doors admit FRAUD_NETWORK_PARTICIPANT_USER_TYPES; staff
- * doors admit platform staff holding the `support` capability (lib/platform/require-capability.ts), write doors with
+ * doors admit platform staff holding the `support` capability (lib/auth/platform-guard.ts), write doors with
  * write access. The domain rules live in lib/fraud-network/network.ts; this file never decides them.
  * Owner: the Compliance Manager (`compliance_officer`) with platform safety staff as the human moderators.
  */
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveCallerIdentity } from "@/lib/auth/require-caller"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import type { IncidentInput, TenantActor, StaffActor } from "@/lib/fraud-network/network"
 
 type Refusal = { ok: false; error: string }

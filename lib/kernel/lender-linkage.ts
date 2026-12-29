@@ -221,6 +221,20 @@ export async function titleVendorTransactionIds(
   vendorId: string,
   brokerageId: string,
 ): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
+  return vendorAssignedTransactionIds(client, vendorId, brokerageId)
+}
+
+/**
+ * THE category-neutral, refusal-reading form of the read above (wave 159 round QZ, lane R5): the transactions ANY vendor
+ * seat is assigned to inside its own tenant. The title reader is now this function under its old name (its callers and
+ * their guards keep the name); the lender DASHBOARD reads it too, because lenderVendorTransactionIds returns [] on a
+ * refusal and the dashboard must not print "no deals are shared with you" when the assignments simply could not be read.
+ */
+export async function vendorAssignedTransactionIds(
+  client: any,
+  vendorId: string,
+  brokerageId: string,
+): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
   if (!vendorId || !brokerageId) return { ok: true, ids: [] }
   const { data, error } = await client
     .from("vendor_assignments").select("transaction_id").eq("vendor_id", vendorId).eq("brokerage_id", brokerageId).limit(200)

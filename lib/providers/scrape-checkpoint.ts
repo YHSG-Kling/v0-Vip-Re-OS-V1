@@ -107,7 +107,7 @@ export const SNAPSHOT_TRANSPORT_FACTS: Readonly<Record<ScrapeProvider, SnapshotT
 // ─── contract terms: hosts whose terms restrict automated collection (HELD unless a written agreement is recorded) ──────
 
 /** Real-estate portals whose terms restrict automated collection without written permission (the repo's own records:
- *  lib/marketing/estimate-sources.ts tosNote; lib/intent/movement-source-registry.ts CONTESTED licences). */
+ *  lib/marketing/estimate-sources.ts tosNote; lib/intent/movement-source-registry.ts CONTESTED licenses). */
 const PORTAL_TERMS_HOSTS = /(^|\.)(zillow|trulia|realtor|redfin|homes)\.com$/i
 const CLASSIFIED_TERMS_HOSTS = /(^|\.)craigslist\.org$/i
 /** Nextdoor (wave 153, lane 153N — owner ruling B2 / directive Part B §4.2): its Member Agreement forbids unauthorized scraping
@@ -379,7 +379,7 @@ const defaultFetcher: SnapshotFetcher = async (url, opts) => (await import("@/li
 /** RFC 9309 — robots.txt for an origin, fetched directly (free; never through a paid transport). */
 const defaultRobotsReader: RobotsReader = async (origin) => {
   try {
-    const res = await fetch(`${origin}/robots.txt`, { headers: { "user-agent": `${ROBOTS_USER_AGENT_TOKEN}/1.0 (honours robots.txt)` }, redirect: "follow", signal: AbortSignal.timeout(8000) })
+    const res = await fetch(`${origin}/robots.txt`, { headers: { "user-agent": `${ROBOTS_USER_AGENT_TOKEN}/1.0 (honors robots.txt)` }, redirect: "follow", signal: AbortSignal.timeout(8000) })
     return { status: res.status, text: res.ok ? await res.text() : null }
   } catch { return { status: null, text: null } }
 }

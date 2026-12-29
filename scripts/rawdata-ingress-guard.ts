@@ -66,11 +66,18 @@ async function main() {
   const T2 = "22222222-2222-4222-8222-222222222222"
   const MARKET = "33333333-3333-4333-8333-333333333333"
   const geo = { city: "Pensacola", state: "FL", zip_codes: ["32501"] }
+  // THE POST'S OWN TIME IS READ ONCE PER RUN, NOT ONCE PER RECORD. A replay is the SAME post arriving again: a new id, the
+  // same content. base() used to stamp `created_utc` from the clock on every call, so two "replays" built on either side
+  // of a one-second tick were two different posts — the key falls back to a digest of the content, and the post's time is
+  // content. Under a clock that advances 250 ms per read this proof was red every time (four checks: "rows=10 inserted=10"
+  // where one row was expected); on a real clock it is red whenever a tick falls between two calls. The rule it ran into
+  // is asserted below, beside the replay check.
+  const POSTED_UTC = Math.floor(Date.now() / 1000) - 3600
   const base = (over: Record<string, unknown> = {}) => ({
     sourceRecordId: `reddit-${Date.now()}-${Math.random()}`, // the pre-150 fallback shape: a replay mints a NEW id
     source: "reddit_relocation", behaviorType: "social_intent", intentType: "buyer" as const, intentSignals: ["moving to"],
     firstName: "Dana", lastName: "Whitfield", email: "dana.whitfield@example.org", city: "Pensacola", state: "FL", zip: "32501",
-    sourceUrl: "https://www.reddit.com/r/Pensacola/comments/abc", rawPayload: { title: "Moving to Pensacola", text: "Looking for a neighbourhood near the base", created_utc: Math.floor(Date.now() / 1000) - 3600 },
+    sourceUrl: "https://www.reddit.com/r/Pensacola/comments/abc", rawPayload: { title: "Moving to Pensacola", text: "Looking for a neighbourhood near the base", created_utc: POSTED_UTC },
     ...over,
   }) as any
 
@@ -86,6 +93,8 @@ async function main() {
   check("actor / version / cost / evidence carried", env.producer_actor_type === "cron" && env.producer_version === "rawdata-c35@1" && env.cost_usd === 0.004 && Array.isArray((env.evidence as any).intent_signals))
   const env2 = rt.buildRawDataEnvelope(base(), { brokerageId: T1, rights: sim.sourceRightsFor("reddit_relocation"), entityKindOf, actorType: "cron", costUsd: null })
   check("a replay (new clock id, same content) → the SAME key", env2.idempotency_key === env.idempotency_key)
+  const envLater = rt.buildRawDataEnvelope(base({ rawPayload: { ...base().rawPayload, created_utc: POSTED_UTC + 1 } }), { brokerageId: T1, rights: sim.sourceRightsFor("reddit_relocation"), entityKindOf, actorType: "cron", costUsd: null })
+  check("CONTROL for the replay above: the same words posted one second LATER → a DIFFERENT key (the digest is of the content, and the post's own time is content)", envLater.idempotency_basis === "content_digest" && envLater.idempotency_key !== env.idempotency_key, envLater.idempotency_key)
   const envT2 = rt.buildRawDataEnvelope(base(), { brokerageId: T2, rights: sim.sourceRightsFor("reddit_relocation"), entityKindOf, actorType: "cron", costUsd: null })
   check("another tenant → a DIFFERENT key (no shared observation row)", envT2.idempotency_key !== env.idempotency_key)
   const evt = rt.buildRawDataEnvelope(base({ envelope: { externalEventId: "evt-42" } }), { brokerageId: null, rights: sim.sourceRightsFor("batchdata_smart_search"), entityKindOf, actorType: "webhook", costUsd: null })

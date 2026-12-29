@@ -261,7 +261,8 @@ add("avatar", "secret", [
   ["SIMLI_API_KEY", "Simli — BACKUP live face-render provider behind lib/live-agent/face-render.ts."],
 ])
 add("avatar", "config", [
-  ["DID_ALLOWED_ORIGINS", "Comma list of extra origins allowed to open a D-ID agent session (app/api/did/agents/session/route.ts:261).", "OPTIONAL"],
+  ["DID_ALLOWED_ORIGINS", "Comma list of extra origins allowed to open a D-ID agent session (app/api/did/agents/session/route.ts:263).", "OPTIONAL"],
+  ["SIMLI_FACE_MODEL", "Simli face model version a new face is built with; whitelisted to GSA_2.0 (default) or GSA_1.0, never passed raw (lib/providers/simli/faces.ts:111).", "OPTIONAL"],
   ["PLATFORM_LIVE_AGENT_PRESENTER_ID", "Seed-script input for the platform's own live-agent presenter (scripts/seed-showcase-tenant.ts); never read by the deployed app.", "CI/TOOLING"],
   ["PLATFORM_LIVE_AGENT_VOICE_ID", "Seed-script input (as above).", "CI/TOOLING"],
   ["PLATFORM_LIVE_AGENT_NAME", "Seed-script input (as above).", "CI/TOOLING"],
@@ -272,11 +273,11 @@ add("render", "config", [
   ["CHROMIUM_PACK_URL", "URL of the @sparticuz/chromium pack tarball for Vercel renders; a default constant ships (lib/remotion/chromium-executable.ts:106).", "OPTIONAL"],
   ["CHROMIUM_EXECUTABLE_PATH", "Local/self-hosted chromium binary for direct puppeteer launches (lib/remotion/chromium-executable.ts:109).", "OPTIONAL"],
   ["PLAYWRIGHT_BROWSERS_PATH", "Playwright browser cache the chromium resolver scans when no explicit path is set (CI/dev containers).", "OPTIONAL"],
-  ["SCREENSHOT_PROVIDER", "The literal 'hosted' routes public-page captures to a ScreenshotOne-shaped API; anything else = puppeteer (lib/assets/screenshot-capture.ts:796).", "OPTIONAL"],
-  ["SCREENSHOT_API_URL", "Base URL of the hosted screenshot API (lib/assets/screenshot-capture.ts:770).", "OPTIONAL"],
+  ["SCREENSHOT_PROVIDER", "The literal 'hosted' routes public-page captures to a ScreenshotOne-shaped API; anything else = puppeteer (lib/assets/screenshot-capture.ts:767).", "OPTIONAL"],
+  ["SCREENSHOT_API_URL", "Base URL of the hosted screenshot API (lib/assets/screenshot-capture.ts:741).", "OPTIONAL"],
 ])
 add("render", "secret", [
-  ["SCREENSHOT_API_KEY", "Key for the hosted screenshot API (lib/assets/screenshot-capture.ts:771).", "OPTIONAL"],
+  ["SCREENSHOT_API_KEY", "Key for the hosted screenshot API (lib/assets/screenshot-capture.ts:742).", "OPTIONAL"],
 ])
 add("render", "provided", [
   ["AWS_LAMBDA_FUNCTION_NAME", "Set by the Lambda-based runtime; with VERCEL it selects the serverless chromium path (lib/remotion/chromium-executable.ts:52).", "PROVIDED"],
@@ -292,9 +293,10 @@ add("voice", "secret", [
 add("voice", "config", [
   ["TWILIO_PHONE_NUMBER", "Platform default sending/receiving number (E.164)."],
   ["TWILIO_INTELLIGENCE_SERVICE_SID", "Twilio Voice Intelligence service SID (app/api/voice/twilio/inbound/route.ts:34).", "OPTIONAL"],
+  ["TWILIO_CONNECT_APP_SID", "Twilio Connect App SID (CN…): agents, teams and brokerages connect their OWN Twilio accounts under Telephone (lib/voice/twilio-tenancy.ts twilioConnectAppSid). Unset reads as \"not set up\" on the Telephone card and the Deauthorize callback refuses (403).", "OPTIONAL"],
   ["CONVERSATION_RELAY_WSS_URL", "wss:// URL of the voice relay brain the TwiML points Twilio ConversationRelay at."],
   ["PLATFORM_RECEPTION_FORWARD_NUMBER", "Forwarding number for the platform's own reception line (lib/voice/platform-reception.ts:102).", "OPTIONAL"],
-  ["VOICE_TOOL_ROUND_DEADLINE_MS", "Voice tool-round deadline in ms; default 4000 (lib/voice/twilio-voice.ts:420).", "OPTIONAL"],
+  ["VOICE_TOOL_ROUND_DEADLINE_MS", "Voice tool-round deadline in ms; default 4000 (lib/voice/twilio-voice.ts:378).", "OPTIONAL"],
   ["VAPI_ISA_ASSISTANT_ID", "RETIRED Vapi lane (replaced by Twilio-native). The census sees it only because lib/kernel/manager-registry.ts quotes it in prose (the voice manager's RETIRED-lane note).", "RETIRED"],
 ])
 
@@ -312,8 +314,8 @@ add("email", "secret", [
 ])
 add("email", "config", [
   ["SENDGRID_FROM_EMAIL", "Default from address. Must belong to a SendGrid-AUTHENTICATED domain/sender or deliverability suffers."],
-  ["OUTBOUND_EMAIL_FROM", "From address for email presets; a LITERAL default 'noreply@vipre.io' ships (lib/email/orchestrate-email-preset-send.ts:88) — set it to an authenticated sender before launch.", "DEGRADED"],
-  ["NEWSLETTER_FROM_DOMAIN", "Domain for newsletter@…; a LITERAL default 'platform.com' ships (app/actions/ai-newsletter.ts:587) — set it to an authenticated domain before any newsletter sends.", "DEGRADED"],
+  ["OUTBOUND_EMAIL_FROM", "From address for email presets. No default ships (wave 153, lane 153P): an unset value is refused by name (sender_unset) and the preset send sends nothing (lib/email/orchestrate-email-preset-send.ts). Set it to a SendGrid-authenticated sender before launch.", "DEGRADED"],
+  ["NEWSLETTER_FROM_DOMAIN", "Domain for newsletter@…. No default ships (wave 153, lane 153P): an unset value is refused by name (sender_unset) — send-now sends nothing and the scheduled sender defers the campaign (app/actions/ai-newsletter.ts sendNewsletter, app/api/cron/publish-newsletters/route.ts). Set it to a SendGrid-authenticated domain before any newsletter sends.", "DEGRADED"],
 ])
 
 // ── Mail ───────────────────────────────────────────────────────────────────

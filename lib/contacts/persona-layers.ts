@@ -20,7 +20,7 @@
 //   2 stated_needs          — what the person (or staff, recording the person) SAID: buyer criteria with "said" provenance
 //                             (lib/buyer-search/buyer-criteria.ts), a confirmed intent (customer-360 basis person_stated / staff_entered).
 //   3 behavioural_evidence  — what the person DID on our surfaces: portal / search / tours / forms (customer-360 engagement), the
-//                             decayed behaviour score, a first-party action intent.
+//                             decayed behavior score, a first-party action intent.
 //   4 inferred_interests    — what a provider or our own computation SUGGESTS, each with a confidence (provider append, platform
 //                             derived, inferred criteria) — append is not intent (customer-360's rule).
 //   5 marketing_persona     — the situation persona + its needs, built ONLY from layers 2–4, its WORDING screened by the copy scans
@@ -329,7 +329,7 @@ function buildPersonaEvidence(src: PersonaSources): { stated: PersonaEvidence[];
       if (featureNeed && !c.provenance?.mustHaveFeatures) push("inferred_interests", { source: "property_preferences.inferred_must_have_features", summary: "learned feature preference", supports: featureNeed, observedAt: null })
     }
   }
-  // (c) customer-360 intent observations — confirmed → stated; first-party → behaviour; provider / platform → inferred.
+  // (c) customer-360 intent observations — confirmed → stated; first-party → behavior; provider / platform → inferred.
   for (const o of v?.intent?.observations ?? []) {
     const need = o.playbook ? NEED_FOR_PLAYBOOK[o.playbook] ?? null : null
     if (o.playbook && need === null && (o.playbook === "household" || o.playbook === "life_event")) { withheld.push(`intent:${o.playbook} — never a marketing need (household is a familial-status proxy; a life event is never named, ruling 17)`); continue }
@@ -337,7 +337,7 @@ function buildPersonaEvidence(src: PersonaSources): { stated: PersonaEvidence[];
     const layer: EvidenceLayer = o.confirmed || STATED_BASES.has(o.basis) ? "stated_needs" : o.basis === "first_party_action" ? "behavioural_evidence" : "inferred_interests"
     push(layer, { source: `customer360.intent:${o.source}`, summary: `${o.confirmed ? "confirmed" : "observed"} intent: ${MARKETING_NEEDS[need].label.toLowerCase()}`, supports: need, observedAt: o.observedAt })
   }
-  // (d) behaviour — engagement families and the decayed score (what the person DID).
+  // (d) behavior — engagement families and the decayed score (what the person DID).
   const eng = v?.engagement
   if (eng) {
     const searchCount = (eng.search?.count ?? 0) + (eng.portal?.count ?? 0) + (eng.website?.count ?? 0)
@@ -491,7 +491,7 @@ export function buildPersonaDerivationPrompt(input: PersonaPromptInput): { syste
     "",
     "FACTS YOU MAY RELY ON: only the evidence lines given, by id. NEVER INVENT: no fact, need, preference or confidence the evidence does not carry; when something is unknown, say it is unknown and put the question in openQuestions. Do not restate canonical facts the record already holds (channel, language, contact time, accessibility) — they are attached for you.",
     "",
-    "COMPLIANCE BOUNDARY — it is about WORDING (Fair Housing Act 42 U.S.C. § 3604(c)) and the ad platform's housing rules, not about which persona exists: messaging may speak to the situation (an estate sale, PCS orders, a separation, a later-life move) but must never state or imply a PREFERENCE, LIMITATION or EXCLUSION by race, colour, national origin, religion, sex, sexual orientation or gender identity, familial status, disability, age, marital status, military status or source of income. No school-quality claims, no 'perfect for …', no 'ideal for retirees', no houses of worship as selling points, no neighbourhood demographics. Write invitationally ('if you are handling an estate …'), never as a presumption about this one person; never exploit hardship; never name or allude to THIS person's private life event in a message to them (ruling 17 — warmth, not surveillance). A need is never derived from a Layer-1 attribute; Layer 1 may only make the SERVICE more considerate.",
+    "COMPLIANCE BOUNDARY — it is about WORDING (Fair Housing Act 42 U.S.C. § 3604(c)) and the ad platform's housing rules, not about which persona exists: messaging may speak to the situation (an estate sale, PCS orders, a separation, a later-life move) but must never state or imply a PREFERENCE, LIMITATION or EXCLUSION by race, color, national origin, religion, sex, sexual orientation or gender identity, familial status, disability, age, marital status, military status or source of income. No school-quality claims, no 'perfect for …', no 'ideal for retirees', no houses of worship as selling points, no neighbourhood demographics. Write invitationally ('if you are handling an estate …'), never as a presumption about this one person; never exploit hardship; never name or allude to THIS person's private life event in a message to them (ruling 17 — warmth, not surveillance). A need is never derived from a Layer-1 attribute; Layer 1 may only make the SERVICE more considerate.",
     "",
     "ESCALATION: if Layers 2–3 are empty, return no needs and escalate \"insufficient_evidence\". If the evidence shows a sensitive situation the person has not invited us into, keep it out of everything and escalate \"human_review_sensitive_situation\".",
     "",
@@ -511,7 +511,7 @@ export function buildPersonaDerivationPrompt(input: PersonaPromptInput): { syste
     "LAYER 2 — VERIFIED STATED NEEDS:",
     ev(input.evidence.stated),
     "",
-    "LAYER 3 — BEHAVIOURAL EVIDENCE:",
+    "LAYER 3 — BEHAVIORAL EVIDENCE:",
     ev(input.evidence.behaviour),
     "",
     "LAYER 4 — INFERRED INTERESTS (with confidence; append is not intent):",

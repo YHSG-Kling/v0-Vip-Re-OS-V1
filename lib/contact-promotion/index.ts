@@ -29,3 +29,8 @@ export { grantPortalAccessForPromotedContact, PORTAL_EXCLUDED_CONTACT_TYPES } fr
 // ─── PROMOTION LOGGER ─────────────────────────────────────────────────────────
 export type { PromotionLogData } from "./promotion-logger"
 export { logPromotionActivity } from "./promotion-logger"
+
+// ─── THE LEAD↔CONTACT FIELD DICTIONARY (wave 159 QZ10, lane QM1) ─────────────
+// Appended at the foot so the file:line references other files hold into this barrel (lines 13–14) stay true.
+export type { ContactCreationResult } from "./contact-creator"
+export { LEAD_CONTACT_FIELD_DICTIONARY } from "./contact-creator"

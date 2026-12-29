@@ -255,7 +255,7 @@ async function runLifetimeChangeAction(
     if (!kind || !EQUITY_CHECK_KINDS.has(kind)) return { ...base, reason: `kind ${kind ?? "unknown"} does not put the home's value in play — the returning-customer loop keeps it` }
 
     const { data: contact, error: cErr } = await svc.from("contacts")
-      .select("id, first_name, last_name, contact_type, lifecycle_state, buyer_stage, nurture_status, agent_id")
+      .select("id, first_name, last_name, contact_type, tags, lifecycle_state, buyer_stage, nurture_status, agent_id")
       .eq("id", a.signal.contact_id).eq("brokerage_id", a.brokerageId).maybeSingle()
     if (cErr) return { ...base, action: "refused", reason: `contact read refused: ${cErr.message}` }
     if (!contact) return { ...base, action: "refused", reason: "contact not in this brokerage" }

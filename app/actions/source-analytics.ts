@@ -17,8 +17,10 @@ import { leadCostBySource, type LeadCostLedger } from "@/lib/lead-pipeline/sourc
 // Lane 88B — the ONE tenant-paid spend rule (never the platform-paid cost_per_record).
 import { tenantPaidLeadSpend } from "@/lib/lead-pipeline/source-conversion-learning"
 import { isPlatformStaffIdentity } from "@/lib/auth/resolve-user-role"
-import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { requireCallerTenant, requireStaffCallerTenant } from "@/lib/auth/require-caller"
 import { decideClaimedTenant } from "@/lib/platform/acting-context"
+import { inPipelineColumn } from "@/lib/transactions/transaction-status"
+import { recordedCommission, closedWithoutCommissionNote } from "@/lib/finance/commission-leak-policy"
 
 export interface SourceMetrics {
   source: string
@@ -45,7 +47,11 @@ export interface SourceMetrics {
 
   // Financial
   total_spend: number
+  /** The RECORDED commission on this source's closed deals (recordedCommission) — never a figure derived from the price. */
   revenue_attributed: number
+  /** Closed deals from this source with NO commission recorded: they add 0 to revenue_attributed and are counted here so
+   *  the surface can say so in words (closedWithoutCommissionNote) — the revenue is never silently low. */
+  closed_without_commission: number
   roi_multiple: number
   cost_per_record: number
   cost_per_contact: number
@@ -83,6 +89,8 @@ export interface SourcePerformanceResult {
     total_raw_records: number
     total_transactions: number
     total_revenue: number
+    /** Closed deals with no commission recorded, across every source (not in total_revenue). */
+    closed_without_commission: number
     top_roi_source: string | null
     top_volume_source: string | null
     top_direct_source: string | null
@@ -123,19 +131,23 @@ export interface SourceDrilldownResult {
     close_date: string | null
     agent_name: string | null
   }>
+  /** revenue = the RECORDED commission on the month's CLOSED deals; closed_without_commission counts those with none. */
   timeline: Array<{
     month: string
     contacts: number
     leads: number
     transactions: number
     revenue: number
+    closed_without_commission: number
   }>
+  /** revenue = the RECORDED commission on the agent's CLOSED deals; closed_without_commission counts those with none. */
   agents: Array<{
     agent_id: string
     agent_name: string
     contact_count: number
     transaction_count: number
     revenue: number
+    closed_without_commission: number
   }>
   ai_summary: string | null
   error?: string
@@ -394,6 +406,7 @@ export async function getSourcePerformance(
           diagnostic: null,
           total_spend: 0,
           revenue_attributed: 0,
+          closed_without_commission: 0,
           roi_multiple: 0,
           cost_per_record: 0,
           cost_per_contact: 0,
@@ -486,10 +499,14 @@ export async function getSourcePerformance(
       const sourceKey = t.source ?? "unknown"
       const m = getOrCreate(sourceKey, family)
       m.transaction_count++
-      if (t.status === "closed" || t.status === "completed") {
+      // CLOSED is the canonical pipeline column (closed + funded — `completed` is no transaction status).
+      if (inPipelineColumn(t.status, "closed")) {
         m.closed_count++
-        const revenue = t.commission_amount ?? (t.purchase_price ? t.purchase_price * 0.03 : 0)
-        m.revenue_attributed += revenue
+        // Revenue is the RECORDED commission only (owner ruling: no figure nobody entered). A closed deal with none
+        // recorded adds 0 and is counted, so the surface says how many closed deals the revenue leaves out.
+        const recorded = recordedCommission(t.commission_amount)
+        if (recorded != null) m.revenue_attributed += recorded
+        else m.closed_without_commission++
       }
     })
 
@@ -618,6 +635,7 @@ export async function getSourcePerformance(
       total_raw_records: allSources.reduce((s, x) => s + x.raw_record_count, 0),
       total_transactions: allSources.reduce((s, x) => s + x.transaction_count, 0),
       total_revenue: allSources.reduce((s, x) => s + x.revenue_attributed, 0),
+      closed_without_commission: allSources.reduce((s, x) => s + x.closed_without_commission, 0),
       top_roi_source: allSources.sort((a, b) => b.roi_multiple - a.roi_multiple)[0]?.source ?? null,
       top_volume_source: allSources.sort((a, b) => b.contact_count - a.contact_count)[0]?.source ?? null,
       top_direct_source: allSources
@@ -668,7 +686,7 @@ export async function getSourcePerformance(
       sources: [],
       summary: {
         total_sources: 0, total_contacts: 0, total_leads: 0,
-        total_raw_records: 0, total_transactions: 0, total_revenue: 0,
+        total_raw_records: 0, total_transactions: 0, total_revenue: 0, closed_without_commission: 0,
         top_roi_source: null, top_volume_source: null, top_direct_source: null,
       },
       error: err instanceof Error ? err.message : "Failed to load source performance",
@@ -754,7 +772,7 @@ export async function getSourceDrilldown(
     // Recent transactions
     let txQuery = supabase
       .from("transactions")
-      .select("id, deal_name, purchase_price, status, close_date, agent_id")
+      .select("id, deal_name, purchase_price, commission_amount, status, close_date, agent_id")
       .eq("brokerage_id", brokerageId)
       .eq("source", sourceName)
       .gte("created_at", fromDate)
@@ -787,26 +805,40 @@ export async function getSourceDrilldown(
       })
     }
 
+    // Revenue in both breakdowns below is the RECORDED commission on a CLOSED deal (same rule as getSourcePerformance):
+    // an open deal has earned nothing yet, and a closed deal with none recorded adds 0 and is counted instead.
+    const foldDealRevenue = (
+      entry: { revenue: number; closed_without_commission: number },
+      t: { status: string | null; commission_amount?: number | string | null },
+    ) => {
+      if (!inPipelineColumn(t.status, "closed")) return
+      const recorded = recordedCommission(t.commission_amount)
+      if (recorded != null) entry.revenue += recorded
+      else entry.closed_without_commission++
+    }
+
     // Monthly timeline
-    const timelineMap = new Map<string, { contacts: number; leads: number; transactions: number; revenue: number }>()
+    type TimelineEntry = { contacts: number; leads: number; transactions: number; revenue: number; closed_without_commission: number }
+    const emptyMonth = (): TimelineEntry => ({ contacts: 0, leads: 0, transactions: 0, revenue: 0, closed_without_commission: 0 })
+    const timelineMap = new Map<string, TimelineEntry>()
     recentContacts?.forEach(c => {
       const month = c.created_at.slice(0, 7)
-      const entry = timelineMap.get(month) ?? { contacts: 0, leads: 0, transactions: 0, revenue: 0 }
+      const entry = timelineMap.get(month) ?? emptyMonth()
       entry.contacts++
       timelineMap.set(month, entry)
     })
     recentLeadsData.forEach(l => {
       const month = l.created_at.slice(0, 7)
-      const entry = timelineMap.get(month) ?? { contacts: 0, leads: 0, transactions: 0, revenue: 0 }
+      const entry = timelineMap.get(month) ?? emptyMonth()
       entry.leads++
       timelineMap.set(month, entry)
     })
     txData?.forEach(t => {
       const month = (t.close_date ?? "").slice(0, 7)
       if (!month) return
-      const entry = timelineMap.get(month) ?? { contacts: 0, leads: 0, transactions: 0, revenue: 0 }
+      const entry = timelineMap.get(month) ?? emptyMonth()
       entry.transactions++
-      entry.revenue += t.purchase_price ? t.purchase_price * 0.03 : 0
+      foldDealRevenue(entry, t)
       timelineMap.set(month, entry)
     })
     const timeline = Array.from(timelineMap.entries())
@@ -814,18 +846,20 @@ export async function getSourceDrilldown(
       .map(([month, data]) => ({ month, ...data }))
 
     // Agent breakdown
-    const agentPerfMap = new Map<string, { contact_count: number; transaction_count: number; revenue: number }>()
+    type AgentEntry = { contact_count: number; transaction_count: number; revenue: number; closed_without_commission: number }
+    const emptyAgent = (): AgentEntry => ({ contact_count: 0, transaction_count: 0, revenue: 0, closed_without_commission: 0 })
+    const agentPerfMap = new Map<string, AgentEntry>()
     recentContacts?.forEach(c => {
       if (!c.agent_id) return
-      const entry = agentPerfMap.get(c.agent_id) ?? { contact_count: 0, transaction_count: 0, revenue: 0 }
+      const entry = agentPerfMap.get(c.agent_id) ?? emptyAgent()
       entry.contact_count++
       agentPerfMap.set(c.agent_id, entry)
     })
     txData?.forEach(t => {
       if (!t.agent_id) return
-      const entry = agentPerfMap.get(t.agent_id) ?? { contact_count: 0, transaction_count: 0, revenue: 0 }
+      const entry = agentPerfMap.get(t.agent_id) ?? emptyAgent()
       entry.transaction_count++
-      entry.revenue += t.purchase_price ? t.purchase_price * 0.03 : 0
+      foldDealRevenue(entry, t)
       agentPerfMap.set(t.agent_id, entry)
     })
     const agents = Array.from(agentPerfMap.entries())
@@ -888,7 +922,7 @@ export async function generateSourceAIInsights(
 ): Promise<{ success: boolean; insights: string; error?: string }> {
   // WAVE 155 (lane 155S2): THE GATE, before the model — the AI cost was booked to the ARGUMENT's brokerage with no session.
   // The tenant is the session's; an argument naming another brokerage is refused (requireCallerTenant).
-  const caller = await requireCallerTenant(brokerageId)
+  const caller = await requireStaffCallerTenant(brokerageId)
   if (!caller.ok) return { success: false, insights: "", error: caller.error }
   const sessionBrokerageId = caller.brokerageId
   return ledgered("session", { action: "analytics.source_insights.generate", subject: { type: "brokerage", id: sessionBrokerageId }, riskClass: "LOW_RISK_WRITE", detail: { sources: sources.length } }, async () => {
@@ -904,7 +938,8 @@ export async function generateSourceAIInsights(
 Source Performance Data:
 ${JSON.stringify({
   total_sources: sources.length,
-  top_roi_sources: topRoi.map(s => ({ source: s.source, family: s.source_family, roi: `${s.roi_multiple}x`, revenue: `$${s.revenue_attributed.toFixed(0)}` })),
+  top_roi_sources: topRoi.map(s => ({ source: s.source, family: s.source_family, roi: `${s.roi_multiple}x`, revenue: `$${s.revenue_attributed.toFixed(0)}`, revenue_note: closedWithoutCommissionNote(s.closed_without_commission) })),
+  closed_deals_without_commission_recorded: sources.reduce((n, s) => n + (s.closed_without_commission ?? 0), 0),
   top_volume_sources: topVolume.map(s => ({ source: s.source, family: s.source_family, contacts: s.contact_count, close_rate: `${s.close_rate}%` })),
   direct_contact_sources: directSources.map(s => ({ source: s.source, contacts: s.contact_count, appt_rate: `${s.contact_to_appt_rate}%`, close_rate: `${s.close_rate}%` })),
   raw_acquisition_sources: rawSources.map(s => ({ source: s.source, raw: s.raw_record_count, promoted_to_lead: s.lead_count, converted_to_contact: s.contact_count })),
@@ -952,7 +987,7 @@ export async function generateSourceAISummaryForSource(
   agents: Array<{ agent_id: string; agent_name: string; contact_count: number; transaction_count: number; revenue: number }>
 ): Promise<{ success: boolean; summary: string; error?: string }> {
   // WAVE 155 (lane 155S2): THE GATE, before the model (same rule as generateSourceAIInsights above).
-  const caller = await requireCallerTenant(brokerageId)
+  const caller = await requireStaffCallerTenant(brokerageId)
   if (!caller.ok) return { success: false, summary: "", error: caller.error }
   const sessionBrokerageId = caller.brokerageId
   return ledgered("session", { action: "analytics.source_summary.generate", subject: { type: "lead_source", ref: source.source }, riskClass: "LOW_RISK_WRITE", detail: { source_family: source.source_family } }, async () => {
@@ -971,7 +1006,7 @@ ${source.source_family !== "contact_direct" ? `- Converted to contact: ${source.
 
 Financial:
 - Total spend: $${source.total_spend.toFixed(0)}
-- Revenue attributed: $${source.revenue_attributed.toFixed(0)}
+- Revenue attributed (recorded commission only): $${source.revenue_attributed.toFixed(0)}${closedWithoutCommissionNote(source.closed_without_commission) ? `\n- ${closedWithoutCommissionNote(source.closed_without_commission)}` : ""}
 - ROI: ${source.roi_multiple}x
 - Cost per contact: $${source.cost_per_contact.toFixed(0)}
 
@@ -1016,7 +1051,7 @@ export async function exportSourceCSV(
       "Source", "Source Family", "Channel", "Subtype", "Vendor",
       "Raw Records", "Leads", "Contacts", "Appointments", "Transactions", "Closed",
       "Lead→Contact Rate", "Contact→Appt Rate", "Close Rate",
-      "Total Spend", "Revenue Attributed", "ROI Multiple", "Cost Per Contact", "Cost Per Conversion",
+      "Total Spend", "Revenue Attributed", "Closed Deals With No Commission Recorded (not in revenue)", "ROI Multiple", "Cost Per Contact", "Cost Per Conversion",
       "Top Agent", "Campaign",
     ]
 
@@ -1024,7 +1059,7 @@ export async function exportSourceCSV(
       s.source, s.source_family, s.source_channel ?? "", s.source_subtype ?? "", s.vendor ?? "",
       s.raw_record_count, s.lead_count, s.contact_count, s.appointment_count, s.transaction_count, s.closed_count,
       `${s.lead_to_contact_rate}%`, `${s.contact_to_appt_rate}%`, `${s.close_rate}%`,
-      `$${s.total_spend.toFixed(2)}`, `$${s.revenue_attributed.toFixed(2)}`, `${s.roi_multiple}x`, `$${s.cost_per_contact.toFixed(2)}`, `$${s.cost_per_conversion.toFixed(2)}`,
+      `$${s.total_spend.toFixed(2)}`, `$${s.revenue_attributed.toFixed(2)}`, s.closed_without_commission, `${s.roi_multiple}x`, `$${s.cost_per_contact.toFixed(2)}`, `$${s.cost_per_conversion.toFixed(2)}`,
       s.top_agent_name ?? "", s.campaign_name ?? "",
     ])
 
@@ -1073,7 +1108,8 @@ export async function emailSourceReport(
   <li>Total Contacts: ${result.summary.total_contacts}</li>
   <li>Total Leads: ${result.summary.total_leads}</li>
   <li>Total Transactions: ${result.summary.total_transactions}</li>
-  <li>Total Revenue: $${result.summary.total_revenue.toFixed(0)}</li>
+  <li>Total Revenue (recorded commission): $${result.summary.total_revenue.toFixed(0)}</li>${closedWithoutCommissionNote(result.summary.closed_without_commission) ? `
+  <li>${closedWithoutCommissionNote(result.summary.closed_without_commission)}</li>` : ""}
   <li>Top ROI Source: ${result.summary.top_roi_source ?? "N/A"}</li>
   <li>Top Volume Source: ${result.summary.top_volume_source ?? "N/A"}</li>
 </ul>

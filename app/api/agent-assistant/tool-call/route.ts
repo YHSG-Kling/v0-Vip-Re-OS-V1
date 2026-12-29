@@ -11,9 +11,10 @@
  *
  * Attribution: ElevenLabs forwards the conversation_id with every call. We
  *   look it up against agent_assistant_sessions to find the user, brokerage,
- *   and agent. If it's the first call for this conversation, we stamp the
- *   conversation_id onto the session row that was created at /session time
- *   (matched by the user's most-recent open session).
+ *   and agent — EXACTLY ONE open row bound to that id, or the call is refused.
+ *   The id is bound by the session's own signed-in owner (PATCH
+ *   /api/agent-assistant/session, called from the overlay's onConnect); this
+ *   route never guesses an owner (wave 159, lane 159A3).
  *
  * Audit: every call (success or failure) is logged to
  *   agent_assistant_tool_calls so brokers can audit "what did the AI do?".
@@ -33,12 +34,16 @@
 
 import "server-only"
 import { type NextRequest, NextResponse } from "next/server"
-import { createHash, timingSafeEqual } from "node:crypto"
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import { createServiceClient } from "@/lib/supabase/service"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
-import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { isPlatformStaffIdentity } from "@/lib/auth/resolve-user-role"
 import { CONTACT_STATUSES, canonicalContactStatus } from "@/lib/contact-promotion/qualification"
 import type { ComplianceGate } from "@/lib/voice/tool-registry"
+import type { AgentWorkListScope } from "@/lib/auth/agent-work-oversight"
+import type { DealDecisionConfirmation, DealDecisionHoldSubject } from "@/lib/voice/deal-decision"
+import { storedImpact } from "@/lib/finance/commission-leak-policy"
+import { projectionBasisFromDiagnostics, projectionNoteFromDiagnostics } from "@/lib/lifetime-customer-npv/current"
 
 export const runtime = "nodejs"
 
@@ -52,12 +57,8 @@ interface ToolCallBody {
   args?: Record<string, unknown>
 }
 
-/** How far back the unattributed-session fallback may reach. The session row is
- *  created inside the same click that starts the Conv-AI conversation, so the
- *  first tool call follows it by seconds; this is generous enough for a slow
- *  provider handshake and short enough that a session left open by a crashed
- *  tab is never mistaken for the live one. */
-const SESSION_ATTRIBUTION_WINDOW_MS = 15 * 60 * 1000
+// TOMBSTONE (wave 159, lane 159A3): SESSION_ATTRIBUTION_WINDOW_MS bounded the age of the recency fallback removed below.
+// SURVIVOR: the bound conversation id (app/api/agent-assistant/session/route.ts PATCH, `conversationId`).
 
 type SessionRow = {
   id: string
@@ -94,57 +95,40 @@ export async function POST(request: NextRequest) {
   const supabase = createServiceClient()
 
   // ── Resolve session ────────────────────────────────────────────────────
-  // The /session route created a row but didn't yet know the conversation_id.
-  // First tool call: match by (user pending session) → stamp conv_id.
-  // Subsequent calls: match by conversation_id directly.
-  let session: SessionRow | null = null
-  if (conversationId) {
-    const { data } = await supabase
-      .from("agent_assistant_sessions")
-      .select("id, brokerage_id, agent_id, user_id, conversation_id, tool_call_count")
-      .eq("conversation_id", conversationId)
-      .is("ended_at", null)
-      .maybeSingle()
-    session = (data as SessionRow | null) ?? null
-  }
-
-  if (!session && conversationId) {
-    // First call: pick the most-recent unattributed open session whose user
-    // is the most likely owner. ElevenLabs doesn't pass our session id, so we
-    // attribute by recency (sessions are created seconds before the first
-    // tool call). This is best-effort — a defensive secondary match would
-    // tie the conversation to the user via cookie/jwt if we had one, but the
-    // webhook is unauthenticated by design.
-    // AGE BOUND. `ended_at` now has a writer (the overlay PATCHes
-    // /api/agent-assistant/session on teardown), but a crashed tab or a killed
-    // browser still leaves a row open, and "the most recent open session" with
-    // no user predicate is the whole attribution here. A session older than the
-    // window below cannot be the one whose first tool call is arriving now —
-    // sessions are created SECONDS before it — so an abandoned row is no longer
-    // a candidate owner for somebody else's conversation. Better to fail to
-    // attribute (the caller is told to re-open the assistant) than to attribute
-    // to the wrong staff user.
-    const attributionFloor = new Date(Date.now() - SESSION_ATTRIBUTION_WINDOW_MS).toISOString()
-    const { data: pending } = await supabase
-      .from("agent_assistant_sessions")
-      .select("id, brokerage_id, agent_id, user_id, conversation_id, tool_call_count")
-      .is("conversation_id", null)
-      .is("ended_at", null)
-      .gte("started_at", attributionFloor)
-      .order("started_at", { ascending: false })
-      .limit(1)
-      .maybeSingle()
-    if (pending) {
-      await sentinelWrite(supabase, supabase
-        .from("agent_assistant_sessions")
-        .update({ conversation_id: conversationId })
-        .eq("id", pending.id), { table: "agent_assistant_sessions", flow: "agent_assistant_sessions_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
-      session = pending as SessionRow
-    }
-  }
-
-  if (!session) {
+  // WAVE 159 (lane 159A3, audit §7.1 item 12 — the possibly cross-tenant by-id read). Attribution is EXACTLY ONE open
+  // agent_assistant_sessions row whose conversation_id is the one this call carries. The id was bound to the row by the
+  // row's own signed-in owner (app/api/agent-assistant/session/route.ts PATCH, from the overlay's onConnect), so the user,
+  // the tenant and the agent below all come from that owner's authenticated session — never from this webhook's body.
+  // FAIL CLOSED: a refused read, no row, two rows (a conversation id is never shared — two holders is ambiguity, not a
+  // choice), or an ended row is a refusal.
+  // TOMBSTONE (wave 159, lane 159A3): a miss here used to fall back to "the most recent unattributed open session" — a
+  // read with NO tenant and NO user predicate, `.is("conversation_id", null).is("ended_at", null).gte("started_at", <15
+  // minutes ago>).order("started_at").limit(1)` — and STAMPED the caller's conversation id onto whatever it found. Two
+  // people opening the assistant inside the window raced: the first tool call of brokerage B's conversation could take
+  // brokerage A's session, and every later call then ran as A's user, on A's tenant, against whatever contact the model
+  // named (a follow-up proposed and sent under the wrong identity). SURVIVOR: the authenticated bind —
+  // app/api/agent-assistant/session/route.ts PATCH `{ sessionId, conversationId }`, called from
+  // app/components/features/agent-assistant/voice-assistant-overlay.tsx onConnect. A call that arrives before the bind
+  // lands is refused with "re-open the assistant", never attributed by guess.
+  if (!conversationId || typeof conversationId !== "string") {
     return jsonToolError("Session not found — try ending and re-opening the assistant.")
+  }
+  const { data: sessionRows, error: sessionErr } = await supabase
+    .from("agent_assistant_sessions")
+    .select("id, brokerage_id, agent_id, user_id, conversation_id, tool_call_count, ended_at")
+    .eq("conversation_id", conversationId)
+    .limit(2)
+  if (sessionErr) {
+    return jsonToolError("I couldn't read your assistant session, so I won't act — try again in a moment.")
+  }
+  const sessionCandidates = (sessionRows ?? []) as Array<SessionRow & { ended_at: string | null }>
+  if (sessionCandidates.length !== 1 || sessionCandidates[0].ended_at || !sessionCandidates[0].brokerage_id || !sessionCandidates[0].user_id) {
+    return jsonToolError("Session not found — try ending and re-opening the assistant.")
+  }
+  const bound = sessionCandidates[0]
+  const session: SessionRow = {
+    id: bound.id, brokerage_id: bound.brokerage_id, agent_id: bound.agent_id ?? null, user_id: bound.user_id,
+    conversation_id: bound.conversation_id, tool_call_count: bound.tool_call_count ?? 0,
   }
 
   // ── GATE FIRST (CLAUDE.md §4) — registry → authority → declared gates → dispatch ──
@@ -178,25 +162,39 @@ export async function POST(request: NextRequest) {
   let instruction: ToolInstruction = { tool: toolName, registered: false }
   let dispatchParams: Record<string, unknown> = params
   let governance: ToolGovernance = { decision: "allow", stage: "dispatch" }
+  /** Set ONLY from a deal-decision hold the boundary released (governSpokenConfirm) — never from a model parameter. */
+  let dealRelease: DealDecisionConfirmation | null = null
   {
-    const { getVoiceTool, gatesFor, authorityAllows, VOICE_TOOL_MANAGER } = await import("@/lib/voice/tool-registry")
+    const { getVoiceTool, gatesFor, authorityAllows, VOICE_TOOL_MANAGER, isDealDecisionTool } = await import("@/lib/voice/tool-registry")
     const tool = getVoiceTool(toolName)
     if (!tool) {
       return denyToolCall(supabase, session, toolName, params, instruction, start, "registry",
         `"${toolName.replace(/_/g, " ")}" isn't a registered voice tool, so I can't run it.`)
     }
+    // WAVE 159 (159A3, R-11): the registry's DEAL-DECISION group (an accept / counter / reject / withdraw of a purchase offer)
+    // joins the spoken-confirm hold — read from the row per call (isDealDecisionTool), never a restated list of names.
+    const dealDecision = isDealDecisionTool(toolName)
     instruction = {
       tool: toolName, registered: true, category: tool.category, authority: tool.authority, gates: tool.gates,
       is_outbound: tool.is_outbound, is_telco_initiating: tool.is_telco_initiating, is_nar_regulated: tool.is_nar_regulated,
       manager: (VOICE_TOOL_MANAGER as Readonly<Record<string, string>>)[toolName] ?? null,
-      held_for_spoken_confirm: HELD_FOR_SPOKEN_CONFIRM.has(toolName),
+      held_for_spoken_confirm: HELD_FOR_SPOKEN_CONFIRM.has(toolName) || dealDecision,
+      ...(dealDecision ? { deal_decision: true } : {}),
     }
     const { data: sessionUser, error: sessionUserErr } = await supabase
-      .from("users").select("user_type").eq("id", session.user_id).maybeSingle()
-    const sessionUserType = (sessionUser as { user_type?: string | null } | null)?.user_type ?? null
+      .from("users").select("user_type, platform_role, brokerage_id").eq("id", session.user_id).maybeSingle()
+    const sessionUserRow = sessionUser as { user_type?: string | null; platform_role?: string | null; brokerage_id?: string | null } | null
+    const sessionUserType = sessionUserRow?.user_type ?? null
     if (sessionUserErr || !sessionUserType) {
       return denyToolCall(supabase, session, toolName, params, instruction, start, "role_unreadable",
         "I couldn't verify your role for that action — try re-opening the assistant.")
+    }
+    // WAVE 159 (lane 159A3): the speaker must STILL sit in the session's tenant. A session opened before a seat moved to
+    // another brokerage must not keep acting on the old one (an impersonation grant opens the session AS the account, whose
+    // users row is in the tenant; platform staff are read from platform_role, never user_type — CLAUDE.md §4).
+    if (sessionUserRow?.brokerage_id !== session.brokerage_id && !isPlatformStaffIdentity(sessionUserType, sessionUserRow?.platform_role ?? null)) {
+      return denyToolCall(supabase, session, toolName, params, instruction, start, "role_unreadable",
+        "Your account is no longer in the brokerage this assistant session was opened for — close it and open a new one.")
     }
     if (!authorityAllows(toolName, sessionUserType)) {
       return denyToolCall(supabase, session, toolName, params, instruction, start, "authority",
@@ -204,10 +202,19 @@ export async function POST(request: NextRequest) {
     }
     const preflight = await preflightDeclaredGates(gatesFor(toolName), params, session, supabase)
     if (!preflight.ok) return denyToolCall(supabase, session, toolName, params, instruction, start, "declared_gate", preflight.error)
-    const held = await governSpokenConfirm(supabase, session, toolName, params, new Date(start))
+    // WAVE 159 (lane 159A3): SUBJECT REACH — the tenant pin above says the row is in the brokerage; this says the SPEAKER may
+    // work it. Every record id the model named is resolved to its owning agent and asked of the one reach rule
+    // (lib/auth/agent-work-oversight.ts assertOverseesAgentWork) BEFORE anything is read for the model, held, or written.
+    // A vendor tool is judged by its own assigned_party gate above (a vendor has no agent's reach to ask for).
+    if (tool.authority !== "vendor") {
+      const reach = await preflightSubjectReach(params, session, sessionUserType, supabase, toolName)
+      if (!reach.ok) return denyToolCall(supabase, session, toolName, params, instruction, start, "subject_reach", reach.error)
+    }
+    const held = await governSpokenConfirm(supabase, session, toolName, params, new Date(start), { dealDecision })
     if (held.decision === "deny") return denyToolCall(supabase, session, toolName, params, instruction, start, "hold", held.reason)
     dispatchParams = held.params
     governance = held.governance
+    dealRelease = held.release ?? null
   }
 
   // ── Dispatch ───────────────────────────────────────────────────────────
@@ -220,11 +227,14 @@ export async function POST(request: NextRequest) {
       // the hold — a racing or replayed confirm of the same read-back can never execute twice (the claim replays instead).
       const { ledgerToolCall, governanceRecord } = await import("@/lib/kernel/action-ledger")
       const contactRef = String(params.contact_id ?? params.buyer_id ?? "").trim()
+      // WAVE 159 (159A3, R-11): a released DEAL-DECISION hold is ledgered against the OFFER it read back, as the speaker's act —
+      // who, which session, the read-back text and the confirmation; what runs is the decision RECORD, never the transition.
+      const offerRef = dealRelease ? { type: "offer", id: dealRelease.offerId } : null
       // WAVE 155 (155B3, directive §B3 / D 152): the boundary's own facts — the tool call is the MODEL's proposal (TOOL_INPUT_TRUST
       // tool_name), and what clears it at this FINANCIAL sink is the speaker's confirm of the hold THIS session persisted (the
       // authorized human, by the existing authority: the registry role gate + the compare-and-set release). ledgerToolCall's sink rule
       // reads only these — never a parameter the model sent.
-      const subjectDep = contactRef ? { type: "contact", id: contactRef, version: null } : { type: "agent_assistant_session", id: session.id, version: null }
+      const subjectDep = offerRef ? { ...offerRef, version: null } : contactRef ? { type: "contact", id: contactRef, version: null } : { type: "agent_assistant_session", id: session.id, version: null }
       const sinkFacts = {
         trustClass: TOOL_INPUT_TRUST.tool_name, approvalBasis: "human_approval",
         dependencies: [subjectDep, { type: "agent_assistant_tool_calls", id: String(governance.released_hold), version: "hold_released" }],
@@ -236,7 +246,7 @@ export async function POST(request: NextRequest) {
       const decision = governanceRecord({
         trustClass: sinkFacts.trustClass, approvalBasis: sinkFacts.approvalBasis, dependencies: sinkFacts.dependencies, verification: sinkFacts.verification,
         plane: "tool_boundary", verdict: "allow", scope: { brokerageId: session.brokerage_id, userId: session.user_id }, actor: { type: "user", id: session.user_id },
-        entity: contactRef ? { type: "contact", id: contactRef, version: null } : { type: "agent_assistant_session", id: session.id, version: null },
+        entity: offerRef ? { ...offerRef, version: null } : contactRef ? { type: "contact", id: contactRef, version: null } : { type: "agent_assistant_session", id: session.id, version: null },
         objective: `spoken ${toolName.replace(/_/g, " ")}`, candidates: [String(instruction.manager ?? "")],
         policyConstraints: [`authority: ${String(instruction.authority ?? "")}`, "declared identity gates passed", "persisted read-back hold released once (compare-and-set)"],
         rationale: "the speaker confirmed exactly the read-back this session persisted, inside the hold window", evidenceRefs: [`agent_assistant_tool_calls:${governance.released_hold}`],
@@ -247,15 +257,24 @@ export async function POST(request: NextRequest) {
         action: `ai.tool.${toolName}`,
         channel: "ai_tool",
         actor: { type: "user", userId: session.user_id, agentId: session.agent_id },
-        subject: contactRef ? { type: "contact", id: contactRef } : { type: "agent_assistant_session", id: session.id },
+        subject: offerRef ?? (contactRef ? { type: "contact", id: contactRef } : { type: "agent_assistant_session", id: session.id }),
         riskClass: "FINANCIAL",
         systemSource: "voice_assistant",
         cycle: `voice_hold:${governance.released_hold}`,
-        reasonDetail: "spoken confirm of a read-back held at the tool boundary",
-        detail: { tool: toolName, hold_id: governance.released_hold, session_id: session.id, governance: decision },
+        reasonDetail: dealRelease
+          ? "the speaker confirmed a deal-decision read-back held at the tool boundary — the decision is recorded; the offer is unchanged until a person clicks"
+          : "spoken confirm of a read-back held at the tool boundary",
+        detail: {
+          tool: toolName, hold_id: governance.released_hold, session_id: session.id, governance: decision,
+          ...(dealRelease ? { deal_decision: {
+            offer_id: dealRelease.offerId, terms: dealRelease.terms, readback: dealRelease.readback,
+            confirmation: { hold_id: dealRelease.holdId, session_id: dealRelease.sessionId, confirmed_by_user_id: session.user_id, confirmed_at: dealRelease.confirmedAt },
+            decided_by: { type: "user", user_id: session.user_id }, outcome: "decision_recorded_awaiting_human_click",
+          } } : {}),
+        },
         trustClass: sinkFacts.trustClass, approvalBasis: sinkFacts.approvalBasis, dependencies: sinkFacts.dependencies,
         sink: { verification: sinkFacts.verification, modelClaims: params },
-      }, () => runTool(toolName, dispatchParams, session, supabase), { client: supabase })
+      }, () => runTool(toolName, dispatchParams, session, supabase, { dealDecisionRelease: dealRelease }), { client: supabase })
     } else {
       result = await runTool(toolName, dispatchParams, session, supabase)
     }
@@ -272,6 +291,26 @@ export async function POST(request: NextRequest) {
       reason: governance.decision === "rewrite" ? governance.reason : "a state change waits for the speaker's own spoken confirm",
       hold: { digest: spokenConfirmDigest(params), expires_at: new Date(start + SPOKEN_CONFIRM_HOLD_TTL_MS).toISOString() },
     }
+  }
+  // WAVE 159 (159A3, R-11): a DEAL-DECISION read-back persists a hold bound to the exact offer and terms the handler RESOLVED
+  // (not to the model's words), to this session (the row's session_id) and this seat (user_id), for DEAL_DECISION_HOLD_TTL_MS.
+  // The model gets a one-time token in its result; the audit row keeps only the token's hash, so the token is never readable
+  // back out of the table. Only that token releases this hold (governSpokenConfirm).
+  let modelResult = result
+  if (instruction.deal_decision && result && typeof result === "object" && result.needs_confirmation === true && result.hold_subject) {
+    const subject = result.hold_subject as DealDecisionHoldSubject
+    const token = randomBytes(12).toString("hex")
+    governance = {
+      decision: "hold", stage: "hold",
+      reason: "a deal decision waits for the speaker's own confirm of exactly this read-back",
+      hold: {
+        digest: createHash("sha256").update(JSON.stringify([toolName, subject.offerId, subject.terms])).digest("hex").slice(0, 32),
+        expires_at: new Date(start + DEAL_DECISION_HOLD_TTL_MS).toISOString(),
+        token_hash: createHash("sha256").update(token).digest("hex"), user_id: session.user_id,
+        offer_id: subject.offerId, terms: subject.terms, readback: subject.readback,
+      },
+    }
+    modelResult = { ...result, confirm_token: token, confirm_with: { tool: toolName, confirm_token: token, offer_id: subject.offerId } }
   }
 
   // WAVE 155 (155R7 request 1, applied by 155S1): a tool decided PER CALL (lib/voice/tool-registry.ts VOICE_TOOL_PER_CALL_OWNER)
@@ -294,7 +333,7 @@ export async function POST(request: NextRequest) {
       brokerage_id: session.brokerage_id,
       session_id: session.id,
       tool_name: toolName,
-      tool_input: params,
+      tool_input: auditedInput(params),
       // The decision and the typed instruction ride the audit row (wave 152, 152I) — replayable: what was asked, what the gate
       // decided, which hold it created or released, what ran.
       // WAVE 153 (153O, typed instruction + taint): the PROPOSED instruction (what the model asked) beside the APPROVED one (what the
@@ -313,7 +352,7 @@ export async function POST(request: NextRequest) {
 
   // ElevenLabs accepts string or object as the tool response; we return the
   // tool's structured result so the LLM can quote details verbatim.
-  return NextResponse.json({ result })
+  return NextResponse.json({ result: modelResult })
 }
 
 // ─── Declared-gate preflight — the registry's `gates` read BEFORE dispatch ─────
@@ -381,6 +420,39 @@ async function preflightDeclaredGates(
     }
   }
   return { ok: true, deferredToHandler }
+}
+
+// ─── The deal-decision group — read back, or record a decision the boundary released (wave 159, 159A3 R-11) ──
+async function runDealDecisionTool(
+  toolName: string,
+  params: Record<string, unknown>,
+  session: SessionRow,
+  supabase: ReturnType<typeof createServiceClient>,
+  release: DealDecisionConfirmation | undefined,
+) {
+  const dd = await import("@/lib/voice/deal-decision")
+  const base = {
+    brokerageId: session.brokerage_id,
+    actorUserId: session.user_id,
+    offerId: release ? release.offerId : params.offer_id ? String(params.offer_id) : null,
+    query: String(params.query ?? params.person_query ?? params.address_query ?? "").trim() || null,
+  }
+  let r: Awaited<ReturnType<typeof dd.voiceAcceptOffer>>
+  if (toolName === "counter_offer") {
+    const { parseSpokenPrice } = await import("@/lib/voice/spoken-values")
+    const raw = params.counter_price ?? params.price
+    r = await dd.voiceCounterOffer({ ...base, counterPrice: raw != null ? parseSpokenPrice(raw as string | number) : null, notes: params.notes ? String(params.notes) : null }, supabase, release)
+  } else if (toolName === "reject_offer") {
+    r = await dd.voiceRejectOffer({ ...base, reason: params.reason ? String(params.reason) : null }, supabase, release)
+  } else if (toolName === "withdraw_offer") {
+    r = await dd.voiceWithdrawOffer({ ...base, reason: params.reason ? String(params.reason) : null }, supabase, release)
+  } else {
+    r = await dd.voiceAcceptOffer(base, supabase, release)
+  }
+  return {
+    ok: r.ok, success: r.ok, spoken: r.spoken, data: r.data ?? null,
+    ...(r.needsConfirmation && r.holdSubject ? { needs_confirmation: true, hold_subject: r.holdSubject } : {}),
+  }
 }
 
 // ─── run_team_command — bridge the voice overlay to the shared team-command router ──
@@ -462,8 +534,17 @@ async function runTool(
   params: Record<string, unknown>,
   session: SessionRow,
   supabase: ReturnType<typeof createServiceClient>,
+  boundary: { dealDecisionRelease?: DealDecisionConfirmation | null } = {},
 ): Promise<any> {
   switch (toolName) {
+    // THE DEAL-DECISION GROUP (wave 159 R-11) — lib/voice/deal-decision.ts: a read-back on the first call, a RECORDED decision
+    // only with the release the boundary built from a hold it persisted (`boundary`, never a model parameter).
+    case "accept_offer":
+    case "reject_offer":
+    case "counter_offer":
+    case "withdraw_offer":
+      return runDealDecisionTool(toolName, params, session, supabase, boundary.dealDecisionRelease ?? undefined)
+
     case "lookup_contact":
       return lookupContact(String(params.query ?? "").trim(), session, supabase)
 
@@ -518,7 +599,7 @@ async function runTool(
       // builds a cookie-based RLS client. This webhook is unauthenticated
       // (secret-header only, no Supabase user session), so an RLS client has no
       // auth.uid() and the activities SELECT returns zero rows → always null.
-      const { getCurrentLifecycleStage } = await import("@/lib/listing-lifecycle")
+      const { getCurrentLifecycleStage } = await import("@/lib/listing-lifecycle/lifecycle-logger")
       const currentStage = await getCurrentLifecycleStage(supabase, listingId)
       return { success: true, currentStage }
     }
@@ -543,7 +624,7 @@ async function runTool(
       // brokerage vs. caller's brokerage — is the entity_owner gate performed six lines
       // above against session.brokerage_id. Same two facts, resolved the way this lane
       // can resolve them.
-      const { getBuyerJourneyStatus, getBuyerFriendlyMessage } = await import("@/lib/buyer-execution")
+      const { getBuyerJourneyStatus, getBuyerFriendlyMessage } = await import("@/lib/buyer-execution/buyer-execution-engine")
       const journey = await getBuyerJourneyStatus({
         contactId,
         userId: session.user_id,
@@ -589,7 +670,7 @@ async function runTool(
       // they hold a vendor_contact_assignment for this contact with 'financial' scope
       // (assertVendorAssignedToContact). session.user_id is the real speaker from the
       // agent_assistant_sessions row, never anything the caller said.
-      const { lenderConfirmFinancialVerification } = await import("@/lib/buyer-execution")
+      const { lenderConfirmFinancialVerification } = await import("@/lib/buyer-execution/multi-party-updates")
       const res = await lenderConfirmFinancialVerification({
         contactId,
         lenderId: session.user_id,          // the acting lender/vendor USER
@@ -736,18 +817,9 @@ async function runTool(
     case "kernel_proposals":
     case "kernel_resolve":
     case "ask_guidance":
-    // accept_offer — the spoken DEAL DECISION. Same shared dispatcher; the backend
-    // (lib/voice/deal-decision.ts) lands in the SAME kernel transition as the
-    // compliance-bridge click (acceptOfferConditionally) behind the approvals-queue
-    // guard, and re-checks role authority itself for the run_team_command lane.
-    case "accept_offer":
-    // Round 36 — the rest of the deal-decision family: the kernel commands
-    // (rejectOffer / issueCounterOffer / withdrawOffer) now take an injected
-    // client, so the spoken forms ride the SAME transitions behind the SAME
-    // mirrored guard (lib/voice/deal-decision.ts). No forked writes.
-    case "reject_offer":
-    case "counter_offer":
-    case "withdraw_offer":
+    // TOMBSTONE (wave 159, 159A3 R-11): accept_offer / reject_offer / counter_offer / withdraw_offer rode this shared
+    // dispatcher straight into their kernel transitions on one model call. SURVIVOR: the dedicated deal-decision case at the top
+    // of runTool (runDealDecisionTool), behind the boundary's hold.
     // stage_showing — the canonical BBA-gated requestShowing via its
     // sessionless-caller overload (lib/voice/showing-request.ts). The NAR-2024
     // BBA gate inside the action is absolute and fails closed.
@@ -764,7 +836,8 @@ async function runTool(
     case "broadcast_announcement":
     // Wave 138E — the whole team, 24/7 (lib/voice-admin/assistant-reach.ts): manager_status ("what is the
     // ads manager working on, and why"), broker_objective (the Missions card's kernel path) and run_skill
-    // (runSkill — a request a human accepts). Registry authority 'admin' AND each backend re-checks it.
+    // (runSkill — a request a human accepts). Registry authority 'admin' AND each backend re-checks it — except
+    // manager_status since the wave-159 resume (owner ruling OC-8): any voice seat, cut to its reach in the backend.
     case "manager_status":
     case "broker_objective":
     case "run_skill":
@@ -1602,23 +1675,32 @@ async function lookupContact(
 
   const phoneDigits = query.replace(/\D/g, "")
   const isPhone = phoneDigits.length >= 7
+  // A spoken query is filter text, never filter syntax: the PostgREST separators are dropped before interpolation.
+  const term = query.replace(/[%,()*\\]/g, " ").trim()
+  if (!isPhone && term.length < 2) return { matches: [] }
 
-  let q = supabase
+  // WAVE 159 (lane 159A3): the search is the speaker's REACH, not the tenant — a plain agent's "find Maria" searched every
+  // contact of the brokerage (names, emails, phones of other agents' clients). SURVIVOR: the one list scope
+  // (lib/auth/agent-work-oversight.ts resolveAgentWorkListScope + applyAgentWorkListScope on contacts.agent_id).
+  const scoped = await speakerListScope(session, supabase)
+  if (!scoped.ok) return { error: scoped.error, matches: [], spoken_summary: scoped.error }
+  const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  let q = applyAgentWorkListScope(supabase
     .from("contacts")
-    .select("id, first_name, last_name, email, phone, contact_type, last_contacted_at")
-    .eq("brokerage_id", session.brokerage_id)
+    .select("id, first_name, last_name, email, phone, contact_type, last_contacted_at"), scoped.scope, { agent: "agent_id", record: "contact" })
     .limit(5)
 
   if (isPhone) {
     q = q.ilike("phone", `%${phoneDigits.slice(-7)}%`)
-  } else if (query.includes("@")) {
-    q = q.ilike("email", `%${query}%`)
+  } else if (term.includes("@")) {
+    q = q.ilike("email", `%${term}%`)
   } else {
     // Name search across first + last
-    q = q.or(`first_name.ilike.%${query}%,last_name.ilike.%${query}%`)
+    q = q.or(`first_name.ilike.%${term}%,last_name.ilike.%${term}%`)
   }
 
-  const { data } = await q
+  const { data, error } = await q
+  if (error) return { error: "I couldn't search your contacts right now.", matches: [], spoken_summary: "I couldn't search your contacts right now — try again in a moment." }
   return {
     matches: (data ?? []).map((c: any) => ({
       contact_id: c.id,
@@ -1991,15 +2073,21 @@ async function getRecentMessages(
   session: SessionRow,
   supabase: ReturnType<typeof createServiceClient>,
 ) {
-  let q = supabase
+  // WAVE 159 (lane 159A3): a staff-lane session (no agents row) read the newest portal messages of the WHOLE tenant — an
+  // office broker another office's clients, an ISA every agent's conversations. The list is now the speaker's reach
+  // (resolveAgentWorkListScope on client_portal_messages.agent_id); a named contact was already proven at the boundary.
+  const scoped = await speakerListScope(session, supabase)
+  if (!scoped.ok) return { error: scoped.error, messages: [], spoken_summary: scoped.error }
+  const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  let q = applyAgentWorkListScope(supabase
     .from("client_portal_messages")
-    .select("id, contact_id, direction, body, channel, read, created_at")
-    .eq("brokerage_id", session.brokerage_id)
+    .select("id, contact_id, direction, body, channel, read, created_at"), scoped.scope, { agent: "agent_id", record: "contact", id: "contact_id" })
     .order("created_at", { ascending: false })
     .limit(10)
   if (contactId) q = q.eq("contact_id", contactId)
   if (session.agent_id) q = q.eq("agent_id", session.agent_id)
-  const { data } = await q
+  const { data, error } = await q
+  if (error) return { error: "I couldn't read your recent messages right now.", messages: [], spoken_summary: "I couldn't read your recent messages right now — try again in a moment." }
   return {
     messages: (data ?? []).map((m: any) => ({
       contact_id: m.contact_id,
@@ -2489,15 +2577,19 @@ async function getMorningBriefing(
   const lines = top.map((item, i) => {
     const lead = top.length > 1 ? `${i + 1}. ` : ""
     const detail = item.detail ? ` — ${item.detail}` : ""
+    // The figure is spoken WITH its basis ("based on your 4 closed deals"); an item with no figure says so.
     const impact = item.impactDollars && item.impactDollars > 0
-      ? ` Worth roughly $${Math.round(item.impactDollars).toLocaleString()}.`
-      : ""
+      ? ` Worth roughly $${Math.round(item.impactDollars).toLocaleString()}${item.impactNote ? `, ${item.impactNote}` : ""}.`
+      : item.impactNote ? ` ${item.impactNote}.` : ""
     return `${lead}${item.title}${detail}.${impact}`
   })
 
-  const totalImpactSentence = queue.totalImpactSum > 1000
+  const unestimated = queue.unestimatedCount ?? 0
+  const totalImpactSentence = (queue.totalImpactSum > 1000
     ? ` Total potential impact on the full queue is around $${Math.round(queue.totalImpactSum).toLocaleString()}.`
-    : ""
+    : "") + (unestimated > 0
+    ? ` ${unestimated === 1 ? "One item has" : `${unestimated} items have`} no impact estimate — no commission recorded${queue.totalImpactSum > 1000 ? ", so the total leaves them out" : ""}.`
+    : "")
 
   const spoken_summary = `${opener} ${lines.join(" ")}${totalImpactSentence} Which one do you want to start with?`
 
@@ -2513,10 +2605,12 @@ async function getMorningBriefing(
       transaction_id: t.transactionId,
       listing_id:    t.listingId,
       impact_dollars: t.impactDollars,
+      impact_note:   t.impactNote ?? null,
       priority:      t.priority,
       resolve_href:  t.resolveHref,
     })),
     total_impact_sum: queue.totalImpactSum,
+    unestimated_count: queue.unestimatedCount ?? 0,
     count_by_source:  queue.countBySource,
     spoken_summary,
   }
@@ -2775,34 +2869,68 @@ async function whosSlipping(
   session: SessionRow,
   supabase: ReturnType<typeof createServiceClient>,
 ) {
+  // WAVE 159 (lane 159A3): a session with no agents row (a principal on the staff lane, an ISA) got the TENANT's work-first
+  // queue — every agent's slipping clients by name — and a multi-office broker every office's. The queue is now filtered by
+  // the speaker's reach before a single name is resolved: contacts by the one list scope (contacts.agent_id), leads only
+  // for a seat the lead desk admits (lib/auth/lead-visibility.ts — agents see contacts only, CLAUDE.md §5), and the tenant's
+  // planned-send counts only for a tenant-wide seat. Every read's error is read (fail closed).
+  const scoped = await speakerListScope(session, supabase)
+  if (!scoped.ok) return { error: scoped.error, spoken_summary: scoped.error }
   const { getSteerMyDay } = await import("@/lib/intelligence/steer-my-day-runner")
-  const steer = await getSteerMyDay(supabase, session.brokerage_id, {
+  const wide = await getSteerMyDay(supabase, session.brokerage_id, {
     agentId: session.agent_id ?? undefined,
-    topN: 3,
+    topN: 50,
   })
 
-  // Resolve display names for the work-first ids (contacts + leads).
+  // Resolve display names for the work-first ids (contacts + leads) — INSIDE the speaker's reach; an id the scoped read
+  // does not return is dropped from the queue, never named.
   const names: Record<string, string> = {}
-  const contactIds = steer.workFirst.filter((w) => w.kind === "contact").map((w) => w.id)
-  const leadIds = steer.workFirst.filter((w) => w.kind === "lead").map((w) => w.id)
+  const keep = new Set<string>()
+  const contactIds = wide.workFirst.filter((w) => w.kind === "contact").map((w) => w.id)
+  const leadIds = wide.workFirst.filter((w) => w.kind === "lead").map((w) => w.id)
+  const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
   if (contactIds.length > 0) {
-    const { data } = await supabase
-      .from("contacts").select("id, first_name, last_name")
-      .in("id", contactIds).eq("brokerage_id", session.brokerage_id)
+    const { data, error } = await applyAgentWorkListScope(supabase
+      .from("contacts").select("id, first_name, last_name"), scoped.scope, { agent: "agent_id", record: "contact" })
+      .in("id", contactIds)
+    if (error) return { error: "I couldn't read your clients right now.", spoken_summary: "I couldn't read your clients right now — try again in a moment." }
     for (const c of (data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>) {
+      keep.add(c.id)
       const n = `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim()
       if (n) names[c.id] = n
     }
   }
   if (leadIds.length > 0) {
-    const { data } = await supabase
-      .from("leads").select("id, first_name, last_name")
-      .in("id", leadIds).eq("brokerage_id", session.brokerage_id)
-    for (const l of (data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>) {
-      const n = `${l.first_name ?? ""} ${l.last_name ?? ""}`.trim()
-      if (n) names[l.id] = n
+    const { data: seat, error: seatErr } = await supabase.from("users").select("user_type, platform_role").eq("id", session.user_id).maybeSingle()
+    if (seatErr) return { error: "I couldn't verify your role right now.", spoken_summary: "I couldn't verify your role right now — try again in a moment." }
+    const { resolveLeadVisibility, applyLeadRowScope } = await import("@/lib/auth/lead-visibility")
+    const lv = await resolveLeadVisibility(supabase as never, {
+      userId: session.user_id, brokerageId: session.brokerage_id,
+      userType: (seat as { user_type?: string | null } | null)?.user_type ?? null,
+      platformRole: (seat as { platform_role?: string | null } | null)?.platform_role ?? null,
+    })
+    if (lv.allowed) {
+      const { data, error } = await applyLeadRowScope(supabase
+        .from("leads").select("id, first_name, last_name").eq("brokerage_id", session.brokerage_id), lv.scope)
+        .in("id", leadIds)
+      if (error) return { error: "I couldn't read the lead desk right now.", spoken_summary: "I couldn't read the lead desk right now — try again in a moment." }
+      for (const l of (data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>) {
+        keep.add(l.id)
+        const n = `${l.first_name ?? ""} ${l.last_name ?? ""}`.trim()
+        if (n) names[l.id] = n
+      }
+    } else if (lv.status === "unresolved") {
+      return { error: "I couldn't verify the lead desk right now.", spoken_summary: "I couldn't verify the lead desk right now — try again in a moment." }
     }
   }
+  const kept = wide.workFirst.filter((w) => keep.has(w.id))
+  const { assembleSteerMyDay } = await import("@/lib/intelligence/steer-my-day")
+  const steer = assembleSteerMyDay({
+    healthRanked: kept.filter((w) => w.kind === "contact").map((w) => ({ contactId: w.id, score: w.score, band: w.band, priority: w.priority, drivers: w.drivers })),
+    leadRanked: kept.filter((w) => w.kind === "lead").map((w) => ({ leadId: w.id, score: w.score, band: w.band, priority: w.priority, drivers: w.drivers })),
+    plannedDay: scoped.scope.kind === "tenant" ? { ...wide.planned, touches: [] } as never : { total: 0, willSend: 0, blocked: 0, touches: [] } as never,
+    topN: 3,
+  })
 
   const { spokenSteerDay } = await import("@/lib/voice/voice-report-format")
   return {
@@ -2836,13 +2964,18 @@ async function explainTouches(
     if (!c) return { error: "Contact not found in your brokerage" }
     contactName = `${(c as any).first_name ?? ""} ${(c as any).last_name ?? ""}`.trim() || null
   } else {
-    const q = String(params.person_query ?? params.query ?? "").trim()
+    const q = String(params.person_query ?? params.query ?? "").replace(/[%,()*\\]/g, " ").trim()
     if (q.length < 2) return { error: "contact_id or person_query required", spoken_summary: "Whose touches should I explain? Give me the name." }
-    const { data } = await supabase
-      .from("contacts").select("id, first_name, last_name")
-      .eq("brokerage_id", session.brokerage_id)
+    // WAVE 159 (lane 159A3): the name is matched inside the speaker's REACH (resolveAgentWorkListScope on contacts.agent_id),
+    // not the tenant — "explain the touches on Garcia" read another agent's client's send/skip trail by name.
+    const scoped = await speakerListScope(session, supabase)
+    if (!scoped.ok) return { error: scoped.error, spoken_summary: scoped.error }
+    const { applyAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const { data, error } = await applyAgentWorkListScope(supabase
+      .from("contacts").select("id, first_name, last_name"), scoped.scope, { agent: "agent_id", record: "contact" })
       .or(`first_name.ilike.%${q}%,last_name.ilike.%${q}%`)
       .limit(5)
+    if (error) return { error: "I couldn't search your contacts right now.", spoken_summary: "I couldn't search your contacts right now — try again in a moment." }
     const rows = (data ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>
     if (rows.length === 0) return { error: `No contact matching "${q}"`, spoken_summary: `I don't see a contact matching "${q}".` }
     if (rows.length > 1) return { error: "ambiguous", spoken_summary: `There are ${rows.length} contacts matching "${q}" — give me the full name.` }
@@ -2909,14 +3042,25 @@ async function getIncomeTruth(
     : gap != null && gap > 0
       ? `You're at $${ytd.toLocaleString()} GCI year-to-date, projecting $${projected.toLocaleString()} against a $${goal.toLocaleString()} goal — a $${gap.toLocaleString()} gap.`
       : `You're at $${ytd.toLocaleString()} GCI year-to-date and projecting $${projected.toLocaleString()} — on pace for your $${(goal ?? 0).toLocaleString()} goal.`
+  // What the projection LEAVES OUT (sphere contacts with no referral value estimated), said with it — never an assumed
+  // amount folded in silently (wave 159, lane 159C follow-up 4).
+  const projectionNote = projectionNoteFromDiagnostics(s.diagnostics)
+  // And what the sphere dollars it DOES count are based on ("… based on your N closed deals"), said after the left-out sentence.
+  const projectionBasis = projectionBasisFromDiagnostics(s.diagnostics)
 
-  const top = ((actions ?? []) as Array<{ action_title: string; estimated_gci_impact_cents: number | null }>).slice(0, 3)
+  // Every action's money through the ONE reader (lib/finance/commission-leak-policy.ts storedImpact): a figure is
+  // spoken with its basis, a missing one as "Impact not estimated — no commission recorded", never as $0.
+  type ActionRow = { action_rank: number | null; action_title: string | null; action_description: string | null; estimated_gci_impact_cents: number | null; priority_score: number | null; status: string | null }
+  const readable = ((actions ?? []) as ActionRow[]).map((a) => {
+    const impact = storedImpact(a.estimated_gci_impact_cents, a.action_description)
+    return { ...a, action_description: impact.description, estimated_gci_impact_cents: impact.dollars != null ? a.estimated_gci_impact_cents : null, impact: impact.words }
+  })
+  const top = readable.slice(0, 3)
   const actionLine = top.length === 0
     ? " No open recommended actions this week."
-    : ` This week's top ${top.length === 1 ? "action" : "actions"}: ${top.map((a, i) => {
-        const impact = dollars(a.estimated_gci_impact_cents)
-        return `${top.length > 1 ? `${i + 1}. ` : ""}${a.action_title}${impact ? ` (worth about $${impact.toLocaleString()})` : ""}`
-      }).join(". ")}.`
+    : ` This week's top ${top.length === 1 ? "action" : "actions"}: ${top.map((a, i) =>
+        `${top.length > 1 ? `${i + 1}. ` : ""}${a.action_title} (${a.impact})`,
+      ).join(". ")}.`
 
   return {
     success: true,
@@ -2927,9 +3071,12 @@ async function getIncomeTruth(
       projected_year_end_cents: s.projected_year_end_cents,
       gap_to_goal_cents: s.gap_to_goal_cents,
       gap_to_goal_pct: s.gap_to_goal_pct,
+      projection_note: projectionNote,
+      projection_basis_note: projectionBasis,
     },
-    actions: actions ?? [],
-    spoken_summary: `${gapLine}${actionLine}`,
+    // Read through storedImpact: a not-estimated row carries null cents and the words, so the assistant never reads 0 as $0.
+    actions: readable,
+    spoken_summary: `${gapLine}${projectionNote ? ` ${projectionNote}` : ""}${projectionBasis ? ` ${projectionBasis}` : ""}${actionLine}`,
   }
 }
 
@@ -2980,7 +3127,10 @@ function jsonToolError(message: string) {
 
 /** The tools whose handler reads `params.confirm` before a state change (each flips the buyer-financing gate). A model's own
  *  `confirm: true` is a probabilistic output — it is honoured only against a hold THIS session persisted for exactly these
- *  parameters (test:manager-ownership-matrix holds this set equal to the handlers that read `params.confirm`, stripped source). */
+ *  parameters (test:manager-ownership-matrix holds this set equal to the handlers that read `params.confirm`, stripped source).
+ *  WAVE 159 (159A3, R-11): the hold also governs the registry's DEAL-DECISION group (isDealDecisionTool — read from the registry
+ *  row per call, so it is not restated here); those handlers never read `params.confirm` — the boundary releases them only by
+ *  the read-back's one-time token (governDealDecisionConfirm). */
 const HELD_FOR_SPOKEN_CONFIRM: ReadonlySet<string> = new Set(["lender_confirm_financials", "confirm_buyer_financials"])
 
 /** WAVE 153 (153O, typed instruction + taint): where each input of a tool call comes from. Only the VERIFIED classes decide tenant,
@@ -2992,6 +3142,13 @@ const TOOL_INPUT_TRUST = Object.freeze({
 })
 /** How long a read-back waits for the speaker's "confirm" before it expires and must be read back again. */
 const SPOKEN_CONFIRM_HOLD_TTL_MS = 10 * 60 * 1000
+/** WAVE 159 (159A3, R-11): a DEAL-DECISION read-back is confirmed in the same breath or not at all — two minutes. */
+const DEAL_DECISION_HOLD_TTL_MS = 2 * 60 * 1000
+
+/** The audit rows never keep a deal-decision confirm token in clear (wave 159 R-11) — the hold row keeps only its hash. */
+function auditedInput(params: Record<string, unknown>): Record<string, unknown> {
+  return params && typeof params === "object" && "confirm_token" in params ? { ...params, confirm_token: "[redacted]" } : params
+}
 
 type ToolInstruction = {
   tool: string
@@ -3004,13 +3161,15 @@ type ToolInstruction = {
   is_nar_regulated?: boolean
   manager?: string | null
   held_for_spoken_confirm?: boolean
+  deal_decision?: boolean
 }
 
 type ToolGovernance = {
   decision: "allow" | "deny" | "rewrite" | "hold"
   stage: string
   reason?: string
-  hold?: { digest: string; expires_at: string }
+  /** token_hash … readback: a DEAL-DECISION hold only (wave 159 R-11) — what the read-back resolved and who may confirm it. */
+  hold?: { digest: string; expires_at: string; token_hash?: string; user_id?: string; offer_id?: string; terms?: DealDecisionHoldSubject["terms"]; readback?: string }
   released_hold?: string
 }
 
@@ -3040,7 +3199,9 @@ async function governSpokenConfirm(
   toolName: string,
   params: Record<string, unknown>,
   now: Date,
-): Promise<{ decision: "deny"; reason: string } | { decision: "go"; params: Record<string, unknown>; governance: ToolGovernance }> {
+  opts: { dealDecision: boolean } = { dealDecision: false },
+): Promise<{ decision: "deny"; reason: string } | { decision: "go"; params: Record<string, unknown>; governance: ToolGovernance; release?: DealDecisionConfirmation }> {
+  if (opts.dealDecision) return governDealDecisionConfirm(supabase, session, toolName, params, now)
   if (!HELD_FOR_SPOKEN_CONFIRM.has(toolName) || !confirmRequested(params)) {
     return { decision: "go", params, governance: { decision: "allow", stage: "dispatch" } }
   }
@@ -3078,6 +3239,92 @@ async function governSpokenConfirm(
   return { decision: "go", params, governance: { decision: "allow", stage: "hold_released", released_hold: live.id } }
 }
 
+/**
+ * WAVE 159 (lane 159A3, review R-11) — THE SAME HOLD, for the registry's DEAL-DECISION group (same hold rows on
+ * agent_assistant_tool_calls, same compare-and-set release, same ledgered release in POST). A model never performs a legal act on
+ * its own, so a deal decision is never released by a `confirm: true` or by the model's own words: only by the ONE-TIME TOKEN the
+ * read-back handed out, matched by its hash, on a hold that is
+ *   · this session's (the lookup is pinned to session.id — another session's token finds nothing),
+ *   · this seat's (hold.user_id === the session's user),
+ *   · inside DEAL_DECISION_HOLD_TTL_MS (an expired hold is outside the lookup), and released never before (a replay refuses),
+ * and whose offer and terms are the ones the model restates, if it restates any (another offer, a changed price, reason or note
+ * each refuse). Every refusal here is a DENY — audited, said to the speaker, nothing runs. A call with no confirm at all goes on
+ * to the handler, which only reads the offer back. On release the handler gets the hold's own offer and terms
+ * (DealDecisionConfirmation), never the model's.
+ */
+async function governDealDecisionConfirm(
+  supabase: ReturnType<typeof createServiceClient>,
+  session: SessionRow,
+  toolName: string,
+  params: Record<string, unknown>,
+  now: Date,
+): Promise<{ decision: "deny"; reason: string } | { decision: "go"; params: Record<string, unknown>; governance: ToolGovernance; release?: DealDecisionConfirmation }> {
+  const token = typeof params.confirm_token === "string" ? params.confirm_token.trim() : ""
+  const clean = Object.fromEntries(Object.entries(params).filter(([k]) => k !== "confirm" && k !== "confirm_token"))
+  if (!token && !confirmRequested(params)) {
+    return { decision: "go", params: clean, governance: { decision: "allow", stage: "read_back" } }
+  }
+  const again = "Ask me again and I'll read the offer back."
+  if (!token) return { decision: "deny", reason: `A deal decision is recorded only with the confirmation from its read-back, so nothing was recorded. ${again}` }
+  const floor = new Date(now.getTime() - DEAL_DECISION_HOLD_TTL_MS).toISOString()
+  const { data: rows, error } = await supabase
+    .from("agent_assistant_tool_calls")
+    .select("id, tool_output, ts")
+    .eq("session_id", session.id)
+    .eq("brokerage_id", session.brokerage_id)
+    .eq("tool_name", toolName)
+    .gte("ts", floor)
+    .order("ts", { ascending: false })
+    .limit(25)
+  if (error) return { decision: "deny", reason: `I couldn't verify your confirmation, so nothing was recorded. ${again}` }
+  const tokenHash = createHash("sha256").update(token).digest("hex")
+  const live = ((rows ?? []) as Array<{ id: string; tool_output: Record<string, any> | null }>).find((r) => {
+    const g = r.tool_output?.governance
+    return g?.decision === "hold" && typeof g?.hold?.token_hash === "string" && g.hold.token_hash === tokenHash
+  })
+  if (!live) return { decision: "deny", reason: `That confirmation doesn't match a read-back I gave you in this conversation in the last two minutes, so nothing was recorded. ${again}` }
+  if (live.tool_output?.hold_released_at) return { decision: "deny", reason: "That read-back was already confirmed once, so nothing was recorded again." }
+  const hold = (live.tool_output?.governance?.hold ?? {}) as NonNullable<ToolGovernance["hold"]>
+  if (!hold.offer_id || !hold.terms || !hold.readback || hold.user_id !== session.user_id || !(Date.parse(hold.expires_at) > now.getTime())) {
+    return { decision: "deny", reason: `That confirmation isn't yours to give, or it has expired, so nothing was recorded. ${again}` }
+  }
+  const restatedOffer = String(clean.offer_id ?? "").trim()
+  if (restatedOffer && restatedOffer !== hold.offer_id) {
+    return { decision: "deny", reason: `That confirmation was for a different offer, so nothing was recorded. ${again}` }
+  }
+  const changed = await changedDealTerm(clean, hold.terms)
+  if (changed) return { decision: "deny", reason: `The ${changed} you just gave isn't the one I read back, so nothing was recorded. Ask me again with the new terms and I'll read them back.` }
+  const { data: released, error: releaseErr } = await supabase
+    .from("agent_assistant_tool_calls")
+    .update({ tool_output: { ...(live.tool_output ?? {}), hold_released_at: now.toISOString() } })
+    .eq("id", live.id)
+    .eq("session_id", session.id)
+    .is("tool_output->>hold_released_at", null)
+    .select("id")
+  if (releaseErr) return { decision: "deny", reason: `I couldn't verify your confirmation, so nothing was recorded. ${again}` }
+  if ((released ?? []).length !== 1) return { decision: "deny", reason: "That read-back was already confirmed once, so nothing was recorded again." }
+  return {
+    decision: "go",
+    params: { ...clean, offer_id: hold.offer_id },
+    governance: { decision: "allow", stage: "hold_released", released_hold: live.id },
+    release: { holdId: live.id, sessionId: session.id, offerId: hold.offer_id, terms: hold.terms, readback: hold.readback, confirmedAt: now.toISOString() },
+  }
+}
+
+/** The first term the model RESTATED differently from the read-back (price, counter price, reason, note), or null. */
+async function changedDealTerm(params: Record<string, unknown>, terms: NonNullable<ToolGovernance["hold"]>["terms"]): Promise<string | null> {
+  const said = (v: unknown) => v !== undefined && v !== null && String(v).trim() !== ""
+  const price = params.counter_price ?? params.price
+  if (said(price)) {
+    const { parseSpokenPrice } = await import("@/lib/voice/spoken-values")
+    if (parseSpokenPrice(price as string | number) !== (terms?.counter_price ?? null)) return "price"
+  }
+  const norm = (v: unknown) => String(v ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+  if (said(params.reason) && norm(params.reason) !== norm(terms?.reason)) return "reason"
+  if (said(params.notes) && norm(params.notes) !== norm(terms?.notes)) return "note"
+  return null
+}
+
 /** A refusal is a DECISION: audited with its stage and the typed instruction, then said to the speaker. */
 async function denyToolCall(
   supabase: ReturnType<typeof createServiceClient>,
@@ -3093,7 +3340,7 @@ async function denyToolCall(
     brokerage_id: session.brokerage_id,
     session_id: session.id,
     tool_name: toolName,
-    tool_input: params,
+    tool_input: auditedInput(params),
     tool_output: { governance: { decision: "deny", stage, reason: message, instruction }, instruction_trust: { proposed: { tool: toolName, parameter_keys: Object.keys(params ?? {}).slice(0, 40) }, approved: null, inputs_trust: TOOL_INPUT_TRUST } },
     success: false,
     error_message: message,
@@ -3116,9 +3363,17 @@ function secretMatches(expected: string, provided: string): boolean {
  * Ownership gate for NAR-regulated artifacts.
  *
  * A buyer/seller (a CRM contact) cannot stage or send offers, BBAs, or listing
- * agreements themselves — only the agent assigned to that contact can. Brokers,
- * broker_admins, admins, superadmins, and team_leads can act on behalf of any
- * agent in their brokerage (override authority).
+ * agreements themselves — only the agent assigned to that contact can, or a seat
+ * that OVERSEES that agent's work (their team lead, their office's broker, the
+ * tenant owner — never the compliance officer, who reviews these forms: lane 159F2, act "deal").
+ *
+ * WAVE 159 (lane 159A3): this admitted `isAdminOrBroker(user_type)` — the roster
+ * as a list of seat NAMES, not a reach — so a team lead staged forms for another
+ * team's buyer and an office broker for another office's seller, by contact id.
+ * SURVIVOR: lib/auth/agent-work-oversight.ts assertOverseesAgentWork with the
+ * contact's agents id (own work via agents.user_id; team lead → led teams; office
+ * admin → their office scope; compliance → tenant), the same rule the boundary's
+ * subject-reach preflight asks. A refused read refuses (fail closed).
  *
  * Returns `{ ok: true }` when the session's actor is allowed to act on this
  * contact's NAR artifacts, or a structured error suitable for returning
@@ -3136,22 +3391,166 @@ async function requireContactOwnership(
     }
   }
 
-  // Resolve the acting user's user_type to allow override roles
-  const { data: actingUser } = await supabase
+  // The acting seat — read the error (§3): a seat that cannot be read cannot be gated.
+  const { data: actingUser, error: actingErr } = await supabase
     .from("users")
     .select("user_type")
     .eq("id", session.user_id)
     .maybeSingle()
-  const userType = (actingUser?.user_type ?? "") as string
-
-if (isAdminOrBroker({ user_type: userType })) return { ok: true }
-
-  // Plain agents may only act on their own contacts (session.agent_id is
-  // the agents.id row; contact.agent_id FKs agents.id).
-  if (session.agent_id && session.agent_id === contact.agent_id) return { ok: true }
+  if (actingErr || !actingUser?.user_type) {
+    return {
+      error: "Your role could not be verified, so no form was staged or sent.",
+      spoken_summary: "I couldn't verify your role, so I won't stage or send that — try again in a moment.",
+    }
+  }
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(
+    supabase as never,
+    { userId: session.user_id, brokerageId: session.brokerage_id, userType: String(actingUser.user_type) },
+    { agentId: contact.agent_id },
+    "contact",
+    // WAVE 159 (lane 159F2 — R2A-06, owner OC-4): staging or sending an offer, a buyer's agreement or a listing agreement for
+    // signature is a party act — the compliance officer reviews these forms but does not stage or send them (act "deal").
+    { act: "deal" },
+  )
+  if (reach.ok) return { ok: true }
 
   return {
-    error: "Only the contact's assigned agent can stage or send forms for them.",
-    spoken_summary: `${contact.first_name ?? "This contact"} is assigned to a different agent — only their assigned agent can stage or send forms for them.`,
+    error: reach.error,
+    spoken_summary: `${contact.first_name ?? "This contact"} is outside the agents you work for — only their assigned agent, or someone who oversees that agent, can stage or send forms for them.`,
   }
+}
+
+// ─── Subject reach — every record id the model named, asked of the ONE reach rule ─────────────────────────────────────
+// WAVE 159 (lane 159A3, audit §7.1 item 12). The declared entity_owner gate pins a named contact / listing to the session's
+// TENANT; nothing asked whether the SPEAKER may work it. A plain agent's spoken "pull up the Garcias and send them the
+// portal note" reached any contact of the brokerage by id (get_contact_details, log_activity, send_portal_message,
+// update_contact_status, get_buyer_financials, …), and a team lead another team's. Each id below is read INSIDE the session
+// tenant, resolved to its owning agent (agents.id), and judged by lib/auth/agent-work-oversight.ts assertOverseesAgentWork —
+// never by user_type alone, never a second resolver. A deal-linked document is judged by the deal desk's own reach
+// (lib/auth/deal-work-ownership.ts loadDealWorkAccess, read capability). FAIL CLOSED: a refused read refuses; an id that
+// does not resolve in the tenant refuses. `agent_id` / `brokerage_id` / `user_id` params are NEVER subjects — the tenant
+// and the speaker come from the bound session.
+
+type ReachPreflight = { ok: true } | { ok: false; error: string }
+
+/** WAVE 159 (lane 159A3): the session speaker's LIST scope — lib/auth/agent-work-oversight.ts resolveAgentWorkListScope, the
+ *  one answer to "which agents' records may a list include" (own work, led teams, the office scope, the tenant). The seat is
+ *  read fresh from users (the session row carries no role); FAIL CLOSED — a refused read is a refusal in words. */
+async function speakerListScope(
+  session: SessionRow,
+  supabase: ReturnType<typeof createServiceClient>,
+): Promise<{ ok: true; scope: AgentWorkListScope } | { ok: false; error: string }> {
+  const { data, error } = await supabase.from("users").select("user_type").eq("id", session.user_id).maybeSingle()
+  const userType = (data as { user_type?: string | null } | null)?.user_type ?? null
+  if (error || !userType) return { ok: false, error: "I couldn't verify your role, so I won't read that list." }
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const res = await resolveAgentWorkListScope(supabase as never, { userId: session.user_id, brokerageId: session.brokerage_id, userType })
+  // The resolver's own refusal is spoken (plain English) — e.g. a human ISA's "ISA contact assignment is not recorded yet in
+  // this workspace (owner action pending)" until OWNER SQL m1350 is applied (OC-5).
+  return res.ok ? res : { ok: false, error: res.error || "I couldn't confirm which records you work on, so I won't read that list." }
+}
+
+/** The param names that carry a CONTACT id (contacts.id) — the names the Conv-AI tool schemas and the handlers use. */
+const REACH_CONTACT_PARAMS = ["contact_id", "buyer_id", "seller_contact_id"] as const
+const REACH_LISTING_PARAMS = ["listing_id", "listingId"] as const
+const REACH_DOCUMENT_PARAMS = ["document_id", "offer_document_id"] as const
+
+async function preflightSubjectReach(
+  params: Record<string, unknown>,
+  session: SessionRow,
+  userType: string,
+  supabase: ReturnType<typeof createServiceClient>,
+  toolName: string,
+): Promise<ReachPreflight> {
+  const idOf = (key: string): string => {
+    const v = params[key]
+    return typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : ""
+  }
+  const named = (keys: readonly string[]) => [...new Set(keys.map(idOf).filter(Boolean))]
+  const contactIds = named(REACH_CONTACT_PARAMS)
+  const listingIds = named(REACH_LISTING_PARAMS)
+  const documentIds = named(REACH_DOCUMENT_PARAMS)
+  const offerId = idOf("offer_id"), bbaId = idOf("bba_id"), toAgentId = idOf("to_agent_id")
+  if (!contactIds.length && !listingIds.length && !documentIds.length && !offerId && !bbaId && !toAgentId) return { ok: true }
+
+  const { assertOverseesAgentWork, assertWorksAgentRecord, assignedSeatOf } = await import("@/lib/auth/agent-work-oversight")
+  const viewer = { userId: session.user_id, brokerageId: session.brokerage_id, userType }
+  // WAVE 159 (lane 159X2, X2-12 — 159F2 OPEN 4): ONE preflight served read and write tools with ONE act, so the compliance
+  // officer's tenant-wide REVIEW reach admitted them to a write tool (reassign a contact, confirm a buyer's financials) on any
+  // record. The act now comes from the TOOL'S OWN risk class (lib/ai-isa/persona-tool-policy.ts riskClassForTool — unclassified
+  // fails closed to IRREVERSIBLE): a READ tool asks "review"; every other class asks "deal", which the review reach refuses in words.
+  const { riskClassForTool } = await import("@/lib/ai-isa/persona-tool-policy")
+  const act: "review" | "deal" = riskClassForTool(toolName) === "READ" ? "review" : "deal"
+  const oversees = async (agentId: string | null, what: string): Promise<ReachPreflight> => {
+    const r = await assertOverseesAgentWork(supabase as never, viewer, { agentId }, what, { act })
+    return r.ok ? { ok: true } : { ok: false, error: r.error }
+  }
+  // OC-5 (wave 159 resume): a contact or listing is ALSO worked by the coordinator / human ISA it is explicitly assigned to —
+  // the record's own id judged by assertAssignedWork, never their office, team or tenant (assertWorksAgentRecord).
+  const works = async (kind: "contact" | "listing", id: string, agentId: string | null): Promise<ReachPreflight> => {
+    const r = await assertWorksAgentRecord(supabase as never, viewer, { kind, id, agentId }, kind, { act })
+    return r.ok ? { ok: true } : { ok: false, error: r.error }
+  }
+  const blind = (what: string): ReachPreflight => ({ ok: false, error: `I couldn't verify you can work with that ${what}, so I won't continue.` })
+  const outside = (what: string): ReachPreflight => ({ ok: false, error: `That ${what} isn't in your brokerage.` })
+
+  const contactReach = async (contactId: string): Promise<ReachPreflight> => {
+    const { data, error } = await supabase.from("contacts").select("id, agent_id").eq("id", contactId).eq("brokerage_id", session.brokerage_id).maybeSingle()
+    if (error) return blind("contact")
+    if (!data) return outside("contact")
+    return works("contact", (data as { id: string }).id, (data as { agent_id?: string | null }).agent_id ?? null)
+  }
+  const listingReach = async (listingId: string): Promise<ReachPreflight> => {
+    const { data, error } = await supabase.from("listings").select("id, agent_id").eq("id", listingId).eq("brokerage_id", session.brokerage_id).maybeSingle()
+    if (error) return blind("listing")
+    if (!data) return outside("listing")
+    return works("listing", (data as { id: string }).id, (data as { agent_id?: string | null }).agent_id ?? null)
+  }
+
+  for (const id of contactIds) { const r = await contactReach(id); if (!r.ok) return r }
+  for (const id of listingIds) { const r = await listingReach(id); if (!r.ok) return r }
+  for (const id of documentIds) {
+    const { data, error } = await supabase.from("documents").select("id, contact_id, listing_id, transaction_id").eq("id", id).eq("brokerage_id", session.brokerage_id).maybeSingle()
+    if (error) return blind("document")
+    if (!data) return outside("document")
+    const doc = data as { contact_id?: string | null; listing_id?: string | null; transaction_id?: string | null }
+    let r: ReachPreflight
+    if (doc.contact_id) r = await contactReach(doc.contact_id)
+    else if (doc.listing_id) r = await listingReach(doc.listing_id)
+    else if (doc.transaction_id) {
+      const { loadDealWorkAccess } = await import("@/lib/auth/deal-work-ownership")
+      const deal = await loadDealWorkAccess(supabase as never, { userId: session.user_id, brokerageId: session.brokerage_id, userType, transactionId: doc.transaction_id })
+      // WAVE 159 (integrator, closing lane 159X2's OPEN item): the deal branch asks the SAME act as every other branch. A READ tool
+      // needs the deal's `read`; a WRITE tool needs `assist` (tasks, documents, follow-ups — lib/auth/deal-work-ownership.ts), so a
+      // compliance officer's review reach, which reads every deal, cannot fill a deal document's field through the assistant.
+      const dealCapOk = deal.ok && (act === "review" ? deal.access.capabilities.read : deal.access.capabilities.assist)
+      r = dealCapOk ? { ok: true } : {
+        ok: false,
+        error: !deal.ok ? "I couldn't verify you work on that document's deal, so I won't continue."
+          : deal.access.capabilities.read ? "You can review that document's deal, but this tool changes it — that's for the people working the deal."
+          : "That document belongs to a deal you don't work on.",
+      }
+      // OC-5 (wave 159 resume, lane 159A3): a coordinator / human ISA works only a deal EXPLICITLY assigned to it. The deal gate
+      // still lets a bare `tc` seat assist every deal of the tenant (its `assisting_tc` role — lane 159A2's gate, CROSS-LANE);
+      // this door narrows on top of it with the gate's own explicit-assignment fact (`assignedTc`). An ISA has no deal assignment.
+      if (r.ok && assignedSeatOf(userType) && !(deal.ok && deal.assignedTc)) r = { ok: false, error: "That document belongs to a deal that isn't assigned to you." }
+    } else r = await oversees(null, "document")
+    if (!r.ok) return r
+  }
+  if (offerId) {
+    const { data, error } = await supabase.from("offers").select("id, agent_id").eq("id", offerId).eq("brokerage_id", session.brokerage_id).maybeSingle()
+    if (error) return blind("offer")
+    if (!data) return outside("offer")
+    const r = await oversees((data as { agent_id?: string | null }).agent_id ?? null, "offer"); if (!r.ok) return r
+  }
+  if (bbaId) {
+    const { data, error } = await supabase.from("buyer_broker_agreements").select("id, agent_id").eq("id", bbaId).eq("brokerage_id", session.brokerage_id).maybeSingle()
+    if (error) return blind("buyer agreement")
+    if (!data) return outside("buyer agreement")
+    const r = await oversees((data as { agent_id?: string | null }).agent_id ?? null, "buyer agreement"); if (!r.ok) return r
+  }
+  // A reassignment's TARGET agent: the agents.id form refuses an id outside the session tenant (ownerOutsideTenant).
+  if (toAgentId) { const r = await oversees(toAgentId, "agent's book"); if (!r.ok) return r }
+  return { ok: true }
 }

@@ -90,6 +90,17 @@ const T1 = "b1540000-0000-4000-8000-000000000001", T2 = "b1540000-0000-4000-8000
 const NOW = new Date("2026-11-18T15:00:00.000Z")
 const DAY = 86_400_000
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * DAY).toISOString()
+// TWO CANARIES RUN ON THE RUN'S OWN CLOCK (J1, J2), not on the fixed NOW above. Each hands its pages or its topic to
+// product code that has NO clock seam and judges age on the real clock: J1's pages are written by THE one producer
+// (lib/kernel/scraping.ts ingestRawSourceBatch — an expressed-intent post older than the acquisition window is refused as
+// stale), and J2's topic is read back by the pool reader (lib/content-intel/topic-bank.ts pickTopics — `expires_at` must be
+// after now). Dated from a calendar instant, both were waypoints (CLAUDE.md §2): green until the real clock walked past
+// the window. Measured with a shifted clock on the tree before this change: J2 red from 2026-12-03 (the topic stored
+// "on" 2026-11-18 had expired) and J1 red from 2027-01-15 (its statements had passed the producer's expressed-intent
+// window). Every other canary here keeps the fixed NOW: it is handed to a clock seam all the way down, so nothing in it
+// ages — under a 2032 clock J1 and J2 were the only two canaries of this file to fail.
+const RUN_NOW = new Date()
+const runDaysAgo = (n: number) => new Date(RUN_NOW.getTime() - n * DAY).toISOString()
 const DB_OPTS = { uuidIds: true, stampCreatedAt: true, unique: { raw_scraped_leads: [["idempotency_key"]], agent_action_ledger: [["idempotency_key"]] } } as const
 const world = (seed: Record<string, Row[]>, opts: Record<string, unknown> = {}): MemClient => {
   const w = memSupabase(seed as never, { ...DB_OPTS, ...opts } as never)
@@ -152,14 +163,14 @@ canary({
     })
     const page = (o: Record<string, unknown>) => hunting.normalizeExaHuntRow({ id: "r-" + String(o.id), url: null, title: null, text: null, author: null, publishedDate: null, highlights: null, summary: null, score: 0.8, ...o })
     const words = (email: string) => `We are selling our house by owner in East Hill this spring. Email me at ${email} if interested.`
-    const fresh = page({ id: "f1", url: "https://www.reddit.com/r/Pensacola/comments/f1/fsbo/", title: "Selling our house", author: "eastHillOwner", publishedDate: daysAgo(3), text: words("owner.seller@example.com"), highlights: ["We are selling our house by owner in East Hill this spring."] })
-    const mirror = { ...page({ id: "f1m", url: "https://old.reddit.com/r/Pensacola/comments/f1/fsbo/", title: "Selling our house", author: "eastHillOwner", publishedDate: daysAgo(9), text: words("owner.seller@example.com"), highlights: ["We are selling our house by owner in East Hill this spring."] }) }
-    const heldLead = page({ id: "f2", url: "https://www.reddit.com/r/Pensacola/comments/f2/", title: "Selling", author: "seller2", publishedDate: daysAgo(4), text: words("already.lead@example.org"), highlights: ["We are selling our house by owner in East Hill this spring."] })
-    const heldContact = page({ id: "f3", url: "https://www.reddit.com/r/Pensacola/comments/f3/", title: "Selling", author: "seller3", publishedDate: daysAgo(5), text: words("held.contact@example.org"), highlights: ["We are selling our house by owner in East Hill this spring."] })
-    const anon = page({ id: "q1", url: "https://www.reddit.com/r/Pensacola/comments/q1/", title: "Question", author: "curious850", publishedDate: daysAgo(2), text: "Is it a good time to sell a house in Pensacola? What do closing costs look like?", highlights: ["Is it a good time to sell a house in Pensacola?"] })
+    const fresh = page({ id: "f1", url: "https://www.reddit.com/r/Pensacola/comments/f1/fsbo/", title: "Selling our house", author: "eastHillOwner", publishedDate: runDaysAgo(3), text: words("owner.seller@example.com"), highlights: ["We are selling our house by owner in East Hill this spring."] })
+    const mirror = { ...page({ id: "f1m", url: "https://old.reddit.com/r/Pensacola/comments/f1/fsbo/", title: "Selling our house", author: "eastHillOwner", publishedDate: runDaysAgo(9), text: words("owner.seller@example.com"), highlights: ["We are selling our house by owner in East Hill this spring."] }) }
+    const heldLead = page({ id: "f2", url: "https://www.reddit.com/r/Pensacola/comments/f2/", title: "Selling", author: "seller2", publishedDate: runDaysAgo(4), text: words("already.lead@example.org"), highlights: ["We are selling our house by owner in East Hill this spring."] })
+    const heldContact = page({ id: "f3", url: "https://www.reddit.com/r/Pensacola/comments/f3/", title: "Selling", author: "seller3", publishedDate: runDaysAgo(5), text: words("held.contact@example.org"), highlights: ["We are selling our house by owner in East Hill this spring."] })
+    const anon = page({ id: "q1", url: "https://www.reddit.com/r/Pensacola/comments/q1/", title: "Question", author: "curious850", publishedDate: runDaysAgo(2), text: "Is it a good time to sell a house in Pensacola? What do closing costs look like?", highlights: ["Is it a good time to sell a house in Pensacola?"] })
     let responded = 0
     const respond = (async () => { responded++; return { action: "noted", reason: "counting seam" } }) as never
-    const run = (results: unknown[]) => quiet(() => request.runPublicRequestPlay(w as never, { market: market as never, hunt: null, results: results as never, now: NOW }, { respond }))
+    const run = (results: unknown[]) => quiet(() => request.runPublicRequestPlay(w as never, { market: market as never, hunt: null, results: results as never, now: RUN_NOW }, { respond }))
     const writesBefore = w.writes.length
     const r1 = await run([fresh, mirror, heldLead, heldContact, anon])
     const persons = (w.tables.raw_scraped_leads as Row[]).filter((x) => x.subject_kind === "person")
@@ -182,6 +193,24 @@ canary({
     const coldSig = deriveQualificationSignals({ messageText: "just browsing", conversationCount: 0, leadScore: signalScore("cold") })
     const unqualified = await validatePromotionEligibility({ ...lead, lead_stage: coldSig.readinessForAgent ? "qualified" : "new" })
     const noAgent = await validatePromotionEligibility({ ...lead, agent_id: null })
+    // THE RULE THE FIXED DATES RAN INTO (see RUN_NOW), driven through the same play and the same producer in a world of
+    // its own: the producer judges a statement's age on the REAL clock, whatever `now` its caller was handed. A caller
+    // whose clock LAGS sees a statement one day past the window as two days old and admits it — and the producer still
+    // refuses it, because its per-signal policy (lib/lead-pipeline/freshness.ts FRESHNESS_POLICIES.expressed_intent_post
+    // .staleDays, read here, never restated) is measured from today. That is exactly what this canary did by accident
+    // while it handed the play a calendar date. The window asserted is the PRODUCER's, which is the tighter of the two:
+    // the play's own PUBLIC_REQUEST_MAX_AGE_DAYS is wider, so the play alone would have admitted both statements.
+    const { FRESHNESS_POLICIES } = await import("../lib/lead-pipeline/freshness")
+    const WINDOW = FRESHNESS_POLICIES.expressed_intent_post.staleDays
+    const lagWorld = world({ raw_scraped_leads: [], scraper_executions: [], lifecycle_events: [], lead_scraping_markets: [marketRow], manager_signals: [], lead_deduplication_log: [], lead_enrichment_queue: [], leads: [], contacts: [] })
+    const statement = (id: string, days: number, email: string) => page({ id, url: `https://www.reddit.com/r/Pensacola/comments/${id}/fsbo/`, title: "Selling our house", author: `owner_${id}`, publishedDate: runDaysAgo(days), text: words(email), highlights: ["We are selling our house by owner in East Hill this spring."] })
+    const playAt = (results: unknown[], now: Date) => quiet(() => request.runPublicRequestPlay(lagWorld as never, { market: market as never, hunt: null, results: results as never, now }, { respond }))
+    const personRows = () => (lagWorld.tables.raw_scraped_leads as Row[]).filter((x) => x.subject_kind === "person")
+    const pastWindow = await playAt([statement("w1", WINDOW + 1, "past.window@example.com")], new Date(RUN_NOW.getTime() - (WINDOW - 1) * DAY))
+    const pastIngest = (pastWindow.actions ?? []).find((x: any) => x.kind === "ingest_person")?.detail as Row | undefined
+    const rowsAfterPast = personRows().length
+    const insideWindow = await playAt([statement("w2", WINDOW - 1, "inside.window@example.com")], RUN_NOW)
+    const insideIngest = (insideWindow.actions ?? []).find((x: any) => x.kind === "ingest_person")?.detail as Row | undefined
     const h = halves([
       ["POSITIVE CONTROL · the fresh first-person FSBO is written ONCE as subject 'person' with the 154B statement key, quote and expiry", persons.length === 1 && String(person.source_record_id ?? "").startsWith("exa-stmt-") && /selling our house by owner/i.test(String(ev.quote ?? "")) && typeof ev.evidence_expires_at === "string"],
       ["the RawData row is the tenant's (brokerage_id from the market, never a body field)", person.brokerage_id === T1],
@@ -194,6 +223,8 @@ canary({
       ["ADVERSE · the anonymous forum question is never a person (no email on its row) and the gate refuses its subject", anonRows.every((x) => !x.email) && !gateAnon.eligible && (gateAnon as any).failing === "subject"],
       ["ADVERSE · a rediscovery of the same statement files nothing new — held by the production pre-pull dedup (or replayed by ingest), one row", rawCountAfter2 === rawCountAfter1 && ((r2.refused ?? []).some((x: any) => /duplicate held before a paid pull/.test(x.why)) || (r2.actions ?? []).some((a: any) => a.kind === "ingest_person" && a.detail?.replayed === 1))],
       ["ADVERSE · an unqualified Lead, or one with no assigned agent, is refused Contact promotion", !unqualified.isEligible && !noAgent.isEligible],
+      ["ADVERSE · THE AGE RULE IS THE REAL CLOCK'S: a statement published one day PAST the window is refused as stale by the one producer (nothing written) even when the play was handed a lagging `now` that made it look two days old", !!pastIngest && pastIngest.skipped_stale === 1 && pastIngest.inserted === 0 && rowsAfterPast === 0],
+      ["POSITIVE CONTROL · the same statement one day INSIDE the window is written as a person through the same play and producer (the window is the expressed-intent policy's, not 'anything recent')", !!insideIngest && insideIngest.inserted === 1 && insideIngest.skipped_stale === 0 && personRows().length === 1],
     ])
     return verdictOf(h, { persons: persons.length, anon: anonRows.length, responded, refused: (r1.refused ?? []).map((x: any) => x.why).slice(0, 6), gateRaw, sig, r2: { actions: r2.actions, refused: r2.refused } }, `raw rows ${rawCountAfter1} (1 person + ${anonRows.length} non-person); arbiter calls ${responded}; Contact rows written 0`)
   },
@@ -227,22 +258,28 @@ canary({
     const w = world({ ...voiceSeed(), content_topic_sources: [], content_topic_bank: [], buyer_criteria_utterances: [], keyword_intelligence: [], raw_scraped_leads: [], leads: [], contacts: [] })
     let trendCalls = 0
     const trends = { provider: "fake-trends", rights: "licensed" as const, fetchRegional: async () => { trendCalls++; return { ok: true as const, points: [
-      { term: "homes with acreage", geo: { city: "Pensacola", state: "FL" }, relativeIndex: 64, windowStart: daysAgo(90), windowEnd: daysAgo(1), risingPct: 140 },
-      { term: "flood insurance", geo: {}, relativeIndex: 80, windowStart: daysAgo(90), windowEnd: daysAgo(1) },
+      { term: "homes with acreage", geo: { city: "Pensacola", state: "FL" }, relativeIndex: 64, windowStart: runDaysAgo(90), windowEnd: runDaysAgo(1), risingPct: 140 },
+      { term: "flood insurance", geo: {}, relativeIndex: 80, windowStart: runDaysAgo(90), windowEnd: runDaysAgo(1) },
     ] } } }
     if (!sd.productionTopicIntake) throw new Error("productionTopicIntake is null — the integrator wiring is gone")
-    const scan = await quiet(() => sd.runSearchDemandScan(w as never, { brokerageId: T1, now: NOW, geo: { city: "Pensacola", state: "FL" } }, { intake: sd.productionTopicIntake, trends }))
+    const scan = await quiet(() => sd.runSearchDemandScan(w as never, { brokerageId: T1, now: RUN_NOW, geo: { city: "Pensacola", state: "FL" } }, { intake: sd.productionTopicIntake, trends }))
     const bank = w.tables.content_topic_bank as Row[]
     const row = bank[0] ?? {}
     const trendCallsFirst = trendCalls
-    const scan2 = await quiet(() => sd.runSearchDemandScan(w as never, { brokerageId: T1, now: new Date(NOW.getTime() + 3_600_000), geo: { city: "Pensacola", state: "FL" } }, { intake: sd.productionTopicIntake, trends }))
+    const scan2 = await quiet(() => sd.runSearchDemandScan(w as never, { brokerageId: T1, now: new Date(RUN_NOW.getTime() + 3_600_000), geo: { city: "Pensacola", state: "FL" } }, { intake: sd.productionTopicIntake, trends }))
     const shown = vol.displaySearchVolume("google_trends", row.raw_data?.evidence?.value ?? null)
     // The pool reader every writer uses — for a Pensacola recipient.
     const picked = await quiet(() => pickTopics({ brokerageId: T1, limit: 5, recipientLocation: { city: "Pensacola", state: "FL" }, client: w as never }))
     const pickedTrend = picked.find((t) => t.id === row.id)
     // Positive control for the geo reader: a row in the shape every OTHER pool writer uses (local-intel.ts, brand-listening.ts).
-    const ctrl = memSupabase({ content_topic_bank: [{ id: "ctrl", brokerage_id: T1, topic_title: "control", status: "fresh", expires_at: new Date(NOW.getTime() + 30 * DAY).toISOString(), engagement_score: 0, performance_score: 0, categories: [], geo_relevance: { cities: ["Pensacola"], states: ["FL"], zip_codes: [] } }] } as never)
+    const ctrl = memSupabase({ content_topic_bank: [{ id: "ctrl", brokerage_id: T1, topic_title: "control", status: "fresh", expires_at: new Date(RUN_NOW.getTime() + 30 * DAY).toISOString(), engagement_score: 0, performance_score: 0, categories: [], geo_relevance: { cities: ["Pensacola"], states: ["FL"], zip_codes: [] } }] } as never)
     const ctrlPick = await quiet(() => pickTopics({ brokerageId: T1, limit: 5, recipientLocation: { city: "Pensacola", state: "FL" }, client: ctrl as never }))
+    // THE RULE THE FIXED DATE RAN INTO (see RUN_NOW), as a rule: the pool reader keeps a topic only while its expires_at is
+    // AFTER the real now. The same control row, expired one minute before the run, is not offered; the control above
+    // (30 days ahead of the run) is. While this canary stored its topic "on" 2026-11-18 the reader began dropping it on
+    // the day its expiry passed, and the canary read that as the geo match having broken.
+    const lapsed = memSupabase({ content_topic_bank: [{ id: "lapsed", brokerage_id: T1, topic_title: "control", status: "fresh", expires_at: new Date(RUN_NOW.getTime() - 60_000).toISOString(), engagement_score: 0, performance_score: 0, categories: [], geo_relevance: { cities: ["Pensacola"], states: ["FL"], zip_codes: [] } }] } as never)
+    const lapsedPick = await quiet(() => pickTopics({ brokerageId: T1, limit: 5, recipientLocation: { city: "Pensacola", state: "FL" }, client: lapsed as never }))
     // The topic → a refurbish brief → the FIRST draft, composed with the agent's real voice brief.
     const trig = ri.refurbishTriggerVerdict({ kind: "google_trend" })
     const brief = ri.buildRefurbishIdeaBrief({ exclude: rr.refurbishExcludeDefault }, {
@@ -259,7 +296,7 @@ canary({
     // ── 154F cross-lane defects D1 / D2, RESOLVED by lane 154G1 (wave 154, lane 154L re-measures them as rules + controls) ──
     // D1 (geo shape): the intake now writes the pool's {cities[], states[], zip_codes[]}. CONTROL: a row in the base defect's
     // TopicIdea shape {city, state} is NOT matched by the same reader — so a regression is still visible here.
-    const oldShape = memSupabase({ content_topic_bank: [{ id: "old", brokerage_id: T1, topic_title: "old shape", status: "fresh", expires_at: new Date(NOW.getTime() + 30 * DAY).toISOString(), engagement_score: 0, performance_score: 0, categories: [], geo_relevance: { city: "Pensacola", state: "FL" } }] } as never)
+    const oldShape = memSupabase({ content_topic_bank: [{ id: "old", brokerage_id: T1, topic_title: "old shape", status: "fresh", expires_at: new Date(RUN_NOW.getTime() + 30 * DAY).toISOString(), engagement_score: 0, performance_score: 0, categories: [], geo_relevance: { city: "Pensacola", state: "FL" } }] } as never)
     const oldPick = await quiet(() => pickTopics({ brokerageId: T1, limit: 5, recipientLocation: { city: "Pensacola", state: "FL" }, client: oldShape as never }))
     // D2 (pool kind → refurbish trigger): ONE published mapping, lib/content-intel/topic-intake.ts refurbishTriggerKindForTopicSource,
     // also stamped on the row (raw_data.intake.refurbish_trigger_kind). CONTROL: a kind outside the map starts nothing.
@@ -273,11 +310,11 @@ canary({
     // trigger. CONTROL on the same default: a fresh row whose kind is outside the map is HELD with its reason, nothing executed.
     let recorded = 0, executed = 0
     const seams = { record: async () => { recorded++; return { recorded: true } }, execute: async () => { executed++; return { started: false, reason: "creative step is a counting seam" } }, connectedPlatforms: async () => [] }
-    const starterDefault = row.id ? await quiet(() => rr.startTopicRefurbish(w as never, { brokerageId: T1, topicId: String(row.id), now: NOW }, seams as never)) : null
+    const starterDefault = row.id ? await quiet(() => rr.startTopicRefurbish(w as never, { brokerageId: T1, topicId: String(row.id), now: RUN_NOW }, seams as never)) : null
     const CTRL_TOPIC = "c0540000-0000-4000-8000-0000000000d2"
-    const ctrlWorld = memSupabase({ content_topic_bank: [{ id: CTRL_TOPIC, brokerage_id: T1, topic_title: "Farmers market hours", status: "fresh", expires_at: new Date(NOW.getTime() + 10 * DAY).toISOString(), raw_data: { intake: { source_kind: "local_fact", rights: "first_party" }, evidence: { kind: "measured" } } }] } as never)
+    const ctrlWorld = memSupabase({ content_topic_bank: [{ id: CTRL_TOPIC, brokerage_id: T1, topic_title: "Farmers market hours", status: "fresh", expires_at: new Date(RUN_NOW.getTime() + 10 * DAY).toISOString(), raw_data: { intake: { source_kind: "local_fact", rights: "first_party" }, evidence: { kind: "measured" } } }] } as never)
     const executedBefore = executed
-    const starterUnmapped = await quiet(() => rr.startTopicRefurbish(ctrlWorld as never, { brokerageId: T1, topicId: CTRL_TOPIC, now: NOW }, seams as never))
+    const starterUnmapped = await quiet(() => rr.startTopicRefurbish(ctrlWorld as never, { brokerageId: T1, topicId: CTRL_TOPIC, now: RUN_NOW }, seams as never))
     const executedByUnmapped = executed - executedBefore
     const starterMapped = starterDefault
     const partial: string[] = []
@@ -293,6 +330,8 @@ canary({
       ["RESOLVED D2 (154G1) · the stored row's pool kind maps through the ONE published mapping to a trigger that STARTS (and the row carries the same stamp)", mappedKind === "google_trend" && offered.start && row.raw_data?.intake?.refurbish_trigger_kind === mappedKind && starterMapped?.trigger === "google_trend"],
     ], [
       ["CONTROL D1 · a row in the base defect's TopicIdea shape {city, state} is NOT geo-matched by the same reader (the finder still sees the defect)", oldPick[0]?.geo_match === false],
+      ["ADVERSE · THE POOL'S EXPIRY IS THE REAL CLOCK'S: the same canonical-shape row whose expires_at lapsed one minute before the run is NOT offered by pickTopics", lapsedPick.length === 0],
+      ["POSITIVE CONTROL · the identical row expiring 30 days after the run IS offered (the reader drops a lapsed topic, not every topic)", ctrlPick.length === 1 && ctrlPick[0]?.id === "ctrl"],
       ["CONTROL D2 · a kind outside the map (local_fact) maps to nothing; the starter's PRODUCTION default holds that row with its reason (never silently dropped) and executes nothing", unmapped === null && starterUnmapped.route === "hold" && /no Refurbish trigger mapping/.test(starterUnmapped.reason) && executedByUnmapped === 0],
       ["ADVERSE · ZERO person records: personRecords 0, no person-table write, no person key on any stored byte", scan.personRecords === 0 && personWrites(w).length === 0 && !PERSON_KEY.test(JSON.stringify(bank))],
       ["ADVERSE · the relative index never becomes a count: searchCount null, no engagement_score written from it", shown.searchCount === null && (row.engagement_score === undefined || row.engagement_score === null)],
@@ -870,6 +909,11 @@ canary({
         src(6, T2, { actor: "apify/facebook-ads-scraper", input: adsInput, rights: "public_read_reworded", max_run_usd: 1 }),
       ],
       content_topic_bank: [], competitor_brokerages: [], competitor_ads: [], agent_action_ledger: [], raw_scraped_leads: [], leads: [], contacts: [],
+      // WAVE 159 (lane 159G, acceptance 62): "authorized" now means what the ONE source-rights gate reads — a RECORDED Ad Library
+      // authorization in the tenant's settings (lib/intent/movement-signals.ts loadSourceAuthorizations), not the typed
+      // `rights` string alone. Fixture only; no assertion changed. The logged-out check is dated by the run's own clock because
+      // the route decides with `new Date()` (a proof older than 30 days reads as unknown).
+      brokerage_settings: [{ brokerage_id: T1, settings: { source_authorizations: [{ id: "w154-l7a-adlib", sourceKey: "meta_ad_library", scope: "facebook.com/ads/library", basis: "official_api_contract", reference: "canary specimen contract", visibility: "public_logged_out", visibilityCheckedAt: new Date().toISOString(), audienceLabel: "Meta Ad Library", recordedBy: { userId: "w154-admin", seat: "broker", via: "session" }, recordedAt: new Date().toISOString() }] } }],
     })
     const runs: Array<{ actor: string }> = []
     G.__W154.apify = async (a: { actor: string }) => { runs.push({ actor: a.actor }); return { ok: true, called: true, error: null, items: [
@@ -1083,7 +1127,11 @@ canary({
 // ── L1 journey 15 — PRODUCTION INTEGRITY: owner-held release obligations read as HELD; CI / guards never substitute ────────────
 canary({
   id: "L15", journey: "L·15", directive: "154L L1 journey 15 (line 908)",
-  title: "The storage policies (O1), the listing-media folder policies (O1-LM) and the first real deployment (O3) derive OPEN from the repository's own records through the ONE shared release rules; production-live is false even with every CI-side gate observed; the owner sheet lists them as held",
+  // Until 2026-12-16 this title read "derive OPEN" and its two rows asserted O1 / O1-LM OPEN — a WAYPOINT (CLAUDE.md §2): the
+  // rows could pass only while the storage policies stayed unapplied, and went red the moment wave 159 round QZ applied
+  // m1570–m1572 and stamped m855 / m875. The rows now assert the RULE: each obligation's state is DERIVED from its record, and a
+  // discharged state is accepted only when that record is dated and names the 14-digit ledger version that discharged it.
+  title: "The storage policies (O1), the listing-media folder policies (O1-LM) and the first real deployment (O3) derive their state from the repository's own records through the ONE shared release rules — a discharge only from a dated, ledger-naming record; production-live is false even with every CI-side gate observed; the owner sheet lists them as held",
   lanes: ["152L / 153L (scripts/release-rules.ts — the shared rules)", "migration-status classifier", "154L (WAVE154 owner action sheet)"],
   survivors: [
     "scripts/release-rules.ts listingMediaPoliciesResolved · deriveO3 + readDeploymentFacts + readReleaseEvidence · productionLive · RELEASE_GATES",
@@ -1099,10 +1147,19 @@ canary({
     const { claimOf } = await import("./migration-status")
     const { readdirSync } = await import("node:fs")
     const mig = (n: number) => readdirSync(join(ROOT, "supabase/migrations")).find((f) => f.startsWith(`m${n}-`) && f.endsWith(".sql")) ?? ""
-    const stamps = [855, 875].map((n) => claimOf(raw(`supabase/migrations/${mig(n)}`)))
+    const o1Files = [855, 875].map((n) => raw(`supabase/migrations/${mig(n)}`))
+    const stamps = o1Files.map((t) => claimOf(t))
     const o1Open = stamps.some((s) => s !== "applied")
+    // a discharged O1 must name WHEN and WHICH ledger row: line 1 dated, carrying a 14-digit ledger version
+    const o1RecordOk = o1Files.every((t) => t.length > 0) && (o1Open || o1Files.every((t) => /^-- ── APPLIED LIVE \d{4}-\d{2}-\d{2}\b[^\n]*\bledger \d{14}\b/.test(t)))
     const ownerSql = raw("docs/operations/OWNER-SQL.md")
     const o1lmOpen = !rules.listingMediaPoliciesResolved(ownerSql)
+    // the §M.1 section must carry a status line at all, so an OPEN read can never come from a missing section
+    const m1 = /^### M\.1\.[\s\S]*?(?=^### |(?![\s\S]))/m.exec(ownerSql)?.[0] ?? ""
+    const o1lmRecordOk = /^- Status:\s*(OPEN|RESOLVED)\b/m.test(m1)
+    const unstamped = "-- ── WRITTEN, NOT APPLIED (wave 145, lane 145A) ──\nselect 1;"
+    const openM1 = "### M.1. specimen\n- Status: OPEN — four PERMISSIVE listing-media rows\n"
+    const undatedSuperseded = "### M.1. specimen\n- Status: RESOLVED — SUPERSEDED by m1572 (ledger 20261216163022): 0 bucket-wide writes\n"
     const o3 = rules.deriveO3(rules.readDeploymentFacts(ROOT), rules.readReleaseEvidence(ROOT))
     const obligations = [o1Open, o1lmOpen, o3.open].filter(Boolean).length
     const rRows = rules.RELEASE_GATES.filter((g) => g.row.startsWith("R"))
@@ -1112,8 +1169,9 @@ canary({
     const sheet = raw("docs/operations/WAVE154-OWNER-ACTION-SHEET.md")
     const heldOnSheet = ["O1", "O1-LM", "O2", "O3"].every((o) => new RegExp(`\\b${o.replace("-", "\\-")}\\b[^\\n]*(OWNER-HELD|held|open)`, "i").test(sheet))
     const h = halves([
-      ["O1 derives OPEN: the m855 / m875 storage-policy migrations do not carry the applied stamp", o1Open],
-      ["O1-LM derives OPEN: OWNER-SQL §M.1 carries no dated RESOLVED line with the read-back", o1lmOpen],
+      [`O1 derives from the m855 / m875 stamps (now: ${o1Open ? "OPEN" : "discharged"}) — both files exist, and a discharge is dated and names its 14-digit ledger version on line 1`, o1RecordOk],
+      [`O1-LM derives from OWNER-SQL §M.1 (now: ${o1lmOpen ? "OPEN" : "discharged"}) — the section carries a status line the shared rule reads`, m1.length > 0 && o1lmRecordOk],
+      ["NEGATIVE CONTROL · the same rules keep it OPEN: an unstamped header is not applied; an OPEN §M.1 line, or a SUPERSEDED line with no date, does not resolve O1-LM", claimOf(unstamped) !== "applied" && !rules.listingMediaPoliciesResolved(openM1) && !rules.listingMediaPoliciesResolved(undatedSuperseded)],
       ["O3 derives OPEN from the repository + evidence ledger (no observed deployment / domain)", o3.open && o3.parts.length > 0],
       ["the wave-154 owner sheet lists O1, O1-LM, O2 and O3 as held (owner work, never passed)", sheet.length > 0 && heldOnSheet],
       ["POSITIVE CONTROL · the same rules lift: a dated RESOLVED §M.1 specimen resolves O1-LM; 0 obligations + every R row observed is production-live; an APPLIED LIVE stamp is applied", rules.listingMediaPoliciesResolved(specimen) && rules.productionLive(0, allObserved) && claimOf("-- ── APPLIED LIVE 2026-11-18 via Supabase MCP\nselect 1;") === "applied"],
@@ -1121,7 +1179,7 @@ canary({
       ["ADVERSE · CI / guards do not substitute: every CI-side R row observed with the obligations open is NOT production-live", !rules.productionLive(obligations, ciOnly)],
       ["ADVERSE · even with ZERO obligations, an unobserved deploy-only row (R4–R8) keeps production-live false", !rules.productionLive(0, ciOnly)],
     ])
-    return verdictOf(h, { stamps, o1Open, o1lmOpen, o3: { open: o3.open, parts: o3.parts }, obligations }, `owner obligations open: ${obligations} of 3 derived here (O2 by test:release-blockers C3); production-live: false`)
+    return verdictOf(h, { stamps, o1Open, o1lmOpen, o1RecordOk, o1lmRecordOk, o3: { open: o3.open, parts: o3.parts }, obligations }, `owner obligations open: ${obligations} of 3 derived here (O2 by test:release-blockers C3); production-live: false`)
   },
 })
 
@@ -1161,7 +1219,7 @@ export const JOURNEY_MAP: readonly JourneyRow[] = [
   { journey: "12", title: "provider truth", here: ["L12"], by: [{ key: "test:tenant-provider-connections", file: "scripts/tenant-provider-connections-guard.ts", rows: ['check("unavailable: an unknown provider'] }], partial: [], held: "every provider: keys, LICENSES and paid pilots are owner-held; nothing LIVE-VERIFIED", red95: "matrix carried no business status / cost-per-usable columns (lane 154J: 98 → 136 checks); missing-key truth EXISTING VERIFIED" },
   { journey: "13", title: "all tenant structures", here: ["L13"], by: [], partial: [], red95: "the unified Command Center catalog reader did not exist (lane 154G2 new); the office hierarchy is wave 150's (EXISTING VERIFIED)" },
   { journey: "14", title: "customer service", here: ["L14"], by: [], partial: [], red95: "nothing red at 95edada0 — EXISTING VERIFIED (lanes 152A / 147H)" },
-  { journey: "15", title: "production integrity", here: ["L15"], by: [{ key: "test:release-blockers", file: "scripts/release-blockers-guard.ts", rows: ["C3 O2 is RELEASE-BLOCKING"] }], partial: [], held: "O1, O1-LM, O2, O3 OWNER-HELD (live read 2026-11-18, lane 154K: five buckets open, 4 of 4 seed accounts unlinked, no deployment)", red95: "the same four obligations were open at 95edada0 and still are" },
+  { journey: "15", title: "production integrity", here: ["L15"], by: [{ key: "test:release-blockers", file: "scripts/release-blockers-guard.ts", rows: ["C3 O2 is RELEASE-BLOCKING"] }], partial: [], held: "O2, O3 OWNER-HELD (4 of 4 seed accounts unlinked, no deployment); O1 and O1-LM were held at the 2026-11-18 live read (lane 154K: five buckets open) and were discharged 2026-12-16 by m1570–m1572 (wave 159 round QZ, owner §10 authorization)", red95: "the same four obligations were open at 95edada0; O1 and O1-LM closed 2026-12-16, O2 and O3 still open" },
 ]
 
 /** The map's own rule: every EXECUTED BY key is on the guard chain and every named row is still in its STRIPPED source. */

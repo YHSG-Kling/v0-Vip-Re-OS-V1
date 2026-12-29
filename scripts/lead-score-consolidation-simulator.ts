@@ -260,7 +260,7 @@ console.log("\n[one score reaches the surfaces that show it]")
   check("its live caller routes through the canonical scorer",
     /lib\/services\/lead-management\.service/.test(auto))
   check("…without letting a scoring failure fail behaviour tracking",
-    /scoring after behavioural event failed/.test(auto))
+    /scoring after behavioral event failed/.test(auto))
   check("the hot-lead threshold is stated once so list and tier agree",
     /const HOT_LEAD_SCORE = 70/.test(auto))
   check("the snapshot UPSERTS on contact_id — lead_scores is UNIQUE(contact_id)",

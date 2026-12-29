@@ -172,17 +172,23 @@ const gatePath = iLoop > 0 && iBridgeDoor > iLoop ? accept.slice(iLoop, iBridgeD
 const bridgePath = iBridgeDoor > 0 ? accept.slice(iBridgeDoor) : ""
 const ADVANCED_GUARD = /if \(turn\.outcome === "advanced" && turn\.transactionId\)/
 const iAdvanced = gatePath.search(ADVANCED_GUARD)
+// PIN MOVED (wave 159 round QZ, lane YD — OI-P10-1): acceptOffer's two bare transitionLifecycle(listing → UNDER_CONTRACT) calls
+// merged onto ONE mover, lib/transactions/offer-bridge.ts moveListingUnderContract, which createTransactionFromOffer itself calls
+// once the deal exists (so the compliance-gate door moves the listing too). acceptOffer now CONFIRMS through the same mover. The
+// RULE is unchanged — the listing moves only once a transaction exists — and is read at the mover's call (scripts/wave159-yd-guard.ts
+// YD1 holds the bridge's own order: after the INSERT and its replay return).
+const LISTING_MOVE = "moveListingUnderContract("
 check("gate door: the winner flag and UNDER_CONTRACT sit under the gate's 'advanced with a transaction id' branch",
-  iAdvanced > 0 && gatePath.indexOf("is_winning_offer: true") > iAdvanced && gatePath.indexOf("transitionLifecycle(") > iAdvanced && !gatePath.includes("createTransactionFromOffer("))
+  iAdvanced > 0 && gatePath.indexOf("is_winning_offer: true") > iAdvanced && gatePath.indexOf(LISTING_MOVE) > iAdvanced && !gatePath.includes("createTransactionFromOffer("))
 const iWinner = bridgePath.indexOf("is_winning_offer: true")
 const iBridge = bridgePath.indexOf("createTransactionFromOffer(")
-const iTransition = bridgePath.indexOf("transitionLifecycle(")
+const iTransition = bridgePath.indexOf(LISTING_MOVE)
 check("bridge door: the bridge's own gate is asked before the offer is marked the winner", iWinner > 0)
 check("bridge door: UNDER_CONTRACT is reached only after createTransactionFromOffer", iBridge > 0 && iTransition > iBridge)
 check("POSITIVE CONTROL: a gate door that marks the winner before the advanced check would fail",
   (() => { const pre = `const turn = await runOfferComplianceLoop(s, {}); await x.update({ is_winning_offer: true }); if (turn.outcome === "advanced" && turn.transactionId) {}`; const i = pre.search(ADVANCED_GUARD); return i > 0 && !(pre.indexOf("is_winning_offer: true") > i) })())
 check("POSITIVE CONTROL: the pre-93D order (transition before the bridge) would fail this check",
-  (() => { const pre = `transitionLifecycle({}); await createTransactionFromOffer({})`; return pre.indexOf("transitionLifecycle(") < pre.indexOf("createTransactionFromOffer(") })())
+  (() => { const pre = `await moveListingUnderContract(s, {}); await createTransactionFromOffer({})`; return pre.indexOf(LISTING_MOVE) < pre.indexOf("createTransactionFromOffer(") })())
 
 // ── W5 ────────────────────────────────────────────────────────────────────────
 console.log("\n[W5 · the one compliance-passed writer stamps the bridge's column]")
@@ -238,7 +244,7 @@ check("POSITIVE CONTROL: the pre-93D2 accept (refuse on a missing compliance eve
   (() => { const pre = `export async function acceptOffer(p) { const c = await checkCompliancePassed(offerId); if (!c.passed) return { success: false } }`; return pre.indexOf("if (params.executedContract)") < 0 })())
 const rsr = code("app/actions/buyer-offer/record-seller-response.ts")
 check("recordSellerResponse resolves the caller from the SESSION and refuses another tenant's offer",
-  /const caller = await requireCaller\(\)/.test(rsr) && /offer\.brokerage_id !== caller\.brokerageId/.test(rsr))
+  /const caller = await require(?:Staff)?Caller\(\)/.test(rsr) && /offer\.brokerage_id !== caller\.brokerageId/.test(rsr))
 check("a filed executed-contract document must be this tenant's and linked to this offer",
   /\.from\("documents"\)[\s\S]{0,300}\.eq\("brokerage_id", (?:caller\.brokerageId|offer\.brokerage_id as string)\)/.test(rsr)
   && rsr.indexOf("offer.brokerage_id !== caller.brokerageId") < rsr.indexOf(`.from("documents")`)

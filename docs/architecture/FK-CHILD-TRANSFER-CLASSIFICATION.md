@@ -199,15 +199,15 @@ The closure report names each table and its count. For each one, the Data Stewar
 ## Generated classification (do not edit by hand — `tsx --conditions=react-server scripts/transfer-classification-guard.ts --write`)
 
 <!-- BEGIN GENERATED: fk-child-classification (scripts/transfer-classification-guard.ts --write) -->
-Census: 443 FKs from 311 child tables into the 41 moved families (287 tables carry brokerage_id; 24 have no tenant column and follow their parent's tenancy implicitly). 75 further FKs run between families (follows_parent by construction).
+Census: 451 FKs from 315 child tables into the 41 moved families (288 tables carry brokerage_id; 27 have no tenant column and follow their parent's tenancy implicitly). 75 further FKs run between families (follows_parent by construction).
 
 | Class | Tables | FKs |
 |---|---|---|
-| `follows_parent` | 72 | 108 |
+| `follows_parent` | 73 | 111 |
 | `shared_remains` | 13 | 19 |
-| `historical_immutable` | 103 | 157 |
+| `historical_immutable` | 105 | 161 |
 | `explicit_transfer` | 12 | 19 |
-| `not_transferable` | 28 | 39 |
+| `not_transferable` | 29 | 40 |
 | `derived_readonly` | 83 | 101 |
 
 ### `follows_parent`
@@ -257,6 +257,7 @@ Census: 443 FKs from 311 child tables into the 41 moved families (287 tables car
 
 **THE CLIENT RECORD — the client's stated preferences, saved homes, journey state, opt-outs, qualification and the agent's notes / reviews / intro videos**
 
+- `seller_intakes` — calendar_event_id → calendar_events, contact_id → contacts, listing_id → listings · listing_concierge
 - `contact_portal_modules` — contact_id → contacts · data_steward
 - `contact_portal_preferences` — contact_id → contacts · data_steward
 - `contact_suppression_list` — contact_id → contacts · data_steward
@@ -371,17 +372,17 @@ Census: 443 FKs from 311 child tables into the 41 moved families (287 tables car
 - `closing_notifications` — transaction_id → transactions · no tenant column · deal_coordinator
 - `thank_you_notes` — contact_id → contacts, transaction_id → transactions · sphere_of_influence
 - `client_gifts` — contact_id → contacts, transaction_id → transactions · sphere_of_influence
-- `closing_gifts` — contact_id → contacts, listing_id → listings · deal_coordinator
+- `closing_gifts` — contact_id → contacts, listing_id → listings · no tenant column · deal_coordinator
 - `notifications` — activity_id → activities, contact_id → contacts · campaign_orchestrator
 
-**OBSERVED EVENTS AND ANALYTICS — behaviour, views, clicks, scans and signals observed by the source**
+**OBSERVED EVENTS AND ANALYTICS — behavior, views, clicks, scans and signals observed by the source**
 
 - `blog_post_share_clicks` — blog_post_id → blog_posts, viewer_contact_id → contacts · campaign_orchestrator
 - `blog_post_views` — blog_post_id → blog_posts, viewer_contact_id → contacts · campaign_orchestrator
 - `behavioral_signals` — contact_id → contacts · data_steward
 - `buyer_behavior_log` — contact_id → contacts, listing_id → listings · shopping_agent
 - `client_portal_activity` — contact_id → contacts · data_steward
-- `external_behavior` — contact_id → contacts · data_steward
+- `external_behavior` — contact_id → contacts · no tenant column · data_steward
 - `lead_behavioral_data` — lead_id → leads · ai_isa
 - `lead_external_behavior` — lead_id → leads · no tenant column · no TABLE_MANAGER
 - `lead_idx_property_interactions` — contact_id → contacts, lead_id → leads · ai_isa
@@ -411,12 +412,13 @@ Census: 443 FKs from 311 child tables into the 41 moved families (287 tables car
 
 **AUDIT, EVIDENCE AND PROVENANCE — policy decisions, compliance and fair-housing logs, privacy acceptances, e-sign envelopes, extraction / field audits, dedup / assignment / distribution logs, support tickets**
 
+- `deal_mobility_cases` — source_transaction_id → transactions, target_transaction_id → transactions · no tenant column · deal_coordinator
 - `communication_audit_log` — contact_id → contacts, lead_id → leads · data_steward
 - `outbound_message_compliance_log` — contact_id → contacts · deal_coordinator
 - `transaction_compliance_log` — transaction_id → transactions · deal_coordinator
 - `policy_decisions` — document_id → documents, transaction_id → transactions · compliance_officer
 - `fair_housing_logs` — contact_id → contacts · no tenant column · compliance_officer
-- `privacy_acceptances` — contact_id → contacts · no tenant column · no TABLE_MANAGER
+- `privacy_acceptances` — contact_id → contacts · data_steward
 - `document_field_audit` — document_id → documents · no tenant column · deal_coordinator
 - `document_extraction_log` — transaction_id → transactions · deal_coordinator
 - `signature_requests` — contact_id → contacts, contract_term_version_id → contract_term_versions, document_id → client_documents, transaction_id → transactions · deal_coordinator
@@ -432,6 +434,7 @@ Census: 443 FKs from 311 child tables into the 41 moved families (287 tables car
 - `support_tickets` — contact_id → contacts · data_steward
 - `business_card_scans` — contact_id → contacts · data_steward
 - `trid_disclosure_receipts` — transaction_id → transactions · deal_coordinator
+- `on_camera_releases` — subject_contact_id → contacts, video_project_id → ai_video_projects · asset_manager
 - `fraud_incident_cases` — listing_id → listings, transaction_id → transactions · compliance_officer
 
 **JOBS AND RUNS — renders, enhancement jobs, packet jobs and workflow runs the source executed (and paid for)**
@@ -481,6 +484,7 @@ Census: 443 FKs from 311 child tables into the 41 moved families (287 tables car
 - `commission_adjustments` — evidence_document_id → documents, listing_id → listings, offer_id → offers, transaction_id → transactions · finance_manager
 - `commission_calculations` — transaction_id → transactions · finance_manager
 - `commission_distributions` — transaction_id → transactions · finance_manager
+- `commission_settlement_payments` — transaction_id → transactions · no tenant column · finance_manager
 - `commission_splits` — transaction_id → transactions · finance_manager
 - `transaction_commissions` — transaction_id → transactions · deal_coordinator
 - `closing_disclosure_agreement` — transaction_id → transactions · deal_coordinator

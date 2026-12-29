@@ -18,6 +18,14 @@
  */
 
 import { useState, useTransition } from "react"
+import { plainLabel, CHANNEL_LABEL } from "@/app/components/layout/plain-label"
+
+// WAVE 159 (159K1, COPY-AUDIT): why a likely seller was hidden, in words — never the stored key.
+const SUPPRESSION_REASON_LABEL: Record<string, string> = {
+  dismissed: "Dismissed", not_interested: "Not interested", already_listed: "Already listed", wrong_contact: "Wrong contact",
+  do_not_contact: "Asked not to be contacted", working_with_other_agent: "Working with another agent", snoozed: "Snoozed",
+  duplicate: "Duplicate", sold: "Already sold", bad_data: "Wrong information", not_a_seller: "Not a seller",
+}
 import Link from "next/link"
 import {
   Sparkles,
@@ -288,7 +296,7 @@ export function PredictiveListingCard(props: Props) {
                     <p className="text-xs font-medium truncate">
                       {q.contactName}
                       <span className="text-muted-foreground ml-1.5">
-                        · {q.channel ?? "email"} · sends {formatRelative(q.scheduledSendAt)}
+                        · {plainLabel(CHANNEL_LABEL, q.channel ?? "email").toLowerCase()} · sends {formatRelative(q.scheduledSendAt)}
                       </span>
                     </p>
                     {q.triggeringSignals && q.triggeringSignals.length > 0 && (
@@ -335,7 +343,7 @@ export function PredictiveListingCard(props: Props) {
                       {d.contactName}
                     </Link>
                     {" — "}
-                    {(d.suppressionReason ?? "dismissed").replace(/_/g, " ")}
+                    {plainLabel(SUPPRESSION_REASON_LABEL, d.suppressionReason ?? "dismissed").toLowerCase()}
                     {d.suppressedByName ? ` by ${d.suppressedByName}` : ""}
                     {d.suppressedUntil
                       ? ` · hidden until ${new Date(d.suppressedUntil).toLocaleDateString()}`

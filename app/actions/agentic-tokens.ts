@@ -8,8 +8,7 @@
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { generateAgentToken, hashAgentToken } from "@/lib/agentic-os/agent-credentials"
-import { requireSuperadmin } from "@/lib/auth/platform-guard"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requireSuperadmin, requirePlatformCapability } from "@/lib/auth/platform-guard"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // THE GATE THIS FILE USED TO CARRY, AND WHY IT ADMITTED NOBODY

@@ -28,6 +28,9 @@ import { join } from "node:path"
 import { createRequire, register } from "node:module"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type MemClient, type MemOptions, type Row } from "./in-memory-supabase"
+// The ONE list scope, REAL (wave 159, 159A4 — acquisition-plan judges a territory by it): loaded before the stub hooks so its own
+// reads run against the in-memory client exactly as in production.
+import { resolveAgentWorkListScope as realListScope, agentWorkInListScope as realInListScope } from "../lib/auth/agent-work-oversight"
 
 let pass = 0, fail = 0
 const fails: string[] = []
@@ -45,7 +48,7 @@ const WRAPPED: Record<string, string[]> = {
   [`${A}investor-buybox-preview.ts`]: ["getInvestorBuyboxPreviewForListing"],
   [`${A}collaborative-search.ts`]: ["addPropertyToSearch", "closeCollaborativeSearch", "createCollaborativeSearch", "markAsFinalist", "rateProperty", "removeMember", "removePropertyFromSearch", "trackPortalActivity", "updateSearchCriteria"],
   [`${A}ai-chat.ts`]: ["acceptAiSuggestion", "applyChatTemplate", "createChatSession", "grantMessageAccess", "revokeMessageAccess", "sendChatMessage", "updateAgentChatPreferences"],
-  [`${A}listing-media.ts`]: ["approveListingMedia", "approveSocialPost", "deleteListingMedia", "deleteSocialPost", "deleteVideoProject", "rejectListingMedia", "setPrimaryMedia"],
+  [`${A}listing-media.ts`]: ["approveListingMedia", "deleteListingMedia", "deleteSocialPost", "deleteVideoProject", "rejectListingMedia", "setPrimaryMedia"],
   [`${A}photo-management.ts`]: ["optimizePhotoOrder", "savePhotoOrderingRule"],
   [`${A}seller-decision-governance.ts`]: ["logCMAQuality", "logNetSheetActivity", "logPresentationActivity", "logSellerDecisionReversal", "logSellerDecisionTransition", "validateListingNetSheetValidity"],
   [`${A}marketing-package-automation.ts`]: ["activateMarketingPackage", "bookMarketingService", "completeMarketingService", "generateListingOptimizations", "recordMarketingServiceQuote"],
@@ -78,7 +81,13 @@ const OPEN_READS: Array<{ file: string; fn: string }> = [
   { file: "app/dashboard/sphere/actions.ts", fn: "loadSphereResonance" },
 ]
 const OPEN_ANON: Array<{ file: string; fn: string }> = [{ file: `${A}listing-landing.ts`, fn: "logLandingSession" }, { file: `${A}listing-landing.ts`, fn: "trackCtaClick" }]
-const rowCount = Object.values(WRAPPED).reduce((s, l) => s + l.length, 0) + DELEGATED.length + OPEN_READS.length + OPEN_ANON.length
+/** Rows RETIRED onto a survivor that ledgers the act itself (orphan doctrine §1: the row is not dropped, it names where it went).
+ *  Wave 159 round QZ, integration after lane YN (OI-P7-3): listing-media.ts approveSocialPost admitted any seat in the tenant; its
+ *  one caller now calls the social approval door, which asks the approver authority and ledgers the decision. */
+const RETIRED_ROWS: Array<{ file: string; fn: string; survivorFile: string }> = [
+  { file: `${A}listing-media.ts`, fn: "approveSocialPost", survivorFile: `${A}social-media-automation.ts` },
+]
+const rowCount = Object.values(WRAPPED).reduce((s, l) => s + l.length, 0) + DELEGATED.length + OPEN_READS.length + OPEN_ANON.length + RETIRED_ROWS.length
 
 /** The body of `export async function <fn>(` up to the next top-level export (stripped source). */
 function bodyOf(text: string, fn: string): string {
@@ -113,8 +122,11 @@ const ARG_TENANT_RE = /brokerageId\s*:\s*(?:params|input|data|args)\./
 const DOOR_RE = /\b(?:withReceipt|ledgerSessionAction)\s*\(/
 
 function staticLayer() {
-  console.log(`\n[static — ${rowCount} rows on the list: ${rowCount - DELEGATED.length - OPEN_READS.length - OPEN_ANON.length} receipted here, ${DELEGATED.length} through their canonical export, ${OPEN_READS.length + OPEN_ANON.length} open with evidence]`)
+  console.log(`\n[static — ${rowCount} rows on the list: ${rowCount - DELEGATED.length - OPEN_READS.length - OPEN_ANON.length - RETIRED_ROWS.length} receipted here, ${DELEGATED.length} through their canonical export, ${OPEN_READS.length + OPEN_ANON.length} open with evidence, ${RETIRED_ROWS.length} retired onto a ledgered survivor]`)
   check("the list is the 103 rows handed to this lane", rowCount === 103)
+  const retiredBad = RETIRED_ROWS.filter((r) => bodyOf(src(r.file), r.fn) !== "" || !DOOR_RE.test(bodyOf(src(r.survivorFile), r.fn))).map((r) => `${r.file}#${r.fn}`)
+  check(`every retired row is gone from its twin and its survivor's export reaches the ledger (${retiredBad.join(", ") || "all"}); positive control: the finder sees a planted export and its ledger call`,
+    retiredBad.length === 0 && bodyOf("export async function planted() { return ledgerSessionAction({}, f) }\n", "planted") !== "" && DOOR_RE.test(bodyOf("export async function planted() { return ledgerSessionAction({}, f) }\n", "planted")))
   check(`positive controls: the action pattern refuses a two-segment name; RISK read ${RISK.size} classes from ToolRiskClass; the key / argument-tenant finders see their specimens`,
     !ACTION_RE.test("commission.update") && ACTION_RE.test("buyer.property_alert.pause") && RISK.size === 6 && RISK.has("LEGAL") &&
       KEY_RE.test(`{ action: "a.b.c", cycle: "x" }`) && ARG_TENANT_RE.test(`{ brokerageId: params.brokerageId }`) && !ARG_TENANT_RE.test(`{ brokerageId: ctx.brokerageId }`) &&
@@ -182,8 +194,10 @@ const OVERRIDE: Record<string, Record<string, unknown>> = {
     requireContactAccess: async (cid: string) => ({ ok: true, userId: UID, brokerageId: BRK, isContactSelf: session.contactSelf, userType: "agent", contactId: cid }),
     accessRefusal: (e: string) => e,
   },
-  "@/lib/auth/require-caller": { requireCallerTenant: caller, requireCaller: caller, requireTenantAdminOrSoloOwner: caller },
+  // wave 159 (159F6): the staff-seat floor's helpers — the fixture seats are staff (broker / agent), so they pass as the wrapped helpers do
+  "@/lib/auth/require-caller": { requireCallerTenant: caller, requireCaller: caller, requireTenantAdminOrSoloOwner: caller, requireStaffCaller: caller, requireStaffCallerTenant: caller, requireStaffCallerWithAgent: caller, getStaffAgentContext: agentCtx },
   "@/lib/auth/require-brokerage-admin": { requireBrokerageAdmin: async () => ({ brokerageId: BRK, userType: "admin" }) },
+  "@/lib/auth/agent-work-oversight": { resolveAgentWorkListScope: realListScope, agentWorkInListScope: realInListScope },
   "@/lib/platform/acting-context": {
     resolveWriteContext: async () => ({ ok: true, userId: UID, agentId: AG, brokerageId: BRK, userType: "broker", isImpersonating: false, impersonatorUserId: null, actorUserId: UID, db: MEM }),
     resolveActingContext: async () => ({ ok: true, userId: UID, agentId: AG, brokerageId: BRK, actorUserId: UID, db: MEM }),
@@ -293,7 +307,7 @@ const CASES: Case[] = [
     seed: () => ({ property_alerts: [{ id: AL, contact_id: C, brokerage_id: BRK, agent_user_id: UID }], users: [{ id: UID, brokerage_id: BRK }] }),
     failOpts: { missingColumns: { property_alerts: ["paused_by"] } }, action: "buyer.property_alert.pause", subject: ["property_alert", AL], risk: "LOW_RISK_WRITE", ran: writesTo("property_alerts") },
   { file: `${A}acquisition-plan.ts`, fn: "proposeAcquisitionPlan", args: () => [{ territoryId: T, budgetUsd: 250 }],
-    seed: () => ({ lead_scraping_markets: [{ id: T, brokerage_id: BRK, name: "North", city: "Pace", state: "FL", enabled_sources: [], zip_codes: [] }], raw_scraped_leads: [], batchdata_incremental_search_state: [], acquisition_plans: [] }),
+    seed: () => ({ users: [{ id: UID, brokerage_id: BRK, user_type: "admin" }], lead_scraping_markets: [{ id: T, brokerage_id: BRK, name: "North", city: "Pace", state: "FL", enabled_sources: [], zip_codes: [] }], raw_scraped_leads: [], batchdata_incremental_search_state: [], acquisition_plans: [] }),
     failOpts: { refuse: { acquisition_plans: "denied (simulated)" } }, action: "acquisition.plan.propose", subject: ["lead_scraping_market", T], risk: "LOW_RISK_WRITE", ran: writesTo("acquisition_plans") },
   { file: `${A}investor-buybox-preview.ts`, fn: "getInvestorBuyboxPreviewForListing", args: () => [{ listingId: L }],
     seed: () => ({ listings: [{ id: L, brokerage_id: BRK, address: "1 Main", city: "Pace", state: "FL", zip: "32571" }] }),
@@ -310,7 +324,8 @@ const CASES: Case[] = [
     seed: () => ({ users: [{ id: UID, brokerage_id: BRK }], photo_ordering_rules: [] }),
     failOpts: { refuse: { photo_ordering_rules: "denied (simulated)" } }, action: "listing.photo_ordering_rule.save", subject: ["agent", AG], risk: "LOW_RISK_WRITE", ran: insertsTo("photo_ordering_rules") },
   { file: `${A}seller-decision-governance.ts`, fn: "logNetSheetActivity", args: () => [{ listing_id: L, event_type: "generated" }],
-    seed: () => ({ users: [{ id: UID, user_type: "agent", brokerage_id: BRK }] }),
+    // Wave 159 (lane 159F1, R2A-12): the decision-log doors now ask WHOSE listing before the receipt — the caller's own listing is seeded.
+    seed: () => ({ users: [{ id: UID, user_type: "agent", brokerage_id: BRK }], agents: [{ id: AG, brokerage_id: BRK, user_id: UID, is_active: true }], listings: [{ id: L, brokerage_id: BRK, agent_id: AG }] }),
     failByDelegate: true, action: "seller.net_sheet.log_event", subject: ["listing", L], risk: "LOW_RISK_WRITE", ran: called("logNetSheetEvent") },
   { file: `${A}marketing-package-automation.ts`, fn: "recordMarketingServiceQuote", args: () => [{ serviceId: SV, quotedCost: 450 }],
     seed: () => ({ listing_marketing_services: [{ id: SV, brokerage_id: BRK, completed_at: null }] }),

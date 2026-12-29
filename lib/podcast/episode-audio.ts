@@ -1,7 +1,7 @@
 // lib/podcast/episode-audio.ts
 //
 // ASSEMBLE, LEVEL AND MEASURE A PODCAST EPISODE'S AUDIO (wave 143, lane 143F). The pure judge is episode-audio-spec.ts; this is the
-// ffmpeg half (ffmpeg-static — the same binary lib/remotion/music-mixer.ts and lib/video/tv-spot-measure.ts run).
+// ffmpeg half (ffmpeg-static — the same binary lib/remotion/music-mixer.ts loads and runs).
 //
 // WHY IT EXISTS: the manual studio path (app/actions/podcast-generation.ts generatePodcastAudio) synthesised one MP3 per script
 // segment and published the FIRST one as the whole episode. assemblePodcastEpisode joins every segment into ONE file, levels it to the
@@ -13,15 +13,18 @@
 //
 // Never throws: a failed pass returns ok:false with the reason and the inputs untouched.
 //
-// The METER (duration / codec / EBU R128 loudness and true peak of a file) is lib/podcast/episode-audio-measure.ts:1 — extracted so this pass
-// imports it. No behaviour changed.
+// The METER (duration / codec / EBU R128 loudness and true peak of a file) is lib/remotion/music-mixer.ts:415 (measurePodcastAudio) — extracted
+// so this pass imports it. No behaviour changed.
+// TOMBSTONE (wave 159, lane 159P): lib/podcast/episode-audio-measure.ts was deleted. It and lib/video/tv-spot-measure.ts were the same
+// meter written twice, each with its own copy of music-mixer.ts's ffmpeg-static loader; both merged onto lib/remotion/music-mixer.ts:356,
+// which now also holds ffmpegAvailable, runFfmpeg and measurePodcastAudio.
 
 import "server-only"
 import { promises as fs } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PODCAST_AUDIO_SPEC, evaluatePodcastAudio, podcastTrimGainDb, probeMp3, type PodcastAudioEvaluation, type PodcastAudioFacts } from "./episode-audio-spec"
-import { ffmpegAvailable, measurePodcastAudio, runFfmpeg as run } from "./episode-audio-measure"
+import { ffmpegAvailable, measurePodcastAudio, runFfmpeg as run } from "@/lib/remotion/music-mixer"
 
 export type PodcastAssembleOutcome =
   | { ok: true; buffer: Buffer; facts: PodcastAudioFacts; evaluation: PodcastAudioEvaluation; trimDb: number | null; segments: number }

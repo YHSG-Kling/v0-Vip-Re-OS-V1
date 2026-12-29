@@ -154,6 +154,7 @@ async function main() {
 
     const r: any = await searchPropertiesCore({
       contactId,
+      brokerageId, // required since wave 159 (lane 159A0b): the contact read is pinned to the caller's tenant
       naturalLanguageQuery: `3 bedroom 2 bath single family home under 500k in ${city}`,
       options: { limit: 25, minScore: 0, logSignals: false },
     })

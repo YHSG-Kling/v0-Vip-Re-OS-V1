@@ -2,7 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { checkBrandCompliance } from "@/lib/kernel/brand-compliance"
-import { requireCallerTenant } from "@/lib/auth/require-caller"
+import { requireCallerTenant, requireStaffCallerTenant } from "@/lib/auth/require-caller"
 
 /** WAVE 155 (lane 155R12): ONE action-ledger receipt per user-initiated write, through the one helper (lib/kernel/action-ledger.ts
  *  ledgerSessionAction) with NO key — recording only, so a second save runs again and leaves a second receipt. Tenant and actor are
@@ -92,7 +92,7 @@ export async function uploadListingMedia(params: {
   if (!user) return { data: null, error: "Not authenticated" }
   // TENANT FROM THE SESSION (lane 91D2, CLAUDE.md §4): the body brokerageId reached
   // a service-client write further down; it is now asserted, and re-keyed.
-  const tenant = await requireCallerTenant(params.brokerageId)
+  const tenant = await requireStaffCallerTenant(params.brokerageId)
   if (!tenant.ok) return { data: null, error: tenant.error }
   params = { ...params, brokerageId: tenant.brokerageId }
 
@@ -205,6 +205,7 @@ export async function uploadListingMedia(params: {
 }
 
 export async function approveListingMedia(mediaId: string) {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return { success: false, error: "Not authenticated" }
@@ -293,7 +294,7 @@ export async function setPrimaryMedia(mediaId: string, listingId: string) {
 export async function runComplianceCheck(mediaId: string, brokerageId: string): Promise<{ passed: boolean; violations: string[] }> {
   // TENANT FROM THE SESSION (wave 155, lane 155R5 — CLAUDE.md §4): the argument brokerageId reached a service-client
   // check-and-stamp for ANY tenant from a public endpoint. Asserted and re-keyed, exactly as uploadListingMedia above does.
-  const tenant = await requireCallerTenant(brokerageId)
+  const tenant = await requireStaffCallerTenant(brokerageId)
   if (!tenant.ok) return { passed: false, violations: [tenant.error] }
   const result = await checkBrandCompliance({
     contentType: "listing_media",
@@ -403,32 +404,20 @@ export async function getSocialAccounts(brokerageId: string) {
 // platform→platforms:[platform], postType→contentType; scheduledFor
 // defaults to now since the survivor requires it).
 //
-// approveSocialPost/deleteSocialPost below are UNTOUCHED — social-publishing.ts
-// has its own approve/delete pair for ITS callers; the listing-media panel
-// still uses these ones and they were not part of this duplicate (only the
-// create verb was examined for wave 56 Task C).
-
-export async function approveSocialPost(postId: string) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { success: false, error: "Not authenticated" }
-  // WAVE 155 (lane 155R12): no tenant gate stood here (a public endpoint); the sibling upload's exact gate, session tenant only.
-  const tenant = await requireCallerTenant()
-  if (!tenant.ok) return { success: false, error: tenant.error }
-
-  return withReceipt({ brokerageId: tenant.brokerageId, userId: tenant.userId, action: "listing.social_post.approve", subject: { type: "social_post", id: postId }, riskClass: "LOW_RISK_WRITE" }, async () => {
-  const { error } = await supabase
-    .from("social_posts")
-    .update({
-      approval_status: "approved",
-      approved_by:     user.id,
-      approved_at:     new Date().toISOString(),
-    })
-    .eq("id", postId)
-
-  return error ? { success: false, error: error.message } : { success: true }
-  }, (error) => ({ success: false as const, error }))
-}
+// deleteSocialPost below is UNTOUCHED — the listing-media panel still uses it
+// and it was not part of this duplicate (only the create verb was examined for
+// wave 56 Task C).
+//
+// TOMBSTONE — approveSocialPost RETIRED (wave 159 round QZ, integration after lane
+// YN; OI-P7-3 "one approver list at every door"). Survivor:
+// app/actions/social-media-automation.ts:415 approveSocialPost. This twin asked only
+// for a seat in the caller's brokerage, so any seat could approve any agent's post
+// from a listing's media panel; it re-approved a decided post and wrote by id alone.
+// The survivor asks the authority hierarchy (requirePublishApprover), refuses a
+// machine, holds the write to a pending post and counts it, schedules a draft so it
+// publishes, tells the author, and ledgers the decision. Nothing here was missing
+// from it. Its one caller (app/dashboard/listings/[id]/media/components/social-panel.tsx)
+// now imports the survivor.
 
 export async function deleteSocialPost(postId: string) {
   const supabase = await createClient()

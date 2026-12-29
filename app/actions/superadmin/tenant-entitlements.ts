@@ -11,8 +11,7 @@
 // superadmin-gated + audited to superadmin_audit_log. No parallel tables.
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { requireSuperadmin } from "@/lib/auth/platform-guard"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requireSuperadmin, requirePlatformCapability, requireTenantSupportGrant, requirePlatformStepUp } from "@/lib/auth/platform-guard"
 import { normalizeOverrideType } from "@/lib/kernel/override-vocab"
 import { parseSeatOverride, seatLimitForTier, effectiveSeatLimit } from "@/lib/kernel/tier-role-matrix"
 import { resolveSeatUsage, resolveCatalogSeatLimits } from "@/lib/kernel/seat-usage"
@@ -86,10 +85,15 @@ export interface TenantEntitlements {
   seats: TenantSeatInfo
 }
 
-export async function getTenantEntitlementsAction(brokerageId: string): Promise<{ ok: true; data: TenantEntitlements } | { ok: false; error: string }> {
+// WAVE 159 QZ (lane QP, QZ06): every door in this file that the support view's panels call runs under that view's recorded
+// grant (lib/auth/platform-guard.ts:requireTenantSupportGrant): no grant, nothing read or changed; one tenant_access.view row
+// naming the case per call, written first; every write also needs step-up.
+export async function getTenantEntitlementsAction(brokerageId: string, grantId: string): Promise<{ ok: true; data: TenantEntitlements } | { ok: false; error: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
   if (!brokerageId) return { ok: false, error: "Brokerage required" }
+  const access = await requireTenantSupportGrant(auth, { brokerageId, grantId, door: "entitlements.read" })
+  if (!access.ok) return { ok: false, error: access.error }
   const svc = createServiceClient()
 
   const { data: brk } = await svc.from("brokerages").select("plan_tier, billing_metadata").eq("id", brokerageId).maybeSingle()
@@ -193,10 +197,21 @@ export async function setTenantFeatureOverrideAction(params: {
   action: "grant_trial" | "disable" | "clear"
   trialDays?: number
   reason?: string
+  /** The support view's recorded grant. TWO doors share this one write: the support view (which always sends its grant, and
+   *  is refused without a live one) and the rollout cohort board (app/dashboard/superadmin/rollout/cohort-drill.tsx), which
+   *  flips one flag across a cohort and has no customer case — it omits the field. Both need step-up. */
+  grantId?: string | null
 }): Promise<{ ok: boolean; error?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
   if (!params.brokerageId || !params.featureKey) return { ok: false, error: "Brokerage + feature required" }
+  if (params.grantId !== undefined) {
+    const access = await requireTenantSupportGrant(auth, { brokerageId: params.brokerageId, grantId: params.grantId, door: "entitlements.feature_override", write: true })
+    if (!access.ok) return { ok: false, error: access.error }
+  } else {
+    const stepUp = await requirePlatformStepUp()
+    if (!stepUp.ok) return { ok: false, error: stepUp.error }
+  }
   const svc = createServiceClient()
 
   // Replace any existing BROKERAGE-scoped override for this feature (never touches user/team scope).
@@ -231,10 +246,13 @@ export async function grantTenantQuotaAction(params: {
   extraTokens: number
   days?: number
   reason: string
+  grantId: string
 }): Promise<{ ok: boolean; error?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
   if (!params.brokerageId) return { ok: false, error: "Brokerage required" }
+  const access = await requireTenantSupportGrant(auth, { brokerageId: params.brokerageId, grantId: params.grantId, door: "entitlements.quota_grant", write: true })
+  if (!access.ok) return { ok: false, error: access.error }
   if (!Number.isFinite(params.extraTokens) || params.extraTokens <= 0) return { ok: false, error: "extraTokens must be a positive number" }
   if (!params.reason?.trim()) return { ok: false, error: "A reason is required (audited)" }
   const svc = createServiceClient()
@@ -253,16 +271,22 @@ export async function grantTenantQuotaAction(params: {
 }
 
 /** Revoke a previously-granted quota override (stops counting immediately). */
-export async function revokeTenantQuotaAction(overrideId: string): Promise<{ ok: boolean; error?: string }> {
+export async function revokeTenantQuotaAction(overrideId: string, scope: { brokerageId: string; grantId: string }): Promise<{ ok: boolean; error?: string }> {
   const auth = await requireSuperadmin()
   if (!auth.ok) return auth
+  const access = await requireTenantSupportGrant(auth, { brokerageId: scope?.brokerageId, grantId: scope?.grantId, door: "entitlements.quota_revoke", write: true })
+  if (!access.ok) return { ok: false, error: access.error }
   const svc = createServiceClient()
-  const { data: row } = await svc.from("ai_quota_overrides").select("brokerage_id").eq("id", overrideId).maybeSingle()
+  // The override must be THIS brokerage's: the grant opens one customer, never a row of another.
+  const { data: row, error: readErr } = await svc.from("ai_quota_overrides").select("brokerage_id").eq("id", overrideId).eq("brokerage_id", access.brokerageId).maybeSingle()
+  if (readErr) return { ok: false, error: "The override could not be read. Nothing was changed." }
   if (!row) return { ok: false, error: "Override not found" }
   // status CHECK: pending|approved|denied|expired — 'expired' drops it from fair-use's
   // approved-sum immediately; also stamp effective_until so any legacy reader stops counting it.
-  const { error } = await svc.from("ai_quota_overrides").update({ status: "expired", effective_until: new Date().toISOString() }).eq("id", overrideId)
+  const { data: revoked, error } = await svc.from("ai_quota_overrides").update({ status: "expired", effective_until: new Date().toISOString() })
+    .eq("id", overrideId).eq("brokerage_id", access.brokerageId).select("id")
   if (error) return { ok: false, error: error.message }
+  if (!revoked || (revoked as unknown[]).length === 0) return { ok: false, error: "The override was not changed (it no longer matches this brokerage)." }
   await audit(auth.userId, auth.email, "entitlement.quota.revoke", (row as any).brokerage_id, { override_id: overrideId })
   revalidatePath(`/dashboard/superadmin/brokerages/${(row as any).brokerage_id}`)
   return { ok: true }
@@ -284,10 +308,12 @@ async function staffEmail(svc: ReturnType<typeof createServiceClient>, userId: s
 
 export interface TenantAutonomyState { halted: boolean; reason: string | null; haltedAt: string | null }
 
-export async function getTenantAutonomyStateAction(brokerageId: string): Promise<{ ok: true; data: TenantAutonomyState } | { ok: false; error: string }> {
+export async function getTenantAutonomyStateAction(brokerageId: string, grantId: string): Promise<{ ok: true; data: TenantAutonomyState } | { ok: false; error: string }> {
   const gate = await requirePlatformCapability("tenants")
   if (!gate.ok) return { ok: false, error: gate.error ?? "Forbidden" }
   if (!brokerageId) return { ok: false, error: "Brokerage required" }
+  const access = await requireTenantSupportGrant(gate, { brokerageId, grantId, door: "autonomy.read" })
+  if (!access.ok) return { ok: false, error: access.error }
   __clearAutonomyCache() // staff console reads must be live, never the 20s gate cache
   const halt = await loadTenantAutonomyHalt(brokerageId, createServiceClient())
   return { ok: true, data: { halted: halt.halted, reason: halt.reason, haltedAt: halt.haltedAt } }
@@ -309,10 +335,13 @@ export async function setTenantAutonomyHaltAction(params: {
   brokerageId: string
   halt: boolean
   reason: string
+  grantId: string
 }): Promise<{ ok: boolean; error?: string }> {
   const gate = await requirePlatformCapability("tenants", { requireWrite: true })
   if (!gate.ok || !gate.userId) return { ok: false, error: gate.error ?? "Forbidden" }
   if (!params.brokerageId) return { ok: false, error: "Brokerage required" }
+  const access = await requireTenantSupportGrant(gate, { brokerageId: params.brokerageId, grantId: params.grantId, door: "autonomy.halt", write: true })
+  if (!access.ok) return { ok: false, error: access.error }
   const reason = params.reason?.trim()
   if (!reason) return { ok: false, error: "A reason is required (audited + shown to the tenant)" }
   const svc = createServiceClient()
@@ -364,10 +393,13 @@ export async function setTenantSeatOverrideAction(params: {
   brokerageId: string
   seatOverride: number | null
   reason: string
+  grantId: string
 }): Promise<{ ok: boolean; error?: string }> {
   const gate = await requirePlatformCapability("tenants", { requireWrite: true })
   if (!gate.ok || !gate.userId) return { ok: false, error: gate.error ?? "Forbidden" }
   if (!params.brokerageId) return { ok: false, error: "Brokerage required" }
+  const access = await requireTenantSupportGrant(gate, { brokerageId: params.brokerageId, grantId: params.grantId, door: "entitlements.seat_override", write: true })
+  if (!access.ok) return { ok: false, error: access.error }
   if (params.seatOverride !== null && (!Number.isInteger(params.seatOverride) || params.seatOverride < 0)) {
     return { ok: false, error: "Seat override must be a whole number ≥ 0, or null to restore the tier default" }
   }

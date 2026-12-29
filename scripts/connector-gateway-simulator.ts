@@ -122,6 +122,9 @@ for (const [name, fn, check] of checks) {
   const deps = (o: { rcFailing?: boolean; rcAnswer?: "value" | "no_record" | "error"; overBudget?: boolean; cacheHit?: boolean } = {}) => ({
     providerHealth: async (k: string) => ({ state: o.rcFailing && k === "rentcast" ? "failing" : "healthy", routeAround: !!o.rcFailing && k === "rentcast", reason: "proof" }),
     eligibility: async () => ({ eligible: true, overBudget: !!o.overBudget }),
+    // Wave 157 (157K, D04): the platform BatchData account is a dormant survivor, so production skips it with its license reason
+    // (scripts/wave157-k-guard.ts §C proves that). These checks prove the routing MECHANICS for the day the owner licenses it.
+    activation: { rentcast: { state: "active" }, batchdata: { state: "active" } },
     rentcast: async () => {
       calls.push("rentcast")
       const a = o.rcAnswer ?? "value"

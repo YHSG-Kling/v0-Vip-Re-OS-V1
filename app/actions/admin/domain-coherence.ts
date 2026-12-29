@@ -48,7 +48,7 @@
 // caller's composition of actions 2 and 4, not a capability, and any reader can
 // await both. No action is dropped and no argument is lost.
 
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import {
   enumerateDomainRoutes,
   classifyRouteOwnership,

@@ -6,9 +6,16 @@ import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { DollarSign, TrendingUp, Clock, CheckCircle, XCircle, ExternalLink } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
+import { lenderApplicationStage, type LenderApplicationStage } from "@/lib/intelligence/user-type-briefs/types"
 
 interface LenderPipelinePanelProps {
   lenderId: string
+  /**
+   * This lender's applications as the dashboard already read them (app/lender/dashboard/page.tsx, the same select as the
+   * read below, its error read there). Given, the panel draws THESE rows — the rows Today's focus was drawn from — instead
+   * of a second read of the same table (wave 159 round QZ, lane TG: one reader per screen).
+   */
+  applications?: readonly any[]
 }
 
 // WHOSE LOAN IS IT. app/actions/partner-orders.ts:44-51 records contact_id,
@@ -34,14 +41,27 @@ interface PipelineApplication {
   createdAt: string | null
 }
 
-interface PipelineMetrics {
+// THE ONE stage of a lender application lives in lib/intelligence/user-type-briefs/types.ts lenderApplicationStage (moved
+// there by wave 159 round QZ lane TG, from this file): the lender dashboard — a server component — now asks it too, for
+// Today's focus, and a server component cannot call a function out of this "use client" module. Re-exported under its old
+// name so this panel's callers and guards keep it.
+export { lenderApplicationStage, type LenderApplicationStage }
+
+export interface PipelineMetrics {
   totalApplications: number
+  /** stage approved — approved, pre-approved or closed */
   approved: number
+  /** stage needs_review — the applications Today's focus asks the lender to review (types.ts withLenderApplicationFocus) */
   pending: number
+  /** stage in_progress — being worked (documents, processing, underwriting, pre-approval) */
+  inProgress: number
   denied: number
-  approvalRate: number
+  /** null when no application has been decided yet — 0% would say every decision was a denial. */
+  approvalRate: number | null
+  /** loan amount of the APPROVED stage only — printed as "Approved volume", never as the whole book */
   totalVolume: number
-  avgProcessingDays: number
+  /** null when no application has been approved yet — "0.0 days" would be a measurement of nothing. */
+  avgProcessingDays: number | null
   applications: PipelineApplication[]
   /** rows whose borrower could not be named — published beside the list, not hidden */
   unnamedBorrowers: number
@@ -51,20 +71,86 @@ const EMPTY_METRICS: PipelineMetrics = {
   totalApplications: 0,
   approved: 0,
   pending: 0,
+  inProgress: 0,
   denied: 0,
-  approvalRate: 0,
+  approvalRate: null,
   totalVolume: 0,
-  avgProcessingDays: 0,
+  avgProcessingDays: null,
   applications: [],
   unnamedBorrowers: 0,
 }
 
-export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
-  const [metrics, setMetrics] = useState<PipelineMetrics | null>(null)
+/** PURE — the pipeline figures from this lender's application rows (wave 159 QZ, lane R5: extracted from the panel's loader
+ *  so a guard can prove "no decision yet" reads as null, not 0%). An empty list is EMPTY_METRICS. */
+/** @proofSeam scripts/wave159-r5-s7-guard.ts drives this pure measure by name: approval rate and days-to-decision from decided applications only, "—" when none is decided. */
+export function lenderPipelineMetrics(applications: any[]): PipelineMetrics {
+  if (applications.length === 0) return EMPTY_METRICS
+  const totalApplications = applications.length
+  const stageOf = (a: any) => lenderApplicationStage(a.status)
+  const approved = applications.filter((a: any) => stageOf(a) === "approved").length
+  const pending = applications.filter((a: any) => stageOf(a) === "needs_review").length
+  const inProgress = applications.filter((a: any) => stageOf(a) === "in_progress").length
+  const denied = applications.filter((a: any) => stageOf(a) === "denied").length
+
+  const decisioned = approved + denied
+  const approvalRate = decisioned > 0 ? (approved / decisioned) * 100 : null
+
+  const totalVolume = applications
+    .filter((a: any) => stageOf(a) === "approved")
+    .reduce((sum: any, a: any) => sum + (a.loan_amount || 0), 0)
+
+  // Calculate avg processing time for approved loans
+  const processedLoans = applications.filter((a: any) => a.approved_at && a.created_at)
+  const avgProcessingDays = processedLoans.length > 0
+    ? processedLoans.reduce((sum: any, a: any) => {
+        const days = (new Date(a.approved_at).getTime() - new Date(a.created_at).getTime()) / (1000 * 60 * 60 * 24)
+        return sum + days
+      }, 0) / processedLoans.length
+    : null
+
+  // PostgREST returns a to-one embed as an object; a defensive array unwrap
+  // keeps this honest if the relationship is ever re-declared to-many.
+  const one = (v: any) => (Array.isArray(v) ? v[0] ?? null : v ?? null)
+  const rows: PipelineApplication[] = (applications as any[]).map((a: any) => {
+    const c = one(a.contact)
+    const t = one(a.transaction)
+    const name = [c?.first_name, c?.last_name].filter(Boolean).join(" ").trim()
+    return {
+      id: a.id,
+      status: a.status,
+      loanAmount: a.loan_amount ?? null,
+      borrower: name.length > 0 ? name : null,
+      deal: t?.property_address || t?.deal_name || null,
+      applicationUrl: a.application_url ?? null,
+      createdAt: a.created_at ?? null,
+    }
+  })
+
+  return {
+    totalApplications,
+    approved,
+    pending,
+    inProgress,
+    denied,
+    approvalRate,
+    totalVolume,
+    avgProcessingDays,
+    applications: rows,
+    unnamedBorrowers: rows.filter((r) => !r.borrower).length,
+  }
+}
+
+export function LenderPipelinePanel({ lenderId, applications: given }: LenderPipelinePanelProps) {
+  const [metrics, setMetrics] = useState<PipelineMetrics | null>(() => (given ? lenderPipelineMetrics([...given]) : null))
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!given)
 
   useEffect(() => {
+    if (given) {
+      setMetrics(lenderPipelineMetrics([...given]))
+      setLoading(false)
+      return
+    }
     async function loadMetrics() {
       const supabase = createClient()
 
@@ -99,61 +185,12 @@ export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
         return
       }
 
-      const totalApplications = applications.length
-      const approved = applications.filter((a: any) => a.status === "approved" || a.status === "funded").length
-      const pending = applications.filter((a: any) => ["pending", "processing", "underwriting"].includes(a.status)).length
-      const denied = applications.filter((a: any) => a.status === "denied").length
-      
-      const decisioned = approved + denied
-      const approvalRate = decisioned > 0 ? (approved / decisioned) * 100 : 0
-
-      const totalVolume = applications
-        .filter((a: any) => a.status === "approved" || a.status === "funded")
-        .reduce((sum: any, a: any) => sum + (a.loan_amount || 0), 0)
-
-      // Calculate avg processing time for approved loans
-      const processedLoans = applications.filter((a: any) => a.approved_at && a.created_at)
-      const avgProcessingDays = processedLoans.length > 0
-        ? processedLoans.reduce((sum: any, a: any) => {
-            const days = (new Date(a.approved_at).getTime() - new Date(a.created_at).getTime()) / (1000 * 60 * 60 * 24)
-            return sum + days
-          }, 0) / processedLoans.length
-        : 0
-
-      // PostgREST returns a to-one embed as an object; a defensive array unwrap
-      // keeps this honest if the relationship is ever re-declared to-many.
-      const one = (v: any) => (Array.isArray(v) ? v[0] ?? null : v ?? null)
-      const rows: PipelineApplication[] = (applications as any[]).map((a: any) => {
-        const c = one(a.contact)
-        const t = one(a.transaction)
-        const name = [c?.first_name, c?.last_name].filter(Boolean).join(" ").trim()
-        return {
-          id: a.id,
-          status: a.status,
-          loanAmount: a.loan_amount ?? null,
-          borrower: name.length > 0 ? name : null,
-          deal: t?.property_address || t?.deal_name || null,
-          applicationUrl: a.application_url ?? null,
-          createdAt: a.created_at ?? null,
-        }
-      })
-
-      setMetrics({
-        totalApplications,
-        approved,
-        pending,
-        denied,
-        approvalRate,
-        totalVolume,
-        avgProcessingDays,
-        applications: rows,
-        unnamedBorrowers: rows.filter((r) => !r.borrower).length,
-      })
+      setMetrics(lenderPipelineMetrics(applications as any[]))
       setLoading(false)
     }
 
     loadMetrics()
-  }, [lenderId])
+  }, [lenderId, given])
 
   if (loading) {
     return (
@@ -190,12 +227,36 @@ export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
   }
 
   if (!metrics) return null
+  return <LenderPipelineMetricsView metrics={metrics} />
+}
+
+/** PRESENTATIONAL — the measured states of the panel (no I/O), exported so a guard renders them without a browser. */
+/** @proofSeam scripts/wave159-r5-s7-guard.ts renders this view by name to hold the "—" and "No application has been approved or denied yet" empty state. */
+export function LenderPipelineMetricsView({ metrics }: { metrics: PipelineMetrics }) {
+
+  // No application at all: ONE line, not a card of zeros ("Approval Rate 0%", "$0", "0.0 days") that reads as a measured,
+  // failing book.
+  if (metrics.totalApplications === 0) {
+    return (
+      <Card>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-lg">Pipeline overview</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-sm text-muted-foreground">
+            No loan applications yet. When a buyer applies with you through a brokerage referral, the application and its
+            approval rate show here.
+          </p>
+        </CardContent>
+      </Card>
+    )
+  }
 
   const formatCurrency = (value: number) =>
     new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(value)
 
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader className="pb-2">
         <CardTitle className="text-lg">Pipeline Overview</CardTitle>
         <CardDescription>Loan application metrics</CardDescription>
@@ -205,24 +266,33 @@ export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-sm font-medium">Approval Rate</span>
-            <span className="text-sm font-bold">{metrics.approvalRate.toFixed(0)}%</span>
+            <span className="text-sm font-bold">{metrics.approvalRate === null ? "—" : `${metrics.approvalRate.toFixed(0)}%`}</span>
           </div>
-          <Progress value={metrics.approvalRate} className="h-2" />
+          {metrics.approvalRate === null ? (
+            <p className="text-xs text-muted-foreground">No application has been approved or denied yet.</p>
+          ) : (
+            <Progress value={metrics.approvalRate} className="h-2" />
+          )}
         </div>
 
-        {/* Status Breakdown */}
-        <div className="grid grid-cols-3 gap-2">
-          <div className="flex flex-col items-center rounded-lg bg-green-50 p-2 dark:bg-green-950/20">
-            <CheckCircle className="h-4 w-4 text-green-600" />
-            <span className="mt-1 text-lg font-bold text-green-700">{metrics.approved}</span>
-            <span className="text-xs text-green-600/70">Approved</span>
-          </div>
-          <div className="flex flex-col items-center rounded-lg bg-yellow-50 p-2 dark:bg-yellow-950/20">
+        {/* Status Breakdown — one tile per lenderApplicationStage, the stages Today's focus counts. */}
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="flex min-w-0 flex-col items-center rounded-lg bg-yellow-50 p-2 text-center dark:bg-yellow-950/20" data-stage="needs_review">
             <Clock className="h-4 w-4 text-yellow-700" />
             <span className="mt-1 text-lg font-bold text-yellow-700">{metrics.pending}</span>
-            <span className="text-xs text-yellow-600/70">Pending</span>
+            <span className="text-xs text-yellow-700">Needs review</span>
           </div>
-          <div className="flex flex-col items-center rounded-lg bg-red-50 p-2 dark:bg-red-950/20">
+          <div className="flex min-w-0 flex-col items-center rounded-lg bg-blue-50 p-2 text-center dark:bg-blue-950/20" data-stage="in_progress">
+            <TrendingUp className="h-4 w-4 text-blue-600" />
+            <span className="mt-1 text-lg font-bold text-blue-700">{metrics.inProgress}</span>
+            <span className="text-xs text-blue-700">In progress</span>
+          </div>
+          <div className="flex min-w-0 flex-col items-center rounded-lg bg-green-50 p-2 text-center dark:bg-green-950/20" data-stage="approved">
+            <CheckCircle className="h-4 w-4 text-green-600" />
+            <span className="mt-1 text-lg font-bold text-green-700">{metrics.approved}</span>
+            <span className="text-xs text-green-700">Approved</span>
+          </div>
+          <div className="flex min-w-0 flex-col items-center rounded-lg bg-red-50 p-2 text-center dark:bg-red-950/20" data-stage="denied">
             <XCircle className="h-4 w-4 text-red-600" />
             <span className="mt-1 text-lg font-bold text-red-600">{metrics.denied}</span>
             <span className="text-xs text-red-600/70">Denied</span>
@@ -234,7 +304,9 @@ export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
           <div className="flex items-center justify-between text-sm">
             <span className="flex items-center gap-2">
               <DollarSign className="h-4 w-4 text-muted-foreground" />
-              Total Volume
+              {/* "Total Volume" printed the approved loans' amount alone beside a list of every application — it read
+                  as the whole book. It is the approved stage's amount, and it says so. */}
+              Approved volume
             </span>
             <Badge variant="secondary">{formatCurrency(metrics.totalVolume)}</Badge>
           </div>
@@ -243,7 +315,7 @@ export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
               <TrendingUp className="h-4 w-4 text-muted-foreground" />
               Avg Processing
             </span>
-            <Badge variant="outline">{metrics.avgProcessingDays.toFixed(1)} days</Badge>
+            <Badge variant="outline">{metrics.avgProcessingDays === null ? "None approved yet" : `${metrics.avgProcessingDays.toFixed(1)} days`}</Badge>
           </div>
         </div>
 
@@ -261,14 +333,14 @@ export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
               )}
             </div>
             {metrics.applications.slice(0, 5).map((a) => (
-              <div key={a.id} className="flex items-start justify-between gap-3 text-sm">
-                <div className="min-w-0">
-                  <p className="truncate font-medium">
+              <div key={a.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 text-sm">
+                <div className="min-w-0 flex-1 basis-40">
+                  <p className="break-words font-medium">
                     {a.borrower ?? (
                       <span className="font-normal text-muted-foreground">Borrower not named on this application</span>
                     )}
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">
+                  <p className="break-words text-xs text-muted-foreground">
                     {a.deal ?? "No deal linked yet"}
                   </p>
                 </div>
@@ -279,15 +351,18 @@ export function LenderPipelinePanel({ lenderId }: LenderPipelinePanelProps) {
                   {a.loanAmount != null && (
                     <Badge variant="secondary" className="text-xs">{formatCurrency(a.loanAmount)}</Badge>
                   )}
+                  {/* A WORD, not a bare icon (wave 159 round QZ, lane TG): at 390 the external-link glyph was a small control
+                      nobody could read as "open the application". */}
                   {a.applicationUrl && (
                     <a
                       href={a.applicationUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-muted-foreground hover:text-primary"
-                      title="Open the application on your own site"
+                      className="inline-flex min-h-touch items-center gap-1 rounded-md px-2 text-xs font-medium text-primary underline-offset-2 hover:underline md:min-h-0 md:py-1"
+                      aria-label={`Open the application${a.borrower ? ` for ${a.borrower}` : ""} on your own site (opens a new tab)`}
                     >
-                      <ExternalLink className="h-3.5 w-3.5" />
+                      Open application
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     </a>
                   )}
                 </div>

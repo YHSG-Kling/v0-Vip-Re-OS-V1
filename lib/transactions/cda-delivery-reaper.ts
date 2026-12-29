@@ -168,13 +168,25 @@ export async function reapCdaDeadlines(
   const txnIds = Array.from(new Set(cdas.map((c) => c.transaction_id).filter((id): id is string => !!id)))
   if (txnIds.length === 0) return result
 
-  const [{ data: txns }, { data: escrows }] = await Promise.all([
-    svc.from("transactions").select("id, close_date, estimated_close_date, coordinator_id, property_address").eq("brokerage_id", brokerageId).in("id", txnIds),
+  const [{ data: txns, error: txnErr }, { data: escrows, error: escrowErr }] = await Promise.all([
+    svc.from("transactions").select("id, close_date, estimated_close_date, property_address").eq("brokerage_id", brokerageId).in("id", txnIds),
     svc.from("transaction_title_escrow").select("transaction_id, closing_scheduled_date").eq("brokerage_id", brokerageId).in("transaction_id", txnIds),
   ])
-  const txnById = new Map<string, { close_date: string | null; estimated_close_date: string | null; coordinator_id: string | null; property_address: string | null }>(
-    ((txns ?? []) as Array<{ id: string; close_date: string | null; estimated_close_date: string | null; coordinator_id: string | null; property_address: string | null }>).map((t) => [t.id, t]),
+  // The deadline is read off these two — a refused read is not "no closing date" (nothing swept, said; CLAUDE.md §3).
+  if (txnErr || escrowErr) { console.error(`[cda-deadline-reaper] the closing dates could not be read for ${brokerageId} (nothing swept): ${(txnErr ?? escrowErr)!.message}`); return result }
+  const txnById = new Map<string, { close_date: string | null; estimated_close_date: string | null; property_address: string | null }>(
+    ((txns ?? []) as Array<{ id: string; close_date: string | null; estimated_close_date: string | null; property_address: string | null }>).map((t) => [t.id, t]),
   )
+  // THE TC, AS A PERSON. The deal's coordinator is a transaction_coordinators row — transactions.coordinator_id and
+  // transaction_assignments both FK it — and this bell's recipient is a users.id (notifications.user_id FKs users). The column
+  // was added to the recipients as it stood, which is neither an agents.id nor a users.id, so the TC was never rung. Crossed
+  // once for every deal in the sweep through the ONE resolver (lib/auth/agent-work-oversight.ts resolveDealCoordinatorUserIds:
+  // tenant-pinned, ACTIVE rows only). FAIL CLOSED: a crossing that cannot be read rings no coordinator and says so — the
+  // CDA's agent is still rung, and the column is never substituted for the person.
+  const { resolveDealCoordinatorUserIds } = await import("@/lib/auth/agent-work-oversight")
+  const coordinators = await resolveDealCoordinatorUserIds(svc, brokerageId, txnIds)
+  if (!coordinators.ok) console.error(`[cda-deadline-reaper] the deals' coordinators could not be resolved for ${brokerageId} (no TC rung this sweep): ${coordinators.error}`)
+  const coordinatorUserIdsByTxn = coordinators.ok ? coordinators.userIdsByDeal : new Map<string, string[]>()
   const scheduledByTxn = new Map<string, string | null>(
     ((escrows ?? []) as Array<{ transaction_id: string; closing_scheduled_date: string | null }>).map((e) => [e.transaction_id, e.closing_scheduled_date]),
   )
@@ -203,14 +215,14 @@ export async function reapCdaDeadlines(
       .limit(1)
     if (prior && prior.length > 0) continue
 
-    // Recipients: the CDA's agent (agents.id → users.id, RESOLVED) and the TC.
+    // Recipients: the CDA's agent (agents.id → users.id, RESOLVED) and the deal's TC(s) (coordinator row → users.id, RESOLVED above).
     const recipients = new Set<string>()
     if (cda.agent_id) {
       const { resolveUserIdForAgentRecord } = await import("@/lib/kernel/agent-identity")
       const userId = await resolveUserIdForAgentRecord(svc, cda.agent_id)
       if (userId) recipients.add(userId)
     }
-    if (txn?.coordinator_id) recipients.add(txn.coordinator_id)
+    for (const tcUserId of (cda.transaction_id ? coordinatorUserIdsByTxn.get(cda.transaction_id) : undefined) ?? []) recipients.add(tcUserId)
     const where = txn?.property_address ? ` for ${txn.property_address}` : ""
     const dueLocal = deadline.dueAt ? new Date(deadline.dueAt).toLocaleString("en-US", { timeZone: tz.zone, dateStyle: "medium", timeStyle: "short" }) : "the scheduled closing"
     const body = verdict.state === "overdue"

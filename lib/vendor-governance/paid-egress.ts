@@ -25,6 +25,18 @@ import { checkVendorBudget, type VendorBudgetResult } from "./budget-gate"
 // NO TENANT = PLATFORM SPEND. A call with no brokerage cannot be measured against a tenant ceiling and cannot carry a tenant
 // receipt (agent_action_ledger.brokerage_id); it is booked `platformPaid` (m750) instead of vanishing from the ledger.
 // The budget's own fail-open contract (above) is unchanged: an unreadable ledger lets the call through, `degraded` set.
+//
+// ── WAVE 159 (round QZ, lane QD — EV-SPEND-01 / EV-SPEND-02): THE ATOMIC RESERVATION (`reserve: true`) ─────────────────────
+// A paid DATA purchase reserves before it calls and releases on refusal, on the receipt it already writes — no new table, no
+// second ledger. Inside the ledger run (the claim is already on file, status `proposed`, carrying detail.reserved_usd):
+//   1. read every OTHER reserving claim of this tenant still in flight (proposed, active in the last
+//      PAID_RESERVATION_POLICY.staleClaimMinutes) plus every caller-booked success settled in the last callerBookGraceMinutes (its
+//      spend may not be on vendor_usage_tracking yet) — the HELD amount;
+//   2. read the spend FAIL CLOSED (checkVendorBudget failClosed: no approved cap → no paid call; unreadable → refuse);
+//   3. refuse when spent + held + this estimate exceeds the cap. A refusal settles the claim `skipped` — that IS the release.
+// Why it is atomic without a lock: every reserving door INSERTS its claim before it READS the others, so of two concurrent doors
+// at least one sees the other's claim (whichever reads second) — two can never both pass when only one fits. Both may refuse
+// when only one fits (the conservative side); the next run passes. A claim that cannot be read refuses (fail closed).
 
 export interface PaidEgressDoor {
   /** The VERIFIED tenant (session / the row being worked). null = platform-paid spend (no ceiling, no tenant receipt). */
@@ -51,7 +63,68 @@ export interface PaidEgressDoor {
   /** The verdict of a checkVendorBudget the door ALREADY asked for this call (its own inline gate, pinned by its own guard) —
    *  used instead of asking the same ledger twice. Never a fabricated verdict: pass the real result or omit it. */
   preflight?: VendorBudgetResult
+  /**
+   * Wave 159 (lane QD): RESERVE before the call (see the header) — the claim carries the estimate, the budget is read FAIL CLOSED
+   * with every other in-flight reservation of the tenant held against it, and a refusal releases it. Supersedes `preflight`.
+   */
+  reserve?: boolean
   metadata?: Record<string, unknown>
+}
+
+/** Wave 159 (lane QD): how long an in-flight reservation holds budget, and the window a caller-booked success is still held. */
+const PAID_RESERVATION_POLICY = Object.freeze({ staleClaimMinutes: 15, callerBookGraceMinutes: 5 })
+
+/** A reserving door's verdict: the fail-closed budget plus what other in-flight purchases hold. */
+type ReservedBudgetResult = VendorBudgetResult & { heldUsd: number; heldClaims: number }
+
+/**
+ * Wave 159 (lane QD): the reservation read + the fail-closed spend read, for ONE claimed purchase (`ownKey` excludes its own claim).
+ * Module-private: runPaidEgress is its one caller, and the lane's proof drives it through runPaidEgress (wave 159 QZ integration —
+ * un-exported so the orphan-export ratchet holds; nothing outside this file names it).
+ */
+async function reservePaidEgressBudget(brokerageId: string, estimatedCostUsd: number, ownKey: string | null, now: Date = new Date()): Promise<ReservedBudgetResult> {
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString()
+  const refused = (refusal: string): ReservedBudgetResult => ({ allowed: false, spent: 0, budget: 0, percent: 0, softWarning: false, planTier: "unknown", degraded: true, refusal, heldUsd: 0, heldClaims: 0 })
+  let held = 0, heldClaims = 0
+  try {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    // Read through the untyped door (a JSON-path filter on `detail`); the rows are narrowed below.
+    const svc = createServiceClient() as unknown as { from: (table: string) => any }
+    // EVERY CLAIM THAT CAN STILL HOLD BUDGET, PAGED (wave 159 round QZ, fix lane FP1 — independent review B). This read took every
+    // reservation of the month in one unordered request, and PostgREST answers at most its max-rows: past 1,000 settled claims a
+    // purchase in flight right now was not seen, and the cap let a second purchase through. Only a claim touched inside the
+    // longest hold window can hold anything (in flight: proposed and active within staleClaimMinutes; unbooked: settled within
+    // callerBookGraceMinutes), so the read asks for those — and pages to the end (readRosterPages), refusing on any refused page.
+    const windowStart = new Date(now.getTime() - Math.max(PAID_RESERVATION_POLICY.staleClaimMinutes, PAID_RESERVATION_POLICY.callerBookGraceMinutes) * 60_000).toISOString()
+    const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+    const claims = await readRosterPages<{ idempotency_key: string | null; status: string; detail: Record<string, unknown> | null; created_at: string | null; updated_at: string | null; settled_at: string | null }>((from, to) =>
+      svc.from("agent_action_ledger")
+        .select("id, idempotency_key, status, detail, created_at, updated_at, settled_at")
+        .eq("brokerage_id", brokerageId)
+        .in("status", ["proposed", "executed"])
+        .not("detail->>reserved_usd", "is", null)
+        .gte("created_at", monthStart)
+        .or(`created_at.gte.${windowStart},updated_at.gte.${windowStart},settled_at.gte.${windowStart}`)
+        .order("id", { ascending: true })
+        .range(from, to))
+    if (!claims.ok) return refused(`the purchases already in flight could not be read (${claims.error}) — no paid call is made`)
+    const at = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? Date.parse(v) : null)
+    for (const r of claims.rows as Array<{ idempotency_key: string | null; status: string; detail: Record<string, unknown> | null; created_at: string | null; updated_at: string | null; settled_at: string | null }>) {
+      if (ownKey && r.idempotency_key === ownKey) continue
+      const usd = Number(r.detail?.reserved_usd)
+      if (!(usd > 0)) continue
+      const active = Math.max(at(r.updated_at) ?? 0, at(r.created_at) ?? 0)
+      const inFlight = r.status === "proposed" && now.getTime() - active <= PAID_RESERVATION_POLICY.staleClaimMinutes * 60_000
+      const settled = at(r.settled_at)
+      const unbooked = r.status === "executed" && r.detail?.book === "caller" && settled !== null && now.getTime() - settled <= PAID_RESERVATION_POLICY.callerBookGraceMinutes * 60_000
+      if (inFlight || unbooked) { held += usd; heldClaims++ }
+    }
+  } catch (e) {
+    return refused(`the purchases already in flight could not be read (${e instanceof Error ? e.message : String(e)}) — no paid call is made`)
+  }
+  held = Math.round(held * 10_000) / 10_000
+  const budget = await checkVendorBudget({ brokerageId, addCost: Math.round((estimatedCostUsd + held) * 10_000) / 10_000, failClosed: true })
+  return { ...budget, heldUsd: held, heldClaims, ...(!budget.allowed && !budget.refusal && held > 0 ? { refusal: `this purchase ($${estimatedCostUsd}) and ${heldClaims} already in flight ($${held}) would pass this month's cap ($${budget.spent} spent of $${budget.budget}) — no paid call is made` } : {}) }
 }
 
 export interface PaidEgressJudgement {
@@ -123,10 +196,12 @@ export async function runPaidEgress<T>(
       subject: door.subject ?? { type: door.vendor, id: null },
       idempotencyKey: key, reasonCode: door.reasonCode ?? null,
       systemSource: door.systemSource ?? door.usageType, channel: null,
-      detail: { vendor: door.vendor, usage_type: door.usageType, estimated_cost_usd: door.estimatedCostUsd, ...(door.metadata ?? {}) },
+      detail: { vendor: door.vendor, usage_type: door.usageType, estimated_cost_usd: door.estimatedCostUsd, ...(door.metadata ?? {}), ...(door.reserve ? { reserved_usd: door.estimatedCostUsd, book: door.book ?? "vendor" } : {}) },
     },
     async (): Promise<Out> => {
-      const budget = door.preflight ?? await checkVendorBudget({ brokerageId, addCost: door.estimatedCostUsd })
+      const budget = door.reserve
+        ? await reservePaidEgressBudget(brokerageId, door.estimatedCostUsd, key)
+        : door.preflight ?? await checkVendorBudget({ brokerageId, addCost: door.estimatedCostUsd })
       if (!budget.allowed) return { kind: "refused", budget }
       const result = await call()
       const j = judge(result)
@@ -135,7 +210,7 @@ export async function runPaidEgress<T>(
     },
     {
       settle: (o) => o.kind === "refused"
-        ? { status: "skipped", outcome: "budget_refused", provider: door.vendor, costUsd: 0, error: `over the plan-tier vendor ceiling ($${o.budget.spent} of $${o.budget.budget})` }
+        ? { status: "skipped", outcome: "budget_refused", provider: door.vendor, costUsd: 0, error: o.budget.refusal ?? `over the plan-tier vendor ceiling ($${o.budget.spent} of $${o.budget.budget})` }
         : o.kind === "ran" && o.j.ok
           ? { status: "executed", outcome: "succeeded", provider: door.vendor, providerRef: o.j.providerRef ?? null, costUsd: o.cost }
           : { status: "failed", outcome: "provider_failed", provider: door.vendor, costUsd: 0, error: o.kind === "ran" ? (o.j.error ?? "provider call failed") : null },
@@ -143,7 +218,7 @@ export async function runPaidEgress<T>(
     },
   )
   if (out.kind === "refused") {
-    return { ran: false, reason: "budget_refused", detail: `vendor budget exceeded — ${door.vendor} ${door.usageType} paused ($${out.budget.spent}/$${out.budget.budget})`, budget: out.budget }
+    return { ran: false, reason: "budget_refused", detail: out.budget.refusal ? `${door.vendor} ${door.usageType} held — ${out.budget.refusal}` : `vendor budget exceeded — ${door.vendor} ${door.usageType} paused ($${out.budget.spent}/$${out.budget.budget})`, budget: out.budget }
   }
   if (out.kind === "replay") {
     return { ran: false, reason: "replay", detail: `${door.action} already succeeded under ${key}`, providerRef: out.claim.entry?.provider_ref ?? null }

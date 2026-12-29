@@ -228,10 +228,13 @@ export async function runFireDrills(
     // Asset Manager's bench: the best inspector we actually have (only for inspection fires).
     let inspectorCandidate: string | null = null
     if (threats.some((t) => t.kind === "inspection")) {
-      const { data: vend } = await supabase.from("vendors").select("name")
+      // TOMBSTONE: ordered by vendors.rating in SQL; survivor withReviewRatings (lib/kernel/vendor-rating-governance.ts).
+      const { data: vends } = await supabase.from("vendors").select("id, name")
         .eq("brokerage_id", brokerageId).eq("category", VENDOR_CATEGORY_INSPECTOR)
-        .order("rating", { ascending: false, nullsFirst: false }).limit(1).maybeSingle()
-      inspectorCandidate = (vend as { name: string } | null)?.name ?? null
+        .order("name").limit(1000)
+      const { withReviewRatings, byReviewRating } = await import("@/lib/kernel/vendor-rating-governance")
+      const rated = await withReviewRatings(supabase, brokerageId, (vends ?? []) as Array<{ id: string; name: string }>)
+      inspectorCandidate = rated.sort(byReviewRating)[0]?.name ?? null
     }
     const loanOfficer = (lender as any)?.loan_officer_name ?? (lender as any)?.lender_name ?? null
 

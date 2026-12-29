@@ -364,6 +364,22 @@ export function isListingPubliclyVisible(row: { status?: string | null; deleted_
   return !row.deleted_at && (PUBLICLY_VISIBLE_LISTING_STATUSES as readonly string[]).includes(String(row.status))
 }
 
+/**
+ * PURE. WHY A PUBLIC SHOWING REQUEST IS REFUSED, or null when the home takes one (wave 159 round QZ, lane YI — owner ruling
+ * 2026-12-26: the server matches the pages). A home takes a showing request from the public listing page or an outside agent
+ * only while it is OFFERED — `active` or `coming_soon`. Under contract (`pending`) or `sold`, the page shows no showing
+ * button, so the door refuses too, in plain words pointing to the question form on the same page (the inquiry door, which
+ * still answers). Every other status is not public at all — the doors never find such a row ("Listing not found": naming
+ * it would tell a stranger a hidden listing exists) — and reads the generic refusal here if one ever arrives.
+ * The agent's own scheduling (the dashboard showings desk) does not ask this: the ruling binds the two public doors.
+ */
+export function publicShowingRefusal(status: string | null | undefined): string | null {
+  if (status === "active" || status === "coming_soon") return null
+  if (status === "pending") return "This home is under contract, so it is not open for showings. Use the question form on its page to ask about it or about a backup offer."
+  if (status === "sold") return "This home has sold, so it is not open for showings. Use the question form on its page to ask about homes like it."
+  return "This home is not open for showing requests."
+}
+
 /** PURE. Every lifecycle_stage this module maps at all, gated or not — so a guard can enumerate the
  *  map without reaching into module internals or re-typing it (a re-typed list is a second
  *  vocabulary, §6). */

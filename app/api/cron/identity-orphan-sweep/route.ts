@@ -29,6 +29,9 @@ import { reconcileOrphanedIdentities } from "@/lib/identity/orphan-reconciliatio
  * HONEST REPORTING. reconcileOrphanedIdentities destructures { data, error }
  * and separates a REFUSAL from a clean "found nothing" — a refused RPC call
  * is recorded as a cron failure, never silently swallowed into reconciled: 0.
+ *
+ * WAVE 159 (lane 159E1): the same daily data_steward run applies the tracking-identifier retention rule
+ * (lib/privacy/visitor-data-erasure.ts sweepTrackingIdentifierRetention) after the reconcile — one more stage, no new route.
  */
 export async function GET(req: NextRequest) {
   const unauth = verifyCronAuth(req)
@@ -46,7 +49,8 @@ export async function GET(req: NextRequest) {
   await recordCronStartAction({ context_id: contextId }).catch(() => {})
 
   try {
-    const result = await reconcileOrphanedIdentities(createServiceClient())
+    const svc = createServiceClient()
+    const result = await reconcileOrphanedIdentities(svc)
 
     if (result.outcome === "refused") {
       await recordCronFailureAction({
@@ -57,16 +61,34 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: false, outcome: result.outcome, error: result.error }, { status: 500 })
     }
 
+    // WAVE 159 (lane 159E1) — THE TRACKING-IDENTIFIER RETENTION RULE, APPLIED BY CODE (data_steward: privacy data / retention).
+    // Raw IP addresses, browser strings and fingerprints on tracking rows are cleared once older than the window the website's
+    // retention notice states (rows since the rule's effective day; older rows are counted for the owner, never touched). A
+    // refused statement is a cron FAILURE, reported — never "nothing to clear".
+    const { sweepTrackingIdentifierRetention } = await import("@/lib/privacy/visitor-data-erasure")
+    const retention = await sweepTrackingIdentifierRetention(svc)
+    if (!retention.ok) {
+      await recordCronFailureAction({
+        context_id: contextId,
+        error: new Error(`tracking identifier retention refused: ${retention.error}`),
+        stage: "tracking-retention",
+      }).catch(() => {})
+      return NextResponse.json({ ok: false, outcome: result.outcome, reconciled: result.reconciled, retention }, { status: 500 })
+    }
+
     await recordCronSuccessAction({
       context_id: contextId,
-      metadata: { outcome: result.outcome, reconciled: result.reconciled, emails: result.detail.map((d) => d.email) },
+      metadata: {
+        outcome: result.outcome, reconciled: result.reconciled, emails: result.detail.map((d) => d.email),
+        tracking_retention: { cleared: retention.cleared, legacy_held: retention.legacyHeld, tenant_windows: retention.tenantWindows, default_days: retention.defaultDays },
+      },
     }).catch(() => {})
 
     if (result.reconciled > 0) {
       console.log(`[identity-orphan-sweep] reconciled ${result.reconciled} orphaned identity row(s)`)
     }
 
-    return NextResponse.json({ ok: true, outcome: result.outcome, reconciled: result.reconciled, detail: result.detail })
+    return NextResponse.json({ ok: true, outcome: result.outcome, reconciled: result.reconciled, detail: result.detail, retention })
   } catch (e: any) {
     await recordCronFailureAction({ context_id: contextId, error: e, stage: "main-processing" }).catch(() => {})
     return NextResponse.json({ ok: false, error: e?.message ?? String(e) }, { status: 500 })

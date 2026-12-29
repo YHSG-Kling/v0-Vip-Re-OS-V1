@@ -3,7 +3,6 @@ import Link                   from "next/link"
 import { createClient }       from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { loadOfferWorkspace }  from "@/lib/kernel/offers"
-import { getDefaultCommissionStructure } from "@/lib/brokerage/get-default-commission-structure"
 import { OfferWorkspace }      from "@/app/components/features/offers/offer-workspace"
 import { OfferActionsBar }     from "./offer-actions-bar"
 import { offerRowToActionsState } from "@/app/components/offer/offer-agent-actions"
@@ -58,9 +57,20 @@ export default async function OfferDetailPage({ params }: PageProps) {
     redirect(`/crm/contacts/${contactId}/offers`)
   }
 
-  const isOwner  = offer.agent_id === user.id
-  const isBroker = isAdminOrBroker({ user_type: agentProfile.user_type ?? "" }) &&
-    agentProfile.brokerage_id === offer.brokerage_id
+  // Wave 159 lane A2. ACCESS DEFECT FIXED (CLAUDE.md §3, agents.id and users.id are DISJOINT): this compared offers.agent_id
+  // (an agents.id) to user.id (a users.id), so the offer's own agent was always refused and only the roster got in. The
+  // caller's agents.id is resolved INSIDE the offer's tenant first. And a roster seat in the same tenant is not reach over THIS
+  // offer: the ONE oversight rule over the offer's agent (lib/auth/agent-work-oversight.ts — office-aware) decides.
+  const inTenant = !!agentProfile.brokerage_id && agentProfile.brokerage_id === offer.brokerage_id
+  const { resolveAgentIdInBrokerage } = await import("@/lib/kernel/agent-identity")
+  const callerAgentId = inTenant ? await resolveAgentIdInBrokerage(supabase as any, user.id, offer.brokerage_id as string) : null
+  const isOwner  = !!callerAgentId && offer.agent_id === callerAgentId
+  let isBroker = !isOwner && inTenant && isAdminOrBroker({ user_type: agentProfile.user_type ?? "" })
+  if (isBroker) {
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(supabase, { userId: user.id, brokerageId: offer.brokerage_id as string, userType: agentProfile.user_type as string | null }, { agentId: (offer.agent_id as string | null) ?? null }, "offer")
+    isBroker = reach.ok
+  }
 
   if (!isOwner && !isBroker) {
     redirect(`/crm/contacts/${contactId}/offers`)
@@ -76,22 +86,17 @@ export default async function OfferDetailPage({ params }: PageProps) {
   // ── State the action toolbar needs (mapped from offer columns) ──
   const actionsState = offerRowToActionsState(offer as any)
 
-  // BUILT (wave 53, hidden-wire-census category c: NetSheetView.commissionRate
-  // was declared with a hardcoded-6% comment and no caller ever resolved the
-  // brokerage's REAL commission structure — every net sheet silently used a
-  // placeholder rate instead of the brokerage's configured one. lib/brokerage/
-  // get-default-commission-structure.ts::getDefaultCommissionStructure is the
-  // one resolver (CLAUDE.md — "No hardcoded commission rates — commission_
-  // structures table owns those"); it throws when the brokerage has not
-  // configured a default structure yet, which is a real, expected state for a
-  // brand-new tenant — caught so the offer page still renders with the
-  // component's own 6% fallback rather than failing the whole page.
+  // WAVE 158 (lane 158F, owner ruling "commission rate should only be for an example"). TOMBSTONE: the BROKERAGE's default
+  // structure (getDefaultCommissionStructure(...).grossRateDecimal) was passed here as the seller's commission on this offer — a house
+  // rate with no signed agreement behind it. SURVIVOR: the EXECUTED listing agreement on the offer's listing, read under the offer's
+  // tenant (lib/offers/net-sheet-calc.ts signedCommissionFromAgreement); none → undefined, and the view says "not provided".
   let commissionRatePct: number | undefined
-  try {
-    const structure = await getDefaultCommissionStructure(agentProfile.brokerage_id ?? "")
-    commissionRatePct = structure.grossRateDecimal * 100
-  } catch {
-    commissionRatePct = undefined
+  if (listing?.id && offer.brokerage_id) {
+    const { signedCommissionFromAgreement, EXECUTED_AGREEMENT_COLUMNS } = await import("@/lib/offers/net-sheet-calc")
+    const { data: agreement, error: agreementError } = await supabase.from("listing_agreements").select(EXECUTED_AGREEMENT_COLUMNS).eq("listing_id", listing.id).eq("brokerage_id", offer.brokerage_id).not("fully_executed_at", "is", null).order("fully_executed_at", { ascending: false }).limit(1).maybeSingle()
+    if (agreementError) console.error("[offer-page] listing agreement read refused:", agreementError.message)
+    const signed = agreementError ? null : signedCommissionFromAgreement(agreement as any, Number(offer.offer_price ?? 0))
+    if (signed?.ratePct != null) commissionRatePct = signed.ratePct
   }
 
   return (

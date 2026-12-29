@@ -4,6 +4,7 @@ import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 import { getServiceStatuses } from "@/app/actions/system-health"
 import { createServiceClient } from "@/lib/supabase/service"
 import { rollupServiceStatuses } from "@/lib/platform/service-catalogue-scope"
+import { secretsEqual } from "@/lib/security/constant-time" // R2C-14 rest (159X3): the ONE constant-time compare
 
 // ─── DUPLICATE MERGED ONTO ITS SURVIVOR ──────────────────────────────────────
 //
@@ -13,7 +14,7 @@ import { rollupServiceStatuses } from "@/lib/platform/service-catalogue-scope"
 // (app/actions/system-health.ts:getServiceStatuses — THE SURVIVOR):
 //
 //  1. It read `.eq("brokerage_id", ctx.brokerageId)`. Every one of the 13 live
-//     service_status rows carries brokerage_id IS NULL (the platform catalogue),
+//     service_status rows carries brokerage_id IS NULL (the platform catalog),
 //     and `eq.<uuid>` cannot match NULL — so the read returned an empty set for
 //     every caller. See lib/platform/service-catalogue-scope.ts.
 //  2. `overallStatus` was seeded "operational" and only ever downgraded, so an
@@ -40,7 +41,7 @@ import { rollupServiceStatuses } from "@/lib/platform/service-catalogue-scope"
 //
 // THE SECRET PATH HAS NO COOKIE SESSION, so it cannot call the survivor action:
 // getServiceStatuses() redirect()s an unauthenticated caller, which inside a
-// route handler surfaces as a 500. Instead it reads the PLATFORM CATALOGUE
+// route handler surfaces as a 500. Instead it reads the PLATFORM CATALOG
 // (brokerage_id IS NULL — the only rows that exist; no tenant scope, so no
 // tenant row can leak to an infrastructure monitor) with the service client,
 // AFTER the secret gate (§4: gate first, then service client), and rolls it up
@@ -49,7 +50,7 @@ import { rollupServiceStatuses } from "@/lib/platform/service-catalogue-scope"
 // scope helper, one rollup, no third implementation.
 //
 // The session path is unchanged and still delegates to THE SURVIVOR, which
-// carries the platform-catalogue scope, the unknown-is-not-operational rollup,
+// carries the platform-catalog scope, the unknown-is-not-operational rollup,
 // and the readStatus/readDetail contract that says whether the numbers were
 // measured at all. The auth gate stays local because the survivor answers a
 // PAGE: it redirect()s an unauthorised caller, which inside a route handler
@@ -63,8 +64,8 @@ export async function GET(request: NextRequest) {
     const internalSecret = request.headers.get("x-internal-api-secret")
     const expectedSecret = process.env.INTERNAL_API_SECRET
 
-    if (internalSecret && expectedSecret && internalSecret === expectedSecret) {
-      // External ops caller. Platform catalogue only — brokerage_id IS NULL is
+    if (internalSecret && expectedSecret && secretsEqual(internalSecret, expectedSecret)) {
+      // External ops caller. Platform catalog only — brokerage_id IS NULL is
       // every live row, and an infrastructure monitor has no tenant to be.
       const service = createServiceClient()
       const { data: services, error } = await service
@@ -99,7 +100,7 @@ export async function GET(request: NextRequest) {
         readStatus: rows.length === 0 ? "empty" : "ok",
         readDetail:
           rows.length === 0
-            ? "No service is registered in the platform catalogue, so no health check has ever run. System status is UNKNOWN, not operational."
+            ? "No service is registered in the platform catalog, so no health check has ever run. System status is UNKNOWN, not operational."
             : rollup.lastCheckedAt === null
               ? "Services are registered but no health check has ever recorded a timestamp against them."
               : null,
@@ -118,7 +119,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
 
-    // THE SURVIVOR. Carries the platform-catalogue scope, the
+    // THE SURVIVOR. Carries the platform-catalog scope, the
     // unknown-is-not-operational rollup, and the readStatus/readDetail contract
     // that says whether the numbers were measured at all.
     const result = await getServiceStatuses()

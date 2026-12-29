@@ -24,11 +24,19 @@ export interface ProviderDocument {
   folderName: string
   isSigned: boolean
   url?: string
+  /** The provider's bytes, fetched with the adapter's OWN credential. Set when the file is only reachable authenticated (DocuSign):
+   *  such a document carries no `url`, and a consumer retains it through lib/esign-webhooks/retain-provider-document.ts. */
+  download?: () => Promise<{ ok: true; bytes: Uint8Array } | { ok: false; error: string }>
   signers?: Array<{
     name: string
     email: string
     role: string
     signedAt?: string
+    /** OPTIONAL (wave 157, 157O.1 round 3): the provider's own count of initial fields assigned to this recipient on this document,
+     *  and how many it reports completed. Only an adapter that READS the provider's initial tabs sets these; absent = the provider
+     *  attested nothing about initials (the addendum completion then records none and holds for a reviewer). No adapter sets them yet. */
+    initialsRequired?: number
+    initialsCompleted?: number
   }>
   uploadedAt?: string
   lastModified?: string

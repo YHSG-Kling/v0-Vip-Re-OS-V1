@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { ArrowLeft, Eye, Clock, DollarSign, BarChart3 } from "lucide-react"
 import Link from "next/link"
 import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
+import { readListingContractFacts, underContractLabel } from "@/lib/transactions/contingency-deadlines"
 import {
   getBrokerageLifecycleStats,
   getBrokerageStageTimings,
@@ -45,6 +46,11 @@ export default async function ListingsAnalyticsPage() {
     .limit(50)
 
   const activeListings = listings?.filter(l => l.status === "active") || []
+  // A home under contract is worded by the ONE rule (wave 159 round QZ, lane YI — lib/transactions/contingency-deadlines.ts
+  // underContractLabel), from its deal in escrow in this brokerage (the profile's own tenant). Unread → "Under Contract".
+  const pendingIds = (listings ?? []).slice(0, 10).filter((l) => l.status === "pending").map((l) => l.id)
+  const contract = pendingIds.length > 0 ? await readListingContractFacts(service, profile.brokerage_id, pendingIds) : null
+  const statusWords = (l: { id: string; status: string | null }) => l.status === "pending" ? underContractLabel(contract?.byListing[l.id] ?? null) : l.status
   const totalViews = listings?.reduce((sum, l) => sum + (l.showing_count || 0), 0) || 0
   const activeDoms = activeListings
     .map(l => computeDaysOnMarket(l.go_live_date))
@@ -244,7 +250,7 @@ export default async function ListingsAnalyticsPage() {
                       }`} />
                       <div>
                         <p className="font-medium text-sm">Listing #{listing.id.slice(0, 8)}</p>
-                        <p className="text-xs text-muted-foreground capitalize">{listing.status}</p>
+                        <p className="text-xs text-muted-foreground capitalize">{statusWords(listing)}</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-6 text-sm">

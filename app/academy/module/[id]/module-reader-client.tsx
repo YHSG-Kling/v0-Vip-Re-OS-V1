@@ -10,6 +10,38 @@ import { Progress } from "@/components/ui/progress"
 import { ArrowLeft, Award, CheckCircle2, Clock, XCircle, BookOpen } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { markModuleViewed, submitModuleQuiz, type LearnerModuleView, type QuizSubmitResult } from "@/app/actions/academy-learning"
+import ReactMarkdown from "react-markdown"
+
+// WAVE 159 round QZ (lane QE, ZD3 fix). The course authors write Markdown (lib/education/curriculum-author.ts renderModuleBody —
+// headings, objective lists, "Key takeaways", a quoted script), and this reader printed it as text, marks and all ("## ", "**").
+// A Markdown body is now rendered as Markdown; any other body keeps its own line breaks exactly as before. Stored bodies join
+// their lines with single newlines, so each line is made its own block first (a list stays one list, a quote one quote) — a line
+// is never merged into the paragraph above it. The title and summary the page already shows are not printed twice.
+const looksLikeMarkdown = (b: string) => /^(#{1,6} |[-*] |\d+\. |> )/m.test(b) || /^\*\*[^*\n]+\*\*$/m.test(b)
+function lessonMarkdown(body: string, title: string, summary: string | null): string {
+  let b = body.replace(/\r\n/g, "\n").trim()
+  if (b === `# ${title}` || b.startsWith(`# ${title}\n`)) b = b.slice(title.length + 2).trimStart()
+  const lead = (summary ?? "").trim()
+  if (lead && b.startsWith(lead)) b = b.slice(lead.length).trimStart()
+  const kind = (l: string) => (l.trim() === "" ? "blank" : /^([-*]|\d+\.) /.test(l) ? "list" : /^> /.test(l) ? "quote" : "line")
+  const out: string[] = []
+  let prev = "blank"
+  for (const line of b.split("\n")) {
+    const k = kind(line)
+    if (k !== "blank" && prev !== "blank" && !(k === prev && (k === "list" || k === "quote"))) out.push("")
+    out.push(line)
+    prev = k
+  }
+  return out.join("\n")
+}
+const LESSON_CLASSES = "space-y-3 text-sm leading-relaxed text-foreground [&>:first-child]:mt-0 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:mt-6 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:font-semibold [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_blockquote]:border-l-4 [&_blockquote]:border-vip-sand [&_blockquote]:pl-3 [&_blockquote]:italic [&_strong]:font-semibold [&_em]:text-muted-foreground [&_a]:underline"
+
+/** The lesson as a learner reads it — and as the reviewer reads the draft on Learning Module Approvals, the same way. */
+export function LessonBody({ body, title, summary }: { body: string; title: string; summary: string | null }) {
+  return looksLikeMarkdown(body)
+    ? <div className={LESSON_CLASSES}><ReactMarkdown>{lessonMarkdown(body, title, summary)}</ReactMarkdown></div>
+    : <div className="prose prose-sm max-w-none whitespace-pre-wrap leading-relaxed">{body}</div>
+}
 
 export function ModuleReaderClient({ module: mod }: { module: LearnerModuleView }) {
   const { toast } = useToast()
@@ -55,7 +87,7 @@ export function ModuleReaderClient({ module: mod }: { module: LearnerModuleView 
   }
 
   return (
-    <div className="container mx-auto max-w-3xl py-8 space-y-6">
+    <div className="container mx-auto max-w-3xl space-y-6 px-4 py-8 sm:px-6">
       <Link href="/academy" className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="h-4 w-4" /> Back to Academy
       </Link>
@@ -92,7 +124,7 @@ export function ModuleReaderClient({ module: mod }: { module: LearnerModuleView 
         </CardHeader>
         <CardContent>
           {mod.body ? (
-            <div className="prose prose-sm max-w-none whitespace-pre-wrap leading-relaxed">{mod.body}</div>
+            <LessonBody body={mod.body} title={mod.title} summary={mod.summary} />
           ) : (
             <p className="text-muted-foreground">No written lesson content for this module.</p>
           )}

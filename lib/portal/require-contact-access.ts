@@ -1,7 +1,8 @@
 // lib/portal/require-contact-access.ts
 // Shared portal authorization gate: verifies the authenticated user may access a
 // given contact's portal data — either the contact themselves (by linked user id
-// or matching email) or staff in the same brokerage. Used by portal server
+// or matching email) or staff whose REACH covers this contact (wave 159, lane
+// 159F3: lib/auth/contact-access.ts assertCanActOnContact). Used by portal server
 // actions AND the portal API routes so neither can be called for an arbitrary
 // contactId. Not a "use server" module so it can be imported by route handlers.
 //
@@ -73,25 +74,10 @@ export const CONTACT_SCOPE_STAFF_USER_TYPES: ReadonlySet<string> = new Set([
   "broker_owner",
 ])
 
-/**
- * Fail-closed membership test for {@link CONTACT_SCOPE_STAFF_USER_TYPES}.
- * File-local — see the note on the declaration.
- *
- * A null / undefined / unknown `user_type` answers NO. That is the point: a seat
- * whose role could not be resolved must never be graded as a granted one
- * (CLAUDE.md §4 — "nobody checked" must not render as "checked and fine"), and
- * an unrecognised value is exactly the shape a refused `users` read leaves
- * behind.
- */
-// FILE-LOCAL, not exported. It is the staff branch's own membership test and has
-// exactly one caller — the branch below, in this module. Exporting it added an
-// import nobody made, which the orphan census correctly reported as a capability
-// with no reader. The ROSTER above is the shared thing (two gates spread it); the
-// predicate over it is not, because each of those gates asks about a WIDER roster
-// of its own and this one would answer the wrong question for them.
-function isContactScopeStaff(userType: string | null | undefined): boolean {
-  return CONTACT_SCOPE_STAFF_USER_TYPES.has(String(userType ?? "").toLowerCase())
-}
+// TOMBSTONE (wave 159, lane 159F3 — orphan doctrine §1.3): the file-local `isContactScopeStaff` predicate was the staff
+// branch's only test ("same tenant + one of these six seats"). Its function moved to the ONE contact reach rule,
+// lib/auth/contact-access.ts:108 assertCanActOnContact, called from the staff branch of requireContactAccess below. The
+// roster above survives for its two consumers (app/actions/contact-details.ts, lib/auth/crm-contact-staff.ts).
 
 export type ContactAccess =
   | {
@@ -113,7 +99,12 @@ export type ContactAccess =
  */
 export async function requireContactAccess(
   contactId: string,
-  opts?: { client?: { auth: { getUser: () => Promise<{ data: { user: { id: string; email?: string } | null } }> } } },
+  opts?: {
+    client?: { auth: { getUser: () => Promise<{ data: { user: { id: string; email?: string } | null } }> } }
+    /** WAVE 159 (lane 159F3): the STAFF branch's intent. "write" (default — fail closed) refuses the compliance officer's and
+     *  non-acting platform staff's read-only reach; a read-only surface passes "read". The contact's own seat is unaffected. */
+    intent?: "read" | "write"
+  },
 ): Promise<ContactAccess> {
   const authClient = opts?.client ?? await createClient()
   const { data: { user: authUser } } = await authClient.auth.getUser()
@@ -194,24 +185,41 @@ export async function requireContactAccess(
     }
   }
 
-  if (
-    (callerRow as { brokerage_id?: string | null } | null)?.brokerage_id === contact.brokerage_id &&
-    // SCOPE LADDER — the roster moved twelve lines up and is now EXPORTED, because
-    // app/actions/contact-details.ts:authorizeContactAccess needs the same answer
-    // and §6 allows exactly one spelling of it. Same six values; see the const's
-    // header for why 'superadmin' is absent and 'broker_owner' present.
-    isContactScopeStaff(callerType)
-  ) {
-    return {
-      ok: true,
-      userId: authUser.id,
-      brokerageId: contact.brokerage_id,
-      isContactSelf: false,
-      userType: callerType,
-    }
+  // ── STAFF: REACH OVER THIS CONTACT, NOT "SAME TENANT + A STAFF SEAT" ────────
+  //
+  // WAVE 159 (lane 159F3, R2B-10 + R2E-07). This branch admitted any seat on the
+  // six-value roster above whose users.brokerage_id matched the contact's — so an
+  // agent passed for ANOTHER agent's contact (paid RentCast/IDX and model searches,
+  // a net sheet produced onto that contact and branded as its owning agent), a
+  // coordinator passed for contacts never assigned to them, and an office broker
+  // for another office's. Staff reach is now the ONE contact rule
+  // (lib/auth/contact-access.ts assertCanActOnContact): the agent their own
+  // contacts; a coordinator / human ISA the contacts assigned to them; a team lead
+  // their teams'; an office broker their office's; the owner of record the tenant;
+  // the compliance officer READ only (a `write` intent refuses their review basis);
+  // platform staff read only, and write only through a full act-as grant. The
+  // contact's own seat keeps its own portal (the self branch above, unchanged).
+  // A refused read inside the rule refuses ("Access check failed" — an outage, not a
+  // decision). The roster above stays exported for its two consumers
+  // (app/actions/contact-details.ts, lib/auth/crm-contact-staff.ts); it is no
+  // longer this branch's test — membership alone never admitted reach.
+  // Dynamic import: lib/kernel/portal.ts reaches this gate with a client seam, and a
+  // cron's import graph must not carry the session resolver the rule reads.
+  const intent = opts?.intent ?? "write"
+  const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+  const reach = await assertCanActOnContact(contactId, { intent })
+  if (!reach.ok) {
+    return { ok: false, error: /could not|Could not/.test(reach.error) ? "Access check failed" : reach.error === "Contact not found" ? "Contact not found" : reach.error === "Unauthorized" ? "Unauthorized" : "Forbidden" }
   }
-
-  return { ok: false, error: "Forbidden" }
+  if (reach.userId !== authUser.id && reach.actorUserId !== authUser.id) return { ok: false, error: "Forbidden" }
+  if (intent === "write" && (reach.basis === "compliance_review" || reach.basis === "platform_staff_read")) return { ok: false, error: "Forbidden" }
+  return {
+    ok: true,
+    userId: authUser.id,
+    brokerageId: contact.brokerage_id,
+    isContactSelf: false,
+    userType: callerType,
+  }
 }
 
 /** The `error` half of {@link ContactAccess}'s refusal branch, named so callers

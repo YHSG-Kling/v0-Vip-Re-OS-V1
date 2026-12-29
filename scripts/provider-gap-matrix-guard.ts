@@ -110,7 +110,7 @@ async function renderers(): Promise<Renderers> {
     connectors: () => table(["Connector", "Activation state (technical)", "Rights status", "Rights summary", "Credential (NAME)", "Route rows (capabilities)", "Tenant-connectable", "Recommendation"], providers.map((p) => {
       const a = sc.PROVIDER_ACTIVATION[p]
       const t = TENANT_ACQUISITION_PROVIDERS[p]
-      return [label[p], `${a.state}${a.survivorDoors ? ` (doors: ${a.survivorDoors})` : ""}`, a.rights.status, a.rights.summary, a.credential.envVars.length ? a.credential.envVars.map((n) => `\`${n}\``).join(", ") : "none — no product chosen", routesNaming(p).join(", ") || "none (no route row — unreachable by construction)", t ? (t.transports.length ? `${t.transports.join(" + ")} (${t.adapter.module})` : "not offered — no transport (`unsupported`)") : "not an acquisition catalogue entry", sc.PROVIDER_RECOMMENDATION[p].tier]
+      return [label[p], `${a.state}${a.survivorDoors ? ` (doors: ${a.survivorDoors})` : ""}`, a.rights.status, a.rights.summary, a.credential.envVars.length ? a.credential.envVars.map((n) => `\`${n}\``).join(", ") : "none — no product chosen", (routesNaming(p).length ? `${routesNaming(p).join(", ")}${a.state === "dormant_pending_rights" ? " (skipped by the router while licensing is pending — unreachable live by construction)" : ""}` : "none (no route row — unreachable by construction)"), t ? (t.transports.length ? `${t.transports.join(" + ")} (${t.adapter.module})` : "not offered — no transport (`unsupported`)") : "not an acquisition catalogue entry", sc.PROVIDER_RECOMMENDATION[p].tier]
     })),
     "rentcast-data-types": () => table(["Kind", "Endpoint", "Closed-sale evidence", "Photo rights", "Requires", "Reader label", "Readers"], Object.values(sc.RENTCAST_DATA_TYPES).map((t) => [`\`${t.kind}\``, `\`${t.endpoint}\``, t.closedSaleEvidence ? "YES — recorded sale" : "NO — listing / estimate", "none", t.requires.join(", "), t.label, t.readers.join("; ")])),
     "buyer-order": () => table(["Step", "Origin (saved-home vocabulary)", "What it is", "Door"], els.BUYER_LISTING_SOURCE_ORDER.map((o, i) => [String(i + 1), `\`${o}\``,
@@ -437,7 +437,15 @@ async function main() {
     const pilotSrc = code("lib/providers/provider-pilot.ts"), scSrc = code("lib/providers/provider-scorecard.ts")
     check("no transport in the pilot or the scorecard (stripped source: no fetch, no api host, no client, no credential read)", !TRANSPORT.test(pilotSrc) && !TRANSPORT.test(scSrc))
     check("POSITIVE CONTROL: the transport finder sees a planted fetch", TRANSPORT.test(`${pilotSrc}\nawait fetch("https://api.tracerfy.com/v1/trace")`))
-    check("WAITING_LICENSE providers have no route row (unreachable live by construction)", providers.filter((p) => sc.PROVIDER_RECOMMENDATION[p].tier === "WAITING_LICENSE").every((p) => !Object.values(CONTACT_PROVIDER_ROUTES).some((rows) => rows.some((r) => r.provider === (p as string)))))
+    // Wave 159 (round QZ, lane QD): the owner ordered Datafiniti (WAITING_LICENSE) SECOND in the two contact routes, so "no route
+    // row" is no longer the rule; the rule is what it protected — unreachable LIVE by construction. Derived from the one router: a
+    // row naming a WAITING_LICENSE provider must come back skipped with the licensing reason and never in the order.
+    const rail = await import("../lib/ai-isa/property-lookup-rail") as any
+    const waiting = providers.filter((p) => sc.PROVIDER_RECOMMENDATION[p].tier === "WAITING_LICENSE")
+    const liveWaiting = (activation?: Record<string, { state: string }>) => waiting.filter((p) => Object.keys(CONTACT_PROVIDER_ROUTES).some((cap) => rail.routeCapability(cap, {}, new Set(), activation).providers.includes(p)))
+    const unskipped = waiting.filter((p) => Object.entries(CONTACT_PROVIDER_ROUTES).some(([cap, rows]) => rows.some((r) => r.provider === (p as string)) && !rail.routeCapability(cap, {}, new Set()).skipped.some((x: any) => x.provider === p && x.reason === rail.PENDING_RIGHTS_SKIP_REASON)))
+    check("WAITING_LICENSE providers are unreachable live by construction: no route row, or a row the router skips with the licensing reason", waiting.length >= 1 && liveWaiting().length === 0 && unskipped.length === 0, JSON.stringify({ live: liveWaiting(), unskipped }))
+    check("POSITIVE CONTROL: a licensed simulation (datafiniti active) makes the finder see Datafiniti live", liveWaiting({ datafiniti: { state: "active" } }).join() === "datafiniti")
   }
 
   section("F. no price literal outside a labelled variable")

@@ -73,7 +73,7 @@ export function PlanCatalogManager({ initialTiers }: { initialTiers: Tier[] }) {
     })
   }
 
-  // STRIPE IS THE CATALOGUE SOURCE (wave 79A): one click pulls every active
+  // STRIPE IS THE CATALOG SOURCE (wave 79A): one click pulls every active
   // recurring price (plan + seat package, by tier_name metadata) onto the tiers.
   function syncAll() {
     startTransition(async () => {
@@ -115,7 +115,7 @@ export function PlanCatalogManager({ initialTiers }: { initialTiers: Tier[] }) {
   return (
     <div className="space-y-4">
       <div className="flex justify-end gap-2">
-        <Button size="sm" variant="outline" disabled={pending} onClick={syncAll} title="Pull every active Stripe price (plan + seat package, by tier_name metadata) onto the catalogue"><RefreshCw className="h-4 w-4 mr-1.5" />Sync catalogue from Stripe</Button>
+        <Button size="sm" variant="outline" disabled={pending} onClick={syncAll} title="Pull every active Stripe price (plan + seat package, by tier_name metadata) onto the catalog"><RefreshCw className="h-4 w-4 mr-1.5" />Sync catalog from Stripe</Button>
         <Button size="sm" onClick={() => setEditing({ ...BLANK })}><Plus className="h-4 w-4 mr-1.5" />New plan</Button>
       </div>
 

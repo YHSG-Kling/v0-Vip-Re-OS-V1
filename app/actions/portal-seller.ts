@@ -33,12 +33,13 @@ import {
 import {
   resolveSellerContext,
   getShowingStats,
-  getRecentFeedback,
+  readRecentFeedback,
   getOfferSummary,
   type SellerContext,
   type ShowingFeedback,
 } from "@/lib/portal/resolve-seller-context"
 import { requireContactAccess } from "@/lib/portal/require-contact-access"
+import { readTitleIssues, sellerTitleIssueLabels } from "@/lib/title-portal/constants"
 
 // TOMBSTONE: local requireContactAccess merged onto
 // lib/portal/require-contact-access.ts:107 requireContactAccess (imported
@@ -51,8 +52,12 @@ import { requireContactAccess } from "@/lib/portal/require-contact-access"
 
 export interface SellerDashboardData extends SellerContext {
   showingStats:   Awaited<ReturnType<typeof getShowingStats>>
-  recentFeedback: ShowingFeedback[]
+  recentFeedback: ShowingFeedback[]; feedbackUnavailable: boolean // QZ FP2 (review C): true = the feedback read was REFUSED, so recentFeedback is not "none yet"
   offerSummary:   Awaited<ReturnType<typeof getOfferSummary>>
+  /** The seller's OPEN title items, as plain labels — only those about the property or the seller (owner ruling 2026-12-26,
+   *  OI-P10-2; lib/title-portal/constants.ts sellerTitleIssueLabels). `unavailable` = the read was refused or could not run, so
+   *  the empty list is NOT "no open items" (wave 159 round QZ, lane YA). */
+  titleItems:     { labels: string[]; unavailable: boolean }
   /** True when the caller is not entitled to this contact's seller data. The
    *  fields above are then empty because access was REFUSED, which is not the
    *  same statement as "this seller has no listing". */
@@ -72,9 +77,10 @@ export interface SellerDashboardData extends SellerContext {
  */
 export async function getSellerDashboardData(contactId: string): Promise<SellerDashboardData> {
   const emptyExtras = {
-    showingStats:   { thisWeek: 0, total: 0, avgRating: null },
-    recentFeedback: [] as ShowingFeedback[],
+    showingStats:   { thisWeek: 0, total: 0, avgRating: null, unavailable: false, ratingUnavailable: false },
+    recentFeedback: [] as ShowingFeedback[], feedbackUnavailable: false,
     offerSummary:   { total: 0, highest: null, accepted: null, pending: 0 },
+    titleItems:     { labels: [] as string[], unavailable: false },
   }
 
   const access = await requireContactAccess(contactId)
@@ -100,18 +106,41 @@ export async function getSellerDashboardData(contactId: string): Promise<SellerD
     return { ...context, ...emptyExtras, accessDenied: false }
   }
 
+  // The seller's open title items (owner ruling 2026-12-26 on OI-P10-2, "Title issues and the seller should see" — wave 159
+  // round QZ, lane YA). Read through THE one title-issue reader, the same the agent's deal page reads through trackTitleIssues
+  // (lib/title-portal/constants.ts readTitleIssues), on the ONE deal the seller seat's own scope resolved: resolveSellerContext
+  // reads the deal on THIS contact's listing through the kernel's deal gate (lib/portal/resolve-seller-context.ts). Gate first
+  // (requireContactAccess above), then the service client pinned to that deal AND the gate's tenant — the SELECT policies on
+  // transaction_title_escrow admit the deal's agents and broker / admin / tc seats (app/actions/title-portal.ts
+  // getTitleDashboard), so the contact's own session would read it successfully EMPTY. Only items about the property or the
+  // seller pass (sellerTitleIssueLabels: a buyer's or a lender's issue, and any item that does not say whose it is, never reach
+  // the seller). A refused read, an unread deal, or a gate with no tenant is `unavailable` — never "no open items".
+  const readTitle = async (): Promise<SellerDashboardData["titleItems"]> => {
+    if (context.dealUnavailable) return { labels: [], unavailable: true }
+    if (!context.transactionId) return { labels: [], unavailable: false }
+    if (!access.brokerageId) return { labels: [], unavailable: true }
+    const read = await readTitleIssues(createServiceClient(), context.transactionId, access.brokerageId)
+    if (!read.ok) {
+      console.error(`[portal-seller] title items read failed for transaction ${context.transactionId}: ${read.error}`)
+      return { labels: [], unavailable: true }
+    }
+    return { labels: sellerTitleIssueLabels(read.issues).labels, unavailable: false }
+  }
+
   // Parallel data fetches
-  const [showingStats, recentFeedback, offerSummary] = await Promise.all([
+  const [showingStats, feedbackRead, offerSummary, titleItems] = await Promise.all([
     getShowingStats(supabase, context.listing.id),
-    getRecentFeedback(supabase, context.listing.id, 3),
+    readRecentFeedback(supabase, context.listing.id, 3),
     getOfferSummary(supabase, context.listing.id),
+    readTitle(),
   ])
 
   return {
     ...context,
     showingStats,
-    recentFeedback,
+    recentFeedback: feedbackRead.feedback, feedbackUnavailable: feedbackRead.error !== null,
     offerSummary,
+    titleItems,
     accessDenied: false,
   }
 }
@@ -895,11 +924,12 @@ export async function getSellerVendors(contactId: string, transactionId: string 
   // `va.vendor?.business_name` / `va.vendor?.vendor_type` on the rendered card,
   // and buyer-home.tsx selects the same pair, so keeping the consumed keys makes
   // both portals return an identical vendor shape with no consumer rewrite.
+  // TOMBSTONE: the embed aliased vendors.rating as rating_avg, read by no consumer; the one vendor star is the vendor_ratings rollup (lib/kernel/vendor-rating-governance.ts withReviewRatings).
   const { data: assignments, error: assignmentsError } = await supabase
     .from("vendor_assignments")
     .select(`
       id, assignment_type, status, scheduled_date, notes,
-      vendor:vendors(id, business_name:name, vendor_type:category, phone, email, rating_avg:rating)
+      vendor:vendors(id, business_name:name, vendor_type:category, phone, email)
     `)
     .eq("transaction_id", transactionId)
     .eq("brokerage_id", access.brokerageId)

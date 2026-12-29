@@ -27,8 +27,8 @@ export async function run() {
   // ── 1 · the bucket's ownership predicate (green — preserve) ──
   const { checkFormPathsInScope } = await import("../../lib/forms/form-path-scope")
   const actor = { brokerageId: A, teamId: T, userId: U }
-  const mine = await checkFormPathsInScope(svc, [`brokerage/${A}/listing-packet.pdf`, `teams/${T}/team-offer.pdf`, `agents/${U}/my-addendum.pdf`], actor)
-  const theirs = await checkFormPathsInScope(svc, [`brokerage/${B}/listing-packet.pdf`, `teams/${T2}/team-offer.pdf`, `brokerage/${A}/../${B}/x.pdf`], actor)
+  const mine = await checkFormPathsInScope(svc, [`brokerage/${A}/listing-packet.pdf`, `teams/${T}/team-offer.pdf`, `agents/${U}/my-addendum.pdf`], actor, null)
+  const theirs = await checkFormPathsInScope(svc, [`brokerage/${B}/listing-packet.pdf`, `teams/${T2}/team-offer.pdf`, `brokerage/${A}/../${B}/x.pdf`], actor, null)
   c.rule("144C", "MEMBERSHIP DECIDES WHAT AN AGENT REACHES (green — preserve): the agent's OWN brokerage library, its OWN team's library and its own uploads are in scope; another brokerage's library, another team's library and a traversal path are refused — tenant and team from the session actor, never the request", mine.ok && mine.refused.length === 0 && !theirs.ok && theirs.refused.length === 3, `mine refused ${mine.refused.length}; theirs refused ${theirs.refused.length}/3`)
 
   // ── 2/3 · packets are BROKERAGE / TEAM owned and reach agents by membership — driven through lane 144C's LANDED tenant library
@@ -78,7 +78,7 @@ export async function run() {
       ownBrokerageAndTeam: ua.ok && ua.usable.has(pA) && ua.usable.has(pT),
       notAnotherTeam: ua.ok && !ua.usable.has(pT2),
       notAnotherBrokerage: ua.ok && !ua.usable.has(pB) && ub.ok && ![pA, pT, pT2].some((p) => ub.usable.has(p)) && ub.usable.has(pB),
-      catalogueMasterRefused: !(await checkFormPathsInScope(svc, [`platform/${uuid()}/contract.pdf`], { brokerageId: A, teamId: T, userId: U })).ok,
+      catalogueMasterRefused: !(await checkFormPathsInScope(svc, [`platform/${uuid()}/contract.pdf`], { brokerageId: A, teamId: T, userId: U }, null)).ok,
     }
   })() : null
   c.rule("144C", "NO CROSS-TENANT LEAKAGE (ruling 3: 'Agents only see packets reachable through their actual memberships/permissions'): an agent of brokerage A on team 1 may fill A's brokerage packet and team 1's packet — never team 2's, never brokerage B's; B's agent reaches B's only; and no tenant fills a platform catalogue master directly — at HEAD the platform listing takes no tenant and offers every approved packet to every subscriber", allTrue(leak), leak ? `landed library: ${JSON.stringify(leak)}` : "HEAD: listPlatformPacketsForTenant takes no tenant (wave 143 m807) — every approved packet is listed to every subscriber")

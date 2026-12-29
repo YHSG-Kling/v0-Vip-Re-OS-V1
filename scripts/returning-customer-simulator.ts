@@ -54,6 +54,13 @@ function pureLayer(): void {
   check("routes to the Shopping Agent for a returning buyer", draft.managerKey === "shopping_agent")
   check("recalls the prior deal in the body (area + band + months)", /Oak Park/.test(draft.body) && /\$300–500k/.test(draft.body) && /month/.test(draft.body))
   check("rationale carries the dedup tag", draft.rationale.startsWith(REENGAGE_TAG))
+  // WAVE 159 (lane CV — owner §3, 2026-12-22: "Sphere is not lifetime history"): a sphere member with a new signal gets the
+  // Sphere Manager's plain check-in — even when a caller hands over a deal memory, nothing is recalled and no pitch is made.
+  const sphereDraft = composeReEngagement({ contactName: "James Carter", memory: mem, signalType: "returning_buyer_criteria_request", relationship: "sphere" })
+  check("a SPHERE member (no completed business) → the Sphere Manager's plain check-in: no deal recalled, no 'back in the market', rationale says NOT a past client",
+    sphereDraft.managerKey === "sphere_of_influence" && !/Oak Park|on file|back in the market/.test(sphereDraft.body) && /NOT a past client/.test(sphereDraft.rationale) && sphereDraft.rationale.startsWith(REENGAGE_TAG))
+  check("POSITIVE CONTROL — the same signal and memory for a past client still recalls the deal and routes to the Shopping Agent",
+    draft.managerKey === "shopping_agent" && /Oak Park/.test(draft.body) && !/NOT a past client/.test(draft.rationale))
   check("no-memory contact still gets a clean (generic) draft", !!composeReEngagement({ contactName: "Pat", memory: summarizePriorDeals([], "C"), signalType: "reactivation" }).body)
 
   // ── signal PROVENANCE (§1.2, 2026-09-04) ───────────────────────────────────

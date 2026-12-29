@@ -132,19 +132,20 @@ export async function resolveBrokerageContext(params: {
   //    vocabulary is capitalized) + broker approval (status='active'), ranked by rating.
   let preferredLender: BrokerageContext["preferredLender"] = null
   try {
-    const { data: lender } = await svc
+    // TOMBSTONE: ordered by vendors.rating in SQL; survivor lib/kernel/vendor-rating-governance.ts withReviewRatings.
+    const { data: lenders } = await svc
       .from("vendors")
-      .select("id, name, email, phone, rating")
+      .select("id, name, email, phone")
       .eq("brokerage_id", params.brokerageId)
       .eq("category", VENDOR_CATEGORY_LENDER)
       .eq("status", "active")
-      // Stable, deterministic tie-break: rating DESC (nulls last), then id
+      // Stable, deterministic tie-break: review average DESC (unrated last), then id
       // so a brokerage with multiple equally-rated approved lenders sees the
       // same lender on every spawn instead of a non-deterministic Postgres pick.
-      .order("rating", { ascending: false, nullsFirst: false })
       .order("id", { ascending: true })
-      .limit(1)
-      .maybeSingle()
+      .limit(1000)
+    const { withReviewRatings, byReviewRating } = await import("@/lib/kernel/vendor-rating-governance")
+    const lender = (await withReviewRatings(svc, params.brokerageId, lenders)).sort(byReviewRating)[0]
     if (lender?.name) {
       preferredLender = {
         name:  lender.name as string,

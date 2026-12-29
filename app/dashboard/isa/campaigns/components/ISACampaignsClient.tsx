@@ -3,7 +3,6 @@
 import { useState, useCallback } from "react"
 import { Button } from "@/components/ui/button"
 import { Plus } from "lucide-react"
-import { AuthorityBanner } from "./AuthorityBanner"
 import { CampaignStatsBar } from "./CampaignStatsBar"
 import { CampaignCard } from "./CampaignCard"
 import { CreateCampaignDrawer } from "./CreateCampaignDrawer"
@@ -33,6 +32,24 @@ interface Props {
   initialQualStats:   QualificationStats
   initialChartData:   { result: string; count: number }[]
   initialGhosts:      GhostContact[]
+}
+
+/**
+ * The ISA authority rule, always on screen (NON-DISMISSIBLE — do not add close/hide logic). Moved here VERBATIM in rule from
+ * app/dashboard/isa/campaigns/components/AuthorityBanner.tsx (deleted, wave 159 round QZ — its one importer was this file, and
+ * the app's module union stood one over its 5,300 budget: consolidate, never raise). The words are now plain English: the
+ * old banner printed the stored contact-state keys (REPRESENTATION, ACTIVE_TRANSACTION, LEAD, PROSPECT, NEW_CONTACT).
+ */
+function AuthorityBanner() {
+  return (
+    <div role="note" aria-label="ISA outreach rule" className="w-full rounded-lg border border-warning/40 bg-warning/10 px-4 py-3">
+      <p className="text-sm text-foreground">
+        <span className="font-semibold">Who automated outreach can reach: </span>
+        only leads, prospects and new contacts. It is blocked for anyone the brokerage already represents and for anyone in
+        an active deal — their agent talks to them directly.
+      </p>
+    </div>
+  )
 }
 
 const MAIN_TABS: { key: MainTab; label: string }[] = [

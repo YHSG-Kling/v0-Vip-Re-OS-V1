@@ -27,7 +27,7 @@ export default async function HomeValuePageBuilderPage() {
   // Resolve agent record
   const { data: agentRow } = await supabase
     .from("agents")
-    .select("id, brokerage_id, user_id")
+    .select("id, brokerage_id, user_id, public_slug")
     .eq("user_id", user.id)
     .maybeSingle()
 
@@ -41,7 +41,9 @@ export default async function HomeValuePageBuilderPage() {
     )
   }
 
-  const agentSlug = agentRow.user_id
+  // The public form resolves its tenant from this value (homeValuePageOptIn, lib/security/public-rate-limit.ts): the agent's
+  // public slug when they have one, else their user id, which the opt-in reads as the same agent.
+  const agentSlug = agentRow.public_slug || agentRow.user_id
   const service = createServiceClient()
 
   // Load config + requests in parallel

@@ -24,6 +24,7 @@
 // FAIR HOUSING: targeting is GEOGRAPHY (region/DMA) + intent context hints only
 // — never an audience list, never a demographic.
 
+import { CREDENTIAL_FOUND, type CredentialFound } from "@/lib/connections/connection-truth"
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveConnectionResult, type ResolvedConnection } from "@/lib/integrations/connection-manager"
@@ -44,7 +45,7 @@ export type OpenaiAdsCredential = Pick<ResolvedConnection, "apiKey" | "accountId
 }
 
 export type OpenaiAdsCredentialResolution =
-  | { status: "connected"; conn: OpenaiAdsCredential }
+  | { status: CredentialFound; conn: OpenaiAdsCredential }
   | { status: "not_connected"; reason: string }
   | { status: "unreadable"; detail: string; reason: string }
 
@@ -61,16 +62,16 @@ export async function resolveOpenaiAdsCredential(brokerageId: string): Promise<O
       reason: `openai_ads_connection_unreadable — the OpenAI Ads credential could not be READ (${resolved.detail}); this is not "not connected"`,
     }
   }
-  const conn = resolved.status === "connected" ? resolved.connection : null
+  const conn = resolved.status === CREDENTIAL_FOUND ? resolved.connection : null
   if (!conn || !conn.apiKey) return { status: "not_connected", reason: "openai_ads_not_connected" }
-  return { status: "connected", conn: { ...conn, brokerageId } }
+  return { status: CREDENTIAL_FOUND, conn: { ...conn, brokerageId } }
 }
 
 /** Boolean posture for the lane UI (offer the in-app Launch button or not);
  *  not_connected and unreadable share the fail-closed answer here, and the
  *  distinction is carried where a CLAIM is made — dispatchChatgptCampaign. */
 export async function isOpenaiAdsConfigured(brokerageId: string): Promise<boolean> {
-  return (await resolveOpenaiAdsCredential(brokerageId)).status === "connected"
+  return (await resolveOpenaiAdsCredential(brokerageId)).status === CREDENTIAL_FOUND
 }
 
 // ─── low-level client ────────────────────────────────────────────────────────

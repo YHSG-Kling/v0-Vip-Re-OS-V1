@@ -70,25 +70,36 @@ export type UserAgentId   = string & { readonly [UserAgentIdBrand]: true }
  *
  * Cached at the module scope for a single process lifetime — the
  * mapping is stable and read-heavy.
+ *
+ * A REFUSED READ IS NOT "NO ROW" (wave 159 Dec 23, lane MD2c — P2-b; CLAUDE.md §3). supabase-js resolves a refusal with
+ * `data: null`, and both resolvers used to cache that null for the instance — so one transient refusal made the agent
+ * unresolvable on that instance until it recycled. A refusal is now never cached, and is reported through the optional
+ * `report` (its `error` is set) so a caller that must tell "no agent" from "could not ask" can. The answer is still null.
  */
 const agentToUserCache = new Map<string, string | null>()
 
-export async function resolveAgentRecordToUserId(agentRecordId: AgentRecordId | string): Promise<UserAgentId | null> {
+export async function resolveAgentRecordToUserId(agentRecordId: AgentRecordId | string, report?: { error?: string }): Promise<UserAgentId | null> {
   if (!agentRecordId) return null
   const cached = agentToUserCache.get(agentRecordId)
   if (cached !== undefined) return cached === null ? null : (cached as UserAgentId)
   const svc = createServiceClient()
   try {
-    const { data } = await svc
+    const { data, error } = await svc
       .from("agents")
       .select("user_id")
       .eq("id", agentRecordId)
       .maybeSingle()
+    if (error) {
+      console.error(`[agent-identity-resolver] lookup refused for agents.id=${agentRecordId}: ${error.message} (not cached)`)
+      if (report) report.error = error.message
+      return null
+    }
     const userId = (data?.user_id as string | null) ?? null
     agentToUserCache.set(agentRecordId, userId)
     return userId === null ? null : (userId as UserAgentId)
   } catch (e) {
     console.error(`[agent-identity-resolver] lookup failed for agents.id=${agentRecordId}:`, (e as Error).message)
+    if (report) report.error = (e as Error).message
     return null
   }
 }
@@ -100,24 +111,31 @@ export async function resolveAgentRecordToUserId(agentRecordId: AgentRecordId | 
  */
 const userToAgentCache = new Map<string, string | null>()
 
-export async function resolveUserIdToAgentRecord(userAgentId: UserAgentId | string, brokerageId: string): Promise<AgentRecordId | null> {
+export async function resolveUserIdToAgentRecord(userAgentId: UserAgentId | string, brokerageId: string, report?: { error?: string }): Promise<AgentRecordId | null> {
   if (!userAgentId) return null
   const cacheKey = `${userAgentId}::${brokerageId}`
   const cached = userToAgentCache.get(cacheKey)
   if (cached !== undefined) return cached === null ? null : (cached as AgentRecordId)
   const svc = createServiceClient()
   try {
-    const { data } = await svc
+    const { data, error } = await svc
       .from("agents")
       .select("id")
       .eq("user_id", userAgentId)
       .eq("brokerage_id", brokerageId)
       .maybeSingle()
+    // A refusal is reported and NOT cached (see resolveAgentRecordToUserId above) — the next call asks again.
+    if (error) {
+      console.error(`[agent-identity-resolver] reverse lookup refused for users.id=${userAgentId}, brokerage=${brokerageId}: ${error.message} (not cached)`)
+      if (report) report.error = error.message
+      return null
+    }
     const agentId = (data?.id as string | null) ?? null
     userToAgentCache.set(cacheKey, agentId)
     return agentId === null ? null : (agentId as AgentRecordId)
   } catch (e) {
     console.error(`[agent-identity-resolver] reverse lookup failed for users.id=${userAgentId}, brokerage=${brokerageId}:`, (e as Error).message)
+    if (report) report.error = (e as Error).message
     return null
   }
 }

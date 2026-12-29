@@ -13,7 +13,29 @@
  */
 import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { createServiceClient } from "@/lib/supabase/service"
-import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { TENANT_ADMIN_USER_TYPES, TENANT_COMMERCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { toCanonicalRole } from "@/lib/security/types"
+
+/**
+ * WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. TENANT_ADMIN_USER_TYPES admitted a team lead (and the compliance
+ * officer) to put ANY agent's video on the brokerage's public channel or into a TV draft. The publisher's reach is now the ONE
+ * list scope (lib/auth/agent-work-oversight.ts): write reach (canWrite), and the video's agent inside it; a video with no agent
+ * is the brokerage's own and needs the tenant-wide scope. (The compliance officer's send takes the scoped, audited compliance
+ * write below instead — OC-4; their TV-spot staging stays refused: it obligates spend.) Read tenant-pinned,
+ * errors read, before the ledger claim, the stamp, the queue or the gateway. Not exported (every export is an endpoint).
+ */
+async function videoInPublisherReach(ctx: { userId: string; brokerageId: string; userType: string | null }, videoId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const svc = createServiceClient()
+  const { data, error } = await svc.from("ai_video_projects").select("agent_id").eq("id", videoId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "That video could not be read right now." }
+  if (!data) return { ok: false, error: "That video is not one of this brokerage's." }
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  const owner = (data as { agent_id?: string | null }).agent_id ?? null
+  const inReach = listed.scope.canWrite && (listed.scope.kind === "tenant" || (!!owner && agentWorkInListScope(listed.scope, { agentId: owner })))
+  return inReach ? { ok: true } : { ok: false, error: "That video belongs to an agent outside the teams or offices you oversee." }
+}
 
 interface TopicIntelligenceRow {
   id: string
@@ -86,15 +108,73 @@ export async function listTopicIntelligenceAction(): Promise<{ success: true; to
   }
 }
 
-export async function publishCommunityVideoAction(input: { videoProjectId: string; topicId: string }): Promise<{ success: true; socialPostId: string; alreadyQueued: boolean } | { success: false; error: string }> {
+/**
+ * THE COMPLIANCE OFFICER SENDS A CAMPAIGN (wave 159 resume, lane 159A4 — owner ruling OC-4: "Compliance officers may inspect,
+ * correct, approve and send campaigns … within their granted tenant/office/deal scope, through recorded role-based writes with
+ * version checks, immutable audit"). The publish door refused the compliance officer as a safe default (canWrite is false on
+ * their tenant-wide READ scope). Their send now goes through lane 159A0's ONE compliance write (lib/auth/agent-work-oversight.ts
+ * authorizeComplianceWrite / withComplianceWrite, act `send_campaign`): the video is placed by its agent's office inside the
+ * officer's CURRENT grant, the version the officer confirmed must still be the row's, and the audit row is claimed before the
+ * publish. A send without a version is the CONFIRM step: the record is placed in the grant first (no write, no audit row), then
+ * the officer is shown what they are about to send and its version to confirm with. Not exported (every export is an endpoint).
+ */
+type PublishResult = { success: true; socialPostId: string; alreadyQueued: boolean } | { success: false; error: string; confirm?: { version: string; title: string } }
+async function complianceSendCommunityVideo(
+  ctx: { userId: string; brokerageId: string; userType: string | null },
+  input: { videoProjectId: string; topicId: string; expectedVersion: string | null; reason: string | null },
+): Promise<PublishResult> {
+  const svc = createServiceClient()
+  const { data, error } = await svc.from("ai_video_projects").select("id, agent_id, title, updated_at").eq("id", input.videoProjectId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (error) return { success: false, error: "That video could not be read right now." }
+  if (!data) return { success: false, error: "That video is not one of this brokerage's." }
+  const v = data as { id: string; agent_id: string | null; title: string | null; updated_at: string | null }
+  const { authorizeComplianceWrite, withComplianceWrite } = await import("@/lib/auth/agent-work-oversight")
+  const viewer = { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType }
+  const req = {
+    act: "send_campaign",
+    target: v.agent_id ? { kind: "agent_work" as const, owner: { agentId: v.agent_id } } : { kind: "tenant" as const },
+    record: { table: "ai_video_projects", id: v.id },
+    expectedVersion: input.expectedVersion, currentVersion: v.updated_at, reason: input.reason,
+  }
+  if (!input.expectedVersion) {
+    // The confirm step asks only "is this record inside your grant?" — the version it shows is the one the confirm must send.
+    const placed = await authorizeComplianceWrite(svc, viewer, { ...req, expectedVersion: v.updated_at, currentVersion: v.updated_at })
+    if (!placed.ok) return { success: false, error: placed.error }
+    const title = v.title?.trim() || "this video"
+    return { success: false, error: `Confirm sending "${title}" to the brokerage's public channel.`, confirm: { version: String(v.updated_at), title } }
+  }
+  const { publishCommunityVideo } = await import("@/lib/video/community-video-publish")
+  type Sent = Awaited<ReturnType<typeof publishCommunityVideo>> | null
+  const out = await withComplianceWrite<Sent>(svc, viewer, req, async ({ expectedVersion }) => {
+    // The version is re-read INSIDE the audited write, immediately before the publish: a video changed since the officer
+    // confirmed it is a conflict (0 rows), never a send.
+    const cur = await svc.from("ai_video_projects").select("updated_at").eq("id", v.id).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    if (cur.error) return { error: "That video could not be re-read — nothing was sent." }
+    if (String((cur.data as { updated_at?: string | null } | null)?.updated_at ?? "") !== expectedVersion) return { rows: 0, result: null }
+    const r = await publishCommunityVideo({ brokerageId: ctx.brokerageId, actorUserId: ctx.userId, videoProjectId: v.id, topicId: input.topicId })
+    return r.ok ? { rows: 1, result: r } : { error: r.reason }
+  })
+  if (!out.ok) return { success: false, error: out.error }
+  const r = out.result
+  return r && r.ok ? { success: true, socialPostId: r.socialPostId, alreadyQueued: r.alreadyQueued } : { success: false, error: "The video was not sent." }
+}
+
+export async function publishCommunityVideoAction(input: { videoProjectId: string; topicId: string; expectedVersion?: string | null; reason?: string | null }): Promise<PublishResult> {
   try {
     const ctx = await getAgentContext()
     if (!ctx.brokerageId || !ctx.userId) return { success: false, error: "Not authenticated" }
     if (!TENANT_ADMIN_USER_TYPES.has(ctx.userType ?? "")) return { success: false, error: "Publishing a community video is a brokerage administrator's decision." }
+    const videoProjectId = String(input?.videoProjectId ?? ""), topicId = String(input?.topicId ?? "")
+    if (toCanonicalRole(ctx.userType ?? null) === "compliance_officer") {
+      return await complianceSendCommunityVideo({ userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null }, {
+        videoProjectId, topicId, expectedVersion: input?.expectedVersion ? String(input.expectedVersion) : null, reason: input?.reason ? String(input.reason) : null,
+      })
+    }
+    const reach = await videoInPublisherReach({ userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null }, videoProjectId)
+    if (!reach.ok) return { success: false, error: reach.error }
     // WAVE 155 (155R17): the receipt — the SESSION's tenant admin and tenant; a publish is a COMMUNICATION act.
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
     const brokerageId = ctx.brokerageId, actorUserId = ctx.userId
-    const videoProjectId = String(input?.videoProjectId ?? ""), topicId = String(input?.topicId ?? "")
     const out = await ledgerSessionAction({ brokerageId, action: "marketing.community_video.publish", actor: { type: "user", userId: actorUserId }, subject: { type: "ai_video_project", id: videoProjectId }, riskClass: "COMMUNICATION", reasonCode: "HUMAN_REQUESTED", detail: { topic_id: topicId } }, async (): Promise<{ success: true; socialPostId: string; alreadyQueued: boolean } | { success: false; error: string }> => {
     const { publishCommunityVideo } = await import("@/lib/video/community-video-publish")
     const r = await publishCommunityVideo({ brokerageId, actorUserId, videoProjectId, topicId })
@@ -110,8 +190,12 @@ export async function stageTopicTvSpotAction(input: { topicId: string; assetId: 
   try {
     const ctx = await getAgentContext()
     if (!ctx.brokerageId || !ctx.userId) return { success: false, error: "Not authenticated" }
-    if (!TENANT_ADMIN_USER_TYPES.has(ctx.userType ?? "")) return { success: false, error: "Staging a TV spot is a brokerage administrator's decision." }
-    const clean = (xs: unknown) => (Array.isArray(xs) ? xs.map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, 20) : [])
+    // A TV draft obligates the brokerage's spend at launch: the commerce tier (the roster minus the compliance officer), and the
+    // creative's agent in the stager's write reach (wave 159, lane 159A4).
+    if (!TENANT_COMMERCE_ADMIN_USER_TYPES.has(ctx.userType ?? "")) return { success: false, error: "Staging a TV spot is a brokerage administrator's decision." }
+    const reach = await videoInPublisherReach({ userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null }, String(input?.assetId ?? ""))
+    if (!reach.ok) return { success: false, error: reach.error }
+    const clean =(xs: unknown) => (Array.isArray(xs) ? xs.map((x) => String(x ?? "").trim()).filter(Boolean).slice(0, 20) : [])
     const { stageTopicTvSpot } = await import("@/lib/marketing/ctv-lane")
     const r = await stageTopicTvSpot({
       brokerageId: ctx.brokerageId, agentUserId: ctx.userId, topicId: String(input?.topicId ?? ""), assetId: String(input?.assetId ?? ""),

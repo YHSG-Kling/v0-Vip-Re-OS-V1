@@ -8,7 +8,6 @@ import { redirect } from "next/navigation"
 import Link from "next/link"
 import { resolveContactOwnerAgent } from "@/lib/identity/resolve-contact-owner"
 import { portalDealClient, scopeToDealTenant, selectClientMilestones } from "@/lib/kernel/portal"
-import { getPersonaMessagingGuidelines } from "@/lib/buyer-search/persona-inference"
 import { DealTeamCard } from "@/app/components/portal/DealTeamCard"
 import { OfferStatusCard } from "@/app/components/portal/OfferStatusCard"
 import { MilestoneProgressBar, type TransactionMilestone } from "@/app/components/portal/MilestoneProgressBar"
@@ -22,6 +21,7 @@ import { FinancialMeaningCard } from "@/app/components/shared/FinancialMeaningCa
 import { BuyerFinancialUploadCard } from "@/app/components/portal/BuyerFinancialUploadCard"
 import { BuyerPulseCard } from "@/app/components/portal/BuyerPulseCard"
 import { BuyerBrokerAgreementSignCard } from "@/app/components/portal/BuyerBrokerAgreementSignCard"
+import { BuyerAgreementCancelRequestCard } from "@/app/components/portal/BuyerAgreementCancelRequestCard"
 import { Badge } from "@/app/components/ui/badge"
 import { Button } from "@/app/components/ui/button"
 import { Card, CardContent } from "@/app/components/ui/card"
@@ -38,6 +38,8 @@ import {
 import { RecentUpdatesFeed } from "./components/RecentUpdatesFeed"
 import { ClientActionCard } from "./components/ClientActionCard"
 import { isBuyerStage, type BuyerStage } from "@/lib/contacts/buyer-stage"
+// WAVE 159 (159K3, COPY-AUDIT.tsv): stored keys are shown through THE one label map (app/components/layout/plain-label.ts), never as written.
+import { plainLabel, STAGE_LABEL, STATUS_LABEL } from "@/app/components/layout/plain-label"
 
 interface BuyerHomeProps {
   contactId: string
@@ -86,10 +88,11 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
     }
   }
 
-  // Derive persona guidelines for messaging
-  const personaGuidelines = contact.contact_persona
-    ? getPersonaMessagingGuidelines(contact.contact_persona as any)
-    : getPersonaMessagingGuidelines('first_time_buyer')
+  // WAVE 159 QZ20 — TOMBSTONE: this home used to read getPersonaMessagingGuidelines (lib/buyer-search/persona-inference.ts:221),
+  // defaulting to 'first_time_buyer' for a buyer with no persona, and printed its WRITER guidance to the buyer: an example
+  // phrase ("This home is perfect for starting your homeownership journey", with no home on screen) and "Focus: neighborhood
+  // safety", a preference the buyer never stated. What this person's situation needs now comes from their own kernel persona
+  // and contact type, in PortalPersonaGuide (app/components/portal/milestone-education-panel.tsx:56, "What we will focus on").
 
   // Get active transaction for this buyer.
   // Schema: transactions has `contract_date` (not under_contract_date) and
@@ -256,7 +259,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
   // closed), and the click-through path is the one most buyers take.
   const { data: unsignedAgreement, error: unsignedAgreementError } = await supabase
     .from("buyer_broker_agreements")
-    .select("id, agreement_type, commission_percentage, commission_flat_amount, commission_payer, expiration_date")
+    .select("id, brokerage_id, agent_id, agreement_type, commission_percentage, commission_flat_amount, commission_payer, expiration_date")
     .eq("buyer_contact_id", contactId)
     .in("status", ["draft", "pending_signature"])
     .order("created_at", { ascending: false })
@@ -264,6 +267,29 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
     .maybeSingle()
   if (unsignedAgreementError) {
     console.error("[buyer-home] unsigned BBA lookup failed:", unsignedAgreementError.message)
+  }
+  // WAVE 159 resume (lane 159A1 — OC-13, canary 23): the agreement the buyer reads names the licensed OFFICE responsible for it
+  // (the agent's office), not the parent company. The buyer's own RLS read above is the gate; the office is then read with the
+  // service client inside the agreement's own tenant (lib/brokerage/compliance-identity.ts agreementResponsibleOffice).
+  let agreementBrokerageLine: string | null = null
+  if (unsignedAgreement?.brokerage_id) {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { agreementResponsibleOffice } = await import("@/lib/brokerage/compliance-identity")
+    const office = await agreementResponsibleOffice(createServiceClient(), { table: "buyer_broker_agreements", id: unsignedAgreement.id as string, brokerageId: unsignedAgreement.brokerage_id as string, agentId: (unsignedAgreement.agent_id as string | null) ?? null })
+    if (office.ok) agreementBrokerageLine = office.line
+    else console.error("[buyer-home] the agreement's responsible office could not be confirmed:", office.error)
+  }
+  // WAVE 157 (157R.1, D10 round 2): the buyer's ACTIVE agreement — the buyer (a party) may ask to cancel it from here.
+  const { data: activeAgreement, error: activeAgreementError } = await supabase
+    .from("buyer_broker_agreements")
+    .select("id")
+    .eq("buyer_contact_id", contactId)
+    .eq("status", "active")
+    .order("signed_at", { ascending: false })
+    .limit(1)
+    .maybeSingle()
+  if (activeAgreementError) {
+    console.error("[buyer-home] active BBA lookup failed:", activeAgreementError.message)
   }
 
   // Post-1043: completion is on learning_assignments (status='completed').
@@ -347,7 +373,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
     BUYER_SEARCH_CONFIGURED: {
       headline: 'Your Search Is Set',
       whatMeans: "Your criteria are saved, so new listings that match get to you first instead of after everyone else has seen them.",
-      whatNext: "Browse your AI picks and save the ones worth a closer look — your agent works from what you save.",
+      whatNext: "Browse the homes that match your search and save the ones worth a closer look — your agent works from what you save.",
       responsible: 'You + Your Agent',
     },
     BUYER_SEARCHING: {
@@ -422,10 +448,6 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
     responsible: 'Your Agent',
   }
 
-  // Persona wording adjustment — uses getPersonaMessagingGuidelines output
-  const personaNote = personaGuidelines.examplePhrases[0] || null
-  const personaEmphasis = personaGuidelines.emphasisOn[0] || null
-
   const body = (
       <div className={embedded ? "max-w-2xl mx-auto px-4 pt-2 pb-12 space-y-5" : "max-w-2xl mx-auto px-4 -mt-4 pb-12 space-y-5"}>
 
@@ -457,13 +479,13 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
                                              an under-contract buyer needs. */}
             {contact.buyer_stage === 'BUYER_SEARCH_CONFIGURED' && (
               <Button size="sm" asChild>
-                <Link href={`/portal/${contactId}/properties`}>Browse AI Picks</Link>
+                <Link href={`/portal/${contactId}/properties`}>Browse your matches</Link>
               </Button>
             )}
             {contact.buyer_stage === 'BUYER_SEARCHING' && (
               <>
                 <Button size="sm" asChild>
-                  <Link href={`/portal/${contactId}/properties`}>Browse AI Picks</Link>
+                  <Link href={`/portal/${contactId}/properties`}>Browse your matches</Link>
                 </Button>
                 <Button size="sm" variant="outline" asChild>
                   <Link href={`/portal/${contactId}/showings`}>View My Showings</Link>
@@ -524,7 +546,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
               milestones.filter((m: any) => m.status === 'pending').slice(0, 2).map((m: any) => (
                 <div key={m.id} className="flex items-center gap-2 text-sm py-1">
                   <Clock className="h-3 w-3 text-muted-foreground shrink-0" />
-                  <span className="text-foreground">{m.milestone_name?.replace(/_/g, ' ')}</span>
+                  <span className="text-foreground">{plainLabel(STAGE_LABEL, m.milestone_name)}</span>
                 </div>
               ))
             ) : (
@@ -543,21 +565,15 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
             authored learning_modules whose gated_until_milestone matches
             the contact's current milestone (or any earlier one). Locked
             previews show what unlocks next. Hides on empty. */}
-        <MilestoneEducationPanel contactId={contactId} />
+        <MilestoneEducationPanel contactId={contactId} view="buyer" />
         <EducationTutorCard contactId={contactId} />
 
-        {/* What This Means — persona-aware */}
+        {/* What This Means — by stage (the persona's focus is in PortalPersonaGuide above) */}
         <Card className="shadow-lg border-0">
           <CardContent className="p-5 space-y-4">
             <div>
               <p className="text-xs font-semibold text-blue-600 uppercase tracking-wide mb-1">What This Means</p>
               <p className="text-sm text-foreground leading-relaxed">{stageCtx.whatMeans}</p>
-              {personaNote && (
-                <p className="text-xs text-muted-foreground mt-1 italic">{personaNote}</p>
-              )}
-              {personaEmphasis && (
-                <p className="text-xs text-blue-700 mt-1">Focus: {personaEmphasis}</p>
-              )}
             </div>
             <div className="border-t pt-3 space-y-2">
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">What Happens Next</p>
@@ -590,7 +606,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
             preApprovalAmount={financialProfile.pre_approval_amount}
             downPaymentPercent={financialProfile.down_payment_percent}
             isCashBuyer={financialProfile.is_cash_buyer}
-            personaTone={personaGuidelines.greetingStyle}
+            personaTone={contact.contact_persona ?? undefined /* the stored persona: the card's notes test for "first_time_buyer" / "investor" */}
             teamHref={`/portal/${contactId}/team`}
           />
         )}
@@ -613,7 +629,13 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
             }
             expirationDate={unsignedAgreement.expiration_date ?? null}
             agentName={primaryAgent?.full_name ?? null}
+            brokerageLine={agreementBrokerageLine}
           />
+        )}
+
+        {/* WAVE 157 (D10): the buyer's request to cancel their signed agreement — recorded, routed, never a one-click void. */}
+        {activeAgreement && (
+          <BuyerAgreementCancelRequestCard contactId={contactId} agreementId={activeAgreement.id} agentName={primaryAgent?.full_name ?? null} />
         )}
 
         {/* Immediate needs */}
@@ -642,7 +664,7 @@ export default async function BuyerHome({ contactId, embedded = false }: BuyerHo
                   <div>
                     <p className="text-sm font-medium">Offer Needs Attention</p>
                     <p className="text-xs text-muted-foreground">{offer.listing?.address || offer.listing?.property_address}</p>
-                    <Badge variant="secondary" className="text-xs mt-1">{offer.status}</Badge>
+                    <Badge variant="secondary" className="text-xs mt-1">{plainLabel(STATUS_LABEL, offer.status)}</Badge>
                   </div>
                   <Link href={`/portal/${contactId}/my-offer`}>
                     <Button size="sm" className="text-xs bg-amber-600 hover:bg-amber-700 text-white">View Offer</Button>

@@ -113,6 +113,12 @@ export async function voiceRequestShowing(
     if (!myAgentId || myAgentId !== contact!.agent_id) {
       return { ok: false, spoken: `${contact!.first_name ?? "This contact"} is assigned to a different agent — only their assigned agent (or a broker) can schedule showings for them.` }
     }
+  } else {
+    // Wave 159 lane A2: a roster seat is not tenant-wide reach. The ONE oversight rule over the buyer's agent
+    // (lib/auth/agent-work-oversight.ts — office-aware for a broker, team-bound for a team lead), BEFORE the canonical request.
+    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+    const reach = await assertOverseesAgentWork(svc as any, { userId: input.actorUserId, brokerageId: input.brokerageId, userType }, { agentId: contact!.agent_id }, "buyer")
+    if (!reach.ok) return { ok: false, spoken: reach.error }
   }
 
   // ── Property + date/time (conservative — ask, never guess) ──

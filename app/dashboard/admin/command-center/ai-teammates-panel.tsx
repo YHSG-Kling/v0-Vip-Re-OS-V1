@@ -31,6 +31,7 @@ import {
   setAiTeammateStatusAction,
   type AiTeammateView,
 } from "@/app/actions/ai-teammates"
+import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 
 interface FormState {
   id: string | null // null = creating
@@ -101,15 +102,19 @@ export function AiTeammatesPanel({
       autonomy: form.autonomy,
     }
     startSaving(async () => {
-      const r = form.id
-        ? await updateAiTeammateAction({ id: form.id, ...input })
-        : await createAiTeammateAction(input)
-      if (!r.ok) { setError(r.error); return }
-      setTeammates((prev) => form.id
-        ? prev.map((t) => (t.id === form.id ? r.teammate : t))
-        : [...prev, r.teammate])
-      if (r.autonomyNote) setNote(r.autonomyNote)
-      setForm(null)
+      try {
+        const r = form.id
+          ? await updateAiTeammateAction({ id: form.id, ...input })
+          : await createAiTeammateAction(input)
+        if (!r.ok) { setError(r.error); return }
+        setTeammates((prev) => form.id
+          ? prev.map((t) => (t.id === form.id ? r.teammate : t))
+          : [...prev, r.teammate])
+        if (r.autonomyNote) setNote(r.autonomyNote)
+        setForm(null)
+      } catch {
+        setError(SERVER_UNREACHABLE_LINE)
+      }
     })
   }
 
@@ -122,6 +127,8 @@ export function AiTeammatesPanel({
         setTeammates((prev) => status === "retired"
           ? prev.filter((x) => x.id !== t.id)
           : prev.map((x) => (x.id === t.id ? r.teammate : x)))
+      } catch {
+        setError(SERVER_UNREACHABLE_LINE)
       } finally {
         setBusyId(null)
       }
@@ -138,15 +145,16 @@ export function AiTeammatesPanel({
   return (
     <Card className="border-l-4 border-l-sky-500">
       <CardHeader className="pb-3">
-        <div className="flex items-center justify-between gap-3">
-          <div>
+        {/* Stacks on a phone (lane FA: the description ran beside the button, two words a line, at 360 / 390). */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
             <CardTitle className="text-lg">Your AI teammates</CardTitle>
             <CardDescription>
               Name and charter your own teammates on the built-in manager bench — their charter shapes every draft in their domain
               {limit !== null ? ` · ${teammates.length}/${limit} on your plan` : ""}
             </CardDescription>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <Bot className="h-5 w-5 text-sky-600" />
             {!form && (
               <Button size="sm" className="h-7 gap-1 text-xs" onClick={openCreate} disabled={atLimit || saving}>
@@ -237,7 +245,7 @@ export function AiTeammatesPanel({
         )}
 
         {teammates.length === 0 && !form ? (
-          <p className="py-6 text-center text-sm text-muted-foreground">
+          <p className="py-1 text-sm text-muted-foreground">
             No custom teammates yet — create your first and the AI team starts answering in your people's names.
           </p>
         ) : (

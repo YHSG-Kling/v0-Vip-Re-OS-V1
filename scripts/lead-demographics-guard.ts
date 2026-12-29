@@ -30,6 +30,11 @@ import { cohortFromEnrichment } from "../lib/ai-isa/adaptive-reengagement"
 import { planSourceSpendBooking } from "../lib/lead-pipeline/source-cost-ledger"
 import { BATCHDATA_SKIP_TRACE_COST_USD } from "../lib/external/batchdata-client"
 
+// Wave 157 (157K round 2): the Versium leg now claims its charge on the action ledger through runPaidEgress (cross-process, one charge per
+// subject and window — proven in scripts/wave157-k-guard.ts §B). This guard proves the leg's OWN rules, so the egress is a pass-through.
+const passEgress = async (_door: unknown, call: () => Promise<any>, judge: (r: any) => { ok: boolean; costUsd?: number }) => { const result = await call(); const j = judge(result); return { ran: true as const, result, ok: j.ok, costUsd: j.costUsd ?? 0, booked: false } }
+
+
 let passed = 0
 let failed = 0
 function check(name: string, cond: boolean, detail?: string) {
@@ -132,7 +137,7 @@ console.log("\n[D6 · ledger closures (82B lead-intelligence rows, 82A Perplexit
 const li = code("app/actions/lead-intelligence.ts")
 const liStr = stripped("app/actions/lead-intelligence.ts")
 check("lead-intelligence's acquisition spend books through bookSourceSpend (per-source ledger)",
-  (liStr.match(/bookSourceSpend\(\{/g) ?? []).length >= 6 && /bookSourceSpend\(/.test(li))
+  (liStr.match(/bookSourceSpend\(\{/g) ?? []).length >= 5 && /bookSourceSpend\(/.test(li)) // wave 157 (157K): the BatchData per-listing enrich booking retired — RentCast meters its own request
 check("no acquisition row keeps a descriptive usage_type outside the SourceKey reconcile", !/usageType: "(external_behavior_\w+|nextdoor_chatter|google_intent)"/.test(liStr))
 check("POSITIVE CONTROL: the old descriptive shape IS recognised", /usageType: "(external_behavior_\w+|nextdoor_chatter|google_intent)"/.test(`meterVendorSpend({ vendorName: "apify", usageType: "external_behavior_zillow" })`))
 const pl = planSourceSpendBooking({ source: "external_behavior", cost: 0.5, brokerageId: "b", providerOverride: "batchdata" })
@@ -164,7 +169,7 @@ console.log("\n[D7 · Versium hit → demographics filled on PDL's vocabulary, P
   }
   const meter = async (row: any) => { booked.push(row) }
   const id = { firstName: "Ana", lastName: "Owner", city: "Austin", state: "TX" }
-  const v = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: contactHit as any, demographicCall: demoCall, meter, checkBudget: async () => ({ allowed: true }) })
+  const v = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: contactHit as any, demographicCall: demoCall, meter, checkBudget: async () => ({ allowed: true }) })
   const p = v.demographicsProfile ?? {}
   // What the drain / raw path would do next: PeopleData is asked only on a contact-point MISS.
   if (!v.answered) pdlCalls++
@@ -190,7 +195,7 @@ console.log("\n[D7 · Versium hit → demographics filled on PDL's vocabulary, P
   // Skip categories already filled.
   asked.length = 0; booked.length = 0
   const filled = { household_income: "$75,000", net_worth: "$100,000", credit_score_range: "650-699" }
-  const v2 = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof", existingProfile: filled }, { call: contactHit as any, demographicCall: demoCall, meter, checkBudget: async () => ({ allowed: true }) })
+  const v2 = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof", existingProfile: filled }, { egress: passEgress as any, call: contactHit as any, demographicCall: demoCall, meter, checkBudget: async () => ({ allowed: true }) })
   check("EXECUTED: a category whose fields are ALREADY filled is not re-bought (financial skipped; only the basic demographic credit is booked)",
     asked.join(",") === "contact:email,demographic:demographic" && booked.filter((b) => b.usageType.startsWith("demographic_append_")).length === 1
       && versiumDemographicCategoriesNeeded({ ...filled, ...Object.fromEntries(VERSIUM_DEMOGRAPHIC_CATEGORY_FIELDS.demographic.map((k) => [k, "x"])) }).length === 0 && v2.answered)
@@ -198,11 +203,11 @@ console.log("\n[D7 · Versium hit → demographics filled on PDL's vocabulary, P
   // A miss buys no demographics (the chain continues to BatchData → PeopleData).
   asked.length = 0; booked.length = 0
   const miss = async (output: string) => { asked.push(`contact:${output}`); return { ok: true, status: 200, data: { versium: { match_counts: {}, results: [] } } } }
-  const v3 = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { call: miss as any, demographicCall: demoCall, meter, checkBudget: async () => ({ allowed: true }) })
+  const v3 = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof" }, { egress: passEgress as any, call: miss as any, demographicCall: demoCall, meter, checkBudget: async () => ({ allowed: true }) })
   check("EXECUTED: a Versium MISS buys no demographics ($0, no ledger row) — PeopleData's profile leg follows downstream as before",
     !v3.answered && v3.demographicsProfile === null && asked.join(",") === "contact:email" && booked.length === 0)
   // POSITIVE CONTROL: the 93B2 shape (hit, no demographic step) leaves the profile empty — the loss this fixes.
-  const v4 = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof", existingProfile: Object.fromEntries([...VERSIUM_DEMOGRAPHIC_CATEGORY_FIELDS.demographic, ...VERSIUM_DEMOGRAPHIC_CATEGORY_FIELDS.financial].map((k) => [k, "known"])) }, { call: contactHit as any, demographicCall: demoCall, meter, checkBudget: async () => ({ allowed: true }) })
+  const v4 = await runVersiumContactLeg({ brokerageId: "b-1", stage: "lead", identity: id, hasEmail: false, hasPhone: false, systemSource: "proof", existingProfile: Object.fromEntries([...VERSIUM_DEMOGRAPHIC_CATEGORY_FIELDS.demographic, ...VERSIUM_DEMOGRAPHIC_CATEGORY_FIELDS.financial].map((k) => [k, "known"])) }, { egress: passEgress as any, call: contactHit as any, demographicCall: demoCall, meter, checkBudget: async () => ({ allowed: true }) })
   check("POSITIVE CONTROL: with nothing left to buy the step returns NO profile — so the D7 fills above came from the Versium demographic step, not from the contact hit",
     v4.answered && v4.demographicsProfile === null)
 

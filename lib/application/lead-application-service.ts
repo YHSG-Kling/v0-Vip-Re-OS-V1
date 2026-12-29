@@ -1,9 +1,17 @@
+import { decideLeadReopenReason, isLeadRejected, leadNotesAfterReopen, LEAD_NOT_REJECTED_FILTER, LEAD_REJECTED_STATUS } from "@/app/types/lead-management"
+import { LEAD_LIFECYCLE_DEFAULT } from "@/lib/lead-pipeline/lead-lifecycle"
+import { evaluateAssignmentEligibility } from "@/lib/lead-assignment/rule-matcher"
+import { stopQueuedLeadWork, type StoppedLeadWork } from "@/lib/contact-promotion/lead-deactivator"
+import { createServiceClient } from "@/lib/supabase/service"
 import { createClient } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
 // Wave 148 (lane 148B): the import rides THE one contact door (which runs resolveAgentForContact itself).
-import { captureContact } from "@/lib/contact-pipeline/contact-capture"
+import { captureContact, CAPTURE_MERGE_WITHHELD } from "@/lib/contact-pipeline/contact-capture"
 import { normalizeContactIntent, type ContactIntent } from "@/lib/contact-types"
 import { statusForNewContact } from "@/lib/contact-promotion/qualification"
+// The ONE rejection-reason list lives beside LeadStatus in the lead vocabulary the Lead Desk's client screen also reads (a
+// pure module: no client, no env). lib/video reads app/types/video-generation the same way.
+import { decideLeadRejectionReason, leadNotesAfterRejection } from "@/app/types/lead-management"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LEAD APPLICATION SERVICE — business model
@@ -58,8 +66,8 @@ import { statusForNewContact } from "@/lib/contact-promotion/qualification"
 //   (lead → contact promotion is the kernel command convertLeadToContact, used
 //    by the lead-lifecycle action — consolidated; the former service variants
 //    were removed.)
-//   • serviceRejectLead               — mark a `leads` row rejected with reason
-//                                       in notes (no dedicated columns).
+//   • serviceRejectLead               — mark a `leads` row rejected for a REQUIRED reason from the one list;
+//                                       the notes are kept and one dated line added (no dedicated columns).
 //   • serviceImportLeads              — Lane B entry point. Writes directly to
 //                                       `contacts` with consent stamped, dedup,
 //                                       and resolveAgentForContact. NEVER
@@ -135,6 +143,8 @@ export async function serviceGetLeads(
     score?: LeadScore
     intent?: LeadIntent
     status?: LeadStatus
+    leadStage?: string
+    reengagementStatus?: string
     source?: LeadSource
     page?: number
     limit?: number
@@ -192,7 +202,12 @@ export async function serviceGetLeads(
     const intent = normalizeContactIntent(params.intent)
     if (intent) query = query.eq("lead_type", intent)
   }
+  // A REJECTED lead is closed: it is off every desk view and total, and found by asking for it (status "rejected").
   if (params?.status) query = query.eq("status", params.status)
+  else query = query.or(LEAD_NOT_REJECTED_FILTER)
+  // The Lead Desk's "Marked stale" and "Ghost Recovery" views: the columns its tiles count, not `status`.
+  if (params?.leadStage) query = query.eq("lead_stage", params.leadStage)
+  if (params?.reengagementStatus) query = query.eq("reengagement_status", params.reengagementStatus)
   if (params?.source) query = query.eq("source", params.source)
 
   // ── the merged filters ──────────────────────────────────────────────────────
@@ -268,45 +283,147 @@ export async function serviceGetLead(agentId: string, brokerageId: string, id: s
  */
 export type LeadEnrichRequestOutcome =
   | { status: "queued" }
-  | { status: "already_queued" | "recently_enriched" }
+  | { status: "already_queued" | "recently_enriched" | "already_enriched" }
   | { status: "refused"; reason: string; error?: string }
 
-export async function serviceEnrichLead(_agentId: string | null, brokerageId: string, leadId: string): Promise<LeadEnrichRequestOutcome> {
+// WAVE 159 (lane 159T, R-06): `requestedByUserId` is the named seat that may re-buy a lead already purchased — passed
+// ONLY by enrichLead after its commerce-tier check and inside its ledger receipt. Null = the request is treated as
+// automatic and an already-bought lead is refused `already_enriched` (an honest "nothing to do", not a failure).
+export async function serviceEnrichLead(_agentId: string | null, brokerageId: string, leadId: string, requestedByUserId: string | null = null): Promise<LeadEnrichRequestOutcome> {
   const { queueLeadEnrichment } = await import("@/lib/enrichment/lead-enrichment-core")
-  const outcome = await queueLeadEnrichment({ leadId, brokerageId, triggerType: "manual_request" })
+  const outcome = await queueLeadEnrichment({ leadId, brokerageId, triggerType: "manual_request", requestedByUserId })
   revalidatePath("/leads")
   if (outcome.queued) return { status: "queued" }
   if (outcome.reason === "already_queued" || outcome.reason === "recently_enriched") return { status: outcome.reason }
+  if (outcome.reason === "already_enriched") return { status: "already_enriched" }
   return { status: "refused", reason: outcome.reason ?? "error", error: outcome.error }
 }
 
+/**
+ * REJECT ONE LEAD, FOR A REASON (owner ruling 2026-12-26, OI-P10-4: "Rejecting a lead should prompt a reason"). The reason is
+ * decided by the one list (app/types/lead-management.ts decideLeadRejectionReason): a lead is never rejected without one.
+ * The caller (app/actions/lead-management.ts rejectLead) has already gated the lead desk and the lead's row scope
+ * (requireLeadDesk + leadIsInScope); the tenant is the session's.
+ *
+ * TWO FAULTS FIXED HERE (wave 159 round QZ pass 11, lane YC; found by the integrator):
+ *   · it REPLACED `leads.notes` with "Rejected: …", destroying whatever a person had written there. The notes are read first
+ *     and kept byte for byte; the rejection is one dated line after them (leadNotesAfterRejection). leads has no
+ *     rejection_reason / rejected_at column; the reason CODE is on the action ledger row the caller writes.
+ *   · it filtered `.eq("agent_id", agentId)`. A Lead Desk lead belongs to the BROKERAGE and usually has no agent, and a desk
+ *     seat often has no agents row (agentId null — and `agent_id = NULL` is never true), so an unassigned lead could not
+ *     be rejected at all, nor a lead worked by any agent but the seat's own. The scope check already made is the one that decides: this pins id + brokerage only, as
+ *     the live leads_update policy does (is_lead_visible_role() AND has_brokerage_access(brokerage_id), read 2026-12-26).
+ *     `_agentId` is kept for the signature only, as serviceEnrichLead keeps it.
+ *
+ * The update is `.select()`ed and its rows COUNTED (CLAUDE.md §3: an update that matches nothing resolves as success). Zero
+ * rows is a failure that says so. A refusal is returned in words, never thrown, and nothing is written for it.
+ * `leads.status` has no CHECK in the live database (read 2026-12-26; scripts/check-vocabularies.ts lists none), so
+ * "rejected" is accepted.
+ *
+ * A REJECTED LEAD IS CLOSED (same round, lane YK): the same update retires it (is_active false, ai_isa_owner false — the flags
+ * every active queue and the AI ISA already read), then what is queued for it is stopped through the deactivation door
+ * (lib/contact-promotion/lead-deactivator.ts stopQueuedLeadWork). Consent records are not touched: a rejection is not an opt-out.
+ */
 export async function serviceRejectLead(
-  agentId: string,
+  _agentId: string | null,
   brokerageId: string,
   leadId: string,
-  reason?: string
-) {
+  reason: unknown,
+  now: Date = new Date(),
+): Promise<{ ok: true; lead: { id: string; status: string }; stoppedWork: StoppedLeadWork } | { ok: false; error: string }> {
+  const decided = decideLeadRejectionReason(reason)
+  if (!decided.ok) return { ok: false, error: decided.error }
+  if (!brokerageId || !leadId) return { ok: false, error: "No lead or brokerage was given, so nothing was changed." }
+
   const supabase = await createClient()
 
-  const { data, error } = await supabase
+  const { data: current, error: readError } = await supabase
+    .from("leads")
+    .select("id, notes")
+    .eq("id", leadId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (readError) return { ok: false, error: "The lead could not be read, so it was not rejected. Nothing was changed." }
+  if (!current) return { ok: false, error: "That lead is not on this desk, so it was not rejected. Nothing was changed." }
+
+  const { data: rows, error } = await supabase
     .from("leads")
     .update({
-      status: "rejected",
-      // leads has no dedicated rejection_reason / rejected_at columns; record
-      // the reason in notes and rely on updated_at for the timestamp.
-      notes: reason ? `Rejected: ${reason}` : "Rejected",
-      updated_at: new Date().toISOString(),
+      status: LEAD_REJECTED_STATUS,
+      // CLOSED (wave 159 QZ pass 11, lane YK): the flags every active queue and the AI ISA already read. No consent column is
+      // written — a rejection is not an opt-out.
+      is_active: false,
+      ai_isa_owner: false,
+      notes: leadNotesAfterRejection((current as { notes?: string | null }).notes, decided, now),
+      updated_at: now.toISOString(),
     })
     .eq("id", leadId)
-    .eq("agent_id", agentId)
     .eq("brokerage_id", brokerageId)
-    .select()
-    .single()
+    .select("id, status")
+  if (error) return { ok: false, error: "The rejection was refused by the database. Nothing was changed." }
+  const changed = Array.isArray(rows) ? rows : []
+  if (changed.length === 0) {
+    return { ok: false, error: "Nothing was changed: the lead could not be updated from this desk. Reload the Lead Desk and try again." }
+  }
 
-  if (error) throw error
+  // What is queued for it stops now, through the deactivation door. The seat is gated, and the counted update above proved
+  // this lead is this brokerage's, so the stop runs on the service client (RLS would silently skip another agent's rows).
+  const stoppedWork = await stopQueuedLeadWork(createServiceClient(), { leadId, brokerageId, now })
 
   revalidatePath("/leads")
-  return data
+  return { ok: true, lead: changed[0] as { id: string; status: string }, stoppedWork }
+}
+
+/**
+ * REOPEN A REJECTED LEAD, FOR A REASON (wave 159 QZ pass 11, lane YK). The mirror of serviceRejectLead: the caller
+ * (app/actions/lead-management.ts reopenLead) has gated the desk and the lead's row scope. It comes back NOT QUALIFIED YET —
+ * stage 'new', and a lifecycle state that would by itself open the assignment gate (or put it back with the ISA) returns to
+ * 'raw'; consent columns are not touched. The AI ISA is not re-armed and stopped work is not restarted. The notes keep the
+ * rejection line and gain a dated "Reopened" line. Counted; zero rows is a failure in words.
+ */
+export async function serviceReopenLead(
+  brokerageId: string,
+  leadId: string,
+  reasonInput: unknown,
+  now: Date = new Date(),
+): Promise<{ ok: true; lead: { id: string; status: string } } | { ok: false; error: string }> {
+  const decided = decideLeadReopenReason(reasonInput)
+  if (!decided.ok) return { ok: false, error: decided.error }
+  if (!brokerageId || !leadId) return { ok: false, error: "No lead or brokerage was given, so nothing was changed." }
+
+  const supabase = await createClient()
+  const { data: current, error: readError } = await supabase
+    .from("leads")
+    .select("id, status, notes, contact_id, lifecycle_state")
+    .eq("id", leadId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (readError) return { ok: false, error: "The lead could not be read, so it was not reopened. Nothing was changed." }
+  const lead = current as { status?: string | null; notes?: string | null; contact_id?: string | null; lifecycle_state?: string | null } | null
+  if (!lead) return { ok: false, error: "That lead is not on this desk, so it was not reopened. Nothing was changed." }
+  if (!isLeadRejected(lead.status)) return { ok: false, error: "That lead is not rejected, so there is nothing to reopen. Nothing was changed." }
+
+  const reset = lead.lifecycle_state === "isa_qualifying" || evaluateAssignmentEligibility(null, lead.lifecycle_state).ok
+  const { data: rows, error } = await supabase
+    .from("leads")
+    .update({
+      status: "new",
+      lead_stage: "new",
+      ...(reset ? { lifecycle_state: LEAD_LIFECYCLE_DEFAULT } : {}),
+      is_active: !lead.contact_id,
+      notes: leadNotesAfterReopen(lead.notes, decided.reason, now),
+      updated_at: now.toISOString(),
+    })
+    .eq("id", leadId)
+    .eq("brokerage_id", brokerageId)
+    .eq("status", LEAD_REJECTED_STATUS)
+    .select("id, status")
+  if (error) return { ok: false, error: "The reopen was refused by the database. Nothing was changed." }
+  const changed = Array.isArray(rows) ? rows : []
+  if (changed.length === 0) return { ok: false, error: "Nothing was changed: the lead could not be updated from this desk. Reload the Lead Desk and try again." }
+
+  revalidatePath("/leads")
+  return { ok: true, lead: changed[0] as { id: string; status: string } }
 }
 
 // Lane B import: forms / Facebook ads / real-estate-site exports land here.
@@ -331,11 +448,13 @@ export async function serviceRejectLead(
 export async function serviceImportLeads(
   agentId: string,
   brokerageId: string,
-  leads: Array<Partial<Lead> & { owner_agent_id?: string | null }>
+  leads: Array<Partial<Lead> & { owner_agent_id?: string | null }>,
+  /** R2B-07: users.id of the importing seat — named on a staff attestation. */
+  actorUserId: string | null = null,
 ) {
   const supabase = await createClient()
 
-  if (!leads?.length) return { imported: 0, deduped: 0, unassigned: 0 }
+  if (!leads?.length) return { imported: 0, deduped: 0, unassigned: 0, alreadyInBrokerage: 0 }
 
   // Statuses where AI-ISA outreach must NOT auto-enable (active relationship).
   // Matches REPRESENTATION_LOCK_STATES (lib/kernel/compliance.ts authority gate).
@@ -350,6 +469,7 @@ export async function serviceImportLeads(
   let imported = 0
   let deduped = 0
   let unassigned = 0
+  let alreadyInBrokerage = 0
 
   for (const lead of leads) {
     const incomingStatus = (lead.status ?? "new").toString().toLowerCase()
@@ -377,8 +497,13 @@ export async function serviceImportLeads(
     // time and no evidence behind it, which the dispatch TCPA gate then believed. A row carries consent only when the
     // import itself ATTESTS it (an explicit `tcpa_consent: true` column on the uploaded row), recorded as the importing
     // agent's attestation with whatever wording the row carried — never invented.
+    // WAVE 159 (lane 159T, R2B-07 — P0): and an attestation is ALL it is. This door acts for the signed-in SEAT, not for the person:
+    // the row's `tcpa_consent: true` (and any `tcpa_consent_text` the file carried) is the uploader's claim, so it no longer reaches
+    // tcpa_consent / its date / a phone preference. TOMBSTONE: the `import_attested:` source and the row's wording (or a stand-in
+    // "[import attested consent by agent …]") were passed as if they were the person's evidence. Now only the claim is passed, and
+    // captureContact (the one writer) turns it into a staff attestation through the ONE seam
+    // (lib/contact-pipeline/staff-consent-attestation.ts staffConsentAttestation — lane 159E1's decision weighs it).
     const attested = (lead as Record<string, unknown>).tcpa_consent === true
-    const attestedText = String((lead as Record<string, unknown>).tcpa_consent_text ?? "").trim()
 
     // ONE DOOR (wave 148, lane 148B — owner ruling 4; lane 147Z Still open 1). TOMBSTONE (orphan doctrine §1.1): the
     // email / phone_digits `.or()` dedupe (error unread, the raw value spliced into the filter), the resolveAgentForContact
@@ -407,19 +532,29 @@ export async function serviceImportLeads(
         email: lead.email?.trim().toLowerCase() ?? null,
         phone: lead.phone ?? null,
         tcpa_consent: attested,
-        tcpa_consent_source: attested ? `import_attested:${sourceLabel}` : null,
-        tcpa_consent_text: attested ? (attestedText || `[import attested consent by agent ${agentId ?? "unknown"}; no wording supplied]`) : null,
+        attestedByUserId: actorUserId,
         metadata: {
           imported_via: "serviceImportLeads",
           imported_by_agent_id: agentId,
           original: lead as Record<string, unknown>,
         },
-      }, { client: supabase })
+      }, {
+        client: supabase,
+        // R2B-07: a SEAT's import never merges onto a contact the seat cannot edit — the ONE write-reach primitive decides
+        // (lib/auth/contact-access.ts assertCanActOnContact, intent "write"); a refusal touches nothing and echoes nothing.
+        mayMerge: async (existingContactId: string) => {
+          const { assertCanActOnContact } = await import("@/lib/auth/contact-access")
+          return (await assertCanActOnContact(existingContactId, { intent: "write" })).ok
+        },
+      })
       if (captured.action === "merged") deduped++
       else imported++
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      if (/no eligible agent/i.test(message)) {
+      if ((err as { code?: string } | null)?.code === CAPTURE_MERGE_WITHHELD) {
+        // already in the brokerage, on a record this seat cannot edit — counted, nothing of that contact echoed
+        alreadyInBrokerage++
+      } else if (/no eligible agent/i.test(message)) {
         unassigned++
         console.error(`[serviceImportLeads] no eligible agent in brokerage ${brokerageId}; skipping import row`)
       } else {
@@ -431,7 +566,7 @@ export async function serviceImportLeads(
 
   revalidatePath("/leads")
   revalidatePath("/crm")
-  return { imported, deduped, unassigned }
+  return { imported, deduped, unassigned, alreadyInBrokerage }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

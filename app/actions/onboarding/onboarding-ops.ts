@@ -23,13 +23,27 @@ import { revalidatePath } from "next/cache"
 // store that users.user_type.
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 
+// WAVE 159 (lane 159A4): THE ROSTER IS A ROLE, NOT A REACH. isAdminOrBroker admitted a team lead or an office broker to read
+// every agent's onboarding progress and to nudge any of them. The gate now also returns the ONE list scope
+// (lib/auth/agent-work-oversight.ts) — the owner's tenant, an office broker's office, a team lead's team — and both doors keep
+// only the agents it holds. Unreadable → refused (fail closed).
+type OnboardingOpsScope = import("@/lib/auth/agent-work-oversight").AgentWorkListScope
 async function requireOnboardingOps(): Promise<
-  { ok: true; brokerageId: string; userId: string } | { ok: false; error: string }
+  { ok: true; brokerageId: string; userId: string; scope: OnboardingOpsScope } | { ok: false; error: string }
 > {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { ok: false, error: "Not authenticated" }
   if (!isAdminOrBroker({ user_type: ctx.role })) return { ok: false, error: "Forbidden" }
-  return { ok: true, brokerageId: ctx.brokerageId, userId: ctx.userId }
+  const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+  const listed = await resolveAgentWorkListScope(createServiceClient(), { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.role })
+  if (!listed.ok) return { ok: false, error: listed.error }
+  return { ok: true, brokerageId: ctx.brokerageId, userId: ctx.userId, scope: listed.scope }
+}
+
+/** The roster rows the gate's scope holds (agents.id, else the seat's users.id). */
+async function inOnboardingScope(scope: OnboardingOpsScope, rows: OnboardingRosterRow[]): Promise<OnboardingRosterRow[]> {
+  const { agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  return rows.filter((a) => agentWorkInListScope(scope, { agentId: a.agentId, userId: a.userId ?? null }))
 }
 
 export async function listOnboardingAgentsAction(): Promise<
@@ -39,7 +53,7 @@ export async function listOnboardingAgentsAction(): Promise<
   if (!auth.ok) return { success: false, error: auth.error }
   try {
     const roster = await loadOnboardingRoster(createServiceClient(), auth.brokerageId)
-    return { success: true, agents: roster.agents }
+    return { success: true, agents: await inOnboardingScope(auth.scope, roster.agents) }
   } catch (err: any) {
     return { success: false, error: err?.message ?? "Failed to load agents" }
   }
@@ -60,6 +74,22 @@ export async function nudgeOnboardingAgentsAction(agentIds: string[]): Promise<
   if (!Array.isArray(agentIds) || agentIds.length === 0) {
     return { success: false, error: "Select at least one agent" }
   }
+  // A nudge is a write: the compliance officer reads this console, never nudges from it (wave 159, lane 159A4).
+  if (!auth.scope.canWrite) return { success: false, error: "Your seat can view onboarding progress but cannot nudge agents." }
+
+  // The targets are decided BEFORE the receipt is claimed (wave 159, lane 159A4): re-read the roster from the caller's own
+  // brokerage — a client-supplied id that is not in it simply does not appear here — and keep only the agents the caller's
+  // list scope holds, exactly like another tenant's. Nothing in reach → refused, nothing reserved.
+  const svc = createServiceClient()
+  let targets: OnboardingRosterRow[]
+  try {
+    const roster = await loadOnboardingRoster(svc, auth.brokerageId)
+    const wanted = new Set(agentIds)
+    targets = (await inOnboardingScope(auth.scope, roster.agents)).filter((a) => wanted.has(a.agentId))
+  } catch (err: any) {
+    return { success: false, error: err?.message ?? "Nudge failed" }
+  }
+  if (targets.length === 0) return { success: false, error: "No matching agents in your brokerage" }
 
   // WAVE 155 (lane 155R27, census G12): ONE receipt per nudge through ledgerSessionAction (the one helper). Tenant and actor
   // are the SESSION's (requireOnboardingOps → getAgentContext), never the request's. No key: a second nudge is a second act.
@@ -69,14 +99,6 @@ export async function nudgeOnboardingAgentsAction(agentIds: string[]): Promise<
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const receipted = await ledgerSessionAction({ brokerageId: auth.brokerageId, action: "onboarding.agent_nudge.send", actor: { type: "user", userId: auth.userId }, subject: { type: "brokerage", id: auth.brokerageId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { requested: agentIds.length } }, async (): Promise<NudgeResult> => {
   try {
-    const svc = createServiceClient()
-    // Re-read the roster from the caller's own brokerage: a client-supplied id
-    // that is not in it simply does not appear here.
-    const roster = await loadOnboardingRoster(svc, auth.brokerageId)
-    const wanted = new Set(agentIds)
-    const targets = roster.agents.filter((a) => wanted.has(a.agentId))
-    if (targets.length === 0) return { success: false, error: "No matching agents in your brokerage" }
-
     const deliverable = targets.filter((a) => a.userId)
     const skipped = targets.length - deliverable.length
 

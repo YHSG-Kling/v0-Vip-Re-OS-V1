@@ -15,7 +15,6 @@ import { createServiceClient } from "@/lib/supabase/service"
 // billing_usage writer AND reader in this file filters on it — see the note in
 // lib/usage/period.ts for what happened when neither side did.
 import { currentBillingPeriodLabel } from "@/lib/usage/period"
-import { normalizeCatalogSeatLimit } from "@/lib/kernel/tier-role-matrix"
 import { isPlatformSuperadminIdentity } from "@/lib/platform/platform-staff-roster"
 // The PURE claimed-tenant decision table (no I/O, no client) — see the
 // CLAIMED-TENANT RULE header in lib/platform/acting-context.ts. Imported so this
@@ -138,7 +137,9 @@ export interface ResolveFeatureEntitlementOutput {
 
 export interface RecordUsageEventInput {
   brokerageId: string
-  metric: "ai_calls" | "video_minutes" | "storage_bytes" | "scraper_calls" | "active_agents"
+  // `active_agents` LEFT this union (wave 159 round QZ, lane QC1): seats are a LEVEL counted by lib/kernel/seat-usage.ts
+  // resolveSeatUsage, never a metered delta — see calculateOverageExposure below.
+  metric: "ai_calls" | "video_minutes" | "storage_bytes" | "scraper_calls"
   units: number
   actorContext?: {
     userId?: string
@@ -185,6 +186,10 @@ export interface CalculateOverageExposureOutput {
   >
   totalExposureCents?: number
   error?: string
+  /** WAVE 159 round QZ (lane FJ): set when there is nothing to project AGAINST — no subscription row, or no plan limits on record
+   *  for it. That is not a failure, and the tenant's billing page showed it as one ("Error: Tier limits not found" in red beside
+   *  "Multi-Location ACTIVE"). A caller renders it as "not available yet"; a real read failure still comes back as `error`. */
+  unavailable?: "no_subscription" | "no_plan_limits"
 }
 
 export interface LoadRevenueSummaryInput {
@@ -635,7 +640,9 @@ export async function recordUsageEvent(
       video_minutes: "video_minutes",
       storage_bytes: "storage_bytes",
       scraper_calls: "scraper_calls",
-      active_agents: "active_agents",
+      // TOMBSTONE — `active_agents: "active_agents"` (wave 159 round QZ, lane QC1, CLAUDE.md §1): no caller ever recorded it, and
+      // the one reader now takes the seat count from its survivor, lib/kernel/seat-usage.ts resolveSeatUsage (via seatGate), in
+      // calculateOverageExposure below. A delta-metered seat number could only drift from the count the gate admits by.
     }
 
     const column = columnMap[input.metric]
@@ -823,7 +830,7 @@ export async function calculateOverageExposure(
     // another month's counters as soon as a second month existed.
     const { data: usage, error: usageError } = await supabase
       .from("billing_usage")
-      .select("ai_calls_count,video_minutes,storage_bytes,scraper_calls,active_agents")
+      .select("ai_calls_count,video_minutes,storage_bytes,scraper_calls")
       .eq("brokerage_id", input.brokerageId)
       .eq("period_label", currentBillingPeriodLabel())
       .order("recorded_at", { ascending: false })
@@ -840,45 +847,70 @@ export async function calculateOverageExposure(
     // Fetch tier limits
     const { data: subscription, error: subError } = await supabase
       .from("subscriptions")
-      .select("tier_id, extra_seats")
+      .select("tier_id")
       .eq("brokerage_id", input.brokerageId)
       .maybeSingle()
 
+    if (subError) return { success: false, error: `Failed to read the subscription: ${subError.message}` }
     if (!subscription) {
       return {
         success: false,
         error: "Subscription not found",
+        unavailable: "no_subscription",
       }
     }
 
     const { data: tier, error: tierError } = await supabase
       .from("subscription_tiers")
-      .select("max_agents,max_brokerages,features")
+      .select("features")
       .eq("id", subscription.tier_id)
       .maybeSingle()
 
-    if (!tier) {
+    if (tierError) return { success: false, error: `Failed to read the plan's limits: ${tierError.message}` }
+
+    // "NO PLAN LIMITS ON RECORD" IS DECIDED ON THE ONE ALLOWANCE SOURCE (wave 159 round QZ, lane SD; CLAUDE.md §1 one canonical
+    // path). It was decided on whether a subscription_tiers ROW existed — a row whose features carry no `limits` object live
+    // (measured 2026-12-24: 4 tiers, none with limits; plan_limits holds 68 rows, 17 metrics × 4 tiers). So the tenant billing
+    // page said "No plan limits are on record for this subscription" from one table while "What your plan includes" (and the
+    // usage page) read plan_limits. Both now read plan_limits for the brokerage's plan tier: no rows there is "no_plan_limits";
+    // a missing subscription_tiers row only means no per-metric caps from features (the same as every live row).
+    const { data: tierOfTenant, error: tierOfTenantError } = await supabase
+      .from("brokerages").select("plan_tier").eq("id", input.brokerageId).maybeSingle()
+    if (tierOfTenantError) return { success: false, error: `Failed to read the plan tier: ${tierOfTenantError.message}` }
+    const { toPlanTier } = await import("@/lib/billing/plan-tier")
+    const { data: allowanceRows, error: allowanceError } = await supabase
+      .from("plan_limits").select("metric")
+      .eq("plan_tier", toPlanTier((tierOfTenant as { plan_tier?: string | null } | null)?.plan_tier))
+    if (allowanceError) return { success: false, error: `Failed to read the plan's allowances: ${allowanceError.message}` }
+    if (!allowanceRows || allowanceRows.length === 0) {
       return {
         success: false,
-        error: "Tier limits not found",
+        error: "No plan limits on record",
+        unavailable: "no_plan_limits",
       }
     }
 
-    // Per-metric caps live in the tier's features jsonb (plus the structured max_agents).
-    //
-    // `tier.max_agents ?? 0` was the blind spot (wave 79A): NULL means CUSTOM /
-    // UNLIMITED in the catalogue (m655/m660 — multi_location), and reading it
-    // as 0 projected every producer on the biggest plan as overage at $100 a
-    // head. The fold is the ONE the gate uses (normalizeCatalogSeatLimit:
-    // NULL / -1 ⇒ null), and null becomes no cap. Purchased seat packages
-    // (subscriptions.extra_seats) raise a capped tier's number, the same
-    // effective limit seatDecision enforces.
-    const seatCap = normalizeCatalogSeatLimit(tier.max_agents)
-    const extraSeats = Math.max(0, Math.floor(Number((subscription as { extra_seats?: number | null }).extra_seats ?? 0)) || 0)
+    // Per-metric caps live in the tier's features jsonb. The SEAT cap does not — see ACTIVE AGENTS below.
     const limits = {
-      active_agents: seatCap === null ? Number.POSITIVE_INFINITY : seatCap + extraSeats,
-      ...(((tier.features as any)?.limits ?? {}) as Record<string, number>),
+      ...(((tier?.features as any)?.limits ?? {}) as Record<string, number>),
     } as Record<string, number>
+
+    // ACTIVE AGENTS ARE THE SEAT COUNT, READ FROM ITS SURVIVOR (wave 159 round QZ, lane QC1 — QZ35; CLAUDE.md §1, orphan doctrine).
+    // `billing_usage.active_agents` was a READ WITH NO WRITER: recordUsageEvent could have written it and nothing ever asked it to,
+    // so this projection read 0 producers for every tenant and projected no seat overage, ever. The number already exists — the ONE
+    // count the seat gate admits by and the seat purchase bills for (lib/kernel/seat-usage.ts resolveSeatUsage: each working revenue
+    // seat once, staff and sponsored rules applied) — so the projection asks that gate for the state right now (seatsRequested 0)
+    // and takes BOTH the count and the effective limit (band, override or negotiated count, plus purchased packages) from it,
+    // instead of a second writer that would drift. It replaces the old local fold (normalizeCatalogSeatLimit(max_agents) +
+    // extra_seats), which never saw a negotiated count. Seats are a LEVEL, not a daily accrual: projected = current. Fails closed:
+    // a count that could not be read is an error, never a zero.
+    const { seatGate } = await import("@/lib/kernel/seat-usage")
+    const seats = await seatGate(supabase, input.brokerageId, "agent", { seatsRequested: 0 })
+    if (seats.seatCount === null || !seats.decision) {
+      return { success: false, error: seats.message ?? "The seat count could not be read, so no seat exposure was projected." }
+    }
+    const seatLimit = seats.decision.limit === null ? Number.POSITIVE_INFINITY : seats.decision.limit
+
     // VIDEO MINUTES FROM THE CANON THE GATE AND THE INVOICE USE (wave 86, lane 86B).
     // subscription_tiers.features carries no `limits` object live, so this projection
     // read the video allowance as 0 and projected EVERY video minute as overage — a
@@ -907,7 +939,6 @@ export async function calculateOverageExposure(
       video_minutes: { key: "video_minutes", costPerUnit: 0.5 },
       storage_bytes: { key: "storage_bytes", costPerUnit: 0.000001 },
       scraper_calls: { key: "scraper_calls", costPerUnit: 0.002 },
-      active_agents: { key: "active_agents", costPerUnit: 100 },
     }
 
     for (const [metricName, { key, costPerUnit }] of Object.entries(metricMap)) {
@@ -924,6 +955,14 @@ export async function calculateOverageExposure(
         overage: Math.round(overage),
       }
 
+      totalExposureCents += overage
+    }
+
+    // Seats: the gate's count against the gate's limit, $100 a seat over — flat across the projection window.
+    {
+      const current = seats.seatCount
+      const overage = Math.max(0, (current - seatLimit) * 100 * 100)
+      metrics.active_agents = { current, limit: seatLimit, projected: current, overage: Math.round(overage) }
       totalExposureCents += overage
     }
 

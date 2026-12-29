@@ -81,7 +81,7 @@ export default async function EmbedAnalyticsPage({ params, searchParams }: PageP
           icon={<Users className="h-4 w-4" />}
           label="Sessions"
           value={data?.totalSessions ?? 0}
-          sub="Visitors who opened the widget"
+          sub={data?.failedToStart ? `Visitors who opened the widget · ${data.failedToStart} met the text chat only (the live agent could not start)` : "Visitors who opened the widget"}
         />
         <StatCard
           icon={<Globe className="h-4 w-4" />}

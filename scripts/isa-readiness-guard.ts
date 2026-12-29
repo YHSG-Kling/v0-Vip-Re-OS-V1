@@ -79,10 +79,17 @@ console.log("\n═══ 3. Readiness mirrors the gates the executor really enfo
   const helper = code("lib/voice/isa-readiness.ts")
   const exec = code("lib/voice/twilio-outbound.ts")
   ok("the helper checks for an ACTIVE tenant number…", /tenant_phone_numbers[\s\S]{0,200}is_active/.test(helper))
-  ok("…which is exactly what the executor's first hard stop is",
-    /tenant_phone_numbers[\s\S]{0,300}"is_active", true/.test(exec) || /tenant_phone_numbers[\s\S]{0,300}is_active/.test(exec))
-  ok("the helper resolves tenant Twilio creds through the SAME resolver the\n    executor uses, so the two can never disagree",
-    helper.includes("resolveTenantTwilioCreds") && exec.includes("resolveTenantTwilioCreds"))
+  // Lane TR (Dec 23): the executor no longer reads its line and its account apart — both come from THE sender decision
+  // (resolveTelephoneSender, `dial: true`), whose loader reads the active tenant lines. The rule is asserted, not the waypoint.
+  const tenancy = code("lib/voice/twilio-tenancy.ts")
+  const decision = tenancy.slice(tenancy.indexOf("export async function resolveTelephoneSender("), tenancy.indexOf("async function activeTeamOf("))
+  const dialsThroughDecision = (src: string) => /resolveTelephoneSender\([\s\S]{0,40}\{[\s\S]{0,260}dial:\s*true/.test(src)
+  ok("…which is exactly what the executor's first hard stop reads: its line comes from the one sender decision, whose loader reads the ACTIVE tenant lines",
+    dialsThroughDecision(exec) && /tenant_phone_numbers[\s\S]{0,200}is_active/.test(decision))
+  ok("the helper resolves the account AND the number through the SAME decision the\n    executor uses (resolveTelephoneSender, dial: true), so the two can never disagree",
+    dialsThroughDecision(helper) && dialsThroughDecision(exec) && !/resolveTenantTwilioCreds\(/.test(helper))
+  ok("POSITIVE CONTROL: the decision finder sees a dial through the decision and not a text through it",
+    dialsThroughDecision('await resolveTelephoneSender(svc, { brokerageId, sender, purpose: "voice", dial: true })') && !dialsThroughDecision('await resolveTelephoneSender(svc, { brokerageId, sender, purpose: "sms" })'))
   ok("TCPA and vendor budget are NOT reported as readiness — they are\n    per-contact and per-moment, and a brokerage that can call is still\n    correctly refused for one person on the DNC list",
     !/tcpa|enforceTCPACompliance|checkVendorBudget/i.test(helper))
 }

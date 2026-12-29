@@ -18,6 +18,7 @@ import Image from "next/image"
 import { createServiceClient } from "@/lib/supabase/service"
 import { BlogTracker } from "@/app/components/blog-landing/BlogTracker"
 import { BlogShareButtons } from "@/app/components/blog-landing/BlogShareButtons"
+import { tenantPageMetadata } from "@/lib/platform/product-brand"
 
 export const dynamic = "force-dynamic"
 
@@ -25,6 +26,9 @@ interface PageProps {
   params:       Promise<{ slug: string }>
   searchParams: Promise<{ p?: string; utm_source?: string }>
 }
+
+// A tenant's public page: an absolute title and no platform pitch (wave 159 round QZ, lane SC1d — tenantPageMetadata).
+export const metadata = tenantPageMetadata("Article", null)
 
 export default async function EmbedBlogPage({ params, searchParams }: PageProps) {
   const { slug } = await params

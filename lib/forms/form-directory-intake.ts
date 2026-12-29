@@ -41,7 +41,7 @@ export type FormLibrarySourceKind = (typeof FORM_LIBRARY_SOURCE_KINDS)[number]
 
 /**
  * PURE (wave 156, 156C round 3): the SOURCE KIND each add door records — read FROM FORM_LIBRARY_SOURCE_KINDS, never a second spelling.
- * `platform_catalogue` is written only by the catalogue door (lib/forms/platform-form-packets.ts), so no add-form door maps to it.
+ * `platform_catalogue` is written only by the catalog door (lib/forms/platform-form-packets.ts), so no add-form door maps to it.
  */
 export function sourceKindForAdd(mode: string, forMyself: boolean): FormLibrarySourceKind | null {
   const wanted = mode === "upload" ? (forMyself ? "agent_upload" : "brokerage_upload") : mode === "state_preconfigured" ? "state_preconfigured" : mode === "provider_form" ? "connected_provider" : null
@@ -95,7 +95,7 @@ export interface AddFormInput {
 /** PURE: the provenance rules. Returns the refusal sentence, or null. */
 function validateFormProvenance(input: AddFormInput, now: Date = new Date()): string | null {
   if (!(FORM_RIGHTS_BASES as readonly string[]).includes(input.rightsBasis)) return `Say under what right the brokerage may use this form (${FORM_RIGHTS_BASES.join(", ")}).`
-  if (input.mode === "upload" && input.rightsBasis === "platform_catalogue_license") return "A platform-catalogue form is added from the catalogue, not uploaded."
+  if (input.mode === "upload" && input.rightsBasis === "platform_catalogue_license") return "A platform-catalog form is added from the catalog, not uploaded."
   if (input.mode === "provider_form" && input.rightsBasis !== "provider_license") return "A provider-library form is used under the provider license."
   if (input.mode === "state_preconfigured" && input.rightsBasis === "platform_catalogue_license") return "A state form is held under your own right (association membership, own form or public state form)."
   if ((input.rightsBasis === "association_membership" || input.rightsBasis === "provider_license") && input.mode === "upload" && !(input.licenseNote ?? "").trim()) return "Record the license this form is held under (association membership number or provider agreement)."

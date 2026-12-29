@@ -306,11 +306,14 @@ export async function dispatchEsignPacket(svc: SupabaseClient, input: DispatchPa
     envelopeId = created.externalTransactionId
   }
 
+  // WAVE 157 (157O.1 round 2): a provider call that THROWS after the envelope exists rethrows (unchanged for every caller) carrying
+  // the envelope id, so a caller holding an unknown outcome has a reference the provider can be asked about.
+  const tagged = async <X,>(p: Promise<X>): Promise<X> => { try { return await p } catch (e) { if (e && typeof e === "object" && !(e as any).envelopeId) (e as any).envelopeId = envelopeId; throw e } }
   let attachedCount = 0
   if (input.documents.length > 0) {
     const signed = await signedUrlsFor(svc, input.documents)
     if (!signed.ok) return { ok: false, kind: "api", providerName: resolved.providerName, envelopeId, error: signed.error }
-    const attached = await provider.attachForms({ externalTransactionId: envelopeId, forms: signed.forms })
+    const attached = await tagged(provider.attachForms({ externalTransactionId: envelopeId, forms: signed.forms }))
     if (!attached.success) {
       return { ok: false, kind: "api", providerName: resolved.providerName, envelopeId, error: attached.error ?? `${resolved.providerName} refused the documents` }
     }
@@ -332,7 +335,7 @@ export async function dispatchEsignPacket(svc: SupabaseClient, input: DispatchPa
   }
 
   if (input.embeddedSend && supportsEmbeddedSend(resolved.providerName) && typeof (provider as any).prepareEmbeddedSend === "function" && input.returnUrl) {
-    const view = await (provider as any).prepareEmbeddedSend(sendReq, input.returnUrl) as { success: boolean; senderViewUrl?: string; error?: string }
+    const view = await tagged((provider as any).prepareEmbeddedSend(sendReq, input.returnUrl)) as { success: boolean; senderViewUrl?: string; error?: string }
     if (!view.success || !view.senderViewUrl) {
       return { ok: false, kind: "api", providerName: resolved.providerName, envelopeId, attachedCount, error: view.error ?? "the provider did not return a sending window" }
     }
@@ -347,7 +350,7 @@ export async function dispatchEsignPacket(svc: SupabaseClient, input: DispatchPa
     }
   }
 
-  const sent = await provider.sendForSignature(sendReq)
+  const sent = await tagged(provider.sendForSignature(sendReq))
   if (!sent.success) {
     return { ok: false, kind: "api", providerName: resolved.providerName, envelopeId, attachedCount, error: sent.error ?? `${resolved.providerName} refused the signature request` }
   }

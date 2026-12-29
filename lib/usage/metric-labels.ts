@@ -95,6 +95,30 @@ export const PLAN_CARD_METRICS: readonly string[] = Object.freeze([
   "ai_tokens_monthly", "video_minutes", "live_avatar_minutes", "contacts_count", "active_transactions",
 ])
 
+/**
+ * PURE — does the tenant billing page's usage card say anything its plan card does not? (wave 159 round QZ, lane TD)
+ *
+ * The reviewer saw "9 revenue seats in use · no seat cap on this plan" in the plan card and "9 seats in use · no cap" in a
+ * "Usage This Period" card that held nothing else, under a promise of "consumption against what your plan includes". The usage
+ * card (app/settings/billing/usage-section.tsx) draws the seats row plus one row per PLAN_CARD_METRICS metric the overview
+ * carries; when the seats row is all it has and that row draws no bar (an uncapped plan), it is the plan card's sentence again.
+ * It is kept whenever it carries more: the usage read failed (its error must be said — never a silent "nothing to show"), the
+ * plan is not chosen or could not be read (the seats row then says so with its count), another allowance is on the plan, or the
+ * seat count has a cap to draw against (the bar and the "approaching your allowance" warning).
+ */
+export function usageCardAddsToPlanCard(input: {
+  usageReadFailed: boolean
+  metrics: ReadonlyArray<{ metric: string }>
+  planChosen: boolean
+  planUnreadable: boolean
+  /** The plan's normalized seat cap — null = no cap (normalizeCatalogSeatLimit). */
+  seatCap: number | null
+}): boolean {
+  if (input.usageReadFailed || input.planUnreadable || !input.planChosen) return true
+  if (input.metrics.some((m) => PLAN_CARD_METRICS.includes(m.metric))) return true
+  return input.seatCap !== null
+}
+
 export interface PlanAllowance {
   metric: string
   label: string
@@ -121,4 +145,24 @@ export function allowanceLine(a: PlanAllowance): string {
   if (a.limit === null) return `${label}: Unlimited`
   const per = a.metric === "contacts_count" || a.metric === "active_transactions" ? "" : " / mo"
   return `${label}: ${a.limit.toLocaleString("en-US")}${per}`
+}
+
+/**
+ * PURE: what the tenant billing page's "What your plan includes" card says (wave 159 round QZ, lane SD). The card was a
+ * STATIC sentence — "the plan's allowances — AI, video, contacts and deals" — printed whether or not one allowance was on
+ * record, beside the usage projection saying "No plan limits are on record". It now reads the ONE allowance source the
+ * plan card, the usage page and the projection read (plan_limits for the brokerage's plan tier, through planCardAllowances
+ * above), and names only what is on record:
+ *   rows === null → the read failed: said so, nothing listed (never "nothing on record").
+ *   no allowance  → "No allowances are on record for the <plan> plan yet — contact support."
+ *   otherwise     → one line per allowance on record (allowanceLine).
+ */
+export function planIncludesView(
+  planName: string,
+  rows: ReadonlyArray<{ metric: string; limit_value: number | string | null }> | null,
+): { state: "unread" | "none" | "listed"; text: string; lines: string[] } {
+  if (rows === null) return { state: "unread", text: `The ${planName} plan's allowances could not be read just now.`, lines: [] }
+  const lines = planCardAllowances(rows).map(allowanceLine)
+  if (lines.length === 0) return { state: "none", text: `No allowances are on record for the ${planName} plan yet — contact support.`, lines }
+  return { state: "listed", text: `The ${planName} plan includes these allowances each period:`, lines }
 }

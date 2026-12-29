@@ -186,6 +186,18 @@ export default async function AIAuditPage({ searchParams }: { searchParams: Prom
                     {l.kind === 'action' && l.decision && <Badge variant="secondary">{l.decision.toLowerCase()}</Badge>}
                     {l.kind === 'action' && (l.actor || l.costUsd != null || l.riskClass || l.source || l.subjectRef) && <span className="text-xs text-muted-foreground" title={l.detail ? JSON.stringify(l.detail) : undefined}>{[l.actor && `by ${l.actor}`, l.riskClass, l.source, l.subjectRef, l.costUsd != null && `$${l.costUsd.toFixed(4)}`].filter(Boolean).join(' · ')}</span>}
                     {l.kind === 'action' && l.policyRef && <span className="text-xs text-muted-foreground" title="Which tenant policy permitted this action (policy_key@version — see the Operating Constitution)">permitted by {l.policyRef}</span>}
+                    {/* WAVE 159 (lane 159A0): a compliance write's RECEIPT, in words — why (the officer's own reason), what changed (the fields), and
+                        which rule permitted it under which grant (lib/auth/agent-work-oversight.ts withComplianceWrite writes all three on the row). */}
+                    {l.kind === 'action' && typeof l.detail?.compliance_act === 'string' && (
+                      <span className="w-full text-xs rounded border border-indigo-200 bg-indigo-50/60 px-2 py-1">
+                        {[
+                          l.reasonDetail && `why: “${l.reasonDetail}”`,
+                          Array.isArray(l.detail?.fields) && l.detail.fields.length > 0 && `changed: ${(l.detail.fields as unknown[]).map((f) => String(f).replace(/_/g, ' ')).join(', ')}`,
+                          typeof l.detail?.policy === 'string' && `permitted by: ${l.detail.policy}${typeof l.detail?.grant_basis === 'string' && l.detail.grant_basis ? ` (grant: ${String(l.detail.grant_basis).replace(/\s*[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')})` : ''}`,
+                          typeof l.detail?.refused === 'string' && `refused: ${String(l.detail.refused).replace(/_/g, ' ')}`,
+                        ].filter(Boolean).join(' · ')}
+                      </span>
+                    )}
                     {l.because && l.because.length > 0 && <span className="text-xs text-gray-500">because {l.because.join(' → ')}</span>}
                     {l.kind === 'action' && (() => {
                       // Wave 100A: what this action EARNED (last-touch / all-touch credit, deterministic rule).

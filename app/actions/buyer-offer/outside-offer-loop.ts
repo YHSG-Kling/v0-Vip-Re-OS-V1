@@ -25,6 +25,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { isValidUUID } from "@/lib/validations"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { resolveAgentIdInBrokerage } from "@/lib/kernel/agent-identity"
+import { assertOverseesAgentWork, resolveAgentWorkListScope, applyAgentWorkListScope } from "@/lib/auth/agent-work-oversight"
 import { OUTSIDE_LISTING_AGENT_EMAIL_KEY, OUTSIDE_LISTING_AGENT_NAME_KEY, OUTBOUND_WATCH_ARMED_AT_KEY } from "@/lib/inbound-mail/offer-detect"
 import { isAtOrPastAllSigned } from "@/lib/esign/packet-states"
 import { normalizeMessageId } from "@/lib/inbound-mail/message-meta"
@@ -57,6 +58,11 @@ async function authorize(svc: Svc, caller: Caller, offerId: string): Promise<{ o
   if (!TENANT_ADMIN_USER_TYPES.has(String(caller.userType ?? "").toLowerCase())) {
     const agentId = await resolveAgentIdInBrokerage(svc as any, caller.userId, caller.brokerageId)
     if (!agentId || loaded.chain.root.agent_id !== agentId) return { ok: false, error: "Only the offer's agent or a brokerage admin can act on this offer." }
+  } else {
+    // Wave 159 lane A2: a roster seat is not tenant-wide reach. The office-aware oversight rule (one rule for every deal
+    // record): a broker acts on offers of the offices they oversee, a team lead on their team's, the owner tenant-wide.
+    const reach = await assertOverseesAgentWork(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: loaded.chain.root.agent_id ?? null }, "offer", { act: "deal" }) // 159F2 R2A-06: send, counter-back, reply and respond are party acts — compliance reviews, never acts
+    if (!reach.ok) return { ok: false, error: reach.error }
   }
   return { ok: true, chain: loaded.chain }
 }
@@ -180,7 +186,7 @@ export async function sendOutsideOffer(params: {
     const { OFFER_EVENT } = await import("@/lib/buyer-offer/offer-lifecycle")
     const { error: actErr } = await svc.from("activities").insert({ brokerage_id: caller.brokerageId, agent_id: chain.root.agent_id, contact_id: chain.root.contact_id, activity_type: OFFER_EVENT.SENT_TO_LISTING, title: kind === "counter_back" ? "Counter-offer sent to the listing agent" : "Offer sent to the listing agent", description: `Emailed to ${recipient} (verified: ${verifiedBy})`, metadata: { offer_id: row.id, message_id: messageId ?? null }, status: "completed", entity_type: "offer", entity_id: row.id })
     if (actErr) warnings.push(`the offer's lifecycle event was not written: ${actErr.message}`)
-    else { const { syncOfferStatus } = await import("@/lib/buyer-offer"); await syncOfferStatus(row.id, caller.brokerageId).catch(() => undefined) }
+    else { const { syncOfferStatus } = await import("@/lib/buyer-offer/status-sync"); await syncOfferStatus(row.id, caller.brokerageId).catch(() => undefined) }
   } catch (err) {
     warnings.push(`evidence step failed: ${(err as Error)?.message ?? err}`)
   }
@@ -368,6 +374,8 @@ export interface OutsideOfferThread {
   headRound: number
   headIssuedBy: "buyer" | "seller_side" | "original"
   headStatus: string | null
+  /** The newest round's own terms beside the round it answered — the `offers` rows of this chain, never a reading of an e-mail. */
+  headTerms: { price: number | null; priorPrice: number | null; closingDate: string | null; earnest: number | null; priorEarnest: number | null; respondBy: string | null }
   /** Documents filed to the head row (what a send/counter-back may attach). */
   headDocuments: Array<{ id: string; name: string; classification: string | null }>
   messages: Array<{ id: string; direction: string; kind: string; status: string; classification: string | null; recommendedAction: string | null; subject: string | null; at: string | null; documentIds: string[]; summary: string | null; senderTrusted: boolean | null; senderReason: string | null; downgrades: string[]
@@ -379,17 +387,30 @@ export interface OutsideOfferThread {
   governing: { source: string; versionNo: number; values: Record<string, unknown>; supersededCount: number; pendingCount: number } | null
   governingError: string | null
   needsAgent: boolean
+  /**
+   * WHOSE offer this is (round QZ pass 6, lane TB: "88 Saltmeadow Lane" asked the agent to press "Buyer accepts / counters /
+   * declines" and never named the buyer — an agent with several buyers could not tell whom to call). offers.contact_id is the
+   * buyer's contacts.id (the same column the new-offer page and the signing-order gate read), read inside the session tenant.
+   * contactId null = no buyer on the offer; name null with an id = the name could not be read (nameError says why) — never a
+   * stand-in name.
+   */
+  buyer: { contactId: string | null; name: string | null; firstName: string | null; nameError: string | null }
 }
 
 export async function listOutsideOffers(): Promise<{ success: boolean; error?: string; threads: OutsideOfferThread[] }> {
   const caller = await requireCaller()
   if (!caller.ok) return { success: false, error: caller.error, threads: [] }
   const svc = createServiceClient()
-  let q = svc.from("offers").select("id, agent_id, property_address, metadata, created_at").eq("brokerage_id", caller.brokerageId).is("listing_id", null).is("parent_offer_id", null)
+  let q = svc.from("offers").select("id, agent_id, contact_id, property_address, metadata, created_at").eq("brokerage_id", caller.brokerageId).is("listing_id", null).is("parent_offer_id", null)
   if (!TENANT_ADMIN_USER_TYPES.has(String(caller.userType ?? "").toLowerCase())) {
     const agentId = await resolveAgentIdInBrokerage(svc as any, caller.userId, caller.brokerageId)
     if (!agentId) return { success: true, threads: [] }
     q = q.eq("agent_id", agentId)
+  } else {
+    // Wave 159 lane A2: the roster's list is the oversight list scope (offices / teams / tenant), never the whole tenant by seat.
+    const listScope = await resolveAgentWorkListScope(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType })
+    if (!listScope.ok) return { success: false, error: listScope.error, threads: [] }
+    q = applyAgentWorkListScope(q, listScope.scope, { agent: "agent_id" })
   }
   const { data: roots, error } = await q.order("created_at", { ascending: false }).limit(25)
   if (error) return { success: false, error: `Could not read your outside offers: ${error.message}`, threads: [] }
@@ -397,6 +418,18 @@ export async function listOutsideOffers(): Promise<{ success: boolean; error?: s
   if (rootIds.length === 0) return { success: true, threads: [] }
   const { data: msgs, error: mErr } = await svc.from("outside_offer_messages").select("*").eq("brokerage_id", caller.brokerageId).in("offer_id", rootIds).order("created_at", { ascending: false }).limit(300)
   if (mErr) return { success: false, error: `Could not read the replies: ${mErr.message}`, threads: [] }
+  // The buyers, by name (lane TB): one read, pinned to the session tenant. A refused read keeps every card and says so on it.
+  const buyerIds = [...new Set(((roots ?? []) as any[]).map((r) => r.contact_id).filter((v): v is string => typeof v === "string" && v.length > 0))]
+  const buyers = new Map<string, { name: string | null; firstName: string | null }>()
+  let buyerReadError: string | null = null
+  if (buyerIds.length) {
+    const { data: people, error: pErr } = await svc.from("contacts").select("id, first_name, last_name").eq("brokerage_id", caller.brokerageId).in("id", buyerIds)
+    if (pErr) buyerReadError = `the buyer's name could not be read (${pErr.message})`
+    for (const p of (people ?? []) as Array<{ id: string; first_name: string | null; last_name: string | null }>) {
+      const first = p.first_name?.trim() || null
+      buyers.set(p.id, { name: [first, p.last_name?.trim()].filter(Boolean).join(" ") || null, firstName: first })
+    }
+  }
   const threads: OutsideOfferThread[] = []
   for (const r of (roots ?? []) as any[]) {
     const loaded = await loadOutsideChain(svc as any, caller.brokerageId, r.id)
@@ -405,6 +438,8 @@ export async function listOutsideOffers(): Promise<{ success: boolean; error?: s
     const headRow = chain.rows.find((x) => x.id === chain.head.id)!
     const { data: docs } = await svc.from("documents").select("id, classification, metadata").eq("brokerage_id", caller.brokerageId).eq("metadata->>linked_offer_id", chain.head.id).limit(20)
     const mine = (msgs ?? []).filter((x: any) => x.offer_id === r.id)
+    const prior: any = chain.rows.find((x) => x.id === (headRow as any).parent_offer_id) ?? null
+    const amount = (v: unknown): number | null => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v))
     const loop = (r.metadata?.[OUTSIDE_LOOP_KEY] ?? {}) as any
     // the contract as it stands: the ONE reader, never a re-derivation here. A refused read is shown as such, never as "no terms".
     const gov = await governingContractTerms(svc as any, caller.brokerageId, { offerId: r.id })
@@ -414,6 +449,11 @@ export async function listOutsideOffers(): Promise<{ success: boolean; error?: s
       headOfferId: chain.head.id, headRound: chain.head.current_round ?? 1,
       headIssuedBy: !headRow.parent_offer_id ? "original" : headRow.metadata?.[OUTSIDE_LOOP_KEY]?.issued_by === "buyer" ? "buyer" : "seller_side",
       headStatus: chain.head.status ?? null,
+      headTerms: {
+        price: amount((headRow as any).offer_price), priorPrice: amount(prior?.offer_price),
+        closingDate: (headRow as any).closing_date ?? null, earnest: amount((headRow as any).earnest_money), priorEarnest: amount(prior?.earnest_money),
+        respondBy: (headRow as any).response_deadline ?? null,
+      },
       headDocuments: ((docs ?? []) as any[]).map((d) => ({ id: d.id, name: d.metadata?.file_name ?? d.id, classification: d.classification ?? null })),
       messages: mine.map((x: any) => ({
         id: x.id, direction: x.direction, kind: x.kind, status: x.status, classification: x.classification ?? null, recommendedAction: x.recommended_action ?? null,
@@ -428,6 +468,10 @@ export async function listOutsideOffers(): Promise<{ success: boolean; error?: s
         : null,
       governingError: gov.ok ? null : gov.reason,
       needsAgent: mine.some((x: any) => x.direction === "inbound" && x.status === "awaiting_agent"),
+      buyer: r.contact_id
+        ? { contactId: r.contact_id, name: buyers.get(r.contact_id)?.name ?? null, firstName: buyers.get(r.contact_id)?.firstName ?? null,
+            nameError: buyers.has(r.contact_id) ? null : (buyerReadError ?? "the buyer is not among your brokerage's contacts") }
+        : { contactId: null, name: null, firstName: null, nameError: null },
     })
   }
   return { success: true, threads }

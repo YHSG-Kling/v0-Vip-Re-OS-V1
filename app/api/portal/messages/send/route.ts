@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: result.error }, { status: 400 })
     }
 
-    return NextResponse.json({ message: result.message }, { status: 201 })
+    return NextResponse.json({ message: result.message, notice: result.notice }, { status: 201 })
   } catch (error) {
     console.error("[Portal Messages Send API] Error:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })

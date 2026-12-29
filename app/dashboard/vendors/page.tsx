@@ -1,4 +1,5 @@
 import { documentOpenHref } from "@/lib/storage/signed-doc-url"
+import { VENDOR_COI_DOCUMENT_TYPE, type VendorCoiUpload } from "@/lib/vendors/insurance-posture"
 import { createClient } from "@/lib/supabase/server"
 import { redirect } from "next/navigation"
 import { Suspense } from "react"
@@ -136,10 +137,12 @@ export default async function VendorsPage({
       // not the morning after the nightly sweep suspends them.
       // access_level: DOOR 2 (bench-wide contact access) — read here so the
       // access panel can show and change it (lane 81E built the writer).
-      .select("id, name, phone, email, website, category, notes, rating, brokerage_id, preferred, display_priority, visible_in_portal, compliance_credentials, access_level")
+      // RATING FROM RECORDED REVIEWS ONLY (wave 159 Dec 22, lane SP2): vendors.rating has no product writer, so it is no longer
+      // selected or sorted on — the review rollup is read below and the bench is ordered from it in memory. TOMBSTONE: this read
+      // selected `rating` and ordered `.order("rating", …)` second; the star it fed is now vendor_ratings.review_avg.
+      .select("id, name, phone, email, website, category, notes, brokerage_id, preferred, display_priority, visible_in_portal, compliance_credentials, access_level")
       .eq("brokerage_id", profile.brokerage_id)
       .order("display_priority", { ascending: false })
-      .order("rating", { ascending: false, nullsFirst: false })
       .then(r => r.data || []),
     // Vendor deliverables — client_documents with doc_type = 'vendor_deliverable'
     supabase
@@ -175,6 +178,31 @@ export default async function VendorsPage({
       .limit(50)
       .then(r => r.data || []),
   ])
+
+  // RATINGS FROM RECORDED REVIEWS ONLY (wave 159 Dec 22, lane SP2 — the pattern of app/components/portal/ContactVendorToolkitCard.tsx,
+  // lane FR-D). vendors.rating had no product writer, so the Preferred tab's star and its second sort key read a number nobody
+  // recorded. The star is now vendor_ratings.review_avg beside review_count (the rollup app/actions/vendor-marketplace.ts keeps
+  // from approved vendor_reviews), in this brokerage; no review on record, or a refused read, shows no rating — never an invented
+  // one. ORDER: placement (display_priority) first, then the review average, nulls last — in memory, because the rollup is a
+  // second table and PostgREST cannot order a parent by a child's column in this one read.
+  const preferredIds = (preferredVendors ?? []).map((v: any) => v.id as string)
+  const reviewRollup = new Map<string, { avg: number; count: number }>()
+  if (preferredIds.length > 0) {
+    const { data: rollRows, error: rollErr } = await supabase
+      .from("vendor_ratings")
+      .select("vendor_id, review_avg, review_count")
+      .eq("brokerage_id", profile.brokerage_id)
+      .in("vendor_id", preferredIds)
+    if (!rollErr) {
+      for (const r of (rollRows ?? []) as Array<{ vendor_id: string; review_avg: number | null; review_count: number | null }>) {
+        const avg = Number(r.review_avg), count = Number(r.review_count)
+        if (Number.isFinite(avg) && avg > 0 && Number.isFinite(count) && count > 0) reviewRollup.set(r.vendor_id, { avg, count })
+      }
+    }
+  }
+  const benchVendors = (preferredVendors ?? [])
+    .map((v: any) => ({ ...v, review_avg: reviewRollup.get(v.id)?.avg ?? null, review_count: reviewRollup.get(v.id)?.count ?? 0 }))
+    .sort((a: any, b: any) => (Number(b.display_priority ?? 0) - Number(a.display_priority ?? 0)) || ((b.review_avg ?? -1) - (a.review_avg ?? -1)))
 
   // General tenant→vendor charges (billed_to='vendor' — migration 1104). Safe
   // pre-migration: the filter simply matches no rows. The query stays
@@ -276,6 +304,24 @@ export default async function VendorsPage({
     accessLevel: (v.access_level as string | null) ?? null,
   }))
   const canRevokeAccess = isAdminOrBroker({ user_type: profile.user_type ?? "" })
+
+  // VENDOR CERTIFICATE UPLOADS WAITING FOR REVIEW (lane YG, OI-P7-2) — this tenant's only (brokerage from the session).
+  // A refused read is logged; the insurance badges are computed from the vendor rows and do not depend on it.
+  const { data: coiRows, error: coiErr } = await createServiceClient()
+    .from("client_documents")
+    .select("document_url, expiration_date, created_at, metadata")
+    .eq("brokerage_id", profile.brokerage_id)
+    .eq("document_type", VENDOR_COI_DOCUMENT_TYPE)
+    .is("verified_at", null)
+    .order("created_at", { ascending: false })
+    .limit(200)
+  if (coiErr) console.error("[vendors] certificate uploads read refused:", coiErr.message)
+  const pendingCoiByVendor: Record<string, VendorCoiUpload> = {}
+  for (const r of (coiRows ?? []) as any[]) {
+    const id = r.metadata?.vendor_id as string | undefined
+    if (!id || pendingCoiByVendor[id]) continue // newest first
+    pendingCoiByVendor[id] = { href: documentOpenHref(r.document_url), ref: r.document_url, statedExpiry: r.expiration_date ?? null, uploadedAt: r.created_at, reviewedAt: null }
+  }
 
   // PLATFORM INVITATIONS — the front door for the vendor portal. vendor_invitations
   // has had a writer (app/actions/vendor-invite.ts) and an acceptance page
@@ -457,6 +503,7 @@ export default async function VendorsPage({
         <TabsContent value="marketplace" className="space-y-4">
           <Suspense fallback={<div className="animate-pulse">Loading vendor directory...</div>}>
             <VendorDirectoryClient
+              pendingCoiByVendor={pendingCoiByVendor}
               initialVendors={vendors}
               recentBookings={recentBookings}
               pendingRatings={pendingRatings}
@@ -545,9 +592,9 @@ export default async function VendorsPage({
               </CardDescription>
             </CardHeader>
             <CardContent>
-              {preferredVendors && preferredVendors.length > 0 ? (
+              {benchVendors.length > 0 ? (
                 <div className="space-y-3">
-                  {preferredVendors.map((v: any) => (
+                  {benchVendors.map((v: any) => (
                     <div
                       key={v.id}
                       className="flex items-center justify-between p-4 border rounded-lg hover:bg-muted/50 transition-colors"
@@ -577,10 +624,11 @@ export default async function VendorsPage({
                           )}
                         </div>
                       </div>
-                      {v.rating && (
-                        <div className="flex items-center gap-1">
+                      {v.review_avg != null && v.review_count > 0 && (
+                        <div className="flex items-center gap-1" title={`Average of ${v.review_count} recorded review${v.review_count === 1 ? "" : "s"}`}>
                           <Star className="h-4 w-4 text-yellow-700 fill-yellow-500" />
-                          <span className="font-medium">{Number(v.rating).toFixed(1)}</span>
+                          <span className="font-medium">{Number(v.review_avg).toFixed(1)}</span>
+                          <span className="text-xs text-muted-foreground">({v.review_count})</span>
                         </div>
                       )}
                     </div>

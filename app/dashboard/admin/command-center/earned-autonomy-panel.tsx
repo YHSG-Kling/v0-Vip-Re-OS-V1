@@ -10,56 +10,79 @@
  */
 
 import { useState, useTransition } from "react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ShieldCheck, Loader2, Undo2 } from "lucide-react"
 import { MANAGERS, type ManagerKey } from "@/lib/kernel/manager-registry"
 import { revokeAutonomyGrantAction, type EarnedGrant } from "@/app/actions/document-kernel-review"
+import { plainLabel } from "@/app/components/layout/plain-label"
+import { SERVER_UNREACHABLE_LINE } from "@/lib/errors/error-classifier"
 
+// WAVE 159 (159K1): the part after the colon is a stored key (a platform, a deadline type) — said in words via the shell's one
+// display vocabulary (plainLabel), never with its underscores swapped for spaces.
+const words = (key: string | undefined) => plainLabel({}, key, "this").toLowerCase()
 function describeShape(shape: string): string {
-  if (shape.startsWith("social_post:")) return `Publish ${shape.split(":")[1]?.replace(/_/g, " ")} social posts on schedule`
+  if (shape.startsWith("social_post:")) return `Publish ${words(shape.split(":")[1])} social posts on schedule`
   if (shape.startsWith("newsletter:")) return "Send AI newsletters on schedule"
   if (shape.startsWith("blog:")) return "Publish AI blog posts on schedule"
-  if (shape.startsWith("deadline_correction:")) return `Correct the ${shape.split(":")[1]?.replace(/_/g, " ")} deadline from scanned documents`
-  if (shape.startsWith("deadline_propose:")) return `Track the ${shape.split(":")[1]?.replace(/_/g, " ")} deadline from scanned documents`
-  return shape.replace(/_/g, " ")
+  if (shape.startsWith("deadline_correction:")) return `Correct the ${words(shape.split(":")[1])} deadline from scanned documents`
+  if (shape.startsWith("deadline_propose:")) return `Track the ${words(shape.split(":")[1])} deadline from scanned documents`
+  return plainLabel({}, shape.replace(/:/g, " "))
 }
 
 export function EarnedAutonomyPanel({ grants: initial }: { grants: EarnedGrant[] }) {
   const [grants, setGrants] = useState<EarnedGrant[]>(initial)
   const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const [, startTransition] = useTransition()
 
   const revoke = (shape: string) => {
     setBusy(shape)
+    setError(null)
     startTransition(async () => {
       try {
         const r = await revokeAutonomyGrantAction({ shape })
         if (r.ok) setGrants((prev) => prev.filter((g) => g.shape !== shape))
+      } catch {
+        setError(SERVER_UNREACHABLE_LINE)
       } finally {
         setBusy(null)
       }
     })
   }
 
+  // Nothing granted collapses to ONE line (wave 159 round QZ, fix lane FQ1 — "if there is nothing new, then dont show those
+  // sections"; at 390 the empty card's icon shrank to a dot beside its description).
+  if (grants.length === 0) {
+    return (
+      // A PART OF THE ONE "Manager trust" CARD (lane WF): no border of its own. Plain words for what the code does
+      // (lib/documents/autonomy-ratchet.ts: past the approval streak the kernel PROPOSES the grant to the broker, who grants or
+      // declines it) — "proposes the grant on the feed" named the plumbing, not what the person sees.
+      <p className="flex items-start gap-2 text-sm text-muted-foreground" data-earned-autonomy-empty="">
+        <ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+        <span><span className="font-medium text-foreground">Standing permissions:</span> nothing granted yet. When the AI team earns one (10 deal-file approvals in a row, or 20 marketing approvals in a row, with none declined), it asks you first — you grant or decline it; nothing is granted on its own.</span>
+      </p>
+    )
+  }
+
   return (
-    <Card className="border-l-4 border-l-emerald-500">
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <CardTitle className="text-lg">Earned autonomy</CardTitle>
-            <CardDescription>
-              Standing moves you granted from your own approval history — every act stays on the policy ledger; revoke any time
-            </CardDescription>
+    // A PART OF THE ONE "Manager trust" CARD (lane WF): the card chrome is the parent's; the heading is a part's (h3).
+    <div data-earned-autonomy="">
+      <div className="pb-3">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold">Standing permissions you granted</h3>
+            <p className="text-sm text-muted-foreground">
+              Granted from your own approval history — every act they take is recorded, and you can revoke any of them at any time.
+            </p>
           </div>
-          <ShieldCheck className="h-5 w-5 text-emerald-600" />
+          <ShieldCheck aria-hidden="true" className="h-5 w-5 shrink-0 text-emerald-600" />
         </div>
-      </CardHeader>
-      <CardContent>
+      </div>
+      <div>
         {grants.length === 0 ? (
           <p className="py-6 text-center text-sm text-muted-foreground">
-            Nothing granted yet. When the team earns a move (10 straight deal-file approvals, 20 straight marketing approvals — zero declines), it proposes the grant on the feed.
+            Nothing granted yet. When the AI team earns one (10 deal-file approvals in a row, or 20 marketing approvals in a row, with none declined), it asks you first.
           </p>
         ) : (
           <ul className="space-y-2">
@@ -93,7 +116,8 @@ export function EarnedAutonomyPanel({ grants: initial }: { grants: EarnedGrant[]
             })}
           </ul>
         )}
-      </CardContent>
-    </Card>
+        {error && <p role="status" className="mt-2 text-sm text-destructive">{error}</p>}
+      </div>
+    </div>
   )
 }

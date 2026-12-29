@@ -1,16 +1,18 @@
 "use server"
-
+import { LISTING_PUBLIC_COLUMNS } from "@/lib/constants"
 import { bestEffort } from "@/lib/db/best-effort"
 import { revalidatePath } from "next/cache"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { generateTextRouted as generateText } from "@/lib/ai/models"
 import { isValidUUID } from "@/lib/validations"
-import { sendVendorBookingConfirmation } from "@/lib/communications"
+// TOMBSTONE (wave 158, lane 158P): the lib/communications/index.ts barrel is deleted — this was its only importer, and it
+// pulled one name. The survivor is the defining module, lib/communications/vendor-communications.tsx.
+import { sendVendorBookingConfirmation } from "@/lib/communications/vendor-communications"
 // The full syndication lifecycle, not just the first push: publish, reconcile
 // changes, and WITHDRAW when the home is no longer being marketed.
 import { syncToPlatform, updatePlatformListing, removePlatformListing } from "@/lib/platform-sync"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 import {
   getPackageServices,
   calculatePackageCost,
@@ -47,7 +49,7 @@ async function requireBrokerage(): Promise<
   | { ok: true; brokerageId: string; userId: string; agentId: string | null }
   | { ok: false; error: string }
 > {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) {
     return { ok: false, error: "Unauthorized" }
   }
@@ -116,7 +118,7 @@ export async function activateMarketingPackage(params: {
     return await withReceipt({ brokerageId: auth.brokerageId, userId: auth.userId, agentId: auth.agentId, action: "marketing.listing_package.activate", subject: { type: "transaction", id: params.transactionId }, riskClass: "FINANCIAL", detail: { package_type: params.packageType, auto_book: !!params.autoBookServices } }, async () => {
     const { data: transaction } = await supabase
       .from("transactions")
-      .select("*, listings(*)")
+      .select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", params.transactionId)
       .eq("brokerage_id", auth.brokerageId)
       .single()
@@ -306,20 +308,28 @@ async function selectOptimalVendor(serviceType: string, transactionId: string): 
       return { ok: false, error: "Transaction has no brokerage — cannot scope a vendor bench" }
     }
 
-    const { data: vendors, error: benchError } = await supabase
+    // TOMBSTONE: vendors.rating is no longer read here — survivor: withReviewRatings (lib/kernel/vendor-rating-governance.ts), the vendor_ratings review rollup.
+    const { data: benchRows, error: benchError } = await supabase
       .from("vendors")
-      .select("id, name, email, rating, preferred, display_priority, estimated_turnaround_days")
+      .select("id, name, email, preferred, display_priority, estimated_turnaround_days")
       .eq("brokerage_id", transaction.brokerage_id) // tenant anchor — never rank another brokerage's bench
       .eq("category", category)
       .eq("status", "active") // broker approval — the real surfacing flag on the bench
-      .gte("rating", MIN_AUTO_BOOK_RATING) // shared with getVendorRecommendations so the two paths cannot disagree
 
     if (benchError) {
       console.error("Select optimal vendor — bench read refused:", benchError)
       return { ok: false, error: "Could not read the vendor bench" }
     }
-    if (!vendors || vendors.length === 0) {
-      return { ok: false, error: `No approved ${category} on this brokerage's bench` }
+    // The auto-book floor, on the review rollup — shared with getVendorRecommendations so the two paths cannot
+    // disagree. A refused rollup read is named, never reported as an empty bench. Unrated is not auto-booked.
+    const { loadVendorReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+    const { ratings, error: ratingsError } = await loadVendorReviewRatings(supabase, transaction.brokerage_id, (benchRows ?? []).map((v) => v.id))
+    if (ratingsError) return { ok: false, error: "Could not read the vendor ratings" }
+    const vendors = (benchRows ?? [])
+      .map((v) => ({ ...v, rating: ratings.get(v.id)?.avg ?? null }))
+      .filter((v) => isAutoBookable(v))
+    if (vendors.length === 0) {
+      return { ok: false, error: `No approved ${category} rated ${MIN_AUTO_BOOK_RATING} or better on this brokerage's bench` }
     }
 
     const best = pickBestVendor(vendors as RankableVendor[])
@@ -353,7 +363,7 @@ export async function getVendorRecommendations(serviceType: string, transactionI
 
   const { data: vendors, error } = await supabase
     .from("vendors")
-    .select("id, name, email, phone, rating, preferred, display_priority, estimated_turnaround_days")
+    .select("id, name, email, phone, preferred, display_priority, estimated_turnaround_days") // TOMBSTONE: rating now from withReviewRatings (lib/kernel/vendor-rating-governance.ts)
     .eq("brokerage_id", auth.brokerageId) // tenant anchor — caller's brokerage only
     .eq("category", category)
     .eq("status", "active") // broker approval — the real surfacing flag on the bench
@@ -375,7 +385,8 @@ export async function getVendorRecommendations(serviceType: string, transactionI
   // question. Instead each row SAYS whether the automation would take it, so
   // the list and the auto-pick can no longer disagree silently — which they did
   // before, the auto-pick filtering on this number while the list did not.
-  return rankVendors((vendors ?? []) as RankableVendor[])
+  const { withReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+  return rankVendors((await withReviewRatings(supabase, auth.brokerageId, vendors)) as RankableVendor[])
     .slice(0, 5)
     .map((v) => ({
       ...v,
@@ -576,7 +587,7 @@ async function getListingDetails(transactionId: string) {
   const supabase = await createClient()
   const { data: transaction } = await supabase
     .from("transactions")
-    .select("*, listings(*)")
+    .select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)
     .eq("id", transactionId)
     .single()
   return transaction?.listings || null
@@ -644,7 +655,7 @@ export async function generateListingOptimizations(transactionId: string) {
     // rows had no reader at all once fetched, so nothing replaces them.
     const { data: transaction, error: transactionError } = await supabase
       .from("transactions")
-      .select("*, listings(*)")
+      .select(`*, listings(${LISTING_PUBLIC_COLUMNS})`)
       .eq("id", transactionId)
       .eq("brokerage_id", auth.brokerageId)
       .maybeSingle()
@@ -822,7 +833,7 @@ export async function getMarketingPackageServices(packageId: string) {
   const { data, error } = await supabase
     .from("listing_marketing_services")
     .select(
-      "id, package_id, transaction_id, service_type, vendor_id, scheduled_date, status, estimated_cost, actual_cost, completed_at, vendor:vendors(id, company_name:name, email, phone, category, rating, estimated_turnaround_days)",
+      "id, package_id, transaction_id, service_type, vendor_id, scheduled_date, status, estimated_cost, actual_cost, completed_at, vendor:vendors(id, company_name:name, email, phone, category, estimated_turnaround_days)", // TOMBSTONE: the embed's rating is filled by withEmbeddedReviewRatings (lib/kernel/vendor-rating-governance.ts)
     )
     .eq("package_id", packageId)
     .order("scheduled_date")
@@ -833,7 +844,8 @@ export async function getMarketingPackageServices(packageId: string) {
     return []
   }
 
-  const services = data || []
+  const { withEmbeddedReviewRatings } = await import("@/lib/kernel/vendor-rating-governance")
+  const services = await withEmbeddedReviewRatings(supabase, auth.brokerageId, data, "vendor")
 
   // READER for vendor_communications.sent_at / .communication_type
   // (readerless-write-census) — the vendor service detail's "last contacted"

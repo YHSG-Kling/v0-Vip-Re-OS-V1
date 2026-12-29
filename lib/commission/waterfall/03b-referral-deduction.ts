@@ -1,5 +1,5 @@
 import { createServiceClient } from '@/lib/supabase/service'
-import { pickReferralForDeal, referralFeeCents, type ReferralCandidate, type PartnerCandidate } from '../referral-payout'
+import { pickReferralForDeal, referralFeeCents, referringAgentLicenseOfRecord, type ReferralCandidate, type PartnerCandidate, type ReferringAgentLicense } from '../referral-payout'
 import type { WaterfallContext, DistributionRecord } from '../types'
 
 type Svc = ReturnType<typeof createServiceClient>
@@ -63,6 +63,23 @@ async function readPartners(supabase: Svc, context: WaterfallContext, rows: Refe
   return out
 }
 
+/** Owner ruling 2026-12-23 ("referrals from agents to agents should only be for licensed agents"): the INSIDE referring
+ *  agents' licenses of record — TENANT-PINNED on both reads; a refusal throws (never read as "licensed" or "unlicensed"). */
+async function readReferringAgentLicenses(supabase: Svc, context: WaterfallContext, rows: ReferralCandidate[]): Promise<Map<string, ReferringAgentLicense>> {
+  const ids = Array.from(new Set(rows.map((r) => r.referring_agent_id).filter((x): x is string => !!x)))
+  const out = new Map<string, ReferringAgentLicense>()
+  if (ids.length === 0) return out
+  const agentsRes = await supabase.from('agents').select('id, license_number, license_expiry').eq('brokerage_id', context.brokerageId).in('id', ids)
+  if (agentsRes.error) throw new Error(`[referral-deduction] referring agent read refused: ${agentsRes.error.message}`)
+  const licRes = await supabase.from('agent_licenses').select('agent_id, license_number, license_status, verification_status, expiration_date').eq('brokerage_id', context.brokerageId).in('agent_id', ids)
+  if (licRes.error) throw new Error(`[referral-deduction] referring agent license read refused: ${licRes.error.message}`)
+  const licRows = (licRes.data ?? []) as Array<{ agent_id: string; license_number: string | null; license_status: string | null; verification_status: string | null; expiration_date: string | null }>
+  for (const a of (agentsRes.data ?? []) as Array<{ id: string; license_number: string | null; license_expiry: string | null }>) {
+    out.set(a.id, referringAgentLicenseOfRecord(a, licRows.filter((l) => l.agent_id === a.id)))
+  }
+  return out
+}
+
 /**
  * STEP 3b: Referral deduction (wave 143, lane 143C; outside partners wave 144, lane 144D).
  *
@@ -97,11 +114,13 @@ export async function applyReferralDeduction(
 
   const { rows, linkAvailable } = await readReferrals(supabase, context, contactIds)
   const partners = await readPartners(supabase, context, rows)
+  const referringAgents = await readReferringAgentLicenses(supabase, context, rows)
   const pick = pickReferralForDeal(rows, {
     transactionId: context.transactionId,
     producingAgentId: context.agentId,
     asOf: context.agreement?.asOf,
     partners,
+    referringAgents,
   })
   const findings = [...pick.findings]
   if (!linkAvailable) findings.push('referrals.transaction_id is unavailable (m812 not applied) — the referral cannot be linked to this deal until it is')

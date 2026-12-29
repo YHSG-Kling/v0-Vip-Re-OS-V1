@@ -20,6 +20,7 @@
  *   - Search-portal activity resumed
  */
 
+import { LEAD_NOT_REJECTED_FILTER } from "@/app/types/lead-management"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { excludeConvertedLeads } from "@/lib/contact-promotion/conversion-finality"
@@ -63,6 +64,7 @@ export async function runMonthlyNurtureCadence(params?: {
       )
       .eq("lifecycle_state", "long_term_nurture")
       .eq("is_active", true)
+      .or(LEAD_NOT_REJECTED_FILTER)
       .limit(limit),
   )
 

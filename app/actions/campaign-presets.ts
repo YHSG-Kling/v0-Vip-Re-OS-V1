@@ -11,7 +11,6 @@
 // content-carrying channel, and never trusting a caller-supplied brokerage.
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { evaluateOutbound } from "@/lib/kernel/compliance"
 // NOT a duplicate of evaluateOutbound (CLAUDE.md §6): that one gates outbound
 // COPY (brand voice, TCPA, fair-housing phrasing in a string). This one gates a
@@ -21,6 +20,7 @@ import { assertAudienceSegmentationAllowed } from "@/lib/lead-governance/protect
 import { assertAudiencePersonaBasis } from "@/lib/ads/audience-persona-basis"
 import { resolveSourceRuleNarrowing } from "@/lib/ads/audience-source-rules"
 import { revalidatePath } from "next/cache"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 export type PresetChannel =
   | "email" | "sms" | "voicedrop" | "social_post" | "portal_push" | "podcast_episode" | "ad_retarget"
@@ -89,7 +89,7 @@ export async function upsertCampaignPreset(input: UpsertCampaignPresetInput): Pr
   violations?: unknown[]
   error?: string
 }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
   const SPECIAL = input.channel === "blog_post" || input.channel === "facebook_audience" || input.channel === "newsletter"
   const table = CHANNEL_TABLE[input.channel]
@@ -323,7 +323,7 @@ export async function upsertCampaignPreset(input: UpsertCampaignPresetInput): Pr
 
 /** Soft-delete (deactivate) — the dispatcher only reads is_active=true. */
 export async function deactivateCampaignPreset(channel: PresetChannel, presetId: string): Promise<{ success: boolean; error?: string }> {
-  const ctx = await getAgentContext()
+  const ctx = await getStaffAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) return { success: false, error: "Unauthorized" }
   const table = CHANNEL_TABLE[channel]
   if (!table) return { success: false, error: "unknown_channel" }

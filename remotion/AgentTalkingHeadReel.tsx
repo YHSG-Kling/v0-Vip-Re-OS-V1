@@ -59,6 +59,8 @@ import { compositionBookends, hostWordsPerMinute } from "../lib/video/duration-m
 import { fitBodyVisualPlan, fullPresenterBox, safeInsets, segmentAtFrame, type BodyTreatment, type BodyVisualPlan } from "../lib/video/body-visual-model"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaFrame, cinemaLowerThirdPlacement } from "../lib/video/cinema-finish"
+import { AdPlacementChrome } from "./components/AdPlacementChrome"
+import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
 export interface AgentTalkingHeadReelProps {
   /** Top hook label — short eyebrow (e.g. "MARKET UPDATE", "JUST LISTED",
@@ -130,6 +132,10 @@ export interface AgentTalkingHeadReelProps {
    * background; absent/false renders the opaque card exactly as before.
    */
   avatarVideoTransparent?: boolean | null
+  /** The ad frame this render is re-framed to (lib/remotion/composition-geometry.ts AD_PLACEMENTS), when one is named. */
+  placement?: string | null
+  /** Who fronts the video and the line it must carry (lib/video/video-staging.ts) — BURNED into the frame (lane MD, Z17/QZ26). */
+  presenter?: { mode?: string | null; disclosure?: string | null } | null
   brand: {
     primaryColor:    string
     accentColor:     string
@@ -159,7 +165,7 @@ const OUTRO  = BOOKENDS.outroFrames
 export const AgentTalkingHeadReel: React.FC<AgentTalkingHeadReelProps> = ({
   hook, agentName, caption, ctaLabel, avatarVideoUrl, agentPhotoUrl,
   voiceoverUrl, qrCodeDataUrl, qrCaption, brand, brollClips, avatarDurationSeconds,
-  captionsCues, captionScript, bodyVisualPlan, avatarVideoTransparent,
+  captionsCues, captionScript, bodyVisualPlan, avatarVideoTransparent, placement, presenter,
 }) => {
   const frame   = useCurrentFrame()
   const { durationInFrames, width, height } = useVideoConfig()
@@ -449,6 +455,12 @@ export const AgentTalkingHeadReel: React.FC<AgentTalkingHeadReelProps> = ({
         visibleFromFrame={COVER}
         hiddenFromFrame={COVER + BODY}
       />
+
+      {/* THE PRESENTER'S DISCLOSURE, BURNED IN (wave 159 Dec 23, lane MD — Z17/QZ26): an AI presenter (stock face or the agent's
+          twin) says what it is in the frame itself, on every frame before the end card; with an ad placement the identity line
+          rides the same layer (remotion/components/AdPlacementChrome.tsx). */}
+      <AdPlacementChrome placement={placement} brokerageName={brand.brokerageName} showEhoMark={showEho}
+        accentColor={brand.accentColor} hiddenFromFrame={COVER + BODY} presenterDisclosure={presenterDisclosureOf({ presenter })} />
     </AbsoluteFill>
   )
 }

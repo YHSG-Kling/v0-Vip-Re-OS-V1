@@ -248,8 +248,10 @@ export const BBA_FIELD_DEFS: Record<string, FieldDef> = {
   },
   commissionPercentage: {
     id: "commissionPercentage", label: "Commission %", category: "commission",
-    hint: "Commission percentage — typical is 2.5% to 3%.",
-    type: "percent", suggested_default: 2.5,
+    // WAVE 157 (157R.1, D02): no suggested_default — a commission % on an agreement is the agent's spoken figure, never the
+    // product's ("default" used to fill 2.5). The hint names no rate.
+    hint: "Commission percentage — say the figure agreed with your client.",
+    type: "percent",
   },
   commissionFlatAmount: {
     id: "commissionFlatAmount", label: "Commission flat amount", category: "commission",
@@ -355,13 +357,13 @@ export const LISTING_FIELD_DEFS: Record<string, FieldDef> = {
   },
   commissionTotalPercent: {
     id: "commissionTotalPercent", label: "Total commission %", category: "commission",
-    hint: "Total commission percentage — typical is 5% to 6%.",
-    type: "percent", suggested_default: 6, required: true,
+    hint: "Total commission percentage — say the figure agreed with the seller.", // wave 157 (D02): no suggested_default 6
+    type: "percent", required: true,
   },
   commissionToBuyerAgent: {
     id: "commissionToBuyerAgent", label: "Commission to buyer agent %", category: "commission",
-    hint: "Split to buyer's agent — typical is half of total, around 2.5% to 3%.",
-    type: "percent", suggested_default: 3,
+    hint: "Commission offered to the buyer's agent, as agreed with the seller.", // wave 157 (D02): no suggested_default 3
+    type: "percent",
   },
   listingTermDays: {
     id: "listingTermDays", label: "Listing term (days)", category: "terms",

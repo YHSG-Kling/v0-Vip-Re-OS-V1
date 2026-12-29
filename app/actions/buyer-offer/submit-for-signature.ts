@@ -5,7 +5,8 @@ import { resolveAgentId } from "@/lib/kernel/agent-identity"
 import { createServiceClient } from "@/lib/supabase/service"
 import { isValidUUID } from "@/lib/validations"
 import { getCatalogEntry } from "@/lib/integrations/providers/catalog"
-import { checkCompliancePassed, syncOfferStatus } from "@/lib/buyer-offer"
+import { checkCompliancePassed } from "@/lib/buyer-offer/compliance-gate"
+import { syncOfferStatus } from "@/lib/buyer-offer/status-sync"
 import { OFFER_EVENT, OFFER_AUDIT_EVENT } from "@/lib/buyer-offer/offer-lifecycle"
 import { logEventAndTrigger } from "@/lib/events/event-helpers"
 // THE SENT HOP (wave 142, lane 142B): evidence + the agent's deduped bell for the status this send stamps.
@@ -110,7 +111,7 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
   const packetDocs = (params.documents ?? []).filter((d) => d && typeof d.storagePath === "string" && d.storagePath.trim())
   if (packetDocs.length > 0) {
     const { checkFormPathsInScope } = await import("@/lib/forms/form-path-scope")
-    const scope = await checkFormPathsInScope(createServiceClient(), packetDocs.map((d) => d.storagePath), actor)
+    const scope = await checkFormPathsInScope(createServiceClient(), packetDocs.map((d) => d.storagePath), actor, authClient)
     if (!scope.ok) return { success: false, error: scope.error ?? `These forms are not in your library: ${scope.refused.join(", ")}` }
   }
 

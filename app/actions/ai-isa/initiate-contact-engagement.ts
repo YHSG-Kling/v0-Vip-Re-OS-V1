@@ -4,6 +4,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { getAgentContext } from '@/lib/identity/get-agent-context'
 import { collectError } from '@/lib/errors/collect-error'
 import { engageContact, type ISAEngagementReason } from './engage-contact'
+import { secretsEqual } from '@/lib/security/constant-time' // R2C-14 rest (159X3): the ONE constant-time compare
 
 /**
  * initiateAIISAContactEngagement
@@ -69,9 +70,20 @@ export async function initiateAIISAContactEngagement(
     const ctx = await getAgentContext()
     const hasSession = ctx.isAuthenticated && !!ctx.brokerageId
     const cronSecret = process.env.CRON_SECRET
-    const isTrustedInternal = !hasSession && !!cronSecret && !!opts?.internalSecret && opts.internalSecret === cronSecret
+    const isTrustedInternal = !hasSession && !!cronSecret && !!opts?.internalSecret && secretsEqual(opts.internalSecret, cronSecret)
     if (!hasSession && !isTrustedInternal) {
       return { success: false, reason: 'Unauthorized' }
+    }
+    // WAVE 159 (lane 159A4 — handed over by 159A3, reengageStaleContact): THE ONE CONTACT GATE for a SESSION caller. The tenant
+    // pin below admitted any signed-in seat of the tenant — an agent, a team lead of another team, one office's broker — to fire
+    // outbound re-engagement (a call, a voice drop, an SMS, an email) at ANY contact of the brokerage. A session caller now
+    // passes lib/auth/contact-access.ts assertCanActOnContact with a write intent first (its own agent's contact, its teams',
+    // its offices'; a read-only act-as grant and non-acting platform staff refused) — before the contact read and the engine,
+    // as toggleContactAIISA does. The CRON_SECRET path is unchanged (no session, a trusted in-process caller).
+    if (hasSession) {
+      const { assertCanActOnContact } = await import('@/lib/auth/contact-access')
+      const access = await assertCanActOnContact(contactId, { intent: 'write' })
+      if (!access.ok) return { success: false, reason: access.error }
     }
 
     // Resolve the contact's brokerage and enforce tenant scoping for session callers.

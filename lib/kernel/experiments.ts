@@ -97,6 +97,10 @@ export interface ExperimentPolicy {
    *  (settings.experiments.adopted[<experiment key>] = { arm, control_sequence_id, treatment_sequence_id }),
    *  written only by the proposal promotion (improvement-proposals.ts applyChange → mergeBrokerageSettings). */
   adopted?: Readonly<Record<string, { arm: string; control_sequence_id?: string | null; treatment_sequence_id?: string | null; contact_types?: string[] | null }>>
+  /** Wave 159 (lane QL): the tenant's BOUNDED learned weights per learning domain (settings.experiments.learned), written only by
+   *  lib/intelligence/strategy-learning.ts runBoundedLearning. Parsed through the option whitelist (LEARNING_DOMAINS) — any other key
+   *  (an audience, a zip, a trait) is dropped on read, so a stored weight can never name a targeting attribute. */
+  learned?: Readonly<Record<string, LearnedWeights>>
 }
 
 /** The registered tenant policy key the kill switch lives under (TENANT_POLICY_SETTINGS_KEYS). */
@@ -105,7 +109,7 @@ export const EXPERIMENTS_POLICY_KEY = "experiments"
 /** PURE. The tenant's experiment policy from brokerage_settings.settings (any shape; unknown → on). */
 function experimentPolicyFromSettings(settings: unknown): ExperimentPolicy {
   const exp = (settings && typeof settings === "object" ? (settings as Record<string, unknown>).experiments : null) as Record<string, unknown> | null | undefined
-  if (!exp || typeof exp !== "object") return { readable: true, killSwitch: false, disabled: [], version: null, autonomousClasses: [], adopted: {} }
+  if (!exp || typeof exp !== "object") return { readable: true, killSwitch: false, disabled: [], version: null, autonomousClasses: [], adopted: {}, learned: {} }
   const adopted = exp.adopted && typeof exp.adopted === "object" && !Array.isArray(exp.adopted) ? (exp.adopted as ExperimentPolicy["adopted"]) : {}
   return {
     readable: true,
@@ -114,7 +118,176 @@ function experimentPolicyFromSettings(settings: unknown): ExperimentPolicy {
     version: null,
     autonomousClasses: Array.isArray(exp.autonomous_classes) ? exp.autonomous_classes.map(String) : [],
     adopted,
+    learned: parseLearnedWeights(exp.learned),
   }
+}
+
+// ── BOUNDED LEARNING (wave 159, lane QZ/QL — gates QZ15 · RA03 · RA08) ────────────────────────────────────────────────────────────
+// Replaces the two per-contact THRESHOLD rules ("unanswered ≥ 2 and never landed" in lib/intent/moving-moments.ts
+// recommendReadinessPlay; "contradicted ≥ 2 and never confirmed" in lib/direct-mail/orchestrate-bundle-send.ts chooseNextBundleItem)
+// with ONE bounded scorer both sites call. Two sources of evidence, kept apart (directive §6 "distinguish per-contact relevance
+// from aggregate tenant learning"):
+//   · THIS PERSON's measured outcomes of each option (first-party, reconciled) — a Beta(1,1) posterior, applied only at
+//     ≥ contactMinSample outcomes, capped at ±contactCap. Where a person has a record for an option, it REPLACES the tenant's weight
+//     for that option (their own record outranks the aggregate; a disagreement is reported as a conflict).
+//   · THE TENANT's learned weight per option (settings.experiments.learned — lib/intelligence/strategy-learning.ts runBoundedLearning:
+//     ≥ tenantMinSample per arm, a holdout / pooled baseline, an A/A negative control, a harm guardrail, ≤ maxStep per update, ±maxWeight)
+//     applied only when the stored sample meets tenantMinSample. Never another tenant's: the weights live in THIS tenant's settings.
+// The baseline (what the context picks with nothing learned) keeps an INERTIA bonus. Learning moves the pick only when the baseline
+// itself carries negative evidence AND the destination carries positive evidence; it ranks ELIGIBLE options only — a learned weight
+// on an option the gates closed is reported as ignored, never applied (consent, audience and targeting never widen). When every
+// eligible option is measured negative and none positive, the choice is EXHAUSTED — the caller waits / stops instead of knocking again.
+
+export const BOUNDED_LEARNING = Object.freeze({
+  /** The experiments-policy key that switches learned weights off for a tenant (settings.experiments.disabled ⊇ ["bounded_learning"]). */
+  key: "bounded_learning",
+  /** A person's own record: fewer outcomes of an option than this is not a pattern (one miss is never learned from). */
+  contactMinSample: 2,
+  /** The most a person's own record can move one option's score. */
+  contactCap: 0.6,
+  /** A tenant weight applies only when its stored sample (per arm) meets this — and the learner only moves it at that sample. */
+  tenantMinSample: 30,
+  /** The most ONE learning update can move ONE tenant weight. */
+  maxStep: 0.15,
+  /** A tenant weight never leaves ±maxWeight. */
+  maxWeight: 0.5,
+  /** The context's own choice keeps this head start — weak or thin evidence never moves it, one week's update alone cannot. */
+  inertia: 0.35,
+})
+
+/** The learning domains and the ONLY option keys each may carry (anything else is dropped on read and on write). */
+export const LEARNING_DOMAINS = Object.freeze({
+  readiness_play: Object.freeze(["invite", "explain", "match", "clarify"]),
+  bundle_channel: Object.freeze(["email", "sms", "voice", "mail"]),
+} as const)
+export type LearningDomain = keyof typeof LEARNING_DOMAINS
+
+/** One stored tenant weight: the value, the sample it rests on, what was measured against what, and why it moved (or did not). */
+export interface LearnedWeight {
+  w: number
+  /** The option's sample in the learner's window (subjects for plays, touches for channels). Below tenantMinSample → not applied. */
+  n: number
+  /** "engagement" (a response, appointment or move) / "delivery" (provider-confirmed arrival) — never mixed. */
+  metric: string
+  /** "holdout" / "pooled" — the comparison the verdict was made against. */
+  baseline: string
+  verdict: string
+  at: string | null
+  why: string
+}
+export type LearnedWeights = Readonly<Partial<Record<string, LearnedWeight>>>
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x))
+
+/** PURE. The whitelisted, bounded weights from settings.experiments.learned (unknown domains / options / shapes dropped) — the ONE parser,
+ *  used by the policy read and by the learner's write (lib/intelligence/strategy-learning.ts runBoundedLearning). */
+export function parseLearnedWeights(raw: unknown): Record<string, LearnedWeights> {
+  const out: Record<string, LearnedWeights> = {}
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out
+  for (const [domain, allowed] of Object.entries(LEARNING_DOMAINS) as Array<[LearningDomain, readonly string[]]>) {
+    const d = (raw as Record<string, unknown>)[domain]
+    if (!d || typeof d !== "object" || Array.isArray(d)) continue
+    const weights: Record<string, LearnedWeight> = {}
+    for (const option of allowed) {
+      const v = (d as Record<string, unknown>)[option] as Record<string, unknown> | undefined
+      if (!v || typeof v !== "object" || typeof v.w !== "number" || !Number.isFinite(v.w)) continue
+      weights[option] = {
+        w: clamp(v.w, -BOUNDED_LEARNING.maxWeight, BOUNDED_LEARNING.maxWeight), n: Number.isFinite(Number(v.n)) ? Math.max(0, Math.floor(Number(v.n))) : 0,
+        metric: String(v.metric ?? "unknown"), baseline: String(v.baseline ?? "unknown"), verdict: String(v.verdict ?? "unknown"), at: typeof v.at === "string" ? v.at : null, why: String(v.why ?? "").slice(0, 300),
+      }
+    }
+    out[domain] = weights
+  }
+  return out
+}
+
+/** PURE. The tenant's learned weights for one domain — NONE when the policy is unreadable, killed, or bounded learning is disabled. */
+export function learnedWeightsFor(policy: ExperimentPolicy | null | undefined, domain: LearningDomain): { weights: LearnedWeights; why: string | null } {
+  if (!policy || !policy.readable) return { weights: {}, why: "the experiments policy is unreadable — no learned weight applies" }
+  if (policy.killSwitch) return { weights: {}, why: "the experiments kill switch is on — no learned weight applies" }
+  if (policy.disabled.includes(BOUNDED_LEARNING.key)) return { weights: {}, why: "bounded learning is disabled for this brokerage" }
+  return { weights: policy.learned?.[domain] ?? {}, why: null }
+}
+
+/** A person's measured outcomes of one option: `good` landed / reached them, `bad` went unanswered / never arrived. */
+export interface OutcomeTally { good: number; bad: number }
+
+export interface BoundedChoiceScore { option: string; eligible: boolean; person: number; personN: number; tenant: number; tenantN: number; score: number; source: "person" | "tenant" | "none" }
+
+export interface BoundedChoice {
+  /** The chosen option (the baseline unless learning moved it); null when nothing is eligible. */
+  pick: string | null
+  baseline: string | null
+  moved: boolean
+  /** Every eligible option is measured negative and none positive — nothing has landed; the caller waits or stops. */
+  exhausted: boolean
+  /** "person" / "tenant" — what moved (or exhausted) the pick; null when nothing learned applied. */
+  movedBy: "person" | "tenant" | null
+  scores: BoundedChoiceScore[]
+  /** Learned evidence that did NOT apply, each with why (an ineligible option, a sample below the floor). */
+  ignored: string[]
+  /** The person's own record and the tenant aggregate disagree in direction on an option (the person's record decides for them). */
+  conflicts: string[]
+}
+
+/**
+ * PURE — THE bounded scorer. `order` is the options in the context's preference order (the first ELIGIBLE one is the baseline);
+ * `eligible` is the gates' verdict — learning never adds an option to it.
+ * @proofSeam scripts/wave159-ql-guard.ts drives it directly; its production callers are lib/intent/moving-moments.ts
+ * recommendReadinessPlay and lib/direct-mail/orchestrate-bundle-send.ts chooseNextBundleItem.
+ */
+export function boundedChoice(input: { order: readonly string[]; eligible: (option: string) => boolean; person?: Readonly<Partial<Record<string, OutcomeTally>>> | null; tenant?: LearnedWeights | null }): BoundedChoice {
+  const L = BOUNDED_LEARNING
+  const ignored: string[] = [], conflicts: string[] = []
+  const scores: BoundedChoiceScore[] = input.order.map((option) => {
+    const ok = input.eligible(option)
+    const t = input.person?.[option], n = t ? Math.max(0, t.good) + Math.max(0, t.bad) : 0
+    const tw = input.tenant?.[option] ?? null
+    if (!ok) {
+      if (n > 0 || tw) ignored.push(`${option}: not eligible here — learned evidence never opens a gate`)
+      return { option, eligible: false, person: 0, personN: n, tenant: 0, tenantN: tw?.n ?? 0, score: Number.NEGATIVE_INFINITY, source: "none" as const }
+    }
+    // The person's record: Beta(1,1) posterior mean, centred and scaled to ±1, capped — applied only at the contact floor.
+    const person = t && n >= L.contactMinSample ? clamp(2 * ((t.good + 1) / (n + 2) - 0.5), -L.contactCap, L.contactCap) : 0
+    if (t && n > 0 && n < L.contactMinSample) ignored.push(`${option}: ${n} outcome with this person — below the floor of ${L.contactMinSample}, not a pattern`)
+    let tenant = 0
+    if (tw && tw.n >= L.tenantMinSample) tenant = clamp(tw.w, -L.maxWeight, L.maxWeight)
+    else if (tw && tw.w !== 0) ignored.push(`${option}: the brokerage's weight rests on ${tw.n} outcomes — below the floor of ${L.tenantMinSample}, not applied`)
+    if (person !== 0 && tenant !== 0 && Math.sign(person) !== Math.sign(tenant)) conflicts.push(`${option}: their own record points ${person > 0 ? "for" : "against"} it while the brokerage-wide record points ${tenant > 0 ? "for" : "against"} — their own record decides for them`)
+    const applied = person !== 0 ? person : tenant
+    return { option, eligible: true, person, personN: n, tenant, tenantN: tw?.n ?? 0, score: applied, source: person !== 0 ? "person" as const : tenant !== 0 ? "tenant" as const : "none" as const }
+  })
+  const live = scores.filter((s) => s.eligible)
+  const base = live[0] ?? null
+  if (!base) return { pick: null, baseline: null, moved: false, exhausted: false, movedBy: null, scores, ignored, conflicts }
+  const total = (s: BoundedChoiceScore) => s.score + (s === base ? L.inertia : 0)
+  // A destination needs POSITIVE evidence: an applied weight above zero, or — where nothing applied — at least one outcome that
+  // landed with this person and more landed than not (a fact that makes it a place to go, never a weight of its own).
+  const landedOnce = (o: string) => { const t = input.person?.[o]; return !!t && t.good >= 1 && t.good > t.bad }
+  const positive = (s: BoundedChoiceScore) => s.score > 0 || (s.score === 0 && landedOnce(s.option))
+  // Learning moves the pick only off a baseline that carries NEGATIVE evidence — positive evidence elsewhere never displaces an
+  // untried baseline (the author's / the context's choice stands until it is measured against).
+  const dest = base.score < 0 ? live.filter((s) => s !== base && positive(s) && total(s) > total(base)).sort((a, b) => total(b) - total(a))[0] ?? null : null
+  const movedBy = base.source === "none" ? null : base.source
+  if (dest) return { pick: dest.option, baseline: base.option, moved: true, exhausted: false, movedBy, scores, ignored, conflicts }
+  // Exhausted respects the same inertia: one week's tenant update alone never turns the context's choice into a wait.
+  const exhausted = total(base) < 0 && live.every((s) => s.score < 0)
+  return { pick: base.option, baseline: base.option, moved: false, exhausted, movedBy: exhausted ? movedBy : null, scores, ignored, conflicts }
+}
+
+/** PURE. A stable share in [0, 1) for a subject — the negative-control (A/A) split the learner uses (no clock, no random). */
+export function stableShare(...parts: string[]): number {
+  return stableUnit(...parts)
+}
+
+/** PURE. ONE meaning of "the same channel" for learning: every mail piece is mail, a voice drop is voice, a portal push is in-app.
+ *  Used by the bundle chooser (item channels) and by the tenant learner (outcome_reconciliations channels) — one vocabulary. */
+export function learningChannelFamily(channel: string | null | undefined): string {
+  const c = String(channel ?? "")
+  if (c.startsWith("direct_mail")) return "mail"
+  if (c === "voicedrop" || c === "voice_drop" || c === "voice") return "voice"
+  if (c === "portal_push") return "in_app"
+  return c
 }
 
 /**

@@ -10,6 +10,8 @@ import { Switch } from "@/components/ui/switch"
 import { GraduationCap, ExternalLink, CheckCircle2, Plug } from "lucide-react"
 import { launchCeCourse, connectCeProvider } from "@/app/actions/ce-provider"
 import type { CeCenter } from "@/app/actions/ce-provider"
+// WAVE 159 (159I, OC-27): the COMPANY by its one spelling (the consent kernel's), never the retired "VIP Agents".
+import { PLATFORM_CONTROLLER_NAME } from "@/lib/kernel/compliance/consent-component"
 
 /**
  * In-app CE — accredited courses from the connected provider. The platform is NOT the accreditor; it
@@ -116,7 +118,7 @@ export function CeCenterPanel({
               <Plug className="h-3.5 w-3.5" /> Accredited CE provider
             </h4>
             <p className="text-xs text-muted-foreground">
-              VIP Agents does not issue CE credit. Connect your brokerage&apos;s accredited provider so
+              {PLATFORM_CONTROLLER_NAME} does not issue CE credit. Connect your brokerage&apos;s accredited provider so
               agents can launch its courses in-app and completions post to their CE record automatically.
             </p>
             <div className="grid gap-3 md:grid-cols-2">

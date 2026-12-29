@@ -12,7 +12,7 @@
  * SURVIVORS COMPOSED, NONE REPLACED (audit in the lane notes): every strategy is composed ONLY of
  *   · MANAGERS keys (lib/kernel/manager-registry.ts) — participating managers, in order;
  *   · APP_CAPABILITY_REGISTRY keys owned by that step's manager (lib/agentic-os/capability-ownership.ts
- *     CAPABILITY_MANAGER) — a step a manager cannot serve with a catalogue key names the GAP, it never
+ *     CAPABILITY_MANAGER) — a step a manager cannot serve with a catalog key names the GAP, it never
  *     invents a capability;
  *   · references to EXISTING playbooks: creative playbooks (lib/marketing/creative-playbooks.ts), qualification
  *     goals (lib/ai-isa/qualification-playbook.ts), campaign-sequence persona / type vocabularies
@@ -105,11 +105,11 @@ export const KERNEL_PLAY_REFS = Object.freeze({
 
 export interface StrategyStep {
   manager: ManagerKey
-  /** Catalogue keys THIS manager owns (CAPABILITY_MANAGER). Empty = the gap below. */
+  /** Catalog keys THIS manager owns (CAPABILITY_MANAGER). Empty = the gap below. */
   capabilities: readonly AppCapability[]
   purpose: string
   playbooks: readonly PlaybookRef[]
-  /** Named when the manager has no catalogue key for this step — a gap, never an invented capability. */
+  /** Named when the manager has no catalog key for this step — a gap, never an invented capability. */
   gap?: string
 }
 
@@ -232,7 +232,7 @@ export const PLATFORM_STRATEGY_LIBRARY: readonly StrategyDefinition[] = Object.f
     steps: [
       { manager: "ai_isa", capabilities: ["isa_qualify"], purpose: "qualify criteria and financing", playbooks: [{ kind: "qualification_goal", key: "buyer_criteria" }, { kind: "qualification_goal", key: "financing_status" }] },
       { manager: "campaign_orchestrator", capabilities: ["education_path_get", "education_assign"], purpose: "the first-time-buyer education path", playbooks: [{ kind: "sequence_persona", key: "first_time" }, { kind: "experience", key: "education" }] },
-      // v2 (wave 108, owner-approved): the lender pre-approval handoff is a catalogue capability now — the
+      // v2 (wave 108, owner-approved): the lender pre-approval handoff is a catalog capability now — the
       // lender is a VENDOR on the brokerage bench (lib/kernel/lender-linkage.ts lenderPreapprovalHandoff).
       { manager: "shopping_agent", capabilities: ["lender_preapproval_handoff", "appointment_schedule", "portal_milestones_get"], purpose: "the lender pre-approval handoff, the buyer kickoff and the first showing", playbooks: [{ kind: "strategy_session", key: "buyer_kickoff" }, { kind: "experience", key: "properties" }] },
     ],
@@ -251,7 +251,7 @@ export const PLATFORM_STRATEGY_LIBRARY: readonly StrategyDefinition[] = Object.f
       { manager: "listing_concierge", capabilities: ["listing_publish"], purpose: "stage and publish the launch", playbooks: [{ kind: "kernel_play", key: "deal_play" }, { kind: "strategy_session", key: "listing_launch" }] },
       { manager: "asset_manager", capabilities: ["content_repurpose"], purpose: "the promo reel and social cuts", playbooks: [{ kind: "experience", key: "video" }] },
       { manager: "campaign_orchestrator", capabilities: ["social_post_publish", "newsletter_send"], purpose: "just-listed social + email + neighbors", playbooks: [{ kind: "creative_playbook", key: "open_house_neighbor_vip" }, { kind: "kernel_play", key: "farm_play" }] },
-      // v2 (wave 108, owner-approved): the ad draft is the ads_manager's catalogue capability (lib/kernel/ads.ts adCampaignLaunchCapability).
+      // v2 (wave 108, owner-approved): the ad draft is the ads_manager's catalog capability (lib/kernel/ads.ts adCampaignLaunchCapability).
       { manager: "ads_manager", capabilities: ["ad_campaign_launch"], purpose: "the just-listed ad campaign draft (budgeted; live launch stays the ads workspace's approval)", playbooks: [{ kind: "kernel_play", key: "deal_play" }] },
     ],
     budget: { usd: 150, tokens: 150_000 }, authority: { recommended: 3, approval: "per_authority" },
@@ -266,7 +266,7 @@ export const PLATFORM_STRATEGY_LIBRARY: readonly StrategyDefinition[] = Object.f
     missionType: "recruiting", ownerManager: "recruiting_manager",
     eligibility: { subjectTypes: ["territory", "brokerage"], all: [{ fact: "recruiting_need", op: "is_true" }] },
     steps: [
-      // v2 (wave 108, owner-approved): recruiting outreach is the recruiting_manager's catalogue capability
+      // v2 (wave 108, owner-approved): recruiting outreach is the recruiting_manager's catalog capability
       // (lib/agents/recruit-outreach-producer.ts recruitOutreachCapability — proposals into the approval gate).
       { manager: "recruiting_manager", capabilities: ["recruit_outreach"], purpose: "target and reach candidate agents", playbooks: [{ kind: "kernel_play", key: "recruit_outreach" }, { kind: "kernel_play", key: "dynamic_playbook" }] },
       { manager: "campaign_orchestrator", capabilities: ["marketing_campaign_create"], purpose: "the recruiting campaign", playbooks: [] },
@@ -297,7 +297,7 @@ export const PLATFORM_STRATEGY_LIBRARY: readonly StrategyDefinition[] = Object.f
 
   // ─── wave 137E BREADTH (owner: "skills/examples were only for listings; the possibilities are endless") ──
   // Library v3: the full OS beyond listings. Each is a NEW key at v1 (no published version is edited — the
-  // immutability rule holds); every step names catalogue keys its manager OWNS or names its gap. Domain sources
+  // immutability rule holds); every step names catalog keys its manager OWNS or names its gap. Domain sources
   // (the repo's installed skills): real-estate-expert, realestate-analyze/-comps/-invest/-rental/-market/
   // -neighborhood, real-estate:cma-narrative / offer-comparison / market-update / client-email, mortgage-broker-
   // mortgage-lending, recruiter-talent-acquisition, ads-strategy / ads-budget, market-*, geo-content,
@@ -499,7 +499,7 @@ export const PLATFORM_STRATEGY_LIBRARY: readonly StrategyDefinition[] = Object.f
     steps: [
       { manager: "data_steward", capabilities: ["connectivity_scan"], purpose: "the e-sign / document connectors are live before the file is read", playbooks: [] },
       { manager: "compliance_officer", capabilities: [], purpose: "the file audit — disclosures, signatures, deadline conflicts", playbooks: [],
-        gap: "the compliance_officer owns no catalogue capability — the file audit runs on lib/kernel/document-compliance-audit.ts outside the capability catalogue" },
+        gap: "the compliance_officer owns no catalog capability — the file audit runs on lib/kernel/document-compliance-audit.ts outside the capability catalog" },
       { manager: "shopping_agent", capabilities: ["portal_milestones_get"], purpose: "the client-visible dates that govern the deal", playbooks: [{ kind: "experience", key: "document_explanation" }] },
       { manager: "deal_coordinator", capabilities: ["transaction_advance"], purpose: "advance the stage ONLY once the audit clears (a human approves every advance)", playbooks: [{ kind: "sequence_type", key: "transaction" }] },
     ],

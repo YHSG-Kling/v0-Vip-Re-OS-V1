@@ -96,6 +96,9 @@ interface TeamMemberItemProps {
   photoUrl?: string | null
   scheduledDate?: string | null
   variant: "compact" | "full"
+  /** The ONLY member of a full-width card: laid out as one row (contact buttons at the right) instead of a half-width tile
+   *  beside an empty half (wave 159 round QZ, lane FQ3 — the seller home's Deal Team card). */
+  wide?: boolean
 }
 
 function TeamMemberItem({
@@ -107,16 +110,49 @@ function TeamMemberItem({
   photoUrl,
   scheduledDate,
   variant,
+  wide = false,
 }: TeamMemberItemProps) {
   const roleConfig = ROLE_CONFIG[role] || { label: role, color: "bg-gray-100 text-gray-800" }
   const initials = getInitials(null, null, name)
+  const fullContacts = variant === "full" && (phone || email) ? (
+    <div className={cn("flex flex-wrap items-center gap-2", wide ? "basis-full pl-[52px] sm:basis-auto sm:pl-0 sm:shrink-0" : "pt-1")}>
+      {phone && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 px-2 text-xs"
+          asChild
+        >
+          <a href={`tel:${phone}`}>
+            <Phone className="h-3 w-3 mr-1" />
+            {formatPhone(phone)}
+          </a>
+        </Button>
+      )}
+      {email && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 px-2 text-xs"
+          asChild
+        >
+          <a href={`mailto:${email}`}>
+            <Mail className="h-3 w-3 mr-1" />
+            Email
+          </a>
+        </Button>
+      )}
+    </div>
+  ) : null
 
   return (
     <div
       className={cn(
         "flex items-start gap-3 p-3 rounded-lg border bg-card",
-        variant === "compact" ? "min-w-[200px]" : "w-full"
+        variant === "compact" ? "min-w-[200px]" : "w-full",
+        wide && "flex-wrap sm:flex-nowrap sm:items-center"
       )}
+      data-deal-team-member=""
     >
       <Avatar className="h-10 w-10 shrink-0">
         {photoUrl && <AvatarImage src={photoUrl} alt={name} />}
@@ -147,36 +183,7 @@ function TeamMemberItem({
           </div>
         )}
 
-        {variant === "full" && (phone || email) && (
-          <div className="flex items-center gap-2 pt-1">
-            {phone && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 px-2 text-xs"
-                asChild
-              >
-                <a href={`tel:${phone}`}>
-                  <Phone className="h-3 w-3 mr-1" />
-                  {formatPhone(phone)}
-                </a>
-              </Button>
-            )}
-            {email && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 px-2 text-xs"
-                asChild
-              >
-                <a href={`mailto:${email}`}>
-                  <Mail className="h-3 w-3 mr-1" />
-                  Email
-                </a>
-              </Button>
-            )}
-          </div>
-        )}
+        {!wide && fullContacts}
 
         {variant === "compact" && (phone || email) && (
           <div className="flex items-center gap-1 pt-1">
@@ -197,6 +204,7 @@ function TeamMemberItem({
           </div>
         )}
       </div>
+      {wide && fullContacts}
     </div>
   )
 }
@@ -300,9 +308,10 @@ export function DealTeamCard({
             ))}
           </div>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2">
+          // One member spans the card as a row; two or more split it (an even pair, never a tile beside an empty half).
+          <div className={displayMembers.length === 1 ? "grid gap-3" : "grid gap-3 sm:grid-cols-2"} data-deal-team-grid={displayMembers.length === 1 ? "single" : "pair"}>
             {displayMembers.map((member, i) => (
-              <TeamMemberItem key={i} {...member} />
+              <TeamMemberItem key={i} {...member} wide={displayMembers.length === 1} />
             ))}
           </div>
         )}

@@ -256,16 +256,27 @@ export async function transitionLifecycle(
   // in the wave-93c walk. Such a transition now skips the stage write and keeps the event.
   const auditOnly =
     entityDef.table === "transactions" && !TRANSACTION_STAGE_VOCABULARY.has(toState)
-  const updateQuery = auditOnly ? null : (supabase as any)
+  // WAVE 159 (lane 159F2 — R2A-05, CLAUDE.md §3 "a write that matches NOTHING also resolves"): the state UPDATE is pinned to the
+  // caller's tenant and COUNTED. It was uncounted, so an UPDATE that row security refused, or that named another tenant's row or
+  // a row already gone, matched zero rows, resolved with no error — and this function went on to write a lifecycle_events row,
+  // run processKernelEvent's fan-out and return success for a transition that never happened. Every table in ENTITY_MAP carries
+  // brokerage_id (scripts/schema-snapshot.ts). Zero rows is now a refusal in words, and nothing after it runs.
+  let updateQuery = auditOnly ? null : (supabase as any)
     .from(entityDef.table)
     .update(updatePayload)
     .eq("id", entityId)
-  const { error: updateError } = updateQuery ? await updateQuery : { error: null }
+  if (updateQuery && brokerageId) updateQuery = updateQuery.eq("brokerage_id", brokerageId)
+  const { data: movedRows, error: updateError } = updateQuery ? await updateQuery.select("id") : { data: null, error: null }
 
   if (updateError) {
     const msg = `[lifecycle] Failed to update ${entityDef.table}.${entityDef.stateColumn} for entity ${entityId}: ${updateError.message}`
     console.error(msg)
     return { ok: false, success: false, activityId: "", error: updateError.message }
+  }
+  if (updateQuery && (((movedRows ?? []) as unknown[]).length) === 0) {
+    const msg = `The ${entityType.replace(/_/g, " ")} record was not changed — it is not in your brokerage, it was removed, or you do not have access to change it. Nothing was recorded.`
+    console.error(`[lifecycle] ${entityDef.table}.${entityDef.stateColumn} update for entity ${entityId} matched no row — no event written`)
+    return { ok: false, success: false, activityId: "", error: msg }
   }
 
   // 4. Insert one lifecycle event — exact shape from the spec.

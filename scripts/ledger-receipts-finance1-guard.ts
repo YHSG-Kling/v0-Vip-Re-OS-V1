@@ -249,8 +249,16 @@ async function main(): Promise<void> {
   }
   // A refused domain write settles FAILED (the helper's one result-reading rule).
   {
-    const mem = memSupabase(seed(), { uuidIds: true, refuse: { brokerage_fee_types: "permission denied for table brokerage_fee_types" } }) as any
-    mem.auth = { getUser: async () => ({ data: { user: G.__R2.user }, error: null }) }
+    // Wave 159 (lane 159F1, R2A-03): toggleFeeType now READS the stored fee (whose policy is it?) before the receipt opens, so a
+    // refusal of the whole table refuses at that read, correctly with no receipt. The rule asserted here is the WRITE's: only the
+    // UPDATE is refused, the read sees the fee.
+    const base = memSupabase(seed(), { uuidIds: true }) as any
+    const refusing = memSupabase(seed(), { uuidIds: true, refuse: { brokerage_fee_types: "permission denied for table brokerage_fee_types" } }) as any
+    const mem = new Proxy(base, { get: (t: any, k: string | symbol) => (k === "from" ? (tb: string) => {
+      const b = t.from(tb)
+      return tb !== "brokerage_fee_types" ? b : new Proxy(b, { get: (bb: any, kk: string | symbol) => (kk === "update" ? (...a: unknown[]) => refusing.from(tb).update(...a) : typeof bb[kk] === "function" ? bb[kk].bind(bb) : bb[kk]) })
+    } : t[k]) }) as any
+    base.auth = { getUser: async () => ({ data: { user: G.__R2.user }, error: null }) }
     G.__R2.svc = mem
     const fees = await import(join(ROOT, "app/actions/brokerage-fees.ts")) as { toggleFeeType: (p: unknown) => Promise<{ success: boolean; error?: string }> }
     const r = await fees.toggleFeeType({ feeTypeId: FT, isActive: true })

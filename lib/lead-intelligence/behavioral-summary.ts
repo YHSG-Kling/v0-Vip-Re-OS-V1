@@ -264,16 +264,6 @@ export function byIntentMomentumDesc(a: DecayedIntent, b: DecayedIntent): number
 
 export interface BehavioralIntentSummary {
   contactId: string
-  externalBehaviorCount: number
-  externalBehavior: Array<{
-    source: string | null
-    activityType: string | null
-    interestLevel: string | null
-    propertyAddressesViewed: string[]
-    location: string | null
-    viaZenrows: boolean
-    scrapedAt: string | null
-  }>
   /** IDX Broker property activity synced for this contact (syncIDXBrokerActivity,
    *  app/actions/lead-intelligence.ts) — the columns that insert writes and
    *  nothing else read until wave 64. */
@@ -285,6 +275,7 @@ export interface BehavioralIntentSummary {
     propertyDetails: Record<string, unknown> | null
     metadata: Record<string, unknown> | null
     occurredAt: string | null
+    /** null = NOT SUPPLIED by any admitted source (never "0 seconds") — see the note where it is set. */
     viewDurationSeconds: number | null
   }>
   nextdoorActivityCount: number
@@ -333,7 +324,6 @@ export interface BehavioralIntentSummary {
 
 const EMPTY_SUMMARY = (contactId: string): BehavioralIntentSummary => ({
   contactId,
-  externalBehaviorCount: 0, externalBehavior: [],
   idxInteractionsCount: 0, idxInteractions: [],
   nextdoorActivityCount: 0, nextdoorActivity: [],
   osintSignalCount: 0, osintSources: [], osintProfiles: [],
@@ -361,11 +351,12 @@ export async function buildBehavioralIntentSummary(
   const supabase = client ?? createServiceClient()
   const now = opts.now ?? new Date()
 
-  // external_behavior keys off behavioral_signal_id, not the contact directly —
-  // resolve this contact's signal id(s) first (identifyVisitor / trackBehavior
-  // both stamp behavioral_signals.contact_id once a visitor is identified).
-  const signalsQuery = supabase.from("behavioral_signals").select("id")
-    .eq("contact_id", contactId)
+  // TOMBSTONE (wave 157, lane 157H — owner ruling D19 / CLAUDE.md §1 case 3): this reader read `external_behavior`, first through
+  // the contact's website-visitor signal ids (a key only the retired public trackExternalActivity ever filled — city-match
+  // "views" nobody observed), then by contact. That table has NO legitimate writer left: the connected-IDX activity the external-
+  // activity entry admits lands on its own table (lead_idx_property_interactions, read just below — the survivor), and the listing
+  // lane's subjectless rows were retired (app/actions/lead-intelligence.ts scrapeExternalBehavior). Legacy rows stay reachable by the
+  // privacy selector (lib/privacy/visitor-data-erasure.ts) until erased; nothing scores them.
   const nextdoorQuery = supabase.from("nextdoor_activity")
     .select("activity_type, activity_url, content_snippet, neighborhood, detected_keywords, relevance_score")
     .eq("lead_id", contactId)
@@ -409,7 +400,6 @@ export async function buildBehavioralIntentSummary(
     : Promise.resolve({ data: null, error: { message: "no tenant — the statements are not read" } })
 
   const [
-    { data: signals, error: signalsError },
     { data: nextdoor, error: nextdoorError },
     { data: osint, error: osintError },
     { data: signalsLog, error: signalsLogError },
@@ -418,7 +408,7 @@ export async function buildBehavioralIntentSummary(
     { data: callbacks, error: callbackError },
     { data: contactRow, error: contactError },
     { data: statementRows, error: statementsError },
-  ] = await Promise.all([signalsQuery, nextdoorQuery, osintQuery, signalsLogQuery, outreachQuery,
+  ] = await Promise.all([nextdoorQuery, osintQuery, signalsLogQuery, outreachQuery,
     valuationQuery.limit(20), callbackQuery.limit(20), contactQuery.maybeSingle(),
     statementsRead])
   if (statementsError && brokerageId) console.error("[behavioral-summary] buyer_criteria_utterances read refused:", statementsError.message)
@@ -428,27 +418,16 @@ export async function buildBehavioralIntentSummary(
   if (callbackError) console.error("[behavioral-summary] tasks(ai_callback) read refused:", callbackError.message)
   if (contactError) console.error("[behavioral-summary] contacts(timeline) read refused:", contactError.message)
 
-  if (signalsError) console.error("[behavioral-summary] behavioral_signals read refused:", signalsError.message)
   if (nextdoorError) console.error("[behavioral-summary] nextdoor_activity read refused:", nextdoorError.message)
   if (osintError) console.error("[behavioral-summary] lead_osint_data read refused:", osintError.message)
   if (signalsLogError) console.error("[behavioral-summary] intelligence_signals_log read refused:", signalsLogError.message)
   if (outreachError) console.error("[behavioral-summary] intelligent_outreach_log read refused:", outreachError.message)
 
-  const signalIds = ((signals ?? []) as Array<{ id: string }>).map((s) => s.id)
-  let externalBehaviorRows: Array<Record<string, unknown>> = []
-  if (signalIds.length > 0) {
-    const { data: ext, error: extError } = await supabase.from("external_behavior")
-      .select("source, activity_type, detected_interest_level, property_addresses_viewed, location, detected_via_zenrows, scraped_at, occurred_at, search_criteria_json")
-      .in("behavioral_signal_id", signalIds)
-    if (extError) console.error("[behavioral-summary] external_behavior read refused:", extError.message)
-    else externalBehaviorRows = ext ?? []
-  }
-
   // IDX Broker activity keys off contact_id directly (m630, applied live 2026-09-15).
   let idxRows: Array<Record<string, unknown>> = []
   {
     const { data: idx, error: idxError } = await supabase.from("lead_idx_property_interactions")
-      .select("interaction_type, property_address, mls_number, property_details, interaction_metadata, occurred_at, view_duration_seconds, requested_showing, saved")
+      .select("interaction_type, property_address, mls_number, property_details, interaction_metadata, occurred_at, requested_showing, saved")
       .eq("contact_id", contactId)
       .order("occurred_at", { ascending: false })
       .limit(50)
@@ -473,14 +452,6 @@ export async function buildBehavioralIntentSummary(
   // aged on its type's half-life; undated rows count at UNKNOWN_AGE_DECAY; OSINT
   // and our outreach are not the person's intent and no longer score.
   const observations: IntentObservation[] = []
-  for (const r of externalBehaviorRows) {
-    const lvl = String(r.detected_interest_level ?? "").toLowerCase()
-    observations.push({
-      type: "listing_view", source: "external_behavior",
-      observedAt: ((r.occurred_at ?? r.scraped_at) as string | null) ?? null,
-      strength: lvl === "high" ? 45 : lvl === "medium" ? 25 : null,
-    })
-  }
   for (const r of idxRows) {
     const type: IntentSignalType = r.requested_showing === true ? "showing_request" : r.saved === true ? "saved_listing" : "listing_view"
     observations.push({ type, source: "lead_idx_property_interactions", observedAt: (r.occurred_at as string | null) ?? null })
@@ -515,7 +486,6 @@ export async function buildBehavioralIntentSummary(
   const osintSources = [...new Set(osintRows.map((r) => r.data_source).filter((s): s is string => !!s))]
 
   const narrativeParts: string[] = []
-  if (externalBehaviorRows.length > 0) narrativeParts.push(`${externalBehaviorRows.length} external property-view signal(s)`)
   if (nextdoorRows.length > 0) narrativeParts.push(`${nextdoorRows.length} neighborhood-forum signal(s) (top relevance ${topRelevance})`)
   if (osintRows.length > 0) {
     narrativeParts.push(`${osintRows.length} OSINT enrichment source(s): ${osintSources.join(", ") || "unspecified"}`)
@@ -540,16 +510,6 @@ export async function buildBehavioralIntentSummary(
 
   return {
     contactId,
-    externalBehaviorCount: externalBehaviorRows.length,
-    externalBehavior: externalBehaviorRows.map((r) => ({
-      source: (r.source as string) ?? null,
-      activityType: (r.activity_type as string) ?? null,
-      interestLevel: (r.detected_interest_level as string) ?? null,
-      propertyAddressesViewed: (r.property_addresses_viewed as string[]) ?? [],
-      location: (r.location as string) ?? null,
-      viaZenrows: !!r.detected_via_zenrows,
-      scrapedAt: (r.scraped_at as string) ?? null,
-    })),
     idxInteractionsCount: idxRows.length,
     idxInteractions: idxRows.map((r) => ({
       interactionType: (r.interaction_type as string) ?? null,
@@ -558,7 +518,12 @@ export async function buildBehavioralIntentSummary(
       propertyDetails: (r.property_details as Record<string, unknown>) ?? null,
       metadata: (r.interaction_metadata as Record<string, unknown>) ?? null,
       occurredAt: (r.occurred_at as string) ?? null,
-      viewDurationSeconds: (r.view_duration_seconds as number) ?? null,
+      // ABSENT, NOT ZERO (wave 157, lane 157X3). No admitted source supplies a dwell time: the table's ONE writer,
+      // lib/intent/external-activity.ts writeContactActivityRow, admits connected-IDX SAVED listings (IdxLeadActivityRow carries
+      // no duration) and ExternalActivityEvent.activity has no duration field. view_duration_seconds therefore has no writer, and
+      // reading it could only ever return null — so it is not read, and the field says "not supplied" as null, never 0. When an
+      // admitted source carries a real dwell time, the writer stores it and this reads it back (both halves at once).
+      viewDurationSeconds: null,
     })),
     nextdoorActivityCount: nextdoorRows.length,
     nextdoorActivity: nextdoorRows.map((r) => ({

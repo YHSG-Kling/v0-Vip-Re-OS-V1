@@ -33,6 +33,8 @@ import { generateTextRouted } from "@/lib/ai/models"
 import { KernelEvent } from "./events"
 import { EVENT_PRODUCER_REGISTRY, isEventKind, isVirtualProvider, type EventKind, type VirtualProvider } from "@/lib/open-house/event-registry"
 import type { WelcomeOrigin } from "@/lib/contact-promotion/welcome-situation"
+// THE ONE seam for a staff seat's "this person consented" (pure) — the walk-in box is one (wave 159, 159E1).
+import { staffConsentAttestation } from "@/lib/contact-pipeline/staff-consent-attestation"
 
 // ═════════════════════════════════════════════════════════════════════════════
 // THE WELCOME `origin` — shared by every reader that hands an open-house-sourced
@@ -293,8 +295,18 @@ export async function createOpenHouseAttendeeFromContact(input: {
    * The rule is the same one the public kiosk route enforces: no consent, no
    * phone number retained. Name, email and the attendance record are all still
    * captured — declining consent costs the lead nothing except the phone.
+   *
+   * WAVE 159 (lane 159E1 — reported by lanes 159A0 and 159T): THIS BOX IS TICKED BY STAFF. Every caller of this writer is a staff
+   * seat (the dashboard walk-in form, completeOpenHouseCheckInAction, the mobile walk-in); the visitor's OWN box is the kiosk's
+   * (app/api/open-house/attend/route.ts — the visitor ticks it beside the wording it shows, recorded through C8 / C15 with source
+   * and text). So `true` here is the staff member's ATTESTATION that the visitor agreed: recorded through the ONE seam
+   * (lib/contact-pipeline/staff-consent-attestation.ts staffConsentAttestation) on the attendee's notes, and the row's
+   * tcpa_consent is written FALSE — never the person's consent, so no reader of the column can take it for one. The number is
+   * still kept on the row when staff attest (a person may call by hand; the contact already holds it — captureContact).
    */
   tcpa_consent?: boolean
+  /** users.id of the staff seat that ticked the box — named on the attestation. The action passes the session's. */
+  attested_by_user_id?: string | null
 }): Promise<CreateAttendeeResult> {
   const supabase = createServiceClient()
 
@@ -311,7 +323,12 @@ export async function createOpenHouseAttendeeFromContact(input: {
       interest_level = 3,
       notes,
       tcpa_consent = false,
+      attested_by_user_id = null,
     } = input
+    // The staff box, recorded as what it is (see the input's doc): an attestation through the ONE seam, never the visitor's consent.
+    const attestation = tcpa_consent === true
+      ? staffConsentAttestation(tcpa_consent, { userId: attested_by_user_id, door: "open_house_walk_in" })
+      : null
 
     // Validate required fields
     if (!open_house_id || !contact_id) {
@@ -343,7 +360,9 @@ export async function createOpenHouseAttendeeFromContact(input: {
         // not permitted to dial or text, and every downstream consent check
         // reads false and suppresses it anyway. Drop it at the write.
         phone: tcpa_consent && phone ? phone.replace(/\D/g, "") : null,
-        tcpa_consent,
+        // A STAFF seat's box is never the person's consent (wave 159): the column records the visitor's own consent, and this door
+        // has none to record. The staff member's statement rides the notes, through the seam.
+        tcpa_consent: false,
         // interest_level is CHECK-constrained (hot|warm|cold|no_interest); map the numeric 1-5 input.
         interest_level:
           interest_level == null ? "warm"
@@ -351,7 +370,7 @@ export async function createOpenHouseAttendeeFromContact(input: {
           : interest_level >= 3 ? "warm"
           : interest_level >= 2 ? "cold" : "no_interest",
         check_in_time: new Date().toISOString(),
-        notes,
+        notes: attestation?.note ? [notes?.trim(), attestation.note].filter(Boolean).join("\n") : notes,
       })
       .select("id")
       .single()

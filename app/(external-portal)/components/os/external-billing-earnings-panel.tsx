@@ -113,14 +113,14 @@ export function ExternalBillingEarningsPanel({
             <Button
               variant="ghost"
               size="sm"
-              className="h-7 text-xs"
+              className="h-9 text-xs md:h-7"
               onClick={handleDownloadStatement}
               title="Download statement as CSV"
             >
               <Download className="h-3 w-3" />
             </Button>
             <Link href={partnerType === "vendor" ? "/vendor/earnings" : "#"}>
-              <Button variant="ghost" size="sm" className="h-7 text-xs">
+              <Button variant="ghost" size="sm" className="h-9 text-xs md:h-7">
                 View All
                 <ChevronRight className="h-3 w-3 ml-1" />
               </Button>

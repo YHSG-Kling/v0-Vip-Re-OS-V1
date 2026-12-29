@@ -6,7 +6,7 @@
 // for platform staff. Read-only aggregate over the existing roll-ups; staff-gated.
 
 import { createServiceClient } from "@/lib/supabase/service"
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { loadOsHealth, type OsHealth } from "@/lib/platform/os-sentinel"
 
 /**

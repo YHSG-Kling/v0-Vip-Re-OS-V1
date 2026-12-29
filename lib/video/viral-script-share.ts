@@ -47,8 +47,8 @@
 //     equality, and a mismatch REFUSES rather than promoting — otherwise a video
 //     in brokerage A could publish a script into brokerage B.
 //
-//  2. THE PLATFORM CATALOGUE IS NEVER TOUCHED. A script with a NULL
-//     brokerage_id is a platform-catalogue row (m406/m408/m421 convention). It
+//  2. THE PLATFORM CATALOG IS NEVER TOUCHED. A script with a NULL
+//     brokerage_id is a platform-catalog row (m406/m408/m421 convention). It
 //     is already readable by every tenant, it is not any agent's work, and
 //     nothing here may write it. The equality in (1) already excludes it —
 //     `NULL = <uuid>` is NULL, never true — but it is also refused explicitly,
@@ -161,7 +161,7 @@ export async function shareViralScriptWithBrokerage(
   if (!script) return { promoted: false, reason: "source script not found" }
 
   if (!script.brokerage_id) {
-    return { promoted: false, reason: "source script belongs to the platform catalogue — not a tenant's to share" }
+    return { promoted: false, reason: "source script belongs to the platform catalog — not a tenant's to share" }
   }
   if (script.brokerage_id !== project.brokerage_id) {
     console.error(

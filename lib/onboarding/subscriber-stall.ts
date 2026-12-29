@@ -177,11 +177,14 @@ export async function runSubscriberStallSweep(svc: any, now: Date = new Date(), 
     if (!state.due) { out.skipped++; continue }
 
     try {
-      const { data: owners, error: ownerErr } = await svc.from("users")
-        .select("id, email, first_name").eq("brokerage_id", row.id)
-        .in("user_type", [...TENANT_ADMIN_USER_TYPES]).order("created_at", { ascending: true }).limit(1)
-      if (ownerErr) { out.errors.push(`${row.id} owner read: ${ownerErr.message}`); continue }
-      const owner = ((owners ?? []) as Array<{ id: string; email: string | null; first_name: string | null }>)[0] ?? null
+      // The stalled subscriber is the owner the tenant-creation record names (the ONE owner-of-record reader); the oldest
+      // admin seat stands in only when the record names nobody. The row's own billing_metadata is the record — no re-read.
+      const { resolveOwnerOfRecordSeat } = await import("@/lib/kernel/resolve-user-office")
+      const ownerRes = await resolveOwnerOfRecordSeat<{ id: string; email: string | null; first_name: string | null }>(svc, row.id, {
+        roster: [...TENANT_ADMIN_USER_TYPES], columns: "id, email, first_name", billingMetadata: row.billing_metadata,
+      })
+      if (!ownerRes.ok) { out.errors.push(`${row.id} owner read: ${ownerRes.error}`); continue }
+      const owner = ownerRes.seat
       const to = owner?.email ?? row.email
       const firstName = owner?.first_name?.trim() || "there"
       if (brandName === undefined) {

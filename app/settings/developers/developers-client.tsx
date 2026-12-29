@@ -102,7 +102,7 @@ export function DevelopersClient(props: Props) {
         {
           id: res.id, url: newUrl.trim(), events: [...newEvents],
           description: newDescription.trim() || null, active: true,
-          secretMasked: `whsec_…${res.secret.slice(-4)}`,
+          secretMasked: res.secretMasked, // the server's one masker (maskStaffSecret) — this page builds no mask of its own
           createdAt: new Date().toISOString(), lastSuccessAt: null, lastFailureAt: null, failureCount: 0,
         },
         ...prev,
@@ -127,7 +127,7 @@ export function DevelopersClient(props: Props) {
       if (!res.ok) { setPingResults((prev) => ({ ...prev, [sub.id]: `rotate refused: ${res.error}` })); return }
       setFreshSecret({ id: sub.id, secret: res.secret, previousValidUntil: res.previousValidUntil })
       setSubscriptions((prev) => prev.map((s) => (s.id === sub.id
-        ? { ...s, secretMasked: `whsec_…${res.secret.slice(-4)}`, previousSecretExpiresAt: res.previousValidUntil }
+        ? { ...s, secretMasked: res.secretMasked, previousSecretExpiresAt: res.previousValidUntil }
         : s)))
     })
   }
@@ -241,7 +241,7 @@ export function DevelopersClient(props: Props) {
               <label className="block text-sm font-medium text-gray-700">Endpoint URL</label>
               <input
                 value={newUrl} onChange={(e) => setNewUrl(e.target.value)}
-                placeholder="https://example.com/webhooks/vip-re-os"
+                placeholder="https://example.com/webhooks/incoming"
                 className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-sm"
               />
             </div>

@@ -53,11 +53,34 @@ import { previewQrAsset } from "@/lib/kernel/marketing"
 interface NetSheetScenarioInput {
   label: string
   salePrice: number
-  commission: number
-  closingCosts: number
+  /** WAVE 158 (158F follow-up): null = NOT PROVIDED (printed "not provided", never $0). */
+  commission: number | null
+  closingCosts: number | null
   mortgagePayoff?: number | null
   other?: number | null
   netProceeds: number
+  /** The producer's qualifier for netProceeds (lib/offers/net-sheet-calc.ts sellerProceedsLabel). */
+  proceedsLabel?: string | null
+  notProvided?: string[] | null
+}
+
+/**
+ * WAVE 159 (lane 159C): the estimated closing cost's FACTS (never its figures) — the PDF recomputes the estimate with the one
+ * producer (lib/offers/net-sheet-calc.ts estimateClosingCosts) and prints its own words, so a client cannot print a figure.
+ */
+interface NetSheetEstimateFactsInput {
+  price: number
+  state: string | null
+  /** One of the rule table's places (lib/calculators/rate-sources.ts ESTIMATE_PLACES), never a ZIP guess. */
+  place?: string | null
+  propertyType?: string | null
+  closingWindow?: { earliest: string; latest: string } | null
+  annualPropertyTax?: number | null
+  commissionPct?: number | null
+  payoff?: number | null
+  /** A recorded / estimated balance (never the payoff): the producer names it beside "Payoff statement needed" and prices nothing. */
+  recordedBalance?: number | null
+  closingCostsQuote?: number | null
 }
 
 const isFiniteNumber = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n)
@@ -71,6 +94,7 @@ export async function generateNetSheetPdf(params: {
   contactId: string
   propertyAddress: string
   scenarios: NetSheetScenarioInput[]
+  estimate?: NetSheetEstimateFactsInput | null
 }): Promise<{ success: boolean; pdfUrl?: string; documentId?: string | null; error?: string }> {
   const access = await requireContactAccess(params.contactId)
   if (!access.ok) return { success: false, error: access.error }
@@ -82,8 +106,8 @@ export async function generateNetSheetPdf(params: {
   for (const s of params.scenarios) {
     if (
       !isFiniteNumber(s.salePrice) ||
-      !isFiniteNumber(s.commission) ||
-      !isFiniteNumber(s.closingCosts) ||
+      (s.commission != null && !isFiniteNumber(s.commission)) ||
+      (s.closingCosts != null && !isFiniteNumber(s.closingCosts)) ||
       !isFiniteNumber(s.netProceeds)
     ) {
       return { success: false, error: "The net sheet figures are incomplete — check the calculator inputs." }
@@ -123,6 +147,27 @@ export async function generateNetSheetPdf(params: {
   const brand = await resolvePdfBrand(svc, { brokerageId: access.brokerageId, agentUserId })
   const dateLabel = new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })
 
+  // WAVE 159 (lane 159C): the estimate is RECOMPUTED here from its facts (the date read at this edge) — never a client's figures.
+  let estimatePanel: import("@/lib/offers/net-sheet-calc").EstimatePanel | null = null
+  const ef = params.estimate
+  if (ef && isFiniteNumber(ef.price) && ef.price > 0) {
+    const { estimateClosingCosts, estimatePanelRows, resolveSellerCommissionTerm } = await import("@/lib/offers/net-sheet-calc")
+    const { ESTIMATE_PLACES } = await import("@/lib/calculators/rate-sources")
+    const st = String(ef.state ?? "").trim().toUpperCase()
+    const pl = ESTIMATE_PLACES.find((p) => p.value === ef.place && p.state === st) ?? null
+    const est = estimateClosingCosts({
+      price: ef.price, state: ef.state, county: pl?.county ?? null, municipality: pl?.municipality ?? null, propertyType: typeof ef.propertyType === "string" ? ef.propertyType.slice(0, 40) : null,
+      asOf: new Date().toISOString().slice(0, 10),
+      closingWindow: ef.closingWindow ? { earliest: String(ef.closingWindow.earliest), latest: String(ef.closingWindow.latest), source: "the closing dates entered" } : null,
+      annualPropertyTax: isFiniteNumber(ef.annualPropertyTax) && ef.annualPropertyTax > 0 ? { amount: ef.annualPropertyTax, source: "the annual property tax entered" } : null,
+      commission: resolveSellerCommissionTerm({ enteredPct: isFiniteNumber(ef.commissionPct) ? ef.commissionPct : null }),
+      payoffs: isFiniteNumber(ef.payoff) && ef.payoff >= 0 ? (ef.payoff === 0 ? [] : [{ amount: ef.payoff, source: "the payoff entered" }]) : null,
+      recordedBalance: isFiniteNumber(ef.recordedBalance) && ef.recordedBalance > 0 ? { amount: ef.recordedBalance, source: "the balance on file" } : null,
+      quotes: isFiniteNumber(ef.closingCostsQuote) ? { closingCosts: { amount: ef.closingCostsQuote, source: "the title / settlement quote entered", kind: "entered" } } : undefined,
+    })
+    estimatePanel = estimatePanelRows(est, "seller")
+  }
+
   const spec = netSheetPdfSpec(
     {
       propertyAddress: params.propertyAddress?.trim() || "Your property",
@@ -130,12 +175,14 @@ export async function generateNetSheetPdf(params: {
       scenarios: params.scenarios.map((s) => ({
         label: s.label,
         salePrice: s.salePrice,
-        commission: s.commission,
-        closingCosts: s.closingCosts,
+        commission: isFiniteNumber(s.commission) ? s.commission : null,
+        closingCosts: isFiniteNumber(s.closingCosts) ? s.closingCosts : null,
         mortgagePayoff: isFiniteNumber(s.mortgagePayoff) ? s.mortgagePayoff : null,
         other: isFiniteNumber(s.other) ? s.other : null,
         netProceeds: s.netProceeds,
+        proceedsLabel: typeof s.proceedsLabel === "string" ? s.proceedsLabel.slice(0, 400) : null,
       })),
+      estimate: estimatePanel,
     },
     brand,
     dateLabel,
@@ -184,6 +231,22 @@ export async function previewOpenHouseQr(params: { qrCodeId: string }): Promise<
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated) return { success: false, error: "Please sign in again." }
   if (!ctx.brokerageId) return { success: false, error: "Your account is not attached to a brokerage." }
+  if (!ctx.userId) return { success: false, error: "Please sign in again." }
+
+  // WAVE 159 (lane 159F3, R2B P2 read): the tenant was the only boundary, so any seat of the brokerage (a vendor, a contact's
+  // portal seat, another office's agent) read any open-house code's scan and lead counts. A code's numbers are its owner's work:
+  // the ONE list scope (lib/auth/agent-work-oversight.ts) must cover the code's agent — or its creator when no agent is named.
+  const svc = createServiceClient()
+  const { data: qrRow, error: qrErr } = await svc.from("qr_codes").select("agent_id, created_by_user_id").eq("id", params.qrCodeId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (qrErr) return { success: false, error: "The QR code could not be read right now." }
+  if (!qrRow) return { success: false, error: "QR code not found." }
+  const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+  const ls = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType })
+  if (!ls.ok) return { success: false, error: ls.error }
+  const owner = qrRow as { agent_id: string | null; created_by_user_id: string | null }
+  if (!agentWorkInListScope(ls.scope, { brokerageId: ctx.brokerageId, agentId: owner.agent_id, userId: owner.agent_id ? null : owner.created_by_user_id })) {
+    return { success: false, error: "This QR code belongs to an agent outside your oversight." }
+  }
 
   const result = await previewQrAsset({ qrCodeId: params.qrCodeId, brokerageId: ctx.brokerageId })
   if (!result.success || !result.data) {

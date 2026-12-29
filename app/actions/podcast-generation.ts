@@ -21,6 +21,7 @@ import { checkBrandCompliance } from "@/lib/kernel/brand-compliance"
 import { KernelEvent } from "@/lib/kernel/events"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { VIDEO_FINISHED_STATUSES } from "@/lib/video/video-pipeline-reaper-policy"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 /**
  * AI Podcast Generation Actions
@@ -152,7 +153,7 @@ export async function generatePodcastAudio(episodeId: string) {
   // Get agent context for proper FK relationships and kernel calls
   let agentContext: { userId: string; agentId: string; brokerageId: string }
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.agentId) return { success: false, error: "Missing agent context" }
     if (!ctx.brokerageId) return { success: false, error: "Missing agent context" }
     agentContext = {
@@ -468,7 +469,7 @@ export async function publishPodcastEpisode(
   // Get agent context for proper FK relationships and kernel calls
   let agentContext: { userId: string; agentId: string; brokerageId: string }
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.agentId) return { success: false, error: "Missing agent context" }
     if (!ctx.brokerageId) return { success: false, error: "Missing agent context" }
     agentContext = {
@@ -503,6 +504,15 @@ export async function publishPodcastEpisode(
     if (episodeError) throw episodeError
     if (episode.agent_id !== agentId) {
       return { success: false, error: "Unauthorized" }
+    }
+
+    // NOTHING IS DISTRIBUTED UNAPPROVED (wave 159 round QZ pass 11, lane YN — the ruling in force: a podcast episode is published
+    // content, approved by a seat THE ONE decision admits before it is distributed; "not yet decided", NULL included, is NOT
+    // approved). TOMBSTONE: this door syndicated to the host (or scheduled) whatever approval_status the episode held, so an episode
+    // nobody had decided went out the moment its agent clicked Publish. It reads 'approved' alone — the one value the distributor
+    // (app/api/cron/distribute-podcast-episodes) ships — and every other state is refused before anything is written or sent.
+    if (String((episode as { approval_status?: unknown }).approval_status ?? "") !== "approved") {
+      return { success: false, error: "This episode is not approved yet, so nothing was published or scheduled. Once its audio is generated it is approved on the Approvals page by someone allowed to approve it; then publish it here." }
     }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -1055,7 +1065,7 @@ export async function generatePodcastEpisodeDescription(params: {
   targetAudience?: string
 }): Promise<{ success: boolean; description?: string; error?: string }> {
   try {
-    const ctx = await getAgentContext()
+    const ctx = await getStaffAgentContext()
     if (!ctx.isAuthenticated) return { success: false, error: "Unauthorized" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async (): Promise<Awaited<ReturnType<typeof generatePodcastEpisodeDescription>>> => {
@@ -1226,7 +1236,7 @@ export async function testDistributionChannelConnection(channelId: string): Prom
 // ─────────────────────────────────────────────────────────────────────────────
 
 export async function generatePodcastSnippetSuggestions(params: { episodeId: string }) {
-  const { userId, agentId, brokerageId } = await getAgentContext()
+  const { userId, agentId, brokerageId } = await getStaffAgentContext()
   if (!agentId || !brokerageId) return { success: false, error: "Missing agent context", snippets: [] }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async () => {
@@ -1273,7 +1283,7 @@ Return as JSON array of {hook: string, body: string, suggested_caption: string, 
 }
 
 export async function generatePodcastBlogPost(params: { episodeId: string }) {
-  const { userId, agentId, brokerageId } = await getAgentContext()
+  const { userId, agentId, brokerageId } = await getStaffAgentContext()
   if (!userId || !agentId || !brokerageId) return { success: false, error: "Missing agent context" }
   const supabase = await createClient()
   const { data: episode, error: episodeErr } = await supabase
@@ -1310,7 +1320,7 @@ export async function generatePodcastBlogPost(params: { episodeId: string }) {
 }
 
 export async function generatePodcastNewsletterTeaser(params: { episodeId: string }) {
-  const { userId, agentId, brokerageId } = await getAgentContext()
+  const { userId, agentId, brokerageId } = await getStaffAgentContext()
   if (!agentId || !brokerageId) return { success: false, error: "Missing agent context" }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   const ledgered = async () => {

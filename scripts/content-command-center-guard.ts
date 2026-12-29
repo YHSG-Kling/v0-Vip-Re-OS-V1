@@ -44,7 +44,8 @@ import { TENANT_ADMIN_USER_TYPES } from "../lib/auth/resolve-user-role"
 import { publishVideoCoordinationSignals } from "../lib/kernel/video-coordination"
 import { mintGovernedQr, editQrDestination, type QrActor } from "../lib/marketing/qr-governance"
 import { loadDealWorkAccess } from "../lib/auth/deal-work-ownership"
-import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "../lib/auth/resolve-user-role"
+import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, AGENT_ACTION_APPROVER_USER_TYPES } from "../lib/auth/resolve-user-role"
+import { mentionsFigure, figureFinderControl } from "./figure-absence"
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..")
 const src = (p: string) => readFileSync(join(root, p), "utf8")
@@ -100,6 +101,12 @@ const FORMAT_CENSUS: FormatEntry[] = [
   { group: "campaign", format: "Paid ad creative variations", tables: ["ad_creative_variations"], catalog: ["ad_creative_variations"] },
   { group: "campaign", format: "Listing marketing copy", tables: ["listing_marketing_content"], catalog: ["listing_marketing_content"] },
   { group: "journey", format: "Lifetime / anniversary / Ghost touchpoints", tables: ["lifetime_customer_touchpoints"], catalog: ["lifetime_customer_touchpoints"] },
+  // wave 159 lane 159K2 (G159-13 / OC-20): the three purposes the owner named — appointment prep, review requests, property
+  // alerts — are indexed by the same catalog, so each one's piece, channel, receipts and outcome show in the one Command Center.
+  { group: "document", format: "Listing presentation slide decks (appointment preparation)", tables: ["listing_presentations"], catalog: ["listing_presentations"] },
+  { group: "journey", format: "Presentation chapters sent before the appointment (email / portal)", tables: ["presentation_sections"], catalog: ["presentation_sections"] },
+  { group: "journey", format: "Review request messages", tables: ["review_requests"], catalog: ["review_requests"] },
+  { group: "journey", format: "Property alert emails (one row per alert run)", tables: ["property_alert_delivery_log"], catalog: ["property_alert_delivery_log"] },
   { group: "journey", format: "Equity report / refinance opportunity", tables: [], excluded: "a manager SIGNAL (equity_milestone), not an artifact — shown as the next action on the linked item" },
   { group: "campaign", format: "Zillow campaign", tables: [] },
 ]
@@ -202,10 +209,26 @@ function censusSection() {
 
   const catalogSrc = stripComments(src("lib/marketing/content-catalog.ts"))
   const doorSrc = stripComments(src("app/actions/command-center.ts"))
-  const mirror = /COMMAND_CENTER_APPROVER_TYPES[^=]*=\s*new Set\(\[([^\]]*)\]\)/.exec(catalogSrc)?.[1]
-  const door = /async function requireApprover[\s\S]{0,1600}?if \(!\[([^\]]*)\]\.includes\(role\)\)/.exec(doorSrc)?.[1]
-  const norm = (x?: string) => (x ?? "").replace(/["'\s]/g, "").split(",").filter(Boolean).sort().join()
-  check("the approver mirror equals the Command Center door's own seat list (no button the writer always refuses)", !!mirror && !!door && norm(mirror) === norm(door), `catalog=${norm(mirror)} door=${norm(door)}`)
+  // REPLACED (wave 159 resume, lane 159A0b): this check used to find TWO hand-typed copies of the approver seats (a literal
+  // Set in the catalog, a literal `[...].includes(role)` in the door) and compare them. That form is what the roster ruling
+  // removed (CLAUDE.md §4: the roster is never copied), so pinning it was pinning a waypoint. The RULE is unchanged and now
+  // holds by construction: the door's gate and the catalog's approve button read the ONE derived constant
+  // AGENT_ACTION_APPROVER_USER_TYPES (lib/auth/resolve-user-role.ts), and neither file keeps a hand-typed seat list.
+  // The control below proves the check still flags the old two-copy shape and a door reading a different set.
+  const ONE_APPROVER_SET = "AGENT_ACTION_APPROVER_USER_TYPES"
+  const doorGate = /async function requireApprover[\s\S]{0,2400}?if \(!(\w+)\.has\(role\)\)/.exec(doorSrc)?.[1]
+  const catalogGate = /const approver = (\w+)\.has\(viewer\.userType\)/.exec(catalogSrc)?.[1]
+  const typedSeatList = (s: string) =>
+    /new Set\(\[\s*["'](?:admin|broker|broker_owner)["']/.test(s) || /\[\s*["'](?:admin|broker|broker_owner)["'][^\]]*\]\.includes\(role\)/.test(s)
+  const readsOneSet = (door?: string, catalog?: string) => !!door && door === catalog && door === ONE_APPROVER_SET
+  check("the approver mirror equals the Command Center door's own seat list (no button the writer always refuses)",
+    readsOneSet(doorGate, catalogGate) && !typedSeatList(doorSrc) && !typedSeatList(catalogSrc), `door=${doorGate} catalog=${catalogGate}`)
+  check("CONTROL: the approver check flags a hand-typed seat list (both old copies) and a door reading a different set than the buttons",
+    typedSeatList(`const X: ReadonlySet<string> = new Set(["admin", "broker", "broker_owner"])`) &&
+      typedSeatList(`if (!["admin", "broker", "broker_owner"].includes(role))`) && !readsOneSet("OTHER_SET", ONE_APPROVER_SET))
+  check("the one approver set sits inside the brokerage-money tier (derived by subtraction — no seat outside BROKERAGE_FINANCE_ADMIN_USER_TYPES)",
+    AGENT_ACTION_APPROVER_USER_TYPES.size > 0 && [...AGENT_ACTION_APPROVER_USER_TYPES].every((t) => BROKERAGE_FINANCE_ADMIN_USER_TYPES.has(t)),
+    [...AGENT_ACTION_APPROVER_USER_TYPES].join(","))
 
   const reg = stripComments(src("lib/marketing/campaign-registry.ts"))
   const route = stripComments(src("app/api/marketing/content-command/route.ts"))
@@ -495,7 +518,10 @@ async function decisionSection() {
   const nlPlan = planContentAction(nl, { sourceType: "newsletter_campaigns", sourceId: E1, action: "approve" })
   check("a newsletter approval goes through the Command Center door (approveAgentAction, queue newsletter)", nlPlan.ok && nlPlan.writer === "approve_queue" && (nlPlan.args as any).queue === "newsletter")
   const nlAnn = byKey((await readContentCatalog(db, ann)).rows, `newsletter_campaigns:${E1}`)!
-  check("an agent seat is not shown that approval (the door admits only its approver seats) and is told who decides", !nlAnn.actions.some((a) => a.kind === "approve") && nlAnn.blocked.some((b) => b.kind === "approve"))
+  // PIN MOVED (wave 159 round QZ pass 11, lane YF — owner ruling OI-P7-3): the door no longer admits a role list; it admits what
+  // the ONE function (lib/kernel/approval-authority.ts decideContentPieceApproval) admits — the piece's own agent among them. This
+  // issue names no agent, so another agent seat is still refused, and still told why. Rule held: no button the writer refuses.
+  check("an agent seat is not shown the approval of a piece that is not theirs (the one rule the door asks) and is told why",!nlAnn.actions.some((a) => a.kind === "approve") && nlAnn.blocked.some((b) => b.kind === "approve"))
   check("CONTROL: an action that is not offered is refused by the plan even when asked for", !planContentAction(img2, { sourceType: "marketing_assets", sourceId: I1, action: "release_direct_mail" }).ok)
   db.tables.marketing_agent_actions.push({ id: U(81), brokerage_id: "bA", action_type: "omnipresence_topic_fanout", action_input: { topic_id: TOPIC }, rationale: "the topic that drove scans", status: "proposed", proposed_at: now })
   const topicRow = byKey((await readContentCatalog(db, admin)).rows, `content_topic_bank:${TOPIC}`)!
@@ -525,7 +551,11 @@ function uiSection() {
   const comp = stripComments(src("app/dashboard/marketing/studio/components/content-command-center.tsx"))
   const compCode = blankStrings(comp)
   check("the workspace reads through getContentCommandCenter and acts through the ONE door route", /getContentCommandCenter\(\{/.test(comp) && /const CONTENT_COMMAND_DOOR = "\/api\/marketing\/content-command"/.test(comp) && /fetch\(CONTENT_COMMAND_DOOR, \{[\s\S]{0,160}JSON\.stringify\(\{ sourceType: row\.sourceType, sourceId: row\.sourceId, action: kind/.test(comp))
-  check("the component writes nothing itself (no .from(, one fetch — to the door — and no other server action)", !/\.from\(/.test(compCode) && (compCode.match(/fetch\(/g) ?? []).length === 1 && (comp.match(/from "@\/(app\/actions|lib)\/[^"]+"/g) ?? []).every((m) => /campaign-registry|content-catalog/.test(m)))
+  // PIN MOVED (wave 159 round QZ pass 6, lane TA): the card also READS the viewer's own approval queue — one bare GET of
+  // /api/approvals/pending (no init: no method, no body), the read behind every "waiting for your approval". Same rule: the only
+  // fetch that can write is the one to the door; any other fetch, or a second read, fails.
+  const queueReads = (comp.match(/fetch\("\/api\/approvals\/pending"\)/g) ?? []).length
+  check("the component writes nothing itself (no .from(, one writing fetch — to the door — at most one bare read of the approval queue, and no other server action)", !/\.from\(/.test(compCode) && (compCode.match(/fetch\(/g) ?? []).length - queueReads === 1 && queueReads <= 1 && (comp.match(/from "@\/(app\/actions|lib)\/[^"]+"/g) ?? []).every((m) => /campaign-registry|content-catalog/.test(m)))
   check("its only content-catalog import is type-only (no server module in the client bundle)", /import type \{[^}]*\} from "@\/lib\/marketing\/content-catalog"/.test(comp) && !/^import \{[^}]*\} from "@\/lib\/marketing\/content-catalog"/m.test(comp))
   const decorative = (code: string) => (code.match(/<Button[^>]*onClick=\{\(\) => \{?\s*\}?\}/g) ?? []).length + (code.match(/<Button(?![^>]*onClick)[^>]*>/g) ?? []).length
   check("no decorative button: every Button has a handler that does work", decorative(comp) === 0, String(decorative(comp)))
@@ -533,7 +563,9 @@ function uiSection() {
   check("each action button calls act() with the offered kind; null fields render 'unknown'", /onClick=\{\(\) => void act\(selected, a\.kind\)\}/.test(comp) && /const unknown = /.test(comp))
   check("all eight views exist (campaign, topic, channel, artifact, recipient/journey, creator, status, result)", ["campaign", "topic", "channel", "artifact", "recipient", "creator", "status", "result"].every((v) => new RegExp(`value: "${v}"`).test(comp)))
   const studio = stripComments(src("app/dashboard/marketing/studio/marketing-studio-client.tsx"))
-  check("mounted in the EXISTING Marketing Studio as a lazily loaded tab", /dynamic\(\(\) => import\("\.\/components\/content-command-center"\), \{ ssr: false \}\)/.test(studio) && /<TabsContent value="command"[\s\S]{0,200}<ContentCommandCenter \/>/.test(studio))
+  check("mounted in the EXISTING Marketing Studio as a lazily loaded tab", /dynamic\(\(\) => import\("\.\/components\/content-command-center"\), \{ ssr: false \}\)/.test(studio) && /<TabsContent value="command"[\s\S]{0,200}<ContentCommandCenter\b[^>]*\/>/.test(studio))
+  // round QZ (lane QT): the mount may carry the gallery request (initialGallery) the page read from ?design=gallery — the rule is the
+  // lazy mount inside the command tab, not an empty prop list
   check("the page accepts ?tab=command", /"lab", "command"/.test(stripComments(src("app/dashboard/marketing/studio/page.tsx"))))
 }
 
@@ -601,7 +633,8 @@ async function newFormatsSection() {
   const adminVariants = keys((await readContentCatalog(db, admin, { sourceType: "asset_persona_renders" })).rows)
   check("CONTROL: the admin (who sees both masters) sees both variants — the hiding is the master's scope", ["asset_persona_renders:" + PR1, "asset_persona_renders:" + PR2].every((k) => adminVariants.includes(k)))
   const cma = byKey(all, `cma_reports:${CMA1}`)!, sw = byKey(all, `seller_weekly_reports:${SW1}`)!
-  check("CMA / seller report are LINKS: no price, value or report content reaches the catalog (§5)", !JSON.stringify(cma).includes("987654") && !JSON.stringify(sw).includes("SECRET-SELLER-NUMBERS") && cma.openHref === `/dashboard/cma/${CMA1}` && sw.openHref === `/dashboard/listings/${L1}`)
+  check("CMA / seller report are LINKS: no price, value or report content reaches the catalog (§5)", !mentionsFigure(JSON.stringify(cma), "987654") && !JSON.stringify(sw).includes("SECRET-SELLER-NUMBERS") && cma.openHref === `/dashboard/cma/${CMA1}` && sw.openHref === `/dashboard/listings/${L1}`)
+  check("CONTROL (figure finder): it sees a figure that is in the data, and not the same digits inside a run-minted id or timestamp — where a plain substring search is fooled", figureFinderControl())
   check("a listing brochure is a BROCHURE (a marketing piece linked to its listing), not a secured deal document — and still no blob", byKey(all, `generated_documents:${BR1}`)?.secured === false && !JSON.stringify(byKey(all, `generated_documents:${BR1}`)).includes("blob.example.test"))
   // ACT — only through an existing writer
   const av = byKey(all, `ad_creative_variations:${AV1}`)!
@@ -690,7 +723,7 @@ async function privatePreviewSection() {
   const doorDb = { from: (table: string) => wrap((db as any).from(table)) }
   const deps = (actor: { userId: string; brokerageId: string; userType: string }) => ({
     db: doorDb as any, actor: async () => ({ ok: true as const, actor }),
-    rules: { tenantAdminUserTypes: TENANT_ADMIN_USER_TYPES, financeReaderUserTypes: new Set([...BROKERAGE_FINANCE_ADMIN_USER_TYPES, "compliance_officer"]), dealRead: async () => ({ ok: true as const, read: false }), partnerLane: async () => ({ ok: true as const, granted: false }), clientVisibleDealDocument: () => false } as DocumentDoorRules,
+    rules: { tenantAdminUserTypes: TENANT_ADMIN_USER_TYPES, financeReaderUserTypes: new Set([...BROKERAGE_FINANCE_ADMIN_USER_TYPES, "compliance_officer"]), dealRead: async () => ({ ok: true as const, read: false }), partnerLane: async () => ({ ok: true as const, granted: false }), clientVisibleDealDocument: () => false, staffScope: async () => ({ ok: true as const, tenantWide: false, holds: () => false }) } as DocumentDoorRules,
     sign: async (b: string, p: string, ttl: number) => { signs.push(`${b}/${p}`); return { ok: true as const, url: `https://storage.example.test/${b}/${p}?token=FRESH`, ttlSeconds: ttl } },
   })
   const opened = await openDocumentReference(deps({ userId: U(904), brokerageId: A, userType: "agent" }), new URL(rowA!.openHref!, ORIGIN).searchParams.get("ref"))

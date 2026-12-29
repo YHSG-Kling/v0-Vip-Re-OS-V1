@@ -120,7 +120,7 @@ export function PersonaPanel({ contactId }: { contactId: string }) {
               </div>
             )}
             {layer("Stated needs", row.stated_needs)}
-            {layer("Behaviour", row.behavioural_evidence)}
+            {layer("Behavior", row.behavioural_evidence)}
             {layer("Inferred interests", row.inferred_interests)}
             {marketing && (
               <div className="space-y-2 rounded-md border p-3">

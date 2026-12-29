@@ -133,7 +133,8 @@ async function main() {
     const soon = validatePortInInput({ ...GOOD, targetPortInDate: "2026-09-28" }, { today: TODAY })
     check("a target date under 7 days is refused naming the earliest allowed date", !soon.ok && soon.missing.some((m) => /on or after 2026-10-03/.test(m)))
     const notPortable = validatePortInInput(GOOD, { today: TODAY, portability: [{ phoneNumber: "+15125551212", portable: false, pinAndAccountNumberRequired: false, notPortableReason: "unsupported carrier" }] })
-    check("a non-portable number is refused with Twilio's reason", !notPortable.ok && notPortable.missing.some((m) => /cannot be ported to Twilio: unsupported carrier/.test(m)))
+    // PIN MOVED (wave 159 round QZ, lane WI) — same rule: the refusal carries Twilio's reason; "ported" is now "moved".
+    check("a non-portable number is refused with Twilio's reason", !notPortable.ok && notPortable.missing.some((m) => /cannot be moved to Twilio: unsupported carrier/.test(m)))
     const mobile = validatePortInInput({ ...GOOD, accountNumber: "" }, { today: TODAY, portability: [{ phoneNumber: "+15125551212", portable: true, pinAndAccountNumberRequired: true, notPortableReason: null }] })
     check("a mobile number whose carrier demands PIN + account number cannot be filed without both", !mobile.ok && mobile.missing.some((m) => /account number/.test(m)) && mobile.missing.some((m) => /PIN/.test(m)))
     const withPin = validatePortInInput({ ...GOOD, pins: { "+15125551212": "4321" } }, { today: TODAY, portability: [{ phoneNumber: "+15125551212", portable: true, pinAndAccountNumberRequired: true, notPortableReason: null }] })
@@ -166,7 +167,8 @@ async function main() {
     check("no telephony → refused, nothing filed", !noCreds.ok && /nothing was filed/.test(noCreds.error) && denied.calls.length === 0)
     const np = adapterStub({ portable: false })
     const r1 = await submitPortIn(db, "b1", GOOD, BILL, { deps: { creds: { accountSid: "AC_sub", authToken: "t" }, adapter: np.adapter, allowance: async () => ({ allowed: true }), now: TODAY } })
-    check("not portable → refused before the bill is uploaded", !r1.ok && (r1.missing ?? []).some((m) => /cannot be ported/.test(m)) && !np.calls.includes("upload"))
+    // PIN MOVED (wave 159 round QZ, lane WI) — same rule: not portable is refused; "ported" is now "moved".
+    check("not portable → refused before the bill is uploaded", !r1.ok && (r1.missing ?? []).some((m) => /cannot be moved/.test(m)) && !np.calls.includes("upload"))
     const nb = adapterStub()
     const r2 = await submitPortIn(db, "b1", GOOD, null, { deps: { creds: { accountSid: "AC_sub", authToken: "t" }, adapter: nb.adapter, allowance: async () => ({ allowed: true }), now: TODAY } })
     check("no utility bill → named as missing, nothing uploaded or created", !r2.ok && (r2.missing ?? []).some((m) => /utility bill/.test(m)) && !nb.calls.some((c) => c === "upload" || c.startsWith("create")))
@@ -302,10 +304,14 @@ async function main() {
     const card = stripped("app/dashboard/admin/phone-settings/pick-or-port-card.tsx")
     const page = stripped("app/dashboard/admin/phone-settings/page.tsx")
     const client = stripped("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
-    check("the card offers both paths and calls the three port doors", /Pick a local number/.test(card) && /Port my number/.test(card) && /submitPortInAction\(fd\)/.test(card) && /getPortInStatusAction\(\)/.test(card) && /checkPortabilityAction\(\{ phoneNumbers \}\)/.test(card))
-    check("PICK sends the person to the existing picker (no second picker) — the anchor exists", /getElementById\("pick-a-number"\)/.test(card) && /<Card id="pick-a-number">/.test(client) && !/suggestLocalNumbersAction/.test(card))
+    // PIN MOVED (wave 159 round QZ, lane WI) — same rule: the card offers both paths; the second is now said with the one verb, "move".
+    check("the card offers both paths and calls the three port doors", /Pick a local number/.test(card) && /Move my number/.test(card) && /submitPortInAction\(fd\)/.test(card) && /getPortInStatusAction\(\)/.test(card) && /checkPortabilityAction\(\{ phoneNumbers \}\)/.test(card))
+    // Pin updated (wave 159 round QZ, lane SD): the picker now opens INLINE in the card's Pick path (pickPanel) instead of a
+    // scroll button to a second "Add a Number" card. Same rule — ONE picker, the existing one (the client's search), never a
+    // second picker drawn in the card — asserted on the new shape.
+    check("PICK opens the existing picker (no second picker) — the client's number search is the card's Pick panel and keeps its anchor", /\{pickPanel\}/.test(card) && /<PickOrPortCard agents=\{portInAgents\} pickPanel=\{numberSearch\} \/>/.test(client) && /<div id="pick-a-number"/.test(client) && !/<Card id="pick-a-number">/.test(client) && !/suggestLocalNumbersAction/.test(card))
     check("the picker shows each number's distance from the office", /c\.distanceMiles\} mi from your office/.test(client))
-    check("the phone settings page mounts the card", /<PickOrPortCard agents=\{portInAgents\} \/>/.test(page))
+    check("the phone settings page mounts the card (through the client, with the roster the Port path needs)", /portInAgents=\{portInAgents\}/.test(page) && /<PhoneSettingsClient\b/.test(page))
   }
 
   console.log("\n[10 · registration]")

@@ -370,6 +370,7 @@ const RESOLVE_MARKERS = [
   "auth.getUser(",
   ".from(",
   "getAgentBySlug(",
+  "homeValuePageOptIn(", // wave 159 SC3e: the public-slug lookup, with the tenant's opt-in (lib/security/public-rate-limit.ts)
   "requireCaller(",
   "requirePermission(",
 ]

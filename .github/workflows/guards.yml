@@ -102,7 +102,16 @@ jobs:
       # now. test:type-check-coverage (in the chain) fails if a root of tsconfig.json is in neither program.
       NODE_OPTIONS: --max-old-space-size=14336
     steps:
+      # FULL HISTORY (2026-12-01, wave 157). The chain judges the owner sheet's CODE GREEN row against git
+      # (test:wave157-l W157-30 → scripts/release-rules.ts gitFreshness): it diffs the commit the row certifies against
+      # this tree. That row is written in a LATER, sheet-only commit, so a depth-1 checkout of that commit does not hold
+      # the certified one; the rule then cannot check it and refuses, and the half goes red on a row that is true.
+      # Measured in a depth-1 clone of the sheet commit: "commit 98176680 is not in this checkout (cannot be checked)",
+      # test:wave157-l 93 passed, 2 failed; with history, 95 passed. The repository was 2,425 commits / 88 MiB that day.
+      # test:guard-chain-shards fails if a job that runs a chain half checks out without full history.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       # Node + `npm ci` live in ONE composite action for all four workflows —
       # see .github/actions/node-deps/action.yml for why the ffmpeg-static
       # postinstall no longer sits on the critical path of every check.

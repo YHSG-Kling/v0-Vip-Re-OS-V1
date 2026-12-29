@@ -16,7 +16,7 @@
 // (success AND failure). The library layer re-checks is_demo = true on every
 // destructive path — nothing here can be pointed at a production tenant.
 
-import { requirePlatformCapability } from "@/lib/platform/require-capability"
+import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import { headers } from "next/headers"
 import { revalidatePath } from "next/cache"

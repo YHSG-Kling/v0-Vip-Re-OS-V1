@@ -60,7 +60,7 @@ async function getClient(): Promise<McpClient | null> {
     try {
       const { Client } = await import("@modelcontextprotocol/sdk/client/index.js")
       const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js")
-      const client = new Client({ name: "vip-re-os", version: "1.0.0" }, { capabilities: {} })
+      const client = new Client({ name: "platform-mcp-client", version: "1.0.0" }, { capabilities: {} })
       const transport = new StreamableHTTPClientTransport(new URL(url), {
         requestInit: { headers: { "X-Api-Key": key } },
       })
