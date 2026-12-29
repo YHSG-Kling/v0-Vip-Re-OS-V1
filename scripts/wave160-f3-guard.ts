@@ -164,7 +164,8 @@ async function relayRun(file: string, env: Record<string, string>, signature: st
   })
   await new Promise<void>((r) => app.listen(0, "127.0.0.1", r))
   const port = 20000 + Math.floor(Math.random() * 20000)
-  const child = spawn(process.execPath, [file], { env: { PATH: process.env.PATH ?? "", APP_URL: `http://127.0.0.1:${(app.address() as any).port}`, RELAY_SHARED_SECRET: "s", PORT: String(port), ...env }, stdio: ["ignore", "pipe", "pipe"] })
+  // NODE_ENV is carried through as the parent has it (Next types it as required); spawn drops an undefined value, so the child's environment is unchanged.
+  const child = spawn(process.execPath, [file], { env: { NODE_ENV: process.env.NODE_ENV, PATH: process.env.PATH ?? "", APP_URL: `http://127.0.0.1:${(app.address() as any).port}`, RELAY_SHARED_SECRET: "s", PORT: String(port), ...env }, stdio: ["ignore", "pipe", "pipe"] })
   try {
     await new Promise<void>((r, j) => {
       child.stdout.on("data", (d) => String(d).includes("listening") && r())
