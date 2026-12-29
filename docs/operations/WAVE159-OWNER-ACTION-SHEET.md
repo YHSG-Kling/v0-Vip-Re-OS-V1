@@ -71,7 +71,10 @@ approved, a preview works, or that release is authorized. Those are the four row
   20:51:53 UTC) and its CI was green after one unchanged build re-run, but the automated review found the two defects above.
 - **The full chain**, alone on a clean tree: `NODE_OPTIONS="--max-old-space-size=14336" npm run guard`, 2026-12-28 21:42:09
   to 22:54:07 UTC, the chain's 1,266 steps (1,269 npm script headers in the log), final line `GUARD_EXIT=0`, and the tree was
-  still clean afterwards. Its first step is the type-check, both programs.
+  still clean afterwards. Its first step is the type-check, both programs. The local log of that run was overwritten on
+  2026-12-29 at 03:25 UTC, when the integrator's chain runner, still pointed at that file name, started on the next commit;
+  the figures here were read from it before then. GitHub's guards runs below ran the same chain on the same commit and are
+  the record that survives.
 - **CI on that exact commit**, all green: guards run 52403273597 (push) and 52403286001 (pull request), each with both halves
   and the verdict job green; build run 52403286073 (both halves and the verdict green; the full build is skipped by design).
   The build's `rest` half took six attempts on that run. Five ended with no compile error: the runner was shut down four
