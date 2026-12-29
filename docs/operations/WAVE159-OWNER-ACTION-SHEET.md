@@ -34,7 +34,7 @@ public release. A complete green branch may still be NOT READY for public subscr
 <!-- release-states:start -->
 | State | Status | Date | Origin | Reader | Evidence |
 |---|---|---|---|---|---|
-| CODE GREEN | NOT MET | 2026-12-16 | — | integrator | round QZ is integrating product changes after head f9d0c7d25c9c9cd5e74334eb10c8813b143d93a8 (certified 2026-12-14: guards run 49256745419 green, both halves; build run 49256745406 green), so that certification covers an OLDER tree; this row is rewritten MET only by a sheet-only commit after the new head's own full chain (GUARD_EXIT=0), guards and build runs are green |
+| CODE GREEN | MET | 2026-12-29 | ci | integrator | head e2bec634bdd969a5375618ceda17afbb8a35b270: guards run 52403286001 green, both halves; build run 52403286073 green; chain log final line GUARD_EXIT=0 |
 | SECURITY READBACK GREEN | NOT MET | 2026-12-07 | live_read | lane 159B (postgres, read-only SELECTs) | read 2026-12-07 17:54–17:59 UTC on hrvaqgvukzxfskkcrwbt (LR45–LR54): the five private document buckets have 19 bucket-wide PERMISSIVE policies and 0 RESTRICTIVE; listing-media has 4 PERMISSIVE and 0 RESTRICTIVE; §R.6 not applied (all 10 fingerprints equal 2026-12-04); m1347 and m1348 not applied; 4 portal seed seats unlinked; 0 policies name an office; anon holds TRUNCATE on 809 of 813 public tables; the two-tenant live checks NOT RUN. Open: R-1 … R-8 of WAVE159-OWNER-SQL-PACKETS.md. |
 | LEGAL/LICENSING READY | NOT MET | — | — | — | no counsel sign-off of any exact versioned document and no provider licence or contract recorded (steps 9 and 10) |
 | PREVIEW LIVE VERIFIED | NOT MET | — | — | — | no deployment exists; the owner-approved manual E2E has not run (steps 13 and 14) |
@@ -58,49 +58,38 @@ public release. A complete green branch may still be NOT READY for public subscr
 
 ### What was run on the certified commit
 
-The final report (`WAVE159-FINAL-REPORT.md`, section 11, Z8) could not quote these, because it is part of the commit they
-judge. The integrator records them here on 2026-12-14. Everything below is SIMULATED proof (guards in memory, counted provider
-stubs), except the CI runs, which are GitHub's own. CODE GREEN says the code and its guards are green. It does not say the live
-database is safe, the legal text is approved, a preview works, or that release is authorized. Those are the four rows below it,
-and none of them is MET.
+The final report could not quote these, because it is part of the commit they judge. The integrator records them here on
+2026-12-29. Everything below is SIMULATED proof (guards in memory, counted provider stubs), except the CI runs, which are
+GitHub's own. CODE GREEN says the code and its guards are green. It does not say the live database is safe, the legal text is
+approved, a preview works, or that release is authorized. Those are the four rows below it, and none of them is MET.
 
-- **Certified commit:** `f9d0c7d25c9c9cd5e74334eb10c8813b143d93a8`, the round-Z head (the owner's directive of
-  2026-12-12 and messages of 2026-12-13). It carries the final report.
-  It is also the commit that fixes CI's red on `8b4d9ab73`: a root declaration file no longer counts as runtime,
-  with a check that fails on the old behaviour; the document re-rendered at 5,544; the dev server's output moved
-  out of the working tree (final report Z5).
-- **The round-Z heads before it, none certified:**
-  - `302fd2169`: the full chain ended `GUARD_EXIT=1` at step 4, `test:comment-strip-discipline`. The maturity audit found its
-    registry header with a hand-rolled `*/` search; since `a51656e02` it uses the one comment scanner (final report Z5).
-  - `a51656e02`: a serial run of every step after the type-check (1,141 steps, 1,129 passed) that continued past failures. The
-    twelve reds are fixed at their causes and no baseline moved (final report Z5). One of those fix commits, `1f40018d3`, also
-    swept a guard's temporary negative-control mutation of `lib/cma/comp-provider.ts` into the tree; `4af61af09` restored the
-    file byte for byte.
-  - `8b4d9ab73`: the full chain ended `GUARD_EXIT=0` (2026-12-14 06:40:40 to 07:46:02 UTC), but CI did not pass. Both
-    builds and both first guard halves were green; the second guard half of the push run (49238078550) and of the pull
-    request run (49238081883) ended `GUARD_SHARD_EXIT=1` at `test:os-coverage-ledger`, so the verdict job was red. The
-    checked-in OS coverage document had been rendered in a checkout where `next dev` had written the git-ignored
-    `next-env.d.ts` at the root, and the runtime-file walk counted it (5,545 here, 5,544 in CI). The pull request's automated
-    review found two real defects as well. A brokerage newsletter's office audience and its brand read the agents row's
-    office instead of the person's, so an agent moved through Office Locations stayed in the old office's audience; and a
-    tour hand-off's duplicate check left out the buyer, so a second buyer of the same agent who loved the same home got no
-    offer-prep task.
-  - `186547d68`: fixes both review findings, each with a check that fails on the old code. It got a serial run of the 128
-    affected steps (128 passed) and no full chain, because the CI red was still unfixed.
-- **The full chain**, alone on a clean tree: `NODE_OPTIONS="--max-old-space-size=14336" npm run guard`, 2026-12-14
-  08:23:29 to 09:39:28 UTC, 1,143 script headers (the chain and its 1,142 steps), exit
-  status 0 (`GUARD_EXIT=0`; the wrapper wrote it as the log's final line `npm_exit=0`), and the tree was still clean
-  afterwards. Its first step is the type-check, both programs.
-- **CI on that exact commit**, all green: guards run 49256729851 (push) and 49256745419 (pull request), each with both halves
-  and the verdict job green; build run 49256745406 (both halves green; the full build is skipped by design).
-  The pull request's automated review (Vercel Agent Review, check run 151540437718) completed on this head with 0 suggestions.
-- **The certification it replaces:** `38917f739451d307f0633a0f308b8ff935c445dd` (2026-12-12), guards runs 48933849013 and
-  48933856366, build run 48933856412, chain `GUARD_EXIT=0`. Round Z changed the tree after it.
-- **What CODE GREEN does not cover:** the FAIL, PARTIAL and OWNER-HELD rows of the acceptance ledger stay as they are,
-  including round Z's Z01 to Z25 and RA01 to RA15 (final report Z3: Z02 and Z23 FAIL, twenty PARTIAL, Z24 and Z25
-  OWNER-HELD). Every Wave 159 database packet is NOT APPLIED, m1465, m1470 and m1471 among them. No provider was called,
-  nothing was posted, no ad money was spent and no outreach was sent. Only lane ZP started the application, locally under
-  `next dev` against a fixture backend and never against the live database; that is not a preview.
+- **Certified commit:** `e2bec634bdd969a5375618ceda17afbb8a35b270`, the round-QZ head. It fixes the two defects the pull
+  request's automated review found on `7a0297fef`: a listing presentation linked the seller of a listing in another city when
+  only the street matched, and an agent could link the seller of another agent's listing. Each fix has a check that fails on
+  the old code (`test:wave159-tb`: 44 passed on this head; 42 passed and 2 failed on `7a0297fef`).
+- **The round-QZ head before it, not certified:** `7a0297fef`. Its full chain ended `GUARD_EXIT=0` (2026-12-28 19:41:02 to
+  20:51:53 UTC) and its CI was green after one unchanged build re-run, but the automated review found the two defects above.
+- **The full chain**, alone on a clean tree: `NODE_OPTIONS="--max-old-space-size=14336" npm run guard`, 2026-12-28 21:42:09
+  to 22:54:07 UTC, the chain's 1,266 steps (1,269 npm script headers in the log), final line `GUARD_EXIT=0`, and the tree was
+  still clean afterwards. Its first step is the type-check, both programs. The local log of that run was overwritten on
+  2026-12-29 at 03:25 UTC, when the integrator's chain runner, still pointed at that file name, started on the next commit;
+  the figures here were read from it before then. GitHub's guards runs below ran the same chain on the same commit and are
+  the record that survives.
+- **CI on that exact commit**, all green: guards run 52403273597 (push) and 52403286001 (pull request), each with both halves
+  and the verdict job green; build run 52403286073 (both halves and the verdict green; the full build is skipped by design).
+  The build's `rest` half took six attempts on that run. Five ended with no compile error: the runner was shut down four
+  times and once the job hit its 45-minute timeout. Each was re-run unchanged (CLAUDE.md §8). The sixth compiled in 12.7
+  minutes with a peak RSS of 14,677 MB on the ~15 GiB runner. That is the memory edge §8 records; the lever is the runner
+  (`BUILD_RUNNER`, the owner's), not the heap cap. The pull request's automated review (Vercel Agent Review, check run
+  162097166632) completed on this head with 0 suggestions.
+- **The certification it replaces:** `f9d0c7d25c9c9cd5e74334eb10c8813b143d93a8` (2026-12-14), guards runs 49256729851 and
+  49256745419, build run 49256745406, chain `GUARD_EXIT=0`. Round QZ changed the tree after it.
+- **What CODE GREEN does not cover:** the FAIL, PARTIAL and OWNER-HELD rows of the acceptance ledger stay as they are. The
+  database packets round QZ applied live (2026-12-16 to 2026-12-28, m1570 through m1601) are recorded in their own steps
+  below and in OWNER-SQL; CODE GREEN does not certify
+  the live database (that is SECURITY READBACK, NOT MET). The wave-160 work after this head (the provider comparison and its
+  fix lanes) is not in this commit and is not certified here. No provider was called, nothing was posted, no ad money was
+  spent and no outreach was sent.
 
 ## Step 1 — the five private document buckets (readback R-1; OWNER-SQL §F, then §G, in the order of §N.1)
 
