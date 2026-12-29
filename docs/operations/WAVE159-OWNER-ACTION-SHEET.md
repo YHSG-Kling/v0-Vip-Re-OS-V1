@@ -34,7 +34,7 @@ public release. A complete green branch may still be NOT READY for public subscr
 <!-- release-states:start -->
 | State | Status | Date | Origin | Reader | Evidence |
 |---|---|---|---|---|---|
-| CODE GREEN | NOT MET | 2026-12-29 | — | integrator | wave 160 is integrating product changes after head e2bec634bdd969a5375618ceda17afbb8a35b270 (certified 2026-12-29: guards run 52403286001 green, both halves; build run 52403286073 green), so that certification covers an OLDER tree; this row is rewritten MET only by a sheet-only commit after the new head's own full chain (GUARD_EXIT=0), guards and build runs are green |
+| CODE GREEN | MET | 2026-12-29 | ci | integrator | head fcb940be866f9ff734ecc66edbe336a0d525aede: guards run 52468618141 green, both halves; build run 52468618187 green; chain log final line GUARD_EXIT=0 |
 | SECURITY READBACK GREEN | NOT MET | 2026-12-07 | live_read | lane 159B (postgres, read-only SELECTs) | read 2026-12-07 17:54–17:59 UTC on hrvaqgvukzxfskkcrwbt (LR45–LR54): the five private document buckets have 19 bucket-wide PERMISSIVE policies and 0 RESTRICTIVE; listing-media has 4 PERMISSIVE and 0 RESTRICTIVE; §R.6 not applied (all 10 fingerprints equal 2026-12-04); m1347 and m1348 not applied; 4 portal seed seats unlinked; 0 policies name an office; anon holds TRUNCATE on 809 of 813 public tables; the two-tenant live checks NOT RUN. Open: R-1 … R-8 of WAVE159-OWNER-SQL-PACKETS.md. |
 | LEGAL/LICENSING READY | NOT MET | — | — | — | no counsel sign-off of any exact versioned document and no provider licence or contract recorded (steps 9 and 10) |
 | PREVIEW LIVE VERIFIED | NOT MET | — | — | — | no deployment exists; the owner-approved manual E2E has not run (steps 13 and 14) |
@@ -63,34 +63,37 @@ The final report could not quote these, because it is part of the commit they ju
 GitHub's own. CODE GREEN says the code and its guards are green. It does not say the live database is safe, the legal text is
 approved, a preview works, or that release is authorized. Those are the four rows below it, and none of them is MET.
 
-- **Certified commit:** `e2bec634bdd969a5375618ceda17afbb8a35b270`, the round-QZ head. It fixes the two defects the pull
-  request's automated review found on `7a0297fef`: a listing presentation linked the seller of a listing in another city when
-  only the street matched, and an agent could link the seller of another agent's listing. Each fix has a check that fails on
-  the old code (`test:wave159-tb`: 44 passed on this head; 42 passed and 2 failed on `7a0297fef`).
-- **The round-QZ head before it, not certified:** `7a0297fef`. Its full chain ended `GUARD_EXIT=0` (2026-12-28 19:41:02 to
-  20:51:53 UTC) and its CI was green after one unchanged build re-run, but the automated review found the two defects above.
-- **The full chain**, alone on a clean tree: `NODE_OPTIONS="--max-old-space-size=14336" npm run guard`, 2026-12-28 21:42:09
-  to 22:54:07 UTC, the chain's 1,266 steps (1,269 npm script headers in the log), final line `GUARD_EXIT=0`, and the tree was
-  still clean afterwards. Its first step is the type-check, both programs. The local log of that run was overwritten on
-  2026-12-29 at 03:25 UTC, when the integrator's chain runner, still pointed at that file name, started on the next commit;
-  the figures here were read from it before then. GitHub's guards runs below ran the same chain on the same commit and are
-  the record that survives.
-- **CI on that exact commit**, all green: guards run 52403273597 (push) and 52403286001 (pull request), each with both halves
-  and the verdict job green; build run 52403286073 (both halves and the verdict green; the full build is skipped by design).
-  The build's `rest` half took six attempts on that run. Five ended with no compile error: the runner was shut down four
-  times and once the job hit its 45-minute timeout. Each was re-run unchanged (CLAUDE.md §8). The sixth compiled in 12.7
-  minutes with a peak RSS of 14,677 MB on the ~15 GiB runner. That is the memory edge §8 records; the lever is the runner
-  (`BUILD_RUNNER`, the owner's), not the heap cap. The pull request's automated review (Vercel Agent Review, check run
-  162097166632) completed on this head with 0 suggestions.
-- **The certification it replaces:** `f9d0c7d25c9c9cd5e74334eb10c8813b143d93a8` (2026-12-14), guards runs 49256729851 and
-  49256745419, build run 49256745406, chain `GUARD_EXIT=0`. Round QZ changed the tree after it.
-- **What CODE GREEN does not cover:** the FAIL, PARTIAL and OWNER-HELD rows of the acceptance ledger stay as they are. The
-  database packets round QZ applied live (2026-12-16 to 2026-12-28, m1570 through m1601) are recorded in their own steps
-  below and in OWNER-SQL; CODE GREEN does not certify
-  the live database (that is SECURITY READBACK, NOT MET). The wave-160 work after this head (the provider comparison and its
-  fix lanes) is not in this commit and is not certified here. No provider was called, nothing was posted, no ad money was
-  spent and no outreach was sent.
+- **Certified commit:** `fcb940be866f9ff734ecc66edbe336a0d525aede`, the wave-160 head. It holds the round-QZ head
+  `e2bec634b` and its certification, the wave-160 fix lanes F1 (consent), F2 (money), F3 (security) and F4 (signed documents)
+  with their integration, and the fixes for the two defects the pull request's automated review found on `61d7b2cdd`:
+  - A completed envelope sent from the platform's own DocuSign account kept nothing and answered 500 to every redelivery.
+  - A stop whose suppression-list row was refused was acknowledged as honoured, although a send to the bare number or
+    address would still have reached the person.
 
+  Each fix has a check that fails on the old code: `test:wave160-f1` 43 passed on this head, and 41 passed with 2 failed on
+  `61d7b2cdd`; `test:esign-default-rule` 59 passed on this head, and 56 passed with 3 failed on `61d7b2cdd`.
+- **The wave-160 head before it, not certified:** `61d7b2cdd`. Its full chain ended `GUARD_EXIT=0` (2026-12-29 04:28:05 to
+  05:31:48 UTC) and its CI was green after one unchanged re-run of the build's `dashboard` half. That half went silent about six
+  minutes in and was cancelled at its timeout, with no compile error. But the automated review found the two defects above.
+- **The full chain**, alone on a clean tree: `NODE_OPTIONS="--max-old-space-size=14336" npm run guard`, 2026-12-29 05:48:01
+  to 06:56:18 UTC, the chain's 1,271 steps (1,274 npm script headers in the log), final line `GUARD_EXIT=0`, and the tree was
+  still clean afterwards. Its first step is the type-check, both programs.
+- **CI on that exact commit**, all green on the first attempt: guards run 52468607036 (push) and 52468618141 (pull request),
+  each with both halves and the verdict job green; build run 52468618187 (both halves and the verdict green; the full build is
+  skipped by design). The pull request's automated review (Vercel Agent Review, check run 162314820393) completed on this head
+  with 0 suggestions, and the pull request has no open review threads.
+- **The certification it replaces:** `e2bec634bdd969a5375618ceda17afbb8a35b270` (2026-12-29), the round-QZ head: guards runs
+  52403273597 and 52403286001, build run 52403286073 (green on its sixth unchanged attempt), chain `GUARD_EXIT=0` 2026-12-28
+  21:42:09 to 22:54:07 UTC. The local log of that chain was overwritten on 2026-12-29 at 03:25 UTC, after its figures were
+  read, when the integrator's chain runner started on the next commit under the same file name; its guards runs are the record
+  that survives. Wave 160 changed the tree after it.
+- **What CODE GREEN does not cover:**
+  - The FAIL, PARTIAL and OWNER-HELD rows of the acceptance ledger stay as they are.
+  - The database packets round QZ applied live (2026-12-16 to 2026-12-28, m1570 through m1601) are recorded in their own steps
+    below and in OWNER-SQL. CODE GREEN does not certify the live database (that is SECURITY READBACK, NOT MET).
+  - The wave-160 provider comparison is a working document, not yet in this repository. Fix lanes F5 and F6, pilots A and B,
+    and the owner report are not done.
+  - No provider was called, nothing was posted, no ad money was spent and no outreach was sent.
 ## Step 1 — the five private document buckets (readback R-1; OWNER-SQL §F, then §G, in the order of §N.1)
 
 - **Status (2026-12-16, wave 159 round QZ): DONE through m1570 and m1571** (ledger `20261216162905`, `20261216162940`), applied by the integrator under the owner's §10 authorization after an independent review. §F's four and §G's seven policy statements ran word for word inside them; the 19 bucket-wide signed-in policies are gone; readiness reads `owner_scoped` ×4, `offer-documents` and `documents` `service_only`; 0 objects (round QZ evidence 11-storage-applied.md). Obligation O1 is discharged. The two-tenant N28 storage rows are read in the final N28 run (evidence 13). The text below is the step as written before the apply and is kept as the record.
