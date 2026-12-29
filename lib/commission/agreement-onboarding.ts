@@ -54,6 +54,11 @@ export const AGREEMENT_TERM_KEYS = [
   ...Object.keys(TYPED_VALUE_TERMS), ...TYPE_TERMS,
 ] as const
 export type AgreementTermKey = (typeof AGREEMENT_TERM_KEYS)[number]
+/** WAVE 160 F2f — no tier step exists in lib/commission/waterfall: a tiered or sliding-scale plan would be paid as ONE flat
+ *  split. It is refused at onboarding, never stored as if the engine computed it. */
+const UNSUPPORTED_STRUCTURE = /tier|sliding/i
+const UNSUPPORTED_STRUCTURE_REFUSAL = "Tiered and sliding-scale commission plans are not calculated yet — the system would pay one flat split. Nothing was saved; the terms on file are unchanged, so work out this agent's payouts by hand until tiers are supported."
+
 const isTermKey = (k: string): k is AgreementTermKey => (AGREEMENT_TERM_KEYS as readonly string[]).includes(k)
 
 // ─── The owner's questions, each mapped to WHERE its answer lives ─────────────────────────────────────────────────────────
@@ -154,6 +159,7 @@ export function proposeTermsFromAgreement(
   const form = agreement.field_values && typeof agreement.field_values === "object" && !Array.isArray(agreement.field_values) ? (agreement.field_values as Record<string, unknown>) : {}
   for (const [k, raw] of Object.entries(form)) {
     if (!isTermKey(k)) continue
+    if (k === "structure_type" && UNSUPPORTED_STRUCTURE.test(String(raw))) { findings.push(UNSUPPORTED_STRUCTURE_REFUSAL); continue }
     const v = readTerm(k, raw)
     if (v === null) { findings.push(`the signed form's "${k}" (${String(raw)}) is not a readable ${k.replace(/_/g, " ")} — left for the human`); continue }
     terms[k] = { value: v, source: "signed_form_field", field: k, confidence: "record" }
@@ -161,6 +167,7 @@ export function proposeTermsFromAgreement(
   if (extraction?.fields && typeof extraction.fields === "object") {
     for (const [k, raw] of Object.entries(extraction.fields)) {
       if (!isTermKey(k)) continue
+      if (k === "structure_type" && UNSUPPORTED_STRUCTURE.test(String(raw))) { findings.push(UNSUPPORTED_STRUCTURE_REFUSAL); continue }
       const v = readTerm(k, raw)
       if (v === null) continue
       const have = terms[k]
@@ -188,6 +195,7 @@ function validateVerifiedTerms(terms: Record<string, unknown>): { ok: true; term
   for (const [k, raw] of Object.entries(terms ?? {})) {
     if (!isTermKey(k)) return { ok: false, error: `not an agreement term: ${k}` }
     if (raw === null) { out[k] = null; continue }       // an explicit null: the agreement is silent on this term
+    if (k === "structure_type" && UNSUPPORTED_STRUCTURE.test(String(raw))) return { ok: false, error: UNSUPPORTED_STRUCTURE_REFUSAL }
     const v = readTerm(k, raw)
     if (v === null) return { ok: false, error: `${k}: "${String(raw)}" is not a valid value` }
     if (typeof v === "number" && v < 0) return { ok: false, error: `${k}: a term is never negative` }
@@ -258,6 +266,8 @@ export async function verifyAgreementTerms(
   if (!a) return { ok: false, error: "agreement_not_found" }
   if (!(TERMS_AGREEMENT_TYPES as readonly string[]).includes(a.contract_type)) return { ok: false, error: "not_a_terms_agreement: commission terms are verified against the commission agreement (or the independent-contractor agreement)" }
   if (!isExecutedAgreement(a)) return { ok: false, error: "not_executed: terms are verified only against a fully signed agreement" }
+  // The signed form itself says tiered: recording its split alone would be the same flat payout by another door.
+  if (UNSUPPORTED_STRUCTURE.test(String((a.field_values as Record<string, unknown> | null)?.structure_type ?? ""))) return { ok: false, error: UNSUPPORTED_STRUCTURE_REFUSAL }
   const eff = calendarDay(a.effective_date)
   if (!eff) return { ok: false, error: "no_effective_date: record the effective date the executed agreement states first" }
   if (!a.agent_id) return { ok: false, error: "agreement_without_agent" }

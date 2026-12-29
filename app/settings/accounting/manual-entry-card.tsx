@@ -68,6 +68,8 @@ export function ManualEntryCard({ categories }: { categories: TaxCategory[] }) {
   const [debitAccountRef, setDebitAccountRef] = useState("")
   const [creditAccountRef, setCreditAccountRef] = useState("")
 
+  // The entry's idempotency key: kept across a failed or timed-out post (a re-submit posts once), renewed after success.
+  const [submissionId, setSubmissionId] = useState(() => crypto.randomUUID())
   const [submitting, setSubmitting] = useState(false)
   const [lastResult, setLastResult] = useState<
     { ok: true; externalId?: string } | { ok: false; error: string } | null
@@ -92,6 +94,7 @@ export function ManualEntryCard({ categories }: { categories: TaxCategory[] }) {
         kind === "expense"
           ? await pushAccountingEntry({
               kind: "expense",
+              submissionId,
               amount: amountNumber,
               expenseAccountRef,
               paymentAccountRef,
@@ -100,12 +103,14 @@ export function ManualEntryCard({ categories }: { categories: TaxCategory[] }) {
           : kind === "invoice"
             ? await pushAccountingEntry({
                 kind: "invoice",
+                submissionId,
                 amount: amountNumber,
                 customerRef: customerRef.trim(),
                 description: description || undefined,
               })
             : await pushAccountingEntry({
                 kind: "journal",
+                submissionId,
                 description: description || undefined,
                 lines: [
                   { amount: amountNumber, accountRef: debitAccountRef, postingType: "Debit" },
@@ -126,6 +131,7 @@ export function ManualEntryCard({ categories }: { categories: TaxCategory[] }) {
         })
         setAmount("")
         setDescription("")
+        setSubmissionId(crypto.randomUUID())
       } else {
         setLastResult({ ok: false, error: result.error })
         toast({ title: "Entry not posted", description: result.error, variant: "destructive" })

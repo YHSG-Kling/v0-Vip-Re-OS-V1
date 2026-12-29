@@ -221,7 +221,7 @@ console.log("\n── DOOR · the credential the two providers READ can be WRITT
     /platform_credentials: \{[\s\S]{0,1200}"openai_ads"[\s\S]{0,800}"vibe"/.test(CACHE))
   check("the one tenant-connection writer offers both slots", /key: "openai_ads"[\s\S]{0,120}fields: \["api_key"\]/.test(SLOTS) && /key: "vibe"[\s\S]{0,160}fields: \["api_key", "api_secret", "account_id"\]/.test(SLOTS))
   check("…stores the secret half under the key the resolver reads first (§6 — one secret vocabulary)",
-    /config: \{ \[CONFIG_SECRET_KEYS\[0\]\]: apiSecret \}/.test(SAVE) && /needs the secret half of the pair too/.test(SAVE))
+    /\[CONFIG_SECRET_KEYS\[0\]\]: encryptSecret\(apiSecret\)/.test(SAVE) && /needs the secret half of the pair too/.test(SAVE))
   check("…and the providers ask the Connection OS by exactly those names", /OPENAI_ADS_PROVIDER = "openai_ads"/.test(OPENAI) && /VIBE_PROVIDER = "vibe"/.test(VIBE))
 }
 

@@ -11,7 +11,7 @@
 // NOTE: @/lib/stripe is `server-only` and requires STRIPE_SECRET_KEY at first use — it is imported LAZILY,
 // only AFTER the isStripeConfigured() guard, so the unconfigured path (and unit tests) never load it.
 
-import { normalizeStripeStatus } from "./stripe-status"
+import { normalizeStripeStatus, stripeSubscriptionRef } from "./stripe-status"
 
 export interface StripeOpResult {
   /** true ⇒ the change was pushed to Stripe. false ⇒ skipped (unconfigured / not Stripe-linked) or errored. */
@@ -62,8 +62,9 @@ export function stripeResume(subscriptionId: string | null | undefined): Promise
   return guard(subscriptionId, async (stripe) => { await stripe.subscriptions.update(subscriptionId!, { cancel_at_period_end: false, pause_collection: "" }) })
 }
 
-/** Swap the subscription's price to a new tier's Stripe price (repricing on tier change). */
-export async function stripeSwapPrice(subscriptionId: string | null | undefined, newPriceId: string | null | undefined): Promise<StripeOpResult> {
+/** Swap the subscription's price to a new tier's Stripe price (repricing on tier change), KEEPING THE BILLING INTERVAL
+ *  (wave 160 F2): an annual subscriber moves to the tier's annual price or nothing moves. */
+export async function stripeSwapPrice(subscriptionId: string | null | undefined, newPriceId: string | null | undefined): Promise<StripeOpResult & { priceId?: string }> {
   if (!isStripeConfigured() || !subscriptionId || !newPriceId) return skip()
   try {
     const { stripe } = await import("@/lib/stripe")
@@ -71,12 +72,47 @@ export async function stripeSwapPrice(subscriptionId: string | null | undefined,
     // The PLAN line is the first LICENSED item — never a metered overage item
     // (wave 87C, lib/billing/stripe-overage-meter.ts), which a tier change must
     // not reprice onto the plan price.
-    const items = ((sub as any).items?.data ?? []) as Array<{ id: string; price?: { recurring?: { usage_type?: string } | null } | string }>
-    const itemId = items.find((it) => typeof it.price !== "object" || (it.price?.recurring?.usage_type ?? "licensed") === "licensed")?.id
-    if (!itemId) return { applied: false, skipped: false, error: "subscription has no line item to reprice" }
-    await stripe.subscriptions.update(subscriptionId, { items: [{ id: itemId, price: newPriceId }], proration_behavior: "create_prorations" })
-    return { applied: true, skipped: false }
+    const items = ((sub as any).items?.data ?? []) as Array<{ id: string; price?: { recurring?: { usage_type?: string; interval?: string; interval_count?: number } | null } | string }>
+    const item = items.find((it) => typeof it.price !== "object" || (it.price?.recurring?.usage_type ?? "licensed") === "licensed")
+    if (!item) return { applied: false, skipped: false, error: "subscription has no line item to reprice" }
+    const target = await samePlanInterval(stripe, newPriceId, typeof item.price === "object" ? item.price?.recurring : null)
+    if ("error" in target) return { applied: false, skipped: false, error: target.error }
+    const { priceId, metadata } = target
+    await stripe.subscriptions.update(subscriptionId, {
+      items: [{ id: item.id, price: priceId }], proration_behavior: "create_prorations",
+      ...(metadata ? { metadata } : {}),
+    })
+    return { applied: true, skipped: false, priceId }
   } catch (err: any) { return { applied: false, skipped: false, error: err?.message ?? String(err) } }
+}
+
+/** Which price to move onto, at the CURRENT interval, plus the tier metadata that travels with it: an annual price is not
+ *  the catalogue's linked price, so without it the webhook falls back to the OLD metadata.tier_id and reverts the plan. */
+async function samePlanInterval(stripe: any, linkedPriceId: string, now: { interval?: string; interval_count?: number } | null | undefined): Promise<{ error: string } | { priceId: string; metadata: { tier_id: string; tier_name: string } | null }> {
+  if (!now?.interval) return { error: "the current billing interval could not be read" }
+  const priceId = await priceForInterval(stripe, linkedPriceId, now.interval, now.interval_count ?? 1)
+  const word = now.interval === "year" ? "annual" : now.interval === "month" ? "monthly" : now.interval
+  if (!priceId) return { error: `the new plan publishes no ${word} price, and your billing interval is never switched for you — contact us to change plan` }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { data, error } = await createServiceClient().from("subscription_tiers").select("id, tier_name").eq("stripe_price_id", linkedPriceId).maybeSingle()
+  if (error) return { error: `the plan catalog could not be read (${error.message})` }
+  const t = data as { id?: string; tier_name?: string } | null
+  return { priceId, metadata: t?.id ? { tier_id: t.id, tier_name: String(t.tier_name ?? "") } : null }
+}
+
+/** The target plan's price for one billing interval: the catalogue-linked price when it matches, else the ONE active Stripe
+ *  plan price of the same product or `metadata.tier_name` (the catalog sync's placement rule). None, or several → null. */
+async function priceForInterval(stripe: any, linkedPriceId: string, interval: string, count: number): Promise<string | null> {
+  const same = (p: any) => p?.recurring?.interval === interval && (p.recurring.interval_count ?? 1) === count
+  const linked = await stripe.prices.retrieve(linkedPriceId, { expand: ["product"] })
+  if (same(linked)) return linkedPriceId
+  const productId = (p: any) => (typeof p.product === "string" ? p.product : p.product?.id)
+  const tierName = linked.metadata?.tier_name ?? linked.product?.metadata?.tier_name ?? null
+  const listed = await stripe.prices.list({ active: true, type: "recurring", recurring: { interval }, limit: 100, expand: ["data.product"] })
+  const found = ((listed?.data ?? []) as any[]).filter((p) => same(p)
+    && (p.metadata?.kind ?? p.product?.metadata?.kind) !== "seat_package"
+    && (productId(p) === productId(linked) || (tierName && (p.metadata?.tier_name ?? p.product?.metadata?.tier_name) === tierName)))
+  return found.length === 1 && !listed.has_more ? (found[0].id as string) : null
 }
 
 // ── SEAT PACKAGES + CATALOG READS (wave 79A) ───────────────────────────────
@@ -751,8 +787,9 @@ export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Da
 
 /** Resolve the tenant a platform-signed Stripe event is about, from the OBJECT's
  *  metadata first (sessions, subscriptions) and the subscription it names second
- *  (invoices, a session without metadata). null = no tenant (account.updated),
- *  or a refused retrieve — never a guess. */
+ *  (invoices, a session without metadata). null = genuinely not ours (account.updated,
+ *  no reference, no metadata, no such subscription). Any other failed retrieve THROWS,
+ *  so the route answers 5xx and Stripe redelivers — never a guess, never a silent 200. */
 export async function resolveStripeEventTenant(
   stripe: { subscriptions: { retrieve: (id: string) => Promise<{ metadata?: Record<string, string | undefined> | null }> } },
   event: { type: string; data: { object: unknown } },
@@ -761,7 +798,7 @@ export async function resolveStripeEventTenant(
   const direct = obj?.metadata?.brokerage_id
   if (typeof direct === "string" && direct) return direct
   if (String(event.type).startsWith("customer.subscription")) return null
-  const ref = typeof obj?.subscription === "string" ? obj.subscription : (obj?.subscription?.id ?? null)
+  const ref = stripeSubscriptionRef(obj)
   if (!ref) return null
   try {
     const sub = await stripe.subscriptions.retrieve(ref)
@@ -769,7 +806,8 @@ export async function resolveStripeEventTenant(
     return typeof b === "string" && b ? b : null
   } catch (err) {
     console.error("[billing] Stripe event tenant could not be resolved from its subscription:", ref, (err as Error)?.message)
-    return null
+    if ((err as { code?: string })?.code === "resource_missing") return null // Stripe says there is no such subscription
+    throw err
   }
 }
 
@@ -798,7 +836,7 @@ export async function withStripeEventLedger<T>(
 ): Promise<StripeEventApplyOutcome<T>> {
   if (!ev.brokerageId) return { kind: "applied", result: await run(), ledgered: false }
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
-  type Boxed = { kind: "ran"; result: T } | { kind: "replay" | "in_flight" | "unknown" | "refused"; error?: string }
+  type Boxed = { kind: "ran"; result: T } | { kind: "threw"; cause: unknown } | { kind: "replay" | "in_flight" | "unknown" | "refused"; error?: string }
   const boxed = await withActionLedger<Boxed>(
     {
       brokerageId: ev.brokerageId, action: "billing.stripe_event.apply", actor: { type: "system" },
@@ -806,13 +844,18 @@ export async function withStripeEventLedger<T>(
       reasonCode: "SUBSCRIPTION_LIFECYCLE", reasonDetail: `Stripe ${ev.eventType}`, riskClass: "FINANCIAL",
       systemSource: "billing_lifecycle", channel: "stripe_webhook", detail: { event_type: ev.eventType, event_id: ev.eventId },
     },
-    async () => ({ kind: "ran" as const, result: await run() }),
+    // Applying an event is local, idempotent writes — never an unknown outside effect. A throw settles 'failed' (re-claimable
+    // on redelivery) whatever its words: left to withActionLedger, a "statement timeout" settles 'unknown' and never re-runs.
+    async (): Promise<Boxed> => { try { return { kind: "ran", result: await run() } } catch (cause) { return { kind: "threw", cause } } },
     {
-      settle: () => ({ status: "executed", outcome: "applied", provider: "stripe", providerRef: ev.eventId }),
+      settle: (b) => b.kind === "threw"
+        ? { status: "failed", outcome: "apply_failed", error: ((b.cause as Error)?.message ?? String(b.cause)).slice(0, 2000) }
+        : { status: "executed", outcome: "applied", provider: "stripe", providerRef: ev.eventId },
       replay: (claim) => claim.kind === "refused" ? { kind: "refused", error: claim.error } : { kind: claim.kind },
     },
     opts.client ? { client: opts.client } : undefined,
   )
+  if (boxed.kind === "threw") throw boxed.cause
   if (boxed.kind === "ran") return { kind: "applied", result: boxed.result, ledgered: true }
   if (boxed.kind === "refused") return { kind: "refused", error: boxed.error ?? "action ledger refused the claim" }
   return { kind: boxed.kind }

@@ -24,6 +24,9 @@ export interface ProviderDocument {
   folderName: string
   isSigned: boolean
   url?: string
+  /** The provider's bytes, fetched with the adapter's OWN credential. Set when the file is only reachable authenticated (DocuSign):
+   *  such a document carries no `url`, and a consumer retains it through lib/esign-webhooks/retain-provider-document.ts. */
+  download?: () => Promise<{ ok: true; bytes: Uint8Array } | { ok: false; error: string }>
   signers?: Array<{
     name: string
     email: string

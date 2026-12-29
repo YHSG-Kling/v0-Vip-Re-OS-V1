@@ -37,7 +37,7 @@ export function ValuationResultCard({
   // byte-identical to lib/format/dates.ts `formatDateShort` (imported above).
 
   // The badge names the method that actually produced the number. A range built
-  // from a regional $/sqft rate is NOT a CMA and must not wear that badge —
+  // from one flat $/sqft rate (not a local one) is NOT a CMA and must not wear that badge —
   // "AI CMA" is a claim the seller reads as "you looked at real sales nearby".
   const methodologyLabel =
     methodology === "ai_cma"
@@ -45,7 +45,7 @@ export function ValuationResultCard({
       : methodology === "housecanary"
         ? "HouseCanary"
         : methodology === "sqft_regional_average"
-          ? "Regional Average"
+          ? "Flat-rate starting point"
           : "Manual"
 
   // Calculate position of mid value on range bar

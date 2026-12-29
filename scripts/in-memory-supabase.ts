@@ -257,7 +257,7 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
           // Wave 159 (lane CT, m1361 — lib/contact-types.ts contactRosterOrTerms): + `cs.{a,b}` (array @>, every element)
           // and `ov.{a,b}` (array &&, any element) — the relationship roster's `tags.cs.{sphere}` arm. Same semantics as the
           // `.contains()` / `.overlaps()` methods below; a non-array column never matches. Everything else still THROWS.
-          const m = /^([\w]+)\.(not\.is|not\.in|neq|eq|is|gte|lte|in|ilike|cs|ov)\.(.*)$/.exec(s)
+          const m = /^([\w]+(?:->>[\w]+)?)\.(not\.is|not\.in|neq|eq|is|gte|lte|in|ilike|cs|ov)\.(.*)$/.exec(s)
           if (!m) throw new Error(`memSupabase: unsupported or() term "${t}"`)
           filterCols.push(m[1])
           return { kind: "leaf", m }

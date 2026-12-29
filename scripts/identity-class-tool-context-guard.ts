@@ -295,8 +295,11 @@ for (const route of ["app/api/voice/twilio/turn/route.ts", "app/api/voice/relay/
     /voiceToolCtx:[\s\S]{0,260}?agentId:\s*\(call as any\)\.agent_id\s*\?\?\s*null/.test(src) && !/voiceToolCtx:[\s\S]{0,260}?agentId:\s*ctx\.agentUserId/.test(src))
 }
 const relaySrc = stripped("app/api/voice/relay/plan/route.ts")
+const LEAD_OR_CONTACT = /entityType:\s*\(call as any\)\.contact_id\s*\?\s*"contact"(?: as const)?\s*:\s*"lead"/
 check("relay/plan: the outbound opt-out honours a LEAD-only leg under entityType 'lead' (was contact-only — a lead's 'stop calling' was ignored on this transport)",
-  /entityType:\s*\(call as any\)\.contact_id\s*\?\s*"contact"\s*:\s*"lead"/.test(relaySrc))
+  // WORDING MOVED (wave 160 F1): the entity pair is built once with `as const` so the refusal path can reuse it.
+  LEAD_OR_CONTACT.test(relaySrc))
+check("POSITIVE CONTROL: the finder rejects a contact-only entity (the old defect)", !LEAD_OR_CONTACT.test('entityType: "contact", entityId: (call as any).contact_id'))
 
 const callbackSrc = stripped("lib/ai-isa/callback-task.ts")
 check("callback-task.ts: the note carries leadId (encode + decode) — tasks has no lead column and tasks.contact_id is a contacts.id slot",

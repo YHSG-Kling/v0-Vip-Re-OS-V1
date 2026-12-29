@@ -5,13 +5,13 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { syncBrokeragePlanTier } from "@/lib/billing/sync-plan-tier"
 import { setStripeOnboardingByAccount } from "@/lib/connections/vendor-stripe"
-import { buildSubscriptionPatch, upsertBrokerageSubscription, type NormalizedStripeSub } from "@/lib/billing/subscription-activation"
+import { buildSubscriptionPatch, otherLiveSubscription, upsertBrokerageSubscription, type NormalizedStripeSub } from "@/lib/billing/subscription-activation"
 import { deriveSubscriptionSeatState, itemFactsOf, normalizeStripeSubscription, type TierSeatLink } from "@/lib/billing/seat-packages"
 import { TENANT_BILLING_WEBHOOK_EVENTS } from "@/lib/billing/stripe-account-scope"
 import { emitSubscriptionTransition, reminderCycle, sendSubscriptionReminder, resolveStripeEventTenant, withStripeEventLedger } from "@/lib/billing/stripe-subscription-ops"
 // The tenant-admin roster, DERIVED (CLAUDE.md §4: spread the Set, never retype
 // `["broker", "admin", …]`) — lane 140O replaced the inline owner lookup below.
-import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import Stripe from "stripe"
 
 /** Every status this webhook moves emits its kernel event (wave 99A, LAW 5) — from the
@@ -25,6 +25,50 @@ async function emitWebhookTransition(
   if (!res.id || !to || (res.previousStatus ?? null) === to) return
   const r = await emitSubscriptionTransition({ brokerageId, subscriptionId: res.id, from: res.previousStatus ?? null, to, source: "webhook" })
   if (!r.ok) console.error("[Billing Webhook] subscription transition event not recorded:", r.error)
+}
+
+/** A SECOND subscription is paying while another is in force: the first stays, nothing is cancelled or refunded here. The
+ *  exception a person works is ONE append-only 'escalated' row on self_heal_events (exception centre + platform continuity
+ *  board), per second subscription. Returns why that ROW is not on file (→ 5xx, redelivered). The bells are best-effort and
+ *  never decide the status: a missing recipient is written on the row, not retried until Stripe disables the endpoint. */
+async function raiseSecondSubscription(
+  svc: ReturnType<typeof createServiceClient>,
+  brokerageId: string,
+  kept: { id: string; stripe_subscription_id: string; stripe_customer_id: string | null },
+  second: { id: string; customer: unknown },
+): Promise<string | null> {
+  const customer = typeof second.customer === "string" ? second.customer : (second.customer as { id?: string } | null)?.id ?? "unknown"
+  const subject = `stripe:second_subscription:${second.id}`
+  const { data: prior, error: priorErr } = await svc.from("self_heal_events").select("id")
+    .eq("brokerage_id", brokerageId).eq("subject", subject).eq("outcome", "escalated").limit(1)
+  if (priorErr) return `second-subscription exception read: ${priorErr.message}`
+  if ((prior ?? []).length > 0) return null
+
+  const reason = `Second subscription ${second.id} (customer ${customer}). Kept: ${kept.stripe_subscription_id} (customer ${kept.stripe_customer_id ?? "unknown"}). Not activated; nothing cancelled or refunded — a person must decide in Stripe.`
+  let notified = 0
+  try {
+    const { notifyPlatformStaff } = await import("@/lib/notifications/platform-staff")
+    notified = await notifyPlatformStaff(svc, {
+      type: "billing_alert", title: "Second subscription is billing — review", body: `Tenant ${brokerageId}. ${reason}`,
+      entityType: "brokerage", entityId: brokerageId, priority: "high",
+    })
+  } catch (err) { console.error("[Billing Webhook] platform staff not notified:", (err as Error)?.message) }
+  const recipient = notified > 0 ? "platform_staff" : "no recipient"
+  const { error: rowErr } = await svc.from("self_heal_events").insert({
+    brokerage_id: brokerageId, domain: "data_flow", subject, action: "none", outcome: "escalated",
+    detail: { flow: "stripe_second_subscription", reason, recipient, second_subscription: second.id, second_customer: customer, kept_subscription: kept.stripe_subscription_id },
+  })
+  if (rowErr) return `second-subscription exception: ${rowErr.message}`
+
+  const body = `A second subscription was started while one is already in force. Your plan is unchanged and the second was not activated. Nothing was cancelled or refunded automatically; it is recorded for platform billing. Reference: ${second.id}.`
+  const { data: admins, error: adminErr } = await svc.from("users").select("id").eq("brokerage_id", brokerageId).in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES]).limit(20)
+  const to = (admins ?? []) as Array<{ id: string }>
+  const { error: bellErr } = adminErr ? { error: adminErr } : await svc.from("notifications").insert((to.length ? to : [{ id: null }]).map((a) => ({
+    user_id: a.id, brokerage_id: brokerageId, type: "billing_alert", title: "Second subscription needs review", body,
+    entity_type: "subscription", entity_id: kept.id, priority: "high", channel: "in_app", is_read: false,
+  })))
+  if (bellErr) console.error("[Billing Webhook] finance admins not told of the second subscription:", bellErr.message)
+  return null
 }
 
 /** Normalize a Stripe subscription into the shape buildSubscriptionPatch wants,
@@ -142,10 +186,20 @@ export async function POST(request: NextRequest) {
   // a redelivery replays the recorded outcome and inserts no second bell, emits no
   // second transition, advances no prospect twice. The row writers inside stay
   // idempotent by their own keys — this guards the side effects around them.
-  const eventTenant = await resolveStripeEventTenant(stripe, event)
+  let eventTenant: string | null
+  try {
+    eventTenant = await resolveStripeEventTenant(stripe, event)
+  } catch (err) {
+    // Stripe could not say whose event this is — never acknowledged, so it is redelivered.
+    console.error("[Billing Webhook] tenant lookup failed:", (err as Error)?.message)
+    return NextResponse.json({ error: "tenant lookup failed" }, { status: 503 })
+  }
 
   try {
     const applied = await withStripeEventLedger({ eventId: event.id, eventType: event.type, brokerageId: eventTenant }, async () => {
+    // A REFUSED WRITE IS NOT "APPLIED" (wave 160 F2b). Each one is named here and thrown after the switch: the ledger settles
+    // the event 'failed', Stripe gets a 5xx and redelivers, and the redelivery re-claims and re-applies the idempotent writes.
+    const refused: string[] = []
     switch (event.type) {
       // ─── CHECKOUT COMPLETED → ACTIVATE + LINK (no duplicate row) ──────────────
       case "checkout.session.completed": {
@@ -157,9 +211,15 @@ export async function POST(request: NextRequest) {
         // never insert a duplicate. This is the activation that flips the account live.
         if (session.subscription) {
           const sub = await stripe.subscriptions.retrieve(session.subscription as string)
+          const inForce = await otherLiveSubscription(supabase, brokerageId, sub.id)
+          if (inForce) {
+            const lost = await raiseSecondSubscription(supabase, brokerageId, inForce, sub)
+            if (lost) refused.push(lost)
+            break
+          }
           const patch = buildSubscriptionPatch(await normalizeSub(supabase, sub))
           await emitWebhookTransition(brokerageId, await upsertBrokerageSubscription(supabase, brokerageId, patch), patch)
-          await syncBrokeragePlanTier(brokerageId)
+          if ((await syncBrokeragePlanTier(brokerageId)) === null) refused.push("brokerages.plan_tier")
           // THE TRIAL → CONVERTED MOMENT (wave 78A). The prospect row was
           // stamped 'trial' when the tenant was created (a free trial or a paid
           // activation awaiting this very event); money has now moved, so every
@@ -170,7 +230,7 @@ export async function POST(request: NextRequest) {
               .update({ status: "converted", updated_at: new Date().toISOString() })
               .eq("converted_brokerage_id", brokerageId).eq("status", "trial")
               .select("id")
-            if (advErr) console.error("[Billing Webhook] prospect trial→converted advance refused:", advErr.message)
+            if (advErr) refused.push(`platform_prospects: ${advErr.message}`)
             else if ((advanced ?? []).length > 0) console.log(`[Billing Webhook] ${(advanced ?? []).length} prospect(s) advanced trial→converted for ${brokerageId}`)
           }
           // Safety: ensure the paid account is fully provisioned (idempotent no-op
@@ -251,7 +311,7 @@ export async function POST(request: NextRequest) {
           })
 
         if (error) {
-          console.error("[Billing Webhook] Failed to update invoice:", error)
+          refused.push(`billing_invoices: ${error.message}`)
         } else {
           // RECONCILIATION (wave 141H, m777): the discount STRIPE applied, from the invoice's own
           // total_discount_amounts — amount_cents above is already the discounted amount_paid. A
@@ -262,7 +322,8 @@ export async function POST(request: NextRequest) {
           if (discountCents > 0) {
             const { data: stamped, error: dErr } = await supabase.from("billing_invoices")
               .update({ discount_cents: discountCents }).eq("stripe_invoice_id", stripeInvoiceId).eq("brokerage_id", brokerageId).select("id")
-            if (dErr) console.error("[Billing Webhook] invoice discount_cents not recorded (m777 applied?):", dErr.message)
+            if (dErr && (dErr.code === "PGRST204" || dErr.code === "42703")) console.error("[Billing Webhook] invoice discount_cents not recorded (m777 applied?):", dErr.message)
+            else if (dErr) refused.push(`billing_invoices.discount_cents: ${dErr.message}`)
             else if ((stamped ?? []).length !== 1) console.error(`[Billing Webhook] invoice discount_cents matched ${(stamped ?? []).length} rows for ${stripeInvoiceId}`)
           }
         }
@@ -281,6 +342,12 @@ export async function POST(request: NextRequest) {
           break
         }
 
+        // A redelivered failure arriving after the invoice was paid must not re-open it (and ring the bell again).
+        const { data: known, error: knownErr } = await supabase
+          .from("billing_invoices").select("status").eq("stripe_invoice_id", stripeInvoiceId).maybeSingle()
+        if (knownErr) { refused.push(`billing_invoices read: ${knownErr.message}`); break }
+        if ((known as { status?: string } | null)?.status === "paid") break
+
         // Update invoice status to open (unpaid)
         const { error } = await supabase
           .from("billing_invoices")
@@ -296,7 +363,8 @@ export async function POST(request: NextRequest) {
           })
 
         if (error) {
-          console.error("[Billing Webhook] Failed to update invoice:", error)
+          refused.push(`billing_invoices: ${error.message}`)
+          break // the bell rings on the delivery that records the invoice — once
         }
 
         // Emit payment failed alert notification. Blind-spot burn-down (lane
@@ -331,13 +399,22 @@ export async function POST(request: NextRequest) {
         // Link/update the brokerage's ONE subscription row (never a duplicate) —
         // the signup row has no stripe_subscription_id, so a raw upsert-by-that-id
         // used to insert a second row here.
-        const patch = buildSubscriptionPatch(await normalizeSub(supabase, subscription))
+        // The CURRENT subscription from Stripe, not the event's snapshot: a redelivery (now that a refused write is retried)
+        // can arrive after a later event, and a stale 'active' snapshot would re-open a cancelled account. A failed read throws.
+        const inForce = await otherLiveSubscription(supabase, brokerageId, subscription.id)
+        if (inForce) {
+          const lost = await raiseSecondSubscription(supabase, brokerageId, inForce, subscription)
+          if (lost) refused.push(lost)
+          break
+        }
+        const current = await stripe.subscriptions.retrieve(subscription.id)
+        const patch = buildSubscriptionPatch(await normalizeSub(supabase, current))
         await emitWebhookTransition(brokerageId, await upsertBrokerageSubscription(supabase, brokerageId, patch), patch)
 
         // Keep brokerages.plan_tier in sync with the active subscription so
         // cap-enforcement reflects upgrades/downgrades immediately. Failure
         // here is logged but doesn't fail the webhook.
-        await syncBrokeragePlanTier(brokerageId)
+        if ((await syncBrokeragePlanTier(brokerageId)) === null) refused.push("brokerages.plan_tier")
 
         // RECONCILIATION (wave 141H, m777): the coupon Stripe actually carries on this subscription
         // stamps the tenant's redemption row (stripe_discount_id / stripe_applied_at) — the ledger
@@ -347,7 +424,8 @@ export async function POST(request: NextRequest) {
           const carried = subscriptionDiscountCoupon(subscription)
           if (carried) {
             const r = await stampCouponStripeApplication(supabase, { brokerageId, stripeCouponId: carried.stripeCouponId, stripeDiscountId: carried.stripeDiscountId, appliedAt: new Date().toISOString() })
-            if (!r.ok) console.error("[Billing Webhook] coupon redemption not reconciled to Stripe (m777 applied?):", r.error)
+            if (!r.ok && /column .* does not exist|could not find the .* column/i.test(r.error ?? "")) console.error("[Billing Webhook] coupon redemption not reconciled to Stripe (m777 applied?):", r.error)
+            else if (!r.ok) refused.push(`platform_coupon_redemptions: ${r.error}`)
           }
         }
         break
@@ -375,19 +453,25 @@ export async function POST(request: NextRequest) {
           .select("id")
 
         if (error) {
-          console.error("[Billing Webhook] Failed to cancel subscription:", error)
+          refused.push(`subscriptions cancel: ${error.message}`)
+          break
         } else if ((cancelledRows ?? []).length === 0) {
           // An UPDATE matching nothing resolves too (§3) — say so, never read it as done.
           console.error(`[Billing Webhook] customer.subscription.deleted matched no local row for ${subscription.id}`)
         }
-        for (const row of (cancelledRows ?? []) as Array<{ id: string }>) {
-          await emitWebhookTransition(brokerageId, { id: row.id, previousStatus: null }, { status: "cancelled" })
-        }
-
         // Cap-enforcement: with no active subscription the brokerage falls
         // back to the entry-level tier. Caps tighten immediately so we can't
         // burn paid features on a cancelled account.
-        await syncBrokeragePlanTier(brokerageId)
+        if ((await syncBrokeragePlanTier(brokerageId)) === null) refused.push("brokerages.plan_tier")
+        if (refused.length === 0) {
+          for (const row of (cancelledRows ?? []) as Array<{ id: string }>) {
+            await emitWebhookTransition(brokerageId, { id: row.id, previousStatus: null }, { status: "cancelled" })
+          }
+        }
+
+        // Said once, on the delivery where every write landed.
+        // (No local row = a subscription never activated, e.g. a held second one: the tenant's access did not end.)
+        if (refused.length > 0 || (cancelledRows ?? []).length === 0) break
 
         // Notify brokerage
         await sentinelWrite(supabase, supabase.from("notifications").insert({
@@ -420,6 +504,7 @@ export async function POST(request: NextRequest) {
           .eq("stripe_subscription_id", subscription.id).eq("brokerage_id", brokerageId)
           .maybeSingle()
         if (rowErr || !row) {
+          if (rowErr) refused.push(`subscriptions read: ${rowErr.message}`)
           console.error("[Billing Webhook] trial_will_end: no local subscription row —", rowErr?.message ?? subscription.id)
           break
         }
@@ -469,6 +554,7 @@ export async function POST(request: NextRequest) {
           console.log(`[Billing Webhook] Unhandled event type: ${event.type}`)
         }
     }
+    if (refused.length > 0) throw new Error(`stripe event not fully applied — refused: ${refused.join("; ")}`)
     return "applied" as const
     })
 
@@ -480,10 +566,13 @@ export async function POST(request: NextRequest) {
         console.log(`[Billing Webhook] replay of ${event.id} (${event.type}) — already applied, nothing re-ran`)
         return NextResponse.json({ received: true, applied: false, replay: true })
       case "in_flight":
-        return NextResponse.json({ received: true, applied: false, reason: "a concurrent delivery of this event is being applied" })
+        // Not 2xx: the other delivery may still fail, and a 200 here would end Stripe's retries.
+        return NextResponse.json({ received: false, applied: false, reason: "a concurrent delivery of this event is being applied" }, { status: 409 })
       case "unknown":
-        console.error(`[Billing Webhook] ${event.id} (${event.type}): an earlier attempt's outcome is unknown — not re-run; the daily Stripe reconcile re-mirrors the subscription`)
-        return NextResponse.json({ received: true, applied: false, reason: "earlier attempt outcome unknown — reconcile will mirror Stripe" })
+        // Never acknowledged: the daily reconcile (lib/billing/seat-sync.ts, billing-dunning cron) mirrors subscription STATUS only —
+        // not invoices, plan tier or prospects — so Stripe keeps this event visible and retrying.
+        console.error(`[Billing Webhook] ${event.id} (${event.type}): an earlier attempt's outcome is unknown — not re-run; a person must reconcile it`)
+        return NextResponse.json({ received: false, applied: false, reason: "earlier attempt outcome unknown" }, { status: 503 })
       case "refused":
         // Fail CLOSED and retryable: without the at-most-once claim this event is not applied.
         console.error("[Billing Webhook] REFUSED — action ledger claim:", applied.error)

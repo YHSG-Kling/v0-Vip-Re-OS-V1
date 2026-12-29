@@ -102,7 +102,7 @@ export interface DunningSweepResult {
  */
 export async function runDunningSweep(svc: any, now: Date = new Date()): Promise<DunningSweepResult> {
   const result: DunningSweepResult = { pastDueCount: 0, stepsSent: 0, emailed: 0, errors: 0 }
-  const { data: subs } = await svc
+  const { data: subs, error: subsError } = await svc
     .from("subscriptions")
     .select("id, brokerage_id, status, updated_at")
     // 'unpaid' was a rider here: subscriptions.status admits
@@ -112,24 +112,32 @@ export async function runDunningSweep(svc: any, now: Date = new Date()): Promise
     // dead literal that teaches the next reader a state exists when it cannot.
     .eq("status", "past_due")
     .limit(500)
+  if (subsError) {
+    console.error("[dunning] past-due read refused — nothing swept:", subsError.message)
+    result.errors += 1
+    return result
+  }
 
   for (const sub of (subs ?? []) as Array<{ id: string; brokerage_id: string; status: string; updated_at: string | null }>) {
     result.pastDueCount += 1
     try {
-      const [{ data: invoices }, { data: brk }] = await Promise.all([
+      // Every read is read (wave 160 F2c): a refused prior-events read looks like "nothing sent yet" and re-sends a step.
+      const [{ data: invoices, error: invoicesError }, { data: brk, error: brkError }] = await Promise.all([
         svc.from("billing_invoices").select("invoice_date, due_date, amount_cents, status")
           .eq("brokerage_id", sub.brokerage_id).eq("status", "open")
           .order("invoice_date", { ascending: true }).limit(10),
         svc.from("brokerages").select("name, email").eq("id", sub.brokerage_id).maybeSingle(),
       ])
+      if (invoicesError || brkError) throw new Error(`read refused: ${(invoicesError ?? brkError)!.message}`)
       const open = (invoices ?? []) as Array<{ invoice_date: string | null; due_date: string | null; amount_cents: number | null }>
       const anchor = episodeAnchor(sub, open)
       if (!anchor) continue
       const daysPastDue = daysBetween(anchor, now.toISOString())
 
-      const { data: priorEvents } = await svc
+      const { data: priorEvents, error: priorError } = await svc
         .from("platform_dunning_events").select("step, created_at")
         .eq("subscription_id", sub.id).gte("created_at", anchor)
+      if (priorError) throw new Error(`sent-step read refused: ${priorError.message}`)
       const sentSteps = ((priorEvents ?? []) as Array<{ step: number }>).map((e) => e.step)
 
       const step = planNextDunningStep(daysPastDue, sentSteps)
@@ -148,7 +156,7 @@ export async function runDunningSweep(svc: any, now: Date = new Date()): Promise
         .from("users").select("id, email")
         .eq("brokerage_id", sub.brokerage_id)
         .in("user_type", [...TENANT_COMMERCE_ADMIN_USER_TYPES]).limit(20)
-      if (adminsError) console.warn("[dunning.ts] billing-admin read refused — no in-app or email recipient:", adminsError.message)
+      if (adminsError) throw new Error(`billing-admin read refused: ${adminsError.message}`)
       const adminRows = (admins ?? []) as Array<{ id: string; email: string | null }>
       if (adminRows.length > 0) {
         const { error: notifyError } = await svc.from("notifications").insert(adminRows.map((a) => ({
@@ -186,7 +194,8 @@ export async function runDunningSweep(svc: any, now: Date = new Date()): Promise
         continue
       }
       result.stepsSent += 1
-    } catch {
+    } catch (err) {
+      console.error(`[dunning] subscription ${sub.id} skipped this run:`, (err as Error)?.message)
       result.errors += 1
     }
   }

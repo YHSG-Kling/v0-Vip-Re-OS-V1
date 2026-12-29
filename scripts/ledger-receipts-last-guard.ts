@@ -60,8 +60,34 @@ function judge(src: string, name: string, action: string): string[] {
   const out: string[] = []
   if (!DOOR_RE.test(s[0])) out.push("reaches no receipt door")
   if (!NAME_RE.test(action) || (!s[1].includes(`"${action}"`) && !s[1].includes(`'${action}'`))) out.push(`does not name ${action}`)
-  if (/\b(?:cycle|idempotencyKey)\s*:/.test(s[0])) out.push("passes cycle / idempotencyKey")
+  if (doorOptionTexts(s[0]).some((t) => /\b(?:cycle|idempotencyKey)\s*:/.test(t))) out.push("passes cycle / idempotencyKey")
   return out
+}
+/**
+ * DETECTOR NARROWED TO THE RULE'S OWN TEXT (wave 160 integration). The rule is that the RECEIPT carries no cycle /
+ * idempotency key; a provider request option elsewhere in the same function (F2's Stripe customers.create
+ * `{ idempotencyKey }`, which makes two tabs of a first-time tenant share one customer) is not a ledger key and was being
+ * read as one. So the key test reads each door call's FIRST argument when it is an object literal (balanced braces in
+ * the strings-blanked code). A door whose first argument is not a literal — its options cannot be seen — is judged on
+ * the whole span, exactly as before (fail closed). Controls below hold both: a key in the door's options is still
+ * caught, and a request option outside it is not.
+ */
+function doorOptionTexts(code: string): string[] {
+  const out: string[] = []
+  const re = new RegExp(DOOR_RE.source, "g")
+  let m: RegExpExecArray | null
+  while ((m = re.exec(code))) {
+    let i = m.index + m[0].length
+    while (i < code.length && /\s/.test(code[i])) i++
+    if (code[i] !== "{") { out.push(code); continue }
+    let depth = 0, j = i
+    for (; j < code.length; j++) {
+      if (code[j] === "{") depth++
+      else if (code[j] === "}" && --depth === 0) break
+    }
+    out.push(code.slice(i, j + 1))
+  }
+  return out.length ? out : [code]
 }
 /** The first index of a write (`.insert(` / `.upsert(` / `.update(`) in a code span, or -1. */
 const firstWrite = (code: string) => code.search(/\.(?:insert|upsert|update)\s*\(/)
@@ -85,6 +111,9 @@ function partA(): void {
   console.log("\nPART A — static (stripped source)")
   check("control: a tombstone naming a door is not a call", judge(`export async function f() {\n  // ledgerSessionAction({ action: "a.b.c" })\n  return 1\n}\n`, "f", "a.b.c").includes("reaches no receipt door"))
   check("control: a cycle is caught", judge(`export async function f() {\n  return withActionLedger({ action: "a.b.c", cycle: "x" }, run, h)\n}\n`, "f", "a.b.c").includes("passes cycle / idempotencyKey"))
+  check("control: a key in the door's own options is caught even with a provider option beside it", judge(`export async function f() {\n  await stripe.customers.create({}, { idempotencyKey: "k" })\n  return ledgerSessionAction({ action: "a.b.c", idempotencyKey: "x" }, run)\n}\n`, "f", "a.b.c").includes("passes cycle / idempotencyKey"))
+  check("control: a provider request option outside the door's options is not a receipt key", judge(`export async function f() {\n  return ledgerSessionAction({ action: "a.b.c" }, async () => { await stripe.customers.create({}, { idempotencyKey: "k" }) })\n}\n`, "f", "a.b.c").length === 0)
+  check("control: a door whose options are a variable is judged on the whole span (fail closed)", judge(`export async function f() {\n  await stripe.customers.create({}, { idempotencyKey: "k" })\n  return ledgerSessionAction(opts, run)\n}\n`, "f", "a.b.c").includes("passes cycle / idempotencyKey"))
   check("control: a clean span passes", judge(`export async function f() {\n  return ledgerSessionAction({ action: "a.b.c" }, run)\n}\n`, "f", "a.b.c").length === 0)
   check("control: a door evaluated AFTER the write is caught; before it passes", !decidesBeforeWrite(`svc.from(x).insert({}); await decidePublicDoor({})`) && decidesBeforeWrite(`await decidePublicDoor({}); svc.from(x).insert({})`))
   for (const [file, fn, action] of ROWS) {

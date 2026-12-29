@@ -94,6 +94,7 @@ const BY_SPEC: Record<string, string> = {
   // The AI-ISA milestone's collaborators (§F), COUNTED.
   "@/lib/contact-promotion/promote-lead-to-contact": "export async function promoteLeadToContactService(id){ globalThis.__M.promotes++; const l = (globalThis.__M.mem.tables.leads||[]).find(r => r.id === id); return l && l.contact_id ? { success: true, contactId: l.contact_id, message: 'already converted' } : { success: true, contactId: '" + C_SELLER + "', message: 'converted' } }",
   "@/lib/kernel/notification-engine": "export async function processKernelEvent(e){ if (e && e.event === 'contact_agent_assigned' || (e && String(e.event).toLowerCase().includes('agent_assigned'))) globalThis.__M.welcomes++; return {} }",
+  // FIXTURE MOVED (wave 160 integration): the seam gains the export the merged lanes import (F1 legacyBoxPhoneConsent — the real pure rule; F2 quickBooksRequestId; F1 recordBestEffortLoss).
   "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_s, q){ const r = await q; return !r.error }; export async function recordBestEffortLoss(){}",
   "@/lib/ai-isa/qualification-outcome-stamp": "export async function stampQualificationOutcome(){ return { ok: true } }",
   "@/lib/kernel/lead-acquisition-handlers": "export function assertValidTransition(){ return true }",
@@ -106,7 +107,7 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/ai/resolve-model": "export function resolveModel(x){ return x }",
   "@/lib/video/listing-pitch-reel": "export async function queueListingPitchReel(){ return { queued: false } }",
   "@/lib/kernel/emit": "export async function emitKernelEvent(){ return { inserted: true } }; export function asWriteResult(){ return { error: null } }",
-  "@/lib/contact-pipeline/contact-capture": "export async function captureContact(){ return { ok: false } }; export async function captureConsentedContact(){ return { ok: false } }; export function consentGrantsFromComponent(){ return [] }; export async function resolveConsentBrand(){ return null }",
+  "@/lib/contact-pipeline/contact-capture": "export function legacyBoxPhoneConsent(t, c, r){ const textMatched = typeof c === 'string' && c.trim() === r; return { given: t === true && textMatched, textMatched } }; export async function captureContact(){ return { ok: false } }; export async function captureConsentedContact(){ return { ok: false } }; export function consentGrantsFromComponent(){ return [] }; export async function resolveConsentBrand(){ return null }",
   "@/lib/campaign-sequences/auto-enroll": "export async function autoEnrollContact(){ return { ok: false } }",
   // ROUND 3 — the prep cron route: its auth and run-decision doors, and THE BUILDER, COUNTED (a build handed no CMA is the
   // builder's own paid valuation — the thing the net must not repeat).
