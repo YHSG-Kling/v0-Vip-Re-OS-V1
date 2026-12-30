@@ -1,0 +1,17 @@
+{
+  "AK": { "also": ["America/Adak"] },
+  "AZ": { "also": ["America/Denver"] },
+  "FL": { "also": ["America/Chicago"], "byZip": { "stateZip": "^3[234]\\d{3}$", "straddling": ["32456", "32457"], "other": "America/New_York", "where": [{ "zip": "^32[45]", "zone": "America/Chicago" }] } },
+  "ID": { "also": ["America/Los_Angeles"] },
+  "IN": { "also": ["America/Chicago"] },
+  "KS": { "also": ["America/Denver"] },
+  "KY": { "also": ["America/Chicago"] },
+  "MI": { "also": ["America/Chicago"] },
+  "NE": { "also": ["America/Denver"] },
+  "NV": { "also": ["America/Denver"] },
+  "ND": { "also": ["America/Denver"] },
+  "OR": { "also": ["America/Boise"] },
+  "SD": { "also": ["America/Denver"] },
+  "TN": { "also": ["America/New_York"] },
+  "TX": { "also": ["America/Denver"] }
+}
