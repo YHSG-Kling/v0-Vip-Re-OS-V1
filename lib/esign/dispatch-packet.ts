@@ -33,6 +33,7 @@ import { legalDescriptionGate } from "@/lib/forms/legal-description"
 // its importers keep one spelling.
 export { FORM_PACKET_BUCKET as FORMS_BUCKET } from "@/lib/forms/tenant-form-packets"
 import { FORM_PACKET_BUCKET as FORMS_BUCKET } from "@/lib/forms/tenant-form-packets"
+import { missingSigners } from "@/lib/compliance/signature-completeness"
 
 /** A packet document: a `brokerage-forms` object path (the FormWizard) OR an already-issued
  *  document URL the record carries (transaction_documents.storage_url — the transaction
@@ -182,38 +183,26 @@ async function marriedSellerHold(svc: SupabaseClient, input: DispatchPacketInput
   const unread = "Whether the seller's spouse has to sign could not be checked, so nothing was sent. Please try again."
   const { data: listing, error } = input.listingId ? await svc.from("listings").select("state, seller_contact_id, metadata").eq("id", input.listingId).eq("brokerage_id", input.brokerageId).maybeSingle() : { data: null, error: null }
   if (error) return unread
-  const l = listing as { state?: string | null; seller_contact_id?: string | null; metadata?: { spouse_joinder?: { not_required?: boolean; reason?: string | null } } | null } | null
+  const l = listing as { state?: string | null; seller_contact_id?: string | null; metadata?: { spouse_joinder?: { marital?: "married" | "unmarried"; not_required?: boolean; reason?: string | null } } | null } | null
   const emails = sellers.map((s) => s.email.trim().toLowerCase()).filter(Boolean)
   const [byId, byEmail] = await Promise.all([
     l?.seller_contact_id ? svc.from("contacts").select("first_name, last_name, marital_status").eq("brokerage_id", input.brokerageId).eq("id", l.seller_contact_id) : Promise.resolve({ data: [], error: null }),
     emails.length ? svc.from("contacts").select("first_name, last_name, marital_status").eq("brokerage_id", input.brokerageId).in("email", emails) : Promise.resolve({ data: [], error: null }),
   ])
   if (byId.error || byEmail.error) return unread
-  const married = [...new Set([...(byId.data ?? []), ...(byEmail.data ?? [])].filter((c: any) => String(c.marital_status ?? "").trim().toLowerCase() === "married").map((c: any) => `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim() || "the seller"))]
-  const { spousalJoinderHold } = await import("@/lib/compliance/signature-completeness")
-  return spousalJoinderHold({ state: l?.state ?? null, married, signers: input.signers, attestation: l?.metadata?.spouse_joinder ?? null })
-}
-
-const nameKey = (n: string) => { const t = n.toLowerCase().replace(/[^a-z\s'-]/g, " ").trim().split(/\s+/); return `${t[0]} ${t[t.length - 1]}` }
-/** PURE: "Aisha Morgan", "Morgan, Aisha", "Aisha and Sam Morgan" and "A B; C D" as people. A single given name before "and"
- *  shares the surname after it. */
-function peopleNamed(value: string): string[] {
-  return value.split(";").flatMap((part) => {
-    const plain = part.replace(/,?\s+(jr|sr|ii|iii|iv)\.?(?=\s*($|,|&|\band\b))/gi, "")
-    const inverted = plain.match(/^\s*([^,\s]+)\s*,\s*([^,]+?)\s*$/)
-    if (inverted) return inverted[2].split(/\s+(?:and|&)\s+/i).map((given) => `${given.trim()} ${inverted[1]}`)
-    const people = plain.split(/\s+(?:and|&)\s+|,/i).map((n) => n.trim()).filter(Boolean)
-    const surname = people.length > 1 ? people[people.length - 1].split(/\s+/).slice(1).join(" ") : ""
-    return people.map((n) => (surname && !/\s/.test(n) ? `${n} ${surname}` : n))
-  })
+  const { spousalJoinderHold, maritalStanding } = await import("@/lib/compliance/signature-completeness")
+  const people = [...(byId.data ?? []), ...(byEmail.data ?? [])].map((c: any) => ({ name: `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim() || "the seller", standing: maritalStanding(c.marital_status) }))
+  const named = (standing: string) => [...new Set(people.filter((p) => p.standing === standing).map((p) => p.name))]
+  // a seller no contact record answers for is unknown, not unmarried
+  const unknown = people.length ? named("unknown") : sellers.map((s) => s.name)
+  return spousalJoinderHold({ state: l?.state ?? null, married: named("married"), unknown, signers: input.signers, attestation: l?.metadata?.spouse_joinder ?? null })
 }
 
 /** PURE: the people a party field names ("A and B", "A & B", "A; B") with no signer of that first and last name. An entity
  *  name is one party whose signatory this cannot know: it passes (blind spot). */
 function unsignedNamedPeople(value: string, signers: Array<{ name: string; email: string }>): string[] {
   if (!value.trim() || /\b(llc|l\.l\.c|inc|corp|trust|estate|company|lp|llp)\b/i.test(value)) return []
-  const have = new Set(signers.filter((x) => x.email?.trim()).flatMap((x) => peopleNamed(x.name)).map(nameKey))
-  return peopleNamed(value).filter((n) => !have.has(nameKey(n)))
+  return missingSigners([value], signers.filter((x) => x.email?.trim()).map((x) => x.name))
 }
 
 /**

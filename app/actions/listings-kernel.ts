@@ -1214,6 +1214,13 @@ export async function sendListingAgreementForSignatureAction(params: {
   // lets the signature come BACK to this listing — a failure is reported, never hidden,
   // and never turns the send into a failure (a retry would cut a second envelope).
   const warnings: string[] = []
+  // who the listing's sellers are, as sent: a later seller counter has to carry every one of them (wave 160, pilot A)
+  const sellerParties = signers.filter((s) => /^(seller|co_seller|spouse)$/.test(s.role)).map((s) => ({ name: s.name, role: s.role }))
+  if (sellerParties.length) {
+    const { data: kept, error: keptError } = await svc.from("listings").select("metadata").eq("id", listing.id as string).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+    const { error: partiesError } = keptError ? { error: keptError } : await svc.from("listings").update({ metadata: { ...((kept as { metadata?: Record<string, unknown> } | null)?.metadata ?? {}), seller_parties: sellerParties } }).eq("id", listing.id as string).eq("brokerage_id", ctx.brokerageId)
+    if (partiesError) warnings.push(`the sellers it was sent to were not recorded (${partiesError.message})`)
+  }
   if (dispatch.kind === "api" && dispatch.envelopeId) {
     const { data: stamped, error: stampErr } = await svc
       .from("listings")
@@ -1365,7 +1372,8 @@ export async function attestSpouseJoinderAction(input: { listingId: string; reas
   const ctx = await resolveCallerContext()
   if ("error" in ctx) return { success: false, error: ctx.error }
   const { SPOUSE_JOINDER_REASONS } = await import("@/lib/compliance/signature-completeness")
-  if (!(input.reason in SPOUSE_JOINDER_REASONS)) return { success: false, error: "Choose why the spouse does not need to sign." }
+  const unmarried = input.reason === "unmarried"
+  if (!unmarried && !(input.reason in SPOUSE_JOINDER_REASONS)) return { success: false, error: "Choose why the spouse does not need to sign." }
   const { createServiceClient } = await import("@/lib/supabase/service")
   const svc = createServiceClient()
   const { data: listing, error } = await svc.from("listings").select("id, brokerage_id, agent_id, metadata").eq("id", input.listingId).maybeSingle()
@@ -1381,7 +1389,7 @@ export async function attestSpouseJoinderAction(input: { listingId: string; reas
   return ledgerSessionAction<{ success: boolean; error?: string }>(
     { brokerageId: ctx.brokerageId, action: "listing.spouse_joinder.attest", actor: { type: "user", userId: ctx.userId }, reasonCode: "HUMAN_REQUESTED", subject: { type: "listing", id: input.listingId }, riskClass: "LEGAL", detail: { reason: input.reason, kind: "agent_attestation" } },
     async () => {
-      const { data: saved, error: saveError } = await svc.from("listings").update({ metadata: { ...((listing.metadata as Record<string, unknown> | null) ?? {}), spouse_joinder: { not_required: true, reason: input.reason, attested_by: ctx.userId, at: new Date().toISOString(), kind: "agent_attestation" } } }).eq("id", input.listingId).eq("brokerage_id", ctx.brokerageId).select("id")
+      const { data: saved, error: saveError } = await svc.from("listings").update({ metadata: { ...((listing.metadata as Record<string, unknown> | null) ?? {}), spouse_joinder: { ...(unmarried ? { marital: "unmarried" } : { marital: "married", not_required: true, reason: input.reason }), attested_by: ctx.userId, at: new Date().toISOString(), kind: "agent_attestation" } } }).eq("id", input.listingId).eq("brokerage_id", ctx.brokerageId).select("id")
       if (saveError || (saved ?? []).length === 0) return { success: false, error: `Not saved: ${saveError?.message ?? "the listing was not updated"}` }
       return { success: true }
     },

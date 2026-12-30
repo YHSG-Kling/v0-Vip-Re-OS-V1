@@ -147,6 +147,8 @@ export type GateRequirement =
    * transaction from another row of its chain (one executed contract → ONE transaction).
    */
   | "governing_packet" | /** wave 156 (156B): the executed terms were COMPARED to the offer record and nothing holds. */ "terms_reviewed"
+  /** wave 160: a counter may not become a deal while a required party of either side has not signed it. */
+  | "required_signers"
   /** wave 160: another executed contract already stands on this listing; this one is a backup, not a second deal. */
   | "backup_position"
   /** The gate itself could not run — refuse, never pass. */
@@ -750,6 +752,14 @@ export async function assertTransactionCreationAllowed(
     u.unscanned
       ? `${u.label} (never scanned — nothing about it has been verified)`
       : `${u.label} (missing ${(which === "sig" ? u.missingSignatures : u.missingInitials).join(", ")})`
+
+  // EVERY REQUIRED PARTY ON A COUNTER (wave 160, pilot A): the sellers and buyers the records name, not one name per side.
+  if (params.offerId) {
+    const { counterSignerGap } = await import("@/lib/compliance/signature-completeness")
+    const owed = await counterSignerGap(supabase, { brokerageId: params.brokerageId, offerId: params.offerId })
+    if (!owed.ok) refusals.push({ requirement: "gate_could_not_run", message: `Transaction creation refused${door}: the required signers could not be read (${owed.reason}).` })
+    else if (owed.gap) refusals.push({ requirement: "required_signers", message: `Transaction creation refused${door}: ${owed.gap}.` })
+  }
 
   // ONE STANDING CONTRACT PER LISTING (wave 160, pilot A): a second executed offer waits as a backup.
   if (params.listingId) {

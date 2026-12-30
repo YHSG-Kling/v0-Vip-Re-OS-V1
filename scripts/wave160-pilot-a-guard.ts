@@ -29,7 +29,7 @@ const F = (G.__PA = { db: null as any, seat: null as string | null, ev: [] as st
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 const REPLACE: Record<string, string> = {
   "lib/supabase/service.ts": "export function createServiceClient(){ return globalThis.__PA.db }",
-  "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__PA.db }",
+  "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__PA.db }; export const createServerClient = createClient",
   "lib/kernel/action-ledger.ts": "export async function withActionLedger(_c, run){ return run() }; export async function ledgerToolCall(_c, run){ return run() }; export async function ledgerSessionAction(_c, run){ globalThis.__PA.ev.push('ledger:'+_c.action); return run() }; export const governanceRecord = () => ({})",
   // The provider choice is where a packet leaves the building: counted, and refused here (no provider is reached).
   "lib/integrations/resolve-esign-provider.ts": "export async function resolveESignChoice(){ globalThis.__PA.esignAsked = (globalThis.__PA.esignAsked||0)+1; return { ok: false, error: 'no provider in this guard' } }; export async function resolveESignProviderForActor(){ return globalThis.__PA.provider }",
@@ -99,6 +99,8 @@ async function packetWorld() {
   F.db.tables.users.forEach((x: Row) => Object.assign(x, { status: "active", deleted_at: null, platform_role: null, location_id: null }))
   F.db.tables.agents.forEach((x: Row) => Object.assign(x, { is_active: true }))
   Object.assign(F.db.tables.listings[0], { address: "14 Cedar Run", city: "Port Wren", state: "FL", zip: "34201", list_price: 415000, legal_description: "Lot 7, Block 2, Cedar Run Sample Subdivision" })
+  // FIXTURE MOVED (wave 160): a seller's marital status is recorded, as the joinder rule now asks in FL; 7c and 8 set their own
+  Object.assign(F.db.tables.contacts.find((c: Row) => c.id === SELLER) ?? {}, { marital_status: "single" })
   F.seat = AU
   return files
 }
@@ -499,6 +501,69 @@ async function section7() {
   })
 }
 
+async function section8() {
+  const seller = () => F.db.tables.contacts.find((c: Row) => c.id === SELLER)!
+  const world8 = async (marital = "single", metadata: Row = { seller_parties: [{ name: "Rosalind Ferry", role: "seller" }, { name: "Lee Ferry", role: "co_seller" }] }) => {
+    await chainWorld()
+    for (const o of F.db.tables.offers) o.listing_id = L
+    Object.assign(seller(), { first_name: "Rosalind", last_name: "Ferry", marital_status: marital })
+    F.db.tables.listings[0].metadata = metadata
+  }
+  const record = async (names: string[]) => {
+    const { recordSellerSignedCounter } = await load("app/actions/buyer-offer/record-seller-signed-counter.ts")
+    F.seat = AU
+    const before = F.db.tables.offers.length
+    const r = await quiet<any>(() => recordSellerSignedCounter({ parentOfferId: C2, raiserUserId: AU, source: "external", terms: { counterPrice: 403000 }, sellerSignedDocumentUrl: "brokerage/x.pdf", sellerSignerNames: names }))
+    return { r, made: F.db.tables.offers.length - before }
+  }
+  await sec("8a every seller and co-seller signs a counter", async () => {
+    await world8()
+    const short = await record(["Rosalind Ferry"])
+    check("a seller counter without the co-seller is refused, the co-seller named, nothing recorded", short.r.success === false && /missing the signature of Lee Ferry/.test(short.r.error) && short.made === 0, short.r)
+    await world8()
+    const all = await record(["Ferry, Rosalind", "Lee Ferry"])
+    check("[control] with every seller it is recorded", all.r.success === true && all.made === 1, all.r)
+    await world8("married")
+    const wed = await record(["Rosalind Ferry", "Lee Ferry"])
+    check("a married seller's counter without the spouse is refused", wed.r.success === false && /spouse of Rosalind Ferry/.test(wed.r.error) && wed.made === 0, wed.r)
+  })
+  await sec("8b the counter becomes a deal only with every party", async () => {
+    await world8()
+    const head = () => F.db.tables.offers.find((o: Row) => o.id === C2)!
+    const owed = async () => (await gate(C2)).refusals.filter((x: any) => x.requirement === "required_signers").map((x: any) => x.message).join(" ")
+    check("the gate refuses while the co-seller has not signed the final counter", /seller signature missing from Lee Ferry/.test(await owed()), await owed())
+    head().metadata = { seller_counter_signer: { names: ["Rosalind Ferry", "Lee Ferry"] } }
+    check("[control] both sellers on record: no signer refusal", (await owed()) === "", await owed())
+    const buyer = F.db.tables.contacts.find((c: Row) => c.id === BUYER)!
+    Object.assign(buyer, { first_name: "Aisha", last_name: "Morgan" })
+    F.db.tables.offers.find((o: Row) => o.id === O)!.metadata = { buyer_parties: [`${buyer.first_name} ${buyer.last_name}`, "Sam Morgan"] }
+    check("a buyer counter without the co-buyer is refused by the gate, the co-buyer named", /buyer signature missing from Sam Morgan/.test(await owed()), await owed())
+    head().metadata.buyer_parties = [`${buyer.first_name} ${buyer.last_name}`, "Sam Morgan"]
+    check("[control] the co-buyer signed: allowed past the signer rule", (await owed()) === "", await owed())
+    head().metadata = { seller_counter_signer: { names: ["Rosalind Ferry", "Lee Ferry"] } }
+    const { submitForSignature } = await load("app/actions/buyer-offer/submit-for-signature.ts")
+    F.seat = AU
+    const sent = await quiet<any>(() => submitForSignature({ offerId: C2, signers: [{ name: `${buyer.first_name} ${buyer.last_name}`, email: "b@example.com", role: "buyer" }] }))
+    check("a buyer counter sent without the co-buyer is refused before the provider", sent.success === false && /missing the buyer signer Sam Morgan/.test(sent.error), sent)
+  })
+  await sec("8c unknown marital status in a joinder state", async () => {
+    const { dispatchEsignPacket } = await load("lib/esign/dispatch-packet.ts")
+    const send = async (state: string, marital: string | null, metadata: Row = {}) => {
+      await packetWorld()
+      Object.assign(F.db.tables.listings[0], { state, metadata })
+      Object.assign(seller(), { email: "rosalind@example.com", marital_status: marital })
+      F.esignAsked = 0
+      const r = await quiet<any>(() => dispatchEsignPacket(F.db, { brokerageId: B, userId: AU, teamId: null, transactionType: "listing", listingId: L, propertyAddress: "14 Cedar Run", signers: [{ name: "Rosalind Ferry", email: "rosalind@example.com", role: "seller" }] as never, documents: [] }))
+      return { sent: F.esignAsked === 1, error: String(r.error ?? "") }
+    }
+    const unknown = await send("FL", null)
+    check("Florida, status unknown: held, asking to confirm it", !unknown.sent && /Confirm the seller's marital status: FL may require the spouse to sign/.test(unknown.error), unknown)
+    check("Florida, unmarried: sends", (await send("FL", "single")).sent)
+    check("Florida, the agent recorded the seller as unmarried: sends", (await send("FL", null, { spouse_joinder: { marital: "unmarried" } })).sent)
+    check("[control] outside the joinder states an unknown status imposes nothing", (await send("GA", null)).sent)
+  })
+}
+
 /** The element tree as markup (react-dom/server is refused under the react-server condition these actions need). */
 function markup(node: any): string {
   if (node === null || node === undefined || typeof node === "boolean") return ""
@@ -513,6 +578,7 @@ function markup(node: any): string {
 
 async function main() {
   await section7()
+  await section8()
 
   await sec("6  the signed deal's board: contingencies, next action by party, money, signature state (SIMULATED database, real render)", async () => {
     await packetWorld()

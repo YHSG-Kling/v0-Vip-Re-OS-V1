@@ -106,6 +106,14 @@ export async function recordSellerSignedCounter(
   // Resolve assigned agent for the brokerage scope + ownership
   const brokerageId = parentOffer.brokerage_id as string
 
+  // EVERY required seller, not one of them: each missing person is named and nothing is recorded.
+  const { partySigners, missingSigners } = await import("@/lib/compliance/signature-completeness")
+  const party = await partySigners(supabase, { brokerageId, offerId: parentOfferId, side: "seller" })
+  if (!party.ok) return { success: false, error: `Who has to sign for the seller could not be read (${party.reason}). Nothing was recorded.` }
+  const missing = missingSigners(party.required, signers)
+  if (missing.length) return { success: false, error: `This counter is still missing the signature of ${missing.join(", ")}. Nothing was recorded.` }
+  if (party.hold) return { success: false, error: `${party.hold} Nothing was recorded.` }
+
   // Delegate to the canonical kernel counter creator (creates the new offer
   // row, sets parent_offer_id, increments current_round, marks parent
   // status='countered', emits OFFER_OS_COUNTERED kernel event).

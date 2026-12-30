@@ -107,13 +107,132 @@ export const SPOUSAL_JOINDER_STATES: Record<string, string> = {
 }
 export const SPOUSE_JOINDER_REASONS = { separate_property: "The property is the seller's separate property", not_homestead: "The property is not the couple's homestead" } as const
 
-/** PURE. Why a married seller's paper cannot go out yet, or null. */
-export function spousalJoinderHold(input: { state: string | null; married: string[]; signers: Array<{ role: string; email: string; name: string }>; attestation: { not_required?: boolean; reason?: string | null } | null }): string | null {
-  if (input.married.length === 0) return null
+/** PURE. Is the recorded marital status married, unmarried, or neither (unknown)? */
+export function maritalStanding(value: unknown): "married" | "unmarried" | "unknown" {
+  const v = String(value ?? "").trim().toLowerCase()
+  if (/^(married|separated|legally separated)$/.test(v)) return "married"
+  return /^(single|unmarried|divorced|widowed|partner|domestic[_ ]partner)$/.test(v) ? "unmarried" : "unknown"
+}
+
+/** `listings.metadata.spouse_joinder`: the agent's record of the seller's statement, never the seller's signature. */
+export interface SpouseJoinderStatement { marital?: "married" | "unmarried"; not_required?: boolean; reason?: string | null }
+
+/** PURE. Why a seller's paper cannot go out yet over a spouse, or null. `unknown` = sellers whose marital status nobody recorded. */
+export function spousalJoinderHold(input: { state: string | null; married: string[]; unknown?: string[]; signers: Array<{ role: string; email: string; name: string }>; attestation: SpouseJoinderStatement | null }): string | null {
   if (input.signers.some((s) => s.role === "spouse" && s.email.trim() && s.name.trim())) return null
-  const law = SPOUSAL_JOINDER_STATES[String(input.state ?? "").trim().toUpperCase()]
+  const state = String(input.state ?? "").trim().toUpperCase()
+  const law = SPOUSAL_JOINDER_STATES[state]
   const a = input.attestation
-  if (a?.not_required === true && (!law || (a.reason ?? "") in SPOUSE_JOINDER_REASONS)) return null
+  const exempt = a?.not_required === true && (!law || (a.reason ?? "") in SPOUSE_JOINDER_REASONS)
+  if (input.married.length === 0) {
+    if (law && (input.unknown ?? []).length > 0 && !exempt && a?.marital !== "unmarried") return `Confirm the seller's marital status: ${state} may require the spouse to sign. Record the seller as unmarried, or add the spouse as a signer, or record why the spouse does not need to sign.`
+    return null
+  }
+  if (exempt) return null
   return `The spouse of ${input.married.join(" and ")} has not been added to sign${law ? ` (${law})` : ""}. Add the spouse as a signer with the role Spouse, or record the seller's statement that the spouse does not need to sign.`
 }
 
+const nameKey = (n: string) => { const t = n.toLowerCase().replace(/[^a-z\s'-]/g, " ").trim().split(/\s+/); return `${t[0]} ${t[t.length - 1]}` }
+
+/** PURE: "Aisha Morgan", "Morgan, Aisha", "Aisha and Sam Morgan" and "A B; C D" as people. A single given name before "and"
+ *  shares the surname after it. */
+export function peopleNamed(value: string): string[] {
+  return value.split(";").flatMap((part) => {
+    const plain = part.replace(/,?\s+(jr|sr|ii|iii|iv)\.?(?=\s*($|,|&|\band\b))/gi, "")
+    const inverted = plain.match(/^\s*([^,\s]+)\s*,\s*([^,]+?)\s*$/)
+    if (inverted) return inverted[2].split(/\s+(?:and|&)\s+/i).map((given) => `${given.trim()} ${inverted[1]}`)
+    const people = plain.split(/\s+(?:and|&)\s+|,/i).map((n) => n.trim()).filter(Boolean)
+    const surname = people.length > 1 ? people[people.length - 1].split(/\s+/).slice(1).join(" ") : ""
+    return people.map((n) => (surname && !/\s/.test(n) ? `${n} ${surname}` : n))
+  })
+}
+
+/** PURE: who in `required` is not among `present`, each named once. Matched on first and last name. */
+export function missingSigners(required: string[], present: string[]): string[] {
+  const have = new Set(present.flatMap(peopleNamed).map(nameKey))
+  return required.flatMap(peopleNamed).filter((n) => !have.has(nameKey(n))).filter((n, i, all) => all.findIndex((x) => nameKey(x) === nameKey(n)) === i)
+}
+
+export interface PartySigners {
+  /** Every person of that side who has to sign. */
+  required: string[]
+  /** Those of them (and others of the side) whose signature on THIS offer is on record. */
+  signed: string[]
+  /** A spouse rule that no name can satisfy yet (unnamed spouse, unconfirmed marital status). */
+  hold: string | null
+  isCounter: boolean
+}
+
+/**
+ * THE REQUIRED SIGNERS OF ONE SIDE (wave 160, pilot A), read from the records that already name the parties: the listing's seller
+ * contact and the sellers sent its agreement (`listings.metadata.seller_parties`), the buyers sent the offer
+ * (`offers.metadata.buyer_parties`), and every signature block the readings of the chain's paper name. A refused read is returned.
+ * BLIND SPOT: a party no record names (an outside listing whose paper names no seller) cannot be required.
+ */
+export async function partySigners(db: any, input: { brokerageId: string; offerId: string; side: "seller" | "buyer" }): Promise<({ ok: true } & PartySigners) | { ok: false; reason: string }> {
+  const chain: any[] = []
+  for (let id: string | null = input.offerId; id && chain.length < 12;) {
+    const read: { data: any; error: any } = await db.from("offers").select("id, parent_offer_id, listing_id, contact_id, metadata, buyer_signed_at, seller_signed_at, seller_response_type").eq("id", id).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (read.error || !read.data) return { ok: false, reason: read.error?.message ?? "offer not found" }
+    chain.push(read.data)
+    id = read.data.parent_offer_id ?? null
+  }
+  const head = chain[0]
+  const root = chain[chain.length - 1]
+  const listingId = chain.find((o) => o.listing_id)?.listing_id ?? null
+  const seller = input.side === "seller"
+  const ofSide = (role: unknown) => (seller ? /^(co[_ -]?)?seller$/i : /^(co[_ -]?)?buyer$/i).test(String(role ?? "").trim())
+  const listingRead = listingId && seller ? await db.from("listings").select("state, seller_contact_id, metadata").eq("id", listingId).eq("brokerage_id", input.brokerageId).maybeSingle() : { data: null, error: null }
+  if (listingRead.error) return { ok: false, reason: listingRead.error.message }
+  const listing = listingRead.data as { state?: string | null; seller_contact_id?: string | null; metadata?: { seller_parties?: Array<{ name: string; role: string }>; spouse_joinder?: SpouseJoinderStatement } } | null
+  const contactId = seller ? listing?.seller_contact_id : root.contact_id
+  const contactRead = contactId ? await db.from("contacts").select("first_name, last_name, marital_status").eq("id", contactId).eq("brokerage_id", input.brokerageId).maybeSingle() : { data: null, error: null }
+  if (contactRead.error) return { ok: false, reason: contactRead.error.message }
+  const contact = contactRead.data as { first_name?: string | null; last_name?: string | null; marital_status?: string | null } | null
+  const primary = `${contact?.first_name ?? ""} ${contact?.last_name ?? ""}`.trim()
+
+  const papers: Array<{ offerId: string | null; signature_completeness: any }> = []
+  for (const o of chain) {
+    const docs = await db.from("documents").select("signature_completeness").eq("brokerage_id", input.brokerageId).filter("metadata->>linked_offer_id", "eq", o.id)
+    if (docs.error) return { ok: false, reason: docs.error.message }
+    papers.push(...(docs.data ?? []).map((d: any) => ({ offerId: o.id, signature_completeness: d.signature_completeness })))
+  }
+  if (listingId && seller) {
+    const agreements = await db.from("documents").select("signature_completeness").eq("brokerage_id", input.brokerageId).eq("listing_id", listingId).eq("document_type", "listing_agreement")
+    if (agreements.error) return { ok: false, reason: agreements.error.message }
+    papers.push(...(agreements.data ?? []).map((d: any) => ({ offerId: null, signature_completeness: d.signature_completeness })))
+  }
+  const blocks = papers.flatMap((p) => ((p.signature_completeness as SignatureCompleteness | null)?.signatures ?? []).filter((b) => ofSide(b.signer_role) && String(b.signer_name ?? "").trim()).map((b) => ({ offerId: p.offerId, name: String(b.signer_name), signed: b.signed === true })))
+  const recorded = seller ? listing?.metadata?.seller_parties ?? [] : chain.flatMap((o) => ((o.metadata?.buyer_parties ?? []) as string[]).map((name) => ({ name, role: "buyer" })))
+  const required = missingSigners([primary, ...recorded.map((r) => r.name), ...blocks.map((b) => b.name)].filter(Boolean), [])
+
+  // THIS offer's signatures: what its paper shows signed, who was recorded or sent for it, and the side's own stamp for the
+  // primary contact (buyer_signed_at / seller_signed_at or the seller's response).
+  const stamped = seller ? !!(head.seller_signed_at || head.seller_response_type) : !!head.buyer_signed_at
+  const signed = [
+    ...blocks.filter((b) => b.offerId === head.id && b.signed).map((b) => b.name),
+    ...(seller ? (head.metadata?.seller_counter_signer?.names ?? []) : head.buyer_signed_at ? (head.metadata?.buyer_parties ?? []) : []),
+    ...(stamped && primary ? [primary] : []),
+  ] as string[]
+
+  const spouseRecorded = recorded.some((r) => r.role === "spouse")
+  const standing = maritalStanding(contact?.marital_status)
+  const hold = seller && listing
+    ? spousalJoinderHold({ state: listing.state ?? null, married: standing === "married" ? [primary] : [], unknown: standing === "unknown" && contact ? [primary] : [], signers: spouseRecorded ? [{ role: "spouse", email: "on-record", name: "spouse" }] : [], attestation: listing.metadata?.spouse_joinder ?? null })
+    : null
+  return { ok: true, required, signed, hold, isCounter: !!head.parent_offer_id }
+}
+
+/** A counter becomes a deal only with EVERY required party of BOTH sides. Null when nothing is owed (or the row is no counter). */
+export async function counterSignerGap(db: any, input: { brokerageId: string; offerId: string }): Promise<{ ok: true; gap: string | null } | { ok: false; reason: string }> {
+  const gaps: string[] = []
+  for (const side of ["seller", "buyer"] as const) {
+    const p = await partySigners(db, { ...input, side })
+    if (!p.ok) return p
+    if (!p.isCounter) return { ok: true, gap: null }
+    const missing = missingSigners(p.required, p.signed)
+    if (missing.length) gaps.push(`${side} signature missing from ${missing.join(", ")}`)
+    if (p.hold) gaps.push(p.hold.replace(/\.$/, ""))
+  }
+  return { ok: true, gap: gaps.length ? gaps.join("; ") : null }
+}

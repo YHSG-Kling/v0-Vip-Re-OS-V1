@@ -807,7 +807,7 @@ export function FormWizard({ mode: initialMode, contact, brokerageId, agentUserI
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          {error?.includes("The spouse of") && state.listingId && <SpouseJoinderAttest listingId={state.listingId} onDone={() => setError("Recorded as your statement of the seller's answer, not the seller's signature. Send again.")} />}
+          {(error?.includes("The spouse of") || error?.includes("marital status")) && state.listingId && <SpouseJoinderAttest listingId={state.listingId} onDone={() => setError("Recorded as your statement of the seller's answer, not the seller's signature. Send again.")} />}
           {/* NAR 2024: submitForSignature refuses until the buyer's commission disclosure is
               recorded, and a brand-new offer never has one — so the wizard's own send could
               never succeed. The existing disclosure dialog clears it in place; then Send again. */}
@@ -2779,9 +2779,10 @@ function SpouseJoinderAttest({ listingId, onDone }: { listingId: string; onDone:
   }
   return (
     <div className="mb-4 space-y-2 rounded-lg border p-3">
-      <label className="block text-sm font-medium" htmlFor="spouse-joinder-reason">The seller says the spouse does not need to sign because</label>
+      <label className="block text-sm font-medium" htmlFor="spouse-joinder-reason">What the seller told you about a spouse signing (or add the spouse as a signer)</label>
       <select id="spouse-joinder-reason" className="w-full rounded-md border bg-background p-2 text-sm" value={reason} onChange={(e) => setReason(e.target.value)}>
         <option value="">Choose a reason</option>
+        <option value="unmarried">The seller is not married</option>
         {Object.entries(SPOUSE_JOINDER_REASONS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
       <Button size="sm" variant="outline" disabled={!reason || busy} onClick={record}>I attest the seller told me this</Button>
