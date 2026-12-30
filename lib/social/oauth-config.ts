@@ -31,9 +31,8 @@ export interface SocialOAuthConfig {
   additionalParams?: Record<string, string>
 }
 
-/** The X scope that uploads photos and video. Set on review 2026-12-30; the docs page read that day
- *  (https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code) lists `media` and calls `media.write` its
- *  deprecated alias. VERIFY against the docs.x.com scopes table before live. */
+/** The OAuth 2.0 user scope the X media upload needs: https://docs.x.com/x-api/media/upload-media (read 2026-12-30). An account
+ *  without it can also be refused (403) only at post create. */
 export const X_MEDIA_SCOPE = "media.write"
 
 /** May this recorded grant upload media to X? Not recorded → unknown, so X is the check. Either spelling counts. */

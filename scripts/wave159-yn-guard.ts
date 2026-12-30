@@ -69,6 +69,10 @@ const REPLACE: Record<string, string> = {
   "lib/supabase/client.ts": `${WITH_AUTH} export function createClient(){ return withAuth() } export { createClient as createBrowserClient }`,
 }
 const OVERRIDE: Record<string, string> = {
+  // FIXTURE MOVED (wave 160, lane PUB): an episode reads 'published' only after its host confirms it, so YN-2b's approved run has
+  // a connected distributor and a host that confirms. CONTROL: the unapproved runs must not have asked the host.
+  "lib/connections/resolve-scoped.ts": `export async function resolveScopedConnection(){ return { apiKey: "k", accountId: "1", config: {} } }`,
+  "lib/podcast/transistor-client.ts": `export async function syndicateEpisode(){ ${S}.hits.push("podcast-host"); return { ok: true, episodeId: "ep-yn" } }`,
   "lib/kernel/action-ledger.ts": `export async function ledgerSessionAction(ctx, run){ ${S}.ledger.push({ via: "ledgerSessionAction", action: ctx && ctx.action, detail: ctx && ctx.detail, subject: ctx && ctx.subject }); return await run() } export async function withActionLedger(ctx, run){ ${S}.ledger.push({ via: "withActionLedger", action: ctx && ctx.action, detail: ctx && ctx.detail }); return await run() }`,
   "lib/kernel/compliance-ledger.ts": `export async function recordEgressComplianceDecision(){ ${S}.hits.push("recordEgressComplianceDecision"); return { recorded: true } }`,
   "lib/kernel/brand-compliance.ts": `export async function checkBrandCompliance(){ ${S}.hits.push("checkBrandCompliance"); return { passed: true, violations: [] } }`,
@@ -368,7 +372,7 @@ async function main(): Promise<void> {
       reset(); as(U.AGA1)
       const r: any = pub ? await quiet(() => pub(pid, ["transistor"])) : { success: false, error: absent("publishPodcastEpisode") }
       const row = rowOf("podcast_episodes", pid)
-      tries.push({ label, ok: r?.success === true, held: row?.status === "completed" && !row?.published_at && T("podcast_distribution_log").length === 0, why: errOf(r).slice(0, 100) })
+      tries.push({ label, ok: r?.success === true, held: row?.status === "completed" && !row?.published_at && T("podcast_distribution_log").length === 0 && !G.__YN.hits.includes("podcast-host"), why: errOf(r).slice(0, 100) })
     }
     reset(); as(U.AGA1)
     const okRun: any = pub ? await quiet(() => pub(P.PC_OK, ["transistor"])) : null

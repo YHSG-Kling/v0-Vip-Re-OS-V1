@@ -44,7 +44,7 @@ const STUBS: Record<string, string> = {
   "@/app/actions/cron-kernel": "export async function createCronRunContextAction(){ return { success: true, data: { context_id: 'sim' } } } export async function recordCronStartAction(){ return { success: true } } export async function recordCronSuccessAction(){ return { success: true } } export async function recordCronFailureAction(){ return { success: true } }",
   "@/lib/cron-auth": "export const verifyCronAuth = () => null",
   "@/lib/kernel/brand-compliance": "export async function checkBrandCompliance(){ return { passed: true, violations: [] } }",
-  "@/lib/social/assemble-disclosures": "export async function assembleSocialDisclosures(){ return { lines: [] } } export function appendDisclosures(c){ return c }",
+  "@/lib/social/assemble-disclosures": "export async function assembleSocialDisclosures(){ globalThis.__PUB.onDisclose && globalThis.__PUB.onDisclose(); return { lines: [] } } export function appendDisclosures(c){ return c }",
   "@/lib/security/secret-crypto": "export function decryptSecret(v){ return v } export function decryptSecretFields(o){ return o } export function encryptSecret(v){ return v }",
   "@/lib/video/youtube-publish": "export async function sweepYouTubeBackfill(){ return { queued: 0, tenants: 0, notes: [] } } export async function resolveYouTubePrivacy(){ return { ok: true, privacyStatus: 'private', detail: '' } } export async function recordYouTubePublishOnAsset(){ return { ok: true } }",
   "@/lib/agents/asset-manager-actions": "export async function runApprovedTopicMediaJobs(){ return { commissioned: 0, alreadyStaged: 0, held: [], errors: [] } }",
@@ -77,6 +77,7 @@ function happy(c: Call): Reply {
   const where = `${c.url ?? ""} ${c.path}`
   if (c.connector === "asset-download") return { ok: true, data: Buffer.from("bytes"), headers: { "content-type": FILE[String(c.url).split(".").pop()!] ?? "" } }
   if (c.connector === "meta") {
+    if (c.path.endsWith("content_publishing_limit")) return { ok: true, data: { data: [{ quota_usage: 0, config: { quota_total: 50 } }] } }
     if (c.method === "GET") return { ok: true, data: { status_code: "FINISHED", status: { video_status: "ready" } } }
     return { ok: true, data: { id: `m${G.__PUB.calls.length}` } }
   }
@@ -103,6 +104,10 @@ function happy(c: Call): Reply {
   return { ok: false, error: "unknown connector" }
 }
 
+// FIXTURE MOVED (wave 160 r3): Instagram's first request is now the daily-limit read, so a container is the first POST and a
+// processing poll is any other GET.
+const isPoll = (c: Call) => c.method === "GET" && !c.path.endsWith("content_publishing_limit")
+const made = (x: { calls: Call[] }) => x.calls.find((c) => c.method === "POST")?.body
 async function main() {
   console.log(`wave160-pub-guard — tree: ${ROOT}`)
   G.__PUB.db = memSupabase({ api_response_logs: [], marketing_assets: [], ai_video_projects: [] }, { uuidIds: true })
@@ -132,13 +137,13 @@ async function main() {
 
   section("2  Instagram: a video goes through the reel container, is polled, then published")
   let ig = await run("instagram", { mediaUrls: mp4 })
-  check("video: REELS container with video_url, status read, then media_publish", ig.r.success === true && ig.calls[0]?.body?.media_type === "REELS" && ig.calls[0]?.body?.video_url === mp4[0] && !ig.calls[0]?.body?.image_url && ig.calls.some((c) => c.method === "GET") && ig.to("media_publish").length === 1, ig.calls)
-  ig = await run("instagram", { mediaUrls: mp4 }, (c) => (c.method === "GET" ? { ok: true, data: { status_code: "ERROR" } } : undefined))
+  check("video: REELS container with video_url, status read, then media_publish", ig.r.success === true && made(ig)?.media_type === "REELS" && made(ig)?.video_url === mp4[0] && !made(ig)?.image_url && ig.calls.some(isPoll) && ig.to("media_publish").length === 1, ig.calls)
+  ig = await run("instagram", { mediaUrls: mp4 }, (c) => (isPoll(c) ? { ok: true, data: { status_code: "ERROR" } } : undefined))
   check("ADVERSE: processing ERROR — refused, never published", ig.r.success === false && ig.to("media_publish").length === 0 && /Nothing was posted/.test(ig.r.error), ig.r)
-  ig = await run("instagram", { mediaUrls: mp4 }, (c) => (c.method === "GET" ? { ok: true, data: { status_code: "IN_PROGRESS" } } : undefined))
+  ig = await run("instagram", { mediaUrls: mp4 }, (c) => (isPoll(c) ? { ok: true, data: { status_code: "IN_PROGRESS" } } : undefined))
   check("ADVERSE: still processing at the deadline — refused, not published, not 'unknown'", ig.r.success === false && !ig.r.outcomeUnknown && ig.to("media_publish").length === 0 && !/timed out/i.test(ig.r.error), ig.r)
   ig = await run("instagram", { mediaUrls: img(1) })
-  check("[control] one photo: image container then publish", ig.r.success === true && ig.calls[0]?.body?.image_url === img(1)[0] && ig.calls.length === 2, ig.calls)
+  check("[control] one photo: image container then publish", ig.r.success === true && made(ig)?.image_url === img(1)[0] && ig.calls.filter((c) => c.method === "POST").length === 2, ig.calls)
 
   section("3  Facebook: video to /videos, several photos as ONE post")
   let fb = await run("facebook", { mediaUrls: mp4 })
@@ -304,10 +309,13 @@ async function main() {
   check("X: a fifth photo is refused before anything is uploaded", x.r.success === false && x.calls.length === 0, { r: x.r, calls: x.calls.length })
   x = await run("twitter", { mediaUrls: img(4) })
   check("[control] X: four photos post", x.r.success === true && x.to("2/media/upload").length === 4, x.r)
-  ig = await run("instagram", { mediaUrls: img(11) })
-  check("Instagram: an eleventh item is refused before any container", ig.r.success === false && ig.calls.length === 0, { r: ig.r, calls: ig.calls.length })
-  ig = await run("instagram", { mediaUrls: img(10) })
-  check("[control] Instagram: a ten-item carousel posts", ig.r.success === true && ig.to("media_publish").length === 1, ig.r)
+  // STRICTER ASSERTION (wave 160 r3): the documented boundary from both sides, against the one constant that cites it (it pinned
+  // 10, a review figure). 21 refused is the control.
+  const { INSTAGRAM_CAROUSEL_MAX } = pub
+  ig = await run("instagram", { mediaUrls: img(INSTAGRAM_CAROUSEL_MAX) })
+  check("Instagram: a carousel at the documented maximum (20) posts", INSTAGRAM_CAROUSEL_MAX === 20 && ig.r.success === true && ig.to("media_publish").length === 1, ig.r)
+  ig = await run("instagram", { mediaUrls: img(21) })
+  check("[control] Instagram: the 21st item is refused before any call", ig.r.success === false && ig.calls.length === 0, { r: ig.r, calls: ig.calls.length })
   const lin = await run("linkedin", { mediaUrls: img(21) })
   check("LinkedIn: a twenty-first image is refused before any upload", lin.r.success === false && lin.calls.length === 0, lin.r)
 
@@ -322,17 +330,32 @@ async function main() {
   x = await run("twitter", { mediaUrls: img(1) }, at("2/media/upload", { ok: false, status: 403, error: "HTTP 403 forbidden" }))
   check("X refuses the upload as forbidden: the reason says reconnect", x.r.success === false && /reconnect X to post media/.test(x.r.error), x.r)
 
-  const typed = (type: string) => (c: Call): Reply | undefined => (c.connector === "asset-download" ? { ok: true, data: Buffer.from("v"), headers: { "content-type": type } } : undefined)
-  let fbx = await run("facebook", { mediaUrls: [`${CDN}/asset/9f2c`] }, typed("video/mp4"))
-  check("an extension-less video goes to the video endpoint, not /photos", fbx.r.success === true && fbx.to("acct/videos").length === 1 && fbx.to("acct/photos").length === 0, fbx.calls.map((c) => c.path || c.url))
-  fbx = await run("facebook", { mediaUrls: [`${CDN}/asset/9f2c`] }, typed("application/octet-stream"))
-  check("ADVERSE: a file of unknown kind is refused, never guessed", fbx.r.success === false && fbx.calls.filter((c) => c.connector === "meta").length === 0, fbx.r)
-  fbx = await run("facebook", { mediaUrls: [`${CDN}/asset/9f2c`] }, typed("image/jpeg"))
-  check("[control] an extension-less photo still goes to /photos", fbx.r.success === true && fbx.to("acct/photos").length === 1, fbx.r)
+  // FIXTURE MOVED (wave 160 r3): the kind comes from the media record, not from a fetch of the file.
+  const assets = (rows: Array<Record<string, unknown>>) => memSupabase({ api_response_logs: [], ai_video_projects: [], listing_media: [], marketing_assets: rows.map((r, i) => ({ id: `a${i}`, brokerage_id: "brk-k", approval_status: "approved", ...r })), agent_action_ledger: [] }, { uuidIds: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
+  const asTenant = async (db: MemClient, platform: string, mediaUrls: string[], extra: Record<string, unknown> = {}, over?: (c: Call) => Reply | undefined) => {
+    G.__PUB.db = db; G.__PUB.calls = []; G.__PUB.route = (c: Call) => over?.(c) ?? happy(c)
+    const r = await pub.publishToSocialPlatform(platform, { content: "News", mediaUrls, accessToken: "tok", accountId: "acct", poll: { intervalMs: 0, attempts: 3 }, ...extra }, { brokerageId: "brk-k", postId: "k1", cycle: `k1:${platform}:${mediaUrls[0]}` })
+    const calls = G.__PUB.calls as Call[]
+    return { r, calls, fetched: calls.filter((c) => c.connector === "asset-download").length, to: (f: string) => calls.filter((c) => c.path.includes(f)) }
+  }
+  const BARE = `${CDN}/asset/9f2c`
+  let k = await asTenant(assets([{ asset_url: BARE, asset_type: "video" }]), "facebook", [BARE])
+  check("R19: an extension-less video is known from its media record — /videos, and the file is never fetched", k.r.success === true && k.to("acct/videos").length === 1 && k.fetched === 0, { r: k.r, fetched: k.fetched })
+  k = await asTenant(assets([{ asset_url: BARE, asset_type: "image" }]), "facebook", [BARE])
+  check("[control] an extension-less record of a photo goes to /photos", k.r.success === true && k.to("acct/photos").length === 1, k.r)
+  k = await asTenant(assets([]), "facebook", [BARE])
+  check("R20: nothing knows what it is — held with the reason, no fetch, no provider call", k.r.success === false && k.r.held === true && /cannot be told/.test(k.r.error) && k.calls.length === 0, { r: k.r, calls: k.calls.length })
+  k = await asTenant(assets([]), "facebook", [BARE], { kinds: ["video"] })
+  check("a stored kind passed in is never overwritten", k.r.success === true && k.to("acct/videos").length === 1 && k.fetched === 0, k.r)
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://proj.example.test"
+  const ours = "https://proj.example.test/storage/v1/object/public/media/brk-k/9f2c"
+  const stored = Object.assign(assets([]), { storage: { from: () => ({ info: async () => ({ data: { contentType: "video/mp4" }, error: null }) }) } })
+  k = await asTenant(stored, "facebook", [ours])
+  check("our storage object's metadata answers next, read through the storage API", k.r.success === true && k.to("acct/videos").length === 1 && k.fetched === 0, k.r)
 
   section("11  r2: polling budget, unknown channels, one receipt, held rows")
   const t0 = Date.now()
-  ig = await run("instagram", { mediaUrls: mp4, poll: { intervalMs: 5, attempts: 2000 }, deadline: t0 + 60 }, (c) => (c.method === "GET" ? { ok: true, data: { status_code: "IN_PROGRESS" } } : undefined))
+  ig = await run("instagram", { mediaUrls: mp4, poll: { intervalMs: 5, attempts: 2000 }, deadline: t0 + 60 }, (c) => (isPoll(c) ? { ok: true, data: { status_code: "IN_PROGRESS" } } : undefined))
   check("polling stops at the run's deadline: not published, safe to try again", ig.r.success === false && ig.r.deferred === true && ig.to("media_publish").length === 0 && Date.now() - t0 < 5000, { r: ig.r, ms: Date.now() - t0 })
 
   const realNow = Date.now
@@ -340,7 +363,7 @@ async function main() {
   w.tables.social_media_accounts.push(acct("acct-ig", "instagram", ME) as never)
   let skew = 0
   Date.now = () => realNow() + skew
-  try { await tick(w, (c) => { if (c.connector === "meta" && c.method === "GET") { skew = 600_000; return { ok: true, data: { status_code: "IN_PROGRESS" } } } return undefined }) } finally { Date.now = realNow }
+  try { await tick(w, (c) => { if (c.connector === "meta" && isPoll(c)) { skew = 600_000; return { ok: true, data: { status_code: "IN_PROGRESS" } } } return undefined }) } finally { Date.now = realNow }
   check("the cron leaves a still-processing post scheduled for later, not failed and not stuck 'publishing'", rowOf(w).status === "scheduled" && Date.parse(rowOf(w).scheduled_for) > realNow(), { status: rowOf(w).status, at: rowOf(w).scheduled_for, msg: rowOf(w).error_message })
 
   const lost = () => { const wx = world([post("p-un", { platform: "all" })]); return wx }
@@ -389,6 +412,55 @@ async function main() {
   await publish(dw, at("feed", no))
   const retried = await publish(dw)
   check("[control] a plain refusal releases the claim and the retry publishes", retried.ok === true && sent("feed") === 2, retried)
+
+  section("13  r3: Instagram's daily limit, every fan-out channel, time budget, crop warning, Transistor")
+  const limit = (used: number) => (c: Call): Reply | undefined => (c.path.endsWith("content_publishing_limit") ? { ok: true, data: { data: [{ quota_usage: used, config: { quota_total: 50 } }] } } : undefined)
+  ig = await run("instagram", { mediaUrls: img(1) }, limit(50))
+  check("R10: at 50 published in 24 h the 51st is deferred with the reason, nothing built", ig.r.success === false && ig.r.deferred === true && ig.r.error === "Instagram's daily limit of 50 posts is reached; this goes out when it resets" && ig.calls.length === 1, ig.r)
+  ig = await run("instagram", { mediaUrls: img(1) }, limit(49))
+  check("[control] the 50th goes out, after the limit was read", ig.r.success === true && ig.calls[0].path.endsWith("content_publishing_limit") && ig.to("media_publish").length === 1, ig.calls.map((c) => c.path))
+  ig = await run("instagram", { mediaUrls: img(1) }, at("content_publishing_limit", no))
+  check("a limit that cannot be read sends nothing and says so", ig.r.success === false && ig.r.deferred === true && /could not be checked/.test(ig.r.error) && ig.to("media_publish").length === 0, ig.r)
+  w = world([post("p-ig51", { platform: "instagram", social_account_id: "acct-ig", media_urls: img(1) })])
+  w.tables.social_media_accounts.push(acct("acct-ig", "instagram", ME) as never)
+  await tick(w, limit(50))
+  check("R26: through the cron the 51st stays scheduled about an hour on, reason on the post, no attempt spent", sent("media_publish") === 0 && rowOf(w).status === "scheduled" && Date.parse(rowOf(w).scheduled_for) > Date.now() + 50 * 60_000 && /daily limit of 50/.test(rowOf(w).error_message) && w.tables.agent_action_ledger.length === 0, { status: rowOf(w).status, msg: rowOf(w).error_message })
+
+  w = world([post("p-fan", { platform: "all", media_urls: img(1) })])
+  w.tables.social_media_accounts.push(acct("acct-li", "linkedin", ME) as never, acct("acct-ig", "instagram", ME) as never)
+  let late = 0
+  Date.now = () => realNow() + late
+  try { await tick(w, (c) => { if (c.path === "2/tweets") { late = 400_000; return { ok: false, error: "The operation was aborted due to timeout" } } return undefined }) } finally { Date.now = realNow }
+  await coord.reconcileCoordinatedUnknownPublishes(w, { probe: async () => ({ kind: "found", providerRef: "tw-found" }) })
+  check("R29: channels never reached keep the row scheduled and are named — not 'published'", rowOf(w).status === "scheduled" && /Still to send: [^.]*linkedin/.test(rowOf(w).error_message) && /Still to send: [^.]*instagram/.test(rowOf(w).error_message), { status: rowOf(w).status, msg: rowOf(w).error_message })
+  for (const l of w.tables.agent_action_ledger) (l as any).attempts ??= 1
+  await tick(w)
+  check("[control] the next tick sends only those, and the row reads published", sent("2/tweets") === 0 && sent("/feed") === 0 && sent("media_publish") === 1 && rowOf(w).status === "published", { status: rowOf(w).status, msg: rowOf(w).error_message })
+
+  const slow = await run("linkedin", { mediaUrls: img(2), deadline: Date.now() + 10_000 })
+  check("too little time left: no download is started, the claim is handed back", slow.r.deferred === true && slow.calls.length === 0, { r: slow.r, calls: slow.calls.length })
+  w = world([post("p-late", { platform: "twitter", social_account_id: "acct-tw", media_urls: img(2) })])
+  late = 0
+  Date.now = () => realNow() + late
+  G.__PUB.onDisclose = () => { late = 200_000 }
+  try { await tick(w) } finally { Date.now = realNow; G.__PUB.onDisclose = undefined }
+  check("a post claimed late in the run goes back to 'scheduled' — nothing is left in 'publishing'", rowOf(w).status === "scheduled" && sent("2/media/upload") === 0 && w.tables.social_posts.every((p: any) => p.status !== "publishing"), { status: rowOf(w).status, msg: rowOf(w).error_message })
+
+  const five = [1, 2, 3, 4, 5].map((i) => `${CDN}/s${i}.jpg`)
+  const shaped = (odd: number[]) => assets(five.map((u, i) => ({ asset_url: u, asset_type: "image", metadata: { width: 1080, height: odd.includes(i + 1) ? 1920 : 1080 } })))
+  k = await asTenant(shaped([3, 5]), "instagram", five)
+  check("mixed shapes: it posts and says which slides Instagram will crop", k.r.success === true && k.r.warning === "Instagram will crop slides 3 and 5 to the first slide's shape", k.r)
+  k = await asTenant(shaped([]), "instagram", five)
+  check("[control] one shape: no warning", k.r.success === true && k.r.warning === undefined, k.r)
+  w = world([post("p-crop", { platform: "instagram", social_account_id: "acct-ig", media_urls: five })])
+  w.tables.social_media_accounts.push(acct("acct-ig", "instagram", ME) as never)
+  w.tables.marketing_assets.push(...(shaped([3]).tables.marketing_assets.map((a: any) => ({ ...a, brokerage_id: B })) as never[]))
+  w.tables.notifications ??= []
+  await tick(w)
+  check("through the cron the warning is on the post and the author is told", rowOf(w).status === "published" && /crop slide 3 /.test(rowOf(w).error_message) && w.tables.notifications.length === 1, { status: rowOf(w).status, msg: rowOf(w).error_message })
+
+  const r16 = await syn("e-nostatus", { ok: true, data: { data: { attributes: {} } } })
+  check("R16: a Transistor 200 that names no status is unknown, not published", r16.ok === false && r16.outcomeUnknown === true, r16)
 
   console.log(`\nwave160-pub-guard: ${passed} passed, ${failed} failed — SIMULATED (no provider, no network, no database)`)
   process.exit(failed ? 1 : 0)
