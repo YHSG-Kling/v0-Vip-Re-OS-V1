@@ -24,7 +24,8 @@ export function nextDrainRunAt(now: Date): Date {
 }
 
 /** The campaign card's line. No next time = only a person can move it. */
-export function addressWaitLine(wait: { next_retry_at: string | null }): string {
-  if (!wait.next_retry_at) return `${ADDRESS_WAIT_LABEL} — press Send to retry`
-  return `${ADDRESS_WAIT_LABEL} — next retry ${new Date(wait.next_retry_at).toLocaleString("en-US", { timeZone: "UTC", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" })}`
+export function addressWaitLine(wait: { next_retry_at: string | null; why?: string }): string {
+  if (wait.why) return wait.why
+  // No button says "Send" on a drain-held row: the action that exists is on the record (Verify address / a correction).
+  if (!wait.next_retry_at) return `${ADDRESS_WAIT_LABEL} — no more automatic tries; verify or correct the address on the record`
 }

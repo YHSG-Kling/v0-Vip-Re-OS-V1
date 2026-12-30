@@ -54,6 +54,7 @@ function from(table: string) {
 }
 G.__MAIL = { from, rpc: async () => ({ data: null, error: null }), auth: { getUser: async () => ({ data: { user: null }, error: null }) } }
 G.__SIM = { checks: 0, pieces: 0, verdict: null as Row | null, optOut: false }
+G.__METER = [] as number[]
 
 const real = (rel: string) => pathToFileURL(join(ROOT, rel)).href
 const data = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
@@ -68,7 +69,7 @@ const STUBS: Record<string, string> = {
   "@/lib/providers/content-safety": "export const contentSafetyBackstop = async () => ({ blocked: false })",
   "@/lib/billing/billing-access": "export const mayUseAndAfford = async () => ({ allowed: true }); export const mayUseFeature = async () => ({ allowed: true }); export const BILLING_NOTICE_SOURCES = new Set()",
   "@/lib/vendor-governance/usage-logger": "export const logVendorUsage = async () => {}",
-  "@/lib/vendor-governance/meter-vendor": "export const meterVendorSpend = async () => {}",
+  "@/lib/vendor-governance/meter-vendor": "export const meterVendorSpend = async (m) => { globalThis.__METER.push(m.cost) }",
   "@/lib/outcomes/reconciliation-ledger": "export const recordOutcomeClaim = async () => {}",
   "@/lib/direct-mail/render-letter": "export const renderLetterHtml = async () => ({ success: false, error: 'not rendered in this proof' })",
   "@/lib/direct-mail/render-postcard": "export const renderPostcardBothSides4x6 = async () => ({ success: false }); export const renderPostcardBothSides6x9 = async () => ({ success: false })",
@@ -221,17 +222,141 @@ async function main() {
 
   console.log("\nL. a held single send is re-tried, not lost (chosen: the recovery pass re-enters it)")
   const { recoverOutcomeUnknownSends } = await load("lib/outcomes/reconciliation-ledger.ts")
-  const single = () => quiet(() => dispatch.dispatchDirectMail({ brokerageId: "b1", contactId: "c1", recipientName: "Sim Person", mailingAddress: "1 River St", city: "Paducah", state: "KY", zip: "42001", templateId: "tmpl_note", pieceType: "letter", systemSource: "thank_you_note" })) as Promise<Row>
+  const single = () => quiet(() => dispatch.dispatchDirectMail({ brokerageId: "b1", contactId: "c1", recipientName: "Sim Person", mailingAddress: "1 River St", city: "Paducah", state: "KY", zip: "42001", templateId: "tmpl_note", pieceType: "letter", systemSource: "pre_listing_kit", metadata: { retry_precondition: { kind: "pre_listing_kit", bookingId: "ev1", contactId: "c1" } } })) as Promise<Row>
+  const booked = () => { tables.calendar_events = [{ id: "ev1", brokerage_id: "b1", status: "scheduled", metadata: {} }] }
   const pass = (minutes: number) => quiet(() => recoverOutcomeUnknownSends("b1", G.__MAIL, { now: new Date(Date.now() + minutes * 60_000) })) as Promise<Row>
-  await check("its status reads Waiting on address check with the next try time", async () => { seed(null); const r = await single(); return (r.deferred === true && /^Waiting on address check — .*around \d\d:\d\d UTC\.$/.test(r.error)) || r })
+  await check("its status reads Waiting on address check with the next try time", async () => { seed(null); booked(); const r = await single(); return (r.deferred === true && /^Waiting on address check — .*around \d\d:\d\d UTC\.$/.test(r.error)) || r })
   await check("not re-sent before it is due", async () => { G.__SIM.verdict = DELIVERABLE; const r = await pass(5); return (r.retried === 0 && G.__SIM.pieces === 0) || [r, counts()] })
   await check("due: re-sent with its own key, checked and mailed once", async () => { const r = await pass(31); await pass(120); return (r.retried === 1 && counts() === "2 checks, 1 pieces") || [r, counts()] })
   await check("still no verdict after the bound: handed to a person, not retried again", async () => {
-    seed(null); await single()
+    seed(null); booked(); await single()
     for (let i = 1; i <= 8; i++) await pass(i * 600)
     const asked = G.__SIM.checks
     await pass(6000)
-    return (asked > 1 && asked <= 5 && G.__SIM.checks === asked && G.__SIM.pieces === 0 && (tables.self_heal_events ?? []).some((e) => /Waiting on address check/.test(e.detail?.why ?? ""))) || [counts(), tables.self_heal_events]
+    return (asked > 1 && asked <= 5 && G.__SIM.checks === asked && G.__SIM.pieces === 0 && (tables.self_heal_events ?? []).some((e) => /Waiting on address check/.test(e.detail?.reason ?? ""))) || [counts(), tables.self_heal_events]
+  })
+
+  const heldReason = () => (tables.self_heal_events ?? []).filter((e) => e.domain === "data_flow" && e.outcome === "escalated" && String(e.subject).startsWith("mail_held:")).map((e) => e.detail.reason)
+  const changedMeanwhile = async (change: () => void, send: () => Promise<unknown>) => {
+    seed(null); booked(); await send(); change()
+    G.__SIM = { checks: 0, pieces: 0, verdict: DELIVERABLE, optOut: false }
+    await pass(31); await pass(600)
+    return heldReason()
+  }
+  await check("appointment cancelled between defer and retry: 0 mailed, 0 paid checks, one card saying why", async () => {
+    const why = await changedMeanwhile(() => { tables.calendar_events[0].status = "cancelled" }, single)
+    return (counts() === "0 checks, 0 pieces" && why.length === 1 && /appointment cancelled/.test(why[0])) || [counts(), why]
+  })
+  await check("CONTROL the same pass with the appointment standing mails once", async () => { await changedMeanwhile(() => {}, single); return counts() === "1 checks, 1 pieces" || counts() })
+  const bundleSend = async () => {
+    const { orchestratePresetSend } = await load("lib/direct-mail/orchestrate-preset-send.ts")
+    tables.campaign_bundles = [{ id: "bun1", brokerage_id: "b1", is_active: true }]
+    tables.direct_mail_presets = [{ id: "p1", brokerage_id: "b1", is_active: true, piece_type: "letter", name: "Sim", locked_letter_body: "Hello." }]
+    return quiet(() => orchestratePresetSend({ brokerageId: "b1", presetId: "p1", contactId: "c1", recipientName: "Sim Person", mailingAddress: "1 River St", city: "Paducah", state: "KY", zip: "42001", systemSource: "bundle:Sim", retryPrecondition: { kind: "campaign_bundle", bundleId: "bun1", presetId: "p1" } }))
+  }
+  await check("bundle turned off between defer and retry: 0 mailed, 0 paid checks, one card saying why", async () => {
+    const why = await changedMeanwhile(() => { tables.campaign_bundles[0].is_active = false }, bundleSend)
+    return (counts() === "0 checks, 0 pieces" && why.length === 1 && /bundle was turned off/.test(why[0])) || [counts(), why]
+  })
+  await check("CONTROL with the bundle still on it mails once", async () => { await changedMeanwhile(() => {}, bundleSend); return counts() === "1 checks, 1 pieces" || counts() })
+  await check("a send that persisted no precondition is never replayed: held for a person", async () => {
+    const why = await changedMeanwhile(() => {}, () => quiet(() => dispatch.dispatchDirectMail({ brokerageId: "b1", contactId: "c1", recipientName: "Sim Person", mailingAddress: "1 River St", city: "Paducah", state: "KY", zip: "42001", templateId: "tmpl_note", pieceType: "letter", systemSource: "thank_you_note" })) as Promise<Row>)
+    return (counts() === "0 checks, 0 pieces" && why.length === 1 && /not re-sent automatically/.test(why[0])) || [counts(), why]
+  })
+  await check("the bundle click and the pre-listing chain persist their preconditions", () => /clickedBundleId: args\.bundleId/.test(readFileSync(join(ROOT, "lib/direct-mail/orchestrate-bundle-send.ts"), "utf8")) && /retryPrecondition:  \{ kind: "pre_listing_kit"/.test(readFileSync(join(ROOT, "lib/workflow-orchestrator/chains/listing-appt-prep.ts"), "utf8")))
+
+  console.log("\nN. ten weekly runs past the bound")
+  const week = () => {
+    const back = (v: string) => new Date(Date.parse(v) - 7 * 86_400_000).toISOString()
+    for (const rows of Object.values(tables)) for (const r of rows) for (const k of ["created_at", "updated_at", "approved_at"]) if (r[k]) r[k] = back(r[k])
+  }
+  const tenWeeks = async (run: typeof runDirectMailCampaignDrain) => {
+    seed(null)
+    for (let i = 0; i < 10; i++) { await quiet(() => run(G.__MAIL, { brokerageId: "b1" })); week() }
+    return `${G.__SIM.checks} checks, ${(tables.self_heal_events ?? []).filter((e) => e.outcome === "escalated").length} escalations`
+  }
+  await check("exactly 5 paid checks and exactly one escalation", async () => { const r = await tenWeeks(runDirectMailCampaignDrain); return r === "5 checks, 1 escalations" || r })
+  await check("CONTROL the old 30-day window, re-stated, asks a 6th time", async () => {
+    const src = readFileSync(join(ROOT, "lib/direct-mail/campaign-drain.ts"), "utf8")
+    const bad = src.replace('.gte("created_at", row.approved_at ?? "1970-01-01T00:00:00Z")', () => '.gte("created_at", new Date(Date.now() - 30 * 86_400_000).toISOString())')
+    if (bad === src) throw new Error("mutation anchor not found")
+    const path = join(ROOT, "lib/direct-mail/__tzc_drain_mutant.ts")
+    writeFileSync(path, bad)
+    try { const r = await tenWeeks((await import(pathToFileURL(path).href)).runDirectMailCampaignDrain); return Number(r.split(" ")[0]) > 5 || r } finally { unlinkSync(path) }
+  })
+
+  console.log("\nQ. RULE MOVED BY THE OWNER (OI-W160-15, 2026-12-30): an address that will not check out is repaired, not waited on")
+  const BAD = { data: { verified: false, deliverability: "undeliverable", standardized: {} }, cost: 0.01 }
+  const VACANT = { data: { verified: true, deliverability: "deliverable", standardized: {}, raw: { deliverability_analysis: { dpv_vacant: "Y" } } }, cost: 0.01 }
+  const lookups = () => (tables.lead_enrichment_queue ?? []).filter((r) => r.trigger_type === "mail_address_undeliverable").length
+  const items = () => (tables.self_heal_events ?? []).filter((e) => e.outcome === "escalated").length
+  const tally = () => `${G.__SIM.checks} checks, ${lookups()} lookups, ${G.__SIM.pieces} pieces, ${items()} items`
+  const repullDone = async (street: string | null) => {
+    const { unverifyChangedMailing } = await load("lib/providers/mailing-cass-gate.ts")
+    const c = tables.contacts[0]
+    Object.assign(c, unverifyChangedMailing(c, { mailing_address: street ?? c.mailing_address, mailing_city: c.mailing_city, mailing_state: c.mailing_state, mailing_zip: c.mailing_zip, mailing_address_verified: false, mailing_address_source: "enrichment" }))
+    for (const q of tables.lead_enrichment_queue ?? []) q.status = "completed"
+  }
+  for (const [label, verdict] of [["undeliverable", BAD], ["vacant", VACANT]] as const) {
+    await check(`${label}, re-pull finds a new address: 2 checks, 1 lookup, mailed once`, async () => {
+      seed(verdict); await drain()
+      if (tally() !== "1 checks, 1 lookups, 0 pieces, 0 items" || cmp().status !== "planning") return [tally(), cmp().status]
+      await repullDone("9 New St"); G.__SIM.verdict = DELIVERABLE; await next()
+      return (tally() === "2 checks, 1 lookups, 1 pieces, 0 items" && cmp().status === "mailed") || [tally(), cmp().status]
+    })
+    await check(`${label}, re-pull returns the same address, ten weekly runs: 0 more checks, 1 item, not mailed`, async () => {
+      seed(verdict); await drain(); await repullDone(null)
+      for (let i = 0; i < 10; i++) { week(); await next() }
+      return (tally() === "1 checks, 1 lookups, 0 pieces, 1 items" && cmp().status === "planning") || [tally(), cmp().status, tables.self_heal_events]
+    })
+  }
+  await check("CONTROL a deliverable verdict with dpv_vacant N is not blocked", async () => {
+    seed({ data: { verified: true, deliverability: "deliverable", standardized: {}, raw: { deliverability_analysis: { dpv_vacant: "N" } } }, cost: 0.01 }); await drain()
+    return tally() === "1 checks, 0 lookups, 1 pieces, 0 items" || tally()
+  })
+  await check("a second undeliverable inside the window buys no second lookup", async () => {
+    seed(BAD); await drain(); await repullDone("9 New St"); await next()
+    for (let i = 0; i < 3; i++) await next()
+    return tally() === "2 checks, 1 lookups, 0 pieces, 1 items" || [tally(), tables.self_heal_events]
+  })
+  const refusal = async (p: Row, history: Row) => (await load("lib/enrichment/identifier-guard.ts")).enrichmentRepurchaseRefusal(history, p) as Row | null
+  const boughtYesterday = { kind: "read", live: false, bought: [{ id: "x" }], lastBoughtAt: Date.now() - 86_400_000, mailRepairAt: null }
+  await check("the guard admits the mail trigger with a verdict, re-buying inside the window", async () => (await refusal({ triggerType: "mail_address_undeliverable", lobRuledAddressHeld: true }, boughtYesterday)) === null)
+  await check("CONTROL without the trigger (any automatic refresh) the same re-buy is refused", async () => (await refusal({ triggerType: "consent_recovery", lobRuledAddressHeld: true }, boughtYesterday))?.reason === "already_enriched")
+  await check("no verdict on the address held, or an unreadable history, refuses", async () => (await refusal({ triggerType: "mail_address_undeliverable" }, boughtYesterday))?.reason === "error" && (await refusal({ triggerType: "mail_address_undeliverable", lobRuledAddressHeld: true }, { kind: "unreadable", error: "x" }))?.reason === "error")
+  await check("Lob's corrected address is printed and written back to the contact (unit kept)", async () => {
+    seed({ data: { verified: true, deliverability: "deliverable", standardized: { primary_line: "1 RIVER ST", secondary_line: "APT 2", city: "PADUCAH", state: "KY", zip_code: "42003" } }, cost: 0.01 }); await drain()
+    return (G.__SIM.to?.address_line1 === "1 RIVER ST APT 2" && G.__SIM.to?.address_zip === "42003" && tables.contacts[0].mailing_zip === "42003" && tally() === "1 checks, 0 lookups, 1 pieces, 0 items") || [G.__SIM.to, tables.contacts[0], tally()]
+  })
+  await check("the same for a LEAD: printed and written back", async () => {
+    seed({ data: { verified: true, deliverability: "deliverable", standardized: { primary_line: "7 OAK ST", city: "PADUCAH", state: "KY", zip_code: "42003" } }, cost: 0.01 }, { contact_id: null, lead_id: "l1" })
+    tables.leads = [{ id: "l1", brokerage_id: "b1", first_name: "Sim", last_name: "Lead", mailing_address: "7 Oak Street", mailing_city: "Paducah", mailing_state: "KY", mailing_zip: "42001", mailing_address_verified: true, mailing_address_source: "enrichment" }]
+    await drain()
+    return (G.__SIM.to?.address_line1 === "7 OAK ST" && tables.leads[0].mailing_zip === "42003" && tables.leads[0].mailing_address_source === "lob_cass") || [G.__SIM.to, tables.leads[0], tally()]
+  })
+  await check("a returned piece asks for the same one lookup", async () => {
+    seed(null)
+    const { applyReturnedMailHandling } = await load("lib/direct-mail/piece-type.ts")
+    await quiet(() => applyReturnedMailHandling(G.__MAIL, { brokerageId: "b1", recipient: { id: "r1", campaign_id: "m1", contact_id: "c1", address_line1: "1 River St", zip: "42001" } }))
+    return lookups() === 1 || [lookups(), tables.contacts[0]]
+  })
+  await check("an exhausted card links to the record's own actions, no Send wording", async () => {
+    seed(null); for (let i = 0; i < 6; i++) await drain()
+    const html = await card()
+    return (html.includes("/crm/contacts/c1") && html.includes("no more automatic tries") && !html.includes("press Send")) || html.replace(/<[^>]+>/g, " ").slice(0, 300)
+  })
+  await check("after the person verifies on the record, the next run mails with no further check", async () => {
+    seed(null); for (let i = 0; i < 6; i++) await drain()
+    Object.assign(tables.contacts[0], { mailing_address_verified: true, mailing_address_source: "lob_cass" })
+    const before = G.__SIM.checks; await next()
+    return (cmp().status === "mailed" && G.__SIM.checks === before) || [cmp().status, tally()]
+  })
+
+  console.log("\nP. every billed request is metered")
+  await check("a transient failure meters its request", async () => { G.__METER.length = 0; seed(null); await drain(); return (G.__SIM.checks === 1 && G.__METER.join() === "0.01") || [counts(), G.__METER] })
+  await check("CONTROL a verdict meters once too, and no request meters nothing", async () => {
+    G.__METER.length = 0; seed(DELIVERABLE); await drain(); await next()
+    return G.__METER.join() === "0.01" || G.__METER
   })
 
   console.log("\nM. the agent's message after the automatic re-send (the real approval path)")
