@@ -3938,3 +3938,17 @@ File: `supabase/migrations/m1601-a-portal-message-thread-is-read-only-by-its-con
 **Independent review (2026-12-28, read-only against live):** no blockers. Step 0 passes on live today; no function, view or policy names the table, so the new read cannot recurse; the contact arm binds on `contact_user_id = auth.uid()` and `contacts` row security can only narrow it; the ROLLBACK restores the BEFORE ACL exactly. One should-fix, FIXED in the same commit: the seller home's preview read the thread on the session client, and the app's own contact gate also admits a seat by email match or accepted invite (the layout writes the link in parallel with the page), so under the new rule that preview would have read an empty thread with no error — it now reads through `getPortalMessages`, the Messages page's gated reader. Header corrections taken: `is_self_contact`'s defect described as above, the UPDATE and DELETE census completed, `has_vendor_seat()` pinned in Step 0.
 
 **Left open (owner):** `is_self_contact(contact_id)` still ignores its argument and matches nothing today, so the INSERT policies of `client_portal_messages`, `client_documents`, `notifications`, `portal_access_logs` and the contact arm of `documents_tenant_select` admit no contact seat. Fixing it makes all five behave as written — including letting a client read every `documents` row attached to their contact, a table with no client-visibility column — so it needs its own owner decision and packet. Staff still read every thread of the brokerage (code narrows by work scope); `is_tenant_staff_seat()` counts a `support` seat as staff, a type `users_user_type_check` can store (0 live rows). **Pre-existing, not this packet:** the vendor portal's message insert (`app/actions/vendor-portal.ts`) names neither `contact_id` nor `agent_id`, both NOT NULL, so it always fails 23502 (engineering register).
+
+## Packet — m1604: an acceptance receipt names the signed-in person (Dec 30, wave 160 lane LP2)
+
+File: `supabase/migrations/m1604-an-acceptance-receipt-names-the-signed-in-person.sql`. Independent of every other packet.
+
+**Status: NOT APPLIED.** Written 2026-12-30; nothing was run against any database.
+
+**Who runs it:** the integrator through the Supabase MCP, or the owner in the SQL editor as postgres. One transaction.
+
+**The change:** one nullable column `platform_tos_acceptances.actor_user_id uuid REFERENCES public.users(id)` and its partial index. No row is rewritten. After applying, regenerate `scripts/schema-snapshot.ts` and `scripts/schema-fk-map.ts`.
+
+**Consequence:** a `users` row that a receipt names cannot be removed (receipts are final, m1408); account deletion anonymises it.
+
+**Code waiting on this packet:** none that needs a row. The only write (`app/actions/public/tos-acceptance.ts` appendReceipts) stores the same receipt without the column while it is absent (PGRST204 / 42703), driven by `test:wave160-lp2` check 4c.
