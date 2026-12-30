@@ -93,3 +93,27 @@ export function evaluateExecution(
 
   return { executed: missing.length === 0, missing }
 }
+
+/**
+ * SPOUSAL JOINDER (wave 160, pilot A). The national floor: a married seller's spouse signs, or the seller's statement that the
+ * spouse need not join is recorded by the agent (never the seller's own signature; labelled so). In the states below the law can
+ * require joinder, so the statement is accepted only with a reason. CITATIONS ARE BEING CONFIRMED by the legal lane.
+ */
+export const SPOUSAL_JOINDER_STATES: Record<string, string> = {
+  FL: "Fla. Const. art. X, §4(c) (homestead)",
+  TX: "Tex. Fam. Code §5.001 (homestead); community property",
+  AZ: "community property", CA: "community property", ID: "community property", LA: "community property",
+  NV: "community property", NM: "community property", WA: "community property", WI: "community (marital) property",
+}
+export const SPOUSE_JOINDER_REASONS = { separate_property: "The property is the seller's separate property", not_homestead: "The property is not the couple's homestead" } as const
+
+/** PURE. Why a married seller's paper cannot go out yet, or null. */
+export function spousalJoinderHold(input: { state: string | null; married: string[]; signers: Array<{ role: string; email: string; name: string }>; attestation: { not_required?: boolean; reason?: string | null } | null }): string | null {
+  if (input.married.length === 0) return null
+  if (input.signers.some((s) => s.role === "spouse" && s.email.trim() && s.name.trim())) return null
+  const law = SPOUSAL_JOINDER_STATES[String(input.state ?? "").trim().toUpperCase()]
+  const a = input.attestation
+  if (a?.not_required === true && (!law || (a.reason ?? "") in SPOUSE_JOINDER_REASONS)) return null
+  return `The spouse of ${input.married.join(" and ")} has not been added to sign${law ? ` (${law})` : ""}. Add the spouse as a signer with the role Spouse, or record the seller's statement that the spouse does not need to sign.`
+}
+

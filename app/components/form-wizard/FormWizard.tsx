@@ -68,6 +68,8 @@ import { getStateForms } from "@/lib/state-forms/registry"
 import { matchStatePackage } from "@/lib/forms/state-package-match"
 import { getCatalogEntry } from "@/lib/integrations/providers/catalog"
 import { submitForSignature } from "@/app/actions/buyer-offer/submit-for-signature"
+import { attestSpouseJoinderAction } from "@/app/actions/listings-kernel"
+import { SPOUSE_JOINDER_REASONS } from "@/lib/compliance/signature-completeness"
 import { prefillStorageFormAction } from "@/app/actions/buyer-offer/prefill-storage-form"
 import { buildEsignAnchorPlanAction } from "@/app/actions/buyer-offer/esign-anchor-plan"
 import { resolveOfferPropertyPrefillAction } from "@/app/actions/buyer-offer/prefill-offer"
@@ -145,7 +147,7 @@ interface Signer {
   name: string
   email: string
   phone?: string
-  role: "buyer" | "seller" | "agent" | "co_buyer" | "listing_agent"
+  role: "buyer" | "seller" | "agent" | "co_buyer" | "listing_agent" | "spouse"
 }
 
 interface WizardState {
@@ -805,6 +807,7 @@ export function FormWizard({ mode: initialMode, contact, brokerageId, agentUserI
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
+          {error?.includes("The spouse of") && state.listingId && <SpouseJoinderAttest listingId={state.listingId} onDone={() => setError("Recorded as your statement of the seller's answer, not the seller's signature. Send again.")} />}
           {/* NAR 2024: submitForSignature refuses until the buyer's commission disclosure is
               recorded, and a brand-new offer never has one — so the wizard's own send could
               never succeed. The existing disclosure dialog clears it in place; then Send again. */}
@@ -2084,8 +2087,8 @@ function Step3Fill({ state, mode, agentName, providerInfo, update }: {
 
 // ─── Step 4 — Verify Signers ─────────────────────────────────────────────────
 
-const SIGNER_ROLE_LABELS: Record<Signer["role"], string> = { buyer: "Buyer", seller: "Seller", agent: "Agent", co_buyer: "Co-Buyer", listing_agent: "Listing Agent" }
-const SIGNER_ROLES: Signer["role"][] = ["buyer", "co_buyer", "seller", "agent", "listing_agent"]
+const SIGNER_ROLE_LABELS: Record<Signer["role"], string> = { buyer: "Buyer", seller: "Seller", agent: "Agent", co_buyer: "Co-Buyer", listing_agent: "Listing Agent", spouse: "Spouse" }
+const SIGNER_ROLES: Signer["role"][] = ["buyer", "co_buyer", "seller", "spouse", "agent", "listing_agent"]
 
 type PickableContact = { id: string; first_name: string | null; last_name: string | null; email: string | null; phone?: string | null }
 
@@ -2761,3 +2764,29 @@ interface ProviderDirectoryPage {
   refusalHref?: string | null
   paging?: { verified: boolean; note: string; source: string | null } | null
 }
+
+/** The married seller's other answer (wave 160, pilot A): the agent records that the spouse need not sign, with a reason. */
+function SpouseJoinderAttest({ listingId, onDone }: { listingId: string; onDone: () => void }) {
+  const [reason, setReason] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
+  async function record() {
+    setBusy(true)
+    const r = await attestSpouseJoinderAction({ listingId, reason })
+    setBusy(false)
+    if (r.success) onDone()
+    else setFailed(r.error ?? "That was not recorded.")
+  }
+  return (
+    <div className="mb-4 space-y-2 rounded-lg border p-3">
+      <label className="block text-sm font-medium" htmlFor="spouse-joinder-reason">The seller says the spouse does not need to sign because</label>
+      <select id="spouse-joinder-reason" className="w-full rounded-md border bg-background p-2 text-sm" value={reason} onChange={(e) => setReason(e.target.value)}>
+        <option value="">Choose a reason</option>
+        {Object.entries(SPOUSE_JOINDER_REASONS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select>
+      <Button size="sm" variant="outline" disabled={!reason || busy} onClick={record}>I attest the seller told me this</Button>
+      {failed && <p className="text-xs text-destructive">{failed}</p>}
+    </div>
+  )
+}
+

@@ -88,6 +88,9 @@ export async function recordSellerSignedCounter(
   const caller = await requireStaffCaller()
   if (!caller.ok) return { success: false, error: caller.error }
   const raiserUserId = caller.userId
+  // WHO SIGNED IS PART OF THE COUNTER (wave 160, pilot A): every seller, co-seller and spouse who signed, or nothing is recorded.
+  const signers = (params.sellerSignerNames ?? []).map((n) => String(n).trim().slice(0, 120)).filter(Boolean).slice(0, 6)
+  if (signers.length === 0) return { success: false, error: "Name everyone who signed this counter for the seller (each seller, co-seller and spouse). Nothing was recorded." }
 
   const supabase = createServiceClient()
 
@@ -131,7 +134,6 @@ export async function recordSellerSignedCounter(
   // (finalizeMatchingOffer) never fires when the buyer signs, so a fully executed
   // counter never converts to a transaction. This is reported, never swallowed.
   const now = sellerSignedAt ?? new Date().toISOString()
-  const signers = (params.sellerSignerNames ?? []).map((n) => String(n).trim().slice(0, 120)).filter(Boolean).slice(0, 6)
   const { data: made, error: madeError } = await supabase.from("offers").select("metadata").eq("id", counterId).eq("brokerage_id", brokerageId).maybeSingle()
   if (madeError) console.error(`[record-seller-signed-counter] counter ${counterId} metadata not read, so the signer's name is not recorded on it: ${madeError.message}`)
   const { error: stampError } = await supabase
@@ -142,7 +144,7 @@ export async function recordSellerSignedCounter(
       // The counter is now waiting for the buyer's signature. We use
       // 'partially_signed' since the seller's side is done.
       esign_status:                "partially_signed",
-      ...(!madeError && signers.length ? { metadata: { ...((made as { metadata?: Record<string, unknown> } | null)?.metadata ?? {}), seller_counter_signer: { names: signers, signed_at: now, recorded_by: raiserUserId } } } : {}),
+      ...(!madeError ? { metadata: { ...((made as { metadata?: Record<string, unknown> } | null)?.metadata ?? {}), seller_counter_signer: { names: signers, signed_at: now, recorded_by: raiserUserId } } } : {}),
     })
     .eq("id", counterId)
 

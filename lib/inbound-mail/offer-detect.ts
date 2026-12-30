@@ -440,7 +440,7 @@ export const OUTBOUND_WATCH_ARMED_AT_KEY     = "outbound_watch_armed_at"
 export const COUNTERPARTY_REPLY_AT_KEY       = "counterparty_last_reply_at"
 
 /** The signer roles this lane understands. `listing_agent` is the counterparty. */
-export type OutboundSignerRole = "buyer" | "co_buyer" | "agent" | "listing_agent" | "seller"
+export type OutboundSignerRole = "buyer" | "co_buyer" | "agent" | "listing_agent" | "seller" | "spouse"
 
 export interface OutboundWatchPlan {
   /** true = we know who to watch for and the offer may be stamped. */
