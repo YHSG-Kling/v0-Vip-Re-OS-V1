@@ -418,12 +418,12 @@ async function alreadyProposed(supabase: Svc, brokerageId: string, calendarEvent
 // remind the agent, escalate to the supervisor 2 h before, and 1 h before (the last hourly tick) release the hold and tell the
 // homeowner honestly. The message goes through the AI ISA's send-or-hold door (no standing grant → held for a person). With AI
 // off or recommend-only nothing is released or sent: the people are told and the draft is filed for them.
-export const UNCONFIRMED_REMIND_AFTER_HOURS = 4
-export const UNCONFIRMED_ESCALATE_BEFORE_HOURS = 2
-export const UNCONFIRMED_GIVE_UP_BEFORE_MINUTES = 60
+const UNCONFIRMED_REMIND_AFTER_HOURS = 4
+const UNCONFIRMED_ESCALATE_BEFORE_HOURS = 2
+const UNCONFIRMED_GIVE_UP_BEFORE_MINUTES = 60
 const PENDING = "pending_agent_confirmation"
 
-export function unconfirmedStage(now: Date, startAt: string, createdAt: string | null): "wait" | "remind" | "escalate" | "expire" {
+function unconfirmedStage(now: Date, startAt: string, createdAt: string | null): "wait" | "remind" | "escalate" | "expire" {
   const left = Date.parse(startAt) - now.getTime()
   if (left <= UNCONFIRMED_GIVE_UP_BEFORE_MINUTES * 60_000) return "expire"
   if (left <= UNCONFIRMED_ESCALATE_BEFORE_HOURS * 3_600_000) return "escalate"
