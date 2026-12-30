@@ -262,7 +262,7 @@ async function main() {
     const w = lw({}, "solo_agent"); w.tables.platform_credentials = []; w.tables.notifications = []
     w.tables.brokerages[0].plan_tier = "solo_agent"; w.tables.users = [{ id: "ag-seat", brokerage_id: "brk1", user_type: "agent" }]
     // the launch door: a solo tenant's one user presses Launch with nothing connected
-    await quiet(() => M.launchCampaignAsApprover("brk1", "c1", "ag-seat", w))
+    await quiet(() => M.launchCampaignAsApprover?.("brk1", "c1", "ag-seat", w) ?? Promise.resolve(null))
     check("solo tenant typed agent: the connect task has a recipient", w.tables.notifications.some((r: Row) => r.user_id === "ag-seat"), w.tables.notifications)
   }
 
