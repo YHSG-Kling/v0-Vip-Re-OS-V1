@@ -218,16 +218,20 @@ export async function setTicketStatusAction(params: { ticketId: string; status: 
   const d = cur as { category?: string | null; brokerage_id?: string | null; submitted_by_user_id?: string | null } | null
   if (d?.category === "account_deletion" && d.brokerage_id && (params.status === "resolved" || params.status === "closed")) {
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    let telling: string | null = d.submitted_by_user_id ? "the request was not recorded in the ledger, so nobody was told" : null
     await ledgerSessionAction({ brokerageId: d.brokerage_id, action: "account.deletion.closed", actor: { type: "user", userId: auth.userId }, subject: { type: "support_ticket", id: params.ticketId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", detail: { status: params.status, reason: decision.reason } }, async () => {
       if (!d.submitted_by_user_id) return { ok: true }
-      const { error: nErr } = await svc.from("notifications").insert({
-        user_id: d.submitted_by_user_id, brokerage_id: d.brokerage_id, type: "account_deletion_outcome",
-        title: "Your account deletion request has been answered", body: decision.reason.slice(0, 900),
-        entity_type: "support_ticket", entity_id: params.ticketId, priority: "high", is_read: false,
-      })
-      if (nErr) console.error("[support-console] deletion outcome not delivered:", nErr.message)
-      return { ok: !nErr }
+      const { notifyTicketRequester } = await import("@/lib/support/ticket-triage")
+      const told = await notifyTicketRequester(svc, { brokerageId: d.brokerage_id!, userId: d.submitted_by_user_id, ticketId: params.ticketId, type: "account_deletion_outcome", title: "Your account deletion request has been answered", body: decision.reason.slice(0, 900) })
+      telling = told.error
+      if (told.error) console.error("[support-console] deletion outcome not delivered:", told.error)
+      return { ok: told.ok }
     })
+    // The status is saved; the person who asked has not been told, so this action does not report success.
+    if (telling) {
+      revalidatePath(`/dashboard/superadmin/support/${params.ticketId}`)
+      return { ok: false, error: `The ticket is ${params.status}, but the person who asked was NOT told (${telling}). Reopen it and close it again to retry, or write to them yourself.` }
+    }
   }
   revalidatePath(`/dashboard/superadmin/support/${params.ticketId}`)
   revalidatePath("/dashboard/superadmin/support")
