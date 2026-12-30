@@ -218,7 +218,7 @@ export async function runManagerDissent(
 
   const { data: proposals } = await supabase
     .from("agent_client_messages")
-    .select("id, agent_kind, channel, subject, body, rationale, recipient_contact_id, status")
+    .select("id, agent_kind, channel, subject, body, rationale, recipient_contact_id, status, entity_type, entity_id")
     .eq("brokerage_id", brokerageId).eq("status", "proposed")
     .limit(100)
 
@@ -285,7 +285,14 @@ export async function runManagerDissent(
     let stateAdvisories: string[] = []
     let stateGaps: string[] = []
     try {
-      const state = await evaluateStateProtectedClasses({ content: `${p.subject ?? ""} ${p.body}`, brokerageId })
+      // A message about a listing is held to that listing's state too.
+      let stateCode: string | null = null
+      if (p.entity_type === "listing" && p.entity_id) {
+        const { data: listing, error: listingErr } = await supabase.from("listings").select("state").eq("id", p.entity_id).eq("brokerage_id", brokerageId).maybeSingle()
+        if (listingErr) throw new Error(`the listing's state could not be read: ${listingErr.message}`)
+        stateCode = (listing as { state?: string | null } | null)?.state ?? null
+      }
+      const state = await evaluateStateProtectedClasses({ content: `${p.subject ?? ""} ${p.body}`, brokerageId, stateCode })
       stateAdvisories = state.violations.map((v) => formatStateFairHousingAdvisory(v))
       stateGaps = state.advisories
     } catch (e) {
