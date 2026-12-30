@@ -173,6 +173,15 @@ async function bytesFor(svc: SupabaseClient, docs: DispatchDoc[]): Promise<{ ok:
   return { ok: true, files }
 }
 
+/** PURE: the people a party field names ("A and B", "A & B", "A; B") with no signer of that first and last name. An entity
+ *  name is one party whose signatory this cannot know: it passes (blind spot). */
+function unsignedNamedPeople(value: string, signers: Array<{ name: string; email: string }>): string[] {
+  if (!value.trim() || /\b(llc|l\.l\.c|inc|corp|trust|estate|company|lp|llp)\b/i.test(value)) return []
+  const key = (n: string) => { const t = n.toLowerCase().replace(/[^a-z\s'-]/g, " ").trim().split(/\s+/); return `${t[0]} ${t[t.length - 1]}` }
+  const have = new Set(signers.filter((x) => x.email?.trim()).map((x) => key(x.name)))
+  return value.split(/\s+(?:and|&)\s+|;/i).map((n) => n.trim()).filter((n) => n && !have.has(key(n)))
+}
+
 /**
  * THE INCOMPLETE-FORM GATE (wave 141, lane 141C; owner: "the form stays incomplete until the data
  * exists"): before any envelope is cut, every library PDF in the packet is read and a blank
@@ -181,7 +190,7 @@ async function bytesFor(svc: SupabaseClient, docs: DispatchDoc[]): Promise<{ ok:
  * already-issued document) and non-PDF documents cannot be inspected and pass through — published
  * blind spot. A document that cannot be loaded refuses, never "assumed complete".
  */
-async function incompletePacketReason(svc: SupabaseClient, docs: DispatchDoc[]): Promise<string | null> {
+async function incompletePacketReason(svc: SupabaseClient, docs: DispatchDoc[], signers: DispatchPacketInput["signers"], ourParty: "Buyer" | "Seller"): Promise<string | null> {
   const inspected: Array<{ name: string; fields: Array<{ name: string; value: string }> }> = []
   for (const d of docs) {
     if (!d.storagePath || !docLocator(d).endsWith(".pdf")) continue
@@ -192,7 +201,11 @@ async function incompletePacketReason(svc: SupabaseClient, docs: DispatchDoc[]):
     // A field the form itself marks required and nobody filled is named, and the packet is not sent (wave 160, pilot A).
     const empty = await requiredEmptyFields(bytes)
     if (empty.length > 0) return `"${d.name}" is not complete. Fill ${empty.map((n) => `"${n}"`).join(", ")} before sending it for signature.`
-    inspected.push({ name: d.name, fields: await readPdfTextFields(bytes) })
+    const fields = await readPdfTextFields(bytes)
+    // THE RIGHT SIGNERS (wave 160, pilot A): every person the form names on our side is one of the signers.
+    const left = unsignedNamedPeople(fields.find((f) => f.name === `${ourParty} Name`)?.value ?? "", signers)
+    if (left.length > 0) return `"${d.name}" names ${left.join(" and ")} as ${ourParty.toLowerCase()}, who is not a signer. Add them with their email before sending it for signature.`
+    inspected.push({ name: d.name, fields })
   }
   const gate = legalDescriptionGate(inspected)
   return gate.complete ? null : gate.reason
@@ -223,7 +236,7 @@ export async function dispatchEsignPacket(svc: SupabaseClient, input: DispatchPa
   if (input.signers.length === 0) return { ok: false, error: "At least one signer with an email is required." }
 
   // INCOMPLETE packets never leave (wave 141) — refused BEFORE the choice, the envelope or the Drive copy.
-  const incomplete = await incompletePacketReason(svc, input.documents)
+  const incomplete = await incompletePacketReason(svc, input.documents, input.signers, input.transactionType === "listing" ? "Seller" : "Buyer")
   if (incomplete) return { ok: false, error: incomplete }
 
   const choice = await resolveESignChoice({ brokerageId: input.brokerageId, userId: input.userId, teamId: input.teamId })

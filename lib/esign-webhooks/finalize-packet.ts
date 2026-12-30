@@ -297,6 +297,7 @@ async function finalizeMatchingOffer(
   const isCounterFullyExecuted = !!matchedOffer.seller_signed_at
 
   if (isCounterFullyExecuted) {
+    if (await heldLateSignature(supabase, matchedOffer.id as string, provider, envelopeId)) return
     const { error: counterExecutedErr } = await supabase
       .from("offers")
       .update({
@@ -634,4 +635,30 @@ export async function finalizeLegacyEsignArtifacts(
     legacy_offers:   matchedOffer ? 1 : 0,
     legacy_listings: matchedAgreement ? 1 : 0,
   }
+}
+
+/**
+ * NO SIGNING AFTER THE DEADLINE (wave 160, pilot A). A completion that lands on an offer whose response deadline has passed
+ * makes no contract: nothing is stamped, one row and one flag ask a person to confirm when it was signed. Fails closed — a
+ * deadline that cannot be read holds too. BLIND SPOT: the time judged is the callback's arrival, not the signer's.
+ */
+export async function heldLateSignature(supabase: SupabaseClient, offerId: string, provider: string, envelopeId: string | null): Promise<boolean> {
+  const { data, error } = await supabase.from("offers").select("brokerage_id, agent_id, contact_id, response_deadline").eq("id", offerId).maybeSingle()
+  const offer = data as { brokerage_id: string; agent_id: string | null; contact_id: string | null; response_deadline: string | null } | null
+  const { responseDeadlinePassed } = await import("@/lib/esign/packet-states")
+  if (error || !offer) { console.error(`[finalize-packet] offer ${offerId}: the response deadline could not be read, so the signature is not recorded: ${error?.message ?? "offer not found"}`); return true }
+  if (!responseDeadlinePassed(offer.response_deadline)) return false
+  const type = "offer.signature.after_deadline"
+  const { data: seen, error: seenError } = await supabase.from("activities").select("id").eq("brokerage_id", offer.brokerage_id).eq("entity_type", "offer").eq("entity_id", offerId).eq("activity_type", type).limit(1).maybeSingle()
+  if (seen) return true
+  if (seenError) console.error(`[finalize-packet] offer ${offerId}: could not check for an earlier late-signature row: ${seenError.message}`)
+  const title = "Signed after the response deadline: no contract was formed"
+  const body = `The ${provider} envelope completed after this offer's response deadline. Confirm when it was signed; if it was late, send a new counter.`
+  const { error: rowError } = await supabase.from("activities").insert({ brokerage_id: offer.brokerage_id, entity_type: "offer", entity_id: offerId, activity_type: type, agent_id: offer.agent_id, contact_id: offer.contact_id, title, description: body, metadata: { offer_id: offerId, envelope_id: envelopeId, response_deadline: offer.response_deadline }, status: "open", priority: "high" })
+  if (rowError) console.error(`[finalize-packet] offer ${offerId}: the late-signature row was not written: ${rowError.message}`)
+  const { notifyComplianceFlag } = await import("@/lib/notifications/notify-helpers")
+  const { data: agent, error: agentError } = offer.agent_id ? await supabase.from("agents").select("user_id").eq("id", offer.agent_id).maybeSingle() : { data: null, error: null }
+  if (agentError) console.error(`[finalize-packet] offer ${offerId}: the agent could not be read: ${agentError.message}`)
+  await notifyComplianceFlag(supabase as any, { brokerageId: offer.brokerage_id, agentUserId: (agent as { user_id?: string } | null)?.user_id ?? null, transactionId: null, flag: { type, severity: "high", title, body, entityType: "offer", entityId: offerId, offerId } } as any)
+  return true
 }

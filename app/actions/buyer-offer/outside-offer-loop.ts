@@ -336,6 +336,7 @@ export async function confirmOutsideReply(params: {
       parentOfferId: headId, raiserUserId: caller.userId, source: "external",
       terms: { counterPrice: t.offer_price as number | undefined, closingDate: t.closing_date as string | undefined, contingencies: t.contingencies as string[] | undefined, possessionTerms: t.possession_terms as string | undefined, notes: params.note },
       sellerSignedDocumentUrl: doc.storage_url as string,
+      sellerSignerNames: ((doc.signature_completeness as { signatures?: Array<{ signer_role?: string; signer_name?: string | null; signed?: boolean }> } | null)?.signatures ?? []).filter((x) => x.signed === true && /seller/i.test(x.signer_role ?? "")).map((x) => x.signer_name ?? "").filter(Boolean),
     })
     if (!r.success || !r.counterOfferId) return { success: false, error: r.error ?? "The counter could not be recorded" }
     resultingOfferId = r.counterOfferId
