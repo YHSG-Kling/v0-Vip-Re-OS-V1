@@ -419,7 +419,7 @@ Return ONLY the spoken text.`) + fix
     // duration/fps, prefer the REAL alignment, fall back to the script text
     // (honest even-distribution). A caption failure never blocks the render.
     try {
-      const plan = buildCaptionPlan(voiceover.alignment ?? script, composition.durationInFrames, composition.fps, { maxWordsPerCue: 4 })
+      const plan = buildCaptionPlan(voiceover.alignment ?? script, composition.durationInFrames, composition.fps, { maxWordsPerCue: 6, phrases: true })
       if (plan.cues.length > 0) (inputProps as Record<string, unknown>).captionsCues = plan.cues
     } catch (e) {
       console.warn(`[render-newsletter-video] caption plan failed; rendering with the estimated captions:`, (e as Error).message)

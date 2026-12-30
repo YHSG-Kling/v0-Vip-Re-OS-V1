@@ -116,7 +116,7 @@ export interface MlsStripRule {
  *  its rule. The proof asserts this list and that each path is actually gone. */
 export const MLS_CUT_STRIP: readonly MlsStripRule[] = [
   { element: "brand_logo", propPaths: ["brand.logoUrl", "logoUrl"], why: "a brokerage or agent logo overlay is branding", source: "IRMLS §1.19 f 'office or broker name'; Zillow Showcase: no logo overlay" },
-  { element: "agent_name", propPaths: ["brand.agentName", "agentName"], why: "the listing agent's name is contact information", source: "IRMLS §1.19 d/f 'names'" },
+  { element: "agent_name", propPaths: ["brand.agentName", "agentName", "brand.agentPhotoUrl", "agentPhotoUrl"], why: "the listing agent's name is contact information", source: "IRMLS §1.19 d/f 'names'" },
   { element: "agent_contact", propPaths: ["brand.agentPhone", "agentPhone", "brand.agentEmail", "agentEmail", "brand.website", "website", "brand.licenseLine", "licenseLine"], why: "phone, email, web address, license line", source: "IRMLS §1.19 d 'phone numbers, email addresses or website addresses'" },
   { element: "brokerage_name", propPaths: ["brand.brokerageName", "brokerageName"], why: "the office name is branding", source: "IRMLS §1.19 f 'office or broker name'" },
   { element: "tracked_qr", propPaths: ["qrCodeDataUrl", "qrCaption", "qrSlug", "qrDestinationType", "outro.qrCodeDataUrl", "outro.qrDestinationType", "outro.qrSlug"], why: "a tracked QR is a virtual-tour link and a lead-capture overlay", source: "IRMLS §1.19 d 'virtual tour links'; cloudpano 2026: 'QR codes, lead capture overlays'" },
