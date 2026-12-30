@@ -171,6 +171,8 @@ export async function proposeAdOptimizations(
 ): Promise<ProposeAdsResult> {
   const supabase = client ?? createServiceClient()
 
+  await settleAdLaunchRequests(supabase, brokerageId, undefined, now)
+
   const { data: campaigns } = await supabase
     .from("ad_campaigns")
     .select("id, campaign_name, daily_budget, status")
@@ -223,11 +225,15 @@ export async function proposeAdOptimizations(
       .in("status", ["proposed", "approved", "executing"])
       .maybeSingle()
     if (existing) continue
+    // one that expired unanswered is not filed again for another period (nothing repeats every sweep)
+    const { data: lapsed, error: lapsedErr } = await supabase.from("ad_manager_actions").select("action_input")
+      .eq("brokerage_id", brokerageId).eq("action_type", actionType).contains("action_input", { campaign_id: d.campaignId }).eq("status", "skipped").limit(50)
+    if (lapsedErr || (lapsed ?? []).some((r) => now.getTime() - Date.parse((r as { action_input?: { expired_at?: string } }).action_input?.expired_at ?? "") < AD_REQUEST_EXPIRY_DAYS * 86_400_000)) continue
     const input: Record<string, unknown> = { campaign_id: d.campaignId }
     if (d.verdict === "scale" && d.suggestedDailyBudget) input.new_daily_budget = d.suggestedDailyBudget
     const { error } = await supabase.from("ad_manager_actions").insert({
       brokerage_id: brokerageId, action_type: actionType, action_input: input,
-      rationale: d.reason, status: "proposed",
+      rationale: d.reason, status: "proposed", proposed_at: now.toISOString(),
     })
     if (!error) proposed++
   }
@@ -364,8 +370,14 @@ export async function executeAdManagerAction(actionId: string, approverUserId: s
     ;({ data: queued, error: queuedErr } = await readQueued())
   }
   if (queuedErr) return { status: "skipped", result: { reason: `the request could not be read: ${queuedErr.message}` } }
-  const addressed = (queued as { action_input?: { release_user_id?: string; waits_for?: string } | null } | null)?.action_input
+  const addressed = (queued as { action_input?: { release_user_id?: string; waits_for?: string; kind?: string; campaign_id?: string } | null } | null)?.action_input
   if (addressed?.release_user_id && addressed.release_user_id !== approverUserId) return { status: "skipped", result: { reason: addressed.waits_for === "your team lead" ? "this is paid from the team's ad account, so only that team's lead can release this spend" : "only the agent whose own ad account pays can release this spend" } }
+  if (addressed?.kind && q?.brokerage_id) {
+    const { data: c, error } = await svc.from("ad_campaigns").select("platform, agent_user_id, team_id, targeting_config").eq("id", addressed.campaign_id ?? "").eq("brokerage_id", q.brokerage_id).maybeSingle()
+    if (error || !c) return { status: "skipped", result: { reason: "the campaign could not be read" } }
+    const authority = await adSpendAuthority(svc, q.brokerage_id, approverUserId, c)
+    if (!authority.mayRelease) return { status: "skipped", result: { reason: authority.reason ?? `only ${authority.waitsFor} can approve this` } }
+  }
   const { data: claimed, error: actionClaimErr } = await svc.from("ad_manager_actions")
     .update({ status: "executing", approved_at: new Date().toISOString(), approved_by: approverUserId })
     .eq("id", actionId)
@@ -374,11 +386,11 @@ export async function executeAdManagerAction(actionId: string, approverUserId: s
     .single()
   if (actionClaimErr) console.error(`[ad-manager] action claim refused: ${actionClaimErr.message}`)
   if (!claimed) return { status: "skipped", result: { reason: "not in proposed/approved state" } }
-  const row = claimed as { brokerage_id: string; action_type: string; action_input: Record<string, unknown> }
+  const claim = claimed as { brokerage_id: string; action_type: string; action_input: Record<string, unknown> }
 
   let outcome: AdActionResult
   try {
-    outcome = await runAdHandler(row.action_type, row.brokerage_id, row.action_input, svc, approverUserId)
+    outcome = await runAdHandler(claim.action_type, claim.brokerage_id, claim.action_input, svc, approverUserId)
   } catch (e) {
     outcome = { status: "failed", result: { error: (e as Error).message } }
   }
@@ -504,21 +516,29 @@ async function soleReleaser(
 export async function settleAdLaunchRequests(
   svc: ReturnType<typeof createServiceClient>, brokerageId: string, campaignId?: string, now: Date = new Date(),
 ): Promise<void> {
-  let q = svc.from("ad_manager_actions").select("id, action_input, proposed_at, rationale").eq("brokerage_id", brokerageId).eq("action_type", "launch_ad_campaign").eq("status", "proposed")
+  let q = svc.from("ad_manager_actions").select("id, action_type, action_input, proposed_at").eq("brokerage_id", brokerageId).eq("status", "proposed")
   if (campaignId) q = q.contains("action_input", { campaign_id: campaignId })
   const { data, error } = await q.limit(200)
   if (error) { console.error("[ad-manager] open ad requests could not be read:", error.message); return }
-  for (const r of (data ?? []) as Array<{ id: string; action_input: Record<string, unknown> | null; proposed_at: string | null }>) {
+  for (const r of (data ?? []) as Array<{ id: string; action_type: string; action_input: Record<string, unknown> | null; proposed_at: string | null }>) {
     const input = r.action_input ?? {}
     const { data: c, error: cErr } = await svc.from("ad_campaigns").select("id, campaign_name, platform, agent_user_id, team_id, targeting_config").eq("id", String(input.campaign_id ?? "")).eq("brokerage_id", brokerageId).maybeSingle()
     if (cErr || !c) continue
-    if (r.proposed_at && now.getTime() - Date.parse(r.proposed_at) > AD_REQUEST_EXPIRY_DAYS * 86_400_000) {
+    const age = r.proposed_at ? now.getTime() - Date.parse(r.proposed_at) : 0
+    if (age > AD_REQUEST_EXPIRY_DAYS * 86_400_000) {
       const reason = `expired: nobody approved it in ${AD_REQUEST_EXPIRY_DAYS} days`
       const { error: upErr } = await svc.from("ad_manager_actions").update({ status: "skipped", result: { reason }, action_input: { ...input, expired_at: now.toISOString() } }).eq("id", r.id).eq("brokerage_id", brokerageId).eq("status", "proposed")
-      const asker = (input.requested_by as string | undefined) ?? c.agent_user_id
+      const asker = (input.requested_by as string | undefined) ?? (input.release_user_id as string | undefined) ?? c.agent_user_id
+      if (!upErr) await adLoopLedger(svc, brokerageId, "ads.proposal.expire", c.id, { type: r.action_type, kind: input.kind ?? null, action_id: r.id })
       if (!upErr && asker) await tellInApp(svc, brokerageId, [asker], c.id, "ad_spend_approval_reminder", "Your ad request expired", `"${c.campaign_name ?? "A campaign"}" was not approved in ${AD_REQUEST_EXPIRY_DAYS} days, so the request was closed. Nothing was spent. Open Ad campaigns to ask again.`)
       continue
     }
+    // unanswered for three days: the broker is told once (the next accountable seat)
+    if (age > AD_ESCALATE_AFTER_MS && !input.escalated_at) {
+      const { error: stampErr } = await svc.from("ad_manager_actions").update({ action_input: { ...input, escalated_at: now.toISOString() } }).eq("id", r.id).eq("brokerage_id", brokerageId).eq("status", "proposed")
+      if (!stampErr) { await escalateAd(svc, brokerageId, c.id, "An ad decision is still waiting", `"${c.campaign_name ?? "A campaign"}" has had a decision waiting for three days. It closes by itself after ${AD_REQUEST_EXPIRY_DAYS} days.`); input.escalated_at = now.toISOString() }
+    }
+    if (r.action_type !== "launch_ad_campaign") continue
     const to = await soleReleaser(svc, brokerageId, c)
     if (!to.ok || (to.userId ?? undefined) === input.release_user_id) continue
     // closed and filed again under the person who can release it now
@@ -742,6 +762,7 @@ async function runAdHandler(
       if (!approverUserId) return { status: "skipped", result: { reason: "launching an ad needs a person's approval" } }
       const authority = await adSpendAuthority(svc, brokerageId, approverUserId, campaign)
       if (!authority.mayRelease) return { status: "skipped", result: { reason: authority.reason ?? `only ${authority.waitsFor} can release this spend` } }
+      if (input.kind === "resume") return resumeAdCampaign(svc, brokerageId, campaignId, approverUserId, authority)
       // TRY AGAIN on a campaign that exists on the platform but was not switched on: due again, under this person.
       if (campaign.status === "paused" && isRetryableActivation(campaign.targeting_config)) {
         const { data: due, error: dueErr } = await svc.from("ad_campaigns")
@@ -964,4 +985,292 @@ export async function executeAutonomousBudgetShift(
     if (outcome.status !== "succeeded") return fail(`shift leg ${leg.id} ${outcome.status}: ${JSON.stringify(outcome.result).slice(0, 200)}`)
   }
   return { ok: true, shiftedDailyUsd: plan.shift, from: { id: from.id, before: Number(from.daily_budget ?? 0), after: plan.fromAfter }, to: { id: to.id, before: Number(to.daily_budget ?? 0), after: plan.toAfter } }
+}
+
+// ── AFTER LAUNCH: WATCH AND STOP (wave 160 ads r6b — owner 2026-12-30; AUTONOMY-LOOP-RULES 1-10) ──────────────────────────────
+// Tick: app/api/cron/ad-performance-sync (6-hourly). Stopping spend needs no person; anything that spends again is a proposal the
+// releaser presses. AI held (platform / tenant halt, or ads_manager 'approval_required') → it observes, proposes and tells.
+
+const AD_ESCALATE_AFTER_MS = 72 * 3_600_000
+const AD_TICK_MS = 6 * 3_600_000
+/** A campaign paused this many times is not offered Resume again. */
+const AD_MAX_AUTO_PAUSES = 3
+
+type AdSvc = ReturnType<typeof createServiceClient>
+type WatchRow = { id: string; platform: string; status: string; campaign_name: string | null; daily_budget: number | null; lifetime_budget?: number | null; start_date?: string | null; agent_user_id: string | null; team_id: string | null; targeting_config: Record<string, any> | null }
+export interface AdWatchDeps { checkUrl?: (url: string) => Promise<{ ok: true } | { ok: false; reason: string }> }
+
+async function adLoopLedger(svc: AdSvc, brokerageId: string, action: string, campaignId: string, detail: Record<string, unknown>, key?: string): Promise<void> {
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  await ledgerSessionAction<{ success: boolean }>({ brokerageId, action, actor: { type: "system" }, subject: { type: "ad_campaign", id: campaignId }, riskClass: "LOW_RISK_WRITE", reasonCode: "CAMPAIGN_STEP", systemSource: "ads_manager", detail, ...(key ? { idempotencyKey: key } : {}) }, async () => ({ success: true }), { client: svc as never })
+}
+
+async function escalateAd(svc: AdSvc, brokerageId: string, campaignId: string, title: string, body: string): Promise<void> {
+  const { resolveOrgRecipients } = await import("@/lib/kernel/org-recipients")
+  const to = await resolveOrgRecipients(svc as never, brokerageId, { roles: ["broker", "broker_owner", "broker_admin", "admin"], soloFallback: true })
+  if (to.length) await tellInApp(svc, brokerageId, to, campaignId, "ad_spend_approval_reminder", title, body)
+}
+
+/** Who pays and who releases: the one payer for their own or their team's account, else the brokerage's approvers. */
+async function adLoopPeople(svc: AdSvc, brokerageId: string, c: WatchRow): Promise<{ releaser: string | null; waitsFor: "the agent" | "your team lead" | null; userIds: string[] }> {
+  const to = await soleReleaser(svc, brokerageId, c)
+  if (to.ok && to.userId) return { releaser: to.userId, waitsFor: to.waitsFor, userIds: [to.userId] }
+  const { resolveOrgRecipients } = await import("@/lib/kernel/org-recipients")
+  return { releaser: null, waitsFor: null, userIds: await resolveOrgRecipients(svc as never, brokerageId, { roles: ["broker", "broker_owner", "broker_admin", "admin"], soloFallback: true }) }
+}
+
+/** Merge into the campaign's targeting_config as it is now. False = nothing was saved. */
+async function patchAdConfig(svc: AdSvc, brokerageId: string, campaignId: string, patch: (tc: Record<string, any>) => Record<string, unknown>): Promise<boolean> {
+  const { data, error } = await svc.from("ad_campaigns").select("targeting_config").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error || !data) return false
+  const tc = ((data as { targeting_config?: Record<string, any> | null }).targeting_config ?? {}) as Record<string, any>
+  const { data: saved, error: e } = await svc.from("ad_campaigns").update({ targeting_config: { ...tc, ...patch(tc) } }).eq("id", campaignId).eq("brokerage_id", brokerageId).select("id")
+  return !e && !!saved?.length
+}
+
+/** Tell once per campaign, per subject, per day. */
+async function tellOnceADay(svc: AdSvc, brokerageId: string, c: WatchRow, userIds: string[], subject: string, now: Date, title: string, body: string): Promise<void> {
+  const day = now.toISOString().slice(0, 10)
+  if (c.targeting_config?.watch?.told?.[subject] === day || !userIds.length) return
+  if (!(await patchAdConfig(svc, brokerageId, c.id, (tc) => ({ watch: { ...(tc.watch ?? {}), told: { ...(tc.watch?.told ?? {}), [subject]: day } } })))) return
+  await tellInApp(svc, brokerageId, userIds, c.id, "ad_spend_approval_reminder", title, body)
+}
+
+/** Only public http(s) hosts are fetched: a tenant types the address. */
+async function checkLandingUrl(url: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+  let at = url
+  for (let hop = 0; hop < 4; hop++) {
+    const u = new URL(at)
+    if (!/^https?:$/.test(u.protocol) || /^(localhost|127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[)|\.(local|internal)$/i.test(u.hostname)) return { ok: false, reason: "the page address is not a public web address" }
+    const res = await fetch(u, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(8000) })
+    if (res.status >= 300 && res.status < 400 && res.headers.get("location")) { at = new URL(res.headers.get("location") as string, u).toString(); continue }
+    return res.ok ? { ok: true } : { ok: false, reason: `the page answered ${res.status}` }
+  }
+  return { ok: false, reason: "the page redirects too many times" }
+}
+
+/** Is the ad's page up and its listing still on the market? 'unknown' = it could not be checked, which is never 'fine'. */
+async function adPageState(svc: AdSvc, brokerageId: string, c: WatchRow, deps: AdWatchDeps): Promise<{ state: "ok" | "unknown" | "dead"; why: string }> {
+  const listingId = c.targeting_config?.listing_id as string | undefined
+  if (listingId) {
+    const { data, error } = await svc.from("listings").select("status, deleted_at").eq("id", listingId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) return { state: "unknown", why: "the listing could not be read" }
+    const l = data as { status?: string; deleted_at?: string | null } | null
+    if (!l || l.deleted_at || !["coming_soon", "active"].includes(String(l.status))) return { state: "dead", why: `the listing is ${l?.deleted_at || !l ? "gone" : String(l.status).replace(/_/g, " ")}` }
+  }
+  const { data: cr, error: crErr } = await svc.from("ad_creative_variations").select("destination_url").eq("ad_campaign_id", c.id).eq("brokerage_id", brokerageId).eq("approval_status", "approved").limit(1)
+  if (crErr) return { state: "unknown", why: "the ad could not be read" }
+  const url = (cr?.[0] as { destination_url?: string | null } | undefined)?.destination_url
+  if (!url) return { state: "ok", why: "" }
+  try {
+    const r = await (deps.checkUrl ?? checkLandingUrl)(url)
+    return r.ok ? { state: "ok", why: "" } : { state: "dead", why: r.reason }
+  } catch (e) {
+    return { state: "dead", why: `the page did not answer (${(e as Error).message})` }
+  }
+}
+
+async function adProviderStatusNow(svc: AdSvc, brokerageId: string, c: WatchRow): Promise<{ ok: true; review: string | null } | { ok: false; reason: string }> {
+  const { getConnector, loadConnectorCredential } = await import("./connectors/registry")
+  const connector = getConnector(c.platform), external = c.targeting_config?.external_campaign_id
+  if (!connector?.fetchStatus || !external) return { ok: false, reason: "no status readback" }
+  const cred = await loadConnectorCredential(brokerageId, adCredentialPlatform(c.platform), svc, { credentialId: c.targeting_config?.payer?.credential_id, owner: adOwnerOfCampaign(c) })
+  if (!cred) return { ok: false, reason: "the ad account is not connected" }
+  const st = await connector.fetchStatus({ campaignExternalId: String(external), cred }).catch((e) => ({ ok: false as const, reason: (e as Error).message }))
+  return st.ok ? { ok: true, review: st.review ?? (st.state === "disapproved" ? "disapproved" : null) } : st
+}
+
+/** ONE TICK for a brokerage's sent Meta / Google campaigns: disapproved, over the approved spend, or a dead page twice → paused. */
+export async function watchLiveAdCampaigns(svc: AdSvc, brokerageId: string, now: Date = new Date(), deps: AdWatchDeps = {}): Promise<{ checked: number; paused: number; proposed: number; unchecked: number }> {
+  const out = { checked: 0, paused: 0, proposed: 0, unchecked: 0 }
+  await settleAdLaunchRequests(svc, brokerageId, undefined, now)
+  const { data, error } = await svc.from("ad_campaigns").select("id, platform, status, campaign_name, daily_budget, lifetime_budget, start_date, agent_user_id, team_id, targeting_config")
+    .eq("brokerage_id", brokerageId).in("status", ["live", "launching", "paused"]).limit(500)
+  if (error) { console.error("[ad-watch] campaigns could not be read:", error.message); return { ...out, unchecked: 1 } }
+  const { resolveManagerAutonomy } = await import("@/lib/managers/autonomy-gate")
+  const posture = await resolveManagerAutonomy(brokerageId, "ads_manager", svc as never)
+  const bucket = Math.floor(now.getTime() / AD_TICK_MS)
+
+  for (const c of (data ?? []) as WatchRow[]) {
+    const tc = c.targeting_config ?? {}
+    if (!["facebook", "instagram", "google"].includes(c.platform) || !tc.external_campaign_id) continue
+    const name = `"${c.campaign_name ?? "A campaign"}"`
+    const people = await adLoopPeople(svc, brokerageId, c)
+
+    // PAUSED BY US: offer Resume once the cause is cleared; say so again to the broker when it stays stuck.
+    if (c.status === "paused" && tc.auto_pause) {
+      const fixed = tc.auto_pause.kind === "dead_page" ? (await adPageState(svc, brokerageId, c, deps)).state === "ok"
+        : tc.auto_pause.kind === "disapproved" ? await adProviderStatusNow(svc, brokerageId, c).then((s) => s.ok && s.review !== "disapproved") : true
+      if (fixed) out.proposed += await proposeAdResume(svc, brokerageId, c, people, now)
+      else if (now.getTime() - Date.parse(tc.auto_pause.at) > AD_ESCALATE_AFTER_MS && !tc.auto_pause.escalated && await patchAdConfig(svc, brokerageId, c.id, (t) => ({ auto_pause: { ...t.auto_pause, escalated: true } }))) {
+        await escalateAd(svc, brokerageId, c.id, "A paused ad is still not fixed", `${name} has been paused for three days: ${tc.auto_pause.why}.`)
+      }
+      continue
+    }
+    const awaiting = c.status === "paused" && tc.provider_activation === "awaiting"
+    if (c.status === "paused" && !awaiting) continue
+    out.checked++
+
+    let cause: { kind: "disapproved" | "overspend" | "dead_page"; why: string } | null = null
+    const ps = tc.provider_status as { state?: string | null; review?: string | null; read_error?: string; read_at?: string } | undefined
+    const unreadable: string[] = []
+    if (!ps?.read_at || ps.read_error || now.getTime() - Date.parse(ps.read_at) > 2 * AD_TICK_MS) unreadable.push("the ad platform's status")
+    else if (ps.state === "disapproved" || ps.review === "disapproved") cause = { kind: "disapproved", why: "the ad platform disapproved the ad" }
+
+    if (!cause && !awaiting) {
+      const { data: perf, error: perfErr } = await svc.from("ad_performance").select("id, ad_campaign_id, spend, captured_at").eq("ad_campaign_id", c.id).eq("brokerage_id", brokerageId).order("captured_at", { ascending: false }).limit(20)
+      const { newestAdReadingPerCampaign, AD_READING_STALE_AFTER_MS } = await import("@/lib/kernel/ads")
+      const newest = perfErr ? null : newestAdReadingPerCampaign((perf ?? []) as Array<{ id: string; ad_campaign_id: string; captured_at: string | null; spend: number | null }>, { now, staleAfterMs: AD_READING_STALE_AFTER_MS })
+      const reading = newest?.byCampaign.get(c.id)
+      if (!newest || newest.stale.has(c.id)) unreadable.push("spend")
+      else if (reading) {
+        // spend since the last approval to run (launch, or a resume that accepted what was already spent), against the daily cap for those days
+        const base = tc.watch?.spend_base as { spend: number; at: string } | undefined
+        const since = Date.parse(base?.at ?? tc.launched_at ?? c.start_date ?? "")
+        const days = Number.isFinite(since) ? Math.min(SPEND_WINDOW_DAYS, Math.max(1, Math.ceil((now.getTime() - since) / 86_400_000))) : SPEND_WINDOW_DAYS
+        const spend = Math.max(0, Number(reading.spend ?? 0) - (base?.spend ?? 0))
+        const total = Number(c.lifetime_budget ?? 0)
+        if (detectBudgetOverrun({ campaignId: c.id, name: c.campaign_name, dailyBudget: Number(c.daily_budget ?? 0), spend }, days)) cause = { kind: "overspend", why: `it spent $${spend.toFixed(0)} in ${days} day${days === 1 ? "" : "s"} against $${Number(c.daily_budget).toFixed(0)}/day approved` }
+        else if (total > 0 && Number(reading.spend ?? 0) > total) cause = { kind: "overspend", why: `it spent $${Number(reading.spend).toFixed(0)} of a $${total.toFixed(0)} total budget` }
+      }
+    }
+    if (!cause) {
+      const page = await adPageState(svc, brokerageId, c, deps)
+      if (page.state === "unknown") unreadable.push(page.why)
+      else if (page.state === "ok") { if (tc.watch?.page_fails) await patchAdConfig(svc, brokerageId, c.id, (t) => ({ watch: { ...(t.watch ?? {}), page_fails: 0, page_bucket: null } })) }
+      else {
+        // one failure does not count; the second must be a later tick
+        const fails = tc.watch?.page_bucket === bucket ? Number(tc.watch.page_fails) : Number(tc.watch?.page_fails ?? 0) + 1
+        await patchAdConfig(svc, brokerageId, c.id, (t) => ({ watch: { ...(t.watch ?? {}), page_fails: fails, page_bucket: bucket } }))
+        if (fails >= 2) cause = { kind: "dead_page", why: page.why }
+      }
+    }
+    if (unreadable.length) {
+      out.unchecked++
+      const n = tc.watch?.unread_bucket === bucket ? Number(tc.watch.unread) : Number(tc.watch?.unread ?? 0) + 1
+      await patchAdConfig(svc, brokerageId, c.id, (t) => ({ watch: { ...(t.watch ?? {}), unread: n, unread_bucket: bucket } }))
+      await tellOnceADay(svc, brokerageId, c, people.userIds, "unchecked", now, "We could not check your ad", `${name}: ${unreadable.join(" and ")} could not be read, so we cannot say it is fine. Check it in the ad platform.`)
+      if (n === 4) await escalateAd(svc, brokerageId, c.id, "An ad has not been checkable for a day", `${name}: ${unreadable.join(" and ")} could not be read for four checks in a row.`)
+    } else if (tc.watch?.unread) await patchAdConfig(svc, brokerageId, c.id, (t) => ({ watch: { ...(t.watch ?? {}), unread: 0 } }))
+
+    if (cause) {
+      if (posture === "approval_required") {
+        const { data: open, error: openErr } = await svc.from("ad_manager_actions").select("id").eq("brokerage_id", brokerageId).eq("action_type", "pause_ad_campaign").contains("action_input", { campaign_id: c.id }).eq("status", "proposed").limit(1)
+        if (openErr || open?.length) continue
+        const { error: insErr } = await svc.from("ad_manager_actions").insert({ brokerage_id: brokerageId, action_type: "pause_ad_campaign", action_input: { campaign_id: c.id, cause: cause.kind }, rationale: `Pause ${name}: ${cause.why}. Automatic actions are held, so it is still running.`, status: "proposed", proposed_at: now.toISOString() })
+        if (insErr) { console.error("[ad-watch] pause proposal not filed:", insErr.message); continue }
+        out.proposed++
+        await adLoopLedger(svc, brokerageId, "ads.proposal.create", c.id, { type: "pause_ad_campaign", cause: cause.kind, why: cause.why })
+        await tellInApp(svc, brokerageId, people.userIds, c.id, "ad_spend_approval_reminder", "Your ad needs to be paused", `${name}: ${cause.why}. Automatic actions are off, so nothing was changed. Approve the pause.`)
+        continue
+      }
+      const paused = await pauseAdCampaignAtProvider(brokerageId, c.id, svc)
+      await adLoopLedger(svc, brokerageId, "ads.campaign.auto_pause", c.id, { cause: cause.kind, why: cause.why, outcome: paused.status, result: paused.result }, `ads.auto_pause:${c.id}:${bucket}`)
+      if (paused.status !== "succeeded") {
+        await tellOnceADay(svc, brokerageId, c, people.userIds, "pause_failed", now, "We could not pause your ad", `${name} may still be spending: ${cause.why}. Pause it in the ad platform now.`)
+        await escalateAd(svc, brokerageId, c.id, "An ad could not be paused", `${name} may still be spending: ${cause.why}.`)
+        continue
+      }
+      out.paused++
+      await patchAdConfig(svc, brokerageId, c.id, (t) => ({ auto_pause: { kind: cause!.kind, why: cause!.why, at: now.toISOString() }, auto_pause_count: Number(t.auto_pause_count ?? 0) + 1, watch: { ...(t.watch ?? {}), page_fails: 0 } }))
+      await tellInApp(svc, brokerageId, people.userIds, c.id, "ad_spend_approval_reminder", "We paused your ad", `${name} was paused because ${cause.why}. Nothing more is being spent. Once it is fixed we will ask you to resume it.`)
+      continue
+    }
+  }
+  return out
+}
+
+async function proposeAdResume(svc: AdSvc, brokerageId: string, c: WatchRow, people: Awaited<ReturnType<typeof adLoopPeople>>, now: Date): Promise<number> {
+  if (Number(c.targeting_config?.auto_pause_count ?? 0) >= AD_MAX_AUTO_PAUSES) return 0
+  const since = c.targeting_config?.auto_pause?.at as string
+  const { data: prior, error } = await svc.from("ad_manager_actions").select("status, action_input").eq("brokerage_id", brokerageId).eq("action_type", "launch_ad_campaign").contains("action_input", { campaign_id: c.id, kind: "resume" }).limit(50)
+  // one resume request per pause (an expired one is not filed again; a new pause asks again)
+  if (error || (prior ?? []).some((r) => (r as { action_input?: { paused_at?: string } }).action_input?.paused_at === since)) return 0
+  const { error: insErr } = await svc.from("ad_manager_actions").insert({
+    brokerage_id: brokerageId, action_type: "launch_ad_campaign",
+    action_input: { campaign_id: c.id, kind: "resume", cause: c.targeting_config?.auto_pause?.kind, paused_at: since, waits_for: people.waitsFor ?? "your broker", ...(people.releaser ? { release_user_id: people.releaser } : {}) },
+    rationale: `Resume "${c.campaign_name ?? "a campaign"}" at $${Number(c.daily_budget ?? 0).toFixed(0)}/day. It was paused because ${c.targeting_config?.auto_pause?.why}. Approving starts the spend again.`, status: "proposed", proposed_at: now.toISOString(),
+  })
+  if (insErr) { console.error("[ad-watch] resume proposal not filed:", insErr.message); return 0 }
+  await adLoopLedger(svc, brokerageId, "ads.proposal.create", c.id, { type: "resume", paused_at: since })
+  await tellInApp(svc, brokerageId, people.userIds, c.id, "ad_spend_approval_reminder", "Your paused ad can be resumed", `"${c.campaign_name ?? "A campaign"}" is ready. It starts spending again only when you press Resume.`)
+  return 1
+}
+
+/** THE RELEASER'S PRESS: the cause is checked again, then the publisher's own switch-on runs with all its spend checks. */
+async function resumeAdCampaign(svc: AdSvc, brokerageId: string, campaignId: string, approverUserId: string, authority: AdSpendAuthority): Promise<AdActionResult> {
+  const { data, error } = await svc.from("ad_campaigns").select("id, platform, status, campaign_name, daily_budget, agent_user_id, team_id, targeting_config").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+  const c = data as WatchRow | null
+  if (error || !c) return { status: "failed", result: { error: "the campaign could not be read" } }
+  const tc = c.targeting_config ?? {}
+  if (c.status !== "paused" || !tc.auto_pause) return { status: "skipped", result: { reason: "this campaign is not waiting to be resumed" } }
+  if (tc.auto_pause.kind === "dead_page") {
+    const page = await adPageState(svc, brokerageId, c, {})
+    if (page.state !== "ok") return { status: "skipped", result: { reason: `not resumed: ${page.why}` } }
+  }
+  if (tc.auto_pause.kind === "disapproved") {
+    const st = await adProviderStatusNow(svc, brokerageId, c)
+    if (!st.ok || st.review === "disapproved") return { status: "skipped", result: { reason: st.ok ? "not resumed: the ad is still disapproved" : `not resumed: the ad's status could not be read (${st.reason})` } }
+  }
+  const { data: perf, error: perfErr } = await svc.from("ad_performance").select("spend, captured_at").eq("ad_campaign_id", campaignId).eq("brokerage_id", brokerageId).order("captured_at", { ascending: false }).limit(1)
+  if (perfErr) return { status: "failed", result: { error: "spend could not be read, so it was not resumed" } }
+  const spent = Number((perf?.[0] as { spend?: number } | undefined)?.spend ?? 0)
+  const { data: due, error: dueErr } = await svc.from("ad_campaigns")
+    .update({ targeting_config: { ...tc, auto_pause: null, watch: { spend_base: { spend: spent, at: new Date().toISOString() } }, provider_status: null, provider_pause_confirmed_at: null, provider_activation: "awaiting", activation_step: "due", launch_approved_by: approverUserId, payer: authority.payer ?? tc.payer } })
+    .eq("id", campaignId).eq("brokerage_id", brokerageId).eq("status", "paused").select("id")
+  if (dueErr || !due?.length) return { status: "failed", result: { error: dueErr?.message ?? "campaign not found" } }
+  const { publishLaunchingCampaigns } = await import("@/lib/ads/launch-assembler")
+  await publishLaunchingCampaigns(brokerageId, svc)
+  const { data: after, error: afterErr } = await svc.from("ad_campaigns").select("status, targeting_config").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+  const step = (after as { targeting_config?: { activation_step?: string } } | null)?.targeting_config?.activation_step
+  const on = !afterErr && (after?.status === "live" || step === "requested")
+  await adLoopLedger(svc, brokerageId, "ads.campaign.resume", campaignId, { approved_by: approverUserId, switched_on: on })
+  return on
+    ? { status: "succeeded", result: { campaign_id: campaignId, status: "switched_on" } }
+    : { status: "failed", result: { error: "It could not be switched on. The reason is on the campaign." } }
+}
+
+
+/** THE PAYER'S WEEK, once per payer per ISO week: spend against cap, leads, cost per lead, what was changed or is waiting. */
+export async function sendWeeklyAdSummaries(
+  svc: AdSvc, brokerageId: string, now: Date = new Date(),
+  deps: { email?: (a: { brokerageId: string; to: string; subject: string; text: string }) => Promise<{ success: boolean; error?: string }> } = {},
+): Promise<{ sent: number; failed: number }> {
+  const out = { sent: 0, failed: 0 }
+  const { data, error } = await svc.from("ad_campaigns").select("id, platform, status, campaign_name, daily_budget, agent_user_id, team_id, targeting_config").eq("brokerage_id", brokerageId).in("status", ["live", "launching", "paused"]).limit(500)
+  if (error) return { ...out, failed: 1 }
+  const sentCampaigns = ((data ?? []) as WatchRow[]).filter((c) => c.targeting_config?.external_campaign_id)
+  if (!sentCampaigns.length) return out
+  const byPayer = new Map<string, WatchRow[]>()
+  for (const c of sentCampaigns) for (const u of (await adLoopPeople(svc, brokerageId, c)).userIds) byPayer.set(u, [...(byPayer.get(u) ?? []), c])
+  const { isoWeekOf } = await import("@/lib/format/dates")
+  const subject = `Your ads this week (${isoWeekOf(now)})`
+  for (const [userId, campaigns] of byPayer) {
+    const { data: prior, error: priorErr } = await svc.from("notifications").select("id").eq("brokerage_id", brokerageId).eq("user_id", userId).eq("type", "ad_weekly_summary").eq("title", subject).limit(1)
+    if (priorErr || prior?.length) continue
+    const lines: string[] = []
+    for (const c of campaigns) {
+      const { data: perf, error: perfErr } = await svc.from("ad_performance").select("spend, leads, captured_at").eq("ad_campaign_id", c.id).eq("brokerage_id", brokerageId).order("captured_at", { ascending: false }).limit(1)
+      const p = perf?.[0] as { spend?: number; leads?: number } | undefined
+      const { data: acts, error: actErr } = await svc.from("ad_manager_actions").select("status, rationale, proposed_at").eq("brokerage_id", brokerageId).contains("action_input", { campaign_id: c.id }).limit(50)
+      const waiting = (acts ?? []).filter((a) => (a as { status: string }).status === "proposed").map((a) => (a as { rationale: string }).rationale)
+      const changed = [
+        ...(c.targeting_config?.auto_pause ? [`Paused by us: ${c.targeting_config.auto_pause.why}.`] : []),
+        ...((c.targeting_config?.keyword_changes ?? []) as Array<{ at: string; negatives: string[]; add: string[] }>).filter((k) => now.getTime() - Date.parse(k.at) < 7 * 86_400_000).map((k) => `Keywords changed: ${[...k.add.map((t) => `added ${t}`), ...k.negatives.map((t) => `stopped ${t}`)].join(", ")}.`),
+      ]
+      const money = perfErr || !p ? "spend and leads could not be read" : `$${Number(p.spend ?? 0).toFixed(0)} spent in the last 30 days against a cap of $${Number(c.daily_budget ?? 0).toFixed(0)}/day; ${Number(p.leads ?? 0)} lead${Number(p.leads ?? 0) === 1 ? "" : "s"}; ${Number(p.leads ?? 0) > 0 ? `$${(Number(p.spend ?? 0) / Number(p.leads)).toFixed(0)} per lead` : "no cost per lead yet"}`
+      lines.push(`${c.campaign_name ?? "A campaign"}: ${money}.${changed.length ? ` ${changed.join(" ")}` : ""}${actErr ? " Waiting decisions could not be read." : waiting.length ? ` Waiting for you: ${waiting.join(" ")}` : ""}`)
+    }
+    const text = lines.join("\n")
+    const failed = await tellInApp(svc, brokerageId, [userId], campaigns[0].id, "ad_weekly_summary", subject, text)
+    if (failed) { out.failed++; continue }
+    const { data: user, error: userErr } = await svc.from("users").select("email").eq("id", userId).eq("brokerage_id", brokerageId).maybeSingle()
+    const to = (user as { email?: string | null } | null)?.email
+    const email = deps.email ?? (async (a) => (await import("@/lib/providers/dispatch")).dispatchEmail({ brokerageId: a.brokerageId, to: a.to, subject: a.subject, text: a.text, html: a.text.split("\n").map((l) => `<p>${l.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`).join(""), channelPurpose: "transactional", systemSource: "ads_weekly_summary", ledger: { reasonCode: "STAFF_ALERT" } }))
+    const mailed = userErr || !to ? { success: false, error: "no email address" } : await email({ brokerageId, to, subject, text }).catch((e) => ({ success: false, error: (e as Error).message }))
+    await adLoopLedger(svc, brokerageId, "ads.summary.weekly", campaigns[0].id, { user_id: userId, campaigns: campaigns.length, emailed: mailed.success, error: mailed.success ? null : mailed.error })
+    out.sent++
+    if (!mailed.success) out.failed++
+  }
+  return out
 }
