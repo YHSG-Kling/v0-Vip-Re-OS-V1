@@ -340,7 +340,43 @@ async function section3() {
   check("[control] the offer's own active agent passes the door (what stops it next is compliance's own reading, not access)", !/Unauthorized|Forbidden|suspended|deactivated|not in your brokerage/i.test(allowed.error ?? ""), allowed)
 }
 
+/** The element tree as markup (react-dom/server is refused under the react-server condition these actions need). */
+function markup(node: any): string {
+  if (node === null || node === undefined || typeof node === "boolean") return ""
+  if (Array.isArray(node)) return node.map(markup).join("")
+  if (typeof node !== "object") return String(node)
+  const { type, props } = node
+  if (typeof type === "function") return markup(type(props))
+  if (typeof type !== "string") return markup(props?.children)
+  const attrs = Object.entries(props ?? {}).filter(([k, v]) => k !== "children" && (typeof v === "string" || typeof v === "number")).map(([k, v]) => ` ${k}="${v}"`).join("")
+  return `<${type}${attrs}>${markup(props?.children)}</${type}>`
+}
+
 async function main() {
+  await sec("6  the signed deal's board: contingencies, next action by party, money, signature state (SIMULATED database, real render)", async () => {
+    await packetWorld()
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+    F.db.tables.transactions = [{ id: u(860), brokerage_id: B, property_address: "9 Gull Way", status: "under_contract", purchase_price: 402000, financing_type: "conventional", inspection_period_days: 10, inspection_deadline: day(2), inspection_contingency_removed_at: null, financing_contingency_days: 30, financing_deadline: day(20), financing_contingency_removed_at: null, close_date: day(40), offer_id: null }]
+    F.db.tables.transaction_deadlines = [{ id: u(861), brokerage_id: B, transaction_id: u(860), deadline_type: "contingency_hoa_review", deadline_date: day(-1), completed_at: null, status: "pending", source_document_id: null }]
+    F.db.tables.transaction_title_escrow = [{ brokerage_id: B, transaction_id: u(860), earnest_money_amount: 10000, earnest_money_held_by: "Bayside Title", earnest_money_received_date: day(-3) }]
+    F.db.tables.transaction_lenders = []
+    F.db.tables.documents = [{ id: u(862), brokerage_id: B, transaction_id: u(860), classification: "addendum", signature_completeness: { signatures: [{ signer_role: "buyer", signer_name: "Aisha Morgan", signed: true }, { signer_role: "seller", signer_name: "Devon Kirk", signed: false }] }, created_at: day(-2) }]
+    ;(globalThis as any).React = await import("react")
+    const { DealBoard } = await load("app/dashboard/transactions/[id]/deal-board.tsx")
+    const html = async (tenant: string) => markup(await DealBoard({ transactionId: u(860), brokerageId: tenant }))
+    const board = await html(B)
+    check("every open contingency shows its deadline, owner, status and evidence", /data-contingency="inspection"/.test(board) && /data-contingency="financing"/.test(board) && /data-contingency="hoa_review"/.test(board) && /Buyer and buyer's agent/.test(board) && /Overdue/.test(board) && /No evidence on file/.test(board))
+    check("each party has a next action", ["You", "Buyer", "Seller", "Lender", "Title"].every((w) => board.includes(`>${w}</dt>`)))
+    check("the money timeline shows earnest money held, appraisal, financing and closing", /Held by Bayside Title, received/.test(board) && /Appraisal/.test(board) && /Financing/.test(board) && /Closing/.test(board))
+    check("a document names who still has to sign", /Waiting for Devon Kirk/.test(board))
+    check("a signed deal's board offers no showing and no new contract", !/<button|showing|Make an offer|Record counter|Submit to compliance/i.test(board))
+    check("[adverse] another tenant reads none of the deal", !/9 Gull Way|402,000/.test(await html(u(999))))
+    check("the board leads the deal page and the working sections fold under it", /signedDeal && <DealBoard/.test(code("app/dashboard/transactions/[id]/page.tsx")) && /<DealTools folded=\{signedDeal\}>/.test(code("app/dashboard/transactions/[id]/page.tsx")))
+    const { CounterOfferHistory } = await load("app/components/features/offers/counteroffer-history.tsx")
+    const history = markup(CounterOfferHistory({ currentOfferId: "b", history: [{ id: "a", current_round: 1, offer_price: 400000, status: "countered", buyer_signed_at: "2027-03-01", created_at: "2027-03-01", metadata: {} }, { id: "b", current_round: 2, offer_price: 402000, status: "submitted", seller_signed_at: "2027-03-02", created_at: "2027-03-02", metadata: { seller_counter_signer: { names: ["Devon Kirk"] } } }] as never }))
+    check("the counter timeline names who countered what, who signed and when, and who has not", /Counter 1 from seller/.test(history) && /\$402,000/.test(history) && /seller Devon Kirk Mar/.test(history) && /Still to sign: buyer/.test(history), history.slice(0, 400))
+  })
+
   await sec("1d  recovered must-passes: right signers at send, no signing after the deadline, sold homes, non-standard dates, phone booking", async () => {
     const files = await packetWorld()
     const S = await load("scripts/wave160-pilot-a-packet.ts")

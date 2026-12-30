@@ -422,6 +422,15 @@ export function buildFixtures(): Db {
   if (firstDeal) Object.assign(firstDeal, { offer_id: chainIds[2], agent_id: buyerAgent.agentId, compliance_passed_at: iso(-31) })
   put("offers", { id: fx("f9", 13), brokerage_id: TENANT, agent_id: buyerAgent.agentId, contact_id: buyerId, listing_id: marsh.id, property_address: marsh.address, offer_price: 388500, offer_type: "backup", current_round: 1, status: "accepted", buyer_signed_at: iso(-6), seller_signed_at: iso(-5), compliance_passed_at: iso(-5), financing_type: "cash", earnest_money: 12000, closing_date: day(45), metadata: { backup: { position: 2, recorded_at: iso(-5) } }, submitted_at: iso(-7), created_at: iso(-7), updated_at: iso(-5) })
   marsh.metadata = { backup_offers: { accepting: true, set_by: PERSONAS.agent.userId, set_at: iso(-8) } }
+  // the signed deal's own file (wave 160, pilot A): escrow, a non-standard contingency and documents with their signatures
+  const dealId = fx("f2", 1)
+  const buyerName = "Aisha Morgan", sellerName = "Helen Castillo"
+  const sigs = (...who: Array<[string, string, boolean]>) => ({ signatures: who.map(([signer_role, signer_name, signed]) => ({ signer_role, signer_name, signed })), initials: [] })
+  put("transaction_title_escrow", { id: fx("e8", 1), brokerage_id: TENANT, transaction_id: dealId, earnest_money_amount: 10000, earnest_money_held_by: "Bayside Title & Escrow", earnest_money_received_date: day(-29), title_company_name: "Bayside Title & Escrow", title_commitment_date: null })
+  put("transaction_deadlines", { id: fx("e8", 2), brokerage_id: TENANT, transaction_id: dealId, deadline_type: "contingency_hoa_review", deadline_date: day(-1), extension_date: null, completed_at: null, status: "pending", source_document_id: null, created_at: iso(-31), updated_at: iso(-31) })
+  for (const [n, classification, signature_completeness] of [[1, "signed_contract", sigs(["buyer", buyerName, true], ["seller", sellerName, true])], [2, "addendum", sigs(["buyer", buyerName, true], ["seller", sellerName, false])], [3, "inspection_report", null]] as const) {
+    put("documents", { id: fx("e8", 10 + n), brokerage_id: TENANT, transaction_id: dealId, contact_id: buyerId, listing_id: marsh.id, classification, document_type: classification, signature_completeness, status: "active", metadata: {}, created_at: iso(-30 + n), updated_at: iso(-30 + n) })
+  }
 
   // ── buyer offer requests + an outside-listing offer in a counter round (wave 159 round QZ, lane FR-C) ─────────────────
   // /dashboard/offers showed two empty states for a tenant with buyers, so nobody could judge the page. Aisha Morgan (Jordan's
