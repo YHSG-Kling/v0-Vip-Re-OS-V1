@@ -147,7 +147,9 @@ export async function addToSuppressionList(params: {
     // A later, broader request is never held to the narrower texting stop already on file.
     if ((suppressErr as { code?: string } | null)?.code === "23505" && params.reason !== "sms_stop") {
       const column = row.phone_digits ? "phone_digits" : "email"
-      const { error: widenErr } = await supabase.from("platform_suppression_list").update({ reason: params.reason }).eq(column, row[column] as string).eq("reason", "sms_stop")
+      const { data: had, error: hadErr } = await supabase.from("platform_suppression_list").select("id, reason").eq(column, row[column] as string).limit(1).maybeSingle()
+      const narrow = (had as { id: string; reason: string } | null)?.reason === "sms_stop"
+      const { error: widenErr } = narrow ? await supabase.from("platform_suppression_list").update({ reason: params.reason }).eq("id", (had as { id: string }).id) : { error: hadErr }
       if (widenErr) return { added: false, reason: widenErr.message }
     }
     // A unique violation means already on the list = success. Anything else is a
