@@ -1,0 +1,132 @@
+wave160-f5-guard — tree: /tmp/claude-0/s/693151051605/scratchpad/base-r7 (BASE)
+
+[a/j] facebook
+  ✓ created paused with no person's approval → 'paused', never 'live', nothing switched on
+  ✓ positive: a person-approved launch is switched on and 'live' on the readback
+  ✓ a second sweep switches nothing on again
+  ✓ budget on the card differs from what was sent → held, not switched on
+  ✓ switched on but still in review → not 'live'
+  ✓ the platform reports it serving → 'live'
+[o] facebook pause
+  ✓ pause: paused at the platform and read back
+  ✓ adverse: the platform did not take the pause → not called paused
+
+[a/j] google
+  ✓ created paused with no person's approval → 'paused', never 'live', nothing switched on
+  ✓ positive: a person-approved launch is switched on and 'live' on the readback
+  ✓ a second sweep switches nothing on again
+  ✓ budget on the card differs from what was sent → held, not switched on
+  ✓ switched on but still in review → not 'live'
+  ✓ the platform reports it serving → 'live'
+[o] google pause
+  ✓ pause: paused at the platform and read back
+  ✓ adverse: the platform did not take the pause → not called paused
+
+[p/q] doors
+  ✓ no status write may set 'launching'
+  ✓ no status write may set 'live'
+  ✓ ag-seat cannot release spend
+  ✓ isa-ai cannot release spend
+
+[u] levels: the account's owner releases; brokerage pays unless a team or agent chose to
+  ✓ agent on a team, nothing chosen → pays house, released by u1
+  ✓ team chose to pay → pays teamacct, released by lead1
+  ✓ agent payer inside a brokerage → pays own, released by ag-seat
+  ✓ team tenant: agent's own account → pays own, released by ag-seat
+  ✓ solo tenant typed agent → pays own, released by ag-seat
+  ✓ request is addressed to the one payer
+  ✓ payer changed → closed and filed again, not stuck
+  ✓ solo tenant typed agent: the connect task has a recipient
+
+[x] after launch: watch and auto-pause; resume only on the releaser's press
+  ✓ positive control: a healthy ad is left running
+  ✓ over the approved daily spend → paused at the platform, payer told, one ledger row
+  ✓ duplicate tick: nothing paused or told twice
+  ✓ resume is proposed once, not switched on by itself
+  ✓ unreadable: 'could not check', never read as fine
+
+[b/c] Google sends keywords, locations and copy, or nothing; Meta carries the approved image, or nothing
+  ✓ google positive: complete
+  ✓ google no keywords
+  ✓ google no city or state
+  ✓ negatives are sent as negative criteria, ZIP and demographics never
+  ✓ meta positive: approved image
+  ✓ meta no image
+  ✓ meta image unreadable
+
+[y] agent may pay (RULE MOVED BY THE OWNER, OI-W160-12)
+  ✗ brokerage: offered to the agent only, and accepted — {"o":{},"b":{},"r":{"success":true}}
+  ✗ multi_location: offered to the agent only, and accepted — {"o":{},"b":{},"r":{"success":true}}
+  ✗ team: offered to the agent only, and accepted — {"o":{},"b":{},"r":{"success":true}}
+  ✗ solo_agent: offered to the agent only, and accepted — {"o":{},"b":{},"r":{"success":true}}
+  ✗ an automatic campaign is not offered, refuses the choice and charges the brokerage — {"o":{},"r":{"success":false,"error":"You can pay only for an ad you made yourself."},"a":{"level":"brokerage","waitsFor":"your broker","account":{"owner_type":"brokerage","owner_id":"brk1"},"payer":{"owner_type":"brokerage","owner_id":"brk1","credential_id":"house","plan_tier":"brokerage"},"mayRelease":true,"mayRequest":true}}
+  ✗ a payer mark that does not fit refuses; it is not re-labelled — {"level":"agent","waitsFor":"the agent","account":{"owner_type":"agent","owner_id":"ag-seat"},"payer":{"owner_type":"agent","owner_id":"ag-seat","credential_id":"own","plan_tier":"brokerage"},"mayRelease":false,"mayRequest":false,"reason":"this campaign is paid from another agent's own ad account — only that agent can release the spend. You can still pause it and review the ad."}
+  ✗ no connected account: the agent is asked to connect; no other card, no broker release — {"a":{"level":"brokerage","waitsFor":"your broker","account":null,"payer":null,"mayRelease":false,"mayRequest":true,"reason":"only your broker can release this spend"},"b":{"level":"brokerage","waitsFor":"your broker","account":null,"payer":null,"mayRelease":true,"mayRequest":true}}
+  ✓ agent-paid in a brokerage: the broker cannot release it; the agent launches it on the agent's account
+  ✗ the broker reaches it and pauses it — {"status":"succeeded","result":{"campaign_id":"c1","status":"paused","confirmed_by_platform":true}}
+
+[z] weekly search terms: proposed, approved in one press by the payer, expiring
+  ✗ one proposal a week: the rental search is a negative, the converting one a keyword, the fair-housing one neither — []
+  ✓ nothing changes before the press
+  ✗ a seat that does not pay cannot approve it, and it stays waiting
+  ✗ the payer's one press sends it
+  ✓ an unanswered proposal expires
+
+[meta] a paused ad's disapproval clears or closes; it never sits
+  ✗ a paused campaign's disapproved ad is still reported — {"ok":true,"state":"paused","review":null}
+  ✗ still disapproved: no resume offered — {"a":[{"id":"2df8ffcd-1539-4276-a6a1-40330a59882a","brokerage_id":"brk1","action_type":"launch_ad_campaign","action_input":{"campaign_id":"c1","kind":"resume","cause":"disapproved","paused_at":"2026-12-29T15:01:29.289Z","waits_for":"your broker"},"rationale":"Resume \"a campaign\" at $25/day. It was paused because the ad platform disapproved the ad. Approving starts the spend again.","status":"pro
+  ✗ never approved in 14 days: closed and told, not left paused — {"id":"c1","brokerage_id":"brk1","platform":"facebook","status":"paused","daily_budget":25,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"campaign":{"name":"12 Harbor Lane","objective":"OUTCOME_TRAFFIC","special_ad_categories":["HOUSING"],"status":"PAUSED"},"adSet":{"name":"12 Harbor Lane — Ad Set","daily_budget":2500,"billing_event":"IMPRESSIONS","op
+  ✓ positive: approved again → resume offered once
+
+[probe-money] tenant tier x payer choice: which account pays, and which seats may release (18)
+  ✓ probe-money brokerage/nothing: pays house
+  ✓ probe-money brokerage/nothing: released by u1 only
+  ✓ probe-money brokerage/team: pays teamacct
+  ✓ probe-money brokerage/team: released by lead1 only
+  ✓ probe-money brokerage/own: pays own
+  ✓ probe-money brokerage/own: released by ag-seat only
+  ✓ probe-money team/nothing: pays teamacct
+  ✓ probe-money team/nothing: released by lead1 only
+  ✓ probe-money team/team: pays teamacct
+  ✓ probe-money team/team: released by lead1 only
+  ✓ probe-money team/own: pays own
+  ✓ probe-money team/own: released by ag-seat only
+  ✓ probe-money solo_agent/nothing: pays own
+  ✓ probe-money solo_agent/nothing: released by ag-seat only
+  ✓ probe-money solo_agent/team: pays own
+  ✓ probe-money solo_agent/team: released by ag-seat only
+  ✓ probe-money solo_agent/own: pays own
+  ✓ probe-money solo_agent/own: released by ag-seat only
+
+[OI-W160-3] a solo tenant's agent releases that tenant's own account; never inside a brokerage tenant
+  ✓ solo-agent tenant, house account: its agent may release
+  ✓ brokerage tenant, house account: an agent may not release (the broker does)
+
+[recovered r3-r6] payer never falls through; reach; approval panel; daily reminder; listing page
+  ✗ [1] two other people's cards: neither is charged, a connection is asked for — {"owner_type":"agent","owner_id":"someone"}
+  ✗ [9] agent sees own; the team's lead sees the team's; the other lead and a stranger do not; the broker sees all
+  ✗ [10] panel facts: account by name, not yours to approve, checks computed (and can fail) — {"mine":null,"other":null}
+  ✗ [10] the person it waits for is reminded once a day — []
+  ✗ [8] no landing page: the listing's own page, tag kept — null
+
+[tag] every ad destination carries ad_campaign_id (what paid lead routing reads)
+  ✗ an existing query string is kept, and the tag added
+  ✓ control: an untagged link is seen as untagged
+  ✗ google: the link sent to the platform carries the tag — {"sent":"https://example.test/listing/12-harbor-lane","final":"https://example.test/listing/12-harbor-lane","v":{"ready":false,"missing":["search keywords (open the campaign's ad plan and approve it)"],"violations":[]}}
+  ✗ facebook: the link sent to the platform carries the tag — {"sent":"https://example.test/listing/12-harbor-lane","final":"https://example.test/listing/12-harbor-lane","v":{"ready":true,"missing":[],"violations":[]}}
+  ✗ chatgpt: its link builder writes the tag
+  ✗ the advertiser's own site is tagged too — "https://acme.test"
+
+[logo] OI-W160-13: a picture ad carries the team's or brokerage's logo; none on file holds it
+  ✗ a team ad, and an agent on a team, carry the team logo — {}
+  ✗ a brokerage ad carries the brokerage logo
+  ✗ no logo on file: held at approval and at launch with 'add your logo' — {"held":{"ok":true,"input":{"platform":"facebook","objective":"traffic","campaignName":"12 Harbor Lane","dailyBudgetUsd":25,"pageId":"p1","leadFormId":null,"creative":{"headline":"h","primaryText":"p","mediaAssetUrl":"https://example.test/h.png","destinationUrl":"https://example.test/listing/x","videoAd":null},"targeting":{"locations":[{"city":"Destin","state":"FL"}],"audienceExternalId":null,"aud
+  ✗ the uploaded picture is the approved one WITH the logo on it — {"sent":"iVBORw0KGgoAAAANSUhEUgAAAMgAAAB4CAIAAAA4"}
+
+[seal] the Google Ads developer token is sealed at rest and opens to itself
+  ✗ a sealed row is sealed and the connector reads the token — {"read":"enc:v1:XznWMjnvv8REhuTu:jh/SxKZaiw2wPgqN8WIH7g==:C+NaJpKqDechUNLgw++vT5I="}
+  ✓ an older plaintext row still reads
+  ✓ control: a plaintext value is seen as not sealed
+  ✗ the one writer seals it
+
+wave160-f5: 67 passed, 30 failed
