@@ -258,7 +258,7 @@ async function watchOne(
 
 /** One ledger row per contact and stage; a repeat tick replays and does nothing. A refused claim throws (nothing moves). */
 async function once(svc: Db, brokerageId: string, contactId: string, stage: string, action: string, detail: Record<string, unknown>, run: () => Promise<void>): Promise<void> {
-  const r = await withActionLedger<{ ok: boolean; error?: string }>(
+  const ledgered = await withActionLedger<{ ok: boolean; error?: string }>(
     {
       brokerageId, action, actor: { type: "system", userId: null }, subject: { type: "contact", id: contactId },
       idempotencyKey: `paid-watch:${contactId}:${stage}`, reasonCode: "STAFF_ALERT", reasonDetail: `idle paid lead: ${stage}`,
@@ -271,7 +271,7 @@ async function once(svc: Db, brokerageId: string, contactId: string, stage: stri
     },
     { client: svc as never },
   )
-  if (!r.ok) throw new Error(`the ${stage} step was not ledgered (${r.error ?? "refused"}) — nothing advanced`)
+  if (!ledgered.ok) throw new Error(`the ${stage} step was not ledgered (${ledgered.error ?? "refused"}) — nothing advanced`)
 }
 
 async function tell(svc: Db, brokerageId: string, userIds: Array<string | null>, contactId: string, title: string, body: string, type = "paid_lead_watch"): Promise<void> {
@@ -352,7 +352,7 @@ async function couldNotCheck(svc: Db, brokerageId: string, contactId: string | n
         idempotencyKey: `paid-watch:unchecked:${subject.id}:${now.toISOString().slice(0, 10)}`, reasonCode: "STAFF_ALERT", reasonDetail: `could not check: ${why}`.slice(0, 300),
         riskClass: "LOW_RISK_WRITE", systemSource: "paid_lead_watch" },
       async () => ({ ok: true }),
-      { settle: () => ({ status: "executed", outcome: "could_not_check" }), replay: () => ({ ok: true }) },
+      { settle: () => ({ status: "executed", outcome: "could_not_check" }), replay: (claim) => ({ ok: claim.kind !== "refused" }) },
       { client: svc as never },
     )
     if (!logged.ok) console.error(`[paid-lead-watch] could not check, and the ledger row was refused: ${why}`)

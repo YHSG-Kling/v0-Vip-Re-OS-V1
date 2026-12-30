@@ -1116,6 +1116,12 @@ async function main() {
         transactions: [{ id: TX, brokerage_id: B1, agent_id: AG, status: "closed", close_date: new Date(NOW - 400 * DAY).toISOString().slice(0, 10), deal_type: "buyer", contact_id: c.id, buyer_contact_id: c.id, seller_contact_id: null, property_address: "1 Harbor Way, Miami, FL 33101" }],
         lifetime_customer_touchpoints: [{ id: `tp-${c.id.slice(0, 8)}`, brokerage_id: B1, contact_id: c.id, agent_id: AG, touchpoint_type: "post_close_6_month", channel: "sms", scheduled_date: new Date(NOW - DAY).toISOString().slice(0, 10), status: "scheduled", related_transaction_id: TX, engagement_data: {} }],
         integration_credentials: [{ id: id(), brokerage_id: B1, provider_name: "twilio", is_active: true }],
+        // FIXTURE MOVED (wave 160 LV-COMMS): the brokerage holds its own telephone line — a tenant's text never leaves from the
+        // platform's number (control: "no tenant number to call from → refused", §F4 below).
+        tenant_phone_numbers: [{ id: id(), brokerage_id: B1, scope_type: "brokerage", phone_number: "+13055550100", twilio_number_sid: "PN-sim-b1", agent_user_id: null, is_active: true }],
+        platform_credentials: [{ id: id(), brokerage_id: B1, platform: "twilio_subaccount", account_id: "AC-sub-b1-simulated", access_token: "sub-token-b1-simulated", is_active: true },
+          // FIXTURE MOVED (wave 160 LV-COMMS): its carrier registration is approved and that number is in the sender pool.
+          { id: id(), brokerage_id: B1, platform: "twilio_a2p", config: { campaign_status: "VERIFIED", campaign_sid: "CM-sim", attached_number_sids: ["PN-sim-b1"] }, is_active: true }],
         subscriptions: [{ id: id(), brokerage_id: B1, status: "active", trial_end: null, created_at: new Date(NOW - 300 * DAY).toISOString(), updated_at: new Date(NOW - 300 * DAY).toISOString() }],
       })
       return client
