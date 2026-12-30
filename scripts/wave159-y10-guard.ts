@@ -73,7 +73,7 @@ const BY_SPEC: Record<string, string> = {
   // COUNTED e-mail provider (SIMULATED): the dispatcher above it (lib/providers/dispatch.ts dispatchEmail — every gate) is REAL.
   "@/lib/providers/messaging": `${realOr("lib/providers/messaging/index.ts")} export async function sendEmail(p){ const s = globalThis.__Y10.sent; s.push(p); return { success: true, provider: 'sendgrid', providerMessageId: 'sim-' + s.length } }; export async function sendSMS(){ return { success: false, error: 'no sms in the Y10 guard' } }`,
   // COUNTED single egress — the Reddit listing request. Recorded as asked and answered from the run's fixture; nothing leaves.
-  "@/lib/agentic-os/connector-gateway": `${realOr("lib/agentic-os/connector-gateway.ts")} export async function callConnector(req){ const L = globalThis.__sandboxLogo?.(req); if (L) return L; const G = globalThis.__Y10; G.connector.push(req); return G.connectorReply ? G.connectorReply(req) : { ok: false, status: 0, error: 'counting seam — no network' } }`,
+  "@/lib/agentic-os/connector-gateway": `${realOr("lib/agentic-os/connector-gateway.ts")} export async function callConnector(req){ const G = globalThis.__Y10; G.connector.push(req); return G.connectorReply ? G.connectorReply(req) : { ok: false, status: 0, error: 'counting seam — no network' } }`,
   // COUNTED Apify Reddit post search (the lead / recruiting / prospect sourcers' Reddit request).
   "@/lib/external/apify-client": `${realOr("lib/external/apify-client.ts")} export async function scrapeRedditPosts(p){ const G = globalThis.__Y10; G.apify.push(p); return G.apifyReply ? G.apifyReply(p) : { posts: [], cost: 0 } }`,
   // COUNTED Vibe TV dispatch (SIMULATED): records the row as it would be sent; publishes nothing and spends nothing.
