@@ -89,6 +89,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   const inbound = result.message
+  // The surface a text came in on, carried into every record it leaves (what a STOP blocks is the writer's rule, not this).
+  const surface: "sms" | "whatsapp" | "rcs" = inbound.channel === "whatsapp" || inbound.channel === "rcs" ? inbound.channel : "sms"
 
   // A STOP keyed only by the number: texts and calls (THE ONE STOP RULE, opt-out-utils stopRequestChannels). False = not recorded.
   const numberKeyedStop = async (brokerageId: string): Promise<boolean> => {
@@ -105,7 +107,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       await raiseStopToConfirm(supabase as never, { brokerageId, subject: `number:${inbound.fromPhone}`, words: inbound.text ?? "", why: "unclear" })
     }
     for (const channel of stopRequestChannels(inbound.text).filter((c): c is "sms" | "phone" => c === "sms" || c === "phone")) {
-      const r = await addSuppression({ brokerageId, phone: inbound.fromPhone as string, channel, reason: "Replied STOP", source: "sms_stop" }, { client: supabase as never, idempotent: true })
+      const r = await addSuppression({ brokerageId, phone: inbound.fromPhone as string, channel, reason: surface === "sms" ? "Replied STOP" : `Replied STOP (${surface})`, source: `${surface}_stop` }, { client: supabase as never, idempotent: true })
       if (!r.suppressed) return false
     }
     return true
@@ -133,7 +135,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           }
           if (tenants.length) return NextResponse.json({ linked: false, opt_out_recorded: true, tenants: tenants.length })
           const { recordPlatformStop } = await import("@/lib/voice/sms-inbound")
-          const added = await recordPlatformStop(inbound.toPhone, inbound.fromPhone, inbound.text ?? "")
+          const added = await recordPlatformStop(inbound.toPhone, inbound.fromPhone, inbound.text ?? "", surface)
           if (added?.forPerson) return NextResponse.json({ linked: false, opt_out_recorded: false, needs_person: true })
           if (added && !added.added) return NextResponse.json({ error: added.reason }, { status: 503 })
           if (added) return NextResponse.json({ linked: false, opt_out_recorded: true })
@@ -141,6 +143,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         return NextResponse.json({ error: "This number isn't registered to a tenant" }, { status: 404 })
       }
       inbound.brokerageId = numberCtx.brokerageId
+    }
+    // One signed delivery to a connected account's number proves its texts reach us (LV-COMMS P1-2).
+    if (numberCtx?.connectionId && inbound.brokerageId === numberCtx.brokerageId) {
+      const { markConnectionInboundProven } = await import("@/lib/voice/twilio-tenancy")
+      const proof = await markConnectionInboundProven(supabase, { connectionId: numberCtx.connectionId, brokerageId: numberCtx.brokerageId, toNumber: inbound.toPhone })
+      if (proof.error) console.warn(`[providers/inbound] reply proof not recorded: ${proof.error}`)
     }
   }
 
@@ -235,7 +243,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       const promoted = await promoteReferralLeadOnDirectContact(supabase, {
         brokerageId: inbound.brokerageId, leadId: entityId, agentUserIdHint: numberCtx?.agentUserId ?? null,
         sender: { email: emailNorm, phone: inbound.fromPhone ?? null },
-        channel: inbound.channel === "email" ? "email" : inbound.channel === "sms" ? "sms" : null,
+        channel: inbound.channel === "email" ? "email" : inbound.channel === "sms" || inbound.channel === "rcs" ? "sms" : null,
         providerRef: inbound.messageId ?? null,
       })
       for (const w of promoted.warnings) console.warn("[InboundRouter] referral promotion:", w)
@@ -278,7 +286,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       const { captureTextingContact } = await import("@/lib/voice/sms-inbound")
       const captured = await captureTextingContact(
         numberCtx, inbound.fromPhone,
-        inbound.channel === "whatsapp" ? "whatsapp" : "sms",
+        surface,
         { providerRef: inbound.messageId ?? null },
       )
       if (captured) {
@@ -400,7 +408,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         brokerageId: inbound.brokerageId,
         contactId: entityId,
         agentUserId: numberCtx?.agentUserId ?? null,
-        channel: inbound.channel === "whatsapp" ? "whatsapp" : "sms",
+        channel: surface,
         body: inbound.text ?? "",
         messageSid: inbound.messageId,
         fromPhone: inbound.fromPhone,
@@ -522,7 +530,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       contactId: entityId,
       eventType: "sms_reply",
       eventData: {
-        channel: inbound.channel === "whatsapp" ? "whatsapp" : "sms",
+        channel: surface,
         provider_message_id: inbound.messageId ?? null,
         entity_type: entityType,
       },
@@ -573,7 +581,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         // DEFECT FIX (wave 147, 147G): the provider type of a text is "twilio", never "sms" — every SMS STOP through this
         // door was recorded with inbound_EMAIL provenance. A Twilio message (SMS or WhatsApp) is inbound_sms.
         source: inbound.providerType === "twilio" ? "inbound_sms" : "inbound_email",
-        rawMessage: messageText,
+        // The writer's provenance words are its own (a text door is "inbound_sms"); the surface travels with the words.
+        rawMessage: inbound.providerType === "twilio" && surface !== "sms" ? `[${surface}] ${messageText}` : messageText,
         messageRef: inbound.messageId ?? null,
         brokerageId: inbound.brokerageId,
       }).catch((err) => ({ success: false as const, error: err instanceof Error ? err.message : String(err) }))

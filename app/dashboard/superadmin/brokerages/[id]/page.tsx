@@ -28,6 +28,7 @@ import { TenantImportPanel } from "./tenant-import-panel"
 import { TenantCrmPullPanel } from "./tenant-crm-pull-panel"
 import { PortalClientsPanel } from "./portal-clients-panel"
 import { ListingSourcesPanel } from "./listing-sources-panel"
+import { SeatAccountSupervision } from "@/app/dashboard/admin/phone-settings/twilio-byo-card"
 
 export const dynamic = "force-dynamic"
 
@@ -546,6 +547,11 @@ export default async function SuperadminBrokerageDetailPage(
           )}
         </Section>
       )}
+
+      {/* Platform staff lift a hold or a pending approval the tenant has nobody to give (ledgered by the actions). */}
+      <Section id="seat-accounts" title="Agent and team accounts" icon={<PlugZap className="h-4 w-4 text-primary" aria-hidden />}>
+        <SeatAccountSupervision brokerageId={brokerage.id} />
+      </Section>
 
       {/* ── SELLER DECISION LOG — by listing ADDRESS, never an anonymous id ── */}
       <Section id="seller-decisions" title="Seller decision log" icon={<History className="h-4 w-4 text-primary" aria-hidden />} note="The latest decisions recorded on this customer's listings, by address.">

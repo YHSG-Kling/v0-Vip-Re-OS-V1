@@ -200,6 +200,39 @@ async function deliverCampaign(svc: Svc, campaign: CampaignRow, html: string, ap
   if (!preflight.ok) return { ok: false, sent: 0, failed: 0, recipients: 0, error: preflight.error }
   const agentUser = preflight.agentUser
 
+  // LV-COMMS G10 — AN AGENT'S CAMPAIGN STAYS WITHIN THE AGENT'S REACH: a campaign sent as an agent goes only to the contacts that
+  // seat works (resolveAgentWorkListScope, the one oversight resolver). A tenant-wide seat keeps the tenant; a reach that cannot
+  // be read sends nothing.
+  let reach: Set<string> | null = null
+  if (campaign.agent_id) {
+    const held = async (error: string): Promise<CampaignSendResult> => {
+      await sentinelWrite(svc, svc.from("email_campaigns").update({ status: campaign.status }).eq("id", campaignId), { table: "email_campaigns", flow: "email_campaign_status_restore", reason: "status restore on a refusal that is returned in the same step" })
+      return { ok: false, sent: 0, failed: 0, recipients: 0, error }
+    }
+    if (!agentUser.userId) return held("Not sent — the agent this campaign is sent as could not be identified.")
+    const who = await svc.from("users").select("user_type").eq("id", agentUser.userId).eq("brokerage_id", campaign.brokerage_id).maybeSingle()
+    if (who.error || !who.data) return held("Not sent — the sending agent's seat could not be read.")
+    const { resolveAgentWorkListScope } = await import("@/lib/auth/agent-work-oversight")
+    const scope = await resolveAgentWorkListScope(svc as never, { userId: agentUser.userId, brokerageId: campaign.brokerage_id, userType: (who.data as { user_type?: string | null }).user_type })
+    if (!scope.ok) return held(`Not sent — ${scope.error}`)
+    if (scope.scope.kind !== "tenant") reach = new Set([campaign.agent_id, ...scope.scope.agentIds])
+  }
+  /** The contact ids of `ids` this campaign may reach; null when that could not be read. */
+  const withinReach = async (ids: string[]): Promise<Set<string> | null> => {
+    if (!reach) return new Set(ids)
+    const out = new Set<string>()
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data, error } = await svc.from("contacts").select("id").eq("brokerage_id", campaign.brokerage_id).in("agent_id", [...reach]).in("id", ids.slice(i, i + 200))
+      if (error) return null
+      for (const r of (data ?? []) as Array<{ id: string }>) out.add(r.id)
+    }
+    return out
+  }
+  const unread = async (): Promise<CampaignSendResult> => {
+    await sentinelWrite(svc, svc.from("email_campaigns").update({ status: campaign.status }).eq("id", campaignId), { table: "email_campaigns", flow: "email_campaign_status_restore", reason: "status restore on a refusal that is returned in the same step" })
+    return { ok: false, sent: 0, failed: 0, recipients: 0, error: "Not sent — whose contacts these are could not be checked." }
+  }
+
   // Claim before the loop so a concurrent tick can't double-send.
   const { data: claimed, error: claimErr } = await svc.from("email_campaigns")
     .update({ status: "sending" })
@@ -239,7 +272,13 @@ async function deliverCampaign(svc: Svc, campaign: CampaignRow, html: string, ap
   // Path A — queued per-contact sends (listing campaigns)
   const { data: queued } = await svc.from("email_sends")
     .select("id, contact_id").eq("campaign_id", campaignId).eq("status", "queued").limit(2000)
-  const queuedRows = (queued ?? []) as Array<{ id: string; contact_id: string | null }>
+  let queuedRows = (queued ?? []) as Array<{ id: string; contact_id: string | null }>
+  if (reach && queuedRows.length > 0) {
+    const mine = await withinReach(queuedRows.map((r) => r.contact_id).filter(Boolean) as string[])
+    if (!mine) return unread()
+    queuedRows = queuedRows.filter((r) => r.contact_id && mine.has(r.contact_id))
+    if (queuedRows.length === 0) return unread()
+  }
 
   if (queuedRows.length > 0) {
     const ceilingA = await overCeiling(queuedRows.length)
@@ -329,8 +368,10 @@ async function deliverCampaign(svc: Svc, campaign: CampaignRow, html: string, ap
       await sentinelWrite(svc, svc.from("email_campaigns").update({ status: campaign.status }).eq("id", campaignId), { table: "email_campaigns", flow: "email_campaign_status_restore", reason: "status restore on a refusal that is returned in the same step" })
       return { ok: false, sent: 0, failed: 0, recipients: 0, error: `Segment contact lookup failed: ${segContactsError.message}` }
     }
+    const inReach = await withinReach(((segContacts ?? []) as Array<{ id: string }>).map((r) => r.id))
+    if (!inReach) return unread()
     const seenEmails = new Set<string>()
-    const segRecipients = ((segContacts ?? []) as Array<{ id: string; email: string | null }>)
+    const segRecipients = ((segContacts ?? []) as Array<{ id: string; email: string | null }>).filter((r) => inReach.has(r.id))
       .filter((r) => r.email && !seenEmails.has(r.email) && seenEmails.add(r.email))
     if (segRecipients.length === 0) {
       await sentinelWrite(svc, svc.from("email_campaigns").update({ status: campaign.status }).eq("id", campaignId), { table: "email_campaigns", flow: "email_campaign_status_restore", reason: "status restore on a refusal that is returned in the same step" })

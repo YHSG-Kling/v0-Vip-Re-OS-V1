@@ -330,7 +330,7 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
 
   // THE ONE STOP RULE (opt-out-utils stopRequestChannels): a texted or spoken stop = texts + calls, plus only the channels the
   // words name. The e-mail / social / signed-in doors keep their own scope. The SMS route quotes the words inside a label.
-  const words = String(rawMessage ?? "").replace(/^STOP keyword received[^:]*: "([\s\S]*)"$/, "$1")
+  const words = String(rawMessage ?? "").replace(/^STOP keyword received[^:]*: "([\s\S]*)"$/, "$1").replace(/^\[(?:whatsapp|rcs)\] /, "")
   const stop = (source === "inbound_sms" || source === "inbound_call" || params.texting) && (channel === "all" || channel === "sms" || channel === "phone" || channel === "telephone")
     ? stopRequestChannels(words) : channel === "telephone" ? (["sms", "phone"] as const).slice() : null
 
@@ -381,6 +381,13 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
     }
     channelsSuppressed.push("email", "sms", "phone", "direct_mail")
     globalDNC = true
+  } else if (stop) {
+    const column = { sms: "sms_opt_out", phone: "phone_opt_out", email: "email_opt_out", direct_mail: "direct_mail_opt_out" }
+    for (const c of stop) { updates[column[c]] = true; channelsSuppressed.push(c) }
+    updates.call_stop_flag = true // the second spelling of a phone stop (outbound-predicates CHANNEL_OPT_OUT_COLUMNS)
+    const { data: current, error: currentError } = await supabase.from(table).select("opt_out_channels").eq("id", entityId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (currentError) console.error(`[processOptOut] opt_out_channels read refused — the flags are still written: ${currentError.message}`)
+    if (current) updates.opt_out_channels = [...new Set([...((current as { opt_out_channels?: string[] }).opt_out_channels ?? []), ...stop])]
   } else {
     const channelColumn: Partial<Record<OptOutChannel, string>> = {
       email: "email_opt_out",

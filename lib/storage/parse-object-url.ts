@@ -21,7 +21,21 @@
 //   signed: https://<proj>.supabase.co/storage/v1/object/sign/<bucket>/<key>?token=…
 // A signed URL's `?token=` is stripped: it is a capability, not part of the key.
 
+import { createHash } from "node:crypto"
 import { parseDocumentRef } from "./signed-doc-url"
+
+/** OI-W160-13: the object-name marker a generated picture carries once THIS logo was composited onto it
+ *  (lib/ai/image-generation.ts), so no later step stamps the same logo a second time. */
+export function logoMarker(logoUrl: string): string {
+  return `-logo-${createHash("sha256").update(logoUrl).digest("hex").slice(0, 12)}`
+}
+
+/** The logo marker on a picture OUR OWN generators stored (generated art, rendered carousel slides), else null. */
+export function carriedLogoMarker(url: string): string | null {
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL
+  if (!base || !url.startsWith(`${base}/storage/v1/object/public/`) || !/\/(agent-media\/ai-images|compositions)\//.test(url)) return null
+  return /(-logo-[0-9a-f]{12})\.png$/.exec(url)?.[1] ?? null
+}
 
 export type ParsedStorageObject = { bucket: string; objectPath: string }
 

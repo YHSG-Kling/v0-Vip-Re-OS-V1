@@ -54,7 +54,7 @@ export type InboundMessage = {
   toEmail: string | null
   /** Messaging surface: Twilio delivers WhatsApp with a "whatsapp:" prefix on
    *  From/To — one webhook, multiple surfaces (the unified inbox). */
-  channel: "sms" | "whatsapp" | "email" | null
+  channel: "sms" | "whatsapp" | "rcs" | "email" | null
   subject: string | null
   text: string | null
   raw: unknown
@@ -235,12 +235,12 @@ function normalizeTwilio(
   body: Record<string, unknown>,
   brokerageId: string
 ): InboundMessage {
-  // WhatsApp arrives on the SAME webhook with a "whatsapp:" prefix on the
+  // WhatsApp and RCS arrive on the SAME webhook with a "whatsapp:" / "rcs:" prefix on the
   // addresses — strip it for matching, keep the surface as the channel.
   const rawFrom = (body["From"] as string | null) ?? null
   const rawTo = (body["To"] as string | null) ?? null
-  const isWhatsApp = !!rawFrom?.startsWith("whatsapp:") || !!rawTo?.startsWith("whatsapp:")
-  const strip = (v: string | null) => (v ? v.replace(/^whatsapp:/, "") : null)
+  const surface = (["whatsapp", "rcs"] as const).find((s) => !!rawFrom?.startsWith(`${s}:`) || !!rawTo?.startsWith(`${s}:`)) ?? "sms"
+  const strip = (v: string | null) => (v ? v.replace(/^(whatsapp|rcs):/, "") : null)
   return {
     brokerageId,
     providerType: "twilio",
@@ -249,7 +249,7 @@ function normalizeTwilio(
     fromPhone: strip(rawFrom),
     toPhone: strip(rawTo),
     toEmail: null,
-    channel: isWhatsApp ? "whatsapp" : "sms",
+    channel: surface,
     subject: null,
     text: (body["Body"] as string | null) ?? null,
     raw: body,
