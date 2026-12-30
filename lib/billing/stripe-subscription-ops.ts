@@ -765,28 +765,88 @@ export function chargeNoticeEmail(
  *  The daily sweep retries the notice. */
 const heldSubject = (kind: NoticeKind, subscriptionId: string, cycle: string) => `billing:notice_held:${kind}:${subscriptionId}:${cycle}`
 
+/**
+ * ONE ITEM, ONE BELL, however many ticks ask (wave 160 LP2 r8). The dedupe key is the action ledger's unique idempotency key on
+ * the subject (subscription, stage, period), so two concurrent ticks give one row and one bell. When the ledger itself refuses,
+ * the exception-centre row is the only record: the bell rings only when this call wrote it, so nothing is escalated twice.
+ */
+async function raiseOnce(
+  svc: any,
+  args: { brokerageId: string; subjectType: "subscription" | "brokerage"; subjectId: string; subject: string; detail: Record<string, unknown>; title: string; body: string },
+  notify?: (svc: any, n: any) => Promise<number>,
+): Promise<void> {
+  const prior = async () => svc.from("self_heal_events").select("id").eq("brokerage_id", args.brokerageId).eq("subject", args.subject).eq("outcome", "escalated").limit(1)
+  const file = async (): Promise<boolean> => {
+    const { error } = await svc.from("self_heal_events").insert({ brokerage_id: args.brokerageId, domain: "data_flow", subject: args.subject, action: "none", outcome: "escalated", detail: args.detail })
+    if (error) console.error("[billing] exception not recorded:", error.message)
+    return !error
+  }
+  const ring = async (): Promise<boolean> => {
+    try {
+      const send = notify ?? (await import("@/lib/notifications/platform-staff")).notifyPlatformStaff
+      return (await send(svc, { type: "billing_alert", title: args.title, priority: "high", entityType: "brokerage", entityId: args.brokerageId, body: args.body })) > 0
+    } catch (err) { console.error("[billing] platform staff not told:", (err as Error)?.message); return false }
+  }
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  await withActionLedger<"told" | "nobody" | "known">(
+    { brokerageId: args.brokerageId, action: "billing.notice.escalate", actor: { type: "system" }, subject: { type: args.subjectType, id: args.subjectId },
+      reasonCode: "COMPLIANCE_NOTICE", reasonDetail: args.title, cycle: args.subject, systemSource: "billing_lifecycle", detail: args.detail },
+    async () => {
+      const seen = await prior()
+      if (seen.error) console.error("[billing] exception read refused:", seen.error.message)
+      else if ((seen.data ?? []).length > 0) return "known"
+      const filed = await file()
+      const rang = await ring()
+      return filed || rang ? "told" : "nobody"
+    },
+    {
+      settle: (o) => ({ status: o === "nobody" ? "failed" : "executed", outcome: o, error: o === "nobody" ? "neither the exception centre nor a bell took it" : null }),
+      replay: async (claim) => {
+        if (claim.kind !== "refused") return "known"
+        const seen = await prior()
+        if (seen.error || (seen.data ?? []).length > 0 || !(await file())) return "known"
+        return (await ring()) ? "told" : "nobody"
+      },
+    },
+    { client: svc },
+  )
+}
+
 async function alertHeldNotice(
   svc: any,
   args: { brokerageId: string; subscriptionId: string; kind: NoticeKind; cycle: string; reason: string; sentAnyway?: boolean },
   notify?: (svc: any, n: any) => Promise<number>,
 ): Promise<void> {
-  const subject = heldSubject(args.kind, args.subscriptionId, args.sentAnyway ? `${args.cycle}:no-canceller` : args.cycle)
-  const { data: prior, error: priorErr } = await svc.from("self_heal_events").select("id")
-    .eq("brokerage_id", args.brokerageId).eq("subject", subject).eq("outcome", "escalated").limit(1)
-  if (priorErr) console.error("[billing] held-notice exception read refused:", priorErr.message)
-  else if ((prior ?? []).length > 0) return
-  const { error: rowErr } = await svc.from("self_heal_events").insert({
-    brokerage_id: args.brokerageId, domain: "data_flow", subject, action: "none", outcome: "escalated",
+  await raiseOnce(svc, {
+    brokerageId: args.brokerageId, subjectType: "subscription", subjectId: args.subscriptionId,
+    subject: heldSubject(args.kind, args.subscriptionId, args.sentAnyway ? `${args.cycle}:no-canceller` : args.cycle),
     detail: { flow: "billing_notice_held", kind: args.kind, subscription: args.subscriptionId, reason: args.reason },
-  })
-  if (rowErr) console.error("[billing] held-notice exception not recorded:", rowErr.message)
+    title: args.sentAnyway ? "A tenant has no one who can cancel online" : `Subscription ${args.kind.replace("_", " ")} email held`,
+    body: `Tenant ${args.brokerageId}: the ${args.kind.replace("_", " ")} email ${args.sentAnyway ? "was sent." : "was not sent."} ${args.reason}`,
+  }, notify)
+}
+
+/** A record could not be read, so nothing was decided or sent: one "could not check" item a day and a bell. With no tenant
+ *  known (the read of every subscription was refused) the row is anchored on a platform staff member's own tenant, the same
+ *  delivery key their bell uses. */
+async function alertCouldNotCheck(svc: any, what: string, reason: string, now: Date, notify?: (svc: any, n: any) => Promise<number>, tenantId?: string): Promise<void> {
+  const title = "Billing could not check: nothing was sent or held"
+  const body = `COULD NOT CHECK (${what}): ${reason}. Billing emails and renewal holds that depend on it did not run; check them by hand before the next charge.`
+  let anchor = tenantId ?? null
+  if (!anchor) {
+    const { PLATFORM_STAFF_ROLES } = await import("@/lib/platform/platform-staff-roster")
+    const { data, error } = await svc.from("users").select("brokerage_id").in("platform_role", [...PLATFORM_STAFF_ROLES]).not("brokerage_id", "is", null).limit(1)
+    if (error) console.error("[billing] platform anchor not read:", error.message)
+    anchor = (data as Array<{ brokerage_id: string }> | null)?.[0]?.brokerage_id ?? null
+  }
+  if (anchor) {
+    await raiseOnce(svc, { brokerageId: anchor, subjectType: "brokerage", subjectId: anchor, subject: `billing:could_not_check:${what}:${now.toISOString().slice(0, 10)}`, detail: { flow: "billing_could_not_check", what, reason }, title, body }, notify)
+    return
+  }
   try {
     const send = notify ?? (await import("@/lib/notifications/platform-staff")).notifyPlatformStaff
-    await send(svc, {
-      type: "billing_alert", title: args.sentAnyway ? "A tenant has no one who can cancel online" : `Subscription ${args.kind.replace("_", " ")} email held`, priority: "high", entityType: "brokerage", entityId: args.brokerageId,
-      body: `Tenant ${args.brokerageId}: the ${args.kind.replace("_", " ")} email ${args.sentAnyway ? "was sent." : "was not sent."} ${args.reason}`,
-    })
-  } catch (err) { console.error("[billing] platform staff not told of a held notice:", (err as Error)?.message) }
+    await send(svc, { type: "billing_alert", title, priority: "high", entityType: null, entityId: null, body })
+  } catch (err) { console.error("[billing] platform staff not told:", (err as Error)?.message) }
 }
 
 export interface ChargeNoticeDeps {
@@ -856,9 +916,10 @@ async function billingNoticeAudience(svc: any, sub: Pick<LifecycleSubRow, "id" |
 
 /** The ledger keys already EXECUTED for this subscription's notices: who has already been told. */
 async function executedNoticeKeys(svc: any, sub: Pick<LifecycleSubRow, "id" | "brokerage_id">): Promise<{ all: string[]; executed: string[]; at: Array<{ key: string; ms: number }>; error: string | null }> {
-  const { data, error } = await svc.from("agent_action_ledger").select("idempotency_key, status, settled_at, created_at")
+  const { data, error } = await svc.from("agent_action_ledger").select("idempotency_key, status, settled_at, created_at, action")
     .eq("brokerage_id", sub.brokerage_id).eq("subject_type", "subscription").eq("subject_id", sub.id)
-  const rows = (data ?? []) as Array<{ idempotency_key: string | null; status: string | null; settled_at?: string | null; created_at?: string | null }>
+  // Only the sends: this loop's own billing.* rows (hold, resume, escalation) name the same cycle and are not a delivery.
+  const rows = ((data ?? []) as Array<{ idempotency_key: string | null; status: string | null; settled_at?: string | null; created_at?: string | null; action?: string | null }>).filter((r) => !r.action?.startsWith("billing."))
   return {
     all: rows.map((r) => r.idempotency_key ?? ""),
     executed: rows.filter((r) => r.status === "executed").map((r) => r.idempotency_key ?? ""),
@@ -919,8 +980,10 @@ const NOBODY_CAN_CANCEL = "No recipient can cancel online (no owner of record an
 const CONFIRMATION_WINDOW_DAYS = 35
 
 /** `sent` = handed to the send door now; `replayed` = already on the ledger as delivered, not asked again. */
-export interface NoticeResult { attempted: number; sent: number; replayed: number; held: string | null; error: string | null; nothingDue?: boolean }
+export interface NoticeResult { attempted: number; sent: number; replayed: number; held: string | null; error: string | null; nothingDue?: boolean; unchecked?: string }
 const notice = (over: Partial<NoticeResult> = {}): NoticeResult => ({ attempted: 0, sent: 0, replayed: 0, held: null, error: null, ...over })
+/** Refused: a record this notice depends on could not be read. */
+const unread = (what: "send ledger" | "held notices" | "recipients", error: string): NoticeResult => notice({ error, unchecked: what })
 
 /**
  * THE SUBSCRIPTION CONFIRMATION (wave 160 LP2): once per Stripe subscription, after Stripe says it is active or trialing.
@@ -937,15 +1000,15 @@ export async function sendSubscriptionConfirmation(
   const cycle = `confirmation:${stripeId}`
   const createdAfterMs = (deps.now ?? new Date()).getTime() - CONFIRMATION_WINDOW_DAYS * 86_400_000
   const keys = await executedNoticeKeys(svc, sub)
-  if (keys.error) return notice({ error: `the send ledger could not be read: ${keys.error}` })
+  if (keys.error) return unread("send ledger", `the send ledger could not be read: ${keys.error}`)
   if (sub.created_at && Date.parse(sub.created_at) < createdAfterMs && !keys.all.some((k) => k.includes(`:${cycle}:`))) {
     const { data: held, error } = await svc.from("self_heal_events").select("id")
       .eq("brokerage_id", sub.brokerage_id).eq("subject", heldSubject("confirmation", sub.id, stripeId)).limit(1)
-    if (error) return notice({ error: `held notices could not be read: ${error.message}` })
+    if (error) return unread("held notices", `held notices could not be read: ${error.message}`)
     if (!(held ?? []).length) return notice()
   }
   const who = await billingNoticeAudience(svc, sub, deps.stripe)
-  if (who.error) return notice({ error: who.error })
+  if (who.error) return unread("recipients", who.error)
   const pending = who.people.filter((p) => !told(keys.executed, cycle, p.id))
   const replayed = who.people.length - pending.length
   if (who.people.length > 0 && pending.length === 0) return notice({ replayed })
@@ -988,9 +1051,9 @@ export async function sendSubscriptionReminder(
 ): Promise<NoticeResult> {
   const kind: NoticeKind = plan.kind === "renewal" ? "renewal" : "trial_end"
   const who = await billingNoticeAudience(svc, sub, deps?.stripe)
-  if (who.error) return notice({ error: who.error })
+  if (who.error) return unread("recipients", who.error)
   const keys = await executedNoticeKeys(svc, sub)
-  if (keys.error) return notice({ error: `the send ledger could not be read: ${keys.error}` })
+  if (keys.error) return unread("send ledger", `the send ledger could not be read: ${keys.error}`)
   const pending = who.people.filter((p) => !told(keys.executed, plan.cycle, p.id))
   const replayed = who.people.length - pending.length
   if (who.people.length > 0 && pending.length === 0) return notice({ replayed })
@@ -1121,7 +1184,7 @@ async function releaseRenewalHolds(svc: any, now: Date, deps: LifecycleSweepDeps
   const stillHeld = new Set<string>()
   const { data, error } = await svc.from("agent_action_ledger").select("brokerage_id, subject_id, action, status, detail, created_at")
     .in("action", [HOLD_ACTION, RESUME_ACTION]).order("created_at", { ascending: false }).limit(1000)
-  if (error) { out.errors.push(`renewal holds could not be read: ${error.message}`); return stillHeld }
+  if (error) { await unchecked(svc, out, "renewal holds", `renewal holds could not be read: ${error.message}`, now, deps); return stillHeld }
   type H = { brokerage_id: string; subject_id: string; action: string; status: string; detail: { renewal?: string } | null }
   const all = (data ?? []) as H[]
   const keyOf = (h: H) => (h.detail?.renewal ? `${h.subject_id}:${reminderCycle("renewal", h.detail.renewal)}` : null)
@@ -1205,6 +1268,13 @@ async function releaseRenewalHolds(svc: any, now: Date, deps: LifecycleSweepDeps
   return stillHeld
 }
 
+/** A record the sweep could not read: said in the result (the cron fails on it), one exception-centre item, one bell. */
+async function unchecked(svc: any, out: LifecycleSweepResult, what: string, reason: string, now: Date, deps: LifecycleSweepDeps): Promise<void> {
+  out.errors.push(reason)
+  out.unchecked.push(reason)
+  await alertCouldNotCheck(svc, what, reason, now, deps.notifyStaff)
+}
+
 /** A held renewal whose notice STILL has not arrived after HOLD_FOLLOW_UP_DAYS is raised once more. Ends when it arrives or
  *  Stripe shows no pause. A delivered one is waiting out its lead time and resumes by itself. */
 async function followUpRenewalHolds(svc: any, rows: LifecycleSubRow[], now: Date, deps: LifecycleSweepDeps): Promise<string | null> {
@@ -1243,6 +1313,8 @@ export interface LifecycleSweepResult {
   /** Held renewals whose collection resumed after the lead time from first delivery. */
   renewalsResumed: number
   errors: string[]
+  /** Records that could not be read: nothing was decided for them. The cron reports FAILURE when this is not empty. */
+  unchecked: string[]
 }
 
 export interface LifecycleSweepDeps {
@@ -1267,13 +1339,13 @@ export interface LifecycleSweepDeps {
  * inside withActionLedger with cycle = the trial end it is about, so it happens once.
  */
 export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Date(), deps: LifecycleSweepDeps = {}): Promise<LifecycleSweepResult> {
-  const out: LifecycleSweepResult = { scanned: 0, converted: 0, expired: 0, cancelAtReached: 0, remindersAttempted: 0, remindersSent: 0, confirmationsSent: 0, noticesReplayed: 0, renewalsHeld: 0, renewalsResumed: 0, errors: [] }
+  const out: LifecycleSweepResult = { scanned: 0, converted: 0, expired: 0, cancelAtReached: 0, remindersAttempted: 0, remindersSent: 0, confirmationsSent: 0, noticesReplayed: 0, renewalsHeld: 0, renewalsResumed: 0, errors: [], unchecked: [] }
   const { data: rows, error } = await svc
     .from("subscriptions")
     .select("id, brokerage_id, status, trial_end, current_period_end, current_period_start, cancel_at, stripe_subscription_id, stripe_customer_id, tier_id, created_at")
     .in("status", ["trialing", "active"])
     .limit(1000)
-  if (error) { out.errors.push(`subscriptions read refused: ${error.message}`); return out }
+  if (error) { await unchecked(svc, out, "subscriptions", `subscriptions read refused: ${error.message}`, now, deps); return out }
   const list = (rows ?? []) as LifecycleSubRow[]
   out.scanned = list.length
 
@@ -1282,7 +1354,7 @@ export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Da
   const tenantTrialEnd = new Map<string, string | null>()
   if (trialIds.length > 0) {
     const { data: brks, error: bErr } = await svc.from("brokerages").select("id, trial_ends_at").in("id", trialIds)
-    if (bErr) out.errors.push(`brokerages read refused: ${bErr.message}`)
+    if (bErr) await unchecked(svc, out, "brokerages", `brokerages read refused: ${bErr.message}`, now, deps)
     for (const b of (brks ?? []) as Array<{ id: string; trial_ends_at: string | null }>) tenantTrialEnd.set(b.id, b.trial_ends_at)
   }
 
@@ -1293,6 +1365,7 @@ export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Da
 
   // Holds from earlier ticks first: send their notice, resume the ones whose lead time has passed.
   const stillHeld = await releaseRenewalHolds(svc, now, deps, out)
+  const unreadFor = new Map<string, string[]>()
 
   for (const row of list) {
     try {
@@ -1418,6 +1491,7 @@ export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Da
         out.confirmationsSent += c.sent
         out.noticesReplayed += c.replayed
         if (c.error || c.held) out.errors.push(`${row.id}: confirmation ${c.error ?? `held — ${c.held}`}`)
+        if (c.unchecked) unreadFor.set(c.unchecked, [...(unreadFor.get(c.unchecked) ?? []), `${row.id}: ${c.error}`])
       }
 
       // The row does not say how long its term is → Stripe does; unreadable is treated as annual (notice early, hold late).
@@ -1442,6 +1516,7 @@ export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Da
         out.remindersSent += r.sent
         out.noticesReplayed += r.replayed
         if (r.error) out.errors.push(`${row.id}: ${r.error}`)
+        if (r.unchecked) unreadFor.set(r.unchecked, [...(unreadFor.get(r.unchecked) ?? []), `${row.id}: ${r.error}`])
         if (reminder.kind === "renewal") {
           const g = await guardRenewal(svc, row, reminder, r, !!longTerm, now, deps)
           if (g.held) out.renewalsHeld += 1
@@ -1452,8 +1527,10 @@ export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Da
       out.errors.push(`${row.id}: ${(e as Error)?.message ?? String(e)}`)
     }
   }
+  // One item per unreadable record per run, however many subscriptions it stopped.
+  for (const [what, lines] of unreadFor) await unchecked(svc, out, what, `${lines.length} subscription(s), first: ${lines[0]}`, now, deps)
   const followUp = await followUpRenewalHolds(svc, list, now, deps)
-  if (followUp) out.errors.push(followUp)
+  if (followUp) await unchecked(svc, out, "renewal hold follow-up", followUp, now, deps)
   return out
 }
 
