@@ -6,13 +6,13 @@
  */
 import type { createServiceClient } from "@/lib/supabase/service"
 
-export const CALENDAR_CONNECT_HREF = "/settings/connections"
-export const CALENDAR_REQUIRED = `Connect your Google or Microsoft calendar first so homeowners can book a time with you. The agent who receives this page's appointments does it in Settings → Connections (${CALENDAR_CONNECT_HREF}).`
+const CALENDAR_CONNECT_HREF = "/settings/connections"
+const CALENDAR_REQUIRED = `Connect your Google or Microsoft calendar first so homeowners can book a time with you. The agent who receives this page's appointments does it in Settings → Connections (${CALENDAR_CONNECT_HREF}).`
 
 /** @proofSeam the shape of the linked-calendar read; production is linkedCalendarReadable. */
 export type CalendarReadable = (agentUserId: string | null, brokerageId: string) => Promise<boolean>
 
-export const linkedCalendarReadable: CalendarReadable = async (agentUserId) => {
+const linkedCalendarReadable: CalendarReadable = async (agentUserId) => {
   if (!agentUserId) return false
   try {
     const { getBusyViaPersonal } = await import("@/lib/providers/calendar/personal-calendar")
@@ -46,7 +46,7 @@ export async function homeValueCalendarGate(
 // loop tells the people: the agent once, their supervisor after 24 h, and it closes on reconnect. Its state is its own ledger
 // rows (no new table). Unreadable calendar = broken. An unreadable ledger, form list or agent row = "could not check": reported,
 // never "fine". It sends nothing to a client and spends nothing.
-export const CALENDAR_ESCALATE_AFTER_HOURS = 24
+const CALENDAR_ESCALATE_AFTER_HOURS = 24
 const CAL_ACTIONS = { alert: "lead_magnet.calendar.alert", escalate: "lead_magnet.calendar.escalate", close: "lead_magnet.calendar.close" } as const
 export interface CalendarLoopResult { checked: number; alerted: number; escalated: number; closed: number; errors: string[] }
 
