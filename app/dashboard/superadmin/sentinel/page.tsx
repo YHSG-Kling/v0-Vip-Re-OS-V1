@@ -6,6 +6,7 @@ import { SentinelActionQueue } from "./sentinel-action-queue"
 import { SaasOperationsBoard } from "./saas-operations-board"
 import { FinancialHaltsBoard } from "./financial-halts-board"
 import { HealingConsole } from "./healing-console"
+import { StateRuleDecision } from "./state-rule-decision"
 
 export const dynamic = "force-dynamic"
 
@@ -75,6 +76,31 @@ async function PlatformRailSignals() {
   )
 }
 
+/** Shared state rules a tenant officer approved (or platform staff applied): state rows have no tenant, so staff decide. */
+async function SharedStateRules() {
+  const { data, error } = await createServiceClient()
+    .from("improvement_proposals")
+    .select("id, brokerage_id, status, proposed_change, decided_at")
+    .eq("subject_kind", "law_rule")
+    .in("status", ["APPROVED", "PROMOTED"])
+    .order("decided_at", { ascending: true })
+    .limit(50)
+  if (error) return <p className="text-sm text-red-600">Could not check for waiting state rules: {error.message}</p>
+  const rows = (data ?? []) as Array<{ id: string; brokerage_id: string; status: string; proposed_change: { summary?: string } | null; decided_at: string | null }>
+  if (rows.length === 0) return <p className="text-sm text-muted-foreground">No state rule is waiting on platform staff.</p>
+  return (
+    <ul className="space-y-1.5">
+      {rows.map((r) => (
+        <li key={r.id} className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="min-w-0 flex-1 truncate">{r.proposed_change?.summary ?? r.id}</span>
+          <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{r.status === "APPROVED" ? "waiting" : "applied"} {fmtAge(r.decided_at)}</span>
+          <StateRuleDecision brokerageId={r.brokerage_id} proposalId={r.id} direction={r.status === "APPROVED" ? "promote" : "rollback"} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 // Platform-staff "state of the whole agentic OS" board + the Platform Sentinel
 // Manager's proposed-action queue (daily fleet watch → drafted outreach that
 // staff approve or dismiss — app/api/cron/platform-sentinel fills it).
@@ -98,6 +124,13 @@ export default async function OsSentinelPage() {
       <FinancialHaltsBoard />
       {/* Wave 139F: the healing console — per-incident self-healing evidence + the platform policy ceiling */}
       <HealingConsole />
+      <section className="rounded-lg border p-4 space-y-3">
+        <div>
+          <h2 className="text-base font-semibold">State law rules</h2>
+          <p className="text-xs text-muted-foreground">A state rule is shared by every brokerage in that state. A tenant&apos;s compliance officer approves; only platform staff apply.</p>
+        </div>
+        <SharedStateRules />
+      </section>
       {/* Platform-rail bus signals — feed-only manager_signals staff must see */}
       <section className="rounded-lg border p-4 space-y-3">
         <div>
