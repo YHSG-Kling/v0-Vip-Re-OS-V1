@@ -1,0 +1,37 @@
+<persisted-output>
+Output too large (40.7KB). Full output saved to: /root/.claude/projects/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/tool-results/bpwffntay.txt
+
+Preview (first 2KB):
+22000 bash /tmp/claude-0/s/693151051605/scratchpad/backup-loop.sh
+/**
+ * lib/ads/ad-manager.ts
+ *
+ * Wave 41 — the ADS MANAGER. A distinct manager that watches paid-ad performance
+ * and PROPOSES spend actions (launch / pause / shift budget / scale a winning
+ * creative) into the Command Center. Money moves only after a human approves AND
+ * a hard, server-enforced spend cap clears.
+ *
+ * Three release-blocking controls (ai-compliance eval skill — autonomous money
+ * movement):
+ *   1. SCOPE: zero autonomous spend. Every spend action is proposed → a human
+ *      stamps approved_by → executeAdManagerAction runs it. Nothing self-fires.
+ *      WAVE 108 (108F, owner: "Ads may shift ≤10% of monthly budget between proven
+ *      campaigns"): the ONE exception is executeAutonomousBudgetShift below — a
+ *      REALLOCATION (never new spend) between two live campaigns whose difference is
+ *      statistically PROVEN, only after lib/kernel/autonomy-budgets.ts
+ *      consumeAutonomyEnvelope("ads_budget_shift") consumed the tenant's envelope
+ *      (default 0% = still zero autonomous spend), through the SAME handler and caps.
+ *   2. HARD CAP: the agent can never set a daily budget above MAX_AD_DAILY_BUDGET
+ *      or scale beyond MAX_SCALE_MULTIPLE — enforced at EXECUTION, not just in the
+ *      proposal, so an approved-but-oversized action is still clamped/refused.
+ *   3. REWARD ALIGNMENT: scale/pause decisions key ONLY on real outcomes
+ *      (cost_per_lead, leads) — NEVER vanity metrics (impressions, ctr). The pure
+ *      evaluator encodes this so it is auditable + unit-tested.
+ */
+import { sentinelWrite } from "@/lib/kernel/write-sentinel"
+import { createServiceClient } from "@/lib/supabase/service"
+import { TV_AD_CAMPAIGN_PLATFORMS } from "@/lib/integrations/ad-campaign-vocabulary"
+
+/** The TV connections OTHER than Vibe (wave 146, ruling 8) — Vibe keeps its own branch (its launch path predates the
+...
+</persisted-output>
