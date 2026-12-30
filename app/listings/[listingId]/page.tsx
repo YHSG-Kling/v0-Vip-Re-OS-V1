@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation"
 import { createServiceClient } from "@/lib/supabase/service"
 import { publiclyVisibleListingStatuses } from "@/lib/listings/listing-status-sync"
-import { invitesBackupOffers, readListingContractFacts, underContractLabel } from "@/lib/transactions/contingency-deadlines"
+import { invitesBackupOffers, readListingContractFacts, underContractLabel, underContractShowingHold, UNDER_CONTRACT_SHOWING_LINE } from "@/lib/transactions/contingency-deadlines"
 import type { Metadata } from "next"
 import Image from "next/image"
 import { Card, CardContent } from "@/components/ui/card"
@@ -262,7 +262,6 @@ export default async function PublicListingPage({ params, searchParams }: Listin
   // SOLD (wave 159 round QZ, lane YI — owner ruling 2026-12-26): a sold home never offers a showing either. It says Sold and
   // offers "Ask about homes like this" through the same inquiry door (`listing_inquiry`) and consent wording.
   const sold = listing.status === "sold"
-  const noShowing = underContract || sold
   const sessionToken = crypto.randomUUID()
   // The same analytics writer (smart_landing_sessions + listing_page_analytics); fire-and-forget.
   void logLandingSession({ listingId: listing.id, utmSource: search.utm_source, utmMedium: search.utm_medium, utmCampaign: search.utm_campaign, qrSource: search.qr_source, sessionToken })
@@ -396,6 +395,10 @@ export default async function PublicListingPage({ params, searchParams }: Listin
   const contractLabel = underContractLabel(contract?.byListing[listing.id] ?? null)
   // Backup offers are invited only on the seller's recorded yes, while the home is Active Under Contract (the ONE rule).
   const takesBackups = invitesBackupOffers(listing as { status?: string | null; metadata?: unknown }, contractLabel)
+  // No showing on a home under contract (owner, 2026-12-29), unless the agent opened showings for backup offers (the ONE rule).
+  const showingsForBackups = underContract && !underContractShowingHold(listing as { metadata?: unknown }, contractLabel)
+  const showingsHeld = underContract && !showingsForBackups
+  const noShowing = showingsHeld || sold
 
   const statusLabel =
     listing.status === "active"
@@ -450,7 +453,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             {brokerageName && <BrokerageBrand name={brokerageName} mark={mark} href={brokerageSiteHref} siteAttr="data-listing-brokerage-site" />}
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <ScheduleShowingAnchor listingId={listing.id} sessionToken={sessionToken} underContract={underContract} sold={sold} />
+            <ScheduleShowingAnchor listingId={listing.id} sessionToken={sessionToken} underContract={showingsHeld} sold={sold} />
           </div>
         </div>
       </header>
@@ -482,7 +485,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
             <div className="max-w-6xl mx-auto flex flex-wrap items-center gap-x-3 gap-y-1 px-4 sm:px-6 pt-3 text-sm font-medium">
               {mark ? <TenantMarkBadge brand={mark} /> : null}
               <span className="uppercase tracking-wide text-xs font-semibold opacity-90">Photos coming soon</span>
-              <a href="#schedule" className="inline-flex min-h-11 items-center underline underline-offset-2 opacity-95 hover:opacity-100">{sold ? "Sold — ask about homes like this" : underContract ? "Under contract — ask about this home" : "Request a showing to see it in person"}</a>
+              <a href="#schedule" className="inline-flex min-h-11 items-center underline underline-offset-2 opacity-95 hover:opacity-100">{sold ? "Sold — ask about homes like this" : showingsHeld ? "Under contract — ask about this home" : "Request a showing to see it in person"}</a>
             </div>
           </div>
         )}
@@ -745,7 +748,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
               QZ, lane SE). Each request keeps its own door and its own consent wording (showing_request / listing_inquiry). */}
           <Card className="gap-0 border border-gray-200 border-t-[3px] border-t-[var(--tenant)] bg-gray-50 py-0 overflow-hidden scroll-mt-20" id="schedule">
             <CardContent className="p-5">
-              <ListingContactCard listingId={listingId} sessionToken={sessionToken} agentName={agentName} underContract={underContract} takesBackups={takesBackups} sold={sold} />
+              <ListingContactCard listingId={listingId} sessionToken={sessionToken} agentName={agentName} underContract={underContract} takesBackups={takesBackups} backupShowings={showingsForBackups} holdLine={contractLabel === "Active Under Contract" ? UNDER_CONTRACT_SHOWING_LINE : "This home is under contract"} sold={sold} />
             </CardContent>
           </Card>
 

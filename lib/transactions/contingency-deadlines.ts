@@ -338,3 +338,45 @@ export function invitesBackupOffers(listing: { status?: string | null; metadata?
   const flag = (listing.metadata as { backup_offers?: { accepting?: unknown } } | null | undefined)?.backup_offers
   return listing.status === "pending" && label === "Active Under Contract" && flag?.accepting === true
 }
+
+/**
+ * NO SHOWINGS ON A HOME UNDER CONTRACT (owner, 2026-12-29, typed into the Pilot A lane, verbatim "active under contract does
+ * not mean that the property is still being shown or accepting back up offers. it means that there are contigecies that need
+ * to be cleared first"). Showings come back only when the home returns to Active, or when the SELLER accepts backup offers
+ * AND the agent has opened showings for them (`metadata.backup_offers.showings`). Every door that offers or books a showing
+ * asks readShowingHold.
+ */
+export const UNDER_CONTRACT_SHOWING_LINE = "Under contract — contingencies being cleared"
+
+/** PURE. Why this under-contract home takes no showing, or null when the backup exception opens it. Call it only for a home under contract. */
+export function underContractShowingHold(listing: { metadata?: unknown }, label: UnderContractLabel): string | null {
+  const flag = (listing.metadata as { backup_offers?: { showings?: unknown } } | null | undefined)?.backup_offers
+  if (flag?.showings === true && invitesBackupOffers({ status: "pending", metadata: listing.metadata }, label)) return null
+  const head = label === "Active Under Contract" ? UNDER_CONTRACT_SHOWING_LINE : label === "Pending" ? "Pending — every contingency is cleared" : "Under contract"
+  return `${head}. This home is not open for showings. Use the question form on its page to ask about it.`
+}
+
+/**
+ * THE ONE DOOR CHECK: null when a showing may be offered or booked. A home is under contract when its row reads `pending`, or
+ * its row still reads active / coming_soon while a deal on it is in escrow. A read that fails REFUSES (fail closed). A listing
+ * this caller's tenant does not have answers null — the caller's own tenant gate refuses it.
+ */
+export async function readShowingHold(db: Svc, listingId: string | null | undefined, brokerageId: string | null | undefined): Promise<string | null> {
+  if (!listingId) return null
+  const unread = "Whether this home is under contract could not be checked, so no showing was offered or booked. Please try again."
+  try {
+    let q = db.from("listings").select("id, brokerage_id, status, metadata").eq("id", listingId)
+    if (brokerageId) q = q.eq("brokerage_id", brokerageId)
+    const { data, error } = await q.maybeSingle()
+    if (error) return unread
+    const listing = data as { brokerage_id: string | null; status: string | null; metadata?: unknown } | null
+    if (!listing || !["pending", "active", "coming_soon"].includes(String(listing.status))) return null
+    const facts = await readListingContractFacts(db, listing.brokerage_id, [listingId])
+    if (facts.error) return unread
+    const deal = facts.byListing[listingId] ?? null
+    if (listing.status !== "pending" && !deal) return null
+    return underContractShowingHold(listing, underContractLabel(deal))
+  } catch {
+    return unread
+  }
+}

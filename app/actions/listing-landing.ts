@@ -699,7 +699,10 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
   // THE SERVER MATCHES THE PAGE (wave 159 round QZ, lane YI — owner ruling 2026-12-26): a home under contract or sold shows no
   // showing button, so a request posted straight to this door is refused too — before any contact or consent is recorded —
   // in plain words pointing to the question form (lib/listings/listing-status-sync.ts publicShowingRefusal).
-  const notOpen = publicShowingRefusal((listing as { status?: string | null }).status)
+  // Owner, 2026-12-29: under contract answers from readShowingHold — the one exception is showings the agent opened for backups.
+  const listingStatus = (listing as { status?: string | null }).status
+  const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+  const notOpen = (listingStatus === "pending" ? null : publicShowingRefusal(listingStatus)) ?? await readShowingHold(supabase, input.listingId, listing.brokerage_id)
   if (notOpen) return { success: false, error: notOpen }
 
   // Per TCPA rules: always capture, but only store phone and enable phone/SMS channels

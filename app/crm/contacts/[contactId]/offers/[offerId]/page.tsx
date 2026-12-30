@@ -108,10 +108,10 @@ export default async function OfferDetailPage({ params }: PageProps) {
     if (homeError) console.error("[offer-page] listing backup setting read refused:", homeError.message)
     const position = Number((offer.metadata as { backup?: { position?: number } } | null | undefined)?.backup?.position ?? 0)
     if (home && (home.status === "pending" || position > 1)) {
-      const setting = (home.metadata as { backup_offers?: { accepting?: boolean; set_by?: string; set_at?: string } } | null)?.backup_offers
+      const setting = (home.metadata as { backup_offers?: { accepting?: boolean; showings?: boolean; set_by?: string; set_at?: string } } | null)?.backup_offers
       const { data: setter } = setting?.set_by ? await supabase.from("users").select("first_name, last_name").eq("id", setting.set_by).eq("brokerage_id", offer.brokerage_id).maybeSingle() : { data: null }
       backups = {
-        listingId: listing.id, offerId: offer.id, accepting: setting?.accepting === true,
+        listingId: listing.id, offerId: offer.id, accepting: setting?.accepting === true, showings: setting?.showings === true,
         setBy: setter ? `${setter.first_name ?? ""} ${setter.last_name ?? ""}`.trim() || null : null, setAt: setting?.set_at ?? null,
         position: position > 1 && !offer.transaction_id ? position : null, listingUnderContract: home.status === "pending",
       }

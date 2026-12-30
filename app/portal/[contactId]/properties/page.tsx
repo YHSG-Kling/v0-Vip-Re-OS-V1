@@ -257,7 +257,7 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
     ? await portalListingsInEscrow(supabase, contactId, [...(savedProperties ?? []).map((r: any) => r.listing_id), ...(comingSoonAlertResults ?? []).map((l: any) => l.id)])
     : { ids: new Set<string>(), unavailable: false }
   // A backup offer is invited only on the seller's recorded yes while the home is Active Under Contract.
-  const { invitesBackupOffers, readListingContractFacts, underContractLabel } = await import("@/lib/transactions/contingency-deadlines")
+  const { invitesBackupOffers, readListingContractFacts, underContractLabel, underContractShowingHold } = await import("@/lib/transactions/contingency-deadlines")
   const inEscrow = (savedProperties ?? []).map((row: any) => row.listing_id as string | null).filter((id): id is string => !!id && escrow.ids.has(id))
   const { createServiceClient } = await import("@/lib/supabase/service")
   const facts = await readListingContractFacts(createServiceClient(), contact.brokerage_id, inEscrow)
@@ -265,7 +265,9 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
   if (flaggedError) console.warn("[portal/properties] backup-offer settings unread — none is invited:", flaggedError.message)
   const savedHomes = (savedProperties ?? []).map((row: any) => {
     const market = savedHomeMarketState(row, escrow.ids)
-    return { ...row, market: market && { ...market, takesBackups: invitesBackupOffers({ status: market.status, metadata: (flagged ?? []).find((l) => l.id === row.listing_id)?.metadata }, underContractLabel(facts.byListing[row.listing_id] ?? null)) } }
+    const metadata = (flagged ?? []).find((l) => l.id === row.listing_id)?.metadata
+    const label = underContractLabel(facts.byListing[row.listing_id] ?? null)
+    return { ...row, market: market && { ...market, takesBackups: invitesBackupOffers({ status: market.status, metadata }, label), showingsOpen: !market.underContract || !underContractShowingHold({ metadata }, label) } }
   })
   const comingSoonHomes = (comingSoonAlertResults ?? []).map((l: any) => ({ ...l, under_contract: escrow.ids.has(l.id) }))
 

@@ -451,6 +451,11 @@ Return JSON only:
       !propertyIsUuid ? `MLS: ${params.propertyId}` : null,
     ].filter(Boolean).join(' | ') || null
 
+    // No showing on a home under contract (owner, 2026-12-29 — lib/transactions/contingency-deadlines.ts readShowingHold).
+    const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+    const held = await readShowingHold(supabase, propertyIsUuid ? params.propertyId : null, agentUser?.brokerage_id)
+    if (held) return { success: false, error: held }
+
     // Create the showing using verified live schema columns
     const { data: showing, error } = await supabase
       .from("showings")
