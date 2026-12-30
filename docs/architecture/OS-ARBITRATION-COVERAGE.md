@@ -5,7 +5,7 @@
 
 ## 1. Totals (numerator / denominator)
 
-Rows: **3253** — working **3127** · partial **0** · missing **58** · owner-held **68**. Consequential rows: 2882.
+Rows: **3254** — working **3128** · partial **0** · missing **58** · owner-held **68**. Consequential rows: 2883.
 
 | population | rows / scanned |
 |---|---|
@@ -18,8 +18,8 @@ Rows: **3253** — working **3127** · partial **0** · missing **58** · owner-
 | provider_egress | 7 |
 | http | 126 |
 | webhook | 29 |
-| server_action | 2093 |
-| server_action (read-only, not rows) | 1218 |
+| server_action | 2094 |
+| server_action (read-only, not rows) | 1217 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 678 |
 | runtime files scanned | 5563 |
@@ -34,7 +34,7 @@ Rows: **3253** — working **3127** · partial **0** · missing **58** · owner-
 | manager_signal | 339 | 339 | 0 | 0 |
 | orchestrator_event | 8 | 8 | 0 | 0 |
 | provider_egress | 7 | 7 | 0 | 0 |
-| server_action | 2093 | 2064 | 0 | 0 |
+| server_action | 2094 | 2065 | 0 | 0 |
 | webhook | 29 | 29 | 0 | 0 |
 
 Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
@@ -56,9 +56,9 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 
 | plane | rows | working | partial | missing |
 |---|---|---|---|---|
-| P1 platform · billing · metering | 831 | 813 | 0 | 4 |
+| P1 platform · billing · metering | 832 | 814 | 0 | 4 |
 | P2 tenant provisioning · seats · offices · websites | 404 | 391 | 0 | 3 |
-| P3 command center · NL / voice · tasks · approvals | 786 | 770 | 0 | 14 |
+| P3 command center · NL / voice · tasks · approvals | 789 | 773 | 0 | 14 |
 | P4 raw acquisition · RawData · Raw Lead · Lead | 545 | 525 | 0 | 17 |
 | P5 prospects · contacts · portal · conversation | 941 | 923 | 0 | 7 |
 | P6 marketing · content · channels · ads | 1037 | 1024 | 0 | 2 |
@@ -81,7 +81,7 @@ Unclassified rows (no plane matcher): 232.
 | Kernel supervisor / mission board | 162 | 154 | 0 | 8 | `manager_signal:mission_escalated` @ lib/kernel/signal-registry.ts:34 |
 | Manager-to-manager bus | 946 | 938 | 0 | 4 | `kernel_event:agent_escalated_to_human` @ lib/kernel/event-reactor.ts:2456 |
 | Cron / scheduling / watchers | 287 | 284 | 0 | 3 | `cron:/api/cron/marketing-agent-weekly` @ app/api/cron/marketing-agent-weekly/route.ts:33 |
-| Natural-language and voice command | 329 | 325 | 0 | 4 | `assistant_tool:explain_touches` @ app/api/agent-assistant/tool-call/route.ts:887 |
+| Natural-language and voice command | 332 | 328 | 0 | 4 | `assistant_tool:explain_touches` @ app/api/agent-assistant/tool-call/route.ts:887 |
 | Raw external research | 60 | 52 | 0 | 8 | `capability:vendor:web_research` @ vendor manifest (buildFullActionManifest) |
 | RawData and identity | 92 | 89 | 0 | 2 | `capability:vendor:lead_skip_trace` @ vendor manifest (buildFullActionManifest) |
 | Raw Lead to Lead | 103 | 103 | 0 | 0 | `server_action:app/actions/leads.ts#qualifyLead` @ app/actions/leads.ts:238 |
@@ -153,7 +153,7 @@ Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 
 
 Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:764 → `checkSuppression` @ lib/providers/dispatch.ts:956 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:986 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1121 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1566 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2439.
 
-Per row: 957 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 87 rows hold for a human approver on the path; 2156 rows are decided by the signed-in person.
+Per row: 957 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 87 rows hold for a human approver on the path; 2158 rows are decided by the signed-in person.
 
 ## 6. Gap list (ranked by consequence; top 60 — the full set is the JSON)
 

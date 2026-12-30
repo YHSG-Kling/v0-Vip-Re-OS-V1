@@ -70,7 +70,7 @@ export interface PublishResult {
 
 /** https://developers.facebook.com/documentation/instagram-platform/content-publishing — a carousel holds up to 20 images,
  *  videos or both, all cropped to the FIRST item's aspect ratio. (Read 2026-12-30.) */
-export const INSTAGRAM_CAROUSEL_MAX = 20
+const INSTAGRAM_CAROUSEL_MAX = 20
 /** Same page: each account may publish 50 posts in a rolling 24 hours; a carousel counts as one. */
 const INSTAGRAM_DAILY_POSTS = 50
 
