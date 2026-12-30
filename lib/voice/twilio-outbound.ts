@@ -174,7 +174,9 @@ export async function placeOutboundAiCall(svc: any, params: PlaceOutboundParams)
 export function ledgerVoiceDial(
   params: PlaceOutboundParams,
   dial: () => Promise<PlaceOutboundResult>,
-  opts?: { client?: LedgerClient },
+  opts?: { client?: LedgerClient
+    /** Facts the dial learned that belong on its ledger row (merged onto detail.governance at settle). */
+    facts?: () => Record<string, unknown> | null },
 ): Promise<PlaceOutboundResult> {
   // Wave 100A — an ai_isa* / ghost_recovery dial is the AI ISA's (a SYSTEM actor), not the agent's
   // whose id rides initiatedBy; the ledger names the ISA's system user (lib/kernel/action-ledger.ts).
@@ -197,12 +199,12 @@ export function ledgerVoiceDial(
     riskClass: "COMMUNICATION",
     systemSource: params.systemSource ?? null,
   }, dial, {
-    settle: (r) => r.ok
+    settle: (r) => ({ ...(opts?.facts?.() ? { governancePatch: opts.facts() } : {}), ...(r.ok
       ? { status: "executed", outcome: "dialed", provider: "twilio", providerRef: r.callSid, costUsd: VOICE_DIAL_COST_USD }
       : r.blocked
         ? { status: "skipped", outcome: r.blockReason ?? "gate", error: r.error }
         // "Did the provider answer?" is the ledger's ONE rule (isTimeoutLike) — an inline copy stood here and matched a bare `504`.
-        : { status: isTimeoutLike(r.error) ? "unknown" : "failed", outcome: "dial_failed", provider: "twilio", error: r.error },
+        : { status: isTimeoutLike(r.error) ? "unknown" : "failed", outcome: "dial_failed", provider: "twilio", error: r.error }) }),
     replay: (claim) => claim.kind === "replay"
       ? { ok: true, callSid: claim.entry.provider_ref ?? "", voiceCallId: null, fromNumber: "" }
       : { ok: false, blocked: true, blockReason: "action_ledger_gate", error: claim.kind === "unknown" ? "An earlier dial's outcome is unknown — not redialed; reconcile it first" : claim.kind === "in_flight" ? "An identical dial is already in flight" : claim.error },
@@ -247,6 +249,8 @@ async function placeOutboundAiCallUnledgered(svc: any, params: PlaceOutboundPara
   if (!sender.ok) return { ok: false, error: `${sender.message} No call was placed.` }
   const creds = sender.creds
   const fromNumber = sender.fromNumber
+  // The call must be able to say a number that reaches this tenant back (wave 160 LP1); without one nothing is dialled.
+  if (!spokenCallbackNumber(fromNumber)) return { ok: false, error: "No callback number could be confirmed for this call. No call was placed." }
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL
   if (!appUrl) return { ok: false, error: "NEXT_PUBLIC_APP_URL not set — the answer webhook can't be registered. No call was placed." }
@@ -442,6 +446,8 @@ export async function placeWhisperBridgeCall(
     ledger: { reasonCode: "HUMAN_REQUESTED", reasonDetail: `whisper bridge requested by the signed-in user (${String(viewer.userType ?? "seat unknown")})` },
   }
 
+  // What a hand dial past a stop request puts on its ledger row: the acknowledgement, the stop date and the deal.
+  let handDial: Record<string, unknown> | null = null
   return ledgerVoiceDial(params, async (): Promise<WhisperBridgeResult> => {
     if (readError) return refuse(`The contact could not be read (${readError}) — nothing was dialed.`, "target_unreadable")
     if (!contact && !leadRow) return refuse("That contact is not in your brokerage — nothing was dialed.", "target_not_in_tenant")
@@ -494,6 +500,7 @@ export async function placeWhisperBridgeCall(
         if (!open.ok || !open.deal) return refuse(`${stop.name} asked not to be called and no open transaction could be confirmed — nothing was dialed.`, "suppressed")
         stopWarning = spokenStopWarning(stop, open.deal)
         if (input.acknowledgedStop !== true) return refuse(stopWarning, "stop_warning_required")
+        handDial = { open_deal_hand_dial: { acknowledged_by: viewer.userId, stop_requested_at: stop.at, deal_id: open.deal.id, deal_address: open.deal.address } }
       }
     }
 

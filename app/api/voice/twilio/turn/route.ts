@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveInboundContext, validateTwilioSignature, planReceptionTurn } from "@/lib/voice/twilio-voice"
 import { twimlGatherTurn, twimlTransfer, twimlHangup, appendTranscript } from "@/lib/voice/reception-brain"
-import { OPT_OUT_KEY, OTHER_KEY_LINE, PLATFORM_REMOVAL_LINE, objectsToRecording } from "@/lib/communication/call-disclosures"
+import { OPT_OUT_KEY, OTHER_KEY_LINE, PLATFORM_REMOVAL_LINE, objectsToRecording, claimsRecordingStopped } from "@/lib/communication/call-disclosures"
 import { claimsRemoval, detectOptOutIntent } from "@/lib/ai-isa/opt-out-utils"
 import { isPlatformNumber, resolvePlatformReceptionContext, capturePhoneProspect } from "@/lib/voice/platform-reception"
 
@@ -190,6 +190,11 @@ export async function POST(request: NextRequest) {
         voiceToolCtx: call ? { callId: (call as any).id, contactId: (call as any).contact_id ?? null, leadId: (call as any).lead_id ?? null, agentId: (call as any).agent_id ?? null } : undefined,
       })
   // The model's own signal, or a reply claiming removal: written first, and the model's words are never spoken for it.
+  // The model never says recording stopped: only the real stop does (wave 160 LP1).
+  if (claimsRecordingStopped(plan.say)) {
+    const { honorRecordingObjection } = await import("@/lib/ai-isa/opt-out-writer")
+    plan.say = await honorRecordingObjection(svc, { brokerageId: ctx!.brokerageId, callSid: callSid, callId: (call as any)?.id ?? null, agentUserId: ctx!.agentUserId ?? null })
+  }
   const claimed = claimsRemoval(plan.say)
   if (plan.action.kind === "opt_out" || claimed) return honorStop(claimed && /e ?-?mail/i.test(plan.say) && !/\b(?:call|text)/i.test(plan.say) ? "email" : "telephone")
   const newTranscript = appendTranscript(transcript, speech, plan.say)
