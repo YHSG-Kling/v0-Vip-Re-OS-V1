@@ -26,6 +26,8 @@ export interface PagePlan {
    *  that is not there and timed out (independent reviewer B, round QZ). */
   widths?: readonly number[]
   critical?: boolean
+  /** shoot only once the data is in: a shot with a skeleton, spinner or "Reading…" line still showing is refused (wave 160) */
+  settled?: boolean
   primary?: string[]
   /** a named interactive state the driver runs before the screenshot */
   steps?: string
@@ -84,10 +86,12 @@ export const PAGES: PagePlan[] = [
   { id: "contacts", title: "Contacts (CRM)", path: "/crm", persona: "agent", emptyPersona: "emptyAgent", extraWidths: true, errorTables: ["contacts"] },
   { id: "listings", title: "Listings", path: "/dashboard/listings", persona: "agent", emptyPersona: "emptyAgent", errorTables: ["listings"] },
   { id: "transactions", title: "Deals", path: "/dashboard/transactions", persona: "agent", emptyPersona: "emptyAgent", errorTables: ["transactions"] },
-  { id: "offer-countered", title: "Offer — signed deal: next step, backup setting, counter timeline", path: `/crm/contacts/${buyer}/offers/${fx("f9", 12)}`, persona: "agent", widths: [360, 768, 1280], critical: true },
-  { id: "offer-backup", title: "Offer — executed backup at position 2", path: `/crm/contacts/${buyer}/offers/${fx("f9", 13)}`, persona: "agent", widths: [360, 768, 1280], critical: true },
+  { id: "offer-countered", title: "Offer — signed deal: next step, backup setting, counter timeline", path: `/crm/contacts/${buyer}/offers/${fx("f9", 12)}`, persona: "agent", settled: true, widths: [360, 768, 1280], critical: true },
+  { id: "offer-backup", title: "Offer — executed backup at position 2", path: `/crm/contacts/${buyer}/offers/${fx("f9", 13)}`, persona: "agent", settled: true, widths: [360, 768, 1280], critical: true },
+  { id: "offer-held-fl", title: "Accepted offer held for the spouse's signature (Florida homestead)", path: `/crm/contacts/${buyer}/offers/${fx("f9", 20)}`, persona: "agent", settled: true, widths: [360, 768, 1280] },
+  { id: "offer-held-oh", title: "Accepted offer held for the dower release (Ohio)", path: `/crm/contacts/${buyer}/offers/${fx("f9", 21)}`, persona: "agent", settled: true, widths: [360, 768, 1280] },
   { id: "public-under-contract", title: "Public listing — under contract, no showings", path: `/listings/${fx("f1", 1)}`, persona: null, widths: [360, 768, 1280] },
-  { id: "transaction-countered", title: "Deal from the countered offer", path: `/dashboard/transactions/${fx("f2", 1)}`, persona: "agent", widths: [360, 768, 1280] },
+  { id: "transaction-countered", title: "Deal from the countered offer", path: `/dashboard/transactions/${fx("f2", 1)}`, persona: "agent", settled: true, widths: [360, 768, 1280] },
   { id: "academy", title: "Academy", path: "/academy", persona: "agent" },
   // the video library — the routable video surface (no presell player route exists under app/)
   { id: "videos", title: "Videos", path: "/dashboard/videos", persona: "agent", emptyPersona: "emptyAgent" },

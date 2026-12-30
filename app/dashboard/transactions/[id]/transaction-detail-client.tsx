@@ -1710,16 +1710,16 @@ export function TransactionDetailClient({
 
       {/* Header */}
       <div className="border-b bg-card">
-        <div className="container py-4">
-          <div className="flex items-center gap-4 mb-3">
+        <div className="w-full px-4 sm:px-6 py-4">
+          <div className="flex flex-wrap items-center gap-3 mb-3">
             <Link
               href={userType === "tc" ? "/dashboard/coordinator" : "/dashboard/transactions"}
               className="text-muted-foreground hover:text-foreground transition-colors"
             >
               <ArrowLeft className="h-5 w-5" />
             </Link>
-            <div className="flex-1">
-              <h1 className="text-xl font-semibold">{transaction.property_address}</h1>
+            <div className="flex-1 min-w-[13rem]">
+              <h1 className="text-xl font-semibold text-balance">{transaction.property_address}</h1>
               {(transaction.property_city || transaction.property_state || transaction.property_zip) && (
                 <p className="text-sm text-muted-foreground flex items-center gap-1">
                   <MapPin className="h-3.5 w-3.5" />
@@ -1806,8 +1806,8 @@ export function TransactionDetailClient({
         return (
           <div className="border-b bg-muted/30">
             {/* Milestone dots */}
-            <div className="container pt-3 pb-1 overflow-x-auto">
-              <div className="flex items-start gap-0 min-w-max">
+            <div className="w-full px-4 sm:px-6 pt-3 pb-1">
+              <div className="flex flex-wrap items-start gap-y-3">
                 {ribbonItems.map((item, i) => (
                   <div key={item.label} className="flex items-start">
                     <div className="flex flex-col items-center px-3">
@@ -1851,7 +1851,7 @@ export function TransactionDetailClient({
                     {i < ribbonItems.length - 1 && (
                       <div
                         className={cn(
-                          "h-px w-8 shrink-0 mt-3",
+                          "hidden h-px w-8 shrink-0 mt-3 2xl:block",
                           ribbonItems[i + 1]?.completed
                             ? "bg-emerald-400"
                             : ribbonItems[i + 1]?.overdue
@@ -1866,7 +1866,7 @@ export function TransactionDetailClient({
             </div>
 
             {/* Compliance flags strip */}
-            <div className="container pb-2 flex items-center gap-4 flex-wrap text-[10px]">
+            <div className="w-full px-4 sm:px-6 pb-2 flex items-center gap-4 flex-wrap text-[10px]">
               <span className="text-muted-foreground font-medium uppercase tracking-wide">Compliance:</span>
               <span className={cn("flex items-center gap-1", tridSent ? "text-emerald-700" : "text-amber-700")}>
                 {tridSent ? "✓" : "⚠"} TRID Disclosure
@@ -1886,10 +1886,10 @@ export function TransactionDetailClient({
       })()}
 
       {/* Main Layout: LEFT / CENTER / RIGHT */}
-      <div className="container py-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <div className="w-full px-4 sm:px-6 py-6">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 [&>*]:min-w-0">
           {/* LEFT: Stage Stepper */}
-          <div className="lg:col-span-2">
+          <div className="xl:col-span-3">
             <Card>
               <CardHeader className="pb-3">
                 <CardTitle className="text-sm font-medium">Stage</CardTitle>
@@ -1916,7 +1916,7 @@ export function TransactionDetailClient({
                       </div>
                       <div className="flex-1 min-w-0">
                         <p className={cn(
-                          "text-xs truncate",
+                          "text-xs break-words",
                           isCurrent ? "font-semibold" : "text-muted-foreground"
                         )}>
                           {stage.replace(/_/g, " ")}
@@ -2021,7 +2021,7 @@ export function TransactionDetailClient({
           </div>
 
           {/* CENTER: Deal Summary */}
-          <div className="lg:col-span-6 space-y-4">
+          <div className="xl:col-span-5 space-y-4">
             {/* Deal Summary Card */}
             <Card>
               <CardHeader className="pb-3 flex flex-row items-center justify-between gap-2">
@@ -2360,7 +2360,7 @@ export function TransactionDetailClient({
                 <CardContent className="space-y-1.5">
                   {unsignedDocBlockers.map((b) => (
                     <div key={b.docId} className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-amber-900 truncate">{b.docLabel}</span>
+                      <span className="text-amber-900 break-words">{b.docLabel}</span>
                       <Badge variant="secondary" className="text-xs bg-amber-100 text-amber-700 border-amber-200 shrink-0">
                         {b.signatureId
                           ? (b.esignStatus?.replace(/_/g, " ") ?? "pending")
@@ -2518,7 +2518,7 @@ export function TransactionDetailClient({
           </div>
 
           {/* RIGHT: Tasks & Timeline */}
-          <div className="lg:col-span-4 space-y-4">
+          <div className="xl:col-span-4 space-y-4">
             {/* Active Tasks */}
             <Card>
               <CardHeader className="pb-3">
@@ -2536,7 +2536,7 @@ export function TransactionDetailClient({
                         disabled
                       />
                       <div className="flex-1 min-w-0">
-                        <p className="truncate">{task.title}</p>
+                        <p className="break-words">{task.title}</p>
                         {task.due_date && (
                           <p className="text-xs text-muted-foreground">
                             Due {new Date(task.due_date).toLocaleDateString()}
@@ -2672,7 +2672,7 @@ export function TransactionDetailClient({
                       <div key={event.id} className="flex gap-2 text-sm">
                         <div className="w-1.5 h-1.5 rounded-full bg-primary mt-2 shrink-0" />
                         <div className="flex-1 min-w-0">
-                          <p className="truncate">{event.description}</p>
+                          <p className="break-words">{event.description}</p>
                           <p className="text-xs text-muted-foreground">
 {new Date(event.created_at).toLocaleString()}
                         {event.performed_by && ` by ${event.performed_by}`}
@@ -2776,7 +2776,7 @@ export function TransactionDetailClient({
               return (
                 <>
                   {/* OUTER tabs — switch active tab to that group's default sub when clicked */}
-                  <div className="flex items-center gap-1 border-b mb-2 overflow-x-auto pb-px">
+                  <div className="flex flex-wrap items-center gap-1 border-b mb-2 pb-px">
                     {outerTabs.map(t => {
                       const Icon = t.icon
                       const isActive = outerTab === t.key
@@ -4263,7 +4263,7 @@ export function TransactionDetailClient({
                               <div className="flex items-center gap-3 min-w-0">
                                 <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
                                 <div className="min-w-0">
-                                  <p className="text-sm font-medium truncate">{d.doc_label ?? d.doc_type}</p>
+                                  <p className="text-sm font-medium break-words">{d.doc_label ?? d.doc_type}</p>
                                   <p className="text-xs text-muted-foreground capitalize">
                                     {d.doc_type.replace(/_/g, " ")}
                                     {confidence !== null && (

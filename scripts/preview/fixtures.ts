@@ -422,6 +422,16 @@ export function buildFixtures(): Db {
   if (firstDeal) Object.assign(firstDeal, { offer_id: chainIds[2], agent_id: buyerAgent.agentId, compliance_passed_at: iso(-31) })
   put("offers", { id: fx("f9", 13), brokerage_id: TENANT, agent_id: buyerAgent.agentId, contact_id: buyerId, listing_id: marsh.id, property_address: marsh.address, offer_price: 388500, offer_type: "backup", current_round: 1, status: "accepted", buyer_signed_at: iso(-6), seller_signed_at: iso(-5), compliance_passed_at: iso(-5), financing_type: "cash", earnest_money: 12000, closing_date: day(45), metadata: { backup: { position: 2, recorded_at: iso(-5) } }, submitted_at: iso(-7), created_at: iso(-7), updated_at: iso(-5) })
   marsh.metadata = { backup_offers: { accepting: true, set_by: PERSONAS.agent.userId, set_at: iso(-8) } }
+  // two accepted offers a spouse rule still holds (wave 160, pilot A): a Florida homestead and an Ohio dower, plus Helen on record as single
+  const helen = (db.contacts ?? []).find((c) => c.id === marsh.seller_contact_id)
+  if (helen) helen.marital_status = "single"
+  for (const [n, state, city, address, first, last] of [[20, "FL", "Port Wren", "18 Saltmarsh Court", "Rosalind", "Ferry"], [21, "OH", "Larkmont", "77 Quarry Ridge Road", "Theodore", "Vance"]] as const) {
+    const sellerId = fx("d1", 200 + n)
+    put("contacts", { id: sellerId, brokerage_id: TENANT, agent_id: buyerAgent.agentId, first_name: first, last_name: last, contact_type: "seller", email: `${first.toLowerCase()}@example.com`, marital_status: "married", metadata: {}, tags: [], created_at: iso(-60), updated_at: iso(-2), deleted_at: null })
+    const home = fx("f1", 100 + n)
+    put("listings", { id: home, brokerage_id: TENANT, agent_id: buyerAgent.agentId, address, city, state, zip: "34201", list_price: 415000, status: "active", seller_contact_id: sellerId, contact_id: sellerId, photos: [], metadata: {}, created_at: iso(-40), updated_at: iso(-2), deleted_at: null })
+    put("offers", { id: fx("f9", n), brokerage_id: TENANT, agent_id: buyerAgent.agentId, contact_id: buyerId, listing_id: home, property_address: address, offer_price: 409000, offer_type: "standard", current_round: 1, status: "accepted", buyer_signed_at: iso(-2), seller_signed_at: iso(-1), financing_type: "cash", earnest_money: 9000, closing_date: day(30), metadata: {}, submitted_at: iso(-3), created_at: iso(-3), updated_at: iso(-1) })
+  }
   // the signed deal's own file (wave 160, pilot A): escrow, a non-standard contingency and documents with their signatures
   const dealId = fx("f2", 1)
   const buyerName = "Aisha Morgan", sellerName = "Helen Castillo"

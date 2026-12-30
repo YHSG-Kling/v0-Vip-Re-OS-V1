@@ -5,6 +5,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { loadOfferWorkspace }  from "@/lib/kernel/offers"
 import { OfferWorkspace }      from "@/app/components/features/offers/offer-workspace"
 import { OfferActionsBar, BackupOffersPanel } from "./offer-actions-bar"
+import { SignatureHold } from "./signature-hold"
 import { CounterOfferHistory } from "@/app/components/features/offers/counteroffer-history"
 import { executedContractLabel } from "@/lib/transactions/transaction-creation-gate"
 import { offerRowToActionsState } from "@/app/components/offer/offer-actions-state"
@@ -130,6 +131,7 @@ export default async function OfferDetailPage({ params }: PageProps) {
     next = { dealId: offer.transaction_id as string, unread: !d, states: d ? dealContingencyStates(d).filter((c) => c.inContract || c.waived) : [], closing: (d?.contract_closing_date ?? d?.estimated_close_date ?? null) as string | null }
   }
 
+  const unformed = offer.status === "accepted" && !offer.transaction_id && !!offer.brokerage_id
   return (
     <div className="flex flex-col h-full overflow-auto">
       {/* Breadcrumb + agent action toolbar */}
@@ -166,10 +168,11 @@ export default async function OfferDetailPage({ params }: PageProps) {
       {/* Workspace */}
       <div className="flex-1 overflow-auto">
         <OfferWorkspace
-          aboveTabs={(next || history.length > 1 || backups) && (
+          aboveTabs={(next || history.length > 1 || backups || unformed) && (
             <div className="px-4 py-4 sm:px-6 w-full shrink-0 grid gap-4 items-start max-w-3xl lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
-              {(next || backups) && (
+              {(next || backups || unformed) && (
                 <div className="space-y-4 lg:order-2">
+                  {unformed && <SignatureHold offerId={offer.id} brokerageId={offer.brokerage_id as string} listingId={listing?.id ?? null} />}
                   {next && <DealNextStep {...next} />}
                   {backups && <BackupOffersPanel {...backups} />}
                 </div>
