@@ -10,11 +10,11 @@
  *   · remotion/TeammateExplainerReel.tsx `OutroCard`   (centered, CTA + agent name, QR, mlsClean)
  * remotion/MemoryVideoReel.tsx (lane 78D) mounts it too.
  *
- * WHAT IT RENDERS, in order: logo (when set) → headline → accent rule
- * (centered layout only) → subline (accent colour) → detail (plain) → a small
- * footer line at the bottom carrying the fair-housing mark → the tracked QR
- * badge (when a data URL is given and `showQr` is not false). Every caller's
- * Sequence duration is untouched — the card only fills the frames it is given.
+ * WHAT IT RENDERS (wave 160 pilot B): one left-aligned grid on an 8 px baseline, in three zones inside the shape's
+ * platform-safe area — the brand lockup (logo + the brokerage's licensed name, at least half the largest contact
+ * text), the agent and the one action (with the phone, or the QR code when there is none), and the compliance band
+ * (Equal Housing mark and words, licence, MLS, the AI image disclosure). At most five elements and three type sizes,
+ * entering 133-167 ms apart, then still. `align` and `logoHeight` are accepted from older callers and not used.
  *
  * FAIR HOUSING: the "Equal Housing Opportunity" text is rendered HERE, once,
  * whenever `brand.showEhoMark` is not false and a footer line exists.
@@ -29,10 +29,10 @@
  */
 import { LogoPlate } from "./LogoPlate"
 import React from "react"
-import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
+import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
+import { PhotoStage } from "./PhotoStage"
 import { SafeImg } from "./SafeImg"
 import { QrOutroBadge } from "./QrOutroBadge"
-import { cinemaFrame, cinemaDisclosureStyle } from "../../lib/video/cinema-finish"
 
 export interface EndCardBrand {
   primaryColor: string
@@ -41,8 +41,11 @@ export interface EndCardBrand {
   brokerageName?: string
   /** The agent's headshot over the headline. */
   agentPhotoUrl?: string | null
-  /** Equal Housing Opportunity mark on the footer line. Defaults true. */
+  /** Equal Housing Opportunity mark in the compliance band. Defaults true. */
   showEhoMark?: boolean
+  /** A recorded likeness consent for the headshot. Without it the photo is not shown. */
+  agentPhotoConsent?: boolean
+  licenseLine?: string | null
 }
 
 export interface EndCardProps {
@@ -53,7 +56,7 @@ export interface EndCardProps {
   subline?: string | null
   /** Plain secondary line (a phone number, "Presented by your AI management team"). */
   detail?: string | null
-  /** Small bottom line. undefined → the brokerage name; null → no footer (and no EHO text — the composition renders its own mark elsewhere). */
+  /** An extra line in the compliance band. null → no band at all (the composition renders its own mark elsewhere). */
   footer?: string | null
   /** "center" (default) stacks and centres everything; "start" is the left-aligned padded card. */
   align?: "center" | "start"
@@ -69,77 +72,135 @@ export interface EndCardProps {
   background?: React.ReactNode
   /** Frames the card takes to fade in. Default 15. */
   fadeInFrames?: number
+  /** MLS attribution, where the listing carries a number. */
+  mlsNumber?: string | null
+  /** "ai_generated_demo" or another ai_* source → the AI image disclosure is in the band. */
+  photoSource?: string | null
 }
 
 
+// ── The one outro layout, by shape ───────────────────────────────────────────
+const grid = (n: number) => Math.round(n / 8) * 8
+
+/** PURE — where words may sit and at what size. 9:16 keeps clear of the platform controls (top 14%, bottom 35%,
+ *  right 15%); square uses a 6% margin; wide stays inside the 90% title-safe area. */
+function outroZones(width: number, height: number) {
+  const upright = height / width >= 1.7
+  const m = width > height ? 0.05 : 0.06
+  const zone = upright
+    ? { left: Math.ceil(width * 0.06), right: Math.ceil(width * 0.15), top: Math.ceil(height * 0.14), bottom: Math.ceil(height * 0.35) }
+    : { left: Math.ceil(width * m), right: Math.ceil(width * m), top: Math.ceil(height * m), bottom: Math.ceil(height * m) }
+  const short = Math.min(width, height)
+  const small = Math.ceil(height * 0.0222)
+  return { zone, lead: grid(upright ? height * 0.036 : short * 0.056), contact: grid(upright ? height * 0.028 : short * 0.04), small }
+}
+
+/** White on the brand colour when it reads (7:1), else on near-black; the accent is used for words only at 4.5:1. */
+function outroColors(primary: string, accent: string) {
+  const lum = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05) }
+  const background = /^#[0-9a-f]{6}$/i.test(primary) && ratio("#FFFFFF", primary) >= 7 ? primary : "#0B101C"
+  return { background, accentText: /^#[0-9a-f]{6}$/i.test(accent) && ratio(accent, background) >= 4.5 ? accent : "#FFFFFF" }
+}
+
+/** The words of the AI disclosure, or null when no image is AI-made. */
+const aiDisclosure = (photoSource?: string | null) =>
+  photoSource === "ai_generated_demo" ? "Demo: fictional property. Photos are AI-generated."
+    : /^ai(_|$)/i.test(photoSource ?? "") ? "Some photos are AI-generated or AI-altered." : null
+
+const EhoMark: React.FC<{ size: number }> = ({ size }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" aria-label="Equal Housing Opportunity logo" style={{ flexShrink: 0 }}>
+    <path d="M12 2 1 9v2h2v11h18V11h2V9z M6 9.8 12 6l6 3.8V19H6z M8.5 11h7v2h-7z M8.5 14.5h7v2h-7z" fill="#fff" fillRule="evenodd" />
+  </svg>
+)
+
 export const EndCard: React.FC<EndCardProps> = ({
-  brand, headline, subline, detail, footer, align = "center", logoHeight = 72, fontFamily,
-  qrCodeDataUrl, qrCaption, mlsClean, showQr = true, background, fadeInFrames = 15,
+  brand, headline, subline, detail, footer, fontFamily, qrCodeDataUrl, qrCaption, mlsClean, showQr = true,
+  background, fadeInFrames = 15, mlsNumber, photoSource,
 }) => {
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
-  // fadeInFrames 0 = the card is complete on its first frame.
-  const fade = Math.max(1, fadeInFrames)
-  const opacity = fadeInFrames <= 0 ? 1 : interpolate(frame, [0, fade], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
-  const rise = interpolate(frame, [0, fade + 6], [18, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
-  const centered = align === "center"
-  const showEho = brand.showEhoMark ?? true
-  const footerText = footer === null ? null : (footer ?? brand.brokerageName ?? null)
+  const { zone, lead, contact, small } = outroZones(width, height)
+  const colors = outroColors(brand.primaryColor, brand.accentColor)
   const font = fontFamily ?? "system-ui, -apple-system, sans-serif"
+  // fadeInFrames 0 = the lockup is complete on the first frame; the rest follow it in.
+  const enter = (at: number): React.CSSProperties => {
+    const t = fadeInFrames <= 0 && at === 0 ? 1 : interpolate(frame, [at, at + 10], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) })
+    return { opacity: t, translate: `0 ${Math.round((1 - t) * 24)}px` }
+  }
+  const eho = brand.showEhoMark ?? true
+  const ai = aiDisclosure(photoSource)
+  const extra = footer && footer !== brand.brokerageName ? footer : null
+  const band = [brand.licenseLine, mlsNumber ? `MLS# ${mlsNumber}` : null, extra].filter(Boolean).join(" · ")
+  const who = subline && subline !== brand.brokerageName ? subline : null
+  const face = brand.agentPhotoUrl && brand.agentPhotoConsent ? brand.agentPhotoUrl : null
+  const badge = showQr && !detail && qrCodeDataUrl && !mlsClean
 
   return (
-    <AbsoluteFill style={{ backgroundColor: brand.primaryColor, fontFamily: font, color: "#fff" }}>
+    <AbsoluteFill data-bg={colors.background} style={{ backgroundColor: colors.background, fontFamily: font, color: "#fff" }}>
       {background}
-      <AbsoluteFill
-        style={{
-          padding: 80,
-          // The words stay inside the safe zone, above the disclosure line on the bottom inset.
-          paddingTop: cinemaFrame(width, height).safe.top,
-          paddingBottom: cinemaFrame(width, height).safe.bottom + Math.round(cinemaFrame(width, height).type.caption * 2),
-          justifyContent: "center",
-          alignItems: centered ? "center" : "flex-start",
-          textAlign: centered ? "center" : "left",
-          opacity,
-        }}
-      >
-        <div style={{ translate: `0 ${rise}px`, maxWidth: centered ? 1400 : undefined }}>
-          {brand.agentPhotoUrl && (
-            <SafeImg src={brand.agentPhotoUrl} style={{ width: Math.min(220, height * 0.115), height: Math.min(220, height * 0.115), borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%", marginBottom: 28, display: "block", marginLeft: centered ? "auto" : 0, marginRight: centered ? "auto" : 0 }} />
-          )}
-          <LogoPlate src={brand.logoUrl} center={centered} marginBottom={Math.round(logoHeight / 2)} />
-          <div style={{ fontSize: 76, fontWeight: 800, lineHeight: 1.05, textShadow: centered ? "0 10px 44px rgba(0,0,0,0.35)" : undefined }}>
-            {headline}
+      <div style={{ position: "absolute", left: zone.left, right: zone.right, top: zone.top, bottom: zone.bottom, display: "flex", flexDirection: "column", justifyContent: mlsClean ? "center" : "space-between", alignItems: "flex-start", textAlign: "left" }}>
+        {mlsClean ? (
+          <div data-el="cta" style={{ fontSize: lead, fontWeight: 800, lineHeight: 1.15 }}>{headline}</div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+            {brand.logoUrl && <div data-el="logo" style={enter(0)}><LogoPlate src={brand.logoUrl} /></div>}
+            {brand.brokerageName && <div data-el="brokerage" style={{ ...enter(brand.logoUrl ? 4 : 0), fontSize: lead, fontWeight: 800, lineHeight: 1.12, maxWidth: "100%" }}>{brand.brokerageName}</div>}
           </div>
-          {centered && <div style={{ width: 90, height: 4, borderRadius: 2, backgroundColor: brand.accentColor, margin: "22px auto 0" }} />}
-          {subline && (
-            <div style={{ fontSize: 44, color: brand.accentColor, fontWeight: 600, marginTop: centered ? 22 : 32 }}>
-              {subline}
+        )}
+        {!mlsClean && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
+            {(who || face) && (
+              <div data-el="agent" style={{ ...enter(8), display: "flex", alignItems: "center", gap: 24 }}>
+                {face && <SafeImg src={face} style={{ width: contact * 3, height: contact * 3, borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%" }} />}
+                {who && <div style={{ fontSize: contact, fontWeight: 600 }}>{who}</div>}
+              </div>
+            )}
+            <div data-el="cta" style={{ ...enter(13), display: "flex", flexDirection: "column", gap: 16, borderLeft: `8px solid ${brand.accentColor}`, paddingLeft: 24 }}>
+              <div style={{ fontSize: contact, fontWeight: 800, color: colors.accentText }}>{headline}</div>
+              {detail && <div style={{ fontSize: contact, fontWeight: 600 }}>{detail}</div>}
+              {badge && <QrOutroBadge inline qrCodeDataUrl={qrCodeDataUrl} caption={qrCaption ?? "Scan to connect"} primaryColor={brand.primaryColor} accentColor={brand.accentColor} />}
             </div>
-          )}
-          {detail && (
-            <div style={{ fontSize: 30, opacity: 0.85, marginTop: centered ? 18 : 8 }}>
-              {detail}
+          </div>
+        )}
+        {footer !== null && (eho || band || ai) && (
+          <div data-el="compliance" style={{ ...enter(mlsClean ? 0 : 18), display: "flex", alignItems: "flex-start", gap: 16, fontSize: small, lineHeight: 1.3, marginTop: mlsClean ? 48 : 0 }}>
+            {eho && <EhoMark size={small * 2} />}
+            <div>
+              {eho && <div>Equal Housing Opportunity</div>}
+              {band && <div>{band}</div>}
+              {ai && <div data-safe={photoSource === "ai_generated_demo" ? "demo" : undefined} data-ai="">{ai}</div>}
             </div>
-          )}
+          </div>
+        )}
+      </div>
+    </AbsoluteFill>
+  )
+}
+
+/** THE OFFER BEAT: the hero photo keeps moving; the price (a listing) and one action sit left over a soft shade,
+ *  with the QR code beside them. Nothing else. */
+export const OfferStatCard: React.FC<{ photo?: string | null; focus?: { x: number; y: number } | null; price?: string | null; action?: string | null; qrCodeDataUrl?: string | null; qrCaption?: string | null; primaryColor: string; accentColor: string; frames: number }> = ({ photo, focus, price, action, qrCodeDataUrl, qrCaption, primaryColor, accentColor, frames }) => {
+  const frame = useCurrentFrame()
+  const { width, height } = useVideoConfig()
+  const { zone, lead, contact } = outroZones(width, height)
+  const t = interpolate(frame, [0, 10], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.out(Easing.cubic) })
+  return (
+    <AbsoluteFill data-bg="#000000" style={{ backgroundColor: primaryColor, color: "#fff" }}>
+      {photo && <PhotoStage src={photo} focus={focus} progress={frame / Math.max(1, frames)} />}
+      <AbsoluteFill style={{ background: "linear-gradient(to right, rgba(0,0,0,0.72), rgba(0,0,0,0.45) 55%, rgba(0,0,0,0.05))" }} />
+      <div style={{ position: "absolute", left: zone.left, right: zone.right, bottom: zone.bottom + 48, display: "flex", alignItems: "flex-end", justifyContent: "space-between", flexWrap: "wrap", gap: 40, opacity: t, translate: `0 ${Math.round((1 - t) * 24)}px` }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 16, borderLeft: `8px solid ${accentColor}`, paddingLeft: 24 }}>
+          {price && <div data-el="price" style={{ fontFamily: "var(--display)", fontSize: grid(lead * 1.5), fontWeight: 800, lineHeight: 1 }}>{price}</div>}
+          {action && <div data-el="cta" style={{ fontSize: contact, fontWeight: 700 }}>{action}</div>}
         </div>
-      </AbsoluteFill>
-      {footerText && (
-        /* WAVE 89 (lane 89F) — the disclosure line on the safe bottom inset at
-           the caption type step (lib/video/cinema-finish.ts cinemaDisclosureStyle);
-           it was 26 px from the edge in 14 px type at 55 %. */
-        <div style={{ position: "absolute", ...cinemaDisclosureStyle(width, height), color: "#fff" }}>
-          {footerText}{showEho && " · Equal Housing Opportunity"}
-        </div>
-      )}
-      {showQr && (
-        <QrOutroBadge
-          qrCodeDataUrl={qrCodeDataUrl}
-          caption={qrCaption ?? "Scan to connect"}
-          primaryColor={brand.primaryColor}
-          accentColor={brand.accentColor}
-          mlsClean={mlsClean}
-        />
-      )}
+        {qrCodeDataUrl && action && (
+          <div data-el="qr"><QrOutroBadge inline qrCodeDataUrl={qrCodeDataUrl} caption={qrCaption ?? "Scan to book"} primaryColor={primaryColor} accentColor={accentColor} /></div>
+        )}
+      </div>
     </AbsoluteFill>
   )
 }
