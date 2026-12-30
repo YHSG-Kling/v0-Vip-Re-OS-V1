@@ -1,0 +1,425 @@
+// test:wave160-lp2 — billing notices, the Functional cookie switch, receipts, visit linking, the deletion request door, the
+// appraiser block, the counsel documents and the two loops. SIMULATED: in-memory database, stubbed Stripe / mail / staff bell,
+// no network. Run under node's module hooks; W160LP2_ROOT points it at another tree (the red-at-base run).
+import { existsSync, readFileSync, statSync, writeFileSync, unlinkSync } from "node:fs"
+import { dirname, join, resolve as resolvePath } from "node:path"
+import { pathToFileURL } from "node:url"
+import { registerHooks } from "node:module"
+import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+import { stripComments, blankStrings } from "./strip-comments"
+
+const ROOT = resolvePath(process.env.W160LP2_ROOT ?? process.cwd())
+process.env.NEXT_PUBLIC_APP_URL = "https://app.vipagents.test"
+delete process.env.STRIPE_SECRET_KEY
+let passed = 0, failed = 0
+const check = (label: string, ok: unknown, detail?: unknown) => {
+  if (ok) { passed++; console.log(`  ✓ ${label}`) }
+  else { failed++; console.log(`  ✗ ${label}${detail === undefined ? "" : ` — ${String(JSON.stringify(detail)).slice(0, 500)}`}`) }
+}
+const section = (s: string) => console.log(`\n═══ ${s} ═══`)
+const J9 = (x: unknown) => JSON.stringify(x)
+const raw = (f: string): string => { const p = join(ROOT, f); return existsSync(p) ? readFileSync(p, "utf8") : "" }
+const code = (f: string): string => stripComments(raw(f))
+
+// ═══ seams ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
+const u = (p: string, n: number) => `${p}${String(n).padStart(7, "0")}-0000-4000-8000-000000000160`
+const B1 = u("b", 1), B2 = u("b", 2), U_SEAT = u("a", 1), U_PORTAL = u("a", 2), U_AGENT = u("a", 3), C_ANN = u("c", 1), S1 = u("e", 1), S2 = u("e", 2)
+const G = globalThis as any
+G.__LP2 = { mem: null as MemClient | null, seat: null as null | { id: string; email: string }, ctx: null as any, ledger: null as any, periodEnd: 0 }
+G.__LP2.svc = () => {
+  const m = G.__LP2.mem as MemClient
+  return new Proxy(m, { get(t: any, k) {
+    if (k === "auth") return { getUser: async () => ({ data: { user: G.__LP2.seat }, error: null }) }
+    return typeof t[k] === "function" ? t[k].bind(t) : t[k]
+  } })
+}
+globalThis.fetch = (async (...a: unknown[]) => { throw new Error(`network refused in proof: ${String(a[0]).slice(0, 80)}`) }) as typeof fetch
+
+const realUrl = (p: string) => pathToFileURL(join(ROOT, p)).href
+const OVERRIDE: Record<string, string> = {
+  "lib/security/secret-crypto.ts": "export function encryptSecret(p){ return 'sealed:' + Buffer.from(String(p)).toString('base64') }; export function decryptSecret(s){ return typeof s === 'string' && s.startsWith('sealed:') ? Buffer.from(s.slice(7), 'base64').toString() : null }",
+  "lib/supabase/service.ts": "export function createServiceClient(){ return globalThis.__LP2.svc() }",
+  "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__LP2.svc() }; export async function createServerClient(){ return globalThis.__LP2.svc() }",
+}
+const REPLACE: Record<string, string> = {
+  "lib/kernel/notification-engine.ts": "export async function processKernelEvent(){ return { ok: true } }",
+  "lib/kernel/action-ledger.ts": "export async function withActionLedger(m, fn, o){ const L = globalThis.__LP2.ledger; if (!L) return await fn(); const key = m.idempotencyKey ?? m.action + ':' + m.subject.id + ':' + m.cycle; if (L.some((x) => x.key === key && x.status === 'executed')) return o.replay({ kind: 'replayed' }); const r = await fn(); L.push({ key, action: m.action, status: o?.settle?.(r)?.status ?? 'executed' }); return r }; export async function ledgerSessionAction(m, fn){ return globalThis.__LP2.ledger ? withActionLedger({ ...m, idempotencyKey: m.idempotencyKey ?? m.action + ':' + m.subject.id + ':' + globalThis.__LP2.ledger.length }, fn, { replay: () => ({ success: true }), settle: (r) => ({ status: r && r.ok === false ? 'failed' : 'executed' }) }) : await fn() }; export function resultFamily(r){ return r }",
+  "lib/errors/collect-error.ts": "export async function collectError(){ return null }",
+  "lib/identity/get-agent-context.ts": "export async function getAgentContext(){ return globalThis.__LP2.ctx }",
+  "lib/stripe.ts": "export const stripe = { subscriptions: { update: async (id, p) => { (globalThis.__LP2.stripeUpdates ||= []).push([id, p]); return { cancel_at: globalThis.__LP2.periodEnd } } } }; export async function getPlatformStripe(){ return stripe }",
+  "lib/kernel/emit.ts": "export async function emitKernelEvent(){ return {} }",
+  "lib/support/ticket-triage.ts": "export async function notifyTicketAnsweringSide(){}; export async function triageSupportTicket(){}; export async function openInboundSupportTicket(){ return {} }",
+}
+const BY_SPEC: Record<string, string> = {
+  "server-only": "export {}",
+  "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}",
+  "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] } } }",
+}
+const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
+function aliasPath(rel: string): string | null {
+  for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`]) {
+    const p = join(ROOT, c)
+    if (existsSync(p) && !statSync(p).isDirectory()) return p
+  }
+  return null
+}
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
+    const r = aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
+    if (String(ctx?.parentURL ?? "").startsWith("data:")) return r
+    const path = String(r.url ?? "").split("?")[0]
+    const rep = Object.keys(REPLACE).find((k) => path === realUrl(k))
+    if (rep) return { url: dataUrl(REPLACE[rep]), shortCircuit: true }
+    const ov = Object.keys(OVERRIDE).find((k) => path === realUrl(k))
+    if (ov) return { url: dataUrl(`export * from ${JSON.stringify(realUrl(ov))}; ${OVERRIDE[ov]}`), shortCircuit: true }
+    return r
+  },
+} as any)
+
+const load = async (p: string): Promise<any> => { try { return await import(pathToFileURL(join(ROOT, p)).href) } catch (e) { return { __loadError: (e as Error).message } } }
+let mutantN = 0
+async function mutant(file: string, from: string | RegExp, to: string): Promise<any> {
+  const src = raw(file)
+  const out = src.replace(from, to)
+  if (!src || out === src) return { __noMutation: true }
+  const p = join(ROOT, dirname(file), `.lp2-mutant-${process.pid}-${++mutantN}.ts`)
+  writeFileSync(p, out)
+  try { return await import(pathToFileURL(p).href) } catch (e) { return { __loadError: (e as Error).message } } finally { unlinkSync(p) }
+}
+const quiet = async <T>(fn: () => Promise<T>): Promise<T | { __threw: string }> => {
+  const w = console.warn, e = console.error, l = console.log
+  console.warn = () => {}; console.error = () => {}; console.log = () => {}
+  try { return await fn() } catch (err) { return { __threw: (err as Error).message } } finally { console.warn = w; console.error = e; console.log = l }
+}
+function world(extra: Record<string, Row[]> = {}): MemClient {
+  G.__LP2.seat = null; G.__LP2.ctx = null
+  return (G.__LP2.mem = memSupabase({
+    brokerages: [{ id: B1, name: "Alpha Realty", slug: "alpha", plan_tier: "brokerage" }, { id: B2, name: "Beta Realty", slug: "beta", plan_tier: "brokerage" }], global_settings: [], locations: [], teams: [],
+    users: [{ id: U_SEAT, brokerage_id: B1, user_type: "broker_owner", email: "seat@example.test" }],
+    contacts: [{ id: C_ANN, brokerage_id: B1, email: "ann@example.test", phone: "5551230000", contact_user_id: U_PORTAL, opt_out_channels: [] }],
+    leads: [], self_heal_events: [], agent_action_ledger: [], support_tickets: [], billing_invoices: [], subscriptions: [], data_subject_requests: [], user_role_assignments: [], notifications: [],
+    ...extra,
+  }, { uuidIds: true, unique: { support_tickets: [["id"]] } }))
+}
+
+// ═══ Stripe fixtures ═════════════════════════════════════════════════════════════════════════════════════════════════
+const NOW = Date.now()
+const END = Math.floor(NOW / 1000) + 5 * 86_400
+const item = (over: any = {}, price: any = {}) => ({ current_period_end: END, price: { recurring: { interval: "month", interval_count: 1, usage_type: "licensed" }, product: { name: "Team plan" }, ...price }, ...over })
+const stripeSub = (over: any = {}) => ({ id: "sub_lp2", status: "active", created: Math.floor(NOW / 1000), cancel_at_period_end: false, cancel_at: null, items: { data: [item()], has_more: false }, ...over })
+const preview = (over: any = {}) => ({ currency: "usd", amount_due: 24900, automatic_tax: { enabled: false }, total_discount_amounts: [], lines: { has_more: false, data: [{ parent: { type: "subscription_item_details", subscription_item_details: { proration: false } } }] }, ...over })
+const fakeStripe = (sub: any, pre: any) => ({ subscriptions: { retrieve: async () => sub }, invoices: { createPreview: async () => { if (pre instanceof Error) throw pre; return pre } } })
+const YEARLY = stripeSub({ items: { data: [item({}, { recurring: { interval: "year", interval_count: 1 }, product: { name: "Brokerage plan" } })], has_more: false } })
+// RULE MOVED BY THE OWNER (2026-12-29): a metered item used to HOLD the notice. It now sends the amount.
+const mItem = (id: string, usage: string, name = "Team plan") => ({ ...item({}, { recurring: { interval: "month", interval_count: 1, usage_type: usage }, product: { name } }), id })
+const mLine = (id: string, amount: number) => ({ amount, parent: { type: "subscription_item_details", subscription_item_details: { proration: false, subscription_item: id } } })
+const meteredSub = (...items: any[]) => stripeSub({ items: { data: items, has_more: false } })
+const meteredPreview = (total: number, ...lines: any[]) => preview({ amount_due: total, lines: { has_more: false, data: lines } })
+
+async function main() {
+  const OPS = "lib/billing/stripe-subscription-ops.ts"
+  const ops = await load(OPS)
+  const sent: any[] = [], alerts: any[] = []
+  const send = async (p: any) => { sent.push(p); return { success: true } }
+  const notifyStaff = async (_s: any, n: any) => { alerts.push(n); return 1 }
+  const subRow = { id: S1, brokerage_id: B1, stripe_subscription_id: "sub_lp2" }
+  const confirm = async (stripe: any, row = subRow, m = ops) => { sent.length = 0; alerts.length = 0; return quiet(() => m.sendSubscriptionConfirmation?.(G.__LP2.svc(), row, { send, stripe, notifyStaff })) as Promise<any> }
+  const remind = async (stripe: any, kind = "renewal") => { sent.length = 0; alerts.length = 0; return quiet(() => ops.sendSubscriptionReminder?.(G.__LP2.svc(), subRow, { kind, cycle: `${kind}:2027-01`, aboutIso: new Date(END * 1000).toISOString() }, { send, stripe, notifyStaff, emit: async () => {} })) as Promise<any> }
+  section("1 — subscription confirmation email (money MUST-PASS)")
+  world()
+  let r = await confirm(fakeStripe(stripeSub(), preview()))
+  const c = sent[0]
+  const states = (t: string, amount: string, freq: string) => t.includes(`${amount} USD`) && t.includes(`Billing frequency: ${freq}`) && /Next renewal date: [A-Z][a-z]+ \d{1,2}, \d{4}/.test(t) && t.includes("https://app.vipagents.test/settings/billing") && t.includes("\"Cancel subscription\"")
+  check("1a confirmation states plan, $249.00 USD, monthly, the next renewal date and the online cancel link", !!c && states(c.text, "$249.00", "monthly") && c.text.includes("Plan: Team plan"), c ?? r)
+  check("1b it goes from the billing lifecycle rail with a ledger cycle per subscription and recipient", c?.systemSource === "billing_lifecycle" && c?.ledger?.cycle === `confirmation:sub_lp2:${U_SEAT}` && c?.ledger?.subject?.id === S1, c?.ledger)
+  const firstCycle = c?.ledger?.cycle
+  r = await confirm(fakeStripe(stripeSub(), preview()))
+  const again = sent[0]?.ledger?.cycle
+  r = await confirm(fakeStripe({ ...stripeSub(), id: "sub_other" }, preview()), { id: S2, brokerage_id: B1, stripe_subscription_id: "sub_other" })
+  check("1c asking again hands the ledger the SAME cycle (sent once); another subscription gets another (control)", !!firstCycle && again === firstCycle && !!sent[0]?.ledger?.cycle && sent[0].ledger.cycle !== firstCycle)
+  world(); await confirm(fakeStripe(YEARLY, preview({ amount_due: 199000 })))
+  check("1d CONTRAST a yearly plan states $1,990.00 USD and annually", !!sent[0] && states(sent[0].text, "$1,990.00", "annually") && !sent[0].text.includes("$249.00"), sent[0]?.text)
+  const holds: Array<[string, any]> = [
+    ["the preview fails", fakeStripe(stripeSub(), new Error("stripe down"))],
+    ["a proration line", fakeStripe(stripeSub(), preview({ lines: { has_more: false, data: [{ parent: { type: "subscription_item_details", subscription_item_details: { proration: true } } }] } }))],
+    ["no amount", fakeStripe(stripeSub(), preview({ amount_due: undefined }))],
+  ]
+  for (const [why, stripe] of holds) {
+    world(); r = await confirm(stripe)
+    check(`1e HELD when ${why}: no email, no number, one operator alert`, !!r?.held && sent.length === 0 && alerts.length === 1 && !/\$\d/.test(alerts[0].body) && (G.__LP2.mem.tables.self_heal_events ?? []).length === 1, { r, sent: sent.length, alerts: alerts.length })
+  }
+  world(); r = await confirm(fakeStripe(stripeSub({ cancel_at_period_end: true }), preview()))
+  check("1f a subscription set to cancel gets no email and no alert", !!r && !r.__threw && !r.held && sent.length === 0 && alerts.length === 0, r)
+  // ── metered subscriptions get the amount (RULE MOVED BY THE OWNER) ──
+  const on = "Amount based on usage through [A-Z][a-z]+ \\d{1,2}, \\d{4} at \\d{1,2}:\\d\\d [AP]M [A-Z]{2,5}: "
+  const said = (amount: string) => new RegExp(on + amount.replace("$", "\\$") + " USD")
+  const both = fakeStripe(meteredSub(mItem("si_fix", "licensed"), mItem("si_use", "metered")), meteredPreview(31240, mLine("si_fix", 24900), mLine("si_use", 6340)))
+  world(); await confirm(both)
+  const t1 = sent[0]?.text ?? ""
+  check("1r fixed plus metered: the total from Stripe, the date, both parts, and that it can change", said("$312.40").test(t1) && t1.includes("Fixed recurring portion: $249.00 USD") && t1.includes("Usage recorded so far: $63.40 USD") && /Usage until the billing period ends can change the final total/.test(t1) && alerts.length === 0 && !t1.includes("Plan: Team plan + Team plan"), t1 || r)
+  world(); await confirm(fakeStripe(meteredSub(mItem("si_use", "metered")), meteredPreview(1250, mLine("si_use", 1250))))
+  check("1s metered only: the usage to date is stated with a $0.00 fixed portion", said("$12.50").test(sent[0]?.text ?? "") && sent[0].text.includes("Fixed recurring portion: $0.00 USD") && sent[0].text.includes("Usage recorded so far: $12.50 USD"), sent[0]?.text)
+  world(); await confirm(fakeStripe(meteredSub(mItem("si_fix", "licensed"), mItem("si_use", "metered")), meteredPreview(24900, mLine("si_fix", 24900), mLine("si_use", 0))))
+  check("1t zero usage so far states $0.00 usage to date and the fixed amount", sent[0]?.text?.includes("Usage recorded so far: $0.00 USD") && sent[0].text.includes("Fixed recurring portion: $249.00 USD") && said("$249.00").test(sent[0].text), sent[0]?.text)
+  world(); await confirm(fakeStripe(meteredSub(mItem("si_use", "metered")), meteredPreview(0)))
+  check("1t a metered-only preview with no line and $0 is still sent", said("$0.00").test(sent[0]?.text ?? ""), sent[0]?.text ?? alerts[0])
+  world(); await confirm(fakeStripe(meteredSub(mItem("si_use", "metered")), meteredPreview(500, mLine("si_unknown", 500))))
+  check("1u CONTRAST lines that cannot be attributed: the total is stated with no invented split", said("$5.00").test(sent[0]?.text ?? "") && !/Fixed recurring portion|Usage recorded so far/.test(sent[0].text), sent[0]?.text)
+  world(); await confirm(fakeStripe(meteredSub(mItem("si_use", "metered")), preview({ currency: "eur" })))
+  check("1u CONTROL a metered subscription is still held on an unknown currency", sent.length === 0 && alerts.length === 1)
+
+  check("1v the billing webhook sends the confirmation once the row is linked", (code("app/api/billing/webhook/route.ts").match(/await confirmByEmail\(/g) ?? []).length === 2 && /sendSubscriptionConfirmation\(svc, row\)/.test(code("app/api/billing/webhook/route.ts")))
+
+  section("1b — cancelling: one reach, ledgered, Stripe's own end date")
+  const oversight = await load("lib/auth/agent-work-oversight.ts")
+  const mayCancel = async (userId: string, userType: string) => !!((await quiet(() => oversight.assertSubscriptionCancelReach?.(G.__LP2.svc(), { userId, brokerageId: B1, userType }))) as any)?.ok
+  world({ brokerages: [{ id: B1, plan_tier: "solo_agent", billing_metadata: { provisioning: { owner_user_id: U_AGENT } } }], users: [{ id: U_AGENT, brokerage_id: B1, user_type: "agent" }, { id: U_SEAT, brokerage_id: B1, user_type: "agent" }] })
+  check("1w the solo owner of record may cancel; another agent may not (control)", await mayCancel(U_AGENT, "agent") && !(await mayCancel(U_SEAT, "agent")))
+  const billing = await load("app/actions/billing.ts")
+  const periodEnd = END + 100
+  const cancelWorld = () => { const m = world({ brokerages: [{ id: B1, plan_tier: "brokerage", billing_metadata: { provisioning: { owner_user_id: U_SEAT } } }], subscriptions: [{ id: S1, brokerage_id: B1, status: "active", stripe_subscription_id: "sub_lp2", current_period_end: new Date(END * 1000).toISOString(), cancel_at: null }] }); G.__LP2.ctx = { isAuthenticated: true, userId: U_SEAT, brokerageId: B1, userType: "broker_owner" }; G.__LP2.periodEnd = periodEnd; G.__LP2.ledger = []; G.__LP2.stripeUpdates = []; return m }
+  let cm: any = cancelWorld()
+  const cancelled: any = await quiet(() => billing.cancelSubscription?.(S1))
+  check("1x cancel sets Stripe to end at period end, stores Stripe's end date (not now), and is ledgered", J9(G.__LP2.stripeUpdates) === J9([["sub_lp2", { cancel_at_period_end: true }]]) && cm.tables.subscriptions[0].cancel_at === new Date(periodEnd * 1000).toISOString() && G.__LP2.ledger.some((l: any) => l.action === "billing.subscription.cancel_at_period_end"), { cancelled, row: cm.tables.subscriptions[0] })
+  cm = cancelWorld(); G.__LP2.ctx = { ...G.__LP2.ctx, brokerageId: B2 }
+  await quiet(() => billing.cancelSubscription?.(S1))
+  check("1y another tenant's seat cannot cancel it", G.__LP2.stripeUpdates.length === 0 && cm.tables.subscriptions[0].cancel_at === null)
+  G.__LP2.ledger = null
+
+  section("2 — the renewal and trial reminders state the charge")
+  world(); r = await remind(fakeStripe(stripeSub(), preview()))
+  check("2a the renewal reminder states $249.00 USD and the cancel link", !!sent[0]?.text?.includes("$249.00 USD") && sent[0].text.includes("/settings/billing"), sent[0]?.text ?? r)
+  world(); await remind(fakeStripe(stripeSub({ status: "trialing" }), preview()), "trial_end")
+  check("2b the trial-end reminder states the first charge", !!sent[0]?.text?.includes("$249.00 USD"), sent[0]?.text ?? alerts[0])
+  world(); await remind(fakeStripe(stripeSub(), new Error("stripe down")))
+  check("2c CONTROL with no preview there is no invented number", sent.every((s) => !/\$\d/.test(s.text)), sent[0]?.text)
+
+  section("3 — Functional cookies have a switch")
+  const cc = await load("lib/kernel/compliance/consent-component.ts")
+  const off = cc.serializeSiteChoices?.({ ackVersion: cc.siteAcknowledgmentVersion(), analytics: true, marketing: true, functional: false, gpcSeen: false, chosenAtMs: NOW })
+  check("3a turning Functional off is stored and read back", cc.siteTrackingChoices?.({ cookieValue: off, gpc: false })?.functional === false, off)
+  check("3b CONTRAST a choice stored before the switch reads as on; an opt-in region with no choice reads off", cc.siteTrackingChoices?.({ cookieValue: encodeURIComponent(`v1|${cc.siteAcknowledgmentVersion()}|a1|m1|g0|1800000000`), gpc: false })?.functional === true && cc.siteTrackingChoices?.({ cookieValue: null, gpc: false, optInRegion: true })?.functional === false)
+  check("3c the banner shows a Functional switch", (cc.SITE_NOTICE_CATEGORIES ?? []).some((c: any) => c.wording === "cookie_category_functional" && c.switchId === "functional"))
+  const ref = await load("app/api/ref/route.ts")
+  const { NextRequest } = await import("next/server")
+  const hit = async (cookie: string | null) => { const res: any = await quiet(() => ref.GET?.(new NextRequest("https://app.vipagents.test/api/ref?code=PARTNER1", cookie ? { headers: { cookie } } : undefined))); return !!res?.cookies?.get?.("vip_aff_ref") }
+  check("3d the partner-link cookie is set by default (control) and not set when Functional is off", await hit(null) === true && await hit(`vip_privacy_choices=${off}`) === false)
+  check("3e both chat widgets and sign-up ask the choice before keeping or using an identifier", /browserAllowsFunctional\(\)/.test(code("app/widget/chat/widget-chat-client.tsx")) && /browserAllowsFunctional\(\)/.test(code("app/widget/[brokerageSlug]/widget-chat-client.tsx")) && /functional \? jar\.get\(AFFILIATE_REF_COOKIE\)/.test(code("app/actions/auth/signup-brokerage.ts")))
+
+  section("4 — acceptance receipts record the user id (source check)")
+  const tos = code("app/actions/public/tos-acceptance.ts")
+  const byUser = (s: string) => /actorUserId: actor\?\.userId \?\? null, actorEmail: "public:platform-tos-acceptance"/.test(s) && /user_id: actor\.userId/.test(s)
+  check("4a a signed-in signer's acceptance evidence names them", byUser(tos))
+  check("4b CONTROL the old anonymous actor is caught", !byUser(tos.replace("actorUserId: actor?.userId ?? null,", "actorUserId: null,")))
+
+  section("5 — visit linking never crosses brokerages")
+  const RES = "lib/lead-intelligence/visitor-identity-resolver.ts"
+  const resolver = await load(RES)
+  const ask = async (m: any, brokerageId: string, credential: any) => { const out: any = await quiet(() => m.resolveFirstPartyIdentity?.(G.__LP2.svc(), { brokerageId, credential })); return out?.ok ? out.subject.id : null }
+  world()
+  check("5a the signed-in portal seat links inside its own brokerage (control) and nowhere else", await ask(resolver, B1, { kind: "portal_session", authUserId: U_PORTAL }) === C_ANN && await ask(resolver, B2, { kind: "portal_session", authUserId: U_PORTAL }) === null)
+  // The tenant is pinned twice (the match, then the opt-out read): the mutation removes both.
+  const crossing = await mutant(RES, /\.eq\("brokerage_id", brokerageId\)/g, "")
+  check("5b MUTATION without the tenant predicate the other brokerage links", !crossing.__noMutation && !crossing.__loadError && await ask(crossing, B2, { kind: "portal_session", authUserId: U_PORTAL }) === C_ANN, crossing.__noMutation ?? crossing.__loadError)
+
+  section("6 — account deletion: the procedure and the request door")
+  const proc = raw("docs/operations/POST-TERMINATION-DATA-DELETION-PROCEDURE.md")
+  const keep = proc
+  const support = await load("app/actions/support.ts")
+  const as = (id: string, userType: string, email: string) => { G.__LP2.seat = { id, email }; G.__LP2.ctx = { isAuthenticated: true, userId: id, brokerageId: B1, userType, agentId: null } }
+  const dw = (extra: Record<string, Row[]> = {}) => { G.__LP2.ledger = null; return world({ users: [{ id: U_SEAT, brokerage_id: B1, user_type: "broker_owner" }, { id: U_AGENT, brokerage_id: B1, user_type: "agent" }], brokerages: [{ id: B1, plan_tier: "brokerage", billing_metadata: { provisioning: { owner_user_id: U_SEAT } } }], ...extra }) }
+  const req = async (scope: string, email: string, m = support) => quiet(() => m.requestAccountDeletion?.({ scope, confirmEmail: email })) as Promise<any>
+  let dr: any = dw(); as(U_AGENT, "agent", "agent@example.test")
+  const a1 = await req("seat", "agent@example.test"), a2 = await req("seat", "agent@example.test")
+  check("6a one person asks: one platform-lane deletion ticket; asking again is the same one", a1?.ok && a2?.already === true && a2.id === a1.id && dr.tables.support_tickets.length === 1 && dr.tables.support_tickets[0].category === "account_deletion" && dr.tables.support_tickets[0].lane === "tenant_to_platform" && /records are not theirs/.test(dr.tables.support_tickets[0].description), { a1, a2 })
+  dr = dw(); as(U_AGENT, "agent", "agent@example.test")
+  const t1x = await req("tenant", "agent@example.test"), w1 = await req("seat", "someone@example.test")
+  check("6b an agent cannot ask for the brokerage account; a wrong email records nothing", /brokerage owner/.test(t1x?.error ?? "") && /exactly/.test(w1?.error ?? "") && dr.tables.support_tickets.length === 0, { t1x, w1 })
+  dr = dw({ billing_invoices: [{ id: "i1", brokerage_id: B1, status: "open" }] }); as(U_SEAT, "broker_owner", "seat@example.test")
+  const owes = await req("seat", "seat@example.test")
+  check("6c the owner of record who owes money is refused, whichever button", /outstanding/.test(owes?.error ?? "") && dr.tables.support_tickets.length === 0, owes)
+  dr = dw({ data_subject_requests: [{ id: "d1", brokerage_id: B1, status: "received", subject_user_id: U_AGENT }] }); as(U_AGENT, "agent", "agent@example.test")
+  const open = await req("seat", "agent@example.test")
+  check("6d an open data request refuses", /data request/.test(open?.error ?? "") && dr.tables.support_tickets.length === 0, open)
+  dr = dw(); as(U_AGENT, "agent", "agent@example.test")
+  const first = await req("seat", "agent@example.test")
+  dr.tables.support_tickets[0] = { ...dr.tables.support_tickets[0], brokerage_id: B2, lane: "user_to_brokerage" }
+  const [s1x, s2x] = await Promise.all([req("seat", "agent@example.test"), req("seat", "agent@example.test")])
+  check("6e a squatted key: the request is still recorded, and two concurrent calls make one ticket", first?.ok && s1x?.ok && s2x?.ok && s1x.id === s2x.id && s1x.id !== first.id && dr.tables.support_tickets.length === 2, { s1x, s2x, n: dr.tables.support_tickets.length })
+  dr = dw({ support_tickets: [] }); as(U_SEAT, "broker_owner", "seat@example.test")
+  const whole = await req("tenant", "seat@example.test")
+  check("6f the owner may ask for the brokerage account, and nothing is deleted", whole?.ok && dr.tables.support_tickets[0].subject.includes("brokerage account") && !dr.writes.some((w: any) => w.op === "delete"), whole)
+  check("6t acceptance receipts and invoices are kept", /\| Acceptance receipts \| KEEP/.test(keep) && /\| Invoices, subscription history, payment records \|/.test(keep))
+  check("6u who runs it, how it is evidenced, and that no job exists", /## 2\. Who runs it/.test(proc) && /## 5\. How it is evidenced/.test(proc) && /No deletion job\s+exists/.test(proc))
+  check("6v CONTROL a copy without the receipts row is caught", !/\| Acceptance receipts \| KEEP/.test(keep.replace(/\| Acceptance receipts[^\n]*/, "")))
+  check("6w inactivity is labelled an exception with its likely source; provider deletes run before rows; no automatic retry; keep no clock", /EXCEPTION to "deletion runs only when the account holder asks"/.test(proc) && /740 ILCS\s+14\/15\(a\) \(not re-read; counsel to\s+confirm\)/.test(proc) && proc.indexOf("Voice and avatar FIRST") > 0 && proc.indexOf("Voice and avatar FIRST") < proc.indexOf("Only then remove") && /no automatic retry/.test(proc) && /Keep no clock/.test(proc))
+  check("6x the export note says counsel has not reviewed", /Counsel to confirm; not reviewed/.test(raw("lib/platform/tenant-export.ts")))
+  check("6n the card is on My Profile", /<AccountDeletionCard /.test(code("app/dashboard/profile/page.tsx")) && /requestAccountDeletion\(\{ scope, confirmEmail/.test(code("app/dashboard/profile/account-deletion-card.tsx")))
+
+
+  section("9 — the two loops (SIMULATED journeys)")
+  const SLA = "lib/support/support-sla.ts"
+  const sla = await load(SLA)
+  const STAFF = u("a", 8), T1 = u("d", 1)
+  const ms = (iso: string) => new Date(iso)
+  // Created on a Friday: two BUSINESS days later is Tuesday 2026-01-06.
+  const dWorld = (over: Row = {}) => { G.__LP2.ledger = []; return world({
+    users: [{ id: STAFF, brokerage_id: B2, user_type: "admin", platform_role: "support" }, { id: U_SEAT, brokerage_id: B1, user_type: "broker_owner", platform_role: null }],
+    support_tickets: [{ id: T1, brokerage_id: B1, submitted_by_user_id: U_SEAT, lane: "tenant_to_platform", subject: "Account deletion request: the brokerage account", category: "account_deletion", priority: "high", status: "open", created_at: "2026-01-02T10:00:00Z", first_response_at: null, resolved_at: null, ...over }],
+    notifications: [],
+  }) }
+  const bells = (m: MemClient) => ((m as any).tables.notifications as any[]).filter((n) => n.user_id === STAFF).map((n) => n.type)
+  const tick = async (m: any, at: string, mod = sla) => quiet(() => mod.runSupportSlaSweep?.(m, ms(at))) as Promise<any>
+  let dm = dWorld()
+  await tick(dm, "2026-01-04T12:00:00Z")
+  check("9a weekend: a Friday request is not reminded or breached on Sunday", bells(dm).length === 0, bells(dm))
+  await tick(dm, "2026-01-05T11:00:00Z"); await tick(dm, "2026-01-05T11:00:00Z")
+  check("9b before the acknowledgement target: one reminder across two ticks", J9(bells(dm)) === J9(["support_deletion_first_response_due_soon"]), bells(dm))
+  await tick(dm, "2026-01-06T11:00:00Z"); await tick(dm, "2026-01-06T12:00:00Z")
+  check("9c at the acknowledgement target: one escalation", bells(dm).filter((t) => t === "support_sla_breach_first_response").length === 1 && bells(dm).length === 2, bells(dm))
+  ;(dm as any).tables.support_tickets[0].first_response_at = "2026-01-06T13:00:00Z"
+  await tick(dm, "2026-01-27T11:00:00Z"); await tick(dm, "2026-02-01T11:00:00Z"); await tick(dm, "2026-02-01T12:00:00Z")
+  check("9d day 23 and day 30: one reminder before and one at the completion target, each a ledger row", J9(bells(dm).slice(2)) === J9(["support_deletion_resolution_due_soon", "support_sla_breach_resolution"]) && G.__LP2.ledger.filter((l: any) => l.action === "account.deletion.sla_reminder" && l.status === "executed").length === 4 && (dm as any).tables.support_tickets.length === 1, { b: bells(dm), l: G.__LP2.ledger })
+  const noStage = await mutant(SLA, "await remindDeletion(svc, t, now, result)", "")
+  dm = dWorld(); await tick(dm, "2026-02-01T11:00:00Z", noStage)
+  check("9e CONTROL without the stage nobody is reminded", !noStage.__noMutation && !noStage.__loadError && bells(dm).length === 0, noStage.__loadError)
+  const calendar = await mutant(SLA, "if (d !== 0 && d !== 6) left -= 1", "left -= 1")
+  dm = dWorld(); await tick(dm, "2026-01-04T12:00:00Z", calendar)
+  check("9f CONTROL counting weekends escalates on Sunday", bells(dm).includes("support_sla_breach_first_response"), bells(dm))
+  // completed while the escalation is in flight: the dedupe read is the moment staff resolve it.
+  dm = dWorld()
+  const closing = new Proxy(dm as any, { get(t: any, k) { if (k !== "from") return t[k]; return (table: string) => { if (table === "notifications") t.tables.support_tickets[0].status = "resolved"; return t.from(table) } } })
+  await tick(closing, "2026-02-01T11:00:00Z")
+  check("9g completed mid-escalation: nobody is told and the next tick finds nothing", bells(dm).length === 0 && (await tick(dm, "2026-02-02T11:00:00Z"))?.open === 0, bells(dm))
+  dm = dWorld()
+  const unreadable = new Proxy(dm as any, { get(t: any, k) { if (k !== "from") return t[k]; return (table: string) => table === "support_tickets" ? { select: () => ({ in: () => ({ limit: async () => ({ data: null, error: { message: "refused" } }) }) }) } : t.from(table) } })
+  check("9h an unreadable queue is a failed run, never a clean zero", /could not read/.test((await tick(unreadable, "2026-02-01T11:00:00Z"))?.__threw ?? ""))
+  dm = dWorld({ category: "general" }); await tick(dm, "2026-01-02T15:00:00Z")
+  check("9i CONTRAST an ordinary high ticket keeps the 4-hour clock", bells(dm).includes("support_sla_breach_first_response"), bells(dm))
+  check("9j the request door files the deletion category and only platform staff close it", /category: DELETION_CATEGORY/.test(code("app/actions/support.ts")) && /category === "account_deletion"\) return \{ ok: false/.test(code("app/actions/support.ts")) && /account\.deletion\.closed/.test(code("app/actions/superadmin/support-console.ts")) && /account_deletion_outcome/.test(code("app/actions/superadmin/support-console.ts")))
+  check("9k neither loop deletes and neither calls a model (AI off changes nothing)", !/\.delete\(|@\/lib\/ai\/|generateText/.test(code(SLA)) && !/@\/lib\/ai\/|generateText/.test(code(OPS)))
+
+  // ── the annual renewal ──
+  const DAY = 86_400_000, T0 = Date.now()
+  const rWorld = (o: { daysLeft: number; term?: number; start?: boolean; over?: Row } ) => { G.__LP2.ledger = []
+    const end = T0 + o.daysLeft * DAY
+    return world({
+      users: [{ id: U_SEAT, brokerage_id: B1, user_type: "broker_owner", email: "seat@example.test" }],
+      brokerages: [{ id: B1, name: "Alpha Realty", plan_tier: "brokerage", billing_metadata: { provisioning: { owner_user_id: U_SEAT } } }],
+      subscriptions: [{ id: S1, brokerage_id: B1, status: "active", stripe_subscription_id: "sub_lp2", stripe_customer_id: null, tier_id: null, trial_end: null, cancel_at: null, created_at: "2024-01-01T00:00:00Z", current_period_start: o.start === false ? null : new Date(end - (o.term ?? 365) * DAY).toISOString(), current_period_end: new Date(end).toISOString(), ...o.over }],
+      notifications: [],
+    }) }
+  const stripeFor = (daysLeft: number, interval = "year", o: { dead?: boolean; ignoresPause?: boolean } = {}) => {
+    const st: any = { paused: false, calls: 0 }
+    const end = Math.floor((T0 + daysLeft * DAY) / 1000)
+    const sub = () => stripeSub({ pause_collection: st.paused ? { behavior: "keep_as_draft" } : null, items: { data: [{ current_period_end: end, price: { recurring: { interval, interval_count: 1, usage_type: "licensed" }, product: { name: "Brokerage plan" } } }], has_more: false } })
+    st.client = { subscriptions: { retrieve: async () => { if (o.dead) throw new Error("stripe down"); return sub() } }, invoices: { createPreview: async () => preview({ amount_due: 199000 }) } }
+    st.pause = async () => { st.calls++; if (o.dead) return { applied: false, skipped: false, error: "down" }; if (!o.ignoresPause) st.paused = true; return { applied: true, skipped: false } }
+    return st
+  }
+  const mail: any[] = [], staff: any[] = []
+  const sweep = async (m: any, st: any, o: { sends?: boolean; at?: number; mod?: any } = {}) => quiet(() => (o.mod ?? ops).runSubscriptionLifecycleSweep?.(m, new Date(o.at ?? T0), {
+    stripe: st.client, pauseRenewal: st.pause, notifyStaff: async (_s: any, n: any) => { staff.push(n); return 1 },
+    send: async (p: any) => { if (o.sends === false || !p.ledger.cycle.startsWith("renewal")) return { success: false }; mail.push(p); m.tables.agent_action_ledger.push({ brokerage_id: B1, subject_type: "subscription", subject_id: S1, idempotency_key: `k:${p.ledger.cycle}`, status: "executed" }); return { success: true } },
+  })) as Promise<any>
+  const reset = () => { mail.length = 0; staff.length = 0 }
+  const said9 = (re: RegExp) => staff.filter((n) => re.test(n.body)).length
+  let rm: any = rWorld({ daysLeft: 29 }); let st = stripeFor(29); reset()
+  await sweep(rm, st); await sweep(rm, st)
+  check("9l an annual renewal is announced 30 days ahead, once", mail.length === 1 && st.calls === 0 && /renews/.test(mail[0].subject), { mail: mail.length })
+  rm = rWorld({ daysLeft: 20, term: 30 }); st = stripeFor(20, "month"); reset(); await sweep(rm, st)
+  check("9m CONTRAST a monthly renewal keeps 7 days", mail.length === 0 && st.calls === 0)
+  const short = await mutant(OPS, "const ANNUAL_REMINDER_DAYS = 30", "const ANNUAL_REMINDER_DAYS = 7")
+  rm = rWorld({ daysLeft: 29 }); st = stripeFor(29); reset(); await sweep(rm, st, { mod: short })
+  check("9n CONTROL a 7-day lead sends no annual notice at 29 days", !short.__noMutation && !short.__loadError && mail.length === 0, short.__loadError)
+  rm = rWorld({ daysLeft: 29, start: false }); st = stripeFor(29); reset(); await sweep(rm, st)
+  check("9o a row with no period start: Stripe says it is annual and the notice goes", mail.length === 1, { mail: mail.length })
+  rm = rWorld({ daysLeft: 3 }); st = stripeFor(3); reset(); await sweep(rm, st, { sends: false }); await sweep(rm, st, { sends: false })
+  check("9p undelivered at 3 days: platform billing told once, nothing paused yet", said9(/ANNUAL renewal/) === 1 && st.calls === 0, staff.map((n) => n.body))
+  rm = rWorld({ daysLeft: 2 }); st = stripeFor(2); reset()
+  const h1 = await sweep(rm, st, { sends: false }); const h2 = await sweep(rm, st, { sends: false })
+  check("9q undelivered at 2 days: paused once, read back, billing told, second tick acts no more", st.calls === 1 && h1?.renewalsHeld === 1 && h2?.renewalsHeld === 0 && said9(/renewal is HELD/) === 1 && G.__LP2.ledger.filter((l: any) => l.action === "billing.subscription.hold_renewal" && l.status === "executed").length === 1, { calls: st.calls, h1, h2 })
+  const heldRow = rm.tables.self_heal_events.find((e: any) => /:hold:/.test(e.subject)); heldRow.created_at = new Date(T0 - 8 * DAY).toISOString()
+  reset(); await sweep(rm, st, { sends: false }); await sweep(rm, st, { sends: false })
+  check("9r a hold nobody lifts is raised once more", said9(/still paused/) === 1, staff.map((n) => n.body))
+  st.paused = false; reset(); await sweep(rm, st, { sends: false })
+  check("9s after a person resumes, the sweep does not pause it again", st.calls === 1, st.calls)
+  rm = rWorld({ daysLeft: 1.5 }); st = stripeFor(1.5); reset(); await sweep(rm, st)
+  check("9t a notice delivered late, before the charge: no hold", mail.length === 1 && st.calls === 0 && said9(/HELD/) === 0, { calls: st.calls })
+  rm = rWorld({ daysLeft: 2 }); st = stripeFor(2, "year", { dead: true }); reset()
+  const u1 = await sweep(rm, st, { sends: false })
+  check("9u unreadable subscription: a hold is attempted and 'could not check' is escalated, never silent", st.calls === 1 && u1?.renewalsHeld === 0 && said9(/COULD NOT CHECK OR HOLD/) === 1 && u1.errors.some((e: string) => /not confirmed/.test(e)), { u1, s: staff.map((n) => n.body) })
+  rm = rWorld({ daysLeft: 2 }); st = stripeFor(2, "year", { ignoresPause: true }); reset(); const u2 = await sweep(rm, st, { sends: false })
+  check("9v a pause Stripe does not show back is not reported as held", u2?.renewalsHeld === 0 && said9(/renewal is HELD/) === 0 && said9(/COULD NOT CHECK OR HOLD/) === 1, u2)
+  rm = rWorld({ daysLeft: 1, term: 30 }); st = stripeFor(1, "month"); reset(); await sweep(rm, st, { sends: false })
+  check("9w CONTRAST a monthly renewal is never paused", st.calls === 0, st.calls)
+  rm = rWorld({ daysLeft: 2, over: { cancel_at: new Date(T0 + 2 * DAY).toISOString() } }); st = stripeFor(2); reset(); await sweep(rm, st, { sends: false })
+  check("9x a subscription set to cancel is not paused", st.calls === 0)
+  const noGuard = await mutant(OPS, "const g = await guardAnnualRenewal(svc, row, reminder, r, now, deps)", "const g = { held: false, error: null }")
+  rm = rWorld({ daysLeft: 2 }); st = stripeFor(2); reset(); await sweep(rm, st, { sends: false, mod: noGuard })
+  check("9y CONTROL without the stage the annual charge goes unheld", !noGuard.__noMutation && !noGuard.__loadError && st.calls === 0, noGuard.__loadError)
+  const key = process.env.STRIPE_SECRET_KEY; process.env.STRIPE_SECRET_KEY = "sk_test_proof"; G.__LP2.stripeUpdates = []
+  await quiet(() => ops.stripePauseCollection("sub_lp2", true, "keep_as_draft"))
+  if (key === undefined) delete process.env.STRIPE_SECRET_KEY; else process.env.STRIPE_SECRET_KEY = key
+  check("9z the hold keeps the invoice as a draft: nothing charged, nothing voided", J9(G.__LP2.stripeUpdates) === J9([["sub_lp2", { pause_collection: { behavior: "keep_as_draft" } }]]), G.__LP2.stripeUpdates)
+  G.__LP2.ledger = null
+
+  section("7 — nothing model-authored reaches an appraiser")
+  const ai = await load("lib/vendors/appraiser-independence.ts")
+  const facts = (aiSourcedCompCount: number | null) => ({ transactionId: "t", actor: { impersonating: false, isTransactionAgent: true, brokerageId: B1 }, packet: { brokerageId: B1, documentType: "appraiser_packet", transactionId: "t", ref: "docref://x", aiSourcedCompCount }, recipient: { kind: "typed", email: "appraiser@example.test", confirmed: true } })
+  check("7a the existing send block refuses AI-sourced or unknown comparables and passes a clean packet", ai.appraiserPacketSendVerdict?.(facts(2))?.ok === false && ai.appraiserPacketSendVerdict?.(facts(null))?.ok === false && ai.appraiserPacketSendVerdict?.(facts(0))?.ok === true)
+  const body = (src: string, fn: string) => { const s = blankStrings(stripComments(src)); const i = s.indexOf(`async function ${fn}(`); if (i < 0) return ""; const j = s.indexOf("\nasync function ", i + 20); const k = s.indexOf("\nexport async function ", i + 20); return s.slice(i, Math.min(...[j, k, s.length].filter((x) => x > 0))) }
+  const PACKET_SRC = raw("app/actions/ai-listing-packet.ts")
+  const callsModel = (s: string) => /generateText\s*\(/.test(s)
+  const appr = body(PACKET_SRC, "fetchAppraiserSiteReport")
+  check("7b the listing binder's appraiser section calls no model (it prints recorded facts)", appr.length > 100 && !callsModel(appr) && /appraiserPropertyFacts\(listing\)/.test(appr))
+  check("7c CONTROL the finder sees the sibling section's model call, and a planted one here", callsModel(body(PACKET_SRC, "fetchTaxRecordReport")) && callsModel(`${appr}\n await generateText({})`))
+  check("7d the reach inventory names this door", (ai.APPRAISER_REACH_ROUTES ?? []).some((x: any) => x.file === "app/actions/ai-listing-packet.ts" && x.authorship === "deterministic"))
+
+  const PDF = "lib/documents/listing-packet-pdf.ts"
+  const pdf = await load(PDF)
+  const GPT = "Market commentary: values are rising; this home should appraise well."
+  const oldJob = { output_url: "https://files.example/binder.pdf", config: { content: [{ type: "appraiser_report", content: { marketCommentary: GPT } }, { type: "listing_flyer", content: { headline: "Home" } }] } }
+  const kept = pdf.withholdModelAppraiserSection?.(oldJob)
+  check("7e an already-stored model-written appraiser section is withheld, with its hosted PDF", !!kept && kept.output_url === null && !JSON.stringify(kept).includes("appraise well") && JSON.stringify(kept).includes("headline"), kept)
+  const newJob = { output_url: "u", config: { content: [{ type: "appraiser_report", content: { authorship: "recorded-facts-v1", site: {} } }] } }
+  check("7f CONTRAST the recorded-facts section is left as it is", pdf.withholdModelAppraiserSection?.(newJob) === newJob)
+  const spec = pdf.listingPacketSpec?.(oldJob.config.content, { address: "1 Oak" }, {}, null, "today")
+  check("7g a re-render never prints the old words", !!spec && !JSON.stringify(spec).includes("appraise well"))
+  check("7h both job readers pass through the withholding; lot size carries its unit", /withholdModelAppraiserSection/.test(code("app/actions/seller-open-house.ts")) && /packets \?\? \[\]\)\.map\(\(p: any\) => withholdModelAppraiserSection\(p\)\)/.test(code("app/actions/ai-listing-packet.ts")) && /lot_size_unit === "acres"/.test(code(PDF)))
+  const DEF = "app/actions/appraisal-defense.ts"
+  const defWorld = () => { const m = world({
+    cma_reports: [{ id: "r1", brokerage_id: B1, property_address: "1 Oak", recommended_price: 400000 }],
+    cma_comparables: [{ id: "k1", cma_id: "r1", address: "2 Elm", sale_price: 390000, distance_miles: 0.5, source_provider: "rentcast" }, { id: "k2", cma_id: "r1", address: "3 AI Way", sale_price: 900000, distance_miles: 0.1, source_provider: "perplexity" }],
+    cma_price_adjustments: [{ cma_report_id: "r1", adjustment_type: "price_recommendation", adjustment_amount: 5, rationale: "MODEL SAYS raise it" }, { cma_report_id: "r1", comparable_property_id: "k1", comparable_address: "2 Elm", adjustment_type: "bedrooms", adjustment_amount: 1000, rationale: "state rate" }],
+  }); G.__LP2.seat = { id: U_SEAT, email: "seat@example.test" }; return m }
+  const build = async (m: any) => { defWorld(); return String(JSON.stringify(await quiet(() => m.buildAppraisalDefensePackage?.({ cmaReportId: "r1" })))) }
+  const made = await build(await load(DEF))
+  check("7i DRIVEN the reconsideration package is stored facts: no AI-sourced comparable, no model rationale, the factual adjustment kept", /"success":true/.test(made) && made.includes("2 Elm") && made.includes("state rate") && !made.includes("3 AI Way") && !made.includes("MODEL SAYS"), made)
+  const leaky = await mutant(DEF, 'const factual = (adjustments ?? []).filter((a: any) => a.adjustment_type !== "price_recommendation")', "const factual = (adjustments ?? [])")
+  check("7j MUTATION without the filter the model's words reach the package", (await build(leaky)).includes("MODEL SAYS"), leaky.__noMutation ?? leaky.__loadError)
+  const blank = await build(await load(DEF))
+  check("7l a blank contract price prints no price at all: the model's recommended price never appears", !blank.includes("400000") && !blank.includes("400,000") && /"contractPrice":null/.test(blank) && /"listPrice":null/.test(blank), blank)
+  const fallback = await mutant(DEF, "const contractPrice = input.contractPrice ?? null", "const contractPrice = input.contractPrice ?? report.recommended_price ?? null")
+  check("7m CONTROL the old fallback puts the model's number on the page", (await build(fallback)).includes("400,000"), fallback.__noMutation ?? fallback.__loadError)
+  check("7k it calls no model and is in the reach inventory", !/generateText|generateObject|@\/lib\/ai\//.test(code(DEF)) && (ai.APPRAISER_REACH_ROUTES ?? []).some((x: any) => x.file === DEF && x.authorship === "deterministic"))
+  check("7n an old binder in the library is labelled, and the appraiser send door refuses a listing packet", /Agent working copy, not for the appraiser/.test(raw("app/actions/generated-documents.ts")) && /appraiserSection/.test(code("app/actions/generated-documents.ts")) && ai.appraiserPacketSendVerdict?.({ ...facts(0), packet: { ...facts(0).packet, documentType: "listing_packet" } })?.reason === "not_an_appraiser_packet")
+
+  const vc = "lib/did/voice-consent.ts"
+  const vcm = await load(vc)
+  check("7o the provider-account voice and face tasks are platform staff's, with tenant words that do not send the tenant to the platform's account", (code(vc).match(/platformOnly\(`/g) ?? []).length >= 4 && /platformProviderTask\(svc, a\.brokerageId, staff, title, detail\)/.test(code(vc)) && !vcm.__loadError && !/platformOnly\(`[^`]*(provider account by hand|platform's [A-Za-z-]+ account)[^`]*`, /.test(code(vc)))
+
+  section("8 — counsel packet (every file stays DRAFT)")
+  const packet = raw("docs/legal/drafts/v2026-12-29/00-COUNSEL-REVIEW-PACKET.md")
+  const row = (t: string, id: string) => t.split("\n").find((l) => l.startsWith(`| ${id} |`)) ?? ""
+  check("8a both documents say DRAFT, and the packet says it is a partial rebuild that did not remake drafts 01-11", /DRAFT — NOT IN FORCE/.test(packet) && /DRAFT — not approved by counsel/.test(proc) && /revised drafts were NOT rebuilt/.test(packet))
+  check("8d the renewal-law, annual-reminder, records and biometric questions are asked", [/17\. \*\*Reach of the automatic-renewal law/, /18\. \*\*Annual reminder/, /19\. \*\*Records kept at the platform/, /20\. \*\*Voice and face models/].every((q) => q.test(packet)))
+  check("8g m1408 is recorded as applied, with its date", /Holds today: m1408 is applied \(ledger `20261216041812`, 2026-12-16\)/.test(row(packet, "MP-4")))
+  check("8 CONTROL the row finder returns nothing for a row that is not there", row(packet, "MP-99") === "")
+
+  console.log(`\nRESULT: ${passed} passed, ${failed} failed`)
+  process.exit(failed ? 1 : 0)
+}
+main().catch((e) => { console.error(e); process.exit(1) })

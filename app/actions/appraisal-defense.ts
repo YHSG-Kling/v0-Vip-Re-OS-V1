@@ -165,8 +165,8 @@ export async function buildAppraisalDefensePackage(
     return { success: false, error: "no_comparables" }
   }
 
-  // Wave 160 LP2 (CLAUDE.md §5): this package reaches a licensed appraiser. A comparable an AI web search located, a model's
-  // price recommendation and its rationale do not go in it.
+  // Wave 160 LP2 (CLAUDE.md §5): this package reaches a licensed appraiser. A comparable an AI web search located and a model's
+  // price recommendation (with its rationale) do not go in it; the other adjustments are the deterministic state rates.
   const recorded = comps.filter((c) => c.source_provider !== "perplexity")
   if (recorded.length === 0) return { success: false, error: "no_comparables" }
   const factual = (adjustments ?? []).filter((a: any) => a.adjustment_type !== "price_recommendation")
@@ -207,7 +207,7 @@ export async function buildAppraisalDefensePackage(
           label: a.adjustment_type as string,
           amount: Math.abs(Number(a.adjustment_amount)),
           direction: (Number(a.adjustment_amount) < 0 ? "subtract" : "add") as "add" | "subtract",
-          rationale: null,
+          rationale: (a.rationale as string | null) ?? null,
           recordedAddress,
           addressMismatch: !!recordedAddress && norm(recordedAddress) !== norm(c.address as string),
         }
@@ -230,7 +230,7 @@ export async function buildAppraisalDefensePackage(
       label: a.adjustment_type as string,
       amount: Math.abs(Number(a.adjustment_amount)),
       direction: (Number(a.adjustment_amount) < 0 ? "subtract" : "add") as "add" | "subtract",
-      rationale: null,
+      rationale: (a.rationale as string | null) ?? null,
     }))
 
   // Trim to the strongest 3 comps (closest by distance, then most recent sale).
