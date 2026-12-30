@@ -378,11 +378,28 @@ async function generateImageBehindTheDoor(input: GenerateImageInput): Promise<Ge
   }
 }
 
+/**
+ * OI-W160-13 — put a business's logo on an image that already exists (a coordinated post's picture or carousel slide).
+ * STRICT, unlike the best-effort composite at generation: any failure says why and returns no URL, so the caller holds the piece.
+ */
+export async function brandFinishedImage(a: { imageUrl: string; logoUrl: string; path: string }): Promise<{ ok: true; url: string } | { ok: false; why: string }> {
+  try {
+    const res = await callConnector<Buffer>({ connector: "asset-download", baseUrl: "", path: "", url: a.imageUrl, method: "GET", auth: { style: "none" }, responseType: "arraybuffer", timeoutMs: 20_000 })
+    if (!res.ok || !res.data) return { ok: false, why: "the picture could not be downloaded" }
+    const base = Buffer.from(res.data)
+    const out = await compositeLogoOntoImage(base, a.logoUrl, "top")
+    if (out === base) return { ok: false, why: "the logo file could not be downloaded" }
+    return { ok: true, url: await hostRenderedMedia(createServiceClient(), a.path, out, "image/png", "agent-media") }
+  } catch (e) {
+    return { ok: false, why: e instanceof Error ? e.message : String(e) }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Logo compositing via Sharp
 // ---------------------------------------------------------------------------
 
-async function compositeLogoOntoImage(imageBytes: Buffer, logoUrl: string): Promise<Buffer> {
+async function compositeLogoOntoImage(imageBytes: Buffer, logoUrl: string, corner: "bottom" | "top" = "bottom"): Promise<Buffer> {
   // Fetch the logo through the gateway (absolute-url download)
   const logoRes = await callConnector<Buffer>({
     connector: "asset-download", baseUrl: "", path: "", url: logoUrl,
@@ -432,9 +449,9 @@ async function compositeLogoOntoImage(imageBytes: Buffer, logoUrl: string): Prom
     .png()
     .toBuffer()
 
-  // Position: bottom-right corner
+  // Position: bottom-right corner; top-right for a finished piece, whose bottom edge may carry the legal attribution band.
   const left = baseWidth - pillW - padding
-  const top = baseHeight - pillH - padding
+  const top = corner === "top" ? padding : baseHeight - pillH - padding
 
   return sharp(imageBytes)
     .composite([{ input: logoPill, left, top }])
