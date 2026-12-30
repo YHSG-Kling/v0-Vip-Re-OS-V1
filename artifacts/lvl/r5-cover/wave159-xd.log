@@ -1,0 +1,70 @@
+
+> vip-smart-real-estate-os@0.0.0 test:wave159-xd
+> tsx scripts/wave159-xd-guard.ts
+
+root: this tree
+
+═══ F · financials: the office table adds up to the headline; priority in words; titled, plain empty states; layout ═══
+  ✓ F1 POSITIVE CONTROL the defect is in this ledger: each office rounded to whole dollars on its own sums to $47,052, one dollar over the tile's $47,051 (the ledger's $47,051.10)
+  ✓ F1 NEGATIVE (red at base: no total, rows rounded alone) — the offices' total is the headline to the cent: GCI, company dollar, agent payouts and closings, from the same per-closing cents
+  ✓ F2 POSITIVE CONTROL the finder flags the base cell `{usdFormat(o.companyDollar)}` (a row rounded to whole dollars on its own)
+  ✓ F2 NEGATIVE (red at base) — the office table prints cents, carries an "All offices" total (mobile list and md+ table) computed by ledgerOfficeTotals, and its agent count is the ledger's distinct agents
+  ✓ F3 NEGATIVE (red at base: "See it") — a banner that links straight to its one action says what the link does: "Log expenses" to #log-expense
+  ✓ F3 POSITIVE CONTROL a banner that links to the LIST still reads "See it" / "See them"
+  ✓ F4 NEGATIVE (red at base: no label, the token printed) — ONE priority vocabulary in words: critical/urgent → Urgent, high/medium/low → "… priority", unknown → null (the caller decides)
+  ✓ F5 POSITIVE CONTROL a high banner carries an urgency chip on both trees (the finder sees a chip)
+  ✓ F5 NEGATIVE (red at base: a bare "medium" chip beside "1 item to review", "high" beside a high one) — a medium banner prints no stored token and no chip; a high one says "High priority"; the link reads "Log expenses"
+  ✓ F6 NEGATIVE (red at base: "medium" / "high" chips, an unlabelled arrow button inside a link) — the list's chips are words, and the arrow is ONE labelled link
+  ✓ F7 NEGATIVE (red at base: an untitled one-line card) — the empty agent P&L is a titled card ("Agent P&L — December") whose line says what fills in and when
+  ✓ F7 NEGATIVE (red at base: "Agent P&L Truth — 2026-12") — the populated title is the same words with the month in words, never the period key
+  ✓ F8 POSITIVE CONTROL the split's per-office table is still drawn when expenses exist (the finder sees it)
+  ✓ F8 NEGATIVE (red at base: a $0.00 table per office two cards below "Not logged") — with no company expense counted the card says so and links to the form, BEFORE any table
+  ✓ F9 NEGATIVE (red at base: one KPI per row on a phone — five tall cards) — two per row below md, the fifth across both; five from md
+  ✓ F9 NEGATIVE (red at base: "Net profit" broken onto two lines at 390) — the label never wraps and the figure beside it may shrink
+  ✓ F10 NEGATIVE (red at base: the 180px caps card beside the 508px margin card, recruiting alone at the bottom) — the margin pairs with recruiting & referral economics, and the caps card follows at full width; the economics card mounts once
+  ✓ F11 POSITIVE CONTROL without labels the panel keeps its default heading ("Margin by Source") for its other callers
+  ✓ F11 NEGATIVE (red at base: "Margin by Source" over each office's GCI) — the books page's rows say what they are: by office, GCI, the share kept
+  ✓ F12 NEGATIVE (red at base: recharts dropped 8 of 12 month ticks at 390) — every month is labelled: interval 0, the month's three letters
+
+═══ I · intelligence: no repeated count, what is measured first, the owner told where trust lives, words for priority ═══
+  ✓ I1 POSITIVE CONTROL the finder flags the base insight `id: "patterns-active"`
+  ✓ I1 NEGATIVE (red at base: "4 Active Patterns Detected" under a strip and a radar that already say 4) — the insights never restate the pattern count; a tombstone names the survivors
+  ✓ I2 POSITIVE CONTROL with an insight the card is drawn (both trees)
+  ✓ I7 NEGATIVE (red at base: a bare "medium" chip) — an insight's priority is words, and the link is not doubled while the card shows
+  ✓ I2 NEGATIVE (red at base: an Operational Insights card holding nothing new) — with no insight the card is not drawn, and its way to the full analytics stays on the page
+  ✓ I3 NEGATIVE (red at base: "Trust capital: not enough data yet" for an owner, whose seat has no agent book and is never scored) — the owner is told where trust is scored
+  ✓ I4 POSITIVE CONTROL measured client figures still print on both trees (62/100, $1,200, 75%)
+  ✓ I4b NEGATIVE (red at base: "Trust Capital", "Value Delivered") — the measured rows say what they measure in plain words, and over what period
+  ✓ I4 NEGATIVE (red at base: "Not scored" badge, "Not enough data yet", a dash, then the tiles) — the four measured tiles come first and the unmeasured client figures are ONE line; no badge for a score that does not exist
+  ✓ I5 NEGATIVE (red at base: "Trust capital:") — the strip says "Client trust"; an agent with no evidence still reads "not enough data yet"
+  ✓ I6 POSITIVE CONTROL the finder reads the header row and the Investigate link on both trees
+  ✓ I6 POSITIVE CONTROL the no-break finder refuses a title whose words may break
+  ✓ I6 NEGATIVE (red at base: the title squeezed onto two lines and Investigate wrapping alone at 390) — the header row wraps, the title never breaks; Investigate is a full-width target on a phone and sits at the row's end from sm
+
+═══ A · campaigns-ads: what the tiles total and as of when; words for platform and status; Reconnect; compact tiles ═══
+  ✓ A1 POSITIVE CONTROL the stored vocabularies are read from the generated cache (scripts/check-vocabularies.ts), not restated here
+  ✓ A1 NEGATIVE (red at base: chips read "facebook", "draft", "approved") — every stored platform and status reads as words: capitalized, no underscore, never the raw token
+  ✓ A2 NEGATIVE (red at base: "Total spend $1,221.15" with no period, beside cards saying "stopped updating") — the tiles say what they add up and as of when, and which campaigns stopped syncing and since when
+  ✓ A2 NEGATIVE (edges) — a row for another tenant's campaign is never counted; all confirmed → no stale line; no rows → no line at all (the tiles' own "No ad results yet" says it)
+  ✓ A3 POSITIVE CONTROL the Ads Manager renders the five campaigns (both trees)
+  ✓ A3 NEGATIVE (rendered; red at base: no as-of line) — above the tiles: what they add up and as of when, the three campaigns that stopped syncing
+  ✓ A4 NEGATIVE (rendered; red at base: "reconnect the account" with no control on the card) — each card on a disconnected account carries a Reconnect link to the same OAuth start the Ad accounts card uses; a confirmed account's card has none
+  ✓ A5 NEGATIVE (rendered; red at base: "facebook", "google", "draft" chips) — the cards print the platform and the variation status as words
+  ✓ A6 NEGATIVE (rendered; red at base: a Card's own py-6/gap-6 around a pt-4 — one number in a tall empty box) — the result tiles are compact (py-0, gap-0, p-4)
+  ✓ A7 NEGATIVE (rendered; red at base: ✓ and ✕ alone, two unlabeled squares) — a draft variation's buttons carry their words
+  ✓ A8 NEGATIVE (red at base: "Account disconnected (3)" wrapped onto two lines in its half at 390) — the status tabs are text-xs below sm, and still an even two-column grid
+  ✓ A9 NEGATIVE (red at base: "$207.9" and "$0.00" CPL in the performance table) — the table's spend is to the cent and CPL is "—" with no lead
+
+45 passed, 0 failed
+WAVE159_XD_OK
+
+BLIND SPOTS:
+  · No browser runs: the 390/1440 layouts (KPI grid, Net profit, caps card, the radar order, the patterns header, the tiles'
+    padding, the tab size, every month on the axis) are judged on class tokens and source order, never on measured pixels.
+  · ProductionByOffice and the books page are server code that this harness cannot render; F2 reads the function's stripped
+    source (it proves the cells, the total and its fold), F1 proves the fold's arithmetic on a ledger with cents.
+  · The expense split (F8) is an async server component over the live expense reader; its empty branch is read in source.
+  · The recharts axis (F12) does not draw under react-dom/server (no measured width); its props are read in source.
+  · A2/A3 judge the WORDING of what the tiles total. Whether those totals are right is judged by test:wave159-xg: every
+    ad_performance row is a provider's trailing-30-day snapshot written every 6 h, and every reader takes each campaign's
+    NEWEST reading (lib/kernel/ads.ts newestAdReadingPerCampaign) — it no longer adds them all up (159XD.md OWNER 1, 159XG.md).

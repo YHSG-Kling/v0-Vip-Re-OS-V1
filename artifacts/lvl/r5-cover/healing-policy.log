@@ -1,0 +1,85 @@
+
+> vip-smart-real-estate-os@0.0.0 test:healing-policy
+> tsx --conditions=react-server scripts/healing-policy-guard.ts
+
+
+A. defaults preserved when no policy
+  ✓ no rows → readable, source default/default ({"tenant":"default","ceiling":"default"})
+  ✓ every effective value is the default (diag $0.05, research $0.06, law $0.1/6, 2/day, ≥0.5)
+  ✓ the legacy constants are exactly the no-policy defaults (kept as defaults only)
+  ✓ the defaults are the wave-138 values the owner said stay the fallback ($0.05 / $0.06 / $0.10 + 6 / 2 per day / 50%)
+  ✓ before m753 (42703) the code defaults ARE the ceiling — said in the note, not silent
+
+B. a tenant policy cannot exceed the platform ceiling
+  ✓ every number above the ceiling is CLAMPED to the ceiling
+  ✓ the auto-fix threshold is a FLOOR: a tenant cannot lower it below the platform's (0.1 → 0.8)
+  ✓ classes are tenant ∩ ceiling (a class the platform disallows never runs)
+  ✓ every clamp is NAMED (diagnosis_cap_usd, provider_research_cap_usd, law_rule_research_cap_usd, law_rule_research_max_calls, max_attempts_per_day, auto_fix_min_confidence, allowed_remediation_classes)
+  ✓ POSITIVE CONTROL: STRICTER tenant values are honoured as written (only the unset defaults above this ceiling are clamped: provider_research_cap_usd, law_rule_research_cap_usd, law_rule_research_max_calls)
+  ✓ with no platform ceiling set, the DEFAULTS are the ceiling (a tenant cannot raise spend on its own)
+  ✓ out-of-bounds stored values are IGNORED and named (ceiling.diagnosis_cap_usd, tenant.diagnosis_cap_usd, tenant.max_attempts_per_day, tenant.allowed_remediation_classes)
+  ✓ the ceiling editor refuses an out-of-bounds number and an UNDECLARED class
+  ✓ POSITIVE CONTROL: a bounded edit is stored; blank fields keep the current value
+
+C. fail closed
+  ✓ a refused TENANT read → readable:false, every cap 0, no class, confidence 1
+  ✓ a refused CEILING read (not the absent column) → closed too
+  ✓ the troubleshooter with an unreadable policy escalates to a human — the model is never called
+
+D. healing research obeys the policy cap (and attempts / classes / threshold)
+  ✓ a tenant diagnosis cap of $0 → the model is NOT called (cost cap)
+  ✓ a tenant cap of $1 under a platform ceiling of $0 → still not called; a seam's capUsd cannot raise it either
+  ✓ attempts/day from the policy (1): the 2nd attempt is a proposal + a human, no model call
+  ✓ POSITIVE CONTROL: with no policy (default 2/day) the same 2nd attempt runs
+  ✓ a remediation class the policy does not allow is never offered — the model's pick is refused, nothing ran
+  ✓ a HAND-OFF (acts:false) stays offered with no acting class allowed — a human is still told
+  ✓ the auto-fix threshold from the policy (95%): a 90% diagnosis waits for a human approval
+  ✓ a tenant research cap of $0.005 → NOT researched (refused before any search)
+  ✓ a tenant cap of $1 under a platform ceiling of $0.005 → still NOT researched
+  ✓ an unreadable policy → research cap 0 → NOT researched (fail closed)
+  ✓ POSITIVE CONTROL: the default policy researches (2 metered searches) and applies the declared alternate at 90% confidence
+  ✓ the auto-apply threshold (95%): the same cited 90% finding becomes a PROPOSAL (approval), never applied
+  ✓ the tenant's law-rule call cap (1) holds: 1 of 12 finding(s) researched
+  ✓ the platform ceiling ($0.02) caps a tenant budget of $5: 2 researched, $0.020 spent
+  ✓ an unreadable policy researches NOTHING on the law-rule pass
+  ✓ POSITIVE CONTROL: the default policy researches up to 6 (6)
+
+E. the healing console is tenant-scoped
+  ✓ tenant A sees only its own incident (1)
+  ✓ tenant B's diagnosis and proposal never reach tenant A
+  ✓ every tenant-scoped console read pins brokerage_id = A (2 reads)
+  ✓ the proposal is read by the id A's own ledger row names (status pending → final state proposed)
+  ✓ POSITIVE CONTROL: the platform scope sees both tenants (B's final state comes from its self_heal_events row: healed)
+  ✓ a refused ledger read is a refusal — never an empty 'nothing healed'
+  ✓ a missing tenant id refuses (it never decays into the every-tenant view)
+
+F. no chain-of-thought is stored or shown
+  ✓ POSITIVE CONTROL: the stub model's output DOES carry the planted reasoning text
+  ✓ the schema strips it: no ledger / self_heal_events row stores the planted reasoning
+  ✓ the STRUCTURED diagnosis (summary, root cause, confidence) is what is stored
+  ✓ every troubleshooter ledger row names the policy that permitted it (self_healing@<version>)
+  ✓ the console projection is a WHITELIST — a planted reasoning key in a stored detail never surfaces
+  ✓ the diagnosis contract (DiagnosisSchema) names no reasoning / thought field
+  ✓ POSITIVE CONTROL: the field finder recognises a reasoning field
+  ✓ the bounded model call requests no extended reasoning output
+
+G. wiring + registration (stripped source)
+  ✓ the healer (troubleshootIncident) reads every field through the ONE reader
+  ✓ no hard-coded diagnosis cap / threshold left in the healer; the attempt constant is the default alias
+  ✓ os-health failover → healer budgets research from the reader (not the constant)
+  ✓ the connector-health cron budgets research from the reader (not the constant)
+  ✓ law-rule healing reads its research caps from the reader
+  ✓ the ONE production law-rule caller passes no budget seam (the policy is the cap)
+  ✓ the provider healer applies a researched alternate only at or above the policy threshold
+  ✓ `self_healing` is a registered, versioned tenant policy key (the generic policy-proposal path writes it)
+  ✓ the ceiling has ONE reader and ONE writer on the platform_settings singleton (the update is counted)
+  ✓ the ceiling writer is superadmin-gated and audited
+  ✓ the platform console read is sentinel-gated and states its platform scope
+  ✓ the tenant console read is tenant-admin gated and scoped to the SESSION's brokerage
+  ✓ mounted: the sentinel page (platform) and the brokerage self-heal panel (tenant)
+  ✓ the ceiling column migration exists (lane stamp or applied stamp)
+  ✓ registered: test:healing-policy is in the guard chain
+  ✓ a MAINTENANCE_DOMAINS entry owns the proof
+  ✓ scans read stripped source (scripts/strip-comments.ts)
+
+RESULT: HEALING_POLICY_PASS — 65 passed, 0 failed
