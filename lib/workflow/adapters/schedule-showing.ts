@@ -55,6 +55,11 @@ export const scheduleShowingAdapter: ChannelAdapter = {
         return { status: "error", providerKey: "showings", error: "In-house listing not found" }
       }
 
+      // No showing on a home under contract (owner, 2026-12-29 — lib/transactions/contingency-deadlines.ts readShowingHold).
+      const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+      const held = await readShowingHold(supabase, inHousePropertyId, brokerageId)
+      if (held) return { status: "error", providerKey: "showings", error: held }
+
       // Resolve the ShowingTime key through the unified ownership cascade (the same primary the
       // tour-stop dispatcher uses), falling back to the legacy brokerage_integrations metadata key.
       const scoped = await resolveScopedConnection("showingtime", {

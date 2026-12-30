@@ -59,7 +59,7 @@ function extractTxId(msg: string): string | null {
 
 /** Backup offers on a listing under contract: the seller's yes or no, and the one action that makes a backup the deal. */
 export function BackupOffersPanel(props: {
-  listingId: string; offerId: string; accepting: boolean; setBy: string | null; setAt: string | null
+  listingId: string; offerId: string; accepting: boolean; showings: boolean; setBy: string | null; setAt: string | null
   position: number | null; listingUnderContract: boolean
 }) {
   const router = useRouter()
@@ -94,6 +94,14 @@ export function BackupOffersPanel(props: {
           {props.accepting ? "Seller says no backups" : "Seller accepts backups"}
         </Button>
       </div>
+      {props.accepting && props.listingUnderContract && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted-foreground">Showings for backups: {props.showings ? "open" : "closed"}. A home under contract is not shown unless you open it.</p>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => run(() => setListingBackupOffersAction({ listingId: props.listingId, accepting: true, showings: !props.showings }), "Saved")}>
+            {props.showings ? "Close backup showings" : "Open backup showings"}
+          </Button>
+        </div>
+      )}
     </section>
   )
 }

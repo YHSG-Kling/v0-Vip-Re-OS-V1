@@ -182,6 +182,14 @@ async function main() {
     check("promotion needs the seller's recorded yes and is a person's act", /sellerAgreed !== true/.test(code("app/actions/buyer-offer/submit-to-compliance.ts")))
   })
 
+  await sec("5  a signed deal offers no contract action, only its next step", async () => {
+    const actions = code("app/components/offer/offer-agent-actions.tsx")
+    const gated = (label: string) => new RegExp(`\\{!state\\.transaction_id && \\(<>(?:(?!</>)[\\s\\S])*?${label}`).test(actions)
+    check("submit, accept, counter and packet scan are absent once signed", ["Submit to compliance", "Record seller accepted", "Record counter", "Run packet scan"].every(gated))
+    check("[control] upload and flag stay", !gated("Upload document") && !gated("Flag issue") && /Upload document/.test(actions))
+    check("the offer page shows the deal's contingencies and dates", /dealContingencyStates\(/.test(code("app/crm/contacts/[contactId]/offers/[offerId]/page.tsx")))
+  })
+
   console.log(`\n${failed === 0 ? "WAVE160_PILOT_A_PASS" : "WAVE160_PILOT_A_FAIL"} — ${passed} passed, ${failed} failed`)
   process.exit(failed === 0 ? 0 : 1)
 }

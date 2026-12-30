@@ -63,6 +63,11 @@ export default async function PropertyDetailsPage({
   const propertyAddress =
     savedProperty?.property_address ?? propertyId
 
+  // No showing on a home under contract (owner, 2026-12-29). The page above resolved this contact, so the service read is pinned to their brokerage.
+  const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const showingHold = await readShowingHold(createServiceClient(), savedProperty ? (savedProperty.listing_id as string | null) : propertyId, contact.brokerage_id)
+
   return (
     <div className="min-h-screen bg-background">
       <div className="max-w-4xl mx-auto px-4 py-6 space-y-6">
@@ -105,6 +110,7 @@ export default async function PropertyDetailsPage({
           propertyId={propertyId}
           propertyAddress={propertyAddress}
           propertyData={propertyData}
+          showingHold={showingHold}
           initialIsSaved={isSaved as boolean}
           initialInsights={smartInsights}
           showings={(showings ?? []) as any}

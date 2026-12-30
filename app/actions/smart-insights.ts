@@ -788,6 +788,15 @@ export async function requestShowing(
   const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
   const isUuid = uuidRe.test(propertyId)
 
+  // A saved home's page passes the SAVED row's id: gate its listing too (owner, 2026-12-29 — no showing under contract).
+  if (isUuid) {
+    const supabase = await createClient()
+    const { data: saved } = await supabase.from("saved_properties").select("listing_id").eq("contact_id", contactId).eq("id", propertyId).maybeSingle()
+    const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+    const held = await readShowingHold(supabase, (saved as { listing_id?: string | null } | null)?.listing_id, null)
+    if (held) return { error: held }
+  }
+
   const result = await canonicalRequestShowing({
     contactId,
     listingId:         isUuid ? propertyId : undefined,
