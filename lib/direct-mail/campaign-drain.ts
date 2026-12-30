@@ -46,17 +46,22 @@ export interface CampaignDrainResult {
   failed: number
   skippedAudience: number
   skippedNoAddress: number
+  /** Approved pieces held with no address verdict yet (status stays "planning"). */
+  waitingOnAddressCheck: number
 }
+
+/** Wave 160 TZC: how many times one approved piece is re-asked (since its approval, within 30 days) before it rests. */
+const MAX_ADDRESS_CHECK_WAITS = 5
 
 export async function runDirectMailCampaignDrain(
   svc: Svc,
   input: { brokerageId: string; limit?: number },
 ): Promise<CampaignDrainResult> {
-  const out: CampaignDrainResult = { scanned: 0, sent: 0, failed: 0, skippedAudience: 0, skippedNoAddress: 0 }
+  const out: CampaignDrainResult = { scanned: 0, sent: 0, failed: 0, skippedAudience: 0, skippedNoAddress: 0, waitingOnAddressCheck: 0 }
 
   const { data: rows } = await svc
     .from("direct_mail_campaigns")
-    .select("id, brokerage_id, agent_id, contact_id, lead_id, campaign_name, copy_text, piece_type, preset_id, target_audience, qr_code_id")
+    .select("id, brokerage_id, agent_id, contact_id, lead_id, campaign_name, copy_text, piece_type, preset_id, target_audience, qr_code_id, approved_at")
     .eq("brokerage_id", input.brokerageId)
     .eq("approval_status", "approved")
     .eq("status", "planning")
@@ -70,6 +75,18 @@ export async function runDirectMailCampaignDrain(
     // Audience campaigns (farm etc.) belong to their own dispatchers.
     if (!row.contact_id && !row.lead_id) {
       out.skippedAudience++
+      continue
+    }
+
+    // A piece that has waited on its address check the bounded number of times rests (still approved, already escalated)
+    // until it is approved again or the window passes. An unreadable count holds nothing back.
+    const monthAgo = new Date(Date.now() - 30 * 86_400_000).toISOString()
+    const { data: waits, error: waitsErr } = await svc.from("self_heal_events").select("id")
+      .eq("brokerage_id", input.brokerageId).eq("subject", `mail_address_check:${row.id}`)
+      .gte("created_at", row.approved_at && row.approved_at > monthAgo ? row.approved_at : monthAgo)
+    if (waitsErr) console.error(`[campaign-drain] address-check wait count unread for ${row.id}: ${waitsErr.message}`)
+    if ((waits ?? []).length >= MAX_ADDRESS_CHECK_WAITS) {
+      out.waitingOnAddressCheck++
       continue
     }
 
@@ -271,6 +288,23 @@ export async function runDirectMailCampaignDrain(
         // AT-MOST-ONCE: one approved campaign row = one piece. A re-drain of the same row replays.
         idempotencyKey: mailPieceIdempotencyKey("drain_campaign", row.id),
       })
+
+      // NO VERDICT IS NOT A FAILURE (wave 160 TZC): the approved row stays "planning" for the next run, the unprinted
+      // mailing-list row is withdrawn, and the wait is shown to a person in the Exception Center.
+      if (result.deferred) {
+        if (recipientRowId) {
+          await sentinelWrite(svc, svc.from("direct_mail_recipients").delete().eq("id", recipientRowId).eq("delivery_status", "pending"), { table: "direct_mail_recipients", flow: "direct_mail_drain_failed", reason: "unprinted staging row withdrawn while the piece waits on its address check" })
+        }
+        const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+        await recordSelfHeal(svc, {
+          brokerageId: input.brokerageId, domain: "data_flow",
+          subject: `mail_address_check:${row.id}`,
+          action: "none", outcome: "escalated",
+          detail: { flow: "egress_rejected", connector: "lob", campaignId: row.id, attempt: (waits ?? []).length + 1, of: MAX_ADDRESS_CHECK_WAITS, reason: `Waiting on address check — ${result.error ?? "no verdict yet"}` },
+        })
+        out.waitingOnAddressCheck++
+        continue
+      }
 
       // TOMBSTONE (wave 150, lane 150R): this wrote status "sent", which the LIVE
       // direct_mail_campaigns_status_check refuses (planning | approved | printed | mailed | cancelled |

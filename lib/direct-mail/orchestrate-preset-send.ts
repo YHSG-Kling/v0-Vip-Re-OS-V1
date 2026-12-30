@@ -66,6 +66,8 @@ export interface OrchestratePresetSendArgs {
 
 export interface OrchestratePresetSendResult {
   success:        boolean
+  /** Held with no address verdict yet (wave 160 TZC) — nothing mailed, nothing ruled; keep the unit of work. */
+  deferred?: boolean
   providerKey?:   string
   messageId?:     string
   rendered:       boolean
@@ -380,6 +382,7 @@ export async function orchestratePresetSend(
     fellBackReason,
     presetName:     preset.name,
     error:          dispatch.error,
+    deferred:       dispatch.deferred,
   }
 }
 
