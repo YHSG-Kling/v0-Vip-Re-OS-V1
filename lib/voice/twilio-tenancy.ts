@@ -357,7 +357,7 @@ async function registrationOf(svc: any, brokerageId: string, d: Extract<Telephon
 /** Why a line cannot text yet, in words (the status key alone read "registration is registered"). */
 const HELD_BECAUSE: Record<Exclude<TelephoneRegistrationStatus, "approved">, string> = {
   registered: "its business texting registration has been filed, but the carriers have not cleared this line yet",
-  pending: "its business texting registration has not been filed or confirmed yet",
+  pending: "its business texting registration is still pending — not filed, or not confirmed yet",
   rejected: "the carriers rejected its business texting registration",
 }
 
