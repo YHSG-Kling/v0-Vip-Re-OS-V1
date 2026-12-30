@@ -1,0 +1,28 @@
+app.css
+app.js
+build.mjs
+entry.tsx
+hero.png
+index.html
+logo.svg
+plans.json
+plans.ts
+shoot.mjs
+entry.tsx:5:const which = new URLSearchParams(location.search).get("state") ?? "proposed"
+entry.tsx:6:const plan = which === "approved" || which === "live" ? data.approved : which === "writing" ? null : data.proposed
+entry.tsx:10:const campaign: any = { id: "c-house", campaign_name: "Google search — 12 Harbor Lane", platform: "google", objective: "leads", status: which === "live" ? "live" : which === "approved" ? "launching" : whic
+entry.tsx:11:  targeting_config: plan ? { listing_id: "l-house", ad_plan: plan } : { listing_id: "l-house" }, ad_creative_variations: which === "approved" || which === "live" ? data.creatives : [] }
+entry.tsx:13:  <AdsDashboardClient userId="u-agent" brokerageId="brk1" userRole="agent" agentName="Jordan Vale" campaigns={[campaign]} performanceData={which === "live" ? [{ id: "p1", ad_campaign_id: "c-house", spend: 11
+build.mjs:5:const esbuild = require("esbuild"), postcss = require("postcss"), tailwind = require("@tailwindcss/postcss")
+build.mjs:7:const stubs = {
+build.mjs:14:    if (a.path in stubs) return { path: a.path, namespace: "stub" }
+build.mjs:17:  b.onLoad({ filter: /.*/, namespace: "stub" }, (a) => ({ contents: stubs[a.path], loader: "jsx", resolveDir: WT }))
+build.mjs:18:  // a "use server" module is a server call in the app: here every export is a call that never answers (the screen's "working" state)
+build.mjs:23:    return { contents: names.map((n) => n === 'adPlanBriefAction' ? `export const ${n} = () => Promise.resolve(globalThis.__brief)` : `export const ${n} = () => new Promise(() => {})`).join("\n"), loader: "j
+build.mjs:26:await esbuild.build({ entryPoints: [OUT + "/entry.tsx"], bundle: true, outfile: OUT + "/app.js", plugins: [plugin], jsx: "automatic", nodePaths: [WT + "/node_modules"], absWorkingDir: WT,
+shoot.mjs:5:for (const state of ["proposed", "waiting", "approved", "live"]) for (const w of [360, 768, 1280]) {
+shoot.mjs:9:  await p.goto(`file://${process.cwd()}/index.html?state=${state}`)
+shoot.mjs:13:  await p.screenshot({ path: `../shots/r6/r6-${state}-${w}.png`, fullPage: true })
+shoot.mjs:14:  console.log(state, w, JSON.stringify(m), errors.join("|").slice(0, 300))
+shoot.mjs:15:  if (state === "proposed" && w === 360) {
+plans.json:1:{"proposed":{"platform":"google","version":1,"proposed_at":"2026-12-30T03:11:42.409Z","source":"rules+model+volume","facts_key":"1b5y2iy","model_text":"[{\"text\":\"family friendly homes in Destin\",\"group\
