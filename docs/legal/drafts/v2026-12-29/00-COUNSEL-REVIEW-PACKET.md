@@ -1,6 +1,23 @@
+> **DRAFT — NOT IN FORCE — requires review by licensed counsel** · **DRAFT — NOT COUNSEL-APPROVED**
+>
+> **DRAFT — OWNER AND QUALIFIED LEGAL COUNSEL REVIEW — NOT APPROVED FOR USE**
+
 # Counsel review packet — v2026-12-29
 
-> **DRAFT — NOT IN FORCE — requires review by licensed counsel** · **DRAFT — NOT COUNSEL-APPROVED**
+Version: v2026-12-29-draft · Document ID: VIP-LEGAL-W160-PKT-00 · Company: VIPAgents.ai · Wave 160, lane LP2 (packet of lane LG, rebuilt in part)
+
+**Status.** HELD for licensed counsel. Nothing here is approved or binds anyone.
+
+## In plain English
+
+This is the list of points and questions for counsel. It is not a document any subscriber sees. The only file in this folder is
+`00-COUNSEL-REVIEW-PACKET.md`.
+
+## Variables
+
+| Variable | Meaning | Status |
+|---|---|---|
+| (none) | — | — |
 
 **Partial rebuild (2026-12-30).** The first version of this packet, and the revised drafts 01–11 it travelled with, were lost with
 the machine that held them. What follows is only what could be rebuilt. **The revised drafts were NOT rebuilt**: the served set is
@@ -23,7 +40,7 @@ was re-read for this rebuild.
 4. Each revised document carries its own Document ID ending `-R1`, and the fingerprint file's column names the normalized content
    hash (`agreementContentHash`).
 
-## 3. Questions
+## Questions for counsel
 
 17. **Reach of the automatic-renewal law.** Which state automatic-renewal statutes reach a business subscriber, including a solo
     licensed agent? The product sends a renewal notice 7 days before a monthly charge and 30 days before an annual one, and holds
@@ -37,6 +54,6 @@ was re-read for this rebuild.
     (not re-read; counsel to confirm 740 ILCS 14/15(a) and any state equivalent)? Today they are deleted by hand on withdrawal or on
     an account deletion request.
 
-## 4. Citations named in this packet and the procedure (none re-read)
+## Sources (listed 2026-12-30; NOT re-read; counsel confirms current text)
 
 22 TAC 535.2(h) · Fla. Stat. 475.5015 · Cal. B&P 10148 · 24 CFR 35.92(c) · 740 ILCS 14/15(a) · Utah Code 13-75 · Cal. AB 2863.
