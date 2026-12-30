@@ -430,6 +430,7 @@ async function sectionT() {
   check("supplied: a failed read is refused, not treated as absent", await refuses(store({}, "permission denied")))
   const upload = src("app/actions/twin-studio-upload.ts")
   check("source: the upload takes the tenant from the session, gates the file and checks the target's owner", /uploadNarrationRecording[\s\S]*resolveWriteContextForTenant\(\)[\s\S]*gateBase64Upload\(VOICE_BUCKET[\s\S]*\.eq\("brokerage_id", ctx\.brokerageId\)[\s\S]*isAdminOrBroker/.test(upload))
+  check("source: the listing create flow and the newsletter list both mount the one upload control", /<NarrationRecordingUpload target="listing_promo" targetId=\{promoId\}/.test(src("app/dashboard/listings/[id]/media/components/video-panel.tsx")) && /<NarrationRecordingUpload target="newsletter"/.test(src("app/dashboard/marketing/studio/marketing-studio-client.tsx")) && /uploadNarrationRecording\(\{ target, targetId,/.test(src("app/components/video/narration-recording-upload.tsx")))
   check("source: both routes speak it", ["render-just-listed", "render-newsletter-video"].every((r) => /supplied \?\? await/.test(src(`app/api/internal/remotion/${r}/route.ts`))))
 }
 
