@@ -211,7 +211,7 @@ export async function POST(request: NextRequest) {
   }
   if (plan.action.kind === "book" && call && (call as any).contact_id && (call as any).agent_id) {
     const { bookShowingFromCall } = await import("@/lib/voice/twilio-voice")
-    await bookShowingFromCall(svc, ctx, call as any, plan.action.dateTime)
+    await bookShowingFromCall(svc, ctx, call as any, plan.action.dateTime, {}, plan.action.address)
   }
   if (plan.action.kind === "rsvp" && call) {
     const { rsvpOpenHouseFromCall } = await import("@/lib/voice/twilio-voice")

@@ -694,6 +694,7 @@ export async function bookShowingFromCall(
   call: { id: string; contact_id: string; agent_id: string },
   dateTimeIso: string,
   deps: BookFromCallDeps = {},
+  address?: string,
 ): Promise<BookFromCallOutcome> {
   try {
     const when = new Date(dateTimeIso)
@@ -701,6 +702,22 @@ export async function bookShowingFromCall(
     const spoken = when.toLocaleString("en-US", { weekday: "long", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
     const withAgent = ctx.identity.agentName ? ` with ${ctx.identity.agentName}` : ""
     const text = deps.text ?? ((message: string) => textCallConfirmation(svc, ctx, call.contact_id, message))
+    // THE HOME THEY ASKED TO SEE (wave 160, pilot A): matched in this brokerage, one match or none, so the showing row carries the
+    // listing and the under-contract hold can judge it. A named home that cannot be read is never auto-confirmed.
+    let listingId: string | null = null
+    let unread = false
+    const hint = (address ?? "").replace(/[%,]/g, "").trim()
+    if (hint) {
+      const { data: hits, error: hitError } = await svc.from("listings").select("id").eq("brokerage_id", ctx.brokerageId).is("deleted_at", null).ilike("address", `%${hint}%`).limit(2)
+      if (hitError) unread = true
+      else if ((hits ?? []).length === 1) listingId = (hits as Array<{ id: string }>)[0].id
+    }
+    const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+    const held = await readShowingHold(svc, listingId, ctx.brokerageId)
+    if (held) {
+      await text(`Thanks for calling. That home is under contract, so we have not booked a showing. ${ctx.identity.agentName ?? "Your agent"} can answer questions about it. Reply STOP to opt out.`)
+      return { booked: "failed", reason: held }
+    }
     const checkWindow = deps.checkWindow ?? (await import("@/lib/kernel/self-book")).checkRequestedShowingWindow
     const verdict = await checkWindow(svc, { agentId: call.agent_id, startIso: when.toISOString(), durationMinutes: CALL_BOOKING_DURATION_MINUTES })
     // The CALL's agent (voice_calls.agent_id → agents.user_id) is who must
@@ -708,25 +725,25 @@ export async function bookShowingFromCall(
     const notifyUserId = verdict.agentUserId ?? ctx.agentUserId ?? null
     const { sentinelWrite } = await import("@/lib/kernel/write-sentinel")
 
-    if (!verdict.confirm) {
+    if (!verdict.confirm || unread) {
       const writeFollowUp = deps.writeFollowUp ?? (await import("@/lib/ai-isa/qualification-signals")).writeFollowUpActivity
       const followUp = await writeFollowUp({
         brokerageId: ctx.brokerageId, agentId: call.agent_id, contactId: call.contact_id,
         activityType: "showing", scheduledAt: when.toISOString(),
         title: `Caller asked for ${spoken} — confirm or offer another time`,
-        notes: `Requested on a live call (voice_calls ${call.id}). Not booked as confirmed: ${verdict.reason.replace(/_/g, " ")}.`,
+        notes: `Requested on a live call (voice_calls ${call.id}). Not booked as confirmed: ${unread ? "the home asked about could not be checked" : verdict.reason.replace(/_/g, " ")}.`,
       })
       if (notifyUserId) {
         await sentinelWrite(svc, svc.from("notifications").insert({
           user_id: notifyUserId, brokerage_id: ctx.brokerageId, type: "appointment_request",
           title: "A caller asked for a time — needs your confirmation",
-          body: `${spoken} was requested on a live call. Not auto-booked (${verdict.reason.replace(/_/g, " ")}). Confirm it or offer another time.`,
+          body: `${spoken} was requested on a live call. Not auto-booked (${unread ? "the home could not be checked" : verdict.reason.replace(/_/g, " ")}). Confirm it or offer another time.`,
           entity_type: "voice_call", entity_id: call.id, priority: "high", channel: "in_app", is_read: false,
         }), { table: "notifications", flow: "voice_showing_request_notify", brokerageId: ctx.brokerageId, reason: "the follow-up activity carries the request; this is the agent heads-up" })
       }
       await text(`Thanks! We've asked ${ctx.identity.agentName ?? "your agent"} to confirm ${spoken} — you'll get a text once it's set. Reply STOP to opt out.`)
       return followUp.success
-        ? { booked: "pending_agent_confirmation", reason: verdict.reason }
+        ? { booked: "pending_agent_confirmation", reason: unread ? "listing_unread" : verdict.reason }
         : { booked: "failed", reason: `follow-up not written: ${followUp.error}` }
     }
 
@@ -740,7 +757,7 @@ export async function bookShowingFromCall(
       confirmed_at: new Date().toISOString(),
       scheduling_method: "self_book", sync_source: "ai_scheduler",
       notes: "Booked by the AI receptionist on a live call against the agent's live calendar (Twilio lane).",
-      listing_id: null,
+      listing_id: listingId,
     })
     if (showingError) return { booked: "failed", reason: showingError.message }
     // The agent's own calendar gets the event — a mirror, never the source of truth.
