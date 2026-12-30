@@ -1103,3 +1103,40 @@ export function videoAdWritingDirective(args: { format: VideoAdFormat; durationS
     `4. ASK — ${spec.beats.ask} One ask, calm: no urgency, no scarcity, no guarantees.`,
   ].join("\n")
 }
+
+// ── THE AUTHORED NARRATION, ONE LINE PER SHOT (wave 160 pilot B) ─────────────
+// What the two video routes speak when no model draft fits. Facts only: a room is named only when the listing photo
+// carries that label (listings.photos[].label), and a market change only when the source measured one.
+
+export interface ShotFacts { address: string; city_state: string; price: string; bedrooms: string; bathrooms: string; sqft: string }
+
+/** PURE — `labels` are the toured photos' labels, in shot order (the cover is the first line). */
+export function listingShotLines(f: ShotFacts, opening: string, labels: string[], close: string, priceVerb = "Offered at"): string[] {
+  const lines = [`${opening}${f.address ? ` at ${f.address}` : ""}${f.city_state ? ` in ${f.city_state}` : ""}.`]
+  const spec = { beds: f.bedrooms ? `${f.bedrooms} bedrooms` : "", baths: f.bathrooms ? `${f.bathrooms} baths` : "", sqft: f.sqft ? `${f.sqft} square feet` : "" }
+  const said = new Set<string>()
+  const take = (k: keyof typeof spec) => (spec[k] && !said.has(k) ? (said.add(k), spec[k]) : "")
+  for (const label of labels.filter(Boolean)) {
+    const fact = /bedroom/.test(label) ? take("beds") : /bath/.test(label) ? take("baths") : /great room|living/.test(label) ? take("sqft") : ""
+    lines.push(fact ? `The ${label}. ${fact} in all.` : `The ${label}.`)
+  }
+  const rest = [take("beds"), take("baths"), take("sqft")].filter(Boolean)
+  if (rest.length) lines.push(`${rest.join(", ")}.`)
+  if (f.price) lines.push(`${priceVerb} ${f.price}.`)
+  lines.push(close)
+  return lines
+}
+
+/** PURE — the market video's lines: each figure exactly as measured, the change only when both periods exist. */
+export function marketShotLines(m: { area: string; figures: Array<{ key: string; value: string }> }): string[] {
+  const v = (k: string) => m.figures.find((x) => x.key === k)?.value
+  const change = v("price_12m")
+  return [
+    `Here is the latest market read for ${m.area}.`,
+    v("median_sale_price") ? `The median sale price was ${v("median_sale_price")}.` : "",
+    change ? `That is ${change.startsWith("-") ? "down" : "up"} ${change.replace(/^[+-]/, "")} from a year earlier.` : "",
+    v("dom") ? `The average home spent ${v("dom")} days on the market.` : "",
+    v("active") ? `${v("active")} homes are listed right now.` : "",
+    "Open the email for the full picture.",
+  ].filter(Boolean)
+}

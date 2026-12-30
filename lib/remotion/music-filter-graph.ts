@@ -275,3 +275,12 @@ export function withMasterLoudness(graph: string): string {
   if (!/\[aout\]$/.test(graph)) return graph
   return `${graph.replace(/\[aout\]$/, "[premaster]")};${buildMasterLoudnessStage("[premaster]", "[aout]")}`
 }
+
+/** PURE — the trim's gain and ffmpeg filter. A programme whose peaks stop the linear gain short of the target (a
+ *  music-led stretch inside a narrated film) is lifted the whole way behind a limiter held under the ceiling. */
+export function masterTrimFilter(measured: { integratedLufs: number; truePeakDbtp: number }, capped: number): { gainDb: number; filter: string | null } {
+  const wanted = Number((MASTER_LOUDNESS.integratedLufs - measured.integratedLufs).toFixed(1))
+  const limited = measured.integratedLufs > -60 && wanted - capped > MASTER_TRIM_TOLERANCE_LU
+  const gainDb = limited ? wanted : capped
+  return { gainDb, filter: gainDb === 0 ? null : limited ? `volume=${gainDb}dB,aresample=192000,alimiter=limit=0.79:level=false,aresample=48000` : `volume=${gainDb}dB` }
+}
