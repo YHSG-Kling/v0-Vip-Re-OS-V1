@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createServiceClient } from '@/lib/supabase/service'
 import { addSuppression } from '@/lib/kernel/compliance/check-suppression'
 import { validateTwilioSignature } from '@/lib/voice/twilio-voice'
-import { tenantsForNumber, twilioTokenCandidates } from '@/lib/voice/sms-inbound'
-import { detectOptOutIntent } from '@/lib/ai-isa/opt-out-utils'
+import { recordPlatformStop, stopTenantsFor, twilioTokenCandidates } from '@/lib/voice/sms-inbound'
+import { detectOptOutIntent, stopRequestChannels } from '@/lib/ai-isa/opt-out-utils'
 import { processOptOutFromVerifiedInbound } from '@/lib/ai-isa/opt-out-writer'
 
 /**
@@ -116,7 +116,7 @@ export async function POST(req: NextRequest) {
     const digitForms = ten.length === 10 ? [ten, `1${ten}`] : [fromDigits]
     // LV-COMMS 2c: ONLY the tenants this number is or was of — never every tenant that happens to know the sender.
     let tenants: string[]
-    try { tenants = await tenantsForNumber(supabase, to) }
+    try { tenants = await stopTenantsFor(supabase, to) }
     catch (e) {
       console.error('[sms-optout] number lookup refused:', (e as Error).message)
       return NextResponse.json({ error: 'Could not process opt-out' }, { status: 503 })
@@ -132,7 +132,12 @@ export async function POST(req: NextRequest) {
       if (numberOwner?.brokerage_id) tenants = [numberOwner.brokerage_id as string]
     }
     if (tenants.length === 0) {
+      // The platform's own number: recorded on the platform list. Anything else is nobody's, and no success is claimed.
+      const added = await recordPlatformStop(to, from)
+      if (added?.added) return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response><Message>${STOP_REPLY}</Message></Response>`, { status: 200, headers: { 'Content-Type': 'text/xml' } })
+      if (added) return NextResponse.json({ error: 'Could not record opt-out' }, { status: 503 })
       console.warn(`[sms-optout] STOP from ${from} to unattributable number ${to} — not suppressed`)
+      return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response></Response>`, { status: 200, headers: { 'Content-Type': 'text/xml' } })
       return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response></Response>`, { status: 200, headers: { 'Content-Type': 'text/xml' } })
     }
 
@@ -153,16 +158,15 @@ export async function POST(req: NextRequest) {
     }
 
     const rawMessage = `STOP keyword received: "${msgBody.trim().slice(0, 200)}"`
-    const channels: Array<'sms' | 'phone'> = optOut.channel === 'phone' ? ['sms', 'phone'] : ['sms']
-    const results = [] as Array<{ success: boolean; error?: string; listSynced?: boolean }>
-    for (const channel of channels) {
+    const channels = stopRequestChannels(msgBody).filter((c): c is 'sms' | 'phone' => c === 'sms' || c === 'phone')
+    const messageRef = params.get('MessageSid')
+      const results = [] as Array<{ success: boolean; error?: string; listSynced?: boolean }>
       for (const l of (openLeads ?? []) as Array<{ id: string; brokerage_id: string }>) {
-        results.push(await processOptOutFromVerifiedInbound({ entityType: 'lead', entityId: l.id, brokerageId: l.brokerage_id, channel, source: 'inbound_sms', rawMessage }))
+        results.push(await processOptOutFromVerifiedInbound({ entityType: 'lead', entityId: l.id, brokerageId: l.brokerage_id, channel: optOut.channel, source: 'inbound_sms', rawMessage, messageRef }))
       }
       for (const c of (contacts ?? []) as Array<{ id: string; brokerage_id: string }>) {
-        results.push(await processOptOutFromVerifiedInbound({ entityType: 'contact', entityId: c.id, brokerageId: c.brokerage_id, channel, source: 'inbound_sms', rawMessage }))
+        results.push(await processOptOutFromVerifiedInbound({ entityType: 'contact', entityId: c.id, brokerageId: c.brokerage_id, channel: optOut.channel, source: 'inbound_sms', rawMessage, messageRef }))
       }
-    }
     const refused = results.filter((r) => !r.success)
     if (refused.length > 0) {
       console.error(`[sms-optout] ${refused.length}/${results.length} STOP suppression(s) REFUSED for ${from}:`, refused.map((r) => r.error ?? 'unknown').join(' | '))
