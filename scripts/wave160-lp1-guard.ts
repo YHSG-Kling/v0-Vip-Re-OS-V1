@@ -1,0 +1,336 @@
+/**
+ * WAVE 160 LP1 — call compliance. SIMULATED: in-memory database, counted stubs; nothing is sent, dialled, synthesized or billed.
+ *   A. one spoken stop on both transports: detector, key 9, model signal, nothing claimed unsaved, refused write, recording.
+ *   B. the call notice, the fixed voicemail words and the campaign-drop hold.
+ *   C. the open-deal hand dial behind a warning (owner, 2026-12-30).
+ *   D. state calling rows, per-county zones, the tenant's strictest states, the daily cap.
+ *   E. the held-campaign loop.
+ * Controls put a defect back into a sibling copy (removed in `finally`) and require the probe to fail.
+ * W160_ROOT points the same checks at another tree (used to show them red at base).
+ */
+import { registerHooks } from "node:module"
+import { fileURLToPath, pathToFileURL } from "node:url"
+import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs"
+import { join, resolve, dirname, basename } from "node:path"
+
+const ROOT = resolve(process.env.W160_ROOT ?? join(dirname(fileURLToPath(import.meta.url)), ".."))
+process.env.NEXT_PUBLIC_APP_URL = "https://app.test"
+process.env.RELAY_SHARED_SECRET = "w160-proof-only"
+process.env.SECRETS_ENCRYPTION_KEY = "0".repeat(64) // a dummy signing key for the simulated bridge token
+
+type Row = Record<string, any>
+const G = globalThis as any
+const RealDate = Date
+/** Wednesday 2026-12-30, 13:00 New York / 12:00 Chicago. */
+let NOW = RealDate.parse("2026-12-30T18:00:00.000Z")
+class PinnedDate extends RealDate {
+  constructor(...args: unknown[]) { if (args.length === 0) super(NOW); else super(...(args as [number])) }
+  static now(): number { return NOW }
+}
+G.Date = PinnedDate
+
+let tables: Record<string, Row[]> = {}
+let refuse: (table: string, op: string) => boolean = () => false
+let seq = 0
+
+function from(table: string) {
+  const filters: Array<(r: Row) => boolean> = []
+  let op = "select"
+  let payload: any = null
+  const like = (v: unknown, p: string) => new RegExp(`^${p.split("%").map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`, "i").test(String(v ?? ""))
+  const run = () => {
+    if (refuse(table, op)) return { data: null, error: { message: `refused ${op} on ${table}` }, count: null }
+    const all = (tables[table] ??= [])
+    if (op === "insert" || op === "upsert") {
+      const added = (Array.isArray(payload) ? payload : [payload]).map((r: Row) => ({ id: `${table}-${++seq}`, created_at: new Date().toISOString(), ...r }))
+      for (const row of added) {
+        if (table === "agent_action_ledger" && row.idempotency_key && all.some((r) => r.idempotency_key === row.idempotency_key)) return { data: null, error: { code: "23505", message: "duplicate key value violates unique constraint" }, count: null }
+        all.push(row)
+      }
+      return { data: added, error: null, count: added.length }
+    }
+    const rows = all.filter((r) => filters.every((f) => f(r)))
+    if (op === "update") rows.forEach((r) => Object.assign(r, payload))
+    return { data: rows, error: null, count: rows.length }
+  }
+  const q: any = new Proxy({}, {
+    get(_t, k: string) {
+      if (k === "then") return (ok: any, no: any) => Promise.resolve(run()).then(ok, no)
+      if (k === "maybeSingle" || k === "single") return async () => { const r = run(); return { ...r, data: Array.isArray(r.data) ? r.data[0] ?? null : r.data } }
+      if (k === "update" || k === "insert" || k === "upsert" || k === "delete") return (p: any) => { op = k; payload = p; return q }
+      if (k === "eq") return (c: string, v: unknown) => { filters.push((r) => r[c] === v); return q }
+      if (k === "in") return (c: string, v: unknown[]) => { filters.push((r) => v.includes(r[c])); return q }
+      if (k === "is") return (c: string, v: unknown) => { filters.push((r) => (r[c] ?? null) === v); return q }
+      if (k === "gte") return (c: string, v: string) => { filters.push((r) => String(r[c] ?? "") >= v); return q }
+      if (k === "ilike") return (c: string, p: string) => { filters.push((r) => like(r[c], p)); return q }
+      if (k === "or") return (expr: string) => { const parts = expr.split(",").map((e) => e.split(".")); filters.push((r) => parts.some(([c, o, ...v]) => o === "eq" && String(r[c]) === v.join("."))); return q }
+      return () => q
+    },
+  })
+  return q
+}
+G.__W160 = { db: { from, rpc: async () => ({ data: null, error: null }) }, ctx: null, plan: null, legs: 0, synth: [] as string[], recordingStop: { ok: true } as Row }
+
+const STUBS: Record<string, string> = {
+  "server-only": "export {}",
+  "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__W160.db }",
+  "@/lib/supabase/server": "export async function createClient(){ return globalThis.__W160.db }",
+  "@/lib/kernel/emit": "export const emitKernelEvent = async () => ({ error: null }); export const asWriteResult = () => ({ error: null })",
+  "@/lib/kernel/notification-engine": "export const processKernelEvent = async () => {}",
+  "@/lib/external/batchdata-mcp": "export const checkDncStatus = async () => ({ ok: true, dnc: false, unconfigured: false }); export const checkTcpaStatus = async () => ({ ok: true, tcpaLitigator: false, unconfigured: false })",
+  "@/lib/ai-isa/property-lookup-rail": "export const resolveBatchDataAccess = async () => ({ allowed: true })",
+  "@/lib/voice/twilio-voice": "export const resolveInboundContext = async () => globalThis.__W160.ctx; export const validateTwilioSignature = () => true; export const planReceptionTurn = async () => globalThis.__W160.plan, planTurnWithPrompt = async () => globalThis.__W160.plan; const no = async () => ({ ok: false }); export const bookShowingFromCall = no, rsvpOpenHouseFromCall = no, proposeSellerLeadFromCall = no, createCallbackTaskFromCall = no",
+  "@/lib/voice/platform-reception": "export const isPlatformNumber = () => false; export const resolvePlatformReceptionContext = async () => null; export const capturePhoneProspect = async () => null",
+  "@/lib/voice/twilio-tenancy": "export const resolveTenantTwilioCreds = async () => ({ accountSid: 'AC-simulated', authToken: 't' }); export const resolveTelephoneSender = async () => ({ ok: true, creds: {}, fromNumber: '+13055550100' })",
+  "@/lib/providers/twilio/client": "export const placeCall = async () => { globalThis.__W160.legs++; return { ok: true, status: 201, data: { sid: 'CA-sim' } } }; export const stopCallRecording = async () => globalThis.__W160.recordingStop; export const hangupCall = async () => ({ ok: true })",
+  "@/lib/auth/agent-work-oversight": "export const assertWorksAgentRecord = async () => ({ ok: true })",
+  // The drop rail's gates are stand-ins: this guard judges only the hold that follows them.
+  "@/lib/communication/tcpa-gate:drop": "export const enforceTCPACompliance = async () => ({ allowed: true }); export const leadStageRefusal = async () => null",
+}
+const DROP_STUBS: Record<string, string> = {
+  "@/lib/communication/tcpa-gate": STUBS["@/lib/communication/tcpa-gate:drop"],
+  "@/lib/kernel/compliance": "export const evaluateOutbound = async () => ({ allowed: true, violations: [] })",
+  "@/lib/kernel/seat-usage": "export const sendingSeatRefusal = async () => null",
+  "@/lib/providers/dispatch": "export const autonomyHoldFor = async () => null; export const vendorBudgetPreflight = async () => ({ refusal: null })",
+  "@/lib/branding/resolve-brand-context": "export const resolveBrandContext = async () => ({ brokerageName: 'Sunrise Realty', display: { phone: '+13055550100' } })",
+  "@/lib/agentic-os/connector-gateway": "export const callConnector = async () => ({ success: true, data: {} })",
+  "@/lib/voice/render-voice-drop": "export const renderVoiceDrop = async (a) => { globalThis.__W160.synth.push(a.script); return { ok: true, url: 'https://media.test/x.mp3' } }",
+}
+const file = (base: string) => [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`].find((p) => existsSync(p) && !statSync(p).isDirectory())
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    const dropCaller = String(ctx.parentURL ?? "").includes("orchestrate-voicedrop-send")
+    const stub = (dropCaller ? DROP_STUBS[spec] : undefined) ?? STUBS[spec]
+    if (stub !== undefined) return { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true }
+    if (spec.startsWith("@/")) { const p = file(join(ROOT, spec.slice(2))); if (p) return { url: pathToFileURL(p).href, shortCircuit: true } }
+    return next(spec, ctx)
+  },
+})
+
+let passed = 0
+let failed = 0
+async function check(name: string, fn: () => unknown | Promise<unknown>) {
+  let ok = false
+  let why = ""
+  try { const r = await fn(); ok = r === true; if (!ok && r !== false) why = JSON.stringify(r)?.slice(0, 240) ?? "" } catch (e) { why = (e instanceof Error ? e.message : String(e)).slice(0, 200) }
+  if (ok) passed++; else failed++
+  console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}${why ? ` — ${why}` : ""}`)
+}
+const load = (rel: string) => import(pathToFileURL(join(ROOT, rel)).href)
+let mutants = 0
+async function control(name: string, rel: string, fixed: string, defect: string, probe: (mod: any) => unknown | Promise<unknown>) {
+  await check(`CONTROL ${name}`, async () => {
+    const src = readFileSync(join(ROOT, rel), "utf8")
+    const bad = src.replace(fixed, () => defect)
+    if (bad === src) throw new Error("mutation anchor not found")
+    const path = join(ROOT, dirname(rel), `__w160_mutant${++mutants}_${basename(rel)}`)
+    writeFileSync(path, bad)
+    try { return (await probe(await import(pathToFileURL(path).href))) !== true } finally { unlinkSync(path) }
+  })
+}
+
+const B = "b1"
+const rows = (t: string) => tables[t] ?? []
+const reset = (seed: Record<string, Row[]> = {}) => { tables = structuredClone(seed); refuse = () => false; G.__W160.legs = 0; G.__W160.synth = [] }
+
+async function main() {
+  const U = "lib/ai-isa/opt-out-utils.ts"
+  const utils = await load(U)
+  console.log("\nA. one spoken stop")
+  const STOPS = ["stop calling", "please stop calling me", "don't call me again", "please don't call back", "do not call this number", "I want to be removed from your list", "can you remove me", "take me off your list", "remove me from your calls", "I revoke my consent", "I said stop", "I told you to stop calling", "stop texting me", "quit calling", "lose my number", "unsubscribe", "stop", "put me on your do not call list", "remove me please"]
+  const EVERYDAY = ["I'll stop by on Saturday", "can you stop the showing", "I need to cancel my appointment", "we want to sell at the end of the month", "don't call my husband, call me", "can you remove the lockbox", "take me through the list of homes", "the bus stop is close", "I can't stop thinking about that kitchen", "stop calling the seller and call me", "quit my job last week", "remove the old carpet", "is the price firm or will it end soon", "what's the opt out period on the contract", "I want to be added to your list", "we never call the HOA", "no more stairs for us", "please call me back"]
+  const spoken = (m: any, t: string) => m.detectOptOutIntent(t, { spoken: true })
+  await check("every stop phrasing is heard as a telephone stop (19)", () => { const miss = STOPS.filter((t) => { const r = spoken(utils, t); return !(r.isOptOut && r.channel === "phone") }); return miss.length === 0 || miss })
+  await check("no everyday phrase is read as a stop (18)", () => { const hit = EVERYDAY.filter((t) => spoken(utils, t).isOptOut); return hit.length === 0 || hit })
+  await check("e-mail only when named; 'do not contact me' is everything", () => spoken(utils, "stop emailing me").channel === "email" && spoken(utils, "please do not contact me").channel === "all")
+  await control("the list phrasings are dropped", U, "|| SPOKEN_LIST_STOPS.test(lower)", "", (m) => STOPS.every((t) => spoken(m, t).isOptOut))
+  await check("a reply claiming removal is recognised; an ordinary reply is not", () => ["I've removed you from our list.", "We won't call you again.", "You're off our list now.", "You won't hear from us."].every((t) => utils.claimsRemoval(t)) && !["I can help with that.", "I'll have the agent call you."].some((t) => utils.claimsRemoval(t)))
+
+  const BR = "lib/voice/reception-brain.ts"
+  const bare = (m: any) => m.parseTurnPlan('{"say":"","action":"opt_out"}').action.kind === "opt_out"
+  await check("an empty say beside opt_out is honoured", async () => bare(await load(BR)))
+  await control("the empty-say refusal runs first", BR, 'if (a === "opt_out") return { say, action: { kind: "opt_out" } }', "if (!say) throw new Error('empty say')", bare)
+
+  const relayRoute = "app/api/voice/relay/plan/route.ts"
+  const turnRoute = "app/api/voice/twilio/turn/route.ts"
+  const person = (extra: Row = {}): Row => ({ id: "c1", brokerage_id: B, first_name: "Ann", last_name: "Vale", phone: "+13055550123", opt_out_channels: [], ...extra })
+  const seed = (o: { contact?: boolean; deal?: boolean } = {}): Record<string, Row[]> => ({
+    contacts: o.contact === false ? [] : [person()],
+    voice_calls: [{ id: "v1", vendor_call_id: "CA1", brokerage_id: B, phone_from: "+13055550100", phone_to: "+13055550123", ended_at: null, contact_id: o.contact === false ? null : "c1", lead_id: null, direction: "outbound", ai_notes: null, transcription: null }],
+    transactions: o.deal ? [{ id: "t1", brokerage_id: B, contact_id: "c1", status: "under_contract", property_address: "12 Oak St", deleted_at: null }] : [],
+  })
+  const ctx = () => ({ brokerageId: B, authToken: "t", forwardNumber: null, agentUserId: "u1", identity: { brokerageName: "Sunrise Realty" } })
+  const relay = async (mod: any, body: Row) => {
+    G.__W160.ctx = ctx()
+    const res = await mod.POST(new Request("https://app.test/api/voice/relay/plan", { method: "POST", headers: { "x-relay-secret": "w160-proof-only", "content-type": "application/json" }, body: JSON.stringify({ callSid: "CA1", to: "+13055550100", from: "+13055550123", ...body }) }))
+    return res.json()
+  }
+  const turn = async (mod: any, fields: Row) => {
+    G.__W160.ctx = ctx()
+    const res = await mod.POST(new Request("https://app.test/api/voice/twilio/turn", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ To: "+13055550100", From: "+13055550100", CallSid: "CA1", ...fields } as Record<string, string>) }))
+    return res.text()
+  }
+  const listed = () => rows("contact_suppression_list").map((r) => r.channel).sort().join(",")
+  const R = await load(relayRoute)
+  const T = await load(turnRoute)
+
+  await check("relay: 'stop calling' blocks calls and texts, not e-mail, then says so", async () => {
+    reset(seed()); const r = await relay(R, { utterance: "stop calling me" }); const c = rows("contacts")[0]
+    return c.phone_opt_out === true && c.sms_opt_out === true && c.call_stop_flag === true && !c.email_opt_out && !c.dnc_status && /won't call or text you again/.test(r.say) && r.endSession === true
+  })
+  await check("turn: key 9 is a stop", async () => { reset(seed()); const x = await turn(T, { Digits: "9" }); return rows("contacts")[0].call_stop_flag === true && /call or text you again/.test(x.replace(/&apos;/g, "'")) })
+  await check("relay: key 9 is a stop", async () => { reset(seed()); await relay(R, { digit: "9" }); return rows("contacts")[0].call_stop_flag === true })
+  await check("the outbound leg's caller with no record is stopped by number (calls and texts)", async () => { reset(seed({ contact: false })); await relay(R, { utterance: "stop calling me" }); return listed() === "phone,sms" || listed() })
+  const emailNoRecord = async (m: any) => { reset(seed({ contact: false })); const r = await relay(m, { utterance: "stop emailing me" }); return (listed() === "" && /remove your email/.test(r.say) && r.endSession === false) || { listed: listed(), r } }
+  await check("an e-mail ask from a caller with no record writes nothing to phone or text and keeps the call open", () => emailNoRecord(R))
+  await control("the number stop is not channel-gated", "lib/ai-isa/opt-out-writer.ts", 'targets.length === 0 && p.channel !== "email" && !!p.callerPhone', "targets.length === 0 && !!p.callerPhone", async (m) => {
+    reset(); const r = await m.honorSpokenStop(G.__W160.db, { channel: "email", brokerageId: B, contactId: null, leadId: null, callerPhone: "+13055550123", callId: "v1", words: "stop emailing me" })
+    return r.outcome === "email_handoff" && listed() === ""
+  })
+  const refusedSay = async (m: any, run: (m: any) => Promise<string>) => {
+    reset(seed()); refuse = (t, op) => t === "contacts" && op === "update"
+    const said = (await run(m)).replace(/&apos;/g, "'")
+    return (/team member will confirm it/.test(said) && !/recorded that|won't call|removed/.test(said) && rows("self_heal_events").length > 0 && rows("voice_calls")[0].outcome !== "opt_out") || { said: said.slice(0, 200), heal: rows("self_heal_events").length }
+  }
+  await check("relay: a refused write promises nothing and files the exception", () => refusedSay(R, async (m) => (await relay(m, { utterance: "stop calling me" })).say))
+  await check("turn: a refused write promises nothing and files the exception", () => refusedSay(T, (m) => turn(m, { SpeechResult: "stop calling me" })))
+  await control("the refusal is dropped", "lib/ai-isa/opt-out-writer.ts", "if (refusal) {\n    await raiseSpoken", "if (false) {\n    await raiseSpoken", async (m) => {
+    reset(seed()); refuse = (t, op) => t === "contacts" && op === "update"
+    const r = await m.honorSpokenStop(G.__W160.db, { channel: "telephone", brokerageId: B, contactId: "c1", leadId: null, callerPhone: "+13055550123", callId: "v1", words: "stop calling" })
+    return r.outcome === "refused"
+  })
+  for (const [label, plan] of [["the model's opt_out action", { say: "", action: { kind: "opt_out" } }], ["a model reply that claims removal", { say: "I've removed you from our list.", action: { kind: "say" } }]] as const) {
+    await check(`${label} is written first and the model's words are not spoken for it`, async () => {
+      reset(seed()); G.__W160.plan = plan; const r = await relay(R, { utterance: "I would rather you did not" })
+      return (rows("contacts")[0].call_stop_flag === true && /I've recorded that/.test(r.say)) || r
+    })
+  }
+  const claimRefused = async (m: any) => { reset(seed()); refuse = (t, op) => t === "contacts" && op === "update"; G.__W160.plan = { say: "I've removed you from our list.", action: { kind: "say" } }; const r = await relay(m, { utterance: "I would rather you did not" }); return !/removed you/.test(r.say) || r.say }
+  await check("a claim of removal is never spoken when the write is refused", () => claimRefused(R))
+  await control("the claim check is removed", relayRoute, 'if (plan.action.kind === "opt_out" || claimed) return', "if (false) return", claimRefused)
+  await check("an open deal changes the promise: automated only, the agent may still call", async () => { reset(seed({ deal: true })); const r = await relay(R, { utterance: "stop calling me" }); return (/automated calls or texts/.test(r.say) && /agent may still call/.test(r.say)) || r.say })
+  await check("a recording objection stops the recording and keeps the call", async () => { reset(seed()); G.__W160.recordingStop = { ok: true }; const r = await relay(R, { utterance: "please don't record me" }); return (/stopped the recording/.test(r.say) && r.endSession === false) || r })
+  await check("a recording that cannot be stopped is not reported as stopped", async () => { reset(seed()); G.__W160.recordingStop = { ok: false, status: 404, error: "not found" }; const r = await relay(R, { utterance: "stop recording" }); G.__W160.recordingStop = { ok: true }; return (/couldn't stop/.test(r.say) && rows("self_heal_events").length > 0) || r })
+  await check("a retried webhook for a closed call writes nothing", async () => { reset(seed()); rows("voice_calls")[0].ended_at = "2026-12-30T17:00:00Z"; const x = await turn(T, { SpeechResult: "stop calling me" }); return x.includes("Goodbye") && !rows("contacts")[0].call_stop_flag })
+
+  console.log("\nB. notice, voicemail words, campaign hold")
+  const identity = { aiName: "Riley", brokerageName: "Sunrise Realty", callbackNumber: "+13055550111", answerMode: "always", businessHours: null, prohibitedLanguage: [] }
+  await check("the opener names the business, then how to stop, then our number, then the recording notice", async () => {
+    const m = await load(BR); const msg = m.buildReceptionPrompt(identity, {}).firstMessage as string
+    const at = ["Sunrise Realty", 'say "stop calling" or press 9', "305-555-0111", "recorded"].map((s) => msg.indexOf(s))
+    return (at.every((i) => i >= 0) && at.join() === [...at].sort((a, b) => a - b).join()) || msg
+  })
+  const VM = "lib/voice/twilio-outbound.ts"
+  const brief = { engine: "twilio", objective: "Discuss your home on 12 Oak St", contactName: "Ann" }
+  const vmFixed = (m: any) => { const v = m.composeVoicemailMessage(brief, "Sunrise Realty", { recorded: false, callbackNumber: "+13055550111" }); return (!v.includes("Ann") && !v.includes("12 Oak") && v.includes("AI") && v.includes("Sunrise Realty") && v.includes("stop calling") && v.includes("305-555-0111")) || v }
+  await check("the voicemail is fixed words: no name, no subject, how to stop, the number", async () => vmFixed(await load(VM)))
+  const orch = "lib/voicedrop/orchestrate-voicedrop-send.ts"
+  const dropSeed = (): Record<string, Row[]> => ({ voicedrop_presets: [{ id: "p1", brokerage_id: B, name: "Spring", tts_script: "Hi {first_name}", audio_url: null, voice_id_override: null, is_active: true, created_by: "u1" }], contacts: [person({ tcpa_consent: true })] })
+  const held = async (m: any) => {
+    reset(dropSeed()); process.env.VOICEDROP_API_KEY ||= "simulated"
+    const r = await m.orchestrateVoicedropSend({ brokerageId: B, presetId: "p1", contactId: "c1", toPhone: "+13055550123", agentUserId: "u1" })
+    return (r.success === false && /toll-free/.test(r.error) && G.__W160.synth.length === 0) || r
+  }
+  await check("a campaign drop is held before anything is synthesized", async () => held(await load(orch)))
+  await check("the held drop opens one item and tells the releaser why", async () => { await held(await load(orch)); return (rows("self_heal_events").length === 1 && rows("notifications").some((n) => n.user_id === "u1" && n.type === "voice_drop_held")) || { e: rows("self_heal_events"), n: rows("notifications") } })
+  await control("the hold is removed", orch, "if (CAMPAIGN_DROP_HOLD_IN_FORCE && !deps.tollFreeOptOut)", "if (false)", held)
+
+  console.log("\nC. open-deal hand dial (RULE MOVED BY THE OWNER, 2026-12-30: \"yes an agent may still hand dial a client about an open deal since those are transaction related calls\")")
+  const AR = await load("lib/kernel/compliance/active-representation.ts")
+  const stopped = (over: Row = {}, deal = true): Record<string, Row[]> => ({
+    ...seed({ deal }), voice_calls: [],
+    contacts: [person({ call_stop_flag: true, phone_opt_out: true, sms_opt_out: true, opt_out_source: "inbound_call", dnc_status: false, mailing_state: "FL", mailing_address_verified: true, mailing_zip: "33101", ...over })],
+    contact_suppression_list: ["phone", "sms"].map((channel) => ({ id: `s-${channel}`, brokerage_id: B, contact_id: "c1", phone: "+13055550123", channel, source: "inbound_call", created_at: "2026-12-20T15:00:00Z", suppression_reason: "asked on a call" })),
+  })
+  const gates = await load("lib/voice/outbound-call-gates.ts")
+  const gate = async (key: string, live: boolean, m: any = gates) => m.OUTBOUND_CALL_GATES.find((g: any) => g.key === key).run({ brokerageId: B, toNumber: "+13055550123", contactId: "c1", ...(live ? { liveHumanCall: true } : {}) })
+  for (const key of ["suppression", "tcpa"]) {
+    await check(`${key}: a person may hand dial the open-deal client`, async () => { reset(stopped()); const r = await gate(key, true); return r === null || r })
+    await check(`${key}: CONTROL a client with no open deal is still refused`, async () => { reset(stopped({}, false)); return (await gate(key, true)) !== null })
+    await check(`${key}: CONTROL an AI call to the same open-deal client is still refused`, async () => { reset(stopped()); return (await gate(key, false)) !== null })
+  }
+  await check("do-not-call still refuses the open-deal hand dial", async () => { reset(stopped({ dnc_status: true })); return (await gate("suppression", true)) !== null })
+  await check("the warning names the request date and the deal", async () => { reset(stopped()); const s = await AR.readSpokenStop(G.__W160.db, { brokerageId: B, contactId: "c1" }); const d = await AR.openDealFor(G.__W160.db, { brokerageId: B, contactId: "c1" }); const w = AR.spokenStopWarning(s, d.deal); return (w.includes("2026-12-20") && w.includes("12 Oak St")) || w })
+  const bridgeRel = "lib/voice/twilio-outbound.ts"
+  const bridge = async (m: any, ack: boolean) => m.placeWhisperBridgeCall(G.__W160.db, { viewer: { userId: "u1", brokerageId: B, userType: "broker", agentId: null }, targetId: "c1", context: "closing date", ...(ack ? { acknowledgedStop: true } : {}) }, { verifiedAgentLine: async () => ({ ok: true, number: "+13055550188" }) })
+  const warned = async (m: any) => { reset(stopped()); process.env.CRON_SECRET ||= "cron-simulated"; const r = await bridge(m, false); return (r.ok === false && r.blockReason === "stop_warning_required" && G.__W160.legs === 0) || r }
+  await check("the hand dial is not placed until the agent has read the warning", async () => warned(await load(bridgeRel)))
+  await check("once acknowledged, one leg is placed and the warning is whispered", async () => { reset(stopped()); const r = await bridge(await load(bridgeRel), true); return (r.ok === true && G.__W160.legs === 1 && /asked not to be called/.test(rows("call_whisper_logs")[0]?.whisper_text ?? "")) || r })
+  await control("the warning is skipped", bridgeRel, 'if (input.acknowledgedStop !== true) return refuse', "if (false) return refuse", warned)
+
+  console.log("\nD. state rows and zones")
+  const REG = "lib/compliance-rules/law-rule-registry.ts"
+  const reg = await load(REG)
+  const CC = "lib/communication/call-compliance.ts"
+  const cc = await load(CC)
+  const at = (m: any, iso: string, ev: Row, ch = "call", phone = "+13055550123") => m.checkQuietHours(phone, new RealDate(iso), ev, ch)
+  await check("every state row carries a citation, an effective date and a last-verified date (FL, OK, MD, TX)", () => reg.STATE_CALLING_RULES.map((r: Row) => r.jurisdiction).sort().join() === "FL,MD,OK,TX" && reg.STATE_CALLING_RULES.every((r: Row) => r.citations[0].url.startsWith("https://") && r.effectiveDate && r.lastVerifiedAt && reg.buildLawRuleRegistry([]).some((x: Row) => x.key === r.key)))
+  // 20:30 and 07:30 local on Wednesday 2026-12-30.
+  const CASES: Array<[string, string, string, string]> = [["FL", "33101", "2026-12-31T01:30:00Z", "2026-12-30T12:30:00Z"], ["OK", "", "2026-12-31T02:30:00Z", "2026-12-30T13:30:00Z"], ["MD", "", "2026-12-31T01:30:00Z", "2026-12-30T12:30:00Z"]]
+  for (const [st, zip, late, early] of CASES) {
+    const ev = { verifiedState: st, verifiedZip: zip || null }
+    await check(`${st}: refused at 20:30 and 07:30 local; open at 13:00`, () => at(cc, late, ev).allowed === false && at(cc, early, ev).allowed === false && at(cc, "2026-12-30T18:00:00Z", ev).allowed === true)
+    await check(`${st}: CONTROL without its row the 20:30 call would pass the federal floor`, () => at(cc, late, ev, "sms").allowed === true)
+    await control(`${st}'s row is dropped`, REG, "r.active && (", `r.active && r.jurisdiction !== "${st}" && (`, (m) => m.callingLimitsFor([st]).endHour === 20)
+  }
+  await check("TX: Sunday 10:00 refused and 13:30 open; a weekday 10:00 is open", () => at(cc, "2027-01-03T16:00:00Z", { verifiedState: "TX" }).allowed === false && at(cc, "2027-01-03T19:30:00Z", { verifiedState: "TX" }).allowed === true && at(cc, "2026-12-30T16:00:00Z", { verifiedState: "TX" }).allowed === true)
+  await check("TX: CONTROL the Sunday rule is the row's (texts keep the federal window)", () => at(cc, "2027-01-03T16:00:00Z", { verifiedState: "TX" }, "sms").allowed === true)
+  await check("a state with no row gets the federal floor and is named 'no rule on file'", () => { const l = reg.callingLimitsFor(["NY"]); return l.startHour === 8 && l.endHour === 21 && l.noStateRuleOnFile.join() === "NY" })
+  await check("unverified, tenant in FL and TX: the strictest of both (9am, 8pm, Sunday noon, 3 a day)", () => { const l = reg.callingLimitsFor(["FL", "TX"]); return l.startHour === 9 && l.endHour === 20 && l.sunday.startHour === 12 && l.maxCallsPer24h === 3 })
+  await check("tenant states unknown: every row on file applies", () => reg.callingLimitsFor([]).ruleKeys.length === 4)
+  await check("the area code does not pick the rule: a 512 number verified in Florida is judged on Florida", () => at(cc, "2026-12-31T01:30:00Z", { verifiedState: "FL", verifiedZip: "33101" }, "call", "+15125550123").allowed === false)
+  await check("Panhandle 07:30 Central is refused; Miami at the same instant is open", () => at(cc, "2026-12-30T13:30:00Z", { verifiedState: "FL", verifiedZip: "32501" }).allowed === false && at(cc, "2026-12-30T13:30:00Z", { verifiedState: "FL", verifiedZip: "33101" }).allowed === true)
+  await check("El Paso 07:30 Mountain is refused", () => at(cc, "2026-12-30T14:30:00Z", { verifiedState: "TX" }).allowed === false)
+  // 09:30 Central / 08:30 Mountain: only the second Texas zone refuses it (the 9am row alone would not).
+  await check("El Paso 08:30 Mountain (09:30 Central) is refused under Texas' 9am", () => at(cc, "2026-12-30T15:30:00Z", { verifiedState: "TX" }).allowed === false)
+  await control("one zone per state again", CC, "...(STATE_EXTRA_TIMEZONES[s] ?? [])", "", (m) => at(m, "2026-12-30T15:30:00Z", { verifiedState: "TX" }).allowed === false)
+  const TG = "lib/communication/tcpa-gate.ts"
+  const gateCall = async (m: any, extra: Row = {}) => m.enforceTCPACompliance({ channel: "call", phone: "+13055550123", contactId: "c1", brokerageId: B, liveHumanCall: true, ...extra })
+  const open = (extra: Row = {}): Row => person({ dnc_status: false, dnc_verified_at: "2026-12-29T00:00:00Z", phone_status: "valid", ...extra })
+  const licence = async (m: any) => {
+    NOW = RealDate.parse("2026-12-31T01:30:00Z")
+    reset({ contacts: [open()], brokerages: [{ id: B, state: "NY" }], agent_licenses: [{ brokerage_id: B, license_state: "FL" }] })
+    const r = await gateCall(m); NOW = RealDate.parse("2026-12-30T18:00:00Z")
+    return r.blockReason === "quiet_hours" || r
+  }
+  await check("a state the tenant only holds a licence in still counts for an unverified address", async () => licence(await load(TG)))
+  await control("licences are not read", TG, "...((licenses.data ?? []) as Array<{ license_state: string | null }>).map((l) => l.license_state)", "", licence)
+  await check("a verified no-row state is logged 'no state rule on file', never 'allowed by state law'", async () => {
+    reset({ contacts: [open({ mailing_state: "NY", mailing_address_verified: true })], brokerages: [{ id: B, state: "NY" }] })
+    await gateCall(await load(TG)); const d = rows("outbound_message_compliance_log")[0]?.details
+    return /no state rule on file: NY/.test(d?.state_rule ?? "") || d
+  })
+  const called = (n: number): Record<string, Row[]> => ({
+    contacts: [open({ mailing_state: "FL", mailing_address_verified: true, mailing_zip: "33101" })],
+    voice_calls: Array.from({ length: n }, (_, i) => ({ id: `v${i}`, vendor_call_id: `CA${i}`, brokerage_id: B, contact_id: "c1", direction: "outbound", phone_to: "+13055550123", status: "completed", created_at: "2026-12-30T15:00:00.000Z" })),
+  })
+  const capped = async (m: any) => { reset(called(3)); const r = await gateCall(m); return r.blockReason === "frequency_cap" || r }
+  await check("Florida: the fourth call in 24 hours is not placed", async () => capped(await load(TG)))
+  await check("CONTROL the third is placed, and a call is not counted against itself", async () => { const m = await load(TG); reset(called(2)); const a = await gateCall(m); reset(called(2)); tables.agent_action_ledger = [{ id: "l1", brokerage_id: B, action: "comms.voice.call", status: "proposed", subject_id: "c1", created_at: "2026-12-30T17:59:00.000Z" }]; const b = await gateCall(m, { selfClaimed: true }); return (a.allowed === true && b.allowed === true) || { a, b } })
+  await check("an unreadable call history refuses", async () => { reset(called(0)); refuse = (t) => t === "voice_calls"; return (await gateCall(await load(TG))).blockReason === "frequency_cap" })
+  await control("the cap is removed", TG, "placed === null || placed >= cap", "placed === null", capped)
+
+  console.log("\nE. the held-campaign loop")
+  const HD = "lib/voicedrop/held-drop-exceptions.ts"
+  const openItem = async (m: any) => { reset({ ...dropSeed(), users: [{ id: "staff1", platform_role: "superadmin" }] }); const p = { brokerageId: B, presetId: "p1", presetName: "Spring", releaserUserId: "u1" }; await m.openHeldDropItem(G.__W160.db, p); await m.openHeldDropItem(G.__W160.db, p) }
+  const later = new RealDate("2027-01-03T19:00:00Z")
+  const events = (o: string) => rows("self_heal_events").filter((e) => e.outcome === o).length
+  const once = async (m: any) => {
+    await openItem(m); const a = await m.tickHeldDrops(G.__W160.db, { now: later }); const b = await m.tickHeldDrops(G.__W160.db, { now: later })
+    const told = rows("notifications").filter((n) => n.type === "voice_drop_hold_escalated").length
+    return (events("escalated") === 1 && a.escalated === 1 && b.escalated === 0 && told === 1 && b.open === 1) || { a, b, told }
+  }
+  await check("one item per campaign, escalated once across two ticks, still held", async () => once(await load(HD)))
+  await control("escalation is not claimed", HD, "idempotencyKey: `${brokerageId}:held_drop_${name}:${key}`,", "idempotencyKey: `${brokerageId}:held_drop_${name}:${key}:${Math.random()}`,", once)
+  await check("a cancelled campaign closes its item; a lifted hold closes it; nothing is sent", async () => {
+    const m = await load(HD); await openItem(m); rows("voicedrop_presets")[0].is_active = false
+    const a = await m.tickHeldDrops(G.__W160.db, {}); await openItem(m); const b = await m.tickHeldDrops(G.__W160.db, { holdInForce: false }); const c = await m.tickHeldDrops(G.__W160.db, {})
+    return (a.closed === 1 && b.closed === 1 && c.open === 0 && G.__W160.synth.length === 0) || { a, b, c }
+  })
+  await check("an unreadable exception list is an error, not 'nothing held'", async () => { const m = await load(HD); await openItem(m); refuse = (t) => t === "self_heal_events"; return (await m.tickHeldDrops(G.__W160.db, {})).errors.length === 1 })
+  await check("the approval-push cron ticks the loop", () => readFileSync(join(ROOT, "app/api/cron/approval-push/route.ts"), "utf8").includes("await tickHeldDrops(supabase)"))
+
+  console.log(`\nwave160-lp1: ${passed} passed, ${failed} failed`)
+  process.exit(failed ? 1 : 0)
+}
+main().catch((e) => { console.log(`  FAIL  the guard crashed — ${e instanceof Error ? e.message : String(e)}`); console.log(`\nwave160-lp1: ${passed} passed, ${failed + 1} failed`); process.exit(1) })
