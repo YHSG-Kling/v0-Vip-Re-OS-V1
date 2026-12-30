@@ -108,7 +108,7 @@ export async function releaseApprovedPromos(svc: Svc, now: Date = new Date(), de
       await notePromoStep(svc, { brokerageId: row.brokerage_id, stage: "script_rejected", subjectId: project.id })
       continue
     }
-    if (project.approval_status !== "approved") continue
+    
     const consumption = await clearToSpend(svc, project, now, errors, deps)
     if (!consumption) continue
     const approval = { by: project.approved_by, at: project.approved_at ?? now.toISOString(), consumption_id: consumption }
