@@ -4,6 +4,7 @@ import { useEffect, useState, useTransition } from "react"
 import { listLeadMagnetsAction, updateMagnetSettingsAction, cloneLeadMagnetAction } from "@/app/actions/lead-magnets-actions"
 import type { ListLeadMagnetsOutput } from "@/lib/kernel/lead-magnets"
 import { Badge } from "@/components/ui/badge"
+import { RefusalNotice } from "@/app/components/forms/refusal-notice"
 import { Button } from "@/components/ui/button"
 // TOMBSTONE (orphan doctrine §1.3): `CardHeader` and `CardTitle` were imported here
 // and rendered NOWHERE — this library lays each magnet out as a bare
@@ -57,6 +58,7 @@ export function MagnetLibrary({ brokerageId, scope, onSelectMagnet, onCreateNew 
   const [isPending, startTransition] = useTransition()
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [cloningId, setCloningId] = useState<string | null>(null)
+  const [toggleError, setToggleError] = useState<string | null>(null)
 
   async function copyEmbed(magnet: Magnet) {
     const snippet = buildLeadMagnetEmbedSnippet({
@@ -91,12 +93,15 @@ export function MagnetLibrary({ brokerageId, scope, onSelectMagnet, onCreateNew 
   }
 
   function handleToggleActive(magnet: Magnet) {
+    setToggleError(null)
     startTransition(async () => {
       const result = await updateMagnetSettingsAction(magnet.id, { isActive: !magnet.isActive })
       if (result.success) {
         setMagnets((prev) =>
           prev.map((m) => (m.id === magnet.id ? { ...m, isActive: !m.isActive } : m))
         )
+      } else {
+        setToggleError(result.error ?? "That change was not saved")
       }
     })
   }
@@ -144,6 +149,8 @@ export function MagnetLibrary({ brokerageId, scope, onSelectMagnet, onCreateNew 
         )}
       </div>
 
+      <RefusalNotice message={toggleError} href={toggleError?.includes("/settings/connections") ? "/settings/connections" : null} />
+
       {magnets.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col items-center gap-3 py-16">
@@ -177,6 +184,9 @@ export function MagnetLibrary({ brokerageId, scope, onSelectMagnet, onCreateNew 
                     <Badge variant="outline" className="text-xs">
                       {TYPE_LABELS[magnet.magnetType] ?? magnet.magnetType}
                     </Badge>
+                    {(magnet as { calendarReconnect?: boolean }).calendarReconnect && (
+                      <a href="/settings/connections" onClick={(e) => e.stopPropagation()} className="text-xs text-destructive underline">Reconnect your calendar — no times are being offered</a>
+                    )}
                     {magnet.authoredBy === "ai" && (
                       <Badge variant="outline" className="text-xs flex items-center gap-1"><Wand2 className="h-3 w-3" /> AI draft</Badge>
                     )}

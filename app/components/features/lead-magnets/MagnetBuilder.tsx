@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react"
 import { createLeadMagnetAction, publishLeadMagnetAction, draftLeadMagnetWithAiAction, startBookProjectAction } from "@/app/actions/lead-magnets-actions"
+import { RefusalNotice } from "@/app/components/forms/refusal-notice"
 import { LeadMagnetPackageCreate } from "./LeadMagnetPackageCreate"
 import { generateLeadMagnetCopyAction } from "@/app/actions/marketing/lead-magnet-copy"
 import type { CreateLeadMagnetInput } from "@/lib/kernel/lead-magnets"
@@ -284,7 +285,7 @@ export function MagnetBuilder({ brokerageId, onCreated, onDrafted, initialConcep
             ))}
           </div>
 
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          <RefusalNotice message={error} href={error?.includes("/settings/connections") ? "/settings/connections" : null} />
 
           <div className="flex gap-3">
             <Button variant="outline" onClick={() => setStep("configure")} disabled={isPending}>
@@ -543,7 +544,7 @@ export function MagnetBuilder({ brokerageId, onCreated, onDrafted, initialConcep
           />
         </div>
 
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        <RefusalNotice message={error} href={error?.includes("/settings/connections") ? "/settings/connections" : null} />
 
         <Button onClick={handleCreate} disabled={isPending || isDrafting} className="w-full">
           {isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}

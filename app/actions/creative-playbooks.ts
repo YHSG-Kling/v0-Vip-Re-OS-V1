@@ -119,6 +119,13 @@ export async function installCreativePlaybook(
   if (!playbook) return { success: false, error: "unknown_playbook" }
 
   const svc = createServiceClient()
+  // The play's lead magnet is a home-value page: without the agent's readable calendar nothing is captured or written (the
+  // owner's calendar rule; gate first, then spend — createLeadMagnet asks again).
+  if (playbook.steps.some((s) => s.kind === "lead_magnet")) {
+    const { homeValueCalendarGate } = await import("@/lib/home-value/calendar-gate")
+    const cal = await homeValueCalendarGate(svc, { brokerageId: ctx.brokerageId, agentId: ctx.agentId })
+    if (!cal.ok) return { success: false, error: cal.error }
+  }
   const notes: string[] = []
   const presets: Array<{ kind: string; presetId: string; name: string }> = []
   let magnetUrl: string | null = null
