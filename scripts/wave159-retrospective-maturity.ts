@@ -459,7 +459,7 @@ const CAPS: Cap[] = [
     src: SRC_148_155(154), keys: ["md:marketing_attribution_lineage", "md:qr_everywhere", "md:roi_outcome_ledger"], covers: ["r154_attribution", "r155_qr_approvers", "r155_roi_follow_ons"],
     chain: "governed QR (mintGovernedQr / resolveArtifactQrSlot) → scan → lineage → realizedReturnOnMarketingSpend → loadRoiOutcomeLedger (ROI page)",
     status: "COMPLETE WITH PROOF", before: "M2", intended: "M2", target: "M2", verify: "driven test", lane: "—", owner: "none",
-    ev: [["lib/marketing/tracked-qr.ts", 458, "resolveArtifactQrSlot", "d"], ["app/blog/[slug]/page.tsx", 153, "resolveArtifactQrSlot", "c"], ["lib/intelligence/roi-ledger.ts", 1180, "loadRoiOutcomeLedger", "d"], ["app/dashboard/campaigns/roi/page.tsx", 73, "loadRoiOutcomeLedger", "c"]],
+    ev: [["lib/marketing/tracked-qr.ts", 458, "resolveArtifactQrSlot", "d"], ["app/blog/[slug]/page.tsx", 154, "resolveArtifactQrSlot", "c"], ["lib/intelligence/roi-ledger.ts", 1180, "loadRoiOutcomeLedger", "d"], ["app/dashboard/campaigns/roi/page.tsx", 73, "loadRoiOutcomeLedger", "c"]],
     note: "Measurement must stay deterministic; complete. It is the INPUT M4 loops need (measured winner)." },
   { id: "office_circles", wave: 154, band: "154–155", req: "Office circles and local events: offices share tactics; local events feed content with authorized sources.",
     src: SRC_148_155(154), keys: ["md:local_events_and_circles"], covers: ["r154_office_circles"],

@@ -379,7 +379,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE154 final report: unavailable — DIRECTIVE §11.1 row 154 quoted; traced from MAINTENANCE_DOMAINS prose and current source.
 - Registry ids: `md:marketing_attribution_lineage`, `md:qr_everywhere`, `md:roi_outcome_ledger`. Proofs (derived): `test:marketing-attribution`, `test:qr-everywhere`, `test:roi-outcome-ledger`.
 - Chain: governed QR (mintGovernedQr / resolveArtifactQrSlot) → scan → lineage → realizedReturnOnMarketingSpend → loadRoiOutcomeLedger (ROI page).
-- Evidence (re-read every run): `lib/marketing/tracked-qr.ts:458` defines `resolveArtifactQrSlot`; `app/blog/[slug]/page.tsx:153` calls `resolveArtifactQrSlot`; `lib/intelligence/roi-ledger.ts:1180` defines `loadRoiOutcomeLedger`; `app/dashboard/campaigns/roi/page.tsx:73` calls `loadRoiOutcomeLedger`.
+- Evidence (re-read every run): `lib/marketing/tracked-qr.ts:458` defines `resolveArtifactQrSlot`; `app/blog/[slug]/page.tsx:154` calls `resolveArtifactQrSlot`; `lib/intelligence/roi-ledger.ts:1180` defines `loadRoiOutcomeLedger`; `app/dashboard/campaigns/roi/page.tsx:73` calls `loadRoiOutcomeLedger`.
 - Verdict: **INTENDED** (M2 today, M2 intended). Measurement must stay deterministic; complete. It is the INPUT M4 loops need (measured winner).
 
 **`office_circles`** — Office circles and local events: offices share tactics; local events feed content with authorized sources.

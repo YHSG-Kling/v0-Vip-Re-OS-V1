@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub"
 /**
  * scripts/brand-cascade-simulator.ts   (npm run test:brand-cascade)
  * ─────────────────────────────────────────────────────────────────────────────
@@ -284,6 +285,24 @@ async function logoBehaviour() {
     check(`${name} page: held with no logo on file`, bare.held, bare.error)
     check(`CONTROL — ${name} page: served with a logo on file`, !logoed.held && !logoed.error, logoed.error)
   }
+  // THE FILE must be readable, not only on file.
+  tables = tenant("https://example.test/broken.png", null)
+  check("an unreadable logo file holds the gate with 're-upload it'", /can't be read/.test((await GATE.publicPageLogoHold("b1", "landing_page")) ?? ""))
+  tables = tenant("https://example.test/office.png", null)
+  check("CONTROL — a readable logo file does not", (await GATE.publicPageLogoHold("b1", "landing_page")) === null)
+  // EMAIL: the dispatcher's assembly names a missing or unreadable logo (dispatch refuses commercial mail with a missing part).
+  const { assembleEmail } = req("../lib/kernel/communications/assemble-email") as typeof import("../lib/kernel/communications/assemble-email")
+  const mail = async (logo: string | null) => { tables = tenant(logo, null); return (await assembleEmail({ brokerageId: "b1", userId: "u1", bodyHtml: "<p>Hi</p>", bodyText: "Hi", commercial: true } as never)).footer.missing.join("; ") }
+  check("a marketing email with no logo, or an unreadable one, names it missing", /your logo \(add it/.test(await mail(null)) && /can't be read/.test(await mail("https://example.test/broken.png")))
+  check("CONTROL — with a readable logo the email names no logo part", !/logo/i.test(await mail("https://example.test/office.png")))
+  // GENERATED IMAGES: noLogo is lawful only on an MLS-clean image.
+  const { generateImage } = req("../lib/ai/image-generation") as typeof import("../lib/ai/image-generation")
+  const gen = async (brand: Record<string, unknown>) => String((await generateImage({ prompt: "A fictional front porch at dusk", purpose: "social_post", brand })).error ?? "")
+  const HELD = /add your logo|can't be read/i
+  check("a public image asked without the logo (noLogo) is refused", /add your logo/i.test(await gen({ noLogo: true, logoUrl: "https://example.test/office.png" })))
+  check("a public image over an unreadable logo file is refused", /can't be read/i.test(await gen({ logoUrl: "https://example.test/broken.png" })))
+  check("CONTROL — an MLS-clean image with noLogo passes the logo hold", !HELD.test(await gen({ noLogo: true, mlsClean: true })))
+  check("CONTROL — a public image with a readable logo passes the logo hold", !HELD.test(await gen({ logoUrl: "https://example.test/office.png" })))
   // TEXT carries the brokerage NAME instead.
   const say = (content: string) => GATE.runComplianceGate({ content, brokerageId: "b1", authorUserId: "u1", contentType: "social_post" })
   const named = await say("Fictional Realty: see the new listing."), unnamed = await say("See the new listing.")

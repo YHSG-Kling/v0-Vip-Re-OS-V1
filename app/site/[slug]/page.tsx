@@ -18,6 +18,7 @@
  * Server-rendered with Organization/RealEstateAgent JSON-LD; indexed by the
  * sitemap + llms.txt so search AND AI search can read the whole storefront.
  */
+import { LOGO_UNREADABLE } from "@/lib/branding/logo-readable"
 import { LogoHeld } from "@/components/branding/logo-held"
 import { ASSET_PROMISING_MAGNET_TYPES } from "@/lib/lead-magnets/deliverable-asset"
 import { notFound, permanentRedirect } from "next/navigation"
@@ -199,7 +200,7 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
   const noLogo = await publicPageLogoHold(b.id, "landing_page")
   if (noLogo) {
     console.warn(`[site] ${slug}: ${noLogo}`)
-    return <LogoHeld />
+    return <LogoHeld unreadable={noLogo === LOGO_UNREADABLE} />
   }
   const mark = tenantMarkFrom({ displayName: b.name, visual: { logoUrl, primaryColor: primary } })
   const chatOn = b.widget_enabled !== false

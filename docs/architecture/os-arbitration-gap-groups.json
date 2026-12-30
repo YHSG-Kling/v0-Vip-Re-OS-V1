@@ -1,14 +1,16 @@
 {
  "generator": "scripts/os-coverage-ledger.ts --write (wave 155, lane 155B1) — GENERATED, do not edit; per-row ledger: coverage/os-arbitration-coverage.json (on demand)",
  "states": {
-  "working": 3112,
+  "working": 3113,
   "owner-held": 68,
-  "missing": 58
+  "missing": 58,
+  "partial": 1
  },
  "classification": {
   "OWNER_HELD": 68,
   "DECLARATIVE_READ_ONLY": 54,
-  "SIMULATED_ONLY": 4
+  "SIMULATED_ONLY": 4,
+  "EXECUTABLE_GAP": 1
  },
  "classificationByDomain": {
   "platform": {
@@ -35,7 +37,8 @@
    "OWNER_HELD": 7
   },
   "transaction": {
-   "OWNER_HELD": 8
+   "OWNER_HELD": 8,
+   "EXECUTABLE_GAP": 1
   },
   "acquisition": {
    "OWNER_HELD": 3,
@@ -45,8 +48,37 @@
    "OWNER_HELD": 3
   }
  },
- "executableGapRisk": {},
- "groups": [],
+ "executableGapRisk": {
+  "P1": 1
+ },
+ "groups": [
+  {
+   "id": "G09-log-only-owner",
+   "rows": 1,
+   "title": "paths whose only writes are carriers or evidence tables (self_heal_events, audit_log, notifications…) — no steward is derivable",
+   "risk": {
+    "P1": 1
+   },
+   "domains": {
+    "transaction": 1
+   },
+   "missing": {
+    "owner": 1
+   },
+   "leverage": [
+    "lib/kernel/manager-registry.ts:3808 resolveTableManager"
+   ],
+   "fix": "name the owner where the action is (the module's manager) or route the record through the owner's signal; never steward a log table to move a number",
+   "proof": "census: owner resolves for each; planted log-only write stays red",
+   "split": "one lane",
+   "sample": [
+    "server_action:app/dashboard/marketing/studio/components/ad-os/ad-os-actions.ts#checkContentCompliance"
+   ],
+   "modules": {
+    "app/dashboard/marketing/studio/components/ad-os/ad-os-actions.ts": 1
+   }
+  }
+ ],
  "residue": {
   "DECLARATIVE_READ_ONLY": {
    "rows": 54,
@@ -149,10 +181,10 @@
    "sample": []
   },
   "evidenceCreditedByAnAppendOnlySuffixTable": {
-   "rows": 89,
+   "rows": 88,
    "note": "evidence is a write to a record-suffixed table that is not a log BY NAME but that no runtime code rewrites (append-only: compliance_events, contact_consent_events, usage_events …). Taken as a ledger by rule; a gate's own ledger (compliance_events) evidences the decision on the path, not the action's outcome",
    "byTable": {
-    "compliance_events": 60,
+    "compliance_events": 59,
     "mission_events": 8,
     "phone_number_events": 7,
     "contact_consent_events": 5,

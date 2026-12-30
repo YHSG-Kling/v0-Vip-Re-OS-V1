@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo is a fetchable image (sandbox host)
 /**
  * scripts/wave159-g-guard.ts — wave 159, lane 159G. LAWFUL COMMUNITY, TREND AND LOCAL-MARKET CREATIVE INTELLIGENCE
  * (the Nextdoor / Facebook-groups replacement). Owner: "if we can't use nextdoor and facebook groups then we need to find the
@@ -135,7 +136,7 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/content-intel/apify-scraper": "export const runApifyScrape = async (a) => { globalThis.__W159G.actorRuns.push({ actor: a.actor, input: a.input }); return { ok: true, called: true, error: null, items: globalThis.__W159G.actorItems ?? [] } }; export const apifySocialIdeas = async () => ({ ideas: [], excluded: 0, held: 0 })",
   // COUNTED single egress (the Reddit producer's transport): every request is recorded as sent — the guard judges its access
   // method (no login, no credential) — and answered from a fixture; nothing leaves the process.
-  "@/lib/agentic-os/connector-gateway": `export * from ${JSON.stringify(fileUrl("lib/agentic-os/connector-gateway.ts"))}; export async function callConnector(req){ globalThis.__W159G.connectorCalls.push(req); const f = globalThis.__W159G.connectorReply; return f ? f(req) : { ok: false, status: 0, error: "counting seam — no network" } }`,
+  "@/lib/agentic-os/connector-gateway": `export * from ${JSON.stringify(fileUrl("lib/agentic-os/connector-gateway.ts"))}; export async function callConnector(req){ const L = globalThis.__sandboxLogo?.(req); if (L) return L; globalThis.__W159G.connectorCalls.push(req); const f = globalThis.__W159G.connectorReply; return f ? f(req) : { ok: false, status: 0, error: "counting seam — no network" } }`,
   // COUNTED e-mail provider (SIMULATED): the real messaging module, its one e-mail entrypoint replaced by a counter. The dispatcher
   // above it (lib/providers/dispatch.ts dispatchEmail — every gate) is REAL; nothing is sent.
   // The text entrypoint likewise (§P): the dispatcher above it (dispatchSms — every gate) is REAL; nothing is sent.
@@ -212,7 +213,7 @@ function world(seed: Record<string, Row[]>): MemClient {
   const w = memSupabase({
     subscriptions: [{ brokerage_id: B1, status: "active" }, { brokerage_id: B2, status: "active" }],
     // Wave 159 (lane QD): a paid data purchase needs an APPROVED CAP (no cap ⇒ no paid call) — each tenant carries a priced plan tier.
-    brokerages: [{ id: B1, status: "active", state: "fl", plan_tier: "brokerage" }, { id: B2, status: "active", state: "fl", plan_tier: "brokerage" }],
+    brokerages: [{ id: B1, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, status: "active", state: "fl", plan_tier: "brokerage" }, { id: B2, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, status: "active", state: "fl", plan_tier: "brokerage" }],
     lead_scraping_markets: [
       { id: id(), brokerage_id: B1, is_active: true, city: "Pace", state: "FL", zip_codes: ["32571"] },
       { id: id(), brokerage_id: B2, is_active: true, city: "Milton", state: "FL", zip_codes: ["32570"] },
@@ -970,8 +971,8 @@ async function main() {
     const w = withCounts(world({
       // The brokerage of record carries what a marketing footer must name (CAN-SPAM: sender, postal address, License #).
       brokerages: [
-        { id: B1, name: "Guard Bay Realty", address: "100 Main St", city: "Pace", state: "FL", zip: "32571", license_number: "CQ0000001", license_state: "FL", status: "active", plan_tier: "brokerage" },
-        { id: B2, name: "Other Office Realty", status: "active", state: "FL", plan_tier: "brokerage" },
+        { id: B1, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, name: "Guard Bay Realty", address: "100 Main St", city: "Pace", state: "FL", zip: "32571", license_number: "CQ0000001", license_state: "FL", status: "active", plan_tier: "brokerage" },
+        { id: B2, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, name: "Other Office Realty", status: "active", state: "FL", plan_tier: "brokerage" },
       ],
       users: [
         { id: U1, brokerage_id: B1, user_type: "agent", status: "active", deleted_at: null },
