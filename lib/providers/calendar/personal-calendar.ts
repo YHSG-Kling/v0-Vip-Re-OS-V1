@@ -115,8 +115,11 @@ export async function createEventViaPersonal(agentUserId: string, event: Calenda
  */
 export async function getBusyViaPersonal(
   agentUserId: string, window: { startDate: string; endDate: string }, owner?: EmailOwner,
-): Promise<{ success: true; busy: Array<{ start: number; end: number }> } | { success: false; error: string } | null> {
-  const tok = await getFreshPersonalToken(agentUserId, owner).catch(() => null)
+): Promise<{ success: true; busy: Array<{ start: number; end: number }> } | { success: false; error: string; unchecked?: true } | null> {
+  // A refused read is "could not check", never "not connected" (wave 160 F6).
+  let tok: Awaited<ReturnType<typeof getFreshPersonalToken>>
+  try { tok = await getFreshPersonalToken(agentUserId, owner, { throwOnRefusedRead: true }) }
+  catch (e) { return { success: false, error: e instanceof Error ? e.message : String(e), unchecked: true } }
   if (!tok) return null
   const timeMin = new Date(window.startDate).toISOString()
   const timeMax = new Date(window.endDate).toISOString()

@@ -436,27 +436,42 @@ export interface UnconfirmedLoopDeps {
   /** @proofSeam the homeowner send. Production dispatches the email through the AI ISA's governed door. */
   send?: (m: { brokerageId: string; contactId: string; to: string; subject: string; html: string }) => Promise<{ success: boolean; providerKey?: string; error?: string }>
   /** @proofSeam next open times on the agent's calendar (never invented; none when it cannot be read). */
-  findTimes?: (agentId: string, brokerageId: string) => Promise<string[]>
+  findTimes?: (agentId: string, brokerageId: string, zone: string) => Promise<string[]>
 }
 export interface UnconfirmedLoopResult { scanned: number; reminded: number; escalated: number; expired: number; errors: string[] }
 
 export async function runUnconfirmedBookingLoop(svc: Svc, deps: UnconfirmedLoopDeps = {}): Promise<UnconfirmedLoopResult> {
   const out: UnconfirmedLoopResult = { scanned: 0, reminded: 0, escalated: 0, expired: 0, errors: [] }
   const now = deps.now ?? new Date()
-  const { data: rows, error } = await svc.from("calendar_events")
-    .select("id, brokerage_id, entity_id, agent_user_id, start_at, created_at, location, metadata")
-    .eq("status", PENDING).eq("entity_type", "contact").eq("event_type", "listing_appointment")
-    .gte("start_at", new Date(now.getTime() - 3 * 86_400_000).toISOString())
-    .order("start_at", { ascending: true }).limit(500)
-  if (error) { out.errors.push(`could not check unconfirmed bookings: ${error.message}`); return out }
-  for (const r of (rows ?? []) as Array<{ id: string; brokerage_id: string; entity_id: string; agent_user_id: string | null; start_at: string; created_at: string | null; location: string | null; metadata: Record<string, unknown> | null }>) {
+  type Booking = { id: string; brokerage_id: string; entity_id: string; agent_user_id: string | null; start_at: string; created_at: string | null; location: string | null; status: string; timezone_name: string | null; metadata: Record<string, unknown> | null }
+  // Two reads: bookings still pending, and ones this loop released whose notices have not all landed yet (a released row is
+  // no longer pending, so without the second read a failed notice was never tried again). Every page is read.
+  const floor = new Date(now.getTime() - 3 * 86_400_000).toISOString()
+  const rows: Booking[] = []
+  for (const released of [false, true]) {
+    for (let from = 0; ; from += 500) {
+      let q = svc.from("calendar_events")
+        .select("id, brokerage_id, entity_id, agent_user_id, start_at, created_at, location, status, timezone_name, metadata")
+        .eq("status", released ? "cancelled" : PENDING).eq("entity_type", "contact").eq("event_type", "listing_appointment")
+        .gte("start_at", floor)
+      if (released) q = q.not("metadata->>expired_unconfirmed_at", "is", null)
+      const { data, error } = await q.order("start_at", { ascending: true }).order("id").range(from, from + 499)
+      if (error) { out.errors.push(`could not check unconfirmed bookings: ${error.message}`); return out }
+      rows.push(...((data ?? []) as Booking[]))
+      if ((data?.length ?? 0) < 500) break
+      if (from >= 20_000) { out.errors.push("could not check fully: too many unconfirmed bookings"); break }
+    }
+  }
+  for (const r of rows) {
     out.scanned++
-    const stage = unconfirmedStage(now, r.start_at, r.created_at)
+    const released = r.status === "cancelled"
+    const stage = released ? "expire" : unconfirmedStage(now, r.start_at, r.created_at)
     if (stage === "wait") continue
     const { data: a, error: agentError } = await svc.from("agents").select("id, user_id, team_id").eq("user_id", r.agent_user_id).eq("brokerage_id", r.brokerage_id).maybeSingle()
     if (agentError) { out.errors.push(`could not check booking ${r.id}: ${agentError.message}`); continue }
     const agent = a as { id: string; user_id: string; team_id: string | null } | null
-    const when = new Date(r.start_at).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC", timeZoneName: "short" })
+    const zone = await bookingZoneOf(svc, r)
+    const when = localTime(r.start_at, zone)
     const where = (r.metadata?.property_address as string | undefined) ?? r.location ?? "the property"
     const base = { brokerageId: r.brokerage_id, managerKey: "listing_concierge", subject: { type: "calendar_event", id: r.id }, reasonCode: "AGENT_SLA_BREACH" }
     const tell = (ids: string[], title: string, body: string) => ringSeats(svc, r.brokerage_id, ids, { type: "listing_appointment_confirmation_needed", title, body, entityType: "calendar_event", entityId: r.id })
@@ -484,66 +499,133 @@ export async function runUnconfirmedBookingLoop(svc: Svc, deps: UnconfirmedLoopD
     }
 
     // ── expire ──
+    // What has landed is kept on the appointment itself (metadata.unconfirmed_followup), so a retry repeats only what failed.
     const { resolveManagerAutonomy } = await import("@/lib/managers/autonomy-gate")
     const aiOff = (await resolveManagerAutonomy(r.brokerage_id, "ai_isa", svc)) === "approval_required"
-    record(await loopStep(svc, { ...base, action: "appointment.confirmation.expire", key: `unconfirmed:${r.id}:expire:${aiOff ? "held" : "release"}`, detail: { ai_off: aiOff } }, async () => {
+    let meta: Record<string, unknown> = r.metadata ?? {}
+    const f = { ...((meta.unconfirmed_followup ?? {}) as Followup) }
+    const settled = () => !!f.staff && !!f.homeowner && (aiOff || r.status === "cancelled")
+    if (settled() || f.escalated) continue
+    const save = async (): Promise<string | null> => {
+      meta = { ...meta, unconfirmed_followup: { ...f } }
+      const { error: saveError } = await svc.from("calendar_events").update({ metadata: meta }).eq("id", r.id).eq("brokerage_id", r.brokerage_id).eq("status", r.status)
+      return saveError ? saveError.message : null
+    }
+    const escalate = async (why: string) => {
+      const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+      await recordSelfHeal(svc, { brokerageId: r.brokerage_id, domain: "data_flow", subject: `calendar_event:${r.id}`, action: "unconfirmed_booking_unreached", outcome: "escalated", detail: { flow: "unconfirmed_booking_unreached", reason: `${when} at ${where}: ${why}. Contact them now.` } })
+    }
+    const tried = (f.attempts ?? 0) + 1
+    if (tried > UNCONFIRMED_NOTICE_ATTEMPTS) {
+      f.escalated = true
+      await escalate(`the notices did not all go out after ${UNCONFIRMED_NOTICE_ATTEMPTS} tries (homeowner ${f.homeowner ?? "not told"}; staff ${f.staff ? "told" : "not told"})`)
+      const unsaved = await save()
+      if (unsaved) out.errors.push(`booking ${r.id}: ${unsaved}`)
+      continue
+    }
+    record(await loopStep(svc, { ...base, action: "appointment.confirmation.expire", key: `unconfirmed:${r.id}:expire:${aiOff ? "held" : "release"}:${tried}`, detail: { ai_off: aiOff, attempt: tried } }, async () => {
       const { data: c, error: contactError } = await svc.from("contacts").select("first_name, email").eq("id", r.entity_id).eq("brokerage_id", r.brokerage_id).maybeSingle()
-      if (contactError) return { ok: false, outcome: "contact_unreadable", error: contactError.message }
-      const contact = c as { first_name: string | null; email: string | null } | null
-      if (!aiOff) {
+      if (!aiOff && r.status === PENDING) {
         // Compare-and-set: an agent confirming this same minute wins, and nothing is said to the homeowner.
-        const { data: released, error: releaseError } = await svc.from("calendar_events")
-          .update({ status: "cancelled", metadata: { ...(r.metadata ?? {}), expired_unconfirmed_at: now.toISOString() } })
+        const stamped = { ...meta, expired_unconfirmed_at: now.toISOString() }
+        const { data: done, error: releaseError } = await svc.from("calendar_events")
+          .update({ status: "cancelled", metadata: stamped })
           .eq("id", r.id).eq("brokerage_id", r.brokerage_id).eq("status", PENDING).select("id")
         if (releaseError) return { ok: false, outcome: "not_released", error: releaseError.message }
-        if (!(released ?? []).length) return { ok: true, outcome: "confirmed_meanwhile" }
+        if (!(done ?? []).length) return { ok: true, outcome: "confirmed_meanwhile" }
+        meta = stamped
+        r.status = "cancelled"
         // The funnel is told, as at every cancel door (W157-50): the old date's unsent seller parts stop.
         const { handleListingAppointmentChanged } = await import("@/lib/workflow-orchestrator/chains/listing-appt-prep")
         const funnel = await handleListingAppointmentChanged(svc, { brokerageId: r.brokerage_id, calendarEventId: r.id, change: "cancelled", origin: "unconfirmed_expiry", reason: "the booking was never confirmed" })
         if (!funnel.ok) out.errors.push(`booking ${r.id}: the listing prep was not stopped (${funnel.error})`)
       }
-      const times = agent ? await (deps.findTimes ?? nextOpenTimes)(agent.id, r.brokerage_id).catch(() => [] as string[]) : []
+      f.attempts = tried
+      const unsaved = await save()
+      if (unsaved) return { ok: false, outcome: "state_not_saved", error: unsaved }
+      if (contactError) return { ok: false, outcome: "contact_unreadable", error: contactError.message }
+      const contact = c as { first_name: string | null; email: string | null } | null
+      const times = agent ? await (deps.findTimes ?? nextOpenTimes)(agent.id, r.brokerage_id, zone).catch(() => [] as string[]) : []
       const offer = times.length ? `These times are open: ${times.join("; ")}. Reply with the one you want.` : "We will reach out to set a new time."
       const body = `Hi ${contact?.first_name ?? "there"}, we could not confirm your visit on ${when} at ${where}. Please do not expect anyone at that time. ${offer}`
-      let told = "not told: no email on file"
-      if (!aiOff) {
+      if (!aiOff && !f.card) {
         const { error: cardError } = await svc.from("portal_event_stream").insert({
           brokerage_id: r.brokerage_id, contact_id: r.entity_id, agent_user_id: r.agent_user_id, event_type: "listing_appointment_unconfirmed",
           customer_copy: body, customer_icon: "calendar", agent_copy: `The unconfirmed appointment at ${where} was released.`,
           agent_action_required: false, severity: "high", metadata: { calendar_event_id: r.id }, occurred_at: now.toISOString(),
         })
         if (cardError) out.errors.push(`booking ${r.id}: the portal card was not written (${cardError.message})`)
+        else f.card = true
         const { error: dismissError } = await svc.from("portal_event_stream").update({ agent_action_status: "dismissed" })
           .eq("brokerage_id", r.brokerage_id).eq("event_type", "listing_appointment_confirmation_needed").eq("metadata->>calendar_event_id", r.id)
         if (dismissError) out.errors.push(`booking ${r.id}: the confirm card was not dismissed (${dismissError.message})`)
       }
-      if (contact?.email) {
+      let failed: string | null = null
+      if (!f.homeowner) {
         const subject = "Your visit is not confirmed"
-        if (aiOff) {
+        if (!contact?.email) {
+          f.homeowner = "not told: no email on file"
+          await escalate("the homeowner has no email on file, so staff must reach them")
+        } else if (aiOff) {
           const { proposeClientMessage } = await import("@/lib/agents/agent-client-messages")
           const p = await proposeClientMessage({ brokerageId: r.brokerage_id, agentKind: "ai_isa", entityType: "contact", entityId: r.entity_id, recipientContactId: r.entity_id, audience: "seller", subject, body, channel: "email", rationale: "UNCONFIRMED APPOINTMENT — AI is off for this brokerage; a person sends this.", routeBy: "authority" }, svc)
-          told = p.ok ? "not told yet: a draft is waiting for approval" : `not told: the draft was not filed (${p.error})`
+          if (p.ok) f.homeowner = "not told yet: a draft is waiting for approval"
+          else failed = `the draft was not filed (${p.error})`
         } else {
           const { sendOrHoldMachineMessage } = await import("@/lib/agents/agent-client-messages")
           const send = deps.send ?? (async (m) => (await import("@/lib/providers/dispatch")).dispatchEmail({ ...m, managerKey: "ai_isa", systemSource: "listing_appointment" }))
           const sent = await sendOrHoldMachineMessage({ brokerageId: r.brokerage_id, contactId: r.entity_id, channel: "email", audience: "seller", subject, body, why: "UNCONFIRMED APPOINTMENT — the homeowner must not wait for a visit nobody confirmed.", send: () => send({ brokerageId: r.brokerage_id, contactId: r.entity_id, to: contact.email!, subject, html: body }) }, svc)
-          told = sent.outcome === "sent" ? "told by email" : sent.outcome === "held" ? "not told yet: the email is waiting for approval" : `not told: ${sent.error}`
+          if (sent.outcome === "sent") f.homeowner = "told by email"
+          else if (sent.outcome === "held") f.homeowner = "not told yet: the email is waiting for approval"
+          else failed = `the homeowner email failed (${sent.error})`
         }
       }
-      const sup = await supervisors()
-      const rung = await tell([...new Set([...own, ...(sup.ok ? sup.ids : [])])], aiOff ? "Unconfirmed appointment — tell the homeowner now" : "Unconfirmed appointment released",
-        `${when} at ${where} was never confirmed. Homeowner ${told}. ${told === "told by email" ? "" : "Contact them now."}`.trim())
-      return rung.ok ? { ok: true, outcome: aiOff ? "held_ai_off" : `released; ${told}`.slice(0, 200) } : rung
+      const told = f.homeowner ?? `not told: ${failed}`
+      if (!f.staff) {
+        const sup = await supervisors()
+        const rung = await tell([...new Set([...own, ...(sup.ok ? sup.ids : [])])], aiOff ? "Unconfirmed appointment — tell the homeowner now" : "Unconfirmed appointment released",
+          `${when} at ${where} was never confirmed. Homeowner ${told}. ${told === "told by email" ? "" : "Contact them now."}`.trim())
+        if (rung.ok) f.staff = true
+        else failed = `${failed ? `${failed}; ` : ""}the staff notice failed (${rung.error})`
+      }
+      const notSaved = await save()
+      if (notSaved) failed = `${failed ? `${failed}; ` : ""}${notSaved}`
+      if (failed && tried >= UNCONFIRMED_NOTICE_ATTEMPTS) {
+        f.escalated = true
+        await escalate(`${failed}, after ${tried} tries`)
+        const last = await save()
+        if (last) failed = `${failed}; ${last}`
+      }
+      return failed ? { ok: false, outcome: "notice_incomplete", error: failed } : { ok: true, outcome: aiOff ? "held_ai_off" : `released; ${told}`.slice(0, 200) }
     }), "expired")
   }
   return out
 }
 
+const UNCONFIRMED_NOTICE_ATTEMPTS = 3
+interface Followup { attempts?: number; homeowner?: string; staff?: boolean; card?: boolean; escalated?: boolean }
+
+/** The listing's own time zone (the appointment's, then the property's state), else the brokerage's — the one resolver. */
+async function bookingZoneOf(svc: Svc, r: { brokerage_id: string; timezone_name: string | null; metadata: Record<string, unknown> | null }): Promise<string> {
+  const { data, error } = await svc.from("brokerages").select("state").eq("id", r.brokerage_id).maybeSingle()
+  if (error) console.error("[unconfirmed-booking] brokerage zone unreadable:", error.message)
+  const { resolveListingAppointmentTimeZone } = await import("@/lib/home-value/listing-appointment")
+  return resolveListingAppointmentTimeZone({ appointmentZone: r.timezone_name, propertyState: (r.metadata?.property_state as string | undefined) ?? null, brokerageState: (data as { state?: string | null } | null)?.state ?? null }).zone
+}
+
+/** A time a person can act on. With no zone known, the clock time is left out rather than shown in UTC. */
+function localTime(at: string, zone: string): string {
+  const day = { weekday: "short", month: "short", day: "numeric" } as const
+  return zone === "UTC"
+    ? new Date(at).toLocaleDateString("en-US", { ...day, timeZone: "UTC" })
+    : new Date(at).toLocaleString("en-US", { ...day, hour: "numeric", minute: "2-digit", timeZone: zone, timeZoneName: "short" })
+}
+
 /** Next open times on the agent's OWN connected calendar (the booking finder); none when it cannot be read. */
-async function nextOpenTimes(agentId: string, brokerageId: string): Promise<string[]> {
+async function nextOpenTimes(agentId: string, brokerageId: string, zone: string): Promise<string[]> {
   const { findAgentAppointmentSlots } = await import("@/lib/ai-isa/listing-appointment")
   const found = await findAgentAppointmentSlots({ agentId, brokerageId, count: 2 })
-  return found.success ? found.slots.map((s: { startTime: string }) => new Date(s.startTime).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "UTC", timeZoneName: "short" })) : []
+  return found.success ? found.slots.map((s: { startTime: string }) => localTime(s.startTime, zone)) : []
 }
 
 /** WHO SUPERVISES AN AGENT, for a time-bound escalation (wave 160 F6 loops): their team's lead, else the brokerage staff who hold

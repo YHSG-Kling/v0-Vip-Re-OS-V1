@@ -119,8 +119,11 @@ export async function sendPersonalEmail(
 export async function getFreshPersonalToken(
   agentUserId: string,
   owner?: EmailOwner,
+  /** A refused credential read THROWS instead of reading as "not connected" (the busy read needs the difference). */
+  opts?: { throwOnRefusedRead?: boolean },
 ): Promise<{ provider: PersonalProvider; accessToken: string; email: string | null } | null> {
-  const cred = owner ? await loadOwnerEmailCred(owner) : await loadActivePersonalCred(agentUserId)
+  const strict = !!opts?.throwOnRefusedRead
+  const cred = owner ? await loadOwnerEmailCred(owner, strict) : await loadActivePersonalCred(agentUserId, strict)
   if (!cred) return null
   const accessToken = await ensureFreshAccessToken(cred)
   if (!accessToken) return null
@@ -159,18 +162,20 @@ interface PersonalCred {
 /** An owner scope (vendor/contact/agent/team/brokerage) whose connected mailbox to use. */
 export type EmailOwner = { ownerType: string; ownerId: string }
 
-async function loadActivePersonalCred(agentUserId: string): Promise<PersonalCred | null> {
+async function loadActivePersonalCred(agentUserId: string, strict = false): Promise<PersonalCred | null> {
   const svc = createServiceClient()
 
   // Agent path: agent_api_credentials uses agent_id, not user_id.
-  const { data: agent } = await svc.from("agents").select("id").eq("user_id", agentUserId).maybeSingle()
+  const { data: agent, error: agentError } = await svc.from("agents").select("id").eq("user_id", agentUserId).maybeSingle()
+  if (agentError && strict) throw new Error(`the agent row could not be read (${agentError.message})`)
   if (agent?.id) {
-    const { data: creds } = await svc
+    const { data: creds, error: credsError } = await svc
       .from("agent_api_credentials")
       .select("id, service_name, access_token, refresh_token, token_expires_at, config")
       .eq("agent_id", agent.id)
       .in("service_name", ["gmail", "outlook"])
       .eq("is_active", true)
+    if (credsError && strict) throw new Error(`the calendar connection could not be read (${credsError.message})`)
     if (creds?.length) {
       const ordered = creds.sort((a: any, b: any) => (a.service_name === "gmail" ? -1 : 1))
       const c: any = ordered[0]
@@ -182,7 +187,7 @@ async function loadActivePersonalCred(agentUserId: string): Promise<PersonalCred
   }
 
   // Fallback: owner-scoped mailbox stored in platform_credentials at AGENT scope (owner_id = userId).
-  return loadOwnerEmailCred({ ownerType: "agent", ownerId: agentUserId })
+  return loadOwnerEmailCred({ ownerType: "agent", ownerId: agentUserId }, strict)
 }
 
 /**
@@ -191,15 +196,16 @@ async function loadActivePersonalCred(agentUserId: string): Promise<PersonalCred
  * connected mailbox; agent/team/brokerage owner scopes resolve here too.
  */
 // Module-private since 2026-09-08 — no importer outside this file (category B tranche).
-async function loadOwnerEmailCred(owner: EmailOwner): Promise<PersonalCred | null> {
+async function loadOwnerEmailCred(owner: EmailOwner, strict = false): Promise<PersonalCred | null> {
   const svc = createServiceClient()
-  const { data: rows } = await svc
+  const { data: rows, error: rowsError } = await svc
     .from("platform_credentials")
     .select("id, platform, access_token, refresh_token, token_expires_at, config")
     .eq("owner_type", owner.ownerType)
     .eq("owner_id", owner.ownerId)
     .in("platform", ["gmail", "outlook"])
     .eq("is_active", true)
+  if (rowsError && strict) throw new Error(`the mailbox connection could not be read (${rowsError.message})`)
   if (!rows?.length) return null
   const ordered = rows.sort((a: any, b: any) => (a.platform === "gmail" ? -1 : 1))
   const c: any = ordered[0]
