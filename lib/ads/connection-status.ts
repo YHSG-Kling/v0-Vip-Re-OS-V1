@@ -130,10 +130,13 @@ export function adAccountOwnerOf(row: AdAccountRow, brokerageId: string): { owne
 function pickAdAccountRow(rows: readonly AdAccountRow[], owner: AdOwner, planTier: string | null): AdAccountRow | null {
   const of = (type: string, id: string | null) => rows.find((r) => r.owner_type === type && (r.owner_id ?? r.agent_user_id) === id) ?? null
   const house = rows.find((r) => !r.owner_type || r.owner_type === "brokerage") ?? null
-  if (planTier === "solo_agent") return (owner.agentUserId ? of("agent", owner.agentUserId) : null) ?? house ?? rows.find((r) => r.owner_type === "agent") ?? null
-  if (owner.payFromOwn) return of("agent", owner.agentUserId)
+  // the tenant's own account under another label, only when there is exactly one: never a guess between two people's cards
+  const sole = (type: string) => { const all = rows.filter((r) => r.owner_type === type); return all.length === 1 ? all[0] : null }
+  if (planTier === "solo_agent") return (owner.agentUserId ? of("agent", owner.agentUserId) : null) ?? house ?? sole("agent")
+  // HELD FOR THE OWNER (RULINGS.md, cost pass-through): inside a brokerage tenant an agent payer is treated as brokerage-paid.
+  if (owner.payFromOwn && planTier === "team") return of("agent", owner.agentUserId)
   if (owner.payFromTeam) return of("team", owner.teamId)
-  if (planTier === "team") return (owner.teamId ? of("team", owner.teamId) : null) ?? house ?? rows.find((r) => r.owner_type === "team") ?? null
+  if (planTier === "team") return (owner.teamId ? of("team", owner.teamId) : null) ?? house ?? (owner.teamId ? null : sole("team"))
   return house
 }
 
@@ -147,4 +150,19 @@ export async function resolveAdAccount(
   if (error) return { ok: false, error: `the ad account could not be read (${error.message})` }
   const planTier = (tenant as { plan_tier?: string | null } | null)?.plan_tier ?? null
   return { ok: true, row: pickAdAccountRow((data ?? []) as AdAccountRow[], owner, planTier), planTier }
+}
+
+/** WHICH CAMPAIGNS A SEAT MAY SEE, SPEND REPORT AND PAUSE: an agent their own; a team lead their own and their teams'; the
+ *  broker-class seats every campaign of the tenant. A read that fails reaches nothing. */
+export async function adCampaignReach(db: { from: (t: string) => any }, brokerageId: string, userId: string): Promise<(c: { agent_user_id?: string | null; team_id?: string | null }) => boolean> {
+  const { data: me, error } = await db.from("users").select("user_type").eq("id", userId).eq("brokerage_id", brokerageId).maybeSingle()
+  const type = String((me as { user_type?: string | null } | null)?.user_type ?? "")
+  if (error || !me) return () => false
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if (type !== "team_lead" && TENANT_ADMIN_USER_TYPES.has(type)) return () => true
+  const { data: brk } = await db.from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle()
+  if ((brk as { plan_tier?: string | null } | null)?.plan_tier === "solo_agent") return () => true
+  const { data: teams } = type === "team_lead" ? await db.from("teams").select("id").eq("team_lead_id", userId).eq("brokerage_id", brokerageId) : { data: [] }
+  const led = new Set(((teams ?? []) as Array<{ id: string }>).map((t) => t.id))
+  return (c) => c.agent_user_id === userId || (!!c.team_id && led.has(c.team_id))
 }
