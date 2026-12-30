@@ -329,6 +329,7 @@ function outroDefects(els: OutroEl[], frame: { width: number; height: number }, 
   const e = 0.003
   for (const x of els) if (x.left < l - e || x.right > r + e || x.top < t - e || x.bottom > b + e) out.push(`zone: ${x.el}`)
   if (els.length > (beat === "offer" ? 3 : 5)) out.push(`count: ${els.length}`)
+  for (const [i, x] of els.entries()) for (const y of els.slice(i + 1)) if (x.left < y.right && x.right > y.left && x.top < y.bottom && x.bottom > y.top) out.push(`overlap: ${x.el} on ${y.el}`)
   if (beat === "offer") return out
   const size = (name: string) => Math.max(0, ...els.filter((x) => x.el === name).flatMap((x) => x.words.filter((w) => !w.qr).map((w) => w.size)))
   const contactText = Math.max(size("agent"), size("cta"))
@@ -367,7 +368,8 @@ function outroCheck(rows: Array<{ id: string; placement: string; width: number; 
   // Controls: each rule fails on a deliberately bad layout.
   const word = (size: number, color = "rgb(255, 255, 255)") => [{ size, color, qr: false }]
   const el = (name: string, size: number, over: Partial<OutroEl> = {}): OutroEl => ({ el: name, top: 0.2, bottom: 0.3, left: 0.1, right: 0.6, opacity: 1, ai: true, text: "Equal Housing Opportunity", bg: "#0B101C", words: word(size), ...over })
-  const good = [el("logo", 56, { words: [] }), el("brokerage", 72), el("agent", 56), el("cta", 56), el("compliance", 43)]
+  const rows5 = (n: number) => ({ top: 0.15 + n * 0.1, bottom: 0.23 + n * 0.1 })
+  const good = [el("logo", 56, { words: [], ...rows5(0) }), el("brokerage", 72, rows5(1)), el("agent", 56, rows5(2)), el("cta", 56, rows5(3)), el("compliance", 43, rows5(4))]
   const tall = { width: 1080, height: 1920 }
   const fails = (els: OutroEl[], rule: RegExp) => outroDefects(els, tall, "card", "ai_generated_demo").some((x) => rule.test(x))
   const swap = (name: string, over: Partial<OutroEl>) => good.map((x) => (x.el === name ? { ...x, ...over } : x))
@@ -375,6 +377,7 @@ function outroCheck(rows: Array<{ id: string; placement: string; width: number; 
   check("control: a box in the right 15% or bottom 35% fails", fails(swap("cta", { right: 0.95 }), /zone/) && fails(swap("compliance", { bottom: 0.9 }), /zone/))
   check("control: a fine-print brokerage name fails", fails(swap("brokerage", { words: word(20) }), /brokerage name/))
   check("control: grey on the dark ground fails contrast", fails(swap("compliance", { words: word(43, "rgb(80, 80, 90)") }), /contrast/))
+  check("control: two elements on top of each other fail", fails(swap("cta", rows5(2)), /overlap/))
   check("control: a sixth element fails", fails([...good, el("extra", 56)], /count/))
   check("control: a band without Equal Housing fails", fails(swap("compliance", { text: "Sample" }), /Equal Housing/))
   check("control: AI photos without the disclosure fail", fails(swap("compliance", { ai: false }), /AI photos/))
@@ -468,8 +471,16 @@ async function sectionD() {
   check("source: the scheduler never drafts a demo reel", /demo_tenant_never_published/.test(src("app/api/cron/listing-promo-social-publish/route.ts")))
   const { listingShotLines } = await import("../lib/video/script-structure")
   const fx = JSON.parse(readFileSync(join(ROOT, "scripts/wave160-pilot-b-listing-fixture.json"), "utf8"))
-  const lines = listingShotLines(fx.facts, "Just listed", fx.shots, "DM me to tour.")
+  const lines = listingShotLines(fx.facts, "Just listed", fx.shots, "Book your private tour.")
   const words = lines.join(" ").split(/\s+/).length
+  // The product's own lines must pass the product's own render-time gate (the them-first ratio the route enforces).
+  const { evaluateThemFirstFocus } = await import("../lib/compliance-rules/rule-evaluators")
+  const { marketShotLines } = await import("../lib/video/script-structure")
+  const route = src("app/api/internal/remotion/render-just-listed/route.ts")
+  const cta = /sold \? "([^"]+)" : "([^"]+)", sold \?/.exec(route)
+  const drafts = [...(cta ? [cta[1], cta[2]] : []).map((c) => listingShotLines(fx.facts, "Just listed", fx.shots, c).join(" ")), marketShotLines({ area: "B", figures: [{ key: "median_sale_price", value: "$5" }] } as any).join(" ")]
+  check("the authored listing and market lines pass the them-first gate", drafts.length === 3 && drafts.every((d) => evaluateThemFirstFocus(d).overall_score >= 0.6), drafts.map((d) => evaluateThemFirstFocus(d).overall_score))
+  check("control: the same facts with no line to the viewer fail it", evaluateThemFirstFocus("The entry has oak. DM me to tour.").overall_score < 0.6)
   check("listing: every shot's line names its room and carries the listing's fact, 60-70 words", fx.shots.every((s: any, i: number) => lines[i + 1] === `The ${s.label} ${s.detail}.`) && words >= 60 && words <= 70, { words, lines })
 }
 
