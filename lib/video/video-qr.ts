@@ -72,6 +72,8 @@ export interface VideoQrEntityRefs {
    *  idempotency entity (a lead has no listing/contact yet). The QR itself lands on
    *  the brokerage's general book-a-consult page (no per-lead PII in the URL). */
   leadId?: string | null
+  /** The open house the video invites to — drives its RSVP page. */
+  eventId?: string | null
 }
 
 export interface VideoQrDestination {
@@ -98,36 +100,34 @@ export function qrDestinationForKind(kind: VideoQrKind): VideoQrDestination {
             : `${normalizeOrigin(origin)}/listings`,
       }
     case "open_house":
+      // The RSVP page is per EVENT (app/open-house/[eventId]/rsvp); without one, the listing page carries the showing form.
       return {
         destinationType: "book_meeting",
         buildTargetUrl: (origin, refs) =>
-          refs.listingId
-            ? `${normalizeOrigin(origin)}/listings/${refs.listingId}/rsvp`
-            : `${normalizeOrigin(origin)}/book`,
+          refs.eventId
+            ? `${normalizeOrigin(origin)}/open-house/${refs.eventId}/rsvp`
+            : refs.listingId
+              ? `${normalizeOrigin(origin)}/listings/${refs.listingId}`
+              : `${normalizeOrigin(origin)}/home-value`,
       }
     case "presentation_chapter":
       return {
         destinationType: "video_avatar_tour",
         buildTargetUrl: (origin, refs) =>
           refs.listingId
-            ? `${normalizeOrigin(origin)}/tour/${refs.listingId}`
-            : `${normalizeOrigin(origin)}/tour`,
+            ? `${normalizeOrigin(origin)}/listings/${refs.listingId}`
+            : `${normalizeOrigin(origin)}/listings`,
       }
     case "anniversary":
       return {
         destinationType: "anniversary_video",
-        buildTargetUrl: (origin, refs) =>
-          refs.contactId
-            ? `${normalizeOrigin(origin)}/portal/equity/${refs.contactId}`
-            : `${normalizeOrigin(origin)}/portal`,
+        buildTargetUrl: (origin) => `${normalizeOrigin(origin)}/portal`,
       }
     case "newsletter":
       return {
         destinationType: "landing_page",
         buildTargetUrl: (origin, refs) =>
-          refs.campaignId
-            ? `${normalizeOrigin(origin)}/n/${refs.campaignId}`
-            : `${normalizeOrigin(origin)}`,
+          `${normalizeOrigin(origin)}`,
       }
     case "lead_intro":
     case "explainer":
@@ -137,7 +137,7 @@ export function qrDestinationForKind(kind: VideoQrKind): VideoQrDestination {
       // the target be re-pointed in the UI without reprinting.
       return {
         destinationType: "book_meeting",
-        buildTargetUrl: (origin) => `${normalizeOrigin(origin)}/book`,
+        buildTargetUrl: (origin) => `${normalizeOrigin(origin)}/home-value`,
       }
     case "coming_soon":
       // A pre-MLS teaser drives to the listing page once it goes live (or the listings index).
