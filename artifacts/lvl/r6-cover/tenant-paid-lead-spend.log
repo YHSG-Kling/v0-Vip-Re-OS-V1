@@ -1,0 +1,53 @@
+
+> vip-smart-real-estate-os@0.0.0 test:tenant-paid-lead-spend
+> tsx scripts/tenant-paid-lead-spend-guard.ts
+
+
+[A · one payer per part — tenant vs platform]
+  ✓ a scraped + enriched lead costs the TENANT nothing (null — no tenant-paid part)
+  ✓ …and the PLATFORM $0.82 (raw record $0.50 + enrichment $0.32)
+  ✓ a campaign lead's tenant cost is its OWN ad-spend share ($25), never + the platform's $0.82
+  ✓ the platform figure is unchanged by the tenant's ad spend ($0.82)
+  ✓ POSITIVE CONTROL: the retired single sum would have billed the tenant $25.82 — the split is what moved it
+  ✓ tenantPaidLeadSpend: a row with only the platform's cost_per_record is $0 tenant spend (no fallback)
+  ✓ tenantPaidLeadSpend: the tenant's acquisition_cost is its spend
+
+[B · resolveLeadAcquisitionCost splits tenant-paid from platform-paid]
+  ✓ acquisitionCost (→ leads/contacts.acquisition_cost) = the tenant's campaign share only ($40)
+  ✓ platformPaidCost = raw $0.50 + enrichment $0.32 = $0.82 — returned apart, never on the tenant figure
+  ✓ a platform-sourced lead converts with acquisitionCost NULL (not $0.82)
+  ✓ contact-creator carries the tenant figure with no cost_per_record fallback
+  ✓ POSITIVE CONTROL: the carry finder recognises the retired fallback
+
+[C · lead page: tenant scope sees ITS spend; platform scope sees the platform's]
+  ✓ timeline acquisitionCost = leads.acquisition_cost ($40 tenant-paid)
+  ✓ platform view: platformPaidAcquisitionCost = raw $0.50 + pre-conversion enrichment $0.32
+  ✓ platform view: platformPaidSpend carries the vendor ledger ($0.32)
+  ✓ tenant view: no platform-paid spend fields
+  ✓ tenant view: no platform-paid cost key on ANY event (scrape costPerRecord, enrichment costUsd)
+  ✓ tenant view: the tenant's OWN acquisitionCost and the full history are kept
+  ✓ POSITIVE CONTROL: the un-redacted result DOES carry those keys (the redaction is what removes them)
+  ✓ a lead with only cost_per_record shows NO tenant acquisition cost (the retired fallback showed $0.50)
+  ✓ lead page: platform scope is resolved from the session's visibility (vis.scope.kind === "platform")
+  ✓ lead page: every other scope renders redactForTenantLeadDesk
+  ✓ lead page: the platform-paid line renders only under platformView
+
+[D · tenant reports sum TENANT-paid spend; the platform reconcile stays platform-only]
+  ✓ lib/lead-pipeline/source-conversion-runner.ts: sums tenantPaidLeadSpend, no cost_per_record fallback, no cost_per_record into a tenant total
+  ✓ app/actions/source-analytics.ts: sums tenantPaidLeadSpend, no cost_per_record fallback, no cost_per_record into a tenant total
+  ✓ lib/kernel/reporting.ts: sums tenantPaidLeadSpend, no cost_per_record fallback, no cost_per_record into a tenant total
+  ✓ POSITIVE CONTROL: the fallback finder recognises `(l as any).acquisition_cost ?? l.cost_per_record ?? 0`
+  ✓ POSITIVE CONTROL: the total finder recognises `b.total_spend += c.cost_per_record ?? 0`
+  ✓ platform reconcile (leadCostBySource) reads the platform's cost_per_record ($0.05), never the tenant's $40 ad share
+  ✓ source-analytics: the platform ledger read + reconcile run ONLY inside `if (platformViewer)`
+  ✓ source-analytics: platformViewer comes from the SESSION's platform_role (isPlatformStaffIdentity), fail-closed on a refused read
+
+[E · loadSourceConversions — scraped sources cost the tenant $0]
+  ✓ a scraped source (platform-paid $0.50/record) carries $0 tenant cost per contact and a null ROI — never a tenant money pit
+  ✓ a campaign source keeps the tenant's own spend ($75 over 3 contacts = $25/contact)
+
+  census: tenant readers scanned = 3 (lib/lead-pipeline/source-conversion-runner.ts, app/actions/source-analytics.ts, lib/kernel/reporting.ts); platform reconcile = lib/lead-pipeline/source-cost-ledger.ts::leadCostBySource
+
+──────────────────────────────────────────────────
+ RESULT: 33 passed, 0 failed
+ TENANT_PAID_LEAD_SPEND_PASS
