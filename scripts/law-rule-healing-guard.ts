@@ -432,7 +432,7 @@ async function national() {
   const DISSENT = req("../lib/kernel/manager-dissent") as typeof import("../lib/kernel/manager-dissent")
   const caClass = { id: "c1", state_code: "CA", protected_class: "source of income", is_active: true, regulation_reference: "Cal. Gov. Code 12955", severity_default: "high", patterns: ["no section 8"], rule_scope: "advertising", enforcement_mode: "enforce" }
   const post = async (state: string, content: string, licences: Row[] = [], refuse = new Set<string>()) => {
-    db = mem({ brokerages: [{ id: BROKERAGE, state, name: "Fictional Realty" }], brokerage_settings: [], farm_territories: [], agent_licenses: licences, state_protected_classes: [caClass] }, refuse)
+    db = mem({ brokerages: [{ id: BROKERAGE, state, name: "Fictional Realty", logo_url: "https://example.test/logo.png" }], brokerage_settings: [], farm_territories: [], agent_licenses: licences, state_protected_classes: [caClass] }, refuse)
     return GATE.runComplianceGate({ content, brokerageId: BROKERAGE, authorUserId: "u1", contentType: "newsletter" })
   }
   const CLEAN = "Fictional Realty: updated kitchen, hardwood floors and a large balcony."
@@ -580,7 +580,7 @@ async function national() {
   const saidR4 = await on("SD", false, "The age of the roof. A source of income property."), older = await on("ND", true, "A 55 and older community.")
   check("R4e a bare class name and 55-and-older wording are advisories, not 'rules not verified'", saidR4.advisories.filter((a) => /mentions a protected class — review/.test(a)).length === 2 && older.advisories.some((a) => /Older Persons Act/.test(a)) && saidR4.unverified.length === 0 && older.unverified.length === 0, JSON.stringify({ said: saidR4.advisories, older: older.advisories }))
   const azRow = { ...ageRow, id: "az1", state_code: "AZ", protected_class: "source of income" }
-  db = mem({ brokerages: [{ id: BROKERAGE, state: "AZ", name: "Fictional Realty" }], brokerage_settings: [], farm_territories: [], agent_licenses: [], state_protected_classes: [azRow] })
+  db = mem({ brokerages: [{ id: BROKERAGE, state: "AZ", name: "Fictional Realty", logo_url: "https://example.test/logo.png" }], brokerage_settings: [], farm_territories: [], agent_licenses: [], state_protected_classes: [azRow] })
   const mention = await GATE.runComplianceGate({ content: "Fictional Realty: a great source of income property.", brokerageId: BROKERAGE, authorUserId: "u1", contentType: "newsletter" })
   check("R4f at the gate the mention passes, holds nothing, and carries its own rule name", mention.passed && !mention.requiresHumanReview && mention.violations.some((v) => v.rule === "state_class_mention") && !mention.violations.some((v) => v.rule === "state_rules_not_verified" || v.rule === "state_fair_housing"), JSON.stringify(mention))
 

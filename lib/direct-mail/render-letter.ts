@@ -162,6 +162,7 @@ ${noteFontLink}
 <body>
   <div class="page">
     <div class="return">
+      ${brand.visual.logoUrl ? `<img src="${escape(brand.visual.logoUrl)}" alt="${escape(brand.displayName)}" style="max-height:0.6in;max-width:2.5in;display:block;margin-bottom:4pt;" />` : ""}
       <div class="name">${escape(brand.displayName)}</div>
       ${brand.displayName !== brand.brokerageName ? `<div style="font-size:8pt;color:#666;">brokered by ${escape(brand.brokerageName)}</div>` : ""}
       ${ra ? `<div>${escape(ra.line1)}${ra.line2 ? `, ${escape(ra.line2)}` : ""}</div><div>${escape(ra.city)}, ${escape(ra.state)} ${escape(ra.zip)}</div>` : ""}

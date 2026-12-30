@@ -24,6 +24,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { BlogTracker } from "@/app/components/blog-landing/BlogTracker"
 import { BlogShareButtons } from "@/app/components/blog-landing/BlogShareButtons"
 import { tenantPageMetadata } from "@/lib/platform/product-brand"
+import { resolveBrandLogo } from "@/lib/branding/resolve-brand-context"
 
 export const dynamic = "force-dynamic"
 
@@ -137,7 +138,7 @@ export default async function PublicBlogPage({ params, searchParams }: PageProps
   const brand = {
     primary: brokerage?.brand_primary_color ?? "#0F172A",
     name:    brokerage?.name ?? "",
-    logo:    brokerage?.logo_url ?? null,
+    logo:    (await resolveBrandLogo({ brokerageId: p.brokerage_id, agentUserId: p.agent_user_id })) ?? brokerage?.logo_url ?? null,
     locale:  [brokerage?.city, brokerage?.state].filter(Boolean).join(", "),
   }
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? ""
