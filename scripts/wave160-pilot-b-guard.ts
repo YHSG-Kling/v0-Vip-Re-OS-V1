@@ -101,8 +101,8 @@ async function v() {
   }, "u-agent")
   const row = (t: string, id: string) => db.tables[t].find((r) => r.id === id)!
   const notes = (type: string) => (db.tables.notifications ?? []).filter((n) => n.type === type).length
-  let consumed = 0
-  const open = { consume: async () => { consumed++; return { allowed: true, consumptionId: "c1" } } }
+  let consumed = 0, metered = 0
+  const open = { gate: async () => ({ allowed: true, reason: "" }), meter: async () => { metered++ }, consume: async () => { consumed++; return { allowed: true, consumptionId: "c1" } } }
 
   const before = await loop.releaseApprovedPromos(db as any, new Date(), open)
   check("an unapproved script releases nothing and spends nothing", before.released === 0 && row("listing_promo_videos", "pv-one").status === "queued" && consumed === 0 && !(db.tables.agent_action_ledger ?? []).length, before)
@@ -111,14 +111,23 @@ async function v() {
   check("another agent's approval is put back and renders nothing", row("ai_video_projects", "one").approval_status === "pending_review" && row("listing_promo_videos", "pv-one").status === "queued" && consumed === 0)
   check("AI off: an approved script stays queued", row("listing_promo_videos", "pv-off").status === "queued")
   Object.assign(row("ai_video_projects", "one"), { approval_status: "approved", approved_by: "u-agent" })
-  const held = await loop.releaseApprovedPromos(db as any)
-  check("the real envelope with no budget set holds the render and tells the agent", held.released === 0 && row("listing_promo_videos", "pv-one").status === "queued" && notes("video_render_held") === 1, held)
+  // An explicit cap that is used up, and a plan that excludes video, each hold it: said once, one exception item.
+  db.tables.brokerage_settings = [{ brokerage_id: B, settings: { autonomy_budgets: { asset_manager: { max_renders_per_campaign: 1 } } } }]
+  const full = { ...open, consume: async () => ({ allowed: false, reason: "over the envelope" }) }
+  const held = await loop.releaseApprovedPromos(db as any, new Date(), full)
+  await loop.releaseApprovedPromos(db as any, new Date(), full)
+  const items = () => (db.tables.self_heal_events ?? []).filter((e) => e.action === "video_render_held")
+  check("an explicit cap holds the render, says why and who releases it, and files one exception item", held.released === 0 && row("listing_promo_videos", "pv-one").status === "queued" && notes("video_render_held") === 1 && /raise the limit/.test((db.tables.notifications ?? []).find((n) => n.type === "video_render_held")?.body ?? "") && items().length === 1 && items()[0].outcome === "escalated" && metered === 0, { held, items: items() })
+  const excluded = await loop.releaseApprovedPromos(db as any, new Date(), { ...open, gate: async () => ({ allowed: false, reason: "This plan does not include video." }) })
+  check("a plan without video holds it", excluded.released === 0 && metered === 0 && consumed === 0)
+  db.tables.brokerage_settings = []
   const down = { ...db, from: (t: string) => t === "listing_promo_videos" ? ({ select: () => ({ eq: () => ({ order: () => ({ limit: async () => ({ data: null, error: { message: "down" } }) }) }) }) }) : db.from(t) }
   const unread = await loop.releaseApprovedPromos(down as any, new Date(), open)
   check("an unreadable queue releases nothing and says so", unread.released === 0 && unread.errors.length === 1 && consumed === 0, unread)
   const first = await loop.releaseApprovedPromos(db as any, new Date(), open)
   const again = await loop.releaseApprovedPromos(db as any, new Date(), open)
-  check("the agent's approval releases the render once across two ticks", first.released === 1 && again.released === 0 && consumed === 1 && row("listing_promo_videos", "pv-one").status === "remotion_pending" && row("ai_video_projects", "one").video_metadata.script_approval.by === "u-agent", { first, again, consumed })
+  check("with no cap set the approved script renders on the tier, metered once across two ticks", first.released === 1 && again.released === 0 && metered === 1 && consumed === 0 && row("listing_promo_videos", "pv-one").status === "remotion_pending" && row("ai_video_projects", "one").video_metadata.script_approval.by === "u-agent", { first, again, consumed })
+  check("the held item closes when it renders", items().some((e) => e.outcome === "healed"))
   check("the approval is on the action ledger", (db.tables.agent_action_ledger ?? []).some((r) => r.action === "video.promo.script_approved"))
 
   // waiting → remind, escalate once, expire
@@ -183,8 +192,62 @@ async function n() {
   }
 }
 
-const SECTIONS: Record<string, () => Promise<void>> = { n, v, w }
+// ── o. AI off: a switch that cannot be read refuses ──────────────
+async function o() {
+  console.log("\n[o] the AI switch fails closed")
+  const { promoAiHalted } = await import("../lib/video/promo-approval-loop")
+  const refusing = (table: string) => {
+    const db = fakeDb({ platform_settings: [{ ai_enabled: true, emergency_mode: false }], feature_access_overrides: [] }, "u")
+    return { from: (t: string) => { if (t !== table) return db.from(t); const q: any = new Proxy({}, { get: (_o, k) => (k === "then" ? (ok: any) => ok({ data: null, error: { message: "permission denied" } }) : () => q) }); return q } }
+  }
+  check("positive control: a readable switch that is on lets the work run", (await promoAiHalted(fakeDb({ platform_settings: [{ ai_enabled: true }] }, "u") as any, "bk-on")) === false)
+  check("a readable switch that is off halts", (await promoAiHalted(fakeDb({ platform_settings: [{ ai_enabled: false }] }, "u") as any, "bk-off")) === true)
+  check("an unreadable platform switch halts", (await promoAiHalted(refusing("platform_settings") as any, "bk-p")) === true)
+  check("an unreadable tenant switch halts", (await promoAiHalted(refusing("feature_access_overrides") as any, "bk-t")) === true)
+}
+
+// ── m. the video's market figures are the email's ──────────────
+async function m() {
+  console.log("\n[m] one stored market record feeds the email and the video")
+  const planner = await import("../lib/kernel/newsletter/section-planner")
+  const asm = await import("../lib/kernel/newsletter/assemble") as any
+  const issue = async (median: number) => {
+    const day = new Date().toISOString().slice(0, 10)
+    const db = fakeDb({ market_data: [{ id: "md-1", brokerage_id: "bk-1", market_area: "Sampleton", city: "Sampleton", state: "ST", data_date: day, median_sale_price: median, avg_days_on_market: 24, active_listings: 136 }] }, "u")
+    const g = await planner.gatherSectionCandidates(db as any, { brokerageId: "bk-1", agentId: null, localFacts: [], topics: [], audienceCities: ["Sampleton"] })
+    const thesis = planner.chooseIssueThesis({ personas: [], cities: [], goal: null, prior: null, hasVoiceBrief: false, edition: "agent", candidates: g.candidates, held: g.held, now: new Date() } as any)
+    const plan = planner.selectNewsletterSections(g.candidates, { thesis, held: g.held })
+    const sections = planner.stampSectionProvenance([{ section_type: "intro", title: "Hello", content: "Hello." }, { section_type: "market_update", title: "Market", content: "See the figures." }] as any, plan)
+    return { content: JSON.stringify(sections), sections }
+  }
+  const video = asm.videoMarketFigures as undefined | ((c: unknown) => any)
+  for (const median of [512000, 731000]) {
+    const { content, sections } = await issue(median)
+    const v = video?.(content)
+    const html = asm.assembleNewsletterHtml({ context: { campaignId: "c", brokerageId: "bk-1", newsletterId: null, campaignSubject: "S", campaignBodyHtml: "" }, sections, editorial: planner.editorialFromStoredIssue(sections), brand: { tenantId: "bk-1", brandName: "Sample", brokerageName: "Sample" }, storedSections: sections, issueDate: new Date().toISOString().slice(0, 10) }).html as string
+    const shown: string[] = (v?.figures ?? []).map((f: any) => f.value)
+    check(`median ${median}: every video figure is the string the email prints, for the same area`, shown.includes(`$${median.toLocaleString("en-US")}`) && shown.length === 3 && shown.every((x) => html.includes(`>${x}<`) || html.includes(`<strong>${x}</strong>`)) && v.area === "Sampleton" && html.includes("Sampleton"), { shown, area: v?.area })
+  }
+  check("an issue that measured nothing gives the video no figures", video?.(JSON.stringify([{ section_type: "intro", content: "x" }])) === null)
+  let refused = false
+  try { video?.(JSON.stringify([{ section_type: "intro", content: "x", editorial: { format: "editorial_record_v1", module: "lead_feature", issue: { format: "broken" } } }])) } catch { refused = true }
+  const { sections } = await issue(512000)
+  const stamp = (sections as any[]).find((x) => x.editorial)?.editorial?.format
+  try { video?.(JSON.stringify([{ section_type: "intro", content: "x", editorial: { format: stamp, module: "lead_feature", issue: { format: "broken" } } }])) } catch { refused = true }
+  check("an issue whose market record cannot be read refuses the video", refused)
+  const route = stripComments(readFileSync(join(ROOT, "app/api/internal/remotion/render-newsletter-video/route.ts"), "utf8"))
+  check("source: the render route feeds the composition from that record and stops on a refused read", /videoMarketFigures\(camp\.content\)/.test(route) && /if \(campaignError\) throw/.test(route) && /figures: marketFigures/.test(route))
+  const comp = stripComments(readFileSync(join(ROOT, "remotion/NewsletterDigestVideo.tsx"), "utf8"))
+  check("source: the composition prints the producer's string, never a counted or typed number", /value=\{b\.value\}/.test(comp) && /\{lead\.value\}/.test(comp) && !/shortValue|medianPrice/.test(comp))
+}
+
+const SECTIONS: Record<string, () => Promise<void>> = { m, n, o, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["v", "lib/video/promo-approval-loop.ts", "if (!(policy.asset_manager.max_renders_per_campaign > 0)) return { consumptionId: null }", "if (!(policy.asset_manager.max_renders_per_campaign > 0)) return false"],
+  ["o", "lib/video/promo-approval-loop.ts", "loadPlatformHalt(svc, { strict: true })", "loadPlatformHalt(svc)"],
+  ["o", "lib/video/promo-approval-loop.ts", "loadTenantAutonomyHalt(brokerageId, svc, { strict: true })", "loadTenantAutonomyHalt(brokerageId, svc)"],
+  ["m", "lib/kernel/newsletter/assemble.ts", "label: f.label, value: f.value,", "label: f.label, value: String(f.raw),"],
+  ["m", "app/api/internal/remotion/render-newsletter-video/route.ts", "videoMarketFigures(camp.content)", "null"],
   ["n", "lib/video/caption-plan.ts", "while (at > 0 && NUMBER_WORD.test(bare(words[at - 1].text))) at--", ""],
   ["n", "lib/video/duration-model.ts", 'NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 60,', 'NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 90,'],
   ["v", "lib/video/promo-approval-loop.ts", 'if (project.approval_status !== "approved") continue', ""],

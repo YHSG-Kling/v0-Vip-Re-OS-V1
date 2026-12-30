@@ -2,9 +2,10 @@
  * lib/video/promo-approval-loop.ts — THE LISTING-PROMO LOOP'S MISSING STAGES (wave 160, pilot B). Not a second rail: the
  * ledger is listing_promo_videos, the piece is its ai_video_projects row, the approval is the existing approvals queue
  * (approval_status), the tick is the existing listing-promo-render and approval-push crons, spend is consumeAutonomyEnvelope
- * ('asset_renders'), notices are notifications, evidence is withActionLedger.
+ * ('asset_renders', only where the tenant set a cap), a render is paid for on the tier's video meter (video-metering.ts),
+ * notices are notifications, a hold is an exception-centre item, evidence is withActionLedger.
  *
- *   script proposed (queued) → a person approves → envelope → render (remotion_pending) → finished video and drafts reviewed
+ *   script proposed (queued) → a person approves → tier and cap → render (remotion_pending) → finished video and drafts reviewed
  *   → measured → underperforms → next piece proposed → approved → commissioned.
  * Waiting: the agent is told once, the brokerage once at 24 h, and at 72 h the piece closes and the agent is told.
  */
@@ -21,7 +22,7 @@ export async function promoAiHalted(svc: Svc, brokerageId: string): Promise<bool
   try {
     const { loadPlatformHalt } = await import("@/lib/platform/platform-controls")
     const { loadTenantAutonomyHalt } = await import("@/lib/managers/autonomy-gate")
-    return (await loadPlatformHalt(svc)).halted || (await loadTenantAutonomyHalt(brokerageId, svc)).halted
+    return (await loadPlatformHalt(svc, { strict: true })).halted || (await loadTenantAutonomyHalt(brokerageId, svc, { strict: true })).halted
   } catch { return true }
 }
 
@@ -68,27 +69,62 @@ async function stagedProjectOf(svc: Svc, ledgerId: string): Promise<{ project: R
   return error ? { project: null, error: error.message } : { project: (data?.[0] as Row) ?? null }
 }
 
-/** Seat, AI switch and envelope, in that order. Returns the consumption id when the spend may happen. */
-async function clearToSpend(svc: Svc, project: Row, now: Date, errors: string[], deps: LoopDeps): Promise<string | null> {
+const HELD_FLOW = "video_render_held"
+
+/** An approved piece that cannot render says why, names who can release it, and is one open item in the exception centre. */
+async function holdRender(svc: Svc, project: Row, reason: string, releaser: string, errors: string[]): Promise<null> {
+  const subject = `ai_video_project:${project.id}`
+  const prior = await svc.from("self_heal_events").select("id").eq("brokerage_id", project.brokerage_id).eq("subject", subject).eq("action", HELD_FLOW).eq("outcome", "escalated").limit(1)
+  if (prior.error) errors.push(`exception items could not be read: ${prior.error.message}`)
+  else if (!prior.data?.length) {
+    const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+    await recordSelfHeal(svc, { brokerageId: project.brokerage_id, domain: "data_flow", subject, action: HELD_FLOW, outcome: "escalated", detail: { flow: HELD_FLOW, reason: `${reason} ${releaser}` } })
+  }
+  const agent = await userOfAgent(svc, project.agent_id)
+  if (agent) await tell(svc, { brokerageId: project.brokerage_id, userId: agent, type: "video_render_held", entityId: project.id, title: "Approved, not rendered yet", body: `${reason} ${releaser}` }, errors)
+  return null
+}
+
+/** A held item that has now rendered is closed (append-only: a later 'healed' row). */
+async function closeHold(svc: Svc, project: Row): Promise<void> {
+  const subject = `ai_video_project:${project.id}`
+  const prior = await svc.from("self_heal_events").select("id").eq("brokerage_id", project.brokerage_id).eq("subject", subject).eq("action", HELD_FLOW).eq("outcome", "escalated").limit(1)
+  if (!prior.data?.length) return
+  const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+  await recordSelfHeal(svc, { brokerageId: project.brokerage_id, domain: "data_flow", subject, action: HELD_FLOW, outcome: "healed", detail: { flow: HELD_FLOW } })
+}
+
+/**
+ * Seat and AI switch; then, for a render, the tier and any cap the tenant SET. No cap set = no cap: an approved script
+ * renders on the tier (overage is billed, never refused). `render:false` is a proposal the Director meters itself.
+ * Returns the envelope consumption (null when no cap applies), or false when nothing may happen.
+ */
+async function clearToSpend(svc: Svc, project: Row, now: Date, errors: string[], deps: LoopDeps): Promise<{ consumptionId: string | null } | false> {
   if (!(await approverAllowed(svc, project))) {
     await svc.from("ai_video_projects").update({ approval_status: "pending_review", approved_by: null, approved_at: null }).eq("id", project.id).eq("brokerage_id", project.brokerage_id)
     await notePromoStep(svc, { brokerageId: project.brokerage_id, stage: "approval_refused_wrong_seat", subjectId: project.id, detail: { approved_by: project.approved_by } })
-    return null
+    return false
   }
-  if (await promoAiHalted(svc, project.brokerage_id)) return null
-  const { consumeAutonomyEnvelope } = await import("@/lib/kernel/autonomy-budgets")
-  const v = await (deps.consume ?? consumeAutonomyEnvelope)(svc, {
+  if (await promoAiHalted(svc, project.brokerage_id)) return false
+  const { gateVideoCreation } = await import("@/lib/video/video-metering")
+  const tier = await (deps.gate ?? gateVideoCreation)({ brokerageId: project.brokerage_id, plannedSeconds: null })
+  if (!tier.allowed) return (await holdRender(svc, project, tier.reason, "A broker or owner can release it by changing the plan.", errors)) ?? false
+  const budgets = await import("@/lib/kernel/autonomy-budgets")
+  const policy = await budgets.loadAutonomyBudgets(svc, project.brokerage_id)
+  if (!policy.readable) return (await holdRender(svc, project, "The render limit could not be read, so nothing was spent.", "It is tried again on the next run; a broker or owner is told if it stays.", errors)) ?? false
+  if (!(policy.asset_manager.max_renders_per_campaign > 0)) return { consumptionId: null }
+  const v = await (deps.consume ?? budgets.consumeAutonomyEnvelope)(svc, {
     brokerageId: project.brokerage_id, envelope: "asset_renders", amount: 1, scopeKey: project.listing_id ?? project.id,
     subject: { type: "ai_video_project", id: project.id }, reasonCode: "CAMPAIGN_STEP", reasonDetail: "approved video render",
     idempotencyKey: `video.promo.render:${project.id}:${now.toISOString().slice(0, 10)}`, now,
   } as any)
-  if (v.allowed) return v.consumptionId
-  const agent = await userOfAgent(svc, project.agent_id)
-  if (agent) await tell(svc, { brokerageId: project.brokerage_id, userId: agent, type: "video_render_held", entityId: project.id, title: "Approved, not rendered yet", body: `The render budget refused: ${v.reason}` }, errors)
-  return null
+  if (v.allowed) return { consumptionId: v.consumptionId }
+  return (await holdRender(svc, project, `This brokerage's render limit for the campaign is reached (${v.reason}).`, "A broker or owner can raise the limit in the autonomy budgets.", errors)) ?? false
 }
 
 export interface LoopDeps {
+  gate?: (input: { brokerageId: string; plannedSeconds: number | null }) => Promise<{ allowed: boolean; reason: string }>
+  meter?: (input: any) => Promise<void>
   consume?: (svc: Svc, input: any) => Promise<any>
   commission?: (situation: any, opts: any, svc: Svc) => Promise<{ ok: boolean; reason?: string; projectId?: string; videoProjectId?: string }>
 }
@@ -109,18 +145,25 @@ export async function releaseApprovedPromos(svc: Svc, now: Date = new Date(), de
       continue
     }
     if (project.approval_status !== "approved") continue
-    const consumption = await clearToSpend(svc, project, now, errors, deps)
-    if (!consumption) continue
+    const cleared = await clearToSpend(svc, project, now, errors, deps)
+    if (!cleared) continue
+    const consumption = cleared.consumptionId
     const approval = { by: project.approved_by, at: project.approved_at ?? now.toISOString(), consumption_id: consumption }
     const stamped = await svc.from("ai_video_projects").update({ video_metadata: { ...(project.video_metadata ?? {}), script_approval: approval } }).eq("id", project.id).eq("brokerage_id", row.brokerage_id).select("id")
     const claim = stamped.error ? stamped : await svc.from("listing_promo_videos").update({ status: "remotion_pending", error_message: null }).eq("id", row.id).eq("status", "queued").select("id")
     if (claim.error || !claim.data?.length) {
-      const { releaseAutonomyEnvelope } = await import("@/lib/kernel/autonomy-budgets")
-      await releaseAutonomyEnvelope(svc, { brokerageId: row.brokerage_id, consumptionId: consumption, reason: "the render was not queued" })
+      if (consumption) {
+        const { releaseAutonomyEnvelope } = await import("@/lib/kernel/autonomy-budgets")
+        await releaseAutonomyEnvelope(svc, { brokerageId: row.brokerage_id, consumptionId: consumption, reason: "the render was not queued" })
+      }
       errors.push(`release of ${row.id} not recorded: ${claim.error?.message ?? "no row"}`)
       continue
     }
     released++
+    // Paid once, by the one claim that queued it: one creation on the tier's video meter.
+    const { meterVideoCreation } = await import("@/lib/video/video-metering")
+    await (deps.meter ?? meterVideoCreation)({ brokerageId: row.brokerage_id, agentId: project.agent_id, userId: project.approved_by, plannedSeconds: null, feature: "listing_promo", projectId: project.id, autonomous: false })
+    await closeHold(svc, project)
     await notePromoStep(svc, { brokerageId: row.brokerage_id, stage: "script_approved", subjectId: project.id, userId: project.approved_by, detail: approval })
   }
 
