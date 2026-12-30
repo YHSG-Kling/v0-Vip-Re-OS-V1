@@ -1,0 +1,101 @@
+      .eq("brokerage_id", brokerageId)
+      .ilike("email", email)
+      .limit(1)
+      .maybeSingle()
+    if (contactLookupError) result.errors.push(`contact lookup for ${email} failed: ${contactLookupError.message}`)
+
+    // Per-recipient idempotency for the OUTBOUND leg. The staff and client legs
+    // dedupe on their own rows; email has none, so each successful send is
+    // recorded on the deal's activity trail and re-checked here. Without this, a
+    // retry that crashed between the send and the marker would email the
+    // cooperating agent twice. FAIL CLOSED — a refused read skips the send
+    // rather than risk a duplicate.
+    const { data: alreadyEmailed, error: emailDupeError } = await supabase
+      .from("activities")
+      .select("id")
+      .eq("brokerage_id", brokerageId)
+      .eq("transaction_id", transactionId)
+      .eq("activity_type", PARTIES_EMAILED_ACTIVITY_TYPE)
+      .ilike("notes", `%${email}%`)
+      .limit(1)
+      .maybeSingle()
+    if (emailDupeError) {
+      result.errors.push(`outbound dedupe check for ${email} failed (${emailDupeError.message}) — send skipped`)
+      continue
+    }
+    if (alreadyEmailed) continue
+
+    try {
+      const { dispatchEmail } = await import("@/lib/providers/dispatch")
+      const sendResult = await dispatchEmail({
+        brokerageId,
+        contactId:      ((contactRow as any)?.id as string | undefined) ?? undefined,
+        to:             party.email!,
+        subject,
+        html:           toHtml(counterpartyBody),
+        text:           counterpartyBody,
+        channelPurpose: "transactional",
+        systemSource:   "transaction_parties_notice",
+        metadata:       { transaction_id: transactionId, participant_role: party.role },
+        // ACTION LEDGER (wave 98, lane 98B): one terms notice per (transaction, role, address) —
+        // the activities marker above dedupes only after its own write lands; this is the key.
+        ledger: {
+          reasonCode: "TRANSACTION_MILESTONE",
+          reasonDetail: `contract terms to the ${party.role}`,
+          subject: { type: "transaction", id: transactionId },
+          cycle: `parties_notice:${party.role}:${email}`,
+        },
+      })
+      if (sendResult?.success) {
+        result.emailed.push({ role: party.role, email: party.email! })
+        // Record the send so a retry cannot repeat it. 'sent' only ever means
+        // the gate accepted it — a blocked/suppressed send lands in errors above.
+        const { error: sendLogError } = await supabase.from("activities").insert({
+          brokerage_id:   brokerageId,
+          transaction_id: transactionId,
+          agent_id:       t.agent_id ?? null,
+          entity_type:    "transaction",
+          entity_id:      transactionId,
+          activity_type:  PARTIES_EMAILED_ACTIVITY_TYPE,
+          title:          `Contract terms sent to the ${party.role}`,
+          description:    `Terms, dates, contingencies and the professional roster sent to ${party.name}.`,
+          notes:          JSON.stringify({ role: party.role, email }),
+          status:         "completed",
+          completed_at:   new Date().toISOString(),
+          channel:        "email",
+          created_at:     new Date().toISOString(),
+        })
+        if (sendLogError) {
+          result.errors.push(`outbound audit row for ${email} failed: ${sendLogError.message} — a retry may email twice`)
+        }
+      } else {
+        result.errors.push(`email to ${party.role} <${email}> not sent: ${sendResult?.error ?? "unknown"}`)
+      }
+    } catch (err: any) {
+      result.errors.push(`email to ${party.role} <${email}> threw: ${err?.message ?? err}`)
+    }
+  }
+
+  // ── 9. Verdict. Zero recipients is NOT success.
+  result.sent =
+    result.staff_user_ids.length > 0 ||
+55:export type NotificationPriority = "low" | "medium" | "high" | "critical"
+57:export interface NotifyEsignSignedInput {
+66:export interface ComplianceFlag {
+86:export interface NotifyComplianceFlagInput {
+120:export async function notifyEsignSigned(
+157:export interface NotifyEsignPacketHopInput {
+183:export async function notifyEsignPacketHop(
+273:export async function notifyComplianceFlag(
+432:export interface NotifyTransactionPartiesInput {
+437:export interface NotifyTransactionPartiesResult {
+454:export async function notifyTransactionParties(
+lib/ads/launch-assembler.ts:101:    .select("headline, primary_text, description, call_to_action, media_asset_url, destination_url, source_marketing_asset_id")
+lib/ads/launch-assembler.ts:105:  const creative = cr as { headline: string | null; primary_text: string | null; description: string | null; call_to_action: string | null; media_asset_url: string | null; destination_url: string | null; source_marketing_asset_id?: string | null }
+lib/ads/launch-assembler.ts:307:      destinationUrl: taggedDestination(creative.destination_url, { ...campaign, id: campaignId }),
+lib/ads/ad-destination.ts:5: * `ad_creative_variations.destination_url`.
+lib/ads/ad-destination.ts:7: * WHAT WAS BROKEN. `destination_url` was READ by the launch assembler
+lib/ads/ad-destination.ts:14: * `leads`, and `buildGoogleAdStructure` puts it in `final_urls`. So an entire
+lib/ads/ad-destination.ts:39: * unset base URL into a live ad's final_urls; the same rule
+lib/ads/ad-destination.ts:86:    .eq("listing_id", listingId)
+lib/ads/ad-destination.ts:126:    // A tenant may have typed "acme-realty.com" with no scheme; a final_url

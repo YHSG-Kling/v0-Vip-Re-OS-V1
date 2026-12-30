@@ -1,0 +1,146 @@
+  check("re-publishing a published episode never nulls published_at", svc.tables.podcast_episodes[0].published_at === "2026-11-01T00:00:00Z", svc.tables.podcast_episodes[0])
+}
+
+// ── owner levels (ruling 2026-12-29): whose account pays decides who releases ──
+const PEOPLE: Row[] = [
+  { id: "lead1", brokerage_id: "brk1", user_type: "team_lead", platform_role: null },
+  { id: "lead2", brokerage_id: "brk1", user_type: "team_lead", platform_role: null },
+  { id: "ag2", brokerage_id: "brk1", user_type: "agent", platform_role: null },
+  { id: "comp", brokerage_id: "brk1", user_type: "compliance_officer", platform_role: null },
+  { id: "badm", brokerage_id: "brk1", user_type: "broker_admin", platform_role: null },
+]
+function levelWorld(owner: { type: string | null; id: string | null } | null, over: Row = {}) {
+  // a team-account campaign is a team campaign (ad_campaigns.team_id decides which account the cascade reaches)
+  const svc = adWorld("facebook", { agent_user_id: "ag-seat", ...(owner?.type === "team" ? { team_id: owner.id } : {}), ...over })
+  svc.tables.users.push(...PEOPLE.map((p) => ({ ...p })))
+  svc.tables.teams = [{ id: "t1", brokerage_id: "brk1", team_lead_id: "lead1" }, { id: "t2", brokerage_id: "brk1", team_lead_id: "lead2" }]
+  svc.tables.platform_credentials = owner ? [{ id: "cred-1", access_token: "tok", config: {}, test_status: "pass", brokerage_id: "brk1", platform: "facebook", is_active: true, owner_type: owner.type, owner_id: owner.id, agent_user_id: owner.type === "agent" ? owner.id : null, account_id: "act-1" }] : []
+  // FIXTURE MOVED (OI-W160-3): in a brokerage tenant an agent's own account pays only when the agent chose it, so these say so.
+  if (owner?.type === "agent") svc.tables.ad_campaigns[0].targeting_config.pay_from_own = owner.id
+  // FIXTURE MOVED (OI-W160-3, review r5 N4): in a brokerage tenant a team's own account pays only when the team chose it.
+  if (owner?.type === "team") svc.tables.ad_campaigns[0].targeting_config.pay_from_team = owner.id
+  return svc
+}
+const as = (userId: string) => { G.__F5.session = { ...session, userId, userType: [...seats().users, ...PEOPLE].find((p) => p.id === userId)!.user_type } }
+const BRK = { type: "brokerage", id: "brk1" }, TEAM = { type: "team", id: "t1" }, OWN = { type: "agent", id: "ag-seat" }
+
+async function u() {
+  console.log("\n[u] brokerage, team and agent level: one door, one level-aware check")
+  const C = await load("lib/ads/ad-creator.ts")
+  const attempt = async (who: string, owner: any, over: Row = {}) => { const svc = levelWorld(owner, over); as(who); const r: any = await quiet(door); return { svc, r } }
+  const launched = (x: { svc: MemClient; r: any }, who: string) => x.r.success && !x.r.waitingForApproval && camp(x.svc).status === "launching" && camp(x.svc).targeting_config.launch_approved_by === who
+  const filed = (x: { svc: MemClient; r: any }, waits: string) => x.r.success && x.r.waitingForApproval === waits && camp(x.svc).status === "approved" && x.svc.tables.ad_manager_actions.length === 1 && x.svc.tables.ad_manager_actions[0].status === "proposed"
+  const refused = (x: { svc: MemClient; r: any }, why: RegExp) => !x.r.success && why.test(x.r.error ?? "") && camp(x.svc).status === "approved" && x.svc.tables.ad_manager_actions.length === 0
+
+  for (const [who, owner, waits] of [["ag-seat", BRK, "your broker"], ["lead1", BRK, "your broker"], ["comp", BRK, "your broker"], ["ag-seat", TEAM, "your team lead"], ["lead2", TEAM, "your team lead"], /* RULE MOVED (OI-W160-1): the broker no longer releases a team account */ ["u1", TEAM, "your team lead"]] as const) {
+    const x = await attempt(who, owner)
+    check(`${who} on a ${owner.type} account files a request for ${waits}, spends nothing`, filed(x, waits) && calls().length === 0, { r: x.r, a: x.svc.tables.ad_manager_actions })
+  }
+  for (const [who, owner] of [["u1", BRK], ["lead1", TEAM], ["ag-seat", OWN]] as const) {
+    const x = await attempt(who, owner)
+    G.__F5.calls = []; await runPublisher(x.svc)
+    check(`positive: ${who} launches on the ${owner.type} account and it is switched on`, x.r.success && camp(x.svc).status === "live" && camp(x.svc).targeting_config.launch_approved_by === who, { r: x.r, row: camp(x.svc) })
+  }
+  // RULE MOVED BY THE OWNER (OI-W160-1): authority follows the money. The broker and the team lead used to launch on an
+  // agent's own account; they are refused now. The control is the agent releasing their own (the "ag-seat on the agent
+  // account" positive above).
+  for (const who of ["u1", "lead1", "comp"]) check(`RULE MOVED (OI-W160-1): ${who} cannot release spend on an agent's own account`, refused(await attempt(who, OWN), /only that agent can release/))
+  // THE MATRIX (OI-W160-1): three payers, four seats; in each row exactly the money's owner releases, and is the control.
+  const M = await load("lib/ads/ad-manager.ts")
+  const may = async (who: string, svc: MemClient) => (await quiet<any>(() => M.adSpendAuthority(svc, "brk1", who, camp(svc)))).mayRelease
+  for (const [paid, owner, releaser] of [["agent", OWN, "ag-seat"], ["team", TEAM, "lead1"], ["brokerage", BRK, "u1"]] as const) {
+    for (const who of ["ag-seat", "lead1", "lead2", "u1"]) check(`matrix ${paid}-paid: ${who} ${who === releaser ? "releases (control)" : "is refused"}`, (await may(who, levelWorld(owner))) === (who === releaser), await may(who, levelWorld(owner)))
+  }
+  const inTeamTenant = levelWorld(TEAM); inTeamTenant.tables.brokerages[0].plan_tier = "team"
+  check("a team tenant's team account: its lead releases and the broker does not", (await may("lead1", inTeamTenant)) && !(await may("u1", inTeamTenant)))
+  const leaderless = levelWorld(TEAM); leaderless.tables.teams[0].team_lead_id = null
+  check("a team account with no lead on record is released by nobody", !(await may("u1", leaderless)) && !(await may("lead1", leaderless)))
+  check("an unknown owner level is treated as brokerage", filed(await attempt("lead1", { type: null, id: null }), "your broker"))
+  check("no readable account is treated as brokerage", filed(await attempt("ag-seat", null), "your broker") && launched(await attempt("u1", null), "u1"))
+  check("adverse: another agent on an agent's campaign and own account is refused, not queued", refused(await attempt("ag2", OWN), /another agent's own ad account/))
+  const theirs = await attempt("ag-seat", OWN, { agent_user_id: "ag2" })
+  check("adverse: an agent's own account never takes another agent's campaign (the brokerage's money, so a request)", filed(theirs, "your broker") && !theirs.svc.tables.ad_campaigns[0].targeting_config.launch_account, theirs.r)
+  // (this harness stubs the door's precheck and the publisher's loader, so both real readers are asked directly)
+  const theirsOnly = levelWorld(OWN, { agent_user_id: "ag2" })
+  const loader = await quiet<any>(async () => (await load("lib/ads/connectors/registry.ts")).loadConnectorCredential("brk1", "facebook", theirsOnly, { agentUserId: "ag2" }))
+  const real = await quiet<any>(async () => (await load("lib/ads/connection-status.ts")).getAdConnections("brk1", theirsOnly, { agentUserId: "ag2" }))
+  check("adverse: nor can the broker spend an agent's account on someone else's campaign: it reads as not connected and no account loads", loader === null && real[0].connected === false, { loader, real })
+  check("adverse: an AI seat is refused on every level", refused(await attempt("isa-ai", BRK), /AI seat/) && refused(await attempt("isa-ai", TEAM), /AI seat/) && refused(await attempt("isa-ai", OWN, { agent_user_id: "isa-ai" }), /AI seat/))
+  check("adverse: another brokerage's person is refused", !(await attempt("elsewhere", BRK)).r.success)
+
+  // the payer's id types (LV-LEADS): agent = users.id, never agents.id (disjoint, CLAUDE.md §3); team = teams.id; active, own tenant
+  const AGENTS_ID = "11111111-aaaa-4aaa-8aaa-000000000001"
+  const payerCase = async (who: string, owner: any, over: Row, seed: (svc: MemClient) => void) => { const svc = levelWorld(owner, over); svc.tables.agents = [{ id: AGENTS_ID, user_id: "ag-seat", brokerage_id: "brk1", is_active: true }]; seed(svc); as(who); return { svc, r: await quiet<any>(door) } }
+  const unpaid = (x: { svc: MemClient; r: any }) => !x.r.success && !camp(x.svc).targeting_config.payer && camp(x.svc).status === "approved"
+  const byAgentsId = await payerCase("u1", { type: "agent", id: AGENTS_ID }, { agent_user_id: AGENTS_ID }, () => {})
+  check("payer: an account recorded under an agents.id is never written as the payer", unpaid(byAgentsId) && /not an active member/.test(byAgentsId.r.error ?? ""), byAgentsId.r)
+  // RULE MOVED BY THE OWNER (OI-W160-1): these payer cases are released by the account's owner, no longer by the broker.
+  const byUserId = await payerCase("ag-seat", OWN, {}, () => {})
+  check("payer positive control: the same agent by users.id is written", byUserId.r.success && camp(byUserId.svc).targeting_config.payer?.owner_id === "ag-seat", byUserId.r)
+  const inactive = await payerCase("u1", OWN, {}, (svc) => { svc.tables.agents[0].is_active = false })
+  check("payer: an inactive agent is not written", unpaid(inactive), inactive.r)
+  const goneTeam = await payerCase("u1", TEAM, {}, (svc) => { svc.tables.teams[0].deleted_at = "2026-12-01" })
+  check("payer: a deleted team is not written", unpaid(goneTeam), goneTeam.r)
+  const foreignTeam = await payerCase("u1", TEAM, {}, (svc) => { svc.tables.teams[0].brokerage_id = "brk2" })
+  check("payer: another brokerage's team is not written", unpaid(foreignTeam), foreignTeam.r)
+
+16: * Negative controls: each defect is re-introduced by a source mutation (restored in `finally`) and the item's section must go red.
+33:const ONLY = process.env.W160F5_ONLY ?? ""
+94:async function quiet<T>(fn: () => Promise<T>): Promise<T> {
+160:  if (c.body?.mutateOperations?.[0]?.campaignOperation?.update) { const to = c.body.mutateOperations[0].campaignOperation.update.status; if (!(google.pauseIgnored && to === "PAUSED")) google.status = to; return { ok: true, status: 200, data: {} } }
+164:  return { ok: true, status: 200, data: { mutateOperationResponses: (c.body.mutateOperations ?? []).map((o: any, i: number) => ({ [kinds[Object.keys(o)[0]]]: { resourceName: `customers/1234567890/x/${200 + i}` } })) } }
+181:async function a() {
+219:async function b() {
+226:  const mutates = () => calls().filter((c) => c.path.endsWith("googleAds:mutate"))
+244:  const ops: Row[] = mutates()[0]?.body?.mutateOperations ?? []
+245:  check("positive: one atomic mutate carries the location criterion and the keyword", ok.ok && mutates().length === 1 && ops.some((o) => o.campaignCriterionOperation?.create?.location?.geoTargetConstant === "geoTargetConstants/1015") && ops.some((o) => o.adGroupCriterionOperation?.create?.keyword?.text === "homes for sale destin"), { ok, ops })
+248:  check("adverse: an ambiguous location → refused, nothing created", !amb.ok && mutates().length === 0, amb)
+259:async function c() {
+284:const tk = { options: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"], status: "PUBLISH_COMPLETE", postId: "7412345678901234567" }
+302:async function d() {
+311:async function e() {
+322:async function f() {
+325:  Object.assign(tk, { options: ["PUBLIC_TO_EVERYONE", "SELF_ONLY"], status: "PUBLISH_COMPLETE" })
+330:  check("positive: creator_info is asked first; the audience is one it offered; creator's comment switch honoured", okRun.success && calls()[0]?.path.includes("creator_info") && init()?.body?.post_info?.privacy_level === "SELF_ONLY" && init()?.body?.post_info?.disable_comment === true, { okRun, init: init()?.body })
+331:  tk.options = ["SELF_ONLY"]
+374:async function g() {
+389:async function h() {
+434:async function i() {
+468:async function j() {
+502:  const on = calls().flatMap((c) => c.body?.mutateOperations ?? []).filter((o: any) => Object.values<any>(o)[0]?.update?.status === "ENABLED")
+503:  check("Google: campaign, ad group and ad ENABLED in one mutate → 'live' on the readback", on.length === 3 && row(svc).status === "live", { on, why: row(svc).targeting_config.last_publish_error, status: row(svc).status })
+507:async function k() {
+534:async function l() {
+573:const googleOn = () => calls().flatMap((c) => c.body?.mutateOperations ?? []).filter((o: any) => Object.values<any>(o)[0]?.update?.status === "ENABLED")
+575:async function m() {
+594:async function n() {
+605:async function o() {
+616:  const platformPauses = () => calls().filter((c) => (c.via === "graphPost" && c.body?.status === "PAUSED") || c.body?.mutateOperations?.[0]?.campaignOperation?.update?.status === "PAUSED")
+656:async function p() {
+681:async function q() {
+711:async function r() {
+724:async function s_() {
+734:async function t() {
+771:async function u() {
+779:  for (const [who, owner, waits] of [["ag-seat", BRK, "your broker"], ["lead1", BRK, "your broker"], ["comp", BRK, "your broker"], ["ag-seat", TEAM, "your team lead"], ["lead2", TEAM, "your team lead"], /* RULE MOVED (OI-W160-1): the broker no longer releases a team account */ ["u1", TEAM, "your team lead"]] as const) {
+783:  for (const [who, owner] of [["u1", BRK], ["lead1", TEAM], ["ag-seat", OWN]] as const) {
+795:  for (const [paid, owner, releaser] of [["agent", OWN, "ag-seat"], ["team", TEAM, "lead1"], ["brokerage", BRK, "u1"]] as const) {
+832:  for (const [tier, owner, who, want] of [["solo_agent", OWN, "ag-seat", "brokerage:brk1"], /* FIXTURE MOVED (OI-W160-1): its own lead releases */ ["team", TEAM, "lead1", "brokerage:brk1"], ["team", { type: "agent", id: "lead1" }, "lead1", "brokerage:brk1"], ["brokerage", TEAM, "lead1", "team:t1"], ["brokerage", OWN, "ag-seat", "agent:ag-seat"]] as const) {
+859:  for (const [who, owner, may] of [["comp", OWN, true], ["badm", OWN, true], ["u1", OWN, true], ["ag-seat", BRK, true], ["lead1", TEAM, true], ["lead2", TEAM, false], ["lead1", BRK, false], ["ag2", BRK, false]] as const) {
+868:async function v() {
+957:async function w() {
+1078:const SECTIONS: Record<string, () => Promise<void>> = { a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s: s_, t, u, v, w }
+1145:async function main() {
+1147:  for (const [key, run] of Object.entries(SECTIONS)) {
+1148:    if (ONLY && ONLY !== key) continue
+1151:  if (!ONLY && !AT_BASE) {
+1153:    for (const [section, label, file, from, to] of CONTROLS) {
+1156:      if (!original.includes(from)) { check(`control ${section} (${label}) applies`, false, `mutation target not found in ${file}`); continue }
+1159:        const child = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url)], { env: { ...process.env, W160F5_ONLY: section }, encoding: "utf8" })
+450:    "test:wave160-f3": "tsx scripts/wave160-f3-guard.ts",
+1276:    "test:wave160-f2": "tsx --conditions=react-server scripts/wave160-f2-guard.ts",
+1463:    "test:wave160-b0": "tsx scripts/wave160-b0-guard.ts",
+1464:    "test:wave160-f4": "tsx scripts/wave160-f4-guard.ts",
+1465:    "test:wave160-f5": "tsx scripts/wave160-f5-guard.ts",
+1466:    "test:wave160-kw": "tsx scripts/wave160-kw-guard.ts",
+1512:    "test:wave160-f1": "tsx scripts/wave160-f1-guard.ts"
