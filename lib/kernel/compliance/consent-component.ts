@@ -914,7 +914,8 @@ function parseSiteChoices(raw: string | null | undefined): StoredSiteChoices | n
   if ((p.length !== 6 && p.length !== 7) || p[0] !== 'v1' || !/^[a-z0-9.-]{1,80}$/.test(p[1])) return null
   if (!/^a[01]$/.test(p[2]) || !/^m[01]$/.test(p[3]) || !/^g[01]$/.test(p[4]) || !/^\d{9,11}$/.test(p[5])) return null
   if (p.length === 7 && !/^f[01]$/.test(p[6])) return null
-  return { ackVersion: p[1], functional: p[6] !== 'f0', analytics: p[2] === 'a1', marketing: p[3] === 'm1', gpcSeen: p[4] === 'g1', chosenAtMs: Number(p[5]) * 1000 }
+  // A choice stored before Functional had its own switch carries no f flag. Necessary-only then (a0, m0) stays off (r8).
+  return { ackVersion: p[1], functional: p[6] ? p[6] !== 'f0' : p[2] === 'a1' || p[3] === 'm1', analytics: p[2] === 'a1', marketing: p[3] === 'm1', gpcSeen: p[4] === 'g1', chosenAtMs: Number(p[5]) * 1000 }
 }
 
 /** PURE — this cookie's value out of a `Cookie` header / `document.cookie` string (null when absent). */
