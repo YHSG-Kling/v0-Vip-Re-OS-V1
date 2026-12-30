@@ -863,3 +863,27 @@ export async function moveListingUnderContract(
     return notMoved("refused", err instanceof Error ? err.message : String(err))
   }
 }
+
+/**
+ * A SECOND EXECUTED OFFER ON A LISTING WITH A STANDING DEAL: it takes its place in line (position 2 onward) and creates nothing.
+ * The position is kept on `offers.metadata.backup`. COUNTED: an update matching no row is a failure.
+ */
+export async function recordBackupPosition(
+  db: ReturnType<typeof createServiceClient>,
+  input: { brokerageId: string; offerId: string; listingId: string },
+): Promise<{ ok: true; position: number } | { ok: false; reason: string }> {
+  const { data, error } = await db.from("offers").select("id, metadata").eq("brokerage_id", input.brokerageId).eq("listing_id", input.listingId)
+  if (error) return { ok: false, reason: error.message }
+  type Meta = { backup?: { position?: number } } & Record<string, unknown>
+  const rows = (data ?? []) as Array<{ id: string; metadata: Meta | null }>
+  const mine = rows.find((o) => o.id === input.offerId)
+  if (!mine) return { ok: false, reason: "the offer is not on this listing" }
+  const held = Number(mine.metadata?.backup?.position ?? 0)
+  if (held > 1) return { ok: true, position: held }
+  const position = Math.max(1, ...rows.map((o) => Number(o.metadata?.backup?.position ?? 0))) + 1
+  const { data: saved, error: saveError } = await db.from("offers")
+    .update({ metadata: { ...(mine.metadata ?? {}), backup: { position, recorded_at: new Date().toISOString() } } })
+    .eq("id", input.offerId).eq("brokerage_id", input.brokerageId).select("id")
+  if (saveError || (saved ?? []).length === 0) return { ok: false, reason: saveError?.message ?? "the offer was not updated" }
+  return { ok: true, position }
+}

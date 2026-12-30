@@ -76,6 +76,14 @@ export async function respondToCounter(params: RespondToCounterParams) {
     if (pending.unauthorized.length > 0) return { success: false, error: unauthorizedConcessionRefusal(pending.unauthorized, response === "accept" ? "Accepting this counter" : "This counter-back") }
   }
 
+  // A counter past its response deadline is not open: it cannot be accepted (wave 160, pilot A). Fail closed.
+  if (response === "accept") {
+    const { data: due, error: dueError } = await supabase.from("offers").select("response_deadline").eq("id", offerId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (dueError) return { success: false, error: `The response deadline could not be read: ${dueError.message}` }
+    const { responseDeadlinePassed } = await import("@/lib/esign/packet-states")
+    if (responseDeadlinePassed((due as { response_deadline: string | null } | null)?.response_deadline)) return { success: false, error: "This counter's response deadline has passed, so it can no longer be accepted. A new one is needed." }
+  }
+
   // Count counter rounds (max 5) — scoped by brokerage.
   // Keyed on contact_id (not entity_type), so re-keying the writes below to the
   // offer does not change what this counts. Canonical event names.

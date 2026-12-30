@@ -47,6 +47,8 @@ export interface OfferRow {
   esign_sent_at:               string | null
   esign_completed_at:          string | null
   buyer_signed_at:             string | null
+  seller_signed_at?:           string | null
+  metadata?:                   Record<string, unknown> | null
   esign_provider:              string | null
   transaction_id:              string | null
   property_address:            string | null

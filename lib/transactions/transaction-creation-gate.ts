@@ -88,6 +88,7 @@
  * is a pure decision over reads.
  */
 
+import { TRANSACTION_STATUSES_IN_ESCROW } from "@/lib/transactions/transaction-status"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { evaluateExecution, LISTING_AGREEMENT_PARTIES } from "@/lib/compliance/signature-completeness"
 import { asContractSubtype, asRepresentation, type ContractSubtype, type Representation } from "@/lib/compliance/checklist-dimensions"
@@ -146,6 +147,8 @@ export type GateRequirement =
    * transaction from another row of its chain (one executed contract → ONE transaction).
    */
   | "governing_packet" | /** wave 156 (156B): the executed terms were COMPARED to the offer record and nothing holds. */ "terms_reviewed"
+  /** wave 160: another executed contract already stands on this listing; this one is a backup, not a second deal. */
+  | "backup_position"
   /** The gate itself could not run — refuse, never pass. */
   | "gate_could_not_run"
 
@@ -316,9 +319,9 @@ export function findUnexecutedContractInstruments(
   dealFile: ReadonlyArray<DealFileDocument>,
   packet: Pick<GoverningOfferPacket, "sequence" | "addendumDocumentIds">,
 ): UnexecutedDocument[] {
-  const carriesCounter = packet.sequence.length > 1
   const addenda = new Set(packet.addendumDocumentIds)
-  const instruments = dealFile.filter((d) => (carriesCounter && d.classification === "counter_offer") || addenda.has(d.id))
+  // The signed contract and any counter paper are ALWAYS held to every signature, whatever the checklist for this side lists.
+  const instruments = dealFile.filter((d) => d.classification === "signed_contract" || d.classification === "counter_offer" || addenda.has(d.id))
   const classes = [...new Set(instruments.map((d) => d.classification).filter((k): k is DocumentClassification => !!k))]
   return findUnexecutedDocuments(instruments, classes)
 }
@@ -748,6 +751,16 @@ export async function assertTransactionCreationAllowed(
       ? `${u.label} (never scanned — nothing about it has been verified)`
       : `${u.label} (missing ${(which === "sig" ? u.missingSignatures : u.missingInitials).join(", ")})`
 
+  // ONE STANDING CONTRACT PER LISTING (wave 160, pilot A): a second executed offer waits as a backup.
+  if (params.listingId) {
+    const standing = await standingDealsOnListing(supabase, { brokerageId: params.brokerageId, listingId: params.listingId, offerId: params.offerId ?? null })
+    if (!standing.ok) {
+      refusals.push({ requirement: "gate_could_not_run", message: `Transaction creation refused${door}: the listing's other deals could not be read (${standing.reason}).` })
+    } else if (standing.dealIds.length > 0) {
+      refusals.push({ requirement: "backup_position", message: `Transaction creation refused${door}: this listing already has a contract in progress. This offer is held as a backup and becomes the deal only if that contract ends.` })
+    }
+  }
+
   if (signatureGaps.length > 0) {
     refusals.push({
       requirement: "documents_fully_signed",
@@ -802,4 +815,21 @@ export async function assertTransactionCreationAllowed(
     reason: `Compliance gate passed at ${checkedAt} — offer fully executed by both buyer and seller, compliance good, all ${audit.required_total} required document(s) present, every signature and every initial complete.${packetLine}`,
     detail,
   }
+}
+
+/** The deals in escrow on a listing from another offer. A refused read is returned, never read as "none". */
+export async function standingDealsOnListing(
+  db: SupabaseClient,
+  input: { brokerageId: string; listingId: string; offerId: string | null },
+): Promise<{ ok: true; dealIds: string[] } | { ok: false; reason: string }> {
+  const { data, error } = await db.from("transactions").select("id, offer_id")
+    .eq("brokerage_id", input.brokerageId).eq("listing_id", input.listingId)
+    .in("status", [...TRANSACTION_STATUSES_IN_ESCROW]).is("deleted_at", null)
+  if (error) return { ok: false, reason: error.message }
+  return { ok: true, dealIds: ((data ?? []) as Array<{ id: string; offer_id: string | null }>).filter((t) => !input.offerId || t.offer_id !== input.offerId).map((t) => t.id) }
+}
+
+/** PURE. What the executed contract of a countered deal is, in words. */
+export function executedContractLabel(counters: number): string {
+  return `Executed: offer + counter ${counters} + acceptance`
 }
