@@ -136,6 +136,9 @@ interface ListingFacts {
   images:        string[]
   photoFocus?:   Record<string, { x: number; y: number }>
   photoLabels?:  Record<string, string>
+  photoDetails?: Record<string, string>
+  /** The demo tenant (brokerages.is_demo): its render is labelled on every frame and can never be published. */
+  demo?:         boolean
   /** USD-formatted sold price (listings.sold_price) — "" when not sold/known.
    *  Drives the JustSoldReelSquare price strip for just_sold promos. */
   soldPrice:     string
@@ -245,7 +248,9 @@ export async function POST(req: NextRequest) {
 
   try {
     // 2. Gather facts + brand context.
-    const facts = await loadListingFacts(svc, promo.listing_id)
+    const { isDemoTenant } = await import("@/lib/platform/demo-tenant")
+    const demo = await isDemoTenant(svc, promo.brokerage_id)
+    const facts = await loadListingFacts(svc, promo.listing_id, demo)
     const brand = await loadBrandContext(svc, promo.brokerage_id, promoAgentUserId)
     // Held before anything is drafted, voiced or rendered; the promo stays queued and the loop says who can release it.
     if (!brand.logoUrl) {
@@ -406,7 +411,7 @@ export async function POST(req: NextRequest) {
     // 7. HYBRID — submit D-ID intro + outro renders to the same egress. The
     //    poll-did-videos cron lands them in our storage; the hybrid composite
     //    cron stitches them around the Remotion middle.
-    if (hybrid) {
+    if (hybrid && !demo) {
       const introResult = await dispatchVideo({
         brokerageId:    promo.brokerage_id,
         userId:         promoAgentUserId,
@@ -473,14 +478,14 @@ export async function POST(req: NextRequest) {
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-async function framedPhotos(listingPhotos: unknown, media: Array<{ file_url: string; photo_source?: string | null }>): Promise<{ images: string[]; photoFocus: Record<string, { x: number; y: number }>; photoLabels: Record<string, string> }> {
+async function framedPhotos(listingPhotos: unknown, media: Array<{ file_url: string; photo_source?: string | null }>, demo = false): Promise<{ images: string[]; photoFocus: Record<string, { x: number; y: number }>; photoLabels: Record<string, string>; photoDetails: Record<string, string> }> {
   const { listingPhotoFrames } = await import("@/lib/video/reel-brand")
-  const f = listingPhotoFrames(listingPhotos, media.map((m) => m.file_url).filter(Boolean), { mediaSources: media.map((m) => m.photo_source ?? null) })
+  const f = listingPhotoFrames(listingPhotos, media.map((m) => m.file_url).filter(Boolean), { demo, mediaSources: media.map((m) => m.photo_source ?? null) })
   if (f.note) console.warn(`[render-just-listed] ${f.note}`)
-  return { images: f.imageUrls, photoFocus: f.photoFocus, photoLabels: f.photoLabels }
+  return { images: f.imageUrls, photoFocus: f.photoFocus, photoLabels: f.photoLabels, photoDetails: f.photoDetails }
 }
 
-async function loadListingFacts(svc: ReturnType<typeof createServiceClient>, listingId: string): Promise<ListingFacts> {
+async function loadListingFacts(svc: ReturnType<typeof createServiceClient>, listingId: string, demo = false): Promise<ListingFacts> {
   const { data: l } = await svc.from("listings")
     .select("id, brokerage_id, address, city, state, list_price, bedrooms, bathrooms, sqft, property_type, sold_price, sold_date, created_at, photos")
     .eq("id", listingId)
@@ -505,7 +510,8 @@ async function loadListingFacts(svc: ReturnType<typeof createServiceClient>, lis
     bathrooms:     lr.bathrooms != null ? String(lr.bathrooms) : "",
     sqft:          lr.sqft != null ? lr.sqft.toLocaleString("en-US") : "",
     property_type: lr.property_type ?? "",
-    ...await framedPhotos(lr.photos, (media ?? []) as Array<{ file_url: string; photo_source?: string | null }>),
+    ...await framedPhotos(lr.photos, (media ?? []) as Array<{ file_url: string; photo_source?: string | null }>, demo),
+    demo,
     soldPrice:     usd(lr.sold_price),
     daysOnMarket:  daysOnMarketAtSale(lr.created_at, lr.sold_date),
     // The render path has no open-house schedule source (eventContext is not
@@ -634,7 +640,7 @@ Style: first-person, energetic but professional. Lead with the hook (the stronge
 Banned: protected-class refs (race, religion, family status, national origin, gender, sexual orientation, disability, source of income); phrases like "perfect for families" or "ideal starter home"; rate/valuation/appreciation guarantees; exclamation marks.
 ${narrationLengthDirective(budget)}
 ${FAIR_HOUSING_WRITING_FLOOR.join("\n")}
-${tourLabels(args.facts).length ? `Photos after the cover, in order: ${tourLabels(args.facts).join("; ")}. Write one short sentence for each, saying "the <name>". Name no other room or feature.` : ""}
+${tourLabels(args.facts).length ? `Photos after the cover, in order: ${tourShots(args.facts).map((s) => (s.detail ? `${s.label} (${s.detail})` : s.label)).join("; ")}. Write one short sentence for each, saying "the <name>". Name no other room or feature.` : ""}
 Return ONLY the script text the avatar will speak — no scene directions.`) + violationLine
     // ── THE OVERRUN IS READ, NOT WARNED ABOUT (§1) ─────────────────────────
     // VERIFY, don't trust — a word ceiling in a prompt is a request, not a
@@ -720,13 +726,17 @@ Return ONLY the script text the avatar will speak — no scene directions.`) + v
 function deterministicPromoNarration(facts: ListingFacts, eventType: string): string {
   const sold = eventType === "just_sold" || eventType === "under_contract"
   // The authored lines live in the one budget module (lib/video/script-structure.ts listingShotLines), one per shot.
-  return listingShotLines({ ...facts, price: sold ? facts.soldPrice : facts.price }, eventLabel(eventType), tourLabels(facts),
+  return listingShotLines({ ...facts, price: sold ? facts.soldPrice : facts.price }, eventLabel(eventType), tourShots(facts),
     sold ? "DM me about yours." : "DM me to tour.", sold ? "Sold at" : "Offered at").join(" ")
 }
 
 /** The toured photos' labels, in shot order (the first photo is the cover). */
 function tourLabels(facts: ListingFacts): string[] {
-  return (facts.images ?? []).slice(1).map((u) => facts.photoLabels?.[u] ?? "").filter(Boolean)
+  return tourShots(facts).map((s) => s.label)
+}
+
+function tourShots(facts: ListingFacts): Array<{ label: string; detail: string }> {
+  return (facts.images ?? []).slice(1).map((u) => ({ label: facts.photoLabels?.[u] ?? "", detail: facts.photoDetails?.[u] ?? "" })).filter((s) => s.label)
 }
 
 async function renderVoiceover(args: {
@@ -852,6 +862,8 @@ async function renderRemotionReel(args: {
     hook:          eventLabel(args.eventType),
   })
   const compositionId = built.compositionId
+  // Only JustListedReel draws the demo label, so a demo render on any other cut is refused.
+  if (args.facts.demo && compositionId !== "JustListedReel") throw new Error(`a demo render is labelled only on JustListedReel, not ${compositionId}: no video is rendered`)
   const inputProps    = built.inputProps
   if (built.fellBack) {
     console.warn(`[render-just-listed] ${args.eventType}: ${built.fallbackReason}`)
@@ -860,6 +872,7 @@ async function renderRemotionReel(args: {
   // the measured voiceover length (or the fitted script at the voiceover pace)
   // is staged so selectComposition's calculateMetadata sizes the composition
   // to it — listing_promo 12/20/45 s of body — instead of the registered cap.
+  if (args.facts.demo) (inputProps as Record<string, unknown>).photoSource = "ai_generated_demo"
   Object.assign(inputProps as Record<string, unknown>, spokenSecondsProps({
     measuredSeconds: args.voiceoverDurationSeconds, narration: args.script, compositionId,
   }))
