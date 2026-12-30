@@ -11,7 +11,7 @@ Grades follow DIRECTIVE §11.2: **M0** absent/duplicate · **M1** static/manual/
 - Capabilities annotated: **114**, covering **73** owner requirements (every one covered — §9 below). Registry ids cited: 278. Sampled call sites re-read: 386 (+ 9 plane sites).
 - Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1722**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
 - Acceptance map: **295** rows (W159 75 · OC 60 · G159 160). Open-loop inventory: 1453 items (143: 340 · 144: 275 · 145: 263 · 146: 319 · 147: 256).
-- OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3253 — working 3127 · partial 0 · missing 58 · owner-held 68. Consequential rows: 2882.
+- OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3254 — working 3128 · partial 0 · missing 58 · owner-held 68. Consequential rows: 2883.
 - Proof ownership baseline: 0 unowned proofs.
 - Before grades: M0 0 · M1 1 · M2 110 · M3 3 · M4 0. Status: COMPLETE WITH PROOF 25 · PARTIAL 69 · OPEN ENGINEERING 13 · OWNER HELD 7. On the punch list (before ≤ M2 where M3–M4 is intended): **43**.
 
@@ -733,7 +733,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
 - Registry ids: `md:contingency_deadline_tracking`. Proofs (derived): `test:contingency-deadlines`.
 - Chain: ensureContingencyDeadlines (lib/transactions/contingency-deadlines.ts).
-- Evidence (re-read every run): `lib/transactions/contingency-deadlines.ts:91` defines `ensureContingencyDeadlines`; `lib/transactions/offer-bridge.ts:603` calls `ensureContingencyDeadlines`.
+- Evidence (re-read every run): `lib/transactions/contingency-deadlines.ts:91` defines `ensureContingencyDeadlines`; `lib/transactions/offer-bridge.ts:602` calls `ensureContingencyDeadlines`.
 - Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Financed and cash deals are not driven side by side.
 
 **`closing_compliance_review`** — Closing compliance: the deal file is checked against the governing terms before close.
