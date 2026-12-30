@@ -1,0 +1,8 @@
+grep: components: No such file or directory
+app/dashboard/admin/command-center/command-center-client.tsx:1293:    launch_ad_campaign: "Launch campaign", pause_ad_campaign: "Pause campaign",
+app/dashboard/admin/command-center/command-center-client.tsx:1294:    shift_ad_budget: "Shift daily budget", scale_ad_creative: "Scale winning campaign",
+lib/kernel/manager-signals.ts:1182:    // scale_ad_creative — promoting an organic winner = launching a campaign from it.
+lib/kernel/manager-signals.ts:1274:    // ad_manager_actions.action_type CHECK: launch_ad_campaign | pause_ad_campaign |
+lib/kernel/manager-signals.ts:1275:    // shift_ad_budget | scale_ad_creative — promoting a finished reel = launching a campaign.
+lib/kernel/exceptions-first.ts:414:  const bleed = actions.filter((a) => a.queue === "ads" && a.actionType === "pause_ad_campaign")
+lib/kernel/exceptions-first.ts:421:      evidence: { table: "ad_manager_actions", filter: "action_type=pause_ad_campaign · status=proposed", count: bleed.length, via: "evaluateAdPerformance (lib/ads/ad-manager.ts)", ids: bleed.map((a) => a.id).slice(0, 10) },
