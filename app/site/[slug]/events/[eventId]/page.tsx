@@ -19,6 +19,7 @@ import { siteUrl } from "@/lib/platform/site-url"
 import { tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { EventRegistrationView, loadRegistrationEvent } from "@/app/open-house/[eventId]/register/registration-view"
 import { siteBrandColor, tenantPageMetadata } from "@/lib/platform/product-brand"
+import { resolveBrandLogo } from "@/lib/branding/resolve-brand-context"
 
 export const dynamic = "force-dynamic"
 
@@ -30,7 +31,7 @@ async function loadSite(slug: string): Promise<{ id: string; slug: string; name:
   if (error) throw new Error("This website could not be loaded")
   const b = data as { id: string; slug: string; name: string | null; logo_url: string | null; primary_color: string | null; status: string | null } | null
   if (!b || b.status === "archived") return null
-  return { id: b.id, slug: b.slug, name: (b.name ?? "").trim(), logoUrl: b.logo_url, primaryColor: b.primary_color }
+  return { id: b.id, slug: b.slug, name: (b.name ?? "").trim(), logoUrl: (await resolveBrandLogo({ brokerageId: b.id })) ?? b.logo_url, primaryColor: b.primary_color }
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
