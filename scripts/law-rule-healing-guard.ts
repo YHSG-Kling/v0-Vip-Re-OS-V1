@@ -543,8 +543,46 @@ async function national() {
   }
   check("R1 'age' is not found inside agent, page, message, mortgage or garage", found.length === 0, found.join(" | "))
   const sectionRow = { ...caClass, id: "n3", state_code: "NY" }
-  const ctl = [await hitsIn("MA", kidsRow, "Adults only, no kids."), await hitsIn("CT", sectionRow, "Sorry, no Section 8."), await hitsIn("NY", ageRow, "Tenants of any age.")]
+  const ctl = [await hitsIn("MA", kidsRow, "Adults only, no kids."), await hitsIn("CT", sectionRow, "Sorry, no Section 8.")]
   check("R1c CONTROL — 'adults only, no kids' and 'no Section 8' still block where the row applies", ctl.every((n) => n >= 1), JSON.stringify(ctl))
+
+  // R4 — only a row's patterns block; m1606 (written, not applied) gives the 37 patternless rows their phrases.
+  const sql = src("supabase/migrations/m1606-phrase-patterns-for-the-patternless-state-fair-housing-rows.sql")
+  const targets = [...sql.matchAll(/\('([A-Z]{2})','([^']+)'\)/g)].map((m) => ({ state: m[1], cls: m[2] }))
+  const phrases = new Map([...sql.matchAll(/\('([^']+)', ARRAY\[(.+)\]::text\[\]\)/g)].map((m) => [m[1], [...m[2].matchAll(/'((?:[^']|'')*)'/g)].map((p) => p[1].replace(/''/g, "'"))]))
+  const classes = [...new Set(targets.map((t) => t.cls))]
+  const classRows = (state: string, patterned: boolean) => classes.map((cls, i) => ({ id: `${state}${i}`, state_code: state, protected_class: cls, is_active: true, regulation_reference: "fixture", severity_default: "high", patterns: patterned ? phrases.get(cls) ?? [] : [], rule_scope: "advertising" }))
+  const sayBlock: Record<string, string[]> = {
+    "ancestry": ["No foreigners.", "American-born applicants only.", "English speaking tenants only."],
+    "gender identity": ["No transgender.", "No non-binary applicants.", "Cisgender roommates preferred."],
+    "sexual orientation": ["Straight couples only.", "No gays.", "No LGBTQ tenants."],
+    "age": ["Adults only.", "No seniors.", "Young professionals preferred.", "Under 30 only."],
+    "age (40+)": ["No retirees.", "Young applicants only.", "Under 40 preferred.", "No one over 50."],
+    "marital status": ["Married couples only.", "No single mothers.", "Singles only."],
+    "civil union status": ["No civil union couples.", "Legally married couples only."],
+    "military status": ["No military.", "Civilians only.", "Not renting to veterans."],
+    "veteran or military": ["No veterans.", "Civilians only.", "Not accepting service members."], "military service": ["No active-duty military.", "Civilians only.", "Not renting to military."], "honorably discharged veteran or military": ["No retired military.", "Civilians only.", "Not accepting veterans."],
+    "genetic information": ["No hereditary conditions.", "Genetic screening required."],
+    "creed": ["Christian tenants preferred.", "No atheists.", "Must share our faith."],
+    "source of income": ["No vouchers.", "No Section 8.", "Section 8 need not apply.", "Employed applicants only.", "Must be employed to apply."],
+  }
+  const ordinaryCopy = ["The age of the roof is three years.", "A great source of income property.", "Married to the water views.", "Minutes to the military base, no military base noise.", "A 55 and older community with a pool.", "Single-family home, no single-family rentals nearby.", "Adults and children love the park.", "Young trees line the Christian Street block.", "Transom windows, no trans fats in the cafe.", "Ask about gender identity, marital status, creed, ancestry, military status and genetic information policies."]
+  const on = async (state: string, patterned: boolean, content: string) => { db = mem({ brokerages: [] }); return fh.evaluateStateProtectedClasses({ content, stateCode: state, client: mem({ state_protected_classes: classRows(state, patterned) }) }) }
+  check("R4 the packet names 37 rows, and every class it names has at least two phrase patterns, each more than one word", targets.length === 37 && classes.every((c) => (phrases.get(c)?.length ?? 0) >= 2) && [...phrases.values()].flat().every((p) => /\\s|\[- \]/.test(p)), JSON.stringify({ n: targets.length, classes: classes.length, p: phrases.size }))
+  const unused = [...phrases.entries()].flatMap(([cls, ps]) => ps.filter((p) => !(sayBlock[cls] ?? []).some((s) => new RegExp(p, "i").test(s))).map((p) => `${cls}: ${p}`))
+  check("R4b every new pattern is exercised by a case", phrases.size > 0 && unused.length === 0, unused.join(" | "))
+  const missed: string[] = []
+  for (const cls of classes) for (const s of sayBlock[cls] ?? [""]) if (!(await on("ND", true, s)).violations.some((v) => v.rule_name === `state_fair_housing_pattern_${cls.replace(/\s+/g, "_")}` && v.severity === "high")) missed.push(`${cls}: ${s}`)
+  check("R4c CONTROL — each case blocks under its own class", classes.length > 0 && missed.length === 0, missed.join(" | "))
+  const heldR4: string[] = []
+  for (const s of ordinaryCopy) for (const [state, patterned] of [["SD", false], ["ND", true]] as const) heldR4.push(...(await on(state, patterned, s)).violations.map((v) => `${state} "${s}" ${v.offending_excerpt}`))
+  check("R4d ordinary listing copy is never a violation, before the packet or after it", heldR4.length === 0, heldR4.join(" | "))
+  const saidR4 = await on("SD", false, "The age of the roof. A source of income property."), older = await on("ND", true, "A 55 and older community.")
+  check("R4e a bare class name and 55-and-older wording are advisories, not 'rules not verified'", saidR4.advisories.filter((a) => /mentions a protected class — review/.test(a)).length === 2 && older.advisories.some((a) => /Older Persons Act/.test(a)) && saidR4.unverified.length === 0 && older.unverified.length === 0, JSON.stringify({ said: saidR4.advisories, older: older.advisories }))
+  const azRow = { ...ageRow, id: "az1", state_code: "AZ", protected_class: "source of income" }
+  db = mem({ brokerages: [{ id: BROKERAGE, state: "AZ", name: "Fictional Realty" }], brokerage_settings: [], farm_territories: [], agent_licenses: [], state_protected_classes: [azRow] })
+  const mention = await GATE.runComplianceGate({ content: "Fictional Realty: a great source of income property.", brokerageId: BROKERAGE, authorUserId: "u1", contentType: "newsletter" })
+  check("R4f at the gate the mention passes, holds nothing, and carries its own rule name", mention.passed && !mention.requiresHumanReview && mention.violations.some((v) => v.rule === "state_class_mention") && !mention.violations.some((v) => v.rule === "state_rules_not_verified" || v.rule === "state_fair_housing"), JSON.stringify(mention))
 
   const gaRow = { ...caClass, id: "ga1", state_code: "GA" }
   const gateOn = async (listingId: string | null) => {

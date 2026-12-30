@@ -137,7 +137,7 @@ export interface RunComplianceGateResult {
   passed: boolean
   violations: Array<{ rule: string; severity: 'blocker' | 'warning'; detail: string }>
   requiresHumanReview: boolean
-  /** "No state rule on file" notes: shown on the draft and to the approver, never a reason to hold on their own. */
+  /** "No state rule on file" and "mentions a protected class" notes: shown on the draft and to the approver, never a reason to hold on their own. */
   advisories?: string[]
 }
 
@@ -185,12 +185,14 @@ export async function runComplianceGate(
   // lib/compliance-rules/compliance-engine.ts (one meaning at both doors).
   const stateWarnings: string[] = []
   const stateAdvisories: string[] = []
+  const stateUnverified = new Set<string>()
   let stateCheckRefusal: string | null = null
   try {
     const { evaluateStateProtectedClasses, formatStateFairHousingAdvisory } = await import('@/lib/compliance-rules/state-fair-housing')
     const state = await evaluateStateProtectedClasses({ content: params.content, stateCode, brokerageId: params.brokerageId })
     for (const v of state.violations) stateWarnings.push(formatStateFairHousingAdvisory(v))
     stateAdvisories.push(...state.advisories)
+    for (const u of state.unverified) stateUnverified.add(u)
     if (listingRefusal) throw new Error(listingRefusal)
   } catch (e) {
     stateCheckRefusal = `State Fair Housing rules could not be checked: ${(e as Error)?.message ?? String(e)}`
@@ -201,7 +203,7 @@ export async function runComplianceGate(
     ...(stateCheckRefusal ? [{ rule: 'blocker', severity: 'blocker' as const, detail: stateCheckRefusal }] : []),
     ...result.warnings.map((w) => ({ rule: 'warning', severity: 'warning' as const, detail: w })),
     ...stateWarnings.map((w) => ({ rule: 'state_fair_housing', severity: 'warning' as const, detail: w })),
-    ...stateAdvisories.map((w) => ({ rule: 'state_rules_not_verified', severity: 'warning' as const, detail: w })),
+    ...stateAdvisories.map((w) => ({ rule: stateUnverified.has(w) ? 'state_rules_not_verified' : 'state_class_mention', severity: 'warning' as const, detail: w })),
   ]
 
   return {
