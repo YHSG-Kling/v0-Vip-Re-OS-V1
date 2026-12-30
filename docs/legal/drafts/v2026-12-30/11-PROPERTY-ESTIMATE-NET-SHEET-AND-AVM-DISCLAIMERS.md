@@ -74,7 +74,7 @@ Where a full label cannot fit, such as a video's closing card, these short forms
 
 ### 7. Appraiser independence
 
-Nothing written by an AI model is sent to a licensed appraiser, and the Service blocks any message to an appraiser that a person did not write. No one using the Service may try to influence an appraiser's opinion of value.
+Nothing written by an AI model is sent to a licensed appraiser. What the Service sends to an appraiser, including the listing packet and a request for reconsideration of value, is a fixed template filled with recorded facts and the agent's own words. It leaves out comparable sales found by an AI web search and any price opinion or reasoning a model produced. The Service refuses to have a model write to a vendor recorded as an appraiser, or about appraisal work, and refuses when it cannot tell whether an appraiser is involved. No one using the Service may try to influence an appraiser's opinion of value.
 <!-- PUBLIC TEXT END -->
 
 ## Clause map
@@ -85,7 +85,7 @@ Nothing written by an AI model is sent to a licensed appraiser, and the Service 
 | PL-11-02 | §4 the verbatim statement on every price opinion and estimate, at least 12 points | none found | `compliance_officer` | Missing — clearance memo string B-45 |
 | PL-11-03 | §5 recorded loan, estimated balance and servicer payoff kept apart | `docs/legal/drafts/v2026-12-04/14-ESTIMATE-AVM-AND-CLOSING-COST-DISCLAIMERS.md` | `data_steward` | Not verified |
 | PL-11-04 | §6 short forms on the video closing card | `lib/video/cinema-finish.ts::cinemaDisclosureStyle` and `remotion/components/EndCard.tsx` | `compliance_officer` | Missing — clearance memo string B-46 |
-| PL-11-05 | §7 the Service blocks a model-written message to an appraiser | none found as a technical block | `compliance_officer` | Missing — clearance memo string B-34 |
+| PL-11-05 | §7 nothing model-written reaches an appraiser: the packet and the reconsideration request are fixed templates over recorded facts and the agent's words; AI-web-search comparables and model price opinions are left out; a model is refused for an appraiser or appraisal work, and when the bench cannot be read | `lib/vendors/appraiser-independence.ts::modelAuthoredToVendorVerdict`, `appraiserPacketSendVerdict`, `compProvenanceProven` (both doors), `app/actions/appraisal-defense.ts` (the reconsideration package), `APPRAISER_REACH_ROUTES` (every route walked) | `compliance_officer` | Present — SIMULATED (appraiser-bench simulator and wave160-lp2 guard); built by lane LP2, 2026-12-30 (history: "the appraisal reconsideration door is added to the appraiser block") |
 
 ## Sources (read 2026-12-30 for this revision)
 

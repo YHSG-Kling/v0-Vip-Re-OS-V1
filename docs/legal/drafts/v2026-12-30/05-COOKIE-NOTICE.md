@@ -75,6 +75,7 @@ We will update this notice, with a new version label and fingerprint, before the
 | PL-05-02 | §3 a preferences panel and Global Privacy Control handling | `lib/kernel/compliance/consent-component.ts::siteTrackingChoices` | `data_steward` | Partial — the choice, the switch and the signal are built; the cookie list is not |
 | PL-05-03 | §4 a cookie choice is not phone consent and does not identify a person | `lib/kernel/compliance/consent-component.ts` (phone consent is its own optional box) | `compliance_officer` | Present |
 | PL-05-04 | §2 lifetimes: choices 180 days, visit identifier 90 days, raw network addresses 30 days by default (7–90) | `lib/kernel/compliance/consent-component.ts::SITE_CHOICES_MAX_AGE_DAYS`, `lib/kernel/compliance/consent-component.ts::SITE_VISITOR_ID_MAX_AGE_DAYS`, `lib/kernel/compliance/consent-component.ts::TRACKING_RAW_IDENTIFIER_RETENTION` | `data_steward` | Present |
+| PL-05-05 | §3 Functional stays off in Europe, the United Kingdom, Switzerland or an unknown region until chosen; a necessary-only choice made before the switch existed keeps Functional off | `lib/kernel/compliance/consent-component.ts::siteTrackingChoices` (`parseSiteChoices` reads a choice with no Functional flag as off when analytics and marketing were off) | `data_steward` | Present — SIMULATED (wave160-lp2 guard 3e, 3h). Such a visitor is not asked again until the acknowledgment wording changes (wave159-e1 guard T46), so the text does not promise a new question |
 
 ## Sources (read 2026-12-30 for this revision)
 

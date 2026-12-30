@@ -10,7 +10,8 @@ Version: v2026-12-30 · Document ID: VIP-LEGAL-W159-SUB-10-R2 · Document key: `
 - the ad-delivery rule taken from the regulation itself;
 - the one narrow path for a recorded proper name with a religious word, with its disclaimer;
 - the Equal Housing Opportunity line in every video and audio advertisement;
-- only a hard fair housing flag stops content for a person (owner ruling).
+- only a hard fair housing flag stops content for a person (owner ruling);
+- R2 narrowing, 2026-12-30: "People in ads" now says what the code does (images are requested without people; a person checks the image) instead of "never shows"; the religion rule says which content is held and which is a warning; altered photos and the brokerage-name rules for every ad are added from the product's own behavior.
 
 **Consolidates.** `docs/legal/drafts/v2026-12-04/09-FAIR-HOUSING-AND-ADVERTISING-STATEMENT.md` (the subscriber-site statement and the advertising rules) and the display rules in `docs/legal/drafts/v2026-12-04/12-BROKERAGE-LICENSE-AND-EQUAL-HOUSING-DISPLAY-RULES.md`.
 
@@ -58,13 +59,17 @@ You will not ask the Service to:
 
 - **Writing.** AI assistants are instructed to follow fair housing rules when they write, not only checked afterwards.
 - **Targeting.** Advertising tools offer no targeting by protected characteristics, or by stand-ins for them.
-- **People in ads.** Housing advertising never shows AI-generated people. The only exception is a subscriber's own likeness, made with that subscriber's release.
+- **People in ads.** Images the Service creates for advertising are requested without people. The only AI-generated person the Service puts in an ad is a person's own likeness, such as an agent's digital twin, made under that person's signed release. Look at every image before you use it, and do not use one that shows anyone else.
+- **Altered photos.** A photo the Service virtually stages or turns into a twilight shot is labeled as altered, and the original is kept. When you use an altered photo, keep the label with it. Where the law requires, also make the unaltered photo available.
 - **Review.** Content is checked before it is used. A clear fair housing violation is held until a person decides. Lesser warnings are shown to you and the content goes ahead.
-- **Names with a religious word.** The Service never describes a home by its nearness to a place of worship or by a religious group. A property's recorded proper name that contains a religious word may be used only exactly as recorded, such as the legal name of a subdivision or a building. It must carry this statement: "“[Name]” is the property's recorded name and states no preference. Equal Housing Opportunity — we welcome everyone, whatever their religion or background."
+- **Religion.** The Service's assistants are instructed never to describe a home by its nearness to a place of worship or by a religious group. Content that describes people or a neighborhood by religion is held until a person decides. A mention of nearness to a place of worship is shown to you as a warning.
+- **Names with a religious word.** A property's recorded proper name that contains a religious word, such as the legal name of a subdivision or a building, may be used only exactly as recorded. It must carry this statement: "“[Name]” is the property's recorded name and states no preference. Equal Housing Opportunity — we welcome everyone, whatever their religion or background."
 
-### 4. Equal housing opportunity
+### 4. Equal housing opportunity and the brokerage's name
 
 Your advertising carries the Equal Housing Opportunity logo or the words "Equal Housing Opportunity", together with your license information, where the law or your multiple listing service requires it. Video and audio advertisements include the words, on the closing card or spoken.
+
+Every advertisement names the licensed brokerage and carries the disclosures the law of the state where it runs requires. That stays true when the text already says "Equal Housing Opportunity". On a team or solo-agent account, an ad names the brokerage the agent is licensed under; until that brokerage's name is recorded in settings, the Service does not launch the ad. Where a state sets where or how the firm name appears, that rule applies to ads in that state only.
 
 ### 5. Reporting a concern
 
@@ -77,8 +82,13 @@ Report a concern about the Service to [[FAIR_HOUSING_CONTACT_EMAIL]]. Anyone who
 |---|---|---|---|---|
 | PL-10-01 | the statement, by exact version | `app/legal/page.tsx` and the Terms box in `app/get-started/trial-funnel-form.tsx` | `compliance_officer` | Present — status label per clearance memo string B-20 |
 | PL-10-02 | §3 fair housing in the writing instructions; only a hard flag holds content | `lib/compliance/client-text-guard.ts::FAIR_HOUSING_VIOLATION` and `lib/compliance-rules/fair-housing-patterns.ts::FAIR_HOUSING_PATTERNS` | `compliance_officer` | Present — per the owner's ruling; not re-run in this lane |
-| PL-10-03 | §3 a recorded religious-word name only exactly, with the statement | `lib/compliance-rules/fair-housing-patterns.ts::FAIR_HOUSING_PATTERNS` (religion pattern) | `compliance_officer` | Missing — the pattern refuses every religious reference; the narrow path is clearance memo string B-40 |
+| PL-10-03 | §3 religion: a description of people or an area by religion is held for a person; nearness to a place of worship is a warning; a recorded religious-word name only exactly, with the statement | `lib/compliance-rules/fair-housing-patterns.ts::FAIR_HOUSING_PATTERNS` (the high-severity religious-group pattern holds; the medium-severity place-of-worship patterns warn) | `compliance_officer` | Partial — the hold and the warning are present. The statement on a recorded name is the subscriber's duty; the Service does not add it (clearance memo string B-40) |
 | PL-10-04 | §4 Equal Housing Opportunity on the video end card | `remotion/components/EndCard.tsx` | `compliance_officer` | Partial — shown when the flag is on; it must always be on for advertising (clearance memo string B-41) |
+| PL-10-05 | §3 images created for advertising are requested without people; the only AI person is a person's own likeness under a signed release | `lib/marketing/social-media-pairing.ts`, `lib/video/plan-asset-readiness.ts`, `lib/lead-magnets/book-cover.ts`, `lib/listings/photo-intelligence.ts` (the image requests name no people); `app/api/did/create-avatar` with `lib/did/voice-consent.ts` (a likeness needs its release) | `compliance_officer` | Present — the requests name no people, and a person checks the image before use (the text says so); no automatic check of a returned image exists, which is why the text does not claim one |
+| PL-10-06 | §3 a virtually staged or twilight photo is labeled as altered and the original kept | `lib/listings/photo-intelligence.ts::VIRTUAL_STAGING_DISCLOSURE`, `TWILIGHT_DISCLOSURE` (each staged asset carries its label; `photo_enhancement_jobs.original_url` keeps the original) | `asset_manager` | Present — making the original available to the public, where a state requires it, is the subscriber's duty |
+| PL-10-07 | §4 every ad names the licensed brokerage with its disclosures, even when "Equal Housing" is already in the text | `lib/social/assemble-disclosures.ts::appendDisclosures` | `compliance_officer` | Partial — joins at integration: in this worktree a text that already says "Equal Housing" gets no disclosures; the ads lane's fix appends them every time (history 2026-12-30: "every post carries the brokerage name and the required disclosures, even when the text already says "Equal Housing"") |
+| PL-10-08 | §4 a team or solo-agent ad names the sponsoring brokerage, or the launch is refused | the ads lane's launch check ("add your sponsoring brokerage's name in settings") | `compliance_officer` | Partial — joins at integration: built by the ads lane, with a database change the integrator applies; not in this worktree |
+| PL-10-09 | §4 a state's firm-name placement rule applies only to ads in that state | the ads lane's state placement rows | `compliance_officer` | Partial — joins at integration (history 2026-12-30: "The Florida firm-name placement no longer leaks to Texas brokerages") |
 
 ## Sources (read 2026-12-30 for this revision)
 
@@ -88,6 +98,7 @@ Report a concern about the Service to [[FAIR_HOUSING_CONTACT_EMAIL]]. Anyone who
 - A municipal fair housing advertising manual (read 2026-12-30) lists "catholic church nearby" among phrases not to use. This is the basis for refusing nearness-to-worship descriptions while allowing an exact recorded name.
 - State and local protected characteristics (California Gov. Code § 12955; New York Exec. Law § 296(5); and others) were not re-read 2026-12-30 (unverified). The list in §1 is meant as a floor: it is broader than any single state's, so a missing state class narrows nothing.
 - HUD hotline 1-800-669-9777, not re-read 2026-12-30.
+- California Business and Professions Code § 10140.8 (a digitally altered property image in an advertisement must say so and give access to the unaltered image; effective 2025), not re-read 2026-12-30 (unverified section number and terms). §3 "Altered photos" states the duty without naming the statute, so it holds whichever state imposes it.
 
 ## Questions for counsel — answered 2026-12-30
 

@@ -302,14 +302,6 @@ export async function orchestrateVoicedropSend(
   })
   if (budget.refusal) return { success: false, providerKey: budget.refusal.providerKey, error: budget.refusal.error, presetName: preset.name }
 
-  // THE TOLL-FREE OPT-OUT HOLD — the send point (09 A7; 47 C.F.R. § 64.1200(b)(3); OI-W160-7). A ringless drop is a call (FCC 22-85),
-  // and every drop on this rail is a campaign drop (channelPurpose "campaign" above), so it is a marketing voice message. After the
-  // consumer protections (so a refused drop says its true reason first) and BEFORE synthesis and the provider: a held drop is never
-  // synthesized, never sent and spends nothing, until the shared toll-free opt-out line is live (PLATFORM_TOLL_FREE_OPT_OUT_NUMBER).
-  const { marketingVoiceMessageHold } = await import("@/lib/communication/call-disclosures")
-  const tollFreeHold = marketingVoiceMessageHold("marketing", process.env.PLATFORM_TOLL_FREE_OPT_OUT_NUMBER ?? null)
-  if (tollFreeHold) return { success: false, providerKey: "toll_free_opt_out_hold", error: tollFreeHold, presetName: preset.name }
-
   const brand = await resolveBrandContext({
     brokerageId: args.brokerageId,
     teamId:      args.teamId ?? null,
