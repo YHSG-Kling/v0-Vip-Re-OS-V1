@@ -13,8 +13,13 @@ import { loadProposal, promoteProposal, rollbackProposal } from "@/lib/kernel/im
  */
 export async function applyStateRuleAsPlatformStaffAction(brokerageId: string, id: string, direction: "promote" | "rollback"): Promise<{ ok: true; writer: string } | { ok: false; error: string }> {
   { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } }
-  const staff = await (await import("@/lib/auth/platform-guard")).requirePlatformStaff()
+  // Gated like the sibling platform writes (the OS sentinel capability with WRITE, then a fresh session): a role that
+  // only reads, or has no sentinel seat at all, changes no state rule.
+  const guard = await import("@/lib/auth/platform-guard")
+  const staff = await guard.requirePlatformCapability("sentinel", { requireWrite: true })
   if (!staff.ok) return { ok: false, error: staff.error }
+  const fresh = await guard.requirePlatformStepUp()
+  if (!fresh.ok) return { ok: false, error: fresh.error }
   if (direction !== "promote" && direction !== "rollback") return { ok: false, error: "Direction must be promote or rollback." }
   const svc = createServiceClient()
   const input = { brokerageId: String(brokerageId ?? ""), id: String(id ?? ""), actor: { type: "user" as const, userId: staff.userId, isTenantAdmin: true, platformStaff: true, reason: "platform staff applied a shared state rule" } }
