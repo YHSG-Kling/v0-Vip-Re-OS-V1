@@ -881,7 +881,6 @@ export interface TeamBrandingInput {
    *  session's brokerage before use. A team lead's target is resolved from the
    *  session and this field cannot redirect it. */
   teamId?: string | null
-  logoUrl: string
   primaryColor: string
   accentColor: string
   tagline: string
@@ -913,8 +912,7 @@ export async function saveTeamBranding(input: TeamBrandingInput): Promise<SaveTe
   const targetTeamId = target.teamId
 
   // ── Validate every field before a single column is written. ───────────────
-  const patch: Record<(typeof TEAM_BRAND_COLUMNS)[number] | "updated_at", string | null> = {
-    logo_url: null,
+  const patch: Record<Exclude<(typeof TEAM_BRAND_COLUMNS)[number], "logo_url"> | "updated_at", string | null> = {
     primary_color: null,
     accent_color: null,
     tagline: null,
@@ -924,8 +922,8 @@ export async function saveTeamBranding(input: TeamBrandingInput): Promise<SaveTe
     updated_at: new Date().toISOString(),
   }
 
-  const checks: Array<[(typeof TEAM_BRAND_COLUMNS)[number], FieldResult]> = []
-  checks.push(["logo_url", normalizeUrl(input.logoUrl ?? "", "Team logo URL")])
+  const checks: Array<[Exclude<(typeof TEAM_BRAND_COLUMNS)[number], "logo_url">, FieldResult]> = []
+  // TOMBSTONE (OI-W160-13): logo_url is not written here — upload only, app/actions/onboarding/brand.ts uploadLogo (teamId).
   checks.push(["website", normalizeUrl(input.website ?? "", "Team website")])
   checks.push(["primary_color", normalizeHex(input.primaryColor ?? "", "Primary color")])
   checks.push(["accent_color", normalizeHex(input.accentColor ?? "", "Accent color")])

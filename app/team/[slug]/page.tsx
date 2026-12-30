@@ -11,6 +11,8 @@
  *   · compliance footer on the BROKERAGE's license (teams advertise under
  *     their brokerage's license — the footer names both)
  */
+import { logoFileReadable } from "@/lib/branding/logo-readable"
+import { LogoHeld } from "@/components/branding/logo-held"
 import { notFound } from "next/navigation"
 import Link from "next/link"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -18,6 +20,7 @@ import { siteUrl } from "@/lib/platform/site-url"
 import { serializeJsonLd } from "@/lib/geo/video-landing"
 import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
 import { tenantPageMetadata } from "@/lib/platform/product-brand"
+import { resolveBrandLogo } from "@/lib/branding/resolve-brand-context"
 
 export const dynamic = "force-dynamic"
 export const revalidate = 300
@@ -69,12 +72,16 @@ export default async function TeamSitePage({ params }: PageProps) {
   const primary = /^#[0-9a-fA-F]{6}$/.test(t.primary_color ?? "") ? (t.primary_color as string) : "#0F172A"
   const pageUrl = `${siteUrl()}/team/${t.public_slug}`
 
+  // No team logo → the brokerage's (the one cascade).
+  const logoUrl = (await resolveBrandLogo({ brokerageId: t.brokerage_id, teamId: t.id })) ?? t.logo_url
+  if (!logoUrl) return <LogoHeld />
+  if (!(await logoFileReadable(logoUrl, t.brokerage_id))) return <LogoHeld unreadable />
   const orgJsonLd = {
     "@context": "https://schema.org",
     "@type": "RealEstateAgent",
     name: t.name,
     url: pageUrl,
-    ...(t.logo_url ? { logo: t.logo_url } : {}),
+    ...(logoUrl ? { logo: logoUrl } : {}),
     ...(t.phone ? { telephone: t.phone } : {}),
     ...(b?.name ? { parentOrganization: { "@type": "RealEstateAgent", name: b.name } } : {}),
   }
@@ -85,9 +92,9 @@ export default async function TeamSitePage({ params }: PageProps) {
 
       <header style={{ backgroundColor: primary }} className="text-white">
         <div className="container mx-auto px-6 py-20">
-          {t.logo_url && (
+          {logoUrl && (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={t.logo_url} alt={t.name ?? "Team"} className="h-14 mb-8 object-contain" />
+            <img src={logoUrl} alt={t.name ?? "Team"} className="h-14 mb-8 object-contain" />
           )}
           <h1 className="text-4xl md:text-6xl font-black tracking-tight text-balance">{t.name}</h1>
           {t.tagline && <p className="mt-4 text-xl text-white/90 font-medium">{t.tagline}</p>}

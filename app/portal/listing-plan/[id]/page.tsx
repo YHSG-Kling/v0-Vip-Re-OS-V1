@@ -100,6 +100,7 @@
  * generates seller-safe and price-free.
  */
 
+import { publicPageLogoHold } from "@/lib/kernel/marketing/real-estate-compliance-gate"
 import { createServiceClient } from "@/lib/supabase/service"
 import { findSuggestedPriceLeaks } from "@/lib/cma/customer-facing-guard"
 import ListingPlanSegments, { type PlanSegment } from "./listing-plan-segments"
@@ -242,6 +243,9 @@ export default async function ListingPlanPage({ params, searchParams }: PageProp
   if (!pres.delivery_approved_at) return <Unavailable note={HOLD_COPY} />
   if (pres.presentation_type === NOT_A_SELLER_PLAN) return <Unavailable note={HOLD_COPY} />
   if (pres.status === "abandoned") return <Unavailable note={HOLD_COPY} />
+  // OI-W160-13: no presell chapter is published bare. The seller reads the hold copy; the log names the tenant's next step.
+  const noLogo = await publicPageLogoHold(pres.brokerage_id as string | null, "presell_chapter", (pres.agent_user_id as string | null) ?? null)
+  if (noLogo) { console.warn(`[listing-plan] ${id}: ${noLogo}`); return <Unavailable note={HOLD_COPY} /> }
 
   // THE PACKET DECISION (159D): cancelled appointment, revoked recipient, a version never printed → nothing opens.
   const access = await readSellerPacketAccess(supabase as never, { presentationId: id, linkVersion })

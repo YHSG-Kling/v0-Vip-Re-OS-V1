@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * scripts/wave159-g-guard.ts — wave 159, lane 159G. LAWFUL COMMUNITY, TREND AND LOCAL-MARKET CREATIVE INTELLIGENCE
  * (the Nextdoor / Facebook-groups replacement). Owner: "if we can't use nextdoor and facebook groups then we need to find the
@@ -212,7 +213,7 @@ function world(seed: Record<string, Row[]>): MemClient {
   const w = memSupabase({
     subscriptions: [{ brokerage_id: B1, status: "active" }, { brokerage_id: B2, status: "active" }],
     // Wave 159 (lane QD): a paid data purchase needs an APPROVED CAP (no cap ⇒ no paid call) — each tenant carries a priced plan tier.
-    brokerages: [{ id: B1, status: "active", state: "fl", plan_tier: "brokerage" }, { id: B2, status: "active", state: "fl", plan_tier: "brokerage" }],
+    brokerages: [{ id: B1, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, status: "active", state: "fl", plan_tier: "brokerage" }, { id: B2, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, status: "active", state: "fl", plan_tier: "brokerage" }],
     lead_scraping_markets: [
       { id: id(), brokerage_id: B1, is_active: true, city: "Pace", state: "FL", zip_codes: ["32571"] },
       { id: id(), brokerage_id: B2, is_active: true, city: "Milton", state: "FL", zip_codes: ["32570"] },
@@ -970,8 +971,8 @@ async function main() {
     const w = withCounts(world({
       // The brokerage of record carries what a marketing footer must name (CAN-SPAM: sender, postal address, License #).
       brokerages: [
-        { id: B1, name: "Guard Bay Realty", address: "100 Main St", city: "Pace", state: "FL", zip: "32571", license_number: "CQ0000001", license_state: "FL", status: "active", plan_tier: "brokerage" },
-        { id: B2, name: "Other Office Realty", status: "active", state: "FL", plan_tier: "brokerage" },
+        { id: B1, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, name: "Guard Bay Realty", address: "100 Main St", city: "Pace", state: "FL", zip: "32571", license_number: "CQ0000001", license_state: "FL", status: "active", plan_tier: "brokerage" },
+        { id: B2, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, name: "Other Office Realty", status: "active", state: "FL", plan_tier: "brokerage" },
       ],
       users: [
         { id: U1, brokerage_id: B1, user_type: "agent", status: "active", deleted_at: null },

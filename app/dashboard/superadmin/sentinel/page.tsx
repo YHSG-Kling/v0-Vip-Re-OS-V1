@@ -75,6 +75,10 @@ async function PlatformRailSignals() {
   )
 }
 
+// TOMBSTONE: the SharedStateRules list that lived here is retired. A waiting state rule is an exception item, shown and
+// decided on app/dashboard/superadmin/continuity/page.tsx ("State rules waiting on platform staff"), raised by
+// lib/kernel/law-rule-healing.ts raiseSharedRuleItem.
+
 // Platform-staff "state of the whole agentic OS" board + the Platform Sentinel
 // Manager's proposed-action queue (daily fleet watch → drafted outreach that
 // staff approve or dismiss — app/api/cron/platform-sentinel fills it).

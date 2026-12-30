@@ -106,7 +106,7 @@ async function main(): Promise<void> {
         { id: EVP, brokerage_id: B, agent_id: AG, created_by: U, event_type: "webinar", title: "Platform demo", event_date: "2026-12-11", start_time: "18:00", end_time: "19:00", virtual_provider: "zoom", marketing_assets: {}, brand_owner: "platform" },
       ],
     })
-    const cascade = async () => ({ displayName: "Harbor Realty", brokerageName: "Harbor Realty", agentName: "Dana Host", display: { websiteWordmark: "harborrealty.example" }, visual: { logoUrl: null, primaryColor: "#123456" }, fairHousing: { shortDisclosure: "Equal Housing Opportunity." } })
+    const cascade = async () => ({ displayName: "Harbor Realty", brokerageName: "Harbor Realty", agentName: "Dana Host", display: { websiteWordmark: "harborrealty.example" }, visual: { logoUrl: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primaryColor: "#123456" }, fairHousing: { shortDisclosure: "Equal Housing Opportunity." } })
     const product = async () => ({ name: "VIP Agents", ctaUrl: "https://platform.example", logoUrl: null, primaryColor: "#000000" })
     const tb = await mk.resolveEventBrand(svc as never, { id: EV, brokerage_id: B, agent_id: AG, created_by: U }, { brandContext: cascade as never, productBrand: product })
     check("a tenant event's brand is the cascade's (Harbor Realty, its website) — the global_settings app_name 'VIP Real Estate OS' never appears", tb.owner === "tenant" && tb.displayName === "Harbor Realty" && tb.website === "harborrealty.example" && !JSON.stringify(tb).includes("VIP"), JSON.stringify(tb))
@@ -117,6 +117,8 @@ async function main(): Promise<void> {
     let prompt = ""
     const d1 = await mk.draftEventMarketing(svc as never, EV, { brandContext: cascade as never, productBrand: product, generate: async (r) => { prompt = r.prompt; return { ...good, handout_subject: "h", handout_body: "{{handout_link}}" } as never } })
     check("the model is told it writes for the TENANT, in the host's brand and website (no platform name in its facts)", d1.ok && /TENANT EVENT/.test(prompt) && /HOSTED BY: Dana Host, Harbor Realty/.test(prompt) && /HOST WEBSITE: harborrealty\.example/.test(prompt) && reg.platformBrandHits(prompt).length === 0, prompt.slice(0, 300))
+    const bareDraft = await mk.draftEventMarketing(svc as never, EV, { brandContext: (async () => ({ ...(await cascade()), visual: { logoUrl: null, primaryColor: "#123456" } })) as never, productBrand: product })
+    check("OI-W160-13 control — the same event with no logo on file is not drafted", !bareDraft.ok && /add your logo/.test(String((bareDraft as { error?: string }).error)))
     const d2 = await mk.draftEventMarketing(svc as never, EV, { brandContext: cascade as never, productBrand: product, generate: async () => ({ ...good, invitation_body: "VIPAgents invites you", handout_subject: "h", handout_body: "{{handout_link}}" }) as never })
     check("POSITIVE CONTROL: a draft that names the platform on a tenant event is stored as needs_revision, not approvable", d2.ok && d2.status === "needs_revision" && d2.findings.some((f) => f.field === "invitation_body"))
     // WAVE 153 (lane 153I — I1 census): the host's SENDER VOICE conditions the FIRST draft (owner rule), and an unreadable brief is said.

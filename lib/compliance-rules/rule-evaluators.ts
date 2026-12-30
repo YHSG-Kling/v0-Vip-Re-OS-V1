@@ -18,6 +18,8 @@ export interface RuleViolation {
   offending_excerpt?: string
   suggested_fix?: string
   regulation_reference?: string
+  /** The state whose rule this finding comes from (state fair-housing findings only). */
+  state_code?: string
 }
 
 /**
@@ -52,7 +54,8 @@ const FAIR_HOUSING_PROTECTED_CLASSES = [
   "national origin",
   "sex",
   "disability",
-  "familial status",
+  // "familial status" is NOT listed: the equal-housing statement names it. Discriminatory phrasing about households
+  // ("no children", "adults only", "perfect for families") is what blocks (./fair-housing-patterns).
   "handicap",
   "children",
 ]

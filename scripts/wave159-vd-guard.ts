@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * WAVE 159 ROUND QZ — LANE VD: the public agent and listing pages (screen pass 8; findings scores-p7/score-T4.md).
  *
@@ -176,7 +177,7 @@ async function main() {
     return { html, text: visible(html) }
   }
   const BRAND = "#1f4e5f"
-  const brokerages = [{ id: "b1", name: "Larkhaven Realty", phone: "(555) 010-2200", logo_url: null, primary_color: BRAND, slug: "larkhaven", widget_enabled: true }]
+  const brokerages = [{ id: "b1", name: "Larkhaven Realty", phone: "(555) 010-2200", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: BRAND, slug: "larkhaven", widget_enabled: true }]
 
   // ═══ VD1 / VD2 · the agent page ═══
   section("VD1 · the agent page: the active count lives in the listings heading")
@@ -191,6 +192,10 @@ async function main() {
     return page(P, { params: Promise.resolve({ agentSlug: "jordan-reyes" }) })
   }
   const ag = await agent({})
+  brokerages[0].logo_url = null as never
+  const bareAgent = await agent({})
+  brokerages[0].logo_url = "https://cdn.example.test/logo.png" as never
+  check("OI-W160-13 control — the same agent page with no logo on file is held", /This page is on hold/.test(bareAgent.text) && !bareAgent.text.includes("Jordan Reyes"))
   const stat = (html: string) => />Active Listings<\/p>/.test(html)
   check("VD1 POSITIVE CONTROL: the real /p page renders the seeded agent and six of the eight homes; the finder flags the old stat tile", ag.text.includes("Jordan Reyes") && (ag.html.match(/data-home-card=""/g) ?? []).length === 6 && stat(`<p class="text-xs text-gray-500 mt-0.5">Active Listings</p>`), ag.text.slice(0, 200))
   check("VD1 NEGATIVE (red at base: no number in the heading) — the heading reads \"Active Listings (8)\", the exact count, not the six shown", /<h2\b[^>]*>(?:(?!<\/h2>)[\s\S])*Active Listings \(8\)/.test(ag.html.replace(/<!-- -->/g, "")), ag.text.match(/.{0,40}Active Listings.{0,20}/)?.[0])

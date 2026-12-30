@@ -78,6 +78,11 @@ export async function publishVideoLanding(args: {
     return { ok: false, reason: `render not publishable (status=${r.render_status}, category=${composition.category})` }
   }
 
+  // OI-W160-13: no public page without the brokerage's logo.
+  const { publicPageLogoHold } = await import("@/lib/kernel/marketing/real-estate-compliance-gate")
+  const noLogo = await publicPageLogoHold(args.brokerageId, "landing_page")
+  if (noLogo) return { ok: false, reason: noLogo }
+
   const slug = slugifyTitle(composition.seo_title, composition.display_name, r.id)
 
   const { error } = await svc.from("remotion_composition_renders")
@@ -158,6 +163,11 @@ export async function publishVideoProjectLanding(args: {
       reason: `reel not auto-publishable (status=${p.status}, compliance=${p.compliance_status}, approval=${p.approval_status})`,
     }
   }
+
+  // OI-W160-13: no public page without the brokerage's logo.
+  const { publicPageLogoHold } = await import("@/lib/kernel/marketing/real-estate-compliance-gate")
+  const noLogo = await publicPageLogoHold(args.brokerageId, "landing_page")
+  if (noLogo) return { ok: false, reason: noLogo }
 
   const slug = slugifyTitle(p.title, p.video_type ?? "reel", p.id)
 

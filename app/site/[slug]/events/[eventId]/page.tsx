@@ -11,6 +11,8 @@
  *      this in-website path, so search and AI search attribute the event to the tenant's site.
  * The registration POST stays the one public door (app/api/open-house/register — the event row decides the tenant).
  */
+import { logoFileReadable } from "@/lib/branding/logo-readable"
+import { LogoHeld } from "@/components/branding/logo-held"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import type { Metadata } from "next"
@@ -19,6 +21,7 @@ import { siteUrl } from "@/lib/platform/site-url"
 import { tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { EventRegistrationView, loadRegistrationEvent } from "@/app/open-house/[eventId]/register/registration-view"
 import { siteBrandColor, tenantPageMetadata } from "@/lib/platform/product-brand"
+import { resolveBrandLogo } from "@/lib/branding/resolve-brand-context"
 
 export const dynamic = "force-dynamic"
 
@@ -30,7 +33,7 @@ async function loadSite(slug: string): Promise<{ id: string; slug: string; name:
   if (error) throw new Error("This website could not be loaded")
   const b = data as { id: string; slug: string; name: string | null; logo_url: string | null; primary_color: string | null; status: string | null } | null
   if (!b || b.status === "archived") return null
-  return { id: b.id, slug: b.slug, name: (b.name ?? "").trim(), logoUrl: b.logo_url, primaryColor: b.primary_color }
+  return { id: b.id, slug: b.slug, name: (b.name ?? "").trim(), logoUrl: (await resolveBrandLogo({ brokerageId: b.id })) ?? b.logo_url, primaryColor: b.primary_color }
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
@@ -46,6 +49,8 @@ export default async function TenantEventRegistrationPage({ params }: PageProps)
   const { slug, eventId } = await params
   const site = await loadSite(slug)
   if (!site) notFound()
+  if (!site.logoUrl) return <LogoHeld />
+  if (!(await logoFileReadable(site.logoUrl, site.id))) return <LogoHeld unreadable />
   const primary = siteBrandColor(site.primaryColor).color
   return (
     <>

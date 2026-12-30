@@ -1,3 +1,5 @@
+import { logoFileReadable } from "@/lib/branding/logo-readable"
+import { LogoHeld } from "@/components/branding/logo-held"
 import { notFound } from "next/navigation"
 import Link from "next/link"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -10,6 +12,7 @@ import {
 import { ProfileLeadCaptureForm } from "./profile-lead-capture-form"
 import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
 import { listingPhotoUrl, readableTextOn, siteBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata, type TenantMark } from "@/lib/platform/product-brand"
+import { resolveBrandLogo } from "@/lib/branding/resolve-brand-context"
 import { BrokerageBrand, EqualHousingFooter, HomeCover } from "@/app/components/portal/HomeCover"
 import { tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { readListingContractFacts, underContractLabel } from "@/lib/transactions/contingency-deadlines"
@@ -195,7 +198,7 @@ async function loadProfile(slug: string): Promise<{
       email: user?.email ?? null,
       brokerageName: brokerage?.name ?? null,
       brokeragePhone: brokerage?.phone ?? null,
-      brokerageLogoUrl: (brokerage as { logo_url?: string | null } | null)?.logo_url ?? null,
+      brokerageLogoUrl: (await resolveBrandLogo({ brokerageId: agent.brokerage_id, agentUserId: agent.user_id })) ?? (brokerage as { logo_url?: string | null } | null)?.logo_url ?? null,
       // THE WAY BACK TO THE BROKERAGE (wave 159 round QZ, lane WB): the tenant website every brokerage with a slug has
       // (tenantWebsitePath, the one spelling). An archived or deleted brokerage's address does not serve its site, so no link.
       brokerageSiteHref: (() => {
@@ -260,6 +263,8 @@ export default async function AgentPublicProfilePage({
   const initials = tenantInitials(profile.fullName)
   const firstName = profile.fullName.split(" ")[0]
   // The brokerage's mark on a listing with no photo yet (the ONE sanitizer, lib/platform/product-brand.ts tenantMarkFrom).
+  if (profile.brokerageName) if (!profile.brokerageLogoUrl) return <LogoHeld />
+  if (profile.brokerageName) if (!(await logoFileReadable(profile.brokerageLogoUrl))) return <LogoHeld unreadable />
   const mark: TenantMark | null = tenantMarkFrom(profile.brokerageName ? { displayName: profile.brokerageName, visual: { logoUrl: profile.brokerageLogoUrl, primaryColor: brand } } : null)
   // ONE FILLED ACTION IN THE HEADER (wave 159 round QZ, lane WB): Call, Email and the home-value link were three equal outlines,
   // so the header had no primary. The first way to reach the agent directly is filled in the brokerage's color — Call when a

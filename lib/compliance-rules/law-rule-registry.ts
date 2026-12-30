@@ -100,7 +100,7 @@ export const LAW_RULE_STALE_DAYS = 365
  * consumer financial privacy; agency and licensing are STATE law (a federal gap there is not a gap).
  */
 const FEDERAL_EXPECTED_SCOPES: readonly LawRuleScope[] = ["advertising", "communications", "disclosures", "wire_fraud", "privacy"]
-const STATE_EXPECTED_SCOPES: readonly LawRuleScope[] = ["advertising", "licensing", "agency", "disclosures"]
+const STATE_EXPECTED_SCOPES: readonly LawRuleScope[] = ["advertising", "licensing", "agency", "disclosures", "communications", "privacy", "wire_fraud"]
 
 const USC = (title: number, section: string) => `https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title${title}-section${section}&num=0&edition=prelim`
 
@@ -265,6 +265,8 @@ export interface LawRuleFinding {
   /** The stale rule (absent for a missing scope). */
   ruleKey?: string
   why: string
+  /** A missing scope that already holds an UNVERIFIED draft row (with a human) — still missing, researched last. */
+  pending?: boolean
 }
 
 /** PURE — per tenant jurisdiction: expected scopes with no active rule (missing) and active rules past LAW_RULE_STALE_DAYS (stale). */
@@ -275,7 +277,10 @@ export function detectLawRuleGaps(registry: readonly LawRule[], jurisdictions: r
     const mine = registry.filter((r) => r.jurisdiction === j && r.active)
     const expected = j === FEDERAL_JURISDICTION ? FEDERAL_EXPECTED_SCOPES : STATE_EXPECTED_SCOPES
     for (const scope of expected) {
-      if (!mine.some((r) => r.scope === scope)) out.push({ kind: "missing", jurisdiction: j, scope, why: `no active ${scope} rule for ${j}` })
+      if (mine.some((r) => r.scope === scope)) continue
+      // An unverified draft row is inactive: it never reads as covered.
+      const pending = registry.some((r) => r.jurisdiction === j && r.scope === scope && r.evidence?.status === "unverified")
+      out.push({ kind: "missing", jurisdiction: j, scope, why: `no active ${scope} rule for ${j}${pending ? " (an unverified draft is on file)" : ""}`, ...(pending ? { pending: true } : {}) })
     }
     for (const r of mine) {
       const at = r.lastVerifiedAt ? Date.parse(r.lastVerifiedAt) : NaN
@@ -338,12 +343,21 @@ export interface LawRuleDraft {
   /** The rule the draft verifies / loosens (stale findings). */
   targetKey?: string
   targetRowId?: string
+  /** True when a primary hit IS one of a code gate's own citations (the gate's source was found). */
+  citationMatch?: boolean
   evidence: string
 }
 
 interface ResearchHit { title: string | null; url: string | null; snippet: string | null }
 
-const LOOSENING = /\b(repeal(?:ed|s)?|rescind(?:ed|s)?|no longer (?:required|applies|apply)|exempt(?:ion|ed|s)?|vacated|struck down|enjoined|sunset(?:ted)?|withdrawn)\b/
+// "exempt" counts only where the text says something is BEING exempted (a repeal context). The bare word is ordinary
+// statute wording ("tax-exempt nonprofit", 47 CFR 64.1200) and made the federal TCPA gate read as loosened forever.
+const LOOSENING = /\b(repeal(?:ed|s)?|rescind(?:ed|s)?|no longer (?:required|applies|apply)|(?:now|newly|hereby) exempt(?:ed|s)?|amended to exempt|vacated|struck down|enjoined|sunset(?:ted)?|withdrawn)\b/
+
+/** PURE — host + path (+ the uscode section request) of a citation, for "is this the rule's own source". */
+function citationId(url: string): string {
+  try { const u = new URL(url); return `${u.hostname}${u.pathname.replace(/\/+$/, "")}|${u.searchParams.get("req") ?? ""}`.toLowerCase() } catch { return "" }
+}
 const MONEY = /\b(wire|escrow|earnest money|disburs\w*|payment|funds?|trust account)\b/
 const DATE = /\b(?:effective|takes effect|in effect)[^.]{0,40}?(\d{4}-\d{2}-\d{2}|(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2},\s+\d{4})/
 
@@ -382,7 +396,9 @@ export function draftLawRule(finding: LawRuleFinding, hits: readonly ResearchHit
   if (finding.kind === "stale") {
     const target = registry.find((r) => r.key === finding.ruleKey)
     const change: LawRuleChange = LOOSENING.test(text) ? "loosen" : "verify"
-    return { ok: true, drafts: [{ key: finding.ruleKey ?? lawRuleKey(finding.jurisdiction, finding.scope, "rule"), jurisdiction: finding.jurisdiction, scope: finding.scope, name: target?.title ?? finding.ruleKey ?? "rule", change, patterns: [], citations, effectiveDate, executable: target?.source === "state_protected_classes", touchesMoney, targetKey: finding.ruleKey, targetRowId: target?.rowId, evidence }] }
+    const own = new Set(target?.source === "code" ? target.citations.map((c) => citationId(c.url)) : [])
+    const citationMatch = primary.some((h) => own.has(citationId(String(h.url))))
+    return { ok: true, drafts: [{ citationMatch, key: finding.ruleKey ?? lawRuleKey(finding.jurisdiction, finding.scope, "rule"), jurisdiction: finding.jurisdiction, scope: finding.scope, name: target?.title ?? finding.ruleKey ?? "rule", change, patterns: [], citations, effectiveDate, executable: target?.source === "state_protected_classes", touchesMoney, targetKey: finding.ruleKey, targetRowId: target?.rowId, evidence }] }
   }
   if (finding.scope === "advertising" && finding.jurisdiction !== FEDERAL_JURISDICTION) {
     const have = new Set(registry.filter((r) => r.jurisdiction === finding.jurisdiction && r.scope === "advertising").map((r) => r.title.toLowerCase()))
@@ -390,7 +406,8 @@ export function draftLawRule(finding: LawRuleFinding, hits: readonly ResearchHit
     if (terms.length === 0) return { ok: false, reason: "nothing_found", why: "the primary text names no protected class this jurisdiction lacks" }
     return { ok: true, drafts: terms.map((t) => ({ key: lawRuleKey(finding.jurisdiction, "advertising", t), jurisdiction: finding.jurisdiction, scope: "advertising" as const, name: t, change: "add" as const, patterns: [], citations, effectiveDate, executable: true, touchesMoney: false, evidence })) }
   }
-  const name = citations[0].title || finding.scope
+  // The scope is part of the name: one statute page can ground two scopes, and (state, name) is unique on the table.
+  const name = `${citations[0].title || finding.scope} (${finding.scope})`
   return { ok: true, drafts: [{ key: lawRuleKey(finding.jurisdiction, finding.scope, name), jurisdiction: finding.jurisdiction, scope: finding.scope, name, change: "add", patterns: [], citations, effectiveDate, executable: false, touchesMoney, evidence }] }
 }
 
@@ -410,6 +427,8 @@ export type LawRuleResolution =
 export function resolveLawRuleDraft(draft: LawRuleDraft, registry: readonly LawRule[]): LawRuleResolution {
   if (draft.citations.length === 0 || !draft.citations.every((c) => isPrimarySourceUrl(c.url))) return { route: "refused", direction: "ambiguous", why: "uncited — every drafted rule cites a primary source" }
   if (draft.change === "loosen") return { route: "compliance_officer", direction: "looser", why: "the primary source reads as a repeal / exemption — a compliance boundary is never relaxed without a human" }
+  // A code gate whose own cited source was found again, with no repeal wording, is verified — verifying moves no money.
+  if (draft.change === "verify" && draft.citationMatch) return { route: "verify", direction: "verification", why: "the gate's own cited source still states the rule — verification recorded" }
   if (draft.touchesMoney) return { route: "compliance_officer", direction: "ambiguous", why: "the rule touches a money movement (wire / escrow / payment) — financial actions are a human's call" }
   if (draft.change === "verify") return { route: "verify", direction: "verification", why: "the primary source still states the rule — verification recorded" }
   const exists = registry.some((r) => r.key === draft.key && r.active)
