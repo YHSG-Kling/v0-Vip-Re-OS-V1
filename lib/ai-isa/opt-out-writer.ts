@@ -27,7 +27,7 @@ import { sentinelWrite, recordBestEffortLoss } from "@/lib/kernel/write-sentinel
 import { KernelEvent } from "@/lib/kernel/events"
 // From its own module, not the lib/kernel barrel (the barrel would drag every kernel module into each importer's graph).
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
-import type { OptOutChannel } from "@/lib/ai-isa/opt-out-utils"
+import { stopRequestChannels, type OptOutChannel } from "@/lib/ai-isa/opt-out-utils"
 
 /**
  * Inbound provenance — the doors that verified a provider signature before calling.
@@ -52,6 +52,8 @@ interface OptOutWriteParams {
   rawMessage?: string
   /** The request was unclear (detectOptOutIntent `ambiguous`): once the stop is saved, a person is asked to confirm it. */
   needsConfirmation?: boolean
+  /** The provider's message id: the same message delivered again writes nothing more. */
+  messageRef?: string | null
 }
 
 export interface OptOutResult {
@@ -252,13 +254,25 @@ export async function honorSpokenStop(svc: Svc, p: SpokenStopInput): Promise<Spo
     return p.channel === "email" ? { outcome: "email_handoff", say: OPT_OUT_EMAIL_HANDOFF_LINE } : { outcome: "refused", say: OPT_OUT_NOT_RECORDED_LINE }
   }
   if (p.confirm) await raiseStopToConfirm(svc, { brokerageId: p.brokerageId, subject: `${entity.entityType}:${entity.entityId}`, words: p.words, why: "unclear" })
-  return { outcome: "recorded", say: await spokenStopAck(svc, { channel: p.channel, brokerageId: p.brokerageId, contactId: p.contactId }) }
+  // A caller with no record: only the number is on file, plus an address they spoke — and only that is claimed.
+  let emailSaved = false
+  const spokenEmail = byNumber && p.channel === "all" ? /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.exec(rawMessage)?.[0] : undefined
+  if (spokenEmail) {
+    const { addSuppression } = await import("@/lib/kernel/compliance/check-suppression")
+    const listed = await addSuppression({ brokerageId: p.brokerageId, contactId: null, email: spokenEmail.replace(/\.$/, ""), phone: null, channel: "email", reason: `Opt-out via inbound_call: "${rawMessage.slice(0, 120)}"`, source: "inbound_call" }, { client: svc, writeContactFlags: false })
+    emailSaved = listed.suppressed
+    if (!emailSaved) await raiseSpokenOptOutNotRecorded(svc, { ...entity, brokerageId: p.brokerageId, callId: p.callId, agentUserId: p.agentUserId ?? null, error: listed.errors.join(" | ") || "the e-mail row was not written", emailRequest: true })
+  }
+  return { outcome: "recorded", say: await spokenStopAck(svc, { channel: p.channel, brokerageId: p.brokerageId, contactId: p.contactId, byNumber: byNumber ? { emailSaved } : null }) }
 }
 
 /** What the caller hears AFTER the stop is written — never before. A person with an open transaction is told the truth: their
  *  agent may still call by hand about it (the hand-dial exception in lib/voice/outbound-call-gates.ts). */
-export async function spokenStopAck(svc: Svc, p: { channel: SpokenStopChannel; brokerageId: string; contactId: string | null }): Promise<string> {
+export async function spokenStopAck(svc: Svc, p: { channel: SpokenStopChannel; brokerageId: string; contactId: string | null; byNumber?: { emailSaved: boolean } | null }): Promise<string> {
   if (p.channel === "email") return "Understood — I've recorded that, and we won't e-mail you again. Is there anything else I can help with?"
+  if (p.byNumber && p.channel === "all") return p.byNumber.emailSaved
+    ? "Understood — I've recorded that, and we won't call, text or e-mail you. Goodbye."
+    : "Understood — I've recorded that, and we won't call or text you. Goodbye."
   if (p.channel === "all") return "Understood — I've recorded that, and we won't contact you again. Sorry to have bothered you. Goodbye."
   let openDeal: boolean | null = false
   if (p.contactId) {
@@ -310,11 +324,31 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
   let globalDNC = false
   const now = new Date().toISOString()
 
+  // THE ONE STOP RULE (opt-out-utils stopRequestChannels): a texted or spoken stop = texts + calls, plus only the channels the
+  // words name. The e-mail / social / signed-in doors keep their own scope. The SMS route quotes the words inside a label.
+  const words = String(rawMessage ?? "").replace(/^STOP keyword received[^:]*: "([\s\S]*)"$/, "$1")
+  const stop = (source === "inbound_sms" || source === "inbound_call") && (channel === "all" || channel === "sms" || channel === "phone" || channel === "telephone")
+    ? stopRequestChannels(words) : channel === "telephone" ? (["sms", "phone"] as const).slice() : null
+
   // Determine scope of suppression
-  const isGlobal =
+  const isGlobal = stop ? stop.length === 4 : (
     channel === "all" ||
     (rawMessage != null &&
-      /\b(stop all|do not contact|dnc|remove me from everything|unsubscribe all)\b/i.test(rawMessage))
+      /\b(stop all|do not contact|dnc|remove me from everything|unsubscribe all)\b/i.test(rawMessage)))
+
+  // IDEMPOTENT ON THE MESSAGE: one list row per (message, person, channel); a redelivery that finds them all writes nothing.
+  const tag = params.messageRef ? `[msg:${params.messageRef}/${entityId}]` : null
+  const listName: Record<string, string> = { email: "email", sms: "sms", phone: "phone", direct_mail: "mail" }
+  const recorded = async (listChannel: string): Promise<boolean> => {
+    if (!tag) return false
+    const { data, error } = await supabase.from("contact_suppression_list").select("id").eq("brokerage_id", brokerageId).eq("channel", listChannel)
+      .ilike("suppression_reason", `%${tag.replace(/[\\%_]/g, (c) => `\\${c}`)}%`).limit(1).maybeSingle()
+    return !error && !!data
+  }
+  const scope: string[] = isGlobal ? ["email", "sms", "phone", "direct_mail"] : stop ?? [channel]
+  if (tag && (await Promise.all(scope.map((c) => recorded(listName[c] ?? c)))).every(Boolean)) {
+    return { success: true, channelsSuppressed: scope, globalDNC: isGlobal, listSynced: true, enrollmentsEnded: null }
+  }
 
   const updates: Record<string, unknown> = {
     opted_out_at: now,
@@ -325,16 +359,15 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
 
   const table = entityType === "contact" ? "contacts" : "leads"
 
-  if (channel === "telephone" && !isGlobal) {
-    // Not opted_out_at / dnc_status: those stop e-mail, mail and every hand dial too (the open-deal rule reads this).
-    delete updates.opted_out_at
-    updates.sms_opt_out = true
-    updates.phone_opt_out = true
-    updates.call_stop_flag = true
-    channelsSuppressed.push("sms", "phone")
+  if (stop && !isGlobal) {
+    // Not opted_out_at / dnc_status unless e-mail or mail is named too: those stop every hand dial (the open-deal rule).
+    if (stop.length === 2) delete updates.opted_out_at
+    const column = { sms: "sms_opt_out", phone: "phone_opt_out", email: "email_opt_out", direct_mail: "direct_mail_opt_out" }
+    for (const ch of stop) { updates[column[ch]] = true; channelsSuppressed.push(ch) }
+    updates.call_stop_flag = true // the second spelling of a phone stop (outbound-predicates CHANNEL_OPT_OUT_COLUMNS)
     const { data: current, error: currentError } = await supabase.from(table).select("opt_out_channels").eq("id", entityId).eq("brokerage_id", brokerageId).maybeSingle()
     if (currentError) console.error(`[processOptOut] opt_out_channels read refused — the flags are still written, the channel list is not appended: ${currentError.message}`)
-    if (current) updates.opt_out_channels = [...new Set([...((current as { opt_out_channels?: string[] }).opt_out_channels ?? []), "sms", "phone"])]
+    if (current) updates.opt_out_channels = [...new Set([...((current as { opt_out_channels?: string[] }).opt_out_channels ?? []), ...stop])]
   } else if (isGlobal) {
     updates.dnc_status = true
     updates.email_opt_out = true
@@ -415,12 +448,13 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
       const email = listChannel === "email" ? ((who as { email?: string | null } | null)?.email ?? null) : null
       const phone = listChannel === "sms" || listChannel === "phone" ? ((who as { phone?: string | null } | null)?.phone ?? null) : null
       if (entityType === "lead" && !email && !phone) continue
+      if (await recorded(listChannel)) continue
       const listed = await addSuppression({
         brokerageId,
         contactId: entityType === "contact" ? entityId : null,
         email, phone,
         channel: listChannel,
-        reason: `Opt-out via ${source}${rawMessage ? `: "${rawMessage.slice(0, 120)}"` : ""}`,
+        reason: `Opt-out via ${source}${rawMessage ? `: "${rawMessage.slice(0, 120)}"` : ""}${tag ? ` ${tag}` : ""}`,
         source,
       }, { client: supabase, writeContactFlags: false })
       if (!listed.suppressed) { listSynced = false; console.error(`[processOptOut] suppression-list row for ${ch} NOT written: ${listed.errors.join(" | ") || "unknown"}`) }
@@ -559,4 +593,15 @@ export async function honorRecordingObjection(svc: Svc, p: { brokerageId: string
   } catch (e) { error = e instanceof Error ? e.message : String(e) }
   await recordBestEffortLoss(svc, { table: "voice_calls", flow: "voice_recording_objection", brokerageId: p.brokerageId, reason: "NOT tolerable: a caller objected to recording and it was not stopped — a person must delete the recording" }, error)
   return RECORDING_STOP_FAILED_LINE
+}
+
+/** A STOP whose write was REFUSED: the exception a person confirms it from. False = it could not be filed either, so nothing
+ *  may be promised to the sender. */
+export async function fileUnsavedStop(svc: any, at: { brokerageId: string; phone: string; why: string }): Promise<boolean> {
+  const { error } = await svc.from("self_heal_events").insert({
+    brokerage_id: at.brokerageId, domain: "data_flow", subject: `stop_not_saved:${at.brokerageId}:${at.phone}`, action: "none", outcome: "escalated",
+    detail: { flow: "stop_not_saved", reason: "A texted STOP could not be saved. Confirm it with the sender and record the opt-out.", phone: at.phone, error: at.why },
+  })
+  if (error) console.error(`[opt-out] the unsaved STOP could NOT be filed: ${error.message}`)
+  return !error
 }

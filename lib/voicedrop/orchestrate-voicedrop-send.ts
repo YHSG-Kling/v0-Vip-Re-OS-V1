@@ -270,6 +270,27 @@ export async function orchestrateVoicedropSend(
   if (preset.brokerage_id !== args.brokerageId) return { success: false, error: "tenant_mismatch", presetName: preset.name }
   if (!preset.is_active) return { success: false, error: "preset_deactivated", presetName: preset.name }
 
+  // CAMPAIGN DROP HOLD (wave 160 LP1): held BEFORE the autonomy gate, so a held drop writes no release receipt and
+  // never counts against a grant's daily cap; nothing is spent or synthesized.
+  // Read by someone: the campaign's releaser, then platform staff (lib/voicedrop/held-drop-exceptions.ts).
+  if (CAMPAIGN_DROP_HOLD_IN_FORCE && !deps.tollFreeOptOut) {
+    const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+    await withActionLedger<OrchestrateVoicedropSendResult>(
+      {
+        brokerageId: args.brokerageId, action: "comms.voice_drop.send",
+        actor: args.agentUserId ? { type: "user", userId: args.agentUserId } : { type: "system" },
+        subject: args.contactId ? { type: "contact", id: args.contactId } : args.leadId ? { type: "lead", id: args.leadId } : { type: "phone", ref: args.toPhone },
+        reasonCode: "COMPLIANCE_NOTICE", reasonDetail: CAMPAIGN_VOICEMAIL_HELD, channel: "voice_drop", riskClass: "COMMUNICATION",
+        systemSource: args.systemSource ?? "voicedrop", detail: { preset_id: preset.id },
+      },
+      async () => ({ success: false, error: CAMPAIGN_VOICEMAIL_HELD }),
+      { settle: () => ({ status: "skipped", outcome: "held_toll_free_opt_out", error: CAMPAIGN_VOICEMAIL_HELD }), replay: () => ({ success: false, error: CAMPAIGN_VOICEMAIL_HELD }) },
+    )
+    const { openHeldDropItem } = await import("@/lib/voicedrop/held-drop-exceptions")
+    await openHeldDropItem(svc, { brokerageId: args.brokerageId, presetId: preset.id, presetName: preset.name, releaserUserId: args.agentUserId ?? preset.created_by ?? null })
+    return { success: false, error: CAMPAIGN_VOICEMAIL_HELD, presetName: preset.name }
+  }
+
   // THE AUTONOMY GATE, FIRST SPEND-FREE STEP (QA-19, wave 159 round QZ, lane AU — architectural law 4). The voice drop was the one
   // machine channel to a client that no gate saw: the AI ISA's contact engine (app/actions/ai-isa/engage-contact.ts tryVoiceDrop,
   // systemSource 'ai_isa_contact') placed one with no standing grant and nothing counted it against a grant's daily cap. It now
@@ -311,26 +332,6 @@ export async function orchestrateVoicedropSend(
     teamId:      args.teamId ?? null,
     agentUserId: args.agentUserId ?? null,
   })
-
-  // CAMPAIGN DROP HOLD (wave 160 LP1): held after the consumer and spend gates and BEFORE synthesis, so nothing is spent.
-  // Read by someone: the campaign's releaser, then platform staff (lib/voicedrop/held-drop-exceptions.ts).
-  if (CAMPAIGN_DROP_HOLD_IN_FORCE && !deps.tollFreeOptOut) {
-    const { withActionLedger } = await import("@/lib/kernel/action-ledger")
-    await withActionLedger<OrchestrateVoicedropSendResult>(
-      {
-        brokerageId: args.brokerageId, action: "comms.voice_drop.send",
-        actor: args.agentUserId ? { type: "user", userId: args.agentUserId } : { type: "system" },
-        subject: args.contactId ? { type: "contact", id: args.contactId } : args.leadId ? { type: "lead", id: args.leadId } : { type: "phone", ref: args.toPhone },
-        reasonCode: "COMPLIANCE_NOTICE", reasonDetail: CAMPAIGN_VOICEMAIL_HELD, channel: "voice_drop", riskClass: "COMMUNICATION",
-        systemSource: args.systemSource ?? "voicedrop", detail: { preset_id: preset.id },
-      },
-      async () => ({ success: false, error: CAMPAIGN_VOICEMAIL_HELD }),
-      { settle: () => ({ status: "skipped", outcome: "held_toll_free_opt_out", error: CAMPAIGN_VOICEMAIL_HELD }), replay: () => ({ success: false, error: CAMPAIGN_VOICEMAIL_HELD }) },
-    )
-    const { openHeldDropItem } = await import("@/lib/voicedrop/held-drop-exceptions")
-    await openHeldDropItem(svc, { brokerageId: args.brokerageId, presetId: preset.id, presetName: preset.name, releaserUserId: args.agentUserId ?? preset.created_by ?? null })
-    return { success: false, error: CAMPAIGN_VOICEMAIL_HELD, presetName: preset.name }
-  }
 
   // Resolve audio: pre-uploaded URL wins; else synth the FIXED voicemail words. A preset's tts_script and a caller's
   // scriptOverride are not spoken (wave 160 LP1): a recorded drop says who it is for and how to stop, and nothing else.
