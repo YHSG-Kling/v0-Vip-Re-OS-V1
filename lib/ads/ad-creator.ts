@@ -460,7 +460,9 @@ Respond with ONLY valid JSON array of 3 objects, no other text.
           const { createServiceClient } = await import("@/lib/supabase/service")
           const brand = await resolveTenantBrandForFinal(createServiceClient(), { brokerageId: context.brokerageId, agentUserId: userId })
           adFinal = await finalizeForDistribution({ assetKind: "ad_creative", text: variation.primaryText, tenantBrand: brand.brand })
-          const hard = [...adFinal.fairHousing, ...adFinal.brandVoice.prohibited.map((w) => `prohibited by the brand voice: "${w}"`)]
+          const { adFairHousingReason } = await import("./ad-plan")
+          const fields = await Promise.all([variation.headline, variation.description].map((t) => (t ? adFairHousingReason(t) : null)))
+          const hard = [...fields.filter((w): w is string => !!w), ...adFinal.fairHousing, ...adFinal.brandVoice.prohibited.map((w) => `prohibited by the brand voice: "${w}"`)]
           if (hard.length) complianceResult = { ...complianceResult, allowed: false, violations: [...(complianceResult.violations ?? []), ...hard] as any, blockedReason: "final_phase" } as typeof complianceResult
           else if (adFinal.text.trim() && adFinal.text.length <= 125) variation = { ...variation, primaryText: adFinal.text }
         } catch (finalErr) {
@@ -563,7 +565,7 @@ export async function approveCreativeVariation(
   // ── 1. Verify variation exists and is not already approved ──────────────────
   const { data: existing, error: fetchError } = await supabase
     .from("ad_creative_variations")
-    .select("id, approval_status, headline, primary_text, description")
+    .select("id, ad_campaign_id, approval_status, headline, primary_text, description")
     .eq("id", variationId)
     .eq("brokerage_id", brokerageId)
     .maybeSingle()
@@ -582,6 +584,26 @@ export async function approveCreativeVariation(
   // TOMBSTONE: the requirePublishApprover call that stood here moved INTO decideContentPieceApproval (decideCreativeHere above).
   const authority = await decideCreativeHere(actor, variationId, "approve")
   if (!authority.ok) return { success: false, error: authority.error }
+
+  // Fair housing on every field (a hard flag goes to a person), and no picture ad without its logo (OI-W160-13).
+  {
+    const { adFairHousingReason } = await import("./ad-plan")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const svc = createServiceClient()
+    for (const text of [existing.headline, existing.primary_text, existing.description]) {
+      const why = text ? await adFairHousingReason(text) : null
+      if (!why) continue
+      const { escalateAd } = await import("./ad-manager")
+      await escalateAd(svc, brokerageId, existing.ad_campaign_id ?? null, "Fair housing: please review this ad", `Approval was refused. "${String(text).slice(0, 120)}". ${why}`)
+      return { success: false, error: why }
+    }
+    const { data: camp, error: campErr } = await svc.from("ad_campaigns").select("platform, team_id, agent_user_id").eq("id", existing.ad_campaign_id ?? "").eq("brokerage_id", brokerageId).maybeSingle()
+    if (campErr) return { success: false, error: "The campaign for this ad could not be read, so nothing was approved." }
+    if (camp && ["facebook", "instagram", "chatgpt"].includes(camp.platform)) {
+      const { adLogoFor, ADD_LOGO_FIRST } = await import("./launch-assembler")
+      if (!(await adLogoFor(svc, brokerageId, camp))) return { success: false, error: ADD_LOGO_FIRST }
+    }
+  }
 
   // ── 2. Compliance gate — must pass before approval is granted ───────────────
   // Reconstruct the ad copy text from the stored variation for compliance eval.
@@ -822,7 +844,7 @@ export async function updateCampaignStatus(
     const { data: kind, error: kindErr } = await supabase.from("ad_campaigns").select("platform, objective, team_id, agent_user_id").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
     if (kindErr || !kind) return { success: false, error: "Campaign not found" }
     if (kind.platform === "google" && kind.objective !== "leads") return { success: false, error: "Google campaigns run as search ads for leads. Change the goal to Leads, then approve." }
-    if (kind.platform === "facebook" || kind.platform === "instagram") {
+    if (["facebook", "instagram", "chatgpt"].includes(kind.platform)) {
       const { adLogoFor, ADD_LOGO_FIRST } = await import("@/lib/ads/launch-assembler")
       const { createServiceClient } = await import("@/lib/supabase/service")
       if (!(await adLogoFor(createServiceClient(), brokerageId, kind))) return { success: false, error: ADD_LOGO_FIRST }

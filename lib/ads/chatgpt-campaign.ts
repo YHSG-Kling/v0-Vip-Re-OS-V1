@@ -248,6 +248,15 @@ export async function stageChatgptCampaign(input: StageChatgptCampaignInput): Pr
   if (restricted) return { success: false, error: `Context hint "${restricted}" names a restricted category (financial services) — ChatGPT Ads will not run it, and a lender is a vendor, not this ad's subject` }
   const hard = [...copy.violations, ...evaluateContentSafety(hints.join("\n"))].filter((v) => v.severity === "high")
   if (hard.length) return { success: false, error: `Copy refused before it was written down: ${hard.map((v) => `${v.category}: "${v.phrase}"`).join("; ")}` }
+  // every field through the one ad fair-housing screen (generated or typed)
+  const { adFairHousingReason } = await import("./ad-plan")
+  for (const text of [copy.headline, copy.description, ...hints, input.campaignName]) {
+    const why = text ? await adFairHousingReason(text) : null
+    if (!why) continue
+    const { escalateAd } = await import("./ad-manager")
+    await escalateAd(svc, input.brokerageId, null, "Fair housing: please review this ad", `A ChatGPT ad was not staged. "${text.slice(0, 120)}". ${why}`)
+    return { success: false, error: why }
+  }
 
   // Destination: the listing's own landing page (fail-closed to null → refuse;
   // never paid traffic to a 404). One resolver: lib/ads/ad-destination.ts.
@@ -266,6 +275,8 @@ export async function stageChatgptCampaign(input: StageChatgptCampaignInput): Pr
   const photos = Array.isArray(listing.photos) ? (listing.photos as unknown[]).map((p) => typeof p === "string" ? p : (p as { url?: string })?.url).filter((u): u is string => !!u) : []
   const imageUrl = listing.primary_photo_url ?? photos[0] ?? null
   const warnings = [...copy.warnings]
+  const { adLogoFor, ADD_LOGO_FIRST } = await import("./launch-assembler")
+  if (!(await adLogoFor(svc, input.brokerageId, { team_id: teamId, agent_user_id: input.agentUserId }))) warnings.push(ADD_LOGO_FIRST)
   if (!imageUrl) warnings.push("No listing photo on file — the Ads Manager requires a square PNG/JPG ≥256×256; add one before upload.")
   else warnings.push(`Verify the image is square and ≥${CHATGPT_IMAGE_MIN_PX}×${CHATGPT_IMAGE_MIN_PX} at upload (dimensions are not recorded here).`)
 

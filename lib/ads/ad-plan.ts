@@ -9,6 +9,7 @@
  * plan holds words and a city only. Stored at ad_campaigns.targeting_config.ad_plan (server-owned).
  */
 import { z } from "zod"
+import { evaluateContentSafety } from "@/lib/compliance/content-safety-checks"
 import { protectedClassReasonFor } from "@/lib/lead-governance/protected-class-signals"
 import { audienceProxyReasonFor } from "@/lib/compliance-rules/audience-compliance"
 import { hasFairHousingViolation } from "@/lib/compliance/client-text-guard"
@@ -62,8 +63,24 @@ function unrecordedFeature(text: string, f: AdPlanFacts): string | null {
   return CLAIMS.find(([, stem]) => stem.test(said) && !stem.test(known))?.[0] ?? null
 }
 
+/** THE ONE fair-housing answer for any ad text (a plan line, a keyword, a label, ChatGPT or creative copy): "Fair housing: …"
+ *  or null. It asks the public-copy screen every outward piece uses (scanPublicCopy) and the screens this lane already had;
+ *  it holds no phrase list of its own. A hard finding refuses; the compliance gate's warnings pass through. */
+export async function adFairHousingReason(text: string): Promise<string | null> {
+  const t = String(text ?? "").trim()
+  if (!t) return null
+  const { scanPublicCopy } = await import("@/lib/kernel/marketing/public-copy-rewrite")
+  const hard = (await scanPublicCopy(t, "ad")).findings.find((x) => x.severity === "high" || x.severity === "blocker")
+  if (hard) return `Fair housing: "${hard.phrase.replace(/^Fair Housing[^:]*:\s*/i, "")}" cannot run in a housing ad.`
+  // A PAID HOUSING AD is the strictest surface: any fair-housing hit of the publish content screen refuses, "safe area" included.
+  const unsafe = evaluateContentSafety(t).find((x) => x.category === "fair_housing")
+  const why = protectedClassReasonFor(t) ?? audienceProxyReasonFor(t)
+  if (unsafe || why || hasFairHousingViolation(t)) return `Fair housing: ${why ? why.split(". ")[0] : unsafe ? `"${unsafe.phrase}" steers by who should live there` : "this wording steers by who should live there"}.`
+  return null
+}
+
 /** PURE. Why these words may not run (a keyword or an ad line), or null. The same answer for the AI, a person and approval. */
-function adWordsRefusal(text: string, kind: "keyword" | "headline" | "description", f: AdPlanFacts): string | null {
+async function adWordsRefusal(text: string, kind: "keyword" | "headline" | "description", f: AdPlanFacts): Promise<string | null> {
   const t = text.trim()
   if (!t) return "Write something first."
   const max = kind === "keyword" ? 80 : kind === "headline" ? RSA_LIMITS.headlineChars : RSA_LIMITS.descriptionChars
@@ -71,9 +88,8 @@ function adWordsRefusal(text: string, kind: "keyword" | "headline" | "descriptio
   if (kind === "keyword" && (t.split(/\s+/).length > 10 || /[^a-z0-9 .'&+-]/i.test(t))) return "Google takes up to 10 plain words in one search."
   if (kind === "headline" && t.includes("!")) return "Google does not allow an exclamation mark in a headline."
   // Fair housing reads the WHOLE text: a subdivision or street name never hides a word from it. (Only feature claims skip names.)
-  const fair = protectedClassReasonFor(t) ?? audienceProxyReasonFor(t)
-  if (fair) return `Fair housing: ${fair.split(". ")[0]}.`
-  if (hasFairHousingViolation(t)) return "Fair housing: this wording steers by who should live there."
+  const fair = await adFairHousingReason(t)
+  if (fair) return fair
   // A ZIP code, read after the address (a house number is not a ZIP).
   if (/\b\d{5}\b/.test(f.address ? norm(t).split(norm(f.address)).join(" ") : t)) return "Fair housing: housing ads never target a ZIP code."
   const rival = NEVER_BID.find((n) => norm(t).includes(norm(n)) || (n !== "homes.com" && n !== "realtor.com" && norm(t).includes(norm(n))))
@@ -153,24 +169,29 @@ Return: up to 5 keywords per tier (this_home, homes_like_it, features, your_name
 }
 
 /** PURE. The plan from the facts and the AI's answer (null = no AI): checked, ranked, 3–5 per group. */
-function composeAdPlan(f: AdPlanFacts, ai: z.infer<typeof AD_PLAN_SCHEMA> | null, removed: string[] = [], version = 1, aiNote: string | null = null): AdPlan {
+async function composeAdPlan(f: AdPlanFacts, ai: z.infer<typeof AD_PLAN_SCHEMA> | null, removed: string[] = [], version = 1, aiNote: string | null = null): Promise<AdPlan> {
   const seen = new Set<string>(removed)
-  const all = [...(ai?.keywords ?? []).map((k) => ({ ...k, text: clean(k.text), match: (k.tier === "this_home" || k.tier === "your_name" ? "EXACT" : "PHRASE") as "EXACT" | "PHRASE" })), ...coreKeywords(f)]
-    .filter((k) => !adWordsRefusal(k.text, "keyword", f) && !seen.has(k.text) && !!seen.add(k.text))
+  const found = [...(ai?.keywords ?? []).map((k) => ({ ...k, text: clean(k.text), match: (k.tier === "this_home" || k.tier === "your_name" ? "EXACT" : "PHRASE") as "EXACT" | "PHRASE" })), ...coreKeywords(f)]
+  const ok = await Promise.all(found.map((k) => adWordsRefusal(k.text, "keyword", f)))
+  const all = found.filter((k, i) => !ok[i] && !seen.has(k.text) && !!seen.add(k.text))
   const groups: PlanGroup[] = (["this_home", "homes_like_it", "features", "your_name"] as const)
     .map((tier) => ({ tier, ...TIERS[tier], keywords: all.filter((k) => k.tier === tier).slice(0, GROUP_MAX).map(({ text, match, reason }) => ({ text, match, reason })) }))
     // A thin group splits the budget for nothing: under three searches it is left out.
     .filter((g) => g.keywords.length >= GROUP_MIN)
   const core = coreCopy(f)
-  const lines = (list: string[], kind: "headline" | "description", max: number) => Array.from(new Set(list.map((t) => t.trim()))).filter((t) => !adWordsRefusal(t, kind, f)).slice(0, max)
+  const lines = async (list: string[], kind: "headline" | "description", max: number) => {
+    const all = Array.from(new Set(list.map((t) => t.trim())))
+    const why = await Promise.all(all.map((t) => adWordsRefusal(t, kind, f)))
+    return all.filter((_, i) => !why[i]).slice(0, max)
+  }
   const disclosure = presentedBy(f.brokerageName)
   return {
     version, ai_note: aiNote,
     channel: { groups, negatives: [...ALWAYS_NEGATIVE], neverBid: [...NEVER_BID], removed },
     copy: {
-      headlines: lines([...(ai?.headlines ?? []), ...core.headlines], "headline", RSA_LIMITS.maxHeadlines),
+      headlines: await lines([...(ai?.headlines ?? []), ...core.headlines], "headline", RSA_LIMITS.maxHeadlines),
       // the disclosure leads and is not the AI's to drop
-      descriptions: [...(disclosure ? [disclosure] : []), ...lines([...(ai?.descriptions ?? []), ...core.descriptions].filter((t) => !/^presented by /i.test(t)), "description", RSA_LIMITS.maxDescriptions - (disclosure ? 1 : 0))],
+      descriptions: [...(disclosure ? [disclosure] : []), ...await lines([...(ai?.descriptions ?? []), ...core.descriptions].filter((t) => !/^presented by /i.test(t)), "description", RSA_LIMITS.maxDescriptions - (disclosure ? 1 : 0))],
     },
   }
 }
@@ -191,8 +212,12 @@ async function load(db: Db, actor: AdPlanActor, campaignId: string, allowSent = 
   if (error || !c) return { ok: false, error: error ? calm("The campaign could not be read", error.message) : "Campaign not found" }
   if (c.platform !== "google") return { ok: false, error: "Keyword plans are for Google campaigns." }
   if (!allowSent && (c.targeting_config?.external_campaign_id || ["launching", "live", "ended"].includes(c.status))) return { ok: false, error: "This ad has already been sent to Google, so its plan no longer changes here." }
-  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
-  if (!TENANT_ADMIN_USER_TYPES.has(actor.userType) && c.agent_user_id !== actor.userId) return { ok: false, error: "This is another agent's ad." }
+  // one reach rule (connection-status): an agent their own, a team lead their team's, the broker class all. null = the watch loop.
+  if (actor.userId) {
+    const { adCampaignReach } = await import("./connection-status")
+    const reach = await adCampaignReach(db, actor.brokerageId, actor.userId).catch(() => null)
+    if (!reach?.(c)) return { ok: false, error: "This is another agent's ad." }
+  }
   const tc = c.targeting_config ?? {}
   const listingId = (tc.listing_id as string | undefined) ?? null
   const [brk, user, listing] = await Promise.all([
@@ -215,6 +240,11 @@ async function load(db: Db, actor: AdPlanActor, campaignId: string, allowSent = 
       brandName: [u?.first_name, u?.last_name].filter(Boolean).join(" ") || null, brokerageName: (brk.data as { name?: string | null } | null)?.name ?? null,
     },
   }
+}
+
+async function toAPerson(db: Db, brokerageId: string, campaignId: string, body: string): Promise<void> {
+  const { escalateAd } = await import("./ad-manager")
+  await escalateAd(db as never, brokerageId, campaignId, "Fair housing: please review this ad", body)
 }
 
 const stored = (c: AdPlanCampaign): AdPlan | null => (c.targeting_config?.ad_plan as AdPlan | undefined) ?? null
@@ -250,7 +280,10 @@ export async function proposeAdPlan(db: Db, actor: AdPlanActor, campaignId: stri
   if (prior && !opts.refresh) return { ok: true, plan: prior }
   if (!facts.listingId && !facts.brandName) return { ok: false, error: "Add a listing to this campaign first." }
   const { ai, note } = await askAi(actor, facts, deps)
-  const plan = composeAdPlan(facts, ai, prior?.channel.removed ?? [], (prior?.version ?? 0) + 1, note)
+  const plan = await composeAdPlan(facts, ai, prior?.channel.removed ?? [], (prior?.version ?? 0) + 1, note)
+  const said = ai ? [...ai.keywords.map((k) => k.text), ...ai.headlines, ...ai.descriptions] : []
+  const flagged = (await Promise.all(said.map(async (t) => ((await adFairHousingReason(t)) ? t : null)))).filter((t): t is string => !!t)
+  if (flagged.length) await toAPerson(db, actor.brokerageId, c.id, `The AI proposed wording we refused: ${flagged.map((t) => `"${t}"`).join(", ")}. It is not on the ad.`)
   const added = prior?.channel.groups.find((g) => g.tier === "added")
   if (added) plan.channel.groups.push(added)
   if (!plan.channel.groups.length) return { ok: false, error: "There are not enough facts to write searches. Add the listing's city to the campaign." }
@@ -270,7 +303,8 @@ export async function editAdPlan(db: Db, actor: AdPlanActor, campaignId: string,
   const copy = { headlines: [...prior.copy.headlines], descriptions: [...prior.copy.descriptions] }
   if (edit.add !== undefined) {
     const text = clean(edit.add)
-    const why = adWordsRefusal(text, "keyword", facts)
+    const why = await adWordsRefusal(text, "keyword", facts)
+    if (why?.startsWith("Fair housing")) await toAPerson(db, actor.brokerageId, c.id, `A search typed into this ad was refused: "${text}". ${why}`)
     if (why) return no(why)
     if (groups.some((g) => g.keywords.some((k) => k.text === text))) return no("That search is already on the list.")
     const mine = groups.find((g) => g.tier === "added")?.keywords ?? []
@@ -289,7 +323,8 @@ export async function editAdPlan(db: Db, actor: AdPlanActor, campaignId: string,
     const at = copy[kind].indexOf(from)
     if (at < 0) return no("That line changed. Reload to see it.")
     if (to !== null) {
-      const why = adWordsRefusal(to, kind === "headlines" ? "headline" : "description", facts)
+      const why = await adWordsRefusal(to, kind === "headlines" ? "headline" : "description", facts)
+      if (why?.startsWith("Fair housing")) await toAPerson(db, actor.brokerageId, c.id, `A line typed into this ad was refused: "${to}". ${why}`)
       if (why) return no(why)
     }
     copy[kind].splice(at, 1, ...(to === null ? [] : [to.trim()]))
@@ -311,11 +346,16 @@ export async function approveAdPlan(
   const plan = stored(c)
   if (!plan || plan.version !== version) return { ok: false, error: "This plan changed since you opened it. Read it again, then approve.", plan: plan ?? undefined }
   if ((c as { objective?: string }).objective && (c as { objective?: string }).objective !== "leads") return { ok: false, error: "Google campaigns run as search ads for leads. Change the goal to Leads, then approve.", plan }
-  const bad = [
+  const words = [
     ...plan.channel.groups.flatMap((g) => g.keywords.map((k) => [k.text, "keyword"] as const)),
     ...plan.copy.headlines.map((t) => [t, "headline"] as const), ...plan.copy.descriptions.filter((t) => !t.startsWith("Presented by ")).map((t) => [t, "description"] as const),
-  ].map(([t, kind]) => { const why = adWordsRefusal(t, kind, facts); return why ? `"${t}": ${why}` : null }).find(Boolean)
-  if (bad) return { ok: false, error: bad, plan }
+  ]
+  const reasons = await Promise.all(words.map(async ([t, kind]) => { const why = await adWordsRefusal(t, kind, facts); return why ? `"${t}": ${why}` : null }))
+  const bad = reasons.find(Boolean)
+  if (bad) {
+    if (bad.includes("Fair housing")) await toAPerson(db, actor.brokerageId, c.id, `Approval was refused. ${bad}`)
+    return { ok: false, error: bad, plan }
+  }
   const { data: had, error: hadErr } = await db.from("ad_creative_variations").select("id, destination_url, variation_name").eq("ad_campaign_id", c.id).eq("brokerage_id", actor.brokerageId).limit(50)
   if (hadErr) return { ok: false, error: "The campaign's ad could not be read, so nothing was approved.", plan }
   let url = ((had ?? []) as Array<{ destination_url?: string | null }>).find((r) => r.destination_url)?.destination_url ?? null
@@ -353,7 +393,7 @@ export async function screenAdSearchTerms(db: Db, brokerageId: string, campaignI
   if (!read.ok) return read
   const plan = stored(read.c)
   if (!plan) return { ok: false, error: "no ad plan" }
-  const why = terms.map((t) => [t, adWordsRefusal(t, "keyword", read.facts)] as const)
+  const why = await Promise.all(terms.map(async (t) => [t, await adWordsRefusal(t, "keyword", read.facts)] as const))
   return {
     ok: true, usable: new Set(why.filter(([, w]) => !w).map(([t]) => t)), fair: new Set(why.filter(([, w]) => w?.startsWith("Fair housing")).map(([t]) => t)),
     keywords: new Set(plan.channel.groups.flatMap((g) => g.keywords.map((k) => k.text))), negatives: new Set(plan.channel.negatives),

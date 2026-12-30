@@ -177,7 +177,8 @@ async function main() {
   const seeded = (f: any) => db({
     ad_campaigns: [{ id: "c1", brokerage_id: "brk1", platform: "google", status: "draft", campaign_name: "x", daily_budget: 25, agent_user_id: "n", team_id: null, targeting_config: { listing_id: "l1" } }],
     listings: [{ id: "l1", brokerage_id: "brk1", address: f.address, city: f.city, state: f.state, bedrooms: f.bedrooms, bathrooms: f.bathrooms, list_price: f.price, property_type: f.propertyType, has_pool: f.hasPool, public_remarks: f.remarks }],
-    brokerages: [{ id: "brk1", name: f.brokerageName }], users: [{ id: "n", brokerage_id: "brk1", first_name: f.brandName.split(" ")[0], last_name: f.brandName.split(" ").slice(1).join(" ") }],
+    brokerages: [{ id: "brk1", name: f.brokerageName }], // FIXTURE MOVED: the reach rule reads the acting seat (u1, the broker) from users; a real session always has that row.
+    users: [{ id: "n", brokerage_id: "brk1", first_name: f.brandName.split(" ")[0], last_name: f.brandName.split(" ").slice(1).join(" ") }, { id: "u1", brokerage_id: "brk1", user_type: "broker" }],
   })
   const boss = { brokerageId: "brk1", userId: "u1", userType: "broker" }
   const compose = async (f: any, answer: any) => (await quiet(() => K.proposeAdPlan(seeded(f), boss, "c1", {}, { ai: async () => answer })) as any).plan
