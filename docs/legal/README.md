@@ -44,6 +44,11 @@ A second set of drafts fills what the six packets leave out: consumer-facing ter
 | W159-16 | `drafts/v2026-12-04/16-DMCA-COPYRIGHT-AND-ACCEPTABLE-USE.md` | Copyright takedown and acceptable use additions |
 | W159-17 | `drafts/v2026-12-04/17-AGENCY-RELATIONSHIP-AND-E-SIGN-DELEGATION.md` | Relationship status and e-sign delegation |
 
+## Counsel review packet (`drafts/v2026-12-29/`) — HELD for licensed counsel
+
+`drafts/v2026-12-29/00-COUNSEL-REVIEW-PACKET.md` — points, corrections still owed to the 2026-12-07 drafts, and questions.
+Rebuilt in part on 2026-12-30; it changes no served text.
+
 ## Subscriber legal document set (`drafts/v2026-12-07/`) — HELD for licensed counsel
 
 The documents a person sees and accepts when signing up for the software, written for a nationwide multi-tenant service with AI managers. VIPAgents.ai is the company; the product name is a setting, so the texts say "the Service". Each file carries the same three header lines and a `Version:` line (`v2026-12-07-draft`), a Document key, a clause map and the block of public text between PUBLIC TEXT markers. No application code reads this folder: the public blocks reach the product only through the generated module `lib/legal/platform-legal-texts.generated.ts` (written by `scripts/generate-platform-legal-texts.ts`). Outside production the sign-up and the legal page run on these drafts, labeled as not binding; in production nothing here is offered or binding until counsel approves the exact words. Release gate G159-R3 remains NOT MET. The publication procedure (before, do, after, rollback) is section 4 of the index. The proof is `scripts/wave159-l-guard.ts`.
