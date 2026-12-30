@@ -85,7 +85,7 @@ console.log("\n── PURE: transcript is the serverless session ──")
 console.log("\n── PURE: TwiML well-formed + XML-safe ──")
 {
   const g = twimlGatherTurn('Say "hi" & <smile>', "https://app.example/api/voice/twilio/turn")
-  check("gather: Response+Gather+Say, speech input, action url", g.includes("<Response>") && g.includes('<Gather input="speech"') && g.includes("/api/voice/twilio/turn"))
+  check("gather: Response+Gather+Say, speech input, action url", g.includes("<Response>") && /* WORDING MOVED (wave 160 LP1): the turn also takes the opt-out key. */ g.includes('<Gather input="speech dtmf"') && g.includes("/api/voice/twilio/turn"))
   check("gather escapes XML-special chars (no injection)", g.includes("&quot;hi&quot;") && g.includes("&amp;") && g.includes("&lt;smile&gt;") && !g.includes("<smile>"))
   check("transfer dials the human", twimlTransfer("One moment.", "+15551234567").includes("<Dial>+15551234567</Dial>"))
   check("hangup ends the call", twimlHangup("Bye!").includes("<Hangup/>"))
@@ -370,7 +370,8 @@ console.log("\n── SOURCE: wiring ──")
   check("OUTBOUND answer webhook: signature-validated; machine → HONEST voicemail + ledger closed; human → the shared turn loop",
     outboundRoute.includes("validateTwilioSignature") && outboundRoute.includes("composeVoicemailMessage") && outboundRoute.includes("twimlGatherTurn"))
   check("turn route serves BOTH directions (outbound resolves the tenant by OUR From number) + deterministic opt-out honor via the canonical writer",
-    turn.includes("outboundLeg") && turn.includes("detectOptOutIntent") && turn.includes("processOptOut") && turn.includes('"inbound_call"'))
+    /* WORDING MOVED (wave 160 LP1): both transports call the ONE spoken-stop path, which holds the writer and the source. */
+    turn.includes("outboundLeg") && turn.includes("detectOptOutIntent") && turn.includes("honorSpokenStop") && src("lib/ai-isa/opt-out-writer.ts").includes("processOptOutFromVerifiedInbound({ ...target") && src("lib/ai-isa/opt-out-writer.ts").includes('source: "inbound_call"'))
   const statusRoute = src("app/api/voice/twilio/status/route.ts")
   check("status callback closes BOTH ledgers (voice_calls + platform_reception_calls) — no in_progress-forever rows",
     statusRoute.includes('from("voice_calls")') && statusRoute.includes('from("platform_reception_calls")') && statusRoute.includes("validateTwilioSignature"))
@@ -430,7 +431,7 @@ console.log("\n── SOURCE: wiring ──")
   check("RELAY plan endpoint: timing-safe shared secret + the SAME ONE planReceptionTurn engine (both deployment branches) as the turn webhook (zero drift by construction)",
     relayPlan.includes("timingSafeEqual") && relayPlan.includes('planReceptionTurn({ deployment: "platform"')
     && relayPlan.includes('deployment: "tenant"')
-    && relayPlan.includes("bookShowingFromCall") && relayPlan.includes("processOptOut") && relayPlan.includes("capturePhoneProspect"))
+    && relayPlan.includes("bookShowingFromCall") && /* WORDING MOVED (wave 160 LP1) */ relayPlan.includes("honorSpokenStop") && relayPlan.includes("capturePhoneProspect"))
   check("RELAY: human transfer executes SERVER-SIDE (live-call REST redirect) — the companion never holds Twilio creds",
     relayPlan.includes("redirectLiveCallToDial") && (() => { const c = src("tools/relay-companion/server.mjs"); return c.includes("x-relay-secret") && c.includes("/api/voice/relay/plan") && !c.includes("TWILIO_AUTH_TOKEN") })())
   check("KEEP-ONE: both transports book through the ONE bookShowingFromCall", turn.includes("bookShowingFromCall") && relayPlan.includes("bookShowingFromCall"))

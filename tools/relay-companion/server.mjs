@@ -99,10 +99,13 @@ wss.on("connection", (ws, req) => {
       return
     }
     if (frame?.type === "interrupt") { interrupts += 1; return }
-    if (frame?.type !== "prompt" || frame.last === false || !verified || !(await verified)) return
+    // A key press (dtmf) is forwarded too: the app honours the spoken opt-out key (wave 160 LP1).
+    const pressed = frame?.type === "dtmf"
+    if ((!pressed && (frame?.type !== "prompt" || frame.last === false)) || !verified || !(await verified)) return
 
     try {
-      const res = await askApp({ ...session, utterance: String(frame.voicePrompt ?? ""), interrupts })
+      const said = pressed ? { digit: String(frame.digit ?? "") } : { utterance: String(frame.voicePrompt ?? "") }
+      const res = await askApp({ ...session, ...said, interrupts })
       if (!res.ok) {
         ws.send(JSON.stringify({ type: "text", token: "Sorry — could you say that once more?", last: true }))
         return

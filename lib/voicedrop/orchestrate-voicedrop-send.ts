@@ -28,6 +28,8 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { resolveBrandContext } from "@/lib/branding/resolve-brand-context"
 import { callConnector } from "@/lib/agentic-os/connector-gateway"
 import { evaluateOutbound } from "@/lib/kernel/compliance"
+import { CAMPAIGN_DROP_HOLD_IN_FORCE, CAMPAIGN_VOICEMAIL_HELD } from "@/lib/communication/call-disclosures"
+import { composeVoicemailMessage } from "@/lib/voice/twilio-outbound"
 
 export interface OrchestrateVoicedropSendArgs {
   brokerageId: string
@@ -64,11 +66,11 @@ interface PresetRow {
   audio_url: string | null
   voice_id_override: string | null
   is_active: boolean
+  created_by?: string | null
 }
 
-function interpolate(s: string, vars: Record<string, string>): string {
-  return s.replace(/{{\s*([\w_]+)\s*}}/g, (_, key) => vars[key] ?? "")
-}
+// TOMBSTONE (wave 160 LP1): `interpolate` filled {first_name}/{agent_name} into a preset's own words. The words of a
+// recorded drop are fixed now — lib/voice/twilio-outbound.ts:93 composeVoicemailMessage.
 
 async function ensureCompliance(args: {
   brokerageId: string
@@ -254,17 +256,43 @@ async function synthVoicemail(args: {
 
 export async function orchestrateVoicedropSend(
   args: OrchestrateVoicedropSendArgs,
+  /** tollFreeOptOut: the shared opt-out line is live. No product caller passes it — there is no line yet. */
+  deps: { tollFreeOptOut?: string | null } = {},
 ): Promise<OrchestrateVoicedropSendResult> {
   const svc = createServiceClient()
 
   const { data: presetData } = await svc.from("voicedrop_presets")
-    .select("id, brokerage_id, name, tts_script, audio_url, voice_id_override, is_active")
+    .select("id, brokerage_id, name, tts_script, audio_url, voice_id_override, is_active, created_by")
     .eq("id", args.presetId)
     .maybeSingle()
   const preset = presetData as PresetRow | null
   if (!preset) return { success: false, error: "preset_not_found" }
   if (preset.brokerage_id !== args.brokerageId) return { success: false, error: "tenant_mismatch", presetName: preset.name }
   if (!preset.is_active) return { success: false, error: "preset_deactivated", presetName: preset.name }
+
+  // CAMPAIGN DROP HOLD (wave 160 LP1): held BEFORE the autonomy gate, so a held drop writes no release receipt and
+  // never counts against a grant's daily cap; nothing is spent or synthesized.
+  // Read by someone: the campaign's releaser, then platform staff (lib/voicedrop/held-drop-exceptions.ts).
+  if (CAMPAIGN_DROP_HOLD_IN_FORCE && !deps.tollFreeOptOut) {
+    const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+    await withActionLedger<OrchestrateVoicedropSendResult>(
+      {
+        brokerageId: args.brokerageId, action: "comms.voice_drop.send",
+        actor: args.agentUserId ? { type: "user", userId: args.agentUserId } : { type: "system" },
+        subject: args.contactId ? { type: "contact", id: args.contactId } : args.leadId ? { type: "lead", id: args.leadId } : { type: "phone", ref: args.toPhone },
+        reasonCode: "COMPLIANCE_NOTICE", reasonDetail: CAMPAIGN_VOICEMAIL_HELD, channel: "voice_drop", riskClass: "COMMUNICATION",
+        systemSource: args.systemSource ?? "voicedrop", detail: { preset_id: preset.id },
+      },
+      async () => ({ success: false, error: CAMPAIGN_VOICEMAIL_HELD }),
+      { settle: () => ({ status: "skipped", outcome: "held_toll_free_opt_out", error: CAMPAIGN_VOICEMAIL_HELD }), replay: () => ({ success: false, error: CAMPAIGN_VOICEMAIL_HELD }) },
+    )
+    const { openHeldDropItem } = await import("@/lib/voicedrop/held-drop-exceptions")
+    await openHeldDropItem(svc, { brokerageId: args.brokerageId, presetId: preset.id, presetName: preset.name, releaserUserId: args.agentUserId ?? preset.created_by ?? null })
+    return { success: false, error: CAMPAIGN_VOICEMAIL_HELD, presetName: preset.name }
+  }
+
+  // A CAMPAIGN DROP NEEDS WRITTEN CONSENT ON FILE (wave 160 LP1): a bare number carries none, even once the line is live.
+  if (!args.contactId) return { success: false, error: "no_written_consent: a campaign drop goes only to a person whose written consent is on file", presetName: preset.name }
 
   // THE AUTONOMY GATE, FIRST SPEND-FREE STEP (QA-19, wave 159 round QZ, lane AU — architectural law 4). The voice drop was the one
   // machine channel to a client that no gate saw: the AI ISA's contact engine (app/actions/ai-isa/engage-contact.ts tryVoiceDrop,
@@ -288,7 +316,7 @@ export async function orchestrateVoicedropSend(
     leadId:      args.leadId,
     toPhone:     args.toPhone,
     agentUserId: args.agentUserId ?? null,
-    spokenWords: preset.audio_url ? null : (args.scriptOverride?.trim() || preset.tts_script) ?? null,
+    spokenWords: preset.audio_url ? null : composeVoicemailMessage({ engine: "twilio", objective: "" }, null, { recorded: false }),
   })
   if (!gate.ok) return { success: false, error: gate.reason, presetName: preset.name }
 
@@ -308,19 +336,15 @@ export async function orchestrateVoicedropSend(
     agentUserId: args.agentUserId ?? null,
   })
 
-  // Resolve audio: pre-uploaded URL wins; else synth from the SITUATIONAL override (them-first,
-  // per this recipient) when supplied, else the preset's static script.
+  if (!brand.brokerageName?.trim()) return { success: false, error: "brokerage_name_unresolved: the message could not say who it is from", presetName: preset.name }
+
+  // Resolve audio: pre-uploaded URL wins; else synth the FIXED voicemail words. A preset's tts_script and a caller's
+  // scriptOverride are not spoken (wave 160 LP1): a recorded drop says who it is for and how to stop, and nothing else.
   let audioUrl = preset.audio_url
-  const baseScript = (args.scriptOverride?.trim() || preset.tts_script) ?? null
-  if (!audioUrl && baseScript) {
-    const script = interpolate(baseScript, {
-      first_name:     args.recipientFirstName ?? "",
-      agent_name:     brand.agentName ?? brand.displayName,
-      brokerage_name: brand.brokerageName,
-    })
+  if (!audioUrl) {
     audioUrl = await synthVoicemail({
       brokerageId:     args.brokerageId,
-      script,
+      script:          composeVoicemailMessage({ engine: "twilio", objective: "" }, brand.brokerageName, { recorded: false, callbackNumber: brand.display.phone }),
       voiceIdOverride: preset.voice_id_override,
       agentUserId:     args.agentUserId ?? null,
     })

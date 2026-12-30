@@ -19,6 +19,8 @@ import { createServiceClient } from "@/lib/supabase/service"
 
 type SuppressionReason =
   | "explicit_opt_out"
+  /** A STOP texted to us: binds texts and calls only (OI-W160-10). Migration m1602 adds it to the live CHECK. */
+  | "sms_stop"
   | "tcpa_violation"
   | "federal_dnc"
   | "spam_complaint"
@@ -136,6 +138,14 @@ export async function addToSuppressionList(params: {
       row.notes = note
       ;({ error: suppressErr } = await supabase.from("platform_suppression_list").insert(row).select().single())
     }
+    // Until m1602 is applied the CHECK refuses "sms_stop" (23514): the stop is recorded under the BROADER reason, never lost.
+    if ((suppressErr as { code?: string } | null)?.code === "23514" && row.reason === "sms_stop") {
+      console.error("[suppression-list] 'sms_stop' is not yet a stored reason (m1602 unapplied) — recorded as explicit_opt_out")
+      row.reason = "explicit_opt_out"
+      ;({ error: suppressErr } = await supabase.from("platform_suppression_list").insert(row).select().single())
+    }
+    // One row per phone and its reason is immutable (m1347): a broader request after a `sms_stop` row is NOT widened here.
+    // The stricter stop is recorded at the contact and tenant level only.
     // A unique violation means already on the list = success. Anything else is a
     // DNC that did NOT take — never report it as suppressed.
     if (suppressErr && (suppressErr as { code?: string }).code !== "23505") {

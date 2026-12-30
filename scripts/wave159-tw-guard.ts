@@ -1160,15 +1160,18 @@ async function main() {
       moved?.allowed === true && moved.recipientTimezone === "America/New_York" && moved.recipientState === "FL" && moved.basis === "verified_address", moved)
     const late = new Date("2026-01-16T01:30:00.000Z") // 20:30 ET · 19:30 CT
     const atEight = new Date("2026-01-15T13:30:00.000Z") // 08:30 ET · 07:30 CT
-    const movedEarly = CC.checkQuietHours("+15125550199", atEight, { verifiedState: "FL" })
+    // FIXTURE MOVED (wave 160 LP1): the county picks a Florida zone, so these carry an Eastern ZIP (no ZIP = both zones).
+    const movedEarly = CC.checkQuietHours("+15125550199", atEight, { verifiedState: "FL", verifiedZip: "33101" })
     const areaOnlyEarly = CC.checkQuietHours("+15125550199", atEight)
     check("TR-B1 NEGATIVE (the moved person) at 08:30 New York / 07:30 Chicago the Florida resident IS reachable — the Texas area code would have said no; the same number with no verified address is held",
       movedEarly?.allowed === true && areaOnlyEarly?.allowed === false, { movedEarly, areaOnlyEarly })
-    const same = CC.checkQuietHours("+13055550123", atEight, { verifiedState: "FL" })
+    const same = CC.checkQuietHours("+13055550123", atEight, { verifiedState: "FL", verifiedZip: "33101" })
     check("TR-B1 POSITIVE (the same-area case) a (305) number with a verified Florida address → Florida time, allowed at 08:30", same?.allowed === true && same.recipientState === "FL", same)
     const lateFl = CC.checkQuietHours("+15125550199", late, { verifiedState: "FL" })
     const lateTx = CC.checkQuietHours("+15125550199", late, { verifiedState: "TX" })
-    check("TR-B1 NEGATIVE at 20:30 New York a verified Florida resident is still open and a verified TEXAS resident is open too (19:30) — at 21:05 New York only the Texan is", lateFl?.allowed === true && lateTx?.allowed === true
+    // RULE MOVED BY THE OWNER (wave 160 LP1, OI-W160-11, the Florida row in the law-rule registry, Fla. Stat. § 501.616(6): calls end at 8pm).
+    check("TR-B1 NEGATIVE at 20:30 New York a verified Florida resident is closed (8pm state row) and a verified TEXAS resident is open (19:30) — at 21:05 New York only the Texan is", lateFl?.allowed === false && lateTx?.allowed === true
+      && CC.checkQuietHours("+15125550199", new Date("2026-01-16T00:30:00.000Z"), { verifiedState: "FL" })?.allowed === true
       && CC.checkQuietHours("+15125550199", new Date("2026-01-16T02:05:00.000Z"), { verifiedState: "FL" })?.allowed === false
       && CC.checkQuietHours("+15125550199", new Date("2026-01-16T02:05:00.000Z"), { verifiedState: "TX" })?.allowed === true, { lateFl, lateTx })
     const explicit = CC.checkQuietHours("+13055550123", at, { explicitTimeZone: "America/Los_Angeles", verifiedState: "FL" })

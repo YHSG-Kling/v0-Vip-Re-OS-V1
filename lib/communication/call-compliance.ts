@@ -3,7 +3,8 @@
  *
  * Outbound call compliance helpers — runs BEFORE Twilio/VAPI dial:
  *   - Quiet hours: federal TCPA mandates outbound auto-dial calls 8am-9pm
- *     in the RECIPIENT'S local time. Wave 159 (lane TW): the recipient's zone
+ *     in the RECIPIENT'S local time; a state's stricter CALL window comes from the law-rule
+ *     registry (wave 160 LP1). Wave 159 (lane TW): the recipient's zone
  *     comes from an explicit time zone or a VERIFIED address — never from the
  *     area code — and is otherwise judged conservatively (every plausible zone).
  *   - Recording disclosure: NOT composed here any more. The platform's settled
@@ -18,6 +19,7 @@
  */
 
 import "server-only"
+import { callingLimitsFor, zonesForState, type CallingLimits } from "@/lib/compliance-rules/law-rule-registry"
 
 // (TWO_PARTY_CONSENT_STATES deleted with getRecordingDisclosure — see the
 //  tombstone in the "Recording disclosure" section below. The platform announces
@@ -53,6 +55,15 @@ export const STATE_TO_IANA_TIMEZONE: Record<string, string> = {
   WV: "America/New_York", WI: "America/Chicago", WY: "America/Denver",
 }
 
+// The OTHER zones a split state spans (wave 160 LP1). A state does not say where in it a person is, so the calling window
+// must hold in every one of its zones — that is what keeps the federal 8am floor at the called party's location.
+/** PURE: the zone(s) a state spans (its primary first), refined by ZIP where the registry's zone data knows the county; none
+ *  for a state the map does not know. */
+function stateTimezones(state: string | null | undefined, zip?: string | null): string[] {
+  const s = String(state ?? "").trim().toUpperCase()
+  return STATE_TO_IANA_TIMEZONE[s] ? zonesForState(s, STATE_TO_IANA_TIMEZONE[s], zip) : []
+}
+
 // ─── Phone parsing ───────────────────────────────────────────────────────────
 
 /** Extract the area code from any US/Canada phone string */
@@ -82,6 +93,8 @@ export interface QuietHoursResult {
   reason?: string
   /** What the window was judged on (wave 159 lane TW — owner, Dec 22: "area code does NOT establish location"). */
   basis: "explicit_time_zone" | "verified_address" | "conservative"
+  /** The calling limits applied (calls only): federal floor plus state rows, and the states with no rule on file. */
+  limits: CallingLimits | null
   /** Every zone the 8am–9pm window was checked in. Conservative = all of them must be inside it. */
   zonesChecked: string[]
 }
@@ -97,14 +110,17 @@ export interface QuietHoursResult {
 export interface RecipientLocationEvidence {
   explicitTimeZone?: string | null
   verifiedState?: string | null
+  /** ZIP of that verified address: in a split state it picks the zone. */
+  verifiedZip?: string | null
   territoryStates?: ReadonlyArray<string | null | undefined> | null
 }
 
 /** PURE: the evidence a contact row carries. Only a VERIFIED mailing address names a state; an unverified one names nothing. */
-export function recipientLocationEvidence(contact: { time_zone?: string | null; mailing_state?: string | null; mailing_address_verified?: boolean | null } | null | undefined, territoryStates?: ReadonlyArray<string | null | undefined>): RecipientLocationEvidence {
+export function recipientLocationEvidence(contact: { time_zone?: string | null; mailing_state?: string | null; mailing_zip?: string | null; mailing_address_verified?: boolean | null } | null | undefined, territoryStates?: ReadonlyArray<string | null | undefined>): RecipientLocationEvidence {
   return {
     explicitTimeZone: contact?.time_zone ?? null,
     verifiedState: contact?.mailing_address_verified === true ? (contact.mailing_state ?? null) : null,
+    verifiedZip: contact?.mailing_address_verified === true ? (contact.mailing_zip ?? null) : null,
     territoryStates: territoryStates ?? null,
   }
 }
@@ -120,18 +136,30 @@ const validZone = (tz: string | null | undefined): string | null => {
 const hourIn = (tz: string, now: Date): number => parseInt(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hour12: false }).format(now), 10) % 24
 
 /**
- * TCPA: outbound calls and texts are allowed 8am–9pm in the RECIPIENT's local time.
+ * TCPA: outbound calls and texts are allowed 8am–9pm in the RECIPIENT's local time; a CALL also has to sit inside every state
+ * window that applies (callingLimitsFor — the law-rule registry), Sunday window included.
  *
- * Wave 159 · round QZ · lane TW — the area code no longer decides where the person is. It used to: the state came from the area
- * code, so a Texas (512) number belonging to someone who now lives in Florida was judged on Texas time, and a number whose area
- * code was unknown was ALLOWED ("defaulted to allowed"). Now, in this order:
- *   1. an explicit time zone on the record → that zone;
- *   2. a VERIFIED address → its state's zone;
+ * Wave 159 · round QZ · lane TW — the area code no longer decides where the person is. Wave 160 (LP1) — and a split state
+ * holds the window in each of its zones. In this order:
+ *   1. a VERIFIED address (any state) → every zone its state spans, narrowed by ZIP where the registry knows the county, AND
+ *      the explicit time zone on the record when there is one: the window holds in all of them;
+ *   2. an explicit time zone on the record → that zone;
  *   3. otherwise CONSERVATIVE: the window must hold in EVERY plausible zone — the tenant's territory zones plus the area code's
- *      zone, or every continental US zone plus the area code's when the territory is unknown — the most restrictive plausible
- *      window, never "allowed because unknown". The area code may only ADD a zone to check; it never names the person's state.
+ *      zone, or every continental US zone plus the area code's when the territory is unknown. The area code may only ADD a zone
+ *      to check; it never names the person's state.
+ * The state rows applied are the verified state's; unverified, the strictest across the tenant's states
+ * (`territoryStates`, lib/compliance-rules/law-rule-registry.ts deriveTenantJurisdictions), and every row on file when the
+ * tenant's states are unknown.
  */
-export function checkQuietHours(phone: string, now: Date = new Date(), evidence: RecipientLocationEvidence = {}): QuietHoursResult {
+export function checkQuietHours(phone: string, now: Date = new Date(), evidence: RecipientLocationEvidence = {}, channel: "call" | "sms" = "call"): QuietHoursResult {
+  const verified = String(evidence.verifiedState ?? "").trim().toUpperCase()
+  const known = !!STATE_TO_IANA_TIMEZONE[verified]
+  const limits = channel === "call" ? callingLimitsFor(known ? [verified] : [...(evidence.territoryStates ?? [])]) : null
+  const windowIn = (tz: string): { startHour: number; endHour: number } => {
+    if (!limits) return { startHour: 8, endHour: 21 }
+    return new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(now) === "Sun" ? limits.sunday : limits
+  }
+  const spoken = (h: number) => `${h % 12 || 12}${h < 12 ? "am" : "pm"}`
   const judge = (zones: string[], basis: QuietHoursResult["basis"], state: string | null): QuietHoursResult => {
     let firstOut: { tz: string; hour: number } | null = null
     let governing: { tz: string; hour: number } | null = null
@@ -139,10 +167,13 @@ export function checkQuietHours(phone: string, now: Date = new Date(), evidence:
       const hour = hourIn(tz, now)
       if (Number.isNaN(hour)) { firstOut ??= { tz, hour: NaN }; continue }
       governing ??= { tz, hour }
-      if (!(hour >= 8 && hour < 21)) firstOut ??= { tz, hour } // 8am inclusive, 9pm exclusive
+      const w = windowIn(tz)
+      if (!(hour >= w.startHour && hour < w.endHour)) firstOut ??= { tz, hour } // start inclusive, end exclusive
     }
     const at = firstOut ?? governing
     const hour = at && !Number.isNaN(at.hour) ? at.hour : null
+    const w = windowIn(at?.tz ?? "America/New_York")
+    const windowWords = `${spoken(w.startHour)}-${spoken(w.endHour)}`
     return {
       allowed: !firstOut,
       recipientLocalHour: hour,
@@ -150,29 +181,25 @@ export function checkQuietHours(phone: string, now: Date = new Date(), evidence:
       recipientState: state,
       basis,
       zonesChecked: zones,
+      limits,
       reason: firstOut
         ? basis === "conservative"
-          ? `Where this person is has not been verified, so the window must hold in every zone they could be in — it is ${hour ?? "?"}:00 in ${firstOut.tz}, outside the 8am-9pm window`
-          : `Recipient local time ${hour ?? "?"}:00 (${firstOut.tz}) is outside TCPA-allowed window 8am-9pm`
+          ? `Where this person is has not been verified, so the window must hold in every zone they could be in — it is ${hour ?? "?"}:00 in ${firstOut.tz}, outside the ${windowWords} window`
+          : `Recipient local time ${hour ?? "?"}:00 (${firstOut.tz}) is outside the ${windowWords} window`
         : undefined,
     }
   }
 
   const explicit = validZone(evidence.explicitTimeZone)
+  if (known) return judge([...new Set([...stateTimezones(verified, evidence.verifiedZip), ...(explicit ? [explicit] : [])])], explicit ? "explicit_time_zone" : "verified_address", verified)
   if (explicit) return judge([explicit], "explicit_time_zone", null)
-  const verified = String(evidence.verifiedState ?? "").trim().toUpperCase()
-  if (verified && STATE_TO_IANA_TIMEZONE[verified]) return judge([STATE_TO_IANA_TIMEZONE[verified]], "verified_address", verified)
 
   // The plausible zones: where the tenant works (its territory) AND the area code's zone — or, with no territory known, every
   // continental zone and the area code's. The area code only ever ADDS a zone to check; it never removes one.
   const zones = new Set<string>()
-  for (const st of evidence.territoryStates ?? []) {
-    const z = STATE_TO_IANA_TIMEZONE[String(st ?? "").trim().toUpperCase()]
-    if (z) zones.add(z)
-  }
+  for (const st of evidence.territoryStates ?? []) for (const z of stateTimezones(st)) zones.add(z)
   if (zones.size === 0) for (const z of CONSERVATIVE_US_ZONES) zones.add(z)
-  const acState = stateFromPhone(phone)
-  if (acState && STATE_TO_IANA_TIMEZONE[acState]) zones.add(STATE_TO_IANA_TIMEZONE[acState])
+  for (const z of stateTimezones(stateFromPhone(phone))) zones.add(z)
   return judge([...zones], "conservative", null)
 }
 

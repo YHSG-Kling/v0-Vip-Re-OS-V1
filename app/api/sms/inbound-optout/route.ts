@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { fileUnsavedStop, raiseStopToConfirm } from '@/lib/ai-isa/opt-out-writer'
+import { PLATFORM_REMOVAL_LINE } from '@/lib/communication/call-disclosures'
 import { createServiceClient } from '@/lib/supabase/service'
 import { addSuppression } from '@/lib/kernel/compliance/check-suppression'
 import { validateTwilioSignature } from '@/lib/voice/twilio-voice'
-import { resolveTenantByOwnNumber, twilioTokenCandidates } from '@/lib/voice/sms-inbound'
-import { detectOptOutIntent } from '@/lib/ai-isa/opt-out-utils'
+import { recordPlatformStop, stopTenantsFor, twilioTokenCandidates } from '@/lib/voice/sms-inbound'
+import { detectOptOutIntent, stopRequestChannels } from '@/lib/ai-isa/opt-out-utils'
 import { processOptOutFromVerifiedInbound } from '@/lib/ai-isa/opt-out-writer'
 
 /**
@@ -61,6 +63,17 @@ import { processOptOutFromVerifiedInbound } from '@/lib/ai-isa/opt-out-writer'
 // end|quit — no "revoke", no "opt out") was a second revocation vocabulary beside the survivor. It reads THE one list now:
 // lib/ai-isa/opt-out-utils.ts detectOptOutIntent / REVOCATION_KEYWORDS (the carrier keywords + the FCC 2024 revocation words).
 
+const STOP_UNSAVED_REPLY = 'We received your request but could not confirm it was saved. A team member will confirm it.'
+
+/** A refused STOP write: say a team member will confirm it only when the exception is on file; otherwise answer 503. */
+async function stopNotSaved(svc: ReturnType<typeof createServiceClient>, tenants: string[], phone: string, why: string): Promise<NextResponse> {
+  const filed = await Promise.all(tenants.map((brokerageId) => fileUnsavedStop(svc, { brokerageId, phone, why })))
+  if (!filed.every(Boolean)) return NextResponse.json({ error: 'Could not record opt-out' }, { status: 503 })
+  return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response><Message>${STOP_UNSAVED_REPLY}</Message></Response>`, { status: 200, headers: { 'Content-Type': 'text/xml' } })
+}
+
+const PERSON_WILL_CONFIRM_REPLY = 'We received your request. A team member will confirm it.'
+
 const STOP_REPLY =
   'You have been successfully unsubscribed. You will receive no more messages from this number. Reply START to re-subscribe.'
 
@@ -114,133 +127,87 @@ export async function POST(req: NextRequest) {
     const fromDigits = from.replace(/\D/g, '')
     const ten = fromDigits.length === 11 && fromDigits.startsWith('1') ? fromDigits.slice(1) : fromDigits
     const digitForms = ten.length === 10 ? [ten, `1${ten}`] : [fromDigits]
-    const owner = await resolveTenantByOwnNumber(supabase, to)
-    let contactsQuery = supabase.from('contacts').select('id, brokerage_id, phone').in('phone_digits', digitForms)
-    if (owner?.brokerageId) contactsQuery = contactsQuery.eq('brokerage_id', owner.brokerageId)
-    const { data: contacts, error: contactsError } = await contactsQuery
+    // LV-COMMS 2c: ONLY the tenants this number is or was of — never every tenant that happens to know the sender.
+    let tenants: string[]
+    try { tenants = await stopTenantsFor(supabase, to) }
+    catch (e) {
+      console.error('[sms-optout] number lookup refused:', (e as Error).message)
+      return NextResponse.json({ error: 'Could not process opt-out' }, { status: 503 })
+    }
+    if (tenants.length === 0) {
+      const { data: numberOwner, error: numberOwnerError } = await supabase
+        .from('phone_number_events').select('brokerage_id').eq('phone_number', to).not('brokerage_id', 'is', null)
+        .order('created_at', { ascending: false }).limit(1).maybeSingle()
+      if (numberOwnerError) {
+        console.error('[sms-optout] number-owner lookup refused:', numberOwnerError.message)
+        return NextResponse.json({ error: 'Could not process opt-out' }, { status: 503 })
+      }
+      if (numberOwner?.brokerage_id) tenants = [numberOwner.brokerage_id as string]
+    }
+    if (tenants.length === 0) {
+      // The platform's own number: recorded on the platform list. Anything else is nobody's, and no success is claimed.
+      const added = await recordPlatformStop(to, from, msgBody)
+      if (added?.forPerson) return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response><Message>${PERSON_WILL_CONFIRM_REPLY}</Message></Response>`, { status: 200, headers: { 'Content-Type': 'text/xml' } })
+      if (added?.added) return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response><Message>${STOP_REPLY}</Message></Response>`, { status: 200, headers: { 'Content-Type': 'text/xml' } })
+      if (added) return NextResponse.json({ error: 'Could not record opt-out' }, { status: 503 })
+      console.warn(`[sms-optout] STOP from ${from} to unattributable number ${to} — not suppressed`)
+      return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response></Response>`, { status: 200, headers: { 'Content-Type': 'text/xml' } })
+    }
 
+    let contactsQuery = supabase.from('contacts').select('id, brokerage_id, phone').in('phone_digits', digitForms)
+    contactsQuery = contactsQuery.in('brokerage_id', tenants)
+    const { data: contacts, error: contactsError } = await contactsQuery
     if (contactsError) {
       console.error('[sms-optout] contact lookup refused:', contactsError.message)
       return NextResponse.json({ error: 'Could not process opt-out' }, { status: 503 })
     }
-
-    // WAVE 150 (lane 150U — "STOP everywhere"; contract C2): an OPEN LEAD texting STOP was never written. The route matched
-    // contacts only, so a lead's STOP fell to the bare number-keyed list row below: number-only sends saw it, but the lead's
-    // own flags stayed clear — every lead-keyed evaluator (lib/lead-pipeline/lead-lifecycle.ts reads the flags) still treated
-    // them as reachable, and at promotion lib/contact-promotion/contact-creator.ts carried the lead's CLEAR flags onto the new
-    // contact. Each open lead of the owning tenant with this number now gets the STOP through THE one writer (flags + list
-    // + consent ledger), exactly as a contact does. A CONVERTED lead (contact_id set) is not written: its contact is the
-    // party (matched above by the same number), and the lead table is provenance only.
+    // WAVE 150 (lane 150U): an OPEN LEAD's STOP is written to the lead too (a converted lead's contact is matched above).
     let openLeadsQuery = supabase.from('leads').select('id, brokerage_id').in('phone_digits', digitForms).is('contact_id', null)
-    if (owner?.brokerageId) openLeadsQuery = openLeadsQuery.eq('brokerage_id', owner.brokerageId)
+    openLeadsQuery = openLeadsQuery.in('brokerage_id', tenants)
     const { data: openLeads, error: openLeadsError } = await openLeadsQuery
     if (openLeadsError) {
       console.error('[sms-optout] open-lead lookup refused:', openLeadsError.message)
       return NextResponse.json({ error: 'Could not process opt-out' }, { status: 503 })
     }
-    if (openLeads && openLeads.length > 0) {
-      const leadResults = await Promise.all(
-        (openLeads as Array<{ id: string; brokerage_id: string }>).map((l) =>
-          processOptOutFromVerifiedInbound({
-            entityType: 'lead',
-            entityId: l.id,
-            brokerageId: l.brokerage_id,
-            channel: optOut.channel,
-            source: 'inbound_sms',
-            rawMessage: `STOP keyword received: "${msgBody.trim().slice(0, 200)}"`,
-          })
-        )
-      )
-      const leadRefused = leadResults.filter((r) => !r.success)
-      if (leadRefused.length > 0) {
-        console.error(`[sms-optout] ${leadRefused.length}/${leadResults.length} lead STOP suppression(s) REFUSED for ${from}:`, leadRefused.map((r) => r.error ?? 'unknown').join(' | '))
-        return NextResponse.json({ error: 'Could not record opt-out' }, { status: 503 })
+
+    const rawMessage = `STOP keyword received: "${msgBody.trim().slice(0, 200)}"`
+    // An e-mail or mail ask never touches the number's texts and calls.
+    const channels = optOut.channel === 'email' || optOut.channel === 'direct_mail' ? [] : stopRequestChannels(msgBody).filter((c): c is 'sms' | 'phone' => c === 'sms' || c === 'phone')
+    const messageRef = params.get('MessageSid')
+      const results = [] as Array<{ success: boolean; error?: string; listSynced?: boolean }>
+      for (const l of (openLeads ?? []) as Array<{ id: string; brokerage_id: string }>) {
+        results.push(await processOptOutFromVerifiedInbound({ entityType: 'lead', entityId: l.id, brokerageId: l.brokerage_id, channel: optOut.channel, source: 'inbound_sms', rawMessage, messageRef, needsConfirmation: optOut.ambiguous }))
       }
+      for (const c of (contacts ?? []) as Array<{ id: string; brokerage_id: string }>) {
+        results.push(await processOptOutFromVerifiedInbound({ entityType: 'contact', entityId: c.id, brokerageId: c.brokerage_id, channel: optOut.channel, source: 'inbound_sms', rawMessage, messageRef, needsConfirmation: optOut.ambiguous }))
+      }
+    const refused = results.filter((r) => !r.success)
+    if (refused.length > 0) {
+      console.error(`[sms-optout] ${refused.length}/${results.length} STOP suppression(s) REFUSED for ${from}:`, refused.map((r) => r.error ?? 'unknown').join(' | '))
+      return stopNotSaved(supabase, tenants, from, refused.map((r) => r.error ?? 'unknown').join(' | '))
     }
+    const unsynced = results.filter((r) => r.listSynced === false).length
+    if (unsynced > 0) console.error(`[sms-optout] ${unsynced} STOP(s) landed on the flags but NOT on the suppression list — number-only sends may not see them`)
 
-    if (contacts && contacts.length > 0) {
-      const results = await Promise.all(
-        contacts.map((c: { id: string; brokerage_id: string }) =>
-          processOptOutFromVerifiedInbound({
-            entityType: 'contact',
-            entityId: c.id,
-            brokerageId: c.brokerage_id,
-            channel: optOut.channel,
-            source: 'inbound_sms',
-            rawMessage: `STOP keyword received: "${msgBody.trim().slice(0, 200)}"`,
-          })
-        )
-      )
-
-      const refused = results.filter((r) => !r.success)
-      if (refused.length > 0) {
-        console.error(
-          `[sms-optout] ${refused.length}/${results.length} STOP suppression(s) REFUSED for ${from}:`,
-          refused.map((r) => r.error ?? 'unknown').join(' | '),
-        )
-        return NextResponse.json({ error: 'Could not record opt-out' }, { status: 503 })
-      }
-      const unsynced = results.filter((r) => r.listSynced === false).length
-      if (unsynced > 0) console.error(`[sms-optout] ${unsynced} STOP(s) landed on the contact flags but NOT on the suppression list — number-only sends may not see them`)
-    } else {
-      // Phone not in contacts. The comment here used to say the brokerage came from the
-      // "to" number's provider config — but the query never used `to`. It took the FIRST
-      // twilio credential row in the table, so an unknown number's STOP was suppressed
-      // under an arbitrary tenant.
-      //
-      // `to` IS the tenant's own number, and phone_number_events records which brokerage
-      // provisioned it. Resolve through that; if the number cannot be attributed, log and
-      // do nothing rather than suppress under a brokerage that never messaged them.
-      const { data: numberOwner, error: numberOwnerError } = await supabase
-        .from('phone_number_events')
-        .select('brokerage_id')
-        .eq('phone_number', to)
-        .not('brokerage_id', 'is', null)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle()
-      // Wave 150 (150U): a refused owner read is not "unattributable" — answer 503 so the carrier retries, never a STOP
-      // acknowledged and dropped.
-      if (numberOwnerError && !owner?.brokerageId) {
-        console.error('[sms-optout] number-owner lookup refused:', numberOwnerError.message)
-        return NextResponse.json({ error: 'Could not process opt-out' }, { status: 503 })
-      }
-
-      const providerConfig = (owner?.brokerageId ? { brokerage_id: owner.brokerageId } : numberOwner) as { brokerage_id?: string | null } | null
-      if (!providerConfig?.brokerage_id) {
-        console.warn(`[sms-optout] STOP from unknown number to unattributable number ${to} — not suppressed`)
-      }
-
-      if (providerConfig?.brokerage_id) {
-        // A number with no contact yet: the list row IS the suppression (keyed by the number). A bare STOP revokes texts AND
-        // calls for that number (the survivor reads it as "all"; email / mail have no address to key on here).
-        const channels: Array<'sms' | 'phone'> = optOut.channel === 'all' ? ['sms', 'phone'] : optOut.channel === 'phone' ? ['phone'] : ['sms']
-        const appliedAll = await Promise.all(channels.map((channel) => addSuppression({
-          brokerageId: providerConfig.brokerage_id as string,
-          phone:       from,
-          channel,
-          reason:      `STOP keyword received from unknown number: "${msgBody.trim().slice(0, 200)}"`,
-          source:      'sms_stop',
-        })))
-        const applied = { suppressed: appliedAll.every((a) => a.suppressed), errors: appliedAll.flatMap((a) => a.errors) }
-        if (!applied.suppressed) {
-          console.error(
-            `[sms-optout] STOP suppression for unknown number ${from} REFUSED:`,
-            applied.errors.join(' | ') || '(no error reported)',
-          )
-          return NextResponse.json({ error: 'Could not record opt-out' }, { status: 503 })
+    // A tenant of this number with no record of the sender: the number-keyed list row IS its suppression.
+    const covered = new Set([...(contacts ?? []), ...(openLeads ?? [])].map((r: { brokerage_id: string }) => r.brokerage_id))
+    for (const brokerageId of tenants.filter((t) => !covered.has(t))) {
+      for (const channel of channels) {
+        const r = await addSuppression({ brokerageId, phone: from, channel, reason: rawMessage, source: 'sms_stop' }, { idempotent: true })
+        if (!r.suppressed) {
+          console.error(`[sms-optout] STOP suppression for unknown number ${from} REFUSED:`, r.errors.join(' | ') || '(no error reported)')
+          return stopNotSaved(supabase, tenants, from, r.errors.join(' | ') || 'no error reported')
         }
       }
+      if (optOut.ambiguous) await raiseStopToConfirm(supabase, { brokerageId, subject: `number:${from}`, words: msgBody, why: 'unclear' })
+      // An e-mail or mail ask from a number with no record: we hold no address, so a person finds it. Never claimed.
+      if (!channels.length || stopRequestChannels(msgBody).length > channels.length) await raiseStopToConfirm(supabase, { brokerageId, subject: `number:${from}:address`, words: msgBody, why: 'not_written' })
     }
 
-    // Return Twilio-compatible TwiML response
-    return new NextResponse(
-      `<?xml version="1.0" encoding="UTF-8"?><Response><Message>${STOP_REPLY}</Message></Response>`,
-      {
-        status: 200,
-        headers: { 'Content-Type': 'text/xml' },
-      }
-    )
+    // Return Twilio-compatible TwiML response. The words name only what was saved.
+    const words = channels.length ? STOP_REPLY : covered.size === 0 ? PLATFORM_REMOVAL_LINE
+      : optOut.channel === 'email' ? 'We have recorded that. We will not email you again.' : 'We have recorded that. We will not mail you again.'
+    return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response><Message>${words}</Message></Response>`, { status: 200, headers: { 'Content-Type': 'text/xml' } })
   } catch (err: any) {
     console.error('[v0] SMS opt-out handler error:', err)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })

@@ -14,7 +14,7 @@
 // are edited by platform staff). Session state is platform_reception_calls
 // (voice_calls is tenant-shaped: NOT NULL brokerage/contact/agent).
 
-import { withAiCallDisclosures } from "@/lib/communication/call-disclosures"
+import { withAiCallDisclosures, composeCallNotice } from "@/lib/communication/call-disclosures"
 import { buildQualificationPrompt } from "@/lib/ai-isa/qualification-playbook"
 import type { BrandPlaybookContext } from "@/lib/ai-isa/brand-playbook-context"
 import type { ProductBrand } from "@/lib/platform/product-brand"
@@ -128,7 +128,8 @@ export function buildPlatformReceptionPrompt(id: {
   const rawFirst = channel === "voice"
     ? `Thanks for calling ${id.brandName} — I'm the AI assistant. ${greeting}`
     : `Hi — I'm the ${id.brandName} AI assistant. ${greeting}`
-  const firstMessage = channel === "voice" ? withAiCallDisclosures(rawFirst, { recorded: true }) : rawFirst
+  // The same notice every AI call opens with: who, AI voice, our number, how to stop (wave 160 LP1).
+  const firstMessage = channel === "voice" ? withAiCallDisclosures(rawFirst, { recorded: true, notice: composeCallNotice(id.brandName, process.env.TWILIO_PHONE_NUMBER) }) : rawFirst
 
   const systemPrompt = [
     channel === "voice"
@@ -162,7 +163,7 @@ export function buildPlatformReceptionPrompt(id: {
         : "FOR EXISTING CUSTOMERS NEEDING SUPPORT: take their name, company, and a short description of the issue and use request_human_handoff so a person follows up. Never claim you can transfer them live.",
     "HARD RULES: Never invent pricing, discounts, features, customer names, or statistics — if you don't know, say the team will confirm. Never guarantee business results. Never disparage a competitor by name. Never give legal, lending, or tax advice.",
     "If the caller asks whether you are an AI or a robot, confirm honestly and immediately — never pretend to be human.",
-    "If the caller asks to stop being contacted, acknowledge it clearly and end politely — their request is recorded.",
+    "If the caller asks to stop being contacted, do not tell them it is recorded or that they are removed — say a team member will confirm it, and end politely.",
   ].filter(Boolean).join("\n")
 
   return { firstMessage, systemPrompt }

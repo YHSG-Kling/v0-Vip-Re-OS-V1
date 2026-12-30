@@ -18,6 +18,7 @@
  * common, already-consented send.
  */
 
+import { TRANSACTION_STATUSES_OPEN } from "@/lib/transactions/transaction-status"
 import type { SupabaseClient } from "@supabase/supabase-js"
 
 /** Transaction statuses that mean a deal is open (not closed/lost). */
@@ -246,4 +247,72 @@ export async function readRepresentationStatus(
   } catch {
     return representationUnavailable()
   }
+}
+
+// ─── THE OPEN DEAL, AND A STOP REQUEST (wave 160 LP1) ────────────────────────
+// Owner, 2026-12-30, verbatim: "yes an agent may still hand dial a client about an open deal since those are transaction
+// related calls". After a stop request, automated calls and texts are blocked; a person may still hand dial ONLY a party to an
+// open transaction with this brokerage, behind a warning naming the request date. Everyone else stays refused.
+
+/** contacts.opt_out_source / contact_suppression_list.source values that mean the person ASKED (texted or spoken). */
+export const STOP_REQUEST_SOURCES: ReadonlySet<string> = new Set(["inbound_call", "inbound_sms", "sms_stop", "inbound_social"])
+
+export interface OpenDeal { id: string; address: string | null }
+
+/** The contact's open transaction with this brokerage (lib/transactions/transaction-status.ts), if any. A refused read is
+ *  ok:false — never "no deal" said as a fact, and never "a deal". */
+export async function openDealFor(
+  db: SupabaseClient,
+  args: { brokerageId: string; contactId: string },
+): Promise<{ ok: true; deal: OpenDeal | null } | { ok: false; error: string }> {
+  const { brokerageId, contactId } = args
+  if (!brokerageId || !/^[0-9a-zA-Z_-]+$/.test(contactId ?? "")) return { ok: false, error: "no contact or brokerage to read a deal for" }
+  const { data, error } = await db
+    .from("transactions")
+    .select("id, property_address")
+    .eq("brokerage_id", brokerageId)
+    .or(`contact_id.eq.${contactId},buyer_contact_id.eq.${contactId},seller_contact_id.eq.${contactId}`)
+    .in("status", [...TRANSACTION_STATUSES_OPEN])
+    .is("deleted_at", null)
+    .limit(1)
+  if (error) return { ok: false, error: error.message }
+  const row = (data ?? [])[0] as { id: string; property_address: string | null } | undefined
+  return { ok: true, deal: row ? { id: row.id, address: row.property_address ?? null } : null }
+}
+
+export interface SpokenStop { name: string; at: string | null }
+
+/**
+ * The contact's stop request, ONLY when it is the whole reason a call is blocked: call_stop_flag set by a request, and no
+ * do-not-call, no global opt-out, no deletion and no suppression row from any other source. Null otherwise (and on any refused
+ * read), so nothing widens past a stop request.
+ */
+export async function readSpokenStop(db: SupabaseClient, args: { brokerageId: string; contactId: string }): Promise<SpokenStop | null> {
+  const { data, error } = await db
+    .from("contacts")
+    .select("first_name, last_name, call_stop_flag, opt_out_source, opted_out_at, updated_at, dnc_status, deleted_at, phone")
+    .eq("id", args.contactId)
+    .eq("brokerage_id", args.brokerageId)
+    .maybeSingle()
+  if (error || !data) return null
+  const c = data as { first_name: string | null; last_name: string | null; call_stop_flag: boolean | null; opt_out_source: string | null; opted_out_at: string | null; updated_at: string | null; dnc_status: boolean | null; deleted_at: string | null }
+  if (c.call_stop_flag !== true || !STOP_REQUEST_SOURCES.has(String(c.opt_out_source ?? ""))) return null
+  if (c.dnc_status || c.opted_out_at || c.deleted_at) return null
+  const { data: rows, error: listError } = await db
+    .from("contact_suppression_list")
+    .select("source, created_at")
+    .eq("brokerage_id", args.brokerageId)
+    .eq("contact_id", args.contactId)
+    .in("channel", ["phone", "sms"])
+  if (listError) return null
+  const listed = (rows ?? []) as Array<{ source: string | null; created_at: string | null }>
+  if (listed.some((r) => !STOP_REQUEST_SOURCES.has(String(r.source ?? "")))) return null
+  const at = listed.map((r) => r.created_at).filter(Boolean).sort().at(-1) ?? c.updated_at
+  return { name: [c.first_name, c.last_name].filter(Boolean).join(" ") || "This person", at }
+}
+
+/** PURE — what the agent reads before a hand dial to someone who asked for a stop. */
+export function spokenStopWarning(stop: SpokenStop, deal: OpenDeal): string {
+  const on = stop.at ? new Date(stop.at).toISOString().slice(0, 10) : "an unrecorded date"
+  return `${stop.name} asked not to be called on ${on}. Call only about your open deal${deal.address ? ` at ${deal.address}` : ""}.`
 }

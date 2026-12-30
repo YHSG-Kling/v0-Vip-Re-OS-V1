@@ -176,6 +176,12 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
     describes: "a lender-recorded clear-to-close whose client-facing milestone still shows pending",
   },
 
+  voice_drop_campaign_held: {
+    tier: "escalate", action: null,
+    reason: "Federal rules need a toll-free opt-out number on recorded marketing voicemails; release waits for the shared toll-free opt-out line and the consent rules, never a repair.",
+    describes: "a ringless voicemail campaign that is held and has sent nothing",
+  },
+
   // ── ESCALATE: detected with zero false positives, routed to a human ──
   egress_rejected: {
     tier: "escalate",
