@@ -344,15 +344,20 @@ async function national() {
   check("L10 the kernel holds the tenant officer's promote BEFORE any ledger claim or write", !held.ok && /only platform staff/.test(held.error) && kw.writes.length === 0, JSON.stringify(held))
   const DOOR = "app/actions/superadmin/state-rules.ts"
   const door = existsSync(join(ROOT, DOOR)) ? stripComments(src(DOOR)) : ""
-  check("L11 the platform door is gated by requirePlatformStaff, and the tenant door never claims platform staff", /requirePlatformStaff\(\)[\s\S]*platformStaff: true/.test(door) && !/platformStaff/.test(stripComments(src("app/actions/admin/improvement-proposals.ts"))))
+  const gated = (code: string) => /requirePlatformCapability\("sentinel", \{ requireWrite: true \}\)[\s\S]*requirePlatformStepUp\(\)[\s\S]*platformStaff: true/.test(code)
+  check("L11 the platform door takes sentinel WRITE and step-up, and the tenant door never claims platform staff", gated(door) && !/platformStaff/.test(stripComments(src("app/actions/admin/improvement-proposals.ts"))))
+  check("L11c CONTROL — the any-staff gate is caught", !gated(`const s = await requirePlatformStaff(); const a = { platformStaff: true }`))
 
   // Fair housing: fail closed, name the gap, union of property + tenant states.
   let db: ReturnType<typeof mem> = world()
+  let sessionFactory: () => unknown = () => ({ auth: { getUser: async () => ({ data: { user: null }, error: null }) } })
   // The two modules the server-only evaluator reaches for are answered here (the loader tsx's CJS output goes through).
   const load = (Module as any)._load
   ;(Module as any)._load = function (request: string, ...rest: unknown[]) {
     if (/(^|\/)server-only(\/index\.js)?$/.test(request)) return {}
     if (/lib\/supabase\/service(\.ts)?$/.test(request)) return { createServiceClient: () => db }
+    if (/lib\/supabase\/server(\.ts)?$/.test(request)) return { createClient: async () => sessionFactory() }
+    if (request === "next/cache") return { revalidatePath: () => {}, unstable_cache: (f: unknown) => f }
     return load.call(this, request, ...rest)
   }
   // require(), not import(): the CJS chain is the one the hook sees.
@@ -374,6 +379,51 @@ async function national() {
   try { await fh.evaluateStateProtectedClasses({ content: "x", brokerageId: BROKERAGE }) } catch (e) { refusal = (e as Error).message }
   const vRef = await engine.evaluateContentCompliance(input)
   check("L16 a refused read refuses (throws; the engine verdict is fail)", /could not be read/.test(refusal) && vRef.compliance_status === "fail", `${refusal} / ${vRef.compliance_status}`)
+
+  // L20 — the door itself, driven with a fake session: the seat decides, and a refusal writes nothing.
+  let seat: { user_type: string; platform_role: string } = { user_type: "admin", platform_role: "support" }
+  const sessionDb = () => ({
+    from: db.from,
+    auth: {
+      getUser: async () => ({ data: { user: { id: "u-plat", email: "p@example.test", last_sign_in_at: new Date().toISOString() } }, error: null }),
+      mfa: { getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: "aal2" }, error: null }) },
+    },
+  })
+  const world20 = () => mem({
+    users: [{ id: "u-plat", ...seat, brokerage_id: null }], brokerages: [{ id: BROKERAGE, state: TX }], platform_capability_overrides: [],
+    improvement_proposals: [{ ...proposalRow }], state_protected_classes: [{ id: "g1", state_code: TX, protected_class: "marital status", is_active: true }], agent_action_ledger: [],
+  })
+  const DOORMOD = req("../app/actions/superadmin/state-rules") as typeof import("../app/actions/superadmin/state-rules")
+  sessionFactory = () => sessionDb()
+  // A dynamic import() binds these two packages outside the hook, so their exports are swapped on the module objects.
+  // The door's own imports include dynamic ones, which Module._load does not see; the resolve hook covers both forms
+  // (the scripts/access-matrix-guard.ts pattern).
+  Object.assign(globalThis, { __natDb: () => db, __natSession: () => sessionFactory() })
+  const HOOKED: Record<string, string> = {
+    "@/lib/supabase/service": "export const createServiceClient = () => globalThis.__natDb()",
+    "@/lib/supabase/server": "export const createClient = async () => globalThis.__natSession()",
+    "next/cache": "export const revalidatePath = () => {}; export const revalidateTag = () => {}; export const unstable_cache = (f) => f",
+  }
+  Module.registerHooks({
+    resolve(spec: string, ctx: any, next: any) {
+      return HOOKED[spec] !== undefined ? { url: `data:text/javascript,${encodeURIComponent(HOOKED[spec])}`, shortCircuit: true } : next(spec, ctx)
+    },
+  })
+  process.env.NEXT_PUBLIC_SUPABASE_URL ||= "http://fake.local"
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||= "fake-anon"
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||= "fake-service"
+  const drive = async (platform_role: string) => {
+    seat = { user_type: "admin", platform_role }
+    db = world20()
+    const r = await DOORMOD.applyStateRuleAsPlatformStaffAction(BROKERAGE, "p1", "promote").catch((e: unknown) => ({ ok: false as const, error: (e as Error).message }))
+    return { r, writes: db.writes.length, active: db.tables.state_protected_classes[0].is_active }
+  }
+  for (const role of ["support", "marketing"]) {
+    const x = await drive(role)
+    check(`L20 a ${role} seat is refused at the door with zero writes`, !x.r.ok && /Forbidden/.test(x.r.error) && x.writes === 0 && x.active === true, JSON.stringify(x))
+  }
+  const boss = await drive("superadmin")
+  check("L20c CONTROL — a superadmin with a fresh session passes the gate and the shared row changes", boss.active === false, JSON.stringify(boss))
 
   // No silent state default (stripped source, with a control).
   const DEFAULTED = /(\?\?|\|\|)\s*["'](FL|TX|Florida)["']/
