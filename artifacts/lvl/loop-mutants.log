@@ -1,0 +1,10 @@
+reroute 1 ['RESULT: 76 passed, 6 failed'] ['✗ no touch in 15 working minutes → re-routed to another agent, both told, ledgered — {"r1"', '✗ second miss → the BROKER (brokerage-paid), not another re-route — {"r2":{"scanned":1,"re', '✗ …once']
+remind 1 ['RESULT: 80 passed, 2 failed'] ['✗ agent-paid: REMINDED, never re-routed — {"r5":{"scanned":1,"rerouted":1,"escalated":0,"r', '✗ …two reminders, then closed; still theirs — {"ad_campaign_id":"00000000-0000-4000-8000-0']
+escalate 1 ['RESULT: 78 passed, 4 failed'] ['✗ second miss → the BROKER (brokerage-paid), not another re-route — {"r2":{"scanned":1,"re', '✗ …once', '✗ …second miss → the TEAM LEAD, not the broker — [{"id":"c45798c9-b34b-4483-a38d-91babf1a6']
+reply 1 ['RESULT: 81 passed, 1 failed'] ['✗ they replied → not re-routed; holder and broker told once; closed — {"m":{"ad_campaign_i']
+optout 1 ['RESULT: 81 passed, 1 failed'] ['✗ opted out → closed, nobody moved, nobody belled — {"ad_campaign_id":"00000000-0000-4000-']
+hours 1 ['RESULT: 81 passed, 1 failed'] ['✗ due, but it is after hours → it waits for the morning — {"ad_campaign_id":"00000000-0000']
+aioff 1 ['RESULT: 81 passed, 1 failed'] ['✗ AI off: observed and told, nothing moved — {"sw":{"on":false,"code":"isa_disabled","reas']
+parked 1 ['RESULT: 81 passed, 1 failed'] ['✗ the sweep first-touches a PARKED paid person as the brokerage and runs the watch — {"eng']
+sweep 1 ['RESULT: 81 passed, 1 failed'] ['✗ the sweep first-touches a PARKED paid person as the brokerage and runs the watch — {"eng']
+DONE

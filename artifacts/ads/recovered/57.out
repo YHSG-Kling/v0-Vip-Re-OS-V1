@@ -1,0 +1,12 @@
+  ✗ 2 NEW proof(s) with no accountable manager:
+      · test:wave160-f5
+      · test:wave160-kw
+
+  Add a MAINTENANCE_DOMAINS entry in lib/kernel/manager-registry.ts naming
+  the manager accountable for the feature, its proof, and what it holds.
+  A feature nobody owns is a feature nobody fixes.
+
+──────────────────────────────────────────────────
+1465:    "test:wave160-f5": "tsx scripts/wave160-f5-guard.ts",
+1466:    "test:wave160-kw": "tsx scripts/wave160-kw-guard.ts",
+5

@@ -1,0 +1,82 @@
+lib/platform/prospect-sourcer.ts:76:// isoWeekOf DELETED (duplicates round 5, lane 59C) — byte-identical to
+lib/platform/prospect-sourcer.ts:77:// lib/format/dates.ts:isoWeekOf. Survivor: lib/format/dates.ts. Re-exported
+lib/platform/prospect-sourcer.ts:80:export { isoWeekOf } from "@/lib/format/dates"
+lib/platform/prospect-sourcer.ts:81:import { isoWeekOf } from "@/lib/format/dates"
+lib/platform/prospect-sourcer.ts:93:  const week = isoWeekOf(now)
+lib/social/token-refresh.ts:124:  const isoWeekTag = `[social-token:${row.id}:${now.toISOString().slice(0, 10).slice(0, 8)}]`
+lib/social/token-refresh.ts:140:      body: `The ${row.platform ?? "social"} connection${row.account_name ? ` (${row.account_name})` : ""} is expiring and can't be renewed automatically. Reconnect it in Settings → Social to keep scheduled posts flowing. ${isoWeekTag}`,
+lib/education/content-freshness.ts:89:  const { isoWeekOf } = await import("@/lib/format/dates") // wave 159 (159P): the ISO-week survivor; the recruiting scout's isoWeekKey now returns this survivor's answer
+lib/education/content-freshness.ts:90:  const dedupeTag = `EDU FRESHNESS — ${isoWeekOf(now)}`
+lib/gamification/award-points.ts:469:function isoWeekStartUtc(now: Date): Date {
+lib/notifications/buyer-preferences.ts:31:export type NotificationChannel = "email" | "sms" | "push"
+lib/notifications/buyer-preferences.ts:51: * an explicit `false` for `email` or `sms` in the submitted `notification_preferences` (never a missing key, never a
+lib/notifications/notify-helpers.ts:24: *   - channel        : 'in_app' (default); email/sms left to notification-service
+lib/notifications/notify-helpers.ts:360:  // High / critical: route through NotificationService so email + SMS + push
+821:export interface DispatchEmailParams extends DispatchActorContext {
+822-  /**
+823-   * The sender. OPTIONAL on purpose: undefined means "resolve it downstream",
+824-   * and sendEmail then walks the tenant credential / platform env cascade and
+825-   * REFUSES if neither yields a real address. A caller that cannot establish a
+826-   * sender must pass undefined rather than a placeholder — `params.from ||
+827-   * SENDGRID_FROM_EMAIL` means a caller's guess would otherwise beat the
+828-   * brokerage's own configured, verified from-address (lib/providers/outbound-sender).
+829-   */
+830-  from?: string
+831-  to: string
+832-  subject: string
+833-  html: string
+834-  text?: string
+835-  /**
+836-   * Override the channelPurpose passed to assembleEmail().
+837-   * When omitted, purpose is inferred from systemSource.
+838-   * Always set this explicitly when the caller knows the intent.
+839-   */
+840-  channelPurpose?: ChannelPurpose
+841-  /**
+842-   * SEND AS THIS AGENT (users.id) — deliver through their own connected
+843-   * Gmail/Outlook mailbox when one exists, so the message arrives FROM the
+844-   * agent and the client can simply hit reply.
+845-   *
+846-   * `lib/providers/messaging:sendEmail` has supported this since it was written
+847-   * (`agentUserId`, tier 1, falling through to SendGrid on `no_personal_account`)
+848-   * — but this dispatcher NEVER PASSED IT. So the one canonical governed egress
+849-   * could not produce an agent-identity send at all: every dispatchEmail landed
+850-   * on the tenant/platform from-address no matter whose message it was.
+851-   *
+852-   * OPT-IN, not inferred from `userId`. A newsletter or bulk campaign that
+853-   * happens to carry an actor's userId must NOT start leaving that person's
+854-   * personal mailbox; only a caller that means "this is a 1:1 message from this
+855-   * human" sets it.
+856-   */
+857-  sendAsAgentUserId?: string
+858-  /**
+859-   * Optional calendar invite (wave 75 — listing appointments). Forwarded to
+860-   * lib/providers/messaging:sendEmail, which attaches it as text/calendar and
+861-   * skips the personal-mailbox tier for it (see icsAttachment's own doc there).
+862-   * Lives on the GOVERNED dispatcher so the appointment emails never bypass
+863-   * the egress gate (scripts/egress-send-guard-simulator.ts).
+864-   */
+865-  icsAttachment?: { filename: string; content: string }
+866-  metadata?: Record<string, unknown>
+867-  /**
+868-   * WAVE 159 (159E2): this email carries promotional content (an offer, a listing pitch, a "while you're here" block). A
+869-   * transactional message that sets this — or whose html marks a block with PROMOTIONAL_BLOCK_ATTR (campaign-purpose.ts) — is judged by its PRIMARY
+870-   * purpose: marketing. It then needs the full marketing footer and honours every opt-out.
+871-   */
+lib/compliance-rules/rule-evaluators.ts:191:    content_type: "ad_copy",
+lib/kernel/campaign-center.ts:195:    { brokerageId: seat.brokerageId, action: "marketing.ad_campaign.approve", actor: { type: "user", userId: seat.userId }, subject: { type: "ad_campaign", id }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { door: "campaign_center", gate: "tenant_wide_desk" } },
+lib/kernel/manager-signals.ts:3887:      entity_type: "ad_insight", entity_id: signal.entityId, priority: "medium", is_read: false,
+lib/kernel/approval-queue-aggregator.ts:613:      type: "ad_creative",
+lib/kernel/approval-queue-aggregator.ts:1251:      return { success: true, type: "ad_creative", targetId }
+lib/ads/ad-plan.ts:198:    return ledgerSessionAction({ brokerageId: actor.brokerageId, action: "ads.campaign.plan_approve", actor: { type: "user", userId: actor.userId }, subject: { type: "ad_campaign", id: campaignId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail, idempotencyKey: key },
+lib/ads/ad-plan.ts:434:    const { error: logErr } = await db.from("compliance_events").insert({ brokerage_id: actor.brokerageId, actor_user_id: actor.userId, actor_role: "agent", entity_type: "ad_campaign", entity_id: campaignId, gate_name: "evaluateOutbound", message_type: "social", violations: scan.violations, blocked_reason: "ad plan approval", allowed: false })
+lib/ads/ad-outcome-loop.ts:273:      reasonDetail: `shift $${dailyShift}/day: ${decision.reason}; ${proof.why}`, subject: { type: "ad_campaign", id: decision.toCampaignId },
+lib/ads/ad-creator.ts:507:            entity_type: "ad_creative_variation",
+lib/ads/ad-creator.ts:608:      entity_type: "ad_creative_variation",
+1288:  notifications: {
+1289-    channel: ["email", "in_app", "sms"],
+1290-    priority: ["critical", "high", "low", "medium"],
+1291-  },
+1292-  objection_training_sessions: {
+1293-    difficulty: ["easy", "hard", "medium"],
+1294-    status: ["abandoned", "active", "completed"],
