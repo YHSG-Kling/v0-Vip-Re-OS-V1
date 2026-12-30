@@ -101,8 +101,9 @@ async function createAndPublish(params: SyndicateEpisodeParams): Promise<Syndica
     body: { "episode[status]": "published" },
   })
   const status = published.data?.data?.attributes?.status
-  if (!published.ok || (status && status !== "published")) {
-    return { ok: false, episodeId, outcomeUnknown: true, error: `Outcome unknown — Transistor created episode ${episodeId} and did not confirm publishing it (${published.error ?? status}). Publish it in Transistor; a second one will not be created.` }
+  // A 200 that names no status is not a confirmation.
+  if (!published.ok || status !== "published") {
+    return { ok: false, episodeId, outcomeUnknown: true, error: `Outcome unknown — Transistor created episode ${episodeId} and did not confirm publishing it (${published.error ?? status ?? "no status returned"}). Publish it in Transistor; a second one will not be created.` }
   }
 
   return { ok: true, episodeId, shareUrl: published.data?.data?.attributes?.share_url }

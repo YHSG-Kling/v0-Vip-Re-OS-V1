@@ -793,22 +793,41 @@ async function reconcileFanOutChannel(svc: Svc, row: Record<string, any>, post: 
   const a = ((accts ?? []) as Array<{ id: string; platform: string; account_id: string }>).find((x) => String(row.idempotency_key ?? "").endsWith(`:${post.id}:${x.platform}:${x.account_id}`))
   if (!a) return "held" // the connection is gone: a person answers (settleHeldPublishByPerson)
   const r = await reconcileLedgerRow(svc, { ...row, channel: a.platform }, { ...post, social_account_id: a.id }, probe, now, errors, true)
-  if (r.outcome === "found" || r.outcome === "released") await settleFanOutRow(svc, post, row.brokerage_id, now, errors, r.outcome === "released")
+  if (r.outcome === "found" || r.outcome === "released") await settleFanOutRow(svc, post, row.brokerage_id, now, errors)
   return r.outcome
 }
 
-/** The fan-out row from its channels' ledger rows: still unknown → 'publishing'; one released → 'scheduled' (only it is sent). */
-async function settleFanOutRow(svc: Svc, post: Record<string, any>, brokerageId: string, now: Date, errors: string[], released: boolean): Promise<void> {
+/**
+ * The fan-out row, judged on EVERY channel it goes to — the author's active accounts (what the cron sends to) plus any with a
+ * ledger row. A channel with no ledger or log row was never reached: the row stays 'scheduled' and names it. 'published' only
+ * when every channel is confirmed.
+ */
+async function settleFanOutRow(svc: Svc, post: Record<string, any>, brokerageId: string, now: Date, errors: string[]): Promise<void> {
+  const { data: accts, error: aErr } = await svc.from("social_media_accounts").select("id, platform, account_id, user_id").eq("brokerage_id", brokerageId).eq("user_id", post.user_id ?? "").eq("is_active", true)
   const { data: rows, error } = await svc.from("agent_action_ledger").select("status, outcome, idempotency_key").eq("brokerage_id", brokerageId).eq("action", SOCIAL_PUBLISH_ACTION).eq("subject_id", post.id)
-  const { data: log, error: logErr } = await svc.from("social_publish_log").select("platform, publish_status").eq("social_post_id", post.id)
-  if (error || logErr) { errors.push(`${post.id}: channels unreadable (${(error ?? logErr)!.message})`); return }
-  const channelOf = (key: string) => key.split(":").slice(-2)[0]
-  const list = (rows ?? []) as Array<{ status: string; outcome: string | null; idempotency_key: string }>
-  const sent = list.filter((r) => r.status === "executed").map((r) => channelOf(r.idempotency_key))
-  const checking = list.filter(outcomeNotKnown).map((r) => channelOf(r.idempotency_key))
-  const missed = [...new Set(((log ?? []) as Array<{ platform: string; publish_status: string }>).filter((l) => l.publish_status === "failed").map((l) => l.platform))].filter((c) => !sent.includes(c) && !checking.includes(c))
-  const status = checking.length ? "publishing" : released ? "scheduled" : missed.length ? "failed" : "published"
-  const note = [sent.length ? `Posted to ${sent.join(", ")}.` : "", checking.length ? `Outcome unknown, checking: ${checking.join(", ")}.` : "", missed.length && !released ? `Not posted: ${missed.join(", ")}.` : ""].filter(Boolean).join(" ")
+  const { data: log, error: logErr } = await svc.from("social_publish_log").select("platform, account_id, publish_status").eq("social_post_id", post.id)
+  if (aErr || error || logErr) { errors.push(`${post.id}: channels unreadable (${(aErr ?? error ?? logErr)!.message})`); return }
+  type Row = { status: string; outcome: string | null; idempotency_key: string }
+  const ledger = (rows ?? []) as Row[]
+  const logs = (log ?? []) as Array<{ platform: string; account_id: string | null; publish_status: string }>
+  const channels = new Map<string, { platform: string; account?: { id: string; platform: string; account_id: string; user_id: string | null } }>()
+  for (const a of (accts ?? []) as Array<{ id: string; platform: string; account_id: string; user_id: string | null }>) channels.set(`:${post.id}:${a.platform}:${a.account_id}`, { platform: a.platform, account: a })
+  for (const r of ledger) {
+    const [platform, account] = String(r.idempotency_key ?? "").split(":").slice(-2)
+    if (account) { const key = `:${post.id}:${platform}:${account}`; if (!channels.has(key)) channels.set(key, { platform }) }
+  }
+  const sent: string[] = [], checking: string[] = [], later: string[] = [], missed: string[] = []
+  for (const [key, c] of channels) {
+    const mine = ledger.filter((r) => String(r.idempotency_key ?? "").endsWith(key))
+    const logged = logs.filter((l) => (l.account_id && c.account ? l.account_id === c.account.id : l.platform === c.platform))
+    if (mine.some((r) => r.status === "executed") || logged.some((l) => l.publish_status === "published")) sent.push(c.platform)
+    else if (mine.some(outcomeNotKnown)) checking.push(c.platform)
+    else if (mine.some((r) => r.outcome === "reconciled_absent" || r.outcome === "attested_absent_by_person")) later.push(c.platform)
+    else if (logged.some((l) => l.publish_status === "failed") || (c.account && !connectionIdentityVerdict(c.account).ok)) missed.push(c.platform)
+    else later.push(c.platform)
+  }
+  const status = checking.length ? "publishing" : later.length ? "scheduled" : missed.length || !sent.length ? "failed" : "published"
+  const note = [sent.length ? `Posted to ${sent.join(", ")}.` : "", checking.length ? `Outcome unknown, checking: ${checking.join(", ")}.` : "", later.length ? `Still to send: ${later.join(", ")}.` : "", missed.length ? `Not posted: ${missed.join(", ")}.` : ""].filter(Boolean).join(" ")
   const stamp = now.toISOString()
   const { error: pErr } = await svc.from("social_posts").update({ status, ...(sent.length ? { published_at: stamp } : {}), error_message: status === "published" ? null : note, updated_at: stamp }).eq("id", post.id).eq("brokerage_id", brokerageId)
   if (pErr) errors.push(`${post.id}: channel results not saved (${pErr.message})`)
@@ -1009,7 +1028,7 @@ export async function settleHeldPublishByPerson(svc: Svc, actor: CoordinatedActo
       const { error: oneErr } = await svc.from("social_publish_log").insert({ social_post_id: p.id, brokerage_id: actor.brokerageId, platform: channel, publish_status: "published", external_post_id: ref, published_at: stamp, provider_response: { attested_by_person: true, attested_by: actor.userId, ledger_id: open.id }, created_at: stamp })
       if (oneErr) console.error(`[coordinated-posting] attested post ${p.id}: receipt not recorded (${oneErr.message})`)
       const errs: string[] = []
-      await settleFanOutRow(svc, p, actor.brokerageId, now, errs, false)
+      await settleFanOutRow(svc, p, actor.brokerageId, now, errs)
       if (errs.length) console.error(`[coordinated-posting] ${errs.join("; ")}`)
       return { ok: true, outcome: "recorded_live", reference: ref as string }
     }
