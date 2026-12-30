@@ -40,7 +40,7 @@ interface DetectResult { judged: number; winners: number; signalled: number; ski
  * organic baseline and publish `content_winner` for each winner. A refused
  * read is reported, not read as "no posts".
  */
-export async function detectContentWinners(brokerageId: string, client?: Svc, now: Date = new Date(), known?: Awaited<ReturnType<typeof listSocialBaselines>>): Promise<DetectResult> {
+async function detectContentWinners(brokerageId: string, client?: Svc, now: Date = new Date(), known?: Awaited<ReturnType<typeof listSocialBaselines>>): Promise<DetectResult> {
   const svc = client ?? createServiceClient()
   const baselines = known ?? await listSocialBaselines(brokerageId)
   if (baselines.length === 0) return { judged: 0, winners: 0, signalled: 0 }
@@ -112,7 +112,7 @@ export async function detectContentWinners(brokerageId: string, client?: Svc, no
 }
 
 /** Every brokerage measured in the window, judged. Rides the analytics-sync cron. */
-export async function detectContentWinnersAll(client?: Svc, now: Date = new Date()): Promise<{ brokerages: number; winners: number; signalled: number }> {
+export async function detectContentWinnersAll(client?: Svc, now: Date = new Date(), known?: Awaited<ReturnType<typeof listSocialBaselines>>): Promise<{ brokerages: number; winners: number; signalled: number }> {
   const svc = client ?? createServiceClient()
   const sinceIso = new Date(now.getTime() - WINNER_WINDOW_DAYS * 86_400_000).toISOString()
   const { data, error } = await svc.from("social_media_analytics").select("brokerage_id").gte("measured_at", sinceIso).limit(5000)
@@ -121,7 +121,7 @@ export async function detectContentWinnersAll(client?: Svc, now: Date = new Date
   let winners = 0, signalled = 0
   for (const bid of ids) {
     try {
-      const r = await detectContentWinners(bid, svc, now)
+      const r = await detectContentWinners(bid, svc, now, known)
       winners += r.winners; signalled += r.signalled
     } catch (e) { console.error("[content-winner] brokerage failed:", bid, (e as Error).message) }
   }
