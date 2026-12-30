@@ -22,6 +22,7 @@
  * and passes inputProps.
  */
 import { DemoLabel } from "./components/DemoLabel"
+import { PhotoStage } from "./components/PhotoStage"
 import { LogoPlate } from "./components/LogoPlate"
 import { SafeProbe } from "./components/SafeProbe"
 import { useTenantFonts } from "./components/tenant-font"
@@ -84,6 +85,8 @@ export interface NewsletterDigestVideoProps {
    *  is not "this week's digest", so the four chrome labels are props. Absent → the
    *  newsletter wording below, unchanged. */
   beatLabel?:     string | null
+  /** A photo to stand, darkened, behind each figure, by figure key. Absent → the brand colour. */
+  backdrops?:     Record<string, string> | null
   sectionsLabel?: string | null
   endHeadline?:   string | null
   endSubline?:    string | null
@@ -153,19 +156,30 @@ const CountBars: React.FC<{ rows: Array<{ label: string; value: string; raw: num
   )
 }
 
-const Figure: React.FC<{ label: string; value: string; revealAt: number; source: string; children?: React.ReactNode }> = ({ label, value, revealAt, source, children }) => {
+/** The count-up: whole steps toward the measured figure; from frame 18 on, the producer's own string, exactly. */
+const counted = (value: string, raw: number, t: number) => {
+  if (t >= 1 || !/^\$?[\d,]+$/.test(value)) return value
+  const n = Math.round(raw * (0.6 + 0.4 * t))
+  return value.startsWith("$") ? `$${n.toLocaleString("en-US")}` : n.toLocaleString("en-US")
+}
+
+const Figure: React.FC<{ label: string; value: string; raw: number; revealAt: number; source: string; backdrop?: string | null; children?: React.ReactNode }> = ({ label, value, raw, revealAt, source, backdrop, children }) => {
   const frame = useCurrentFrame()
-  // The figure rises in whole, never counted up or wiped: no number that was not measured is ever on screen.
+  // The figure counts up into place and then holds exactly what the email prints.
   const rise = interpolate(frame, [revealAt, revealAt + 12], [40, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   const { width, height } = useVideoConfig()
   const { safe, type } = cinemaFrame(width, height)
+  const t = interpolate(frame, [revealAt, revealAt + 18], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   return (
+    <>
+    {backdrop && <PhotoStage src={backdrop} progress={frame / 180} filter="brightness(0.34) saturate(0.9)" />}
     <AbsoluteFill style={{ justifyContent: "center", alignItems: "flex-start", paddingLeft: safe.left + 24, paddingRight: safe.right + 24, paddingTop: height > width ? safe.top + Math.round(height * 0.095) : 0, paddingBottom: height > width ? safe.bottom + Math.round(height * 0.145) : 0, color: "#fff" }}>
       <div style={{ fontSize: Math.round(type.body * 0.82), fontWeight: 700, letterSpacing: 1, textTransform: "uppercase" }}>{label}</div>
-      <div style={{ fontFamily: "var(--display)", fontSize: fitFigure(value, width - safe.left - safe.right - 48, type.display * (height > width ? 1.65 : 2.2)), whiteSpace: "nowrap", fontWeight: 800, lineHeight: 1.05, fontVariantNumeric: "tabular-nums", translate: `0 ${rise}px` }}>{value}</div>
+      <div style={{ fontFamily: "var(--display)", fontSize: fitFigure(value, width - safe.left - safe.right - 48, type.display * (height > width ? 1.65 : 2.2)), whiteSpace: "nowrap", fontWeight: 800, lineHeight: 1.05, fontVariantNumeric: "tabular-nums", translate: `0 ${rise}px` }}>{counted(value, raw, t)}</div>
       <div style={{ width: Math.min(width - safe.left - safe.right - 48, 1100) }}>{children}</div>
       <div style={{ fontSize: Math.max(type.caption, Math.ceil(height * 0.017)), opacity: 0.8, marginTop: Math.round(type.body * 0.3) }}>{source}</div>
     </AbsoluteFill>
+    </>
   )
 }
 
@@ -175,7 +189,7 @@ const videoMeasures = (f: NonNullable<NewsletterDigestVideoProps["figures"]>) =>
   VIDEO_MEASURES.flatMap((k) => f.figures.filter((x) => x.key === k)).slice(0, 3)
 
 /** The figure beats share the market window; each states one measure exactly as the email prints it, and draws it. */
-const FigureBeats: React.FC<NewsletterDigestVideoProps & { windowFrames: number }> = ({ figures, brand, windowFrames, captionsCues }) => {
+const FigureBeats: React.FC<NewsletterDigestVideoProps & { windowFrames: number }> = ({ figures, brand, windowFrames, captionsCues, backdrops }) => {
   const f = figures!
   const { width, height } = useVideoConfig()
   const { type } = cinemaFrame(width, height)
@@ -196,11 +210,9 @@ const FigureBeats: React.FC<NewsletterDigestVideoProps & { windowFrames: number 
     <>
       {beats.map((b, i) => (
         <Sequence key={b.key} from={slots[i].from} durationInFrames={slots[i].durationInFrames}>
-          <Figure label={`${f.area} · ${b.label}`} value={b.value} revealAt={0} source={`Source: ${f.source} · ${b.window}`}>
-            {/* The change against the prior period is the source's own measure or it is said to be absent. */}
-            <div style={{ fontSize: type.body, marginTop: Math.round(type.body * 0.4), color: brand.accentColor, fontWeight: 700 }}>
-              {b.key === "median_sale_price" && change ? `${change.value} vs a year earlier · ${change.window}` : "No prior period on file"}
-            </div>
+          <Figure label={`${f.area} · ${b.label}`} value={b.value} raw={b.raw} backdrop={backdrops?.[b.key]} revealAt={0} source={`Source: ${f.source} · ${b.window}`}>
+            {/* A change is shown only when the source measured a prior period; otherwise there is no chip. */}
+            {b.key === "median_sale_price" && change ? <div style={{ fontSize: type.body, marginTop: Math.round(type.body * 0.4), color: brand.accentColor, fontWeight: 700 }}>{`${change.value} vs a year earlier · ${change.window}`}</div> : null}
             {b.key === "dom" ? <DayRuler days={b.raw} accent={brand.accentColor} size={type.body} /> : null}
             {b.key === "active" && fresh ? <CountBars rows={[b, fresh]} accent={brand.accentColor} size={type.body} /> : null}
           </Figure>
@@ -259,8 +271,10 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
       </Sequence>
 
       <AgentCard brand={props.brand} hiddenFromFrame={INTRO + BODY} />
-      <DemoLabel photoSource={(props as { photoSource?: string | null }).photoSource} />
+      <DemoLabel photoSource={(props as { photoSource?: string | null }).photoSource} brokerageName={props.brand.brokerageName} />
       <SafeProbe on={(props as { measureSafeArea?: boolean }).measureSafeArea} />
+      {/* A demo render carries the brokerage name in its one header line instead. */}
+      {(props as { photoSource?: string | null }).photoSource !== "ai_generated_demo" && (
       <AdPlacementChrome
         instant
         placement={(props as { placement?: string }).placement}
@@ -269,6 +283,7 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
         accentColor={props.brand.accentColor}
         hiddenFromFrame={INTRO + BODY}
       />
+      )}
 
       {/* NO CAPTION OVER THE OUTRO CTA/QR TILE (wave 61, mirrors JustListedReel.tsx) —
           clip before the outro at INTRO + BODY. */}
@@ -330,6 +345,8 @@ const MarketBeat: React.FC<NewsletterDigestVideoProps> = ({ marketBeat, brand, b
 
 const SectionHighlights: React.FC<{ titles: string[]; brand: NewsletterDigestVideoProps["brand"]; windowFrames: number; label?: string | null }> = ({ titles, brand, windowFrames, label }) => {
   const frame = useCurrentFrame()
+  const { width, height } = useVideoConfig()
+  const { safe } = cinemaFrame(width, height)
   // The SECTIONS window is divided across however many titles actually
   // arrived — the same idiom remotion/JustListedReel.tsx's PropertyImages
   // already uses (lib/video/assembly-timeline.ts evenShotSlots, §6, wave
@@ -356,7 +373,7 @@ const SectionHighlights: React.FC<{ titles: string[]; brand: NewsletterDigestVid
   const opacity = fade ? interpolate(localFrame, fade, [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) : 1
   const t = titles[idx] ?? ""
   return (
-    <AbsoluteFill style={{ padding: 80, paddingBottom: "35%", justifyContent: "center" }}>
+    <AbsoluteFill style={{ paddingLeft: 80, paddingRight: 80, paddingTop: safe.top + Math.round(height * 0.08), paddingBottom: safe.bottom + Math.round(height * 0.08), justifyContent: "center" }}>
       <p style={{ color: brand.accentColor, fontSize: 36, fontWeight: 600, marginBottom: 16, opacity: 0.9 }}>
         {label || "Inside this week's digest"}
       </p>
