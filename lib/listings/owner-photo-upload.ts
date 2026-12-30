@@ -50,6 +50,8 @@ export interface ListingPhotoEntry {
   uploaded_by: string
   ownership_attested_at: string
   attestation_version: string
+  /** Where the subject sits (0..1); the video renderer crops around it. Absent = centre. */
+  focus?: { x: number; y: number }
 }
 
 /** PURE — is this file in the tenant's listing-media bucket under THIS listing's folder? (never another tenant's object) */
@@ -67,6 +69,7 @@ export interface OwnerPhotoInput {
   userId: string
   fileUrl: string
   caption?: string | null
+  focus?: { x: number; y: number } | null
   attestation: { accepted: boolean; version: string } | null | undefined
   /** The caller's other listing_media columns (usage intent, attribution flags, alt text, …). Provenance keys are refused here. */
   row?: Record<string, unknown>
@@ -122,6 +125,7 @@ export async function recordOwnerUploadedListingPhoto(db: Db, input: OwnerPhotoI
   const entry: ListingPhotoEntry = {
     url: input.fileUrl, caption: input.caption ?? null, order: existing.length, source: "owner_upload", media_id: mediaId,
     uploaded_by: input.userId, ownership_attested_at: at, attestation_version: OWNER_PHOTO_ATTESTATION_VERSION,
+    ...(input.focus && [input.focus.x, input.focus.y].every((n) => typeof n === "number" && n >= 0 && n <= 1) ? { focus: { x: input.focus.x, y: input.focus.y } } : {}),
   }
   const { data: moved, error: gErr } = await db.from("listings").update({ photos: [...existing, entry] }).eq("id", input.listingId).eq("brokerage_id", input.brokerageId).select("id")
   const galleryWarning = gErr

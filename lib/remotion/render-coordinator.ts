@@ -354,6 +354,7 @@ export async function finalizeCoordinatedRender(
           // `usedVoiceover` key mixed the bed flat through every avatar
           // render's voice (stagesSpeech, lib/remotion/content-contract.ts).
           duckToNarration:    carriesSpeech || usedVoiceover,
+            bedUnderVoiceDb:    (await import("@/lib/video/realism-profile")).MUSIC_BED_UNDER_VOICE_DB,
           // Wave 82C (the cinema finish): the bed's fades are DERIVED from the
           // composition's own intro/outro — it swells under the cover card and
           // resolves across the outro (lib/video/cinema-finish.ts

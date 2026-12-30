@@ -193,6 +193,8 @@ export interface PromoListingFacts {
   sqft:          string
   property_type: string
   images:        string[]
+  /** Saved focus points by photo URL (listings.photos, lib/video/reel-brand.ts listingPhotoFrames). */
+  photoFocus?:   Record<string, { x: number; y: number }>
   /** USD-formatted sold price (listings.sold_price) — "" when not sold/known. */
   soldPrice?:    string
   /** Days on market (created_at → sold_date) — null when not computable. */
@@ -257,6 +259,7 @@ function buildJustListedProps(i: BuildPropsInput): Record<string, unknown> {
     bathrooms:     i.facts.bathrooms,
     sqft:          i.facts.sqft,
     imageUrls:     i.facts.images,
+    photoFocus:    i.facts.photoFocus,
     brand:         i.brand,
     voiceoverUrl:  i.voiceoverUrl,
     qrCodeDataUrl: i.qrCodeDataUrl,
