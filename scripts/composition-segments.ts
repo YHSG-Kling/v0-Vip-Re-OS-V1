@@ -239,9 +239,13 @@ export function buildScope(source: string, geometry: RegisteredGeometry, composi
   const tailed = source.replace(/\bbodyTailFrames\(\s*["'](\w+)["']\s*,\s*([^)]+)\)/g, (_all, id: string, x: string) =>
     `Math.max(0, Math.min(${compositionDurationSpec(id)?.bodyTail?.frames ?? 0}, Math.floor(${x}) - 1))`)
 
+  // NARRATION-TIMED CUTS (wave 160): `cutOr(untimed, timed)` is the untimed split when no word timings are staged, which is
+  // the render this checker reads; the timed cut moves a boundary between two segments whose lengths sum to the same body.
+  const untimed = tailed.replace(/\bcutOr\((.+),\s*[A-Za-z_]\w*\)/g, "($1)")
+
   CONST_DECL.lastIndex = 0
   let m: RegExpExecArray | null
-  while ((m = CONST_DECL.exec(tailed))) {
+  while ((m = CONST_DECL.exec(untimed))) {
     const [, name, expr] = m
     if (name === "FRAMES") continue // object form handled above
     try {
