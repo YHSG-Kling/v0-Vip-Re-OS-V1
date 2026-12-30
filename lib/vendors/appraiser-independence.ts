@@ -96,6 +96,15 @@ function labelNamesAppraisal(label: string | null | undefined): boolean {
   return /\bapprais(al|als|er|ers|e|ed|ing)\b/i.test(label)
 }
 
+// ─── Comparable provenance ───────────────────────────────────────────────────
+
+/** PURE — ONE rule at both appraiser doors (wave 160 LP2 r8; the appraiser packet and the reconsideration package): a comparable
+ *  is handed to an appraiser only when a data provider or the MLS feed is on record as its source. No record (NULL, "none") is
+ *  unknown, and unknown is excluded. An AI web search ("perplexity") is never proven. */
+export function compProvenanceProven(source: string | null | undefined): boolean {
+  return source === "idxbroker" || source === "rentcast" || source === "batchdata"
+}
+
 // ─── The verdict ─────────────────────────────────────────────────────────────
 
 export type AppraiserReachRefusal =

@@ -34,6 +34,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { requireAuth } from "@/lib/kernel/api-auth"
+import { compProvenanceProven } from "@/lib/vendors/appraiser-independence"
 
 export interface AppraisalDefensePackage {
   generatedAt: string
@@ -167,7 +168,7 @@ export async function buildAppraisalDefensePackage(
 
   // Wave 160 LP2 (CLAUDE.md §5): this package reaches a licensed appraiser. A comparable an AI web search located and a model's
   // price recommendation (with its rationale) do not go in it; the other adjustments are the deterministic state rates.
-  const recorded = comps.filter((c) => c.source_provider !== "perplexity")
+  const recorded = comps.filter((c) => compProvenanceProven(c.source_provider))
   if (recorded.length === 0) return { success: false, error: "no_comparables" }
   const factual = (adjustments ?? []).filter((a: any) => a.adjustment_type !== "price_recommendation")
 
