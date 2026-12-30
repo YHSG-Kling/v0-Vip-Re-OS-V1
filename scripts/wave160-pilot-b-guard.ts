@@ -319,6 +319,68 @@ async function l() {
   check("source: cover, intro and both end cards draw the logo", (src("remotion/JustListedReel.tsx").match(/<LogoPlate /g)?.length ?? 0) === 2 && /<LogoPlate /.test(src("remotion/NewsletterDigestVideo.tsx")) && /<LogoPlate /.test(src("remotion/components/EndCard.tsx")))
 }
 
+type OutroEl = { el: string; top: number; bottom: number; left: number; right: number; opacity: number; ai: boolean; text: string; bg: string | null; words: Array<{ size: number; color: string; qr: boolean }> }
+
+/** The rules of the outro, judged on measured boxes. `beat` is the offer (price, action, code) or the brand card. */
+function outroDefects(els: OutroEl[], frame: { width: number; height: number }, beat: "offer" | "card", photoSource: string | null): string[] {
+  const out: string[] = []
+  const shape = frame.height / frame.width >= 1.7 ? "tall" : frame.width > frame.height ? "wide" : "square"
+  const [l, r, t, b] = shape === "tall" ? [0.06, 0.85, 0.14, 0.65] : shape === "wide" ? [0.05, 0.95, 0.05, 0.95] : [0.06, 0.94, 0.06, 0.94]
+  const e = 0.003
+  for (const x of els) if (x.left < l - e || x.right > r + e || x.top < t - e || x.bottom > b + e) out.push(`zone: ${x.el}`)
+  if (els.length > (beat === "offer" ? 3 : 5)) out.push(`count: ${els.length}`)
+  if (beat === "offer") return out
+  const size = (name: string) => Math.max(0, ...els.filter((x) => x.el === name).flatMap((x) => x.words.filter((w) => !w.qr).map((w) => w.size)))
+  const contactText = Math.max(size("agent"), size("cta"))
+  if (!size("brokerage") || size("brokerage") < 0.5 * contactText) out.push("brokerage name: missing or under half the contact text")
+  if (new Set(els.flatMap((x) => x.words.filter((w) => !w.qr).map((w) => Math.round(w.size)))).size > 3) out.push("more than three type sizes")
+  const lum = (c: string) => { const [R, G, B] = (c.startsWith("#") ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number)).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * R + 0.7152 * G + 0.0722 * B }
+  for (const x of els) for (const w of x.words.filter((w) => !w.qr)) { const [hi, lo] = [lum(w.color), lum(x.bg ?? "#FFFFFF")].sort((p, q) => q - p); if ((hi + 0.05) / (lo + 0.05) < 4.5) out.push(`contrast: ${x.el}`) }
+  const band = els.find((x) => x.el === "compliance")
+  if (!band || !/Equal Housing Opportunity/.test(band.text)) out.push("no Equal Housing Opportunity")
+  else {
+    if (Math.min(...band.words.map((w) => w.size)) < 0.022 * frame.height - 0.5) out.push("compliance text under 2.2% of the height")
+    if (shape === "wide" && band.top < 0.66) out.push("wide compliance band above the lower third")
+    if (/^ai(_|$)/.test(photoSource ?? "") && !band.ai) out.push("AI photos without the disclosure")
+  }
+  return out
+}
+
+/** Every composition at every shape, on the boxes the browser measured. */
+function outroCheck(rows: Array<{ id: string; placement: string; width: number; height: number; duration: number; frame: number; elements: OutroEl[] }>) {
+  const HOLD = 105, STILL = 45
+  for (const id of ["JustListedReel", "NewsletterDigestVideo"]) for (const placement of ["vertical_9x16", "square_1x1", "landscape_16x9"]) {
+    const mine = rows.filter((x) => x.id === id && x.placement === placement)
+    const at = (frame: (n: number) => number) => mine.find((x) => x.frame === frame(x.duration))
+    const offer = at((n) => n - 150), card = at((n) => n - 80), still = at((n) => n - STILL - 1), last = at((n) => n - 1)
+    const tag = `${id} ${placement}`
+    const found = [offer, card, still, last].every((x) => (x?.elements.length ?? 0) > 0)
+    check(`${tag}: the outro was measured`, found, { rows: mine.length })
+    if (!found) continue
+    check(`${tag}: the offer beat is price, action and code only, inside the zone`, offer!.elements.every((x) => ["price", "cta", "qr"].includes(x.el)) && outroDefects(offer!.elements, offer!, "offer", null).length === 0, outroDefects(offer!.elements, offer!, "offer", null))
+    const d = outroDefects(last!.elements, last!, "card", "ai_generated_demo")
+    check(`${tag}: the brand end card passes every rule`, d.length === 0 && last!.elements.every((x) => x.opacity > 0.99), d)
+    const boxes = (x: { elements: OutroEl[] }) => JSON.stringify(x.elements.map((y) => [y.el, y.top, y.left, y.bottom, y.right, y.opacity]))
+    check(`${tag}: nothing moves in the last 1.5 s`, boxes(still!) === boxes(last!))
+  }
+  check("the end card holds at least 3.5 s", ["JustListedReel", "NewsletterDigestVideo"].every((id) => new RegExp(`${id}: +\\{[^}]*outroFrames: (\\d+)`).test(readFileSync(join(ROOT, "lib/video/duration-model.ts"), "utf8")) && Number(new RegExp(`${id}: +\\{[^}]*outroFrames: (\\d+)`).exec(readFileSync(join(ROOT, "lib/video/duration-model.ts"), "utf8"))![1]) >= HOLD))
+  // Controls: each rule fails on a deliberately bad layout.
+  const word = (size: number, color = "rgb(255, 255, 255)") => [{ size, color, qr: false }]
+  const el = (name: string, size: number, over: Partial<OutroEl> = {}): OutroEl => ({ el: name, top: 0.2, bottom: 0.3, left: 0.1, right: 0.6, opacity: 1, ai: true, text: "Equal Housing Opportunity", bg: "#0B101C", words: word(size), ...over })
+  const good = [el("logo", 56, { words: [] }), el("brokerage", 72), el("agent", 56), el("cta", 56), el("compliance", 43)]
+  const tall = { width: 1080, height: 1920 }
+  const fails = (els: OutroEl[], rule: RegExp) => outroDefects(els, tall, "card", "ai_generated_demo").some((x) => rule.test(x))
+  const swap = (name: string, over: Partial<OutroEl>) => good.map((x) => (x.el === name ? { ...x, ...over } : x))
+  check("control: the good layout passes", outroDefects(good, tall, "card", "ai_generated_demo").length === 0, outroDefects(good, tall, "card", "ai_generated_demo"))
+  check("control: a box in the right 15% or bottom 35% fails", fails(swap("cta", { right: 0.95 }), /zone/) && fails(swap("compliance", { bottom: 0.9 }), /zone/))
+  check("control: a fine-print brokerage name fails", fails(swap("brokerage", { words: word(20) }), /brokerage name/))
+  check("control: grey on the dark ground fails contrast", fails(swap("compliance", { words: word(43, "rgb(80, 80, 90)") }), /contrast/))
+  check("control: a sixth element fails", fails([...good, el("extra", 56)], /count/))
+  check("control: a band without Equal Housing fails", fails(swap("compliance", { text: "Sample" }), /Equal Housing/))
+  check("control: AI photos without the disclosure fail", fails(swap("compliance", { ai: false }), /AI photos/))
+  check("control: small compliance text fails", fails(swap("compliance", { words: word(24) }), /2\.2%/))
+}
+
 /** §s measures real boxes in a browser. Without one it says NOT MEASURED and counts nothing. */
 async function s() {
   process.stdout.write("\n[s] 9:16 text boxes inside the Reels / Stories safe zone (top 14%, bottom 35%)\n")
@@ -328,11 +390,12 @@ async function s() {
   const browser = process.env.REMOTION_BROWSER ?? "/opt/pw-browsers/chromium"
   if (!existsSync(browser)) { process.stdout.write("  NOT MEASURED: no browser on this host (set REMOTION_BROWSER); the boxes were not checked\n"); return }
   const run = spawnSync(join(ROOT, "node_modules/.bin/tsx"), [join(ROOT, "scripts/wave160-pilot-b-safe-zone.ts")], { env: { ...process.env, NODE_OPTIONS: "--max-old-space-size=4096", REMOTION_BROWSER: browser }, encoding: "utf8", maxBuffer: 1e8 })
+  outroCheck((run.stdout ?? "").split("\n").filter((l) => l.startsWith("ELEMENTS ")).map((l) => JSON.parse(l.slice(9))))
   const lines = (run.stdout ?? "").split("\n").filter((l) => l.startsWith("SAFEBOX ")).map((l) => JSON.parse(l.slice(8)) as { id: string; frame: number; boxes: Array<{ text: string; top: number; bottom: number; left: number; right: number; demo: boolean }> })
   const outside = (b: { top: number; bottom: number }) => b.top < 0.14 - 0.002 || b.bottom > 0.65 + 0.002
   check("control: a box in the bottom 35% is called outside", outside({ top: 0.7, bottom: 0.72 }) && !outside({ top: 0.5, bottom: 0.52 }))
   for (const id of ["JustListedReel", "NewsletterDigestVideo"]) {
-    const boxes = lines.filter((l) => l.id === id && !(l as any).wide).flatMap((l) => l.boxes.map((b) => ({ ...b, frame: l.frame })))
+    const boxes = lines.filter((l) => l.id === id && !(l as any).wide && !(l as any).square).flatMap((l) => l.boxes.map((b) => ({ ...b, frame: l.frame })))
     check(`${id}: the probe found the brokerage name and the text of its frames`, boxes.length > 15 && boxes.some((b) => /Harborline/.test(b.text)), { n: boxes.length, err: (run.stderr ?? "").slice(-400) })
     const first = Math.min(...boxes.map((b) => b.frame)), last = Math.max(...boxes.map((b) => b.frame))
     check(`${id}: the logo is on the cover frame and the end card`, [first, last].every((f) => boxes.some((b) => b.frame === f && b.text === "LOGO")))
@@ -430,6 +493,7 @@ async function sectionT() {
   check("supplied: a failed read is refused, not treated as absent", await refuses(store({}, "permission denied")))
   const upload = src("app/actions/twin-studio-upload.ts")
   check("source: the upload takes the tenant from the session, gates the file and checks the target's owner", /uploadNarrationRecording[\s\S]*resolveWriteContextForTenant\(\)[\s\S]*gateBase64Upload\(VOICE_BUCKET[\s\S]*\.eq\("brokerage_id", ctx\.brokerageId\)[\s\S]*isAdminOrBroker/.test(upload))
+  check("source: the listing create flow and the newsletter list both mount the one upload control", /<NarrationRecordingUpload target="listing_promo" targetId=\{promoId\}/.test(src("app/dashboard/listings/[id]/media/components/video-panel.tsx")) && /<NarrationRecordingUpload target="newsletter"/.test(src("app/dashboard/marketing/studio/marketing-studio-client.tsx")) && /uploadNarrationRecording\(\{ target, targetId,/.test(src("app/components/video/narration-recording-upload.tsx")))
   check("source: both routes speak it", ["render-just-listed", "render-newsletter-video"].every((r) => /supplied \?\? await/.test(src(`app/api/internal/remotion/${r}/route.ts`))))
 }
 

@@ -23,6 +23,7 @@
  */
 import { DemoLabel } from "./components/DemoLabel"
 import { PhotoStage } from "./components/PhotoStage"
+import { clipCaptionCuesBeforeFrame } from "../lib/video/caption-plan"
 import { LogoPlate } from "./components/LogoPlate"
 import { SafeProbe } from "./components/SafeProbe"
 import { useTenantFonts } from "./components/tenant-font"
@@ -30,7 +31,7 @@ import React from "react"
 import { Audio } from "@remotion/media"
 import { AbsoluteFill, interpolate, Sequence, useCurrentFrame, useVideoConfig } from "remotion"
 import { SafeImg } from "./components/SafeImg"
-import { EndCard } from "./components/EndCard"
+import { EndCard, OfferStatCard } from "./components/EndCard"
 import { CaptionLayer } from "./components/CaptionLayer"
 import { computeAssemblyTimeline, evenShotSlots, slideFadeRange } from "../lib/video/assembly-timeline"
 import { compositionBookends } from "../lib/video/duration-model"
@@ -241,6 +242,8 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
   const readSplit = readAt !== null && readAt < INTRO + BODY - 30 ? readAt - INTRO : null
   const MARKET   = cutOr(Math.round(BODY * 8 / 15), readSplit)
   const SECTIONS = BODY - MARKET
+  // The offer beat takes the narration's close; the digest titles play first only when there is room for both.
+  const OFFER = SECTIONS >= 75 + 45 ? 75 : SECTIONS
   return (
     <AbsoluteFill style={{ backgroundColor: props.brand.primaryColor, fontFamily: fonts.body, "--display": fonts.display } as React.CSSProperties}>
       <MapLines color={props.brand.accentColor} />
@@ -255,15 +258,15 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
       </Sequence>
 
       <Sequence from={INTRO + MARKET} durationInFrames={SECTIONS}>
-        <SectionHighlights titles={props.sectionTitles.slice(0, 3)} brand={props.brand} windowFrames={SECTIONS} label={props.sectionsLabel} figures={props.figures} backdrop={props.backdrops?.median_sale_price} />
+        <Close {...props} sections={SECTIONS - OFFER} offer={OFFER} />
       </Sequence>
 
       <Sequence from={INTRO + BODY} durationInFrames={OUTRO}>
         <OutroCta {...props} />
       </Sequence>
 
-      <AgentCard brand={props.brand} hiddenFromFrame={INTRO + BODY} />
-      <DemoLabel photoSource={(props as { photoSource?: string | null }).photoSource} brokerageName={props.brand.brokerageName} />
+      <AgentCard brand={props.brand} hiddenFromFrame={INTRO + BODY - OFFER} />
+      <DemoLabel photoSource={(props as { photoSource?: string | null }).photoSource} brokerageName={props.brand.brokerageName} hiddenFromFrame={INTRO + BODY} />
       <SafeProbe on={(props as { measureSafeArea?: boolean }).measureSafeArea} />
       {/* A demo render carries the brokerage name in its one header line instead. */}
       {(props as { photoSource?: string | null }).photoSource !== "ai_generated_demo" && (
@@ -273,17 +276,17 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
         brokerageName={props.brand.brokerageName}
         showEhoMark={props.brand.showEhoMark}
         accentColor={props.brand.accentColor}
-        hiddenFromFrame={INTRO + BODY}
+        hiddenFromFrame={INTRO + BODY - OFFER}
       />
       )}
 
       {/* NO CAPTION OVER THE OUTRO CTA/QR TILE (wave 61, mirrors JustListedReel.tsx) —
           clip before the outro at INTRO + BODY. */}
       <CaptionLayer
-        cues={props.captionsCues}
+        cues={props.captionsCues ? clipCaptionCuesBeforeFrame(props.captionsCues, INTRO + BODY - OFFER) : props.captionsCues}
         script={props.captionScript}
         accentColor={props.brand.accentColor}
-        hiddenFromFrame={INTRO + BODY}
+        hiddenFromFrame={INTRO + BODY - OFFER}
         cut
         scale={0.72}
         fontFamily={fonts.body}
@@ -335,6 +338,17 @@ const MarketBeat: React.FC<NewsletterDigestVideoProps> = ({ marketBeat, brand, b
   )
 }
 
+/** The body's close: the digest titles when there is room, then the offer beat. */
+const Close: React.FC<NewsletterDigestVideoProps & { sections: number; offer: number }> = (props) => {
+  const frame = useCurrentFrame()
+  if (frame < props.sections) return <SectionHighlights titles={props.sectionTitles.slice(0, 3)} brand={props.brand} windowFrames={props.sections} label={props.sectionsLabel} figures={props.figures} backdrop={props.backdrops?.median_sale_price} />
+  return (
+    <Sequence from={props.sections} durationInFrames={props.offer} layout="none">
+      <OfferStatCard photo={props.backdrops?.dom} action="Get your home's value" qrCodeDataUrl={props.qrCodeDataUrl} qrCaption={props.qrCaption} primaryColor={props.brand.primaryColor} accentColor={props.brand.accentColor} frames={props.offer} />
+    </Sequence>
+  )
+}
+
 const SectionHighlights: React.FC<{ titles: string[]; brand: NewsletterDigestVideoProps["brand"]; windowFrames: number; label?: string | null; figures?: NewsletterDigestVideoProps["figures"]; backdrop?: string | null }> = ({ titles, brand, windowFrames, label, figures, backdrop }) => {
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
@@ -367,7 +381,7 @@ const SectionHighlights: React.FC<{ titles: string[]; brand: NewsletterDigestVid
   return (
     <>
     {backdrop && <PhotoStage src={backdrop} progress={frame / Math.max(1, windowFrames)} filter="brightness(0.3) saturate(0.9)" />}
-    <AbsoluteFill style={{ paddingLeft: 80, paddingRight: 80, paddingTop: safe.top + Math.round(height * 0.08), paddingBottom: safe.bottom + Math.round(height * 0.08), justifyContent: "center", color: "#fff" }}>
+    <AbsoluteFill style={{ paddingLeft: 80, paddingRight: 80, paddingTop: 0, paddingBottom: "40%", justifyContent: "center", color: "#fff" }}>
       <p style={{ color: brand.accentColor, fontSize: 36, fontWeight: 600, margin: "0 0 20px" }}>
         {label || "Inside this week's digest"}
       </p>
@@ -393,16 +407,17 @@ const SectionHighlights: React.FC<{ titles: string[]; brand: NewsletterDigestVid
 // "for this week's full digest" + brokerage/EHO footer + QrOutroBadge) was
 // MERGED onto remotion/components/EndCard.tsx — the ONE end card the four
 // outros in this fleet now share. FRAMES.OUTRO_START..OUTRO_END is unchanged.
-const OutroCta: React.FC<NewsletterDigestVideoProps> = ({ brand, qrCodeDataUrl, qrCaption, endHeadline, endSubline }) => (
+const OutroCta: React.FC<NewsletterDigestVideoProps & { photoSource?: string | null }> = ({ brand, qrCodeDataUrl, qrCaption, endHeadline, endSubline, photoSource }) => (
   <EndCard
     brand={brand}
-    headline={endHeadline || "Open the email"}
-    subline={endSubline || brand.brokerageName}
-    detail={[brand.agentName, brand.agentPhone].filter(Boolean).join(" · ")}
+    headline={endHeadline || "Get your home's value"}
+    subline={endSubline || brand.agentName}
+    detail={brand.agentPhone}
     align="start"
     logoHeight={64}
     qrCodeDataUrl={qrCodeDataUrl}
     qrCaption={qrCaption ?? "Scan to read"}
+    photoSource={photoSource}
     fadeInFrames={0}
   />
 )
