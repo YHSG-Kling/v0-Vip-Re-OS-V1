@@ -238,7 +238,9 @@ async function main() {
   for (const [label, tc, tier, account, releasers] of [
     ["agent on a team, nothing chosen", {}, "brokerage", "house", ["u1"]],
     ["team chose to pay", { pay_from_team: "t1" }, "brokerage", "teamacct", ["lead1"]],
-    ["agent chose own account", { pay_from_own: "ag-seat" }, "brokerage", "own", ["ag-seat"]],
+    // RULE MOVED BY THE OWNER HOLD (RULINGS.md, 2026-12-29/30): inside a brokerage tenant an agent payer is brokerage-paid.
+    ["agent payer inside a brokerage is brokerage-paid; the agent cannot release", { pay_from_own: "ag-seat" }, "brokerage", "house", ["u1"]],
+    ["team tenant: agent's own account", { pay_from_own: "ag-seat" }, "team", "own", ["ag-seat"]],
     ["solo tenant typed agent", {}, "solo_agent", "own", ["ag-seat"]],
   ] as const) {
     const got: string[] = []
@@ -252,7 +254,7 @@ async function main() {
     check(`${label} → pays ${account}, released by ${releasers.join(",")}`, paid === account && got.join() === releasers.join(), { paid, got })
   }
   {
-    const w = lw({ pay_from_own: "ag-seat" })
+    const w = lw({ pay_from_own: "ag-seat" }, "team")
     await quiet(() => M.requestAdLaunchApproval?.("brk1", "c1", "u1", w, "the agent") ?? Promise.resolve(null))
     const open = () => w.tables.ad_manager_actions.filter((r: Row) => r.status === "proposed")
     check("request is addressed to the one payer", open().length === 1 && open()[0].action_input.release_user_id === "ag-seat", w.tables.ad_manager_actions)
@@ -320,6 +322,22 @@ async function main() {
     const r: any = await quiet(() => metaConnector.publishCampaign({ structure, cred: { accessToken: "t", accountId: "9", config: {}, brokerageId: "brk1" } }))
     const posts = calls().slice(before).filter((c) => c.via === "graphPost")
     check(`meta ${label}`, r.ok === ok && (ok ? posts.some((c) => c.body?.object_story_spec?.link_data?.image_hash) : !posts.some((c) => /campaigns/.test(String(c.path ?? c.url ?? "")))), { r, posts: posts.length })
+  }
+
+  console.log("\n[y] agent-pays: refused and not offered inside a brokerage tenant; unchanged for team and solo")
+  for (const [tier, ok] of [["brokerage", false], ["multi_location", false], ["team", true], ["solo_agent", true]] as const) {
+    const w = lw({}, tier); w.tables.ad_campaigns[0].created_by = "ag-seat"
+    const who = { brokerageId: "brk1", userId: "ag-seat" }
+    const o: any = await quiet(() => M.adPayerOptions?.(w, who, "c1") ?? Promise.resolve({}))
+    const r: any = await quiet(() => M.setAdPayerChoice?.(w, who, "c1", true) ?? Promise.resolve({}))
+    check(`${tier} tenant: offered=${ok}, server ${ok ? "accepts" : "refuses"}`, o.own === ok && r.success === ok && !!w.tables.ad_campaigns[0].targeting_config.pay_from_own === ok, { o, r })
+  }
+  {
+    const w = await publish(world("facebook")); w.tables.ad_campaigns[0].targeting_config.payer = { owner_type: "agent", owner_id: "ag-seat" }
+    w.tables.notifications = []
+    for (let i = 0; i < 2; i++) await quiet(() => M.watchLiveAdCampaigns?.(w, "brk1", new Date(), { checkUrl: async () => ({ ok: true }) }) ?? Promise.resolve(null))
+    const n = w.tables.notifications.filter((x: Row) => x.title === "An ad names an agent as payer")
+    check("an existing agent-payer row in a brokerage raises one exception", n.length >= 1 && new Set(n.map((x: Row) => x.user_id)).size === n.length, n)
   }
   console.log(`\nwave160-f5: ${passed} passed, ${failed} failed`)
   process.exit(failed ? 1 : 0)
