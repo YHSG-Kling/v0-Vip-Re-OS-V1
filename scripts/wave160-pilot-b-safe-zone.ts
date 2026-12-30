@@ -25,7 +25,8 @@ async function main() {
     { id: "NewsletterDigestVideo", script: "Here is what Sampleton homes did last month. The median price was five hundred twelve thousand dollars. A typical home took twenty-four days on the market. There are one hundred thirty-six homes listed right now.", props: { subject: "Sampleton homes last month", marketBeat: "Median price $512K", sectionTitles: ["Market Update", "New Listings"], brand, qrCodeDataUrl: qr, qrCaption: "Scan to read", figures: { area: "Sampleton", source: "recorded market data", asOf: "Dec 30, 2026", figures: [{ key: "median_sale_price", label: "Median sale price", value: "$512,000", raw: 512000, window: "period ending Dec 30, 2026" }, { key: "dom", label: "Average days on market", value: "24", raw: 24, window: "reported for Dec 30, 2026" }, { key: "active", label: "Active listings", value: "136", raw: 136, window: "snapshot on Dec 30, 2026" }] } } },
   ]
   for (const [j, placement] of jobs.flatMap((job) => [[job, "vertical_9x16"], [job, "square_1x1"], [job, "landscape_16x9"]] as const)) {
-    const inputProps: Record<string, unknown> = { ...j.props, placement, measureSafeArea: true, photoSource: "ai_generated_demo" }
+    // 9:16 is rendered as the render routes do it: with no placement.
+    const inputProps: Record<string, unknown> = { ...j.props, ...(placement === "vertical_9x16" ? {} : { placement }), measureSafeArea: true, photoSource: "ai_generated_demo" }
     const base = await selectComposition({ serveUrl, id: j.id, inputProps, browserExecutable })
     inputProps.captionsCues = buildCaptionPlan(j.script, base.durationInFrames, base.fps, { maxWordsPerCue: 6, phrases: true }).cues
     const composition = await selectComposition({ serveUrl, id: j.id, inputProps, browserExecutable })
