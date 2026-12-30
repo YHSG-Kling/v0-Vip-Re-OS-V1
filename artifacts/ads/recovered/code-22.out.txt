@@ -1,0 +1,65 @@
+app/actions/podcast-generation.ts:1235:    const res = await fetch(url, { method: "HEAD", redirect: "follow" })
+lib/lead-pipeline/social-sourcer.ts:643:export async function sourceLinkedInRelocation(market: SocialMarket): Promise<{ records: NormalizedScrapedRecord[]; cost: number }> {
+lib/transactions/cda-title-link.ts:10:export async function signedCdaLink(
+lib/providers/payment/index.ts:455:export async function createAccountLink(
+lib/platform/prospect-capture.ts:331:export async function markProspectSignupLinkSent(svc: any, input: { prospectId: string; channel: "sms" | "email"; url: string }): Promise<boolean> {
+lib/assets/screenshot-capture.ts:1257:export async function demoStillImageUrls(svc: any, angle: string): Promise<string[]> {
+lib/assets/screenshot-capture.ts:1361:export async function screenshotUrlsForUse(svc: any, use: ScreenshotUse, opts: { includePublicPage?: boolean; limit?: number } = {}): Promise<string[]> {
+lib/kernel/sponsor-conversion.ts:1178:export async function readSponsorOfferByLink(svc: Svc, token: string, deps: SponsorConversionDeps = {}): Promise<SponsorOfferLinkView> {
+lib/kernel/sponsor-conversion.ts:1201:export async function respondToSponsorOfferByLink(svc: Svc, input: { token: string; decision: "accept" | "decline"; termsDigest?: string | null; billingCycle?: "monthly" | "annual" }, deps: SponsorConversionDeps = {}): Promise<SponsorOfferLinkDecision> {
+lib/kernel/sponsor-conversion.ts:1236:export async function startSponsorOwnPlanByLink(svc: Svc, input: { token: string }, deps: SponsorConversionDeps = {}): Promise<SponsorOfferLinkStart> {
+lib/kernel/week-in-review.ts:369:export async function revokeWeekReviewAudioLink(
+1082:  listings: {
+1083-    go_live_confirmed_source: ["idx", "rentcast"],
+1084-    legal_description_source: ["agent", "listing", "public_record", "rentcast"],
+1085-    lifecycle_stage: ["AGENT_CONSULTATION", "APPOINTMENT_SET", "APPRAISAL", "CLOSED", "CLOSING_PREP", "CMA_GENERATION", "COMING_SOON_ACTIVE", "COMING_SOON_PREP", "FINANCING", "INSPECTION", "LEAD", "LEAD_ASSIGNED", "LIFETIME_CUSTOMER", "LISTING_AGREEMENT_INITIATED", "LISTING_AGREEMENT_SIGNED", "LISTING_CANCELLED", "LISTING_EXPIRED", "LISTING_PRESENTATION_CREATED", "MEDIA_APPROVED", "MEDIA_CAPTURE", "MLS_ACTIVE", "MLS_DATE_CONFIRMED", "MLS_READY", "NEGOTIATION", "OFFERS_RECEIVED", "OPEN_HOUSE_EVENT", "OPEN_HOUSE_MARKETING", "PRESENTATION_DRIP_PREP", "PRESENTATION_VIDEO_GENERATED", "REPAIRS_IN_PROGRESS", "SELLER_DECISION", "SELLER_DECLINED", "SHOWINGS_ACTIVE", "UNDER_CONTRACT"],
+1086-    lot_size_unit: ["acres", "square_feet"],
+1087-    mls_live_date_basis: ["feed_list_date", "first_observed"],
+1088-    property_type: ["commercial", "condo", "land", "multi_family", "other", "single_family", "townhouse"],
+1089-    status: ["active", "cancelled", "coming_soon", "draft", "expired", "listing_signed", "off_market", "pending", "sold", "withdrawn"],
+1090-  },
+1091-  live_agent_sessions: {
+1092-    status: ["active", "ended", "swept"],
+1093-    surface: ["portal", "site", "widget"],
+1094-  },
+lib/listing-presentation/presell-policy.ts:528: *  listing is publicly visible; null (unchanged — the plan, under its own access rules) for every other piece or state. */
+lib/providers/scrape-checkpoint.ts:179:  if (/\b(?:log ?in|sign ?in|join) (?:to|on) (?:nextdoor|see|continue|view)\b|\bverify your address to (?:see|join)\b|\bthis (?:post|content) is (?:only )?(?:visible|available) to (?:members|neighbors)\b/i.test(h)) return "the page is a sign-in / membership wall — the post is not publicly visible"
+lib/listings/listing-status-sync.ts:259:// status='archived' is refused 23514 and would erase the record's own outcome). So "publicly visible" is TWO facts, always
+lib/listings/listing-status-sync.ts:288: * MERGED (§6): two spellings existed and disagreed on `sold` — app/listings/[listingId]/page.tsx PUBLIC_LISTING_STATUSES
+lib/listings/listing-status-sync.ts:289: * (with `sold`) and app/actions/idx-search.ts PUBLICLY_MARKETED_STATUSES (without). The survivor keeps `sold`: a sold
+lib/listings/listing-status-sync.ts:295:export const PUBLICLY_VISIBLE_LISTING_STATUSES = ["coming_soon", "active", "pending", "sold"] as const satisfies readonly ListingStatus[]
+lib/listings/listing-status-sync.ts:296:/** @proofSeam the named complement of PUBLICLY_VISIBLE_LISTING_STATUSES — scripts/listing-lifecycle-guard.ts asserts the two partition the live listings_status_check EXACTLY (a status added to the CHECK cannot land in neither bucket and read as handled). */
+lib/listings/listing-status-sync.ts:297:export const NOT_PUBLICLY_VISIBLE_LISTING_STATUSES = ["draft", "listing_signed", "withdrawn", "cancelled", "off_market", "expired"] as const satisfies readonly ListingStatus[]
+lib/listings/listing-status-sync.ts:301:  return [...PUBLICLY_VISIBLE_LISTING_STATUSES]
+lib/listings/listing-status-sync.ts:364:  return !row.deleted_at && (PUBLICLY_VISIBLE_LISTING_STATUSES as readonly string[]).includes(String(row.status))
+      `falling back to one generated for a single contact (${chosen.slug}).`,
+    )
+  }
+  if (chosen?.slug) return `${origin}/listing/${chosen.slug}`
+  // No published page: the listing route keeps the query string on its redirect (app/listing/[slug]/page.tsx) and both
+  // listing forms post it, so the tag lib/ads/launch-assembler.ts writes reaches the lead.
+  const { resolvePublicListing } = await import("@/lib/listings/listing-slug")
+  const { publiclyVisibleListingStatuses } = await import("@/lib/listings/listing-status-sync")
+  const found = await resolvePublicListing(supabase, listingId, publiclyVisibleListingStatuses())
+  if (!found.ok) console.error("[ad-destination] listing lookup was refused:", found.reason)
+  return found.ok && found.listing?.brokerage_id === brokerageId ? `${origin}/listing/${found.listing.id}` : null
+}
+
+/**
+ * The advertiser's own site for this brokerage/team, on the brand ladder.
+ * Null when nothing on the ladder is recorded.
+ *
+ * NOT EXPORTED — see the note on listingAdDestination above. resolveAdDestination
+ * is this module's one door.
+ */
+async function brandAdDestination(
+  supabase: Svc, brokerageId: string, teamId?: string | null,
+): Promise<string | null> {
+  const normalize = (v: unknown): string | null => {
+    const s = String(v ?? "").trim()
+    if (!s) return null
+    // A tenant may have typed "acme-realty.com" with no scheme; a final_url
+    // without one is rejected by Google, so it is completed here rather than
+    // shipped broken. Nothing else about the value is assumed.
+    return /^https?:\/\//i.test(s) ? s : `https://${s}`
+  }
