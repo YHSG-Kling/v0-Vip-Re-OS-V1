@@ -73,7 +73,9 @@ VIPAgents.ai maintains administrative, technical and physical safeguards appropr
 
 ### 6. Security incidents
 
-VIPAgents.ai notifies you without undue delay after confirming a security incident affecting Customer Personal Information, and in any case within [[INCIDENT_NOTICE_HOURS]] hours. The notice gives you the information you need to meet your own notice obligations, and it is updated as more becomes known. VIPAgents.ai keeps a record of every incident. Security contact: [[SECURITY_CONTACT_EMAIL]].
+VIPAgents.ai notifies you without undue delay after confirming a security incident affecting Customer Personal Information, and in any case within [[INCIDENT_NOTICE_HOURS]] hours. The notice gives you the information you need to meet your own notice obligations, and it is updated as more becomes known. VIPAgents.ai keeps a record of every incident.
+
+You give the notices the law requires to the people affected and to regulators, and VIPAgents.ai helps. If VIPAgents.ai cannot reach you within 48 hours after its notice, it may give those notices on your behalf. Security contact: [[SECURITY_CONTACT_EMAIL]].
 
 ### 7. Helping you meet requests
 
