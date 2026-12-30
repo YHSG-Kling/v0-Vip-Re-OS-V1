@@ -32,18 +32,28 @@ const CONNECTABLE_PHONE_PLATFORMS: PhonePlatform[] = ["telnyx", "bandwidth"]
 // Lane TW (owner, Dec 22): an agent or a team now connects its OWN Twilio account through Twilio Connect (the Telephone card,
 // TelephoneConnectCard in app/dashboard/admin/phone-settings/twilio-byo-card.tsx → startTelephoneConnectAction); typed credentials stay brokerage-only.
 const TWILIO_CONNECTS_IN_ONE_PLACE = "Twilio connects through the Telephone card (Connect your Twilio account) — or, for a brokerage's own credentials, Phone & ISA Voice → Advanced → Bring your own Twilio. Nothing was saved here."
-// SCOPE LADDER (kept inline — this array decides WHERE credentials are scoped,
-// agent vs brokerage): 'superadmin' removed — dead as users.user_type (0 live
-// rows store it).
-const BROKERAGE_ROLES = ["admin", "broker", "broker_owner"]
+// TOMBSTONE (wave 160 LV-COMMS P2.5): the inline BROKERAGE_ROLES scope list (it left broker_admin at agent scope) — the level
+// is the ONE mapping, lib/connections/field-spec.ts connectionScopeForUserType; who works a line is the lead desk plus agents.
 
-interface Member { userId: string; brokerageId: string; agentScoped: boolean }
+interface Member { userId: string; brokerageId: string; userType: string; level: "brokerage" | "team" | "agent" }
+type Scope = "agent" | "team" | "brokerage"
 
 async function requireMember(): Promise<{ ok: true; member: Member } | { ok: false; error: string }> {
   const ctx = await getAgentContext().catch(() => null)
   if (!ctx?.isAuthenticated) return { ok: false, error: "Unauthenticated" }
   if (!ctx.brokerageId) return { ok: false, error: "No brokerage" }
-  return { ok: true, member: { userId: ctx.userId, brokerageId: ctx.brokerageId, agentScoped: !BROKERAGE_ROLES.includes(ctx.userType) } }
+  if (ctx.isImpersonating) return { ok: false, error: "Phone accounts cannot be changed while viewing as someone else. Nothing was changed." }
+  const { data: u, error } = await createServiceClient().from("users").select("id, brokerage_id, user_type, status, deleted_at").eq("id", ctx.userId).maybeSingle()
+  if (error) return { ok: false, error: `Your seat could not be checked (${error.message}). Nothing was changed.` }
+  const { holdsWorkingSeatStatus } = await import("@/lib/kernel/seat-usage")
+  const { LEAD_DESK_USER_TYPES } = await import("@/lib/auth/lead-visibility")
+  const type = String(u?.user_type ?? "")
+  if (!u || u.brokerage_id !== ctx.brokerageId || !holdsWorkingSeatStatus(u) || (type !== "agent" && !LEAD_DESK_USER_TYPES.has(type))) {
+    return { ok: false, error: "This seat does not work a phone line. Nothing was changed." }
+  }
+  const { connectionScopeForUserType } = await import("@/lib/connections/field-spec")
+  const scope = connectionScopeForUserType(type)?.scope
+  return { ok: true, member: { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: type, level: scope === "brokerage" || scope === "team" ? scope : "agent" } }
 }
 
 export async function connectPhoneAction(params: {
@@ -51,7 +61,9 @@ export async function connectPhoneAction(params: {
   accountSid: string
   authToken: string
   fromNumber: string
-}): Promise<{ ok: true; scope: "agent" | "brokerage" } | { ok: false; error: string }> {
+  /** A team lead saving the TEAM's account names the team it leads. */
+  teamId?: string | null
+}): Promise<{ ok: true; scope: Scope } | { ok: false; error: string }> {
   const platform = params.platform ?? "twilio"
   if (platform === "twilio") return { ok: false, error: TWILIO_CONNECTS_IN_ONE_PLACE }
   if (!CONNECTABLE_PHONE_PLATFORMS.includes(platform)) return { ok: false, error: "Unsupported phone provider" }
@@ -61,24 +73,31 @@ export async function connectPhoneAction(params: {
   const gate = await requireMember()
   if (!gate.ok) return gate
   const { member } = gate
+  const teamId = member.level !== "brokerage" && params.teamId ? String(params.teamId) : null
+  if (teamId) {
+    const { authorizeTelephoneOwner } = await import("@/lib/auth/authorize-for-user")
+    const allowed = await authorizeTelephoneOwner(createServiceClient(), member, { type: "team", id: teamId })
+    if (!allowed.ok) return allowed
+  }
+  const scope: Scope = member.level === "brokerage" ? "brokerage" : teamId ? "team" : "agent"
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return ledgerSessionAction({ brokerageId: member.brokerageId, action: "platform.phone_connection.connect", actor: { type: "user", userId: member.userId }, subject: { type: "phone_connection", ref: platform }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { platform, scope: member.agentScoped ? "agent" : "brokerage" } }, async (): Promise<{ ok: true; scope: "agent" | "brokerage" } | { ok: false; error: string }> => {
+  return ledgerSessionAction({ brokerageId: member.brokerageId, action: "platform.phone_connection.connect", actor: { type: "user", userId: member.userId }, subject: { type: "phone_connection", ref: platform }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { platform, scope } }, async (): Promise<{ ok: true; scope: Scope } | { ok: false; error: string }> => {
   const svc = createServiceClient()
 
-  // Unified ownership scope (m102): agent line → agent owner, broker line → brokerage owner.
-  const owner = writeScopeFor({
-    agentUserId: member.agentScoped ? member.userId : null,
+  // Unified ownership scope (m102): agent line → agent owner, broker line → brokerage owner, a team's → the team.
+  const owner = teamId ? { ownerType: "team" as const, ownerId: teamId } : writeScopeFor({
+    agentUserId: scope === "agent" ? member.userId : null,
     brokerageId: member.brokerageId,
-    isBrokerageManager: !member.agentScoped,
+    isBrokerageManager: scope === "brokerage",
   })
 
   const row = {
     brokerage_id: member.brokerageId,
-    agent_user_id: member.agentScoped ? member.userId : null,
+    agent_user_id: scope === "agent" ? member.userId : null,
     owner_type: owner?.ownerType ?? null,
     owner_id: owner?.ownerId ?? null,
     platform,
-    scope: member.agentScoped ? "agent" : "brokerage",
+    scope,
     api_key: encryptSecret(params.accountSid.trim()),
     // WAVE 155 (lane 155S1, P0): the carrier AUTH TOKEN is the pair's SECRET half and was stored in PLAINTEXT beside the
     // sealed Account SID. It is sealed through the same envelope (lib/security/secret-crypto.ts encryptSecret — enc:v1,
@@ -100,20 +119,26 @@ export async function connectPhoneAction(params: {
   // three CHECKs, reads the key as absent, and reports this comment as a lie. It
   // is not. A concurrent OAuth callback racing this read-then-write cannot
   // duplicate the credential — the second writer gets 23505, not a second row.
-  const ownerType = owner?.ownerType ?? (member.agentScoped ? "agent" : "brokerage")
-  const ownerId = owner?.ownerId ?? (member.agentScoped ? member.userId : member.brokerageId)
-  const { data: existing } = await svc
+  const ownerType = owner?.ownerType ?? scope
+  const ownerId = owner?.ownerId ?? (scope === "brokerage" ? member.brokerageId : member.userId)
+  const { data: existing, error: readError } = await svc
     .from("platform_credentials")
-    .select("id")
+    .select("id, config")
     .eq("owner_type", ownerType).eq("owner_id", ownerId).eq("platform", platform)
     .maybeSingle()
+  if (readError) return { ok: false, error: `${readError.message} — nothing was saved` }
+  // Saving again never undoes a supervisor's revoke, and the tenant's approval policy holds a new seat account (P1-5, 3b).
+  if (scope !== "brokerage") {
+    const { seatConnectionApproval } = await import("@/lib/voice/twilio-tenancy")
+    Object.assign(row.config, await seatConnectionApproval(svc, member.brokerageId, existing?.config, true))
+  }
   const { error } = existing
     ? await svc.from("platform_credentials").update(row).eq("id", existing.id)
     : await svc.from("platform_credentials").insert(row)
   if (error) return { ok: false, error: error.message }
 
   revalidatePath("/settings/phone")
-  return { ok: true, scope: member.agentScoped ? "agent" : "brokerage" }
+  return { ok: true, scope }
   }).then((r) => ("ok" in r ? r : { ok: false as const, error: r.error ?? "Not run" }))
 }
 
@@ -122,10 +147,10 @@ export async function disconnectPhoneAction(platform: PhonePlatform = "twilio"):
   if (!gate.ok) return gate
   const { member } = gate
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return ledgerSessionAction({ brokerageId: member.brokerageId, action: "platform.phone_connection.disconnect", actor: { type: "user", userId: member.userId }, subject: { type: "phone_connection", ref: platform }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { platform, scope: member.agentScoped ? "agent" : "brokerage" } }, async (): Promise<{ ok: true } | { ok: false; error: string }> => {
+  return ledgerSessionAction({ brokerageId: member.brokerageId, action: "platform.phone_connection.disconnect", actor: { type: "user", userId: member.userId }, subject: { type: "phone_connection", ref: platform }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { platform, scope: member.level === "brokerage" ? "brokerage" : "agent" } }, async (): Promise<{ ok: true } | { ok: false; error: string }> => {
   const svc = createServiceClient()
   let q = svc.from("platform_credentials").update({ is_active: false }).eq("brokerage_id", member.brokerageId).eq("platform", platform)
-  q = member.agentScoped ? q.eq("agent_user_id", member.userId) : q.is("agent_user_id", null)
+  q = member.level !== "brokerage" ? q.eq("agent_user_id", member.userId) : q.eq("owner_type", "brokerage")
   const { error } = await q
   if (error) return { ok: false, error: error.message }
   revalidatePath("/settings/phone")
@@ -146,9 +171,9 @@ export async function getPhoneStatusAction(): Promise<
     .eq("brokerage_id", member.brokerageId)
     .eq("is_active", true)
     .in("platform", PHONE_PLATFORMS)
-  q = member.agentScoped ? q.eq("agent_user_id", member.userId) : q.is("agent_user_id", null)
+  q = member.level !== "brokerage" ? q.eq("agent_user_id", member.userId) : q.is("agent_user_id", null)
   const { data, error } = await q
   if (error) return { ok: false, error: error.message }
   const connected = (data ?? []).map((r: any) => ({ platform: r.platform, fromNumber: (r.config?.from_number as string) ?? null }))
-  return { ok: true, scope: member.agentScoped ? "agent" : "brokerage", connected }
+  return { ok: true, scope: member.level === "brokerage" ? "brokerage" : "agent", connected }
 }

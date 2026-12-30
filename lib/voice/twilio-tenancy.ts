@@ -264,7 +264,7 @@ function pickTelephoneLine(numbers: ReadonlyArray<Partial<TelephoneNumberRow> & 
 export type TelephoneRung = "own_connection" | "team_connection" | "brokerage_connection" | "brokerage_account"
 export type TelephoneSenderDecision =
   | { ok: true; rung: TelephoneRung; creds: TwilioCreds; fromNumber: string; account: { owner: TelephoneOwner | null; accountSidLast4: string | null; payer: "connected_account" | "brokerage_account" | "platform_managed" }; connectionId: string | null }
-  | { ok: false; reason: "seat_inactive" | "connection_needs_number" | "connection_unusable" | "no_number" | "no_account"; message: string }
+  | { ok: false; reason: "approval_pending" | "inbound_not_proven" | "seat_inactive" | "connection_needs_number" | "connection_unusable" | "no_number" | "no_account"; message: string }
 
 /**
  * PURE — THE ONE LADDER for one sender (owner, Dec 22): the sender's OWN connection → its PARENT's (an agent's team, then the
@@ -288,6 +288,8 @@ function chooseTelephoneSender(f: TelephoneSenderFacts): TelephoneSenderDecision
 
   const viaConnection = (c: TelephoneConnection, rung: TelephoneRung): TelephoneSenderDecision => {
     const creds = credsOfConnection(c, f.platformToken)
+    // Waits for a supervisor (the tenant's approval policy, or a reconnect after a supervisor's revoke): nothing leaves it.
+    if (c.approvalPending) return { ok: false, reason: "approval_pending", message: "This connected account is waiting for a brokerage supervisor's approval. Nothing was sent or dialed." }
     if (!creds) return { ok: false, reason: "connection_unusable", message: "The connected Twilio account cannot be used right now (the platform's Twilio Connect token is not set). Nothing was sent or dialed." }
     if (!c.fromNumber) return { ok: false, reason: "connection_needs_number", message: "The connected Twilio account has no sending number chosen yet — choose one of its numbers under Telephone. Nothing was sent or dialed." }
     return { ok: true, rung, creds, fromNumber: c.fromNumber, account: { owner: c.owner, accountSidLast4: last4(c.accountSid), payer: "connected_account" }, connectionId: c.id }
@@ -429,6 +431,13 @@ export async function resolveTelephoneSender(svc: any, input: { brokerageId: str
     return { ok: false, reason: "not_registered", registration,
       message: `Texting from this line is held: its business texting registration is ${registration}. No text was sent — calls are not affected.` }
   }
+  // A CONNECTED account's number texts only once one reply to it has reached this platform (LV-COMMS P1-2): a STOP sent to a
+  // number whose texts go elsewhere would never be seen. Proof: markConnectionInboundProven, from the signed inbound door.
+  const used = connections.find((c) => c.id === decision.connectionId)
+  if (purpose === "sms" && used?.method === "connect" && used.inboundProvenNumber !== used.fromNumber) {
+    return { ok: false, reason: "inbound_not_proven", registration,
+      message: "Texting from this number is held until one text sent to it has reached this platform (so a STOP reply is seen). Text the number once, then try again. No text was sent." }
+  }
   return { ...decision, registration }
 }
 
@@ -472,6 +481,10 @@ export interface TelephoneConnection {
   registration: TelephoneRegistrationStatus
   /** A parent (team / brokerage) account serves its ACTIVE members unless the owner turned that off. */
   delegateToMembers: boolean
+  /** The number a verified inbound text proved reaches this platform (config.inbound_route), else null. */
+  inboundProvenNumber?: string | null
+  /** config.approval.status === "pending": a supervisor has not approved this seat's account. */
+  approvalPending?: boolean
 }
 
 const REGISTRATION_WORDS: ReadonlySet<string> = new Set(["approved", "registered", "pending", "rejected"])
@@ -501,7 +514,45 @@ export function telephoneConnectionOfRow(row: any): TelephoneConnection | null {
     fromNumber: typeof config.from_number === "string" && config.from_number ? config.from_number : null,
     registration: (REGISTRATION_WORDS.has(reg) ? reg : "pending") as TelephoneRegistrationStatus,
     delegateToMembers: config.delegate_to_members !== false,
+    inboundProvenNumber: typeof config.inbound_route?.proven_number === "string" ? config.inbound_route.proven_number : null,
+    approvalPending: config.approval?.status === "pending",
   }
+}
+
+// ── THE TENANT'S APPROVAL POLICY FOR SEAT-OWNED PHONE ACCOUNTS (LV-COMMS P1-5; off unless a brokerage admin turns it on) ──
+export const SEAT_PHONE_APPROVAL_KEY = "seat_phone_approval_required"
+/** An unreadable policy reads as REQUIRED (fail closed: the account waits for a person). */
+export async function readSeatConnectionApprovalPolicy(svc: any, brokerageId: string): Promise<boolean> {
+  const { data, error } = await svc.from("brokerage_settings").select("settings").eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return true
+  return (data?.settings as Record<string, unknown> | null | undefined)?.[SEAT_PHONE_APPROVAL_KEY] === true
+}
+
+/** The approval half of a seat or team account's config when it is (re)connected: a supervisor's revoke is never undone by
+ *  connecting again, and the tenant's policy holds a new one. */
+export async function seatConnectionApproval(svc: any, brokerageId: string, prior: any, sameAccount: boolean): Promise<Record<string, unknown>> {
+  if (prior?.supervisor_revoked) {
+    const approvedSince = prior.approval?.status === "approved" && !prior.revoked_at
+    return { supervisor_revoked: prior.supervisor_revoked, approval: approvedSince && sameAccount ? prior.approval : { status: "pending" } }
+  }
+  if (sameAccount && prior?.approval) return { approval: prior.approval }
+  return (await readSeatConnectionApprovalPolicy(svc, brokerageId)) ? { approval: { status: "pending" } } : {}
+}
+
+/** ONE VERIFIED DELIVERY to a connection's sending number proves its texts reach this platform. Tenant- and number-pinned;
+ *  a repeat writes nothing. */
+export async function markConnectionInboundProven(svc: any, input: { connectionId: string; brokerageId: string; toNumber: string | null | undefined }): Promise<{ proven: boolean; error?: string }> {
+  const { data: row, error } = await svc.from("platform_credentials").select("id, config").eq("id", input.connectionId).eq("brokerage_id", input.brokerageId).eq("platform", "twilio_byo").eq("is_active", true).maybeSingle()
+  if (error) return { proven: false, error: error.message }
+  const cfg = (row?.config && typeof row.config === "object") ? row.config : null
+  const { normalizePhoneE164 } = await import("@/lib/ads/connectors/pii")
+  const to = normalizePhoneE164(input.toNumber)
+  if (!cfg?.from_number || !to || normalizePhoneE164(cfg.from_number) !== to) return { proven: false }
+  if (cfg.inbound_route?.proven_number === cfg.from_number) return { proven: true }
+  const { data, error: uErr } = await svc.from("platform_credentials").update({ config: { ...cfg, inbound_route: { proven_number: cfg.from_number, proven_at: new Date().toISOString() } } })
+    .eq("id", row.id).eq("brokerage_id", input.brokerageId).eq("is_active", true).select("id")
+  if (uErr) return { proven: false, error: uErr.message }
+  return { proven: Array.isArray(data) && data.length === 1 }
 }
 
 /** "…1234" — the only form an AccountSid takes outside the server (TR-L1). */
@@ -675,6 +726,11 @@ async function storeTelephoneConnection(svc: any, input: { brokerageId: string; 
     registration: sameAccount && prior.registration ? prior.registration : { status: "pending" as TelephoneRegistrationStatus, checked_at: null },
     delegate_to_members: prior.delegate_to_members !== false,
     revoked_at: null,
+    // Every number this account has sent from, so a STOP to an old one is still honoured (LV-COMMS 2b).
+    ...(prior.number_history ? { number_history: prior.number_history } : {}),
+    // Reply proof survives only an unbroken reconnect of the same account.
+    ...(sameAccount && !prior.revoked_at && prior.inbound_route ? { inbound_route: prior.inbound_route } : {}),
+    ...(owner.type === "brokerage" ? {} : await seatConnectionApproval(svc, brokerageId, prior, sameAccount)),
   }
   const row = { ...ownerColumns(owner, brokerageId), account_id: accountSid, access_token: null, is_active: true, config, sync_error: null }
   if (existing?.id) {
@@ -725,6 +781,13 @@ export type ConnectedAccountReader = {
   /** Is this number in that account? (IncomingPhoneNumbers.list({ phoneNumber }) — lib/providers/twilio/client.ts) */
   findNumber: (creds: { accountSid: string; authToken: string }, e164: string) => Promise<{ ok: boolean; status: number | null; data: { sid: string } | null; error: string | null }>
 }
+type InboundBinder = (creds: { accountSid: string; authToken: string }, numberSid: string, url: string) => Promise<{ ok: boolean; error: string | null }>
+const productionBinder: InboundBinder = async (creds, numberSid, url) => {
+  const { updateIncomingPhoneNumber } = await import("@/lib/providers/twilio/client")
+  const r = await updateIncomingPhoneNumber(creds, numberSid, { smsUrl: url, smsMethod: "POST" })
+  return { ok: r.ok, error: r.error ?? null }
+}
+
 const productionReader: ConnectedAccountReader = {
   findNumber: async (creds, e164) => (await import("@/lib/providers/twilio/client")).findIncomingPhoneNumber(creds, e164),
 }
@@ -733,7 +796,7 @@ const productionReader: ConnectedAccountReader = {
  * Tie a connected account to ONE sending identity: a number that is verified to be IN that account (never a brokerage number,
  * never another seat's). The account is read with the connected AccountSid and the platform token. Counted write.
  */
-export async function chooseConnectionNumber(svc: any, input: { brokerageId: string; owner: TelephoneOwner; e164: string }, deps: { reader?: ConnectedAccountReader; platformToken?: string | null } = {}): Promise<{ ok: true; fromNumber: string } | { ok: false; error: string }> {
+export async function chooseConnectionNumber(svc: any, input: { brokerageId: string; owner: TelephoneOwner; e164: string }, deps: { reader?: ConnectedAccountReader; platformToken?: string | null; appUrl?: string | null; binder?: InboundBinder } = {}): Promise<{ ok: true; fromNumber: string; inboundBound: boolean } | { ok: false; error: string }> {
   const e164 = String(input.e164 ?? "").trim()
   if (!/^\+1\d{10}$/.test(e164)) return { ok: false, error: "Enter the number as +1 and ten digits. Nothing was changed." }
   const { data: row, error } = await svc.from("platform_credentials").select("id, platform, account_id, owner_type, owner_id, agent_user_id, brokerage_id, config, is_active")
@@ -752,13 +815,21 @@ export async function chooseConnectionNumber(svc: any, input: { brokerageId: str
   const { data: clash, error: cErr } = await svc.from("tenant_phone_numbers").select("id").eq("phone_digits", normalizePhoneE164(e164)).eq("is_active", true).limit(1)
   if (cErr) return { ok: false, error: `The number could not be checked (${cErr.message}). Nothing was changed.` }
   if (Array.isArray(clash) && clash.length) return { ok: false, error: "That number is already an active line here. Nothing was changed." }
+  // The number's texts are pointed at THE inbound ingress on the connected account FIRST: a number whose STOPs would go
+  // nowhere is not saved (LV-COMMS P1-2).
+  const appUrl = deps.appUrl !== undefined ? deps.appUrl : process.env.NEXT_PUBLIC_APP_URL ?? null
+  if (!appUrl) return { ok: false, error: "The number was not saved: the platform's public address is not set, so replies to it could not be received." }
+  const bound = await (deps.binder ?? productionBinder)({ accountSid: conn.accountSid, authToken: token }, found.data.sid, `${appUrl.replace(/\/$/, "")}/api/providers/inbound`)
+  if (!bound.ok) return { ok: false, error: `The number was not saved: Twilio did not point its texts here (${bound.error ?? "no answer"}).` }
   const cfg = row.config ?? {}
+  const history = [...new Set([...(Array.isArray(cfg.number_history) ? cfg.number_history : []), ...(cfg.from_number ? [cfg.from_number] : [])])].filter((n) => n !== e164)
+  const { inbound_route: _unproven, ...kept } = cfg
   const { data: upd, error: uErr } = await svc.from("platform_credentials")
-    .update({ config: { ...cfg, from_number: e164, from_number_sid: found.data.sid, registration: { status: "pending", checked_at: null } } })
+    .update({ config: { ...(cfg.from_number === e164 ? cfg : kept), ...(history.length ? { number_history: history } : {}), from_number: e164, from_number_sid: found.data.sid, registration: { status: "pending", checked_at: null } } })
     .eq("id", row.id).eq("is_active", true).select("id")
   if (uErr) return { ok: false, error: `The number was not saved (${uErr.message}).` }
   if (!Array.isArray(upd) || upd.length !== 1) return { ok: false, error: "The number was not saved (no row matched)." }
-  return { ok: true, fromNumber: e164 }
+  return { ok: true, fromNumber: e164, inboundBound: true }
 }
 
 /** Why a connection's registration reads as it does — recorded beside the word (config.registration.reason). */

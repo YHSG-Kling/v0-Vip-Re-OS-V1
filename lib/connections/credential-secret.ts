@@ -88,3 +88,12 @@ export function secretFromConfig(config: unknown): string | null {
   }
   return null
 }
+
+/** Config keys only a carrier check or a supervisor writes. A generic writer's caller-typed config never carries them. */
+const CARRIER_VERIFIED_KEYS = ["registration", "approval", "inbound_route", "number_history", "method", "supervisor_revoked", "revoked_at", "revoked_by"] as const
+export function stripCarrierVerifiedConfig<T>(config: T): T {
+  if (!config || typeof config !== "object") return config
+  const out: Record<string, unknown> = { ...(config as Record<string, unknown>) }
+  for (const k of CARRIER_VERIFIED_KEYS) delete out[k]
+  return out as T
+}
