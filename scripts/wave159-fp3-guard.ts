@@ -489,8 +489,13 @@ async function partTeam() {
   F.refuseOp = null
   check("FP1-n5 NEGATIVE (fail closed) the seats cannot be compared (grants refused) → nothing is changed, said in words", e6.r?.success === false && /could not be compared/.test(errOf(e6)) && user(U_BADM)?.first_name !== "Bianca", { r: e6.r ?? e6.threw })
   const uu = stripComments(raw("app/actions/admin/update-user.ts"))
-  check("FP1-n5 ONE RULE (stripped source): the rank comparison is written once (memberRankRefusal), asked by BOTH doors, and it is not exported",
-    (uu.match(/authorityRankOf\(/g) ?? []).length === 3 && (uu.match(/memberRankRefusal\(/g) ?? []).length === 3 && !/export\s+(?:async\s+)?function\s+memberRankRefusal/.test(uu),
+  // WORDING MOVED (wave 160 lane LV-COMMS r5): the rule moved from update-user.ts to lib/auth/role-grants.ts, unchanged, so the
+  // supervisor doors ask it too. Still written once, asked by both doors here; control: a second copy in the door file is counted.
+  const rg = stripComments(raw("lib/auth/role-grants.ts"))
+  const once = (door: string) => (rg.match(/function memberRankRefusal\(/g) ?? []).length === 1 && (door.match(/memberRankRefusal\(/g) ?? []).length === 2 && !/function\s+memberRankRefusal|authorityRankOf\(/.test(door)
+  check("FP1-n5 CONTROL: a second copy of the rule in the door file is caught", !once(uu + "\nasync function memberRankRefusal() {}"))
+  check("FP1-n5 ONE RULE (stripped source): the rank comparison is written once (memberRankRefusal), asked by BOTH doors",
+    once(uu),
     { authorityRankOf: (uu.match(/authorityRankOf\(/g) ?? []).length, calls: (uu.match(/memberRankRefusal\(/g) ?? []).length })
 }
 
