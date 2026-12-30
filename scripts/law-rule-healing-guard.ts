@@ -502,13 +502,16 @@ async function national() {
   // Expiry and escalation (autonomy loop rules 5 and 6), dated from the approval.
   const at = (days: number) => new Date(Date.parse("2026-10-01T00:00:00Z") + days * 86_400_000)
   db = world23([{ ...prop("p-old", add, "APPROVED"), decided_at: at(0).toISOString(), decided_by: "u-co" }])
-  const d1 = await HEAL.sweepSharedRuleItems?.(db, BROKERAGE, at(1))
-  const d8 = await HEAL.sweepSharedRuleItems?.(db, BROKERAGE, at(8))
-  const d9 = await HEAL.sweepSharedRuleItems?.(db, BROKERAGE, at(9))
-  check("L28 an unraised approval is raised, escalated ONCE when overdue, and not again", d1?.raised === 1 && d1.escalated === 0 && d8?.escalated === 1 && d9?.escalated === 0 && d9.raised === 0 && open(db).length === 1 && /Waiting 8 days/.test(open(db)[0].reason), JSON.stringify({ d1, d8, d9 }))
-  const d31 = await HEAL.sweepSharedRuleItems?.(db, BROKERAGE, at(31))
+  // Through the weekly healing pass itself (research not entitled, so only the waiting items move).
+  const run28 = (now: Date) => runLawRuleHealing(db, BROKERAGE, { ...seams({ afford: false, hits: () => [] }).deps, now } as any)
+  const items = () => (db.tables.self_heal_events ?? []).filter((r) => r.subject === "p-old")
+  await run28(at(1))
+  const n1 = items().length
+  await run28(at(8)); await run28(at(9))
+  check("L28 an unraised approval is raised, escalated ONCE when overdue, and not again", n1 === 1 && items().length === 2 && items()[1].detail.stage === "overdue" && open(db).length === 1 && /Waiting 8 days/.test(open(db)[0]?.reason ?? ""), JSON.stringify(items()))
+  const r31 = await run28(at(31))
   const told = (db.tables.notifications ?? []).filter((n) => n.user_id === "u-co" && n.type === "law_rule.expired")
-  check("L29 nobody decides → the proposal is rejected, the item closed, and the asker told", d31?.expired === 1 && db.tables.improvement_proposals[0].status === "REJECTED" && open(db).length === 0 && told.length === 1 && db.tables.state_protected_classes.length === 0, JSON.stringify({ d31, told: told.length }))
+  check("L29 nobody decides → the proposal is rejected, the item closed, and the asker told", db.tables.improvement_proposals[0].status === "REJECTED" && open(db).length === 0 && told.length === 1 && db.tables.state_protected_classes.length === 0, JSON.stringify({ rails: r31.refusedRails, told: told.length }))
   const sentinel = stripComments(src("app/dashboard/superadmin/sentinel/page.tsx")), board = stripComments(src("app/dashboard/superadmin/continuity/page.tsx"))
   check("L30 one list: the Sentinel page has none; the continuity board folds the exception items, counted, with no cap", !/SharedStateRules|StateRuleDecision|improvement_proposals/.test(sentinel) && /composeExceptionCenter/.test(board) && /\{waitingRules\.length\}/.test(board) && !/waitingRules\.slice/.test(board) && /applicable === true/.test(board))
 

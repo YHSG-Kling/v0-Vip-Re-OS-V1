@@ -383,7 +383,7 @@ export async function closeSharedRuleItem(svc: Svc, brokerageId: string, proposa
  * The tenant's waiting state rules, on the healing run's cadence: raise any approval that has no item, escalate an
  * overdue one once to platform staff, and expire one nobody decided, telling whoever asked.
  */
-export async function sweepSharedRuleItems(svc: Svc, brokerageId: string, now: Date): Promise<{ raised: number; escalated: number; expired: number; refusedRails: string[] }> {
+async function sweepSharedRuleItems(svc: Svc, brokerageId: string, now: Date): Promise<{ raised: number; escalated: number; expired: number; refusedRails: string[] }> {
   const out = { raised: 0, escalated: 0, expired: 0, refusedRails: [] as string[] }
   try {
     const { data: approved, error } = await svc.from("improvement_proposals").select("id, proposed_change, decided_at, decided_by")
