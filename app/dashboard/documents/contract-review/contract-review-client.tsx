@@ -45,7 +45,8 @@ interface Transaction {
 
 interface Props {
   agentId: string
-  agentState: string
+  /** null = state unknown; the actions read the deal's / brokerage's state server-side. */
+  agentState: string | null
   transactions: Transaction[]
 }
 
