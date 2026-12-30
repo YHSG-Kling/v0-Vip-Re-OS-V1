@@ -1,0 +1,112 @@
+
+> vip-smart-real-estate-os@0.0.0 test:ads-ctv-chatgpt-lane
+> tsx scripts/ads-ctv-chatgpt-lane-guard.ts
+
+══════════════════════════════════════════════════
+ Streaming TV + ChatGPT Ads — two capabilities inside the one Ads Manager loop
+══════════════════════════════════════════════════
+
+── TV 1 · one connector, no second Vibe client (§6) ──
+  ✓ registry maps vibe_ctv → vibeCtvConnector
+  ✓ the connector spells no Vibe HTTP of its own
+  ✓ …publish delegates to dispatchCtvCampaign
+  ✓ …reporting delegates to the provider's request/read pair
+  ✓ …audiences answer honestly (ok:false), not a fabricated ok
+  ✓ the credential is loaded through the ONE resolver, not platform_credentials
+  ✓ …and the dispatcher asks that resolver, not the Connection OS directly (isVibeConfigured keeps its pinned direct read — test:credential-cascade-refusal C9)
+  ✓ the revision header is a full ISO date (the contract's YYYY-MM-DD, not year-month)
+
+── TV 2 · async reporting carried across passes ──
+  ✓ POST /reports filtered to the one campaign, ≤45-day window
+  ✓ GET /reports/{id} and the signed download_url
+  ✓ a row naming another campaign is skipped, not summed
+  ✓ the contract has a pending shape
+  ✓ the connector returns pending with the report id on pass N
+  ✓ the ingest persists provider_state and READS the write's error (§3)
+  ✓ …and a throwing fetch is logged and skipped, not fatal to the pass
+
+── TV 3 · one flip-to-live, two callers ──
+  ✓ launchCtvCampaignOnVibe writes the generic external id AND the provider ids
+  ✓ …counts the UPDATE (a no-match update also resolves, §3)
+  ✓ the server action delegates and no longer spells the flip
+  ✓ the Ads Manager executor delegates for vibe_ctv BEFORE the Meta/Google assembler
+  ✓ …and a refused dispatch is an honest skip carrying the reason
+
+── TV 4 · the video_ready handoff has a reader now ──
+  ✓ manager-signals still raises launch_ad_campaign with a video_project_id and no campaign
+  ✓ the executor stages a TV draft from that video instead of failing
+  ✓ staging is idempotent per video
+  ✓ geography only: the listing's city, then the brokerage city — no ZIP, no age/gender
+  ✓ agents.id crosses to users.id through the resolver (§3)
+
+── TV 5 · the sweep proposes launches ──
+  ✓ proposeAdLaunches exists and the sweep calls it
+  ✓ candidates: approved campaigns + staged vibe_ctv/chatgpt drafts (a draft is a candidate only on the provider-connected lanes)
+  ✓ …gated on a connected account and idempotent per campaign
+  ✓ …and for chatgpt only with approved copy (the one queue) — never a draft creative
+  ✓ the read refusal is logged, not reported as zero candidates
+
+── TV 6 · one vocabulary class per platform ──
+  ✓ vibe_ctv and chatgpt are provider-connected (vibe / openai_ads) …
+  ✓ …and in neither of the other two lists
+  ✓ …and chatgpt is in neither of the other two lists
+  ✓ the launch precheck reads that class and asks the Vibe resolver
+
+── GPT 7 · one connector on the OpenAI Advertiser API, honest when no key ──
+  ✓ registry maps chatgpt → chatgptConnector
+  ✓ the connector spells no OpenAI Ads HTTP of its own
+  ✓ …publish delegates to dispatchChatgptCampaign, insights to fetchOpenaiCampaignInsights
+  ✓ the provider runs the documented chain: account → geo lookup → upload → campaign → ad group → ad → activate
+  ✓ …the campaign is created PAUSED and activated last (the contract's validate-then-serve order)
+  ✓ …the copy is the APPROVED creative from the one queue (approval_status approved), never the draft
+  ✓ …the chat card obeys the limits (title ≤50, body ≤100) and carries the UTM destination
+  ✓ …targeting is region/DMA ids only; no resolvable location REFUSES rather than running nationwide
+  ✓ …the daily budget maps to the API's lifetime cap over a stated flight
+  ✓ the credential is resolved ONCE (provider openai_ads) with three states, and the dispatcher tells them apart
+  ✓ the registry loads the chatgpt credential through that resolver, not platform_credentials
+  ✓ the precheck resolves openai_ads through PROVIDER_CONNECTED_AD_PLATFORMS
+  ✓ one flip-to-live for chatgpt (launchChatgptCampaignOnOpenai), UPDATE counted, external_campaign_id + openai ids
+  ✓ the Ads Manager executor delegates for chatgpt and skips honestly when not dispatched
+  ✓ the sweep proposes chatgpt launches (approved copy + key connected)
+  ✓ the ingest can read chatgpt performance (connector present, external id key shared)
+
+── GPT 8 · compliance-first copy, the Ads Manager's own limits ──
+  ✓ copy comes from the one Fair-Housing-clean builder
+  ✓ limits: headline 50, description 100, $25/day minimum
+  ✓ the client lane imports values only from the client-safe vocabulary (never the server composer)
+  ✓ the scan runs BEFORE the campaign row is inserted
+  ✓ a restricted-category (financial) hint is refused, not warned
+  ✓ context hints are intent + geography, never a protected class
+
+── GPT 9 · destination + attribution ──
+  ✓ destination through the one resolver, fail-closed
+  ✓ utm_source=chatgpt on the click
+  ✓ the landing page records utm_source on the visit/lead
+
+── GPT 10 · the human half end-to-end ──
+  ✓ the creative rides the one approval queue as a draft
+  ✓ mark-launched counts the UPDATE and records external_campaign_id
+  ✓ the CSV import lands in ad_performance via the one mapper, is recorded as IMPORTED, and does not feed the rotation series
+  ✓ …skipping an export's Total row and refusing an unrecognisable file
+  ✓ three session-gated actions
+  ✓ …each with a UI caller in the lane, rendered in the ads workspace
+
+── DOOR · the credential the two providers READ can be WRITTEN ──
+  ✓ m609 admits 'vibe' and 'openai_ads' in platform_credentials.platform
+  ✓ …and the generated vocabulary cache agrees (regenerated from the live database, never hand-edited)
+  ✓ the one tenant-connection writer offers both slots
+  ✓ …stores the secret half under the key the resolver reads first (§6 — one secret vocabulary)
+  ✓ …and the providers ask the Connection OS by exactly those names
+
+── CONTROLS ──
+  ✓ POSITIVE CONTROL: the order finder fails when the insert precedes the scan
+  ✓ POSITIVE CONTROL: the HTTP finder would catch a copied client in a connector
+  ✓ POSITIVE CONTROL: the protected-class finder catches a real word, not a substring
+  ✓ BLINDNESS CONTROL: scans read comment-STRIPPED source
+
+──────────────────────────────────────────────────
+ BLIND SPOTS (§2): static; Vibe report fields per OpenAPI 2026-06-01 await a live 2xx;
+ ChatGPT bulk-upload columns follow the documented schema as reported, not a published header row.
+
+ RESULT: 74 passed, 0 failed
+ ✅ ADS_CTV_CHATGPT_LANE_PASS — TV launches, reports and re-judges itself; ChatGPT stages, uploads by hand, imports and re-judges
