@@ -1,0 +1,7 @@
+F6 | 4f292c7a6 | squash of 497a5f502, no conflicts, no relabels | f6 121/0
+F7 | 47a44d001 | squash of 54c57a798; conflict: maturity doc (regenerate at end); F6+F7 chain registration; 2 relabels | f7 50/0, f6 121/0; maturity citations drifted (re-pin at end)
+LP1 | 24c940a77 | squash of 5affe9ef3; conflicts: package.json (union), coverage/gap-groups/open-loop docs (regen at end) | lp1 186/0, f6 121/0, f7 50/0
+LP2 | 182937baf | squash of 0c9a09152; conflict: package.json (union); m1604->m1605; relabels 9p, 9w, r4 | lp2 156/0, lp1 186/0, f6 121/0, f7 50/0
+ADS | ac79bceda | squash of 31f6f4100, no conflicts; f5+kw added to chain; 2 relabels | f5 123/0, kw 17/0, f6 121/0, f7 50/0, lp1 186/0, lp2 156/0
+LVL | NOT COMMITTED (index on top of the m1610 commit) (STOPPED on a conflict) | squash of 5bba44902 is staged in lanes/int, conflicts resolved (ad-manager, ads.ts, notification-bell, package.json; generated docs = ours, regen at end); shift: LVL payer hold now runs before ADS cross-payer refusal; r9 FIXTURE MOVED | lv-leads 191/5, f5 123/0, kw 17/0, autonomous-budgeting 85/0. OPEN: ADS workspace reach (agent sees own only) vs LVL §10 P2 + r7 (every seat's headline = brokerage $20). No ruling. With reach off: lv-leads 196/0, f5 123/0, kw 17/0 (experiment reverted). Resume: get ruling, commit LVL, then NAT, LVC, PUB, regen docs, canaries.
+F7 m1610 | c45a764d9 | separate commit (view SQL; source scripts/1054 + m999), written not applied
