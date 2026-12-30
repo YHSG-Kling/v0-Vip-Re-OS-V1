@@ -1,0 +1,43 @@
+
+> vip-smart-real-estate-os@0.0.0 test:swallowed-refusal-census
+> tsx scripts/swallowed-refusal-census.ts
+
+══════════════════════════════════════════════════
+ Swallowed-refusal census (a write whose { error } nobody reads, on EVERY table)
+══════════════════════════════════════════════════
+
+[positive controls — the finder still sees the defect before any number is trusted]
+  ✓ PC1 a dropped update on a NON-consequential table is found (the guard's 12-table list would not see it)
+  ✓ PC2 the same write with its error destructured is NOT found
+  ✓ PC3 a DECLARED best-effort write is not found; a `.catch(() => {})` swallow IS
+  ✓ PC4 a TOMBSTONE naming an old dropped write is not a write (§2)
+  ✓ PC5 a .tsx file is judged whole — a JSX apostrophe before the write does not blind it
+  ✓ PC6 a PHANTOM table (not in LIVE_TABLES) is not this census's finding — schema-drift owns it
+  ✓ PC7 a READ with its result dropped is not a swallowed write
+  ✓ PC8 the table list is the LIVE list, not a hand list (and it is non-trivially large)
+  ✓ PC9 the reported LINE is the write's own line (stripComments keeps line numbers; chunk offsets add up)
+  ✓ PC10 the ratchet reports a NEW site and a GROWN site, and passes an unchanged or shrunk one
+  ✓ PC11 a TERNARY ARM bound to `{ error }` is read; the same ternary bound to `{ data }` is still found (×2 arms)
+  ✓ PC12 a ternary bound to a NAME counts only when `name.error` is read
+  ✓ PC13 a BUILDER awaited through a wrapper (`await applyTenantScope(q, s)`) counts only with `{ error }`
+  ✓ PC14 a Promise.all ELEMENT counts only when ITS OWN slot's error is read (in a .tsx whole-file chunk)
+  ✓ PC15 a .map ARROW counts only when the awaited results are searched for `error`; a `;({ data } = await …)` reassignment is still found
+  ✓ PC16 an arrow EXPRESSION BODY handed to a pass-through ledger wrapper counts only when the wrapper's binding reads `error` (a dropped result, a `{ data }` binding and an unknown wrapper are still found)
+
+[repo scan — every runtime file]
+  · corpus: 5546 runtime files (2000 .tsx) · 825 live tables
+  · denominator: 5516 .insert/.update/.upsert/.delete( call sites (all clients, all tables)
+  · BLIND SPOT: 435 .from(<identifier>) site(s) with a non-literal table — not judged
+  · 0 swallowed-refusal write(s) across 0 file→table site(s)
+      consequential tables (silent-write-guard's set): 0 · notification tables: 0 · every other table: 0
+  · top tables: 
+  · by root: 
+  · frozen debt 0
+  ✓ no NEW swallowed refusal on any live table (0 new)
+  ✓ every declaration of a pass-through wrapper returns its callback's own result (62 declarations of withActionLedger / ledgerSessionAction / ledgerToolCall / ledgered)
+  ✓ POSITIVE CONTROL: a wrapper that returns its OWN result shape, or is not generic over its callback, is seen (and the real shape is not)
+  ✓ the consequential tables stay at ZERO in the WIDER corpus too (silent-write-guard's invariant, beyond its roots)
+
+──────────────────────────────────────────────────
+ RESULT: 20 passed, 0 failed
+ ✅ SWALLOWED_REFUSAL_PASS — no NEW swallowed refusal (0 on the burn-down list)
