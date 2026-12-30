@@ -21,7 +21,7 @@ export async function promoAiHalted(svc: Svc, brokerageId: string): Promise<bool
   try {
     const { loadPlatformHalt } = await import("@/lib/platform/platform-controls")
     const { loadTenantAutonomyHalt } = await import("@/lib/managers/autonomy-gate")
-    return (await loadPlatformHalt(svc)).halted || (await loadTenantAutonomyHalt(brokerageId, svc)).halted
+    return (await loadPlatformHalt(svc, { strict: true })).halted || (await loadTenantAutonomyHalt(brokerageId, svc, { strict: true })).halted
   } catch { return true }
 }
 
