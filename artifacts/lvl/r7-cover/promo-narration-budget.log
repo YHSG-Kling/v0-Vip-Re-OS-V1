@@ -1,0 +1,94 @@
+
+> vip-smart-real-estate-os@0.0.0 test:promo-narration-budget
+> tsx scripts/promo-narration-budget-guard.ts
+
+══════════════════════════════════════════════════
+ Listing-promo narration budget — derived, not typed
+══════════════════════════════════════════════════
+
+[1 — no length literal survives in the reactor]
+  ✓ EventTemplate no longer declares durationSeconds / wordCount
+  ✓ …and no template still hands the prompt a hand-typed range
+  ✓ the reactor asks the ONE budget helper instead (import-pinned)
+  ✓ the prompt is CONSTRAINED by the derived budget
+  ✓ the model's token budget is sized from the SAME number
+  ✓ …and the returned draft is VERIFIED, not trusted
+  ✓ the spoken-seconds figure in the prompt is derived too
+
+[1b — the finders still recognise the defects they were written for]
+  ✓ control · the literal finder GOES RED on a spliced-in wordCount
+  ✓ control · the range finder GOES RED on a hand-typed prompt line
+  ✓ control · a TOMBSTONE quoting the retired literals does NOT satisfy the literal finder
+  ✓ control · the fixed-token finder GOES RED on a hardcoded maxTokens
+
+[2 — every event's budget, derived from the composition it renders on]
+   pace 150 wpm · headroom 0.2 · 35 registered compositions
+   coming_soon          ComingSoonReel         cap    50s → purpose 45s body →  24- 90 w   (typed ceiling was 50 on a 12s cut → 2.08×)
+  ✓   coming_soon — the budget is the composition's PURPOSE window inside its cap, not a literal
+   just_listed          JustListedReel         cap    50s → purpose 45s body →  24- 90 w   (typed ceiling was 60 on a 25s cut → 1.20×)
+  ✓   just_listed — the budget is the composition's PURPOSE window inside its cap, not a literal
+   open_house_announce  OpenHouseAnnounceReel  cap    50s → purpose 45s body →  24- 90 w   (typed ceiling was 55 on a 12s cut → 2.29×)
+  ✓   open_house_announce — the budget is the composition's PURPOSE window inside its cap, not a literal
+   open_house_reminder  OpenHouseAnnounceReel  cap    50s → purpose 45s body →  24- 90 w   (typed ceiling was 40 on a 12s cut → 1.67×)
+  ✓   open_house_reminder — the budget is the composition's PURPOSE window inside its cap, not a literal
+   price_reduction      JustListedReel         cap    50s → purpose 45s body →  24- 90 w   (typed ceiling was 50 on a 25s cut → 1.00×)
+  ✓   price_reduction — the budget is the composition's PURPOSE window inside its cap, not a literal
+   under_contract       JustListedReel         cap    50s → purpose 45s body →  24- 90 w   (typed ceiling was 40 on a 25s cut → 0.80×)
+  ✓   under_contract — the budget is the composition's PURPOSE window inside its cap, not a literal
+   just_sold            JustSoldReelSquare     cap    49s → purpose 45s body →  24- 90 w   (typed ceiling was 55 on a 12s cut → 2.29×)
+  ✓   just_sold — the budget is the composition's PURPOSE window inside its cap, not a literal
+   5 of 7 events were over budget before this closure
+  ✓ the finding was real — at least one typed ceiling exceeded the composition it shipped on
+  ✓ …and every event now has a POSITIVE budget (no composition silently caps to zero)
+
+[3 — the directive the model is given IS the ceiling the trim enforces]
+  ✓   coming_soon — the directive quotes the derived ceiling
+  ✓   coming_soon — an over-long draft is trimmed under budget and SAYS SO
+  ✓   coming_soon — the token budget covers the ceiling it asks for
+  ✓   just_listed — the directive quotes the derived ceiling
+  ✓   just_listed — an over-long draft is trimmed under budget and SAYS SO
+  ✓   just_listed — the token budget covers the ceiling it asks for
+  ✓   open_house_announce — the directive quotes the derived ceiling
+  ✓   open_house_announce — an over-long draft is trimmed under budget and SAYS SO
+  ✓   open_house_announce — the token budget covers the ceiling it asks for
+  ✓   open_house_reminder — the directive quotes the derived ceiling
+  ✓   open_house_reminder — an over-long draft is trimmed under budget and SAYS SO
+  ✓   open_house_reminder — the token budget covers the ceiling it asks for
+  ✓   price_reduction — the directive quotes the derived ceiling
+  ✓   price_reduction — an over-long draft is trimmed under budget and SAYS SO
+  ✓   price_reduction — the token budget covers the ceiling it asks for
+  ✓   under_contract — the directive quotes the derived ceiling
+  ✓   under_contract — an over-long draft is trimmed under budget and SAYS SO
+  ✓   under_contract — the token budget covers the ceiling it asks for
+  ✓   just_sold — the directive quotes the derived ceiling
+  ✓   just_sold — an over-long draft is trimmed under budget and SAYS SO
+  ✓   just_sold — the token budget covers the ceiling it asks for
+
+[4 — one budget helper, two producers]
+  ✓ the RENDER endpoint and the REACTOR ask the same function
+  ✓ neither re-declares a words-per-minute pace of its own
+
+[5 — the gated script is persisted, reused, and re-gated as spoken]
+  ✓ the reactor PERSISTS the gated script (script_content on the staged project row)
+  ✓ …keyed by the promo ledger id the render endpoint joins on
+  ✓ the render endpoint LOOKS UP the staged row by that key
+  ✓ …and threads the staged script into the draft step
+  ✓ the REUSED script is re-fitted to the budget before anything else
+  ✓ …and the render-time gate runs on the FITTED text that will be spoken,
+    not on a stale clearance
+  ✓ a staged script that fails the render-time gate falls through to a fresh
+    draft rather than being spoken anyway
+  ✓ the render lands on the SAME staged row (update), inserting only when no
+    staged row exists
+  ✓ control · the persist finder matches the staged-insert shape when present…
+  ✓ control · …and reports ABSENT when the persistence is spliced out
+  ✓ control · a comment claiming the reuse does NOT satisfy the reuse finder
+
+──────────────────────────────────────────────────
+ RESULT: 54 passed, 0 failed
+ BLIND SPOT: this guard reads code shape, not runtime rows — it cannot see a
+   staging INSERT refused live (that path degrades to the pre-fix re-draft and
+   logs it), and it does not measure ai_tool_usage deltas; test:ai-spend-booked
+   owns the ledger itself.
+ ✅ Promo narration length is derived from composition geometry everywhere.
+ PROMO_NARRATION_BUDGET_PASS

@@ -1,0 +1,168 @@
+
+> vip-smart-real-estate-os@0.0.0 test:manager-deliberation
+> tsx scripts/manager-deliberation-simulator.ts
+
+══════════════════════════════════════════════════
+ Manager Deliberation simulator
+══════════════════════════════════════════════════
+
+[Layer 1a · the deliberate flags — argument only where the overlap is a real tradeoff]
+  ✓ exactly the NINE tradeoff domains are deliberative (rounds 36+38 + round 41's no-noise audit adds: referral-fee terms vs closing margin, dropped sequence touch vs ISA cadence)
+  ✓ isDeliberativeDomain: listing_demand_bridge (a pricing dispute by construction) → true
+  ✓ isDeliberativeDomain: approval_queue_slo (an SLA nag — one obvious action, nothing to argue) → false
+  ✓ isDeliberativeDomain: unknown/null domains → false
+  ✓ deliberate flags did NOT change pre-existing membership (no stewardship drift) and the new edges declare exactly their two disputing seats
+  ✓ every deliberative domain's evidence names its LIVE RAISER (no aspirational edges)
+
+[Layer 1b · refusals for non-collaboration pairs still hold]
+  ✓ recruiting_manager → ads_manager shares NO collaboration domain → canRefer false
+  ✓ a deliberative domain still refuses an undeclared edge (sphere_of_influence → deal_coordinator on organic_paid_content)
+  ✓ the declared edge on the deliberative domain still validates
+
+[Layer 1c · the grounding guard — evidence can never be invented]
+  ✓ invented evidence is dropped; verbatim citations survive
+  ✓ all-invented evidence falls back to the loader's REAL citations (never stands on fiction)
+  ✓ no citations at all → honest empty evidence
+
+[Layer 1d · deliberate() — argued positions, the stated why, dissent on merit]
+  ✓ every participating manager argued a position
+  ✓ positions are GROUNDED — the invented citation was filtered from every position
+  ✓ each position's evidence is field-level citations from its OWN manager's loader
+  ✓ the resolution names a winner who actually argued
+  ✓ the resolution states WHY the winner beats the others
+  ✓ dissent recorded honestly for the losing position with merit
+  ✓ the consumed-action summary carries positions count + winner + the why + the dissent
+  ✓ a dissent naming the WINNER is discarded — dissent only ever attaches to a losing position
+
+[Layer 1d2 · THE ONE BOUNDED REBUTTAL ROUND (round 36) — cited pushback, same grounding guard, structural bound]
+  ✓ positionsDirectlyConflict: distinct proposals conflict; unanimous/single positions do not
+  ✓ conflicting positions → the rebuttal round ran and each position carries a cited rebuttal
+  ✓ rebuttal evidence rides the SAME grounding guard — the fabricated citation was filtered from every rebuttal
+  ✓ the summary names the rebuttal round + count
+  ✓ rebut is called EXACTLY once per participating manager (one round, never more)
+  ✓ unanimous proposals → NO rebuttal round held (no manufactured disagreement)
+  ✓ an engine without rebut holds NO rebuttal round — recorded honestly, resolution unaffected
+  ✓ a null rebuttal is an honest pass — the round ran but no rebuttal text was fabricated
+
+[Layer 1d3 · THE PRINCIPAL'S CALL (round 36) — human override on the same record, reason required]
+  ✓ a valid call lands: the override records winner + reason + who + when on the record
+  ✓ the argued record stays INTACT underneath the override (positions + argued winner unchanged)
+  ✓ effectiveWinner: the principal's call governs when recorded, the argued winner otherwise
+  ✓ the summary speaks the PRINCIPAL'S CALL with the stated reason
+  ✓ an override WITHOUT a stated reason is refused (an unexplained override is not governance)
+  ✓ an override naming a manager who never argued is refused
+  ✓ an unavailable deliberation cannot take a principal's call (no argued positions to pick from)
+  ✓ re-overriding replaces the previous call — the latest human decision governs
+  ✓ parseDeliberation roundtrips the override (the payload IS the ledger)
+
+[Layer 1e · honest refusal — an unreachable model NEVER yields canned arguments]
+  ✓ unreachable model → status 'unavailable', ZERO positions (no canned arguments)
+  ✓ the unavailable record carries the honest reason
+  ✓ its summary says 'deliberation unavailable' and disclaims substitution
+  ✓ a junk winner from the model → honest 'unavailable', never a fabricated resolution
+  ✓ parseDeliberation roundtrips a record off a payload (and rejects non-records)
+
+[Layer 1f · a REAL fact loader exists for every deliberative participant]
+  ✓ every co-manager of 'listing_demand_bridge' has a domain fact loader (listing_concierge, shopping_agent)
+  ✓ every co-manager of 'closing_money_and_risk' has a domain fact loader (deal_coordinator, finance_manager, compliance_officer)
+  ✓ every co-manager of 'organic_paid_content' has a domain fact loader (campaign_orchestrator, ads_manager)
+  ✓ every co-manager of 'lead_quality_spend' has a domain fact loader (ai_isa, ads_manager)
+  ✓ every co-manager of 'recruiting_offer_economics' has a domain fact loader (recruiting_manager, finance_manager)
+  ✓ every co-manager of 'transaction_vendor_selection' has a domain fact loader (deal_coordinator, data_steward)
+  ✓ every co-manager of 'assignment_policy_outcomes' has a domain fact loader (ai_isa, data_steward)
+  ✓ every co-manager of 'referral_fee_economics' has a domain fact loader (sphere_of_influence, finance_manager)
+  ✓ every co-manager of 'sequence_touch_cadence' has a domain fact loader (campaign_orchestrator, ai_isa)
+
+[Layer 1f2 · NO DELIBERATIVE DOMAIN WITHOUT A LIVE RAISER — registry-driven, not a hardcoded list]
+  ✓ 'listing_demand_bridge' has at least one registered live emitter
+  ✓ 'closing_money_and_risk' has at least one registered live emitter
+  ✓ 'organic_paid_content' has at least one registered live emitter
+  ✓ 'lead_quality_spend' has at least one registered live emitter
+  ✓ 'recruiting_offer_economics' has at least one registered live emitter
+  ✓ 'transaction_vendor_selection' has at least one registered live emitter
+  ✓ 'assignment_policy_outcomes' has at least one registered live emitter
+  ✓ 'referral_fee_economics' has at least one registered live emitter
+  ✓ 'sequence_touch_cadence' has at least one registered live emitter
+  ✓ emitter 'approval_sla_sweep': its collaboration domain exists and declares the raising manager (cron_manager)
+  ✓ emitter 'approval_sla_sweep': sweep carries a runnable cron entry point (lib/managers/cross-referral.ts)
+  ✓ emitter 'lead_quality_sweep': its collaboration domain exists and declares the raising manager (ai_isa)
+  ✓ emitter 'lead_quality_sweep': sweep carries a runnable cron entry point (lib/managers/cross-referral.ts)
+  ✓ emitter 'recruit_offer_sweep': its collaboration domain exists and declares the raising manager (recruiting_manager)
+  ✓ emitter 'recruit_offer_sweep': sweep carries a runnable cron entry point (lib/managers/cross-referral.ts)
+  ✓ emitter 'assignment_policy_sweep': its collaboration domain exists and declares the raising manager (ai_isa)
+  ✓ emitter 'assignment_policy_sweep': sweep carries a runnable cron entry point (lib/analytics/assignment-outcomes.ts)
+  ✓ emitter 'territory_roi_sweep': its collaboration domain exists and declares the raising manager (ai_isa)
+  ✓ emitter 'territory_roi_sweep': sweep carries a runnable cron entry point (lib/analytics/territory-roi.ts)
+  ✓ emitter 'listing_price_dispute_hook': its collaboration domain exists and declares the raising manager (listing_concierge)
+  ✓ emitter 'listing_price_dispute_hook': hook's raise is present at its declared decision point (lib/kernel/manager-signals.ts)
+  ✓ emitter 'appraisal_gap_hook': its collaboration domain exists and declares the raising manager (deal_coordinator)
+  ✓ emitter 'appraisal_gap_hook': hook's raise is present at its declared decision point (app/actions/transaction-milestones.ts)
+  ✓ emitter 'organic_winner_budget_hook': its collaboration domain exists and declares the raising manager (campaign_orchestrator)
+  ✓ emitter 'organic_winner_budget_hook': hook's raise is present at its declared decision point (app/api/cron/marketing-agent-weekly-measure/route.ts)
+  ✓ emitter 'vendor_selection_hook': its collaboration domain exists and declares the raising manager (deal_coordinator)
+  ✓ emitter 'vendor_selection_hook': hook's raise is present at its declared decision point (lib/kernel/vendors.ts)
+  ✓ emitter 'referral_fee_hook': its collaboration domain exists and declares the raising manager (sphere_of_influence)
+  ✓ emitter 'referral_fee_hook': hook's raise is present at its declared decision point (lib/referrals/agent-referral.ts)
+  ✓ emitter 'dropped_touch_hook': its collaboration domain exists and declares the raising manager (campaign_orchestrator)
+  ✓ emitter 'dropped_touch_hook': hook's raise is present at its declared decision point (lib/campaign-sequences/step-executor.ts)
+  ✓ emitter 'evidence_property_prep_hook': its collaboration domain exists and declares the raising manager (data_steward)
+  ✓ emitter 'evidence_property_prep_hook': hook's raise is present at its declared decision point (lib/intent/movement-signals.ts)
+  ✓ emitter 'evidence_first_person_review_hook': its collaboration domain exists and declares the raising manager (data_steward)
+  ✓ emitter 'evidence_first_person_review_hook': hook's raise is present at its declared decision point (lib/intent/movement-signals.ts)
+  ✓ the manager-signals cron runs the sweep emitters REGISTRY-DRIVEN (runReferralSweeps — a new sweep auto-joins)
+  ✓ every hook emitter dedupes over the bus ledger itself (raiseReferralDeduped — no parallel state)
+
+[Layer 1f3 · THE NO-NOISE AUDIT (round 41) — every non-deliberating manager carries a DOCUMENTED no-edge verdict, registry-derived]
+  ✓ 'deal_coordinator' holds a deliberative seat — no stale no-edge verdict lingers in the registry
+  ✓ 'shopping_agent' holds a deliberative seat — no stale no-edge verdict lingers in the registry
+  ✓ 'listing_concierge' holds a deliberative seat — no stale no-edge verdict lingers in the registry
+  ✓ 'sphere_of_influence' holds a deliberative seat — no stale no-edge verdict lingers in the registry
+  ✓ 'campaign_orchestrator' holds a deliberative seat — no stale no-edge verdict lingers in the registry
+  ✓ 'asset_manager' holds NO deliberative seat — the registry documents the honest no-edge verdict ('no conflicting evidence exists')
+  ✓ 'ads_manager' holds a deliberative seat — no stale no-edge verdict lingers in the registry
+  ✓ 'ai_isa' holds a deliberative seat — no stale no-edge verdict lingers in the registry
+  ✓ 'data_steward' holds a deliberative seat — no stale no-edge verdict lingers in the registry
+  ✓ 'recruiting_manager' holds a deliberative seat — no stale no-edge verdict lingers in the registry
+  ✓ 'compliance_officer' holds a deliberative seat — no stale no-edge verdict lingers in the registry
+  ✓ 'finance_manager' holds a deliberative seat — no stale no-edge verdict lingers in the registry
+  ✓ 'cron_manager' holds NO deliberative seat — the registry documents the honest no-edge verdict ('no conflicting evidence exists')
+  ✓ nobody is off the team — every manager on the live roster sits on at least one declared collaboration edge (deliberative or handoff)
+  ✓ rejected CANDIDATES are documented too, not silently dropped (the gift-budget candidate names its honest why)
+
+[Layer 1i · THE TEAM ARGUMENT MAP — who argues with whom, derived from the registry alone]
+  ✓ one seat per registered manager (derived from MANAGERS — never a hand-kept list)
+  ✓ arguesWith is SYMMETRIC — if A argues with B, B argues with A (edges, not arrows)
+  ✓ neverDeliberates is HONEST — exactly the managers outside every deliberative domain
+  ✓ every deliberative seat has a grounded loader AND every one of its deliberative domains a live emitter
+  ✓ seat domains mirror the registry (peers = the domain's other managers, deliberative flags intact)
+  ✓ the trust surface mounts the map — the page computes composeTeamArgumentMap server-side and the client renders the card (with the honest never-deliberated line)
+
+[Layer 1g · teamwork metrics — the pure rollup math + omit-when-empty]
+  ✓ median: odd count picks the middle
+  ✓ median: even count averages the middle pair
+  ✓ median: empty → null (never a fabricated stat)
+  ✓ handed-off / resolved counts
+  ✓ median time-to-pickup over resolved rows (2h, 4h, 6h, 10h → 5h)
+  ✓ deliberations held counts only RESOLVED arguments; unavailable counted separately
+  ✓ dissents recorded
+  ✓ rebuttals argued counted across resolved deliberations (2 per argued record → 4)
+  ✓ principal overrides counted (the one overridden record)
+  ✓ teamwork lines state the numbers + the argued-why framing + rebuttals + the principal's call
+  ✓ OMIT-WHEN-EMPTY: a silent period composes ZERO teamwork lines
+  ✓ QBR mounts the teamwork section from the rollup lines
+  ✓ QBR omits the teamwork section when the quarter had none
+
+[Layer 1h · wiring — the referral handler escalates deliberative domains (source check, doc-kernel idiom)]
+  ✓ handleCrossManagerReferral escalates on isDeliberativeDomain(...) via runDeliberation
+  ✓ the escalation reuses the referral's own payload (idempotent — a retry never re-argues)
+  ✓ the governance surface renders the argument (positions, winner, why, dissent, rebuttals) + the teamwork card
+  ✓ THE PRINCIPAL'S CALL is wired end-to-end: admin action (auth-gated) → recordPrincipalOverride → sentinelWrite; the surface offers the override with a required reason
+  ✓ the QBR loader feeds composeTeamworkLines (mounted, not orphaned)
+  ✓ the deliberation ledger write rides sentinelWrite (no silent loss)
+
+[Layer 2 · live deliberation]
+  ⏭  Skipped — SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set (pure layer ran).
+
+──────────────────────────────────────────────────
+ RESULT: 128 passed, 0 failed
+ ✅ Manager Deliberation (argued teamwork) verified
