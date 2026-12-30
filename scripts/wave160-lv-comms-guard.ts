@@ -311,16 +311,21 @@ async function main() {
   stopSeed([line(B, false), line(B2, false)])
   const stopRes = await settle<any>(() => deliver("STOP"))
   const scoped = rows("contact_suppression_list")
-  check("FAILING CASE a STOP to a number in two tenants' history is an SMS opt-out in EACH, none platform-wide", stopRes.value?.status === 200 && scoped.map((r) => r.brokerage_id).sort().join() === [B, B2].join() && scoped.every((r) => r.channel === "sms") && rows("platform_suppression_list").length === 0, { status: stopRes.value?.status, threw: stopRes.threw, scoped, platform: rows("platform_suppression_list") })
+  // RULE MOVED (integrator ruling under §6, 2026-12-30; owner may override): a texted STOP is texts AND calls, not texts only.
+  const keyed = (list: Row[]) => list.map((r) => `${r.brokerage_id}:${r.channel}`).sort().join()
+  check("FAILING CASE a STOP to a number in two tenants' history is a texts-and-calls opt-out in EACH, none platform-wide", stopRes.value?.status === 200 && keyed(scoped) === [`${B}:phone`, `${B}:sms`, `${B2}:phone`, `${B2}:sms`].join() && rows("platform_suppression_list").length === 0, { status: stopRes.value?.status, threw: stopRes.threw, scoped, platform: rows("platform_suppression_list") })
   const CSP = await load("lib/kernel/compliance/check-suppression.ts")
   const sendable = async (brokerageId: string, channel: string) => (await CSP.checkSuppression({ brokerageId, phone: "+15125558888", email: "person@example.test", channel }, { client: G.__LV.mem }))
   const [t1, t2, other] = [await sendable(B, "sms"), await sendable(B2, "sms"), await sendable(B3, "email")]
   check("FAILING CASE (reviewer) texts from B1 and B2 are refused; B3's email goes out", t1.suppressed === true && t2.suppressed === true && other.suppressed === false, { t1, t2, other })
   await deliver("STOP")
-  check("FAILING CASE a duplicate STOP adds no second row", rows("contact_suppression_list").length === 2, rows("contact_suppression_list").length)
+  check("FAILING CASE a duplicate STOP adds no second row", rows("contact_suppression_list").length === 4, rows("contact_suppression_list").length)
   stopSeed([line(B, true)])
   const lost = await deliver("STOP")
   check("FAILING CASE a STOP from a sender nobody can save is still recorded for the tenant it was texted to", lost.status === 200 && rows("contact_suppression_list").some((r) => r.brokerage_id === B && r.channel === "sms" && r.phone === "+15125558888"), { s: lost.status, rows: rows("contact_suppression_list") })
+  stopSeed([line(B, true)])
+  await deliver("stop calling me")
+  check("FAILING CASE an unsaveable sender who says 'stop calling me' is recorded for calls, not texts alone", keyed(rows("contact_suppression_list")) === [`${B}:phone`, `${B}:sms`].join(), rows("contact_suppression_list"))
   stopSeed([])
   process.env.TWILIO_PHONE_NUMBER = X
   check("POSITIVE CONTROL a STOP to the PLATFORM's own number goes on the platform list", (await deliver("STOP")).status === 200 && rows("platform_suppression_list")[0]?.phone_digits === "5125558888")
@@ -345,10 +350,43 @@ async function main() {
   const flags = (id: string) => rows("contacts").find((r) => r.id === id)!
   legacySeed()
   const old = await oldStop("STOP")
-  check("FAILING CASE only the number's tenant is opted out, and only texts (B3 and email untouched)", old.status === 200 && flags(C[0]).sms_opt_out === true && !flags(C[0]).email_opt_out && !flags(C[0]).phone_opt_out && !flags(C[2]).sms_opt_out && !flags(C[2]).email_opt_out && !rows("contact_suppression_list").some((r) => r.brokerage_id === B3), { s: old.status, c: rows("contacts"), l: rows("contact_suppression_list") })
+  // RULE MOVED (integrator ruling under §6, 2026-12-30): texts AND calls. Control kept: email, mail and B3 untouched.
+  check("FAILING CASE only the number's tenant is opted out, texts and calls (B3, email and mail untouched)", old.status === 200 && flags(C[0]).sms_opt_out === true && flags(C[0]).phone_opt_out === true && !flags(C[0]).dnc_status && !flags(C[0]).email_opt_out && !flags(C[0]).direct_mail_opt_out && !flags(C[2]).sms_opt_out && !flags(C[2]).email_opt_out && !rows("contact_suppression_list").some((r) => r.brokerage_id === B3), { s: old.status, c: rows("contacts"), l: rows("contact_suppression_list") })
   legacySeed()
   await oldStop("stop calling me")
   check("POSITIVE CONTROL asking to stop calls also stops the phone channel", flags(C[0]).phone_opt_out === true && !flags(C[0]).email_opt_out, flags(C[0]))
+
+  section("r5 · ONE STOP RULE: texts and calls; email and mail only when named; once per message")
+  const OW = await load("lib/ai-isa/opt-out-writer.ts")
+  const stopBy = async (words: string, source = "inbound_sms", messageRef?: string, mod: any = OW) => {
+    const d = (await load("lib/ai-isa/opt-out-utils.ts")).detectOptOutIntent(words)
+    await mod.processOptOutFromVerifiedInbound({ entityType: "contact", entityId: C[0], brokerageId: B, channel: d.channel, source, rawMessage: words, messageRef }, G.__LV.mem)
+  }
+  const cols = () => ["sms_opt_out", "phone_opt_out", "email_opt_out", "direct_mail_opt_out", "dnc_status"].filter((k) => flags(C[0])[k] === true).map((k) => k.replace("_opt_out", "").replace("_status", "")).join()
+  const after_ = async (words: string, source?: string) => { legacySeed(); await stopBy(words, source); return cols() }
+  const table: Array<[string, string, string?]> = [["STOP", "sms,phone"], ["please stop calling me", "sms,phone"], ["stop texting me", "sms,phone"], ["Explicit opt-out request on a call", "sms,phone", "inbound_call"], ["stop calling and emailing me", "sms,phone,email"], ["stop calling me, email me instead", "sms,phone"], ["do not contact me", "sms,phone,email,direct_mail,dnc"], ["stop emailing me", "email"]]
+  for (const [words, want, source] of table) { const got = await after_(words, source); check(`${words === "STOP" ? "FAILING CASE" : "CASE"} "${words}" (${source ?? "texted"}) blocks ${want}`, got === want, got) }
+  legacySeed()
+  await stopBy("STOP", "inbound_sms", "SM-dup")
+  const once = [rows("contact_suppression_list").length, rows("contact_consent_events").length, rows("compliance_events").length]
+  await stopBy("STOP", "inbound_sms", "SM-dup")
+  const twice = [rows("contact_suppression_list").length, rows("contact_consent_events").length, rows("compliance_events").length]
+  check("FAILING CASE a redelivered message id writes no second row or event", once[0] === 2 && twice.join() === once.join(), { once, twice })
+  await stopBy("STOP", "inbound_sms", "SM-next")
+  check("POSITIVE CONTROL a second message is recorded", rows("contact_suppression_list").length === 4, rows("contact_suppression_list").length)
+
+  section("r5 · the old webhook: the current holder only; the platform number is recorded")
+  legacySeed(); G.__LV.mem.tables.tenant_phone_numbers = [line(B, true), line(B3, false)]
+  await oldStop("STOP")
+  check("FAILING CASE when one tenant holds the number now, its earlier holder is not opted out", flags(C[0]).sms_opt_out === true && !flags(C[2]).sms_opt_out && !rows("contact_suppression_list").some((r) => r.brokerage_id === B3), rows("contact_suppression_list"))
+  legacySeed(); G.__LV.mem.tables.tenant_phone_numbers = []
+  process.env.TWILIO_PHONE_NUMBER = X
+  const plat = await oldStop("STOP")
+  check("FAILING CASE a STOP to the platform's own number is recorded before success is said", plat.status === 200 && /unsubscribed/i.test(await plat.text()) && rows("platform_suppression_list")[0]?.phone_digits === "5125558888", rows("platform_suppression_list"))
+  delete process.env.TWILIO_PHONE_NUMBER
+  legacySeed(); G.__LV.mem.tables.tenant_phone_numbers = []
+  const nobody = await oldStop("STOP")
+  check("ADVERSE a number nobody holds claims no success", !/unsubscribed/i.test(await nobody.text()))
 
   section("P2-4 / P2-5 · the signature lookup: refused registry is 503, unsigned looks up nothing, once per request")
   G.__LV.mem = memSupabase({ tenant_phone_numbers: [] }, { refuse: { tenant_phone_numbers: "down" } })
@@ -436,6 +474,25 @@ async function main() {
   const cardSrc = readFileSync(join(ROOT, "app/dashboard/admin/phone-settings/twilio-byo-card.tsx"), "utf8")
   check("the card says a reconnect stays off until approved", cardSrc.includes("They can reconnect it; it stays off until you approve it again."))
   check("no second disconnect door in the telephone module", !/revokeSeatSocialAccountAction|social_media_accounts/.test(stripComments(readFileSync(join(ROOT, "app/actions/voice-tenancy.ts"), "utf8"))))
+
+  section("r5 · a revoke or approval takes a seat above the holder; platform staff lift any hold")
+  const STAFF = "u-staff"
+  const withStaff = () => { social(); G.__LV.mem.tables.users = [...USERS, user(STAFF, "admin", { brokerage_id: null, platform_role: "superadmin" })] }
+  const asStaff = () => { G.__LV.session = { isAuthenticated: true, userId: STAFF, brokerageId: null, userType: "admin", isImpersonating: false } }
+  withStaff(); G.__LV.mem.tables.social_media_accounts.push({ id: S5, brokerage_id: B, user_id: U.broker, platform: "linkedin", is_active: true })
+  session(U.co)
+  const up = await settle(() => SP.disconnectSocialAccount(S5))
+  check("FAILING CASE compliance cannot revoke the broker's account (nobody could lift it)", /ranks above|owner/.test(up.threw ?? "") && acctRow(S5).is_active === true && !G.__LV.mem.tables.brokerage_settings.length, up)
+  withStaff(); session(U.co); await SP.disconnectSocialAccount(S1); G.__LV.ledger = []
+  asStaff()
+  const lifted = await SP.approveSeatSocialAccountAction({ accountId: S1 })
+  check("FAILING CASE platform staff lift a hold, ledgered as platform staff", lifted.ok === true && G.__LV.ledger[0]?.detail?.platform_staff === true && !CP.isSocialHeld(G.__LV.mem.tables.brokerage_settings[0].settings.social_supervision[`${U.agent}:facebook`]), { lifted, l: G.__LV.ledger })
+  const approvePhone = async (who: string, owner: string) => { tenantSeed({ platform_credentials: [connRow({ owner_id: owner, agent_user_id: owner }, { approval: { status: "pending" } })] }); session(who); return VT.approveSeatPhoneConnectionAction({ credentialId: "conn-a" }) }
+  const own = await approvePhone(U.co, U.co), above = await approvePhone(U.co, U.broker)
+  check("FAILING CASE nobody approves their own phone account, or one held above them", own.ok === false && /your own/.test(own.error) && above.ok === false, { own, above })
+  check("POSITIVE CONTROL the broker approves an agent's phone account", (await approvePhone(U.broker, U.agent)).ok === true)
+  tenantSeed({ platform_credentials: [connRow({ owner_id: U.broker, agent_user_id: U.broker }, { approval: { status: "pending" } })] }); G.__LV.mem.tables.users = [...USERS, user(STAFF, "admin", { brokerage_id: null, platform_role: "superadmin" })]; asStaff()
+  check("POSITIVE CONTROL platform staff approve what nobody in the tenant can", (await VT.approveSeatPhoneConnectionAction({ credentialId: "conn-a" })).ok === true)
 
   section("3b · Telnyx / Bandwidth: saving again does not undo a revoke")
   tenantSeed(); session(U.agent)
