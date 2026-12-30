@@ -134,7 +134,7 @@ export async function loadOfferWorkspace(offerId: string): Promise<KernelOfferRe
 
   if (error || !offer) return { success: false, error: error?.message ?? "Offer not found" }
 
-  const [listingResult, contactResult, historyResult] = await Promise.all([
+  const [listingResult, contactResult, historyRows] = await Promise.all([
     offer.listing_id
       ? supabase.from("listings")
           .select("id, address, list_price, seller_contact_id")
@@ -149,11 +149,7 @@ export async function loadOfferWorkspace(offerId: string): Promise<KernelOfferRe
           .single()
       : Promise.resolve({ data: null, error: null }),
 
-    // Load counter history: all offers with parent_offer_id = this offer's root
-    supabase.from("offers")
-      .select("*")
-      .or(`parent_offer_id.eq.${offerId},id.eq.${offerId}`)
-      .order("current_round", { ascending: true }),
+    loadCounterChain(supabase, offer as { id: string; brokerage_id: string | null; parent_offer_id: string | null }),
   ])
 
   return {
@@ -162,9 +158,38 @@ export async function loadOfferWorkspace(offerId: string): Promise<KernelOfferRe
       offer:   offer as unknown as OfferRow,
       listing: listingResult.data as { id: string; address: string; list_price: number; seller_contact_id: string | null } | null,
       contact: contactResult.data as { id: string; first_name: string; last_name: string; email: string | null; phone: string | null } | null,
-      history: (historyResult.data ?? []) as unknown as OfferRow[],
+      history: historyRows,
     },
   }
+}
+
+/** The whole negotiation: walk up to the root offer, then every counter below it. Tenant-pinned; a refused read is logged. */
+async function loadCounterChain(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  offer: { id: string; brokerage_id: string | null; parent_offer_id: string | null },
+): Promise<OfferRow[]> {
+  if (!offer.brokerage_id) return []
+  const read = () => supabase.from("offers").select("*").eq("brokerage_id", offer.brokerage_id as string)
+  let rootId = offer.id
+  let parentId = offer.parent_offer_id
+  for (let hop = 0; parentId && hop < 12; hop++) {
+    const { data, error } = await read().eq("id", parentId).maybeSingle()
+    if (error || !data) { console.error("[offers] the counter chain could not be read:", error?.message ?? "parent missing"); break }
+    rootId = data.id as string
+    parentId = data.parent_offer_id as string | null
+  }
+  const rows: OfferRow[] = []
+  let ids = [rootId]
+  const first = await read().eq("id", rootId)
+  rows.push(...((first.data ?? []) as unknown as OfferRow[]))
+  for (let hop = 0; ids.length && hop < 12; hop++) {
+    const { data, error } = await read().in("parent_offer_id", ids)
+    if (error) { console.error("[offers] the counter chain could not be read:", error.message); break }
+    const next = ((data ?? []) as unknown as OfferRow[]).filter((r) => !rows.some((x) => x.id === r.id))
+    rows.push(...next)
+    ids = next.map((r) => r.id)
+  }
+  return rows.sort((a, b) => (a.current_round ?? 1) - (b.current_round ?? 1))
 }
 
 // ─── 2. LOAD OFFERS FOR LISTING (seller view) ─────────────────────────────────

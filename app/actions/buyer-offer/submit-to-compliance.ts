@@ -43,12 +43,12 @@ import { OFFER_EVENT }          from "@/lib/buyer-offer/offer-lifecycle"
 import { emitCompliancePassed } from "@/lib/buyer-offer/compliance-gate"
 // Imported from the defining modules, not the barrel (wave 144, lane 144Z — test:proxy-graph-budget: the barrel pulls every
 // sibling module into app/crm/page.tsx's graph; the same symbols, nothing else).
-import { createTransactionFromOffer, type ListingUnderContractMove } from "@/lib/transactions/offer-bridge"
+import { createTransactionFromOffer, recordBackupPosition, type ListingUnderContractMove } from "@/lib/transactions/offer-bridge"
 import { auditOfferDocuments }       from "@/lib/compliance/required-documents"
 // THE SAME PURE READING THE TRANSACTION-CREATION GATE MAKES, made HERE too.
 // Imported, never re-spelled: this checkpoint and the gate that later refuses on
 // the identical fact must not be able to disagree (CLAUDE.md §6).
-import { findUnexecutedDocuments, offerChecklistDimensions, widenAuditToGoverningPacket } from "@/lib/transactions/transaction-creation-gate"
+import { findUnexecutedDocuments, offerChecklistDimensions, widenAuditToGoverningPacket, standingDealsOnListing } from "@/lib/transactions/transaction-creation-gate"
 import { governingOfferPacket }      from "@/lib/offers/governing-terms"
 // THE ONE DEFINITION of "fully executed by both buyer and seller" (§6). This
 // checkpoint refuses on it, the offer bridge refuses on it, and the
@@ -79,6 +79,8 @@ export interface SubmitToComplianceResult {
   success:        boolean
   transaction_id?: string
   error?:         string
+  /** Set when a contract already stands on the listing: this offer is held at this position and no deal was made. */
+  backup_position?: number
   /** When refused: which brokerage-required documents are missing (blocking). */
   missing_required?: string[]
   /**
@@ -938,6 +940,17 @@ export async function submitOfferToCompliance(
   const fromContract = (days: number | null | undefined) =>
     days ? new Date(Date.now() + days * 24 * 3600 * 1000).toISOString().slice(0, 10) : undefined
 
+  // A contract already stands on this listing: hold this one as a backup.
+  if (offer.listing_id) {
+    const standing = await standingDealsOnListing(supabase, { brokerageId: offer.brokerage_id as string, listingId: offer.listing_id as string, offerId })
+    if (!standing.ok) return { success: false, error: `The listing's other deals could not be read (${standing.reason}) — the transaction was NOT created.` }
+    if (standing.dealIds.length > 0) {
+      const held = await recordBackupPosition(supabase, { brokerageId: offer.brokerage_id as string, offerId, listingId: offer.listing_id as string })
+      if (!held.ok) return { success: false, error: `The backup position was not saved: ${held.reason}` }
+      return { success: true, backup_position: held.position }
+    }
+  }
+
   try {
     const result = await createTransactionFromOffer({
       offerId,
@@ -998,4 +1011,51 @@ export async function submitOfferToCompliance(
   } catch (err: any) {
     return { success: false, error: err?.message ?? "Transaction creation threw" }
   }
+}
+
+/**
+ * THE FIRST CONTRACT ENDED: make the next backup the deal. A person does this — the listing agent (or an admin whose reach
+ * covers them), who records that the seller agreed. Never automatic. Position order; one standing deal per listing.
+ */
+export async function promoteBackupOffer(input: { offerId: string; sellerAgreed: boolean }): Promise<{ success: boolean; error?: string; transaction_id?: string }> {
+  if (!isValidUUID(input.offerId)) return { success: false, error: "Invalid offer ID" }
+  const caller = await requireCallerTenant()
+  if (!caller.ok) return { success: false, error: "Unauthorized" }
+  if (input.sellerAgreed !== true) return { success: false, error: "Record the seller's agreement before making this backup the contract." }
+  const svc = createServiceClient()
+  const { data: offer, error } = await svc.from("offers").select("id, brokerage_id, listing_id, transaction_id, compliance_passed_at, closing_date, metadata").eq("id", input.offerId).eq("brokerage_id", caller.brokerageId).maybeSingle()
+  if (error) return { success: false, error: `Could not read the offer: ${error.message}` }
+  if (!offer) return { success: false, error: "Offer not found" }
+  const meta = (offer.metadata ?? {}) as { backup?: { position?: number } } & Record<string, unknown>
+  if (!offer.listing_id || !(Number(meta.backup?.position ?? 0) > 1)) return { success: false, error: "This offer is not a backup." }
+  if (offer.transaction_id) return { success: false, error: "This offer is already a deal." }
+  if (!offer.compliance_passed_at) return { success: false, error: "This backup has not passed compliance." }
+  const { data: listing, error: listingError } = await svc.from("listings").select("agent_id").eq("id", offer.listing_id).eq("brokerage_id", caller.brokerageId).maybeSingle()
+  if (listingError || !listing) return { success: false, error: "The listing could not be read." }
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, { agentId: (listing.agent_id as string | null) ?? null }, "listing", { act: "deal" })
+  if (!reach.ok) return { success: false, error: reach.error }
+  const standing = await standingDealsOnListing(svc, { brokerageId: caller.brokerageId, listingId: offer.listing_id as string, offerId: input.offerId })
+  if (!standing.ok) return { success: false, error: `The listing's deals could not be read (${standing.reason}).` }
+  if (standing.dealIds.length > 0) return { success: false, error: "The first contract still stands." }
+  const { data: others, error: othersError } = await svc.from("offers").select("id, status, transaction_id, compliance_passed_at, metadata").eq("brokerage_id", caller.brokerageId).eq("listing_id", offer.listing_id)
+  if (othersError) return { success: false, error: `The other backups could not be read (${othersError.message}).` }
+  const position = Number(meta.backup!.position)
+  const ahead = (others ?? []).some((o: any) => o.id !== offer.id && !o.transaction_id && o.compliance_passed_at && !["expired", "rejected", "withdrawn", "voided", "closed"].includes(String(o.status)) && Number(o.metadata?.backup?.position ?? 0) > 1 && Number(o.metadata.backup.position) < position)
+  if (ahead) return { success: false, error: "An earlier backup is ahead of this one." }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction<{ success: boolean; error?: string; transaction_id?: string }>(
+    { brokerageId: caller.brokerageId, action: "offer.backup.promote", actor: { type: "user", userId: caller.userId }, reasonCode: "HUMAN_REQUESTED", subject: { type: "offer", id: input.offerId }, riskClass: "IRREVERSIBLE", detail: { position, seller_agreed: true } },
+    async () => {
+      const { data: saved, error: saveError } = await svc.from("offers").update({ metadata: { ...meta, backup: { ...meta.backup, seller_agreed: { by: caller.userId, at: new Date().toISOString() } } } }).eq("id", input.offerId).eq("brokerage_id", caller.brokerageId).select("id")
+      if (saveError || (saved ?? []).length === 0) return { success: false, error: `The seller's agreement was not saved: ${saveError?.message ?? "no row"}` }
+      try {
+        const made = await createTransactionFromOffer({ offerId: input.offerId, brokerageId: caller.brokerageId, contractDate: new Date().toISOString().slice(0, 10), compliancePassedAt: offer.compliance_passed_at as string, actorUserId: caller.userId, dealType: "seller", contractTerms: { closingDate: (offer.closing_date as string | null) ?? undefined } })
+        if (!made?.success || !made.transactionId) return { success: false, error: "Transaction creation failed" }
+        return { success: true, transaction_id: made.transactionId }
+      } catch (e) {
+        return { success: false, error: e instanceof Error ? e.message : String(e) }
+      }
+    },
+  )
 }

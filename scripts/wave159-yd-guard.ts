@@ -323,9 +323,9 @@ async function main(): Promise<void> {
   const LABEL = String(CC.CONSENT_COUNSEL_REVIEW_LABEL ?? "")
   const brokerageRow = { id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", email: "hello@larkhaven.example", logo_url: null, primary_color: "#1d4ed8", slug: "larkhaven", widget_enabled: false, status: "active", deleted_at: null }
   const LP = await load("app/listings/[listingId]/page.tsx")
-  const listingPage = async (status: string): Promise<string> => {
-    const row = { id: uuid(9), address: "231 Old Ferry Road", city: "Port Wren", state: "FL", zip: "34203", list_price: 612000, bedrooms: 4, bathrooms: 3, sqft: 2410, description: "A home.", property_type: "single_family", year_built: 2004, mls_number: "PW9", status, agent_id: null, brokerage_id: "b1", go_live_date: null, deleted_at: null }
-    G.__YD.db = pageDb({ listings: [row], listing_media: [], brokerages: [brokerageRow] })
+  const listingPage = async (status: string, metadata: Record<string, unknown> = {}, transactions: Row[] = []): Promise<string> => {
+    const row = { id: uuid(9), address: "231 Old Ferry Road", city: "Port Wren", state: "FL", zip: "34203", list_price: 612000, bedrooms: 4, bathrooms: 3, sqft: 2410, description: "A home.", property_type: "single_family", year_built: 2004, mls_number: "PW9", status, agent_id: null, brokerage_id: "b1", go_live_date: null, deleted_at: null, metadata }
+    G.__YD.db = pageDb({ listings: [row], listing_media: [], brokerages: [brokerageRow], transactions })
     if (!fn(LP, "default")) return `NOT RENDERED ${LP?.__err ?? ""}`
     const el = await captured(() => LP.default({ params: Promise.resolve({ listingId: uuid(9) }), searchParams: Promise.resolve({}) }))
     return el.value && !(el.value as any).__threw ? render(el.value) : `NOT RENDERED ${(el.value as any)?.__threw ?? ""}`
@@ -339,8 +339,11 @@ async function main(): Promise<void> {
   check("YD4 NEGATIVE (rendered; red at start) — a listing UNDER CONTRACT offers no showing anywhere: no \"Request a showing\" (header, hero, card), no showing form, no outside-agent showing form, no \"Book a private tour\"",
     !pending.startsWith("NOT RENDERED") && !/Request a showing|Book a private tour/i.test(visible(pending)) && !pending.includes('id="showing-date"') && !visible(pending).includes(OUTSIDE),
     pending.startsWith("NOT RENDERED") ? pending.slice(0, 300) : visible(pending).match(/.{0,60}(Request a showing|Book a private tour|representing a buyer).{0,60}/i)?.[0])
-  check("YD4 NEGATIVE (rendered; red at start) — it offers the two questions instead, through the inquiry door: \"Ask about this home\" (header link and card) and \"Ask about backup offers\", and the inquiry form is the one on the page",
-    (visible(pending).match(/Ask about this home/g) ?? []).length >= 2 && visible(pending).includes("Ask about backup offers") && pending.includes('id="info-message"') && visible(pending).includes("This home is under contract"),
+  // RULE MOVED BY THE OWNER (owner, 2026-12-29, typed into the Pilot A lane, verbatim "active under contract does not mean that the property is still being shown or accepting back up offers. it means that there are contigecies that need to be cleared first"): a backup offer is invited only on the seller's recorded yes while a
+  // contingency is open. The control keeps both halves: invited with the yes, not invited without it.
+  const invited = await listingPage("pending", { backup_offers: { accepting: true } }, [{ id: uuid(7), listing_id: uuid(9), brokerage_id: "b1", status: "under_contract", deleted_at: null, created_at: "2026-12-01", inspection_period_days: 10, inspection_deadline: "2027-01-10" }])
+  check("YD4 NEGATIVE (rendered; red at start) — it offers the question through the inquiry door (header link and card), adds \"Ask about backup offers\" only on the seller's recorded yes, and the inquiry form is the one on the page",
+    (visible(pending).match(/Ask about this home/g) ?? []).length >= 2 && !visible(pending).includes("Ask about backup offers") && visible(invited).includes("Ask about backup offers") && pending.includes('id="info-message"') && visible(pending).includes("This home is under contract"),
     visible(pending).slice(0, 400))
   check("YD4 NEGATIVE (rendered; red at start) — its schema.org Offer keeps the price and makes no InStock claim",
     /"price":\s*612000/.test(ldOf(pending)) && !/InStock/.test(ldOf(pending)), ldOf(pending).slice(0, 300))
