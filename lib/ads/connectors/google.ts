@@ -7,7 +7,7 @@
  *
  * The report MAPPER (mapReport) is pure + exported for unit tests.
  */
-import type { AdConnector, AudiencePushArgs, AudienceSyncResult, ConnectorCredential, LookalikeArgs, PerformanceQuery, ProviderPerformanceRow } from "./types"
+import type { AdConnector, AudiencePushArgs, AudienceSyncResult, ConnectorCredential, LookalikeArgs, PerformanceQuery, ProviderPerformanceRow, ProviderStatusQuery, ProviderStatusResult } from "./types"
 import { callConnector } from "@/lib/agentic-os/connector-gateway"
 import { VENDOR_CONTRACTS } from "@/lib/agentic-os/connector-registry"
 import { deriveMetrics } from "./types"
@@ -168,4 +168,72 @@ export const googleConnector: AdConnector = {
       return { spend: agg.spend ?? 0, impressions: agg.impressions ?? 0, clicks: agg.clicks ?? 0, leads: agg.leads ?? 0, conversions: agg.conversions ?? 0, ctr, costPerLead, revenue: agg.revenue ?? 0 }
     } catch { return null }
   },
+
+  // WAVE 160 (lane F5): what Google says about the campaign, its ad group and its ad
+  // (https://developers.google.com/google-ads/api/fields/latest/ad_group_ad). "enabled" only when all three are ENABLED AND
+  // Google's policy review approved the ad: ENABLED alone is the switch WE flipped, read back (round 3).
+  async fetchStatus(args: ProviderStatusQuery): Promise<ProviderStatusResult> {
+    const cred = args.cred
+    if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token) return { ok: false, reason: "google credential not connected" }
+    if (!/^\d+$/.test(args.campaignExternalId)) return { ok: false, reason: "not a Google campaign id" }
+    try {
+      const res = await adsPost(cred, `/customers/${String(cred.accountId).replace(/-/g, "")}/googleAds:searchStream`, { query: `SELECT campaign.status, ad_group.status, ad_group_ad.status, ad_group_ad.policy_summary.approval_status FROM ad_group_ad WHERE campaign.id = ${args.campaignExternalId}` })
+      const json: any = await res.json().catch(() => null)
+      if (!res.ok) return { ok: false, reason: json?.error?.message ?? `campaign read failed (${res.status})` }
+      const rows: any[] = (Array.isArray(json) ? json : [json]).flatMap((b) => b?.results ?? [])
+      if (!rows.length) return { ok: false, reason: "Google returned no ad for this campaign" }
+      const on = rows.filter((r) => r?.campaign?.status === "ENABLED" && r?.adGroup?.status === "ENABLED" && r?.adGroupAd?.status === "ENABLED")
+      const approval = (r: any) => String(r?.adGroupAd?.policySummary?.approvalStatus ?? "")
+      const approved = on.some((r) => ["APPROVED", "APPROVED_LIMITED", "AREA_OF_INTEREST_ONLY"].includes(approval(r)))
+      const review = on.length ? approval(on[0]).toLowerCase() || null : null
+      return { ok: true, state: approved ? "enabled" : on.length ? (review === "disapproved" ? "disapproved" : "in_review") : "paused", review }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
+  // WAVE 160 (lane F5): switch on what publishCampaign created PAUSED — campaign, ad group and ad in ONE atomic mutate
+  // (https://developers.google.com/google-ads/api/docs/mutating/overview — update with updateMask "status"). Idempotent.
+  async activateCampaign(args: ProviderStatusQuery): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const cred = args.cred
+    if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token) return { ok: false, reason: "google credential not connected" }
+    if (!/^\d+$/.test(args.campaignExternalId)) return { ok: false, reason: "not a Google campaign id" }
+    const customer = `/customers/${String(cred.accountId).replace(/-/g, "")}`
+    try {
+      const read = await adsPost(cred, `${customer}/googleAds:searchStream`, { query: `SELECT campaign.resource_name, ad_group.resource_name, ad_group_ad.resource_name FROM ad_group_ad WHERE campaign.id = ${args.campaignExternalId}` })
+      const json: any = await read.json().catch(() => null)
+      if (!read.ok) return { ok: false, reason: json?.error?.message ?? `campaign read failed (${read.status})` }
+      const rows: any[] = (Array.isArray(json) ? json : [json]).flatMap((b) => b?.results ?? [])
+      const names = (key: string) => [...new Set(rows.map((r) => r?.[key]?.resourceName).filter(Boolean) as string[])]
+      const ops = ([["campaignOperation", "campaign"], ["adGroupOperation", "adGroup"], ["adGroupAdOperation", "adGroupAd"]] as const)
+        .flatMap(([op, key]) => names(key).map((resourceName) => ({ [op]: { update: { resourceName, status: "ENABLED" }, updateMask: "status" } })))
+      if (ops.length < 3) return { ok: false, reason: "Google returned no ad for this campaign, so it was not switched on" }
+      const res = await adsPost(cred, `${customer}/googleAds:mutate`, { mutateOperations: ops })
+      const out: any = await res.json().catch(() => null)
+      if (!res.ok) return { ok: false, reason: out?.error?.message ?? `switching on failed (${res.status})` }
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
+  // Stop spend: the campaign is set PAUSED and read back; only the readback says it is paused.
+  async pauseCampaign(args: ProviderStatusQuery): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const cred = args.cred
+    if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token) return { ok: false, reason: "google credential not connected" }
+    if (!/^\d+$/.test(args.campaignExternalId)) return { ok: false, reason: "not a Google campaign id" }
+    const customer = `/customers/${String(cred.accountId).replace(/-/g, "")}`
+    try {
+      const res = await adsPost(cred, `${customer}/googleAds:mutate`, { mutateOperations: [{ campaignOperation: { update: { resourceName: `${customer.slice(1)}/campaigns/${args.campaignExternalId}`, status: "PAUSED" }, updateMask: "status" } }] })
+      const out: any = await res.json().catch(() => null)
+      if (!res.ok) return { ok: false, reason: out?.error?.message ?? `pause failed (${res.status})` }
+      const read = await adsPost(cred, `${customer}/googleAds:searchStream`, { query: `SELECT campaign.status FROM campaign WHERE campaign.id = ${args.campaignExternalId}` })
+      const json: any = await read.json().catch(() => null)
+      const state = (Array.isArray(json) ? json : [json]).flatMap((b) => b?.results ?? [])[0]?.campaign?.status
+      return read.ok && state === "PAUSED" ? { ok: true } : { ok: false, reason: `Google still reports the campaign ${state ?? "unreadable"}` }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
 }
