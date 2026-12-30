@@ -1,0 +1,48 @@
+tar: This does not look like a tar archive
+tar: Exiting with failure status due to previous errors
+206M	/tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad/basex
+wave160-f5-guard — tree: /tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad/basex (BASE)
+
+[x] after launch: paused when it goes wrong, resumed only on a press, every proposal expires (SIMULATED)
+  ✗ journey: launched and live — {"id":"c1","brokerage_id":"brk1","platform":"google","objective":"leads","campaign_name":"12 Harbor Lane","daily_budget":25,"status":"live","start_date":null,"end_
+  ✗ [x] ran — "TypeError: M.watchLiveAdCampaigns is not a function\n    at <anonymous> (/tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad/wave159/successor/a
+
+wave160-f5: 0 passed, 2 failed
+test:ui-wiring-census
+test:exceptions-first
+test:autonomous-budgeting
+test:cron-auth-fail-closed
+test:swallowed-refusal-census
+test:command-center
+test:tenant-scope
+test:autonomy-gate
+test:check-vocabulary
+test:command-center-scope
+test:stripe-writethrough
+test:strip-comments
+test:ads-tv-connections
+test:ads-manager
+test:ad-payload
+test:manager-ownership
+test:cron-dispatch
+test:cron-status-vocabulary
+test:stripe-webhook-events
+test:writerless-gate
+test:writerless-arrivals
+test:proof-ownership
+test:cron-cost
+test:autonomy-report
+test:writerless-reads
+test:parent-child-graph
+test:orphan-exports
+test:stripe-account-scope
+test:action-ledger
+test:feature-certification
+test:manager-ownership-matrix
+test:cron-decision-door
+test:ledger-receipts-late
+test:ledger-receipts-visible
+test:wave156-canaries
+test:command-center-surface
+test:wave160-kw
+test:wave159-xg
