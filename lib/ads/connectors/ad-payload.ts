@@ -326,3 +326,20 @@ export function assembleAd(input: AdBuildInput): { validation: ValidationResult;
   if (input.platform === "google") return { validation, google: buildGoogleAdStructure(input) }
   return { validation, meta: buildMetaAdStructure(input) }
 }
+
+/**
+ * PURE. THE SWITCH-ON MONEY CHECK (wave 160 F5): the daily budget on the campaign row NOW against what the assembled structure
+ * SENT to the platform, plus a total budget or end date the row has and the platform was never told. [] = they match.
+ */
+export function spendControlDifferences(
+  platform: string, row: { daily_budget?: number | null; lifetime_budget?: number | null; end_date?: string | null }, sent: unknown,
+): string[] {
+  const s = (sent ?? {}) as { budget?: { amount_micros?: number }; adSet?: { daily_budget?: number; lifetime_budget?: number; end_time?: string }; campaign?: { end_date_time?: string } }
+  const out: string[] = []
+  const sentDaily = platform === "google" ? Number(s.budget?.amount_micros ?? 0) / 1_000_000 : Number(s.adSet?.daily_budget ?? 0) / 100
+  const daily = Number(row.daily_budget ?? 0)
+  if (Math.round(daily * 100) !== Math.round(sentDaily * 100)) out.push(`the card says $${daily}/day and the platform was sent $${sentDaily}/day`)
+  if (Number(row.lifetime_budget ?? 0) > 0 && !s.adSet?.lifetime_budget) out.push("the card has a total budget the platform was not sent")
+  if (row.end_date && !(platform === "google" ? s.campaign?.end_date_time : s.adSet?.end_time)) out.push("the card has an end date the platform was not sent")
+  return out
+}
