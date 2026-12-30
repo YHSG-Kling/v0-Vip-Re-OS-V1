@@ -84,7 +84,7 @@ import {
   previewAudienceReach,
 } from "@/lib/ads/facebook-audience-sync"
 import type { AudienceResolutionPreview } from "@/lib/kernel/ads"
-import { updateAdCampaignAction } from "./ads-campaign-actions"
+import { updateAdCampaignAction, chooseAdPayerAction, remindAdSpendApproverAction } from "./ads-campaign-actions"
 import type { AudienceType, SourceRule } from "@/lib/ads/facebook-audience-sync-types"
 import { templateAudienceUse, type AudienceTemplate } from "@/lib/ads/fb-audience-templates"
 import {
@@ -359,6 +359,25 @@ function AdAccountConnectCard({ connections }: { connections: Array<{ platform: 
         })}
       </CardContent>
     </Card>
+  )
+}
+
+/** Who pays, and a reminder to the approver. The server refuses what this seat may not do and says why. */
+function AdPayerControl({ campaignId, status }: { campaignId: string; status: string }) {
+  const router = useRouter()
+  const run = async (work: Promise<{ success: boolean; error?: string }>, done: string) => {
+    const r = await work
+    if (!r.success) return void toast.error(r.error || "Operation failed")
+    toast.success(done)
+    router.refresh()
+  }
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(chooseAdPayerAction(campaignId, true), "Paid from your own ad account")}>Pay with my own ad account</Button>
+      <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(chooseAdPayerAction(campaignId, true, "team"), "Paid from the team's ad account")}>Put on the team&apos;s account</Button>
+      <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(chooseAdPayerAction(campaignId, false), "Paid by the brokerage")}>Use the default account</Button>
+      {status === "approved" && <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(remindAdSpendApproverAction(campaignId), "Reminder sent")}>Remind the approver</Button>}
+    </div>
   )
 }
 
@@ -1161,6 +1180,9 @@ export function AdsDashboardClient({
                                     Approve
                                   </Button>
                                 </>
+                              )}
+                              {["draft", "pending_review", "approved"].includes(campaign.status) && ["facebook", "instagram", "google"].includes(campaign.platform) && (
+                                <AdPayerControl campaignId={campaign.id} status={campaign.status} />
                               )}
                               {campaign.status === "approved" && (
                                 <Button

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { settleAdLaunchRequests } from "@/lib/ads/ad-manager"
 import { verifyCronAuth } from "@/lib/cron-auth"
 import { decideCronRun } from "@/lib/kernel/cron-logging"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -45,6 +46,8 @@ export async function GET(request: Request) {
       const res = await proposeAdOptimizations(bid, svc, now)
       scanned += res.scanned; proposed += res.proposed; staleSkipped += res.staleSkipped
       // Publish approved+validated 'launching' campaigns to the platform (real create).
+      // Waiting spend requests follow the payer and expire (lib/ads/ad-manager.ts settleAdLaunchRequests).
+      await settleAdLaunchRequests(svc, bid)
       const pub = await publishLaunchingCampaigns(bid, svc)
       published += pub.published
     }
