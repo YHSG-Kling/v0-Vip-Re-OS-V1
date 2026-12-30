@@ -1,0 +1,209 @@
+{
+  "tree": "after",
+  "app": "http://127.0.0.1:3111",
+  "label": "running app · fixture backend (not the live database)",
+  "scale": 1,
+  "generated": "2026-12-30T10:21:38.968Z",
+  "personas": {
+    "owner": "Broker owner",
+    "officeBroker": "Office broker (Harbor office)",
+    "teamLead": "Team lead (Coastline Collective)",
+    "agent": "Agent (Jordan Reyes)",
+    "agentCedar": "Agent (Cedar Hills office)",
+    "tc": "Transaction coordinator",
+    "compliance": "Compliance officer",
+    "platform": "Platform support staff",
+    "seller": "Seller (portal)",
+    "buyer": "Buyer (portal)",
+    "emptyOwner": "Broker owner, EMPTY tenant",
+    "platformAdmin": "Platform administrator (superadmin)",
+    "vendor": "Vendor — photographer (portal)",
+    "lender": "Lender (vendor seat, category lender)",
+    "titleAgent": "Title agent (vendor seat, category title)",
+    "emptyAgent": "Agent, EMPTY tenant"
+  },
+  "shots": [
+    {
+      "page": "public-under-contract",
+      "title": "Public listing — under contract, no showings",
+      "tree": "after",
+      "persona": null,
+      "variant": "data",
+      "width": 360,
+      "file": "public-under-contract@360.png",
+      "status": 200,
+      "finalUrl": "/listings/0000f101-0000-4000-8000-000000000001",
+      "redirected": false,
+      "ms": 39904,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 1,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 17,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": false,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "120 Marsh Hawk Lane",
+        "About This Property",
+        "Under contract — contingencies being cleared"
+      ],
+      "bodyTextSample": "{\"@context\":\"https://schema.org\",\"@type\":\"RealEstateListing\",\"name\":\"120 Marsh Hawk Lane\",\"description\":\"Light-filled coastal home a short walk from the marina, with an updated kitchen, a screened lanai and a fenced yard.\",\"url\":\"http://127.0.0.1:3111/listings/0000f101-0000-4000-8000-000000000001\",\"about\":{\"@type\":\"SingleFamilyResidence\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"120 Marsh Hawk Lane\",\"addressLocality\":\"Port Wren\",\"addressRegion\":\"FL\",\"addressCountry\":\"US\"},\"numberOfBedrooms\":3,\"numberOfBathroomsTotal\":3},\"offers\":{\"@type\":\"Offer\",\"price\":389000,\"priceCurrency\":\"USD\"}}",
+      "labelPx": 84,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [],
+      "occluded": [],
+      "ellipsisTexts": [
+        {
+          "sel": "span.truncate",
+          "text": "Larkhaven Realty Group"
+        }
+      ],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 59,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 0,
+        "occluded": 0,
+        "ellipsisTexts": 1,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 3710,
+        "capturedPx": 3710,
+        "truncatedAtPx": null
+      }
+    },
+    {
+      "page": "public-under-contract",
+      "title": "Public listing — under contract, no showings",
+      "tree": "after",
+      "persona": null,
+      "variant": "data",
+      "width": 768,
+      "file": "public-under-contract@768.png",
+      "status": 200,
+      "finalUrl": "/listings/0000f101-0000-4000-8000-000000000001",
+      "redirected": false,
+      "ms": 5382,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 17,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": false,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "120 Marsh Hawk Lane",
+        "About This Property",
+        "Under contract — contingencies being cleared"
+      ],
+      "bodyTextSample": "{\"@context\":\"https://schema.org\",\"@type\":\"RealEstateListing\",\"name\":\"120 Marsh Hawk Lane\",\"description\":\"Light-filled coastal home a short walk from the marina, with an updated kitchen, a screened lanai and a fenced yard.\",\"url\":\"http://127.0.0.1:3111/listings/0000f101-0000-4000-8000-000000000001\",\"about\":{\"@type\":\"SingleFamilyResidence\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"120 Marsh Hawk Lane\",\"addressLocality\":\"Port Wren\",\"addressRegion\":\"FL\",\"addressCountry\":\"US\"},\"numberOfBedrooms\":3,\"numberOfBathroomsTotal\":3},\"offers\":{\"@type\":\"Offer\",\"price\":389000,\"priceCurrency\":\"USD\"}}",
+      "labelPx": 48,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 59,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 0,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 2317,
+        "capturedPx": 2317,
+        "truncatedAtPx": null
+      }
+    },
+    {
+      "page": "public-under-contract",
+      "title": "Public listing — under contract, no showings",
+      "tree": "after",
+      "persona": null,
+      "variant": "data",
+      "width": 1280,
+      "file": "public-under-contract@1280.png",
+      "status": 200,
+      "finalUrl": "/listings/0000f101-0000-4000-8000-000000000001",
+      "redirected": false,
+      "ms": 5403,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 17,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": false,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "120 Marsh Hawk Lane",
+        "About This Property",
+        "Under contract — contingencies being cleared"
+      ],
+      "bodyTextSample": "{\"@context\":\"https://schema.org\",\"@type\":\"RealEstateListing\",\"name\":\"120 Marsh Hawk Lane\",\"description\":\"Light-filled coastal home a short walk from the marina, with an updated kitchen, a screened lanai and a fenced yard.\",\"url\":\"http://127.0.0.1:3111/listings/0000f101-0000-4000-8000-000000000001\",\"about\":{\"@type\":\"SingleFamilyResidence\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"120 Marsh Hawk Lane\",\"addressLocality\":\"Port Wren\",\"addressRegion\":\"FL\",\"addressCountry\":\"US\"},\"numberOfBedrooms\":3,\"numberOfBathroomsTotal\":3},\"offers\":{\"@type\":\"Offer\",\"price\":389000,\"priceCurrency\":\"USD\"}}",
+      "labelPx": 30,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 59,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 0,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 1727,
+        "capturedPx": 1727,
+        "truncatedAtPx": null
+      }
+    }
+  ]
+}
