@@ -124,12 +124,16 @@ export async function POST(req: NextRequest) {
 
   try {
     // 2. Campaign + brand.
-    const { data: campaign } = await svc.from("newsletter_campaigns")
-      .select("id, brokerage_id, agent_id, subject_line, campaign_name")
+    const { data: campaign, error: campaignError } = await svc.from("newsletter_campaigns")
+      .select("id, brokerage_id, agent_id, subject_line, campaign_name, content")
       .eq("id", body.newsletter_campaign_id)
       .maybeSingle()
-    const camp = campaign as { id: string; brokerage_id: string; agent_id: string | null; subject_line: string | null; campaign_name: string | null } | null
+    const camp = campaign as { id: string; brokerage_id: string; agent_id: string | null; subject_line: string | null; campaign_name: string | null; content: unknown } | null
+    if (campaignError) throw new Error(`newsletter_campaign could not be read, so no video is rendered: ${campaignError.message}`)
     if (!camp) throw new Error("newsletter_campaign not found")
+    // The figures on screen are the ones the email prints (one stored market record); an unreadable record stops the render.
+    const { videoMarketFigures } = await import("@/lib/kernel/newsletter/assemble")
+    const marketFigures = videoMarketFigures(camp.content)
 
     // THE ONE BRAND CASCADE (lane 76D, §1/§6) — was a private brokerages read
     // that typed `brand_accent_color` without selecting it (accent always the
@@ -279,6 +283,7 @@ no pitch, no guarantees.
 Banned: protected-class refs (race, religion, family status, etc.);
 phrases like "perfect for families"; rate / valuation / appreciation
 guarantees; exclamation marks.
+${marketFigures ? `The only market figures you may say, exactly as measured: ${marketFigures.figures.map((f) => `${f.label} ${f.value} (${f.window})`).join("; ")}. Say no other numbers.` : "State no market figures or numbers."}
 ${narrationLengthDirective(narrationCap)}
 Return ONLY the spoken text.`) + fix
       // ── VERIFY, DON'T TRUST — AND NOW SOMETHING READS THE VERDICT (§1) ────
@@ -389,6 +394,7 @@ Return ONLY the spoken text.`) + fix
     const inputProps = {
       subject:        camp.subject_line ?? camp.campaign_name ?? "This week's digest",
       marketBeat,
+      ...(marketFigures ? { figures: marketFigures } : {}),
       sectionTitles:  sectionTitles.length > 0 ? sectionTitles : ["Market Update", "New Listings", "Local News"],
       brand: {
         primaryColor:  reelBrand.primaryColor,
