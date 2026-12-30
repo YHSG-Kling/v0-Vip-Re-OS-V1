@@ -45,8 +45,9 @@ export async function evaluateContentCompliance(input: ComplianceContentInput): 
         .catch((e: unknown) => ({
           violations: [{ rule_category: "regulatory", rule_name: "state_fair_housing_check_unavailable", severity: "high", description: `State fair-housing rules could not be checked: ${(e as Error)?.message ?? String(e)}`, offending_excerpt: "", suggested_fix: "Run the check again; do not use this content until it has run." } as RuleViolation],
           advisories: [] as string[],
+          unverified: [] as string[],
         }))
-    : Promise.resolve({ violations: [] as RuleViolation[], advisories: [] as string[] })
+    : Promise.resolve({ violations: [] as RuleViolation[], advisories: [] as string[], unverified: [] as string[] })
 
   // Run all rule evaluations in parallel
   const [regulatoryViolations, brokerageViolations, brandViolations, aiSafetyViolations, stateResult] = await Promise.all([
@@ -81,7 +82,8 @@ export async function evaluateContentCompliance(input: ComplianceContentInput): 
   // Determine required actions
   const required_actions = determineRequiredActions(violations, input)
   // Advisories never change the status; they are stated beside it.
-  if (stateResult.advisories.length) required_actions.push("state_rules_not_verified")
+  if (stateResult.unverified.length) required_actions.push("state_rules_not_verified")
+  if (stateResult.advisories.length > stateResult.unverified.length) required_actions.push("review_state_class_mention")
 
   // Build summary
   const summary = buildSummary(violations)
