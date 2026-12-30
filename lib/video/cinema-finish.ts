@@ -840,3 +840,14 @@ export function deckPortraitFit(a: { width: number; height: number; isCard: bool
 // already named it), beside DEFAULT_MUSIC_FADE_IN/OUT_SECONDS. Same body, same name. The music pass
 // (lib/remotion/render-coordinator.ts) was its only server caller, and importing it from here compiled
 // this whole Remotion-side layer — and the Ken Burns planner behind its blur windows — into the app.
+
+/** The brand kit's font (global_settings.font_family) is the HEADLINE face; body text stays Inter. A family the OS does
+ *  not host falls back to Inter and says so — a render never depends on what the host happens to have installed. PURE. */
+export function resolveBrandFonts(family?: string | null): { body: string; display: string; note: string | null } {
+  const inter = `"OS Inter", system-ui, sans-serif`
+  const own = String(family ?? "").trim().toLowerCase()
+  if (!own || own === "inter") return { body: inter, display: inter, note: null }
+  if (own === "newsreader") return { body: inter, display: `"OS Newsreader", Georgia, serif`, note: null }
+  return { body: inter, display: inter, note: `brand font "${family}" is not one the OS hosts; Inter is used` }
+}
+
