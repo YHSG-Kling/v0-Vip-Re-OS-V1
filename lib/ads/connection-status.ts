@@ -131,7 +131,8 @@ function pickAdAccountRow(rows: readonly AdAccountRow[], owner: AdOwner, planTie
   const of = (type: string, id: string | null) => rows.find((r) => r.owner_type === type && (r.owner_id ?? r.agent_user_id) === id) ?? null
   const house = rows.find((r) => !r.owner_type || r.owner_type === "brokerage") ?? null
   if (planTier === "solo_agent") return (owner.agentUserId ? of("agent", owner.agentUserId) : null) ?? house ?? rows.find((r) => r.owner_type === "agent") ?? null
-  if (owner.payFromOwn) return of("agent", owner.agentUserId)
+  // HELD FOR THE OWNER (RULINGS.md, cost pass-through): inside a brokerage tenant an agent payer is treated as brokerage-paid.
+  if (owner.payFromOwn && planTier === "team") return of("agent", owner.agentUserId)
   if (owner.payFromTeam) return of("team", owner.teamId)
   if (planTier === "team") return (owner.teamId ? of("team", owner.teamId) : null) ?? house ?? rows.find((r) => r.owner_type === "team") ?? null
   return house
