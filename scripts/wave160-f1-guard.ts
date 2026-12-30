@@ -155,7 +155,8 @@ async function main() {
     reset(person()); const r = await route(await load(kernel))
     return r.success === true && tables.contacts[0].sms_opt_out === true && tables.contacts[0].opt_out_source === "inbound_sms"
   })
-  const kernelRefused = async (mod: any) => { reset(person()); refuse = (t, op, p) => t === "contacts" && op === "update" && "dnc_status" in p; return (await route(mod)).success === false }
+  // FIXTURE MOVED (wave 160 lane LV-COMMS): a plain STOP is texts and calls, so the write refused here is the texts flag.
+  const kernelRefused = async (mod: any) => { reset(person()); refuse = (t, op, p) => t === "contacts" && op === "update" && "sms_opt_out" in p; return (await route(mod)).success === false }
   await check("adverse: a refused kernel STOP returns success:false", async () => kernelRefused(await load(kernel)))
   await control("the kernel ignores the refusal", kernel, "if (stop.error) {", "if (false) {", kernelRefused)
 

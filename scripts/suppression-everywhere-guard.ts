@@ -139,14 +139,20 @@ async function section3() {
     ],
   })
   G.__150U.svc = svc
-  const stop = U.detectOptOutIntent("STOP")
-  const lw = await W.processOptOutFromVerifiedInbound({ entityType: "lead", entityId: LEAD, channel: stop.channel, source: "inbound_sms", rawMessage: "STOP" }, { client: svc as never, emit: (async () => {}) as never })
+  // RULE MOVED (integrator ruling under §6, 2026-12-30; owner may override): a texted STOP is texts and calls; email, mail and the
+  // journeys are stopped by words that name everything. Plain STOP is its own case; the all-channel cases use "do not contact me".
+  const plain = seed({ contacts: [{ id: CON, brokerage_id: A, email: "sam@example.test", phone: "(813) 555-0147", opt_out_channels: [] }], sequence_enrollments: [{ id: "se-p", brokerage_id: A, contact_id: CON, status: "active" }] })
+  const pw = await W.processOptOutFromVerifiedInbound({ entityType: "contact", entityId: CON, channel: U.detectOptOutIntent("STOP").channel, source: "inbound_sms", rawMessage: "STOP" }, { client: plain as never, emit: (async () => {}) as never })
+  const pc = rows(plain, "contacts")[0]
+  check("a plain STOP blocks texts and calls only — no email, mail or do-not-contact, and the journey stays active", pw.success && pc.sms_opt_out === true && pc.phone_opt_out === true && !pc.email_opt_out && !pc.direct_mail_opt_out && !pc.dnc_status && rows(plain, "sequence_enrollments")[0].status === "active", JSON.stringify({ pw, s: rows(plain, "sequence_enrollments")[0].status }))
+  const stop = U.detectOptOutIntent("do not contact me")
+  const lw = await W.processOptOutFromVerifiedInbound({ entityType: "lead", entityId: LEAD, channel: stop.channel, source: "inbound_sms", rawMessage: "do not contact me" }, { client: svc as never, emit: (async () => {}) as never })
   const lead = rows(svc, "leads")[0]
-  check("an OPEN LEAD's STOP is written to the LEAD's flags (sms + phone + email + mail) through the one writer", lw.success && lead.sms_opt_out === true && lead.phone_opt_out === true && lead.email_opt_out === true, JSON.stringify({ lw, lead: { s: lead.sms_opt_out, p: lead.phone_opt_out } }))
+  check("an OPEN LEAD's stop-everything is written to the LEAD's flags (sms + phone + email + mail) through the one writer", lw.success && lead.sms_opt_out === true && lead.phone_opt_out === true && lead.email_opt_out === true, JSON.stringify({ lw, lead: { s: lead.sms_opt_out, p: lead.phone_opt_out } }))
   check("…and on the number-keyed list, so a later send to the number in ANOTHER spelling refuses at T0+1",
     (await S.checkSuppression({ brokerageId: A, contactId: null, phone: "813-555-0188", channel: "sms" }, { client: svc })).suppressed)
   check("…and the lead's own journey is ended ('unsubscribed')", rows(svc, "sequence_enrollments").find((e) => e.id === "se-4")?.status === "unsubscribed")
-  const cw = await W.processOptOutFromVerifiedInbound({ entityType: "contact", entityId: CON, channel: stop.channel, source: "inbound_sms", rawMessage: "STOP" }, { client: svc as never, emit: (async () => {}) as never })
+  const cw = await W.processOptOutFromVerifiedInbound({ entityType: "contact", entityId: CON, channel: stop.channel, source: "inbound_sms", rawMessage: "do not contact me" }, { client: svc as never, emit: (async () => {}) as never })
   const st = Object.fromEntries(rows(svc, "sequence_enrollments").map((e) => [e.id, e.status]))
   check("a GLOBAL opt-out ends the contact's ACTIVE and PAUSED enrollments as 'unsubscribed' and leaves a completed one alone", cw.success && cw.enrollmentsEnded === 2 && st["se-1"] === "unsubscribed" && st["se-2"] === "unsubscribed" && st["se-3"] === "completed", JSON.stringify({ ended: cw.enrollmentsEnded, st }))
   const one = seed({ contacts: [{ id: CON, brokerage_id: A, email: "sam@example.test", phone: "(813) 555-0147", opt_out_channels: [] }], sequence_enrollments: [{ id: "se-9", brokerage_id: A, contact_id: CON, status: "active" }] })
@@ -154,8 +160,9 @@ async function section3() {
   check("POSITIVE CONTROL: a SINGLE-CHANNEL opt-out leaves the journey running (its other channels are lawful; the send gate refuses email)",
     ew.success && !ew.globalDNC && rows(one, "sequence_enrollments")[0].status === "active", JSON.stringify({ ew, s: rows(one, "sequence_enrollments")[0].status }))
   const route = src("app/api/sms/inbound-optout/route.ts")
+  // WORDING MOVED (wave 160 lane LV-COMMS): the pin is the number's tenants (stopTenantsFor), not one owner's id.
   check("the SMS STOP route matches OPEN leads by phone_digits (tenant-pinned when the owning number resolves) and writes them through processOptOutFromVerifiedInbound",
-    /from\('leads'\)\.select\('id, brokerage_id'\)\.in\('phone_digits', digitForms\)\.is\('contact_id', null\)/.test(route) && /openLeadsQuery = openLeadsQuery\.eq\('brokerage_id', owner\.brokerageId\)/.test(route) && /entityType: 'lead'/.test(route))
+    /from\('leads'\)\.select\('id, brokerage_id'\)\.in\('phone_digits', digitForms\)\.is\('contact_id', null\)/.test(route) && /openLeadsQuery = openLeadsQuery\.in\('brokerage_id', tenants\)/.test(route) && /entityType: 'lead'/.test(route))
   check("…and a refused lead / number-owner read answers 503 (the carrier retries), never a STOP acknowledged and dropped",
     /openLeadsError[\s\S]{0,160}status: 503/.test(route) && /numberOwnerError[\s\S]{0,200}status: 503/.test(route))
 }
