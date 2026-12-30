@@ -184,6 +184,8 @@ interface TransactionDetailClientProps {
     deadline_date: string
     status: string
     notes: string | null
+    /** Why its 5pm is in the zone it is (no county on file / state unknown). */
+    time_zone_basis?: string | null
   }>
   participants: Array<{
     id: string
@@ -2389,7 +2391,7 @@ export function TransactionDetailClient({
                         <span>{d.deadline_type.replace(/_/g, " ")}</span>
                       </div>
                       <span className="text-muted-foreground">
-                        {new Date(d.deadline_date).toLocaleDateString()}
+                        {new Date(d.deadline_date).toLocaleDateString()}{d.time_zone_basis ? ` (${d.time_zone_basis})` : ""}
                       </span>
                     </div>
                   ))}
@@ -3109,7 +3111,7 @@ export function TransactionDetailClient({
                       <span className="text-sm">{d.deadline_type.replace(/_/g, " ")}</span>
                       <div className="flex items-center gap-2">
                         <Badge variant={d.status === "completed" ? "default" : "secondary"}>
-                          {new Date(d.deadline_date).toLocaleDateString()}
+                          {new Date(d.deadline_date).toLocaleDateString()}{d.time_zone_basis ? ` (${d.time_zone_basis})` : ""}
                         </Badge>
                         {d.status !== "completed" && (
                           <Button
