@@ -741,16 +741,6 @@ export async function answerConsentedIntake(
   return `consented intake answered on the record (${consentLine}) — ${decision}`
 }
 
-/** Has this agent already a post whose brief starts with `brief`? post_brief is jsonb (m1607), where ILIKE is refused, so the
- *  prefix is compared here over every one of the agent's posts. null = the read was refused. */
-async function postBriefStartsWith(client: any, brokerageId: string, agentId: string, brief: string): Promise<boolean | null> {
-  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
-  const read = await readRosterPages<{ post_brief: unknown }>((from, to) =>
-    client.from("social_posts").select("id, post_brief").eq("brokerage_id", brokerageId).eq("agent_id", agentId).order("id").range(from, to))
-  if (!read.ok) { console.error(`[manager-signals] post history for "${brief}" refused: ${read.error}`); return null }
-  return read.rows.some((r) => typeof r.post_brief === "string" && r.post_brief.startsWith(brief))
-}
-
 export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
   // WAVE 147 (lane 147Z — lane 147A Outside-lane 2): Data Steward → AI ISA — the consented intake is ACTED on (it was feed-only).
   "ai_isa:contact_consented_intake": (signal, ctx) => answerConsentedIntake(signal, ctx),
@@ -4442,4 +4432,14 @@ export async function proposeCorridorExplainerToStatedMovers(
 SIGNAL_HANDLERS["campaign_orchestrator:corridor_radar_brief"] = async (signal, ctx) => {
   const r = await proposeCorridorExplainerToStatedMovers(ctx.supabase as never, { brokerageId: ctx.brokerageId, payload: signal.payload })
   return r.proposed > 0 ? r.summary : null
+}
+
+/** Has this agent already a post whose brief starts with `brief`? post_brief is jsonb (m1607), where ILIKE is refused, so the
+ *  prefix is compared here over every one of the agent's posts. null = the read was refused. */
+async function postBriefStartsWith(client: any, brokerageId: string, agentId: string, brief: string): Promise<boolean | null> {
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  const read = await readRosterPages<{ post_brief: unknown }>((from, to) =>
+    client.from("social_posts").select("id, post_brief").eq("brokerage_id", brokerageId).eq("agent_id", agentId).order("id").range(from, to))
+  if (!read.ok) { console.error(`[manager-signals] post history for "${brief}" refused: ${read.error}`); return null }
+  return read.rows.some((r) => typeof r.post_brief === "string" && r.post_brief.startsWith(brief))
 }
