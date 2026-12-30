@@ -54,6 +54,7 @@ function from(table: string) {
 }
 G.__MAIL = { from, rpc: async () => ({ data: null, error: null }), auth: { getUser: async () => ({ data: { user: null }, error: null }) } }
 G.__SIM = { checks: 0, pieces: 0, verdict: null as Row | null, optOut: false }
+G.__METER = [] as number[]
 
 const real = (rel: string) => pathToFileURL(join(ROOT, rel)).href
 const data = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
@@ -68,7 +69,7 @@ const STUBS: Record<string, string> = {
   "@/lib/providers/content-safety": "export const contentSafetyBackstop = async () => ({ blocked: false })",
   "@/lib/billing/billing-access": "export const mayUseAndAfford = async () => ({ allowed: true }); export const mayUseFeature = async () => ({ allowed: true }); export const BILLING_NOTICE_SOURCES = new Set()",
   "@/lib/vendor-governance/usage-logger": "export const logVendorUsage = async () => {}",
-  "@/lib/vendor-governance/meter-vendor": "export const meterVendorSpend = async () => {}",
+  "@/lib/vendor-governance/meter-vendor": "export const meterVendorSpend = async (m) => { globalThis.__METER.push(m.cost) }",
   "@/lib/outcomes/reconciliation-ledger": "export const recordOutcomeClaim = async () => {}",
   "@/lib/direct-mail/render-letter": "export const renderLetterHtml = async () => ({ success: false, error: 'not rendered in this proof' })",
   "@/lib/direct-mail/render-postcard": "export const renderPostcardBothSides4x6 = async () => ({ success: false }); export const renderPostcardBothSides6x9 = async () => ({ success: false })",
@@ -221,17 +222,92 @@ async function main() {
 
   console.log("\nL. a held single send is re-tried, not lost (chosen: the recovery pass re-enters it)")
   const { recoverOutcomeUnknownSends } = await load("lib/outcomes/reconciliation-ledger.ts")
-  const single = () => quiet(() => dispatch.dispatchDirectMail({ brokerageId: "b1", contactId: "c1", recipientName: "Sim Person", mailingAddress: "1 River St", city: "Paducah", state: "KY", zip: "42001", templateId: "tmpl_note", pieceType: "letter", systemSource: "thank_you_note" })) as Promise<Row>
+  const single = () => quiet(() => dispatch.dispatchDirectMail({ brokerageId: "b1", contactId: "c1", recipientName: "Sim Person", mailingAddress: "1 River St", city: "Paducah", state: "KY", zip: "42001", templateId: "tmpl_note", pieceType: "letter", systemSource: "pre_listing_kit", metadata: { retry_precondition: { kind: "pre_listing_kit", bookingId: "ev1", contactId: "c1" } } })) as Promise<Row>
+  const booked = () => { tables.calendar_events = [{ id: "ev1", brokerage_id: "b1", status: "scheduled", metadata: {} }] }
   const pass = (minutes: number) => quiet(() => recoverOutcomeUnknownSends("b1", G.__MAIL, { now: new Date(Date.now() + minutes * 60_000) })) as Promise<Row>
-  await check("its status reads Waiting on address check with the next try time", async () => { seed(null); const r = await single(); return (r.deferred === true && /^Waiting on address check — .*around \d\d:\d\d UTC\.$/.test(r.error)) || r })
+  await check("its status reads Waiting on address check with the next try time", async () => { seed(null); booked(); const r = await single(); return (r.deferred === true && /^Waiting on address check — .*around \d\d:\d\d UTC\.$/.test(r.error)) || r })
   await check("not re-sent before it is due", async () => { G.__SIM.verdict = DELIVERABLE; const r = await pass(5); return (r.retried === 0 && G.__SIM.pieces === 0) || [r, counts()] })
   await check("due: re-sent with its own key, checked and mailed once", async () => { const r = await pass(31); await pass(120); return (r.retried === 1 && counts() === "2 checks, 1 pieces") || [r, counts()] })
   await check("still no verdict after the bound: handed to a person, not retried again", async () => {
-    seed(null); await single()
+    seed(null); booked(); await single()
     for (let i = 1; i <= 8; i++) await pass(i * 600)
     const asked = G.__SIM.checks
     await pass(6000)
-    return (asked > 1 && asked <= 5 && G.__SIM.checks === asked && G.__SIM.pieces === 0 && (tables.self_heal_events ?? []).some((e) => /Waiting on address check/.test(e.detail?.why ?? ""))) || [counts(), tables.self_heal_events]
+    return (asked > 1 && asked <= 5 && G.__SIM.checks === asked && G.__SIM.pieces === 0 && (tables.self_heal_events ?? []).some((e) => /Waiting on address check/.test(e.detail?.reason ?? ""))) || [counts(), tables.self_heal_events]
+  })
+
+  const heldReason = () => (tables.self_heal_events ?? []).filter((e) => e.domain === "data_flow" && e.outcome === "escalated" && String(e.subject).startsWith("mail_held:")).map((e) => e.detail.reason)
+  const changedMeanwhile = async (change: () => void, send: () => Promise<unknown>) => {
+    seed(null); booked(); await send(); change()
+    G.__SIM = { checks: 0, pieces: 0, verdict: DELIVERABLE, optOut: false }
+    await pass(31); await pass(600)
+    return heldReason()
+  }
+  await check("appointment cancelled between defer and retry: 0 mailed, 0 paid checks, one card saying why", async () => {
+    const why = await changedMeanwhile(() => { tables.calendar_events[0].status = "cancelled" }, single)
+    return (counts() === "0 checks, 0 pieces" && why.length === 1 && /appointment cancelled/.test(why[0])) || [counts(), why]
+  })
+  await check("CONTROL the same pass with the appointment standing mails once", async () => { await changedMeanwhile(() => {}, single); return counts() === "1 checks, 1 pieces" || counts() })
+  const bundleSend = async () => {
+    const { orchestratePresetSend } = await load("lib/direct-mail/orchestrate-preset-send.ts")
+    tables.campaign_bundles = [{ id: "bun1", brokerage_id: "b1", is_active: true }]
+    tables.direct_mail_presets = [{ id: "p1", brokerage_id: "b1", is_active: true, piece_type: "letter", name: "Sim", locked_letter_body: "Hello." }]
+    return quiet(() => orchestratePresetSend({ brokerageId: "b1", presetId: "p1", contactId: "c1", recipientName: "Sim Person", mailingAddress: "1 River St", city: "Paducah", state: "KY", zip: "42001", systemSource: "bundle:Sim", retryPrecondition: { kind: "campaign_bundle", bundleId: "bun1", presetId: "p1" } }))
+  }
+  await check("bundle turned off between defer and retry: 0 mailed, 0 paid checks, one card saying why", async () => {
+    const why = await changedMeanwhile(() => { tables.campaign_bundles[0].is_active = false }, bundleSend)
+    return (counts() === "0 checks, 0 pieces" && why.length === 1 && /bundle was turned off/.test(why[0])) || [counts(), why]
+  })
+  await check("CONTROL with the bundle still on it mails once", async () => { await changedMeanwhile(() => {}, bundleSend); return counts() === "1 checks, 1 pieces" || counts() })
+  await check("a send that persisted no precondition is never replayed: held for a person", async () => {
+    const why = await changedMeanwhile(() => {}, () => quiet(() => dispatch.dispatchDirectMail({ brokerageId: "b1", contactId: "c1", recipientName: "Sim Person", mailingAddress: "1 River St", city: "Paducah", state: "KY", zip: "42001", templateId: "tmpl_note", pieceType: "letter", systemSource: "thank_you_note" })) as Promise<Row>)
+    return (counts() === "0 checks, 0 pieces" && why.length === 1 && /not re-sent automatically/.test(why[0])) || [counts(), why]
+  })
+  await check("the bundle click and the pre-listing chain persist their preconditions", () => /clickedBundleId: args\.bundleId/.test(readFileSync(join(ROOT, "lib/direct-mail/orchestrate-bundle-send.ts"), "utf8")) && /retryPrecondition:  \{ kind: "pre_listing_kit"/.test(readFileSync(join(ROOT, "lib/workflow-orchestrator/chains/listing-appt-prep.ts"), "utf8")))
+
+  console.log("\nN. ten weekly runs past the bound")
+  const week = () => {
+    const back = (v: string) => new Date(Date.parse(v) - 7 * 86_400_000).toISOString()
+    for (const rows of Object.values(tables)) for (const r of rows) for (const k of ["created_at", "updated_at", "approved_at"]) if (r[k]) r[k] = back(r[k])
+  }
+  const tenWeeks = async (run: typeof runDirectMailCampaignDrain) => {
+    seed(null)
+    for (let i = 0; i < 10; i++) { await quiet(() => run(G.__MAIL, { brokerageId: "b1" })); week() }
+    return `${G.__SIM.checks} checks, ${(tables.self_heal_events ?? []).filter((e) => e.outcome === "escalated").length} escalations`
+  }
+  await check("exactly 5 paid checks and exactly one escalation", async () => { const r = await tenWeeks(runDirectMailCampaignDrain); return r === "5 checks, 1 escalations" || r })
+  await check("CONTROL the old 30-day window, re-stated, asks a 6th time", async () => {
+    const src = readFileSync(join(ROOT, "lib/direct-mail/campaign-drain.ts"), "utf8")
+    const bad = src.replace('.gte("created_at", row.approved_at ?? "1970-01-01T00:00:00Z")', () => '.gte("created_at", new Date(Date.now() - 30 * 86_400_000).toISOString())')
+    if (bad === src) throw new Error("mutation anchor not found")
+    const path = join(ROOT, "lib/direct-mail/__tzc_drain_mutant.ts")
+    writeFileSync(path, bad)
+    try { const r = await tenWeeks((await import(pathToFileURL(path).href)).runDirectMailCampaignDrain); return Number(r.split(" ")[0]) > 5 || r } finally { unlinkSync(path) }
+  })
+
+  console.log("\nO. the exhausted card has a real action")
+  const exhausted = async () => { seed(null); for (let i = 0; i < 6; i++) await drain() }
+  await check("a drain-held exhausted card offers Retry address check, not Send", async () => {
+    await exhausted(); const html = await card()
+    return (html.includes("no more automatic tries") && html.includes("Retry address check") && !html.includes("press Send to retry")) || html.replace(/<[^>]+>/g, " ").slice(0, 300)
+  })
+  await check("CONTROL a card still waiting on its weekly run has no such button", async () => { seed(null); await drain(); return !(await card()).includes("Retry address check") })
+  await check("pressing it re-arms through the drain and mails once", async () => {
+    await exhausted(); G.__SIM.verdict = DELIVERABLE
+    const r = await quiet(() => actions.retryHeldMailCampaign({ campaignId: "m1", brokerageId: "b1" })) as Row
+    return (r.success === true && cmp().status === "mailed" && G.__SIM.pieces === 1 && !(await card()).includes("Waiting on address check")) || [r, counts(), cmp().status]
+  })
+  await check("an unapproved campaign cannot be retried", async () => {
+    await exhausted(); cmp().approval_status = "pending"; G.__SIM.verdict = DELIVERABLE
+    const r = await quiet(() => actions.retryHeldMailCampaign({ campaignId: "m1", brokerageId: "b1" })) as Row
+    return (r.success === false && G.__SIM.pieces === 0) || [r, counts()]
+  })
+
+  console.log("\nP. every billed request is metered")
+  await check("a transient failure meters its request", async () => { G.__METER.length = 0; seed(null); await drain(); return (G.__SIM.checks === 1 && G.__METER.join() === "0.01") || [counts(), G.__METER] })
+  await check("CONTROL a verdict meters once too, and no request meters nothing", async () => {
+    G.__METER.length = 0; seed(DELIVERABLE); await drain(); await next()
+    return G.__METER.join() === "0.01" || G.__METER
   })
 
   console.log("\nM. the agent's message after the automatic re-send (the real approval path)")

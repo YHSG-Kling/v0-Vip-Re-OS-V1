@@ -38,7 +38,7 @@ import {
 import { toast } from "sonner"
 import { formatDistanceToNow } from "date-fns"
 import type { Campaign } from "../mail-dashboard"
-import { deleteMailCampaign, sendCampaign, updateMailCampaign } from "@/app/actions/direct-mail"
+import { deleteMailCampaign, retryHeldMailCampaign, sendCampaign, updateMailCampaign } from "@/app/actions/direct-mail"
 import { submitToPrintFulfillment, validateMailingList } from "@/app/actions/ai-direct-mail"
 
 import { createClient } from "@/lib/supabase/client"
@@ -89,6 +89,20 @@ export function CampaignsTab({
       if (user) setAgentId(user.id)
     })
   }, [])
+
+  async function handleRetryAddressCheck(campaign: Campaign) {
+    setSendingId(campaign.id)
+    try {
+      const result = await retryHeldMailCampaign({ campaignId: campaign.id, brokerageId: campaign.brokerage_id })
+      if (result.success) toast.success("Mailed")
+      else toast.error(result.error ?? "Not mailed")
+      onRefresh()
+    } catch {
+      toast.error("Retry failed")
+    } finally {
+      setSendingId(null)
+    }
+  }
 
   async function handleSendCampaign(campaign: Campaign) {
     setSendingId(campaign.id)
@@ -369,7 +383,14 @@ export function CampaignsTab({
                 {campaign.target_audience}
               </CardDescription>
               {campaign.address_wait && (
-                <p className="text-sm text-amber-700">{addressWaitLine(campaign.address_wait)}</p>
+                <div className="text-sm text-amber-700">
+                  <p>{addressWaitLine(campaign.address_wait, campaign.status)}</p>
+                  {!campaign.address_wait.next_retry_at && campaign.status === "planning" && campaign.approval_status === "approved" && (
+                    <Button size="sm" variant="outline" disabled={sendingId === campaign.id} onClick={(e) => { e.stopPropagation(); void handleRetryAddressCheck(campaign) }}>
+                      Retry address check
+                    </Button>
+                  )}
+                </div>
               )}
             </CardHeader>
             <CardContent>

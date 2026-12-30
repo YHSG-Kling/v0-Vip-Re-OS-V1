@@ -57,17 +57,20 @@ const MAX_ADDRESS_CHECK_WAITS = DEFERRED_MAIL_MAX_ATTEMPTS
 
 export async function runDirectMailCampaignDrain(
   svc: Svc,
-  input: { brokerageId: string; limit?: number },
+  /** `campaignId`: one row, for a person's "retry address check". */
+  input: { brokerageId: string; limit?: number; campaignId?: string },
 ): Promise<CampaignDrainResult> {
   const out: CampaignDrainResult = { scanned: 0, sent: 0, failed: 0, skippedAudience: 0, skippedNoAddress: 0, waitingOnAddressCheck: 0 }
 
-  const { data: rows } = await svc
+  let q = svc
     .from("direct_mail_campaigns")
     .select("id, brokerage_id, agent_id, contact_id, lead_id, campaign_name, copy_text, piece_type, preset_id, target_audience, qr_code_id, approved_at")
     .eq("brokerage_id", input.brokerageId)
     .eq("approval_status", "approved")
     .eq("status", "planning")
     .is("lob_order_id", null)
+  if (input.campaignId) q = q.eq("id", input.campaignId)
+  const { data: rows } = await q
     .order("created_at", { ascending: true })
     .limit(input.limit ?? 20)
 
@@ -80,14 +83,15 @@ export async function runDirectMailCampaignDrain(
       continue
     }
 
-    // A piece that has waited on its address check the bounded number of times rests (still approved, already escalated)
-    // until it is approved again or the window passes. An unreadable count holds nothing back.
-    const monthAgo = new Date(Date.now() - 30 * 86_400_000).toISOString()
-    const { data: waits, error: waitsErr } = await svc.from("self_heal_events").select("id")
+    // Waits are counted since the approval (or the last "retry" a person pressed), never over a sliding window: after the
+    // bound the piece rests, escalated once, until a person acts. A count that cannot be read holds the piece (fail closed).
+    const { data: events, error: waitsErr } = await svc.from("self_heal_events").select("outcome")
       .eq("brokerage_id", input.brokerageId).eq("subject", `mail_address_check:${row.id}`)
-      .gte("created_at", row.approved_at && row.approved_at > monthAgo ? row.approved_at : monthAgo)
+      .gte("created_at", row.approved_at ?? "1970-01-01T00:00:00Z").order("created_at", { ascending: true })
     if (waitsErr) console.error(`[campaign-drain] address-check wait count unread for ${row.id}: ${waitsErr.message}`)
-    if ((waits ?? []).length >= MAX_ADDRESS_CHECK_WAITS) {
+    const outcomes = ((events ?? []) as Array<{ outcome: string }>).map((e) => e.outcome)
+    const waits = outcomes.slice(outcomes.lastIndexOf("resolved") + 1).length
+    if (waitsErr || waits >= MAX_ADDRESS_CHECK_WAITS) {
       out.waitingOnAddressCheck++
       continue
     }
@@ -302,8 +306,9 @@ export async function runDirectMailCampaignDrain(
         await recordSelfHeal(svc, {
           brokerageId: input.brokerageId, domain: "data_flow",
           subject: `mail_address_check:${row.id}`,
-          action: "none", outcome: "escalated",
-          detail: { flow: "egress_rejected", connector: "lob", campaignId: row.id, next_retry_at: (waits ?? []).length + 1 < MAX_ADDRESS_CHECK_WAITS ? nextDrainRunAt(new Date()).toISOString() : null, attempt: (waits ?? []).length + 1, of: MAX_ADDRESS_CHECK_WAITS, reason: `Waiting on address check — ${result.error ?? "no verdict yet"}` },
+          // ONE escalation: the try that uses up the bound. The earlier ones are history, shown on the campaign card.
+          action: "none", outcome: waits + 1 < MAX_ADDRESS_CHECK_WAITS ? "failed" : "escalated",
+          detail: { flow: "egress_rejected", connector: "lob", campaignId: row.id, next_retry_at: waits + 1 < MAX_ADDRESS_CHECK_WAITS ? nextDrainRunAt(new Date()).toISOString() : null, attempt: waits + 1, of: MAX_ADDRESS_CHECK_WAITS, reason: `Waiting on address check — ${result.error ?? "no verdict yet"}` },
         })
         out.waitingOnAddressCheck++
         continue
