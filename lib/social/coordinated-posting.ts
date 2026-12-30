@@ -353,7 +353,7 @@ async function defaultComplianceGate(i: GatedPiece) {
   return runComplianceGate(piece)
 }
 // ── OI-W160-13: a picture or carousel carries the sender's team logo, else the brokerage's (the ONE brand resolver) ──
-export interface MediaFact { url: string; video: boolean; hasLogoOverlay: boolean }
+interface MediaFact { url: string; video: boolean; hasLogoOverlay: boolean }
 /**
  * What each file IS comes from THE ONE resolver (lib/social/media-kind.ts resolveMediaInfo); the listing record also says
  * whether a picture already carries a logo. A record that cannot be read refuses (nothing is guessed).
@@ -1196,7 +1196,7 @@ export async function holdScheduledPost(svc: any, post: { id: string; brokerage_
       if (nErr) return { parked: true, error: nErr.message }
     }
     return { parked: true, ...(sup.error ? { error: sup.error.message } : {}) }
-  }, { settle: (r: { error?: string }) => ({ status: r.error ? "failed" : "executed", outcome: r.error ? "notice_failed" : "parked", error: r.error ?? null }), replay: () => ({ parked: true }) }, { client: svc })
+  }, { settle: (r: { error?: string }) => ({ status: r.error ? "failed" : "executed", outcome: r.error ? "notice_failed" : "parked", error: r.error ?? null }), replay: (claim) => (claim.kind === "refused" ? { parked: true, error: `the hold was not ledgered and nobody was told (${claim.error})` } : { parked: true }) }, { client: svc })
 }
 /** Content due longer ago than this is never put back on its old approval. */
 const HELD_REQUEUE_STALE_HOURS = 24
@@ -1235,7 +1235,7 @@ export async function requeueHeldPosts(svc: any, brokerageId: string, seat: { us
       out.reapprove = r.data?.length ?? 0
     }
     return out
-  }, { settle: (r) => ({ status: r.error ? "failed" : "executed", outcome: r.error ? "requeue_refused" : "released", error: r.error ?? null }), replay: () => ({ requeued: 0 }) }, { client: svc })
+  }, { settle: (r) => ({ status: r.error ? "failed" : "executed", outcome: r.error ? "requeue_refused" : "released", error: r.error ?? null }), replay: (claim) => (claim.kind === "refused" ? { requeued: 0, error: `the held posts were not released: the ledger refused (${claim.error})` } : { requeued: 0 }) }, { client: svc })
 }
 
 // ─── WHOSE ACCOUNT MAY A POST LEAVE ON ──────────────────────────────────────────────────────────────────────────────────
