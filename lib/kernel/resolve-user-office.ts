@@ -143,14 +143,10 @@ const OWNER_OF_RECORD_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN
 // managing-broker fact naming them.
 const OFFICE_PIN_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead"))
 
-/** PURE: the owner the tenant-creation record names (brokerages.billing_metadata.provisioning.owner_user_id), or null. */
-export function ownerOfRecordFrom(billingMetadata: unknown): string | null {
-  if (!billingMetadata || typeof billingMetadata !== "object") return null
-  const prov = (billingMetadata as { provisioning?: unknown }).provisioning
-  if (!prov || typeof prov !== "object") return null
-  const id = (prov as { owner_user_id?: unknown }).owner_user_id
-  return typeof id === "string" && id.trim() ? id.trim() : null
-}
+// TOMBSTONE (wave 160 integration): ownerOfRecordFrom (pure) moved to lib/auth/role-grants.ts, re-exported here. memberRankRefusal there
+// imported this module, which put the service-role client into 20 client graphs (test:wave156-l §D).
+import { ownerOfRecordFrom } from "@/lib/auth/role-grants"
+export { ownerOfRecordFrom }
 
 /** PURE: may this seat stand as the tenant's owner of record? (the type alone never suffices — the record must name them). */
 export function isOwnerOfRecord(f: { userId: string; userType: string | null; ownerOfRecordUserId: string | null }): boolean {

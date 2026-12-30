@@ -35,7 +35,7 @@
 // functions lazily import the service client / Stripe (the
 // stripe-subscription-ops precedent).
 
-import { currentUsagePeriod } from "@/lib/usage/period"
+import { currentUsagePeriod, readAITokenLedger, readAITokensUsed, sumAITokens, type AITokenLedgerRow } from "@/lib/usage/period"
 import { isStripeConfigured } from "@/lib/billing/stripe-subscription-ops"
 import {
   chooseOverageChannel,
@@ -217,33 +217,10 @@ export async function getAIOverageStatus(
 }
 
 // ── THE ONE AI-TOKEN DERIVATION (wave 160, F7) ───────────────────────────────
-
-export interface AITokenLedgerRow { tokens_used: number | null; cost_cents: number | null; agent_id: string | null; team_id: string | null }
-
-/** One tenant's ledger rows for [startIso, endIso), every page or nothing. Read by the overage/invoice above and by the
- *  meter rollup (lib/finance/usage-metering.ts). */
-export async function readAITokenLedger(svc: any, brokerageId: string, startIso: string, endIso: string) {
-  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
-  const { contextKey } = await import("@/lib/ai/cost-tracking")
-  // context_json is TEXT live, and text has no ->> operator: the column is read whole and parsed here.
-  const read = await readRosterPages<AITokenLedgerRow & { context_json?: unknown }>((from, to) =>
-    svc.from("ai_tool_usage").select("tokens_used, cost_cents, agent_id, team_id, context_json")
-      .eq("brokerage_id", brokerageId).gte("created_at", startIso).lt("created_at", endIso).order("id").range(from, to))
-  if (!read.ok) return read
-  // ONE EVENT, ONCE (F7): rows sharing a request_id are one AI call recorded twice. A row with no request_id has no identity
-  // to match on and counts as written.
-  const seen = new Set<string>()
-  return { ...read, rows: read.rows.filter((r) => { const id = contextKey(r.context_json, "request_id"); return !id || (!seen.has(id) && !!seen.add(id)) }) }
-}
-
-/** THE used-token number: invoice, meter, usage screen, fair-use cap and platform report all read this. */
-export async function readAITokensUsed(svc: any, brokerageId: string, at: Date = new Date()): Promise<{ ok: true; used: number } | { ok: false; error: string }> {
-  const { periodStartIso, periodEndIso } = currentUsagePeriod(at)
-  const ledger = await readAITokenLedger(svc, brokerageId, periodStartIso, periodEndIso)
-  return ledger.ok ? { ok: true, used: sumAITokens(ledger.rows) } : { ok: false, error: ledger.error }
-}
-
-export const sumAITokens = (rows: ReadonlyArray<{ tokens_used: number | null }>): number => rows.reduce((n, r) => n + (Number(r.tokens_used) || 0), 0)
+// TOMBSTONE (wave 160 integration): readAITokenLedger / readAITokensUsed / sumAITokens live in the leaf lib/usage/period.ts and
+// are re-exported here. fair-use and check-cap (in proxy.ts's graph) imported this file, which pulled the action ledger and with
+// it the kernel into the proxy (1,043 modules against a ceiling of 40 — test:proxy-graph-budget).
+export { readAITokenLedger, readAITokensUsed, sumAITokens, type AITokenLedgerRow }
 
 // ── PERIOD-CLOSE BILLING WRITETHROUGH ────────────────────────────────────────
 
