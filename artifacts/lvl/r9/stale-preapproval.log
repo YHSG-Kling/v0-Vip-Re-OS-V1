@@ -1,0 +1,26 @@
+
+> vip-smart-real-estate-os@0.0.0 test:stale-preapproval
+> tsx scripts/stale-preapproval-reengage-simulator.ts
+
+══════════════════════════════════════════════════
+ Stale pre-approval re-engage simulator
+══════════════════════════════════════════════════
+
+[Layer 1 · verdict + quiet gate]
+  ✓ expired + quiet → eligible, expired, recommend call
+  ✓ agent brief flags can't-make-a-competitive-offer
+  ✓ expiring soon + quiet → eligible, expiring, no rush call
+  ✓ contacted < 14d ago → not eligible (don't over-touch)
+  ✓ never contacted → quiet → eligible
+  ✓ cash buyer → not eligible (no pre-approval)
+  ✓ in active deal → not eligible (pit-stop owns it)
+  ✓ healthy runway → not eligible
+  ✓ no expiry on file → not eligible
+
+[Layer 2 · live: an expired-pre-approval quiet buyer is re-engaged + routed, idempotently]
+  ⏭  Skipped — SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set (pure layer ran).
+
+──────────────────────────────────────────────────
+ RESULT: 9 passed, 0 failed
+ ✅ Stale pre-approval re-engage verified — expired+quiet caught, cash/in-deal/active skipped, gated + ISA call.
+ STALE_PREAPPROVAL_PASS
