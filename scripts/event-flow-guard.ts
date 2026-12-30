@@ -184,6 +184,20 @@ const baseSet = new Set(baseline)
 const newGaps = unhandled.filter((e) => !baseSet.has(e))
 const closed = baseline.filter((b) => !unhandled.includes(b)) // now-handled, audit-only, or no longer emitted
 
+// `--json` (read by the unwired census, scripts/orphan-export-census.ts): both directions, assertion-free. A handled event is
+// "never emitted" only when its string is written nowhere else in app/ or lib/ and no other file names its EVENT_TYPES key.
+if (process.argv.includes("--json")) {
+  const elsewhere = all.filter((f) => f !== "lib/orchestrator/internal.ts" && f !== "lib/events/types.ts" && !f.startsWith("lib/workflow-orchestrator/chains/"))
+    .map((f) => stripComments(readFileSync(join(root, f), "utf8"))).join("\n")
+  const unemitted = [...handled].filter((e) => {
+    if (elsewhere.includes(`"${e}"`) || elsewhere.includes(`'${e}'`)) return false
+    const key = new RegExp(`\\b([A-Z0-9_]+)\\s*:\\s*["']${e.replace(/\./g, "\\.")}["']`).exec(types)?.[1]
+    return !(key && new RegExp(`EVENT_TYPES\\.${key}\\b`).test(elsewhere))
+  }).sort()
+  process.stdout.write(JSON.stringify({ unhandled, unemitted }))
+  process.exit(0)
+}
+
 console.log("\n[event-flow guard — every DISPATCHED event must be handled (or baselined)]")
 console.log(`  emitted (dispatched): ${dispatched.size} across ${dispatchedSites} helper sites + ${undecidedSites} undecided site(s) · handled: ${handled.size} · unhandled (debt): ${unhandled.length}`)
 console.log(`  audit rows (inserted straight into lifecycle_events/events, dispatched to nobody by construction — the timeline's trail, never a missing handler): ${auditOnly.size} type(s) across ${auditSites} site(s)`)
