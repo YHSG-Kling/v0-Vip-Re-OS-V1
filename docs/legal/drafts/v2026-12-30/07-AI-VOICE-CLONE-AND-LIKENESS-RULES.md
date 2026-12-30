@@ -67,12 +67,11 @@ A call or voice message that uses an AI-generated, cloned or prerecorded voice i
 
 Such a call may be made only to a person who gave prior express consent, and a marketing call only to a person who gave prior express written consent. Every such call or message:
 
-- states at the start the name under which the brokerage is registered to do business, and that the voice is AI-generated;
-- gives a callback number that reaches the brokerage during business hours and accepts do-not-call requests. It is never the number of the dialing system.
+- begins with the name under which the brokerage is registered to do business, and offers right after it an automated way to opt out;
+- says that the voice is AI-generated;
+- gives a callback number that reaches the brokerage during business hours and accepts do-not-call requests. It is never the number of the system that dialed the call.
 
-A marketing call also offers an automated way to opt out during the call. A marketing voice message also gives a toll-free number that reaches that automated opt-out.
-
-The Calling and Texting Consent Terms apply.
+A voice message left in a voicemail box uses fixed wording and, where the law requires it, gives a toll-free number that connects to the automated opt-out. Part A7 of the Calling and Texting Consent Terms sets these rules out in full and applies.
 
 ### 6. Voice clones and video likenesses
 
@@ -116,7 +115,7 @@ We may suspend an AI feature, or a likeness, that is used in breach of these rul
 | PL-07-04 | §6 four separate likeness permissions and withdrawal | `docs/legal/drafts/v2026-12-04/06-AI-AND-AUTOMATION-DISCLOSURE.md` (Part B) | `compliance_officer` | Partial |
 | PL-07-05 | §2 nothing model-authored reaches a licensed appraiser; the Service blocks it | `docs/legal/drafts/v2026-12-04/14-ESTIMATE-AVM-AND-CLOSING-COST-DISCLAIMERS.md` (rule); block per clearance memo string B-34 | `compliance_officer` | Not verified |
 | PL-07-06 | §4 AI disclosure at the start of every AI call and chat | `lib/communication/call-disclosures.ts::withAiCallDisclosures` and `lib/communication/call-disclosures.ts::ensureAiDisclosure` | `compliance_officer` | Partial — calls disclose; the brokerage name, the callback number and the chat label are clearance memo strings B-10 to B-12 |
-| PL-07-07 | §5 ringless voice messages: identity, callback, toll-free opt-out | `lib/voice/render-voice-drop.ts::renderVoiceDrop` and `lib/voicedrop/orchestrate-voicedrop-send.ts` | `compliance_officer` | Held — campaign drops wait for the shared toll-free line (OI-W160-7) |
+| PL-07-07 | §5 voice messages: identity, callback, fixed wording, toll-free opt-out where required | `lib/voice/render-voice-drop.ts::renderVoiceDrop`, `lib/voicedrop/orchestrate-voicedrop-send.ts`; the campaign-drop hold of lane LP1 on the integration branch (`lib/communication/call-disclosures.ts` CAMPAIGN_DROP_HOLD_IN_FORCE) | `compliance_officer` | Partial — joins at integration: LP1's hold keeps every ringless drop and every marketing voicemail back until the shared toll-free line is in service (OI-W160-7); the widening to non-marketing messages left under an exemption is clearance memo string B-11. No hold is in this worktree |
 | PL-07-08 | §6 destruction within 30 days after the purpose ends, and within 3 years of the last interaction | none — clearance memo string B-31 | `compliance_officer` | Missing |
 | PL-07-09 | §7 "Digitally altered" label on or beside the image, with the original linked | `remotion/components/EndCard.tsx` (end card) and the listing photo pipeline | `compliance_officer` | Missing — clearance memo strings B-41 and B-42 |
 
@@ -127,7 +126,7 @@ We may suspend an AI feature, or a likeness, that is used in breach of these rul
 - 47 C.F.R. § 64.1200, read on eCFR 2026-12-30:
   - (b)(1) identity at the start, with the registered name;
   - (b)(2) a callback number that takes do-not-call requests in business hours, and is not the dialer's number;
-  - (b)(3) an automated opt-out in marketing calls, and a toll-free number reaching it in marketing voice messages.
+  - (b)(3) an automated opt-out within two seconds of the identification, in marketing calls and in calls made under a residential-line exemption, and a toll-free number reaching it when such a message is left in a voicemail box (re-read on law.cornell.edu 2026-12-30).
 - McLaughlin Chiropractic Associates v. McKesson Corp., 606 U.S. 146 (2025): district courts are not bound by the FCC's interpretations. Read as a reason to meet the statute's text and the rules together.
 - Utah Code § 13-77-103 and § 13-77-104 (read 2026-12-30): disclose generative AI when asked, disclose "high-risk" interactions in regulated occupations prominently at the start, and a safe harbor for clear disclosure at the outset and throughout. Citation corrected from "§ 13-75", which was not found.
 - Cal. Bus. & Prof. Code §§ 17940–17943 (bot disclosure). Colorado SB 24-205; its delayed effective date was not re-read 2026-12-30 (unverified).
