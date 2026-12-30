@@ -869,7 +869,20 @@ async function main() {
   const stuck = await settle<any>(() => SL.addToSuppressionList({ phone: "+15551230000", email: "p@example.test", reason: "explicit_opt_out" }))
   check("ADVERSE a refused widening fails loud and the email row is still written", stuck.value?.added === false && /could not be widened/.test(stuck.value.reason) && listed().some((r) => r.email === "p@example.test"), { stuck, rows: listed() })
   const M8 = readdirSync(migDir).filter((f) => f.startsWith("m1608")).map((f) => readFileSync(join(migDir, f), "utf8")).join("")
-  check("FAILING CASE m1608 lets only sms_stop widen (the trigger itself is proven in Postgres)", /OLD\.reason = 'sms_stop' AND NEW\.reason IN \('explicit_opt_out','litigator','tcpa_violation'\)/.test(M8) && /NEW\.phone_digits IS DISTINCT FROM OLD\.phone_digits/.test(M8))
+  check("FAILING CASE m1608 lets only the channel-scoped reasons widen (the trigger itself is proven in Postgres)", /OLD\.reason IN \('sms_stop','federal_dnc','spam_complaint'\) AND NEW\.reason IN \('explicit_opt_out','litigator','tcpa_violation'\)/.test(M8) && /NEW\.phone_digits IS DISTINCT FROM OLD\.phone_digits/.test(M8))
+  const widenFrom = async (from: string, to: string) => {
+    G.__LV.mem = mem7({ platform_suppression_list: [{ id: "x", phone_digits: "5551230000", reason: from }] }, { uuidIds: true, unique: { platform_suppression_list: [["phone_digits"], ["email"]] } })
+    const r = await settle<any>(() => SL.addToSuppressionList({ phone: "+15551230000", reason: to }))
+    return { r, reason: listed()[0].reason }
+  }
+  for (const from of ["sms_stop", "federal_dnc", "spam_complaint"]) {
+    const got = await widenFrom(from, "litigator")
+    check(`FAILING CASE ${from} widens`, got.r.value?.added === true && got.reason === "litigator", got)
+  }
+  for (const held of ["explicit_opt_out", "litigator", "tcpa_violation", "manual_admin"]) {
+    const got = await widenFrom(held, held === "explicit_opt_out" ? "litigator" : "explicit_opt_out")
+    check(`POSITIVE CONTROL terminal reason ${held} is refused a move and still counts as listed`, got.r.value?.added === true && got.reason === held, got)
+  }
   process.env.TWILIO_PHONE_NUMBER = prevNum
 
   section("r8.2 · one logo, never two; a video is known by its record")

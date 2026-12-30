@@ -30,11 +30,13 @@ type SuppressionReason =
 
 /** Reasons that bind calls and texts only (check-suppression.ts platformReasonBinds); every other reason binds every channel. */
 const TELEPHONE_ONLY: ReadonlySet<string> = new Set(["sms_stop", "federal_dnc"])
+/** Channel-scoped reasons, the only ones m1608 lets move (to a WIDER one). The WIDER three are terminal; manual_admin stays. */
+const WIDENABLE: ReadonlySet<string> = new Set(["sms_stop", "federal_dnc", "spam_complaint"])
 const WIDER: ReadonlySet<string> = new Set(["explicit_opt_out", "litigator", "tcpa_violation"])
 
 /**
  * The person is already listed and now asks for MORE: an all-channel reason must not be lost to the unique key behind a
- * narrower row. Widen it (the m1608 trigger allows only sms_stop to widen), count exactly one row, read it back.
+ * narrower row. Widen it (the m1608 trigger allows only the channel-scoped reasons to widen), count exactly one row, read it back.
  * null = the entry now binds every channel; otherwise why it does not.
  */
 async function widenEntry(supabase: any, column: "phone_digits" | "email", value: string, reason: SuppressionReason): Promise<string | null> {
@@ -42,7 +44,7 @@ async function widenEntry(supabase: any, column: "phone_digits" | "email", value
   if (error) return `the existing entry could not be read: ${error.message}`
   const found = (data ?? []) as Array<{ id: string; reason: string }>
   if (found.length === 0) return "the existing entry was not found"
-  if (found.some((r) => !TELEPHONE_ONLY.has(r.reason))) return null
+  if (found.some((r) => !WIDENABLE.has(r.reason))) return null
   const target = WIDER.has(reason) ? reason : "explicit_opt_out"
   for (const row of found) {
     const { data: changed, error: upErr } = await supabase.from("platform_suppression_list").update({ reason: target }).eq("id", row.id).eq("reason", row.reason).select("id")
@@ -169,7 +171,7 @@ export async function addToSuppressionList(params: {
     // A unique violation means already on the list — success, unless the entry is narrower than what is asked now. Anything
     // else is a DNC that did NOT take — never report it as suppressed.
     if (suppressErr && (suppressErr as { code?: string }).code === "23505") {
-      if (TELEPHONE_ONLY.has(params.reason)) continue
+      if (WIDENABLE.has(params.reason)) continue // a channel-scoped request never rewrites what is listed
       const why = row.phone_digits ? await widenEntry(supabase, "phone_digits", String(row.phone_digits), params.reason) : await widenEntry(supabase, "email", String(row.email), params.reason)
       if (why) failures.push(why)
     } else if (suppressErr) failures.push(suppressErr.message)
