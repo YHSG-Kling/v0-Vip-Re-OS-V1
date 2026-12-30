@@ -29,6 +29,8 @@ import { EndCard } from "./components/EndCard"
 import { CaptionLayer } from "./components/CaptionLayer"
 import { computeAssemblyTimeline, evenShotSlots, slideFadeRange } from "../lib/video/assembly-timeline"
 import { compositionBookends } from "../lib/video/duration-model"
+import { cinemaFrame } from "../lib/video/cinema-finish"
+import { AdPlacementChrome } from "./components/AdPlacementChrome"
 import type { CaptionCue } from "../lib/video/caption-plan"
 
 export interface NewsletterDigestVideoProps {
@@ -49,7 +51,20 @@ export interface NewsletterDigestVideoProps {
      *  wave-48 assembly audit; scripts/video-assembly-simulator.ts §branding
      *  asserts every MARKETING/CHART_REEL composition declares + renders it). */
     showEhoMark?:  boolean
+    agentName?:     string
+    agentPhone?:    string
+    agentPhotoUrl?: string
   }
+  /** Measured market figures with their source. Absent → the text beat. Nothing is computed or invented here. */
+  figures?: {
+    area: string
+    medianPrice?: number | null
+    priceLow?: number | null
+    priceHigh?: number | null
+    daysOnMarket?: number | null
+    activeListings?: number | null
+    sourceLine: string
+  } | null
   voiceoverUrl?:  string
   /** Tracked outro QR PNG data URL (lib/video/video-qr.ts). Optional +
    *  default-off — when absent the outro renders exactly as before. */
@@ -79,6 +94,127 @@ export interface NewsletterDigestVideoProps {
 const BOOKENDS = compositionBookends("NewsletterDigestVideo")
 const INTRO = BOOKENDS.introFrames
 const OUTRO = BOOKENDS.outroFrames
+const shortValue = (n: number) => n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(2)}M` : `$${Math.round(n / 1000)}K`
+const headline = (s: string) => s.replace(/^discover\s*:\s*/i, "")
+const countUp = (frame: number, to: number) => Math.round(interpolate(frame, [0, 15], [0, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }))
+
+/** A drawn street grid behind the type: texture only, it carries no data. */
+const MapLines: React.FC<{ color: string }> = ({ color }) => {
+  const { width, height } = useVideoConfig()
+  const step = Math.round(Math.min(width, height) / 7)
+  const n = Math.ceil((width + height) / step)
+  return (
+    <svg width={width} height={height} style={{ position: "absolute", opacity: 0.09 }}>
+      {Array.from({ length: n }, (_, i) => (
+        <g key={i} stroke={color} strokeWidth={i % 3 === 0 ? 5 : 2}>
+          <line x1={i * step} y1={0} x2={i * step - height * 0.35} y2={height} />
+          <line x1={0} y1={i * step} x2={width} y2={i * step + width * 0.12} />
+        </g>
+      ))}
+    </svg>
+  )
+}
+
+/** The measured range with the median marked on it. */
+const MedianRule: React.FC<{ low: number; high: number; median: number; accent: string; size: number }> = ({ low, high, median, accent, size }) => {
+  const frame = useCurrentFrame()
+  const at = Math.max(0, Math.min(1, (median - low) / Math.max(1, high - low)))
+  const x = interpolate(frame, [0, 15], [0, at * 100], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+  return (
+    <div style={{ width: "100%", marginTop: size }}>
+      <div style={{ position: "relative", height: 16, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.22)" }}>
+        <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${x}%`, borderRadius: 999, backgroundColor: accent }} />
+        <div style={{ position: "absolute", left: `${x}%`, top: -12, width: 40, height: 40, marginLeft: -20, borderRadius: 999, backgroundColor: "#fff" }} />
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: size, color: "#fff", marginTop: size * 0.7 }}>
+        <span>{shortValue(low)}</span><span>{shortValue(high)}</span>
+      </div>
+    </div>
+  )
+}
+
+/** One mark per day on the market, seven to a row. */
+const WeekScale: React.FC<{ days: number; accent: string; size: number }> = ({ days, accent, size }) => {
+  const frame = useCurrentFrame()
+  const shown = countUp(frame, days)
+  const cells = Math.ceil(days / 7) * 7
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: `repeat(7, ${size}px)`, gap: Math.round(size * 0.3), marginTop: size }}>
+      {Array.from({ length: cells }, (_, i) => (
+        <div key={i} style={{ height: size, borderRadius: 6, backgroundColor: i < shown ? accent : "rgba(255,255,255,0.18)" }} />
+      ))}
+    </div>
+  )
+}
+
+const Figure: React.FC<{ label: string; value: string; source: string; children?: React.ReactNode }> = ({ label, value, source, children }) => {
+  const { width, height } = useVideoConfig()
+  const { safe, type } = cinemaFrame(width, height)
+  return (
+    <AbsoluteFill style={{ justifyContent: "center", alignItems: "flex-start", paddingLeft: safe.left + 24, paddingRight: safe.right + 24, paddingBottom: height > width ? Math.round(height * 0.14) : 0, color: "#fff" }}>
+      <div style={{ fontSize: type.body, fontWeight: 700, letterSpacing: 5, textTransform: "uppercase" }}>{label}</div>
+      <div style={{ fontSize: type.display * 2.2, fontWeight: 800, lineHeight: 1.05, fontVariantNumeric: "tabular-nums" }}>{value}</div>
+      <div style={{ width: Math.min(width - safe.left - safe.right - 48, 1100) }}>{children}</div>
+      <div style={{ fontSize: Math.max(type.caption, Math.ceil(height * 0.017)), opacity: 0.8, marginTop: type.body }}>{source}</div>
+    </AbsoluteFill>
+  )
+}
+
+/** The figure beats share the market window evenly; each states one measure and draws it. */
+const FigureBeats: React.FC<NewsletterDigestVideoProps & { windowFrames: number }> = ({ figures, brand, windowFrames }) => {
+  const f = figures!
+  const { width, height } = useVideoConfig()
+  const { type } = cinemaFrame(width, height)
+  const beats = [
+    f.medianPrice ? "price" : null, f.daysOnMarket ? "days" : null, f.activeListings ? "active" : null,
+  ].filter(Boolean) as string[]
+  const slots = evenShotSlots(windowFrames, Math.max(1, beats.length))
+  return (
+    <>
+      {beats.map((b, i) => (
+        <Sequence key={b} from={slots[i].from} durationInFrames={slots[i].durationInFrames}>
+          <FigureBeat kind={b} figures={f} accent={brand.accentColor} size={type.body} />
+        </Sequence>
+      ))}
+    </>
+  )
+}
+
+const FigureBeat: React.FC<{ kind: string; figures: NonNullable<NewsletterDigestVideoProps["figures"]>; accent: string; size: number }> = ({ kind, figures: f, accent, size }) => {
+  const frame = useCurrentFrame()
+  if (kind === "price") {
+    return (
+      <Figure label={`${f.area} median price`} value={shortValue(countUp(frame, f.medianPrice!))} source={f.sourceLine}>
+        {f.priceLow && f.priceHigh ? <MedianRule low={f.priceLow} high={f.priceHigh} median={f.medianPrice!} accent={accent} size={size} /> : null}
+      </Figure>
+    )
+  }
+  if (kind === "days") {
+    return (
+      <Figure label="Median days on market" value={String(countUp(frame, f.daysOnMarket!))} source={f.sourceLine}>
+        <WeekScale days={f.daysOnMarket!} accent={accent} size={size} />
+      </Figure>
+    )
+  }
+  return <Figure label="Homes listed now" value={String(countUp(frame, f.activeListings!))} source={f.sourceLine} />
+}
+
+/** Who to call, under the content on upright frames. */
+const AgentCard: React.FC<{ brand: NewsletterDigestVideoProps["brand"]; hiddenFromFrame: number }> = ({ brand, hiddenFromFrame }) => {
+  const frame = useCurrentFrame()
+  const { width, height } = useVideoConfig()
+  if (height <= width || frame < INTRO || frame >= hiddenFromFrame || !brand.agentName) return null
+  const { safe, type } = cinemaFrame(width, height)
+  return (
+    <div style={{ position: "absolute", left: safe.left + 24, bottom: safe.bottom + Math.round(height * 0.11), display: "flex", alignItems: "center", gap: 20, color: "#fff" }}>
+      {brand.agentPhotoUrl && <SafeImg src={brand.agentPhotoUrl} style={{ width: 112, height: 112, borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%" }} />}
+      <div style={{ fontSize: type.caption }}>
+        <div style={{ fontWeight: 800, fontSize: type.body }}>{brand.agentName}</div>
+        <div>{brand.agentPhone || brand.brokerageName}</div>
+      </div>
+    </div>
+  )
+}
 
 export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (props) => {
   const { durationInFrames } = useVideoConfig()
@@ -87,7 +223,8 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
   const MARKET   = Math.round(BODY * 8 / 15)
   const SECTIONS = BODY - MARKET
   return (
-    <AbsoluteFill style={{ backgroundColor: props.brand.primaryColor }}>
+    <AbsoluteFill style={{ backgroundColor: props.brand.primaryColor, fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif" }}>
+      <MapLines color={props.brand.accentColor} />
       {props.voiceoverUrl && <Audio src={props.voiceoverUrl} />}
 
       <Sequence from={0} durationInFrames={INTRO}>
@@ -95,7 +232,7 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
       </Sequence>
 
       <Sequence from={INTRO} durationInFrames={MARKET}>
-        <MarketBeat {...props} />
+        {props.figures ? <FigureBeats {...props} windowFrames={MARKET} /> : <MarketBeat {...props} />}
       </Sequence>
 
       <Sequence from={INTRO + MARKET} durationInFrames={SECTIONS}>
@@ -106,6 +243,16 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
         <OutroCta {...props} />
       </Sequence>
 
+      <AgentCard brand={props.brand} hiddenFromFrame={INTRO + BODY} />
+      <AdPlacementChrome
+        instant
+        placement={(props as { placement?: string }).placement}
+        brokerageName={props.brand.brokerageName}
+        showEhoMark={props.brand.showEhoMark}
+        accentColor={props.brand.accentColor}
+        hiddenFromFrame={INTRO + BODY}
+      />
+
       {/* NO CAPTION OVER THE OUTRO CTA/QR TILE (wave 61, mirrors JustListedReel.tsx) —
           clip before the outro at INTRO + BODY. */}
       <CaptionLayer
@@ -113,25 +260,24 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
         script={props.captionScript}
         accentColor={props.brand.accentColor}
         hiddenFromFrame={INTRO + BODY}
+        cut
+        scale={0.72}
       />
     </AbsoluteFill>
   )
 }
 
-const IntroFrame: React.FC<NewsletterDigestVideoProps> = ({ subject, brand }) => {
-  const frame = useCurrentFrame()
-  const opacity = interpolate(frame, [0, 15, 45, 60], [0, 1, 1, 0.9], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+const IntroFrame: React.FC<NewsletterDigestVideoProps> = ({ subject, brand, figures }) => {
+  const { width, height } = useVideoConfig()
+  const { safe, type } = cinemaFrame(width, height)
+  // The first frame is the poster: it is complete, and leads with the measured figure when there is one.
   return (
-    <AbsoluteFill style={{ padding: 80, justifyContent: "center", opacity }}>
-      {brand.logoUrl && (
-        <SafeImg src={brand.logoUrl} style={{ width: 220, height: "auto", marginBottom: 48 }} />
-      )}
-      <p style={{ color: brand.accentColor, fontSize: 38, fontWeight: 600, marginBottom: 12 }}>
-        {brand.brokerageName}
-      </p>
-      <h1 style={{ color: "white", fontSize: 88, margin: 0, fontWeight: 800, lineHeight: 1.1 }}>
-        {subject}
-      </h1>
+    <AbsoluteFill style={{ paddingLeft: safe.left + 24, paddingRight: safe.right + 24, justifyContent: "center", color: "#fff" }}>
+      {brand.logoUrl && <SafeImg src={brand.logoUrl} style={{ width: 200, height: "auto", marginBottom: 32 }} />}
+      {figures?.medianPrice ? <div style={{ fontSize: type.display * 2.2, fontWeight: 800, lineHeight: 1 }}>{shortValue(figures.medianPrice)}</div> : null}
+      <div style={{ width: type.display * 1.2, height: 8, backgroundColor: brand.accentColor, margin: "24px 0" }} />
+      <h1 style={{ fontSize: type.display, margin: 0, fontWeight: 800, lineHeight: 1.08, textWrap: "balance" }}>{headline(subject)}</h1>
+      <p style={{ fontSize: type.body, fontWeight: 600, marginTop: 16 }}>{brand.brokerageName}</p>
     </AbsoluteFill>
   )
 }
@@ -141,11 +287,14 @@ const MarketBeat: React.FC<NewsletterDigestVideoProps> = ({ marketBeat, brand, b
   const enter = interpolate(frame, [0, 20], [60, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   const opacity = interpolate(frame, [0, 20], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   return (
-    <AbsoluteFill style={{ backgroundColor: "#fff", padding: 80, justifyContent: "center" }}>
+    <AbsoluteFill style={{ backgroundColor: brand.primaryColor, padding: 80, justifyContent: "center" }}>
+      <MapLines color={brand.accentColor} />
       <div style={{
         backgroundColor: brand.primaryColor,
         padding: 64,
         borderRadius: 24,
+        position: "relative",
+        border: `3px solid ${brand.accentColor}`,
         translate: `0 ${enter}px`,
         opacity,
       }}>
