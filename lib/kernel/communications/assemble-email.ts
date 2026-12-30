@@ -177,6 +177,10 @@ async function advertisementIdentification(
  */
 type LicenseState = { line: string | null; source: EmailFooterState['licenseSource']; office: string | null }
 
+/** OI-W160-13: the logo header of a tenant's marketing email (marked so a second assembly replaces it). */
+const EMAIL_LOGO_MARKER = '<div data-vip-email-logo="v1">'
+const EMAIL_LOGO_BLOCK = /<div data-vip-email-logo="v1">[\s\S]*?<\/div>\s*/g
+
 async function brokerageLicenseFor(p: { brokerageId: string; userId: string }): Promise<LicenseState> {
   try {
     const { resolveBrandContext } = await import('@/lib/branding/resolve-brand-context')
@@ -295,7 +299,7 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
 
   // ── An already-assembled body: cut its tail, assemble once (see header) ──
   const tailAt = params.bodyHtml.indexOf(EMAIL_TAIL_MARKER)
-  const bodyHtml = tailAt >= 0 ? params.bodyHtml.slice(0, tailAt).trimEnd() : params.bodyHtml
+  const bodyHtml = (tailAt >= 0 ? params.bodyHtml.slice(0, tailAt).trimEnd() : params.bodyHtml).replace(EMAIL_LOGO_BLOCK, '')
   const bodyText = tailAt >= 0 ? stripHtml(bodyHtml) : (params.bodyText ?? stripHtml(bodyHtml))
 
   // ── 159E2 (resume — OC-21): WHOSE email this is ──────────────────────────────────────────────────────────────────────────
@@ -435,6 +439,16 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
   // The label is dropped ONLY on a recorded consent row; a commercial message reaching here unlabelled otherwise is refused.
   if (params.commercial && !advertisement.labelled && !advertisement.consentEventId) missing.push('the advertisement label (no recorded consent excuses it)')
 
+  // OI-W160-13: a tenant's marketing email opens with the brokerage or team logo. None on file → named in `missing`, so the
+  // dispatcher holds the send. A body that already shows that logo (a newsletter layout) is not given a second one.
+  let logoHtml = ''
+  if (params.commercial && !platform) {
+    const { resolveBrandLogo } = await import('@/lib/branding/resolve-brand-context')
+    const logoUrl = await resolveBrandLogo({ brokerageId: params.brokerageId, agentUserId: params.userId || null })
+    if (!logoUrl) missing.push('your logo (add it under Settings, Branding)')
+    else if (!bodyHtml.includes(logoUrl)) logoHtml = `${EMAIL_LOGO_MARKER}<img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(senderName ?? '')}" style="max-height:56px;max-width:220px;margin-bottom:16px;" /></div>`
+  }
+
   // ── Load legal disclosures ────────────────────────────────────────────────
   // A BROKERAGE's real-estate disclosures — never on the platform's own mail (a software company's email is not a listing ad).
   const legalDisclosureHtml = platform ? '' : `
@@ -448,6 +462,7 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
   // body → signature → unsubscribe → legal (the tail wrapped so a second assembly replaces it, never doubles it)
   const tailHtml = [signatureHtml, unsubscribeHtml, legalDisclosureHtml].filter(Boolean).join('\n\n')
   const htmlParts = [
+    logoHtml,
     bodyHtml,
     `${EMAIL_TAIL_MARKER}\n${tailHtml}\n</div>`,
   ].filter(Boolean)
