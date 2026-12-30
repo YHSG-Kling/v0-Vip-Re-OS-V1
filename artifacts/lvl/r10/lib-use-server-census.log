@@ -1,0 +1,32 @@
+
+> vip-smart-real-estate-os@0.0.0 test:lib-use-server-census
+> tsx scripts/lib-use-server-census.ts
+
+
+═══ 1. POSITIVE CONTROLS — the finder still recognises the defect it was written for ═══
+  ✓ a directive with a service client and no session token IS reported
+  ✓ the SAME body with the directive only in a tombstone comment + `import "server-only"` is NOT reported
+  ✓ a directive that reads the session (createClient from @/lib/supabase/server + auth.getUser) is NOT reported
+  ✓ …and both spellings are named, so the specifier match and the identifier match each work
+  ✓ a session token that appears ONLY in a comment does not count as a gate (comments are stripped first)
+  ✓ a session token that appears ONLY inside a string literal does not count as a gate (blankStrings)
+  ✓ a directive under a leading doc block is still a directive (Next reads the first STATEMENT)
+  ✓ a "use server" string AFTER an import is not a directive (Next ignores it there)
+  ✓ getAgentContext — this repo's canonical session resolver — counts as a session touch
+
+═══ 2. LIVE CONTROLS — the classifier agrees with two files whose shape is settled ═══
+  ✓ lib/behavior-learning/preference-updater.ts (the server-only template) carries NO directive — its header mentions "use server" only in prose
+  ✓ lib/identity/get-agent-context.ts (the canonical resolver) carries the directive AND a session touch, so it is not a door
+
+═══ 3. THE CENSUS — lib/**/*.ts with a top-level "use server" and no session touch ═══
+
+  DENOMINATOR: 2362 lib/**/*.ts(x) files walked · 10 carry a top-level "use server" · 10 of those touch a session token · 0 touch none
+  (a file counts as "touching a session" on ANY of 18 spellings; per-export gating is not measured here — see the header's blind spots)
+  ✓ the directive finder sees SOMETHING in lib/ (zero would mean the finder is blind, not that the tree is clean)
+  ✓ ZERO lib/ files carry a top-level "use server" with no session touch beyond the 0 named by ruling (found 0 new)
+  ✓ every allowlisted file still exists (a deleted file must leave the list)
+  ✓ every allowlisted file is STILL an ungated door (a closed door must leave the list — the ratchet only tightens)
+
+══════════════════════════════════════════════════════════════════════
+LIB "use server" CENSUS — 15 passed, 0 failed
+No new ungated "use server" module in lib/; the allowlist is current.
