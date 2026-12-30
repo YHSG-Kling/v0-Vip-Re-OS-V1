@@ -19,7 +19,8 @@
  */
 
 import "server-only"
-import { callingLimitsFor, zonesForState, type CallingLimits } from "@/lib/compliance-rules/law-rule-registry"
+import { callingLimitsFor, zoneDecision, zonesForState, type CallingLimits } from "@/lib/compliance-rules/law-rule-registry"
+import { stateNameFromCode } from "@/lib/constants/us-states"
 
 // (TWO_PARTY_CONSENT_STATES deleted with getRecordingDisclosure — see the
 //  tombstone in the "Recording disclosure" section below. The platform announces
@@ -57,11 +58,38 @@ export const STATE_TO_IANA_TIMEZONE: Record<string, string> = {
 
 // The OTHER zones a split state spans (wave 160 LP1). A state does not say where in it a person is, so the calling window
 // must hold in every one of its zones — that is what keeps the federal 8am floor at the called party's location.
-/** PURE: the zone(s) a state spans (its primary first), refined by ZIP where the registry's zone data knows the county; none
- *  for a state the map does not know. */
+/** PURE: the zone(s) a state spans (its primary first), narrowed to the county's where the verified ZIP names one; none for a
+ *  state the map does not know. */
 function stateTimezones(state: string | null | undefined, zip?: string | null): string[] {
   const s = String(state ?? "").trim().toUpperCase()
   return STATE_TO_IANA_TIMEZONE[s] ? zonesForState(s, STATE_TO_IANA_TIMEZONE[s], zip) : []
+}
+
+// ─── What a person is told when a call or text is held for the hour ───────────
+
+const zoneName = (tz: string): string => tz === "America/Phoenix" ? "Arizona"
+  : new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "longGeneric" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")!.value.replace(/ Time$/, "")
+const wallClock = (tz: string, at: Date): number => Date.parse(`${new Intl.DateTimeFormat("sv-SE", { timeZone: tz, dateStyle: "short", timeStyle: "short" }).format(at).replace(" ", "T")}Z`)
+
+/** PURE: "Held until 8:00 a.m. Central: Escambia County, FL is on Central time". The hour is the first quarter hour every checked
+ *  zone is open, said in the zone furthest west at that moment (the one that opens last). */
+function heldWords(now: Date, zones: string[], open: (tz: string, at: Date) => boolean, place: { state: string; zip?: string | null; explicit: string | null }, morning: boolean): string {
+  const quarter = 15 * 60_000
+  let at = new Date(Math.ceil(now.getTime() / quarter) * quarter)
+  for (let i = 0; i < 4 * 72 && !zones.every((z) => open(z, at)); i++) at = new Date(at.getTime() + quarter)
+  const binding = [...zones].sort((a, b) => wallClock(a, at) - wallClock(b, at))[0]
+  const clockIn = (d: Date) => new Intl.DateTimeFormat("en-US", { timeZone: binding, hour: "numeric", minute: "2-digit" }).format(d).replace(/\s?AM$/, " a.m.").replace(/\s?PM$/, " p.m.")
+  const { state, zip, explicit } = place
+  const d = state ? zoneDecision(state, STATE_TO_IANA_TIMEZONE[state], zip) : null
+  const stateName = stateNameFromCode(state) ?? state
+  const extreme = morning ? "latest-opening" : "earliest-closing"
+  const why = explicit && (!d || !d.zones.includes(binding)) ? `the time zone on their record is ${zoneName(explicit)} time`
+    : !d ? `this person's address isn't verified, so the ${extreme} zone they could be in applies`
+    : d.basis === "straddling_zip" ? `ZIP ${String(zip).slice(0, 5)} reaches two time zones, so the ${extreme} zone in ${stateName} applies`
+    : d.basis === "county_unknown" || d.basis === "split_county" ? `the county isn't verified, so the ${extreme} zone in ${stateName} applies`
+    : d.county ? `${d.neighbours ? `ZIP ${String(zip).slice(0, 5)} (${d.county}, ${state}, and next to it)` : `${d.county}, ${state}`} is on ${zoneName(binding)} time`
+    : `${stateName} is on ${zoneName(binding)} time`
+  return `Held until ${clockIn(at)} ${zoneName(binding)}: ${why} (it is ${clockIn(now)} ${zoneName(binding)} now`
 }
 
 // ─── Phone parsing ───────────────────────────────────────────────────────────
@@ -141,7 +169,7 @@ const hourIn = (tz: string, now: Date): number => parseInt(new Intl.DateTimeForm
  *
  * Wave 159 · round QZ · lane TW — the area code no longer decides where the person is. Wave 160 (LP1) — and a split state
  * holds the window in each of its zones. In this order:
- *   1. a VERIFIED address (any state) → every zone its state spans, narrowed by ZIP where the registry knows the county, AND
+ *   1. a VERIFIED address (any state) → every zone its state spans, narrowed to the county the ZIP names (49 CFR Part 71), AND
  *      the explicit time zone on the record when there is one: the window holds in all of them;
  *   2. an explicit time zone on the record → that zone;
  *   3. otherwise CONSERVATIVE: the window must hold in EVERY plausible zone — the tenant's territory zones plus the area code's
@@ -160,6 +188,11 @@ export function checkQuietHours(phone: string, now: Date = new Date(), evidence:
     return new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(now) === "Sun" ? limits.sunday : limits
   }
   const spoken = (h: number) => `${h % 12 || 12}${h < 12 ? "am" : "pm"}`
+  const openIn = (tz: string, at: Date): boolean => {
+    const w = !limits ? { startHour: 8, endHour: 21 } : new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short" }).format(at) === "Sun" ? limits.sunday : limits
+    const hour = hourIn(tz, at)
+    return hour >= w.startHour && hour < w.endHour // start inclusive, end exclusive
+  }
   const judge = (zones: string[], basis: QuietHoursResult["basis"], state: string | null): QuietHoursResult => {
     let firstOut: { tz: string; hour: number } | null = null
     let governing: { tz: string; hour: number } | null = null
@@ -167,8 +200,7 @@ export function checkQuietHours(phone: string, now: Date = new Date(), evidence:
       const hour = hourIn(tz, now)
       if (Number.isNaN(hour)) { firstOut ??= { tz, hour: NaN }; continue }
       governing ??= { tz, hour }
-      const w = windowIn(tz)
-      if (!(hour >= w.startHour && hour < w.endHour)) firstOut ??= { tz, hour } // start inclusive, end exclusive
+      if (!openIn(tz, now)) firstOut ??= { tz, hour }
     }
     const at = firstOut ?? governing
     const hour = at && !Number.isNaN(at.hour) ? at.hour : null
@@ -183,9 +215,7 @@ export function checkQuietHours(phone: string, now: Date = new Date(), evidence:
       zonesChecked: zones,
       limits,
       reason: firstOut
-        ? basis === "conservative"
-          ? `Where this person is has not been verified, so the window must hold in every zone they could be in — it is ${hour ?? "?"}:00 in ${firstOut.tz}, outside the ${windowWords} window`
-          : `Recipient local time ${hour ?? "?"}:00 (${firstOut.tz}) is outside the ${windowWords} window`
+        ? `${heldWords(now, zones, openIn, { state: state ?? "", zip: evidence.verifiedZip, explicit: validZone(evidence.explicitTimeZone) }, (hour ?? 0) < w.startHour)}; ${channel === "call" ? "calling" : "texting"} window ${windowWords})`
         : undefined,
     }
   }

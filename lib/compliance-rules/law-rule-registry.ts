@@ -26,18 +26,62 @@
 // citation, effective date and last-verified date), so this module still names no state.
 import STATE_CALLING_SEED from "./state-calling-rules.json"
 import STATE_ZONE_SEED from "./state-zones.json"
+// Split states by COUNTY (wave 160 TZC, owner 2026-12-30): the county table is 49 CFR Part 71; the ZIP map is generated from it and
+// the Census ZCTA-county file (scripts/generate-split-state-zip-zones.ts).
+// TOMBSTONE: lib/transactions/split-state-zones.ts (SPLIT_STATE_ZONES), a second state→zones table, is deleted; its one reader
+// (lib/transactions/milestone-service.ts) reads zonesForState below, over state-zones.json.
+import COUNTY_ZONE_SEED from "./split-state-county-zones.json"
+import ZIP_ZONE_SEED from "./split-state-zip-zones.json"
 
-interface StateZones { also: string[]; byZip?: { stateZip: string; straddling: string[]; other: string; where: Array<{ zip: string; zone: string }> } }
+interface CountyZone { state: string; fips: string; county: string; zone: string; section: string; split?: boolean }
+const COUNTY_ZONES = COUNTY_ZONE_SEED as CountyZone[]
 
-/** PURE: every zone a person verified in `state` can be in. A split state answers all of its zones (`primary` first) unless
- *  the data names the zone of that ZIP code; a straddling or unreadable ZIP answers all of them, so the stricter window holds. */
-export function zonesForState(state: string, primary: string, zip?: string | null): string[] {
-  const row = (STATE_ZONE_SEED as Record<string, StateZones>)[state]
-  const all = [primary, ...(row?.also ?? [])]
-  const z = String(zip ?? "").trim().slice(0, 5)
-  const by = row?.byZip
-  if (!by || !new RegExp(by.stateZip).test(z) || by.straddling.includes(z)) return all
-  return [by.where.find((w) => new RegExp(w.zip).test(z))?.zone ?? by.other]
+/** Why those zones: the county (named, or found from the ZIP), a one-zone state, or which fact was missing. */
+interface ZoneDecision {
+  zones: string[]
+  basis: "county" | "zip_county" | "single_zone_state" | "split_county" | "straddling_zip" | "county_unknown"
+  county: string | null
+  /** The ZIP also has land in neighbouring counties on the same clock. */
+  neighbours: boolean
+}
+
+const zipIndex = new Map<string, Map<string, string>>()
+function zipBucket(state: string, zip: string): string | null {
+  let index = zipIndex.get(state)
+  if (!index) {
+    zipIndex.set(state, (index = new Map()))
+    for (const [bucket, ranges] of Object.entries((ZIP_ZONE_SEED.states as Record<string, Record<string, string>>)[state] ?? {})) {
+      for (const range of ranges.split(",")) {
+        const [from, to = from] = range.split("-")
+        for (let n = Number(from); n <= Number(to); n++) index.set(String(n).padStart(5, "0"), bucket)
+      }
+    }
+  }
+  return index.get(zip) ?? null
+}
+
+const countyName = (s: string) => s.toLowerCase().replace(/\s+(county|borough|census area|city and borough|municipality)$/, "").trim()
+
+/** PURE: every zone a person verified in `state` can be in, and why. A split state answers all of its zones (`primary` first)
+ *  unless a verified county (name or FIPS) or the ZIP's county names one; a split county, a straddling ZIP and a ZIP not on file
+ *  answer all of them, so the stricter window holds. */
+export function zoneDecision(state: string, primary: string, zip?: string | null, county?: string | null): ZoneDecision {
+  const also = (STATE_ZONE_SEED as Record<string, { also: string[] }>)[state]?.also ?? []
+  const all = [primary, ...also]
+  const answer = (zones: string[], basis: ZoneDecision["basis"], name: string | null = null, neighbours = false): ZoneDecision => ({ zones, basis, county: name, neighbours })
+  if (!also.length) return answer(all, "single_zone_state")
+  const stated = String(county ?? "").trim()
+  const named = stated ? COUNTY_ZONES.find((c) => c.state === state && (c.fips === stated || countyName(c.county) === countyName(stated))) : undefined
+  if (named) return named.split ? answer(all, "split_county", named.county) : answer([named.zone], "county", named.county)
+  const bucket = zipBucket(state, String(zip ?? "").trim().slice(0, 5))
+  if (bucket === "straddling") return answer(all, "straddling_zip")
+  const found = bucket ? COUNTY_ZONES.find((c) => c.fips === bucket.slice(0, 5)) : undefined
+  return found ? answer([found.zone], "zip_county", found.county, bucket!.endsWith("~")) : answer(all, "county_unknown")
+}
+
+/** PURE: the zones of zoneDecision. */
+export function zonesForState(state: string, primary: string, zip?: string | null, county?: string | null): string[] {
+  return zoneDecision(state, primary, zip, county).zones
 }
 // STATE ADVERTISING REQUIREMENTS (wave 160 LV-COMMS): team-name and name-placement rules are SEED DATA
 // (./state-advertising-rules.json, each with its citation, effective date and last-verified date), so this module still names no
