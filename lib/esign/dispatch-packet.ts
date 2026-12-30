@@ -211,13 +211,12 @@ export async function withSpouseSigner(svc: SupabaseClient, input: DispatchPacke
   }
   const spouse = signers.find((s) => s.role === "spouse")
   if (!spouse || input.documents.length === 0) return { ok: true, input: { ...input, signers } }
-  const { PDFDocument, StandardFonts } = await import("pdf-lib")
-  const pdf = await PDFDocument.create()
-  const page = pdf.addPage([612, 792])
-  const font = await pdf.embedFont(StandardFonts.Helvetica)
-  ;[["Spouse joinder", 720, 16], [`${spouse.name} joins in this agreement for ${input.propertyAddress}.`, 690, 11], ["Signature: /spouse_signature/", 620, 11], ["Date: /spouse_date/", 580, 11]].forEach(([text, y, size]) => page.drawText(String(text), { x: 72, y: Number(y), size: Number(size), font }))
+  // the one client PDF renderer (lib/documents/client-pdf.ts); the anchors are its text, so a provider can place the fields
+  const { data: firm } = await svc.from("brokerages").select("name").eq("id", input.brokerageId).maybeSingle()
+  const { renderClientPdf } = await import("@/lib/documents/client-pdf")
+  const bytes = await renderClientPdf({ title: "Spouse joinder", subtitle: input.propertyAddress, brand: { brokerageName: String((firm as { name?: string } | null)?.name ?? "Real estate brokerage") }, sections: [{ paragraphs: [`${spouse.name} joins in this agreement for ${input.propertyAddress}.`, "Signature: /spouse_signature/", "Date: /spouse_date/"] }] })
   const path = `${input.brokerageId}/spouse-joinder/${crypto.randomUUID()}.pdf`
-  const { error } = await svc.storage.from(FORMS_BUCKET).upload(path, await pdf.save(), { contentType: "application/pdf" })
+  const { error } = await svc.storage.from(FORMS_BUCKET).upload(path, bytes, { contentType: "application/pdf" })
   if (error) return { ok: false, error: `The spouse's signature page could not be saved (${error.message}), so nothing was sent.` }
   const { anchorsForProvider } = await import("@/lib/forms/esign-anchor-adapters")
   const block = anchorsForProvider("docusign", [{ key: "spouse_signature", fieldName: "/spouse_signature/", role: "spouse", type: "signature" }, { key: "spouse_date", fieldName: "/spouse_date/", role: "spouse", type: "date" }] as never)
