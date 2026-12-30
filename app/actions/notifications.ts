@@ -174,3 +174,23 @@ export async function revokeWeekReviewAudioLinkAction(
 // write seam (a read_only impersonation grant was not refused) and read a zero-row mark as success. SURVIVORS: markNotificationRead
 // and markAllRead in this file; the one caller, app/notifications/page.tsx, calls them. The kernel helpers the duplicate wrapped
 // (lib/kernel/notification-center.ts markNotificationRead / markAllNotificationsRead) were retired with it.
+
+// ── confirmPaidLeadWorking ────────────────────────────────────────────────────
+// The bell's one tap on a `paid_lead_watch_ask`: a PERSON'S ledger row about the contact, which the idle-lead watch
+// (lib/lead-assignment/paid-lead-watch.ts) reads as a touch. Only the agent who holds the contact may say it.
+export async function confirmPaidLeadWorking(contactId: string): Promise<{ success: boolean; error?: string }> {
+  const ctx = await resolveWriteContext()
+  if (!ctx.ok) return { success: false, error: ctx.error }
+  if (!ctx.brokerageId) return { success: false, error: "Your brokerage could not be confirmed, so nothing was changed." }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const seat = await svc.from("agents").select("id").eq("user_id", ctx.userId).eq("brokerage_id", ctx.brokerageId).limit(1)
+  if (seat.error) return { success: false, error: "Your agent seat could not be checked, so nothing was recorded." }
+  const agentId = (seat.data as Array<{ id: string }> | null)?.[0]?.id
+  const held = agentId ? await svc.from("contacts").select("id").eq("id", String(contactId)).eq("brokerage_id", ctx.brokerageId).eq("agent_id", agentId).limit(1) : null
+  if (!held || held.error || !held.data?.length) return { success: false, error: "This contact is not yours, so nothing was recorded." }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction<{ success: boolean; error?: string }>(
+    { brokerageId: ctx.brokerageId, action: "lead_routing.paid_watch.working", actor: { type: "user", userId: ctx.actorUserId, agentId }, subject: { type: "contact", id: String(contactId) }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { tap: "working_it" } },
+    async () => ({ success: true }), { client: svc as never })
+}
