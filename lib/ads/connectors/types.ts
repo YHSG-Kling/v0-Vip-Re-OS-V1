@@ -91,6 +91,12 @@ export interface PublishArgs { structure: Record<string, unknown>; cred: Connect
 export interface ProviderStatusQuery { campaignExternalId: string; cred: ConnectorCredential }
 export type ProviderStatusResult = { ok: true; state: string; review: string | null } | { ok: false; reason: string }
 
+/** PURE (wave 160 F5). Does the provider's status readback say the ad can serve now? Meta `active` (campaign AND at least one ad
+ *  ACTIVE), Google `enabled` (campaign, ad group and ad ENABLED). Anything else is not live. */
+export function adProviderSaysServing(state: string | null | undefined): boolean {
+  return state === "active" || state === "enabled"
+}
+
 /** Wave 150 (lane 150QTV, R4 — "the provider's acknowledgment … read back"): the platform's OWN view of an uploaded audience. */
 export interface AudienceStatusQuery { externalAudienceId: string; cred: ConnectorCredential }
 export type AudienceStatusResult =
@@ -112,6 +118,12 @@ export interface AdConnector {
   /** Optional (wave 146): the provider's own campaign status / review state, polled by the performance ingest and
    *  recorded on the campaign (targeting_config.provider_status). A connector that publishes none omits it. */
   fetchStatus?(args: ProviderStatusQuery): Promise<ProviderStatusResult>
+  /** Optional (wave 160 F5): switch ON the campaign this connector created paused (and the objects under it). Idempotent.
+   *  Called only for a launch a person approved; "live" is still decided by the status readback, never by this answer. */
+  activateCampaign?(args: ProviderStatusQuery): Promise<{ ok: true } | { ok: false; reason: string }>
+  /** Optional (wave 160 F5): stop the campaign's spend. ok ONLY when the platform's own readback says the campaign is
+   *  paused — an accepted write alone is not a pause. Idempotent. */
+  pauseCampaign?(args: ProviderStatusQuery): Promise<{ ok: true } | { ok: false; reason: string }>
   /** Optional (wave 150, R4): the platform's own acknowledgment of an uploaded audience — read back right after a sync and
    *  recorded on audience_sync_runs.provider_response.provider_ack. */
   fetchAudienceStatus?(args: AudienceStatusQuery): Promise<AudienceStatusResult>
