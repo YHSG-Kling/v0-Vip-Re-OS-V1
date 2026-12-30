@@ -62,7 +62,7 @@ export default async function ContractReviewPage() {
   return (
     <ContractReviewClient
       agentId={agentRow?.id ?? ""}
-      agentState={agentRow?.license_state ?? "CA"}
+      agentState={agentRow?.license_state ?? null}
       transactions={transactions ?? []}
     />
   )
