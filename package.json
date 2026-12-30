@@ -1460,6 +1460,7 @@
     "test:wave159-ub": "NODE_OPTIONS=--max-old-space-size=3072 tsx scripts/wave159-ub-guard.ts",
     "test:wave159-ug": "tsx scripts/wave159-ug-guard.ts",
     "test:wave159-uc": "tsx scripts/wave159-uc-guard.ts",
+    "test:wave160-f6": "tsx scripts/wave160-f6-guard.ts",
     "test:wave160-b0": "tsx scripts/wave160-b0-guard.ts",
     "test:wave160-f4": "tsx scripts/wave160-f4-guard.ts",
     "test:wave159-uh": "tsx scripts/wave159-uh-guard.ts",

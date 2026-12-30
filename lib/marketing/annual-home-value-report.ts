@@ -58,8 +58,7 @@ export interface AnnualHomeValueReport {
  * Builds a single annual home-value report. Pulls a current valuation from
  * the existing valuation infrastructure (cma_reports / property_valuations
  * if available) — if no fresh valuation is on file, falls back to the
- * original purchase price plus a regional appreciation default so the
- * report is never empty.
+ * nothing: no stored estimate means no report (wave 160 F6).
  */
 // Module-private since 2026-09-08 — no importer outside this file (category B tranche).
 async function buildAnnualHomeValueReport(
@@ -91,33 +90,26 @@ async function buildAnnualHomeValueReport(
     Math.floor((now.getTime() - closedDate.getTime()) / (365 * 86_400_000)),
   )
 
-  // Prefer a recent home_value_estimates row (this is the live AVM table —
-  // there is no `property_valuations` table); fall back to a 4%/yr regional
-  // default so the report is never empty.
+  // ONLY A REAL STORED ESTIMATE IS A VALUE (wave 160 F6). This used to fill a gap with the purchase price compounded at 4% a
+  // year and the email then said "Your home is worth approximately …" — a figure no valuation produced. No stored estimate
+  // with a value and a range (home_value_estimates, this tenant) → no report: nothing is sent rather than an invented number.
   const originalPrice = Number(txn.purchase_price ?? 0) || null
-  let currentValue: number | null = null
-  let comparablesUsed = 0
-  let marketSummary = ""
-
-  const { data: latestValuation } = await supabase
+  const { data: latestValuation, error: valuationError } = await supabase
     .from("home_value_estimates")
     .select("estimated_value_mid, estimated_value_low, estimated_value_high, estimated_equity, comps_json, ai_narrative, generated_at")
     .eq("contact_id", input.contactId)
+    .eq("brokerage_id", txn.brokerage_id as string)
     .order("generated_at", { ascending: false })
     .limit(1)
     .maybeSingle()
-  if (latestValuation) {
-    currentValue = Number(latestValuation.estimated_value_mid)
-    comparablesUsed = Array.isArray(latestValuation.comps_json) ? latestValuation.comps_json.length : 0
-    marketSummary = (latestValuation.ai_narrative as string) ?? ""
+  if (valuationError) {
+    console.error(`[annual-home-value-report] stored estimate unreadable for contact ${input.contactId}: ${valuationError.message}`)
+    return null
   }
-
-  if (!currentValue && originalPrice) {
-    // Default conservative national appreciation: 4% compounded annually.
-    currentValue = Math.round(originalPrice * Math.pow(1.04, Math.max(1, yearsOwned)))
-    marketSummary =
-      "Estimated using a 4% annual appreciation default — request a fresh CMA for a more accurate number."
-  }
+  if (!latestValuation || !(Number(latestValuation.estimated_value_mid) > 0) || !latestValuation.estimated_value_low || !latestValuation.estimated_value_high) return null
+  const currentValue: number | null = Number(latestValuation.estimated_value_mid)
+  const comparablesUsed = Array.isArray(latestValuation.comps_json) ? latestValuation.comps_json.length : 0
+  const marketSummary = (latestValuation.ai_narrative as string) ?? ""
 
   const estimatedAppreciation =
     currentValue != null && originalPrice != null ? currentValue - originalPrice : null
