@@ -833,6 +833,29 @@ async function main() {
     const sneak = await am.executeAdManagerAction(U(950), BROKER)
     check("r9: …and the executor itself refuses a broker, called without the door", sneak.status === "skipped" && rows(direct, "ad_campaigns").every((c) => c.daily_budget === 20), sneak)
 
+    // r10: the payer can reach the proposal from the bell and close it.
+    const { rejectAgentAction } = await import("../app/actions/command-center")
+    const { adProposalsWaitingFor } = await import("../lib/kernel/approval-authority")
+    const mineRow = () => queued("shift_ad_budget", 1, { action_input: { campaign_id: U(101), new_daily_budget: 25, release_user_id: PAYER_U, campaign_name: "ad-1" } })
+    const bellSrc = src("app/components/notifications/notification-bell.tsx"), adsPage = src("app/dashboard/campaigns/ads/page.tsx")
+    check("r10: the bell's ad_campaign href is the ads page, which exists, has no seat redirect and shows the panel", /case "ad_campaign": return `\/dashboard\/campaigns\/ads\?campaign=/.test(bellSrc) && bell(s1)[0].entity_type === "ad_campaign" && !/redirect\([^)]*\)[^\n]*user_type|user_type[^\n]*redirect\(/.test(adsPage) && /<PayerProposals \{\.\.\.await adProposalsWaitingFor\(createServiceClient\(\), profile\.brokerage_id, user\.id\)\}/.test(adsPage))
+    const seen = money([1, 3], [])
+    rows(seen, "ad_manager_actions").push(mineRow())
+    const waiting = await adProposalsWaitingFor(seen as never, A, PAYER_U), others = await adProposalsWaitingFor(seen as never, A, OTHER_U)
+    check("r10: the agent payer's page lists it (CONTROL: another agent's lists nothing)", waiting.rows.length === 1 && waiting.rows[0].campaignName === "ad-1" && others.rows.length === 0, { waiting, others })
+    const no = async (seat: string, ns = [1, 3]) => {
+      const s = db({ users, ad_campaigns: live(ns), ad_manager_actions: [mineRow()] })
+      ;(s as any).auth = { getUser: async () => ({ data: { user: { id: seat } } }) }
+      const r: any = await rejectAgentAction({ queue: "ads", actionId: U(950) })
+      return { r, a: rows(s, "ad_manager_actions")[0], daily: rows(s, "ad_campaigns").find((c) => c.id === U(101))?.daily_budget }
+    }
+    const rejected = await no(PAYER_U)
+    check("r10: the payer rejects → closed, budget unchanged", rejected.r.ok === true && rejected.a.status === "skipped" && rejected.a.approved_by === PAYER_U && rejected.daily === 20, rejected)
+    for (const [who, seat] of [["another agent", OTHER_U], ["a broker", BROKER]] as const) {
+      const r = await no(seat), y = await door(seat, mineRow())
+      check(`r10: ${who} can neither reject nor approve it`, r.r.ok === false && r.a.status === "proposed" && y.r.ok === false && y.daily(1) === 20 && y.a.status === "proposed", { r: r.r, y: y.r })
+    }
+
     const { runReferralSweeps } = await import("../lib/managers/cross-referral")
     const referral = async (houseLeads: number) => {
       const s = db({ ad_campaigns: live([1, 3]), ad_performance: [reading(1, 70, 7), reading(3, 20, houseLeads)], ai_isa_qualifications: [], manager_signals: [] })

@@ -3245,5 +3245,18 @@ export async function adPayerVerdict(client: Db | undefined, input: { actionId: 
   try { who = await adSpendReleaser(svc, row.brokerage_id, row.action_input.campaign_id) } catch (e) { return { ok: false, reason: (e as Error).message } }
   if (!who) return null
   if (who.releaseUserId && who.releaseUserId === input.userId) return { ok: true }
-  return { ok: false, reason: `only ${who.waitsFor} can approve spend on this ad, because they pay for it; you may pause it` }
+  return { ok: false, reason: `only ${who.waitsFor} can approve or reject spend on this ad, because they pay for it; you may pause it` }
+}
+
+/** The proposals addressed to this person (release_user_id) and still waiting — what their ads page shows them. */
+export async function adProposalsWaitingFor(client: Db | undefined, brokerageId: string, userId: string): Promise<{ rows: Array<{ id: string; campaignName: string; change: string; why: string }>; error: string | null }> {
+  const svc = await db(client)
+  const { data, error } = await svc.from("ad_manager_actions").select("id, action_type, action_input, rationale")
+    .eq("brokerage_id", brokerageId).eq("status", "proposed").contains("action_input", { release_user_id: userId }).limit(20)
+  if (error) return { rows: [], error: error.message ?? "refused" }
+  const rows = ((data ?? []) as Array<{ id: string; action_type: string; action_input?: { campaign_name?: string; new_daily_budget?: number } | null; rationale?: string | null }>).map((r) => ({
+    id: r.id, campaignName: r.action_input?.campaign_name ?? "Your ad",
+    change: r.action_input?.new_daily_budget ? `daily budget $${r.action_input.new_daily_budget}` : r.action_type.replace(/_/g, " "), why: r.rationale ?? "",
+  }))
+  return { rows, error: null }
 }
