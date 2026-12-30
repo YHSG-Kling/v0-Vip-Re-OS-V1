@@ -19,6 +19,7 @@
  * Remotion handoff (target_composition_id). Never throws.
  */
 import { createServiceClient } from "@/lib/supabase/service"
+import { findPrivateNarrationTerms } from "@/lib/cma/customer-facing-guard"
 import { sectionNarrationBudget } from "@/lib/listing-presentation/section-narration"
 import { fitNarrationToBudget } from "@/lib/video/script-structure"
 
@@ -155,6 +156,7 @@ export interface NarrateResult {
 }
 
 export type NarrationRefusalStep =
+  | "private_terms"
   | "presentation_read"
   | "renders_read"
   | "voiceover_synthesis"
@@ -274,7 +276,15 @@ export async function narratePresentationSections(
     const rawScript = deckWords !== null ? deckWords : ((props.narrationScript as string | undefined)?.trim() ?? "")
     const fit = fitNarrationToBudget(rawScript, sectionNarrationBudget(r.composition_id))
     if (fit.note) console.warn(`[section-narration-orchestrator] render ${r.id} — ${fit.note}`)
-    const script = fit.script
+    // THE SELLER'S PRIVATE TERMS ARE NEVER VOICED (wave 160 F6): a script that states them narrates nothing — the section ships
+    // on screen only and the refusal is said.
+    const privateHits = findPrivateNarrationTerms(fit.script)
+    let script = fit.script
+    if (privateHits.length > 0) {
+      script = ""
+      result.refusals.push({ renderId: r.id, step: "private_terms", reason: `the narration states private listing terms (${privateHits.join("; ")}) — not voiced` })
+      console.warn(`[section-narration-orchestrator] render ${r.id} — private listing terms in the script; not voiced`)
+    }
     const plan = planSectionNarrationJob({ hasScript: !!script, hasVoiceClone: !!voiceId, hasAvatarSource: !!avatarSource })
 
     // ── ONE VOICE, NOT TWO ────────────────────────────────────────────────────
