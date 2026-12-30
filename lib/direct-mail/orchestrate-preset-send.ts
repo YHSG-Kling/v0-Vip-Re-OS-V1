@@ -126,6 +126,11 @@ export async function orchestratePresetSend(
     agentUserId: args.agentUserId ?? null,
   })
 
+  // OI-W160-13: a mailer is never sent bare.
+  if (!brand.visual.logoUrl) {
+    return { success: false, rendered: false, fellBackReason: null, error: "Not mailed — add your logo: no brokerage or team logo is on file (Settings, Branding).", presetName: preset.name }
+  }
+
   // 2. Render the locked piece. POSTCARD path goes through Remotion;
   //    LETTER path goes through the existing HTML generator BUT with
   //    locked copy injected directly (the AI draft is skipped).
