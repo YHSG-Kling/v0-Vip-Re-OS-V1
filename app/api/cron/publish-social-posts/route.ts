@@ -414,7 +414,7 @@ export async function GET(request: Request) {
         // Step 3: SELECT social_media_accounts WHERE id = post.social_account_id
         const { data: account, error: accountError } = await supabase
           .from("social_media_accounts")
-          .select("id, platform, access_token, refresh_token, account_id, user_id, scope")
+          .select("id, platform, access_token, refresh_token, account_id, user_id, agent_id, scope")
           .eq("id", post.social_account_id).eq("brokerage_id", post.brokerage_id) // wave 156 (156N): only the POST's tenant's token — social_account_id arrives from request bodies
           .eq("is_active", true)
           .maybeSingle()
