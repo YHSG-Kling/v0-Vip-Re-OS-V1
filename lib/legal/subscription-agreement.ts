@@ -109,9 +109,11 @@ function parseLegalDocumentHeader(markdown: string): LegalDocumentHeader {
 // one document that declares them (memo part C): the consumer privacy notice template each brokerage adopts, and the brokerage
 // and the topic each calling and texting consent form names. Anywhere else the same name is an open blank like any other.
 const BLANK_RE = /\[\[\s*([^\[\]\n]{1,80}?)\s*\]\]|\{\{\s*([^{}\n]{1,80}?)\s*\}\}|_{4,}|\[(?:TBD|TODO|TBC|INSERT[^\]\n]{0,60})\]/g
+// The keys are document keys, written as the strings they are (as PLATFORM_LEGAL_DOCUMENT_ROLES names them below): this module
+// names a consent DOCUMENT by its key and never a consent identifier of its own (wave151 canary 8, SEPARATION above).
 export const LEGAL_RUN_TIME_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  consumer_privacy_notice: ["BROKERAGE_LEGAL_NAME", "BROKERAGE_ADDRESS", "BROKERAGE_PRIVACY_EMAIL", "BROKERAGE_RETENTION_SCHEDULE", "BROKERAGE_SALE_OR_SHARE_STATEMENT", "RESPONSE_DAYS"],
-  calling_texting_consent_terms: ["BROKERAGE_LEGAL_NAME", "CONSENT_PURPOSES"],
+  "consumer_privacy_notice": ["BROKERAGE_LEGAL_NAME", "BROKERAGE_ADDRESS", "BROKERAGE_PRIVACY_EMAIL", "BROKERAGE_RETENTION_SCHEDULE", "BROKERAGE_SALE_OR_SHARE_STATEMENT", "RESPONSE_DAYS"],
+  "calling_texting_consent_terms": ["BROKERAGE_LEGAL_NAME", "CONSENT_PURPOSES"],
 }
 
 /** PURE: every blank still open in this text, by name, in first-seen order. `documentKey` admits that document's own run-time
