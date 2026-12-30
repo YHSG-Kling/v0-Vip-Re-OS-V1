@@ -95,7 +95,7 @@ export async function loadTenantJurisdictions(svc: Svc, brokerageId: string): Pr
     svc.from("brokerages").select("license_state").eq("id", brokerageId).maybeSingle(),
   ])
   if (o.error) refusedRails.push(`locations: ${o.error.message}`)
-  if (own.error) refusedRails.push(`brokerage licence state: ${own.error.message}`)
+  if (own.error) refusedRails.push(`brokerage license state: ${own.error.message}`)
   const offices = (o.data ?? []) as Array<{ state: string | null; license_state: string | null }>
   if (b.readError) refusedRails.push(`brokerages: ${b.readError}`)
   else if (b.flag) refusedRails.push(`brokerage state: ${b.flag}`)

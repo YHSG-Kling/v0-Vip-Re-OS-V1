@@ -138,8 +138,10 @@ async function main() {
       !!noBase && val(noBase, "ctr") === "—" && val(noBase, "cpl") === "—" && val(noBase, "spend") === "$80.00", noBase)
     const client = code("app/dashboard/campaigns/ads/ads-dashboard-client.tsx")
     const page = code("app/dashboard/campaigns/ads/page.tsx")
+    // WORDING MOVED (wave 160 LVL, ad spend is shown only to whoever paid): the second argument counts the rows whose amounts this viewer may read.
+    check("A2 CONTROL — the page's kpi argument names the paid-by count, not every row on the board", /totalsReadingCount/.test(page) && !/presentAdsKpis\([^)]*workspace\.performance\.length/.test(page))
     check("A2 POSITIVE (RED AT BASE) — the workspace prints those tiles (the page words the kernel's performanceSummary with presentAdsKpis and hands them down) instead of recomputing ratios in the client",
-      /kpis=\{presentAdsKpis\(\s*workspace\.performanceSummary\s*,\s*workspace\.performance\.length\s*\)\}/.test(page) && /kpis\.tiles\.map\(/.test(client)
+      /kpis=\{presentAdsKpis\(\s*workspace\.performanceSummary\s*,\s*workspace\.paidBy\.totalsReadingCount\s*\)\}/.test(page) && /kpis\.tiles\.map\(/.test(client)
         && !/\{avgCtr\.toFixed\(2\)\}%/.test(client) && !/\$\{avgCpl\.toFixed\(2\)\}/.test(client),
       { page: /kpis=\{presentAdsKpis\(/.test(page), client: /kpis\.tiles\.map\(/.test(client) })
     const NESTED = /<a\b[^>]*>\s*<Button\b/
