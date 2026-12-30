@@ -11745,8 +11745,7 @@
       "MultiOfferStatusBanner"
     ],
     "app/components/offer/offer-agent-actions.tsx": [
-      "OfferAgentActions",
-      "offerRowToActionsState"
+      "OfferAgentActions"
     ],
     "app/components/onboarding/critical-setup-meter-client.tsx": [
       "CriticalSetupMeterClient"
