@@ -69,7 +69,7 @@ export const CinemaFinish: React.FC<CinemaFinishProps> = ({ compositionId, input
   // when no plan is staged), each at the fewest samples its measured streak needs.
   const blurWindows = cinemaMotionBlurWindows(compositionId, durationInFrames, plan, { width, height, fps, props: inputProps })
   const blurSamples = cinemaMotionBlurAt(frame, blurWindows)
-  const head = interpolate(frame, [0, edges.head], [1, 0], {
+  const head = edges.head === 0 ? 0 : interpolate(frame, [0, edges.head], [1, 0], {
     extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.bezier(...CINEMA_EASING.enter),
   })
   // Strictly increasing even when the cap leaves a 1-frame tail on a very short
