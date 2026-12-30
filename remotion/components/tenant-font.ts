@@ -7,8 +7,7 @@ import { useEffect, useState } from "react"
 import { continueRender, delayRender, staticFile } from "remotion"
 
 const FACES = [
-  ["OS Inter", "fonts/inter/inter-latin-wght-normal.woff2", "100 900"],
-  ["OS Newsreader", "fonts/newsreader/newsreader-latin-wght-normal.woff2", "200 800"],
+  ["OS Inter", "fonts/inter/inter-latin-wght-normal.woff2", "100 900"]
 ] as const
 
 export function useTenantFonts(family?: string | null): { body: string; display: string } {
@@ -23,5 +22,7 @@ export function useTenantFonts(family?: string | null): { body: string; display:
   }, [handle])
   const own = family?.replace(/["\\;{}]/g, "").trim()
   const lead = own ? `"${own}", ` : ""
-  return { body: `${lead}"OS Inter", system-ui, sans-serif`, display: `${lead}"OS Newsreader", Georgia, serif` }
+  // One face for headlines and body.
+  const stack = `${lead}"OS Inter", system-ui, sans-serif`
+  return { body: stack, display: stack }
 }

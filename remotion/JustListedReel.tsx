@@ -129,7 +129,9 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
   const IMAGES = BODY - FACTS_FRAMES
   // WAVE 92 (lane 92E): footage only in the plan's narration gaps inside the image tour; the
   // photos tile the frames the footage leaves (photoSpansAround — no photo repeats).
-  const images = props.imageUrls.slice(0, 8)
+  const all = props.imageUrls.slice(0, 8)
+  // The cover is the first photo; the tour never shows it again.
+  const images = all.length > 1 ? all.slice(1) : all
   const footage = props.mlsClean && props.brollSource !== "own" ? [] : (props.brollClips ?? [])
   const brollWins = footage.length > 0 ? brollMountWindows(fitBodyVisualPlan(props.bodyVisualPlan, "JustListedReel", durationInFrames), { within: { from: COVER, durationInFrames: IMAGES } }) : []
   const even = photoSpansAround(IMAGES, brollWins.map((w) => ({ from: w.from - COVER, durationInFrames: w.durationInFrames })), images.length)
@@ -301,7 +303,8 @@ const FactCards: React.FC<JustListedReelProps> = ({ price, bedrooms, bathrooms, 
     { label: "Baths", value: bathrooms },
     { label: "Sq ft", value: sqft },
   ].filter((c) => c.value)
-  const back = imageUrls[1] ?? imageUrls[0]
+  // Behind the price: only a photo the viewer has not been shown, else the plain brand colour.
+  const back = imageUrls[5]
   return (
     <AbsoluteFill style={{ backgroundColor: brand.primaryColor, color: "#fff", justifyContent: "center", alignItems: "center" }}>
       {back && <SafeImg src={back} style={{ position: "absolute", width: "100%", height: "100%", objectFit: "cover", objectPosition: focusOf(photoFocus, back), filter: PHOTO_GRADE }} />}
@@ -357,7 +360,7 @@ const CTAFrame: React.FC<JustListedReelProps> = (props) => {
           {brand.logoUrl && <SafeImg src={brand.logoUrl} style={{ width: 140, height: "auto", marginBottom: 16 }} />}
           <h1 style={{ fontFamily: "var(--display)", fontSize: type.title, margin: 0, fontWeight: 800 }}>DM me to tour.</h1>
           {brand.agentName && <p style={{ color: brand.accentColor, fontSize: type.body * 1.2, margin: "16px 0 0", fontWeight: 700 }}>{brand.agentName}</p>}
-          {brand.agentPhone && brand.brokerageName && <p style={{ fontSize: type.caption, margin: "6px 0 0" }}>{brand.brokerageName}</p>}
+          {brand.agentPhone && brand.brokerageName && <p style={{ fontSize: type.body, margin: "6px 0 0", fontWeight: 700 }}>{brand.brokerageName}</p>}
           {brand.agentPhone && <p style={{ fontSize: type.body, margin: "6px 0 0" }}>{brand.agentPhone}</p>}
         </div>
         <QrOutroBadge
