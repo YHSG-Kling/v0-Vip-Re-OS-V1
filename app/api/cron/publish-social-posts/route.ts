@@ -19,7 +19,17 @@ import { verifyCronAuth } from "@/lib/cron-auth"
 import { decryptSecret, decryptSecretFields } from "@/lib/security/secret-crypto"
 
 export const dynamic = "force-dynamic"
-export const maxDuration = 60
+// Providers process video after accepting it (lib/social/publisher.ts polls them), so one post can take minutes. No new post is
+// started once TICK_BUDGET_MS has passed: it stays 'scheduled' for the next tick.
+export const maxDuration = 300
+const TICK_BUDGET_MS = 120_000
+/** Every wait on a provider in this run ends here (lib/social/publisher.ts PublishParams.deadline) — 60 s before the route's. */
+const PROVIDER_WAIT_MS = 240_000
+/** A seat that cannot be checked is retried later, not every tick: 15 min doubling to 6 h, then closed. */
+const UNVERIFIED_MAX_HOLDS = 8
+/** Deferrals (a limit, the run's clock, a disconnected channel) spend no ledger attempt, so the row counts them and closes. */
+const MAX_DEFERRALS = 96
+const briefOf = (post: { post_brief?: unknown }): Record<string, unknown> => (post.post_brief && typeof post.post_brief === "object" ? (post.post_brief as Record<string, unknown>) : {})
 
 /** Record the exact text of a published social post as the version that went out (wave 145, lane 145Z). Never throws. */
 async function recordSocialPostOut(svc: any, post: any, via: string, ref: string | null): Promise<void> {
@@ -62,6 +72,8 @@ export async function GET(request: Request) {
   // Cron auth — see lib/cron-auth.ts
   const unauth = verifyCronAuth(request)
   if (unauth) return unauth
+
+  const runStartedAt = Date.now() // the 300 s route limit counts the sweeps below too
 
   const contextResult = await createCronRunContextAction({
     cron_name: "publish-social-posts",
@@ -146,7 +158,10 @@ export async function GET(request: Request) {
       error?: string
     }[] = []
 
+    const startedAt = Date.now()
     for (const post of posts || []) {
+      // Nothing is claimed that the run has no time to send: it stays 'scheduled' for the next tick.
+      if (Date.now() - startedAt > TICK_BUDGET_MS || Date.now() > runStartedAt + PROVIDER_WAIT_MS - 60_000) break
       // Idempotent check — skip if already published
       if (post.status === "published") {
         results.push({ postId: post.id, status: "skipped" })
@@ -161,6 +176,7 @@ export async function GET(request: Request) {
       const admit = await authorStillAdmits(supabase, post as { user_id?: string | null; brokerage_id?: string | null })
       if (admit.verdict === "unverified") {
         console.error(`[publish-social-posts] post ${post.id} held: the author's seat could not be verified (${admit.why})`)
+        await holdUnverified(supabase, post, admit.why, now)
         results.push({ postId: post.id, status: "skipped", error: admit.why })
         continue
       }
@@ -179,7 +195,7 @@ export async function GET(request: Request) {
       const { delegatedQueueVerdict } = await import("@/lib/marketing/agent-delegated-work")
       const delegated = await delegatedQueueVerdict(supabase as never, post as { id: string; brokerage_id?: string | null; post_brief?: unknown; social_account_id?: string | null }, now)
       if (delegated.verdict === "unverified" || delegated.verdict === "returned") {
-        if (delegated.verdict === "unverified") console.error(`[publish-social-posts] post ${post.id} held: ${delegated.why}`)
+        if (delegated.verdict === "unverified") { console.error(`[publish-social-posts] post ${post.id} held: ${delegated.why}`); await holdUnverified(supabase, post, delegated.why, now) }
         results.push({ postId: post.id, status: "skipped", error: delegated.why })
         continue
       }
@@ -227,13 +243,41 @@ export async function GET(request: Request) {
         coordinatedLedger = { idempotencyKey: v.idempotencyKey, detail: v.detail }
       }
 
+      // Step 0d — OI-W160-13: THE ONE MARKETING GATE at send time (lib/kernel/marketing/real-estate-compliance-gate.ts). A
+      // visual post with no readable team or brokerage logo is held with the gate's reason; so is a gate that could not run.
+      // social_posts has no team column: the gate reads the author's team.
+      if (post.brokerage_id) {
+        let why: string | null
+        try {
+          const { runComplianceGate } = await import("@/lib/kernel/marketing/real-estate-compliance-gate")
+          const gate = await runComplianceGate({ content: String(post.content ?? ""), brokerageId: post.brokerage_id, authorUserId: post.user_id ?? "", contentType: "social_post", listingId: post.listing_id ?? null, platforms: [String(post.platform ?? "")], mediaUrls: post.media_urls ?? [], teamId: null, pieceAgentUserId: post.user_id ?? null })
+          why = gate.passed ? null : gate.violations.filter((v) => v.severity === "blocker").map((v) => v.detail).join(" ")
+        } catch (e) {
+          why = `the marketing check could not run (${(e as Error).message})`
+        }
+        if (why !== null) {
+          const { holdScheduledPost } = await import("@/lib/social/coordinated-posting")
+          const h = await holdScheduledPost(supabase, post, `Held, not posted: ${why}`, "check")
+          if (h.error) console.error(`[publish-social-posts] post ${post.id} hold NOT recorded (still not posted): ${h.error}`)
+          results.push({ postId: post.id, status: "skipped", platform: post.platform, error: why })
+          continue
+        }
+      }
+
       try {
         // Step 1: UPDATE social_posts SET status='publishing'
-        const { error: publishingFlagErr } = await supabase
+        // THE CLAIM (wave 160, lane PUB): only the tick that moves the row off 'scheduled' publishes it. An overlapping tick or a
+        // duplicate callback matches nothing and leaves the row alone (it used to publish again, or stamp the row 'failed').
+        const { data: claimed, error: publishingFlagErr } = await supabase
           .from("social_posts")
           .update({ status: "publishing", updated_at: new Date().toISOString() })
-          .eq("id", post.id)
-        if (publishingFlagErr) console.error(`[publish-social-posts] post NOT marked publishing: ${publishingFlagErr.message}`)
+          .eq("id", post.id).eq("status", "scheduled")
+          .select("id")
+        if (publishingFlagErr || (Array.isArray(claimed) && claimed.length === 0)) {
+          if (publishingFlagErr) console.error(`[publish-social-posts] post ${post.id} not claimed (not published): ${publishingFlagErr.message}`)
+          results.push({ postId: post.id, status: "skipped", error: publishingFlagErr ? publishingFlagErr.message : "already being published" })
+          continue
+        }
 
         // Step 2: Run brand compliance check before publish
         if (post.brokerage_id) {
@@ -337,32 +381,58 @@ export async function GET(request: Request) {
           // Stored tokens are enc:v1 envelopes (legacy plaintext passes through) — decrypt before use.
           // 157C round 2: only connections that name a REAL provider identity (never the placeholder / a Page not yet chosen).
           const { connectionIdentityVerdict: identityOf } = await import("@/lib/social/coordinated-posting")
-          const named = ((accounts ?? []) as Array<{ id: string; platform: string; access_token: string; account_id: string; user_id: string | null; scope: string | null }>).filter((a) => identityOf(a).ok)
-          // LV-COMMS: every account the fan-out may not use is REPORTED as not posted (held, or not this author's to use).
-          const { postingAccountVerdict: verdictFor } = await import("@/lib/social/coordinated-posting")
-          const channels: Array<{ platform: string; ok: boolean; error?: string }> = []
-          const open: typeof named = []
-          for (const a of named) {
+          const connected = (accounts ?? []) as Array<{ id: string; platform: string; access_token: string; account_id: string; user_id: string | null; scope: string | null }>
+          // LV-COMMS: an account the fan-out may not use is a channel that did not get the post, reported as held. One already
+          // sent before the hold was placed keeps its receipt.
+          const { postingAccountVerdict: verdictFor, HELD_WHY, holdScheduledPost } = await import("@/lib/social/coordinated-posting")
+          const channels: Array<{ platform: string; ok: boolean; error?: string; unknown?: boolean; deferred?: boolean; warning?: string; retryAfterMs?: number; uncounted?: boolean }> = connected.filter((a) => !identityOf(a).ok)
+            .map((a) => ({ platform: a.platform, ok: false, error: (identityOf(a) as { why?: string }).why ?? "this connection cannot post" }))
+          const open: typeof connected = []
+          let held = 0
+          for (const a of connected.filter((x) => identityOf(x).ok)) {
             const may = await verdictFor(supabase as never, { brokerageId: post.brokerage_id, account: a, posterUserId: post.user_id, approverUserId: post.approved_by ?? null, postId: post.id })
-            if (may.ok) open.push(a)
-            else channels.push({ platform: a.platform, ok: false, error: `not posted, held: ${may.why}` })
-          }
-          for (const c of channels) {
+            if (may.ok) { open.push(a); continue }
+            const { data: already, error: alreadyErr } = await supabase.from("social_publish_log").select("id").eq("social_post_id", post.id).eq("account_id", a.id).eq("publish_status", "published").limit(1)
+            if (alreadyErr) throw new Error(`the channel ${a.platform} could not be checked (${alreadyErr.message}) — not posted`)
+            if (already?.length) { channels.push({ platform: a.platform, ok: true }); continue }
+            held++
+            const error = `not posted, held: ${may.why}`
+            channels.push({ platform: a.platform, ok: false, error })
             await sentinelWrite(supabase, supabase.from("social_publish_log").insert({
-              social_post_id: post.id, brokerage_id: post.brokerage_id, platform: c.platform,
-              publish_status: "failed", error_message: c.error, created_at: new Date().toISOString(),
+              social_post_id: post.id, brokerage_id: post.brokerage_id, platform: a.platform,
+              publish_status: "failed", error_message: error, created_at: new Date().toISOString(),
             }), { table: "social_publish_log", flow: "social_publish_log_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
           }
           const targets = open.map((a) => decryptSecretFields(a, ["access_token"]))
-          if (targets.length === 0 && channels.length) {
-            const { holdScheduledPost, HELD_WHY } = await import("@/lib/social/coordinated-posting")
+          if (held && targets.length === 0 && !channels.some((c) => c.ok)) {
             const why = channels.map((c) => `${c.platform}: ${c.error}`).join("; ")
             const h = await holdScheduledPost(supabase, post, why, channels.every((c) => c.error?.includes(HELD_WHY)) ? "account" : "check")
             if (h.error) console.error(`[publish-social-posts] post ${post.id} park incomplete (still not posted): ${h.error}`)
             results.push({ postId: post.id, status: "skipped", platform: "all", error: why, channels })
             continue
           }
-          if (targets.length === 0) {
+          // THE ROW'S CHANNELS are fixed at its first send and every one is judged, whatever is connected now.
+          const { fanChannelsOf, goneNote } = await import("@/lib/social/coordinated-posting")
+          const recorded = fanChannelsOf(post.post_brief)
+          const same = (a: { id: string; platform: string; account_id: string }, f: { id: string; platform: string; ref: string }) => a.id === f.id || (a.platform === f.platform && a.account_id === f.ref)
+          const fanOut = [...recorded, ...connected.filter((a) => !recorded.some((f) => same(a, f))).map((a) => ({ platform: a.platform, id: a.id, ref: a.account_id }))]
+          if (fanOut.length !== recorded.length) {
+            post.post_brief = { ...briefOf(post), fan_out: fanOut }
+            const { error: fanErr } = await supabase.from("social_posts").update({ post_brief: post.post_brief }).eq("id", post.id)
+            if (fanErr) throw new Error(`the post's channels could not be recorded (${fanErr.message}) — not posted`)
+          }
+          const disconnected: string[] = []
+          for (const f of recorded.filter((f) => !connected.some((a) => same(a, f)))) {
+            const { data: done, error: doneErr } = await supabase.from("agent_action_ledger").select("status, idempotency_key").eq("brokerage_id", post.brokerage_id).eq("action", "marketing.social.publish").eq("subject_id", post.id)
+            const { data: logged, error: logErr } = await supabase.from("social_publish_log").select("id").eq("social_post_id", post.id).eq("account_id", f.id).eq("publish_status", "published").limit(1)
+            const { data: still, error: stillErr } = await supabase.from("social_media_accounts").select("id").eq("id", f.id).eq("brokerage_id", post.brokerage_id).maybeSingle()
+            if (doneErr || logErr || stillErr) throw new Error(`the channel ${f.platform} could not be checked (${(doneErr ?? logErr ?? stillErr)!.message}) — not posted`)
+            const status = (done as Array<{ status: string; idempotency_key: string }> | null)?.find((r) => String(r.idempotency_key).endsWith(`:${post.id}:${f.platform}:${f.ref}`))?.status
+            if (status === "executed" || logged?.length) channels.push({ platform: f.platform, ok: true })
+            else if (status === "unknown") channels.push({ platform: f.platform, ok: false, unknown: true })
+            else { disconnected.push(f.platform); channels.push({ platform: f.platform, ok: false, deferred: !!still, uncounted: !!still, retryAfterMs: 60 * 60_000, error: "disconnected" }) }
+          }
+          if (targets.length === 0 && !recorded.length) {
             await sentinelWrite(supabase, supabase.from("social_posts").update({
               status: "failed", error_message: "platform=all but no connected social accounts", updated_at: new Date().toISOString(),
             }).eq("id", post.id), { table: "social_posts", flow: "social_posts_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
@@ -372,8 +442,9 @@ export async function GET(request: Request) {
           const fanPlacement: DisclosurePlacement = {}
           const fanDisclosures = await assembleSocialDisclosures(supabase, { brokerageId: post.brokerage_id, userId: post.user_id, placement: fanPlacement })
           const fanContent = appendDisclosures(post.content, fanDisclosures, fanPlacement)
-          let anyOk = false
           for (const acct of targets) {
+            // No time left for another channel: it goes on the next tick (the channels already sent replay, never re-post).
+            if (Date.now() > runStartedAt + PROVIDER_WAIT_MS - 30_000) { channels.push({ platform: acct.platform, ok: false, deferred: true, uncounted: true, error: "not reached yet" }); continue }
             try {
               // Wave 143 (lane 143F): the YouTube leg NAMES its privacy (resolved from the file's classification at
               // send time) — the fan-out used to publish with the publisher's default. A refused read throws into this
@@ -392,18 +463,22 @@ export async function GET(request: Request) {
               const pr = await publishToSocialPlatform(acct.platform, {
                 content: fanContent, mediaUrls: post.media_urls || [],
                 accessToken: acct.access_token, accountId: acct.account_id, hashtags: post.hashtags || [],
-                privacyStatus: fanYoutubePrivacy,
+                privacyStatus: fanYoutubePrivacy, deadline: runStartedAt + PROVIDER_WAIT_MS, grantedScope: (acct as { scope?: string | null }).scope ?? null,
               }, { brokerageId: post.brokerage_id, postId: post.id, cycle: `${post.id}:${acct.platform}:${acct.account_id}`, actorUserId: post.user_id ?? null })
-              await sentinelWrite(supabase, supabase.from("social_publish_log").insert({
-                social_post_id: post.id, brokerage_id: post.brokerage_id, platform: acct.platform,
+              channels.push({ platform: acct.platform, ok: pr.success, unknown: pr.outcomeUnknown, deferred: pr.deferred, uncounted: pr.uncounted, warning: pr.warning, retryAfterMs: pr.retryAfterMs, error: pr.success ? undefined : pr.error ?? "publish failed" })
+              // ONE RECEIPT PER (post, channel): a replayed channel already has its own.
+              const { data: prior } = pr.success
+                ? await supabase.from("social_publish_log").select("id").eq("social_post_id", post.id).eq("platform", acct.platform).eq("account_id", acct.id).eq("publish_status", "published").limit(1)
+                : { data: null }
+              // Unknown and not-yet-sent are not failures: they get no 'failed' log row.
+              if (!prior?.length && !pr.outcomeUnknown && !pr.deferred) await sentinelWrite(supabase, supabase.from("social_publish_log").insert({
+                social_post_id: post.id, brokerage_id: post.brokerage_id, platform: acct.platform, account_id: acct.id,
                 publish_status: pr.success ? "published" : "failed",
                 external_post_id: pr.success ? (pr.externalPostId ?? null) : null,
-                error_message: pr.success ? null : (pr.error ?? "publish failed"),
+                error_message: pr.success ? (pr.warning ?? null) : (pr.error ?? "publish failed"),
                 published_at: pr.success ? new Date().toISOString() : null,
                 created_at: new Date().toISOString(),
               }), { table: "social_publish_log", flow: "social_publish_log_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
-              if (pr.success) anyOk = true
-              channels.push({ platform: acct.platform, ok: pr.success, ...(pr.success ? {} : { error: pr.error ?? "publish failed" }) })
               // Wave 142 (lane 142F): the fan-out's YouTube leg records its id on the asset too.
               if (pr.success && String(acct.platform ?? "").toLowerCase() === "youtube") {
                 const { recordYouTubePublishOnAsset } = await import("@/lib/video/youtube-publish")
@@ -421,17 +496,48 @@ export async function GET(request: Request) {
               }), { table: "social_publish_log", flow: "social_publish_log_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
             }
           }
-          if (anyOk) await recordSocialPostOut(supabase, post, "all", null)
+          // ONE FAILURE NEVER READS AS ALL-SUCCESS: the row is 'published' only when every channel was; otherwise 'failed', naming
+          // what went out and what did not. A retry re-runs the fan-out and the ledger replays the channels that already posted.
+          const sent = channels.filter((c) => c.ok).map((c) => c.platform)
+          const checking = channels.filter((c) => c.unknown).map((c) => c.platform)
+          const later = channels.filter((c) => c.deferred).map((c) => c.platform)
+          const toSend = later.filter((p) => !disconnected.includes(p))
+          const waits = channels.filter((c) => c.deferred && c.error !== "not reached yet" && c.error !== "disconnected").map((c) => `${c.platform}: ${c.error}`)
+          const warnings = channels.flatMap((c) => (c.warning ? [c.warning] : []))
+          const missed = channels.filter((c) => !c.ok && !c.unknown && !c.deferred && c.error !== "disconnected")
+          const allOk = sent.length === channels.length && sent.length > 0
+          // Unknown keeps the row 'publishing' for the reconciler; a channel not reached keeps it 'scheduled'.
+          let status = allOk ? "published" : checking.length ? "publishing" : later.length ? "scheduled" : "failed"
+          // Only a row that waited on a limit, the clock or a reconnection counts a deferral.
+          const deferrals = Number(briefOf(post).deferrals ?? 0) + (status === "scheduled" && channels.some((c) => c.uncounted) ? 1 : 0)
+          const gaveUp = deferrals >= MAX_DEFERRALS && status === "scheduled"
+          if (gaveUp) status = "failed"
+          if (sent.length && status !== "scheduled") await recordSocialPostOut(supabase, post, "all", null)
+          const note = [
+            sent.length ? `Partly published — posted to ${sent.join(", ")}.` : "Not published on any channel.",
+            checking.length ? `Outcome unknown, checking: ${checking.join(", ")}.` : "",
+            toSend.length ? `Still to send: ${toSend.join(", ")}.${waits.length ? ` ${waits.join("; ")}` : ""}` : "",
+            goneNote(disconnected),
+            gaveUp ? `Closed after ${deferrals} tries.` : "",
+            missed.length ? `Not posted: ${missed.map((c) => `${c.platform} (${c.error})`).join("; ")}` : "",
+          ].filter(Boolean).join(" ")
           const { error: fanoutStatusErr } = await supabase.from("social_posts").update({
-            status: anyOk ? "published" : "failed",
-            published_at: anyOk ? new Date().toISOString() : null,
-            error_message: anyOk
-              ? (channels.some((c) => !c.ok) ? `Not posted: ${channels.filter((c) => !c.ok).map((c) => `${c.platform} (${c.error})`).join("; ")}` : null)
-              : "platform=all fan-out failed on every connected platform",
+            status,
+            published_at: sent.length ? new Date().toISOString() : null,
+            error_message: allOk ? warnings.join(" ") || null : [note, ...warnings].join(" "),
+            ...(status === "scheduled" && (waits.length || disconnected.length) ? { scheduled_for: new Date(Date.now() + Math.max(15 * 60_000, ...channels.map((c) => c.retryAfterMs ?? 0))).toISOString() } : {}),
+            post_brief: { ...briefOf(post), deferrals },
             updated_at: new Date().toISOString(),
           }).eq("id", post.id)
+          // Closed on the bound: the author is told which platforms never got it, and why.
+          if (gaveUp) {
+            const unsent = later.join(" and ")
+            const why = disconnected.length === later.length ? "for the account to be reconnected" : "for a provider limit"
+            await tellAuthor(supabase, post, "A scheduled post was not posted", `Not posted to ${unsent}: closed after ${deferrals} waits ${why}.`)
+          }
+          if (warnings.length) await tellAuthor(supabase, post, "A post went out, not exactly as laid out", warnings.join(" "))
           if (fanoutStatusErr) console.error(`[publish-social-posts] fan-out outcome NOT saved on the post: ${fanoutStatusErr.message}`)
-          results.push({ postId: post.id, status: anyOk ? "published" : "failed", platform: "all", channels })
+          results.push({ postId: post.id, status: allOk ? "published" : status === "failed" ? "failed" : "skipped", platform: "all", channels })
           continue
         }
 
@@ -469,6 +575,8 @@ export async function GET(request: Request) {
           const idv = connectionIdentityVerdict(account as { platform: string; account_id: string | null; user_id: string | null })
           if (!idv.ok) throw new Error(`Not posted — ${idv.why}`)
         }
+        // TOMBSTONE (wave 160 integration): PUB's own "no borrowed seats" owner check stood here; SURVIVOR
+        // lib/social/coordinated-posting.ts:1249 postingAccountVerdict (below), asked for coordinated posts too.
         // LV-COMMS G4 — the one question of whose account may carry this post (its author's, the brokerage channel, an opted-in
         // brokerage page), and never one a supervisor holds.
         {
@@ -515,7 +623,7 @@ export async function GET(request: Request) {
           accessToken: decryptSecret(account.access_token) as string, // enc:v1 envelope (legacy plaintext passes through)
           accountId: account.account_id,
           hashtags: post.hashtags || [],
-          privacyStatus: youtubePrivacy,
+          privacyStatus: youtubePrivacy, deadline: runStartedAt + PROVIDER_WAIT_MS, grantedScope: (account as { scope?: string | null }).scope ?? null,
         }, {
           // ACTION LEDGER (wave 98): one publish per (post, platform, account) — a post whose
           // 'published' flip failed is replayed on the next run, never re-posted.
@@ -534,21 +642,26 @@ export async function GET(request: Request) {
               status: "published",
               published_at: new Date().toISOString(),
               external_post_id: publishResult.externalPostId || null,
-              error_message: null,
+              error_message: publishResult.warning ?? null,
               updated_at: new Date().toISOString(),
             })
             .eq("id", post.id)
           if (publishedStatusErr) console.error(`[publish-social-posts] post published but NOT marked published (may be re-published): ${publishedStatusErr.message}`)
 
-          // 157C — ONE RECEIPT PER DESTINATION AND VERSION: a coordinated row whose publish REPLAYED an id this destination already
-          // has a receipt for (a duplicate row, a re-run after a lost status flip, a reconciled post) records no second receipt,
-          // catalog version, engagement row or published event — the post is simply marked with the id it already has.
-          if (coordinated && publishResult.externalPostId) {
-            const { data: prior, error: priorErr } = await supabase.from("social_publish_log").select("id")
-              .eq("brokerage_id", post.brokerage_id).eq("account_id", post.social_account_id)
-              .eq("external_post_id", publishResult.externalPostId).eq("publish_status", "published").limit(1)
-            if (priorErr) console.error(`[publish-social-posts] coordinated post ${post.id}: prior receipt check refused (${priorErr.message}) — recording a receipt`)
-            else if (Array.isArray(prior) && prior.length > 0) {
+          if (publishResult.warning) await tellAuthor(supabase, post, "A post went out, not exactly as laid out", publishResult.warning)
+
+          // ONE RECEIPT PER (post, channel) — and, 157C, per coordinated destination and version: a replay (a lost status flip, a
+          // duplicate coordinated row, a reconciled post) records no second receipt, catalog version, engagement row or event.
+          {
+            const { data: own, error: ownErr } = await supabase.from("social_publish_log").select("id")
+              .eq("social_post_id", post.id).eq("platform", post.platform).eq("publish_status", "published").limit(1)
+            const { data: dest, error: destErr } = coordinated && publishResult.externalPostId
+              ? await supabase.from("social_publish_log").select("id")
+                .eq("brokerage_id", post.brokerage_id).eq("account_id", post.social_account_id)
+                .eq("external_post_id", publishResult.externalPostId).eq("publish_status", "published").limit(1)
+              : { data: null, error: null }
+            if (ownErr || destErr) console.error(`[publish-social-posts] post ${post.id}: prior receipt check refused (${(ownErr ?? destErr)!.message}) — recording a receipt`)
+            if (own?.length || dest?.length) {
               results.push({ postId: post.id, status: "published", platform: post.platform, externalPostId: publishResult.externalPostId })
               continue
             }
@@ -579,6 +692,7 @@ export async function GET(request: Request) {
             campaign_id: post.marketing_campaign_id ?? null,
             publish_status: "published",
             external_post_id: publishResult.externalPostId,
+            error_message: publishResult.warning ?? null,
             published_at: new Date().toISOString(),
             created_at: new Date().toISOString(),
           }), { table: "social_publish_log", flow: "social_publish_log_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
@@ -623,7 +737,26 @@ export async function GET(request: Request) {
             status: "published",
             platform: post.platform,
             externalPostId: publishResult.externalPostId,
+            ...(publishResult.warning ? { error: publishResult.warning } : {}),
           })
+        } else if (publishResult.held) {
+          // Waiting will not fix it: out of the queue, back to the author with the reason.
+          const { error: parkErr } = await supabase.from("social_posts")
+            .update({ status: "draft", error_message: publishResult.error ?? null, updated_at: new Date().toISOString() })
+            .eq("id", post.id).eq("status", "publishing")
+          if (parkErr) console.error(`[publish-social-posts] post ${post.id} hold NOT recorded (still not posted): ${parkErr.message}`)
+          await tellAuthor(supabase, post, "A scheduled post is held", publishResult.error ?? "It could not be posted as made.")
+          results.push({ postId: post.id, status: "skipped", platform: post.platform, error: publishResult.error })
+        } else if (publishResult.deferred) {
+          // Nothing is live and nothing is wrong with the post: it goes on a later tick. The ledger's failure cap bounds this.
+          const deferrals = Number(briefOf(post).deferrals ?? 0) + (publishResult.uncounted ? 1 : 0)
+          const gaveUp = deferrals >= MAX_DEFERRALS
+          if (gaveUp) await tellAuthor(supabase, post, "A scheduled post was not posted", `Closed after ${deferrals} tries: ${publishResult.error ?? ""}`)
+          const { error: deferErr } = await supabase.from("social_posts")
+            .update({ status: gaveUp ? "failed" : "scheduled", post_brief: { ...briefOf(post), deferrals }, scheduled_for: new Date(Date.now() + (publishResult.retryAfterMs ?? 15 * 60_000)).toISOString(), error_message: publishResult.error ?? null, updated_at: new Date().toISOString() })
+            .eq("id", post.id).eq("status", "publishing")
+          if (deferErr) console.error(`[publish-social-posts] post ${post.id} retry NOT scheduled: ${deferErr.message}`)
+          results.push({ postId: post.id, status: "skipped", platform: post.platform, error: publishResult.error })
         } else {
           // Step 5b: On failure
           throw new Error(publishResult.error || "Unknown publish error")
@@ -738,4 +871,28 @@ export async function GET(request: Request) {
       { status: 500 }
     )
   }
+}
+
+/**
+ * A held row leaves the head of the queue: its next attempt is moved on (the select takes only due rows), its author is told
+ * once, and after UNVERIFIED_MAX_HOLDS it closes as failed. Coordinated holds are bounded by lane LV-COMMS's holdScheduledPost.
+ */
+async function holdUnverified(svc: ReturnType<typeof createServiceClient>, post: { id: string; brokerage_id?: string | null; user_id?: string | null; error_count?: number | null }, why: string, now: Date): Promise<void> {
+  const n = (post.error_count ?? 0) + 1
+  const expired = n >= UNVERIFIED_MAX_HOLDS
+  const { data, error } = await svc.from("social_posts")
+    .update(expired
+      ? { status: "failed", error_count: n, error_message: `Not posted — closed after ${n} tries: ${why}`, updated_at: now.toISOString() }
+      : { scheduled_for: new Date(now.getTime() + Math.min(15 * 2 ** (n - 1), 360) * 60_000).toISOString(), error_count: n, error_message: `Held — ${why}`, updated_at: now.toISOString() })
+    .eq("id", post.id).eq("status", "scheduled").select("id")
+  if (error || !data?.length) { if (error) console.error(`[publish-social-posts] post ${post.id} hold NOT recorded (still not posted): ${error.message}`); return }
+  if ((n !== 1 && !expired) || !post.user_id || !post.brokerage_id) return
+  const { error: toldErr } = await svc.from("notifications").insert({ user_id: post.user_id, brokerage_id: post.brokerage_id, type: "social_post_held", title: expired ? "A scheduled post was not posted" : "A scheduled post is held", body: expired ? `It could not be checked after ${n} tries, so it was closed: ${why}` : `It has not been posted and will be checked again: ${why}`, entity_type: "social_post", entity_id: post.id, priority: "medium", is_read: false, created_at: now.toISOString() })
+  if (toldErr) console.error(`[publish-social-posts] post ${post.id}: author not told it is held (${toldErr.message})`)
+}
+
+async function tellAuthor(svc: ReturnType<typeof createServiceClient>, post: { id: string; brokerage_id?: string | null; user_id?: string | null }, title: string, body: string): Promise<void> {
+  if (!post.user_id || !post.brokerage_id) return
+  const { error } = await svc.from("notifications").insert({ user_id: post.user_id, brokerage_id: post.brokerage_id, type: "social_post_held", title, body, entity_type: "social_post", entity_id: post.id, priority: "medium", is_read: false, created_at: new Date().toISOString() })
+  if (error) console.error(`[publish-social-posts] post ${post.id}: author not told (${error.message})`)
 }

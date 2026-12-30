@@ -34,6 +34,7 @@
  * One receipt per destination and content version (`coordinatedReceiptKey`); a timeout is outcome-unknown and nothing re-sends
  * it — not the cron, not a person's retry — until `reconcileSocialPublishLedger` has asked the provider.
  */
+import { resolveMediaInfo } from "@/lib/social/media-kind"
 import { createHash } from "node:crypto"
 import { carriedLogoMarker, logoMarker } from "@/lib/storage/parse-object-url"
 import { mergeBrokerageSettings } from "@/lib/settings/brokerage-settings-merge"
@@ -352,42 +353,22 @@ async function defaultComplianceGate(i: GatedPiece) {
   return runComplianceGate(piece)
 }
 // ── OI-W160-13: a picture or carousel carries the sender's team logo, else the brokerage's (the ONE brand resolver) ──
-const VIDEO_URL_RE = /\.(mp4|mov|webm|m4v|m3u8)($|[?#])/i
-
 export interface MediaFact { url: string; video: boolean; hasLogoOverlay: boolean }
 /**
- * What each file IS, from the tenant's own media records, else our storage metadata; the extension only when neither knows
- * it. The URL is never fetched. A record that cannot be read refuses (nothing is guessed).
+ * What each file IS comes from THE ONE resolver (lib/social/media-kind.ts resolveMediaInfo); the listing record also says
+ * whether a picture already carries a logo. A record that cannot be read refuses (nothing is guessed).
+ * TOMBSTONE (wave 160 integration): this module's own record → storage → extension order (VIDEO_URL_RE, defaultStoredType)
+ * stood here; SURVIVOR lib/social/media-kind.ts resolveMediaInfo.
  */
-async function mediaFacts(svc: Svc, brokerageId: string, urls: string[], storedType: NonNullable<LogoDeps["storedType"]>): Promise<{ ok: true; facts: MediaFact[] } | { ok: false }> {
+async function mediaFacts(svc: Svc, brokerageId: string, urls: string[], storedType?: LogoDeps["storedType"]): Promise<{ ok: true; facts: MediaFact[] } | { ok: false }> {
   if (urls.length === 0) return { ok: true, facts: [] }
-  const [listing, videos, assets] = await Promise.all([
-    svc.from("listing_media").select("file_url, media_type, has_logo_overlay").eq("brokerage_id", brokerageId).in("file_url", urls),
-    svc.from("ai_video_projects").select("video_url").eq("brokerage_id", brokerageId).in("video_url", urls),
-    svc.from("marketing_assets").select("asset_url, asset_type").eq("brokerage_id", brokerageId).in("asset_url", urls),
+  const [info, listing] = await Promise.all([
+    resolveMediaInfo(svc, brokerageId, urls, undefined, storedType),
+    svc.from("listing_media").select("file_url, has_logo_overlay").eq("brokerage_id", brokerageId).in("file_url", urls),
   ])
-  if (listing.error || videos.error || assets.error) return { ok: false }
-  const facts: MediaFact[] = []
-  for (const url of urls) {
-    const lm = ((listing.data ?? []) as Array<{ file_url: string; media_type: string | null; has_logo_overlay: boolean | null }>).find((r) => r.file_url === url)
-    const asset = ((assets.data ?? []) as Array<{ asset_url: string; asset_type: string | null }>).find((r) => r.asset_url === url)
-    const recorded = ((videos.data ?? []) as Array<{ video_url: string }>).some((r) => r.video_url === url) ? "video" : lm?.media_type ?? asset?.asset_type ?? null
-    const type = recorded ?? (await storedType(url))
-    facts.push({ url, video: type ? /video|reel/i.test(type) : VIDEO_URL_RE.test(url), hasLogoOverlay: lm?.has_logo_overlay === true })
-  }
-  return { ok: true, facts }
-}
-/** The stored content type of a file in OUR storage (storage metadata); null for anything else. Never fetches the URL. */
-async function defaultStoredType(url: string): Promise<string | null> {
-  const base = process.env.NEXT_PUBLIC_SUPABASE_URL
-  if (!base || !url.startsWith(`${base}/storage/`)) return null
-  const { parseStorageObjectUrl } = await import("@/lib/storage/parse-object-url")
-  const obj = parseStorageObjectUrl(url)
-  if (!obj) return null
-  const { createServiceClient } = await import("@/lib/supabase/service")
-  const { data, error } = await createServiceClient().storage.from(obj.bucket).info(obj.objectPath)
-  if (error) { console.error(`[coordinated-posting] storage metadata unread for ${obj.objectPath}: ${error.message}`); return null }
-  return (data as { contentType?: string | null } | null)?.contentType ?? null
+  if (!info.ok || listing.error) return { ok: false }
+  const logoed = new Set(((listing.data ?? []) as Array<{ file_url: string; has_logo_overlay: boolean | null }>).filter((r) => r.has_logo_overlay === true).map((r) => r.file_url))
+  return { ok: true, facts: info.media.map((m) => ({ url: m.url, video: m.kind === "video", hasLogoOverlay: logoed.has(m.url) })) }
 }
 const OTHER_LOGO_WHY = "Held — This image already carries another logo — choose the original photo."
 /** Is THIS logo already on the picture? The listing record says a logo overlay, or our generator marked the object. */
@@ -533,7 +514,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
   if (publishable.length > 0 && owners.every((o) => !ownVoice.get(o))) notes.push("Same text on every account — none of these agents has a voice of their own on file, so the approved text is used as is.")
 
   const draft = deps.draft ?? defaultDraft
-  const media0 = await mediaFacts(svc, actor.brokerageId, (source.media_urls ?? []).filter((u: unknown): u is string => typeof u === "string"), deps.storedType ?? defaultStoredType)
+  const media0 = await mediaFacts(svc, actor.brokerageId, (source.media_urls ?? []).filter((u: unknown): u is string => typeof u === "string"), deps.storedType)
   if (!media0.ok) return { ok: false, error: "The pictures on this post could not be checked — nothing was sent." }
   const pictureFacts = media0.facts.filter((f) => !f.video)
   const pictures = pictureFacts.map((f) => f.url)
@@ -734,23 +715,52 @@ export async function coordinatedEgressVerdict(svc: Svc, post: Record<string, an
 
 export type ProviderProbe =
   | { kind: "found"; providerRef: string }
-  | { kind: "absent" }
+  | { kind: "absent"; proven?: boolean }
   | { kind: "indeterminate"; why: string }
 
 export interface ReconcileDeps {
   now?: Date
   /** Ask the provider whether this post is live. Production: the Facebook Page feed (graphGet); other platforms indeterminate. */
-  probe?: (i: { platform: string; accountId: string; accessToken: string; content: string; since: string }) => Promise<ProviderProbe>
+  probe?: (i: { platform: string; accountId: string; accessToken: string; content: string; since: string; providerRef?: string | null }) => Promise<ProviderProbe>
 }
 
 /** The LIVE probe: a Facebook Page's own recent posts since the attempt, matched on the post's opening text. */
-async function liveProbe(i: { platform: string; accountId: string; accessToken: string; content: string; since: string }): Promise<ProviderProbe> {
+async function liveProbe(i: { platform: string; accountId: string; accessToken: string; content: string; since: string; providerRef?: string | null }): Promise<ProviderProbe> {
+  // WAVE 160 (lane PUB): an accepted post is asked for BY ITS HANDLE — found, proven dropped, or still unknown.
+  if (i.providerRef) {
+    const asked = await probeAccepted(i.platform, i.providerRef, i.accessToken)
+    // A Facebook handle that is not a video (no video_status) is looked for in the feed below, as before.
+    if (i.platform !== "facebook" || asked.kind !== "indeterminate") return asked
+  }
   if (i.platform !== "facebook") return { kind: "indeterminate", why: `no status query is wired for ${i.platform}` }
   const { graphGet } = await import("@/lib/providers/meta/client")
   const sinceUnix = Math.floor((Date.parse(i.since) - 120_000) / 1000)
   const res = await graphGet<{ data?: Array<{ id: string; message?: string | null }>; paging?: { next?: string } }>(i.accessToken, [i.accountId, "posts"], { fields: "id,message,created_time", since: sinceUnix, limit: 50 })
   if (!res.ok) return { kind: "indeterminate", why: "the provider did not answer the status query" }
   return matchProviderPosts(res.data?.data ?? [], i.content, !!res.data?.paging?.next)
+}
+
+/** What happened to a post the provider accepted: TikTok publish id, Facebook video id, Google local post name. */
+async function probeAccepted(platform: string, ref: string, token: string): Promise<ProviderProbe> {
+  const pending: ProviderProbe = { kind: "indeterminate", why: "the provider accepted it and has not confirmed it yet" }
+  const { callConnector } = await import("@/lib/agentic-os/connector-gateway")
+  if (platform === "tiktok") {
+    // https://developers.tiktok.com/doc/content-posting-api-reference-get-video-status
+    const res = await callConnector<any>({ connector: "tiktok", baseUrl: "https://open.tiktokapis.com", path: "v2/post/publish/status/fetch/", method: "POST", auth: { style: "bearer", token }, body: { publish_id: ref } })
+    const s = res.data?.data?.status
+    return s === "PUBLISH_COMPLETE" ? { kind: "found", providerRef: String(res.data.data.publicaly_available_post_id?.[0] ?? ref) } : s === "FAILED" ? { kind: "absent", proven: true } : pending
+  }
+  if (platform === "facebook") {
+    const { graphGet } = await import("@/lib/providers/meta/client")
+    const res = await graphGet<any>(token, [ref], { fields: "status" })
+    const s = res.data?.status?.video_status
+    return s === "ready" ? { kind: "found", providerRef: ref } : s === "error" ? { kind: "absent", proven: true } : pending
+  }
+  if (platform === "google_business") {
+    const res = await callConnector<any>({ connector: "google_business", baseUrl: "https://mybusiness.googleapis.com", path: `v4/${ref}`, method: "GET", auth: { style: "bearer", token } })
+    return res.data?.state === "LIVE" ? { kind: "found", providerRef: ref } : res.data?.state === "REJECTED" ? { kind: "absent", proven: true } : pending
+  }
+  return pending
 }
 
 /** PURE. A page of provider posts → a probe verdict. A page that may continue cannot prove absence. */
@@ -772,7 +782,7 @@ function outcomeNotKnown(row: { status?: string | null; outcome?: string | null 
 type ReconcileOutcome = "found" | "released" | "held" | "skipped"
 
 /** Reconcile ONE ledger row against the provider; guarded on the status it read and COUNTED. Never throws. */
-async function reconcileLedgerRow(svc: Svc, row: Record<string, any>, post: Record<string, any>, probe: NonNullable<ReconcileDeps["probe"]>, now: Date, errors: string[]): Promise<{ outcome: ReconcileOutcome; providerRef?: string; why?: string }> {
+async function reconcileLedgerRow(svc: Svc, row: Record<string, any>, post: Record<string, any>, probe: NonNullable<ReconcileDeps["probe"]>, now: Date, errors: string[], channelOfMany = false): Promise<{ outcome: ReconcileOutcome; providerRef?: string; why?: string }> {
   // The destination's token through the ONE credential door (tenant + row pinned) — never a decrypt in this file.
   const { readSocialAccountCredential } = await import("@/lib/connections/resolve-scoped")
   const cred = await readSocialAccountCredential(svc, { brokerageId: String(row.brokerage_id), accountRowId: String(post.social_account_id ?? "") })
@@ -780,9 +790,12 @@ async function reconcileLedgerRow(svc: Svc, row: Record<string, any>, post: Reco
   if (cred.status !== "found") verdict = { kind: "indeterminate", why: "the destination account could not be read" }
   else {
     const a = cred.account
-    try { verdict = await probe({ platform: a.platform.toLowerCase(), accountId: String(a.accountId ?? ""), accessToken: String(a.accessToken ?? ""), content: String(post.content ?? ""), since: String(row.created_at) }) }
+    try { verdict = await probe({ platform: a.platform.toLowerCase(), accountId: String(a.accountId ?? ""), accessToken: String(a.accessToken ?? ""), content: String(post.content ?? ""), since: String(row.created_at), providerRef: row.provider_ref ?? null }) }
     catch (e) { verdict = { kind: "indeterminate", why: e instanceof Error ? e.message : String(e) } }
   }
+  // WAVE 160 (lane PUB): the provider ACCEPTED this one (it gave a handle) and was still working on it. Not yet in the feed is
+  // not "never posted" — it is not released for a second send.
+  if (verdict.kind === "absent" && !verdict.proven && row.provider_ref) verdict = { kind: "indeterminate", why: "the provider accepted it and has not shown it yet" }
   const stamp = now.toISOString()
   // THE LEDGER IS SETTLED BY THE ONE SETTLER (lib/outcomes/reconciliation-ledger.ts settleUnknownActionFromEvidence) — never here.
   const { settleUnknownActionFromEvidence } = await import("@/lib/outcomes/reconciliation-ledger")
@@ -790,9 +803,12 @@ async function reconcileLedgerRow(svc: Svc, row: Record<string, any>, post: Reco
     const st = await settleUnknownActionFromEvidence(svc, { brokerageId: String(row.brokerage_id), ledgerId: String(row.id), fromStatus: String(row.status), outcome: "reconciled_provider_found", providerRef: verdict.providerRef, error: null, now })
     if (!st.ok) { errors.push(`${row.id}: settle refused (${st.error})`); return { outcome: "skipped" } }
     if (!st.settled) return { outcome: "skipped" }
-    const { error: pErr } = await svc.from("social_posts").update({ status: "published", published_at: stamp, external_post_id: verdict.providerRef, error_message: null, updated_at: stamp }).eq("id", post.id).eq("brokerage_id", row.brokerage_id)
-    if (pErr) errors.push(`${post.id}: published state not saved (${pErr.message})`)
-    const { error: lErr } = await svc.from("social_publish_log").insert({ social_post_id: post.id, brokerage_id: row.brokerage_id, platform: post.platform, account_id: post.social_account_id, campaign_id: post.marketing_campaign_id ?? null, publish_status: "published", external_post_id: verdict.providerRef, published_at: stamp, provider_response: { reconciled: true, ledger_id: row.id }, created_at: stamp })
+    // One channel of a "post to every platform" row does not settle the whole row (settleFanOutRow does).
+    if (!channelOfMany) {
+      const { error: pErr } = await svc.from("social_posts").update({ status: "published", published_at: stamp, external_post_id: verdict.providerRef, error_message: null, updated_at: stamp }).eq("id", post.id).eq("brokerage_id", row.brokerage_id)
+      if (pErr) errors.push(`${post.id}: published state not saved (${pErr.message})`)
+    }
+    const { error: lErr } = await svc.from("social_publish_log").insert({ social_post_id: post.id, brokerage_id: row.brokerage_id, platform: channelOfMany ? String(row.channel) : post.platform, account_id: post.social_account_id, campaign_id: post.marketing_campaign_id ?? null, publish_status: "published", external_post_id: verdict.providerRef, published_at: stamp, provider_response: { reconciled: true, ledger_id: row.id }, created_at: stamp })
     if (lErr) errors.push(`${post.id}: receipt not recorded (${lErr.message})`)
     return { outcome: "found", providerRef: verdict.providerRef }
   }
@@ -803,6 +819,7 @@ async function reconcileLedgerRow(svc: Svc, row: Record<string, any>, post: Reco
     return { outcome: "released" }
   }
   const why = `Outcome unknown — check the destination: the provider could not confirm whether this posted (${verdict.why}). Held for a person; it will not be re-sent automatically.`
+  if (channelOfMany) return { outcome: "held", why }
   const { error: pErr } = await svc.from("social_posts").update({ ...(post.status === "scheduled" ? { status: "publishing" } : {}), error_message: why, updated_at: stamp }).eq("id", post.id).eq("brokerage_id", row.brokerage_id)
   if (pErr) errors.push(`${post.id}: hold note not saved (${pErr.message})`)
   return { outcome: "held", why }
@@ -818,7 +835,7 @@ export async function reconcileCoordinatedUnknownPublishes(svc: Svc, deps: Recon
   const now = deps.now ?? new Date()
   const probe = deps.probe ?? liveProbe
   try {
-    const { data: rows, error } = await svc.from("agent_action_ledger").select("id, brokerage_id, status, outcome, subject_id, idempotency_key, created_at, updated_at")
+    const { data: rows, error } = await svc.from("agent_action_ledger").select("id, brokerage_id, status, outcome, subject_id, idempotency_key, provider_ref, created_at, updated_at")
       .eq("action", SOCIAL_PUBLISH_ACTION).or("status.eq.unknown,outcome.eq.reconcile_no_evidence").order("created_at", { ascending: true }).limit(opts.limit ?? 50)
     if (error) { if (!["42P01", "PGRST205"].includes(error.code ?? "")) out.errors.push(`unknown publishes read refused: ${error.message}`); return out }
     for (const row of ((rows ?? []) as Array<Record<string, any>>).filter(outcomeNotKnown)) {
@@ -827,6 +844,14 @@ export async function reconcileCoordinatedUnknownPublishes(svc: Svc, deps: Recon
       const p = post as Record<string, any>
       // A relabelled row whose post nobody is trying to send again is left alone (the retry door below reconciles it on demand).
       if (row.status !== "unknown" && p.status !== "scheduled") continue
+      if (p.platform === "all") {
+        out.scanned++
+        const r = await reconcileFanOutChannel(svc, row, p, probe, now, out.errors)
+        if (r === "found") out.found++
+        else if (r === "released") out.released++
+        else if (r === "held") out.held++
+        continue
+      }
       out.scanned++
       const r = await reconcileLedgerRow(svc, row, p, probe, now, out.errors)
       if (r.outcome === "found") out.found++
@@ -844,6 +869,70 @@ export async function reconcileCoordinatedUnknownPublishes(svc: Svc, deps: Recon
   }
 }
 
+/** One unknown channel of a "post to every platform" row: find its account from the ledger key, ask, then settle the row. */
+async function reconcileFanOutChannel(svc: Svc, row: Record<string, any>, post: Record<string, any>, probe: NonNullable<ReconcileDeps["probe"]>, now: Date, errors: string[]): Promise<ReconcileOutcome> {
+  const { data: accts, error } = await svc.from("social_media_accounts").select("id, platform, account_id").eq("brokerage_id", row.brokerage_id).eq("user_id", post.user_id ?? "")
+  if (error) { errors.push(`${row.id}: channel accounts unreadable (${error.message})`); return "skipped" }
+  const a = ((accts ?? []) as Array<{ id: string; platform: string; account_id: string }>).find((x) => String(row.idempotency_key ?? "").endsWith(`:${post.id}:${x.platform}:${x.account_id}`))
+  if (!a) return "held" // the connection is gone: a person answers (settleHeldPublishByPerson)
+  const r = await reconcileLedgerRow(svc, { ...row, channel: a.platform }, { ...post, social_account_id: a.id }, probe, now, errors, true)
+  if (r.outcome === "found" || r.outcome === "released") await settleFanOutRow(svc, post, row.brokerage_id, now, errors)
+  return r.outcome
+}
+
+/** The channels a "post to every platform" row was first sent to (post_brief.fan_out, written by the publish cron). */
+export type FanChannel = { platform: string; id: string; ref: string }
+export const fanChannelsOf = (brief: unknown): FanChannel[] => {
+  const list = (brief as { fan_out?: unknown } | null)?.fan_out
+  return Array.isArray(list) ? (list as FanChannel[]) : []
+}
+export const goneNote = (platforms: string[]): string => platforms.map((p) => `Not posted: ${p} was disconnected before it was reached.`).join(" ")
+
+/**
+ * The fan-out row, judged on EVERY channel it goes to — the author's active accounts (what the cron sends to) plus any with a
+ * ledger row. A channel with no ledger or log row was never reached: the row stays 'scheduled' and names it. 'published' only
+ * when every channel is confirmed.
+ */
+async function settleFanOutRow(svc: Svc, post: Record<string, any>, brokerageId: string, now: Date, errors: string[]): Promise<void> {
+  const { data: accts, error: aErr } = await svc.from("social_media_accounts").select("id, platform, account_id, user_id").eq("brokerage_id", brokerageId).eq("user_id", post.user_id ?? "").eq("is_active", true)
+  const { data: rows, error } = await svc.from("agent_action_ledger").select("status, outcome, idempotency_key").eq("brokerage_id", brokerageId).eq("action", SOCIAL_PUBLISH_ACTION).eq("subject_id", post.id)
+  const { data: log, error: logErr } = await svc.from("social_publish_log").select("platform, account_id, publish_status").eq("social_post_id", post.id)
+  if (aErr || error || logErr) { errors.push(`${post.id}: channels unreadable (${(aErr ?? error ?? logErr)!.message})`); return }
+  type Row = { status: string; outcome: string | null; idempotency_key: string }
+  const ledger = (rows ?? []) as Row[]
+  const logs = (log ?? []) as Array<{ platform: string; account_id: string | null; publish_status: string }>
+  const channels = new Map<string, { platform: string; gone?: string; account?: { id: string; platform: string; account_id: string; user_id: string | null } }>()
+  for (const a of (accts ?? []) as Array<{ id: string; platform: string; account_id: string; user_id: string | null }>) channels.set(`:${post.id}:${a.platform}:${a.account_id}`, { platform: a.platform, account: a })
+  // A channel recorded at first send and since disconnected is still judged.
+  for (const f of fanChannelsOf(post.post_brief)) { const key = `:${post.id}:${f.platform}:${f.ref}`; if (!channels.has(key)) channels.set(key, { platform: f.platform, gone: f.id }) }
+  for (const r of ledger) {
+    const [platform, account] = String(r.idempotency_key ?? "").split(":").slice(-2)
+    if (account) { const key = `:${post.id}:${platform}:${account}`; if (!channels.has(key)) channels.set(key, { platform }) }
+  }
+  const sent: string[] = [], checking: string[] = [], later: string[] = [], missed: string[] = [], gone: string[] = []
+  for (const [key, c] of channels) {
+    const mine = ledger.filter((r) => String(r.idempotency_key ?? "").endsWith(key))
+    const logged = logs.filter((l) => (l.account_id && c.account ? l.account_id === c.account.id : l.platform === c.platform))
+    if (mine.some((r) => r.status === "executed") || logged.some((l) => l.publish_status === "published")) sent.push(c.platform)
+    else if (mine.some(outcomeNotKnown)) checking.push(c.platform)
+    else if (c.gone) {
+      // Its row still there → it can be reconnected, so the post waits for it; deleted → it cannot.
+      const { data: still, error: sErr } = await svc.from("social_media_accounts").select("id").eq("id", c.gone).eq("brokerage_id", brokerageId).maybeSingle()
+      if (sErr) { errors.push(`${post.id}: channel unreadable (${sErr.message})`); return }
+      gone.push(c.platform)
+      ;(still ? later : missed).push(c.platform)
+    }
+    else if (mine.some((r) => r.outcome === "reconciled_absent" || r.outcome === "attested_absent_by_person")) later.push(c.platform)
+    else if (logged.some((l) => l.publish_status === "failed") || (c.account && !connectionIdentityVerdict(c.account).ok)) missed.push(c.platform)
+    else later.push(c.platform)
+  }
+  const status = checking.length ? "publishing" : later.length ? "scheduled" : missed.length || !sent.length ? "failed" : "published"
+  const note = [sent.length ? `Posted to ${sent.join(", ")}.` : "", checking.length ? `Outcome unknown, checking: ${checking.join(", ")}.` : "", later.some((p) => !gone.includes(p)) ? `Still to send: ${later.filter((p) => !gone.includes(p)).join(", ")}.` : "", goneNote(gone), missed.some((p) => !gone.includes(p)) ? `Not posted: ${missed.filter((p) => !gone.includes(p)).join(", ")}.` : ""].filter(Boolean).join(" ")
+  const stamp = now.toISOString()
+  const { error: pErr } = await svc.from("social_posts").update({ status, ...(sent.length ? { published_at: stamp } : {}), error_message: status === "published" ? null : note, updated_at: stamp }).eq("id", post.id).eq("brokerage_id", brokerageId)
+  if (pErr) errors.push(`${post.id}: channel results not saved (${pErr.message})`)
+}
+
 /**
  * THE RETRY DOOR'S CHECK (round 2, item 2): a person asks to send a post again. If its last publish outcome is not known, the
  * provider is asked FIRST. `resend: false` → the post is NOT re-sent (already live — its id recorded — or held for a person).
@@ -858,6 +947,12 @@ export async function reconcileBeforeResend(svc: Svc, brokerageId: string, postI
   }
   const list = (rows ?? []) as Array<Record<string, any>>
   const done = list.find((r) => r.status === "executed")
+  // WAVE 160 (lane PUB): a PARTLY published "all" post may be retried — each channel has its own ledger key, so the ones that
+  // posted (or are unknown) replay and only the failed ones are sent.
+  if (done) {
+    const { data: p, error: pErr } = await svc.from("social_posts").select("platform").eq("id", postId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (!pErr && (p as { platform?: string } | null)?.platform === "all") return { resend: true }
+  }
   if (done) return { resend: false, why: `This post already went out${done.provider_ref ? ` (provider id ${done.provider_ref})` : ""} — it was not sent again.`, providerRef: done.provider_ref ?? undefined }
   const open = list.find(outcomeNotKnown)
   if (!open) return { resend: true }
@@ -1014,7 +1109,7 @@ export async function settleHeldPublishByPerson(svc: Svc, actor: CoordinatedActo
   const v = await coordinatedViewer(svc, actor)
   if (!v.ok) return { ok: false, error: `${v.error} Nothing was changed.` }
   if (!v.isAdmin && !(await mayAttest(svc, actor, p))) return { ok: false, error: "Only the post's owner, the person who connected its account, or an administrator can settle it." }
-  const { data: rows, error: lErr } = await svc.from("agent_action_ledger").select("id, brokerage_id, status, outcome, detail, created_at")
+  const { data: rows, error: lErr } = await svc.from("agent_action_ledger").select("id, brokerage_id, status, outcome, detail, idempotency_key, created_at")
     .eq("brokerage_id", actor.brokerageId).eq("action", SOCIAL_PUBLISH_ACTION).eq("subject_id", p.id).order("created_at", { ascending: false }).limit(5)
   if (lErr) return { ok: false, error: "This post's attempts could not be read right now — nothing was changed." }
   const open = ((rows ?? []) as Array<Record<string, any>>).find(outcomeNotKnown)
@@ -1028,6 +1123,15 @@ export async function settleHeldPublishByPerson(svc: Svc, actor: CoordinatedActo
     const st = await settleUnknownActionFromEvidence(svc, { brokerageId: actor.brokerageId, ledgerId: String(open.id), fromStatus: String(open.status), outcome: "attested_live_by_person", providerRef: ref, error: null, detail, now })
     if (!st.ok) return { ok: false, error: "The answer could not be recorded — nothing was changed." }
     if (!st.settled) return { ok: false, error: "This post was settled a moment ago — nothing was changed." }
+    if (p.platform === "all") {
+      const channel = String(open.idempotency_key ?? "").split(":").slice(-2)[0]
+      const { error: oneErr } = await svc.from("social_publish_log").insert({ social_post_id: p.id, brokerage_id: actor.brokerageId, platform: channel, publish_status: "published", external_post_id: ref, published_at: stamp, provider_response: { attested_by_person: true, attested_by: actor.userId, ledger_id: open.id }, created_at: stamp })
+      if (oneErr) console.error(`[coordinated-posting] attested post ${p.id}: receipt not recorded (${oneErr.message})`)
+      const errs: string[] = []
+      await settleFanOutRow(svc, p, actor.brokerageId, now, errs)
+      if (errs.length) console.error(`[coordinated-posting] ${errs.join("; ")}`)
+      return { ok: true, outcome: "recorded_live", reference: ref as string }
+    }
     const { error: postErr } = await svc.from("social_posts").update({ status: "published", published_at: stamp, external_post_id: ref, error_message: `Recorded as live by a person (attested, not confirmed by the provider): ${ref}`, updated_at: stamp }).eq("id", p.id).eq("brokerage_id", actor.brokerageId)
     if (postErr) console.error(`[coordinated-posting] attested post ${p.id}: published state not saved (${postErr.message})`)
     const { error: logErr } = await svc.from("social_publish_log").insert({ social_post_id: p.id, brokerage_id: actor.brokerageId, platform: p.platform, account_id: p.social_account_id, campaign_id: p.marketing_campaign_id ?? null, publish_status: "published", external_post_id: ref, published_at: stamp, provider_response: { attested_by_person: true, attested_by: actor.userId, ledger_id: open.id }, created_at: stamp })

@@ -31,6 +31,7 @@ import { measurePodcastAudio } from "../lib/remotion/music-mixer" // wave 159 (1
 // Wave 144 (lane 144H): the preset publish door, driven on an in-memory database.
 import { orchestratePodcastPresetPublish } from "../lib/podcast/orchestrate-podcast-preset-publish"
 import { memSupabase } from "./in-memory-supabase"
+import { CHECK_VOCABULARIES } from "./check-vocabularies"
 
 const ROOT = process.cwd()
 const code = (p: string) => stripComments(readFileSync(join(ROOT, p), "utf8"))
@@ -128,7 +129,11 @@ async function main() {
     const run = (db: ReturnType<typeof world>, tenant = B) => orchestratePodcastPresetPublish({ brokerageId: tenant, presetId: PRE }, { client: db as never })
     const okDb = world({})
     const ok = await run(okDb)
-    check("an APPROVED, finished episode is staged to every target channel (one pending log row each)", ok.success && ok.channelsCount === 2 && okDb.tables.podcast_distribution_log.length === 2 && okDb.tables.podcast_distribution_log.every((r) => r.distribution_status === "pending" && r.podcast_episode_id === EP))
+    check("an APPROVED, finished episode is staged to every target channel (one pending log row each)", ok.success && ok.channelsCount === 2 && okDb.tables.podcast_distribution_log.length === 2 && okDb.tables.podcast_distribution_log.every((r) => r.distribution_status === "queued" && r.podcast_episode_id === EP))
+    // WORDING MOVED (wave 160, lane PUB): the staged status read "pending", which the live CHECK refuses and the distributor never
+    // read. CONTROL: the live vocabulary holds "queued" and not "pending".
+    const allowed = CHECK_VOCABULARIES.podcast_distribution_log.distribution_status
+    check("…and the staged status is one the live CHECK accepts", allowed.includes("queued") && !allowed.includes("pending"))
     for (const [label, ep, re] of [
       ["an episode still PENDING REVIEW (the auto-producer's state)", { approval_status: "pending_review" }, /episode_not_approved/],
       ["an episode with NO approval recorded", { approval_status: null }, /episode_not_approved/],
