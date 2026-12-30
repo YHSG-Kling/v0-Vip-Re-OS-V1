@@ -198,6 +198,7 @@ export async function dispatchStopScheduling(
       provider_ref:  result.providerRef,
       to:            result.draft.to,
       sent:          result.sent,
+      ...(result.reason ? { reason: result.reason } : {}),
     },
     auditOnly: true,
   }).then(k.asWriteResult)), { table: "lifecycle_events", flow: "lifecycle_events_echo", reason: "lifecycle_events audit echo of a change the caller already made; a lost row is ledgered (service client) or logged (user client), never silently dropped" })
