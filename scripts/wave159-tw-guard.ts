@@ -1168,7 +1168,7 @@ async function main() {
     check("TR-B1 POSITIVE (the same-area case) a (305) number with a verified Florida address → Florida time, allowed at 08:30", same?.allowed === true && same.recipientState === "FL", same)
     const lateFl = CC.checkQuietHours("+15125550199", late, { verifiedState: "FL" })
     const lateTx = CC.checkQuietHours("+15125550199", late, { verifiedState: "TX" })
-    // ASSERTION MOVED (wave 160 LP1, the Florida row in the law-rule registry, Fla. Stat. § 501.616(6): calls end at 8pm).
+    // RULE MOVED BY THE OWNER (wave 160 LP1, OI-W160-11, the Florida row in the law-rule registry, Fla. Stat. § 501.616(6): calls end at 8pm).
     check("TR-B1 NEGATIVE at 20:30 New York a verified Florida resident is closed (8pm state row) and a verified TEXAS resident is open (19:30) — at 21:05 New York only the Texan is", lateFl?.allowed === false && lateTx?.allowed === true
       && CC.checkQuietHours("+15125550199", new Date("2026-01-16T00:30:00.000Z"), { verifiedState: "FL" })?.allowed === true
       && CC.checkQuietHours("+15125550199", new Date("2026-01-16T02:05:00.000Z"), { verifiedState: "FL" })?.allowed === false
