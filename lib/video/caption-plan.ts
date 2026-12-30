@@ -140,20 +140,50 @@ const SPOKEN_UNIT = /^(dollars|days?|homes?|square|feet|bedrooms?|baths?|months?
 /** Group an ordered word list into ≤maxWords-per-phrase chunks, breaking
  *  PREFERENTIALLY at sentence punctuation so a cue never straddles a sentence. */
 function chunkWords(words: string[], maxWords: number, natural = false): string[][] {
+  if (natural) return clausesOf(words).flatMap((c) => splitClause(c, maxWords))
   const chunks: string[][] = []
   let current: string[] = []
-  for (const atom of natural ? spokenAtoms(words) : words.map((w) => [w])) {
-    if (natural && current.length >= 2 && (PHRASE_OPENERS.has(atom[0].toLowerCase()) || current.length + atom.length > maxWords)) { chunks.push(current); current = [] }
-    current.push(...atom)
-    const w = atom[atom.length - 1]
-    const endsSentence = /[.!?]["')\]]?$/.test(w) || (natural && current.length >= 2 && w.endsWith(","))
-    if (current.length >= maxWords || endsSentence) {
+  for (const w of words) {
+    current.push(w)
+    if (current.length >= maxWords || /[.!?]["')\]]?$/.test(w)) {
       chunks.push(current)
       current = []
     }
   }
   if (current.length > 0) chunks.push(current)
   return chunks
+}
+
+/** The script's own beats: a sentence end always closes one, a comma closes one that already has two words. */
+function clausesOf(words: string[]): string[][] {
+  const out: string[][] = []
+  let current: string[] = []
+  for (const w of words) {
+    current.push(w)
+    if (/[.!?]["')\]]?$/.test(w) || (current.length >= 2 && w.endsWith(","))) { out.push(current); current = [] }
+  }
+  if (current.length > 0) out.push(current)
+  return out
+}
+
+/**
+ * A clause over the cue length breaks at ONE phrase
+ * boundary, in this order: before a spoken figure with its unit (the script's beat: "took | twenty-four days on the
+ * market"), before a preposition, and only then nearest the middle. A figure and its unit are never split.
+ */
+function splitClause(words: string[], maxWords: number): string[][] {
+  if (words.length <= maxWords) return [words]
+  const atoms = spokenAtoms(words)
+  const cuts = atoms.slice(1).map((atom, i) => {
+    const before = atoms.slice(0, i + 1).flat()
+    const opener = (w: string) => PHRASE_OPENERS.has(w.toLowerCase())
+    const rank = atom.length >= 2 && NUMBER_WORD.test(bare(atom[0])) && !opener(before[before.length - 1]) ? 0 : opener(atom[0]) ? 1 : 2
+    return { at: before.length, rank }
+  }).filter((c) => c.at >= 2 && words.length - c.at >= 2)
+  const best = cuts.sort((a, b) => a.rank - b.rank || Math.abs(a.at - words.length / 2) - Math.abs(b.at - words.length / 2))[0]
+  // Up to two words over, a clause with no natural boundary stays whole (it wraps) rather than break mid-phrase.
+  if (words.length <= maxWords + 2 && (!best || best.rank > 1)) return [words]
+  return best ? [...splitClause(words.slice(0, best.at), maxWords), ...splitClause(words.slice(best.at), maxWords)] : [words]
 }
 
 /** A spoken figure and its unit are one atom ("five hundred twelve thousand dollars", "six hundred square feet"): a cue never splits it. */

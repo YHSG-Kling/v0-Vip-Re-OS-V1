@@ -2,8 +2,10 @@
  * scripts/wave160-pilot-b-guard.ts — Pilot B (brand videos) and its autonomy loop, SIMULATED. Fictional identities,
  * in-memory tables, no provider and no model called. Each control puts a defect back and requires its section to go red.
  */
-import { readFileSync, writeFileSync } from "node:fs"
-import { spawnSync } from "node:child_process"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { createRequire } from "node:module"
+import { execFileSync, spawnSync } from "node:child_process"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { stripComments } from "./strip-comments"
@@ -102,7 +104,7 @@ async function v() {
   const row = (t: string, id: string) => db.tables[t].find((r) => r.id === id)!
   const notes = (type: string) => (db.tables.notifications ?? []).filter((n) => n.type === type).length
   let consumed = 0, metered = 0
-  const open = { gate: async () => ({ allowed: true, reason: "" }), meter: async () => { metered++ }, consume: async () => { consumed++; return { allowed: true, consumptionId: "c1" } } }
+  const open = { brand: async () => ({ logoUrl: "https://example.test/logo.svg" }), gate: async () => ({ allowed: true, reason: "" }), meter: async () => { metered++ }, consume: async () => { consumed++; return { allowed: true, consumptionId: "c1" } } }
 
   const before = await loop.releaseApprovedPromos(db as any, new Date(), open)
   check("an unapproved script releases nothing and spends nothing", before.released === 0 && row("listing_promo_videos", "pv-one").status === "queued" && consumed === 0 && !(db.tables.agent_action_ledger ?? []).length, before)
@@ -121,6 +123,8 @@ async function v() {
   const excluded = await loop.releaseApprovedPromos(db as any, new Date(), { ...open, gate: async () => ({ allowed: false, reason: "This plan does not include video." }) })
   check("a plan without video holds it", excluded.released === 0 && metered === 0 && consumed === 0)
   db.tables.brokerage_settings = []
+  const bare = await loop.releaseApprovedPromos(db as any, new Date(), { ...open, brand: async () => ({ logoUrl: null }) })
+  check("with no logo on file the render is held with an add-your-logo note and nothing is spent", bare.released === 0 && metered === 0 && consumed === 0 && row("listing_promo_videos", "pv-one").status === "queued" && (db.tables.self_heal_events ?? []).some((e) => e.action === "video_render_held"), bare)
   const down = { ...db, from: (t: string) => t === "listing_promo_videos" ? ({ select: () => ({ eq: () => ({ order: () => ({ limit: async () => ({ data: null, error: { message: "down" } }) }) }) }) }) : db.from(t) }
   const unread = await loop.releaseApprovedPromos(down as any, new Date(), open)
   check("an unreadable queue releases nothing and says so", unread.released === 0 && unread.errors.length === 1 && consumed === 0, unread)
@@ -248,9 +252,93 @@ async function m() {
   check("source: the composition prints the producer's string, never a counted or typed number", /value=\{b\.value\}/.test(comp) && /\{lead\.value\}/.test(comp) && !/shortValue|medianPrice/.test(comp))
 }
 
-const SECTIONS: Record<string, () => Promise<void>> = { m, n, o, v, w }
+async function p() {
+  process.stdout.write("\n[p] phrase beats, brand font, saved focus, prior period, bed level, QR pages\n")
+  const cap = await import("../lib/video/caption-plan")
+  const cues = (t: string) => cap.buildCaptionPlan(t, 600, 30, { maxWordsPerCue: 6, phrases: true }).cues.map((c) => c.text)
+  const dom = cues("A typical home took twenty-four days on the market.")
+  check("the days caption breaks at the beat, not inside 'days on the market'", JSON.stringify(dom) === JSON.stringify(["A typical home took", "twenty-four days on the market."]), dom)
+  const listed = cues("There are one hundred thirty-six homes listed right now.")
+  check("the listings caption keeps the count with 'listed right now'", JSON.stringify(listed) === JSON.stringify(["There are", "one hundred thirty-six homes listed right now."]), listed)
+  const fonts = (await import("../lib/video/cinema-finish")) as any
+  const nr = fonts.resolveBrandFonts?.("Newsreader"), unknown = fonts.resolveBrandFonts?.("Comic Sans")
+  check("the brand kit's Newsreader sets headlines; body stays Inter", !!nr && /OS Newsreader/.test(nr.display) && /OS Inter/.test(nr.body) && nr.note === null, nr)
+  check("an unhosted brand font falls back to Inter and says so", !!unknown && /OS Inter/.test(unknown.display) && /Comic Sans/.test(unknown.note ?? ""), unknown)
+  const brand = (await import("../lib/video/reel-brand")) as any
+  const framed = brand.listingPhotoFrames?.([{ url: "a", focus: { x: 0.2, y: 0.7 } }, { url: "b" }, { url: "c", focus: { x: 9, y: 0 } }], [])
+  check("a saved focus point frames its photo; a missing or impossible one is centred and said", !!framed && framed.photoFocus.a?.x === 0.2 && !framed.photoFocus.b && !framed.photoFocus.c && /2 of 3/.test(framed.note), framed)
+  const src = (f: string) => stripComments(readFileSync(join(ROOT, f), "utf8"))
+  check("source: the render route reads listings.photos and stages the focus points", /created_at, photos"\)/.test(src("app/api/internal/remotion/render-just-listed/route.ts")) && /photoFocus:\s+args\.facts\.photoFocus/.test(src("app/api/internal/remotion/render-just-listed/route.ts")))
+  check("source: a figure with no prior-period measure says so", /No prior period on file/.test(src("remotion/NewsletterDigestVideo.tsx")))
+  const { qrDestinationForKind } = await import("../lib/video/video-qr")
+  for (const kind of ["just_listed", "cma", "open_house", "lead_intro", "coming_soon"] as const) for (const refs of [{ listingId: "L1" }, {}]) {
+    const path = new URL(qrDestinationForKind(kind).buildTargetUrl("https://x.test", refs)).pathname
+    const page = path.replace(/\/L1$/, "/[listingId]").replace(/^\//, "")
+    check(`QR ${kind}${refs.listingId ? " (listing)" : ""} opens a page that exists (${path})`, existsSync(join(ROOT, "app", page, "page.tsx")))
+  }
+  // The bed: two synthesized beds 20 dB apart must both land 18-20 dB under the voice.
+  const { mixBackgroundMusic } = await import("../lib/remotion/music-mixer")
+  const dir = mkdtempSync(join(tmpdir(), "w160-bed-"))
+  const ff = (createRequire(import.meta.url)("ffmpeg-static") as string) || "ffmpeg"
+  const make = (name: string, args: string[]) => { execFileSync(ff, ["-y", "-v", "error", ...args, join(dir, name)]); return readFileSync(join(dir, name)) }
+  const video = make("v.mp4", ["-f", "lavfi", "-i", "color=c=black:s=64x64:d=6", "-f", "lavfi", "-i", "anoisesrc=d=6:c=pink:a=0.5", "-shortest", "-c:v", "libx264", "-c:a", "aac"])
+  for (const level of [0.6, 0.06]) {
+    const bed = make(`bed${level}.mp3`, ["-f", "lavfi", "-i", `sine=f=220:d=8`, "-af", `volume=${level * 8}`])
+    const r: any = await mixBackgroundMusic({ videoBuffer: video, musicUrl: `data:audio/mpeg;base64,${bed.toString("base64")}`, musicVolumePct: 12, loop: true, videoSeconds: 6, duckToNarration: true, bedUnderVoiceDb: 19, speechSeconds: 5 } as any)
+    check(`a swapped bed (level ${level}) is ducked to 18-20 dB under the voice`, r.ok && r.ducked && r.bedUnderVoiceDb >= 18 && r.bedUnderVoiceDb <= 20, { ok: r.ok, ducked: r.ducked, db: r.bedUnderVoiceDb, why: r.error ?? r.skippedReason })
+  }
+  rmSync(dir, { recursive: true, force: true })
+}
+
+async function l() {
+  process.stdout.write("\n[l] the logo on every video: team over brokerage, held when none\n")
+  const { startFakeRest } = await import("./wave160-pilot-b-fake-rest")
+  const B = "00000000-0000-4000-8000-0000000000b1", BARE = "00000000-0000-4000-8000-0000000000b2"
+  const rest = await startFakeRest({
+    brokerages: [{ id: B, name: "Harborline Realty (Sample)", logo_url: "https://example.test/brokerage.svg" }, { id: BARE, name: "No Logo Realty (Sample)", logo_url: null }],
+    teams: [{ id: "t1", brokerage_id: B, name: "Harbor Team (Sample)", logo_url: "https://example.test/team.svg" }],
+    agents: [{ id: "a1", user_id: "u-team", brokerage_id: B, team_id: "t1" }, { id: "a2", user_id: "u-solo", brokerage_id: B, team_id: null }],
+  })
+  const brand = (await import("../lib/video/reel-brand")) as any
+  const of = async (brokerage: string, agentUserId: string) => (await brand.resolveReelBrand((await import("../lib/supabase/service")).createServiceClient(), brokerage, { agentUserId })).logoUrl
+  check("a team agent's video shows the team logo", (await of(B, "u-team")) === "https://example.test/team.svg")
+  check("a brokerage-level video shows the brokerage logo", (await of(B, "u-solo")) === "https://example.test/brokerage.svg")
+  check("a tenant with no logo resolves none, and the hold says to add it", (await of(BARE, "u-solo")) === null && /Add your logo/.test(brand.LOGO_HOLD ?? ""))
+  rest.close()
+  const src = (f: string) => stripComments(readFileSync(join(ROOT, f), "utf8"))
+  const just = src("app/api/internal/remotion/render-just-listed/route.ts"), news = src("app/api/internal/remotion/render-newsletter-video/route.ts")
+  check("source: both render routes hold a logo-less video before any voice is made", /if \(!brand\.logoUrl\) \{/.test(just) && just.indexOf("!brand.logoUrl") < just.indexOf("await renderVoiceover(") && /if \(!reelBrand\.logoUrl\) throw/.test(news) && news.indexOf("!reelBrand.logoUrl") < news.indexOf("await prepareReelVoiceover"))
+  check("source: cover, intro and both end cards draw the logo", (src("remotion/JustListedReel.tsx").match(/<LogoPlate /g)?.length ?? 0) === 2 && /<LogoPlate /.test(src("remotion/NewsletterDigestVideo.tsx")) && /<LogoPlate /.test(src("remotion/components/EndCard.tsx")))
+}
+
+/** §s measures real boxes in a browser. Without one it says NOT MEASURED and counts nothing. */
+async function s() {
+  process.stdout.write("\n[s] 9:16 text boxes inside the Reels / Stories safe zone (top 14%, bottom 35%)\n")
+  const { safeInsets } = await import("../lib/video/body-visual-model")
+  const zone = safeInsets(1080, 1920)
+  check("the 9:16 insets are the published zone", zone.top >= Math.floor(1920 * 0.14) && zone.bottom >= Math.floor(1920 * 0.35), zone)
+  const browser = process.env.REMOTION_BROWSER ?? "/opt/pw-browsers/chromium"
+  if (!existsSync(browser)) { process.stdout.write("  NOT MEASURED: no browser on this host (set REMOTION_BROWSER); the boxes were not checked\n"); return }
+  const run = spawnSync(join(ROOT, "node_modules/.bin/tsx"), [join(ROOT, "scripts/wave160-pilot-b-safe-zone.ts")], { env: { ...process.env, NODE_OPTIONS: "--max-old-space-size=4096", REMOTION_BROWSER: browser }, encoding: "utf8", maxBuffer: 1e8 })
+  const lines = (run.stdout ?? "").split("\n").filter((l) => l.startsWith("SAFEBOX ")).map((l) => JSON.parse(l.slice(8)) as { id: string; frame: number; boxes: Array<{ text: string; top: number; bottom: number }> })
+  const outside = (b: { top: number; bottom: number }) => b.top < 0.14 - 0.002 || b.bottom > 0.65 + 0.002
+  check("control: a box in the bottom 35% is called outside", outside({ top: 0.7, bottom: 0.72 }) && !outside({ top: 0.5, bottom: 0.52 }))
+  for (const id of ["JustListedReel", "NewsletterDigestVideo"]) {
+    const boxes = lines.filter((l) => l.id === id).flatMap((l) => l.boxes.map((b) => ({ ...b, frame: l.frame })))
+    check(`${id}: the probe found the brokerage name and the text of its frames`, boxes.length > 15 && boxes.some((b) => /Harborline/.test(b.text)), { n: boxes.length, err: (run.stderr ?? "").slice(-400) })
+    const first = Math.min(...boxes.map((b) => b.frame)), last = Math.max(...boxes.map((b) => b.frame))
+    check(`${id}: the logo is on the cover frame and the end card`, [first, last].every((f) => boxes.some((b) => b.frame === f && b.text === "LOGO")))
+    const bad = boxes.filter(outside)
+    check(`${id}: no text box enters the top 14% or bottom 35%`, boxes.length > 0 && bad.length === 0, bad.slice(0, 4))
+  }
+}
+
+const SECTIONS: Record<string, () => Promise<void>> = { l, m, n, o, p, s, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
-  ["n", "lib/video/caption-plan.ts", "for (const atom of natural ? spokenAtoms(words) : words.map((w) => [w])) {", "for (const atom of words.map((w) => [w])) {"],
+  ["v", "lib/video/promo-approval-loop.ts", "if (!reelBrand.logoUrl) return", "if (reelBrand.logoUrl === undefined) return"],
+  ["n", "lib/video/caption-plan.ts", "if (natural) return clausesOf(words).flatMap((c) => splitClause(c, maxWords))", "if (natural) return clausesOf(words).flatMap((c) => [c.slice(0, maxWords), c.slice(maxWords)].filter((x) => x.length))"],
+  ["p", "lib/video/cinema-finish.ts", 'if (own === "newsreader") return', 'if (own === "newsreader-off") return'],
+  ["p", "lib/video/video-qr.ts", ': `${normalizeOrigin(origin)}/home-value`,', ': `${normalizeOrigin(origin)}/book`,'],
   ["n", "lib/video/cinema-finish.ts", "tailFadeSeconds: poster ? 0 : 0.5,", "tailFadeSeconds: 0.5,"],
   ["m", "app/api/internal/remotion/render-newsletter-video/route.ts", "if (!marketFigures) throw", "if (marketFigures === undefined) throw"],
   ["v", "lib/video/promo-approval-loop.ts", "if (!(policy.asset_manager.max_renders_per_campaign > 0)) return { consumptionId: null }", "if (!(policy.asset_manager.max_renders_per_campaign > 0)) return false"],

@@ -142,6 +142,7 @@ export async function POST(req: NextRequest) {
     // global_settings fold. Survivor: lib/video/reel-brand.ts resolveReelBrand.
     const { resolveReelBrand } = await import("@/lib/video/reel-brand")
     const reelBrand = await resolveReelBrand(svc, camp.brokerage_id, { agentUserId: ledgerAgentUserId })
+    if (!reelBrand.logoUrl) throw new Error((await import("@/lib/video/reel-brand")).LOGO_HOLD)
 
     // Per-recipient section variants exist in newsletter_sections (m115); the
     // video's "section titles" use the section TYPES present on this campaign

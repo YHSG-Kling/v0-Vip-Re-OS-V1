@@ -106,6 +106,10 @@ async function clearToSpend(svc: Svc, project: Row, now: Date, errors: string[],
     return false
   }
   if (await promoAiHalted(svc, project.brokerage_id)) return false
+  // OI-W160-13 — no logo, no render, and no spend: checked before the tier and the meter.
+  const { resolveReelBrand, LOGO_HOLD } = await import("@/lib/video/reel-brand")
+  const reelBrand = await (deps.brand ?? resolveReelBrand)(svc, project.brokerage_id, { agentUserId: await userOfAgent(svc, project.agent_id) })
+  if (!reelBrand.logoUrl) return (await holdRender(svc, project, LOGO_HOLD, "The agent, team lead or broker can release it by adding the logo.", errors)) ?? false
   const { gateVideoCreation } = await import("@/lib/video/video-metering")
   const tier = await (deps.gate ?? gateVideoCreation)({ brokerageId: project.brokerage_id, plannedSeconds: null })
   if (!tier.allowed) return (await holdRender(svc, project, tier.reason, "A broker or owner can release it by changing the plan.", errors)) ?? false
@@ -123,6 +127,7 @@ async function clearToSpend(svc: Svc, project: Row, now: Date, errors: string[],
 }
 
 export interface LoopDeps {
+  brand?: (svc: Svc, brokerageId: string, scope: { agentUserId: string | null }) => Promise<{ logoUrl: string | null }>
   gate?: (input: { brokerageId: string; plannedSeconds: number | null }) => Promise<{ allowed: boolean; reason: string }>
   meter?: (input: any) => Promise<void>
   consume?: (svc: Svc, input: any) => Promise<any>
