@@ -640,6 +640,20 @@ export async function applyReturnedMailHandling(svc: SenderClient, args: { broke
     else entityRowsPatched += Array.isArray(data) ? data.length : 0
   }
 
+  // The record now holds an address a piece came back from: the same re-pull as a Lob "no" (wave 160 TZC).
+  if (entityRowsPatched > 0) {
+    try {
+      if (plan.contactId) {
+        const { triggerSignalRescrape } = await import("@/lib/lead-pipeline/contact-signal-rescrape")
+        await triggerSignalRescrape({ contactId: plan.contactId, signal: "address_undeliverable" })
+      } else if (plan.leadId) {
+        const { queueLeadEnrichment } = await import("@/lib/enrichment/lead-enrichment-core")
+        const { MAIL_ADDRESS_ENRICHMENT_TRIGGER } = await import("@/lib/enrichment/identifier-guard")
+        await queueLeadEnrichment({ leadId: plan.leadId, brokerageId: args.brokerageId, triggerType: MAIL_ADDRESS_ENRICHMENT_TRIGGER })
+      }
+    } catch (err) { errors.push(`address re-pull: ${(err as Error)?.message ?? String(err)}`) }
+  }
+
   let siblingsStopped = 0
   if (plan.stopRecipientIds.length) {
     const { data, error } = await svc.from("direct_mail_recipients").update({ delivery_status: "failed" }).in("id", plan.stopRecipientIds).eq("brokerage_id", args.brokerageId).select("id")
