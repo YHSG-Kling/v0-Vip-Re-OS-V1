@@ -1,0 +1,1 @@
+S=/tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad; until grep -q ALLDONE $S/g_all.log; do sleep 20; done; grep -E "^(===|exit)" $S/g_all.log | paste - - | awk '{print $2"="$4}' | tr '\n' ' '; echo; tail -8 $S/g_all.log
