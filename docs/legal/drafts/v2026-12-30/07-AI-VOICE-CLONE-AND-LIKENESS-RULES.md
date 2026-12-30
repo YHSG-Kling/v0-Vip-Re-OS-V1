@@ -67,7 +67,7 @@ A call or voice message that uses an AI-generated, cloned or prerecorded voice i
 
 Such a call may be made only to a person who gave prior express consent, and a marketing call only to a person who gave prior express written consent. Every such call or message:
 
-- states at the start the brokerage's licensed name and that the voice is AI-generated;
+- states at the start the name under which the brokerage is registered to do business, and that the voice is AI-generated;
 - gives a callback number that reaches the brokerage during business hours and accepts do-not-call requests. It is never the number of the dialing system.
 
 A marketing call also offers an automated way to opt out during the call. A marketing voice message also gives a toll-free number that reaches that automated opt-out.
@@ -145,5 +145,5 @@ We may suspend an AI feature, or a likeness, that is used in breach of these rul
    - **Answer.** It satisfies them if it is a real electronic signature: a release screen of its own, the full release text, a typed full name, an unchecked box, and a receipt. E-SIGN gives that signature legal effect. Illinois' 2024 amendment brought electronic signatures within "written release" (not re-read). Texas and Washington ask for consent, not a particular form.
    - **Wording.** §6: "You sign it in the Service with your typed name", with the release's four statements.
 3. **Is it enough to state the owner's rule that nothing model-authored reaches a licensed appraiser, or must the Service block it?**
-   - **Answer.** Block it. The rule protects appraiser independence (TILA § 129E). A stated rule that the product does not enforce is the failure the owner's CLAUDE.md §5 ruling exists to prevent.
+   - **Answer.** Block it. The rule protects appraiser independence (TILA § 129E). A stated rule that the product does not enforce is the failure the owner's ruling on appraiser messages (repository working rules, product rulings) exists to prevent.
    - **Wording.** §2 adds "The Service blocks a message to an appraiser unless a person wrote it." The product change is clearance memo string B-34.
