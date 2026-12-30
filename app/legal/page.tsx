@@ -51,7 +51,7 @@ async function legalDocuments(): Promise<{ legal: LegalModule; state: LegalState
   }
 }
 
-/** A blank the owner and counsel still have to fill, in words: [[EFFECTIVE_DATE]] → "[to be decided: effective date]". */
+/** A blank the owner still has to fill, in words: [[EFFECTIVE_DATE]] → "[to be decided: effective date]". */
 function readableBlanks(text: string): string {
   return text.replace(/\[\[([A-Z0-9_]+)\]\]/g, (_m, v: string) => `[to be decided: ${v.toLowerCase().replace(/_/g, " ")}]`)
 }

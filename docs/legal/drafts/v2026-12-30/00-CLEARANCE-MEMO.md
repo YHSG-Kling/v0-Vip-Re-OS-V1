@@ -104,15 +104,15 @@ Each document's own "Questions for counsel — answered 2026-12-30" section hold
 - **Authority.** 47 C.F.R. § 64.1200(a)(10)(ii) and (a)(11) (verified 2026-12-30).
 - **Wording.** 09 A5 names the seven words and "any reasonable way".
 
-**MP-4 — acceptance receipts are append-only since m1408.**
+**MP-4 — acceptance receipts are append-only since m1408 (applied to the live database 2026-12-16).**
 - **Answer.** Correct and sufficient. An append-only receipt is the integrity the evidence needs. No deletion is allowed on a timer.
 - **Authority.** OI-W160-6; Cal. Bus. & Prof. Code § 17602(a)(6).
 - **Wording.** 03 retention criteria.
 
-**PL-09-08 — calling hours.**
-- **Answer.** The national floor is 8 a.m. to 8 p.m. in the recipient's local time, for marketing and for automated calls and texts, with state rows on top where a state sets fewer hours or days. This is stricter than the owner's 8–9 federal floor, which the owner's ruling OI-W160-11 permits. Florida's 8 p.m. limit is the strictest verified. An area code never establishes the state, so the window must hold in every zone the person may be in. The code already checks every candidate zone, and only its end hour changes.
-- **Authority.** 47 C.F.R. § 64.1200(c)(1) (8 a.m.–9 p.m., verified); Fla. Stat. § 501.616(6) (8 a.m.–8 p.m. and three calls in 24 hours on one subject, verified).
-- **Wording.** 09 A4; strings B-14 and B-15.
+**PL-09-07 and PL-09-08 — calling hours.** (Changed 2026-12-30 by the owner's ruling "since some states are in 2 different timezones, it should be further narrowed by county for caling hours". The first clearing set one national window of 8 a.m. to 8 p.m.; that answer is replaced.)
+- **Answer.** Hours are judged at the called person's local time. The federal window, 8 a.m. to 9 p.m., is the floor, and the state's row narrows it: Florida allows 8 a.m. to 8 p.m. and three calls in 24 hours on one subject. In a state that spans two time zones, the county of the person's verified address decides the zone. When the county is not verified, or the county itself is divided, the call must fall inside the window in every zone of that state. When the state is not verified, it must fall inside the window of every state the business serves. An area code never establishes the state or the zone (OI-W160-11). The three-in-24-hours limit stays national.
+- **Authority.** 47 C.F.R. § 64.1200(c)(1) (8 a.m.–9 p.m., verified); Fla. Stat. § 501.616(6) (verified); 49 C.F.R. Part 71, the standard time zone boundaries, drawn by county in split states (not re-read 2026-12-30, UNVERIFIED for any particular county).
+- **Wording.** 09 A4; strings B-14 and B-15. The county table is built by another lane; this memo writes the rule only.
 
 **Q17 — reach of the automatic-renewal laws, and the product's notice hold.**
 - **Answer.**
@@ -126,9 +126,9 @@ Each document's own "Questions for counsel — answered 2026-12-30" section hold
 - **Wording.** 02 §3–§4; strings B-02, B-03.
 
 **Q18 — annual reminder to monthly subscribers.**
-- **Answer.** Build it. California requires a reminder at least once a year to a subscriber on an automatic-renewal plan, stating the terms and how to cancel. One email a year costs nothing and removes the question.
+- **Answer.** Met by the monthly notice. California requires a reminder at least once a year to a subscriber on an automatic-renewal plan, stating the terms and how to cancel. A monthly subscriber already receives, 7 days before every charge, a notice that states the plan, the amount, the cadence, the renewal date, that the plan renews automatically and how to cancel. That notice meets "at least once a year" twelve times over, so no separate yearly email is built (narrowed 2026-12-30; the first clearing asked for one).
 - **Authority.** Cal. Bus. & Prof. Code § 17602(h) (AB 2863, operative July 1, 2025; verified).
-- **Wording.** 02 §3 (yearly reminder); string B-02.
+- **Wording.** 02 §3; string B-02 (narrowed).
 
 **Q19 — records kept at the platform after a brokerage leaves.**
 - **Answer.**
@@ -142,7 +142,7 @@ Each document's own "Questions for counsel — answered 2026-12-30" section hold
 **Q20 — destruction of voice and face models.**
 - **Answer.** Yes. Illinois requires a public written schedule and destruction when the initial purpose is satisfied, or within 3 years of the person's last interaction, whichever comes first. Texas allows up to one year after the purpose expires (not re-read). The rule chosen: destroyed within 30 days after the release is withdrawn, the seat ends or the person asks, and never later than 3 years after the last interaction. This is the one exception to the owner's no-clock ruling. A statute requires it, and the destruction is the person's right, not a retention choice (part D risk 4).
 - **Authority.** 740 ILCS 14/15(a) (from earlier reading; the statute site did not load 2026-12-30, so UNVERIFIED today); Tex. Bus. & Com. Code § 503.001(c)(3) (not re-read).
-- **Wording.** 03 §4; 06 §8; 07 §6; string B-31.
+- **Wording.** 03 §4; 06 §8; 07 §6; string B-31, BUILT 2026-12-30: the daily sweep `app/api/cron/likeness-retention` → `lib/did/voice-consent.ts::runLikenessRetentionSweep`. It withdraws a release that has expired, or whose person has not interacted for 3 years less 30 days, through the same doors a person uses, deletes the stored voice samples, has the voice provider delete the voice where a deleter is configured, writes the platform-staff task otherwise, and escalates once a withdrawal whose deletion is unconfirmed 20 days on.
 
 ### A.3 The TCPA representation memo (signed agreement and consent to text or call)
 
@@ -253,7 +253,7 @@ Each document's own "Questions for counsel — answered 2026-12-30" section hold
 **01 — the earlier clause map**
 1. *Missing and Defect rows before approval?* A clause whose row is Missing or Defect is not approved while its text promises the behavior. Either the text is changed to what is true, a written, staffed procedure performs it, or the code ships first. The current set's rows say which applies.
 2. *"Present" rows resting on insufficient behavior?* Two:
-   - the quiet-hours window ends at 9 p.m., not 8 (B-14);
+   - the quiet-hours window was the federal one everywhere, without the state's narrowing or the zone by county (B-14, as rewritten under the county ruling);
    - the AI call opening names no business (B-10).
 
    The rest are acceptable as stated.
@@ -311,9 +311,9 @@ Each document's own "Questions for counsel — answered 2026-12-30" section hold
 2. *91 FR 67219: does it change the consent sentence?* It is the latest amendment listed for § 64.1200. The section's current text was read on 2026-12-30, and the consent definition (f)(9) needs no change to Box B. Florida's definition drives the Box B change instead (B-13). Which paragraphs the amendment changed was not determined.
 3. *Should a subscriber designate exclusive opt-out methods?* No. The rule now permits it, with a disclosure in every message. The Service designates none and honors any reasonable means, which is simpler and stricter (09 A5).
 4. *The Texas licensee exemption reported for SB 140?* UNVERIFIED. Do not rely on it. The product treats texts in Texas as telephone solicitation under chapter 302 of the Business and Commerce Code. Whether a subscriber must register is part D risk 3.
-5. *Other states' hours, frequency and registration; the strictest everywhere?* Yes:
-   - 8 a.m. to 8 p.m.;
-   - three per 24 hours on one subject;
+5. *Other states' hours, frequency and registration; the strictest everywhere?* Yes, under the county ruling of 2026-12-30:
+   - the federal 8 a.m. to 9 p.m. window, narrowed by each state's row (Florida 8 a.m. to 8 p.m.), with the zone taken from the county in a two-zone state, and every zone of the state or every served state where the location is unverified;
+   - three per 24 hours on one subject, everywhere;
    - state rows for excluded days and holidays.
 
    Registration is the subscriber's own obligation (09 A1). Authority: Fla. Stat. §§ 501.059 and 501.616 (verified). Others are UNVERIFIED.
@@ -403,7 +403,7 @@ The questions below are the `counselQuestions` of the consent wording store, in 
 7. *Checkbox plus Submit as the signature?* Yes. An electronic signature includes an act adopted with intent to sign. Authority: 47 C.F.R. § 64.1200(f)(9)(ii) (verified); 15 U.S.C. § 7006(5) (not re-read).
 8. *91 FR 67219?* A.5, 07 · 2.
 9. *The brokerage alone, or the agent too?* The brokerage alone (A.5, 07 · 6).
-10. *A Florida-specific line on the form, or only in the dialer?* Only in the dialer. The national floor already meets Florida, so the line adds nothing. Retire the Florida wording and enforce 8 p.m. and three per 24 hours everywhere (B-14, B-15).
+10. *A Florida-specific line on the form, or only in the dialer?* Only in the dialer. The Florida state row already applies Florida's 8 p.m. limit by county, so the line adds nothing. Retire the Florida wording; enforce the state rows by county and three per 24 hours everywhere (B-14, B-15).
 11. *A non-Florida area code held by a Florida resident?* Florida's law applies to a call to a Florida resident, whatever the area code. So the product never uses the area code to decide, and the floor applies.
 12. *Limit email marketing to people who ticked the box?* Yes, as the owner's choice. It is stricter than CAN-SPAM and simpler to prove.
 13. *The same for platform marketing email?* Yes.
@@ -437,35 +437,60 @@ The questions below are the `counselQuestions` of the consent wording store, in 
 
 ### A.7 Owner-history questions
 
+These are the two questions the history put to counsel on 2026-12-30: "Whether these calls need a toll-free opt-out line." and "Whether the line that placed the call can count as the callback number."
+
 1. **Do the calls need a toll-free opt-out line?**
-   - **Answer.** Only marketing voice messages and marketing calls with an artificial voice. A marketing voice message must give a toll-free number that reaches an automated opt-out.
-   - The brief's instruction ("no toll-free opt-out") and the owner's ruling OI-W160-7 (one shared platform line) conflict. They are reconciled this way: no line per tenant, none on deal-update messages, and the one shared platform line for marketing messages. Campaign voice messages stay held until that line is live.
-   - **Authority.** 47 C.F.R. § 64.1200(b)(3) (verified).
-   - **Wording.** 07 §5; 09 A7. Flagged in part D risk 2.
+   - **Answer.** A live AI call does not. A message left in a voicemail box does, in two cases: when it markets, and when it is made under one of the residential-line exemptions of (a)(3)(ii)–(v), which include a commercial message that is not marketing, made without the person's written consent. Every AI call is an artificial-voice call (FCC 24-17), and a ringless voice message is a call (FCC 22-85). Each call covered by (b)(3) must offer the automated opt-out within two seconds of the identification; the toll-free number is added when the message is left on an answering machine or voicemail service.
+   - The brief's instruction ("no toll-free opt-out") and the owner's ruling OI-W160-7 (one shared platform line) conflict; the owner's ruling wins. There is no line per tenant, and the one shared platform line serves the messages above. Campaign voice messages stay held until that line is live: lane LP1's hold is the one hold (`lib/communication/call-disclosures.ts`, CAMPAIGN_DROP_HOLD_IN_FORCE, on the integration branch). This lane wrote a second hold and withdrew it on 2026-12-30.
+   - **Correction to the first clearing.** It said no toll-free number is needed on deal-update messages. That holds only where the person's written consent covers artificial-voice calls, or where the message is not left on a home or mobile line under an exemption. String B-11 is widened accordingly.
+   - **Authority.** 47 C.F.R. § 64.1200(b)(3) and (a)(3)(ii)–(v), re-read 2026-12-30 on law.cornell.edu (a secondary publisher); "within two (2) seconds of providing the identification information required in paragraph (b)(1)" quoted from it.
+   - **Wording.** 07 §5; 09 A7 and its counsel question 7. Flagged in part D risk 2.
 2. **Can the line that placed the call count as the callback number?**
-   - **Answer.** No. The number must not be the dialer's or the message player's, and it must take do-not-call requests in business hours.
-   - **Authority.** 47 C.F.R. § 64.1200(b)(2) (verified).
-   - **Wording.** 07 §5; 09 A7; B-11.
+   - **Answer.** Only if calling it back reaches the brokerage itself during business hours and takes a do-not-call request. The rule asks for a number "other than that of the autodialer or prerecorded message player that placed the call". A number that reaches only the dialing system, or a recording that takes no request, never counts. The conservative practice, and the product's, is the brokerage's verified office number: an AI call with no verified callback number is refused before it dials. No ruling read here decides when a dialing line that forwards to the office qualifies (UNVERIFIED).
+   - **Authority.** 47 C.F.R. § 64.1200(b)(2), parenthetical quoted from law.cornell.edu 2026-12-30.
+   - **Wording.** 07 §5; 09 A7 and its counsel question 8; B-11.
+
+### A.8 Reconciliation with the owner's history of 2026-12-30
+
+The texts were read against the owner's paste history of 2026-12-30 and the rulings register. A ruling is the owner's own words or an item the history calls the owner's ruling or approved; everything else in the history is product behavior, which the texts must describe accurately. Where the two disagree, the later ruling wins. Each line below quotes the history and says what changed.
+
+1. **Toll-free line.** "Two questions for counsel: … Whether these calls need a toll-free opt-out line. Whether the line that placed the call can count as the callback number." Answered in A.7 and in 09 (counsel questions 7 and 8). Changed: 09 A7 and string B-11 now reach non-marketing voice messages left under a residential exemption.
+2. **Opening order and recording.** "Federal rules want the business name at the very beginning and the opt-out right after." and "the AI will never say recording stopped unless it actually did." Changed: 09 A7 lists the opening in that order; string B-10 is reopened because the integration branch's notice puts two phrases between the name and the opt-out.
+3. **Fixed voicemail wording.** "Voicemails will now use fixed wording only: who's calling, the callback number and how to stop calls." Changed: 09 A7 says so, and never the reason for the call.
+4. **STOP scope.** "A stop applies only to that brokerage. It blocks automated calls and texts, while email and mail still go out." and "The builder kept automated transaction calls and texts blocked after a stop." Hand dial: "An agent may hand-dial only someone in an active deal with the brokerage, after a warning showing the date they asked not to be called." Changed: 09 A5 names that brokerage only, transaction messages and mail; 09 A8 names the warning. "The Service never tells a person a stop was saved unless it was" stays.
+5. **Cookies.** "visitors who earlier chose "Necessary cookies only" get the new Functional cookie category switched on until they're asked again. If that turns a category on for someone who refused cookies, it fails". 05 §3 already says Functional stays off. CONFLICT, product side kept: the history's later line "visitors are asked again about the new Functional cookie category" is not what the code does. No branch asks again until the acknowledgment wording changes, and a guard holds that a stored decline is not asked again (wave159-e1 T46). The text promises no new question; the owner may rule otherwise (05 PL-05-05).
+6. **Deletion.** "How many days before an account deletion takes effect is still your call." The later ruling decides it: "Keep no clock" (OI-W160-6), acknowledgment in 2 business days, done or explained in 30; 03 §5 says so. Consent records are kept ("the deletion procedure checks whether deleting contacts would also delete the consent records it's supposed to keep"). Face-model deletion goes to platform staff ("when only a twin's face model needs deleting at the provider, the job now goes to platform staff"). CONFLICT, statute wins: the history says "no automatic deletion job was built". The biometric sweep built here (B-31) is a deletion job for voice and face models only, under the statutory exception A.2 Q20 made in the first clearing; the deletion procedure now says so.
+7. **Appraisers.** "Anything reaching an appraiser must not be AI-written." and "the appraisal reconsideration door is added to the appraiser block". Changed: 11 §7 names both doors.
+8. **Billing emails.** The usage wording ("Usage until the billing period ends can change the final total of the next renewal charge."), the confirmation contents ("the plan, the amount of the next renewal charge, how often it bills and the next renewal date … renews automatically and how a billing administrator cancels online"), "renewal and cancel-by dates use the brokerage's time zone instead of UTC", and "Prorated charges, one-off charges and plans with mixed billing intervals still hold their emails." 02 §3 says each; no change beyond R2's.
+9. **Ads.** "every post carries the brokerage name and the required disclosures, even when the text already says "Equal Housing"", "ads must name the licensed brokerage the agent works under … otherwise refuse the launch with "add your sponsoring brokerage's name in settings"", and "The Florida firm-name placement no longer leaks to Texas brokerages." Changed: 10 §4 adds all three. The sponsoring-brokerage refusal is not on the integration branch yet (10 PL-10-08).
+10. **m1408.** "it now correctly says the terms-of-service receipt protection was applied to the live database on December 16." Changed: MP-4 says so.
+
+**Other conflict noted, outside this set's texts.** Active Under Contract: the history's answer ("Yes. … the seller still takes backups") is overruled by the later ruling ("active under contract does not mean that the property is still being shown or accepting back up offers"; no backups by default, OI-W160-9). No document in this set describes listing statuses, so nothing here changed.
+
+**Within this lane.** The marketing voice-message hold this lane wrote on 2026-12-30 duplicated lane LP1's campaign-drop hold, which the integration branch already carries. It was withdrawn the same day, so the merged tree has one hold (repository working rules §1 and architectural law 2).
 
 ## Part B — In-product wording decisions (exact strings)
 
 Each string is exact. "{…}" marks a value filled at run time, and none of them is a price. Other lanes own the files. The integrator applies each string and runs that file's guards.
 
+**Applied in this lane on 2026-12-30** (each marked APPLIED below, with where): B-01, B-02 (narrowed), B-03, B-04, B-20, B-21, B-22 and B-31. B-34 was built by lane LP2 in another form. B-10 and B-11 are reopened, and B-14 is rewritten under the county ruling.
+
 **Renewal and billing**
-- **B-01** · `lib/platform/public-tiers.ts::subscriptionRenewalTerms`, the paid sentence. Replace it with: "You are subscribing to the {plan} plan now. It renews automatically each {period} at {price} a {period} until you cancel{setup}. You can cancel online at any time from the Billing page; canceling stops the next renewal. You keep access until the end of the {period} you paid for. We email you before each renewal: 7 days ahead for a monthly plan, and at least 30 days ahead for a yearly plan. A price change takes effect only after 30 days' notice." Show it in bold, directly above its box, and record it on the receipt (already built).
+- **B-01** · `lib/platform/public-tiers.ts::subscriptionRenewalTerms`, the paid sentence. Replace it with: "You are subscribing to the {plan} plan now. It renews automatically each {period} at {price} a {period} until you cancel{setup}. You can cancel online at any time from the Billing page; canceling stops the next renewal. You keep access until the end of the {period} you paid for. We email you before each renewal: 7 days ahead for a monthly plan, and at least 30 days ahead for a yearly plan. A price change takes effect only after 30 days' notice." Show it in bold, directly above its box, and record it on the receipt (already built). APPLIED: `lib/platform/public-tiers.ts` (the sentence) and `app/get-started/trial-funnel-form.tsx` (shown above the box and named by the box's description).
 - **B-02** · `lib/billing/stripe-subscription-ops.ts::runSubscriptionLifecycleSweep`.
   - Add a second annual notice, delivered between 30 and 15 days before the renewal, so one notice lands inside New York's 15-to-30-day window whatever the send margin.
   - Add a yearly reminder to monthly subscribers: "A reminder about your {plan} subscription: it renews automatically each month at {price} a month until you cancel. You can cancel online at any time from the Billing page."
   - For a subscriber whose billing address is in New York, send the annual notice by certified mail as well (part D risk 1).
-- **B-03** · `lib/billing/stripe-subscription-ops.ts::runSubscriptionLifecycleSweep`. Deliver the price-change notice 30 days before the change. Apply the same hold to a material change of written terms, and record the date delivered.
-- **B-04** · `app/settings/billing/current-plan-card.tsx`. The "Cancel subscription" button stays visible beside the save offer. One click on it finishes canceling (`app/actions/billing.ts::cancelSubscription`).
+  - APPLIED, narrowed: `planSecondAnnualNotice` sends the second annual notice between 22 and 15 days before the renewal, and only after the first notice went out on time. It alerts once if nothing was delivered 16 days out. The yearly reminder is not built, because the monthly notice before every charge meets it (A.2 Q18). Certified mail is NOT built; it stays part D risk 1.
+- **B-03** · `lib/billing/stripe-subscription-ops.ts::runSubscriptionLifecycleSweep`. Deliver the price-change notice 30 days before the change. Apply the same hold to a material change of written terms, and record the date delivered. APPLIED: `PRICE_CHANGE_NOTICE_DAYS` (30) is the lead for a monthly plan whose price or terms change, and the hold records its lead.
+- **B-04** · `app/settings/billing/current-plan-card.tsx`. The "Cancel subscription" button stays visible beside the save offer. One click on it finishes canceling (`app/actions/billing.ts::cancelSubscription`). APPLIED: the offer step's button reads "Decline the offer and cancel subscription" and cancels in one click; the confirm list no longer claims that data is archived. Added beside it: `sendCancellationConfirmation` emails the billing contacts that the plan will not renew, that nothing more is charged, the date access ends in the brokerage's time zone, and that canceling deletes nothing.
 
 **Calling, texting and voice**
-- **B-10** · `lib/communication/call-disclosures.ts::ensureAiDisclosure`. Replace "You're speaking with an AI assistant. " with the store's wording, `ai_voice_call_disclosure`, with {brand} set to the registered business name: "Hi, this is an automated assistant for {brand}, calling with an AI-generated voice. You can ask for a person at any time, or say "stop calling" and we will not call this number again." Where the voice is a named person's clone, add: "This call uses an AI-generated copy of {agent name}'s voice."
-- **B-11** · `lib/voice/render-voice-drop.ts::renderVoiceDrop`, and the close of every AI call: "You can reach {brand} at {callback number} during business hours, including to ask not to be called again." The callback number is never the dialing number. Marketing voice messages also say: "To stop these messages, call {toll-free number} and follow the prompt."
+- **B-10** · `lib/communication/call-disclosures.ts` (the call notice), using the store's wording `ai_voice_call_disclosure`, with {brand} set to the registered business name. REOPENED 2026-12-30: the opt-out must follow the name within two seconds (§ 64.1200(b)(3)), and the history records the owner's order ("Federal rules want the business name at the very beginning and the opt-out right after."). The integration branch's notice puts "using an AI-generated voice" and the callback number between them. The exact opening: "This is {brand}. To stop these calls, say "stop calling" or press 9. This call uses an AI-generated voice{, and it is recorded}. You can ask for a person at any time." Then the callback sentence of B-11. Where the voice is a named person's clone, add: "This call uses an AI-generated copy of {agent name}'s voice." If the person objects to the recording, recording stops, and the AI never says it stopped unless it did.
+- **B-11** · `lib/voice/render-voice-drop.ts::renderVoiceDrop`, and the close of every AI call: "You can reach {brand} at {callback number} during business hours, including to ask not to be called again." The callback number is never the dialing number. Marketing voice messages also say: "To stop these messages, call {toll-free number} and follow the prompt." WIDENED 2026-12-30 (A.7 question 1): the toll-free sentence is also required on a non-marketing voice message left on a home or mobile line under an exemption, that is, without the person's written consent to artificial-voice calls. Until the toll-free line is live, such a message is held too. A voicemail uses fixed words only: who is calling, the callback number and how to stop; never the purpose of the call or anything private.
 - **B-12** · the chat widget, using `ai_chat_assistant_disclosure`. The first message: "This chat is answered by an automated assistant for {brand} that uses AI. It is not a person, and its answers can be wrong, so check anything important with {brand}. To reach a person, type "agent" at any time." A label "AI assistant" stays visible for the whole chat, and the assistant answers truthfully whenever asked whether it is a person.
 - **B-13** · `lib/kernel/compliance/consent-component.ts::consentComponentWording`, Box B. Raise `CONSENT_COMPONENT_VERSION`, and keep the old receipts' words. The new Box B: "By checking this box, I expressly agree to receive marketing and promotional calls and texts, and voicemail messages, about {topic} from {brand} at {number}, including where permitted using an automated system that selects and dials numbers and artificial, prerecorded or AI-generated voices. My consent is not required to {purchase a property or receive services}. Message frequency varies; message and data rates may apply. Reply STOP to opt out or HELP for assistance. See the Privacy Notice and Terms."
-- **B-14** · `lib/communication/call-compliance.ts::checkQuietHours`. Change `if (!(hour >= 8 && hour < 21)) firstOut ??= { tz, hour } // 8am inclusive, 9pm exclusive` to `if (!(hour >= 8 && hour < 20)) firstOut ??= { tz, hour } // 8am inclusive, 8pm exclusive: national floor (Fla. Stat. § 501.616(6))`. A direct reply to a message just received is exempt.
+- **B-14** · `lib/communication/call-compliance.ts::checkQuietHours`. REWRITTEN 2026-12-30 under the county ruling; the first clearing's single 8 p.m. window is withdrawn. Keep the federal window (8 a.m. inclusive, 9 p.m. exclusive) as the floor, narrowed by the state's row (`lib/compliance-rules/law-rule-registry.ts`, lane NAT); in a two-zone state, take the zone from the county of the verified address; when the county is unverified or divided, hold the window in every zone of the state; when the state is unverified, hold it in every state the business serves. Never take a state or zone from an area code. A direct reply to a message just received is exempt. For integration with lane NAT and the county lane: the integration branch already narrows by state row and by ZIP where the registry knows the county.
 - **B-15** · `lib/compliance-rules/law-rule-registry.ts`, a national row: no more than 3 marketing calls or texts to one person in 24 hours about the same subject. Another row for states that exclude Sundays or holidays, read per state before it is added.
 - **B-16** · `phone_field_note` in the consent store: "Your number lets {brand} reply about this request. It does not sign you up for marketing."
 - **B-17** · `lib/kernel/compliance/active-representation.ts::REPRESENTATION_SERVICING_PURPOSES`.
@@ -476,24 +501,24 @@ Each string is exact. "{…}" marks a value filled at run time, and none of them
 **Records, labels and support**
 - **B-18** · 07 §3 wording, if ledger coverage is not proven before approval: "For every email, text, mailer and AI-placed call, the Service records who or what started it, why, the evidence it relied on, which rule allowed it, which tool and provider carried it out, what it cost and what happened." This is the narrower alternative, and the owner chooses at approval.
 - **B-19** · the support-session start (follow-up). Notify the account administrator: "A VIPAgents.ai support person opened your account at {time} to look into {request}. Every step is logged, and you can ask for the log."
-- **B-20** · status labels:
+- **B-20** · status labels (APPLIED, every one, including the two added on review: the page's not-published notice, `app/legal/page.tsx` "This version is not yet in force, so it is not published here. It binds no one until {company} records its approval of the exact words.", and the sign-up form's empty list, `app/get-started/trial-funnel-form.tsx` "Not available yet — this document is not yet in force."):
   - `lib/legal/subscription-agreement.ts::LEGAL_DRAFT_STATUS_LABEL`: "Not yet in force — this version binds no one until VIPAgents.ai records its approval".
   - `app/legal/page.tsx` (empty list): "These documents are not yet in force. Nothing here binds anyone until VIPAgents.ai records its approval of the exact words."
   - `app/legal/page.tsx` (list banner): "The wording of these documents has been cleared, and they are not yet in force. Each is labeled with its status; a version binds no one until VIPAgents.ai records its approval."
   - `lib/legal/subscription-agreement.ts::planSignupClickwrap`, held notice in production: "Self-serve sign-up is paused: the subscriber documents are not yet in force and cannot bind anyone yet."
   - The same function, outside production: "These documents are not yet in force. Your choices are recorded against the exact versions linked here, marked as not binding."
-- **B-21** · `lib/legal/subscription-agreement.ts::planSignupClickwrap`, box labels:
+- **B-21** · `lib/legal/subscription-agreement.ts::planSignupClickwrap`, box labels (APPLIED):
   - subscription: "I am authorized to bind my business, and on its behalf I agree to the Subscription Agreement and Automatic Renewal Terms."
   - DPA: "On behalf of my business, which I am authorized to bind, I agree to the Data Processing Addendum for the client and lead information we keep in the Service."
   - The terms label stays as it is.
-- **B-22** · `lib/legal/subscription-agreement.ts::templateActivationRefusal`. Add a refusal when the body still contains an owner blank, meaning any blank other than the 7 brokerage and run-time fields named in part C: "This text still has blanks to fill, so it cannot be activated." The generator needs the same rule before a version is approved. This is must-fix (part D).
+- **B-22** · `lib/legal/subscription-agreement.ts::templateActivationRefusal`. Add a refusal when the body still contains an owner blank, meaning any blank other than the 7 brokerage and run-time fields named in part C: "This text still has blanks to fill, so it cannot be activated." The generator needs the same rule before a version is approved. This is must-fix (part D). APPLIED: `openLegalBlanks` names each owner blank; the approval and activation refusals, `legalDocumentBinding` and the generator refuse while any remains. A clause-map row whose Today is not "Present" refuses binding the same way, naming the clause and its string.
 
 **Privacy and data**
-- **B-30** · `app/privacy/request/page.tsx`, after a decision: "If you disagree with our decision, you can appeal by replying to this message or writing to {privacy email} with the word "Appeal". We answer within 45 days. If you still disagree, you may contact your state's attorney general."
-- **B-31** · a destruction task for voice and face models, recorded in the ledger. It runs 30 days after the release is withdrawn, the seat ends or the person asks, and, whatever else happens, 3 years after the last interaction. It also deletes the recordings and asks each provider to delete its copy.
+- **B-30** · `app/privacy/request/page.tsx`, after a decision (NOT BUILT: the product sends the requester nothing today; staff write the answer and this sentence, and 03 stays refused until it is built or the contact blanks are filled and the row is re-judged): "If you disagree with our decision, you can appeal by replying to this message or writing to {privacy email} with the word "Appeal". We answer within 45 days. If you still disagree, you may contact your state's attorney general."
+- **B-31** · a destruction task for voice and face models, recorded in the ledger. It runs 30 days after the release is withdrawn, the seat ends or the person asks, and, whatever else happens, 3 years after the last interaction. It also deletes the recordings and asks each provider to delete its copy. APPLIED: A.2 Q20.
 - **B-32** · `lib/audiences/audience-sync.ts`. Skip any contact who opted out of sale or sharing, or whose last visit sent GPC, and remove them from audiences already uploaded. Show the brokerage String A while the upload is on.
 - **B-33** · a written incident procedure. It names the person on duty, the 48-hour reach-out to the subscriber, the content of the notice, and the record kept for each incident.
-- **B-34** · the appraiser block. Any outbound message to a contact or vendor marked as an appraiser is refused unless a person wrote or rewrote it. The refusal reads: "A message to an appraiser must be written by a person."
+- **B-34** · the appraiser block. Any outbound message to a contact or vendor marked as an appraiser is refused unless a person wrote or rewrote it. The refusal reads: "A message to an appraiser must be written by a person." BUILT IN ANOTHER FORM by lane LP2 (`lib/vendors/appraiser-independence.ts`): a model is refused for any request naming an appraiser or appraisal work, and when the bench cannot be read; the packet and the reconsideration package are fixed templates over recorded facts and the agent's words, without AI-web-search comparables or model price opinions. 11 §7 describes that.
 - **B-35** · `04` scoring line, where the brokerage uses lead scores: "A score may decide the order in which the brokerage follows up. It never decides whether anyone is served."
 
 **Fair housing, advertising and video**
@@ -552,27 +577,27 @@ The public texts carry 33 distinct blanks. The 26 below are the owner's. The oth
 Ranked by the cost of being wrong, times the chance that a reviewer would decide differently.
 
 1. **New York's business renewal-notice rule, and the reach of renewal laws to business buyers.** § 5-903 voids an automatic-renewal term in a service contract against the buyer unless notice is served personally or by certified mail, 15 to 30 days before the cancellation deadline. Email alone may not satisfy it. If a New York subscriber's annual renewal is challenged, the renewal term may be unenforceable. Must-fix: B-02, with certified mail for New York annual plans. Worth a signature: whether email with recorded delivery is "served" in New York, and which other states reach business buyers.
-2. **AI-voice marketing calls, the toll-free conflict, and the unverified Texas exemption.** An unconsented artificial-voice call carries statutory damages for each call, trebled for willful calls, and class exposure. The brief's "no toll-free opt-out" conflicts with the owner's ruling and with § 64.1200(b)(3). This memo reconciles them (A.7), and an attorney should confirm the reconciliation before campaign voice messages go live. The Texas SB 140 licensee exemption is UNVERIFIED: until confirmed, Texas subscribers may need registration under chapter 302. Must-fix before any automated marketing: B-10, B-11, B-13, B-14.
-3. **State calling hours, days and frequency beyond Florida.** The 8 a.m. to 8 p.m. floor and the three-in-24-hours limit meet Florida, which is verified. States that exclude Sundays or holidays, or set their own registration, are UNVERIFIED. An attorney's state-by-state table turns the floor into rows. Must-fix: B-14, B-15.
+2. **AI-voice marketing calls, the toll-free conflict, and the unverified Texas exemption.** An unconsented artificial-voice call carries statutory damages for each call, trebled for willful calls, and class exposure. The brief's "no toll-free opt-out" conflicts with the owner's ruling and with § 64.1200(b)(3). This memo reconciles them (A.7). It also reads (b)(3) as reaching non-marketing voice messages left under a residential exemption, which the first clearing did not; an attorney should confirm both before any voice message is left. The Texas SB 140 licensee exemption is UNVERIFIED: until confirmed, Texas subscribers may need registration under chapter 302. Must-fix before any automated marketing: B-10, B-11, B-13, B-14; and before the voicemail words are approved, the B-11 widening.
+3. **State calling hours, days and frequency, and the county table.** The federal window narrowed by state rows, with the zone taken from the county, meets Florida, which is verified. States that exclude Sundays or holidays, or set their own registration, are UNVERIFIED, and so is every county boundary until the county lane's table is checked against 49 C.F.R. Part 71. An attorney's state-by-state table turns the rule into rows. Must-fix: B-14, B-15.
 4. **Biometric destruction vs the no-clock ruling, and the audience-upload defect.** The owner's "Keep no clock" cannot apply to voice and face models: Illinois requires destruction on a schedule, with private damages for each violation. This memo makes the statutory exception (B-31). The owner should know that the ruling yields here, and an attorney should confirm the 2024 Illinois amendment on electronic signatures and per-scan damages (UNVERIFIED). Separately, the brokerage audience upload is "sharing" today without the opt-out it requires. Must-fix before any brokerage enables it: B-32.
 5. **Fair housing edge cases in advertising video and text.** Three choices here are judgment calls:
    - the recorded-religious-name exception (B-40), which rests on HUD's 1995 guidance read only in secondary summaries;
    - California's altered-image rule as a national floor (B-42);
    - the Texas price-opinion statement on every estimate (B-45).
 
-   Fair housing liability is strict, and a pattern across many tenants is a platform problem. Worth a signature: B-40's exception, and whether the AI-people bar (10 §3) should also cover stock photography.
+   Fair housing liability is strict, and a pattern across many tenants is a platform problem. Worth a signature: B-40's exception, and whether the people-in-ads rule (10 §3, narrowed 2026-12-30 to images requested without people and a person's check before use) should also cover stock photography.
 6. **Arbitration, governing law and the liability caps.** These are the owner's choices (part C). An attorney in the chosen state should confirm the clause will be enforced there, and that the cap's exclusions match that state's law.
-7. **Activation with blanks.** A text approved while it still shows a blank variable would publish it as binding. Must-fix: B-22 before the first approval record.
+7. **Activation with blanks.** A text approved while it still shows a blank variable would publish it as binding. B-22 is applied: approval, activation and binding all refuse a text with an owner blank or an unbuilt promise.
 8. **Provider terms behind data acquisition** (RentCast, Versium and others). The schedules can only record what the code records. An attorney reading the signed provider terms should confirm that the platform's use (resale inside a software service, model use) is licensed.
 9. **The fraud network, Packet 7.** Defamation and consumer-report exposure if it opens with named or unverified reports. Out of this set; sign before it opens.
 10. **Accessibility.** No conformance claim is made. A demand letter is likely in any case. An attorney can set the statement and the remediation plan.
 
-**Must-fix before the first approval record:** B-20, B-21, B-22. **Before each related text is approved:**
-- 02: B-01, B-02, B-03, B-04;
+**Must-fix before the first approval record:** B-20, B-21, B-22 (all three applied 2026-12-30). **Before each related text is approved:**
+- 02: B-01, B-02, B-03, B-04 (applied; certified mail for New York open);
 - 06: B-33;
 - 07 and 09: B-10, B-11, B-13, B-14, B-15;
-- 03 and 07: B-31;
-- 07 and 11: B-34;
+- 03 and 07: B-31 (applied); 03: B-30;
+- 07 and 11: B-34 (built by lane LP2);
 - 04, for any brokerage using the upload: B-32.
 
 The rest may follow approval.
