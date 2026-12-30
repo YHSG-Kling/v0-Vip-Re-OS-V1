@@ -332,12 +332,12 @@ export async function signupBrokerageAction(
   // Explicit param wins; else the 90-day /api/ref cookie. One insert, first-wins
   // per tenant (UNIQUE(brokerage_id)); best-effort — never fails the signup.
   try {
-    const { cookies } = await import("next/headers")
+    const { cookies, headers } = await import("next/headers")
     const { attributeSignupToAffiliate, AFFILIATE_REF_COOKIE } = await import("@/lib/platform/affiliates")
     const jar = await cookies()
-    const { siteTrackingChoices, SITE_CHOICES_COOKIE } = await import("@/lib/kernel/compliance/consent-component")
+    const { siteTrackingChoices, isOptInRegionCountry, SITE_CHOICES_COOKIE } = await import("@/lib/kernel/compliance/consent-component")
     // Functional off (wave 160 LP2): an earlier partner-link cookie is not used. A code the signer typed still is.
-    const functional = siteTrackingChoices({ cookieValue: jar.get(SITE_CHOICES_COOKIE)?.value ?? null, gpc: false }).functional
+    const functional = siteTrackingChoices({ cookieValue: jar.get(SITE_CHOICES_COOKIE)?.value ?? null, gpc: false, optInRegion: isOptInRegionCountry((await headers()).get("x-vercel-ip-country")) }).functional
     const refCode = input.affiliateCode?.trim() || (functional ? jar.get(AFFILIATE_REF_COOKIE)?.value : null) || null
     if (refCode) await attributeSignupToAffiliate(refCode, brokerage.id, service)
   } catch (err) { console.warn("[signupBrokerage] affiliate attribution failed (non-fatal):", (err as any)?.message) }

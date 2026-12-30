@@ -1374,10 +1374,25 @@ async function main() {
     const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x.toLowerCase() === String(b[i] ?? "").toLowerCase())
     check(`G14 POSITIVE the banner shows exactly the notice's categories, in its order (${notice.join(" · ")})`, notice.length >= 4 && same(ours, notice), { notice, ours })
     check("G14 POSITIVE CONTROL the comparison fails on a planted three-category banner", !same(["Strictly necessary", "Analytics", "Marketing"], notice))
-    // Wave 160 LP2: Functional got its switch, so the rule is stated as a rule — only Strictly necessary carries none.
+    // FIXTURE MOVED (wave 160 LP2): Functional got its switch, so the rule is stated as a rule — only Strictly necessary carries
+    // none. The behaviour behind the switch is driven below, not read off a type.
     const necessary = cc.SITE_TRACKING_CATEGORY_WORDING?.necessary
     check("G14 POSITIVE every category but Strictly necessary has a switch the ONE decision honours",
       cats.length === 4 && cats.every((c) => c.wording === necessary ? c.switchId === null : !!c.switchId && typeof d0?.[c.switchId] === "boolean"), cats.map((c) => c.switchId))
+    // DRIVEN behaviour (r8 E): Functional off → the partner-link (Functional) cookie is not set by its server door, and the
+    // strictly necessary cookie (the saved choice itself) is still written by the banner's own writer.
+    const boxesMod = await tryLoad("app/components/forms/ConsentBoxes.tsx")
+    const jar: string[] = []
+    const g = globalThis as any, hadDocument = g.document
+    g.document = { set cookie(v: string) { jar.push(v) }, get cookie() { return jar.map((c) => c.split(";")[0]).join("; ") } }
+    try { boxesMod.writeSiteChoices?.(false, false, false, false) } finally { g.document = hadDocument }
+    const saved = jar[0]?.split(";")[0] ?? ""
+    const ref = await tryLoad("app/api/ref/route.ts")
+    const { NextRequest } = await import("next/server")
+    const partner = async (cookie: string) => !!(await quiet(() => ref.GET?.(new NextRequest("https://app.vipagents.test/api/ref?code=PARTNER1", { headers: { cookie, "x-vercel-ip-country": "US" } }))) as any)?.cookies?.get?.("vip_aff_ref")
+    check("G14 POSITIVE (driven) Functional off: the strictly necessary choice cookie is still written and no Functional cookie is set",
+      /^vip_privacy_choices=v1%7C/.test(saved) && /%7Cf0$/.test(saved) && !(await partner(saved)), { saved, err: boxesMod.__err ?? ref.__err })
+    check("G14 POSITIVE CONTROL (driven) the same door sets the partner cookie when Functional is on", await partner(saved.replace(/f0$/, "f1")), saved)
     const linking = typeof cc.renderSiteWording === "function" ? cc.renderSiteWording("cookie_category_marketing", { brandName: BRAND }) : null
     check("G14 POSITIVE the visit-linking category says in its own words that it is never permission to call or text", /never permission to call or text you/.test(String(linking?.text)), linking?.text)
     // Found by LOOKING at the rendered banner (G159-14 item 5): the retention line read "How long This website keeps it".
