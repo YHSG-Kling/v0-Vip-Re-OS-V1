@@ -20,6 +20,7 @@ import {
   listingAppointmentPolicyStamp,
   resolveListingAppointmentTimeZone,
 } from "@/lib/home-value/listing-appointment"
+import { zonedWallTimeToInstant } from "@/lib/compliance/trid-disclosure-clock"
 import { composeHomeValueReportEmail } from "@/lib/home-value/report-email"
 import { bestEffort } from "@/lib/db/best-effort"
 import { usd } from "@/lib/format/money"
@@ -1265,11 +1266,8 @@ async function generateAIValuation(propertyData: {
 
 export interface AgentSlotOption {
   id: string
-  userId: string
   firstName: string
   lastName: string
-  phone: string | null
-  email: string | null
   profileImageUrl: string | null
   slots: Array<{ startAt: string; endAt: string; label: string }>
 }
@@ -1285,176 +1283,171 @@ export interface AgentSlotOption {
  * scheduleSellerListingAppointment refuses below, so the seller is never shown a
  * time the server will turn down.
  */
+// THE ONE SLOT RULE (wave 160 F6): what is offered and what may be booked come from this one read, for ONE agent. It refuses
+// when the agent's own calendar cannot be read (not connected, expired, refused or failed) — an unreadable calendar is busy,
+// never free. 1-hour slots on the hour in the appointment's zone, inside the agent's working hours, clear of every live OS
+// event and every external busy window.
+type SlotAgent = { id: string; user_id: string | null }
+type OfferedSlots =
+  | { ok: true; slots: Array<{ startAt: string; endAt: string; label: string }> }
+  | { ok: false; why: "calendar" | "read" }
+
+const reachOut = (firstName: string | null) => `Thanks — ${firstName || "your agent"} will reach out to set a time.`
+const firstNameOf = (row: unknown): string | null => {
+  const u = (row as { users?: unknown } | null)?.users
+  return ((Array.isArray(u) ? u[0] : u) as { first_name?: string | null } | null | undefined)?.first_name ?? null
+}
+
+async function readOfferedSlots(
+  svc: ReturnType<typeof createServiceClient>, brokerageId: string, agent: SlotAgent, zone: string, earliest: Date, windowDays: number,
+): Promise<OfferedSlots> {
+  const now = new Date()
+  const windowEnd = new Date(now.getTime() + windowDays * 86_400_000)
+  if (!agent.user_id) return { ok: false, why: "calendar" }
+
+  const [eventsRes, configRes] = await Promise.all([
+    svc.from("calendar_events").select("start_at, end_at, status")
+      .eq("entity_type", "agent").eq("entity_id", agent.id)
+      .gte("start_at", new Date(now.getTime() - 86_400_000).toISOString()).lte("start_at", windowEnd.toISOString()),
+    svc.from("home_value_page_configs").select("working_hours, show_scheduler").eq("agent_id", agent.id).eq("brokerage_id", brokerageId).maybeSingle(),
+  ])
+  // A refused read resolves as "nothing is booked" — offer nothing instead.
+  if (eventsRes.error || configRes.error) {
+    console.error("[home-value] slot read refused:", eventsRes.error?.message ?? configRes.error?.message)
+    return { ok: false, why: "read" }
+  }
+  const config = configRes.data as { working_hours?: WorkingHourSlot[] | null; show_scheduler?: boolean | null } | null
+  if (config?.show_scheduler === false) return { ok: true, slots: [] }
+
+  let external: { ok: boolean; busy: Array<{ start: number; end: number }> } = { ok: false, busy: [] }
+  try {
+    const { getBusyViaPersonal } = await import("@/lib/providers/calendar/personal-calendar")
+    const read = await getBusyViaPersonal(agent.user_id, { startDate: now.toISOString(), endDate: windowEnd.toISOString() })
+    if (read?.success) external = { ok: true, busy: read.busy }
+  } catch (e) {
+    console.error("[home-value] external calendar read threw:", e instanceof Error ? e.message : String(e))
+  }
+  if (!external.ok) return { ok: false, why: "calendar" }
+
+  const busy = [
+    ...external.busy,
+    ...((eventsRes.data ?? []) as Array<{ start_at: string; end_at: string | null; status?: string | null }>)
+      .filter((e) => e.status !== "cancelled")
+      .map((e) => ({ start: Date.parse(e.start_at), end: e.end_at ? Date.parse(e.end_at) : Date.parse(e.start_at) + 3_600_000 })),
+  ]
+  const hours = config?.working_hours ?? [1, 2, 3, 4, 5].map((day) => ({ day, start_hour: 9, end_hour: 17 }))
+  const slots: Array<{ startAt: string; endAt: string; label: string }> = []
+  for (let offset = 0; offset <= windowDays; offset++) {
+    const day = new Date(now.getTime() + offset * 86_400_000).toLocaleDateString("en-CA", { timeZone: zone })
+    const dow = new Date(`${day}T12:00:00Z`).getUTCDay()
+    for (const range of hours.filter((h) => h.day === dow)) {
+      for (let h = range.start_hour; h < range.end_hour; h++) {
+        const startAt = zonedWallTimeToInstant(`${day}T${String(h).padStart(2, "0")}:00`, zone)
+        if (!startAt) continue
+        const start = Date.parse(startAt), end = start + 3_600_000
+        if (start < earliest.getTime() || busy.some((b) => start < b.end && end > b.start)) continue
+        slots.push({
+          startAt, endAt: new Date(end).toISOString(),
+          label: new Date(start).toLocaleString("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true, timeZoneName: "short" }),
+        })
+      }
+    }
+  }
+  return { ok: true, slots: slots.sort((x, y) => x.startAt.localeCompare(y.startAt)) }
+}
+
+/** The agent is told once a day that a homeowner could not be offered a time because their calendar cannot be read. */
+async function noteCalendarUnreadable(svc: ReturnType<typeof createServiceClient>, brokerageId: string, agentUserId: string | null): Promise<void> {
+  if (!agentUserId) return
+  const today = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`
+  const { data: told, error: toldError } = await svc.from("notifications").select("id")
+    .eq("user_id", agentUserId).eq("brokerage_id", brokerageId).eq("type", "calendar_unreadable").gte("created_at", today).limit(1)
+  if (toldError || (told?.length ?? 0) > 0) return
+  const { error } = await svc.from("notifications").insert({
+    user_id: agentUserId, brokerage_id: brokerageId, type: "calendar_unreadable",
+    title: "A homeowner asked for a time — connect your calendar",
+    body: "A homeowner asked for a time, but your calendar isn't connected. Connect it to let homeowners book you directly.",
+    priority: "high", is_read: false, channel: "in_app",
+  })
+  if (error) console.error("[home-value] calendar notice write failed:", error.message)
+}
+
+/** The request's agent can take no booking (inactive or none): the lead desk is told once per request. */
+async function askLeadDesk(svc: ReturnType<typeof createServiceClient>, brokerageId: string, requestId: string): Promise<boolean> {
+  const { data: told, error: toldError } = await svc.from("notifications").select("id")
+    .eq("brokerage_id", brokerageId).eq("type", "home_value_needs_agent").eq("entity_id", requestId).limit(1)
+  if (toldError) return false
+  if ((told?.length ?? 0) > 0) return true
+  const { LEAD_DESK_USER_TYPES } = await import("@/lib/auth/lead-visibility")
+  const { data: desk, error: deskError } = await svc.from("users").select("id").eq("brokerage_id", brokerageId).in("user_type", [...LEAD_DESK_USER_TYPES]).limit(5)
+  if (deskError || !desk?.length) return false
+  const { error } = await svc.from("notifications").insert((desk as Array<{ id: string }>).map((u) => ({
+    user_id: u.id, brokerage_id: brokerageId, type: "home_value_needs_agent", entity_type: "valuation_request", entity_id: requestId,
+    title: "A homeowner needs an agent to set a time", body: "Their home value page's agent cannot take the booking. Assign someone to reach out.",
+    priority: "high", is_read: false, channel: "in_app",
+  })))
+  if (error) console.error("[home-value] lead desk notice write failed:", error.message)
+  return !error
+}
+
+/**
+ * getListingAppointmentSlots — THE ONE bookable meeting in the home-value lane.
+ *
+ * "both the email and the portal will be given a way to schedule a listing
+ *  appotintment ... which needs to be atleast 7 days out", and "the 7 day floor is
+ *  only for listing appointments (also called home value appointments)".
+ *
+ * PUBLIC lane (result page and portal, no agent session). Bound to ONE valuation request of this brokerage and that request's
+ * ONE agent (wave 160 F6: it listed up to ten agents' open hours, with their email and phone, to anyone with a brokerage id),
+ * capped like every other public door. Nothing returned names an email, a phone or a user id.
+ */
 export async function getListingAppointmentSlots(
   brokerageId: string,
+  requestId: string,
 ): Promise<{ success: boolean; agents?: AgentSlotOption[]; error?: string }> {
-  // PUBLIC lane — the result page and the portal both reach this without an
-  // agent session. Tenant scope is the explicit brokerage_id filter below.
   const supabase = createServiceClient()
+  const unavailable = { success: false as const, error: "Scheduling is unavailable right now." }
+  const door = await decidePublicDoor({
+    surface: "home-value-slots",
+    callerKey: await publicCallerIp(),
+    cap: HOME_VALUE_PUBLIC_CAP,
+    optIn: async () => {
+      const { data, error } = await supabase.from("valuation_requests").select("id").eq("id", requestId).eq("brokerage_id", brokerageId).maybeSingle()
+      return !error && data ? { brokerageId, basis: "home_value_request" } : null
+    },
+  })
+  if (!door.allowed) return unavailable
 
-  // The floor is seven FULL days in the appointment's zone (wave 157, lane 157M.1 — the one policy), so the window has to
-  // run past it to show anything — the lead time plus a fortnight of choices. The zone is the brokerage's market (its
-  // state), the SAME zone scheduleSellerListingAppointment judges the booking in, so an offered slot is never refused.
-  const { data: brkRow, error: brkErr } = await supabase.from("brokerages").select("state").eq("id", brokerageId).maybeSingle()
-  if (brkErr) {
-    console.error("[home-value] brokerage read refused:", brkErr.message)
-    return { success: false, error: "Scheduling is unavailable right now." }
-  }
-  const slotZone = resolveListingAppointmentTimeZone({ brokerageState: (brkRow as { state?: string | null } | null)?.state ?? null }).zone
-  const opts = {
-    earliest: earliestListingAppointmentAt(new Date(), slotZone),
-    windowDays: LISTING_APPOINTMENT_MIN_LEAD_DAYS + 15,
-  }
-
-  // Fetch all active agents for this brokerage
-  const { data: agents, error: agentsError } = await supabase
-    .from("agents")
-    .select("id, user_id, phone_mobile, profile_image_url, brokerage_id, users(first_name, last_name, email)")
-    .eq("brokerage_id", brokerageId)
-    .eq("is_active", true)
-    .limit(10)
-
-  if (agentsError) {
-    console.error("[home-value] agent slot read refused:", agentsError.message)
-    return { success: false, error: "Scheduling is unavailable right now." }
-  }
-  if (!agents?.length) {
-    return { success: false, error: "No agents available" }
-  }
-
-  const now = new Date()
-  const earliestSlot = opts.earliest
-  const windowEnd = new Date(now.getTime() + opts.windowDays * 24 * 60 * 60 * 1000)
-
-  const agentIds = agents.map((a) => a.id)
-
-  // Fetch existing calendar events and agent page configs in parallel
-  const [eventsRes, configsRes] = await Promise.all([
-    supabase
-      .from("calendar_events")
-      .select("entity_id, start_at, end_at")
-      .in("entity_id", agentIds)
-      .eq("entity_type", "agent")
-      .gte("start_at", now.toISOString())
-      .lte("start_at", windowEnd.toISOString()),
-    supabase
-      .from("home_value_page_configs")
-      .select("agent_id, working_hours, show_scheduler")
-      .in("agent_id", agentIds),
+  const [{ data: request, error: requestError }, { data: brkRow, error: brkErr }] = await Promise.all([
+    supabase.from("valuation_requests").select("agent_id").eq("id", requestId).eq("brokerage_id", brokerageId).maybeSingle(),
+    supabase.from("brokerages").select("state").eq("id", brokerageId).maybeSingle(),
   ])
-
-  // A refused conflict read resolves as "nothing is booked" and would offer
-  // times the agent is already in. Refuse to offer anything instead.
-  if (eventsRes.error) {
-    console.error("[home-value] calendar conflict read refused:", eventsRes.error.message)
-    return { success: false, error: "Scheduling is unavailable right now." }
-  }
-  if (configsRes.error) {
-    console.error("[home-value] scheduler config read refused:", configsRes.error.message)
-    return { success: false, error: "Scheduling is unavailable right now." }
-  }
-
-  const bookedByAgent: Record<string, Array<{ start: Date; end: Date }>> = {}
-  for (const ev of eventsRes.data ?? []) {
-    if (!bookedByAgent[ev.entity_id]) bookedByAgent[ev.entity_id] = []
-    // end_at is nullable; a start-only event still blocks its hour.
-    const start = new Date(ev.start_at)
-    const end = ev.end_at ? new Date(ev.end_at) : new Date(start.getTime() + 60 * 60 * 1000)
-    bookedByAgent[ev.entity_id].push({ start, end })
+  if (requestError || brkErr || !request) return unavailable
+  const agentId = (request as { agent_id?: string | null }).agent_id ?? null
+  const { data: agent, error: agentError } = agentId
+    ? await supabase.from("agents").select("id, user_id, profile_image_url, is_active, users(first_name, last_name)").eq("id", agentId).eq("brokerage_id", brokerageId).maybeSingle()
+    : { data: null, error: null }
+  if (agentError) return unavailable
+  const row = agent as { id: string; user_id: string | null; profile_image_url: string | null; is_active: boolean | null; users?: unknown } | null
+  if (!row || row.is_active === false) {
+    return { success: false, error: (await askLeadDesk(supabase, brokerageId, requestId)) ? "Thanks — your brokerage has been asked to have someone reach out to set a time." : unavailable.error }
   }
 
-  // Map agent_id -> working_hours config (fall back to Mon-Fri 9-17 if no config)
-  const DEFAULT_HOURS: WorkingHourSlot[] = [
-    { day: 1, start_hour: 9, end_hour: 17 },
-    { day: 2, start_hour: 9, end_hour: 17 },
-    { day: 3, start_hour: 9, end_hour: 17 },
-    { day: 4, start_hour: 9, end_hour: 17 },
-    { day: 5, start_hour: 9, end_hour: 17 },
-  ]
-  const configByAgent: Record<string, { hours: WorkingHourSlot[]; showScheduler: boolean }> = {}
-  for (const c of configsRes.data ?? []) {
-    configByAgent[c.agent_id] = {
-      hours: (c.working_hours as WorkingHourSlot[]) ?? DEFAULT_HOURS,
-      showScheduler: c.show_scheduler ?? true,
-    }
+  // The floor is seven FULL days in the appointment's zone (the one policy), so the window runs past it. The zone is the
+  // brokerage's market (its state), the SAME zone the booking is judged in, so an offered slot is never refused.
+  const zone = resolveListingAppointmentTimeZone({ brokerageState: (brkRow as { state?: string | null } | null)?.state ?? null }).zone
+  const offered = await readOfferedSlots(supabase, brokerageId, row, zone, earliestListingAppointmentAt(new Date(), zone), LISTING_APPOINTMENT_MIN_LEAD_DAYS + 15)
+  if (!offered.ok) {
+    if (offered.why === "read") return unavailable
+    await noteCalendarUnreadable(supabase, brokerageId, row.user_id)
+    return { success: false, error: reachOut(firstNameOf(row)) }
   }
-
-  // Generate 1-hour slots within agent-defined working hours, no earlier than
-  // `earliestSlot` — the SAME boundary the booking action enforces server-side.
-  function generateSlots(agentId: string): Array<{ startAt: string; endAt: string; label: string }> {
-    const slots: Array<{ startAt: string; endAt: string; label: string }> = []
-    const booked = bookedByAgent[agentId] ?? []
-    const agentConfig = configByAgent[agentId]
-
-    // Skip scheduler-disabled agents
-    if (agentConfig && agentConfig.showScheduler === false) return []
-
-    const hours = agentConfig?.hours ?? DEFAULT_HOURS
-    // Build a fast lookup: day -> [{start_hour, end_hour}]
-    const hoursByDay: Record<number, Array<{ start: number; end: number }>> = {}
-    for (const h of hours) {
-      if (!hoursByDay[h.day]) hoursByDay[h.day] = []
-      hoursByDay[h.day].push({ start: h.start_hour, end: h.end_hour })
-    }
-
-    for (let dayOffset = 0; dayOffset <= opts.windowDays; dayOffset++) {
-      const d = new Date(now)
-      d.setDate(d.getDate() + dayOffset)
-      d.setHours(0, 0, 0, 0)
-      const dow = d.getDay()
-      const dayRanges = hoursByDay[dow]
-      if (!dayRanges?.length) continue
-
-      for (const range of dayRanges) {
-        for (let h = range.start; h < range.end; h++) {
-          const slotStart = new Date(d)
-          slotStart.setHours(h, 0, 0, 0)
-          const slotEnd = new Date(slotStart)
-          slotEnd.setHours(h + 1)
-
-          // The lead-time floor for THIS appointment kind.
-          if (slotStart < earliestSlot) continue
-
-          const conflict = booked.some((b) => slotStart < b.end && slotEnd > b.start)
-          if (!conflict) {
-            slots.push({
-              startAt: slotStart.toISOString(),
-              endAt: slotEnd.toISOString(),
-              label: slotStart.toLocaleString("en-US", {
-                weekday: "short",
-                month: "short",
-                day: "numeric",
-                hour: "numeric",
-                minute: "2-digit",
-                hour12: true,
-              }),
-            })
-          }
-          if (slots.length >= 20) break
-        }
-        if (slots.length >= 20) break
-      }
-      if (slots.length >= 20) break
-    }
-    return slots
+  if (offered.slots.length === 0) return { success: false, error: reachOut(firstNameOf(row)) }
+  const user = (Array.isArray(row.users) ? row.users[0] : row.users) as { first_name?: string | null; last_name?: string | null } | null
+  return {
+    success: true,
+    agents: [{ id: row.id, firstName: user?.first_name ?? "", lastName: user?.last_name ?? "", profileImageUrl: row.profile_image_url ?? null, slots: offered.slots.slice(0, 20) }],
   }
-
-  const result = agents.map((agent) => {
-    const user = Array.isArray(agent.users) ? agent.users[0] : (agent.users as any)
-    return {
-      id: agent.id,
-      userId: agent.user_id,
-      firstName: user?.first_name ?? "",
-      lastName: user?.last_name ?? "",
-      phone: agent.phone_mobile ?? null,
-      email: user?.email ?? null,
-      profileImageUrl: agent.profile_image_url ?? null,
-      slots: generateSlots(agent.id),
-    }
-  }).filter((a) => a.slots.length > 0)
-
-  if (result.length === 0) return { success: false, error: "No agents available" }
-  return { success: true, agents: result }
 }
 
 // ============================================================================
@@ -1485,8 +1478,6 @@ export async function scheduleSellerListingAppointment(args: {
   propertyAddress: string
   contactName: string
 }): Promise<{ success: boolean; calendarEventId?: string; error?: string; sellerIntakeToken?: string | null }> {
-  const eventTitle = `Listing Appointment — ${args.propertyAddress}`
-
   // PUBLIC lane: the caller is an unauthenticated seller (result page) or a
   // portal contact. Every id it hands us is therefore UNTRUSTED.
   const supabase = createServiceClient()
@@ -1517,24 +1508,33 @@ export async function scheduleSellerListingAppointment(args: {
   // ── TENANCY. The service client bypasses RLS, so the ids in the payload are
   // verified against the brokerage before anything is written. Without this a
   // caller could book on any agent in any tenant on behalf of any contact.
-  const [agentCheck, contactCheck] = await Promise.all([
+  const [agentCheck, contactCheck, requestCheck] = await Promise.all([
     supabase
       .from("agents")
-      .select("id, user_id")
+      .select("id, user_id, users(first_name)")
       .eq("id", args.agentId)
       .eq("brokerage_id", args.brokerageId)
+      .eq("is_active", true)
       .maybeSingle(),
     supabase
       .from("contacts")
-      .select("id")
+      .select("id, first_name, last_name")
       .eq("id", args.contactId)
       .eq("brokerage_id", args.brokerageId)
       .maybeSingle(),
+    supabase
+      .from("valuation_requests")
+      .select("property_address")
+      .eq("contact_id", args.contactId)
+      .eq("brokerage_id", args.brokerageId)
+      .order("submitted_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
   ])
-  if (agentCheck.error || contactCheck.error) {
+  if (agentCheck.error || contactCheck.error || requestCheck.error) {
     console.error(
       "[home-value] booking identity check refused:",
-      agentCheck.error?.message ?? contactCheck.error?.message,
+      agentCheck.error?.message ?? contactCheck.error?.message ?? requestCheck.error?.message,
     )
     return { success: false, error: "Booking is unavailable right now. Please try again." }
   }
@@ -1542,33 +1542,23 @@ export async function scheduleSellerListingAppointment(args: {
     return { success: false, error: "We couldn't match that agent and contact. Please reload and try again." }
   }
   const agentUserId: string | null = agentCheck.data.user_id ?? null
+  // THE RECORD'S NAMES, NOT THE POSTED WORDS (wave 160 F6): these two strings are shown to the agent and stamped on their
+  // calendar, and this door is public. The posted values are only a fallback when the record holds none.
+  const contact = contactCheck.data as { first_name?: string | null; last_name?: string | null }
+  const contactName = [contact.first_name, contact.last_name].filter(Boolean).join(" ") || "A homeowner"
+  const propertyAddress = (requestCheck.data as { property_address?: string | null } | null)?.property_address || args.propertyAddress
+  const eventTitle = `Listing Appointment — ${propertyAddress}`
 
-  // Double-check the slot is still free. end_at is nullable on calendar_events,
-  // so an event with no end would fall out of a `.gt("end_at", …)` filter —
-  // fetch this agent's overlapping window and compare in code.
-  const { data: sameDayEvents, error: conflictError } = await supabase
-    .from("calendar_events")
-    .select("id, start_at, end_at")
-    .eq("entity_type", "agent")
-    .eq("entity_id", args.agentId)
-    .gte("start_at", new Date(start.getTime() - 24 * 60 * 60 * 1000).toISOString())
-    .lte("start_at", args.endAt)
-
-  if (conflictError) {
-    // A refused conflict read resolves as "nothing booked" and would double-book
-    // the agent. Refuse the booking instead.
-    console.error("[home-value] booking conflict read refused:", conflictError.message)
-    return { success: false, error: "Booking is unavailable right now. Please try again." }
+  // THE TIME MUST BE ONE WE WOULD OFFER NOW (wave 160 F6): the same read that builds the offered list — the agent's own
+  // calendar, their working hours and every live event. A posted time off the grid or over another booking is refused.
+  const offered = await readOfferedSlots(supabase, args.brokerageId, agentCheck.data as SlotAgent, bookingZone.zone, earliestListingAppointmentAt(new Date(), bookingZone.zone), 90)
+  if (!offered.ok) {
+    if (offered.why === "read") return { success: false, error: "Booking is unavailable right now. Please try again." }
+    await noteCalendarUnreadable(supabase, args.brokerageId, agentUserId)
+    return { success: false, error: reachOut(firstNameOf(agentCheck.data)) }
   }
-
-  const conflict = (sameDayEvents ?? []).some((ev) => {
-    const evStart = new Date(ev.start_at)
-    const evEnd = ev.end_at ? new Date(ev.end_at) : new Date(evStart.getTime() + 60 * 60 * 1000)
-    return start < evEnd && end > evStart
-  })
-  if (conflict) {
-    return { success: false, error: "That time slot is no longer available. Please select another." }
-  }
+  const slot = offered.slots.find((o) => o.startAt === start.toISOString())
+  if (!slot) return { success: false, error: "That time slot is no longer available. Please select another." }
 
   // Insert calendar event
   const { data: calEvent, error: calError } = await supabase
@@ -1578,8 +1568,8 @@ export async function scheduleSellerListingAppointment(args: {
       entity_type: "agent",
       entity_id: args.agentId,
       event_type: "listing_appointment",
-      start_at: args.startAt,
-      end_at: args.endAt,
+      start_at: slot.startAt,
+      end_at: slot.endAt,
       is_system_generated: false,
       title: eventTitle,
       // agent_user_id is the USERS id — the column downstream calendar sync and
@@ -1589,8 +1579,8 @@ export async function scheduleSellerListingAppointment(args: {
       metadata: {
         contact_id: args.contactId,
         agent_id: args.agentId,
-        property_address: args.propertyAddress,
-        contact_name: args.contactName,
+        property_address: propertyAddress,
+        contact_name: contactName,
         source: "home_value_page",
         lead_time_policy: listingAppointmentPolicyStamp(leadTime, new Date(), "seller_self_booking"),
       },
@@ -1598,6 +1588,8 @@ export async function scheduleSellerListingAppointment(args: {
     .select("id")
     .single()
 
+  // Two sellers can read the same free slot; the unique live-appointment index (m1603) is the backstop for that race.
+  if (calError?.code === "23505") return { success: false, error: "That time slot is no longer available. Please select another." }
   if (calError || !calEvent) {
     console.error("[home-value] calendar_events insert failed:", calError?.message)
     return { success: false, error: "Failed to book appointment. Please try again." }
@@ -1611,8 +1603,8 @@ export async function scheduleSellerListingAppointment(args: {
     contact_id: args.contactId,
     activity_type: "listing_appointment",
     title: eventTitle,
-    description: `Scheduled by ${args.contactName} via the home value tool.`,
-    scheduled_at: args.startAt,
+    description: `Scheduled by ${contactName} via the home value tool.`,
+    scheduled_at: slot.startAt,
     status: "scheduled",
     priority: "high",
   })
@@ -1622,15 +1614,13 @@ export async function scheduleSellerListingAppointment(args: {
 
   // Notify the agent. notifications.user_id is a USERS id.
   if (agentUserId) {
-    const when = new Date(args.startAt).toLocaleString("en-US", {
-      weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true,
-    })
+    const when = slot.label
     const { error: notifyError } = await supabase.from("notifications").insert({
       user_id: agentUserId,
       brokerage_id: args.brokerageId,
       type: "appointment_scheduled",
       title: "Listing Appointment Booked",
-      body: `${args.contactName} booked a listing appointment for ${args.propertyAddress} on ${when}.`,
+      body: `${contactName} booked a listing appointment for ${propertyAddress} on ${when}.`,
       entity_type: "contact",
       entity_id: args.contactId,
       priority: "high",

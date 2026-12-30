@@ -77,6 +77,8 @@ G.__M.cancelRun = async (runId: string) => {
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__M.service() }",
+  // FIXTURE MOVED (wave 160 F6): the agent's personal calendar is connected, readable and empty.
+  "@/lib/providers/calendar/personal-calendar": "export async function getBusyViaPersonal(){ return { success: true, busy: [] } }; export async function hasPersonalCalendar(){ return true }; export async function createEventViaPersonal(){ return null }; export async function updateEventViaPersonal(){ return null }; export async function deleteEventViaPersonal(){ return null }; export async function getAvailabilityViaPersonal(){ return null }",
   "@/lib/events/lifecycle-event-core": "export const recordLifecycleEvent = (...a) => globalThis.__M.record(...a)",
   "@/lib/events/dispatcher-registry": "export function getRegisteredEventDispatcher(){ return async () => {} }",
   "@/lib/orchestrator/internal": "export async function orchestrateEvent(){}",
@@ -156,7 +158,10 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
   const m = memSupabase({
     brokerages: [{ id: B1, state: "TX" }, { id: B2, state: "CA" }],
     users: [{ id: U_AGENT, brokerage_id: B1, user_type: "agent", platform_role: null, email: "agent@example.test", first_name: "Ava", last_name: "Agent" }],
-    agents: [{ id: AG_A, user_id: U_AGENT, brokerage_id: B1, team_id: null }],
+    // FIXTURE MOVED (wave 160 F6): a self-booking now needs an active agent, their working hours and a connected, readable
+    // calendar. All-day hours keep this guard's own lead-time cases the only thing that decides.
+    agents: [{ id: AG_A, user_id: U_AGENT, brokerage_id: B1, team_id: null, is_active: true }],
+    home_value_page_configs: [{ agent_id: AG_A, brokerage_id: B1, show_scheduler: true, working_hours: [0, 1, 2, 3, 4, 5, 6].map((day) => ({ day, start_hour: 0, end_hour: 24 })) }],
     contacts: [
       { id: C_SELLER, brokerage_id: B1, contact_type: "seller", address: "742 Evergreen Ter", city: "Austin", state: "TX", zip_code: "78701", time_zone: "America/Chicago", direct_mail_opt_out: false, opted_out_at: null, first_name: "Sam", last_name: "Seller" },
       { id: C_PROSPECT, brokerage_id: B1, contact_type: null, address: null, city: null, state: null, zip_code: null, time_zone: null, direct_mail_opt_out: false, opted_out_at: null },

@@ -193,6 +193,7 @@ export async function HomeValueReportCard({ contactId }: Props) {
       {estimate.brokerage_id && (
         <ListingAppointmentCard
           brokerageId={estimate.brokerage_id}
+          requestId={estimate.valuation_request_id}
           contactId={contactId}
           propertyAddress={address}
           contactName={contactName}
