@@ -80,6 +80,13 @@ export async function publishToSocialPlatform(
   // since it was approved refuses). Checked BEFORE the ledger claim, so a refusal posts nothing and claims nothing; a refused
   // read refuses (fail closed). The platform's own posts (no tenant) carry no tenant asset and are unaffected.
   if (params.mediaUrls?.length) {
+    // A demo tenant's media is fictional: refused here, before any claim (an unreadable flag refuses too).
+    const [{ isDemoTenant, DEMO_PUBLISH_REFUSAL }, svcMod] = await Promise.all([import("@/lib/video/reel-brand"), import("@/lib/supabase/service")])
+    try {
+      if (await isDemoTenant(svcMod.createServiceClient() as any, ledger.brokerageId)) return { success: false, platform, error: DEMO_PUBLISH_REFUSAL }
+    } catch (e) {
+      return { success: false, platform, error: `Not published — ${(e as Error).message}` }
+    }
     const [{ refuseReopenedMarketingAssets }, { createServiceClient }] = await Promise.all([import("@/lib/kernel/approval-authority"), import("@/lib/supabase/service")])
     const media = await refuseReopenedMarketingAssets(createServiceClient() as any, ledger.brokerageId, params.mediaUrls)
     if (!media.ok) return { success: false, platform, error: `Not published — ${media.reason}` }

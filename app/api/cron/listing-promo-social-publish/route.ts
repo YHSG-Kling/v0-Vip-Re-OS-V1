@@ -116,6 +116,15 @@ export async function GET(req: NextRequest) {
   const results: Array<{ id: string; outcome: string; reason?: string; post_count?: number; not_drafted?: Array<{ platform: string; reason: string }> }> = []
 
   for (const r of (rows ?? []) as unknown as PromoRow[]) {
+    // A demo tenant's reel is never drafted or scheduled (the publish door refuses it too).
+    const { isDemoTenant } = await import("@/lib/video/reel-brand")
+    let demo: boolean
+    try { demo = await isDemoTenant(svc as any, r.brokerage_id) } catch (e) { results.push({ id: r.id, outcome: "deferred", reason: (e as Error).message }); continue }
+    if (demo) {
+      await sentinelWrite(svc, svc.from("listing_promo_videos").update({ status: "failed", error_message: "demo tenant: a demo video is never drafted, scheduled or posted" }).eq("id", r.id), { table: "listing_promo_videos", flow: "listing_promo_ledger_fail", reason: "stops the loop on a demo render; the outcome is reported in the cron results" })
+      results.push({ id: r.id, outcome: "failed", reason: "demo_tenant_never_published" })
+      continue
+    }
     // Wave 28 — readiness branch. Three states:
     //   1. project.status='failed' → mark the listing_promo_videos row
     //      'failed' so the cron stops looping on it; agent sees it in the
