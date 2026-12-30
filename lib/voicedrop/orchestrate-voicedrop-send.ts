@@ -327,6 +327,8 @@ export async function orchestrateVoicedropSend(
       async () => ({ success: false, error: CAMPAIGN_VOICEMAIL_HELD }),
       { settle: () => ({ status: "skipped", outcome: "held_toll_free_opt_out", error: CAMPAIGN_VOICEMAIL_HELD }), replay: () => ({ success: false, error: CAMPAIGN_VOICEMAIL_HELD }) },
     )
+    const { openHeldDropItem } = await import("@/lib/voicedrop/held-drop-exceptions")
+    await openHeldDropItem(svc, { brokerageId: args.brokerageId, presetId: preset.id, presetName: preset.name, releaserUserId: args.agentUserId ?? preset.created_by ?? null })
     return { success: false, error: CAMPAIGN_VOICEMAIL_HELD, presetName: preset.name }
   }
 
