@@ -25,6 +25,7 @@ import {
   markNotificationRead,
   markAllRead,
   revokeWeekReviewAudioLinkAction,
+  confirmPaidLeadWorking,
 } from "@/app/actions/notifications"
 import type { Notification } from "@/app/actions/notifications"
 
@@ -104,6 +105,13 @@ export function NotificationBell() {
   const [loading, setLoading] = useState(false)
   // Per-notification outcome of "Revoke link" — what the server said, never assumed.
   const [revoked, setRevoked] = useState<Record<string, string>>({})
+
+  const [working, setWorking] = useState<Record<string, string>>({})
+  const handleWorkingIt = async (notification: Notification) => {
+    if (!notification.entity_id) return
+    const result = await confirmPaidLeadWorking(notification.entity_id).catch(() => ({ success: false as const, error: "That could not be recorded — try again." }))
+    setWorking((prev) => ({ ...prev, [notification.id]: result.success ? "Recorded. They stay with you." : (result.error ?? "That could not be recorded — try again.") }))
+  }
 
   const handleRevokeBriefLink = async (notification: Notification, link: string) => {
     const result = await revokeWeekReviewAudioLinkAction(link).catch(() => ({ success: false as const, error: "The link could not be revoked — try again." }))
@@ -273,6 +281,17 @@ export function NotificationBell() {
                       )}
                     </div>
                   </button>
+                  {notification.type === "paid_lead_watch_ask" && (
+                    <div className="px-4 pb-3 pl-11 text-xs">
+                      {working[notification.id] ? (
+                        <span className="text-gray-600" role="status">{working[notification.id]}</span>
+                      ) : (
+                        <button type="button" className="text-blue-600 hover:text-blue-700 font-medium" onClick={() => void handleWorkingIt(notification)}>
+                          I&apos;m working it
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {(() => {
                     const link = briefAudioLink(notification)
                     if (!link) return null

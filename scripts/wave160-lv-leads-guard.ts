@@ -25,6 +25,7 @@ const G = globalThis as any
 G.__LVL = { svc: null as MemClient | null, graph: [] as any[], posts: [] as any[], graphError: null as string | null, pages: null as any, campaign: null as string | null, assigned: [] as any[] }
 const STUB: Record<string, string> = {
   "server-only": "export{}",
+  "@/lib/platform/acting-context": "export async function resolveWriteContext(){ return { ok: true, userId: globalThis.__LVL.user, actorUserId: globalThis.__LVL.user, brokerageId: '00000000-0000-4000-8000-000000000001', db: globalThis.__LVL.svc } }; export async function resolveActingContext(){ return resolveWriteContext() }",
   "@/lib/kernel/resource-allocation": "export async function consultLeadAssignmentRecommendation(){ const p = globalThis.__LVL.consume; return p ? { mode: 'consume', consumeAgentId: p, recommendedAgentId: p, proposalId: null, note: 'consume' } : { mode: 'off', consumeAgentId: null, recommendedAgentId: null, proposalId: null, note: '' } }",
   "@/lib/supabase/service": "export const createServiceClient = () => globalThis.__LVL.svc",
   "@/lib/supabase/server": "export const createClient = async () => globalThis.__LVL.svc",
@@ -334,31 +335,34 @@ async function main() {
     const first = j.c.agent_id
     await j.run(10)
     check("inside the window nothing moves", j.c.agent_id === first && rows(j.svc, "notifications").length === 0)
-    const r1 = await j.run(16)
-    const second = j.c.agent_id
-    check("no touch in 15 working minutes → re-routed to another agent, both told, ledgered", r1.rerouted === 1 && !!second && second !== first && stages(j.svc).join() === "reroute", { r1, first, second, s: stages(j.svc) })
-    const n1 = rows(j.svc, "notifications").length
+    // RULING MOVED (integrator 2026-12-30): the holder is asked first and has one more window; a move is one window later.
     await j.run(16)
-    check("a duplicate tick does nothing again", j.c.agent_id === second && rows(j.svc, "notifications").length === n1 && stages(j.svc).length === 1)
-    const r2 = await j.run(32)
+    check("first miss: the holder is ASKED, nothing moves", j.c.agent_id === first && stages(j.svc).join() === "ask" && rows(j.svc, "notifications").some((n) => n.type === "paid_lead_watch_ask"), stages(j.svc))
+    const r1 = await j.run(32)
+    const second = j.c.agent_id
+    check("no response and no activity in the grace window → re-routed to another agent, both told, ledgered", r1.rerouted === 1 && !!second && second !== first && stages(j.svc).join() === "ask,reroute", { r1, first, second, s: stages(j.svc) })
+    const n1 = rows(j.svc, "notifications").length
+    await j.run(32)
+    check("a duplicate tick does nothing again", j.c.agent_id === second && rows(j.svc, "notifications").length === n1 && stages(j.svc).length === 2)
+    const r2 = await j.run(48)
     check("second miss → the BROKER (brokerage-paid), not another re-route", r2.escalated === 1 && r2.rerouted === 0 && j.c.agent_id === second && told(j.svc, BROKER_U) === 1, { r2, n: rows(j.svc, "notifications") })
-    await j.run(60)
+    await j.run(80)
     check("…once", told(j.svc, BROKER_U) === 1)
-    rows(j.svc, "agent_action_ledger").push({ id: U(900), brokerage_id: A, subject_type: "contact", subject_id: j.c.id, actor_type: "user", action: "crm.activity.log", idempotency_key: "human", created_at: at(61).toISOString() })
-    const r3 = await j.run(62)
+    rows(j.svc, "agent_action_ledger").push({ id: U(900), brokerage_id: A, subject_type: "contact", subject_id: j.c.id, actor_type: "user", action: "crm.activity.log", idempotency_key: "human", created_at: at(81).toISOString() })
+    const r3 = await j.run(82)
     check("a person's touch closes the loop", r3.closed === 1 && j.c.metadata.paid_watch.closed === "touched", j.c.metadata)
     const r4 = await j.run(120)
     check("…and it stays closed", r4.scanned === 0, r4)
 
     const tm = await paid(2, { agents: [agent(TEAMMATE, TEAMMATE_U, "2026-04-01", { team_id: TEAM }), agent(SECOND, SECOND_U, "2026-06-01", { team_id: TEAM }), agent(HOUSE, HOUSE_U, "2026-01-01")] })
     const tf = tm.c.agent_id
-    await tm.run(16)
+    await tm.run(16); await tm.run(32)
     check("team-paid: re-routed INSIDE the team only", tm.c.agent_id !== tf && [TEAMMATE, SECOND].includes(tm.c.agent_id), { tf, to: tm.c.agent_id })
-    await tm.run(32)
+    await tm.run(48)
     check("…second miss → the TEAM LEAD, not the broker", told(tm.svc, TEAMMATE_U) >= 1 && told(tm.svc, BROKER_U) === 0 && stages(tm.svc).includes("escalate"), rows(tm.svc, "notifications"))
     const lone = await paid(2)
-    await lone.run(16)
-    check("nobody else in the paying team → the team lead, never an outsider", lone.c.agent_id === TEAMMATE && stages(lone.svc).join() === "escalate", { a: lone.c.agent_id, s: stages(lone.svc) })
+    await lone.run(16); await lone.run(32)
+    check("nobody else in the paying team → the team lead, never an outsider", lone.c.agent_id === TEAMMATE && stages(lone.svc).join() === "ask,escalate", { a: lone.c.agent_id, s: stages(lone.svc) })
 
     const ag = await paid(1, {}, {}, "solo_agent")
     const r5 = await ag.run(16)
@@ -385,7 +389,8 @@ async function main() {
     await runPaidLeadWatch(nt.svc as never, A, { now: at(605, NIGHT) }) // 08:05 — five working minutes
     check("outside working hours it waits", nt.c.agent_id === nf && rows(nt.svc, "notifications").length === 0)
     await runPaidLeadWatch(nt.svc as never, A, { now: at(616, NIGHT) })
-    check("POSITIVE CONTROL: 16 working minutes into the morning it moves", nt.c.agent_id !== nf, stages(nt.svc))
+    await runPaidLeadWatch(nt.svc as never, A, { now: at(632, NIGHT) })
+    check("POSITIVE CONTROL: 16 working minutes into the morning it is asked, then moves", nt.c.agent_id !== nf, stages(nt.svc))
 
     const EVE = Date.parse("2026-06-11T00:40:00Z") // 20:40: twenty working minutes are left, the tick comes at 21:30
     const ev = await paid(3, twoHouse)
@@ -496,6 +501,52 @@ async function main() {
     check("C: connecting a Page another tenant holds is refused and said", !held.config[`page_${PAGE}`] && (held.pages ?? [null]).length === 0 && /another account/.test(held.problem ?? "") && G.__LVL.posts.length === 0, held)
     const route = src("app/api/integrations/oauth/[provider]/route.ts")
     check("C: the callback subscribes only after the credential is saved", route.indexOf("subscribeMetaLeadPages(leadPages)") > route.indexOf("Failed to store credentials") && route.indexOf("Failed to store credentials") > 0)
+  }
+
+  {
+    // D. SOMEBODY WORKING THE CONTACT KEEPS IT
+    const { runPaidLeadWatch } = await import("../lib/lead-assignment/paid-lead-watch")
+    const T0 = Date.parse("2026-06-10T15:00:00Z")
+    const at = (m: number) => new Date(T0 + m * 60_000)
+    const SECOND = U(16), BROKER_U = U(40)
+    const idle = async () => {
+      const svc = db({ agents: [agent(HOUSE, HOUSE_U, "2026-01-01"), agent(SECOND, U(26), "2026-06-01")], users: [{ id: BROKER_U, brokerage_id: A, user_type: "broker" }], messages: [], global_settings: [{ id: "gs", brokerage_id: A, timezone: "America/New_York" }], ai_isa_settings: [] }, { stampCreatedAt: true })
+      const { contact } = await metaLead(svc, 3, "dee")
+      const c = contact as any; c.created_at = at(0).toISOString(); c.deleted_at = null
+      for (const t of ["notifications", "agent_action_ledger", "lifecycle_events", "activities"]) rows(svc, t).length = 0
+      return { svc, c, run: (m: number) => runPaidLeadWatch(svc as never, A, { now: at(m) }) }
+    }
+    for (const [name, table, row] of [
+      ["a CRM-logged call (names no agent)", "activities", { activity_type: "call_outbound", description: "outbound call - answered (4m 0s)", agent_id: null, agent_user_id: null }],
+      ["a contact note", "contact_notes", { body: "spoke to them" }],
+      ["a showing", "showings", { agent_id: HOUSE }],
+    ] as const) {
+      const w = await idle()
+      const holder = w.c.agent_id
+      rows(w.svc, table).push({ id: U(950), brokerage_id: A, contact_id: w.c.id, created_at: at(5).toISOString(), ...row })
+      await w.run(16); await w.run(32); await w.run(48)
+      check(`D: ${name} → never moved`, w.c.agent_id === holder && w.c.metadata.paid_watch?.closed === "touched", w.c.metadata)
+    }
+    const sys = await idle()
+    const sh = sys.c.agent_id
+    rows(sys.svc, "activities").push({ id: U(951), brokerage_id: A, contact_id: sys.c.id, activity_type: "widget_intake", agent_id: sh, created_at: at(5).toISOString() })
+    await sys.run(16); await sys.run(32)
+    check("D: POSITIVE CONTROL: the client's own intake row is not agent activity", sys.c.agent_id !== sh, sys.c.metadata)
+
+    const tap = await idle()
+    const th = tap.c.agent_id
+    await tap.run(16)
+    const { confirmPaidLeadWorking } = await import("../app/actions/notifications") as any
+    G.__LVL.user = U(26)
+    const stranger = confirmPaidLeadWorking ? await confirmPaidLeadWorking(tap.c.id) : null
+    G.__LVL.user = HOUSE_U
+    const mine = confirmPaidLeadWorking ? await confirmPaidLeadWorking(tap.c.id) : null
+    check("D: the one tap is the holder's only", stranger?.success === false && mine?.success === true, { stranger, mine })
+    const tapRow = rows(tap.svc, "agent_action_ledger").find((x) => x.action === "lead_routing.paid_watch.working")
+    if (tapRow) tapRow.created_at = at(20).toISOString()
+    await tap.run(32)
+    check("D: after \\"I'm working it\\" the grace window ends with no move", tap.c.agent_id === th && tap.c.metadata.paid_watch?.closed === "touched", tap.c.metadata)
+    check("D: the bell offers the tap on the ask", /paid_lead_watch_ask/.test(src("app/components/notifications/notification-bell.tsx")) && /confirmPaidLeadWorking\\(notification\\.entity_id\\)/.test(src("app/components/notifications/notification-bell.tsx")))
   }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail === 0 ? " ✅ WAVE160_LV_LEADS_PASS" : ""}`)
