@@ -13,7 +13,7 @@
  *   qrDestinationForKind(kind)
  *     PURE map from a video KIND to a { destinationType, buildTargetUrl } pair.
  *     just_listed/just_sold → listing_detail (the public listing page)
- *     open_house            → book_meeting   (the public listing page; /home-value without a listing)
+ *     open_house            → book_meeting   (the RSVP/booking link)
  *     presentation_chapter  → video_avatar_tour
  *     anniversary           → anniversary_video (the portal equity card)
  *     newsletter            → landing_page
@@ -102,8 +102,8 @@ export function qrDestinationForKind(kind: VideoQrKind): VideoQrDestination {
         destinationType: "book_meeting",
         buildTargetUrl: (origin, refs) =>
           refs.listingId
-            ? `${normalizeOrigin(origin)}/listings/${refs.listingId}`
-            : `${normalizeOrigin(origin)}/home-value`,
+            ? `${normalizeOrigin(origin)}/listings/${refs.listingId}/rsvp`
+            : `${normalizeOrigin(origin)}/book`,
       }
     case "presentation_chapter":
       return {
@@ -137,7 +137,7 @@ export function qrDestinationForKind(kind: VideoQrKind): VideoQrDestination {
       // the target be re-pointed in the UI without reprinting.
       return {
         destinationType: "book_meeting",
-        buildTargetUrl: (origin) => `${normalizeOrigin(origin)}/home-value`,
+        buildTargetUrl: (origin) => `${normalizeOrigin(origin)}/book`,
       }
     case "coming_soon":
       // A pre-MLS teaser drives to the listing page once it goes live (or the listings index).

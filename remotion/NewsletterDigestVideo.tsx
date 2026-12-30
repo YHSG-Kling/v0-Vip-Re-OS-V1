@@ -21,6 +21,7 @@
  * Composition is pure-data; the render endpoint resolves brand + facts
  * and passes inputProps.
  */
+import { DemoLabel } from "./components/DemoLabel"
 import { LogoPlate } from "./components/LogoPlate"
 import { SafeProbe } from "./components/SafeProbe"
 import { useTenantFonts } from "./components/tenant-font"
@@ -258,6 +259,7 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
       </Sequence>
 
       <AgentCard brand={props.brand} hiddenFromFrame={INTRO + BODY} />
+      <DemoLabel photoSource={(props as { photoSource?: string | null }).photoSource} />
       <SafeProbe on={(props as { measureSafeArea?: boolean }).measureSafeArea} />
       <AdPlacementChrome
         instant
