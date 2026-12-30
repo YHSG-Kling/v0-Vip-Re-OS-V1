@@ -1,0 +1,1 @@
+cd /tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad/wave159/successor/ads; grep -n "export async function ledgerSessionAction" -B8 -A30 lib/kernel/action-ledger.ts; grep -n "ACTION_REASON_CODES = \[" -A25 lib/kernel/action-ledger.ts; grep -n "AutonomyPosture =" -A3 lib -r | head; grep -n "ads\.\|\"ads\." lib/kernel/action-ledger.ts | head

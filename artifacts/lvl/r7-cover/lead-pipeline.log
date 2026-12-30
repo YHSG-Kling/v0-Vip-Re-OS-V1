@@ -1,0 +1,198 @@
+
+> vip-smart-real-estate-os@0.0.0 test:lead-pipeline
+> tsx scripts/lead-pipeline-simulator.ts
+
+══════════════════════════════════════════════════
+ Lead pipeline simulator (scrape → enrich → promote → qualify → convert → assign)
+══════════════════════════════════════════════════
+
+[Layer 1 · fuzzy dedup — calculateFuzzyMatch]
+  ✓ identical records → score 1.0
+  ✓ phone formatting differences still match
+  ✓ same email + near name → high score
+  ✓ different person → low score
+  ✓ no comparable fields → score 0
+
+[Layer 1 · promotion gate — evaluateCanonicalLeadEligibility (owner, wave 84: first+last NAME AND (phone AND/OR email); the wave-14 verified-mailing arm is retired)]
+  ✓ full identity + email + phone → eligible via BOTH channels
+  ✓ name + email (no phone) → eligible via email
+  ✓ REFUSAL · name + VERIFIED mailing address (no email, no phone) → NOT eligible, failing 'contact_anchor' (wave-84)
+  ✓ REFUSAL · email WITHOUT first+last name → failing 'name' (retryable — enrichment can supply names)
+  ✓ REFUSAL · first name alone does not satisfy the name requirement
+  ✓ REFUSAL · last name alone does not satisfy it either, however reachable they are
+  ✓ REFUSAL · name + PHONE only → stays raw (owner wave 85: the email is required, the phone optional)
+  ✓ name + EMAIL only → eligible via email (phone optional)
+  ✓ REFUSAL · name but no email → blocked with the honest owner-rule reason (names the email)
+  ✓ whitespace-only email/phone do not fabricate an anchor
+  ✓ whitespace-only names do not fabricate a name
+  ✓ REFUSAL · placeholder / entity names are not a person (Unknown Owner, ABC Holdings LLC)
+
+[Layer 1 · BatchData normalization — normalizeBatchDataProperty]
+  ✓ splits fullName → first/last
+  ✓ prefers owner mailing address over property address
+  ✓ keeps property address separately
+  ✓ preserves valuation signal
+  ✓ preserves quickLists motivation tags
+  ✓ missing email stays null (no fabrication)
+
+[Layer 1 · territory gate + source scoring]
+  ✓ zip in market → in territory
+  ✓ zip outside market → rejected
+  ✓ city+state match → in territory
+  ✓ wrong city → rejected
+  ✓ no geo data → passes through (cannot reject)
+  ✓ resolveSourceKey maps a real source
+  ✓ getSourceSemantics returns leadType + motivationType
+  ✓ source score is within 0–100
+  ✓ scoreToUrgencyLevel maps score → temperature (matches leads constraint)
+  ✓ expandEnabledSources returns a Set
+
+[Layer 4 · shared pre-scrape territory resolver (active tenants only)]
+  ✓ only ACTIVE tenants' territories survive the resolver
+  ✓ churned tenant's territory is never scraped
+  ✓ past_due tenant's territory is never scraped
+  ✓ trialing counts as a live tenant (trials are customers)
+  ✓ no active subscribers → honest no-op (no_active_subscribers), zero territories
+  ✓ active subscribers WITHOUT territories → honest no-op (never scrapes the whole country)
+  ✓ territoryUnion is the DEDUPED union of active territories (zip 33133 once)
+  ✓ union spans both tenants' states, none from inactive tenants
+
+[Layer 4 · every scraper derives its areas from the shared resolver (static conformance)]
+  ✓ lead-scraping cron (ZenRows/BatchData/Apify social/Exa/Tavily/OSINT/recruiting) consumes the shared resolver (resolveActivePullGate → resolveActiveScrapeTerritories)
+  ✓ cron no-ops honestly with a stated reason (no inline subscription query, no global fallback)
+  ✓ kernel scrape orchestrator filters its work-list through the SAME pure resolver
+  ✓ resolver's active-tenant predicate IS the canonical subscription gate (active/trialing)
+  ✓ territory source is the onboarding-settings work-list (lead_scraping_markets, is_active)
+  ✓ the ONE raw writer keeps the INGEST territory gate (recordMatchesTerritory) and the cron delegates to it
+  ✓ intent-campaign cron (BatchData counts + Exa buyer intent) is active-tenant gated with honest no-op
+
+[Layer 4 · sourcers no-op without a territory (real functions, $0, no provider call)]
+  ✓ Exa sourcer: no territory → 0 records, $0 spend
+  ✓ Tavily sourcer: no territory → 0 records, $0 spend
+  ✓ OSINT sourcer: no territory state → 0 records, $0 spend
+  ✓ LinkedIn sourcer: no territory → 0 records, $0 spend (no global sweep)
+
+[Layer 4 · dedup against raw+leads+contacts, enrich between passes, brokerage pickup]
+  ✓ findBestMatch consults ALL THREE tables (contacts + open leads through THE identity finder, raw_scraped_leads here)
+  ✓ REGRESSION CONTROL — the three-table finder still recognises the old in-function reads in a specimen
+  ✓ pre-enrich pass runs the three-table matcher
+  ✓ post-enrich pass runs the SAME three-table matcher
+  ✓ raw-vs-raw dedup is deterministic (older-wins, never self-match)
+  ✓ kernel canonical dedup checks the third table too (raw_identity_match, matchType 'raw')
+  ✓ enrichment runs BETWEEN the two dedup passes (pre → enrich → post)
+  ✓ enrichment is provider-gated honestly (failure → no fabricated identity; Perplexity gap-fill cost-gated)
+  ✓ pipeline delegates promotion to THE canonical eligibility gate, and still carries the mailing address onto the lead
+  ✓ pipeline feeds POST-ENRICH names into the gate (enrichment can SUPPLY a missing name before the pass)
+  ✓ pipeline feeds the PHONE into the gate (an owner-named anchor)
+  ✓ enrichWithPeopleData actually backfills first/last name from the provider (names flow into promotion)
+  ✓ lead-promotion evaluator delegates to the SAME canonical gate (no drift)
+  ✓ evaluator feeds names first-class-column-first (same resolution chain as the pipeline)
+  ✓ the evaluator's PUBLIC door is gated — tenant from the session, compared to the record's own
+  ✓ gate reports name-vs-anchor failures distinctly ('name' is retryable via enrichment, 'contact_anchor' honest)
+  ✓ promoted lead's mailing_address_verified is HONEST (no blanket true stamp)
+  ✓ brokerage pickup: owning brokerage resolves from the scraped market's territory
+  ✓ no territory + no explicit brokerage → honest refusal (unassigned_no_market), never a guess
+  ✓ platform-origin overlap rule is deterministic: zip service-area roster ordered by joined_at, round-robin by prior distribution count
+
+[Layer 5 · parked platform leads — no subscriber ⇒ PARK (never delete), ISA excluded, sweep un-parks]
+  ✓ distribution engine has NO delete path and never deactivates a lead
+  ✓ no-subscriber outcome is a plain return BEFORE any write — the lead is left exactly as it was (parked)
+  ✓ platform-DNC suppression also just returns (parked, not deleted, not marked)
+  ✓ pending sweep re-selects the parked set every run (source_origin=platform, distribution_brokerage_id NULL, is_active)
+  ✓ pipeline births platform-origin leads PARKED (brokerage_id NULL until Engine 1 assigns a subscriber)
+  ✓ lead-promoter path births platform leads parked too (no drift between the two paths)
+  ✓ ISA speed-to-lead sweep selects strictly BY brokerage — parked (brokerage-less) leads are structurally unselectable
+  ✓ initiate-engagement hard-refuses parked leads (stop:parked_awaiting_distribution belt-and-suspenders)
+  ✓ un-park = distribution stamps brokerage_id + distributed_at under the optimistic lock
+  ✓ speed-to-lead window opens on distributed_at too — a freshly un-parked lead gets its first touch
+  ✓ zip resolution falls back property → mailing → physical zip (a zip-bearing lead is never stranded as no_zip_code)
+  ✓ 2-hour sweep cron counts no_subscribers/suppressed/no_zip honestly and re-runs distributePendingPlatformLeads
+
+[Layer 3 · raw→lead: automatic pipeline is the ONLY door]
+  ✓ no promoteLead( caller anywhere in app/ or lib/
+  ✓ lead-promotion action exports NO manual promote verb (inspection listing only)
+  ✓ promoteRawRecordToLead has no production caller outside lib/lead-promotion
+  ✓ raw-leads bench has no promote button/import (read-only inspection)
+  ✓ process-pipeline route has no POST (stats GET only)
+  ✓ voice BROKER_COMMANDS excludes promote_lead, includes convert_lead
+  ✓ voice broker lane never touches raw_scraped_leads
+  ✓ voice broker lane rides Engine 2 (evaluateAndAssignLead)
+  ✓ spoken 'promote the lead …' now routes to convert_lead (no raw door)
+  ✓ lead-scraping cron runs the automatic promotion pass (processRawRecord)
+  ✓ pipeline carries source_origin and fires Engine 1 distribution itself
+
+[Layer 3 · qualification → auto-convert → auto-assign chain]
+  ✓ qualification hook transitions consent via the kernel handler
+  ✓ qualification hook marks lead qualified + hands to Engine 2
+  ✓ Engine 2 reads the admin's assignment_rules policy
+  ✓ Engine 2 converts via handleLeadAssigned (no forked converter)
+  ✓ handleLeadAssigned converts through THE canonical createContactFromLead
+  ✓ handleLeadAssigned emits LEAD_ASSIGNED + LEAD_CONVERTED_TO_CONTACT (agent notification fan-out)
+  ✓ ISA readiness derives from intent+urgency+engagement+score
+  ✓ non-ready conversation stays with the ISA
+
+[Layer 3 · conversion refuses unqualified leads (server-side)]
+  ✓ service eligibility: unqualified lead REFUSED (even with agent + contact info)
+  ✓ service eligibility: qualified + assigned lead passes
+  ✓ service eligibility: qualified but unassigned still refused
+  ✓ kernel convertLeadToContact refuses lead_stage !== 'qualified'
+  ✓ ISA appointment lane stamps lead_stage='qualified' before its safety-convert
+
+[Layer 3 · admin assignment policy → conversion path]
+  ✓ admin settings surface manages assignment_rules (with honest fallback copy)
+  ✓ rule matcher: matching conditions fire
+  ✓ rule matcher: failing conditions do not
+  ✓ round-robin pick rotates deterministically
+  ✓ contact capture lane consumes the same assignment_rules chain
+
+[Layer 6 · assignment gate — QUALIFIED **OR** POSITIVE INTENT, never AND]
+  ✓ qualified ALONE assigns (the ISA's verdict does not wait for a lifecycle stamp)
+  ✓ positive intent ALONE assigns (a lead who replied yes does not wait for lead_stage)
+  ✓ both arms together still assign, attributed to the qualification
+  ✓ neither qualified nor positive → REFUSED, and the reason names both columns
+  ✓ null/absent state → REFUSED (a lead with nothing recorded never reaches an agent)
+  ✓ every positive-intent state is a LEGAL lifecycle_state (a value the CHECK refuses can never fire)
+  ✓ positive intent = consented | appointment | representation | assigned (the person said yes, or better)
+  ✓ raw / unconsented / isa_qualifying / long_term_nurture are NOT positive intent (nothing was said, or the opposite was)
+  ✓ every one of the eight legal lifecycle_state values is classified — none falls through unjudged
+  ✓ 'qualified' is refused as a lifecycle_state — it is a lead_stage and the CHECK never admitted it
+  ✓ the AUTOMATIC path calls the shared predicate and has no inline gate of its own
+  ✓ the BY-HAND admin path calls the SAME predicate and has no inline gate of its own
+  ✓ neither door reimplements the consent half either (no `lifecycle_state ===` comparison survives)
+  ✓ both doors still refuse a lead that already HAS an agent (the gate is not a re-assignment door)
+  ✓ which ARM opened the gate is recorded in assignment_log.routing_reason (auditable attribution)
+  ✓ the pre-ruling AND (engine2GatePasses) no longer exists in the tree — one gate, one place
+  ✓ …and its tombstone names the survivor, so the deletion is traceable
+
+[Layer 7 · opted-out lead + clear positive ⇒ AUTO-REOPEN, recorded on the opt-out's own ledger]
+  ✓ opt-out detection + suppression run BEFORE the reopen branch (a 'stop' can never reopen)
+  ✓ a MEDIUM-confidence opt-out still ends in held_for_review, never in a reopen
+  ✓ the reopen branch reuses THE one classifier (inbound-intent-classifier), adding no second one
+  ✓ ambiguous / negative / failed-conversion leaves the stop standing (held, not reopened)
+  ✓ a caller that already routed the intent cannot reopen on an unseen verdict
+  ✓ the reopen writes to the SAME ledger applyLeadOptOut writes (lifecycle_events — no second ledger invented)
+  ✓ the record carries the MESSAGE TEXT that justified the reopen
+  ✓ the record carries WHO/WHAT reopened and WHEN
+  ✓ the record carries the suppression it lifted (prior flags + the removed list rows)
+  ✓ the audit insert is CHECKED, not bestEffort — a reopen must not be silent
+  ✓ a refused reopen is reported, never reported as honoured (the decisive write is destructured)
+  ✓ the reopen clears the lead-row flags every lead-side gate reads (dnc_status + call_stop + per-channel + opt_out_channels)
+  ✓ the reopen takes the address-keyed suppression rows back off the list (checkSuppression's only lead arm)
+  ✓ only rows THIS module wrote are removed — an email-footer / admin suppression survives
+  ✓ removed rows are CAPTURED before the delete (the table has no soft-delete column, so the ledger is the record)
+  ✓ the converted twin is mirrored back too (a lead that became a contact is gated on the CONTACT's flags)
+  ✓ the ISA's terminal 'opted_out' re-engagement status is re-armed (nothing else can re-arm it)
+  ✓ tcpa_consent is NEVER set by a reopen (sms/phone stay gated by compliance Rule 7)
+  ✓ email_unsubscribed / sms_unsubscribed are left alone (another lane's columns, never written here)
+
+[Layer 3 · visibility gates (round 33) still hold]
+  ✓ raw-lead listing is platform-staff-only (tenants refused server-side)
+  ✓ lead-intake page renders the raw bench only for platform staff
+  ✓ lead-desk verbs gated to brokerage-level roles + platform
+
+[Layer 2 · live promotion round-trip]
+  ⏭  Skipped — SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set (pure layer still ran).
+
+──────────────────────────────────────────────────
+ RESULT: 152 passed, 0 failed
+ ✅ Lead pipeline verified end-to-end (no mocks, test rows cleaned up)

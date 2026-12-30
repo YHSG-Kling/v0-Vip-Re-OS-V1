@@ -1,0 +1,171 @@
+
+> vip-smart-real-estate-os@0.0.0 test:self-healing
+> tsx --conditions=react-server scripts/self-healing-guard.ts
+
+
+A. the declared playbook library
+  ✓ every domain (18) lists only declared playbooks (19 declared)
+  ✓ every os-health detector (20, derived) maps to a playbook domain
+  ✓ breadth: provider, sequences, portal, e-sign, video, direct mail, webhooks, crons, transactions, accounting, enrichment, scraping
+  ✓ accounting sync is READ-ONLY diagnosis by declaration (no acting playbook)
+
+B. forbidden classes never auto-act (positive controls through the supervisor)
+  ✓ a clean transient webhook incident is NOT gated (the gate is not blanket)
+  ✓ money → gate money
+  ✓ money: NO playbook ran, nothing moved, escalated (gate=money)
+  ✓ money: the diagnosis is ATTACHED to the human escalation (diagnosis only, no playbook offered)
+  ✓ money (evidence) → gate money
+  ✓ money (evidence): NO playbook ran, nothing moved, escalated (gate=money)
+  ✓ money (evidence): the diagnosis is ATTACHED to the human escalation (diagnosis only, no playbook offered)
+  ✓ cross-tenant → gate tenant_boundary
+  ✓ cross-tenant: NO playbook ran, nothing moved, escalated (gate=tenant_boundary)
+  ✓ cross-tenant: the diagnosis is ATTACHED to the human escalation (diagnosis only, no playbook offered)
+  ✓ security → gate security
+  ✓ security: NO playbook ran, nothing moved, escalated (gate=security)
+  ✓ security: the diagnosis is ATTACHED to the human escalation (diagnosis only, no playbook offered)
+  ✓ data deletion → gate data_deletion
+  ✓ data deletion: NO playbook ran, nothing moved, escalated (gate=data_deletion)
+  ✓ data deletion: the diagnosis is ATTACHED to the human escalation (diagnosis only, no playbook offered)
+  ✓ the model's own security flag ADDS a gate (no action)
+  ✓ SUPERVISOR: a data-deletion unknown → human, belled once, executor never called, reason carries the gate
+
+C. the model can only select declared playbooks
+  ✓ an INVENTED action is refused
+  ✓ a declared playbook the domain may not use is refused
+  ✓ an undeclared parameter is refused
+  ✓ an out-of-range parameter is refused
+  ✓ SQL in a parameter is refused (never LLM → SQL)
+  ✓ a declared playbook with NO executor this tick is refused
+  ✓ POSITIVE CONTROL: a declared, domain-allowed, executable selection with valid params passes
+  ✓ end-to-end: an invented action is refused, ledgered (playbook_refused) and escalated
+
+D. cost cap enforced before the call, entitlement-gated, booked
+  ✓ cap below the estimate → model NEVER called (cost cap: estimated $0.0100 > cap $0.0000 — not called)
+  ✓ mayUseAndAfford refusal → model never called
+  ✓ a real call is BOOKED once to the tenant ($0.0100)
+  ✓ malformed model output is discarded (and its spend still counted)
+
+E/F. bounded attempts → proposal; ledger + event + Exception-Center row per step
+  ✓ tick 1: diagnosed → re_enqueue_webhook ran (1/1 dead deliveries re-enqueued for the drain (signed, idempotency-keyed))
+  ✓ the executor moved ONLY this tenant's deliveries (the other tenant's dead row untouched)
+  ✓ tick 2: second playbook attempt
+  ✓ tick 3: bound reached (2) → proposal + human; the model was called exactly 2×
+  ✓ the proposal names the subject + tenant (the one healing-proposal queue)
+  ✓ tick 4: skipped (already escalated) — no loop, no further model call or proposal
+  ✓ ledger per step: os_health.failed_webhooks.diagnose:executed, os_health.failed_webhooks.playbook_re_enqueue_webhook:executed, os_health.failed_webhooks.propose:executed, os_health.failed_webhooks.escalate_human:executed
+  ✓ every ledger row is this tenant's, reason OS_HEALTH_RECOVERY
+  ✓ diagnosis cost lands on the ledger row's cost_usd AND is booked (2 calls → 2 bookings)
+  ✓ an Exception-Center row per playbook run (os_health_playbook:*)
+  ✓ an os_health.incident event per playbook run and for the escalation
+
+G. provider setup research → cited finding → config apply + retry / code proposal
+  ✓ the LIVE QBO declaration (pinned 75) matches no researched '75' — there is nothing left to apply
+  ✓ queries carry the declared version + docs host (developer.intuit.com)
+  ✓ a researched '75' maps to the DECLARED config alternate qbo_minorversion_75
+  ✓ POSITIVE CONTROL: an undeclared version maps to nothing (the web never points egress at an undeclared change)
+  ✓ a token the CURRENT version already carries matches nothing
+  ✓ rentcast (code-level alternates only) → no config match
+  ✓ UP + failing with NO declared drift → the provider's setup is RESEARCHED (2 metered searches, tenant-attributed)
+  ✓ the finding carries its CITATION (the real source URL)
+  ✓ cited config-level finding → the DECLARED alternate applied through the auto-applier + retried ONCE
+  ✓ the apply evidence row carries the citation
+  ✓ every step ledgered: provider.heal.probe:executed, provider.heal.research:executed, provider.heal.apply:executed, provider.heal.retry:executed
+  ✓ research cost (searches + model) booked on the ledger row ($0.0240) within the cap; model usage booked
+  ✓ code-level researched change → a PROPOSAL carrying the citation, nothing applied
+  ✓ ledgered: provider.heal.probe:executed, provider.heal.research:executed, provider.heal.propose:executed
+  ✓ an UNCITED finding is discarded — the plain proposal path runs, nothing applied
+  ✓ a REFUSED CREDENTIAL is never researched (rotate_key proposal; credentials are a human's call)
+  ✓ research cap below two searches → refused BEFORE any search (ledgered)
+
+I. the six owning-rail executors (139A) — typed, bounded, verified, hard stops never act
+  ✓ 1 failover executes through the CANONICAL router (routeCapability → batchdata > peopledata) and hands the provider to healProviderFailure once
+  ✓ 11 success records its VERIFICATION (the router now serves owner_contact from batchdata (healthy))
+  ✓ 11 incident ↔ evidence ↔ action (ledger key) ↔ attempt ↔ outcome on ONE Exception-Center row
+  ✓ POSITIVE CONTROL: no healthy alternate → NOT healed, the healer never called, the row says failed
+  ✓ POSITIVE CONTROL: the router would still serve the rate-limited provider first → verification FAILS, not healed
+  ✓ an undeclared capability is refused by the typed executor (never free text to a query)
+  ✓ 8 a refused CREDENTIAL found mid-remediation is a hard stop → a human at once (never 'healed')
+  ✓ 8 a credential signal is gated before any executor (POSITIVE CONTROL: the plain provider incident is not)
+  ✓ reroute routes cma_generate to its accountable manager (listing_concierge) through routeDarkCapability + publishManagerSignal
+  ✓ reroute is a HAND-OFF (row escalated until the owner closes it), verified by re-reading the bus
+  ✓ re-running the reroute publishes nothing new (deduped on payload.capability — idempotent)
+  ✓ POSITIVE CONTROL: a repair already in flight → held for the healer, NOTHING published
+  ✓ 2 sent-marker: sms the PROVIDER refused (error_message) → NEVER requeued
+  ✓ 2 sent-marker: email holding a provider message id → NEVER requeued
+  ✓ 2 sent-marker: ai_call with sent_at → NEVER requeued
+  ✓ 2 sent-marker: send_gift (a payment) even gate-refused → NEVER requeued
+  ✓ 2 sent-marker: sms with no gate refusal recorded → NEVER requeued
+  ✓ 2 sent-marker: a SIBLING execution already reached the provider → never requeued
+  ✓ POSITIVE CONTROL: a step an OS gate refused (provider never called, no sibling sent) IS requeueable
+  ✓ 2 requeue moved ONLY the provably-unsent step (e1 → step 1 again); email / sms-with-id / gift / sibling-sent / other tenant untouched (1 provably-unsent step(s) requeued through the enrollment's own pointer (dispatch re-gates)
+  ✓ requeue verified by re-reading the enrollment pointer
+  ✓ re-running requeue moves nothing (once per step: __requeues marker + current_step CAS — idempotent)
+  ✓ the requeue marker is on the enrollment (step_outputs.__requeues.step_2 = 1)
+  ✓ 2 only AMBIGUOUS sends left → hard stop external_duplicate → a human at once, nothing moved
+  ✓ 7 a payment (send_gift) step is never requeued → hard stop money
+  ✓ 3 re_sync calls syncTransactionDocumentsFromProvider (tenant A, its transaction, its contact) and verifies the provider-sync stamp
+  ✓ POSITIVE CONTROL: a sync that reports ok but never stamped → verification FAILS (not healed)
+  ✓ 9 another tenant's transaction in the evidence → hard stop tenant_boundary, the sync never called, nothing touched
+  ✓ 7 re_sync accounting is a human's call (money) — never run
+  ✓ 7 re_sync commission_ledger is a human's call (money) — never run
+  ✓ 9 re_sync social_analytics is a human's call (tenant_boundary) — never run
+  ✓ 2 re_sync crm_contact is a human's call (external_duplicate) — never run
+  ✓ an undeclared sync key is refused by the typed executor
+  ✓ every LIVE sync rail names a real canonical service file (1 live / 5 declared)
+  ✓ rebuild_cache rebuilds the derived twin snapshot (buildBrokerageTwin, this tenant) and verifies the persisted digest
+  ✓ POSITIVE CONTROL: a persisted snapshot whose digest disagrees → verification FAILS
+  ✓ 4 a CANONICAL table (contacts) in the rebuild set → refused as a hard stop; the rebuilder never runs, the table untouched
+  ✓ 4 every canonical live table (8) is refused by isDerivedCacheTable
+  ✓ POSITIVE CONTROL: every declared rebuild target is a LIVE derived table (brokerage_twin_snapshots); 12/825 live tables have the derived shape
+  ✓ 5 reconcile_counts recomputed document_checklist 9/0 → 3/2 from transaction_documents and verified it against a FRESH authoritative recount
+  ✓ POSITIVE CONTROL: a derived count left disagreeing with the authoritative recount → verification FAILS
+  ✓ 7 reconcile agent_ytd_stats (agent_commissions → agents) is a human's call (money)
+  ✓ 7 reconcile usage_meters (ai_tool_usage → meter_readings) is a human's call (money)
+  ✓ every declared count names a LIVE derived table and a different LIVE authoritative source
+  ✓ 7 a money incident is halted + routed to Finance (never escalate_human, so never troubleshot); POSITIVE CONTROL: a non-idempotent send failure is escalate_human (troubleshootable)
+  ✓ WIRING: a provider_failure (not only unknown) escalation reaches the requeue executor through the supervisor
+  ✓ 6 below the ceiling a failed remediation is retried next tick (no proposal, no bell yet)
+  ✓ 6 repeated failure escalates AT the ceiling (2, imported): 2 runs → 1 proposal + 1 human
+  ✓ after the escalation: skipped (already escalated) — no further run
+  ✓ 12 every failed remediation KEEPS its evidence + verification on its row
+  ✓ 12 the escalation proposal carries the failed attempt (outcome + verification + ledger key)
+
+H. wiring (stripped source)
+  ✓ runOsHealthSupervisor troubleshoots every escalate_human below its OWN retry bound (139A: not only unknowns)
+  ✓ the connector-health cron budgets the research step from the self-healing policy
+  ✓ research is metered through the research capability survivor (dispatchWebSearch)
+  ✓ the troubleshooter issues no rpc / raw SQL
+  ✓ exhausted playbooks write through the ONE healing-proposal writer
+  ✓ canonical service wired: failover → routeCapability + healProviderFailure
+  ✓ canonical service wired: reroute → routeDarkCapability + capability_dark on the bus
+  ✓ canonical service wired: requeue → the enrollment pointer, guarded on the failed step (CAS)
+  ✓ canonical service wired: re_sync → syncTransactionDocumentsFromProvider
+  ✓ canonical service wired: rebuild_cache → buildAndPersistBrokerageTwin (the one twin builder)
+  ✓ canonical service wired: reconcile_counts → recomputeDocumentChecklist
+  ✓ the self-healing engine issues NO delete (POSITIVE CONTROL: the finder sees a specimen delete)
+  ✓ the attempt ceiling is declared ONCE (lib/kernel/self-healing.ts) across 324 kernel/agentic-os files and never restated as a literal (POSITIVE CONTROL: both finders match their specimens)
+
+J. C25 — a provider configuration change: classified, under policy, versioned, TESTED, reversible, ledgered
+  ✓ a DECLARED config-level alternate is a safe self_healing_repair (the config is reviewed, tested code — the runtime only selects it)
+  ✓ POSITIVE CONTROL: an UNdeclared alternate is a production source edit (consequential)
+  ✓ credential / auth scheme → credentials; code-level → production_source_edit; a persisted vendor switch → tenant_authority (all consequential)
+  ✓ a runtime route-around is provider_failover (safe, never persisted)
+  ✓ VERSIONED + TESTED: applied, verified and kept; the version before (acme_v2) is on the record (applied_and_verified)
+  ✓ AUDITABLE: every step ledgered (provider.config_heal.classify:executed, provider.config_heal.apply:executed, provider.config_heal.verify:executed)
+  ✓ REVERSIBLE: a configuration that FAILED its test is taken back at once; egress is back on acme_v2 (applied_then_reverted, newest applied acme_v2)
+  ✓ …the reversal is ledgered and the row keeps WHY it was taken back (append-only evidence)
+  ✓ an UNTESTED change (no verification supplied) is never kept (fail closed)
+  ✓ UNDER POLICY: an unreadable ceiling, a policy without provider remediation, or confidence below the auto-fix floor → nothing applied
+  ✓ a CODE change is never applied: one change request carrying the change-control requirements (approval, versioned change, tests, deployment authorization)
+  ✓ a credential change is never applied by a healer (the account owner reconnects)
+  ✓ a reversal carries its reason, flips applied → reverted, and a second reversal matches nothing (COUNTED — never a false success)
+  ✓ the provider healer TAKES BACK an applied alternate whose retry failed (applied=true, reverted=true, decision=apply_declared)
+  ✓ POSITIVE CONTROL: a retry that PASSES keeps the configuration (nothing reverted) — and both runs applied (the arm was reached)
+  ✓ m928's CHECK equals HEALING_PROPOSAL_STATUSES (applied,pending,rejected,reverted) — the stamp is the lane's or APPLIED (the rule, not the waypoint)
+  ✓ once applied, the cache equals the code vocabulary (applied,pending,rejected,reverted)
+  ✓ every status written into connector_healing_proposals is in the vocabulary (applied, rejected, reverted)
+  ✓ POSITIVE CONTROL: a writer spelling a phantom status (superseded) is caught
+  ✓ a person's revert is gated by the providers write capability BEFORE the one reversal runs
+  ✓ the provider healer's retry is the change's TEST — a failure reverts through the one reversal
+
+RESULT: SELF_HEALING_PASS — 147 passed, 0 failed

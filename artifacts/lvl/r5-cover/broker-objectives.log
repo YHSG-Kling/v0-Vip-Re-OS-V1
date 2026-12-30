@@ -1,0 +1,85 @@
+
+> vip-smart-real-estate-os@0.0.0 test:broker-objectives
+> tsx scripts/broker-objectives-guard.ts
+
+A — the deterministic parser
+  ✓ A1 investigation: kind, metric, direction down, 30-day window
+  ✓ A2 'why seller conversion dropped last week' → seller_conversion over 7 days
+  ✓ A3 directive: the territory is the tenant's farm name, the cap is $3,000/month
+  ✓ A4 a territory's CITY matches its farm; '$3k a month' reads 3000
+  ✓ A5 delegation: listing GCI + 15% → gross_commission, target 15
+  ✓ A6 a place that is not one of the tenant's territories is REFUSED, naming the tenant's own
+  ✓ A7 two territories named → refused as ambiguous
+  ✓ A8 unrecognised text is refused with examples — never guessed
+  ✓ A9 the metric table puts the specific phrase above the general one (listing appointments before listings / leads)
+  ✓ A10 no place phrase → brokerage-wide (territory null), never a default market
+B — investigation → evidence report through 105A delegations
+  ✓ B1 the objective routes to an investigation
+  ✓ B2 observed: listing appointments 20 → 10 (−50%), premise confirmed
+  ✓ B3 causes are ranked by score, each with numbers, a delta and a READER
+  ✓ B4 the seller-lead fall (40 → 20) and the paid-lead fall (30 → 10) are named causes
+  ✓ B5 the observed measure is not listed as its own cause
+  ✓ B6 six delegations, one per participating manager, every one RETURNED
+  ✓ B7 each delegation: requested by the controller (cron_manager), on a capability the ASSIGNEE owns, linked to the mission, result carries its findings
+  ✓ B8 the mission is the controller's, a brokerage_objective, COMPLETED, with the evidence_report attached
+  ✓ B9 the headline is deterministic and names the move and the top causes
+  ✓ B10 blind spots are published beside the numbers (capacity is present-state)
+  ✓ B11 the listing-appointment rate is per seller CONTACT: 20/25 = 0.8 → 10/25 = 0.4 (tenant A's seller | both contacts; buyers and tenant B excluded)
+  ✓ B12 POSITIVE CONTROL: the seller-LEAD ratio over the same windows would read 20/40 = 0.5 → 10/20 = 0.5 — the finding is NOT it
+  ✓ B11 (control) appointments rose 10 → 12 → premise not_observed, said in the headline
+  ✓ B12 a refused delegation (capability CHECK unapplied) is REFUSED in the report and a named blind spot — the other three still RETURN
+  ✓ B13 ranking: relevance orders equal moves; a non-adverse or <10% move is not a cause; a low sample is halved
+C — directive with a constraint → a PROPOSAL, APPROVAL_REQUIRED, nothing executed
+  ✓ C1 routes to a directive
+  ✓ C2 the CAP is honoured: projected monthly cost ≤ $3,000 and the mission budget ≤ the cap
+  ✓ C3 the lift is aimed at the tenant's territory (territory_activation = the farm name)
+  ✓ C4 the proposed lift has the best projected margin of every lift that fits the cap
+  ✓ C5 a recommended strategy rides the proposal (activation is its own approval)
+  ✓ C6 the mission waits in APPROVAL_REQUIRED with the proposal as evidence
+  ✓ C7 NOTHING executes: no delegation, no strategy activation, no campaign / ad / send row, no action on the mission
+  ✓ C8 a HUMAN approval is what moves it (APPROVAL_REQUIRED → ACTIVE)
+  ✓ C9 (control) a $1/month cap fits no lift — null, never an over-cap proposal
+  ✓ C10 (control) a looser cap never proposes a worse margin
+D — objective delegation → parent + PROPOSED child missions per manager
+  ✓ D1 routes to a delegation
+  ✓ D2 parent PROPOSED, a brokerage_objective whose owner is the registry's answer for GCI (deal_coordinator via transaction_advance)
+  ✓ D3 the parent is judged on the ABSOLUTE target of its measure (GCI 90d ≥ current × 1.15), the twin decomposition rides as evidence
+  ✓ D4 one CHILD per manager, every one PROPOSED with parent_mission = the parent
+  ✓ D5 the owner's chain, in order: territory → marketing → ISA → capacity → recruiting → education → media → budget
+  ✓ D6 each child carries its sub-target and its budget share; shares sum to the plan's budget (≤ 1¢ rounding per child)
+  ✓ D7 children are owned by registry managers and the recruiting child is a recruiting mission
+  ✓ D8 the opportunity territories come from the tenant's twin (its farms), not from code
+  ✓ D9 nothing executes: no delegation requested, children wait PROPOSED for a human
+  ✓ D10 each child metric the controller judges resolves to its OWNER (slice measures registered)
+  ✓ D11 (control) a cap below the first step is reported as the shortfall, never exceeded
+H — BREADTH objective verbs (wave 137E): buyer clients, lead conversion, contacts — only where a twin measure exists
+  ✓ H1 each new verb routes to an OBJECTIVE DELEGATION on its agent_goals measure (buyer_clients / conversion_rate / new_contacts)
+  ✓ H2 every new goal measure is one the TWIN carries (OBJECTIVE_MEASURES non-null) — no verb was added without a twin measure
+  ✓ H3 (control) the specific phrase still wins: 'seller conversion' stays seller_conversion, 'seller leads' stays seller_leads, the seed examples route as before
+  ✓ H4 an investigation on the new verb reads a REAL finding (lead → contact conversion, the ai_isa check)
+  ✓ H5 buyer representation has NO scenario lever: no sweep, no spend, one Shopping Agent child, the shortfall says why (never a seller-acquisition budget for a buyer goal)
+  ✓ H6 a conversion goal is planned on the scenario's conversions (not listings) with the full manager chain
+E — no hard-coded location
+  ✓ E1 broker-objectives.ts carries no state, city, market or territory literal
+  ✓ E2 (positive control) the scanner catches a planted territory literal
+  ✓ E3 tenant A's territory is NOT a place for tenant B — refused, naming B's own
+  ✓ E4 the territory matcher reads only the candidates it is handed
+F — tenant isolation
+  ✓ F1 tenant B's rows never count toward A's evidence (A: 20 → 10; B alone would read 3 → 90)
+  ✓ F2 every mission / delegation / event row written is tenant A's
+  ✓ F3 tenant B cannot read A's mission (tenant-pinned read → null)
+  ✓ F4 tenant B's objective routes on B's territory and lands on B's mission
+  ✓ F5 tenant B naming A's territory is refused (no mission written)
+  ✓ F6 a refused territory read refuses the objective (fail closed), never routes as 'no territories'
+G — wiring, capabilities, CHECK, registry
+  ✓ G1 the session door exists, gates first (requireCallerTenant via gate) and on the admin roster, and calls the kernel
+  ✓ G2 the Missions card has the objective input and calls the door
+  ✓ G3 the three evidence capabilities are read-only catalogue keys owned by their manager
+  ✓ G4 every investigator's capability is one it owns
+  ✓ G5 the evidence capabilities are withheld from voice (manager-to-manager only)
+  ✓ G6 the LATEST defining migration's capability CHECK equals the catalogue (superset holds the three)
+  ✓ G7 the migration states whether it is applied (the lane stamp | APPLIED LIVE <date>)
+  ✓ G8 MAINTENANCE_DOMAINS.broker_objectives names this proof with an owner and co-owners
+  ✓ G9 registered as test:broker-objectives and a MEMBER of the guard chain
+
+RESULT: 71 passed, 0 failed
