@@ -611,6 +611,9 @@ function randomSlug(): string {
  * this door — named in docs/operations/WAVE156-RENDER-AND-QUEUE.md.
  */
 export async function generateImage(input: GenerateImageInput): Promise<GenerateImageResult> {
+  // OI-W160-13: a branded (marketing) image is not made without the logo it has to carry — held before any paid call.
+  // noLogo (the agent's text-brand choice) and mlsClean (MLS forbids branding) are the two stated exceptions.
+  if (input.brand && !input.brand.noLogo && !input.brand.mlsClean) if (!input.brand.logoUrl) return { success: false, errorCode: "unknown", error: "Not generated — add your logo under Settings, Branding; all marketing carries it." }
   const { runPaidEgress } = await import("@/lib/vendor-governance/paid-egress")
   const size = input.size ?? DEFAULT_SIZES[input.purpose]
   const quality = input.quality ?? "standard"

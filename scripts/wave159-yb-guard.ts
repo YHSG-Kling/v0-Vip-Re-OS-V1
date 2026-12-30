@@ -196,7 +196,7 @@ async function main() {
   const CC = await load("lib/kernel/compliance/consent-component.ts")
   const LABEL = String(CC.CONSENT_COUNSEL_REVIEW_LABEL ?? "")
   const BRAND = "#1d4ed8"
-  const brokerageRow = { id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", email: "hello@larkhaven.example", logo_url: null, primary_color: BRAND, slug: "larkhaven", widget_enabled: false, status: "active", deleted_at: null }
+  const brokerageRow = { id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", email: "hello@larkhaven.example", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: BRAND, slug: "larkhaven", widget_enabled: false, status: "active", deleted_at: null }
   const page = async (mod: any, args: any) => {
     const el = fn(mod, "default") ? await quiet(() => mod.default(args)) : null
     return el && !threw(el) ? render(el).replace(/<script\b[\s\S]*?<\/script>/g, "") : `NOT RENDERED ${mod?.__err ?? threw(el) ?? ""}`
@@ -215,6 +215,10 @@ async function main() {
     return page(P, { params: Promise.resolve({ agentSlug: "jordan-reyes" }) })
   }
   const ag = await agentPage("(850) 555-0188"), noPhone = await agentPage(null)
+  brokerageRow.logo_url = null as never
+  const bareAgent = await agentPage(null)
+  brokerageRow.logo_url = "https://cdn.example.test/logo.png" as never
+  check("OI-W160-13 control — the same agent page with no logo on file is held", /This page is on hold/.test(bareAgent) && !bareAgent.includes("9 Osprey Lane"))
   const header = (x: string) => x.slice(x.indexOf("<h1"), x.indexOf("</section>", x.indexOf("<h1")))
   const acts = anchors(header(ag))
   const buttons = (l: typeof acts) => l.filter((a) => isButton(a.tag)).map((a) => a.text)
@@ -268,7 +272,7 @@ async function main() {
   check("YB5 POSITIVE CONTROL: the page renders the form and the label", visible(lead).includes("Ask us about a home") && visible(lead).includes(LABEL), visible(lead).slice(0, 160))
   const bar = elementAt(lead, lead.search(/<header\b[^>]*data-form-brand/))
   check("YB5 NEGATIVE (red at base: one grey text line) — the brokerage's header: its mark, its color, its website",
-    visible(bar).includes("Larkhaven Realty") && /data-tenant-initials/.test(bar) && new RegExp(`border-top-color:${BRAND}`, "i").test(bar) && /href="\/site\/larkhaven"/.test(bar), bar.slice(0, 300))
+    visible(bar).includes("Larkhaven Realty") && /<img\b[^>]*src="https:\/\/cdn\.example\.test\/logo\.png"/.test(bar) /* FIXTURE MOVED (OI-W160-13): a served page always has a logo, so the mark is the logo image */ && new RegExp(`border-top-color:${BRAND}`, "i").test(bar) && /href="\/site\/larkhaven"/.test(bar), bar.slice(0, 300))
   const submit = /<button\b[^>]*type="submit"[^>]*>/.exec(lead)?.[0] ?? ""
   check("YB5 NEGATIVE (red at base: the platform's color) — the button wears the brokerage's color", new RegExp(`background-color:${BRAND}`, "i").test(submit), submit.slice(0, 200))
   const fx = blankComments(raw("scripts/preview/fixtures.ts"))

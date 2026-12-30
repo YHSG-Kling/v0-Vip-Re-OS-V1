@@ -274,6 +274,8 @@ async function sendHomeValueReportEmail(args: {
   const { resolveBrandLogo } = await import("@/lib/branding/resolve-brand-context")
   const logoUrl = (await resolveBrandLogo({ brokerageId: args.brokerageId, agentUserId: args.agentUserId })) ?? brokerage.logo_url ?? null
 
+  if (!logoUrl) return { sent: false, error: "Not sent — add your logo under Settings, Branding; all marketing carries it." }
+
   // Build the HTML + subject using the brand-compliant template
   const ctx = {
     report:    args.report,
