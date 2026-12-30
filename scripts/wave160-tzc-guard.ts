@@ -40,9 +40,12 @@ function from(table: string) {
   })
   return q
 }
+G.__LOB = { asked: [] as string[], verdict: null as Row | null }
 G.__TZC = { from, rpc: async () => ({ data: null, error: null }) }
 
 const STUBS: Record<string, string> = {
+  // Simulated Lob: the verdict is set by the case; no call leaves the process, nothing is billed.
+  "@/lib/external/lob-address-verify": "export const verifyAddressViaLob = async (a) => { globalThis.__LOB.asked.push(a.zip_code); return { data: globalThis.__LOB.verdict, cost: 0 } }",
   "server-only": "export {}",
   "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__TZC }",
   "@/lib/supabase/server": "export async function createClient(){ return globalThis.__TZC }",
@@ -189,14 +192,47 @@ async function main() {
   await check("an address written together with a verdict keeps it, Lob's or a provider's", () => ["lob_cass", "enrichment"].every((s) => gate.unverifyChangedMailing(person(), { mailing_zip: "40202", mailing_address_verified: true, mailing_address_source: s }).mailing_address_verified === true))
   await check("an unchanged address with a provider verdict: kept", () => gate.unverifyChangedMailing(person(), { mailing_zip: "42001", mailing_address_verified: true, mailing_address_source: "enrichment" }).mailing_address_verified === true)
   const { resolveMailingAddressForContact: resolveMailingAddress } = await load("lib/contacts/resolve-mailing-address.ts")
-  await check("a ZIP edited with no verdict: unverified, strictest window, mail blocked until a verdict arrives", async () => {
-    const { row } = await corrected(kernel, { mailing_zip: "40202" })
-    Object.assign(row, { city: "Louisville", state: "KY", zip_code: "40202" })
-    const basis = cc.checkQuietHours("+12705550100", new Date("2026-12-30T13:30:00Z"), cc.recipientLocationEvidence(row)).basis
-    const blocked = await resolveMailingAddress({ contactId: "c1", brokerageId: "b1" })
-    Object.assign(row, { mailing_address_verified: true })
-    const open = await resolveMailingAddress({ contactId: "c1", brokerageId: "b1" })
-    return (basis === "conservative" && blocked === null && open?.street === "1 River St") || { basis, blocked, open }
+  const RA = "lib/contacts/resolve-mailing-address.ts"
+  const resolver = await load(RA)
+  const oldLead = (): Row => ({ id: "l1", brokerage_id: "b1", contact_id: "c1", mailing_address: "1 River St", mailing_city: "Paducah", mailing_state: "KY", mailing_zip: "42001", mailing_address_verified: true })
+  const DELIVERABLE = { verified: true, deliverability: "deliverable", standardized: {} }
+  const mail = async (m: any, verdict: Row | null) => {
+    G.__LOB = { asked: [], verdict }
+    const a = await m.resolveMailingAddressForContact({ contactId: "c1", brokerageId: "b1" })
+    return { a, asked: G.__LOB.asked.join() }
+  }
+  const edited = async () => {
+    tables = { contacts: [{ ...person(), mailing_address_source: "lob_cass" }], leads: [oldLead()] }
+    await kernel.updateContactRecord({ contactId: "c1", brokerageId: "b1", updates: { mailing_address: "9 Main St", mailing_city: "Louisville", mailing_zip: "40202" } })
+    return tables.contacts[0]
+  }
+  await check("a ZIP edited with no verdict: unverified and in the strictest window", async () => {
+    const row = await edited()
+    return (row.mailing_address_verified === false && row.mailing_address_source === null && cc.checkQuietHours("+12705550100", new Date("2026-12-30T13:30:00Z"), cc.recipientLocationEvidence(row)).basis === "conservative") || row
+  })
+  const toB = async (m: any) => {
+    await edited()
+    const r = await mail(m, DELIVERABLE)
+    return (r.asked === "40202" && r.a?.zip === "40202" && r.a.street === "9 Main St" && r.a.source === "contact_direct" && tables.contacts[0].mailing_address_verified === true) || r
+  }
+  await check("edited from A to B with the lead's verified A on file: verifies B and mails B", () => toB(resolver))
+  await control("an unverified contact address falls through to the lead's", RA, "if (c.mailing_address?.trim()) {", "if (c.mailing_address?.trim() && c.mailing_address_verified === true) {", toB)
+  for (const [label, verdict] of [["unverifiable", { verified: false, deliverability: "undeliverable", standardized: {} }], ["no verdict available", null]] as const) {
+    await check(`B ${label}: held, never A`, async () => { await edited(); const r = await mail(resolver, verdict); return (r.a === null && r.asked === "40202") || r })
+  }
+  await check("a ruled or returned address is held without buying a second verdict", async () => {
+    const out: string[] = []
+    for (const source of ["lob_cass", "lob_returned_to_sender"]) {
+      tables = { contacts: [{ ...person(), mailing_address_verified: false, mailing_address_source: (await load("lib/providers/mailing-cass-gate.ts"))[source === "lob_cass" ? "CASS_SOURCE" : "RETURNED_MAIL_SOURCE"] }], leads: [oldLead()] }
+      const r = await mail(resolver, DELIVERABLE)
+      out.push(`${r.a}:${r.asked}`)
+    }
+    return out.join(" ") === "null: null:" || out
+  })
+  await check("a contact with no address takes the lead's verified A, labelled as the lead's", async () => {
+    tables = { contacts: [{ id: "c1", brokerage_id: "b1", mailing_address: null }], leads: [oldLead()] }
+    const r = await mail(resolver, null)
+    return (r.a?.zip === "42001" && r.a.source === "linked_lead" && r.a.leadId === "l1" && r.asked === "") || r
   })
   for (const [label, rel, call] of [["capture merge", "lib/contact-pipeline/contact-capture.ts", "update(unverifyChangedMailing(existing, {"], ["lead-to-contact link", "lib/contact-promotion/contact-creator.ts", "unverifyChangedMailing(c, patch)"], ["contact enrichment", "lib/lead-pipeline/enrichment-orchestrator.ts", "unverifyChangedMailing(entity, guardedContact.patch)"]]) {
     await check(`the ${label} writer goes through the same rule`, () => blankComments(readFileSync(join(ROOT, rel), "utf8")).includes(call))

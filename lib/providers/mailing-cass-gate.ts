@@ -32,7 +32,7 @@ const MAILING_FIELDS = ["mailing_address", "mailing_city", "mailing_state", "mai
 /**
  * PURE (wave 160 TZC): `mailing_address_verified` is evidence only for the address it was written with. A write that sets the
  * street, city, state or ZIP together with a verdict (Lob's or a provider's) keeps that verdict; one that CHANGES the address with
- * no verdict unverifies the row. The calling window reads this flag (recipientLocationEvidence), and a provider-verified address
+ * no verdict unverifies the row and clears the source (nothing has ruled on the new address). The calling window reads this flag (recipientLocationEvidence), and a provider-verified address
  * is still Lob-verified at its first mail send (needsCassCheck). `prior` null (unreadable) counts as changed.
  */
 export function unverifyChangedMailing<T extends object>(prior: object | null | undefined, patch: T): T {
@@ -41,7 +41,7 @@ export function unverifyChangedMailing<T extends object>(prior: object | null | 
   const norm = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase()
   const changed = MAILING_FIELDS.some((k) => next[k] !== undefined && (!was || norm(next[k]) !== norm(was[k])))
   if (!changed || typeof next.mailing_address_verified === "boolean") return patch
-  return { ...patch, mailing_address_verified: false, mailing_address_verified_at: null }
+  return { ...patch, mailing_address_verified: false, mailing_address_verified_at: null, mailing_address_source: next.mailing_address_source ?? null }
 }
 
 export interface MailingGateLead {
@@ -134,7 +134,7 @@ export type SenderAddressSource = "sender_approved_address" | "team_approved_add
 /** The mailing-address source stamped on a lead / contact whose piece came BACK (m985 outcome returned_to_sender):
  *  stronger than a CASS verdict — the carrier tried. Read by the CASS gate above as "not lob_cass" (so a corrected
  *  address is re-verified) and by needsCassCheck's callers through mailing_address_verified=false. */
-const RETURNED_MAIL_SOURCE = "lob_returned_to_sender" as const
+export const RETURNED_MAIL_SOURCE = "lob_returned_to_sender" as const
 
 export interface SenderAddress {
   /** The sender's legal / business identity printed as the return name (the brokerage of record, a team's dba, or
