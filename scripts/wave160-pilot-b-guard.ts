@@ -330,6 +330,8 @@ function outroDefects(els: OutroEl[], frame: { width: number; height: number }, 
   for (const x of els) if (x.left < l - e || x.right > r + e || x.top < t - e || x.bottom > b + e) out.push(`zone: ${x.el}`)
   if (els.length > (beat === "offer" ? 3 : 5)) out.push(`count: ${els.length}`)
   for (const [i, x] of els.entries()) for (const y of els.slice(i + 1)) if (x.left < y.right && x.right > y.left && x.top < y.bottom && x.bottom > y.top) out.push(`overlap: ${x.el} on ${y.el}`)
+  const code = els.find((x) => x.el === "qr"), action = els.find((x) => x.el === "cta")
+  if (beat === "offer" && code && action && (code.top >= action.bottom || code.left < action.right - e)) out.push("code not beside the action")
   if (beat === "offer") return out
   const size = (name: string) => Math.max(0, ...els.filter((x) => x.el === name).flatMap((x) => x.words.filter((w) => !w.qr).map((w) => w.size)))
   const contactText = Math.max(size("agent"), size("cta"))
@@ -378,6 +380,7 @@ function outroCheck(rows: Array<{ id: string; placement: string; width: number; 
   check("control: a fine-print brokerage name fails", fails(swap("brokerage", { words: word(20) }), /brokerage name/))
   check("control: grey on the dark ground fails contrast", fails(swap("compliance", { words: word(43, "rgb(80, 80, 90)") }), /contrast/))
   check("control: two elements on top of each other fail", fails(swap("cta", rows5(2)), /overlap/))
+  check("control: a code wrapped under the action fails", outroDefects([el("cta", 56, rows5(1)), el("qr", 20, rows5(3))], tall, "offer", null).some((x) => /beside/.test(x)))
   check("control: a sixth element fails", fails([...good, el("extra", 56)], /count/))
   check("control: a band without Equal Housing fails", fails(swap("compliance", { text: "Sample" }), /Equal Housing/))
   check("control: AI photos without the disclosure fail", fails(swap("compliance", { ai: false }), /AI photos/))
