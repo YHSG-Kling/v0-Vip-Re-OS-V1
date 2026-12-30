@@ -1,0 +1,18 @@
+
+> vip-smart-real-estate-os@0.0.0 test:conditional-tenant-predicate
+> tsx scripts/conditional-tenant-predicate-guard.ts
+
+── CONDITIONAL-TENANT-PREDICATE · controls ──
+  ✓ control · the compliance-ledger shape IS flagged
+  ✓ control · an IN-PLACE mutation under the same guard IS flagged (no reassignment)
+  ✓ control · an UNCONDITIONAL tenant predicate is NOT flagged
+  ✓ control · a query CREATED inside the guarded branch is NOT flagged (fail-closed)
+  ✓ control · a ternary whose false arm yields an EMPTY result is NOT flagged
+  ✓ control · the shape written ONLY IN A COMMENT is NOT flagged
+  ✓ control · the FIXED form — applyTenantScope(q, scope) — is NOT flagged
+
+── CONDITIONAL-TENANT-PREDICATE GUARD ──
+  5482 files scanned across app, lib, services, components, hooks, contexts, workflows, tools (scripts/ excluded — see blind spot 1)
+  59 conditional tenant predicate(s) in 35 site group(s) · baseline 59
+  classified: 34 platform-authorised · 25 anchored by a co-predicate · 0 UNRESOLVED
+ ✅ CONDITIONAL_TENANT_PREDICATE_PASS — the optional-tenant-predicate surface can only shrink

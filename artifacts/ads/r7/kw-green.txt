@@ -1,0 +1,20 @@
+wave160-kw-guard — tree: /tmp/claude-0/s/693151051605/scratchpad/lanes/ads
+  ✓ positive: the AI's clean keyword is kept, ranked in its tier, with a reason
+  ✓ fair-housing, portal, ZIP and unrecorded-feature keywords are dropped
+  ✓ every ad group holds 3 to 5 keywords, ranked 1 upward
+  ✓ address searches are exact, category searches are phrase
+  ✓ always-on negatives and never-bid names are on the plan
+  ✓ copy is inside Google's limits and steers nobody
+  ✓ N6: a street or lake name is not a feature claim
+  ✓ N5: a long licensed name keeps 'Presented by' inside 90 characters
+  ✓ the disclosure is pinned on the ad sent
+  ✓ AI unavailable: the rules core still writes the plan and says so
+  ✓ another agent cannot open or change it
+  ✓ a typed fair-housing search is refused with the reason
+  ✓ approving a version that is not on screen is refused
+  ✓ a seat that may not approve the ad is told who does; one draft waits, nothing approved
+  ✓ one press: plan approved, ad lines an approved creative, campaign approved
+  ✓ what launches is the approved plan
+  ✓ [7] a street name does not license lakefront, and a subdivision name cannot smuggle a religion
+
+wave160-kw: 17 passed, 0 failed
