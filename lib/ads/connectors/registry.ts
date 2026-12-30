@@ -106,5 +106,10 @@ export async function loadConnectorCredential(
     c = found.row
   }
   if (!c?.access_token) return null
-  return { accessToken: decryptSecret(c.access_token) as string, accountId: c.account_id ?? null, config: c.config ?? {}, brokerageId }
+  // the developer token is sealed at rest; a legacy plaintext row passes through decryptSecret unchanged
+  const config = { ...(c.config ?? {}) }
+  if (typeof config.developer_token === "string") {
+    try { config.developer_token = decryptSecret(config.developer_token) } catch (e) { console.error(`[ad-connectors] ${lookup} developer token could not be opened:`, (e as Error).message); return null }
+  }
+  return { accessToken: decryptSecret(c.access_token) as string, accountId: c.account_id ?? null, config, brokerageId }
 }
