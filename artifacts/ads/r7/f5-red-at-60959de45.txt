@@ -1,0 +1,75 @@
+wave160-f5-guard — tree: /tmp/claude-0/s/693151051605/scratchpad/base-r7 (BASE)
+
+[a/j] facebook
+  ✓ created paused with no person's approval → 'paused', never 'live', nothing switched on
+  ✓ positive: a person-approved launch is switched on and 'live' on the readback
+  ✓ a second sweep switches nothing on again
+  ✓ budget on the card differs from what was sent → held, not switched on
+  ✓ switched on but still in review → not 'live'
+  ✓ the platform reports it serving → 'live'
+[o] facebook pause
+  ✓ pause: paused at the platform and read back
+  ✓ adverse: the platform did not take the pause → not called paused
+
+[a/j] google
+  ✓ created paused with no person's approval → 'paused', never 'live', nothing switched on
+  ✓ positive: a person-approved launch is switched on and 'live' on the readback
+  ✓ a second sweep switches nothing on again
+  ✓ budget on the card differs from what was sent → held, not switched on
+  ✓ switched on but still in review → not 'live'
+  ✓ the platform reports it serving → 'live'
+[o] google pause
+  ✓ pause: paused at the platform and read back
+  ✓ adverse: the platform did not take the pause → not called paused
+
+[p/q] doors
+  ✓ no status write may set 'launching'
+  ✓ no status write may set 'live'
+  ✓ ag-seat cannot release spend
+  ✓ isa-ai cannot release spend
+
+[u] levels: the account's owner releases; brokerage pays unless a team or agent chose to
+  ✓ agent on a team, nothing chosen → pays house, released by u1
+  ✓ team chose to pay → pays teamacct, released by lead1
+  ✓ agent payer inside a brokerage → pays own, released by ag-seat
+  ✓ team tenant: agent's own account → pays own, released by ag-seat
+  ✓ solo tenant typed agent → pays own, released by ag-seat
+  ✓ request is addressed to the one payer
+  ✓ payer changed → closed and filed again, not stuck
+  ✓ solo tenant typed agent: the connect task has a recipient
+
+[x] after launch: watch and auto-pause; resume only on the releaser's press
+  ✓ positive control: a healthy ad is left running
+  ✓ over the approved daily spend → paused at the platform, payer told, one ledger row
+  ✓ duplicate tick: nothing paused or told twice
+  ✓ resume is proposed once, not switched on by itself
+  ✓ unreadable: 'could not check', never read as fine
+
+[b/c] Google sends keywords, locations and copy, or nothing; Meta carries the approved image, or nothing
+  ✓ google positive: complete
+  ✓ google no keywords
+  ✓ google no city or state
+  ✓ negatives are sent as negative criteria, ZIP and demographics never
+  ✓ meta positive: approved image
+  ✓ meta no image
+  ✓ meta image unreadable
+
+[y] agent may pay (RULE MOVED BY THE OWNER, OI-W160-12)
+  ✗ brokerage: offered to the agent only, and accepted — {"o":{},"b":{},"r":{"success":true}}
+  ✗ multi_location: offered to the agent only, and accepted — {"o":{},"b":{},"r":{"success":true}}
+  ✗ team: offered to the agent only, and accepted — {"o":{},"b":{},"r":{"success":true}}
+  ✗ solo_agent: offered to the agent only, and accepted — {"o":{},"b":{},"r":{"success":true}}
+  ✗ an automatic campaign is not offered, refuses the choice and charges the brokerage — {"o":{},"r":{"success":false,"error":"You can pay only for an ad you made yourself."},"a":{"level":"brokerage","waitsFor":"your broker","account":{"owner_type":"brokerage","owner_id":"brk1"},"payer":{"owner_type":"brokerage","owner_id":"brk1","credential_id":"house","plan_tier":"brokerage"},"mayRelease":true,"mayRequest":true}}
+  ✗ a payer mark that does not fit refuses; it is not re-labelled — {"level":"agent","waitsFor":"the agent","account":{"owner_type":"agent","owner_id":"ag-seat"},"payer":{"owner_type":"agent","owner_id":"ag-seat","credential_id":"own","plan_tier":"brokerage"},"mayRelease":false,"mayRequest":false,"reason":"this campaign is paid from another agent's own ad account — only that agent can release the spend. You can still pause it and review the ad."}
+  ✗ no connected account: the agent is asked to connect; no other card, no broker release — {"a":{"level":"brokerage","waitsFor":"your broker","account":null,"payer":null,"mayRelease":false,"mayRequest":true,"reason":"only your broker can release this spend"},"b":{"level":"brokerage","waitsFor":"your broker","account":null,"payer":null,"mayRelease":true,"mayRequest":true}}
+  ✓ agent-paid in a brokerage: the broker cannot release it; the agent launches it on the agent's account
+/tmp/claude-0/s/693151051605/scratchpad/base-r7/scripts/wave160-f5-guard.ts:366
+    const reach: any = await quiet(() => C3.adCampaignReach(w, "brk1", "u1"))
+                                            ^
+
+TypeError: C3.adCampaignReach is not a function
+    at <anonymous> (/tmp/claude-0/s/693151051605/scratchpad/base-r7/scripts/wave160-f5-guard.ts:366:45)
+    at quiet (/tmp/claude-0/s/693151051605/scratchpad/base-r7/scripts/wave160-f5-guard.ts:86:22)
+    at main (/tmp/claude-0/s/693151051605/scratchpad/base-r7/scripts/wave160-f5-guard.ts:366:30)
+
+Node.js v22.24.0
