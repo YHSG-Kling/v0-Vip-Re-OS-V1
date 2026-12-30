@@ -137,6 +137,7 @@ interface ListingFacts {
   photoFocus?:   Record<string, { x: number; y: number }>
   photoLabels?:  Record<string, string>
   photoDetails?: Record<string, string>
+  mlsNumber?:    string | null
   /** The demo tenant (brokerages.is_demo): its render is labelled on every frame and can never be published. */
   demo?:         boolean
   /** USD-formatted sold price (listings.sold_price) — "" when not sold/known.
@@ -491,7 +492,7 @@ async function framedPhotos(listingPhotos: unknown, media: Array<{ file_url: str
 
 async function loadListingFacts(svc: ReturnType<typeof createServiceClient>, listingId: string, demo = false): Promise<ListingFacts> {
   const { data: l } = await svc.from("listings")
-    .select("id, brokerage_id, address, city, state, list_price, bedrooms, bathrooms, sqft, property_type, sold_price, sold_date, created_at, photos")
+    .select("id, brokerage_id, address, city, state, list_price, bedrooms, bathrooms, sqft, property_type, sold_price, sold_date, created_at, photos, mls_number")
     .eq("id", listingId)
     .maybeSingle()
   if (!l) throw new Error("listing not found")
@@ -516,6 +517,7 @@ async function loadListingFacts(svc: ReturnType<typeof createServiceClient>, lis
     property_type: lr.property_type ?? "",
     ...await framedPhotos(lr.photos, (media ?? []) as Array<{ file_url: string; photo_source?: string | null }>, demo),
     demo,
+    mlsNumber:     (l as { mls_number?: string | null }).mls_number ?? null,
     soldPrice:     usd(lr.sold_price),
     daysOnMarket:  daysOnMarketAtSale(lr.created_at, lr.sold_date),
     // The render path has no open-house schedule source (eventContext is not
@@ -552,6 +554,7 @@ async function loadBrandContext(svc: ReturnType<typeof createServiceClient>, bro
     showEhoMark:  reelBrand.showEhoMark,
     fontFamily:   reelBrand.fontFamily,
     brokerageName: reelBrand.brokerageName,
+    licenseLine:  reelBrand.licenseLine ?? undefined,
   }
 }
 
@@ -877,6 +880,7 @@ async function renderRemotionReel(args: {
   // is staged so selectComposition's calculateMetadata sizes the composition
   // to it — listing_promo 12/20/45 s of body — instead of the registered cap.
   if (args.facts.demo) (inputProps as Record<string, unknown>).photoSource = "ai_generated_demo"
+  if (args.facts.mlsNumber) (inputProps as Record<string, unknown>).mlsNumber = args.facts.mlsNumber
   Object.assign(inputProps as Record<string, unknown>, spokenSecondsProps({
     measuredSeconds: args.voiceoverDurationSeconds, narration: args.script, compositionId,
   }))
