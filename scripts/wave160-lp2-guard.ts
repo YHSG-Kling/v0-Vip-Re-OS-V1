@@ -623,7 +623,7 @@ async function main() {
   // RULE MOVED (r8): five drafts are now rebuilt, so "did not remake 01-11" would be false. The rule: the packet names which were
   // not rebuilt, those are absent from the folder, the rebuilt ones exist and every file says it is a draft.
   const DIR = "docs/legal/drafts/v2026-12-29", rebuilt = ["02", "03", "05", "07", "09"], notRebuilt = ["01", "04", "06", "08", "10", "11"]
-  const inDir = readdirSync(join(ROOT, DIR)).filter((f) => f.endsWith(".md"))
+  const inDir = (existsSync(join(ROOT, DIR)) ? readdirSync(join(ROOT, DIR)) : []).filter((f) => f.endsWith(".md"))
   check("8a the packet says it is a partial rebuild and which drafts were not remade; the folder matches; every file is DRAFT", /DRAFT — NOT IN FORCE/.test(packet) && /DRAFT — not approved by counsel/.test(proc) && /Drafts 01, 04, 06, 08, 10 and 11 were NOT rebuilt/.test(packet) && rebuilt.every((n) => inDir.some((f) => f.startsWith(`${n}-`))) && !inDir.some((f) => notRebuilt.some((n) => f.startsWith(`${n}-`))) && inDir.every((f) => /DRAFT — NOT IN FORCE/.test(raw(`${DIR}/${f}`)) && packet.includes(f)), inDir)
   check("8d the renewal-law, annual-reminder, records and biometric questions are asked", [/17\. \*\*Reach of the automatic-renewal law/, /18\. \*\*Annual reminder/, /19\. \*\*Records kept at the platform/, /20\. \*\*Voice and face models/].every((q) => q.test(packet)))
   check("8g m1408 is recorded as applied, with its date", /Holds today: m1408 is applied \(ledger `20261216041812`, 2026-12-16\)/.test(row(packet, "MP-4")))
