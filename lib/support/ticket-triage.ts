@@ -415,11 +415,8 @@ export async function triageSupportTicket(svc: Svc, input: TriageInput, deps: Tr
       if (deletion) {
         out.answerWithheldReason = "account deletion request: only the fixed wording is sent"
         if (input.submitterUserId) {
-          const { error } = await svc.from("notifications").insert({
-            user_id: input.submitterUserId, brokerage_id: input.brokerageId, type: DELETION_NOTIFICATION, title: "Your account deletion request",
-            body: DELETION_ACKNOWLEDGEMENT, entity_type: "support_ticket", entity_id: input.ticketId, priority: "medium", is_read: false,
-          })
-          if (error) out.error = `the acknowledgement was not delivered: ${error.message}`
+          const told = await notifyTicketRequester(svc, { brokerageId: input.brokerageId, userId: input.submitterUserId, ticketId: input.ticketId, type: DELETION_NOTIFICATION, title: "Your account deletion request", body: DELETION_ACKNOWLEDGEMENT })
+          if (!told.ok) out.error = `the acknowledgement was not delivered: ${told.error}`
         }
       }
       else if (!answer) out.answerWithheldReason = verdict ? "the model found nothing in the help base that answers it" : "no model verdict"
@@ -624,6 +621,39 @@ export async function notifyTicketAnsweringSide(svc: Svc, p: { lane: TicketLane;
     }
   } catch (e) { console.error("[ticket-triage] answering-side alert failed:", e instanceof Error ? e.message : String(e)) }
   return 0
+}
+
+/**
+ * TELL THE PERSON WHO ASKED, by bell AND by email (wave 160 LP2 r8) — the requester-side half of the one notifier above. The
+ * address is the users row's, pinned to the tenant; the email rides the platform sender through dispatchEmail as an account
+ * notice (billing_lifecycle, so it reaches a lapsed tenant), once per (ticket, person, wording) on the action ledger. Either half
+ * failing is said: the caller must not report success.
+ */
+export async function notifyTicketRequester(svc: Svc, p: { brokerageId: string; userId: string; ticketId: string; type: string; title: string; body: string }): Promise<{ ok: boolean; error: string | null }> {
+  const problems: string[] = []
+  const { data: prior, error: priorErr } = await svc.from("notifications").select("id").eq("brokerage_id", p.brokerageId).eq("user_id", p.userId).eq("type", p.type).eq("entity_id", p.ticketId).eq("body", p.body).limit(1)
+  if (priorErr || !((prior ?? []) as unknown[]).length) {
+    const { error } = await svc.from("notifications").insert({ user_id: p.userId, brokerage_id: p.brokerageId, type: p.type, title: p.title, body: p.body, entity_type: "support_ticket", entity_id: p.ticketId, priority: "high", is_read: false })
+    if (error) problems.push(`in-app notice: ${error.message}`)
+  }
+  try {
+    const { data: who, error: whoErr } = await svc.from("users").select("email").eq("id", p.userId).eq("brokerage_id", p.brokerageId).maybeSingle()
+    const to = (who as { email?: string | null } | null)?.email
+    if (whoErr || !to) problems.push(`email: ${whoErr?.message ?? "no email address on the account"}`)
+    else {
+      const { createHash } = await import("node:crypto")
+      const { resolveOutboundSender } = await import("@/lib/providers/outbound-sender")
+      const { dispatchEmail } = await import("@/lib/providers/dispatch")
+      const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      const sent = await dispatchEmail({
+        brokerageId: p.brokerageId, from: (await resolveOutboundSender(svc, null))?.email, to, subject: p.title, html: `<p>${esc(p.body)}</p>`, text: p.body,
+        systemSource: "billing_lifecycle", channelPurpose: "transactional",
+        ledger: { subject: { type: "support_ticket", id: p.ticketId }, reasonCode: "COMPLIANCE_NOTICE", reasonDetail: p.title, cycle: `${p.type}:${p.userId}:${createHash("sha256").update(p.body).digest("hex").slice(0, 12)}` },
+      })
+      if (!sent.success) problems.push(`email: ${sent.error ?? "not accepted"}`)
+    }
+  } catch (e) { problems.push(`email: ${e instanceof Error ? e.message : String(e)}`) }
+  return { ok: problems.length === 0, error: problems.join("; ") || null }
 }
 
 // ── 10. INTAKE FROM EVERY CHANNEL — an inbound email / SMS becomes a ticket (wave 147, lane 147H; ruling 15) ─────

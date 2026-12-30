@@ -45,6 +45,7 @@ const REPLACE: Record<string, string> = {
   "lib/kernel/notification-engine.ts": "export async function processKernelEvent(){ return { ok: true } }",
   "lib/kernel/action-ledger.ts": `import * as real from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/kernel/action-ledger.ts")).href)}; export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/kernel/action-ledger.ts")).href)}; export async function withActionLedger(m, fn, o, c){ if (globalThis.__LP2.realLedger) return real.withActionLedger(m, fn, o, c); const L = globalThis.__LP2.ledger; if (!L) return await fn(); const key = m.idempotencyKey ?? m.action + ':' + m.subject.id + ':' + m.cycle; if (L.some((x) => x.key === key && x.status === 'executed')) return o.replay({ kind: 'replayed' }); const r = await fn(); L.push({ key, action: m.action, status: o?.settle?.(r)?.status ?? 'executed' }); return r }; export async function ledgerSessionAction(m, fn){ return globalThis.__LP2.ledger ? withActionLedger({ ...m, idempotencyKey: m.idempotencyKey ?? m.action + ':' + m.subject.id + ':' + globalThis.__LP2.ledger.length }, fn, { replay: () => ({ success: true }), settle: (r) => ({ status: r && r.ok === false ? 'failed' : 'executed' }) }) : await fn() }; export function resultFamily(r){ return r }`,
   "lib/errors/collect-error.ts": "export async function collectError(){ return null }",
+  "lib/providers/dispatch.ts": "export async function dispatchEmail(p){ (globalThis.__LP2.mail ||= []).push(p); return globalThis.__LP2.mailRefuses ? { success: false, providerKey: 'x', error: 'provider refused' } : { success: true, providerKey: 'x' } }",
   "lib/identity/get-agent-context.ts": "export async function getAgentContext(){ return globalThis.__LP2.ctx }",
   "lib/stripe.ts": "export const stripe = { subscriptions: { update: async (id, p) => { (globalThis.__LP2.stripeUpdates ||= []).push([id, p]); return { cancel_at: globalThis.__LP2.periodEnd } } } }; export async function getPlatformStripe(){ return stripe }",
   "lib/kernel/emit.ts": "export async function emitKernelEvent(e){ const L = globalThis.__LP2.mem?.tables?.lifecycle_events; if (!L || !e?.auditOnly) return {}; L.push({ id: 'ev' + L.length, event_type: e.event, entity_type: e.entityType, entity_id: e.entityId, metadata: e.metadata, created_at: new Date().toISOString() }); return { inserted: true, lifecycleEventId: 'ev' } }",
@@ -196,6 +197,35 @@ async function main() {
   check("1y another tenant's seat cannot cancel it", G.__LP2.stripeUpdates.length === 0 && cm.tables.subscriptions[0].cancel_at === null)
   G.__LP2.ledger = null
 
+  // ── r8, the recovered checklist ──
+  section("1c — the recovered checklist: Stripe's own amounts, the brokerage's zone, who may cancel, Stripe calls")
+  for (const [label, over] of [["$199.20 with a 20% coupon", { amount_due: 19920, total_discount_amounts: [{ amount: 4980 }] }], ["$344.00 for 5 seats", { amount_due: 34400 }], ["$268.92 with tax", { amount_due: 26892, automatic_tax: { enabled: true, status: "complete" } }]] as const) {
+    world(); await confirm(fakeStripe(stripeSub(), preview(over)))
+    check(`1g the email states Stripe's own ${label}, that it renews automatically and how to cancel`, !!sent[0]?.text?.includes(label.split(" ")[0] + " USD") && /renews automatically/.test(sent[0].text) && sent[0].text.includes("/settings/billing"), sent[0]?.text ?? alerts[0])
+  }
+  world(); const quarterly = stripeSub(); quarterly.items.data[0].price.recurring = { interval: "month", interval_count: 3 }
+  await confirm(fakeStripe(quarterly, preview()))
+  check("1h a three-month term reads 'every 3 months'", !!sent[0]?.text?.includes("Billing frequency: every 3 months"), sent[0]?.text ?? alerts[0])
+  world(); await confirm(fakeStripe(stripeSub(), preview({ automatic_tax: { enabled: true, status: "requires_location_inputs" } })))
+  check("1i HELD while tax is unfinished: no email, an operator alert", sent.length === 0 && alerts.length === 1 && /tax/.test(alerts[0].body), alerts)
+  world({ users: [] }); await confirm(fakeStripe(stripeSub(), preview()))
+  check("1j HELD with no recipient: no email, an operator alert", sent.length === 0 && alerts.length === 1, { sent: sent.length, alerts })
+  const zm: any = world({ global_settings: [{ brokerage_id: B1, timezone: "Pacific/Honolulu" }] }); await confirm(fakeStripe(stripeSub(), preview()))
+  const inZone = new Date(END * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "Pacific/Honolulu" })
+  check("1k the date and the cancel-by time are in the brokerage's zone", !!zm && !!sent[0]?.text?.includes(inZone) && /[AP]M HST/.test(sent[0].text), sent[0]?.text)
+  world({ brokerages: [{ id: B1, plan_tier: "team", billing_metadata: { provisioning: { owner_user_id: U_AGENT } } }], users: [{ id: U_AGENT, brokerage_id: B1, user_type: "team_lead" }, { id: U_SEAT, brokerage_id: B1, user_type: "agent" }] })
+  const tl = await load("lib/auth/agent-work-oversight.ts")
+  const tlCan = async (id: string, userType: string) => !!((await quiet(() => tl.assertSubscriptionCancelReach?.(G.__LP2.svc(), { userId: id, brokerageId: B1, userType }))) as any)?.ok
+  check("1l a team-lead owner of record may cancel online; an agent on the team may not", await tlCan(U_AGENT, "team_lead") && !(await tlCan(U_SEAT, "agent")))
+  const old = { id: S1, brokerage_id: B1, stripe_subscription_id: "sub_lp2", created_at: new Date(Date.now() - 90 * 86_400_000).toISOString() }
+  world(); let calls = 0
+  const counted: any = fakeStripe(stripeSub(), preview()); const realGet = counted.subscriptions.retrieve.bind(counted.subscriptions)
+  counted.subscriptions.retrieve = async (...a: any[]) => { calls++; return realGet(...a) }
+  await confirm(counted, old)
+  const quietOld = calls
+  await confirm(counted)
+  check("1m the daily retry calls no Stripe for a subscription past the window (CONTROL: a new one is read)", quietOld === 0 && calls > 0, { quietOld, calls })
+
   section("2 — the renewal and trial reminders state the charge")
   world(); r = await remind(fakeStripe(stripeSub(), preview()))
   check("2a the renewal reminder states $249.00 USD and the cancel link", !!sent[0]?.text?.includes("$249.00 USD") && sent[0].text.includes("/settings/billing"), sent[0]?.text ?? r)
@@ -209,6 +239,8 @@ async function main() {
   const off = cc.serializeSiteChoices?.({ ackVersion: cc.siteAcknowledgmentVersion(), analytics: true, marketing: true, functional: false, gpcSeen: false, chosenAtMs: NOW })
   check("3a turning Functional off is stored and read back", cc.siteTrackingChoices?.({ cookieValue: off, gpc: false })?.functional === false, off)
   check("3b CONTRAST a choice stored before the switch reads as on; an opt-in region with no choice reads off", cc.siteTrackingChoices?.({ cookieValue: encodeURIComponent(`v1|${cc.siteAcknowledgmentVersion()}|a1|m1|g0|1800000000`), gpc: false })?.functional === true && cc.siteTrackingChoices?.({ cookieValue: null, gpc: false, optInRegion: true })?.functional === false)
+  const necessaryOnly = cc.siteTrackingChoices?.({ cookieValue: encodeURIComponent(`v1|${cc.siteAcknowledgmentVersion()}|a0|m0|g0|1800000000`), gpc: false })
+  check("3h a necessary-only choice stored before the switch carries forward as OFF", necessaryOnly?.functional === false && necessaryOnly?.basis === "chosen", necessaryOnly)
   check("3c the banner shows a Functional switch", (cc.SITE_NOTICE_CATEGORIES ?? []).some((c: any) => c.wording === "cookie_category_functional" && c.switchId === "functional"))
   const ref = await load("app/api/ref/route.ts")
   const { NextRequest } = await import("next/server")
@@ -238,6 +270,9 @@ async function main() {
   check("4b CONTROL without the write the receipt names nobody", !mutated.__noMutation && !mutated.__loadError && lost.rows.length === 1 && !lost.rows[0].actor_user_id, { e: mutated.__loadError, rows: lost.rows })
   const before = await accept("seat@example.test", true, tosMod, { missingColumns: { platform_tos_acceptances: ["actor_user_id"] } })
   check("4c before packet m1604 the receipt is still written, without the column", before.res?.ok && before.rows.length === 1 && !("actor_user_id" in before.rows[0]) && !!before.rows[0].content_sha256, before)
+  const m1604 = raw("supabase/migrations/m1604-an-acceptance-receipt-names-the-signed-in-person.sql").split("\n").filter((l) => !l.startsWith("--")).join("\n")
+  const onlyAdds = (sql: string) => /ADD COLUMN actor_user_id uuid REFERENCES public\.users\(id\);/.test(sql) && !/TRIGGER|UPDATE|DELETE|DROP|DEFAULT|NOT NULL;|INSERT/i.test(sql.replace("WHERE actor_user_id IS NOT NULL", ""))
+  check("4d m1604 only adds an empty column (and its index): no trigger, no backfill (CONTROL: a backfill is caught)", onlyAdds(m1604) && !onlyAdds(m1604 + "\nUPDATE public.platform_tos_acceptances SET actor_user_id = NULL"), m1604)
   section("5 — visit linking never crosses brokerages")
   const RES = "lib/lead-intelligence/visitor-identity-resolver.ts"
   const resolver = await load(RES)
@@ -308,6 +343,7 @@ async function main() {
   check("6t acceptance receipts and invoices are kept", /\| Acceptance receipts \| KEEP/.test(keep) && /\| Invoices, subscription history, payment records \|/.test(keep))
   check("6u who runs it, how it is evidenced, and that no job exists", /## 2\. Who runs it/.test(proc) && /## 5\. How it is evidenced/.test(proc) && /No deletion job\s+exists/.test(proc))
   check("6v CONTROL a copy without the receipts row is caught", !/\| Acceptance receipts \| KEEP/.test(keep.replace(/\| Acceptance receipts[^\n]*/, "")))
+  check("6v-2 the procedure keeps contacts (their consent rows cascade) and leaves the day count to the owner", /Never delete a `contacts` row/.test(proc) && /owner's decision and is not made/.test(proc) && /REFERENCES public\.contacts\(id\) ON DELETE CASCADE/.test(raw("supabase/migrations/063-rpcs-and-rls-fixes.sql")))
   check("6w inactivity is labelled an exception with its likely source; provider deletes run before rows; no automatic retry; keep no clock", /EXCEPTION to "deletion runs only when the account holder asks"/.test(proc) && /740 ILCS\s+14\/15\(a\) \(not re-read; counsel to\s+confirm\)/.test(proc) && proc.indexOf("Voice and avatar FIRST") > 0 && proc.indexOf("Voice and avatar FIRST") < proc.indexOf("Only then remove") && /no automatic retry/.test(proc) && /Keep no clock/.test(proc))
   check("6x the export note says counsel has not reviewed", /Counsel to confirm; not reviewed/.test(raw("lib/platform/tenant-export.ts")))
   check("6n the card is on My Profile", /<AccountDeletionCard /.test(code("app/dashboard/profile/page.tsx")) && /requestAccountDeletion\(\{ scope, confirmEmail/.test(code("app/dashboard/profile/account-deletion-card.tsx")))
@@ -353,7 +389,11 @@ async function main() {
   dm = dWorld({ category: "general" }); await tick(dm, "2026-01-02T15:00:00Z")
   check("9i CONTRAST an ordinary high ticket keeps the 4-hour clock", bells(dm).includes("support_sla_breach_first_response"), bells(dm))
   check("9j the request door files the deletion category and only platform staff close it", /category: DELETION_CATEGORY/.test(code("app/actions/support.ts")) && /category === "account_deletion"\) return \{ ok: false/.test(code("app/actions/support.ts")) && /account\.deletion\.closed/.test(code("app/actions/superadmin/support-console.ts")) && /account_deletion_outcome/.test(code("app/actions/superadmin/support-console.ts")))
-  check("9k neither loop deletes and neither calls a model (AI off changes nothing)", !/\.delete\(|@\/lib\/ai\/|generateText/.test(code(SLA)) && !/@\/lib\/ai\/|generateText/.test(code(OPS)))
+  // 9k (r8): DRIVEN. The loop must ACT (so the check separates this change from the code before it), with no model call and no delete.
+  const am9 = dWorld(); let deletes = 0
+  const watch = new Proxy(am9 as any, { get(t: any, k) { if (k !== "from") return t[k]; return (table: string) => { const q = t.from(table); return new Proxy(q, { get(o: any, m) { if (m === "delete") deletes++; return typeof o[m] === "function" ? o[m].bind(o) : o[m] } }) } } })
+  await tick(watch, "2026-01-05T11:00:00Z")
+  check("9k the deletion reminder is raised with no delete, and its source calls no model", J9(bells(am9)) === J9(["support_deletion_first_response_due_soon"]) && deletes === 0 && !/\.delete\(|@\/lib\/ai\/|generateText/.test(code(SLA)) && !/@\/lib\/ai\/|generateText/.test(code(OPS)), { b: bells(am9), deletes })
 
   // ── the annual renewal ──
   const DAY = 86_400_000, T0 = Date.now()
@@ -544,6 +584,38 @@ async function main() {
   const vc = "lib/did/voice-consent.ts"
   const vcm = await load(vc)
   check("7o the provider-account voice and face tasks are platform staff's, with tenant words that do not send the tenant to the platform's account", (code(vc).match(/platformOnly\(`/g) ?? []).length >= 4 && /platformProviderTask\(svc, a\.brokerageId, staff, title, detail\)/.test(code(vc)) && !vcm.__loadError && !/platformOnly\(`[^`]*(provider account by hand|platform's [A-Za-z-]+ account)[^`]*`, /.test(code(vc)))
+
+  // ── r8 H: telling the requester, and a provider deletion that leaves a record ──
+  section("7b — the requester is told by email and bell; a provider deletion is a task and a ledger entry (driven)")
+  const CON = "app/actions/superadmin/support-console.ts"
+  const consoleMod = await load(CON)
+  const U_STAFFH = "a0000007-0000-4000-8000-000000000160", T_H = "d0000007-0000-4000-8000-000000000160"
+  const hw = () => { const m: any = world({ users: [{ id: U_STAFFH, brokerage_id: B2, user_type: "admin", platform_role: "support", email: "staff@example.test" }, { id: U_SEAT, brokerage_id: B1, user_type: "broker_owner", email: "seat@example.test" }],
+    support_tickets: [{ id: T_H, brokerage_id: B1, submitted_by_user_id: U_SEAT, lane: "tenant_to_platform", subject: "Account deletion request: your own account", category: "account_deletion", priority: "high", status: "open" }], superadmin_audit_log: [] })
+    G.__LP2.seat = { id: U_STAFFH, email: "staff@example.test" }; G.__LP2.ctx = { isAuthenticated: true, userId: U_STAFFH, brokerageId: B2, userType: "admin", platformRole: "support" }; G.__LP2.mail = []; G.__LP2.mailRefuses = false; G.__LP2.ledger = null; return m }
+  const close = async (mod: any) => await quiet(() => mod.setTicketStatusAction?.({ ticketId: T_H, status: "resolved", reason: "Deleted on request; transaction files kept." })) as any
+  let hm: any = hw(); const r8h1 = await close(consoleMod)
+  const bell = () => hm.tables.notifications.filter((n: any) => n.user_id === U_SEAT && n.type === "account_deletion_outcome")
+  check("7p closing a deletion request tells the person who asked by bell AND email", r8h1?.ok === true && bell().length === 1 && G.__LP2.mail.length === 1 && G.__LP2.mail[0].to === "seat@example.test" && /transaction files kept/.test(G.__LP2.mail[0].text), { r8h1, mail: G.__LP2.mail, b: bell() })
+  hm = hw(); G.__LP2.mailRefuses = true; const r8h2 = await close(consoleMod)
+  check("7q the email refused: the staff action does not return ok and says the person was NOT told", r8h2?.ok === false && /NOT told/.test(r8h2.error ?? "") && /provider refused/.test(r8h2.error ?? ""), r8h2)
+  hm = hw(); const r8h3: any = await (async () => { const real = hm.from.bind(hm); hm.from = (t: string) => (t === "notifications" ? { select: () => real(t).select("id"), insert: async () => ({ data: null, error: { message: "refused" } }) } : real(t)); return close(consoleMod) })()
+  check("7r the bell refused: not ok either", r8h3?.ok === false && /NOT told/.test(r8h3.error ?? ""), r8h3)
+  const deaf = await mutant(CON, "if (telling) {", "if (false) {")
+  hm = hw(); G.__LP2.mailRefuses = true; const r8h4 = await close(deaf)
+  check("7s CONTROL without the check the action claims success", !deaf.__noMutation && !deaf.__loadError && r8h4?.ok === true, { e: deaf.__loadError, r8h4 })
+  G.__LP2.mailRefuses = false; G.__LP2.mail = []
+  const am: any = dw(); as(U_AGENT, "agent", "agent@example.test"); am.tables.users[1].email = "agent@example.test"; await req("seat", "agent@example.test")
+  check("7t the deletion request is acknowledged by email too, in the fixed wording", G.__LP2.mail.length === 1 && G.__LP2.mail[0].to === "agent@example.test" && /What goes:/.test(G.__LP2.mail[0].text), G.__LP2.mail)
+  const F1 = "face-1"
+  const vw = () => world({ users: [{ id: U_STAFFH, brokerage_id: B2, user_type: "admin", platform_role: "support" }, { id: U_SEAT, brokerage_id: B1, user_type: "broker_owner" }], agents: [{ id: "a1000000-0000-4000-8000-000000000160", brokerage_id: B1, user_id: U_SEAT, is_active: true }], tasks: [],
+    agent_voice_consents: [{ id: "c1", brokerage_id: B1, agent_id: "a1000000-0000-4000-8000-000000000160", elevenlabs_voice_id: null, likeness_ids: [F1], revoked_at: null, twin_grant: null }] })
+  const withdraw = async (mod: any) => { const m: any = vw(); G.__LP2.ledger = null; G.__LP2.realLedger = true; const r: any = await quiet(() => mod.revokeTwinLikenessEverywhere?.(m, { brokerageId: B1, likenessId: F1, revokedByUserId: U_SEAT })); G.__LP2.realLedger = false; return { r, tasks: m.tables.tasks as any[], led: m.tables.agent_action_ledger.filter((l: any) => l.action === "voice.provider_deletion.task"), bells: m.tables.notifications.filter((n: any) => n.user_id === U_STAFFH) } }
+  const r8w1 = await withdraw(vcm)
+  check("7u a withdrawn face: platform staff are told AND a task row and a ledger entry are written", r8w1.r?.ok && r8w1.bells.length === 1 && r8w1.tasks.length === 1 && /face-1/.test(r8w1.tasks[0].title) && r8w1.led.length === 1 && r8w1.led[0].status === "executed" && r8w1.r.humanTaskIds.length === 1, { r: r8w1.r, t: r8w1.tasks, l: r8w1.led, b: r8w1.bells.length })
+  const bellOnly = await mutant(vc, "return { told: told > 0, ...(await writeLikenessTask(svc, brokerageId, tenantTitle, tenantDetail)) }", "return { told: told > 0, id: null, error: null }")
+  const r8w2 = await withdraw(bellOnly)
+  check("7v CONTROL a bell-only deletion leaves no task", !bellOnly.__noMutation && !bellOnly.__loadError && r8w2.tasks.length === 0, bellOnly.__loadError)
 
   section("8 — counsel packet (every file stays DRAFT)")
   const packet = raw("docs/legal/drafts/v2026-12-29/00-COUNSEL-REVIEW-PACKET.md")
