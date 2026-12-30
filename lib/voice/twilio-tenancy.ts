@@ -346,7 +346,9 @@ async function registrationOf(svc: any, brokerageId: string, d: Extract<Telephon
   try {
     const { loadA2pState, registrationOfNumber } = await import("@/lib/voice/a2p-registration")
     const { state } = await loadA2pState(svc, brokerageId)
-    return registrationOfNumber(state, d.fromNumber)
+    const { data: line, error: lineError } = await svc.from("tenant_phone_numbers").select("twilio_number_sid").eq("brokerage_id", brokerageId).eq("phone_number", d.fromNumber).limit(1)
+    if (lineError) return "pending"
+    return registrationOfNumber(state, d.fromNumber, (line ?? [])[0]?.twilio_number_sid ?? null)
   } catch {
     return "pending"
   }

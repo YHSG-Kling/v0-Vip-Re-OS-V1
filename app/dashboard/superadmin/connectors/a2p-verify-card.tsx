@@ -31,10 +31,9 @@ export function A2pVerifyCard() {
           <ShieldCheck className="h-4 w-4" /> Verify A2P pipeline (mock)
         </CardTitle>
         <CardDescription className="text-xs">
-          Runs the entire carrier-registration chain (TrustHub profile → trust product → brand →
-          messaging service → campaign) against the live Twilio account with a MOCK brand — Twilio's
-          documented integration test, no real filing or fees. Run once per environment before go-live.
-          The tenant needs a provisioned number and a saved business profile.
+          Checks that this tenant is ready to file: its saved business profile, its Twilio subaccount and the next
+          registration step. A mock run creates and files nothing at Twilio and costs nothing. The tenant needs a
+          provisioned number and a saved business profile.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2 text-sm">

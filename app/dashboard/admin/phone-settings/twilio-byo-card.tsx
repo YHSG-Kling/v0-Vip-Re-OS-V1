@@ -290,7 +290,9 @@ export function TelephoneConnectCard({
                 <dt className="text-muted-foreground">Who can use it</dt><dd>{v.access}</dd>
                 <dt className="text-muted-foreground">Sends from</dt><dd>{v.fromNumber ?? (v.connected ? "No number chosen yet" : v.numbers[0] ?? "The brokerage line")}</dd>
                 {v.numbers.length > 0 && <><dt className="text-muted-foreground">Lines</dt><dd>{v.numbers.join(", ")}</dd></>}
-                <dt className="text-muted-foreground">Texting registration</dt><dd>{v.registration ? REGISTRATION[v.registration] : "Not known yet"}</dd>
+                <dt className="text-muted-foreground">Texting registration</dt><dd>{v.lines.length === 0 ? (v.registration ? REGISTRATION[v.registration] : "Not known yet") : v.lines.map((l) => (
+                  <div key={l.phone}>{v.lines.length > 1 ? `${l.phone}: ` : ""}{l.note ?? (l.registration ? REGISTRATION[l.registration] : "Not known yet")}</div>
+                ))}</dd>
                 <dt className="text-muted-foreground">Usage</dt><dd>{v.usage}</dd>
               </dl>
             </details>
