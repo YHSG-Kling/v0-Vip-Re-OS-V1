@@ -272,7 +272,7 @@ async function main() {
   check("YB5 POSITIVE CONTROL: the page renders the form and the label", visible(lead).includes("Ask us about a home") && visible(lead).includes(LABEL), visible(lead).slice(0, 160))
   const bar = elementAt(lead, lead.search(/<header\b[^>]*data-form-brand/))
   check("YB5 NEGATIVE (red at base: one grey text line) — the brokerage's header: its mark, its color, its website",
-    visible(bar).includes("Larkhaven Realty") && /<img\b[^>]*src="https:\/\/cdn\.example\.test\/logo\.png"/.test(bar) /* FIXTURE MOVED (OI-W160-13): a served page always has a logo, so the mark is the logo image */ && new RegExp(`border-top-color:${BRAND}`, "i").test(bar) && /href="\/site\/larkhaven"/.test(bar), bar.slice(0, 300))
+    visible(bar).includes("Larkhaven Realty") && /<img\b[^>]*src="https:\/\/cdn\.example\.test\/logo\.png"/.test(bar) /* RULE MOVED BY THE OWNER (OI-W160-13): a served page always has a logo, so the mark is the logo image, not the initials tile */ && new RegExp(`border-top-color:${BRAND}`, "i").test(bar) && /href="\/site\/larkhaven"/.test(bar), bar.slice(0, 300))
   const submit = /<button\b[^>]*type="submit"[^>]*>/.exec(lead)?.[0] ?? ""
   check("YB5 NEGATIVE (red at base: the platform's color) — the button wears the brokerage's color", new RegExp(`background-color:${BRAND}`, "i").test(submit), submit.slice(0, 200))
   const fx = blankComments(raw("scripts/preview/fixtures.ts"))

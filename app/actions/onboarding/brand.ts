@@ -10,6 +10,7 @@
 // publish brand changes for the entire brokerage. All save* + publish
 // + uploadLogo paths now require admin / broker / broker_owner role.
 
+import { decodesAsImage, logoFileReadable, LOGO_UNREADABLE } from "@/lib/branding/logo-readable"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { transitionLifecycle } from "@/lib/kernel/lifecycle"
 import { KernelEvent } from "@/lib/kernel/events"
@@ -630,6 +631,9 @@ export async function uploadLogo(
       return { success: false, error: gate.reason }
     }
 
+    // OI-W160-13: the file must decode as an image BEFORE it replaces the logo on file.
+    if (!(await decodesAsImage(Buffer.from(await file.arrayBuffer())))) return { success: false, error: LOGO_UNREADABLE }
+
     const fileExt = file.name.split(".").pop()
     const fileName = `${brokerageId}/logo.${fileExt}`
 
@@ -650,6 +654,9 @@ export async function uploadLogo(
     const { data: urlData } = supabase.storage
       .from("brokerage-assets")
       .getPublicUrl(fileName)
+
+    // …and the address pieces will fetch must serve that image.
+    if (!(await logoFileReadable(urlData.publicUrl))) return { success: false, error: LOGO_UNREADABLE }
 
     // Update global_settings with logo URL
     const { error: logoSaveErr } = await supabase

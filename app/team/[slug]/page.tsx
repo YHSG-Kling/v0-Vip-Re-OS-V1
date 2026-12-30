@@ -11,6 +11,7 @@
  *   · compliance footer on the BROKERAGE's license (teams advertise under
  *     their brokerage's license — the footer names both)
  */
+import { logoFileReadable } from "@/lib/branding/logo-readable"
 import { LogoHeld } from "@/components/branding/logo-held"
 import { notFound } from "next/navigation"
 import Link from "next/link"
@@ -74,6 +75,7 @@ export default async function TeamSitePage({ params }: PageProps) {
   // No team logo → the brokerage's (the one cascade).
   const logoUrl = (await resolveBrandLogo({ brokerageId: t.brokerage_id, teamId: t.id })) ?? t.logo_url
   if (!logoUrl) return <LogoHeld />
+  if (!(await logoFileReadable(logoUrl))) return <LogoHeld unreadable />
   const orgJsonLd = {
     "@context": "https://schema.org",
     "@type": "RealEstateAgent",
