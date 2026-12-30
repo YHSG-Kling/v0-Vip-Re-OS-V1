@@ -33,6 +33,7 @@
  */
 import { readFileSync, readdirSync, existsSync } from "node:fs"
 import { join } from "node:path"
+import Module from "node:module"
 import { stripComments, blankStrings } from "./strip-comments"
 import {
   CODE_LAW_RULES, LAW_RULE_SCOPES, FEDERAL_JURISDICTION, LAW_RULE_STALE_DAYS, buildLawRuleRegistry,
@@ -344,6 +345,35 @@ async function national() {
   const DOOR = "app/actions/superadmin/state-rules.ts"
   const door = existsSync(join(ROOT, DOOR)) ? stripComments(src(DOOR)) : ""
   check("L11 the platform door is gated by requirePlatformStaff, and the tenant door never claims platform staff", /requirePlatformStaff\(\)[\s\S]*platformStaff: true/.test(door) && !/platformStaff/.test(stripComments(src("app/actions/admin/improvement-proposals.ts"))))
+
+  // Fair housing: fail closed, name the gap, union of property + tenant states.
+  let db: ReturnType<typeof mem> = world()
+  // The two modules the server-only evaluator reaches for are answered here (the loader tsx's CJS output goes through).
+  const load = (Module as any)._load
+  ;(Module as any)._load = function (request: string, ...rest: unknown[]) {
+    if (/(^|\/)server-only(\/index\.js)?$/.test(request)) return {}
+    if (/lib\/supabase\/service(\.ts)?$/.test(request)) return { createServiceClient: () => db }
+    return load.call(this, request, ...rest)
+  }
+  // require(), not import(): the CJS chain is the one the hook sees.
+  const req = Module.createRequire(join(ROOT, "scripts", "law-rule-healing-guard.ts"))
+  const fh = req("../lib/compliance-rules/state-fair-housing") as typeof import("../lib/compliance-rules/state-fair-housing")
+  const engine = req("../lib/compliance-rules/compliance-engine") as typeof import("../lib/compliance-rules/compliance-engine")
+  const input = { raw_content: "Three bedroom home. No vouchers.", content_type: "listing_description", brokerage_id: BROKERAGE } as any
+  const tx = await fh.evaluateStateProtectedClasses({ content: input.raw_content, brokerageId: BROKERAGE })
+  check("L12 a Texas tenant is told 'no state rule on file for TX', not silence", tx.violations?.length === 0 && !!tx.advisories?.includes("no state rule on file for TX: federal classes applied, state classes not yet verified"), JSON.stringify(tx))
+  const vTx = await engine.evaluateContentCompliance(input)
+  check("L13 the verdict states it and the advisory alone does not fail it", !!vTx.advisories?.length && vTx.required_actions?.includes("state_rules_not_verified") && !vTx.violations?.some((v) => /state_fair/.test(v.rule_name)))
+  db = mem({ brokerages: [{ id: "b-fl", state: FL }], farm_territories: [], agent_licenses: [], state_protected_classes: [{ id: "f1", state_code: FL, protected_class: "source of income", regulation_reference: "fixture", severity_default: "high", patterns: ["no vouchers"], is_active: true }] })
+  const fl = await fh.evaluateStateProtectedClasses({ content: input.raw_content, brokerageId: "b-fl" })
+  check("L14 CONTROL — a Florida tenant with a row is flagged as before and has no advisory", fl.violations?.length === 1 && fl.advisories?.length === 0, JSON.stringify(fl))
+  const both = await fh.evaluateStateProtectedClasses({ content: input.raw_content, stateCode: J1, brokerageId: "b-fl" })
+  check("L15 the property's state is added to the tenant's states", both.violations?.length === 1 && !!both.advisories?.some((a) => a.includes(J1)))
+  db = mem({ brokerages: [{ id: BROKERAGE, state: J2 }], farm_territories: [], agent_licenses: [] }, new Set(["state_protected_classes"]))
+  let refusal = ""
+  try { await fh.evaluateStateProtectedClasses({ content: "x", brokerageId: BROKERAGE }) } catch (e) { refusal = (e as Error).message }
+  const vRef = await engine.evaluateContentCompliance(input)
+  check("L16 a refused read refuses (throws; the engine verdict is fail)", /could not be read/.test(refusal) && vRef.compliance_status === "fail", `${refusal} / ${vRef.compliance_status}`)
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })

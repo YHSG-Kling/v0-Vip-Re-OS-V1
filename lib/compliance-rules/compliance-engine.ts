@@ -6,7 +6,7 @@ import {
   evaluateBrandCompliance,
   evaluateAISafetyCompliance,
 } from "./rule-evaluators"
-import { evaluateStateProtectedClasses, resolveBrokerageState } from "./state-fair-housing"
+import { evaluateStateProtectedClasses } from "./state-fair-housing"
 
 // ============================================
 // SYSTEM 4.2 – COMPLIANCE ENGINE
@@ -20,6 +20,8 @@ export interface ComplianceVerdict {
   compliance_status: "pass" | "fail" | "review_required"
   violations: RuleViolation[]
   required_actions: string[]
+  /** Gaps the check states rather than passes over (e.g. "no state rule on file for XX"). */
+  advisories?: string[]
   evaluated_at: string
   summary: {
     total_violations: number
@@ -36,22 +38,23 @@ export interface ComplianceVerdict {
 export async function evaluateContentCompliance(input: ComplianceContentInput): Promise<ComplianceVerdict> {
   const violations: RuleViolation[] = []
 
-  // Resolve state — explicit state_code wins; else look up the brokerage's state.
-  // Skips entirely when neither is provided (e.g. internal-only AI summaries).
-  let resolvedState: string | null = input.state_code ?? null
-  if (!resolvedState && input.brokerage_id) {
-    resolvedState = await resolveBrokerageState(input.brokerage_id)
-  }
+  // input.state_code is the PROPERTY's state; the brokerage's operating states are added to it, never replaced by it.
+  // A refused read REFUSES (a high violation → "fail"); it is never an empty, passing state arm.
+  const stateArm = input.state_code || input.brokerage_id
+    ? evaluateStateProtectedClasses({ content: input.raw_content, stateCode: input.state_code, brokerageId: input.brokerage_id })
+        .catch((e: unknown) => ({
+          violations: [{ rule_category: "regulatory", rule_name: "state_fair_housing_check_unavailable", severity: "high", description: `State fair-housing rules could not be checked: ${(e as Error)?.message ?? String(e)}`, offending_excerpt: "", suggested_fix: "Run the check again; do not use this content until it has run." } as RuleViolation],
+          advisories: [] as string[],
+        }))
+    : Promise.resolve({ violations: [] as RuleViolation[], advisories: [] as string[] })
 
   // Run all rule evaluations in parallel
-  const [regulatoryViolations, brokerageViolations, brandViolations, aiSafetyViolations, stateViolations] = await Promise.all([
+  const [regulatoryViolations, brokerageViolations, brandViolations, aiSafetyViolations, stateResult] = await Promise.all([
     Promise.resolve(evaluateRegulatoryCompliance(input)),
     Promise.resolve(evaluateBrokeragePolicyCompliance(input)),
     Promise.resolve(evaluateBrandCompliance(input)),
     Promise.resolve(evaluateAISafetyCompliance(input)),
-    resolvedState
-      ? evaluateStateProtectedClasses({ content: input.raw_content, stateCode: resolvedState })
-      : Promise.resolve([] as RuleViolation[]),
+    stateArm,
   ])
 
   violations.push(
@@ -59,7 +62,7 @@ export async function evaluateContentCompliance(input: ComplianceContentInput): 
     ...brokerageViolations,
     ...brandViolations,
     ...aiSafetyViolations,
-    ...stateViolations,
+    ...stateResult.violations,
   )
 
   // Determine compliance status
@@ -77,6 +80,8 @@ export async function evaluateContentCompliance(input: ComplianceContentInput): 
 
   // Determine required actions
   const required_actions = determineRequiredActions(violations, input)
+  // Advisories never change the status; they are stated beside it.
+  if (stateResult.advisories.length) required_actions.push("state_rules_not_verified")
 
   // Build summary
   const summary = buildSummary(violations)
@@ -85,6 +90,7 @@ export async function evaluateContentCompliance(input: ComplianceContentInput): 
     compliance_status,
     violations,
     required_actions,
+    advisories: stateResult.advisories,
     evaluated_at: new Date().toISOString(),
     summary,
   }
@@ -267,6 +273,7 @@ export function formatComplianceVerdict(verdict: ComplianceVerdict): string {
   output += `- Total Violations: ${verdict.summary.total_violations}\n`
   output += `- Highest Severity: ${verdict.summary.highest_severity || "None"}\n`
   output += `- Evaluated: ${new Date(verdict.evaluated_at).toLocaleString()}\n\n`
+  for (const a of verdict.advisories ?? []) output += `Not verified: ${a}\n`
 
   if (verdict.violations.length > 0) {
     output += `Violations by Category:\n`
