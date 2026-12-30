@@ -115,6 +115,11 @@ export interface MixBackgroundMusicInput {
    * narration to sidechain against) is byte-for-byte unaffected.
    */
   duckToNarration?: boolean
+  /** Set the bed by MEASUREMENT: the ducked bed lands this many dB under the voice, whatever the bed file's own level.
+   *  Applies on the sidechain path only; `musicVolumePct` is then the starting level of the measurement. */
+  bedUnderVoiceDb?: number
+  /** Seconds the voice speaks from the start — the window both streams are measured over. Absent = the whole file. */
+  speechSeconds?: number
   /**
    * THE MASTER (wave 82C, cinema finish): end the graph with the loudness
    * stage (MASTER_LOUDNESS, -14 LUFS / -1 dBTP). Defaults to true — the music
@@ -139,6 +144,8 @@ export interface MixBackgroundMusicResult {
   mastered?:    boolean
   /** Wave 86: the measured trim that followed the master (dB applied; 0 = landed on target). */
   masterTrimDb?: number | null
+  /** The ducked bed's measured level under the voice, in dB, when it was set by measurement. */
+  bedUnderVoiceDb?: number | null
 }
 
 export async function mixBackgroundMusic(
@@ -211,6 +218,7 @@ export async function mixBackgroundMusic(
     })
 
     let ducked = false
+    let bedUnderVoiceDb: number | null = null
     let mastered = false
     const wantMaster = input.master ?? true
     if (input.duckToNarration) {
@@ -223,9 +231,27 @@ export async function mixBackgroundMusic(
       // constant level as the fallback when sidechain unavailable" per the
       // task brief, covering both "no narration to key off" (caller never
       // sets duckToNarration) and "sidechain attempt itself failed" (here).
+      let bedVolume = volume
+      if (input.bedUnderVoiceDb) {
+        // Gain reduction follows the VOICE only, so the bed's level is linear in this gain: one measurement sets it.
+        const probe = buildMusicDuckFilterGraph({ loop: input.loop, volume, videoSeconds: null, fadeInSeconds: 0, fadeOutSeconds: 0, duck: MUSIC_SIDECHAIN_DUCK_SETTINGS })
+        const window = input.speechSeconds && input.speechSeconds > 0 ? ["-t", input.speechSeconds.toFixed(2)] : []
+        const meter = (graph: string) => new Promise<number | null>((resolve) => {
+          const proc = spawn(FFMPEG_BIN as string, ["-y", "-i", videoPath, "-stream_loop", input.loop ? "-1" : "0", "-i", musicPath, "-filter_complex", graph, "-map", "[m]", ...window, ...(window.length ? [] : ["-shortest"]), "-f", "null", "-"], { stdio: ["ignore", "ignore", "pipe"] })
+          let err = ""
+          proc.stderr.on("data", (c) => { err += c.toString() })
+          proc.on("error", () => resolve(null))
+          proc.on("close", () => resolve(parseLoudnessMeasurement(err)?.integratedLufs ?? null))
+        })
+        const [voice, bed] = [await meter("[0:a]ebur128=peak=true:framelog=quiet[m]"), await meter(probe.replace(/;\[0:a\]\[a1d\]amix[^;]*\[aout\]$/, ";[a1d]ebur128=peak=true:framelog=quiet[m]"))]
+        if (voice !== null && bed !== null && bed > -69 && voice > -69) {
+          bedVolume = Math.min(1, volume * Math.pow(10, (voice - input.bedUnderVoiceDb - bed) / 20))
+          bedUnderVoiceDb = Number((voice - (bed + 20 * Math.log10(bedVolume / volume))).toFixed(1))
+        } else console.warn("[music-mixer] the voice or the bed could not be measured; the set level is used")
+      }
       const duckFilter = buildMusicDuckFilterGraph({
         loop: input.loop,
-        volume,
+        volume: bedVolume,
         videoSeconds: input.videoSeconds ?? null,
         fadeInSeconds: input.fadeInSeconds,
         fadeOutSeconds: input.fadeOutSeconds,
@@ -270,7 +296,7 @@ export async function mixBackgroundMusic(
       outBuf = trimmed.buffer
       masterTrimDb = trimmed.gainDb
     }
-    return { ok: true, outputBuffer: outBuf, ducked, mastered, masterTrimDb }
+    return { ok: true, outputBuffer: outBuf, ducked, mastered, masterTrimDb, bedUnderVoiceDb: ducked ? bedUnderVoiceDb : null }
   } catch (e) {
     return { ok: false, outputBuffer: input.videoBuffer, error: (e as Error).message }
   } finally {
