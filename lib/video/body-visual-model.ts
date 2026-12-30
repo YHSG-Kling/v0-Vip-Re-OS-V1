@@ -1620,8 +1620,9 @@ export interface SafeInsets { top: number; bottom: number; left: number; right: 
 export function safeInsets(width: number, height: number): SafeInsets {
   const w = Math.max(1, width), h = Math.max(1, height)
   const vertical = h > w
+  // 9:16 is the Reels / Stories frame: Meta's published safe zone keeps text out of the top 14% and the bottom 35%.
   return vertical
-    ? { top: Math.round(h * 0.14), bottom: Math.round(h * 0.22), left: Math.round(w * 0.06), right: Math.round(w * 0.06) }
+    ? { top: Math.round(h * 0.14), bottom: Math.round(h * (h / w >= 1.7 ? 0.35 : 0.22)), left: Math.round(w * 0.06), right: Math.round(w * 0.06) }
     : { top: Math.round(h * 0.09), bottom: Math.round(h * 0.09), left: Math.round(w * 0.05), right: Math.round(w * 0.05) }
 }
 

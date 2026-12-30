@@ -80,7 +80,7 @@ export function buildMusicTrackFilter(input: MusicFilterGraphInput): string {
 
   const stages: string[] = []
   stages.push(input.loop ? "aloop=loop=-1:size=2147483647" : null as unknown as string)
-  stages.push(`volume=${volume.toFixed(2)}`)
+  stages.push(`volume=${volume.toFixed(Math.round(volume * 100) / 100 === volume ? 2 : 5)}`)
   if (fadeIn > 0) stages.push(`afade=t=in:st=0:d=${fadeIn.toFixed(2)}`)
   // Only time a fade-out against a REAL video length, and only when there is
   // room for it (a track shorter than both fades combined skips the fade-out
