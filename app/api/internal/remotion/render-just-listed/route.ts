@@ -956,8 +956,10 @@ async function renderRemotionReel(args: {
   const executablePath: string | undefined = await resolveChromiumExecutable()
 
   const outPath = path.join(tmpdir(), `listing-promo-${args.promoId}.mp4`)
+  // renderMedia draws composition.props (resolved above), so the caption cues staged after selectComposition must be
+  // put on the composition too; without this the video had no captions and its shots never cut on the words.
   await renderMedia({
-    composition,
+    composition: { ...composition, props: { ...composition.props, ...inputProps } },
     serveUrl: bundleLocation,
     // ONE delivery spec (lib/video/cinema-finish.ts § DELIVERY SPEC).
     ...DELIVERY_RENDER_OPTIONS,
@@ -1015,19 +1017,26 @@ async function renderRemotionReel(args: {
     // THE AUDIT ROW CARRIES WHAT WAS STAGED. It used to file
     // `{ kind, music_mood }` — a row the Asset Manager, the cache economics and
     // the /v/[slug] page could read nothing from. Now the composition's real
-    // props,
-    // plus the companion card under the ONE key
+    // props (minus the two blobs: the per-word caption cues and the QR data
+    // URI, named in `audit_omitted` so their absence is not mistaken for
+    // "never staged") plus the companion card under the ONE key
     // render-decision.ts resolveThumbnailProps reads, `thumbnail_props`, which
     // is where lib/geo/video-landing.ts seoHintFromRenderProps reads the hint
     // back for og:description. NO snake `voiceover_url` is filed: the
     // narration is already IN the frames via camel voiceoverUrl, and the
     // coordinator would mux a second copy over it.
+    // What the row leaves out goes to one storage object the queue renderer reads back, so the other frame shapes keep
+    // their captions and code. A failed write is logged and the row claims no sidecar.
+    const blobPath = `render-inputs/${args.brokerageId}/${args.promoId}.json`
+    const blobs = await svc.storage.from("video-assets").upload(blobPath, Buffer.from(JSON.stringify(Object.fromEntries(AUDIT_OMITTED_KEYS.map((k) => [k, (inputProps as Record<string, unknown>)[k]])))), { contentType: "application/json", upsert: true })
+    if (blobs.error) console.warn(`[render-just-listed] the caption cues and code were not stored for other frame shapes: ${blobs.error.message}`)
+
     const rq = await recordRenderQueued({
       brokerageId: args.brokerageId, compositionId,
       agentUserId: args.agentUserId,
       entityType: "listing_promo", entityId: args.promoId,
       usedVoiceover: stagesVoiceover(compositionId, inputProps),
-      inputProps: auditableProps(inputProps, { kind: "listing_promo", music_mood: "upbeat", thumbnail_props: thumbProps }),
+      inputProps: auditableProps(inputProps, { kind: "listing_promo", music_mood: "upbeat", thumbnail_props: thumbProps, ...(blobs.error ? {} : { audit_blobs: blobPath }) }),
       scopeType: "brokerage", scopeId: args.brokerageId, requestedVia: "cron",
     })
     if (rq.ok && rq.renderId) {
@@ -1109,15 +1118,24 @@ async function renderRemotionReel(args: {
 const THUMB_COMPOSITION = "VideoCoverThumb"
 
 /**
- * The staged props as the render row files them: everything the composition was given. The row is what the queue
- * renderer re-renders for the other frame shapes (`placement`), so a payload left out is missing from that video.
- * (The wave-61 `audit_omitted` size trim, which dropped the caption cues and the QR code, ended here in wave 160.)
+ * The staged props as the audit row files them: everything the composition
+ * was actually given, minus the two payloads that are large and carry no
+ * fact — the per-word caption cues (hundreds of entries per reel) and the QR
+ * PNG data URI. Their keys are recorded in `audit_omitted` so a reader can
+ * tell "omitted for size" from "never staged". PURE.
  */
+const AUDIT_OMITTED_KEYS = ["captionsCues", "qrCodeDataUrl"] as const
 function auditableProps(
   staged: Record<string, unknown>,
   extra: Record<string, unknown>,
 ): Record<string, unknown> {
-  return { ...staged, ...extra }
+  const out: Record<string, unknown> = {}
+  const omitted: string[] = []
+  for (const [k, v] of Object.entries(staged)) {
+    if ((AUDIT_OMITTED_KEYS as readonly string[]).includes(k)) { if (v != null) omitted.push(k); continue }
+    out[k] = v
+  }
+  return { ...out, ...extra, ...(omitted.length ? { audit_omitted: omitted } : {}) }
 }
 
 function buildHybridHookScript(position: "intro" | "outro", facts: ListingFacts, agentName: string): string {

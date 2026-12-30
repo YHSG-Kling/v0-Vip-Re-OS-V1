@@ -478,9 +478,10 @@ Return ONLY the spoken text.`) + fix
     const executablePath: string | undefined = await resolveChromiumExecutable()
 
     const outPath = path.join(tmpdir(), `newsletter-video-${ledger.id}.mp4`)
+    // renderMedia draws composition.props, so the cues staged after selectComposition go on the composition too.
     await renderMedia({
       // ONE delivery spec (lib/video/cinema-finish.ts § DELIVERY SPEC).
-      composition, serveUrl: bundleLoc, ...DELIVERY_RENDER_OPTIONS,
+      composition: { ...composition, props: { ...composition.props, ...inputProps } }, serveUrl: bundleLoc, ...DELIVERY_RENDER_OPTIONS,
       outputLocation: outPath, inputProps, concurrency: 1,
       chromiumOptions: { headless: true, gl: "swangle" },
       ...(executablePath ? { browserExecutable: executablePath } : {}),
