@@ -1,0 +1,207 @@
+
+> vip-smart-real-estate-os@0.0.0 test:schema-drift
+> tsx scripts/schema-drift-guard.ts
+
+══════════════════════════════════════════════════
+ Schema-drift guard (no code may reference a column the live table lacks)
+══════════════════════════════════════════════════
+
+[Layer 1 · parsers]
+  ✓ parseSelectColumns: plain list
+  ✓ parseSelectColumns: ignores * and embeds
+  ✓ parseSelectColumns: embed with alias (seller:seller_contact_id(...)) is skipped
+  ✓ parseSelectColumns: rename alias checks the REAL column (price:list_price → list_price)
+  ✓ parseObjectTopLevelKeys: ternary branch is NOT a key
+  ✓ parseSelectColumns: strips interpolation residue
+  ✓ interpolated embed: a hint-choosing ternary resolves to its ONE relation, and the embed's columns are not the parent's
+  ✓ interpolated embed: two branches naming DIFFERENT relations stay unresolved
+  ✓ interpolated embed: a NAMELESS group (unresolvable name) is skipped and counted, never read as the parent's columns
+  ✓ POSITIVE CONTROL: a bad column written directly in the list is still found (the finder still sees drift)
+  ✓ computed key: resolved from a module string const
+  ✓ computed key: a QUOTED computed key is a literal and needs no const
+  ✓ computed key: UNRESOLVABLE is reported, not silently dropped
+  ✓ computed key: an unresolvable one contributes NO key (never a guess)
+  ✓ computed key: a dotted expression is unresolvable, not mistaken for a column
+  ✓ computed key: NEGATIVE CONTROL — no const map means unresolved, not resolved
+  ✓ computed key: an ARRAY VALUE is not a key
+  ✓ computed key: an INDEX EXPRESSION in a value is not a key
+  ✓ computed key: a LOOP set resolves to EVERY candidate column
+  ✓ loopStringSets: reads the for-of literal array
+  ✓ loopStringSets: a name bound TWICE is dropped, never resolved against the wrong set
+  ✓ loopStringSets: a non-literal member makes the whole set unknowable
+  ✓ moduleStringConsts: reads a module-level const, ignores an indented one
+  ✓ moduleStringConsts: an INTERPOLATED template is NOT resolved (a guess would accuse a real column)
+  ✓ parseObjectTopLevelKeys: flat
+  ✓ parseObjectTopLevelKeys: ignores nested
+  ✓ parseObjectTopLevelKeys: catches conditional-spread keys (...(cond && {col:v}))
+  ✓ parseObjectTopLevelKeys: catches BOTH ternary-spread branches
+  ✓ parseObjectTopLevelKeys: function-call spread args are NOT columns (...fn(profile, {opt}))
+  ✓ parseObjectTopLevelKeys: nested value object inside conditional spread value is not double-counted
+  ✓ parseObjectTopLevelKeys: conditional spread INSIDE a jsonb value is NOT a column (input_props/sourceUrl FP)
+  ✓ parseSelectColumns: NESTED embeds are fully stripped (no leaked inner columns)
+  ✓ contiguousChain: excludes reassigned-variable filter (query = query.eq(...))
+  ✓ resolveVariableInsertKeys: catches keys inside a .map(() => ({…})) variable (the closing-checklist shape)
+  ✓ resolveVariableInsertKeys: const object literal
+  ✓ resolveVariableInsertKeys: array literal parses every object
+  ✓ resolveVariableInsertKeys: .push({…}) contributes keys
+  ✓ resolveVariableInsertKeys: opaque helper result contributes NOTHING (no false positives)
+  ✓ resolveVariableInsertKeys: typed const annotation does not hide the object (the .update(var) shape)
+  ✓ resolveVariableInsertKeys: NEAREST same-named definition wins (no cross-function bleed)
+  ✓ parseEmbeddedSelects: finds embedded table + its columns
+  ✓ parseEmbeddedSelects: an embed named by FK column is UNRESOLVABLE without a parent table
+  ✓ parseEmbeddedSelects: the scrape-territory outage shape is caught
+  ✓ splitSelectParts: an embed's inner commas do not split the outer list
+  ✓ parseEmbedNodes: a plain column / rename / cast / json path is NOT an embed
+  ✓ parseEmbedNodes: reads alias, relation and inner list
+  ✓ parseEmbedNodes: a spread embed (...rel(cols)) is still an embed
+  ✓ resolveEmbedTable: by TABLE name, no parent needed
+  ✓ resolveEmbedTable: by FK COLUMN, via the parent's foreign key (listings.agent_id → agents)
+  ✓ resolveEmbedTable: two FK columns to the SAME table stay distinct (listings.seller_contact_id → contacts)
+  ✓ resolveEmbedTable: an unknown relation resolves to NOTHING (skip, never guess)
+  ✓ resolveEmbedTable: an FK column of ANOTHER table is not resolvable from this parent
+  ✓ resolveEmbeddedSelects: aliased FK-column embed binds to the FK's TARGET table (brokerage:brokerage_id → brokerages)
+  ✓ resolveEmbeddedSelects: a NESTED embed resolves against its OWN parent, not the root
+  ✓ resolveEmbeddedSelects: the seller embed lands on contacts, not on listings
+  ✓ resolveEmbeddedSelects: the listings prefill select resolves EVERY embed (0 unresolved)
+  ✓ resolveEmbeddedSelects: the historical outage column is now CAUGHT (brokerages had no `address`)
+  ✓ resolveEmbeddedSelects: an embed's own non-embed columns are NOT attributed to the parent
+  ✓ resolveEmbeddedSelects: an unresolvable embed yields NO column refs (skipped, not failed)
+  ✓ resolveEmbeddedSelects: an unresolvable embed is NOT descended into (its parent is unknown)
+  ✓ joinRefs: an FK-COLUMN embed records the parent column the join consumes (brokerage:brokerage_id off contacts → contacts.brokerage_id)
+  ✓ joinRefs: a BARE table-name embed on a UNIQUE-FK pair inverts SCHEMA_FK_MAP (brokerages(…) off contacts → contacts.brokerage_id)
+  ✓ parseSelectColumns: a hint PLUS a join modifier embed is stripped whole — its relation name never reaches the column check
+  ✓ joinRefs: a hint PLUS a join modifier (`offers!transactions_offer_id_fkey!inner(…)` off transactions) is parsed as ONE embed with the hint kept — the two-token spelling that the column check used to accuse as a phantom column
+  ✓ joinRefs: a CONSTRAINT-NAME hint resolves through the counted ^<parent>_<col>_fkey$ fallback (agents!pattern_adoptions_agent_id_fkey)
+  ✓ joinRefs: the intelligence-mesh select (the false-1a proof case) yields all THREE parent join columns
+  ✓ joinRefs NEGATIVE: a bare MULTI-FK pair (PGRST201) records NOTHING and is COUNTED (transactions(…) off contacts, 3 FKs)
+  ✓ joinRefs NEGATIVE: a hint naming no live parent column is skipped and counted, never guessed
+  ✓ joinRefs NEGATIVE: joinRefs never leak into refs (the target-side channel is unchanged)
+  ✓ parseEmbedNodes: an FK-constraint !hint is CAPTURED, not thrown away (the census bug: 61 reported vs 32 real)
+  ✓ parseEmbedNodes: an embed with no hint reports hint === null
+  ✓ parseEmbedNodes: the hint never leaks into the relation or the inner list
+  ✓ embedHintDisambiguates: !inner and !left are JOIN TYPES, not disambiguation hints
+  ✓ embedHintDisambiguates: an FK constraint name / FK column name DOES disambiguate
+  ✓ fkPairCount: the live 3-FK pair is counted, and counted the SAME in both directions
+  ✓ fkPairCount: a single-FK pair is 1 (absent from the table = one FK or none, never ambiguous)
+  ✓ fkPairCount: a table with ONE self-FK is 1; the one table with TWO is 2 (document_folders vs remotion_composition_renders)
+  ✓ an FK column with two targets resolves to nothing, and says WHY
+  ✓ …and the cache still publishes both candidates for it
+  ✓ …while the sibling column whose two FKs agree still resolves normally
+  ✓ fkPairCount: a COMPOSITE FK counts as one relationship, not one per column
+  ✓ classifyEmbedRelation: reports the ROUTE — FK column vs table name — without changing resolveEmbedTable
+  ✓ NEGATIVE CONTROL: the live shape — bare transactions(…) off contacts (3 FKs: contact_id, buyer_contact_id, seller_contact_id)
+  ✓ NEGATIVE CONTROL: DIRECTION DOES NOT MATTER — bare contacts(…) off transactions is the same 3-FK pair
+  ✓ NEGATIVE CONTROL: !inner does NOT disambiguate — transactions!inner(…) off contacts still 400s
+  ✓ NEGATIVE CONTROL: an ALIAS does not disambiguate either — deals:transactions(…) off contacts
+  ✓ NEGATIVE CONTROL: a spread embed is checked too — ...transactions(…) off contacts
+  ✓ NEGATIVE CONTROL: a NESTED bare embed is checked against ITS OWN parent (agents → transactions → contacts)
+  ✓ NEGATIVE CONTROL: the OTHER live 3-FK pair — bare agents(…) off transactions
+  ✓ NEGATIVE CONTROL: a 2-FK pair is ambiguous too — bare contacts(…) off listings, and off referrals
+  ✓ NEGATIVE CONTROL: TWO self-FKs are ambiguous like any other pair (remotion_composition_renders)
+  ✓ SPECIFICITY: the DISAMBIGUATED form the repo already uses is left alone (transactions!transactions_contact_id_fkey(…) off contacts)
+  ✓ SPECIFICITY: an embed named by FK COLUMN has already chosen its relationship — never flagged
+  ✓ SPECIFICITY: an ALIASED FK-column embed is not flagged either (buyer:buyer_contact_id(…))
+  ✓ SPECIFICITY: a pair with exactly ONE FK is never flagged, however it is spelled
+  ✓ SPECIFICITY: a table with ONE self-FK embedding itself is fine (document_folders)
+  ✓ SPECIFICITY: an UNRESOLVABLE embed is skipped here too — never flagged on a guessed pair
+  ✓ SPECIFICITY: with NO parent table there is no pair — skipped and COUNTED, never flagged
+  ✓ SPECIFICITY: the denominator counts only BARE TABLE-NAME embeds (hinted and FK-column embeds are not in it)
+  ✓ SPECIFICITY: the pair keys consulted are SORTED, so both directions consult ONE key
+  ✓ SPECIFICITY: the ambiguity check adds NO column refs and changes NO existing resolution field
+  ✓ SCAN: the bare-embed PGRST201 shape is reported against the right pair, with its FK count
+  ✓ SCAN: the disambiguated form (the shape app/actions/ai-sphere-management.ts already uses) reports NOTHING
+  ✓ SCAN: a single-FK embed reports nothing but is still COUNTED in the denominator
+  ✓ SCAN: ambiguity findings never become a Violation, so they cannot reach ANY baseline file
+  ✓ readJsStringLiteral: reads a plain double-quoted argument
+  ✓ readJsStringLiteral: reads a BACKTICK literal and marks its ${…} (a ["']-only regex misses this entirely)
+  ✓ readJsStringLiteral: a comma INSIDE an interpolation is not DSL text (${xs.join(",")})
+  ✓ staticFilterString: a non-literal argument yields NOTHING (skip, never guess)
+  ✓ staticFilterString: a ternary's literal branches are fenced by markers, never spliced into one term
+  ✓ splitTopLevel: commas inside an in.(…) list do NOT split terms (the naive-split mangle)
+  ✓ splitTopLevel: a dot inside a quoted value does not split the column path
+  ✓ parseFilterDsl: reads column + operator, ignoring the value
+  ✓ parseFilterDsl: a `not.` negation prefix closes the column path (bio_text.not.is.null)
+  ✓ parseFilterDsl: an and(…) group is recursed into, not read as a column
+  ✓ parseFilterDsl: nested groups resolve at any depth
+  ✓ NEGATIVE CONTROL: phantom column in a PLAIN .or() string is caught
+  ✓ NEGATIVE CONTROL: the live ai-calendar-management TEMPLATE-LITERAL .or() is caught (contacts has no last_interaction_date)
+  ✓ NEGATIVE CONTROL: phantom column nested inside an and(…) group is caught
+  ✓ NEGATIVE CONTROL: phantom column carrying an in.(a,b,c) list is caught, and the list members are not read as columns
+  ✓ SPECIFICITY: a REAL column passes (contacts.last_contacted_at — the live miss's true column)
+  ✓ SPECIFICITY: a VALUE that merely looks like a column is never read as one (status.eq.contact_id)
+  ✓ SPECIFICITY: an INTERPOLATED column name is skipped and COUNTED, never guessed at
+  ✓ SPECIFICITY: an interpolated VALUE does not disqualify its static column
+  ✓ SPECIFICITY: an EMBEDDED relation.column ref is bound to its relation, not to the parent table
+  ✓ SPECIFICITY: an embed ref resolves through the SAME machinery as embedded selects (listings.agent_id → agents)
+  ✓ SPECIFICITY: a .or(str, { referencedTable }) 2nd argument re-points the whole string — skipped, not checked
+  ✓ SPECIFICITY: a TRAILING comma is not a second argument (the multi-line .or(`…`,\n) shape)
+  ✓ staticJoinedArray: `[ "a.eq.1", "b.is.null" ].join(",")` reconstructs exactly
+  ✓ staticJoinedArray: one non-literal element disqualifies the whole array (skip, never guess)
+  ✓ topLevelChainCalls: a .filter( INSIDE another call's arguments is NOT a chained query filter
+  ✓ SPECIFICITY: a path deeper than relation.column is skipped, never guessed
+  ✓ parseDslColumnPath: a json path checks its BASE column (metadata->>flag_key → metadata)
+  ✓ parseDslColumnPath: an interpolated json KEY still proves the base column (metadata->>${K})
+  ✓ parseDslColumnPath: an interpolated COLUMN name is skipped as interpolated
+  ✓ SCAN: the live template-literal .or() miss is reported against contacts (both terms)
+  ✓ SCAN: the REAL column (last_contacted_at) reports nothing
+  ✓ SCAN: a phantom column nested in an and(…) group is reported, its siblings are not
+  ✓ SCAN: a phantom column carrying an in.(…) list is reported and the list members are not
+  ✓ SCAN: a reassigned-variable .or() is attributed to NOTHING (the notifications.bio_text census nonsense)
+  ✓ SCAN: .filter(Boolean) inside another call's arguments is not read as a query filter
+  ✓ SCAN: .filter("jsonb->>key", op, v) checks the BASE column, not the json key
+  ✓ SCAN: a select quoted inside a // comment is NOT attributed to an earlier from()
+  ✓ SCAN: a select quoted inside a /* block */ comment is not attributed either
+  ✓ SCAN: an apostrophe in a trailing comment does not hide the keys BELOW it
+  ✓ SCAN: the same shape with a REAL column below the apostrophe reports nothing
+  ✓ SCAN: a from() written only inside a comment contributes nothing
+  ✓ catches the legacy phantom column (preferred_features ∉ property_preferences)
+
+[Layer 2 · repo scan against the live-schema snapshot]
+  · registered pending uses: 0 reference(s) at 0 (file, column) site(s) accepted by scripts/packet-register.ts; 0 packet-only use(s) refused, which stay drift
+  ✓ POSITIVE CONTROL (registered pending use): the finder sees the specimen's packet-only column, and its registered use is known
+  ✓ POSITIVE CONTROL: an UNREGISTERED use of a packet-only column is still drift
+  ✓ POSITIVE CONTROL: a registered use whose packet file is deleted, renamed or stamped applied is STALE and is drift again
+  ✓ POSITIVE CONTROL: a column no packet creates is still drift, even in the same select as a registered one
+  · 43889 direct column refs + 1823 embedded column refs checked
+  · embeds: 771 resolved to a table, 0 embedded columns skipped (target table not column-guarded)
+  · unresolved embeds: 0 (skipped, never failed — set GUARD_EMBED_REPORT=1 to list them)
+  · embeds with a computed name: 0 (their columns skipped, never read as the parent's — a blind spot)
+  · of those, 0 named an FK column carrying foreign keys to MORE THAN ONE table (4 such columns in the schema) — schema-fk-map.ts refuses to pick one, so the embed is skipped rather than checked against a guessed table
+  · embed ambiguity: 562 bare table-name embeds checked against 181 distinct table pairs
+               (94 pairs in the schema carry >1 FK; 0 embeds skipped for an unknown parent table)
+  · filter DSL: 304 .or()/.filter() strings scanned (642 terms) — 597 column refs checked
+  · filter DSL: 127 terms/strings unparseable or unresolvable, 40 call sites not attributable to a guarded .from() chain
+               (all skipped, never failed — set GUARD_DSL_REPORT=1 to list them)
+  · computed write keys: 7 resolved and checked, 10 unresolvable (never checked — listed with GUARD_DSL_REPORT=1)
+  ✓ no NEW embedded-relation column drift (burn-down: 0 pre-existing — each one fails its ENTIRE query)
+  ✓ no AMBIGUOUS bare-table embed — PGRST201 (562 bare table-name embeds over 181 pairs, no allow-list)
+  ✓ no phantom column inside a .or()/.filter() filter string (burn-down: 0 allowed)
+  ✓ scanned 5546 files — NO NEW schema drift (baseline: 0 legacy, burn-down)
+
+[Layer 3 · table coverage ratchet]
+  · 763 tables referenced — 765 column-guarded, 0 acknowledged-unguarded (burn-down), 0 registered pending table(s) a not-applied owner packet creates
+  ✓ POSITIVE CONTROL (registered pending table): the finder sees the specimen's packet-only table, and a fully registered use is known
+  ✓ POSITIVE CONTROL: an UNREGISTERED use of a packet-only table is still a NEW unguarded table
+  ✓ POSITIVE CONTROL: a registered use whose packet is stamped applied is STALE — the table is a NEW unguarded table again
+  ✓ POSITIVE CONTROL: a second file querying the table with no registered use keeps the whole table fresh
+  ✓ POSITIVE CONTROL: a table no packet creates is never pending, even with an accepted entry
+  ✓ no NEW unguarded table — add it to schema-snapshot (column-check) or acknowledge it (GUARD_WRITE_BASELINE=1)
+
+[Layer 4 · migration numbering]
+  ✓ duplicate detector: unique numbers are clean
+  ✓ duplicate detector: a reused number is reported with both files
+  ✓ duplicate detector: gaps are allowed
+  ✓ duplicate detector: the bare-NNN era shares the mNNN number space
+  ✓ duplicate detector: a revision (m526a) is NOT a duplicate of its base (m526)
+  ✓ duplicate detector: but two files claiming the SAME revision DO collide
+  ✓ duplicate detector: two different revisions of one base are distinct
+  ✓ migrationKey: reads base, revision and the bare-NNN era
+  · 835 migrations on disk
+  ✓ every migration number names exactly one migration
+  ✓ every migration filename opens with its number (mNNN-, mNNNa- for a revision, or the older bare NNN-)
+  ✓ every revision (mNNNa-) has the base migration it revises
+  · 2 revision(s): 526a, 531a
+
+──────────────────────────────────────────────────
+ RESULT: 173 passed, 0 failed
+ ✅ No schema drift — every guarded column reference matches the live schema

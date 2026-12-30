@@ -1,0 +1,13 @@
+
+> vip-smart-real-estate-os@0.0.0 test:client-server-only
+> tsx scripts/client-server-only-guard.ts
+
+══════════════════════════════════════════════════════════════════════
+ "use client" must never reach `server-only`
+══════════════════════════════════════════════════════════════════════
+
+  1314 client modules scanned of 5569 source files
+
+  ✓ no client module reaches a server-only module at any depth
+
+✅ CLIENT_SERVER_ONLY_PASS — the browser bundle stays out of the kernel
