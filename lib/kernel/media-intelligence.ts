@@ -622,7 +622,7 @@ const DEFAULT_DEPS: Required<MediaDeps> = {
   async generateImage(a) {
     const { generateImage } = await import("@/lib/ai/image-generation")
     const purpose = a.need.purpose === "ad" ? "ad_creative" : a.need.purpose === "email_thumbnail" ? "newsletter_hero" : a.need.purpose === "listing_promo" ? "listing_visual" : "social_post"
-    const r = await generateImage({ prompt: `${a.need.subject} — ${a.angle} angle`, purpose, style: "natural", quality: "standard", brand: { brokerageName: a.brand.brokerage_name ?? null, primaryColor: a.brand.primary_color ?? null, logoUrl: a.brand.logo_url ?? null } })
+    const r = await generateImage({ prompt: `${a.need.subject} — ${a.angle} angle`, purpose, style: "natural", quality: "standard", brand: { brokerageId: a.need.brokerageId, brokerageName: a.brand.brokerage_name ?? null, primaryColor: a.brand.primary_color ?? null, logoUrl: a.brand.logo_url ?? null } })
     return r.success && r.imageUrl ? { ok: true, assetUrl: r.imageUrl, thumbnailUrl: r.thumbnailUrl ?? r.imageUrl, costUsd: r.cost ?? GENERATION_COST_ESTIMATE_USD.image, generationModel: "gpt-image-1" } : { ok: false, reason: r.error ?? "image generation failed" }
   },
   async commissionVideo(svc, a) {

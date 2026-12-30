@@ -50,7 +50,7 @@ export default async function TenantEventRegistrationPage({ params }: PageProps)
   const site = await loadSite(slug)
   if (!site) notFound()
   if (!site.logoUrl) return <LogoHeld />
-  if (!(await logoFileReadable(site.logoUrl))) return <LogoHeld unreadable />
+  if (!(await logoFileReadable(site.logoUrl, site.id))) return <LogoHeld unreadable />
   const primary = siteBrandColor(site.primaryColor).color
   return (
     <>

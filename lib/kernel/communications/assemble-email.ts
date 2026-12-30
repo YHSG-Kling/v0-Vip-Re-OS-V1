@@ -446,7 +446,7 @@ export async function assembleEmail(params: AssembleEmailParams): Promise<Assemb
     const { resolveBrandLogo } = await import('@/lib/branding/resolve-brand-context')
     const logoUrl = await resolveBrandLogo({ brokerageId: params.brokerageId, agentUserId: params.userId || null })
     if (!logoUrl) missing.push('your logo (add it under Settings, Branding)')
-    else if (!(await (await import('@/lib/branding/logo-readable')).logoFileReadable(logoUrl))) missing.push('a readable logo (your logo file can\'t be read; re-upload your logo so we can verify it)')
+    else if (!(await (await import('@/lib/branding/logo-readable')).logoFileReadable(logoUrl, params.brokerageId))) missing.push('a readable logo (your logo file can\'t be read; re-upload your logo so we can verify it)')
     else if (!bodyHtml.includes(logoUrl)) logoHtml = `${EMAIL_LOGO_MARKER}<img src="${escapeHtml(logoUrl)}" alt="${escapeHtml(senderName ?? '')}" style="max-height:56px;max-width:220px;margin-bottom:16px;" /></div>`
   }
 
