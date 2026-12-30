@@ -416,7 +416,7 @@ export function buildFixtures(): Db {
   })
   chainRow(0, { offer_price: 372000, status: "countered", buyer_signed_at: iso(-34), metadata: {} })
   chainRow(1, { offer_price: 392000, status: "countered", seller_signed_at: iso(-33), metadata: { outside_loop: { issued_by: "seller_side" } } })
-  chainRow(2, { offer_price: 384000, status: "accepted", buyer_signed_at: iso(-32), seller_signed_at: iso(-31), transaction_id: fx("f2", 1), compliance_passed_at: iso(-31), metadata: { outside_loop: { issued_by: "buyer" } } })
+  chainRow(2, { offer_price: 384000, status: "accepted", buyer_signed_at: iso(-32), seller_signed_at: iso(-31), transaction_id: fx("f2", 1), compliance_passed_at: iso(-31), inspection_period_days: 32, financing_contingency_days: 45, metadata: { outside_loop: { issued_by: "buyer" } } })
   const firstDeal = (db.transactions ?? []).find((t) => t.id === fx("f2", 1))
   // the offer bridge books the deal to the offer's agent, so that agent can open it
   if (firstDeal) Object.assign(firstDeal, { offer_id: chainIds[2], agent_id: buyerAgent.agentId })
