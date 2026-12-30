@@ -58,7 +58,7 @@ export async function recordPlatformStop(to: string | null | undefined, from: st
 async function connectionsForNumber(svc: any, digits: string, which: "current" | "history"): Promise<any[]> {
   const e164 = `+${digits}`
   return everyRow(() => {
-    const q = svc.from("platform_credentials").select("id, brokerage_id, owner_type, owner_id, agent_user_id, account_id, access_token, config, is_active, platform").eq("platform", "twilio_byo")
+    const q = svc.from("platform_credentials").select("id, brokerage_id, owner_type, owner_id, agent_user_id, account_id, config, is_active, platform").eq("platform", "twilio_byo")
     return which === "current" ? q.eq("config->>from_number", e164) : q.contains("config", { number_history: [e164] })
   })
 }
