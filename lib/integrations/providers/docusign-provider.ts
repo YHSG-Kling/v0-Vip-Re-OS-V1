@@ -46,6 +46,9 @@ import type {
 } from "./transaction-provider.interface"
 import { callConnector, type GatewayResponse } from "@/lib/agentic-os/connector-gateway"
 
+/** DocuSign refuses (does not truncate) an email subject over 100 characters — EnvelopeDefinition.emailSubject, eSignature REST v2.1. */
+const subjectLine = (s: string): string => (s.length <= 100 ? s : `${s.slice(0, 97)}...`)
+
 export class DocusignProvider implements ITransactionProvider {
   readonly name = "docusign"
 
@@ -87,7 +90,7 @@ export class DocusignProvider implements ITransactionProvider {
       const res = await this.request<{ envelopeId?: string }>("/envelopes", {
         method: "POST",
         body: {
-          emailSubject: `${request.propertyAddress} — ${request.transactionType === "purchase" ? "Purchase Agreement" : "Listing Agreement"}`,
+          emailSubject: subjectLine(`${request.propertyAddress} — ${request.transactionType === "purchase" ? "Purchase Agreement" : "Listing Agreement"}`),
           emailBlurb:   `This is a real estate transaction envelope for ${request.propertyAddress}.`,
           status:       "created",   // 'created' = draft; flips to 'sent' on sendForSignature
         },
@@ -166,7 +169,8 @@ export class DocusignProvider implements ITransactionProvider {
     const { docusignTabsByRecipient } = await import("@/lib/forms/esign-anchor-adapters")
     const tabsByRole = docusignTabsByRecipient((request.tags ?? []) as any)
     const signers = request.signers.map((s, i) => {
-      const tabs = tabsByRole[s.role]
+      // `recipientRole` is this platform's own label, not a property of a DocuSign tab: it is not sent.
+      const tabs = tabsByRole[s.role] && Object.fromEntries(Object.entries(tabsByRole[s.role]).map(([group, list]) => [group, (list as Array<Record<string, unknown>>).map(({ recipientRole: _ours, ...tab }) => tab)]))
       return {
         email:        s.email,
         name:         s.name,
@@ -231,7 +235,7 @@ export class DocusignProvider implements ITransactionProvider {
         method: "PUT",
         body: {
           status:       "sent",
-          emailSubject: request.message ?? "Please review and sign",
+          emailSubject: subjectLine(request.message ?? "Please review and sign"),
         },
       })
       if (!sendRes.ok) {
