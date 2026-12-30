@@ -42,6 +42,7 @@
  * intent context, never a protected class), ads-funnel (a listing click lands
  * on the listing page with UTMs; the lead form is the conversion event).
  */
+import { tagAdDestination } from "./ad-destination"
 import { createServiceClient } from "@/lib/supabase/service"
 import { dispatchChatgptCampaign, type ChatgptDispatchResult } from "@/lib/providers/openai-ads"
 import { evaluateContentSafety, type SafetyViolation } from "@/lib/compliance/content-safety-checks"
@@ -120,7 +121,7 @@ function withChatgptUtms(destinationUrl: string, campaignId: string): string {
   u.searchParams.set("utm_source", "chatgpt")
   u.searchParams.set("utm_medium", "paid_ai")
   u.searchParams.set("utm_campaign", campaignId)
-  return u.toString()
+  return tagAdDestination(u.toString(), campaignId) ?? u.toString()
 }
 
 /** Pure: one row of the Ads Manager bulk-upload template (its campaign schema),

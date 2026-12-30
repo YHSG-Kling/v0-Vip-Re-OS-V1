@@ -179,7 +179,7 @@ export async function produceListingAdCampaign(
   // it is not published yet, which keeps the readiness check refusing rather
   // than sending paid traffic to a 404. See lib/ads/ad-destination.ts.
   const { resolveAdDestination } = await import("./ad-destination")
-  const destinationUrl = await resolveAdDestination(supabase, { brokerageId, listingId, teamId })
+  const destinationUrl = await resolveAdDestination(supabase, { brokerageId, listingId, teamId, attribution: { adCampaignId: campaignId, utmSource: "facebook", utmMedium: "paid_social" } })
   const { data: cr, error: crErr } = await supabase.from("ad_creative_variations").insert({
     brokerage_id: brokerageId, ad_campaign_id: campaignId, variation_name: creative.variationName,
     headline: creative.headline, primary_text: creative.primaryText, description: creative.description, call_to_action: creative.callToAction,
