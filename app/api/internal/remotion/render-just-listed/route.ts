@@ -151,6 +151,7 @@ interface BrandContext {
   logoUrl?:     string
   agentName?:   string
   agentPhone?:  string
+  agentPhotoUrl?: string
   showEhoMark:  boolean
   /** Brokerage trade name — the square event compositions' disclosure line. */
   brokerageName?: string
@@ -512,7 +513,9 @@ async function loadBrandContext(svc: ReturnType<typeof createServiceClient>, bro
     .eq("id", agentUserId)
     .maybeSingle()
   const ur = u as { first_name: string | null; last_name: string | null; phone: string | null } | null
+  const { data: face } = await svc.from("agents").select("photo_url, profile_image_url").eq("user_id", agentUserId).maybeSingle()
   return {
+    agentPhotoUrl: (face?.photo_url ?? face?.profile_image_url ?? undefined) as string | undefined,
     primaryColor: reelBrand.primaryColor,
     accentColor:  reelBrand.accentColor,
     logoUrl:      reelBrand.logoUrl ?? undefined,
@@ -892,7 +895,7 @@ async function renderRemotionReel(args: {
       args.voiceoverAlignment ?? args.script,
       composition.durationInFrames,
       composition.fps,
-      { maxWordsPerCue: 4 },
+      { maxWordsPerCue: 6, phrases: true },
     )
     if (plan.cues.length > 0) {
       // captionsCues = word-accurate/estimated cues the CaptionLayer renders.
