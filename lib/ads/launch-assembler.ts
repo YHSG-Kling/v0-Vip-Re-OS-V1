@@ -7,6 +7,7 @@
  * the real Meta/Google objects. Used by the launch handler so an ad can't reach a
  * provider missing a required param (or violating Fair Housing).
  */
+import { tagAdDestination } from "./ad-destination"
 import { createServiceClient } from "@/lib/supabase/service"
 import type { ActionContext } from "@/lib/kernel/action-ledger"
 import type { AdBuildInput, AdObjective, VideoAdPackageSpec } from "./connectors/ad-payload"
@@ -246,7 +247,8 @@ export async function assembleAdFromCampaign(
       description:    creative.description,
       callToAction:   creative.call_to_action,
       mediaAssetUrl:  creative.media_asset_url,
-      destinationUrl: creative.destination_url,
+      // tagged again at launch, so a stored or hand-typed link still routes the lead to whoever paid
+      destinationUrl: tagAdDestination(creative.destination_url, campaignId, { utmSource: campaign.platform, utmMedium: campaign.platform === "google" ? "paid_search" : "paid_social" }),
       videoAd,
       ...(plan ? { headlines: plan.copy.headlines as string[], descriptions: plan.copy.descriptions as string[] } : {}),
     },
