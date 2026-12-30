@@ -1,0 +1,122 @@
+
+> vip-smart-real-estate-os@0.0.0 test:wave159-xg
+> tsx scripts/wave159-xg-guard.ts
+
+root: this tree
+
+═══ K · lib/kernel/ads.ts — the ONE reduction: each campaign's newest reading ═══
+  ✓ K1 NEGATIVE — each campaign keeps its NEWEST reading by captured_at, whatever order the rows came in; the readings are newest first
+  ✓ K2 NEGATIVE — a tie at the newest captured_at is decided by the READER (the higher id, then the row itself), so both orders give the same reading
+  ✓ K3 NEGATIVE — an undated reading is still a campaign's only reading; a dated one outranks it
+  ✓ K4 NEGATIVE — a reading that names no campaign is counted as unattributed and never added to a campaign
+  ✓ K5 NEGATIVE — totals add each campaign's newest reading ACROSS campaigns: $500 from the snapshotted campaign, the other's missing spend counted as unpriced (never $0); a filter narrows the campaigns
+  ✓ K6 POSITIVE CONTROL — the fixture IS the defect: adding the two snapshots gives $800, not the campaign's $500
+
+═══ W · lib/kernel/ads.ts loadAdsWorkspace — one reading per campaign, totals from those, a bounded read that says when it is cut ═══
+  ✓ W1 NEGATIVE — two snapshots of one campaign → ONE reading (the newer) and totals of $500 spend / 10 leads / 15,000 impressions — never $800
+  ✓ W2 NEGATIVE — an uncut read says so: performanceReadCut is null (not missing)
+  ✓ W3 NEGATIVE — past the 1,000-reading bound, a campaign whose newest reading fell beyond it is read on its own: both campaigns show their reading, and the cut is SAID
+  ✓ W4 NEGATIVE — FAIL CLOSED: when the campaign-by-campaign read is refused, the workspace read fails — it never shows a campaign as having no results
+
+═══ R · every reader of ad_performance, driven with two snapshots of one campaign — the newest reading, never the sum ═══
+  ✓ R1 NEGATIVE — recalculateCampaignROI: the derived ad spend is the campaign's newest reading ($500, 10 leads, 4 conversions), never the snapshots added ($800)
+  ✓ R2 NEGATIVE — recalculateChannelPerformance: the ad channel's spend in the window is the newest reading inside it ($500, 10 leads), never the window's rows added
+  ✓ R2b NEGATIVE — a reading taken during the window's last day is inside the window (the month's last day is not dropped)
+  ✓ R3 NEGATIVE — the Ads Manager argues from the newest reading: spend_30d=500 leads=10, citing that reading — never $800 / 16 leads
+  ✓ R4 NEGATIVE — the lead-quality dispute carries the newest reading: spend_30d 500, ad_leads_30d 10 — never 800 / 16
+  ✓ R5 NEGATIVE — the rebalance loop judges each campaign by its newest reading: A's newest is $40 (under the $50 floor), so nothing is compared and no money is proposed to move
+  ✓ R5 POSITIVE CONTROL — the same two campaigns with A's newest reading at $400 for 20 leads ($20 vs $100 a lead) → one gated proposal (the finder still proposes)
+  ✓ R6 NEGATIVE — the bundle roll-up counts the campaign's newest reading: 15,000 impressions and 4 conversions on the dispatch — never 24,000 / 6
+  ✓ R6 NEGATIVE — a REFUSED ad read is counted and said (ad_read_refusals: 1) and adds nothing — never read as zero impressions in silence
+  ✓ R7 POSITIVE — the video-ad learner scores the campaign's newest reading (15,000 impressions), never the two added (24,000)
+  ✓ R7 NEGATIVE — two readings at the SAME captured_at: the reader's tie-break decides (the higher id, 4,000), in either row order — not the database's row order
+  ✓ R8 POSITIVE — the Ads Manager proposer judges the newest reading (a producer → scale), not the older one
+  ✓ R8 NEGATIVE — a tie at the newest captured_at is the reader's (the higher id: the non-producer → pause), not whichever row the database returned first
+  ✓ R9 POSITIVE — the overrun detector reads the newest reading ($100 against a $300 month: no overrun), not the older $900
+  ✓ R9 NEGATIVE — at a tie the reader decides (the higher id: $900, an overrun), not the row order
+  ✓ R10 NEGATIVE — the broker objective compares each window's NEWEST reading: paid leads 30 → 10 — never 30 → 16 (two snapshots of the same 30 days added)
+  ✓ R11 NEGATIVE — the brokerage twin's ads slice: 30-day spend is the campaign's newest reading (50,000 cents, 10 leads) — never 80,000
+  ✓ R12 NEGATIVE — the ROI ledger's ad cost is the campaign's newest reading in the window (50,000 cents, citing that reading) — never 80,000
+
+═══ S · the Ads Manager screen says what the figures are: each campaign's last 30 days, as of its latest reading ═══
+  ✓ S1 POSITIVE CONTROL — the window finder reads a planted ingest literal (45 days) and finds none where there is none
+  ✓ S1 NEGATIVE — AD_READING_WINDOW_DAYS is the window the ingest actually asks every platform for (its own literal, read from stripped source)
+  ✓ S2 NEGATIVE — a campaign's figures are labelled with their period: "Last 30 days, as of Dec 10, 2026"; an imported report says it covers its own dates, never "last 30 days"
+  ✓ S3 NEGATIVE — the line above the tiles says they add each campaign's LAST 30 DAYS as of its own latest reading (not "every result synced"), and the stopped campaigns' figures end at their older readings
+  ✓ S3 NEGATIVE — a campaign whose figures come from an imported report is said to cover that report's own dates
+  ✓ S4 NEGATIVE (rendered) — the campaign card prints its newest reading, labelled "Last 30 days, as of Dec 25, 2026": $500.00 spent and 15,000 impressions — never $800.00 / 24,000
+  ✓ S5 NEGATIVE (rendered) — when the bounded read was cut, the screen prints the note above the tiles
+  ✓ S6 POSITIVE CONTROL — the summing finder catches a planted `perf.reduce((sum, p) => sum + (p.spend || 0), 0)` and passes a find
+  ✓ S6 NEGATIVE — the Ads Manager client never adds a campaign's readings together (it prints the one reading the server kept)
+
+═══ F · scripts/preview/fixtures.ts writes SNAPSHOT readings, the way the writer does ═══
+  ✓ F1 POSITIVE CONTROL — the snapshot finder flags a planted daily-increment series ($10, $12, $9 on three days) and passes a running 30-day total
+  ✓ F1 NEGATIVE — every fixture campaign's readings are trailing-30-day totals: none shrinks while its window still holds every delivery (they were daily increments)
+  ✓ F2 NEGATIVE — no fixture reading names a creative variation, because the writer never sets one (lib/ads/ad-performance-ingest.ts toAdPerformanceRow)
+  ✓ F3 POSITIVE — each campaign's newest reading agrees with itself (ctr = clicks ÷ impressions, cost per lead = spend ÷ leads), the figures a card prints
+
+═══ A · census: every file that READS ad_performance goes through the one reducer ═══
+  ✓ A1 POSITIVE CONTROL — the finder sees a planted summing read (and not a write, nor a tombstone naming the table)
+  ✓ A2 CONTROL — the census finds the readers (≥ 10 files read ad_performance)
+  ✓ A2 NEGATIVE — every one of them reduces through lib/kernel/ads.ts newestAdReadingPerCampaign / totalNewestAdReadings (none adds snapshots on its own)
+  · census: 11 reader file(s) of 5467 scanned under app/, lib/, components/
+
+═══ AS · marketing_assets.performance takes each campaign's newest reading ═══
+  ✓ AS1 NEGATIVE — two 30-day readings of ONE campaign leave the newest, not their sum
+  ✓ AS2 CONTROL — readings of TWO campaigns on one asset add
+  ✓ AS3 CONTROL — a sample with no snapshot key is an increment and still adds
+  ✓ AS4 NEGATIVE — a row written before snapshot keys keeps its totals once, plus the campaign's newest reading
+  ✓ AS5 HOLD (green at base too: the old shape kept no per-campaign spend) — an agent sees no spend anywhere in the performance, per-campaign readings included
+  ✓ AS5 CONTROL — the admin view keeps the spend
+  ✓ AS6 NEGATIVE — the 6-hour ingest files each campaign's reading under its own snapshot key
+
+═══ ST · a campaign whose newest reading is older than 48 hours leaves the CURRENT totals — and no historical window moves ═══
+  ✓ ST0 NEGATIVE — ONE threshold constant in the ads kernel: AD_READING_STALE_AFTER_MS is 48 hours (eight missed 6-hour syncs)
+  ✓ ST1 NEGATIVE — a 3-day-old reading is OUT of the current totals ($500 from the 1-day-old campaign only, 1 counted, 1 left out) and still LISTED as stale with its own date; the campaign keeps its reading on screen
+  ✓ ST2 NEGATIVE — POSITIVE CONTROL for ST1: the same two campaigns with BOTH readings a day old → both count ($800, 2 counted, 0 left out, nothing listed stale)
+  ✓ ST2b NEGATIVE — totalNewestAdReadings with the currency option: the 3-day reading is left out and counted (stale 1), the 1-day reading counts (stale 0)
+  ✓ ST2c NEGATIVE — the edges: exactly 48 hours is current, 48 hours and a minute is stale, an UNDATED reading is stale (nobody can say it is current), a reading dated ahead of now is current
+  ✓ ST2d NEGATIVE — FAIL CLOSED, one clock: the workspace without the caller's `now` refuses (errorKind input) rather than reading a clock of its own; a current total asked for with an unreadable `now` throws
+  ✓ ST2e CONTROL — the same reducer WITHOUT the option is a window: both readings count however old ($800, stale 0)
+  ✓ ST3 NEGATIVE — HISTORICAL WINDOWS ARE NOT CURRENT TOTALS: with the campaign's newest reading 3 days old, the monthly ROI recalculation ($500), a CLOSED period's channel roll-up (40–31 days ago: $500), the brokerage twin (50,000 cents) and the ROI ledger window (50,000 cents) all still read it — while the CURRENT total of the very same rows leaves it out (0 counted, 1 stale)
+  ✓ ST4 NEGATIVE — the Ads Manager REFUSES to rebalance on a stale campaign: the producer's newest reading ($20 a lead against $100) is 3 days old, so no money is proposed to move, and the loop counts the campaign it left out
+  ✓ ST4 POSITIVE CONTROL — the same two campaigns with the producer's reading a day old → one gated proposal (the finder still proposes), nothing left out
+  ✓ ST5 NEGATIVE — the Ads Manager proposer scales or pauses nothing on a 3-day-old reading: the campaign is skipped and counted (staleSkipped 1)
+  ✓ ST5 POSITIVE CONTROL — the same producer read a day ago → a scale proposal
+  ✓ ST6 NEGATIVE — the overrun detector does not judge a stale reading ($900 against a $300 month, 3 days old: no overrun) and its blind spot says the campaign was not judged
+  ✓ ST6 POSITIVE CONTROL — the same $900 read a day ago IS an overrun
+  ✓ ST7 NEGATIVE — the Ads Manager never argues a stale reading as current: the fact says "not updated since" and no spend_30d is cited
+  ✓ ST7 POSITIVE CONTROL — the same reading a day old is argued with its spend_30d
+  ✓ ST8 NEGATIVE — the lead-quality budget dispute leaves the stale campaign out: spend_30d 500 and 10 leads from the current campaign (never 800 / 16), and it says it left 1 out
+  ✓ ST9 NEGATIVE — the stale line: "Not updated since Dec 22, 2026: reconnect the ad account" for a campaign the ingest syncs; a paused campaign is told what would update it (results sync only while live — lib/ads/ad-performance-ingest.ts reads live/launching only), never a reconnect that changes nothing
+  ✓ ST9 CONTROL — the statuses the stale line calls synced are the ingest's own: `.in("status", ["live", "launching"])` in lib/ads/ad-performance-ingest.ts (stripped source)
+  ✓ ST9b NEGATIVE — when EVERY reading is stale the tiles count nothing current: all "—", and the note says no campaign updated in the last 48 hours (not "No ad results yet")
+  ✓ ST9b POSITIVE CONTROL — one current campaign → the tiles are measured ($500.00)
+  ✓ ST9c NEGATIVE (rendered) — each stale campaign still prints its own figures ($321.00 spent) beside "Not updated since …", and the line above the tiles says the totals cover 1 of the 3 campaigns and leave out 2
+  ✓ ST9c POSITIVE CONTROL (rendered) — without the server's currency verdict nothing is called stale and nothing is said to be left out (the client reads no clock of its own)
+  ✓ ST10 POSITIVE CONTROL — the finder sees a planted currency option, and not one inside a comment or a string
+  ✓ ST10 NEGATIVE — every reader of ad_performance (11) is classified: each CURRENT one passes the currency option with AD_READING_STALE_AFTER_MS, and no HISTORICAL window names it (so none can pick it up by accident)
+  ✓ ST10b NEGATIVE — 'now' comes from the caller, one read each: the page passes its one `new Date()` to loadAdsWorkspace, the sweep passes one clock to the proposer and the rebalance loop, the exceptions-first load passes its own `now` to the overrun detector
+
+═══ P · registration ═══
+  ✓ P1 NEGATIVE — test:wave159-xg runs this file, and the guard chain runs it exactly once
+
+78 passed, 0 failed
+WAVE159_XG_PASS
+BLIND SPOTS
+  · SIMULATED: an in-memory database with the live column names; no live row was read or written, no row security ran, no SQL
+    applied, no provider was called. No live ad account is connected, so no real snapshot series was observed.
+  · "Newest" is the newest captured_at the table holds. The table has no report-date column: a reading's 30 days are the platform's
+    own trailing window at sync time, so a stopped campaign's figures are its last 30 days as of its LAST sync, not of today.
+  · Time comparisons (the broker objective's two windows, the ROI channel window, the ROI ledger window, the twin's 30 days, the
+    managers' 30 days) take each campaign's newest reading INSIDE the window; a snapshot's 30 days need not line up with the
+    window's dates. A lifetime spend is not derivable from trailing snapshots at all.
+  · The workspace bound is 1,000 (PostgREST's default max-rows). A project whose max-rows is set LOWER would cut the read below the
+    bound without a word, and this guard cannot see that.
+  · A ChatGPT report a person imported covers whatever dates the CSV covered — the import does not record them; it is labelled as
+    an imported report, never as "last 30 days".
+  · The rendered checks use react-dom/server; no browser ran.
+  · ST (staleness) measures from the CALLER's clock. The ads page reads the real clock; a preview capture whose fixture "today"
+    (PREVIEW_NOW) is more than ~2 days behind the capture's real date shows every fixture campaign as stale — that is the
+    fixture's clock, not the rule. The census classifies the 11 reader files of today by hand-kept lists; a NEW reader fails
+    ST10 until someone decides whether it is a current total or a historical window. Undated readings count as stale.
