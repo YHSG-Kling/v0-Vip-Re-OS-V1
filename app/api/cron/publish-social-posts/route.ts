@@ -19,7 +19,10 @@ import { verifyCronAuth } from "@/lib/cron-auth"
 import { decryptSecret, decryptSecretFields } from "@/lib/security/secret-crypto"
 
 export const dynamic = "force-dynamic"
-export const maxDuration = 60
+// Providers process video after accepting it (lib/social/publisher.ts polls them), so one post can take minutes. No new post is
+// started once TICK_BUDGET_MS has passed: it stays 'scheduled' for the next tick.
+export const maxDuration = 300
+const TICK_BUDGET_MS = 120_000
 
 /** Record the exact text of a published social post as the version that went out (wave 145, lane 145Z). Never throws. */
 async function recordSocialPostOut(svc: any, post: any, via: string, ref: string | null): Promise<void> {
@@ -143,9 +146,12 @@ export async function GET(request: Request) {
       platform?: string
       externalPostId?: string
       error?: string
+      channels?: Array<{ platform: string; ok: boolean; error?: string }>
     }[] = []
 
+    const startedAt = Date.now()
     for (const post of posts || []) {
+      if (Date.now() - startedAt > TICK_BUDGET_MS) break
       // Idempotent check — skip if already published
       if (post.status === "published") {
         results.push({ postId: post.id, status: "skipped" })
@@ -226,11 +232,18 @@ export async function GET(request: Request) {
 
       try {
         // Step 1: UPDATE social_posts SET status='publishing'
-        const { error: publishingFlagErr } = await supabase
+        // THE CLAIM (wave 160, lane PUB): only the tick that moves the row off 'scheduled' publishes it. An overlapping tick or a
+        // duplicate callback matches nothing and leaves the row alone (it used to publish again, or stamp the row 'failed').
+        const { data: claimed, error: publishingFlagErr } = await supabase
           .from("social_posts")
           .update({ status: "publishing", updated_at: new Date().toISOString() })
-          .eq("id", post.id)
-        if (publishingFlagErr) console.error(`[publish-social-posts] post NOT marked publishing: ${publishingFlagErr.message}`)
+          .eq("id", post.id).eq("status", "scheduled")
+          .select("id")
+        if (publishingFlagErr || (Array.isArray(claimed) && claimed.length === 0)) {
+          if (publishingFlagErr) console.error(`[publish-social-posts] post ${post.id} not claimed (not published): ${publishingFlagErr.message}`)
+          results.push({ postId: post.id, status: "skipped", error: publishingFlagErr ? publishingFlagErr.message : "already being published" })
+          continue
+        }
 
         // Step 2: Run brand compliance check before publish
         if (post.brokerage_id) {
@@ -326,7 +339,7 @@ export async function GET(request: Request) {
           if (!post.user_id) throw new Error("platform=all names no author — whose accounts would it post to? Not posted")
           const { data: accounts, error: allAcctErr } = await supabase
             .from("social_media_accounts")
-            .select("platform, access_token, account_id, user_id")
+            .select("id, platform, access_token, account_id, user_id")
             .eq("brokerage_id", post.brokerage_id)
             .eq("user_id", post.user_id)
             .eq("is_active", true)
@@ -334,7 +347,11 @@ export async function GET(request: Request) {
           // Stored tokens are enc:v1 envelopes (legacy plaintext passes through) — decrypt before use.
           // 157C round 2: only connections that name a REAL provider identity (never the placeholder / a Page not yet chosen).
           const { connectionIdentityVerdict: identityOf } = await import("@/lib/social/coordinated-posting")
-          const targets = ((accounts ?? []) as Array<{ platform: string; access_token: string; account_id: string; user_id: string | null }>).filter((a) => identityOf(a).ok).map((a) => decryptSecretFields(a, ["access_token"]))
+          const connected = (accounts ?? []) as Array<{ id: string; platform: string; access_token: string; account_id: string; user_id: string | null }>
+          const targets = connected.filter((a) => identityOf(a).ok).map((a) => decryptSecretFields(a, ["access_token"]))
+          // EVERY CHANNEL REPORTS ITS OWN RESULT (wave 160): a connection that cannot post is a channel that did not get the post.
+          const channels: Array<{ platform: string; ok: boolean; error?: string }> = connected.filter((a) => !identityOf(a).ok)
+            .map((a) => ({ platform: a.platform, ok: false, error: (identityOf(a) as { why?: string }).why ?? "this connection cannot post" }))
           if (targets.length === 0) {
             await sentinelWrite(supabase, supabase.from("social_posts").update({
               status: "failed", error_message: "platform=all but no connected social accounts", updated_at: new Date().toISOString(),
@@ -344,7 +361,6 @@ export async function GET(request: Request) {
           }
           const fanDisclosures = await assembleSocialDisclosures(supabase, { brokerageId: post.brokerage_id, userId: post.user_id })
           const fanContent = appendDisclosures(post.content, fanDisclosures)
-          let anyOk = false
           for (const acct of targets) {
             try {
               // Wave 143 (lane 143F): the YouTube leg NAMES its privacy (resolved from the file's classification at
@@ -366,15 +382,19 @@ export async function GET(request: Request) {
                 accessToken: acct.access_token, accountId: acct.account_id, hashtags: post.hashtags || [],
                 privacyStatus: fanYoutubePrivacy,
               }, { brokerageId: post.brokerage_id, postId: post.id, cycle: `${post.id}:${acct.platform}:${acct.account_id}`, actorUserId: post.user_id ?? null })
-              await sentinelWrite(supabase, supabase.from("social_publish_log").insert({
-                social_post_id: post.id, brokerage_id: post.brokerage_id, platform: acct.platform,
+              channels.push({ platform: acct.platform, ok: pr.success, error: pr.success ? undefined : pr.error ?? "publish failed" })
+              // A replayed channel (a retry of a partly published post) already has its receipt.
+              const { data: prior } = pr.success && pr.externalPostId
+                ? await supabase.from("social_publish_log").select("id").eq("social_post_id", post.id).eq("external_post_id", pr.externalPostId).eq("publish_status", "published").limit(1)
+                : { data: null }
+              if (!prior?.length) await sentinelWrite(supabase, supabase.from("social_publish_log").insert({
+                social_post_id: post.id, brokerage_id: post.brokerage_id, platform: acct.platform, account_id: acct.id,
                 publish_status: pr.success ? "published" : "failed",
                 external_post_id: pr.success ? (pr.externalPostId ?? null) : null,
                 error_message: pr.success ? null : (pr.error ?? "publish failed"),
                 published_at: pr.success ? new Date().toISOString() : null,
                 created_at: new Date().toISOString(),
               }), { table: "social_publish_log", flow: "social_publish_log_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
-              if (pr.success) anyOk = true
               // Wave 142 (lane 142F): the fan-out's YouTube leg records its id on the asset too.
               if (pr.success && String(acct.platform ?? "").toLowerCase() === "youtube") {
                 const { recordYouTubePublishOnAsset } = await import("@/lib/video/youtube-publish")
@@ -385,21 +405,27 @@ export async function GET(request: Request) {
                 if (!rec.ok) console.error(`[publish-social-posts] YouTube id not recorded on the asset for post ${post.id} (fan-out): ${rec.reason}`)
               }
             } catch (fanErr) {
+              channels.push({ platform: acct.platform, ok: false, error: (fanErr as Error).message })
               await sentinelWrite(supabase, supabase.from("social_publish_log").insert({
                 social_post_id: post.id, brokerage_id: post.brokerage_id, platform: acct.platform,
                 publish_status: "failed", error_message: (fanErr as Error).message, created_at: new Date().toISOString(),
               }), { table: "social_publish_log", flow: "social_publish_log_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
             }
           }
-          if (anyOk) await recordSocialPostOut(supabase, post, "all", null)
+          // ONE FAILURE NEVER READS AS ALL-SUCCESS: the row is 'published' only when every channel was; otherwise 'failed', naming
+          // what went out and what did not. A retry re-runs the fan-out and the ledger replays the channels that already posted.
+          const sent = channels.filter((c) => c.ok).map((c) => c.platform)
+          const missed = channels.filter((c) => !c.ok)
+          const allOk = sent.length > 0 && missed.length === 0
+          if (sent.length) await recordSocialPostOut(supabase, post, "all", null)
           const { error: fanoutStatusErr } = await supabase.from("social_posts").update({
-            status: anyOk ? "published" : "failed",
-            published_at: anyOk ? new Date().toISOString() : null,
-            error_message: anyOk ? null : "platform=all fan-out failed on every connected platform",
+            status: allOk ? "published" : "failed",
+            published_at: sent.length ? new Date().toISOString() : null,
+            error_message: allOk ? null : `${sent.length ? `Partly published — posted to ${sent.join(", ")}` : "Not published on any channel"}. Not posted: ${missed.map((c) => `${c.platform} (${c.error})`).join("; ")}`,
             updated_at: new Date().toISOString(),
           }).eq("id", post.id)
           if (fanoutStatusErr) console.error(`[publish-social-posts] fan-out outcome NOT saved on the post: ${fanoutStatusErr.message}`)
-          results.push({ postId: post.id, status: anyOk ? "published" : "failed", platform: "all" })
+          results.push({ postId: post.id, status: allOk ? "published" : "failed", platform: "all", channels })
           continue
         }
 
@@ -421,6 +447,17 @@ export async function GET(request: Request) {
           const { connectionIdentityVerdict } = await import("@/lib/social/coordinated-posting")
           const idv = connectionIdentityVerdict(account as { platform: string; account_id: string | null; user_id: string | null })
           if (!idv.ok) throw new Error(`Not posted — ${idv.why}`)
+        }
+        // NO BORROWED SEATS (wave 160, lane PUB): social_account_id arrives from request bodies, so a post could name a colleague's
+        // own connection. Another person's account is used only when it is a Page / channel an admin seat connected for the
+        // workspace; coordinated posts were already re-authorized above by the owner's opt-in.
+        const ownerUserId = (account as { user_id?: string | null }).user_id
+        if (!coordinated && ownerUserId && post.user_id && ownerUserId !== post.user_id) {
+          const { data: owner, error: ownerErr } = await supabase.from("users").select("user_type").eq("id", ownerUserId).eq("brokerage_id", post.brokerage_id).maybeSingle()
+          if (ownerErr) throw new Error(`Not posted — the account owner's seat could not be checked (${ownerErr.message})`)
+          const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+          const workspacePage = ["facebook", "instagram", "google_business", "youtube"].includes(String(account.platform)) && TENANT_ADMIN_USER_TYPES.has(String((owner as { user_type?: string } | null)?.user_type ?? ""))
+          if (!workspacePage) throw new Error("Not posted — that connected account belongs to someone else. Connect your own, or ask its owner to opt in to coordinated posting.")
         }
 
         // Step 4: Append required real-estate disclosures (brokerage name +
