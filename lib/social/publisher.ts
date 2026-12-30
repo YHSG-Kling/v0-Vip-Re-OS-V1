@@ -2,6 +2,10 @@
 // Platform publishing library for Layer 9.2 Social Media Automation
 // Supports: facebook, instagram, linkedin, twitter, tiktok, youtube, pinterest
 //
+// THE ONE RULE (wave 160, lane PUB): a post goes out AS THE USER MADE IT or it is refused with the reason. Nothing is truncated,
+// dropped or re-shaped, and success is reported only for a post the provider confirmed. `outcomeUnknown` = the provider accepted
+// something and never confirmed it: never re-sent blind (the ledger settles it 'unknown').
+//
 // All social API egress routes through the single connector-gateway (the /ecc:api-connector-builder
 // "one egress path" rule). YouTube is the lone exception: its resumable upload needs the init
 // response's Location header + a binary PUT to that returned URL, neither of which the gateway
@@ -10,6 +14,7 @@
 import { callConnector, type GatewayAuth } from "@/lib/agentic-os/connector-gateway"
 import { graphPost } from "@/lib/providers/meta/client"
 import { withActionLedger, isTimeoutLike, type ActionReasonCode, type LedgerClient } from "@/lib/kernel/action-ledger"
+import { classifyMediaUrl } from "@/lib/video/media-variant-contract"
 
 /** One social POST through the gateway. Returns the gateway result; callers map the provider shape. */
 function socialPost(connector: string, baseUrl: string, path: string, body: unknown, auth: GatewayAuth, headers?: Record<string, string>) {
@@ -33,6 +38,8 @@ export interface PublishParams {
    * "private" — never broadcast); the platform's own product video names "public" explicitly.
    */
   privacyStatus?: "public" | "unlisted" | "private"
+  /** How long to wait on a provider that processes media after accepting it. Proofs pass intervalMs 0. */
+  poll?: { intervalMs: number; attempts: number }
 }
 
 export interface PublishResult {
@@ -40,6 +47,8 @@ export interface PublishResult {
   externalPostId?: string
   error?: string
   platform: string
+  /** The provider may hold the post and did not say; externalPostId then carries the handle it accepted (if any). */
+  outcomeUnknown?: boolean
 }
 
 /**
@@ -115,7 +124,7 @@ export function ledgerSocialPublish(
   }, publish, {
     settle: (r) => r.success
       ? { status: "executed", outcome: "published", provider: platform, providerRef: r.externalPostId ?? null, costUsd: 0 }
-      : { status: isTimeoutLike(r.error) ? "unknown" : "failed", outcome: "publish_failed", provider: platform, error: r.error ?? null },
+      : { status: r.outcomeUnknown || isTimeoutLike(r.error) ? "unknown" : "failed", outcome: "publish_failed", provider: platform, providerRef: r.outcomeUnknown ? r.externalPostId ?? null : null, error: r.error ?? null },
     replay: (claim) => claim.kind === "replay"
       ? { success: true, externalPostId: claim.entry.provider_ref ?? undefined, platform }
       : { success: false, platform, error: claim.kind === "refused" ? claim.error : `publish ${claim.kind === "unknown" ? "outcome unknown — not re-posted; reconcile it first" : "already in flight"}` },
@@ -144,7 +153,7 @@ async function publishToSocialPlatformUnledgered(
     // adding it to the limits table degrades to today's behaviour (published,
     // unchecked) instead of a false "unknown platform" on a platform that IS
     // supported.
-    const preflight = validateContentForPlatform(platform, params.content, params.mediaUrls)
+    const preflight = validateContentForPlatform(platform, composeText(platform, params), params.mediaUrls)
     if (!preflight.valid && !preflight.error?.startsWith("Unknown platform")) {
       return { success: false, error: preflight.error, platform }
     }
@@ -183,127 +192,318 @@ async function publishToSocialPlatformUnledgered(
   }
 }
 
+// ── shared rules ─────────────────────────────────────────────────────────────
+
+/** The text exactly as it goes out: the caption plus its hashtags. Every length rule is judged on THIS string. */
+function composeText(platform: string, params: PublishParams): string {
+  const tags = (params.hashtags ?? []).map((h) => `#${String(h).replace(/^#+/, "")}`).join(" ")
+  if (!tags) return params.content
+  return `${params.content}${platform.toLowerCase() === "twitter" ? " " : "\n\n"}${tags}`
+}
+
+/** A step BEFORE the post is created failed: nothing is live, so the message must never read as "did the provider answer?". */
+function notSent(step: string, error: string | null | undefined): Error {
+  const why = !error || isTimeoutLike(error) ? "the provider did not answer" : error
+  return new Error(`${step}: ${why}. Nothing was posted.`)
+}
+
+function unknownOutcome(platform: string, what: string, handle?: string): PublishResult {
+  return { success: false, platform, outcomeUnknown: true, externalPostId: handle, error: `Outcome unknown — ${what} It was not sent again; check the channel before retrying.` }
+}
+
+/** The answer to the call that CREATES the post: an unanswered call, or an answer naming no post, is unknown — never success. */
+function createdPost(platform: string, res: { ok: boolean; error?: string | null }, id: unknown): PublishResult {
+  if (!res.ok) {
+    if (isTimeoutLike(res.error)) return unknownOutcome(platform, `the publish call was not answered (${res.error}).`)
+    return { success: false, platform, error: res.error || `${platform} API error` }
+  }
+  if (!id) return unknownOutcome(platform, `${platform} accepted the request and returned no post id.`)
+  return { success: true, externalPostId: String(id), platform }
+}
+
+/** Ask until `step` answers or the budget is spent (null). */
+async function pollFor<T>(params: PublishParams, step: () => Promise<T | null>): Promise<T | null> {
+  const { intervalMs, attempts } = params.poll ?? { intervalMs: 10_000, attempts: 18 }
+  for (let i = 0; i < attempts; i++) {
+    const v = await step()
+    if (v !== null) return v
+    if (intervalMs > 0 && i < attempts - 1) await new Promise((r) => setTimeout(r, intervalMs))
+  }
+  return null
+}
+
+interface Media { bytes: Buffer; type: string; kind: "image" | "gif" | "video" }
+const MIME: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm" }
+
+/** The source file's bytes, for the providers that take an upload. Public hosts only: media URLs arrive from request bodies. */
+async function downloadMedia(url: string): Promise<Media> {
+  const res = await callConnector<Buffer>({ connector: "asset-download", baseUrl: "", path: "", url, method: "GET", auth: { style: "none" }, responseType: "arraybuffer", timeoutMs: 60_000, publicHostOnly: true })
+  if (!res.ok || !res.data?.byteLength) throw notSent("The media file could not be fetched", res.error)
+  const header = String(res.headers?.["content-type"] ?? "").split(";")[0].trim().toLowerCase()
+  const ext = url.split(/[?#]/)[0].split(".").pop()?.toLowerCase() ?? ""
+  const type = /^(image|video)\//.test(header) ? header : MIME[ext]
+  if (!type) throw notSent("The media file", "it is neither a photo nor a video this connector recognises")
+  return { bytes: res.data, type, kind: type === "image/gif" ? "gif" : type.startsWith("video/") ? "video" : "image" }
+}
+
+/** A multipart/binary upload through the gateway. */
+async function upload(connector: string, step: string, url: string, token: string, body: unknown, bodyType: "binary" | "multipart", headers?: Record<string, string>, method: "POST" | "PUT" = "POST") {
+  const res = await callConnector<any>({ connector, baseUrl: "", path: "", url, method, auth: { style: "bearer", token }, headers, body, bodyType, timeoutMs: 120_000 })
+  if (!res.ok) throw notSent(step, res.error)
+  return res
+}
+
 // Facebook + Instagram route through the official `facebook-nodejs-business-sdk`
 // adapter (lib/providers/meta/client.ts, wave 71A) instead of socialPost/the
 // connector gateway.
 
-async function publishToFacebook(params: PublishParams): Promise<PublishResult> {
-  const hasMedia = params.mediaUrls && params.mediaUrls.length > 0
-  const content = params.hashtags?.length
-    ? `${params.content}\n\n${params.hashtags.map((h) => `#${h}`).join(" ")}`
-    : params.content
+async function graphStep(token: string, path: string[], body: Record<string, unknown>, step: string): Promise<string> {
+  const res = await graphPost<any>(token, path, body)
+  if (!res.ok || !res.data?.id) throw notSent(step, res.error)
+  return String(res.data.id)
+}
 
-  if (hasMedia) {
-    // Photo/video post.
-    const res = await graphPost<any>(params.accessToken, [params.accountId, "photos"], { url: params.mediaUrls![0], caption: content })
-    if (!res.ok) throw new Error(res.error || "Facebook API error")
-    return { success: true, externalPostId: res.data?.id, platform: "facebook" }
-  } else {
-    // Text post
-    const res = await graphPost<any>(params.accessToken, [params.accountId, "feed"], { message: content })
-    if (!res.ok) throw new Error(res.error || "Facebook API error")
-    return { success: true, externalPostId: res.data?.id, platform: "facebook" }
+async function publishToFacebook(params: PublishParams): Promise<PublishResult> {
+  const content = composeText("facebook", params)
+  const media = params.mediaUrls ?? []
+  const post = async (edge: string, body: Record<string, unknown>) => {
+    const res = await graphPost<any>(params.accessToken, [params.accountId, edge], body)
+    return createdPost("facebook", res, res.data?.id)
   }
+  // https://developers.facebook.com/docs/pages-api/posts/
+  if (media.length === 0) return post("feed", { message: content })
+  if (media.length === 1 && classifyMediaUrl(media[0]) === "video") {
+    // https://developers.facebook.com/docs/graph-api/reference/page/videos/ (file_url); processing is read back from video.status
+    const created = await post("videos", { file_url: media[0], description: content })
+    if (!created.success) return created
+    const state = await pollFor(params, async () => {
+      const { graphGet } = await import("@/lib/providers/meta/client")
+      // https://developers.facebook.com/docs/graph-api/reference/video-status/
+      const res = await graphGet<any>(params.accessToken, [created.externalPostId!], { fields: "status" })
+      const s = res.data?.status?.video_status
+      return s === "ready" || s === "error" ? (s as string) : null
+    })
+    if (state === "error") return { success: false, platform: "facebook", error: "Facebook could not process the video, so it was not posted." }
+    if (state !== "ready") return unknownOutcome("facebook", "Facebook accepted the video and was still processing it.", created.externalPostId)
+    return created
+  }
+  // https://developers.facebook.com/docs/graph-api/reference/page/photos/
+  if (media.length === 1) return post("photos", { url: media[0], caption: content })
+  // Multi-photo post (same page, "Uploading an unpublished photo" then /feed attached_media): all photos or no post.
+  const ids: string[] = []
+  for (const url of media) ids.push(await graphStep(params.accessToken, [params.accountId, "photos"], { url, published: false }, `Facebook photo ${ids.length + 1} of ${media.length}`))
+  return post("feed", { message: content, attached_media: ids.map((id) => ({ media_fbid: id })) })
+}
+
+/** https://developers.facebook.com/docs/instagram-platform/content-publishing/ — GET /<container>?fields=status_code */
+async function instagramContainerReady(params: PublishParams, id: string, what: string): Promise<void> {
+  const { graphGet } = await import("@/lib/providers/meta/client")
+  const state = await pollFor(params, async () => {
+    const res = await graphGet<any>(params.accessToken, [id], { fields: "status_code" })
+    const s = res.data?.status_code
+    return s === "FINISHED" || s === "ERROR" || s === "EXPIRED" ? (s as string) : null
+  })
+  if (state !== "FINISHED") throw notSent(what, state ? `Instagram reported ${state}` : "Instagram did not finish processing it in time")
 }
 
 async function publishToInstagram(params: PublishParams): Promise<PublishResult> {
-  if (!params.mediaUrls || params.mediaUrls.length === 0) {
-    throw new Error("Instagram requires media")
+  const media = params.mediaUrls ?? []
+  if (media.length === 0) throw new Error("Instagram requires media")
+  const caption = composeText("instagram", params)
+  const container = (body: Record<string, unknown>, step: string) => graphStep(params.accessToken, [params.accountId, "media"], body, step)
+
+  // https://developers.facebook.com/docs/instagram-platform/content-publishing/ — single image, reel, or carousel containers
+  let creationId: string
+  if (media.length === 1) {
+    const video = classifyMediaUrl(media[0]) === "video"
+    creationId = await container(video ? { media_type: "REELS", video_url: media[0], caption, share_to_feed: true } : { image_url: media[0], caption }, "Instagram media container")
+    if (video) await instagramContainerReady(params, creationId, "Instagram reel")
+  } else {
+    const children: string[] = []
+    for (const url of media) {
+      const video = classifyMediaUrl(url) === "video"
+      const what = `Instagram carousel item ${children.length + 1} of ${media.length}`
+      const id = await container(video ? { media_type: "VIDEO", video_url: url, is_carousel_item: true } : { image_url: url, is_carousel_item: true }, what)
+      if (video) await instagramContainerReady(params, id, what)
+      children.push(id)
+    }
+    creationId = await container({ media_type: "CAROUSEL", children: children.join(","), caption }, "Instagram carousel container")
+    await instagramContainerReady(params, creationId, "Instagram carousel")
   }
 
-  const caption = params.hashtags?.length
-    ? `${params.content}\n\n${params.hashtags.map((h) => `#${h}`).join(" ")}`
-    : params.content
+  const res = await graphPost<any>(params.accessToken, [params.accountId, "media_publish"], { creation_id: creationId })
+  return createdPost("instagram", res, res.data?.id)
+}
 
-  // Step 1: Create media container
-  const containerRes = await graphPost<any>(params.accessToken, [params.accountId, "media"], { image_url: params.mediaUrls[0], caption })
-  if (!containerRes.ok) throw new Error(containerRes.error || "Instagram container error")
-
-  // Step 2: Publish container
-  const publishRes = await graphPost<any>(params.accessToken, [params.accountId, "media_publish"], { creation_id: containerRes.data?.id })
-  if (!publishRes.ok) throw new Error(publishRes.error || "Instagram publish error")
-  return { success: true, externalPostId: publishRes.data?.id, platform: "instagram" }
+const LINKEDIN = "https://api.linkedin.com"
+const RESTLI = { "X-Restli-Protocol-Version": "2.0.0" }
+/** Versioned (/rest) calls name their version: https://learn.microsoft.com/en-us/linkedin/marketing/versioning */
+const LINKEDIN_VERSIONED = { ...RESTLI, "Linkedin-Version": "202611" }
+/** /rest/posts `commentary` is "little" text: an unescaped reserved character cuts or re-shapes the post. Hashtags stay.
+ *  https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/little-text-format */
+function littleText(text: string): string {
+  return text.replace(/#[\p{L}\p{N}_]+|[|{}@[\]()<>#\\*_~]/gu, (m) => (m.length > 1 ? m : `\\${m}`))
 }
 
 async function publishToLinkedIn(params: PublishParams): Promise<PublishResult> {
-  const hasMedia = params.mediaUrls && params.mediaUrls.length > 0
-  const content = params.hashtags?.length
-    ? `${params.content}\n\n${params.hashtags.map((h) => `#${h}`).join(" ")}`
-    : params.content
+  const content = composeText("linkedin", params)
+  const author = `urn:li:person:${params.accountId}`
+  const auth = { style: "bearer" as const, token: params.accessToken }
+  const files: Media[] = []
+  for (const url of params.mediaUrls ?? []) files.push(await downloadMedia(url))
+  if (files.length > 1 && files.some((f) => f.kind !== "image")) throw new Error("LinkedIn takes several photos, or one video, in a post — not a mix, several videos or an animated GIF. Nothing was posted.")
 
-  const shareData: any = {
-    author: `urn:li:person:${params.accountId}`,
+  if (files.length > 1) {
+    const images: Array<{ id: string }> = []
+    for (const f of files) {
+      // https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/images-api
+      const what = `LinkedIn image ${images.length + 1} of ${files.length}`
+      const init = await socialPost("linkedin", LINKEDIN, "rest/images?action=initializeUpload", { initializeUploadRequest: { owner: author } }, auth, LINKEDIN_VERSIONED)
+      const { uploadUrl, image } = init.data?.value ?? {}
+      if (!init.ok || !uploadUrl || !image) throw notSent(what, init.error)
+      await upload("linkedin", what, uploadUrl, params.accessToken, f.bytes, "binary", { "Content-Type": f.type }, "PUT")
+      images.push({ id: image })
+    }
+    // https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/multiimage-post-api
+    const res = await socialPost("linkedin", LINKEDIN, "rest/posts", {
+      author, commentary: littleText(content), visibility: "PUBLIC", lifecycleState: "PUBLISHED", isReshareDisabledByAuthor: false,
+      distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
+      content: { multiImage: { images } },
+    }, auth, LINKEDIN_VERSIONED)
+    return createdPost("linkedin", res, res.headers?.["x-restli-id"])
+  }
+
+  // One photo or video (and text only): https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin
+  let asset: string | null = null
+  const file = files[0]
+  const video = file?.kind === "video"
+  if (file) {
+    const reg = await socialPost("linkedin", LINKEDIN, "v2/assets?action=registerUpload", {
+      registerUploadRequest: {
+        recipes: [`urn:li:digitalmediaRecipe:feedshare-${video ? "video" : "image"}`], owner: author,
+        serviceRelationships: [{ relationshipType: "OWNER", identifier: "urn:li:userGeneratedContent" }],
+      },
+    }, auth, RESTLI)
+    const mechanism = reg.data?.value?.uploadMechanism?.["com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest"]
+    asset = reg.data?.value?.asset ?? null
+    if (!reg.ok || !mechanism?.uploadUrl || !asset) throw notSent("LinkedIn upload registration", reg.error)
+    await upload("linkedin", "LinkedIn media upload", mechanism.uploadUrl, params.accessToken, file.bytes, "binary", { ...(mechanism.headers ?? {}), "Content-Type": file.type }, "PUT")
+    if (video) {
+      // https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/vector-asset-api (recipe status)
+      const state = await pollFor(params, async () => {
+        const res = await callConnector<any>({ connector: "linkedin", baseUrl: LINKEDIN, path: `v2/assets/${encodeURIComponent(asset!.split(":").pop()!)}`, method: "GET", auth, headers: RESTLI })
+        const s = res.data?.recipes?.[0]?.status
+        return s === "AVAILABLE" || s === "CLIENT_ERROR" || s === "INCOMPLETE" ? (s as string) : null
+      })
+      if (state !== "AVAILABLE") throw notSent("LinkedIn video processing", state ? `LinkedIn reported ${state}` : "LinkedIn did not finish processing it in time")
+    }
+  }
+
+  const res = await socialPost("linkedin", LINKEDIN, "v2/ugcPosts", {
+    author,
     lifecycleState: "PUBLISHED",
     specificContent: {
       "com.linkedin.ugc.ShareContent": {
         shareCommentary: { text: content },
-        shareMediaCategory: hasMedia ? "IMAGE" : "NONE",
+        shareMediaCategory: asset ? (video ? "VIDEO" : "IMAGE") : "NONE",
+        ...(asset ? { media: [{ status: "READY", media: asset }] } : {}),
       },
     },
-    visibility: {
-      "com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC",
-    },
-  }
+    visibility: { "com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC" },
+  }, auth, RESTLI)
+  return createdPost("linkedin", res, res.data?.id ?? res.headers?.["x-restli-id"])
+}
 
-  if (hasMedia) {
-    shareData.specificContent["com.linkedin.ugc.ShareContent"].media = [
-      { status: "READY", media: params.mediaUrls![0] },
-    ]
-  }
+const X_API = "https://api.x.com"
+/** https://docs.x.com/x-api/media/quickstart/media-upload-chunked (limits table) */
+const X_MAX_BYTES = { image: 5 * 1024 * 1024, gif: 15 * 1024 * 1024, video: 200 * 1024 * 1024 }
+const X_CHUNK = 4 * 1024 * 1024
 
-  const res = await socialPost("linkedin", "https://api.linkedin.com", "v2/ugcPosts", shareData,
-    { style: "bearer", token: params.accessToken },
-    { "X-Restli-Protocol-Version": "2.0.0" })
-  if (!res.ok) throw new Error(res.error || "LinkedIn API error")
-  return { success: true, externalPostId: res.data?.id, platform: "linkedin" }
+/** One file → X media_id. Images: one upload; video and GIF: initialize / append / finalize / status. */
+async function uploadToX(params: PublishParams, f: Media, what: string): Promise<string> {
+  const auth = { style: "bearer" as const, token: params.accessToken }
+  if (f.bytes.byteLength > X_MAX_BYTES[f.kind]) throw notSent(what, `the file is larger than the ${X_MAX_BYTES[f.kind] / 1024 / 1024} MB this connector can send to X`)
+  const form = (fields: Record<string, string>, bytes: Buffer) => {
+    const fd = new FormData()
+    for (const [k, v] of Object.entries(fields)) fd.append(k, v)
+    fd.append("media", new Blob([new Uint8Array(bytes)], { type: f.type }), "media")
+    return fd
+  }
+  // A connection made before the `media` scope was requested is refused here: reconnect X.
+  if (f.kind === "image") {
+    // https://docs.x.com/x-api/media/upload-media
+    const res = await upload("twitter", what, `${X_API}/2/media/upload`, params.accessToken, form({ media_category: "tweet_image" }, f.bytes), "multipart")
+    if (!res.data?.data?.id) throw notSent(what, "X returned no media id")
+    return String(res.data.data.id)
+  }
+  const init = await socialPost("twitter", X_API, "2/media/upload/initialize", { media_type: f.type, total_bytes: f.bytes.byteLength, media_category: f.kind === "gif" ? "tweet_gif" : "tweet_video" }, auth)
+  const id = init.data?.data?.id
+  if (!init.ok || !id) throw notSent(what, init.error)
+  for (let at = 0, i = 0; at < f.bytes.byteLength; at += X_CHUNK, i++) {
+    await upload("twitter", what, `${X_API}/2/media/upload/${id}/append`, params.accessToken, form({ segment_index: String(i) }, f.bytes.subarray(at, at + X_CHUNK)), "multipart")
+  }
+  const done = await callConnector<any>({ connector: "twitter", baseUrl: X_API, path: `2/media/upload/${id}/finalize`, method: "POST", auth, timeoutMs: 60_000 })
+  if (!done.ok) throw notSent(what, done.error)
+  let info = done.data?.data?.processing_info
+  if (info && info.state !== "succeeded") {
+    const state = await pollFor(params, async () => {
+      const res = await callConnector<any>({ connector: "twitter", baseUrl: X_API, path: "2/media/upload", query: { command: "STATUS", media_id: String(id) }, method: "GET", auth })
+      info = res.data?.data?.processing_info
+      return info?.state === "succeeded" || info?.state === "failed" ? (info.state as string) : null
+    })
+    if (state !== "succeeded") throw notSent(what, state ? `X could not process it (${info?.error?.message ?? "failed"})` : "X did not finish processing it in time")
+  }
+  return String(id)
 }
 
 async function publishToTwitter(params: PublishParams): Promise<PublishResult> {
-  const content = params.hashtags?.length
-    ? `${params.content} ${params.hashtags.map((h) => `#${h}`).join(" ")}`
-    : params.content
-
-  // Truncate to 280 chars for Twitter
-  const tweetText = content.length > 280 ? content.substring(0, 277) + "..." : content
-
-  // WAVE 160 (Batch 0, truth before features): a post that carries photos or video is REFUSED here, before any byte leaves.
-  // X attaches media only by media_id, obtained from its separate media upload, which this connector does not perform. This
-  // used to send the text alone and return success, so a listing post went out without its photos and the record said it
-  // was published as written. A post without media is unchanged.
-  if (params.mediaUrls?.length) {
-    throw new Error("X (Twitter) media upload is not connected, so this post was not sent: it has photos or video, and sending its text alone would publish a different post. Remove the media to post text only, or publish it on another channel.")
-  }
-
-  const tweetData: { text: string } = { text: tweetText }
-
-  const res = await socialPost("twitter", "https://api.twitter.com", "2/tweets", tweetData,
+  const files: Media[] = []
+  for (const url of params.mediaUrls ?? []) files.push(await downloadMedia(url))
+  if (files.length > 1 && files.some((f) => f.kind !== "image")) throw new Error("X takes several photos, or one video, or one animated GIF in a post — not a mix. Nothing was posted.")
+  const ids: string[] = []
+  for (const f of files) ids.push(await uploadToX(params, f, `X media ${ids.length + 1} of ${files.length}`))
+  // https://docs.x.com/x-api/posts/create-post
+  const res = await socialPost("twitter", X_API, "2/tweets", { text: composeText("twitter", params), ...(ids.length ? { media: { media_ids: ids } } : {}) },
     { style: "bearer", token: params.accessToken })
-  if (!res.ok) throw new Error(res.error || "Twitter API error")
-  return { success: true, externalPostId: res.data?.data?.id, platform: "twitter" }
+  return createdPost("twitter", res, res.data?.data?.id)
 }
 
 async function publishToTikTok(params: PublishParams): Promise<PublishResult> {
   if (!params.mediaUrls || params.mediaUrls.length === 0) {
     throw new Error("TikTok requires video media")
   }
+  const auth = { style: "bearer" as const, token: params.accessToken }
+  const call = (path: string, body: unknown) => socialPost("tiktok", "https://open.tiktokapis.com", path, body, auth, { "Content-Type": "application/json; charset=UTF-8" })
+  // TikTok returns 200 with error.code on business errors — but code "ok" means SUCCESS.
+  const refusal = (res: { ok: boolean; data: any; error: string | null }) => {
+    const code = res.data?.error?.code
+    return !res.ok || (code && code !== "ok") ? String(res.data?.error?.message || res.error || code || "TikTok API error") : null
+  }
+  // https://developers.tiktok.com/doc/content-posting-api-reference-query-creator-info — the post's audience must be one offered
+  const creator = await call("v2/post/publish/creator_info/query/", {})
+  const creatorRefusal = refusal(creator)
+  if (creatorRefusal) throw notSent("TikTok creator check", creatorRefusal)
+  if (!(creator.data?.data?.privacy_level_options ?? []).includes("PUBLIC_TO_EVERYONE")) throw new Error("TikTok does not allow a public post from this account or app right now, so it was not posted (posting it privately would not be the post you made).")
 
-  // TikTok requires video content
-  // This uses the TikTok Content Posting API
-  const res = await socialPost("tiktok", "https://open.tiktokapis.com", "v2/post/publish/video/init/", {
-    post_info: {
-      title: params.content.substring(0, 150),
-      privacy_level: "PUBLIC_TO_EVERYONE",
-      disable_duet: false,
-      disable_comment: false,
-      disable_stitch: false,
-    },
+  // https://developers.tiktok.com/doc/content-posting-api-reference-direct-post — `title` is the whole caption (2,200 max)
+  const init = await call("v2/post/publish/video/init/", {
+    post_info: { title: composeText("tiktok", params), privacy_level: "PUBLIC_TO_EVERYONE", disable_duet: false, disable_comment: false, disable_stitch: false },
     source_info: { source: "PULL_FROM_URL", video_url: params.mediaUrls[0] },
-  }, { style: "bearer", token: params.accessToken })
-  // TikTok returns 200 with error.code on business errors — but code "ok" means SUCCESS, so only
-  // treat a non-"ok" code as a failure.
-  const tkCode = res.data?.error?.code
-  if (!res.ok || (tkCode && tkCode !== "ok")) throw new Error(res.data?.error?.message || res.error || "TikTok API error")
-  return { success: true, externalPostId: res.data?.data?.publish_id, platform: "tiktok" }
+  })
+  const initRefusal = refusal(init)
+  const publishId = init.data?.data?.publish_id
+  if (initRefusal) return createdPost("tiktok", { ok: false, error: initRefusal }, null)
+  if (!publishId) return createdPost("tiktok", { ok: true }, null)
+
+  // The init only ACCEPTS the video. https://developers.tiktok.com/doc/content-posting-api-reference-get-video-status
+  const final = await pollFor(params, async () => {
+    const res = await call("v2/post/publish/status/fetch/", { publish_id: publishId })
+    const s = res.data?.data?.status
+    return s === "PUBLISH_COMPLETE" || s === "FAILED" ? (res.data.data as { status: string; fail_reason?: string; publicaly_available_post_id?: Array<string | number> }) : null
+  })
+  if (!final) return unknownOutcome("tiktok", `TikTok accepted the video (publish id ${publishId}) and did not confirm it was posted.`, String(publishId))
+  if (final.status === "FAILED") return { success: false, platform: "tiktok", error: `TikTok did not post the video: ${final.fail_reason ?? "no reason given"}` }
+  return { success: true, externalPostId: String(final.publicaly_available_post_id?.[0] ?? publishId), platform: "tiktok" }
 }
 
 async function publishToYouTube(params: PublishParams): Promise<PublishResult> {
@@ -322,7 +522,7 @@ async function publishToYouTube(params: PublishParams): Promise<PublishResult> {
     ? `${params.content}\n\n${params.hashtags.map((h) => `#${h}`).join(" ")}`
     : params.content
 
-  // Initialize upload
+  // Initialize upload — https://developers.google.com/youtube/v3/guides/using_resumable_upload_protocol
   const initResponse = await callConnector<{ error?: { message?: string } }>({
     connector: "youtube",
     baseUrl: "https://www.googleapis.com",
@@ -353,16 +553,12 @@ async function publishToYouTube(params: PublishParams): Promise<PublishResult> {
   const uploadUrl = initResponse.headers["location"]
   if (!uploadUrl) throw new Error("YouTube did not return an upload URL")
 
-  // Fetch the source video bytes through the gateway (absolute-url download).
-  const videoResponse = await callConnector<Buffer>({
-    connector: "asset-download", baseUrl: "", path: "", url: params.mediaUrls![0],
-    method: "GET", auth: { style: "none" }, responseType: "arraybuffer", timeoutMs: 60_000,
-  })
-  if (!videoResponse.ok || !videoResponse.data) throw new Error("Could not fetch video for YouTube upload")
-  const videoBuffer = videoResponse.data
+  const source = await downloadMedia(params.mediaUrls[0])
+  if (source.kind !== "video") throw new Error("YouTube requires video media")
+  const videoBuffer = source.bytes
 
   // PUT the bytes to the vendor-provided resumable URL (absolute-url override).
-  const uploadResponse = await callConnector<{ id?: string }>({
+  const uploadResponse = await callConnector<{ id?: string; status?: { uploadStatus?: string; privacyStatus?: string; rejectionReason?: string } }>({
     connector: "youtube", baseUrl: "", path: "", url: uploadUrl, method: "PUT",
     auth: { style: "none" },
     headers: { "Content-Type": "video/*", "Content-Length": String(videoBuffer.byteLength) },
@@ -370,11 +566,12 @@ async function publishToYouTube(params: PublishParams): Promise<PublishResult> {
     timeoutMs: 120_000,
   })
 
-  if (!uploadResponse.ok) {
-    throw new Error(uploadResponse.error || "YouTube upload failed")
-  }
-
-  return { success: true, externalPostId: uploadResponse.data?.id, platform: "youtube" }
+  const stored = uploadResponse.data?.status
+  const id = uploadResponse.data?.id
+  if (uploadResponse.ok && id && (stored?.uploadStatus === "rejected" || stored?.uploadStatus === "failed")) return unknownOutcome("youtube", `YouTube took the upload and ${stored.uploadStatus} it (${stored.rejectionReason ?? "no reason given"}).`, id)
+  // https://developers.google.com/youtube/v3/docs/videos/insert — unverified API projects are forced to private
+  if (uploadResponse.ok && id && stored?.privacyStatus && stored.privacyStatus !== params.privacyStatus) return unknownOutcome("youtube", `YouTube stored the video as ${stored.privacyStatus}, not ${params.privacyStatus}.`, id)
+  return createdPost("youtube", uploadResponse, id)
 }
 
 async function publishToPinterest(params: PublishParams): Promise<PublishResult> {
@@ -382,80 +579,95 @@ async function publishToPinterest(params: PublishParams): Promise<PublishResult>
     throw new Error("Pinterest requires media")
   }
 
-  const description = params.hashtags?.length
-    ? `${params.content} ${params.hashtags.map((h) => `#${h}`).join(" ")}`
-    : params.content
-
-  // Pinterest Pins API
+  // Pinterest Pins API — https://developers.pinterest.com/docs/api/v5/pins-create/
   const res = await socialPost("pinterest", "https://api.pinterest.com", "v5/pins", {
     board_id: params.accountId, // Pinterest uses board_id for posting
     media_source: { source_type: "image_url", url: params.mediaUrls[0] },
-    description,
-    title: params.content.substring(0, 100),
+    description: composeText("pinterest", params),
+    // The title is optional: a caption too long for it is not cut into one.
+    ...(params.content.length <= 100 ? { title: params.content } : {}),
   }, { style: "bearer", token: params.accessToken })
-  if (!res.ok) throw new Error(res.error || "Pinterest API error")
-  return { success: true, externalPostId: res.data?.id, platform: "pinterest" }
+  return createdPost("pinterest", res, res.data?.id)
 }
 
 async function publishToGoogleBusiness(params: PublishParams): Promise<PublishResult> {
   // accountId stored as "accounts/{id}/locations/{id}" after OAuth
   const locationName = params.accountId
+  const auth = { style: "bearer" as const, token: params.accessToken }
 
-  const body: Record<string, any> = {
-    languageCode: "en-US",
-    summary: params.content.substring(0, 1500), // GMB max 1500 chars
-    callToAction: { actionType: "LEARN_MORE" },
-  }
+  // https://developers.google.com/my-business/reference/rest/v4/accounts.locations.localPosts — no button the user did not ask for
+  const body: Record<string, any> = { languageCode: "en-US", topicType: "STANDARD", summary: composeText("google_business", params) }
+  if (params.mediaUrls?.length) body.media = [{ mediaFormat: "PHOTO", sourceUrl: params.mediaUrls[0] }]
 
-  if (params.mediaUrls && params.mediaUrls.length > 0) {
-    body.media = [{ mediaFormat: "PHOTO", sourceUrl: params.mediaUrls[0] }]
-  }
-
-  const res = await socialPost("google_business", "https://mybusiness.googleapis.com", `v4/${locationName}/localPosts`,
-    body, { style: "bearer", token: params.accessToken })
-  if (!res.ok) throw new Error(res.error || "Google Business API error")
+  const res = await socialPost("google_business", "https://mybusiness.googleapis.com", `v4/${locationName}/localPosts`, body, auth)
   // data.name = "accounts/123/locations/456/localPosts/789"
-  return { success: true, externalPostId: res.data?.name, platform: "google_business" }
+  const created = createdPost("google_business", res, res.data?.name)
+  if (!created.success) return created
+  let state: string | undefined = res.data?.state
+  if (state === "PROCESSING") {
+    state = (await pollFor(params, async () => {
+      const got = await callConnector<any>({ connector: "google_business", baseUrl: "https://mybusiness.googleapis.com", path: `v4/${created.externalPostId}`, method: "GET", auth })
+      return got.data?.state && got.data.state !== "PROCESSING" ? (got.data.state as string) : null
+    })) ?? "PROCESSING"
+  }
+  if (state === "REJECTED") return { success: false, platform: "google_business", error: "Google rejected this post under its content policy, so it is not showing." }
+  if (state === "PROCESSING") return unknownOutcome("google_business", "Google was still reviewing the post.", created.externalPostId)
+  return created
 }
 
 /**
  * Validate platform-specific content requirements
  */
 // Module-private since 2026-09-08 — no importer outside this file; outside mentions are prose (category B tranche 2).
+/** `text` is the composed post (composeText). Media of an unreadable kind counts as a photo; the provider is the final check. */
 function validateContentForPlatform(
   platform: string,
-  content: string,
+  text: string,
   mediaUrls?: string[]
 ): { valid: boolean; error?: string } {
+  /** photos / videos = how many one post carries; mix = photos and videos together (carousel). */
   const platformRequirements: Record<
     string,
-    { maxLength: number; requiresMedia: boolean; mediaTypes?: string[] }
+    { maxLength: number; requiresMedia: boolean; photos: number; videos: number; mix?: boolean }
   > = {
-    facebook: { maxLength: 63206, requiresMedia: false },
-    instagram: { maxLength: 2200, requiresMedia: true, mediaTypes: ["image", "video"] },
-    linkedin: { maxLength: 3000, requiresMedia: false },
-    twitter: { maxLength: 280, requiresMedia: false },
-    tiktok: { maxLength: 2200, requiresMedia: true, mediaTypes: ["video"] },
-    youtube: { maxLength: 5000, requiresMedia: true, mediaTypes: ["video"] },
-    pinterest: { maxLength: 500, requiresMedia: true, mediaTypes: ["image"] },
-    google_business: { maxLength: 1500, requiresMedia: false },
+    facebook: { maxLength: 63206, requiresMedia: false, photos: Infinity, videos: 1 },
+    instagram: { maxLength: 2200, requiresMedia: true, photos: 20, videos: 20, mix: true },
+    linkedin: { maxLength: 3000, requiresMedia: false, photos: 20, videos: 1 },
+    twitter: { maxLength: 280, requiresMedia: false, photos: 20, videos: 1 },
+    tiktok: { maxLength: 2200, requiresMedia: true, photos: 0, videos: 1 },
+    youtube: { maxLength: 5000, requiresMedia: true, photos: 0, videos: 1 },
+    pinterest: { maxLength: 800, requiresMedia: true, photos: 1, videos: 0 },
+    google_business: { maxLength: 1500, requiresMedia: false, photos: 1, videos: 0 },
   }
 
-  const req = platformRequirements[platform.toLowerCase()]
+  const key = platform.toLowerCase()
+  const req = platformRequirements[key]
   if (!req) {
     return { valid: false, error: `Unknown platform: ${platform}` }
   }
 
-  if (content.length > req.maxLength) {
+  // X counts every link as 23 characters: https://docs.x.com/fundamentals/counting-characters
+  const length = key === "twitter" ? text.replace(/https?:\/\/\S+/g, "x".repeat(23)).length : text.length
+  if (length > req.maxLength) {
     return {
       valid: false,
-      error: `Content exceeds ${platform} limit of ${req.maxLength} characters`,
+      error: `Content exceeds ${platform} limit of ${req.maxLength} characters (${length} with hashtags and disclosures) — it was not shortened or sent`,
     }
   }
 
-  if (req.requiresMedia && (!mediaUrls || mediaUrls.length === 0)) {
+  const media = mediaUrls ?? []
+  if (req.requiresMedia && media.length === 0) {
     return { valid: false, error: `${platform} requires media` }
   }
+  const videos = media.filter((u) => classifyMediaUrl(u) === "video").length
+  // TikTok / YouTube take one file and it is a video: an unreadable kind is left to the provider.
+  const photos = req.photos === 0 ? media.filter((u) => classifyMediaUrl(u) === "image").length : media.length - videos
+  if (videos > 0 && req.videos === 0) return { valid: false, error: `${platform} posts here cannot carry video — not sent` }
+  if (photos > 0 && req.photos === 0) return { valid: false, error: `${platform} posts here cannot carry photos — not sent` }
+  if (req.photos === 0 ? media.length > 1 : photos > req.photos || videos > req.videos) {
+    return { valid: false, error: `${platform} cannot carry ${media.length} media files in one post (at most ${req.photos} photos or ${req.videos} video) — not sent, rather than posting only some` }
+  }
+  if (!req.mix && videos > 0 && photos > 0) return { valid: false, error: `${platform} cannot mix photos and video in one post — not sent, rather than posting only some` }
 
   return { valid: true }
 }
