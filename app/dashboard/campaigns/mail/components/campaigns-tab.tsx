@@ -369,7 +369,14 @@ export function CampaignsTab({
                 {campaign.target_audience}
               </CardDescription>
               {campaign.address_wait && (
-                <p className="text-sm text-amber-700">{addressWaitLine(campaign.address_wait)}</p>
+                <div className="text-sm text-amber-700">
+                  <p>{addressWaitLine(campaign.address_wait, campaign.status)}</p>
+                  {!campaign.address_wait.next_retry_at && (campaign.contact_id || campaign.lead_id) && (
+                    <a className="underline" onClick={(e) => e.stopPropagation()} href={campaign.contact_id ? `/crm/contacts/${campaign.contact_id}` : `/leads/${campaign.lead_id}`}>
+                      Open the record to verify or correct the address
+                    </a>
+                  )}
+                </div>
               )}
             </CardHeader>
             <CardContent>

@@ -942,6 +942,7 @@ export const listingApptPrepChain: WorkflowChain = {
             // The kit's REGISTERED code (minted above) — postcard front only.
             qrScanUrl:          piece === "postcard" ? kitQr?.scanUrl ?? null : null,
             systemSource:       "pre_listing_kit",
+            retryPrecondition:  { kind: "pre_listing_kit", bookingId: typeof ctx.metadata.appointment_id === "string" ? ctx.metadata.appointment_id : null, contactId: ctx.contactId! },
           })
 
           sent.push({
@@ -2290,7 +2291,7 @@ export async function handleListingWithdrawnForPresell(
  * PURE — is the booking a postal kit is for still live, and may this contact be mailed? Read by send_pre_listing_kit
  * BEFORE any provider call (F6: no new postal order after a cancellation or an opt-out).
  */
-function preListingKitStillWanted(input: {
+export function preListingKitStillWanted(input: {
   bookingFound: boolean
   bookingStatus: string | null
   bookingCancelledFlag: boolean
