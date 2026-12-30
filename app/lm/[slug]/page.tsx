@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation"
+import { publicPageLogoHold } from "@/lib/kernel/marketing/real-estate-compliance-gate"
 import { createServiceClient } from "@/lib/supabase/service"
 import { HomeValueForm } from "@/app/components/lead-magnet-forms/HomeValueForm"
 import { GenericCaptureForm } from "@/app/components/lead-magnet-forms/GenericCaptureForm"
@@ -188,6 +189,15 @@ export default async function LeadMagnetLandingPage({ params, searchParams }: Pa
 
   if (!form) {
     notFound()
+  }
+
+  // OI-W160-13: a landing page is not published without the brokerage's logo (a member's draft preview still shows).
+  if (!isDraftPreview) {
+    const noLogo = await publicPageLogoHold(form.brokerage_id, "landing_page")
+    if (noLogo) {
+      console.warn(`[lm] ${slug}: ${noLogo}`)
+      return <main className="mx-auto max-w-md px-6 py-24 text-center"><h1 className="text-lg font-semibold">This page is on hold</h1><p className="mt-2 text-sm">If this is your page: add your logo under Settings, Branding.</p></main>
+    }
   }
 
   const fields = (form.fields as any[]) ?? []

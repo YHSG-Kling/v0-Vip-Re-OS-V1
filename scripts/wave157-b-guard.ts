@@ -126,7 +126,7 @@ function world(): MemClient {
   const user = (id: string, b: string, t: string, first: string, extra: Row = {}) => ({ id, brokerage_id: b, user_type: t, first_name: first, last_name: "Test", status: "active", deleted_at: null, location_id: null, email: `${first.toLowerCase()}@example.test`, platform_role: null, ...extra })
   const mem = (id: string, b: string, userId: string, scope: string, extra: Row = {}) => ({ id, brokerage_id: b, user_id: userId, scope_kind: scope, location_id: null, team_id: null, access_level: "member", revoked_at: null, permissions: {}, ...extra })
   return memSupabase({
-    brokerages: [{ id: B1, name: "Shore Solo", plan_tier: "solo_agent", billing_metadata: {} }, { id: B2, name: "Big Brokerage", plan_tier: "brokerage", billing_metadata: {} }, { id: B3, name: "Other Co", plan_tier: "solo_agent", billing_metadata: {} }],
+    brokerages: [{ id: B1, name: "Shore Solo", logo_url: "https://cdn.example.test/logo.png", plan_tier: "solo_agent", billing_metadata: {} }, { id: B2, name: "Big Brokerage", logo_url: "https://cdn.example.test/logo.png", plan_tier: "brokerage", billing_metadata: {} }, { id: B3, name: "Other Co", logo_url: "https://cdn.example.test/logo.png", plan_tier: "solo_agent", billing_metadata: {} }],
     users: [
       user(U_SOLO, B1, "admin", "Sam"), user(U_HELP, B1, "tc", "Hana"), user(U_B1A2, B1, "agent", "Bo"), user(U_CONTACT, B1, "contact", "Carl"),
       user(U_BROKER, B2, "broker_owner", "Bree"), user(U_A1, B2, "agent", "Ann", { location_id: L1 }), user(U_A2, B2, "agent", "Abe", { location_id: L2 }),
@@ -368,6 +368,15 @@ async function main() {
 
   // ═══ DRIVEN TESTS (directive line 243) — queue, stale grants, tenant moves ══════════════════════════════════════════════
   section("Driven · removed staff cannot publish a scheduled post; tenant cancellation leaks no draft; the cron checks at execution")
+  // FIXTURE MOVED (OI-W160-13) control: the same flyer approval with no logo on file is held.
+  fresh(U_SOLO)
+  T("brokerages").forEach((b) => { b.logo_url = null })
+  await call(registry, "grantMarketingDelegation", { memberUserId: U_HELP, actsFor: "agent", principalUserId: U_SOLO, kinds: ["graphic"] })
+  as(U_HELP)
+  const bare = await call(studio, "createAsset", { forAgentUserId: U_SOLO, assetType: "graphic", assetName: "Flyer bare", previewText: "Cottage open Saturday.", assetUrl: "https://cdn.example.test/f3.png" })
+  await call(studio, "submitDelegatedMarketingAsset", bare?.asset?.id)
+  as(U_SOLO); const bareA = await call(studio, "approveAsset", bare?.asset?.id)
+  check("NEG · (OI-W160-13 control) the same flyer with no logo on file cannot be approved: add your logo", bareA?.success === false && /Add your logo/.test(String(bareA?.error)) && asset(bare?.asset?.id)?.approval_status === "pending", bareA)
   // the solo agent adds PUBLISH (only the agent may), the helper queues an approved flyer, then the helper is removed
   fresh(U_SOLO)
   const gp = await call(registry, "grantMarketingDelegation", { memberUserId: U_HELP, actsFor: "agent", principalUserId: U_SOLO, ops: ["prepare", "edit", "submit", "publish"], kinds: ["graphic"], connectedAccountIds: [ACC_SOLO_FB] })

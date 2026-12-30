@@ -189,6 +189,12 @@ function getChannelSpecificNotes(channel_intent?: string): string | null {
   return channel_intent && channelNotes[channel_intent] ? channelNotes[channel_intent] : null
 }
 
+/** OI-W160-13: a text carries no logo, so it carries the brokerage's NAME (licence advertising rules). */
+export function withBrokerageName(message: string, brokerageName: string | null | undefined): string {
+  const name = brokerageName?.trim()
+  return !name || message.toLowerCase().includes(name.toLowerCase()) ? message : `${message.trimEnd()} - ${name}`
+}
+
 /**
  * Check if content meets brand requirements
  */

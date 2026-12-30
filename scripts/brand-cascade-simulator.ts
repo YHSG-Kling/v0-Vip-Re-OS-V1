@@ -14,7 +14,7 @@
  *         resolver returns the wizard's logo/color (the piece finally carries the configured brand); a team
  *         brand overrides it; an agent motto wins the tagline → clean up == 0.
  */
-import { readFileSync } from "node:fs"
+import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import Module from "node:module"
 import { stripComments } from "./strip-comments"
@@ -51,50 +51,64 @@ function sourceLayer() {
 }
 
 // ── OI-W160-13 (owner): the brokerage or team logo goes on all marketing — the census of every marketing output path ──
-// `renders` = the path puts the logo on the piece and takes it from the one cascade (or the reel adapter over it).
-// A row with `owner` is another lane's path: REPORTED with its state, never failed here.
-type LogoPath = { piece: string; file: string; owner?: "Pilot B (video)" | "ADS (ad creative)" | "PUB (social publisher)"; note?: string }
-const LOGO_PATHS: LogoPath[] = [
-  { piece: "postcard", file: "lib/direct-mail/render-postcard.ts" },
-  { piece: "postcard preset", file: "lib/direct-mail/orchestrate-preset-send.ts" },
-  { piece: "letter mailer", file: "lib/direct-mail/render-letter.ts" },
-  { piece: "email header", file: "lib/kernel/communications/assemble-email.ts" },
-  { piece: "home value email", file: "lib/marketing/annual-home-value-report.ts" },
-  { piece: "social image", file: "lib/marketing/social-media-pairing.ts" },
-  { piece: "book / presell chapter", file: "lib/lead-magnets/book-publishing-produce.ts" },
-  { piece: "presentation", file: "lib/listing-presentation/section-render.ts" },
-  { piece: "open house flyer / page", file: "lib/open-house/event-marketing.ts" },
-  { piece: "website landing form", file: "lib/tenant-site/landing-page.ts" },
-  { piece: "website home", file: "app/site/[slug]/page.tsx" },
-  { piece: "website event page", file: "app/site/[slug]/events/[eventId]/page.tsx" },
-  { piece: "team page", file: "app/team/[slug]/page.tsx" },
-  { piece: "agent page", file: "app/p/[agentSlug]/page.tsx" },
-  { piece: "listing page", file: "app/listings/[listingId]/page.tsx" },
-  { piece: "form page", file: "app/forms/[slug]/page.tsx" },
-  { piece: "recruiting page", file: "app/recruiting/[brokerageSlug]/page.tsx" },
-  { piece: "blog page", file: "app/blog/[slug]/page.tsx" },
-  { piece: "carousel", file: "lib/marketing/social-carousel.ts" },
-  { piece: "newsletter layout", file: "lib/kernel/newsletter/assemble.ts", owner: "Pilot B (video)" },
-  { piece: "reel / video brand", file: "lib/video/reel-brand.ts", owner: "Pilot B (video)" },
-  { piece: "avatar explainer video", file: "lib/video/avatar-explainer.ts", owner: "Pilot B (video)" },
-  { piece: "ad creative", file: "lib/ads/ad-creator.ts", owner: "ADS (ad creative)" },
-  { piece: "coordinated social post", file: "lib/social/coordinated-posting.ts", owner: "PUB (social publisher)", note: "calls the gate without mediaUrls or platforms: a visual post is not held for its logo there" },
+// DERIVED, never hand-listed: every module under lib/ and app/ that CALLS a marketing renderer, publisher or the compliance
+// gate, plus every public tenant page. Each must render the logo from the one cascade, hold a logo-less piece, or hand the
+// piece to a module that does. Anything else is excluded BY NAME with a reason, or is another lane's (reported), or is red.
+const OUTPUT_CALL = /(?<!function\s)\b(renderStill|renderMedia|renderMediaOnLambda|renderPostcardBothSides\w*|renderLetterHtml|buildHomeValueEmailHtml|generateImage|publishToPlatform|publishVideoLanding|publishVideoProjectLanding|runComplianceGate|assembleNewsletterHtml|resolveEventBrand|resolveTenantLandingForm)\s*\(/g
+const PUBLIC_PAGE = /^app\/(site|team|p|listings|forms|recruiting|blog|open-house|lm|v|portal\/listing-plan)\/.*page\.tsx$/
+/** A caller of one of these hands the piece to the module that puts the logo on it (that module is in the census too). */
+const CARRIER: Record<string, string> = {
+  renderPostcardBothSides4x6: "lib/direct-mail/render-postcard.ts", renderPostcardBothSides6x9: "lib/direct-mail/render-postcard.ts",
+  renderLetterHtml: "lib/direct-mail/render-letter.ts", resolveEventBrand: "lib/open-house/event-marketing.ts",
+  resolveTenantLandingForm: "lib/tenant-site/landing-page.ts", assembleNewsletterHtml: "lib/kernel/newsletter/assemble.ts",
+  publishVideoLanding: "lib/geo/publish-video-landing.ts", publishVideoProjectLanding: "lib/geo/publish-video-landing.ts",
+}
+const OTHER_LANE: Array<[RegExp, string]> = [
+  [/^lib\/(video|remotion)\/|^app\/api\/internal\/remotion\/|^lib\/kernel\/newsletter\/assemble\.ts$|^app\/v\//, "Pilot B (video)"],
+  [/^lib\/ads\//, "ADS (ad creative)"],
+  [/^lib\/social\/coordinated-posting\.ts$|^lib\/services\/social-publishing\.service\.ts$/, "PUB (social publisher)"],
 ]
-const LOGO_USE = /\blogo_?[uU]rl\b|\blogoUrl\b|\bbrandLogo\b/
+const EXCLUDED: Record<string, string> = {
+  "lib/kernel/assistant-starter.ts": "an assistant's avatar headshot, not a marketing piece",
+  "app/actions/direct-mail-preview.ts": "a preview for the author; the send paths hold",
+  "app/listings/new/page.tsx": "a redirect into the signed-in dashboard",
+  "app/listings/page.tsx": "a redirect into the signed-in dashboard",
+  "app/open-house/[eventId]/register/page.tsx": "renders registration-view.tsx, which is in the census",
+  "app/open-house/[eventId]/signin/page.tsx": "an in-room sign-in kiosk for people already at the event",
+  "app/open-house/[eventId]/rsvp/[invitationId]/page.tsx": "a reply form for one invitee",
+  "app/open-house/feedback/[attendeeId]/page.tsx": "a feedback form for one attendee",
+}
+const LOGO_USE = /\blogo_?[uU]rl\b|\bbrandLogo\b/
 const LOGO_CASCADE = /\bresolveBrandContext\b|\bresolveBrandLogo\b|\bresolveReelBrand\b|\bresolveEventBrand\b/
+const LOGO_HOLD = /publicPageLogoHold\(|Not mailed — add your logo|runComplianceGate\([\s\S]{0,400}?(mediaUrls|piece\b|contentType: "ad")/
 const rendersLogo = (source: string) => { const code = stripComments(source); return LOGO_USE.test(code) && LOGO_CASCADE.test(code) }
+const holdsLogo = (source: string) => LOGO_HOLD.test(stripComments(source))
+const walk = (d: string): string[] => readdirSync(join(process.cwd(), d), { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(`${d}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${d}/${e.name}`] : [])
+const callsOf = (source: string) => [...new Set([...stripComments(source).matchAll(OUTPUT_CALL)].map((m) => m[1]))]
+const covered = (source: string): boolean => {
+  if (rendersLogo(source) || holdsLogo(source)) return true
+  const calls = callsOf(source)
+  return calls.length > 0 && calls.every((c) => CARRIER[c] !== undefined)
+}
 
 function logoCensus() {
-  console.log("\n[OI-W160-13 · logo census over marketing output paths]")
-  for (const p of LOGO_PATHS) {
-    const ok = rendersLogo(src(p.file))
-    if (p.owner) console.log(`  • REPORTED to ${p.owner}: ${p.piece} (${p.file}) — ${ok ? "renders through the cascade" : "DOES NOT render the logo through the cascade"}${p.note ? `; ${p.note}` : ""}`)
-    else check(`${p.piece} carries the logo from the one cascade (${p.file})`, ok)
-  }
-  check("CONTROL — a planted path that reads brokerages.logo_url itself is caught", !rendersLogo('const { data: b } = await svc.from("brokerages").select("logo_url"); return `<img src="${b.logo_url}"/>` // resolveBrandContext'))
-  check("CONTROL — a planted path that resolves the brand but shows only the name is caught", !rendersLogo('const b = await resolveBrandContext({ brokerageId }); return `<h1>${b.brokerageName}</h1>`'))
-  const gate = stripComments(src("lib/kernel/marketing/real-estate-compliance-gate.ts"))
-  check("the gate holds a visual piece with no logo, judged by validateBrandCompliance over resolveBrandContext", /validateBrandCompliance\(/.test(gate) && /resolveBrandContext/.test(gate) && /rule: 'logo_missing'/.test(gate))
+  console.log("\n[OI-W160-13 · logo census, derived from the calls in lib/ and app/]")
+  const all = [...walk("lib"), ...walk("app")]
+  const population = all.filter((f) => PUBLIC_PAGE.test(f) || callsOf(src(f)).length > 0)
+  const excluded = population.filter((f) => EXCLUDED[f])
+  const others = population.filter((f) => !EXCLUDED[f] && OTHER_LANE.some(([re]) => re.test(f)))
+  const own = population.filter((f) => !EXCLUDED[f] && !others.includes(f))
+  const bare = own.filter((f) => !covered(src(f)))
+  const laneBare = others.filter((f) => !covered(src(f)))
+  console.log(`  denominator: ${population.length} modules = ${own.length} judged + ${others.length} other lanes + ${excluded.length} excluded (from ${all.length} files scanned)`)
+  for (const f of excluded) console.log(`  • EXCLUDED ${f}: ${EXCLUDED[f]}`)
+  for (const f of others) console.log(`  • ${OTHER_LANE.find(([re]) => re.test(f))![1]}: ${f} — ${covered(src(f)) ? "covered" : "DOES NOT carry or hold the logo"}`)
+  console.log(`  judged: ${own.length - bare.length}/${own.length} covered; other lanes: ${others.length - laneBare.length}/${others.length}`)
+  check(`every judged marketing output path carries the logo or holds (${bare.join(", ") || "none bare"})`, own.length > 0 && bare.length === 0)
+  check("every carrier module carries or holds the logo itself", [...new Set(Object.values(CARRIER))].every((f) => rendersLogo(src(f)) || holdsLogo(src(f))))
+  check("no exclusion is stale (each names a module still in the population)", Object.keys(EXCLUDED).every((f) => population.includes(f)))
+  check("CONTROL — a planted caller that reads brokerages.logo_url itself is caught", callsOf('await generateImage({})').length === 1 && !covered('const { data: b } = await svc.from("brokerages").select("logo_url"); await generateImage({ brand: { logoUrl: b.logo_url } }) // resolveBrandContext'))
+  check("CONTROL — a planted path that resolves the brand but shows only the name is caught", !covered('const b = await resolveBrandContext({ brokerageId }); await renderStill({ name: b.brokerageName })'))
   check("both mailer senders hold before sending a bare piece", ["lib/direct-mail/orchestrate-send.ts", "lib/direct-mail/orchestrate-preset-send.ts"].every((f) => /Not mailed — add your logo/.test(stripComments(src(f)))))
 }
 
@@ -139,6 +153,20 @@ async function logoBehaviour() {
   check("an agent on a team carries the team logo even when the caller names no team", member.visual.logoUrl === "https://example.test/team.png" && member.source.logo === "team")
   tables = tenant(null, "https://example.test/team.png")
   check("a team logo alone satisfies the team member's visual piece", (await run("ad")).passed)
+  // PUBLIC PAGES: the same hold at render / publish time.
+  tables = tenant(null, null)
+  const page = await GATE.publicPageLogoHold("b1", "landing_page"), chapter = await GATE.publicPageLogoHold("b1", "presell_chapter", "u1")
+  check("no logo on file: a landing page and a presell chapter are held with 'add your logo'", /^Add your logo/.test(page ?? "") && /^Add your logo/.test(chapter ?? ""))
+  tables = tenant("https://example.test/office.png", null)
+  check("CONTROL — with a logo on file neither page is held", (await GATE.publicPageLogoHold("b1", "landing_page")) === null && (await GATE.publicPageLogoHold("b1", "presell_chapter", "u1")) === null)
+  // TEXT carries the brokerage NAME instead.
+  const say = (content: string) => GATE.runComplianceGate({ content, brokerageId: "b1", authorUserId: "u1", contentType: "social_post" })
+  const named = await say("Fictional Realty: see the new listing."), unnamed = await say("See the new listing.")
+  check("a text-only post without the brokerage name is held for review", unnamed.requiresHumanReview && unnamed.violations.some((v) => /Brokerage attribution/.test(v.detail)))
+  check("CONTROL — the same post naming the brokerage is not", !named.requiresHumanReview && !named.violations.some((v) => /Brokerage attribution/.test(v.detail)))
+  const { withBrokerageName } = req("../lib/brand-template-registry/brand-requirements") as typeof import("../lib/brand-template-registry/brand-requirements")
+  check("an SMS that does not name the brokerage gets its name", withBrokerageName("Hi Dana, new listing today.", "Fictional Realty") === "Hi Dana, new listing today. - Fictional Realty")
+  check("CONTROL — an SMS already naming it is unchanged, and the preset sender applies the rule", withBrokerageName("Fictional Realty: hi.", "Fictional Realty") === "Fictional Realty: hi." && /const message = withBrokerageName\(/.test(stripComments(src("lib/sms/orchestrate-sms-preset-send.ts"))))
   M._load = load
 }
 

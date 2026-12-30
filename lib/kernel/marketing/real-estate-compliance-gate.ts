@@ -173,6 +173,12 @@ async function logoHold(params: RunComplianceGateParams): Promise<string | null>
   return `Add your logo: this ${piece.replace(/_/g, ' ')} is held because no brokerage or team logo is on file${unread ? ` (the brand could not be fully read: ${unread})` : ''}. Upload it under Settings, Branding, then run it again.`
 }
 
+/** OI-W160-13 for a PUBLIC PAGE (render or publish time): the same hold the gate applies, or null when a logo is on file
+ *  (or the page is the platform's own — no brokerage). */
+export async function publicPageLogoHold(brokerageId: string | null, piece: 'landing_page' | 'presell_chapter', agentUserId: string | null = null): Promise<string | null> {
+  return logoHold({ content: '', brokerageId, authorUserId: agentUserId ?? '', contentType: 'blog', piece })
+}
+
 /** Orchestrator-facing result — enriches ComplianceGateResult with action fields */
 export interface RunComplianceGateResult {
   passed: boolean

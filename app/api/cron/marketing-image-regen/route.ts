@@ -126,7 +126,7 @@ export async function GET(req: NextRequest) {
         brokerageName: broker?.name ?? null,
         primaryColor:  broker?.brand_primary_color ?? null,
         agentName:     usr ? [usr.first_name, usr.last_name].filter(Boolean).join(" ") || null : null,
-        logoUrl:       isMls ? null : broker?.logo_url ?? null,
+        logoUrl:       isMls ? null : (await (await import("@/lib/branding/resolve-brand-context")).resolveBrandLogo({ brokerageId: asset.brokerage_id, agentUserId: asset.agent_user_id ?? null })) ?? broker?.logo_url ?? null,
         noLogo:        isMls,
       },
       listingContext: meta.listing_address
