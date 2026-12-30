@@ -463,7 +463,7 @@ async function sweepSharedRuleItems(svc: Svc, brokerageId: string, now: Date): P
             const r = await decideProposal(svc, { brokerageId, id: item.subject, decision: "reject", actor: { type: "system" }, reason: why })
             return r.ok ? { ok: true as const } : { ok: false as const, error: r.error }
           },
-          { settle: (r) => (r.ok ? { status: "executed", outcome } : { status: "failed", outcome: "refused", error: r.error }), replay: () => ({ ok: false as const, error: "already recorded" }) },
+          { settle: (r) => (r.ok ? { status: "executed", outcome } : { status: "failed", outcome: "refused", error: r.error }), replay: (claim) => ({ ok: false as const, error: claim.kind === "replay" ? "already recorded" : `the ledger refused it: ${claim.kind}` }) },
           { client: svc },
         )
       }
