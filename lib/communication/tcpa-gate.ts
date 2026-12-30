@@ -15,7 +15,7 @@
  * makes "fail open" unacceptable.
  */
 
-import { deriveTenantJurisdictions, FEDERAL_JURISDICTION } from "@/lib/compliance-rules/law-rule-registry"
+import { FEDERAL_JURISDICTION } from "@/lib/compliance-rules/law-rule-registry"
 import "server-only"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -151,30 +151,18 @@ export interface TCPAGateResult {
 }
 
 /**
- * The states a tenant works in — its own state / license state and its ACTIVE offices' states. Plausible-location evidence for
+ * The states a tenant works in (law-rule-healing loadTenantJurisdictions: its state, offices, farm territories, licences). Plausible-location evidence for
  * the conservative quiet-hours window, never proof of where one person is. A refused read answers [] — which makes the window
  * MORE conservative (every continental zone), never less.
  */
 async function tenantTerritoryStates(brokerageId: string | null): Promise<string[]> {
   if (!brokerageId) return []
   try {
-    const svc = createServiceClient()
-    const [brk, offices, farms, licenses] = await Promise.all([
-      svc.from("brokerages").select("state, license_state").eq("id", brokerageId).maybeSingle(),
-      svc.from("locations").select("state, license_state").eq("brokerage_id", brokerageId).eq("status", "active"),
-      svc.from("farm_territories").select("state").eq("brokerage_id", brokerageId).eq("is_active", true).limit(500),
-      svc.from("agent_licenses").select("license_state").eq("brokerage_id", brokerageId).limit(1000),
-    ])
-    // ANY refused rail = the territory is UNKNOWN (every zone, every rule), never a partial list.
-    if (brk.error || offices.error || farms.error || licenses.error) return []
-    const b = brk.data as { state?: string | null; license_state?: string | null } | null
-    const rows = (offices.data ?? []) as Array<{ state?: string | null; license_state?: string | null }>
-    // THE ONE derivation (law-rule registry) — this file keeps no list of its own (wave 160 LP1).
-    return deriveTenantJurisdictions({
-      brokerageState: b?.state,
-      territoryStates: [...rows.map((o) => o.state), ...((farms.data ?? []) as Array<{ state: string | null }>).map((f) => f.state)],
-      licenseStates: [b?.license_state, ...rows.map((o) => o.license_state), ...((licenses.data ?? []) as Array<{ license_state: string | null }>).map((l) => l.license_state)],
-    }).filter((j) => j !== FEDERAL_JURISDICTION)
+    // THE ONE loader and derivation (the law-rule registry's) — this file keeps no list of its own (wave 160 LP1). ANY refused
+    // or disagreeing source = the territory is UNKNOWN (every zone, every rule), never a partial list.
+    const { loadTenantJurisdictions } = await import("@/lib/kernel/law-rule-healing")
+    const loaded = await loadTenantJurisdictions(createServiceClient(), brokerageId)
+    return loaded.refusedRails.length ? [] : loaded.jurisdictions.filter((j) => j !== FEDERAL_JURISDICTION)
   } catch {
     return []
   }

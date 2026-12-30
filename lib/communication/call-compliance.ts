@@ -19,7 +19,7 @@
  */
 
 import "server-only"
-import { callingLimitsFor, type CallingLimits } from "@/lib/compliance-rules/law-rule-registry"
+import { callingLimitsFor, zonesForState, type CallingLimits } from "@/lib/compliance-rules/law-rule-registry"
 
 // (TWO_PARTY_CONSENT_STATES deleted with getRecordingDisclosure — see the
 //  tombstone in the "Recording disclosure" section below. The platform announces
@@ -57,24 +57,11 @@ export const STATE_TO_IANA_TIMEZONE: Record<string, string> = {
 
 // The OTHER zones a split state spans (wave 160 LP1). A state does not say where in it a person is, so the calling window
 // must hold in every one of its zones — that is what keeps the federal 8am floor at the called party's location.
-const STATE_EXTRA_TIMEZONES: Record<string, readonly string[]> = {
-  AK: ["America/Adak"], AZ: ["America/Denver"], FL: ["America/Chicago"], ID: ["America/Los_Angeles"], IN: ["America/Chicago"],
-  KS: ["America/Denver"], KY: ["America/Chicago"], MI: ["America/Chicago"], NE: ["America/Denver"], NV: ["America/Denver"],
-  ND: ["America/Denver"], OR: ["America/Boise"], SD: ["America/Denver"], TN: ["America/New_York"], TX: ["America/Denver"],
-}
-/** PURE: every zone a state spans (its primary first); none for a state the map does not know. */
-function stateTimezones(state: string | null | undefined): string[] {
+/** PURE: the zone(s) a state spans (its primary first), refined by ZIP where the registry's zone data knows the county; none
+ *  for a state the map does not know. */
+function stateTimezones(state: string | null | undefined, zip?: string | null): string[] {
   const s = String(state ?? "").trim().toUpperCase()
-  return STATE_TO_IANA_TIMEZONE[s] ? [STATE_TO_IANA_TIMEZONE[s], ...(STATE_EXTRA_TIMEZONES[s] ?? [])] : []
-}
-
-/** PURE: the zone(s) of a verified Florida address, by county ZIP. Central = the panhandle ZIPs 324xx / 325xx; every other
- *  Florida ZIP is Eastern. 32456 / 32457 straddle the Gulf County zone line, and no readable Florida ZIP = county unknown:
- *  BOTH zones, so the stricter window applies. */
-function floridaZones(zip: string | null | undefined): string[] {
-  const z = String(zip ?? "").trim().slice(0, 5)
-  if (!/^3[234]\d{3}$/.test(z) || z === "32456" || z === "32457") return stateTimezones("FL")
-  return /^32[45]/.test(z) ? ["America/Chicago"] : ["America/New_York"]
+  return STATE_TO_IANA_TIMEZONE[s] ? zonesForState(s, STATE_TO_IANA_TIMEZONE[s], zip) : []
 }
 
 // ─── Phone parsing ───────────────────────────────────────────────────────────
@@ -154,14 +141,14 @@ const hourIn = (tz: string, now: Date): number => parseInt(new Intl.DateTimeForm
  *
  * Wave 159 · round QZ · lane TW — the area code no longer decides where the person is. Wave 160 (LP1) — and a split state
  * holds the window in each of its zones. In this order:
- *   1. a VERIFIED Florida address → its county's zone by ZIP, AND an explicit time zone on the record when there is one;
+ *   1. a VERIFIED address (any state) → every zone its state spans, narrowed by ZIP where the registry knows the county, AND
+ *      the explicit time zone on the record when there is one: the window holds in all of them;
  *   2. an explicit time zone on the record → that zone;
- *   3. a VERIFIED address → every zone its state spans;
- *   4. otherwise CONSERVATIVE: the window must hold in EVERY plausible zone — the tenant's territory zones plus the area code's
+ *   3. otherwise CONSERVATIVE: the window must hold in EVERY plausible zone — the tenant's territory zones plus the area code's
  *      zone, or every continental US zone plus the area code's when the territory is unknown. The area code may only ADD a zone
  *      to check; it never names the person's state.
  * The state rows applied are the verified state's; unverified, the strictest across the tenant's states
- * (`territoryStates`, lib/compliance-rules/jurisdiction-engine.ts deriveTenantJurisdictions), and every row on file when the
+ * (`territoryStates`, lib/compliance-rules/law-rule-registry.ts deriveTenantJurisdictions), and every row on file when the
  * tenant's states are unknown.
  */
 export function checkQuietHours(phone: string, now: Date = new Date(), evidence: RecipientLocationEvidence = {}, channel: "call" | "sms" = "call"): QuietHoursResult {
@@ -204,10 +191,8 @@ export function checkQuietHours(phone: string, now: Date = new Date(), evidence:
   }
 
   const explicit = validZone(evidence.explicitTimeZone)
-  const addressZones = verified === "FL" ? floridaZones(evidence.verifiedZip) : known ? stateTimezones(verified) : null
-  if (verified === "FL") return judge([...new Set([...addressZones!, ...(explicit ? [explicit] : [])])], explicit ? "explicit_time_zone" : "verified_address", verified)
+  if (known) return judge([...new Set([...stateTimezones(verified, evidence.verifiedZip), ...(explicit ? [explicit] : [])])], explicit ? "explicit_time_zone" : "verified_address", verified)
   if (explicit) return judge([explicit], "explicit_time_zone", null)
-  if (addressZones) return judge(addressZones, "verified_address", verified)
 
   // The plausible zones: where the tenant works (its territory) AND the area code's zone — or, with no territory known, every
   // continental zone and the area code's. The area code only ever ADDS a zone to check; it never removes one.

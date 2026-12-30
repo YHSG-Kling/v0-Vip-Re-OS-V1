@@ -77,25 +77,31 @@ interface LawRuleHealingResult {
   status: string
 }
 
-/** Load the tenant's jurisdictions from its own rows (each rail best-effort; refusals published). */
-async function loadTenantJurisdictions(svc: Svc, brokerageId: string): Promise<{ jurisdictions: string[]; refusedRails: string[] }> {
+/** Load the tenant's jurisdictions from its own rows (each rail best-effort; refusals published). THE one loader: the TCPA
+ *  gate reads it too (wave 160 LP1). */
+export async function loadTenantJurisdictions(svc: Svc, brokerageId: string): Promise<{ jurisdictions: string[]; refusedRails: string[] }> {
   const refusedRails: string[] = []
   // WAVE 157 (lane 157R.1, ruling D03): the brokerage's state through the ONE canonical reader. When its sources DISAGREE,
   // every candidate is covered here (a stricter pass over more jurisdictions, never a silent pick) and the flag is reported.
   const { readCanonicalBrokerageState } = await import("@/lib/brokerage/get-brokerage-settings")
-  const [b, t, l] = await Promise.all([
+  const [b, t, l, o, own] = await Promise.all([
     readCanonicalBrokerageState(brokerageId, { client: svc }),
     svc.from("farm_territories").select("state").eq("brokerage_id", brokerageId).eq("is_active", true).limit(500),
     svc.from("agent_licenses").select("license_state").eq("brokerage_id", brokerageId).limit(1000),
+    svc.from("locations").select("state, license_state").eq("brokerage_id", brokerageId).eq("status", "active"),
+    svc.from("brokerages").select("license_state").eq("id", brokerageId).maybeSingle(),
   ])
+  if (o.error) refusedRails.push(`locations: ${o.error.message}`)
+  if (own.error) refusedRails.push(`brokerage licence state: ${own.error.message}`)
+  const offices = (o.data ?? []) as Array<{ state: string | null; license_state: string | null }>
   if (b.readError) refusedRails.push(`brokerages: ${b.readError}`)
   else if (b.flag) refusedRails.push(`brokerage state: ${b.flag}`)
   if (t.error) refusedRails.push(`farm_territories: ${t.error.message}`)
   if (l.error) refusedRails.push(`agent_licenses: ${l.error.message}`)
   const jurisdictions = deriveTenantJurisdictions({
     brokerageState: b.state,
-    territoryStates: [...((t.data ?? []) as Array<{ state: string | null }>).map((r) => r.state), ...(b.inconsistent ? b.candidates.map((c) => c.value) : [])],
-    licenseStates: ((l.data ?? []) as Array<{ license_state: string | null }>).map((r) => r.license_state),
+    territoryStates: [...((t.data ?? []) as Array<{ state: string | null }>).map((r) => r.state), ...offices.map((r) => r.state), ...(b.inconsistent ? b.candidates.map((c) => c.value) : [])],
+    licenseStates: [...((l.data ?? []) as Array<{ license_state: string | null }>).map((r) => r.license_state), ...offices.map((r) => r.license_state), (own.data as { license_state?: string | null } | null)?.license_state],
   })
   return { jurisdictions, refusedRails }
 }
