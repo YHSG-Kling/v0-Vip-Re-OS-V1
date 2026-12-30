@@ -1,0 +1,1 @@
+cd /tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad/wave159/successor/ads; sed -n 160,265p lib/ads/ad-manager.ts; sed -n 1,80p lib/ads/ad-performance-ingest.ts; sed -n 80,200p lib/ads/ad-performance-ingest.ts

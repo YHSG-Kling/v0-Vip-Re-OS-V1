@@ -1,0 +1,66 @@
+ M app/dashboard/campaigns/ads/ads-campaign-actions.ts
+ M app/dashboard/campaigns/ads/ads-dashboard-client.tsx
+ M docs/operations/WAVE159-RETROSPECTIVE-CAPABILITY-MATURITY.md
+ M lib/ads/ad-creator-types.ts
+ M lib/ads/ad-creator.ts
+ M lib/ads/ad-manager.ts
+ M lib/ads/ad-plan.ts
+ M lib/ads/connection-status.ts
+ M lib/ads/connectors/ad-payload.ts
+ M scripts/wave159-retrospective-maturity.ts
+ M scripts/wave159-xg-guard.ts
+ M scripts/wave160-f5-guard.ts
+ M scripts/wave160-kw-guard.ts
+8c16fddd8b41e245093d39ebfd235192bb1dd1a4
+# Autonomy loop rules (wave 160)
+
+The owner, 2026-12-30, verbatim: "don't forget to add autonomy features and loops which should be already in the code using your expertise in autonomous loops and agentic ai os system engineering".
+
+The audit is in `provider/LOOP-AUDIT.md`. It found that no wave-160 capability runs as a closed loop. Triggers and AI proposals exist. Two stages are commonly missing:
+- observe and adjust;
+- escalate, with a time bound.
+
+Every loop you add must follow all of these rules. A reviewer checks each one.
+
+1. **Existing machinery only.** Use only what already exists.
+   - Ticks go through `lib/kernel/cron-dispatch.ts`, and must already be in `vercel.json` or dispatched by it.
+   - Reactions go through `lib/kernel/event-reactor.ts`.
+   - Proposals go through the owning manager (`lib/kernel/manager-registry.ts`). There are 13 keys; add none.
+   - Approval goes through `lib/kernel/approval-authority.ts` and the existing rulings.
+   - Escalation goes through `lib/kernel/exception-center.ts` or the existing `approval-push`.
+   - Spend goes through `consumeAutonomyEnvelope` (`lib/kernel/autonomy-budgets.ts`).
+   - Evidence goes through `withActionLedger`.
+   - Never add a second scheduler, queue, notifier or approval system.
+2. **The direction of an action decides who may take it.**
+   - A protective action may run without a person: pausing spend, holding a send, or stopping an outreach that is about to break a rule.
+   - Any action that increases risk or spend needs the existing approver: resuming, scaling, a new send, or a new spend.
+   - The loop proposes these. It never takes them itself.
+3. **Idempotent.** Each tick derives a dedupe key from (entity, stage, period), so a re-run, a retry or a duplicate callback acts once. Prove it with two ticks in a row.
+4. **Fail closed.** An unreadable read refuses, or escalates as "could not check". It is never "nothing due" or "all clear".
+5. **Bounded.**
+   - Retries have a cap and a backoff.
+   - Re-schedules have a cap.
+   - Every pending proposal or request has an expiry, and when it expires the asker is told.
+   - Nothing waits or repeats forever.
+6. **Time-bound escalation.**
+   - Stale or failed work goes to the next accountable seat after a stated time: the agent, then the team lead or broker, then platform staff where a tenant cannot act.
+   - The escalation fires once per stage, not every tick.
+7. **Respect the tenant's autonomy setting.** If AI is off or the autonomy level is "recommend only", the loop still observes and notifies, but it executes nothing.
+8. **Close.** Each loop has a terminal state that ends it, and a ledger row at every consequential step: what triggered it, what was proposed, who approved, what ran, what it cost, and what happened.
+9. **Census.**
+   - Add or update this loop's row in `MAINTENANCE_DOMAINS` (`lib/kernel/manager-registry.ts:633`) with its honest status.
+   - Add the wave-160 items to the open-loop ledger (`scripts/open-loop-ledger.ts` and its dispositions).
+   - The integrator resolves line conflicts between lanes.
+10. **Prove it.** Each loop needs four proofs in your guard:
+    - one SIMULATED journey through every stage: trigger, propose, approve, execute, observe, adjust, escalate, close;
+    - an adverse case for each of: wrong seat, unreadable read, duplicate tick, expired request, AI off;
+    - a positive control that fails if the stage is removed;
+    - a label on any moved fixture.
+3:**How I checked.** I read each lane at its HEAD: ads 7f9cc733e, lvl 28958a88c, f6 e8f0ae6c2, lp1 1333d85eb, lp2 8e7d081f4, lvc 0dc6dba50, pa 90cab3945, pb 9d826dc83. I ran the two guards under the lock:
+4:- `autonomous-budgeting-guard.ts` on the ads lane: 85 passed, 0 failed.
+16:| **ads** | Ticks at `cron-dispatch.ts:51-52`. Scale/pause proposals at `ad-manager.ts:210-237`. Budget shift inside the `ads_budget_shift` envelope, released if the shift fails (`ad-outcome-loop.ts:270-283`). Money never moves between payers (`ad-manager.ts:1010`). Launch requests expire after 14 days and the asker is told (`:545-551`). Reaper for stuck approved actions. Creative fatigue triggers a refresh. | No search-terms report anywhere. Negatives are set at launch only (`connectors/google.ts:125`). A disapproval is recorded (`ad-performance-ingest.ts:120-131`) but nothing reads it. Overspend is only displayed (`exceptions-first.ts:643`). No landing-page check after launch. No weekly payer summary. Scale/pause proposals never expire (expiry only handles `launch_ad_campaign`, `:538`). Those proposals (`:232`) and the expiry update (`:548`) leave no ledger row. | `proposeAdOptimizations` (`ad-manager.ts:170`), `settleAdLaunchRequests` (`:535`), the pause path (`:730`), `fetchStatus` | governed spend: loop-complete; `ad_connector`: partial |
+19:| **lp1** | Post-call stop detection halts the contact and sets DNC (`post-call-outcome.ts:225,264`). The opt-out is written across channels with a ledger row (`opt-out-writer.ts:103-129`). A refused stop goes to the exception centre and the agent is notified (`:168-186`). | Held campaign drops settle as `held_toll_free_opt_out` (`orchestrate-voicedrop-send.ts:317,353`), and nothing reads that outcome: no queue, no owner, no time limit, no release. | `exception-center.ts` | no row |
+23:| **pb** | `LISTING_PUBLISHED` produces a promo video and an ad campaign (`event-reactor.ts:615-660`). The script is compliance-gated, rendered, drafted as posts and published on approval (`listing-promo-reactor.ts:15-52`). Performance is measured, and a winning post becomes an ads proposal. The Director learns its formats (`video-director.ts:471,1110`). | The agent approves the finished post, not the script before render money is spent. `approval-push` covers client messages and dial batches only (`route.ts:41-42`), so pending videos and draft posts never get a reminder. Underperformers trigger nothing, and nothing proposes the next piece. | `approval-push`; a loser branch in `content-winner.ts` | `video_director`: partial |
+27:1. **ads, P1 — no watch-and-stop loop after launch.** In `ad-performance-sync`, read the disapproved state, `detectBudgetOverrun` and landing-page liveness. Auto-pause through the existing pause path with a ledger row, then tell the payer. Add a search-terms read that proposes negatives and keyword swaps for one-press approval. Give scale/pause proposals the launch-request expiry and a ledger row. Add the weekly summary to the payer on the same tick.
+28:2. **lvl, P1 — no re-route on an idle lead.** Add a timer to the speed-to-lead contact sweep: a paid lead with no human touch in N minutes is re-routed through the existing cascade, or escalated to the team lead, with a ledger row. Parked paid leads re-escalate on a time limit.
+30:4. **lp1 and lvc, P1 — holds that nobody reads.** Held drops, held social accounts and held posts should each become an exception-centre or approval-push item with a time limit. The 15-minute re-scheduling of held posts needs a cap.

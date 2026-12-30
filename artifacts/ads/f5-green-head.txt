@@ -1,0 +1,47 @@
+wave160-f5-guard — tree: /tmp/claude-0/s/693151051605/scratchpad/lanes/ads
+
+[a/j] facebook
+  ✓ created paused with no person's approval → 'paused', never 'live', nothing switched on
+  ✓ positive: a person-approved launch is switched on and 'live' on the readback
+  ✓ a second sweep switches nothing on again
+  ✓ budget on the card differs from what was sent → held, not switched on
+  ✓ switched on but still in review → not 'live'
+  ✓ the platform reports it serving → 'live'
+[o] facebook pause
+  ✓ pause: paused at the platform and read back
+  ✓ adverse: the platform did not take the pause → not called paused
+
+[a/j] google
+  ✓ created paused with no person's approval → 'paused', never 'live', nothing switched on
+  ✓ positive: a person-approved launch is switched on and 'live' on the readback
+  ✓ a second sweep switches nothing on again
+  ✓ budget on the card differs from what was sent → held, not switched on
+  ✓ switched on but still in review → not 'live'
+  ✓ the platform reports it serving → 'live'
+[o] google pause
+  ✓ pause: paused at the platform and read back
+  ✓ adverse: the platform did not take the pause → not called paused
+
+[p/q] doors
+  ✓ no status write may set 'launching'
+  ✓ no status write may set 'live'
+  ✓ ag-seat cannot release spend
+  ✓ isa-ai cannot release spend
+
+[u] levels: the account's owner releases; brokerage pays unless a team or agent chose to
+  ✓ agent on a team, nothing chosen → pays house, released by u1
+  ✓ team chose to pay → pays teamacct, released by lead1
+  ✓ agent chose own account → pays own, released by ag-seat
+  ✓ solo tenant typed agent → pays own, released by ag-seat
+  ✓ request is addressed to the one payer
+  ✓ payer changed → closed and filed again, not stuck
+  ✓ solo tenant typed agent: the connect task has a recipient
+
+[x] after launch: watch and auto-pause; resume only on the releaser's press
+  ✓ positive control: a healthy ad is left running
+  ✓ over the approved daily spend → paused at the platform, payer told, one ledger row
+  ✓ duplicate tick: nothing paused or told twice
+  ✓ resume is proposed once, not switched on by itself
+  ✓ unreadable: 'could not check', never read as fine
+
+wave160-f5: 32 passed, 0 failed
