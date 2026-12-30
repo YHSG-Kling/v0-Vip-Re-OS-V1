@@ -477,7 +477,7 @@ async function main() {
     // B. THE RECOMMENDER NEVER REPLACES A PAID PICK
     G.__LVL.consume = TEAMMATE
     const t = await lead(2, roster(agent(SECOND, SECOND_U, "2026-06-01", { team_id: TEAM })))
-    const s = await solo(1)
+    const s = await lead(1, { agents: [agent(HOUSE, HOUSE_U, "2026-01-01", { team_id: TEAM }), agent(PAYER, PAYER_U, "2026-02-01", { team_id: TEAM }), agent(TEAMMATE, TEAMMATE_U, "2026-04-01", { team_id: TEAM })] }, {}, "team")
     check("B: consume mode: the team payer's pick stands", !!t.to && t.out.method !== "ai_recommendation" && /payer's pick stands/.test(t.out.reason), t.out)
     check("B: consume mode: the agent payer keeps the lead", s.to === PAYER, s.out)
     const unpaid = await lead(null)
