@@ -1374,8 +1374,10 @@ async function main() {
     const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x.toLowerCase() === String(b[i] ?? "").toLowerCase())
     check(`G14 POSITIVE the banner shows exactly the notice's categories, in its order (${notice.join(" · ")})`, notice.length >= 4 && same(ours, notice), { notice, ours })
     check("G14 POSITIVE CONTROL the comparison fails on a planted three-category banner", !same(["Strictly necessary", "Analytics", "Marketing"], notice))
-    check("G14 POSITIVE every switch the banner shows is one the ONE decision honours (analytics, visit linking); the always-on categories carry none",
-      cats.length === 4 && cats.filter((c) => c.switchId).every((c) => ["analytics", "marketing"].includes(c.switchId)) && cats.filter((c) => !c.switchId).length === 2)
+    // Wave 160 LP2: Functional got its switch, so the rule is stated as a rule — only Strictly necessary carries none.
+    const necessary = cc.SITE_TRACKING_CATEGORY_WORDING?.necessary
+    check("G14 POSITIVE every category but Strictly necessary has a switch the ONE decision honours",
+      cats.length === 4 && cats.every((c) => c.wording === necessary ? c.switchId === null : !!c.switchId && typeof d0?.[c.switchId] === "boolean"), cats.map((c) => c.switchId))
     const linking = typeof cc.renderSiteWording === "function" ? cc.renderSiteWording("cookie_category_marketing", { brandName: BRAND }) : null
     check("G14 POSITIVE the visit-linking category says in its own words that it is never permission to call or text", /never permission to call or text you/.test(String(linking?.text)), linking?.text)
     // Found by LOOKING at the rendered banner (G159-14 item 5): the retention line read "How long This website keeps it".
@@ -1389,7 +1391,6 @@ async function main() {
       !!siteBrand && retShown.startsWith("How long this website keeps it") && !midSentenceCapital(retShown), { retArg, retShown })
     const retUpper = typeof cc.renderSiteWording === "function" && siteBrand ? String(cc.renderSiteWording("tracking_retention_notice", { brandName: siteBrand })?.text ?? "") : ""
     check("G14 POSITIVE CONTROL the mid-sentence capital finder flags the same line rendered with 'This website'", midSentenceCapital(retUpper), retUpper)
-    if (/Functional \(on, can be turned off\)/.test(line)) console.log("  · PARTIAL / counsel: the notice draft says Functional 'can be turned off'; the banner shows it as always on (no switch) — the question is recorded on cookie_category_functional and the 159L clause map.")
     const r0 = await renderHtml(g14Cb, "ConsentBoxes", { door: "web_form", brandName: BRAND, value: cc.EMPTY_CONSENT_VALUE, onChange: () => {} })
     const boxesIn = [...r0.html.matchAll(/<input[^>]*type="checkbox"[^>]*>/g)].map((m) => m[0])
     const idsIn = boxesIn.map((b) => b.match(/\bid="([^"]+)"/)?.[1] ?? "")

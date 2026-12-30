@@ -39,6 +39,8 @@ function getFingerprint(): string {
   return Math.abs(hash).toString(36)
 }
 
+import { browserAllowsFunctional } from "@/app/components/forms/ConsentBoxes"
+
 const SESSION_KEY = "vip_widget_session"
 
 /**
@@ -93,7 +95,7 @@ export default function WidgetChatClient({
       setSessionError("This chat isn't available.")
       return
     }
-    const stored = typeof window !== "undefined" ? sessionStorage.getItem(SESSION_KEY) : null
+    const stored = browserAllowsFunctional() ? sessionStorage.getItem(SESSION_KEY) : null
     ;(async () => {
       try {
         const res = await fetch("/api/widget/session", {
@@ -121,7 +123,7 @@ export default function WidgetChatClient({
           setIntakeSubmitted(true)
         }
         console.debug(`[widget] session ${data.session_id} ready (capture_state=${data.capture_state})`)
-        sessionStorage.setItem(SESSION_KEY, data.session_token)
+        if (browserAllowsFunctional()) sessionStorage.setItem(SESSION_KEY, data.session_token)
         setSessionReady(true)
       } catch {
         setSessionError("Could not connect. Please try again later.")
