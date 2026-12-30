@@ -227,6 +227,17 @@ async function logoBehaviour() {
   check("an agent on a team carries the team logo even when the caller names no team", member.visual.logoUrl === "https://example.test/team.png" && member.source.logo === "team")
   tables = tenant(null, "https://example.test/team.png")
   check("a team logo alone satisfies the team member's visual piece", (await run("ad")).passed)
+  // The team named by the caller, the one the author LEADS, and no team at all.
+  const sees = async (extra: Record<string, unknown>) => (await GATE.runComplianceGate({ content: "Fictional Realty: see the new listing.", brokerageId: "b1", authorUserId: "u1", contentType: "ad", ...extra })).passed
+  tables = tenant(null, "https://example.test/team.png")
+  tables.agents[0].team_id = null
+  check("a piece naming its team carries that team's logo (teamId passed by the caller)", await sees({ teamId: "t1" }))
+  tables.teams[0].team_lead_id = "u1"
+  check("an author who LEADS a team but is not on it as a member still carries the team logo", await sees({}))
+  tables = tenant("https://example.test/office.png", "https://example.test/team.png")
+  tables.agents[0].team_id = null
+  tables.teams[0].team_lead_id = "u2"
+  check("CONTROL — an agent with no team carries the brokerage logo", (await resolveBrandContext({ brokerageId: "b1", agentUserId: "u1" })).visual.logoUrl === "https://example.test/office.png")
   // PUBLIC PAGES: the same hold at render / publish time.
   tables = tenant(null, null)
   const page = await GATE.publicPageLogoHold("b1", "landing_page"), chapter = await GATE.publicPageLogoHold("b1", "presell_chapter", "u1")
@@ -314,6 +325,21 @@ async function logoBehaviour() {
     check("another tenant's team is refused, nothing stored", !foreign.success && /does not exist in your brokerage/.test(String(foreign.error)) && stored.length === 0 && logoOf("t9") === null)
     const admin = await send("t2", PNG, "broker_owner")
     check("CONTROL — the brokerage's owner uploads any team's logo in the tenant", admin.success && !!logoOf("t2"), admin.error)
+    // THE BROKERAGE's logo: a team lead only where the team is the business.
+    const brokerageSend = async (userType: string, tier: string | null) => {
+      tables = world(); stored.length = 0
+      tables.brokerages = [{ id: "b1", name: "Fictional Realty", logo_url: null, plan_tier: tier }]
+      dbRefuses = tier === null ? "brokerages" : ""
+      ;(globalThis as any).__actor = { ok: true, userId: "u1", brokerageId: "b1", userType, db: client, readOnly: false, isImpersonating: false }
+      const fd = new FormData(); fd.append("file", new File([new Uint8Array(PNG)], "logo.png", { type: "image/png" }))
+      const r = await uploadLogo(fd); dbRefuses = ""; return r
+    }
+    const big = await brokerageSend("team_lead", "brokerage")
+    check("a team lead in a brokerage-tier tenant may not replace the brokerage logo", !big.success && /set by your broker/.test(String(big.error)) && stored.length === 0, big.error)
+    check("a team lead in a team-tier tenant may", (await brokerageSend("team_lead", "team")).success && stored[0] === "b1/logo.png")
+    check("a broker may", (await brokerageSend("broker", "brokerage")).success)
+    const unread = await brokerageSend("team_lead", null)
+    check("an unreadable tier refuses the team lead", !unread.success && /set by your broker/.test(String(unread.error)) && stored.length === 0, unread.error)
     const junk = await send("t1", Buffer.from("not an image"))
     check("a non-image file is refused, nothing stored", !junk.success && /re-upload/i.test(String(junk.error)) && stored.length === 0 && logoOf("t1") === null)
   }

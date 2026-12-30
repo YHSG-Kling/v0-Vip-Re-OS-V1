@@ -15,6 +15,7 @@ import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { transitionLifecycle } from "@/lib/kernel/lifecycle"
 import { KernelEvent } from "@/lib/kernel/events"
 import { resolveAgentId } from "@/lib/kernel/agent-identity"
+import { brokerageLogoRefusal } from "@/lib/branding/logo-authority"
 import { resolveActingContext, READ_ONLY_ACTING_ERROR, decideClaimedTenant } from "@/lib/platform/acting-context"
 import { sanitizeCssColor } from "@/lib/format/style"
 
@@ -66,6 +67,15 @@ async function requireTeamLogoSeat(teamId: string): ReturnType<typeof requireBra
     if (!listed.scope.canWrite || !agentWorkInListScope(listed.scope, { teamId: team.id, locationId: team.location_id ?? null })) return refused
   }
   return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId, db: svc, readOnly: ctx.readOnly, isImpersonating: ctx.isImpersonating }
+}
+
+/** The brokerage-logo seat: a brand admin, minus a team lead of a brokerage-tier tenant (lib/branding/logo-authority.ts). */
+async function requireBrokerageLogoSeat(): ReturnType<typeof requireBrandAdmin> {
+  const auth = await requireBrandAdmin()
+  if (!auth.ok) return auth
+  const ctx = await resolveActingContext()
+  const refused = await brokerageLogoRefusal(auth.db, auth.brokerageId, ctx.ok ? ctx.userType : "team_lead")
+  return refused ? { ok: false, error: refused } : auth
 }
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
@@ -251,7 +261,8 @@ export async function saveBrandColors(
         brokerage_id: brokerageId,
         primary_color: primaryColor,
         secondary_color: secondaryColor,
-        app_logo_url: data.logoUrl || null,
+        // A seat that may not set the brokerage logo leaves the column alone.
+        ...((await requireBrokerageLogoSeat()).ok ? { app_logo_url: data.logoUrl || null } : {}),
         updated_at: new Date().toISOString(),
       }, {
         onConflict: "brokerage_id",
@@ -626,7 +637,7 @@ export async function uploadLogo(
     // ONE uploader, two scopes: the brokerage's logo, or (with `teamId`) one team's. The team id is only a REQUEST — the gate
     // below proves the session may brand that team.
     const teamId = String(formData.get("teamId") ?? "").trim()
-    const adminAuth = teamId ? await requireTeamLogoSeat(teamId) : await requireBrandAdmin()
+    const adminAuth = teamId ? await requireTeamLogoSeat(teamId) : await requireBrokerageLogoSeat()
     if (!adminAuth.ok) return { success: false, error: adminAuth.error }
     if (adminAuth.readOnly) return { success: false, error: READ_ONLY_ACTING_ERROR }
     const supabase = adminAuth.db
