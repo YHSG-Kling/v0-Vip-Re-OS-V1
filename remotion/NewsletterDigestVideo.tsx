@@ -416,7 +416,7 @@ const OutroCta: React.FC<NewsletterDigestVideoProps & { photoSource?: string | n
     align="start"
     logoHeight={64}
     qrCodeDataUrl={qrCodeDataUrl}
-    qrCaption={qrCaption ?? "Scan to read"}
+    qrCaption={qrCaption ?? "Scan for your value"}
     photoSource={photoSource}
     fadeInFrames={0}
   />
