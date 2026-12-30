@@ -11,6 +11,7 @@
 import { registerHooks } from "node:module"
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
+import { createHash, createHmac } from "node:crypto"
 import { join } from "node:path"
 import { stripComments } from "./strip-comments"
 import { memSupabase, type Row } from "./in-memory-supabase"
@@ -32,6 +33,9 @@ const REPLACE: Record<string, string> = {
   "lib/kernel/action-ledger.ts": "export async function withActionLedger(_c, run){ return run() }; export async function ledgerToolCall(_c, run){ return run() }; export async function ledgerSessionAction(_c, run){ globalThis.__PA.ev.push('ledger:'+_c.action); return run() }; export const governanceRecord = () => ({})",
   // The provider choice is where a packet leaves the building: counted, and refused here (no provider is reached).
   "lib/integrations/resolve-esign-provider.ts": "export async function resolveESignChoice(){ globalThis.__PA.esignAsked = (globalThis.__PA.esignAsked||0)+1; return { ok: false, error: 'no provider in this guard' } }; export async function resolveESignProviderForActor(){ return globalThis.__PA.provider }",
+  // The one egress door (the DocuSign account is mocked) and the filing service (rows only: no classifier, no model).
+  "lib/agentic-os/connector-gateway.ts": "export async function callConnector(r){ return globalThis.__PA.connector(r) }",
+  "lib/documents/upload-document.ts": "export async function uploadDocument(d){ const t = globalThis.__PA.db.tables.documents ||= []; if (t.some(x => x.id === d.documentId)) return { success: false, error: 'duplicate key' }; t.push({ id: d.documentId, brokerage_id: d.brokerageId, storage_url: d.storageUrl, metadata: d.metadata, offer_id: d.offerId ?? null }); return { success: true, documentId: d.documentId } }",
   "lib/kernel/manager-signals.ts": "export async function publishManagerSignal(){ globalThis.__PA.ev.push('publishManagerSignal'); return { ok: true } }",
 }
 const BY_SPEC: Record<string, string> = {
@@ -160,7 +164,94 @@ async function section1() {
   return { files }
 }
 
+/** The DocuSign account, mocked at the one egress door: every request is kept, and the answers follow the v2.1 responses. */
+const ENVELOPE = "7d3c1c2e-1111-4222-8333-944444444444"
+function docusignMock(signed: { bytes: Uint8Array }) {
+  const sent: Array<{ method: string; path: string; body?: any; query?: any }> = []
+  F.connector = async (req: any) => {
+    const ok = (data: unknown) => ({ ok: true, status: 200, data, error: null })
+    if (req.connector === "asset-download") return ok(Buffer.from(signed.bytes))
+    const path = String(req.path).replace(/^restapi\/v2\.1\/accounts\/[^/]+/, "")
+    const method = req.method ?? "GET"
+    sent.push({ method, path, body: req.body, query: req.query })
+    if (method === "POST" && path === "/envelopes") return ok({ envelopeId: ENVELOPE })
+    if (path.endsWith("/views/sender")) return ok({ url: "https://demo.docusign.net/Signing/sender.invalid" })
+    if (method === "GET" && path === `/envelopes/${ENVELOPE}`) return ok({ status: "completed", completedDateTime: "2027-03-03T10:00:00Z" })
+    if (method === "GET" && path === `/envelopes/${ENVELOPE}/documents`) return ok({ envelopeDocuments: [{ documentId: "1", name: "Offer.pdf", type: "content" }] })
+    if (method === "GET") return ok(Buffer.from(signed.bytes))
+    return ok({})
+  }
+  return sent
+}
+
+/** Every key of a request body, checked against the property names of its eSignature v2.1 definition. */
+function unknownKeys(shape: Record<string, string[]>, def: string, body: any, at = def): string[] {
+  const CHILD: Record<string, string> = { "envelopeDefinition.documents": "document", "envelopeRecipients.signers": "signer", "signer.tabs": "tabs", "tabs.signHereTabs": "signHere", "tabs.initialHereTabs": "initialHere", "tabs.dateSignedTabs": "dateSigned", "envelopeViewRequest.settings": "envelopeViewSettings" }
+  const props = def === "envelopeRecipients" ? ["signers"] : shape[def]
+  return Object.entries(body ?? {}).flatMap(([k, v]) => {
+    if (!props?.includes(k)) return [`${at}.${k}`]
+    const child = CHILD[`${def}.${k}`]
+    return child ? (Array.isArray(v) ? v : [v]).flatMap((x) => unknownKeys(shape, child, x, `${at}.${k}`)) : []
+  })
+}
+
+async function section2() {
+  const shape = JSON.parse(readFileSync(join(ROOT, "scripts/fixtures/docusign-esign-v2.1-shape.json"), "utf8")).definitions
+  const files = await packetWorld()
+  const { DocusignProvider } = await load("lib/integrations/providers/docusign-provider.ts")
+  const { anchorsForProvider } = await load("lib/forms/esign-anchor-adapters.ts")
+  const { sampleForm, OFFER_FIELDS } = await load("scripts/wave160-pilot-a-packet.ts")
+  const signed = { bytes: await sampleForm("Signed copy (mock)", OFFER_FIELDS) }
+  const sent = docusignMock(signed)
+  const provider = new DocusignProvider({ apiKey: "mock-token", profileId: "mock-account", baseUri: "https://demo.docusign.net" })
+  const address = `88 Saltmeadow Lane, ${"Unit 1200 Building C ".repeat(5)}`
+  const made = await provider.createTransaction({ propertyAddress: address, transactionType: "purchase" })
+  await provider.attachForms({ externalTransactionId: ENVELOPE, forms: [{ formName: "Offer", formUrl: "https://signed.invalid/offer.pdf" }] })
+  const tags = anchorsForProvider("docusign", [{ key: "b1", role: "buyer", type: "signature", fieldName: "BuyerSignature" }, { key: "b2", role: "buyer", type: "initial", fieldName: "BuyerInitial" }, { key: "s1", role: "seller", type: "date", fieldName: "SellerDate" }])
+  const request = { externalTransactionId: ENVELOPE, documentId: O, signers: [{ name: "Aisha Morgan", email: "aisha@example.com", role: "buyer" }, { name: "Devon Kirk", email: "devon@example.com", role: "seller" }], tags, message: `Please sign the offer for ${address}` }
+  await provider.sendForSignature(request)
+  await provider.prepareEmbeddedSend(request, "https://app.invalid/return")
+  const DEF: Array<[RegExp, string]> = [[/^POST \/envelopes$/, "envelopeDefinition"], [/^PUT .*\/documents$/, "envelopeDefinition"], [/^POST .*\/recipients$/, "envelopeRecipients"], [/^POST .*\/views\/sender$/, "envelopeViewRequest"], [/^PUT \/envelopes\/[^/]+$/, "envelope"]]
+  const bodies = sent.filter((s) => s.body).map((s) => ({ ...s, def: DEF.find(([re]) => re.test(`${s.method} ${s.path}`))?.[1] ?? "" }))
+  const unknown = bodies.flatMap((s) => (s.def ? unknownKeys(shape, s.def, s.body) : [`no definition for ${s.method} ${s.path}`]))
+  check("the envelope is created as a draft, documents attached, signers and tabs added, then sent (REST v2.1 paths)", made.success && ["POST /envelopes", `PUT /envelopes/${ENVELOPE}/documents`, `POST /envelopes/${ENVELOPE}/recipients`, `PUT /envelopes/${ENVELOPE}`, `POST /envelopes/${ENVELOPE}/views/sender`].every((p) => sent.some((s) => `${s.method} ${s.path}` === p)), sent.map((s) => `${s.method} ${s.path}`))
+  check("every key of every request body is a property of its eSignature definition", bodies.length >= 5 && unknown.length === 0, unknown)
+  check("[control] a key DocuSign does not define is caught", unknownKeys(shape, "signer", { email: "a", recipientRole: "Buyer" }).join() === "signer.recipientRole")
+  check("no email subject is over the 100-character limit", bodies.filter((s) => s.body.emailSubject).length >= 2 && bodies.every((s) => !s.body.emailSubject || s.body.emailSubject.length <= 100), bodies.map((s) => s.body.emailSubject?.length))
+  const doc = bodies.find((s) => s.path.endsWith("/documents"))!.body.documents[0]
+  check("the document travels base64 with a name, extension and id, and decodes to the PDF", doc.documentId === "1" && doc.fileExtension === "pdf" && Buffer.from(doc.documentBase64, "base64").subarray(0, 5).toString() === "%PDF-")
+
+  // ── the Connect callback, through the real route ────────────────────────
+  process.env.DOCUSIGN_WEBHOOK_SECRET = "guard-only-hmac-secret"
+  Object.assign(F.db.tables.offers[0], { provider_envelope_id: ENVELOPE, buyer_signed_at: null, esign_status: "sent" })
+  F.db.tables.documents = []
+  F.provider = { providerName: "docusign", provider }
+  const route = await load("app/api/webhooks/docusign/route.ts")
+  const { NextRequest } = await import("next/server")
+  const body = JSON.stringify({ event: "envelope-completed", data: { envelopeId: ENVELOPE, envelopeSummary: { status: "completed" } } })
+  const mac = createHmac("sha256", process.env.DOCUSIGN_WEBHOOK_SECRET).update(body).digest("base64")
+  const call = (headers: Record<string, string>, raw = body) => quiet<any>(() => route.POST(new NextRequest("https://app.invalid/api/webhooks/docusign", { method: "POST", headers, body: raw })))
+  const wrong = await call({ "x-docusign-signature-1": createHmac("sha256", "another-secret").update(body).digest("base64") })
+  const altered = await call({ "x-docusign-signature-1": mac }, body.replace("completed", "declined"))
+  const none = await call({})
+  check("a wrong HMAC, an altered body and a missing header are each refused (401) and nothing is kept", wrong.status === 401 && altered.status === 401 && none.status === 401 && F.db.tables.documents.length === 0, [wrong.status, altered.status, none.status])
+  const first = await call({ "x-docusign-signature-1": mac })
+  const kept = () => F.db.tables.documents.filter((d: Row) => d.metadata?.upload_source === "provider_retained")
+  const after = kept().length, bells = F.db.tables.notifications.length
+  check("a correct HMAC is accepted and the signed copy and certificate are retrieved and kept", first.status === 200 && after === 2, { status: first.status, body: await first.clone().text(), after })
+  const combined = kept().find((d: Row) => d.metadata.external_document_id === "combined")
+  const sha = createHash("sha256").update(signed.bytes).digest("hex")
+  check("the kept copy's SHA-256 is pinned to the bytes retrieved", combined?.metadata?.sha256 === sha, { pinned: combined?.metadata?.sha256, sha })
+  const again = await call({ "x-docusign-signature-2": mac, "x-docusign-signature-1": "bm90LWl0" })
+  check("a duplicate callback (the account's second HMAC key) changes nothing: same copies, no new bell", again.status === 200 && kept().length === after && F.db.tables.notifications.length === bells, { status: again.status, kept: kept().length, bells: [bells, F.db.tables.notifications.length] })
+  files.set(`documents/${combined?.metadata?.storage_path}`, new TextEncoder().encode("%PDF-1.7 altered after signing"))
+  const tampered = await call({ "x-docusign-signature-1": mac })
+  check("a tampered kept copy is refused (500) and raised to a person", tampered.status === 500 && /no longer matches the SHA-256/.test(await tampered.clone().text()) && (F.db.tables.self_heal_events ?? []).some((e: Row) => e.outcome === "escalated"), { status: tampered.status, body: await tampered.clone().text() })
+}
+
 async function main() {
+  await sec("1b  e-sign without a key: envelope shape, Connect HMAC, duplicate, pinned SHA (CONTRACT TEST, SIMULATED provider)", async () => { await section2() })
+
   await sec("1  three real filled PDFs, read back; a blank required field is flagged and never sent (SIMULATED database, real PDF bytes)", async () => { await section1() })
 
   await sec("2e  deal deadline loops: contingency, counter, backup (SIMULATED clock)", async () => {
