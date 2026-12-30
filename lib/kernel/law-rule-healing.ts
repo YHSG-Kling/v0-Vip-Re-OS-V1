@@ -242,14 +242,27 @@ export async function runLawRuleHealing(svc: Svc, brokerageId: string, deps: Law
 }
 
 /**
+ * PURE — does applying this draft write a state_protected_classes row? Those rows carry no brokerage_id: one write
+ * changes the rule for EVERY tenant in the state, and there is no tenant overlay, so only platform staff apply one.
+ */
+export function writesSharedStateRule(draft: LawRuleDraft | null | undefined): boolean {
+  if (!draft) return false
+  return draft.change === "loosen" ? !!draft.targetRowId : draft.change === "add" && draft.executable === true
+}
+
+export const PLATFORM_ONLY_RULE_CHANGE = "state rules are shared by every brokerage in the state — only platform staff apply this change (your approval stands as your recommendation)"
+
+/**
  * A compliance officer's APPROVED law-rule proposal, applied through the rule's survivor (state_protected_classes).
  * Called ONLY by lib/kernel/improvement-proposals.ts applyChange (promote / rollback — the human-gated door).
  * An add enables the row in ENFORCE mode (or promotes its warn row); a loosen deactivates the target row.
  * A non-executable draft (a code gate, a scope no evaluator runs) has no row writer: the approval is the review.
  */
-export async function applyLawRuleProposal(svc: Svc, brokerageId: string, draft: LawRuleDraft, direction: "promote" | "rollback"): Promise<{ writer: string; previous: unknown }> {
+export async function applyLawRuleProposal(svc: Svc, brokerageId: string, draft: LawRuleDraft, direction: "promote" | "rollback", by: { platformStaff?: boolean } = {}): Promise<{ writer: string; previous: unknown }> {
   if (!draft || typeof draft !== "object" || !draft.jurisdiction || !Array.isArray(draft.citations) || draft.citations.length === 0) throw new Error("the law-rule proposal carries no cited draft — nothing to apply")
   if (draft.change === "verify") throw new Error("a verification is recorded by the healing loop — nothing to promote")
+  // FAIL CLOSED: a caller that did not establish platform staff writes nothing to a shared row.
+  if (writesSharedStateRule(draft) && by.platformStaff !== true) throw new Error(PLATFORM_ONLY_RULE_CHANGE)
   if (draft.change === "loosen") {
     if (!draft.targetRowId) throw new Error(`the loosened rule ${draft.targetKey ?? draft.key} is a code gate — a developer changes ${draft.targetKey ?? "it"}; the approval is the review`)
     const { data, error } = await svc.from("state_protected_classes").update({ is_active: direction === "rollback", provenance: "compliance_officer" }).eq("id", draft.targetRowId).select("id")

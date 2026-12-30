@@ -41,7 +41,7 @@ import {
 import { runLawRuleHealing, applyLawRuleProposal } from "../lib/kernel/law-rule-healing"
 // The ledger's action grammar (domain.entity.action) — the names the loop writes and its registry reads back.
 const LAW_RULE_ACTION = { verify: "compliance.law_rule.verify", enable: "compliance.law_rule.enable", propose: "compliance.law_rule.propose" } as const
-import { PROPOSAL_SUBJECT_KINDS, PROPOSERS, PROPOSAL_AUTHORITY, OWNER_AUTHORITY_LEVEL, evaluateImprovement, promotionDecision } from "../lib/kernel/improvement-proposals"
+import { PROPOSAL_SUBJECT_KINDS, PROPOSERS, PROPOSAL_AUTHORITY, OWNER_AUTHORITY_LEVEL, evaluateImprovement, promotionDecision, promoteProposal } from "../lib/kernel/improvement-proposals"
 import { APP_CAPABILITY_REGISTRY, type AppCapability } from "../lib/agentic-os/app-capability-registry"
 import { CAPABILITY_MANAGER } from "../lib/agentic-os/capability-ownership"
 import { DELEGATION_WORKERS } from "../lib/kernel/manager-delegation"
@@ -239,7 +239,8 @@ async function main() {
   {
     const svc = mem({ state_protected_classes: [] })
     const draft: LawRuleDraft = { ...fake, citations: [{ title: "Code", url: GOV("c") }] }
-    const w = await applyLawRuleProposal(svc, BROKERAGE, draft, "promote")
+    // FIXTURE MOVED (NAT-1): a shared state row is now written only for platform staff; the control is L8.
+    const w = await applyLawRuleProposal(svc, BROKERAGE, draft, "promote", { platformStaff: true })
     const row = svc.tables.state_protected_classes[0]
     check("I4 an approved executable add lands in ENFORCE mode stamped compliance_officer", w.writer === "state_protected_classes.insert" && row?.enforcement_mode === "enforce" && row?.provenance === "compliance_officer")
     let threw = ""
@@ -324,6 +325,25 @@ async function national() {
   const real = hit("Calls by a tax-exempt nonprofit organization are exempt from this paragraph. Payment of funds is not required.")
   check("L6 ordinary 64.1200 wording with 'exempt' and the gate's own citation is VERIFIED", real?.d.change === "verify" && real.r.route === "verify", `${real?.d.change}/${real?.r.route}`)
   check("L7 CONTROL — a repeal is still a loosening, and a different page is not the gate's citation", hit("This section was repealed.")?.d.change === "loosen" && hit("Such callers are now exempt.")?.d.change === "loosen" && hit("x", GOV("other"))?.d.citationMatch === false)
+
+  // Tenant isolation: a tenant officer cannot change a shared row; platform staff can.
+  const shared = () => world([{ id: "g1", state_code: TX, protected_class: "marital status", is_active: true }])
+  const loosen: LawRuleDraft = { key: "tx.advertising.marital_status", jurisdiction: TX, scope: "advertising", name: "marital status", change: "loosen", patterns: [], citations: [{ title: "Code", url: GOV("c") }], effectiveDate: null, executable: true, touchesMoney: false, targetRowId: "g1", evidence: "" }
+  const run = async (platformStaff: boolean | undefined) => {
+    const w = shared(); let err = ""
+    try { await applyLawRuleProposal(w, BROKERAGE, loosen, "promote", { platformStaff }) } catch (e) { err = (e as Error).message }
+    return { active: w.tables.state_protected_classes[0].is_active, err }
+  }
+  const officer = await run(undefined), staff = await run(true)
+  check("L8 a tenant approval cannot deactivate a shared class", officer.active === true && /only platform staff/.test(officer.err))
+  check("L9 CONTROL — platform staff can", staff.active === false && staff.err === "")
+  const proposalRow = { id: "p1", brokerage_id: BROKERAGE, subject_kind: "law_rule", subject_key: "law_rule:x", status: "APPROVED", authority_required: OWNER_AUTHORITY_LEVEL, proposed_change: { draft: loosen }, evaluation: { verdict: "inconclusive" }, evidence_refs: [], proposer: "law_rule_healing" }
+  const kw = mem({ improvement_proposals: [proposalRow] })
+  const held = await promoteProposal(kw, { brokerageId: BROKERAGE, id: "p1", actor: { type: "user", userId: "u", isTenantAdmin: true, userType: "compliance_officer" } })
+  check("L10 the kernel holds the tenant officer's promote BEFORE any ledger claim or write", !held.ok && /only platform staff/.test(held.error) && kw.writes.length === 0, JSON.stringify(held))
+  const DOOR = "app/actions/superadmin/state-rules.ts"
+  const door = existsSync(join(ROOT, DOOR)) ? stripComments(src(DOOR)) : ""
+  check("L11 the platform door is gated by requirePlatformStaff, and the tenant door never claims platform staff", /requirePlatformStaff\(\)[\s\S]*platformStaff: true/.test(door) && !/platformStaff/.test(stripComments(src("app/actions/admin/improvement-proposals.ts"))))
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })
