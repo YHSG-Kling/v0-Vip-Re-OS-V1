@@ -1,0 +1,251 @@
+{
+  "tree": "after",
+  "app": "http://127.0.0.1:3111",
+  "label": "running app · fixture backend (not the live database)",
+  "scale": 1,
+  "generated": "2026-12-30T13:45:01.877Z",
+  "personas": {
+    "owner": "Broker owner",
+    "officeBroker": "Office broker (Harbor office)",
+    "teamLead": "Team lead (Coastline Collective)",
+    "agent": "Agent (Jordan Reyes)",
+    "agentCedar": "Agent (Cedar Hills office)",
+    "tc": "Transaction coordinator",
+    "compliance": "Compliance officer",
+    "platform": "Platform support staff",
+    "seller": "Seller (portal)",
+    "buyer": "Buyer (portal)",
+    "emptyOwner": "Broker owner, EMPTY tenant",
+    "platformAdmin": "Platform administrator (superadmin)",
+    "vendor": "Vendor — photographer (portal)",
+    "lender": "Lender (vendor seat, category lender)",
+    "titleAgent": "Title agent (vendor seat, category title)",
+    "emptyAgent": "Agent, EMPTY tenant"
+  },
+  "shots": [
+    {
+      "page": "offer-backup",
+      "title": "Offer — executed backup at position 2",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 360,
+      "file": "offer-backup@360.png",
+      "status": 200,
+      "finalUrl": "/crm/contacts/0000d101-0000-4000-8000-000000000002/offers/0000f901-0000-4000-8000-000000000013#main-content",
+      "redirected": true,
+      "ms": 36414,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 19,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "120 Marsh Hawk Lane",
+        "Offer Terms",
+        "Contingencies",
+        "Contingency Periods",
+        "Command Palette"
+      ],
+      "bodyTextSample": "Aisha Morgan/120 Marsh Hawk LaneRecord commission disclosureUpload documentFlag issue120 Marsh Hawk Laneaccepted$388,500cashCloses Feb 12, 2027Submitted Dec 23, 2026View ListingBackup offer, position 2Fully signed and held. It becomes the deal only if the first contract ends.I attest the seller agreed: make this the contractAccepting backup offers: yes (agent attestation)Recorded by Jordan Reyes on Dec 22, 2026 as the seller's answer. The seller has not signed it. The seller decides. A yes shows on the public page only while contingencies are open.Seller says no backupsShowings for backups: cl",
+      "labelPx": 66,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [
+        {
+          "a": "p.text-sm.text-muted-foreground",
+          "aText": "Recorded by Jordan Reyes on Dec 22, 2026 as the seller's answer. The seller has ",
+          "b": "a.mt-3.inline-flex",
+          "bText": "Help & Support",
+          "w": 19,
+          "h": 6
+        },
+        {
+          "a": "a.mt-3.inline-flex",
+          "aText": "Help & Support",
+          "b": "button.inline-flex.items-center",
+          "bText": "Seller says no backups",
+          "w": 35,
+          "h": 6
+        }
+      ],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 76,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 2,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 1600,
+        "capturedPx": 1600,
+        "truncatedAtPx": null
+      }
+    },
+    {
+      "page": "offer-backup",
+      "title": "Offer — executed backup at position 2",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 768,
+      "file": "offer-backup@768.png",
+      "status": 200,
+      "finalUrl": "/crm/contacts/0000d101-0000-4000-8000-000000000002/offers/0000f901-0000-4000-8000-000000000013#main-content",
+      "redirected": true,
+      "ms": 7463,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 19,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "120 Marsh Hawk Lane",
+        "Offer Terms",
+        "Contingencies",
+        "Contingency Periods",
+        "Command Palette"
+      ],
+      "bodyTextSample": "Aisha Morgan/120 Marsh Hawk LaneRecord commission disclosureUpload documentFlag issue120 Marsh Hawk Laneaccepted$388,500cashCloses Feb 12, 2027Submitted Dec 23, 2026View ListingBackup offer, position 2Fully signed and held. It becomes the deal only if the first contract ends.I attest the seller agreed: make this the contractAccepting backup offers: yes (agent attestation)Recorded by Jordan Reyes on Dec 22, 2026 as the seller's answer. The seller has not signed it. The seller decides. A yes shows on the public page only while contingencies are open.Seller says no backupsShowings for backups: cl",
+      "labelPx": 30,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [
+        {
+          "a": "a.mt-3.inline-flex",
+          "aText": "Help & Support",
+          "b": "span.inline-flex.items-center",
+          "bText": "accepted",
+          "w": 11,
+          "h": 7
+        },
+        {
+          "a": "a.underline.underline-offset-2",
+          "aText": "Copyright and licensing notice",
+          "b": "dt.text-xs.text-muted-foreground",
+          "bText": "Offer Price",
+          "w": 61,
+          "h": 15
+        }
+      ],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 78,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 2,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 1189,
+        "capturedPx": 1189,
+        "truncatedAtPx": null
+      }
+    },
+    {
+      "page": "offer-backup",
+      "title": "Offer — executed backup at position 2",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 1280,
+      "file": "offer-backup@1280.png",
+      "status": 200,
+      "finalUrl": "/crm/contacts/0000d101-0000-4000-8000-000000000002/offers/0000f901-0000-4000-8000-000000000013#main-content",
+      "redirected": true,
+      "ms": 7421,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 15,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "Home",
+        "Acquisition & signals",
+        "Marketing content & channels",
+        "Seller & buyer experiences",
+        "Deal desk, compliance & finance",
+        "People, recruiting & learning",
+        "Your account",
+        "120 Marsh Hawk Lane",
+        "Offer Terms",
+        "Contingencies",
+        "Contingency Periods",
+        "Command Palette"
+      ],
+      "bodyTextSample": "Aisha Morgan/120 Marsh Hawk LaneRecord commission disclosureUpload documentFlag issue120 Marsh Hawk Laneaccepted$388,500cashCloses Feb 12, 2027Submitted Dec 23, 2026View ListingBackup offer, position 2Fully signed and held. It becomes the deal only if the first contract ends.I attest the seller agreed: make this the contractAccepting backup offers: yes (agent attestation)Recorded by Jordan Reyes on Dec 22, 2026 as the seller's answer. The seller has not signed it. The seller decides. A yes shows on the public page only while contingencies are open.Seller says no backupsShowings for backups: cl",
+      "labelPx": 30,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 194,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 0,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 1107,
+        "capturedPx": 1107,
+        "truncatedAtPx": null
+      }
+    }
+  ]
+}
