@@ -32,6 +32,21 @@ export const SafeProbe: React.FC<{ on?: boolean }> = ({ on }) => {
         const r = el.getBoundingClientRect()
         if (r.height > 0) boxes.push({ text: "LOGO", top: (r.top - base.top) / base.height, bottom: (r.bottom - base.top) / base.height, left: r.left, right: r.right, demo: false })
       }
+      // Outro elements: their box, type size, ink and the flat colour behind them.
+      const elements: Array<Record<string, unknown>> = []
+      for (const el of Array.from(document.querySelectorAll("[data-el]"))) {
+        const root = document.querySelector("#remotion-canvas")
+        const base = root ? root.getBoundingClientRect() : { top: 0, left: 0, height: window.innerHeight, width: window.innerWidth }
+        const r = el.getBoundingClientRect()
+        let opacity = 1
+        for (let e: Element | null = el; e; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity)
+        const words = Array.from(el.querySelectorAll("*")).concat(el).filter((n) => Array.from(n.childNodes).some((c) => c.nodeType === 3 && c.textContent?.trim()) && !n.closest("svg"))
+        elements.push({ el: el.getAttribute("data-el"), opacity, ai: !!el.querySelector("[data-ai]"), text: el.textContent,
+          top: (r.top - base.top) / base.height, bottom: (r.bottom - base.top) / base.height, left: (r.left - base.left) / base.width, right: (r.right - base.left) / base.width,
+          words: words.map((n) => ({ size: parseFloat(getComputedStyle(n).fontSize) / (base.height / (document.querySelector("#remotion-canvas")?.clientHeight || base.height)), color: getComputedStyle(n).color, qr: !!n.closest('[style*="rgba(255, 255, 255, 0.96)"]') })),
+          bg: el.closest("[data-bg]")?.getAttribute("data-bg") ?? null })
+      }
+      console.log(`ELEMENTS ${JSON.stringify({ frame, elements })}`)
       console.log(`SAFEBOX ${JSON.stringify({ frame, boxes })}`)
       if (handle !== null) continueRender(handle)
     })

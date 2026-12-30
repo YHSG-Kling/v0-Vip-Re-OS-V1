@@ -160,7 +160,7 @@ export function cinemaFinishFor(compositionId: string, entityType?: string | nul
     cutSeconds: cutSecondsFor(purpose),
     dipPeak: poster ? 0 : 0.45,
     dipPeakUnderVoice: poster ? 0 : 0.22,
-    headFadeSeconds: poster ? 0 : 0.35,
+    headFadeSeconds: 0.35,
     tailFadeSeconds: poster ? 0 : 0.5,
   }
 }
