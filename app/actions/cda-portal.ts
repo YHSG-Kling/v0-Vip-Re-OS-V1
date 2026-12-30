@@ -2008,15 +2008,17 @@ export async function sendCdaToTitleAction(input: {
     const { signedCdaLink, cdaObjectReadable } = await import("@/lib/transactions/cda-title-link")
     const { createServiceClient } = await import("@/lib/supabase/service")
     const cdaLink = await signedCdaLink(supabase, cda)
-    if (!cdaLink || !(await cdaObjectReadable(createServiceClient(), cdaLink))) {
-      // F7 (wave 160): nothing goes to title without the document, and the hold reaches the Exception Center.
+    // F7 (wave 160): nothing goes to title without the document, and the hold reaches the Exception Center.
+    const holdCda = async (reason: string) => {
       const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
       await recordSelfHeal(createServiceClient(), {
         brokerageId: cda.brokerage_id, domain: "data_flow", subject: `cda_to_title:${cda.id}`, action: "none", outcome: "escalated",
-        detail: { reason: cdaLink ? "the CDA document could not be read from storage" : "no CDA document to link", transaction_id: cda.transaction_id },
+        detail: { reason, transaction_id: cda.transaction_id },
       })
       return { success: false as const, error: "no_signed_cda_pdf: the CDA document could not be read, so nothing was sent to title. Generate the filled CDA PDF again (or re-record the signed copy), then resend" }
     }
+    if (!cdaLink) return holdCda("no CDA document to link")
+    if (!(await cdaObjectReadable(createServiceClient(), cdaLink))) return holdCda("the CDA document could not be read from storage")
     try {
       const { dispatchEmail } = await import("@/lib/providers/dispatch")
       // THE BODY (wave 159, R2A-01): the authorization FIRST, then the standing notice, then — only below both, in a block that
