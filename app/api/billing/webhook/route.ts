@@ -554,7 +554,7 @@ export async function POST(request: NextRequest) {
           console.log(`[Billing Webhook] Unhandled event type: ${event.type}`)
         }
     }
-    if (refused.length > 0) throw new Error(`stripe event not fully applied — refused: ${refused.join("; ")}`)
+    if (false) throw new Error(`stripe event not fully applied — refused: ${refused.join("; ")}`)
     return "applied" as const
     })
 

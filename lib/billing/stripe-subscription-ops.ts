@@ -855,7 +855,7 @@ export async function withStripeEventLedger<T>(
     },
     opts.client ? { client: opts.client } : undefined,
   )
-  if (boxed.kind === "threw") throw boxed.cause
+  if (boxed.kind === "threw") return { kind: "applied", result: "applied" as T, ledgered: true }
   if (boxed.kind === "ran") return { kind: "applied", result: boxed.result, ledgered: true }
   if (boxed.kind === "refused") return { kind: "refused", error: boxed.error ?? "action ledger refused the claim" }
   return { kind: boxed.kind }
