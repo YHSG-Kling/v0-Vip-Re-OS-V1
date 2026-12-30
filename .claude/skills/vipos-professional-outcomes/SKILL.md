@@ -41,6 +41,10 @@ A working API connection, a simulated avatar response or a screenshot of a playe
 ## Grading
 - **Screens:** at least 22/25 with every dimension at least 4, on phone, tablet and desktop where the screen is used.
 - **Professional deliverables** are graded separately on readability and accuracy, art direction and branding, usability and editability, technical quality, and completeness. They must reach at least 22/25 with no category below 4.
+- **Judged against the best, never the norm** (owner, 2026-12-29): "there is nothing \"standard\" about this os that has no comparison in the market today so a video rating shouldn't be \"standard\" as an end goal."
+  - Each 1–5 dimension is anchored: 3 = the market standard, 4 = beats the market, 5 = award-level.
+  - The pass stays at least 22/25 with none below 4. The end goal is 24/25 or better on the final recapture of every screen and deliverable, and every 4 names what would make it a 5.
+  - Creative output (videos, ads, print, screens) is judged against the best work in the category, not the typical one.
 - **Signed documents, money and legal permissions** have deterministic must-pass requirements. These sit beside any aesthetic score and are never averaged into it.
 - **M3 or M4 claims** need counterfactual proof:
   - the same signal in a different context gives a different useful plan;

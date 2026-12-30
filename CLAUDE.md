@@ -277,6 +277,11 @@ commits or green static guards. Successor work follows `.claude/skills/vipos-pro
   screenshot of a player is not proof of an output.
 - **Separate grading.** Professional deliverables are graded on their own rubric (at least 22/25, none below 4). Signed documents,
   money and legal permissions have deterministic must-pass checks, never averaged into a score.
+- **Judged against the best, never the norm** (owner, 2026-12-29). This applies to videos, screens and how a feature works
+  end to end.
+  - A market-standard result scores 3, one that beats the market scores 4, and award-level scores 5.
+  - The 22/25 floor stays the pass. The owner's end goal is to over-achieve it: the final recapture of every screen and
+    deliverable is scored against a 24/25 target, and each 4 names what would make it a 5.
 - **Bounded batches.** Builder and reviewer roles are `.claude/agents/vipos-outcome-builder.md` and
   `.claude/agents/vipos-outcome-reviewer.md`, and no model certifies its own work. Each batch is bounded and checkpointed, and stops
   on a named blocker. A genuine owner hold names the owner action and proves the blocked behaviour is safe.
