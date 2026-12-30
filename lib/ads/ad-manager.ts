@@ -456,6 +456,11 @@ export async function adSpendAuthority(
   if (["facebook", "instagram", "google"].includes(campaign.platform)) {
     const found = await resolveAdAccount(svc, brokerageId, adCredentialPlatform(campaign.platform), adOwnerOfCampaign(campaign))
     if (!found.ok) return no(found.error)
+    if (!found.row && adOwnerOfCampaign(campaign).payFromOwn) {
+      out.level = "agent"
+      out.waitsFor = "the agent"
+      return { ...no("Connect your own ad account to start: this ad is paid from it, never from anyone else's."), mayRequest: userId === campaign.agent_user_id }
+    }
     if (found.row) {
       const planTier = found.planTier
       out.account = adAccountOwnerOf(found.row, brokerageId)
@@ -539,6 +544,12 @@ export async function settleAdLaunchRequests(
       if (!stampErr) { await escalateAd(svc, brokerageId, c.id, "An ad decision is still waiting", `"${c.campaign_name ?? "A campaign"}" has had a decision waiting for three days. It closes by itself after ${AD_REQUEST_EXPIRY_DAYS} days.`); input.escalated_at = now.toISOString() }
     }
     if (r.action_type !== "launch_ad_campaign") continue
+    // a daily reminder to the person it waits for (never twice in a day)
+    const today = now.toISOString().slice(0, 10)
+    if (age > 86_400_000 && typeof input.release_user_id === "string" && input.reminded_on !== today) {
+      const { data: stamped } = await svc.from("ad_manager_actions").update({ action_input: { ...input, reminded_on: today } }).eq("id", r.id).eq("brokerage_id", brokerageId).eq("status", "proposed").select("id")
+      if (stamped?.length) { input.reminded_on = today; await tellInApp(svc, brokerageId, [input.release_user_id], c.id, "ad_spend_approval_reminder", "Still waiting for your approval", `"${c.campaign_name ?? "A campaign"}" is waiting for you. Nothing is spent until you approve.`) }
+    }
     const to = await soleReleaser(svc, brokerageId, c)
     if (!to.ok || (to.userId ?? undefined) === input.release_user_id) continue
     // closed and filed again under the person who can release it now
@@ -646,6 +657,15 @@ export async function remindAdSpendApprover(
   }, { client: svc as never })
 }
 
+export async function adPayerOptions(svc: ReturnType<typeof createServiceClient>, who: { brokerageId: string; userId: string }, campaignId: string): Promise<{ own: boolean; team: boolean }> {
+  const { data: c, error } = await svc.from("ad_campaigns").select("agent_user_id, team_id, created_by, targeting_config").eq("id", campaignId).eq("brokerage_id", who.brokerageId).maybeSingle()
+  if (error || !c) return { own: false, team: false }
+  const made = (c.targeting_config ?? {}) as { auto_kind?: unknown; play?: unknown }
+  const { data: team } = c.team_id ? await svc.from("teams").select("team_lead_id").eq("id", c.team_id).eq("brokerage_id", who.brokerageId).maybeSingle() : { data: null }
+  // OI-W160-12: only the agent, on a campaign the agent made; never a brokerage-made or automatic one
+  return { own: c.agent_user_id === who.userId && c.created_by === who.userId && !made.auto_kind && !made.play, team: (team as { team_lead_id?: string | null } | null)?.team_lead_id === who.userId }
+}
+
 /** "Pay with my own / the team's ad account" (OI-W160-3). */
 export async function setAdPayerChoice(
   svc: ReturnType<typeof createServiceClient>, who: { brokerageId: string; userId: string }, campaignId: string, own: boolean, as: "agent" | "team" = "agent",
@@ -694,7 +714,7 @@ async function requestAdAccountConnection(
   if (tierErr) return { told: 0 }
   const tier = (tenant as { plan_tier?: string | null } | null)?.plan_tier ?? null
   let ids: string[] = []
-  if (tier === "solo_agent" || paying.payFromOwn) ids = [paying.agentUserId ?? asking].filter((x): x is string => !!x)
+  if (tier === "solo_agent" || (tier === "team" && paying.payFromOwn)) ids = [paying.agentUserId ?? asking].filter((x): x is string => !!x)
   else if (paying.payFromTeam || (tier === "team" && paying.teamId)) {
     const { data } = await svc.from("teams").select("team_lead_id").eq("id", paying.teamId ?? "").eq("brokerage_id", brokerageId).maybeSingle()
     ids = [(data as { team_lead_id?: string | null } | null)?.team_lead_id].filter((x): x is string => !!x)
@@ -872,6 +892,10 @@ async function runAdHandler(
       return pauseAdCampaignAtProvider(brokerageId, campaignId, svc)
     case "shift_ad_budget":
     case "scale_ad_creative": {
+      if (input.kind === "keywords") {
+        if (!approverUserId) return { status: "skipped", result: { reason: "new keywords need a person's approval" } }
+        return applyAdKeywords(svc, brokerageId, campaignId, (input.negatives as string[] | undefined) ?? [], (input.add as string[] | undefined) ?? [])
+      }
       const requested = Number(input.new_daily_budget ?? 0)
       if (!(requested > 0)) return { status: "failed", result: { error: "new_daily_budget required" } }
       // HARD CAP enforced at execution — clamp to the ceiling + scale limit even if
@@ -991,6 +1015,7 @@ export async function executeAutonomousBudgetShift(
 // Tick: app/api/cron/ad-performance-sync (6-hourly). Stopping spend needs no person; anything that spends again is a proposal the
 // releaser presses. AI held (platform / tenant halt, or ads_manager 'approval_required') → it observes, proposes and tells.
 
+const isApprovedReview = (review: string | null) => !!review && ["approved", "approved_limited", "area_of_interest_only"].includes(review)
 const AD_ESCALATE_AFTER_MS = 72 * 3_600_000
 const AD_TICK_MS = 6 * 3_600_000
 /** A campaign paused this many times is not offered Resume again. */
@@ -1096,12 +1121,27 @@ export async function watchLiveAdCampaigns(svc: AdSvc, brokerageId: string, now:
     if (!["facebook", "instagram", "google"].includes(c.platform) || !tc.external_campaign_id) continue
     const name = `"${c.campaign_name ?? "A campaign"}"`
     const people = await adLoopPeople(svc, brokerageId, c)
+    // the recorded payer of a running ad stopped being readable or active: one exception, never a silent re-label
+    const wrong = tc.payer && !tc.watch?.payer_raised ? await payerOwnerProblem(svc, brokerageId, tc.payer) : null
+    if (wrong && await patchAdConfig(svc, brokerageId, c.id, (t) => ({ watch: { ...(t.watch ?? {}), payer_raised: now.toISOString() } }))) {
+      await escalateAd(svc, brokerageId, c.id, "Check who pays for this ad", `${name}: ${wrong}.`)
+    }
 
     // PAUSED BY US: offer Resume once the cause is cleared; say so again to the broker when it stays stuck.
     if (c.status === "paused" && tc.auto_pause) {
       const fixed = tc.auto_pause.kind === "dead_page" ? (await adPageState(svc, brokerageId, c, deps)).state === "ok"
-        : tc.auto_pause.kind === "disapproved" ? await adProviderStatusNow(svc, brokerageId, c).then((s) => s.ok && s.review !== "disapproved") : true
+        : tc.auto_pause.kind === "disapproved" ? await adProviderStatusNow(svc, brokerageId, c).then((s) => s.ok && isApprovedReview(s.review)) : true
       if (fixed) out.proposed += await proposeAdResume(svc, brokerageId, c, people, now)
+      else if (now.getTime() - Date.parse(tc.auto_pause.at) > AD_REQUEST_EXPIRY_DAYS * 86_400_000) {
+        // Never paused for ever: after the request window the campaign is closed and both the payer and the broker are told.
+        const { data: closed, error: closeErr } = await svc.from("ad_campaigns").update({ status: "ended", targeting_config: { ...tc, closed_reason: `not fixed in ${AD_REQUEST_EXPIRY_DAYS} days: ${tc.auto_pause.why}` } }).eq("id", c.id).eq("brokerage_id", brokerageId).eq("status", "paused").select("id")
+        if (!closeErr && closed?.length) {
+          const body = `${name} stayed paused for ${AD_REQUEST_EXPIRY_DAYS} days (${tc.auto_pause.why}) and is now closed. Nothing more is spent. Start a new ad once it is fixed.`
+          await tellInApp(svc, brokerageId, people.userIds, c.id, "ad_spend_approval_reminder", "We closed a paused ad", body)
+          await escalateAd(svc, brokerageId, c.id, "We closed a paused ad", body)
+          await adLoopLedger(svc, brokerageId, "ads.campaign.close_unfixed", c.id, { why: tc.auto_pause.why })
+        }
+      }
       else if (now.getTime() - Date.parse(tc.auto_pause.at) > AD_ESCALATE_AFTER_MS && !tc.auto_pause.escalated && await patchAdConfig(svc, brokerageId, c.id, (t) => ({ auto_pause: { ...t.auto_pause, escalated: true } }))) {
         await escalateAd(svc, brokerageId, c.id, "A paused ad is still not fixed", `${name} has been paused for three days: ${tc.auto_pause.why}.`)
       }
@@ -1153,6 +1193,7 @@ export async function watchLiveAdCampaigns(svc: AdSvc, brokerageId: string, now:
       if (n === 4) await escalateAd(svc, brokerageId, c.id, "An ad has not been checkable for a day", `${name}: ${unreadable.join(" and ")} could not be read for four checks in a row.`)
     } else if (tc.watch?.unread) await patchAdConfig(svc, brokerageId, c.id, (t) => ({ watch: { ...(t.watch ?? {}), unread: 0 } }))
 
+    if (!cause && c.platform === "google" && c.status === "live" && !unreadable.length) out.proposed += await reviewAdSearchTerms(svc, brokerageId, c, people, now)
     if (cause) {
       if (posture === "approval_required") {
         const { data: open, error: openErr } = await svc.from("ad_manager_actions").select("id").eq("brokerage_id", brokerageId).eq("action_type", "pause_ad_campaign").contains("action_input", { campaign_id: c.id }).eq("status", "proposed").limit(1)
@@ -1210,7 +1251,7 @@ async function resumeAdCampaign(svc: AdSvc, brokerageId: string, campaignId: str
   }
   if (tc.auto_pause.kind === "disapproved") {
     const st = await adProviderStatusNow(svc, brokerageId, c)
-    if (!st.ok || st.review === "disapproved") return { status: "skipped", result: { reason: st.ok ? "not resumed: the ad is still disapproved" : `not resumed: the ad's status could not be read (${st.reason})` } }
+    if (!st.ok || !isApprovedReview(st.review)) return { status: "skipped", result: { reason: st.ok ? "not resumed: the platform does not show the ad as approved" : `not resumed: the ad's status could not be read (${st.reason})` } }
   }
   const { data: perf, error: perfErr } = await svc.from("ad_performance").select("spend, captured_at").eq("ad_campaign_id", campaignId).eq("brokerage_id", brokerageId).order("captured_at", { ascending: false }).limit(1)
   if (perfErr) return { status: "failed", result: { error: "spend could not be read, so it was not resumed" } }
@@ -1274,3 +1315,108 @@ export async function sendWeeklyAdSummaries(
   }
   return out
 }
+
+/** SEARCH TERMS, once a week: wasted or wrong-intent searches are proposed as negatives and converting ones as exact keywords.
+ *  Nothing changes until the payer approves; the request expires like every ad proposal. */
+async function reviewAdSearchTerms(svc: AdSvc, brokerageId: string, c: WatchRow, people: Awaited<ReturnType<typeof adLoopPeople>>, now: Date): Promise<number> {
+  const { isoWeekOf } = await import("@/lib/format/dates")
+  const week = isoWeekOf(now)
+  const tc = c.targeting_config ?? {}
+  if (tc.watch?.terms_week === week || !tc.ad_plan) return 0
+  const { getConnector, loadConnectorCredential } = await import("./connectors/registry")
+  const connector = getConnector(c.platform)
+  if (!connector?.searchTerms) return 0
+  const cred = await loadConnectorCredential(brokerageId, adCredentialPlatform(c.platform), svc, { credentialId: tc.payer?.credential_id, owner: adOwnerOfCampaign(c) })
+  const report = cred ? await connector.searchTerms({ campaignExternalId: String(tc.external_campaign_id), cred }) : { ok: false as const, reason: "the ad account is not connected" }
+  if (!report.ok) { await tellOnceADay(svc, brokerageId, c, people.userIds, "terms", now, "We could not check your ad's searches", `"${c.campaign_name ?? "A campaign"}": ${report.reason}.`); return 0 }
+  const { screenAdSearchTerms } = await import("./ad-plan")
+  const rows = report.rows.map((r) => ({ ...r, term: r.term.toLowerCase().trim() })).filter((r) => r.term)
+  const s = await screenAdSearchTerms(svc as never, brokerageId, c.id, rows.map((r) => r.term))
+  if (!s.ok) return 0
+  const known = (t: string) => s.keywords.has(t) || (tc.keyword_changes ?? []).some((k: { add: string[]; negatives: string[] }) => k.add.includes(t) || k.negatives.includes(t))
+  const add = rows.filter((r) => r.conversions >= 1 && s.usable.has(r.term) && !known(r.term)).map((r) => r.term).slice(0, 5)
+  const negatives = rows.filter((r) => r.conversions === 0 && !known(r.term) && !s.fair.has(r.term) && ([...s.negatives].some((n) => ` ${r.term} `.includes(` ${n} `)) || (r.clicks >= 5 && r.cost >= 10))).map((r) => r.term).slice(0, 10)
+  await patchAdConfig(svc, brokerageId, c.id, (t) => ({ watch: { ...(t.watch ?? {}), terms_week: week } }))
+  if (!add.length && !negatives.length) return 0
+  const { data: open, error: openErr } = await svc.from("ad_manager_actions").select("id").eq("brokerage_id", brokerageId).eq("action_type", "scale_ad_creative").contains("action_input", { campaign_id: c.id, kind: "keywords" }).eq("status", "proposed").limit(1)
+  if (openErr || open?.length) return 0
+  const words = [add.length ? `add ${add.map((t) => `"${t}"`).join(", ")} (they brought leads)` : null, negatives.length ? `stop paying for ${negatives.map((t) => `"${t}"`).join(", ")} (no leads)` : null].filter(Boolean).join("; ")
+  const { error } = await svc.from("ad_manager_actions").insert({ brokerage_id: brokerageId, action_type: "scale_ad_creative", status: "proposed", proposed_at: now.toISOString(), rationale: `"${c.campaign_name ?? "A campaign"}": ${words}.`,
+    action_input: { campaign_id: c.id, kind: "keywords", add, negatives, waits_for: people.waitsFor ?? "your broker", ...(people.releaser ? { release_user_id: people.releaser } : {}) } })
+  if (error) { console.error("[ad-watch] keyword proposal not filed:", error.message); return 0 }
+  await adLoopLedger(svc, brokerageId, "ads.proposal.create", c.id, { type: "keywords", add, negatives })
+  await tellInApp(svc, brokerageId, people.userIds, c.id, "ad_spend_approval_reminder", "Better searches are ready for your ad", `"${c.campaign_name ?? "A campaign"}": ${words}. One press approves it.`)
+  return 1
+}
+
+async function applyAdKeywords(svc: AdSvc, brokerageId: string, campaignId: string, negatives: string[], add: string[]): Promise<AdActionResult> {
+  const { data, error } = await svc.from("ad_campaigns").select("id, platform, status, agent_user_id, team_id, targeting_config").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+  const c = data as WatchRow | null
+  if (error || !c?.targeting_config?.external_campaign_id) return { status: "failed", result: { error: "the campaign could not be read" } }
+  const { getConnector, loadConnectorCredential } = await import("./connectors/registry")
+  const connector = getConnector(c.platform)
+  const cred = await loadConnectorCredential(brokerageId, adCredentialPlatform(c.platform), svc, { credentialId: c.targeting_config.payer?.credential_id, owner: adOwnerOfCampaign(c) })
+  if (!connector?.changeKeywords || !cred) return { status: "failed", result: { error: "the ad account is not connected" } }
+  const done = await connector.changeKeywords({ campaignExternalId: String(c.targeting_config.external_campaign_id), cred, negatives, add })
+  if (!done.ok) return { status: "failed", result: { error: done.reason } }
+  await patchAdConfig(svc, brokerageId, campaignId, (t) => ({ keyword_changes: [...(t.keyword_changes ?? []), { at: new Date().toISOString(), add, negatives }] }))
+  return { status: "succeeded", result: { campaign_id: campaignId, added: add, negatives } }
+}
+
+/** What waits on a person for one campaign (the card's one-press list). Tenant-pinned by the caller's session. */
+export async function adLoopItems(svc: AdSvc, brokerageId: string, campaignId: string): Promise<Array<{ id: string; kind: string; text: string }>> {
+  const { data, error } = await svc.from("ad_manager_actions").select("id, action_input, rationale").eq("brokerage_id", brokerageId).eq("status", "proposed").contains("action_input", { campaign_id: campaignId }).limit(10)
+  if (error) throw new Error(error.message)
+  return ((data ?? []) as Array<{ id: string; action_input: { kind?: string } | null; rationale: string }>).filter((a) => a.action_input?.kind).map((a) => ({ id: a.id, kind: a.action_input!.kind as string, text: a.rationale }))
+}
+
+/** WHAT THE APPROVAL PANEL SHOWS, every line computed from records: which account pays, who approves, the home's photo, the
+ *  logo, the checks, and an estimate only from this brokerage's own past Google results. */
+export async function adDecisionBrief(svc: AdSvc, who: { brokerageId: string; userId: string }, campaignId: string) {
+  const { data: c, error } = await svc.from("ad_campaigns").select("id, platform, status, daily_budget, agent_user_id, team_id, targeting_config").eq("id", campaignId).eq("brokerage_id", who.brokerageId).maybeSingle()
+  const { adCampaignReach } = await import("./connection-status")
+  if (error || !c || !(await adCampaignReach(svc, who.brokerageId, who.userId))(c)) return null
+  const tc = (c.targeting_config ?? {}) as Record<string, any>
+  const spend = await adSpendAuthority(svc, who.brokerageId, who.userId, c)
+  const releasers = spend.account ? await adSpendReleasers(svc, who.brokerageId, c, spend) : null
+  const [account, brk, listing, past, open] = await Promise.all([
+    spend.payer?.credential_id ? svc.from("platform_credentials").select("account_name, account_id").eq("id", spend.payer.credential_id).eq("brokerage_id", who.brokerageId).maybeSingle() : Promise.resolve({ data: null }),
+    svc.from("brokerages").select("name, logo_url").eq("id", who.brokerageId).maybeSingle(),
+    tc.listing_id ? svc.from("listings").select("address, city, primary_photo_url").eq("id", tc.listing_id).eq("brokerage_id", who.brokerageId).maybeSingle() : Promise.resolve({ data: null }),
+    svc.from("ad_performance").select("spend, leads, ad_campaign_id, captured_at").eq("brokerage_id", who.brokerageId).order("captured_at", { ascending: false }).limit(200),
+    svc.from("ad_manager_actions").select("proposed_at").eq("brokerage_id", who.brokerageId).eq("action_type", "launch_ad_campaign").eq("status", "proposed").contains("action_input", { campaign_id: campaignId }).limit(1),
+  ])
+  const approvedBy = tc.ad_plan?.approved_by ? await svc.from("users").select("first_name, last_name").eq("id", tc.ad_plan.approved_by).eq("brokerage_id", who.brokerageId).maybeSingle() : { data: null }
+  const nameOf = (u: unknown) => { const x = u as { first_name?: string | null; last_name?: string | null } | null; return [x?.first_name, x?.last_name].filter(Boolean).join(" ") || null }
+  // brokerage figures leave agent-paid ads out; an agent's own show only to that agent
+  const { data: ads } = await svc.from("ad_campaigns").select("id, targeting_config").eq("brokerage_id", who.brokerageId).limit(500)
+  const others = new Set(((ads ?? []) as Array<{ id: string; targeting_config: { pay_from_own?: string } | null }>).filter((x) => x.targeting_config?.pay_from_own && x.targeting_config.pay_from_own !== who.userId).map((x) => x.id))
+  const newest = new Map<string, { spend?: number; leads?: number }>()
+  for (const p of ((past as { data: unknown }).data ?? []) as Array<{ ad_campaign_id: string; spend?: number; leads?: number }>) if (!others.has(p.ad_campaign_id) && !newest.has(p.ad_campaign_id)) newest.set(p.ad_campaign_id, p)
+  const spent = [...newest.values()].reduce((n, p) => n + Number(p.spend ?? 0), 0), leads = [...newest.values()].reduce((n, p) => n + Number(p.leads ?? 0), 0)
+  const a = (account as { data: unknown }).data as { account_name?: string | null; account_id?: string | null } | null
+  const b = (brk as { data: unknown }).data as { name?: string | null; logo_url?: string | null } | null
+  const l = (listing as { data: unknown }).data as { address?: string | null; city?: string | null; primary_photo_url?: string | null } | null
+  const lines: string[] = [...(tc.ad_plan?.copy?.descriptions ?? [])]
+  const places = (tc.locations ?? []) as Array<{ zip?: string; city?: string; state?: string }>
+  return {
+    accountName: a ? a.account_name || `ad account ${a.account_id}` : null,
+    payerWord: spend.level === "agent" ? "the agent's own" : spend.level === "team" ? "the team's" : "the brokerage's",
+    mayApprove: spend.mayRelease,
+    approver: releasers?.named ?? null,
+    waitingSince: ((open as { data: unknown }).data as Array<{ proposed_at?: string }> | null)?.[0]?.proposed_at ?? null,
+    problem: spend.account ? null : spend.level === "agent"
+      ? "Connect your own Google Ads account before this can start. It is billed to you, never to the brokerage."
+      : "No ad account is connected for whoever pays. Connect Google Ads before this can start.",
+    approvedBy: nameOf((approvedBy as { data: unknown }).data),
+    brokerageName: b?.name ?? null, logo: b?.logo_url ?? null,
+    home: l ? { address: l.address ?? null, city: l.city ?? null, photo: l.primary_photo_url ?? null } : null,
+    estimate: leads > 0 ? `Your past ads: about $${(spent / leads).toFixed(0)} for each lead.` : "No cost-per-lead estimate yet: we show one after your own ads have results.",
+    checks: [
+      { label: "The brokerage is named on the ad", ok: !!b?.name && lines.some((d) => d.startsWith("Presented by ")) },
+      { label: "Shown by city, never by ZIP code", ok: places.length > 0 && places.every((p) => !p.zip && (p.city || p.state)) },
+      { label: "An ad account is ready to pay", ok: !!spend.account },
+    ],
+  }
+}
+export type AdDecisionBrief = NonNullable<Awaited<ReturnType<typeof adDecisionBrief>>>
