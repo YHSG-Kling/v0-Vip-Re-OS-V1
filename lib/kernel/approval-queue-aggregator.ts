@@ -507,7 +507,7 @@ export async function aggregatePendingApprovals(
         // migration 1051 gates AI videos on approval_status='pending_review';
         // publishVideo (lib/kernel/marketing.ts) refuses anything not approved.
         .from("ai_video_projects")
-        .select("id, agent_id, title, video_type, audience_type, video_provider, approval_status, created_at, updated_at")
+        .select("id, agent_id, title, video_type, audience_type, video_provider, approval_status, status, script_content, created_at, updated_at")
         .eq("brokerage_id", brokerageId)
         .eq("approval_status", "pending_review")
         .order("created_at", { ascending: false })
@@ -681,7 +681,8 @@ export async function aggregatePendingApprovals(
       agent_id: (row.agent_id as string | null) ?? null,
       status: String(row.approval_status ?? "pending_review"),
       priority: "medium",
-      content: `${String(row.title ?? "(untitled video)")}${facets ? ` — ${facets}` : ""}`.trim(),
+      // A script waiting to be rendered shows the words being approved.
+      content: `${String(row.title ?? "(untitled video)")}${facets ? ` — ${facets}` : ""}${row.status === "script_ready" && row.script_content ? ` — Script: ${String(row.script_content)}` : ""}`.trim(),
       created_at: String(row.created_at ?? new Date().toISOString()),
       updated_at: String(row.updated_at ?? row.created_at ?? new Date().toISOString()),
     })

@@ -62,7 +62,7 @@ import { resolveLifecycleAutoSpawn, isWithinCooldown, type LifecycleEventType } 
 // be", and it derives from the composition the event actually renders on
 // (lib/video/promo-composition.ts:136 → composition-geometry → script-structure
 // WORDS_PER_MINUTE / NARRATION_HEADROOM). See the TOMBSTONE on EventTemplate.
-import { promoNarrationBudget, promoEventLabel } from "@/lib/video/promo-composition"
+import { promoNarrationBudget, promoEventLabel, compositionForPromoEvent } from "@/lib/video/promo-composition"
 import { priceImprovementLabel } from "@/lib/listings/price-improvement-label"
 import { usdOrEmpty } from "@/lib/format/money"
 import {
@@ -101,7 +101,7 @@ export interface ListingPromoInput {
 
 export interface ListingPromoResult {
   ok:        boolean
-  status:    "rendering" | "remotion_pending" | "already_queued" | "skipped" | "failed"
+  status:    "rendering" | "remotion_pending" | "awaiting_approval" | "already_queued" | "skipped" | "failed"
   videoProjectId?: string
   ledgerId?: string
   reason?:   string
@@ -247,6 +247,15 @@ export async function dispatchListingPromoVideo(
     return { ok: false, status: "failed", reason: "agent voice/avatar profile not configured" }
   }
 
+  // AI OFF (wave 160, pilot B): the event is recorded, nothing is drafted and nothing will render.
+  const { promoAiHalted, notePromoStep } = await import("@/lib/video/promo-approval-loop")
+  if (await promoAiHalted(svc, input.brokerageId)) {
+    await sentinelWrite(svc, svc.from("listing_promo_videos")
+      .update({ status: "suppressed", error_message: "AI is off for this brokerage" })
+      .eq("id", ledgerId!), { table: "listing_promo_videos", flow: "listing_promo_fail", reason: "suppression stamp; the outcome is returned to the caller" })
+    return { ok: true, status: "skipped", reason: "AI is off for this brokerage", ledgerId }
+  }
+
   // 4. Draft script + pre-flight compliance (broadcast shape — no contact).
   const facts = buildFacts(l, input.eventType, comingSoonAddress?.addressLine ?? null)
   let script: string
@@ -328,7 +337,10 @@ export async function dispatchListingPromoVideo(
       title:          `${promoEventLabel(input.eventType)} — ${comingSoonAddress ? comingSoonAddress.addressLine : (l.address ?? "listing")}`,
       script_content: script,
       video_type:     "listing_promo",
-      status:         "queued",
+      // THE SCRIPT WAITS FOR A PERSON (wave 160, pilot B; owner: "an agent can approve their video script"): it is on the
+      // approvals queue, and nothing renders until it is approved (lib/video/promo-approval-loop.ts releaseApprovedPromos).
+      status:         "script_ready",
+      approval_status: "pending_review",
       usage_intent:   "public_marketing",
       audience_type:  "customer_facing",
       compliance_status: "passed",
@@ -339,34 +351,25 @@ export async function dispatchListingPromoVideo(
         listing_id:           input.listingId,
         staged_by:            "listing_promo_reactor",
         narration_precleared: true,
+        shot_plan:            { composition: compositionForPromoEvent(input.eventType), seconds: promoNarrationBudget(input.eventType).compositionSeconds },
       },
     }).select("id").maybeSingle()
     if (staged.error || !staged.data) {
-      console.error(
-        `[listing-promo] could not persist the gated script for ledger=${ledgerId}: ` +
-        `${staged.error?.message ?? "no row returned"} — the render endpoint will re-draft (second billed call)`,
-      )
+      // No stored script means nothing a person can approve, so nothing renders.
+      const reason = `the script could not be stored for approval: ${staged.error?.message ?? "no row returned"}`
+      await sentinelWrite(svc, svc.from("listing_promo_videos")
+        .update({ status: "failed", error_message: reason })
+        .eq("id", ledgerId!), { table: "listing_promo_videos", flow: "listing_promo_fail", reason: "failure stamp; the failure is returned to the caller" })
+      return { ok: false, status: "failed", reason }
     }
+    await notePromoStep(svc, { brokerageId: input.brokerageId, stage: "script_proposed", subjectId: staged.data.id, detail: { event: input.eventType, listing_id: input.listingId } })
   }
 
-  // 5. Stage at status='remotion_pending'. The Wave 14 render cron drains
-  //    these rows by POSTing to /api/internal/remotion/render-just-listed.
-  //    The render endpoint reuses the persisted script above (re-gating the
-  //    exact text it will speak); the pre-clear we just did is the FAST-FAIL
-  //    guard — a script that fails compliance here never reaches the cron and
-  //    render dollars are never spent on it.
-  const { error: pendingErr } = await svc.from("listing_promo_videos")
-    .update({
-      status:         "remotion_pending",
-      error_message:  null,
-    })
-    .eq("id", ledgerId!)
-  if (pendingErr) return { ok: false, status: "failed", reason: `promo ledger could not be queued for render: ${pendingErr.message}` }
-
+  // 5. The ledger stays 'queued' until a person approves; then the release queues it for the render cron.
   return {
     ok:        true,
-    status:    "remotion_pending",
-    reason:    "Staged for Remotion + ElevenLabs + (hybrid) D-ID intro/outro pipeline; the listing-promo-render cron picks this up within 5 minutes.",
+    status:    "awaiting_approval",
+    reason:    "The script is waiting for the agent's approval; nothing is rendered or spent until then.",
     ledgerId,
   }
 }

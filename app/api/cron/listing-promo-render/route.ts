@@ -37,6 +37,11 @@ export async function GET(req: NextRequest) {
 
   const svc = createServiceClient()
 
+  // What a person approved since the last tick is released here (seat, AI switch and render envelope checked).
+  const { releaseApprovedPromos } = await import("@/lib/video/promo-approval-loop")
+  const release = await releaseApprovedPromos(svc)
+  if (release.errors.length) console.warn("[listing-promo-render] release:", release.errors.join("; "))
+
   // Pick one ready row per tick.
   const { data: rows, error } = await svc.from("listing_promo_videos")
     .select("id, brokerage_id, listing_id, event_type")

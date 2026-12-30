@@ -42,3 +42,19 @@ export function judgeContentWinner(
   return { postId: post.postId, platform: post.platform, postType: post.postType, impressions: post.impressions, engagementRate, baselineRate, lift }
 }
 
+
+/** A post at this share of the baseline or less has underperformed (same view floor, same baseline rule). */
+const LOSER_LIFT = 0.5
+
+/** Pure: did this post underperform its baseline after enough views? null when it did not or cannot be judged. */
+export function judgeContentLoser(
+  post: { postId: string; platform: string; postType: string; impressions: number; engagements: number },
+  baselines: SocialBaseline[],
+): WinnerVerdict | null {
+  if (post.impressions < WINNER_MIN_IMPRESSIONS) return null
+  const base = baselines.find((b) => b.platform === post.platform && b.postType === post.postType)
+  if (!base || base.postsMeasured < WINNER_MIN_BASELINE_POSTS || base.engagementRate === null || !(base.engagementRate > 0)) return null
+  const engagementRate = post.engagements / post.impressions
+  const lift = engagementRate / base.engagementRate
+  return lift <= LOSER_LIFT ? { postId: post.postId, platform: post.platform, postType: post.postType, impressions: post.impressions, engagementRate, baselineRate: base.engagementRate, lift } : null
+}
