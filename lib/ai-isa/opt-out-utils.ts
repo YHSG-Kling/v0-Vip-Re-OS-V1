@@ -1,12 +1,23 @@
 // Pure, synchronous opt-out detection utilities.
 // No "use server" — safe to import from both client components and route handlers.
 
-export type OptOutChannel = "email" | "sms" | "phone" | "direct_mail" | "all"
+/** "telephone" = automated calls AND texts: what a request to stop either one means (OI-W160-10). */
+export type OptOutChannel = "email" | "sms" | "phone" | "telephone" | "direct_mail" | "all"
 
 export interface DetectOptOutResult {
   isOptOut: boolean
   channel: OptOutChannel
   confidence: "high" | "medium"
+  /** The request is unclear: calls and texts stop (the safe direction) and a person confirms what was meant. */
+  ambiguous?: boolean
+  /** Not a stop: WHEN or HOW the person wants to be reached, to record as their preference. */
+  preference?: StopPreference
+}
+
+export interface StopPreference {
+  key: "preferred_contact_time" | "channel_preference" | "contact_frequency"
+  value: string
+  quote: string
 }
 
 /**
@@ -27,73 +38,130 @@ export function isRevocationKeyword(text: string | null | undefined): boolean {
   return (REVOCATION_KEYWORDS as readonly string[]).includes(t)
 }
 
-// ── SPOKEN STOPS (wave 160 LP1) ──────────────────────────────────────────────
-// A call is not a text thread: "stop by", "cancel my showing" and "the end of the month" are everyday speech, so a spoken
-// request is matched on phrases that name the contact itself, never on the bare-keyword or "stop.*X" patterns above.
-// ONE STOP VOCABULARY (integrator ruling under CLAUDE.md §6; the owner may override): a stop blocks automated texts AND
-// automated calls ("phone" here = both telephone channels); e-mail and mail only when the words name them.
-const SPOKEN_EMAIL_STOPS = /\b(?:(?:stop|quit)(?: sending(?: me)?| with the)?|do ?n[o']t (?:send|e-?mail)(?: me)?|unsubscribe(?: me)?(?: from)?(?: your| the| these)?|no more)\b[^.?!]{0,20}\be-?mail(?:s|ing)?\b|\b(?:remove|take) my e-?mail\b|\btake me off (?:your |the )?e-?mail(?: list)?\b/
-const SPOKEN_MAIL_STOPS = /\b(?:stop|quit) (?:sending(?: me)? )?(?:the )?(?:mail|mailers|postcards|letters|flyers)\b|\b(?:stop|quit) mailing\b/
-const SPOKEN_ALL_STOPS = /\b(?:do ?n[o']t|never|stop) contact(?:ing)? me\b|\bstop all (?:communication|contact|messages)\b|\bleave me alone\b|\bunsubscribe (?:me )?from (?:all|everything)\b|\bi do not want to be contacted\b|\bdo not reach out\b/
-const SPOKEN_LIST_STOPS = /\b(?:i (?:want|would like|'?d like|wish) to be (?:removed|taken off)|(?:can|could|would|will) you (?:please )?(?:remove me|take me off)|(?:take|remove) me off (?:of )?(?:your|the|this) (?:list|call list|calling list)|(?:take|remove) me from (?:your|the|this) (?:list|calls?|call list)|remove me(?=\s*(?:please)?\s*(?:[.?!]|$))|i (?:revoke|withdraw) (?:my )?consent|put me on (?:your |the )?do[- ]not[- ]call list)\b/
-const SPOKEN_CALL_STOPS = /\b(?:stop (?:calling|texting|messaging|these (?:calls|texts))(?! (?:the|my|our|him|her|them)\b)|(?:do ?n[o']t|never) (?:call|text) (?:me\b|this number|here\b|us\b|again\b|back\b|anymore\b)|(?:do ?n[o']t|never) call back|quit (?:calling|texting)|no more (?:calls|texts)|i said stop|i (?:told|asked) you to stop(?: calling)?\b|lose (?:my|this) number)/
-const SPOKEN_WHOLE = new Set(["stop", "unsubscribe", "opt out", "optout", "revoke", "remove me", "please stop", "stop it now please"])
+// ── ONE STOP DETECTOR (wave 160 LP1, OI-W160-10) ─────────────────────────────
+// Texts, speech, the platform line and the model backstop all read this one function (CLAUDE.md §6). A stop names the
+// contact itself; "stop by", "cancel my showing" and "the end of the month" are everyday speech. Three classes never stop:
+// a request about a third party, a channel swap, and a time (or place) limit, which is returned as a preference.
+// A stop of calls or texts is "telephone" (both). E-mail and mail are untouched unless the words name them.
+const EMAIL_STOPS = /\b(?:(?:stop|quit)(?: sending(?: me| us)?| with the)?|do not (?:send|e-?mail)(?: me| us)?|unsubscribe(?: me)?(?: from)?(?: your| the| these)?|no more)\b[^.?!,]{0,20}\be-?mail(?:s|ing)?\b|\b(?:remove|take) my e-?mail\b|\btake me off (?:your |the )?e-?mail(?: list)?\b/
+const MAIL_STOPS = /\b(?:stop|quit) (?:sending(?: me| us)? )?(?:the |your |these )?(?:mail|mailers|postcards|letters|flyers)\b|\b(?:stop|quit) mailing\b|\bdo not (?:send (?:me |us )?(?:any )?(?:mail|mailers|postcards|letters|flyers)|mail me\b)|\bno more (?:mail|mailers|postcards|flyers)\b/
+/** A message that IS one of these is a stop (the FCC "any reasonable means" words are on REVOCATION_KEYWORDS above). */
+const WHOLE_STOPS = new Set(["stop it", "stop it now", "please stop it", "stop now", "no more calls", "no more", "do not contact me", "do not call", "do not call me", "unsubscribe me", "opt me out", "take me off", "remove us"])
 
-/** PURE: a reply of OURS (the model's) that tells the caller they are removed or will not be contacted. Nothing may say
- *  that before the stop is saved (wave 160 LP1). */
-export function claimsRemoval(reply: string | null | undefined): boolean {
-  const t = String(reply ?? "").toLowerCase().replace(/[\u2018\u2019]/g, "'")
-  return /\b(?:i(?:'ve| have)? (?:removed|taken) you|you(?:'ve been| have been| are|'re) (?:now )?(?:removed|off (?:our|the) (?:list|call list)|unsubscribed)|(?:we|i) (?:won't|will not) (?:be )?(?:call|calling|text|texting|contact|contacting|bother)|you won't (?:hear from us|get (?:any more|more) (?:calls|texts))|(?:make|making) sure you(?:'re| are) not (?:called|contacted))\b/.test(t)
+/** Stops no qualifier softens: a list, a number, a consent. */
+const FIRM_STOPS: readonly RegExp[] = [
+  /\bopt (?:me|us) out\b|\b(?:i (?:want|wish|would like|need) to |let me )opt(?:ing)? out\b(?! of (?:the|this|that) (?!calls|texts|messages|list))/,
+  /\bi (?:am )?(?:revok(?:e|ing)|withdraw(?:ing)?) (?:my |our )?(?:consent|permission)\b/,
+  /\b(?:put|add) (?:me|us|my number) (?:on|to) (?:your |the |a )?(?:no[- ]call|do[- ]not[- ](?:call|contact))(?: list| registry)?\b/,
+  /\b(?:i am|we are|my number is) on (?:the |a )?(?:national )?(?:do[- ]not[- ]call|no[- ]call) (?:list|registry)\b/,
+  /\b(?:take|remove|delete|get) my (?:phone |cell )?number (?:off|from|out of)\b/,
+  /\b(?:delete|erase|forget) (?:my|this) (?:phone |cell )?number\b|(?<!\bi (?:will|might|may|am going to|could) )\blose (?:my|this) number\b/,
+  /\bunsubscribe (?:me|us)\b(?! from (?:the )?(?:group|thread))/,
+  /\b(?:stop|quit) (?:bothering|harassing|pestering) (?:me|us)\b/,
+  /\b(?:stop|quit) (?:the |these |those |your |all (?:the |these )?)(?:phone )?(?:calls|texts|messages)\b|\b(?:calls|texts) (?:need|have|has|got) to stop\b|\b(?:calls|texts) must stop\b/,
+]
+/** Verb stops: what FOLLOWS decides whether it is a stop, a preference or about somebody else. */
+const VERB_STOPS: ReadonlyArray<{ re: RegExp; channel: "all" | "telephone"; soft?: boolean }> = [
+  { re: /\b(?:do not|never|stop|quit) contact(?:ing)?(?: (?:me|us)\b)?/, channel: "all" },
+  { re: /\bi do not (?:want|wish) to be contacted\b/, channel: "all" },
+  { re: /\bdo not reach out(?: to (?:me|us)\b)?/, channel: "all" },
+  { re: /\bstop all (?:communications?|contact|messages)\b|\bunsubscribe from (?:all|everything)\b|\bleave (?:me|us) alone\b/, channel: "all" },
+  { re: /\b(?:stop|quit) (?:calling|texting|messaging|phoning|ringing)(?: and (?:calling|texting))?(?: (?:me|us|this number|my (?:number|phone|cell)|here)\b)?(?: and (?:calling|texting)(?: (?:me|us)\b)?)?/, channel: "telephone" },
+  { re: /\b(?:do not|never) (?:call|text|phone|message|ring)(?: (?:or|and) (?:call|text))?(?: back\b)?(?: (?:me|us|this number|my (?:number|phone|cell)|here)\b)?(?: (?:or|and) (?:call|text)(?: (?:me|us)\b)?)?/, channel: "telephone", soft: true },
+  { re: /\bno more (?:phone )?(?:calls?|texts?|messages?)(?: from (?:you|your (?:company|office)))?\b/, channel: "telephone" },
+  { re: /\bi do not want (?:to (?:get|receive|be getting) )?(?:any ?more |any |more )?(?:of (?:your|these) )?(?:phone )?(?:calls|texts|messages)\b/, channel: "telephone" },
+  { re: /\bi do not want (?:to be (?:called|texted|phoned)|(?:you|anyone|anybody) (?:to )?(?:call|text)(?:ing)?(?: (?:me|us)\b)?)/, channel: "telephone" },
+  { re: /\b(?:take|remove) (?:me|us) (?:off of|off|from) (?:your |the |this )?(?:call |calling |contact |phone |marketing )?(?:list|calls?|database|system)\b/, channel: "telephone" },
+  { re: /\b(?:take|remove) (?:me|us)(?=(?: please)?$)/, channel: "telephone" },
+  { re: /\bi (?:want|would like|wish) (?:to be )?(?:removed|taken off)(?:(?: from| off of| off)? (?:your |the |this )?(?:call |calling |contact |phone )?(?:list|calls|database|system)\b|(?=(?: please)?$))/, channel: "telephone" },
+  { re: /\bi want off (?:of )?(?:your |the |this )?(?:call |calling |contact |phone )?list\b/, channel: "telephone" },
+  { re: /\bplease stop(?=(?: now| it)?$)|\bi (?:said|told you|asked you)(?: to)? stop(?=(?: calling| texting)?(?: me| us)?$)/, channel: "telephone" },
+]
+/** A stop-like request nothing above could read for certain. */
+const UNCLEAR_STOPS = /\btake (?:me|us) off\b(?!.*\b(?:loan|title|deed|text|thread|lease|mortgage|for)\b)|\bdo not bother (?:me|us)\b|\benough (?:with|of) (?:the |these |your )?(?:calls|texts|messages)\b|\b(?:these|your|the) (?:calls|texts) (?:are|is) (?:too much|annoying|harassment)\b|\bwhy (?:do you keep|are you still|do you people keep) (?:calling|texting)\b|\b(?:you are|you're|this is) harass(?:ing|ment)\b|\bi am done with (?:these |the |your )(?:calls|texts)\b/
+
+const TIME_LIMIT = /^(?:before|after(?! (?:this|that|today|now)\b)|until|till|past|at night|late at night|in the (?:morning|evening|afternoon)s?|on (?:the )?(?:weekends?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)|during|while|so (?:early|late)|today|tonight|this (?:morning|week))\b/
+const PLACE_LIMIT = /^(?:at|on) (?:my |the )?(?:work|office|home|cell|land ?line|other)\b/
+const OTHER_OBJECT = /^(?:(?:to|by|with|from) )?(?:the|him|her|them|it|that|my|our|a|an|his|their|for (?!good\b|ever\b|now\b))\b|^for (?!good\b|ever\b|now\b)/
+
+type SentenceRead = { stop: "all" | "telephone"; ambiguous?: boolean } | { preference: StopPreference } | null
+
+/** PURE: one sentence through the verb stops and their qualifiers. */
+function readSentence(sentence: string): SentenceRead {
+  if (FIRM_STOPS.some((re) => re.test(sentence))) return { stop: "telephone" }
+  let preference: StopPreference | null = null
+  for (const rule of VERB_STOPS) {
+    const m = rule.re.exec(sentence)
+    if (!m) continue
+    const tail = sentence.slice(m.index + m[0].length).replace(/^[\s,]+/, "").replace(/^(?:please|sir|ma'am)\b[\s,]*/, "").replace(/ yet$/, "")
+    const quote = sentence.slice(0, 160)
+    if (/^(?:again|anymore|any more|ever|at all|period)\b/.test(tail)) return { stop: rule.channel }
+    if (/^so (?:much|often)\b/.test(tail)) { preference = { key: "contact_frequency", value: "fewer", quote }; continue }
+    if (TIME_LIMIT.test(tail)) { preference = { key: "preferred_contact_time", value: `not ${tail.replace(/ please$/, "")}`.slice(0, 80), quote }; continue }
+    if (PLACE_LIMIT.test(tail)) { preference = { key: "preferred_contact_time", value: `not ${tail}`.slice(0, 80), quote }; continue }
+    if (OTHER_OBJECT.test(tail) && !/\b(?:again|anymore|any more)$/.test(tail)) continue
+    // A channel swap is only ever the "do not X, do Y" form; "stop calling me" is a stop whatever follows it.
+    const swap = rule.soft ? /\b(?:just )?(call|text|e-?mail)(?: me| us| it| my)?\b/.exec(tail) : null
+    // "do not call me, email me" leaves no telephone channel and may mean a revocation: stopped, and a person confirms.
+    if (swap && swap[1].startsWith("e")) return { stop: rule.channel, ambiguous: true }
+    if (swap) { preference = { key: "channel_preference", value: swap[1] === "call" ? "phone" : "sms", quote }; continue }
+    return { stop: rule.channel }
+  }
+  return preference ? { preference } : null
 }
 
+/** PURE: a reply of OURS (the model's) that tells the person they are removed, recorded or will not be contacted. Nothing may
+ *  say that before the stop is saved, and the model never says it at all (wave 160 LP1). */
+export function claimsRemoval(reply: string | null | undefined): boolean {
+  const t = String(reply ?? "").toLowerCase().replace(/[\u2018\u2019]/g, "'")
+  return REMOVAL_CLAIMS.some((re) => re.test(t))
+}
+const REMOVAL_CLAIMS: readonly RegExp[] = [
+  /\b(?:i|we)(?:'ve|'ll| have| will| am going to| are going to)? (?:now )?(?:remove[d]?|take[n]?|taken|took|unsubscribe[d]?|opt(?:ed)?) you\b(?! (?:through|to the))/,
+  /\byou(?:'ve| have|'ll| will| are|'re)(?: now)?(?: been| be)? (?:removed|unsubscribed|opted[- ]out|taken off)\b/,
+  /\byou(?:'re| are) (?:now )?off (?:our|the) (?:list|call list)\b/,
+  /\badded (?:you|your number) to (?:our |the )?(?:internal )?(?:do[- ]not[- ](?:call|contact)|no[- ]call)\b/,
+  /\b(?:i|we)(?:'ll| will) stop (?:calling|texting|contacting|messaging|reaching out)\b/,
+  /\b(?:i|we) (?:won't|will not) (?:be )?(?:call(?:ing)?|text(?:ing)?|contact(?:ing)?|bother(?:ing)?|reach(?:ing)? out)(?: you)?(?: again| anymore| any more)?(?=\s*(?:[.!,]|$))/,
+  /\byou (?:will not|won't) (?:be )?(?:called|contacted|texted|hear from (?:us|me)|get (?:any more|more) (?:calls|texts))\b/,
+  /\bno more (?:calls|texts) from (?:us|me)\b/,
+  /\b(?:your|the) request (?:is|has been|was) (?:now )?(?:recorded|noted|logged|processed)\b/,
+  /\bi(?:'ve| have) (?:recorded|noted|logged)(?: that| this| your request)(?=\s*(?:[.!,]|$)| you (?:do not|don't) want)/,
+  /^(?:(?:ok(?:ay)?|sure|understood|got it|absolutely|alright)[,.!]? )?consider it done[.!]?$/,
+  /\b(?:make|making) sure you(?:'re| are) not (?:called|contacted)\b/,
+]
+
 export function detectOptOutIntent(text: string, opts: { spoken?: boolean } = {}): DetectOptOutResult {
-  const lower = text.toLowerCase().trim().replace(/[\u2018\u2019]/g, "'")
-  if (opts.spoken) {
-    const is = (channel: OptOutChannel): DetectOptOutResult => ({ isOptOut: true, channel, confidence: "high" })
-    const word = lower.replace(/[.!?,;:]+/g, " ").replace(/^\s*(?:please|no|yeah|ok|okay)\s+|\s+please\s*$/g, "").replace(/\s+/g, " ").trim()
-    if (SPOKEN_ALL_STOPS.test(lower)) return is("all")
-    if (SPOKEN_EMAIL_STOPS.test(lower) && !/\b(?:call|text)/.test(lower)) return is("email")
-    if (SPOKEN_MAIL_STOPS.test(lower) && !/\b(?:call|text)/.test(lower)) return is("direct_mail")
-    if (SPOKEN_CALL_STOPS.test(lower) || SPOKEN_LIST_STOPS.test(lower) || SPOKEN_WHOLE.has(word)) return is("phone")
-    return { isOptOut: false, channel: "all", confidence: "high" }
-  }
+  const lower = String(text ?? "").toLowerCase().replace(/[\u2018\u2019]/g, "'")
+    .replace(/\bdon'?t\b/g, "do not").replace(/\bi'?ll\b(?=\s+(?:lose|be)\b)/g, "i will").replace(/\bi'?d like\b/g, "i would like").replace(/\bi'm\b/g, "i am")
+    .replace(/\s+/g, " ").trim()
+  const stop = (channel: OptOutChannel, extra: Partial<DetectOptOutResult> = {}): DetectOptOutResult => ({ isOptOut: true, channel, confidence: "high", ...extra })
+  const none: DetectOptOutResult = { isOptOut: false, channel: "all", confidence: "high" }
 
-  // TCPA-standard single-word commands + the FCC revocation words — highest confidence (the ONE list above)
-  if (isRevocationKeyword(lower)) {
-    return { isOptOut: true, channel: "all", confidence: "high" }
-  }
+  // A whole message that is a keyword. A texted one revokes every channel (the carrier / FCC reply); a spoken one is about
+  // the calls and texts.
+  const word = lower.replace(/[.!?,;:]+/g, " ").replace(/\s+/g, " ").trim().replace(/^(?:(?:no|yeah|ok|okay|please),? )+|(?: please| thanks| thank you)+$/g, "")
+  if (isRevocationKeyword(lower) || (opts.spoken && isRevocationKeyword(word))) return stop(opts.spoken ? "telephone" : "all")
+  if (WHOLE_STOPS.has(word)) return stop(word === "do not contact me" ? "all" : "telephone")
 
-  // High-confidence global phrases
-  const globalPhrases = [
-    "do not contact me",
-    "do not call me",
-    "remove me from your list",
-    "stop all messages",
-    "unsubscribe from all",
-    "take me off your list",
-    "stop contacting me",
-    "please stop",
-    "leave me alone",
-    "i do not want to be contacted",
-    "do not reach out",
-  ]
-  if (globalPhrases.some((p) => lower.includes(p))) {
-    return { isOptOut: true, channel: "all", confidence: "high" }
+  let telephone = false
+  let unclear = false
+  let preference: StopPreference | undefined
+  const sentences = lower.split(/[.?!;]+/).map((s) => s.trim()).filter(Boolean)
+  for (const sentence of sentences) {
+    const read = readSentence(sentence)
+    if (!read) continue
+    if ("preference" in read) { preference ??= read.preference; continue }
+    // A texted request to leave the list revokes every channel (kept: the text door's standing ruling).
+    if (read.stop === "all" || (!opts.spoken && /\b(?:take|remove) (?:me|us) (?:off|from) (?:your |the )?list\b/.test(sentence))) return stop("all")
+    telephone = true
+    if (read.ambiguous) unclear = true
   }
-
-  // Channel-specific patterns
-  if (/stop.*email|no.*email|unsubscribe.*email|email.*stop/i.test(lower)) {
-    return { isOptOut: true, channel: "email", confidence: "medium" }
-  }
-  if (/stop.*text|stop.*sms|no.*text|no.*sms|stop.*message/i.test(lower)) {
-    return { isOptOut: true, channel: "sms", confidence: "high" }
-  }
-  if (/stop.*call|no.*call|do not call|don't call/i.test(lower)) {
-    return { isOptOut: true, channel: "phone", confidence: "high" }
-  }
-  if (/stop.*mail|no.*mail|remove.*mail/i.test(lower)) {
-    return { isOptOut: true, channel: "direct_mail", confidence: "medium" }
-  }
-
-  return { isOptOut: false, channel: "all", confidence: "high" }
+  const calls = /\b(?:call|calls|calling|text|texts|texting)\b/.test(lower)
+  if (telephone) return stop("telephone", { ...(preference ? { preference } : {}), ...(unclear ? { ambiguous: true } : {}) })
+  if (EMAIL_STOPS.test(lower) && !calls) return stop("email")
+  if (MAIL_STOPS.test(lower) && !calls) return stop("direct_mail")
+  if (preference) return { ...none, preference }
+  if (UNCLEAR_STOPS.test(lower)) return stop("telephone", { ambiguous: true })
+  return none
 }
