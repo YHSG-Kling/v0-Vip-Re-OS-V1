@@ -41,7 +41,7 @@ import { loadRoutingProfiles, loadTerritoryClaimFacts } from "./routing-profiles
 import { assignByDefaultMethod } from "./default-assignment"
 import { resolveSoloAgentOwner } from "./solo-agent"
 import { resolvePlanTier } from "@/lib/billing/plan-tier"
-import { resolvePaidSourceOwner, type PaidSourceRef, type PaidTeam } from "./paid-source-owner"
+import { resolvePayerOwner, type AdPayer, resolvePaidSourceOwner, type PaidSourceRef, type PaidTeam } from "./paid-source-owner"
 
 export interface ResolveAgentForContactInput {
   brokerageId: string
@@ -66,6 +66,8 @@ export interface ResolveAgentForContactInput {
   client?: { from: (table: string) => any }
   /** ROUTE TO WHO PAID (OI-W160-2): the paid click this person came from (./paid-source-owner.ts). */
   paidSource?: PaidSourceRef | null
+  /** agents.id nobody may be picked from (the idle-lead re-route excludes the agent who did nothing). */
+  excludeAgentIds?: string[]
 }
 
 export interface ResolveAgentForContactResult {
@@ -126,6 +128,22 @@ export async function resolveAgentForContact(
 }
 
 /** The one rung ladder. `paidTeam` narrows every rung to the team that paid. */
+/**
+ * THE IDLE-LEAD RE-ROUTE (./paid-lead-watch.ts): the same payer rules and the same rungs as the first routing, minus the agent
+ * who did nothing. A team-paid person never leaves the team; nobody left means nobody.
+ */
+export async function resolvePaidReroute(
+  input: ResolveAgentForContactInput & { payer: AdPayer | null; adCampaignId: string; excludeAgentIds: string[] },
+): Promise<ResolveAgentForContactResult> {
+  const supabase = (input.client ?? createServiceClient()) as ReturnType<typeof createServiceClient>
+  const owner = input.payer ? await resolvePayerOwner(supabase, input.brokerageId, input.payer, input.adCampaignId) : null
+  if (owner?.kind === "error") throw new Error(`resolvePaidReroute: ${owner.error} (no agent picked on a guess)`)
+  if (owner?.kind !== "team") return resolveByRungs(input, null)
+  const scope = { ...owner, memberIds: owner.memberIds.filter((id) => !input.excludeAgentIds.includes(id)) }
+  if (scope.memberIds.length === 0) return { agentId: null, method: "none", reason: "nobody else in the paying team" }
+  return resolveByRungs({ ...input, teamId: owner.teamId }, scope)
+}
+
 async function resolveByRungs(
   input: ResolveAgentForContactInput, paidTeam: PaidTeam | null,
 ): Promise<ResolveAgentForContactResult> {
@@ -140,6 +158,7 @@ async function resolveByRungs(
     property_type: input.propertyType ?? null,
   }
   const hints = { source, ...needs }
+  const excluded = (id: string) => !!input.excludeAgentIds?.includes(id)
   /** A refusal inside a default-method pick is a refusal here too (the wave-150 contract above): thrown, never a guess. */
   const refusedPick = (error: string): never => { throw new Error(`resolveAgentForContact: ${error} (no agent picked on a guess)`) }
 
@@ -163,7 +182,7 @@ async function resolveByRungs(
   //    the brokerage default. Shared with Engine 2 so the guarantee holds on the
   //    lead side too; see lib/lead-assignment/solo-agent.ts.
   const soloOwner = await resolveSoloAgentOwner(supabase, brokerageId)
-  if (soloOwner && !paidTeam) {
+  if (soloOwner && !paidTeam && !excluded(soloOwner)) {
     return { agentId: soloOwner, method: "solo_agent", reason: "the brokerage's single agent owns every contact" }
   }
 
@@ -191,13 +210,13 @@ async function resolveByRungs(
     const facts = await loadTerritoryClaimFacts(supabase, brokerageId, propertyZipCode, { teamId: teamHint, ...(paidTeam ? { agentIds: paidTeam.memberIds } : {}) })
     if (!facts.ok) throw new Error(`resolveAgentForContact: ${facts.error} (no agent picked on a guess)`)
     const territory = decideTerritoryAssignment({ zip: propertyZipCode, onDate: new Date().toISOString().slice(0, 10), claims: facts.claims })
-    if (territory.kind === "assign" && (!paidTeam || paidTeam.memberIds.includes(territory.agentId))) return { agentId: territory.agentId, method: "territory", teamId: teamHint, reason: territory.reason }
+    if (territory.kind === "assign" && !excluded(territory.agentId) && (!paidTeam || paidTeam.memberIds.includes(territory.agentId))) return { agentId: territory.agentId, method: "territory", teamId: teamHint, reason: territory.reason }
     // Wave 159 ZL (Z11 territory collision) — the same deterministic tie-break the lead resolver uses (tier-routing territoryRung):
     // the tenant's default method among ONLY the tied agents, them-first; a Manual default keeps the fall-through.
     if (territory.kind === "fall_through" && territory.why === "overlap" && (territory.tiedAgentIds?.length ?? 0) > 1) {
       const tie = await assignByDefaultMethod(supabase, brokerageId, hints, territory.tiedAgentIds)
       if (tie.error) refusedPick(tie.error)
-      if (tie.agentId && (!paidTeam || paidTeam.memberIds.includes(tie.agentId))) {
+      if (tie.agentId && !excluded(tie.agentId) && (!paidTeam || paidTeam.memberIds.includes(tie.agentId))) {
         return {
           agentId: await coveredBy(supabase, tie.agentId, paidTeam?.memberIds), method: "territory", teamId: teamHint,
           reason: `territory collision: ZIP ${territoryZip(propertyZipCode)} is in ${territory.tiedAgentIds!.length} agents' approved territories at the same priority; the brokerage's default method broke the tie among only those agents — ${tie.reason ?? "picked by the default method"}`,
@@ -252,6 +271,7 @@ async function resolveByRungs(
     }
     // Filtered, never widened: a brokerage rule naming nobody of the paying team does not turn into "the whole team".
     if (paidTeam) pool = pool.filter((id) => paidTeam.memberIds.includes(id))
+    pool = pool.filter((id) => !excluded(id))
     if (pool.length === 0) continue
 
     // Same fix as Engine 2: every method other than round_robin used to be
@@ -304,12 +324,12 @@ async function resolveByRungs(
   //     Capacity-aware load-balance among team members; if the team has no routable
   //     members, hand to the TEAM LEAD (teams.team_lead_id is users.id → agents row).
   if (teamHint) {
-    const teamAgents = assignmentRead("team members", await supabase
+    const teamAgents = (assignmentRead("team members", await supabase
       .from("agents")
       .select("id")
       .eq("brokerage_id", brokerageId)
       .eq("team_id", teamHint)
-      .eq("is_active", true)) as Array<{ id: string }> | null
+      .eq("is_active", true)) as Array<{ id: string }> | null)?.filter((a) => !excluded(a.id))
 
     if (teamAgents?.length) {
       // The brokerage's configured default method, applied WITHIN the team —
@@ -343,7 +363,7 @@ async function resolveByRungs(
         .eq("brokerage_id", brokerageId)
         .eq("is_active", true)
         .maybeSingle())
-      if (leadAgent?.id) {
+      if (leadAgent?.id && !excluded(leadAgent.id)) {
         return { agentId: leadAgent.id, method: "team_lead", teamId: teamHint, reason: "no routable team member — the team lead takes it" }
       }
     }
@@ -358,7 +378,13 @@ async function resolveByRungs(
   //    deciding MOST assignments (every contact no rule matched) was the one the
   //    admin could not configure. It still defaults to load_balance, so
   //    behaviour is unchanged until someone chooses otherwise in Settings.
-  const fallback = await assignByDefaultMethod(supabase, brokerageId, hints)
+  let others: string[] | undefined
+  if (input.excludeAgentIds?.length) {
+    const rows = assignmentRead("the agents left to pick from", await supabase.from("agents").select("id").eq("brokerage_id", brokerageId).eq("is_active", true)) as Array<{ id: string }> | null
+    others = (rows ?? []).map((a) => a.id).filter((id) => !excluded(id))
+    if (others.length === 0) return { agentId: null, method: "none", reason: "no other active agent" }
+  }
+  const fallback = await assignByDefaultMethod(supabase, brokerageId, hints, others)
   if (fallback.error) refusedPick(fallback.error)
 
   if (fallback.held) {
