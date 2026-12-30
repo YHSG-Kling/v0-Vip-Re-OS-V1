@@ -107,18 +107,18 @@ export async function stateCoverageLine(brokerageId: string): Promise<string> {
 
 function violationsFor(content: string, stateCode: string, classes: StateClassRow[]): RuleViolation[] {
   const violations: RuleViolation[] = []
-  const lower = content.toLowerCase()
-
   for (const c of classes) {
     // WARN mode (m744): a rule the law-rule healing loop auto-enabled (lib/kernel/law-rule-healing.ts) FLAGS at
     // low severity — review, never a fail and never a block — until a compliance officer promotes it to enforce.
     const warn = c.enforcement_mode === "warn"
     const sev: RuleViolation["severity"] = warn ? "low" : c.severity_default === "critical" ? "high" : c.severity_default
     const tag = warn ? " [warn mode — auto-enabled from cited law, pending compliance-officer review]" : ""
-    // 1. Direct mention of the protected-class name (high severity) — a fair-housing (advertising) row only;
-    //    another scope's row names a rule, not a class, and runs its patterns alone.
-    const className = c.protected_class.toLowerCase()
-    if ((c.rule_scope ?? "advertising") === "advertising" && lower.includes(className)) {
+    // 1. A row with NO patterns: the class name as a whole phrase ("age" is not found in "agent", "page", "garage" or
+    //    "mortgage"). A row that has patterns is matched by them alone. Fair-housing (advertising) rows only; another
+    //    scope's row names a rule, not a class.
+    const words = c.protected_class.trim().split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")
+    const namesClass = new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, "iu")
+    if ((c.rule_scope ?? "advertising") === "advertising" && !(c.patterns ?? []).length && namesClass.test(content)) {
       violations.push({
         state_code:           stateCode,
         rule_category:        "regulatory",

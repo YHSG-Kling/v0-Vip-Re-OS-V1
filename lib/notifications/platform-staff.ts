@@ -82,17 +82,11 @@ export async function notifyPlatformStaff(
     console.error(`[platform-staff] notifyPlatformStaff: ${tenants.reason} — nothing written`)
     return 0
   }
-  const deliverable = ids.filter((id) => !!tenants.brokerageIds.get(id))
-  const undeliverable = ids.filter((id) => !tenants.brokerageIds.get(id))
-  if (undeliverable.length > 0) {
-    console.error(
-      `[platform-staff] notifyPlatformStaff: ${undeliverable.length} staff user(s) have no brokerage — not notified rather than written where the bell cannot count it: ${undeliverable.join(", ")}`,
-    )
-  }
-  if (deliverable.length === 0) return 0
-  const rows = deliverable.map((id) => ({
+  // A tenantless staff seat is still told: its row carries no tenant, so /notifications (read by user_id) shows it even
+  // though the tenant-pinned bell count does not.
+  const rows = ids.map((id) => ({
     user_id:      id,
-    brokerage_id: tenants.brokerageIds.get(id) as string,
+    brokerage_id: tenants.brokerageIds.get(id) ?? null,
     type:         n.type,
     title:        n.title.slice(0, 200),
     body:         n.body.slice(0, 480),
@@ -107,5 +101,5 @@ export async function notifyPlatformStaff(
     console.error("[platform-staff] notifyPlatformStaff: notifications insert refused:", error.message)
     return 0
   }
-  return deliverable.length
+  return rows.length
 }
