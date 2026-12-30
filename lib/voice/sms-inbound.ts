@@ -47,8 +47,10 @@ export async function stopTenantsFor(svc: any, phone: string | null | undefined)
   return holder ? [holder.brokerageId] : tenantsForNumber(svc, phone)
 }
 
-/** A STOP texted to the PLATFORM's own number goes on the platform list. null = the number is not the platform's. */
-export async function recordPlatformStop(to: string | null | undefined, from: string, words?: string): Promise<{ added: boolean; reason?: string; forPerson?: boolean } | null> {
+/** A STOP texted to the PLATFORM's own number goes on the platform list. null = the number is not the platform's.
+ *  WhatsApp and RCS STOPs are recorded as `sms_stop` too, on purpose: its scope is every automated text and call on every
+ *  messaging channel (OI-W160-10, the conservative reading of the FCC's 2024 revocation rules) — never split per channel. */
+export async function recordPlatformStop(to: string | null | undefined, from: string, words?: string, surface: "sms" | "whatsapp" | "rcs" = "sms"): Promise<{ added: boolean; reason?: string; forPerson?: boolean } | null> {
   const platform = (process.env.TWILIO_PHONE_NUMBER ?? "").replace(/\D/g, "")
   if (!platform || platform !== String(to ?? "").replace(/\D/g, "")) return null
   // An e-mail or mail ask never writes the phone row (it would refuse every tenant's calls and texts): a person handles it.
@@ -61,7 +63,8 @@ export async function recordPlatformStop(to: string | null | undefined, from: st
     return filed ? { added: false, forPerson: true } : { added: false, reason: "the request could not be filed" }
   }
   const { addToSuppressionList } = await import("@/lib/platform/suppression-list")
-  return addToSuppressionList({ phone: from, reason: "explicit_opt_out", notes: "STOP texted to the platform's own number" })
+  // m1602 unapplied: addToSuppressionList records the broader explicit_opt_out instead (fail closed).
+  return addToSuppressionList({ phone: from, reason: "sms_stop", notes: `${surface.toUpperCase()} STOP to the platform's own number` })
 }
 
 async function connectionsForNumber(svc: any, digits: string, which: "current" | "history"): Promise<any[]> {
@@ -132,7 +135,7 @@ export async function recordInboundMessage(svc: any, input: {
   brokerageId: string
   contactId: string
   agentUserId: string | null
-  channel: "sms" | "whatsapp"
+  channel: "sms" | "whatsapp" | "rcs"
   body: string
   messageSid: string | null
   fromPhone: string | null
@@ -172,7 +175,8 @@ export async function recordInboundMessage(svc: any, input: {
   const { processInboundCommunication } = await import("@/lib/communications/inbound-record")
   const chain = await processInboundCommunication({
     brokerageId: input.brokerageId,
-    channel: input.channel,
+    // RCS threads with texts in the inbox; `surface` keeps what it came in on.
+    channel: input.channel === "rcs" ? "sms" : input.channel,
     provider: "twilio",
     providerRef: input.messageSid,
     party: { kind: "contact", id: input.contactId },
@@ -238,7 +242,7 @@ export async function recordInboundMessage(svc: any, input: {
  * IDENTITY: the caller asks THE sender verdict first (lib/contact-pipeline/contact-capture.ts resolveSenderIdentity); this runs
  * only when no record holds the number, so the placeholder name below is a label, never a name the verdict compares.
  */
-export async function captureTextingContact(ctx: TenantNumberContext, fromPhone: string, channel: "sms" | "whatsapp", opts: { providerRef?: string | null } = {}): Promise<string | null> {
+export async function captureTextingContact(ctx: TenantNumberContext, fromPhone: string, channel: "sms" | "whatsapp" | "rcs", opts: { providerRef?: string | null } = {}): Promise<string | null> {
   try {
     const digits = fromPhone.replace(/\D/g, "")
     const { captureContact } = await import("@/lib/contact-pipeline/contact-capture")

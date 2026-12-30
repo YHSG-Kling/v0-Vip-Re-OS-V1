@@ -141,13 +141,22 @@ async function planActor(): Promise<{ actor: AdPlanActor; svc: any } | { error: 
 export async function proposeAdPlanAction(campaignId: string, refresh = false): Promise<AdPlanResult> {
   const who = await planActor()
   if ("error" in who) return { ok: false, error: who.error }
-  return proposeAdPlan(who.svc, who.actor, String(campaignId), { refresh: refresh === true })
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  // Writing the plan is a session write: it leaves a ledger row (wave 160 integration).
+  return ledgerSessionAction({ brokerageId: who.actor.brokerageId, action: "ads.campaign.plan_propose", actor: { type: "user", userId: who.actor.userId }, subject: { type: "ad_campaign", id: String(campaignId) }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { refresh: refresh === true } }, async () => {
+    const r = await proposeAdPlan(who.svc, who.actor, String(campaignId), { refresh: refresh === true })
+    return { ...r, success: r.ok }
+  }) as Promise<AdPlanResult>
 }
 
 export async function editAdPlanAction(campaignId: string, version: number, edit: AdPlanEdit): Promise<AdPlanResult> {
   const who = await planActor()
   if ("error" in who) return { ok: false, error: who.error }
-  return editAdPlan(who.svc, who.actor, String(campaignId), Number(version), edit ?? {})
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction({ brokerageId: who.actor.brokerageId, action: "ads.campaign.plan_edit", actor: { type: "user", userId: who.actor.userId }, subject: { type: "ad_campaign", id: String(campaignId) }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { version: Number(version) } }, async () => {
+    const r = await editAdPlan(who.svc, who.actor, String(campaignId), Number(version), edit ?? {})
+    return { ...r, success: r.ok }
+  }) as Promise<AdPlanResult>
 }
 
 /** "Approve and start": the plan and ad lines are approved, then the launch door releases the spend or files the request. */

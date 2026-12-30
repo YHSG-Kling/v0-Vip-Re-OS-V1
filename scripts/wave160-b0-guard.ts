@@ -50,7 +50,7 @@ const S = "globalThis.__B0"
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
-  "@/lib/agentic-os/connector-gateway": `export async function callConnector(a){ ${S}.calls.push({ connector: a.connector, path: a.path, body: a.body }); return ${S}.reply }; export async function loadProviderHealth(){ return null }`,
+  "@/lib/agentic-os/connector-gateway": `export async function callConnector(a){ ${S}.calls.push({ connector: a.connector, path: a.path, body: a.body }); return typeof ${S}.reply === "function" ? ${S}.reply(a) : ${S}.reply }; export async function loadProviderHealth(){ return null }`,
   "@/lib/agentic-os/connector-registry": `export const VENDOR_CONTRACTS = { google_ads: { baseUrl: "https://googleads.googleapis.com/v20" } }`,
   "@/lib/providers/meta/client": "export async function graphPost(){ return { ok: false, error: 'guard stub' } }",
   "@/lib/kernel/action-ledger": "export async function withActionLedger(_a, fn){ return fn() }; export function isTimeoutLike(){ return false }",
@@ -122,22 +122,27 @@ async function main() {
   const google = await load("lib/ads/connectors/google.ts")
   if (payload.__err || google.__err || typeof payload.buildGoogleAdStructure !== "function" || !google.googleConnector) check("ad payload + Google connector load", false, payload.__err ?? google.__err)
   else {
-    const input = (objective: string) => ({ platform: "google", objective, campaignName: "12 Harbor Lane — Buyers", dailyBudgetUsd: 25, creative: { headline: "Harbor Lane 3-bed", primaryText: "A bright 3-bed near the water.", description: "Tour it this weekend.", destinationUrl: "https://example.test/12-harbor" }, targeting: {}, specialAdCategory: "HOUSING" })
+    const input = (objective: string) => ({ platform: "google", objective, campaignName: "12 Harbor Lane — Buyers", dailyBudgetUsd: 25, creative: { headline: "Harbor Lane 3-bed", primaryText: "A bright 3-bed near the water.", description: "Tour it this weekend.", destinationUrl: "https://example.test/12-harbor" }, // FIXTURE MOVED (wave 160 ADS): a Google campaign is sent only with its approved keywords and a city or state.
+      targeting: { locations: [{ city: "Destin", state: "FL" }], keywordGroups: [{ name: "Homes", keywords: [{ text: "homes for sale destin", match: "PHRASE" }] }] }, specialAdCategory: "HOUSING" })
     const cred = { accessToken: "tok", accountId: "123-456-7890", config: { developer_token: "dev" }, brokerageId: "b-1" }
     const all = { ok: true, data: { mutateOperationResponses: [
       { campaignBudgetResult: { resourceName: "customers/1234567890/campaignBudgets/111" } },
       { campaignResult: { resourceName: "customers/1234567890/campaigns/222" } },
       { adGroupResult: { resourceName: "customers/1234567890/adGroups/333" } },
       { adGroupAdResult: { resourceName: "customers/1234567890/adGroupAds/333~444" } },
-    ] } }
+      { adGroupCriterionResult: { resourceName: "customers/1234567890/adGroupCriteria/333~555" } },
+      { campaignCriterionResult: { resourceName: "customers/1234567890/campaignCriteria/222~666" } },
+    ], geoTargetConstantSuggestions: [{ geoTargetConstant: { resourceName: "geoTargetConstants/1", name: "Destin", canonicalName: "Destin,Florida,United States" } }] } }
+    const mutates = () => G.__B0.calls.filter((c: Call) => !!c.body?.mutateOperations)
     G.__B0.calls = []; G.__B0.reply = all
     const ok = await google.googleConnector.publishCampaign({ structure: payload.buildGoogleAdStructure(input("leads")), cred })
-    const ops: any[] = G.__B0.calls[0]?.body?.mutateOperations ?? []
+    const ops: any[] = mutates()[0]?.body?.mutateOperations ?? []
     check("a search campaign publishes with its external campaign id when Google returns all four results", ok?.ok === true && ok?.externalCampaignId === "222", ok)
-    check("…in ONE mutate of four operations: budget, campaign, ad group, ad", G.__B0.calls.length === 1 && ops.length === 4 && !!ops[0]?.campaignBudgetOperation && !!ops[1]?.campaignOperation && !!ops[2]?.adGroupOperation && !!ops[3]?.adGroupAdOperation, ops.map((o) => Object.keys(o)[0]))
-    check("…linked by temporary resource names (budget -1 → campaign -2 → ad group -3 → ad)", ops[1]?.campaignOperation?.create?.campaignBudget === "customers/1234567890/campaignBudgets/-1" && ops[1]?.campaignOperation?.create?.resourceName === "customers/1234567890/campaigns/-2" && ops[2]?.adGroupOperation?.create?.campaign === "customers/1234567890/campaigns/-2" && ops[3]?.adGroupAdOperation?.create?.adGroup === "customers/1234567890/adGroups/-3")
-    check("…and the ad is created PAUSED, carrying the responsive search ad and the landing page", ops[3]?.adGroupAdOperation?.create?.status === "PAUSED" && !!ops[3]?.adGroupAdOperation?.create?.ad?.responsive_search_ad && ops[3]?.adGroupAdOperation?.create?.ad?.final_urls?.[0] === "https://example.test/12-harbor")
-    G.__B0.calls = []; G.__B0.reply = { ok: true, data: { mutateOperationResponses: all.data.mutateOperationResponses.slice(0, 3) } }
+    // stricter assertion (wave 160 ADS): the location and the keywords travel in the SAME atomic mutate.
+    check("…in ONE mutate: budget, campaign, location, ad group, ad, keyword", mutates().length === 1 && ops.length === 6 && !!ops[0]?.campaignBudgetOperation && !!ops[1]?.campaignOperation && !!ops[2]?.campaignCriterionOperation && !!ops[3]?.adGroupOperation && !!ops[4]?.adGroupAdOperation && !!ops[5]?.adGroupCriterionOperation, ops.map((o) => Object.keys(o)[0]))
+    check("…linked by temporary resource names (budget -1 → campaign -2 → ad group -3 → ad)", ops[1]?.campaignOperation?.create?.campaignBudget === "customers/1234567890/campaignBudgets/-1" && ops[1]?.campaignOperation?.create?.resourceName === "customers/1234567890/campaigns/-2" && ops[3]?.adGroupOperation?.create?.campaign === "customers/1234567890/campaigns/-2" && ops[4]?.adGroupAdOperation?.create?.adGroup === "customers/1234567890/adGroups/-3")
+    check("…and the ad is created PAUSED, carrying the responsive search ad and the landing page", ops[4]?.adGroupAdOperation?.create?.status === "PAUSED" && !!ops[4]?.adGroupAdOperation?.create?.ad?.responsive_search_ad && ops[4]?.adGroupAdOperation?.create?.ad?.final_urls?.[0] === "https://example.test/12-harbor")
+    G.__B0.calls = []; G.__B0.reply = { ok: true, data: { ...all.data, mutateOperationResponses: all.data.mutateOperationResponses.filter((r: any) => !r.adGroupAdResult) } }
     const noAd = await google.googleConnector.publishCampaign({ structure: payload.buildGoogleAdStructure(input("leads")), cred })
     check("ADVERSE: an answer without the ad is not ok, and says what is missing", noAd?.ok === false && /\bad\b/.test(String(noAd?.error ?? "")), noAd)
     G.__B0.calls = []; G.__B0.reply = all
@@ -146,7 +151,7 @@ async function main() {
     check("ADVERSE: a structure without its ad group is refused before any call", partial?.ok === false && G.__B0.calls.length === 0, { partial, calls: G.__B0.calls.length })
     const display = await google.googleConnector.publishCampaign({ structure: payload.buildGoogleAdStructure(input("awareness")), cred })
     check("ADVERSE: a display build (no responsive display ad exists) is refused before any call", display?.ok === false && /display/i.test(String(display?.error ?? "")) && G.__B0.calls.length === 0, display)
-    G.__B0.reply = { ok: false, status: 400, errorBody: { error: { message: "RESPONSIVE_SEARCH_AD: too few descriptions" } } }
+    G.__B0.reply = (a: any) => a.body?.mutateOperations ? { ok: false, status: 400, errorBody: { error: { message: "RESPONSIVE_SEARCH_AD: too few descriptions" } } } : all
     const refusedAd = await google.googleConnector.publishCampaign({ structure: payload.buildGoogleAdStructure(input("leads")), cred })
     check("ADVERSE: Google's refusal comes back as not ok with Google's own message", refusedAd?.ok === false && /too few descriptions/.test(String(refusedAd?.error ?? "")), refusedAd)
     const noCred = await google.googleConnector.publishCampaign({ structure: payload.buildGoogleAdStructure(input("leads")), cred: { ...cred, config: {} } })

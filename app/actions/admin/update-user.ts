@@ -1,5 +1,6 @@
 "use server"
 
+import { memberRankRefusal } from "@/lib/auth/role-grants"
 import { createClient } from "@/lib/supabase/server"
 import { resolveAgentId } from "@/lib/kernel/agent-identity"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -39,38 +40,8 @@ export interface UpdateUserResult {
 // plan, with the sentence the invite path uses. Tenant admins/brokers may still promote users to admin/broker WITHIN their
 // own brokerage (the scope guard below rejects any cross-brokerage target).
 
-/**
- * THE ONE RANK RULE FOR CHANGING ANOTHER MEMBER — written by fix lane FP1 inside revokeMemberAccess (wave 159 round QZ, independent
- * review A, P2-7) and moved here, unchanged, by fix lane FP3 (FP1 note 5) so updateUser asks the SAME question: updateUser could
- * set the broker_owner's `status` to suspended, or change their role, from a peer admin seat — the very act revokeMemberAccess
- * refuses. Nobody changes the tenant's owner (the owner of record, lib/kernel/resolve-user-office.ts ownerOfRecordFrom, or a
- * team-scale tenant's principal, resolveTenantPrincipalTeamLead), nor a seat ranked AT OR ABOVE their own by the one authority
- * ordering (lib/auth/role-grants.ts authorityRankOf — the user type and every grant pinned to this tenant; the owner of record and
- * a tenant principal rank as the broker_owner). Every fact is read; a read that fails refuses (fail closed). Returns null when the
- * change may go ahead, otherwise the door's own sentence. NOT exported ("use server": every export is a public endpoint).
- */
-async function memberRankRefusal(
-  service: ReturnType<typeof createServiceClient>,
-  at: { brokerageId: string; callerUserId: string; callerRole: string; callerIsPrincipal: boolean; targetUserId: string; targetUserType: string | null | undefined },
-  words: { owner: string; atOrAbove: string; unreadable: string },
-): Promise<string | null> {
-  const [{ authorityRankOf, readRoleGrants }, { ownerOfRecordFrom }, { resolveTenantPrincipalTeamLead }] = await Promise.all([
-    import("@/lib/auth/role-grants"), import("@/lib/kernel/resolve-user-office"), import("@/lib/auth/resolve-user-role"),
-  ])
-  const [{ data: brk, error: brkErr }, callerGrants, targetGrants, targetPrincipal] = await Promise.all([
-    service.from("brokerages").select("billing_metadata").eq("id", at.brokerageId).maybeSingle(),
-    readRoleGrants(service, at.callerUserId), readRoleGrants(service, at.targetUserId), resolveTenantPrincipalTeamLead(service, at.targetUserId, at.brokerageId),
-  ])
-  if (brkErr || !brk || !callerGrants.ok || !targetGrants.ok || !targetPrincipal.ok) return words.unreadable
-  const ownerOfRecord = ownerOfRecordFrom((brk as { billing_metadata?: unknown }).billing_metadata)
-  if (ownerOfRecord === at.targetUserId || targetPrincipal.isPrincipal) return words.owner
-  const rankOf = (userType: string | null | undefined, grants: Array<{ role: string | null; brokerage_id: string | null }>, owner: boolean) =>
-    Math.min(authorityRankOf(userType), ...grants.filter((g) => g.brokerage_id === at.brokerageId).map((g) => authorityRankOf(g.role)), owner ? authorityRankOf("broker_owner") : Number.POSITIVE_INFINITY)
-  const callerRank = rankOf(at.callerRole, callerGrants.grants, ownerOfRecord === at.callerUserId || at.callerIsPrincipal)
-  const targetRank = rankOf(at.targetUserType, targetGrants.grants, false)
-  if (targetRank <= callerRank) return words.atOrAbove
-  return null
-}
+// TOMBSTONE (wave 160 lane LV-COMMS r5): memberRankRefusal — the one rank rule for changing another member — moved unchanged to
+// lib/auth/role-grants.ts so the social and telephone supervisor doors ask the SAME question (a "use server" file cannot export it).
 
 export async function updateUser({ userId, updates }: UpdateUserParams): Promise<UpdateUserResult> {
   // ── 1. Auth gate ──────────────────────────────────────────────────────────

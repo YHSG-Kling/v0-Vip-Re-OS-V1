@@ -338,7 +338,7 @@ export function buildGoogleAdStructure(input: AdBuildInput): GoogleAdStructure {
     keywordGroups: (input.targeting.keywordGroups ?? []).filter((g) => g.keywords.length > 0),
     negativeKeywords: Array.from(new Set((input.targeting.negativeKeywords ?? []).map((k) => k.trim().toLowerCase()).filter(Boolean))),
     // City and state only: a ZIP or a demographic never reaches the structure (Google's US housing policy).
-    locations: input.targeting.locations.filter((l) => l.city || l.state).map((l) => ({ city: l.city?.trim() || null, state: l.state?.trim() || null })),
+    locations: (input.targeting.locations ?? []).filter((l) => l.city || l.state).map((l) => ({ city: l.city?.trim() || null, state: l.state?.trim() || null })),
   }
 }
 

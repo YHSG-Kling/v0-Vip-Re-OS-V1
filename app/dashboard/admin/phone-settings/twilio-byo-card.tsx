@@ -26,13 +26,69 @@
  *     if the two ever disagree.
  */
 
-import { useState, useTransition } from "react"
+import { useEffect, useState, useTransition } from "react"
+import { getSeatSocialAccountsAction, approveSeatSocialAccountAction, disconnectSocialAccount } from "@/app/actions/social-publishing"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { PhoneCall, Loader2, CheckCircle2, AlertTriangle } from "lucide-react"
-import { setTwilioByoCredsAction, startTelephoneConnectAction, disconnectTelephoneAction, setTelephoneConnectionNumberAction, checkTelephoneRegistrationAction, type TelephoneControlView } from "@/app/actions/voice-tenancy"
+import { setTwilioByoCredsAction, startTelephoneConnectAction, disconnectTelephoneAction, setTelephoneConnectionNumberAction, checkTelephoneRegistrationAction, getSeatPhoneConnectionsAction, approveSeatPhoneConnectionAction, revokeSeatPhoneConnectionAction, setSeatConnectionApprovalPolicyAction, type TelephoneControlView } from "@/app/actions/voice-tenancy"
+
+/** SEATS' AND TEAMS' OWN ACCOUNTS (LV-COMMS): a supervisor sees each one, revokes it, and approves it again. Shown only when the
+ *  server says this viewer supervises; every change is judged again by the action. */
+/** `brokerageId` is the platform staff's view of one customer (app/dashboard/superadmin/brokerages/[id]): approve only. */
+export function SeatAccountSupervision({ brokerageId }: { brokerageId?: string } = {}) {
+  const [phones, setPhones] = useState<Extract<Awaited<ReturnType<typeof getSeatPhoneConnectionsAction>>, { ok: true }> | null>(null)
+  const [socials, setSocials] = useState<NonNullable<Awaited<ReturnType<typeof getSeatSocialAccountsAction>>["accounts"]>>([])
+  const [msg, setMsg] = useState<string | null>(null)
+  const [pending, start] = useTransition()
+  const load = async () => {
+    const [p, so] = await Promise.all([getSeatPhoneConnectionsAction(brokerageId ? { brokerageId } : undefined).catch(() => null), getSeatSocialAccountsAction(brokerageId ? { brokerageId } : undefined).catch(() => null)])
+    setPhones(p?.ok ? p : null)
+    setSocials(so?.ok ? so.accounts ?? [] : [])
+  }
+  useEffect(() => { void load() }, [])
+  const act = (f: () => Promise<unknown>) => start(async () => {
+    setMsg(null)
+    try {
+      const r = (await f()) as { ok?: boolean; error?: string } | undefined
+      if (r && r.ok === false) setMsg(r.error ?? "That did not work. Nothing was changed.")
+    } catch (e) { setMsg((e as Error).message) }
+    await load()
+  })
+  if (!phones && !socials.length) return brokerageId ? <p className="text-sm text-muted-foreground">No agent or team account is connected.</p> : null
+  return (
+    <div className="mt-6 space-y-2 border-t pt-4 text-sm">
+      <p className="font-medium">{brokerageId ? "Accounts this customer's agents and teams connected" : "Accounts your agents and teams connected"}</p>
+      <p className="text-muted-foreground">{brokerageId ? "Approving lifts a hold or a pending approval, including on the workspace owner's account. It is recorded." : "Revoking switches the account off. They can reconnect it; it stays off until you approve it again."}</p>
+      {phones && !brokerageId && (
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={phones.approvalRequired} disabled={pending} onChange={(e) => act(() => setSeatConnectionApprovalPolicyAction({ required: e.target.checked }))} />
+          A phone account an agent or team connects waits for approval (brokerage admins change this)
+        </label>
+      )}
+      {(phones?.connections ?? []).map((c) => (
+        <div key={c.id} className="flex items-center justify-between gap-2">
+          <span>{`Phone · ${c.owner}${c.accountSidLast4 ? ` · ${c.accountSidLast4}` : ""}${c.approval === "pending" ? " · waiting for approval" : ""}${c.active ? "" : " · off"}`}</span>
+          <span className="flex gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => act(() => approveSeatPhoneConnectionAction({ credentialId: c.id }))}>Approve</Button>
+            {!brokerageId && <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => act(() => revokeSeatPhoneConnectionAction({ credentialId: c.id }))}>Revoke</Button>}
+          </span>
+        </div>
+      ))}
+      {socials.map((a) => (
+        <div key={a.accountId} className="flex items-center justify-between gap-2">
+          <span>{`${a.platform} · ${a.owner}${a.held ? " · revoked" : ""}`}</span>
+          {a.held
+            ? <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => act(() => approveSeatSocialAccountAction({ accountId: a.accountId }))}>Approve</Button>
+            : !brokerageId && <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => act(() => disconnectSocialAccount(a.accountId))}>Revoke</Button>}
+        </div>
+      ))}
+      {msg && <p role="alert" className="text-destructive">{msg}</p>}
+    </div>
+  )
+}
 
 export function TwilioByoCard({
   initialConfigured,
@@ -175,6 +231,7 @@ export function TwilioByoCard({
             </div>
           </div>
         )}
+        <SeatAccountSupervision />
       </CardContent>
     </Card>
   )

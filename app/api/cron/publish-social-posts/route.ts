@@ -8,7 +8,7 @@ import { NextResponse } from "next/server"
 import { KernelEvent } from "@/lib/kernel/events"
 import { publishToSocialPlatform } from "@/lib/social/publisher"
 import { checkBrandCompliance } from "@/lib/kernel/brand-compliance"
-import { assembleSocialDisclosures, appendDisclosures } from "@/lib/social/assemble-disclosures"
+import { assembleSocialDisclosures, appendDisclosures, type DisclosurePlacement } from "@/lib/social/assemble-disclosures"
 import {
   createCronRunContextAction,
   recordCronStartAction,
@@ -142,6 +142,7 @@ export async function GET(request: Request) {
       status: "published" | "failed" | "skipped"
       platform?: string
       externalPostId?: string
+      channels?: Array<{ platform: string; ok: boolean; error?: string }>
       error?: string
     }[] = []
 
@@ -207,16 +208,18 @@ export async function GET(request: Request) {
       if (coordinated) {
         const v = await coordinatedEgressVerdict(supabase, post, now, { seatStanding: (await import("@/lib/kernel/sponsor-conversion")).makeSponsorshipSeatStanding(now) })
         if (!v.ok) {
-          if (v.final) {
+          const posting = await import("@/lib/social/coordinated-posting")
+          if (v.why === posting.HELD_WHY) {
+            const h = await posting.holdScheduledPost(supabase, post, v.why, "account")
+            if (h.error) console.error(`[publish-social-posts] coordinated post ${post.id} park incomplete (still not posted): ${h.error}`)
+          } else if (v.final) {
             const { error: refuseErr } = await supabase.from("social_posts")
               .update({ status: "cancelled", error_message: `Not posted — ${v.why}`, updated_at: new Date().toISOString() })
               .eq("id", post.id).eq("brokerage_id", post.brokerage_id).eq("status", "scheduled")
             if (refuseErr) console.error(`[publish-social-posts] coordinated post ${post.id} refusal NOT recorded (still not posted): ${refuseErr.message}`)
           } else {
-            const { error: holdErr } = await supabase.from("social_posts")
-              .update({ error_message: `Held — ${v.why}`, updated_at: new Date().toISOString() })
-              .eq("id", post.id).eq("brokerage_id", post.brokerage_id).eq("status", "scheduled")
-            if (holdErr) console.error(`[publish-social-posts] coordinated post ${post.id} hold note NOT recorded (still not posted): ${holdErr.message}`)
+            const h = await posting.holdScheduledPost(supabase, post, `Held — ${v.why}`, "check") // bounded (HELD_POST_MAX_HOLDS)
+            if (h.error) console.error(`[publish-social-posts] coordinated post ${post.id} hold note NOT recorded (still not posted): ${h.error}`)
           }
           results.push({ postId: post.id, status: "skipped", platform: post.platform, error: v.why })
           continue
@@ -326,7 +329,7 @@ export async function GET(request: Request) {
           if (!post.user_id) throw new Error("platform=all names no author — whose accounts would it post to? Not posted")
           const { data: accounts, error: allAcctErr } = await supabase
             .from("social_media_accounts")
-            .select("platform, access_token, account_id, user_id")
+            .select("id, platform, access_token, account_id, user_id, scope")
             .eq("brokerage_id", post.brokerage_id)
             .eq("user_id", post.user_id)
             .eq("is_active", true)
@@ -334,7 +337,31 @@ export async function GET(request: Request) {
           // Stored tokens are enc:v1 envelopes (legacy plaintext passes through) — decrypt before use.
           // 157C round 2: only connections that name a REAL provider identity (never the placeholder / a Page not yet chosen).
           const { connectionIdentityVerdict: identityOf } = await import("@/lib/social/coordinated-posting")
-          const targets = ((accounts ?? []) as Array<{ platform: string; access_token: string; account_id: string; user_id: string | null }>).filter((a) => identityOf(a).ok).map((a) => decryptSecretFields(a, ["access_token"]))
+          const named = ((accounts ?? []) as Array<{ id: string; platform: string; access_token: string; account_id: string; user_id: string | null; scope: string | null }>).filter((a) => identityOf(a).ok)
+          // LV-COMMS: every account the fan-out may not use is REPORTED as not posted (held, or not this author's to use).
+          const { postingAccountVerdict: verdictFor } = await import("@/lib/social/coordinated-posting")
+          const channels: Array<{ platform: string; ok: boolean; error?: string }> = []
+          const open: typeof named = []
+          for (const a of named) {
+            const may = await verdictFor(supabase as never, { brokerageId: post.brokerage_id, account: a, posterUserId: post.user_id, approverUserId: post.approved_by ?? null, postId: post.id })
+            if (may.ok) open.push(a)
+            else channels.push({ platform: a.platform, ok: false, error: `not posted, held: ${may.why}` })
+          }
+          for (const c of channels) {
+            await sentinelWrite(supabase, supabase.from("social_publish_log").insert({
+              social_post_id: post.id, brokerage_id: post.brokerage_id, platform: c.platform,
+              publish_status: "failed", error_message: c.error, created_at: new Date().toISOString(),
+            }), { table: "social_publish_log", flow: "social_publish_log_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
+          }
+          const targets = open.map((a) => decryptSecretFields(a, ["access_token"]))
+          if (targets.length === 0 && channels.length) {
+            const { holdScheduledPost, HELD_WHY } = await import("@/lib/social/coordinated-posting")
+            const why = channels.map((c) => `${c.platform}: ${c.error}`).join("; ")
+            const h = await holdScheduledPost(supabase, post, why, channels.every((c) => c.error?.includes(HELD_WHY)) ? "account" : "check")
+            if (h.error) console.error(`[publish-social-posts] post ${post.id} park incomplete (still not posted): ${h.error}`)
+            results.push({ postId: post.id, status: "skipped", platform: "all", error: why, channels })
+            continue
+          }
           if (targets.length === 0) {
             await sentinelWrite(supabase, supabase.from("social_posts").update({
               status: "failed", error_message: "platform=all but no connected social accounts", updated_at: new Date().toISOString(),
@@ -342,8 +369,9 @@ export async function GET(request: Request) {
             results.push({ postId: post.id, status: "failed", platform: "all", error: "no connected accounts" })
             continue
           }
-          const fanDisclosures = await assembleSocialDisclosures(supabase, { brokerageId: post.brokerage_id, userId: post.user_id })
-          const fanContent = appendDisclosures(post.content, fanDisclosures)
+          const fanPlacement: DisclosurePlacement = {}
+          const fanDisclosures = await assembleSocialDisclosures(supabase, { brokerageId: post.brokerage_id, userId: post.user_id, placement: fanPlacement })
+          const fanContent = appendDisclosures(post.content, fanDisclosures, fanPlacement)
           let anyOk = false
           for (const acct of targets) {
             try {
@@ -375,6 +403,7 @@ export async function GET(request: Request) {
                 created_at: new Date().toISOString(),
               }), { table: "social_publish_log", flow: "social_publish_log_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
               if (pr.success) anyOk = true
+              channels.push({ platform: acct.platform, ok: pr.success, ...(pr.success ? {} : { error: pr.error ?? "publish failed" }) })
               // Wave 142 (lane 142F): the fan-out's YouTube leg records its id on the asset too.
               if (pr.success && String(acct.platform ?? "").toLowerCase() === "youtube") {
                 const { recordYouTubePublishOnAsset } = await import("@/lib/video/youtube-publish")
@@ -385,6 +414,7 @@ export async function GET(request: Request) {
                 if (!rec.ok) console.error(`[publish-social-posts] YouTube id not recorded on the asset for post ${post.id} (fan-out): ${rec.reason}`)
               }
             } catch (fanErr) {
+              channels.push({ platform: acct.platform, ok: false, error: (fanErr as Error).message })
               await sentinelWrite(supabase, supabase.from("social_publish_log").insert({
                 social_post_id: post.id, brokerage_id: post.brokerage_id, platform: acct.platform,
                 publish_status: "failed", error_message: (fanErr as Error).message, created_at: new Date().toISOString(),
@@ -395,21 +425,38 @@ export async function GET(request: Request) {
           const { error: fanoutStatusErr } = await supabase.from("social_posts").update({
             status: anyOk ? "published" : "failed",
             published_at: anyOk ? new Date().toISOString() : null,
-            error_message: anyOk ? null : "platform=all fan-out failed on every connected platform",
+            error_message: anyOk
+              ? (channels.some((c) => !c.ok) ? `Not posted: ${channels.filter((c) => !c.ok).map((c) => `${c.platform} (${c.error})`).join("; ")}` : null)
+              : "platform=all fan-out failed on every connected platform",
             updated_at: new Date().toISOString(),
           }).eq("id", post.id)
           if (fanoutStatusErr) console.error(`[publish-social-posts] fan-out outcome NOT saved on the post: ${fanoutStatusErr.message}`)
-          results.push({ postId: post.id, status: anyOk ? "published" : "failed", platform: "all" })
+          results.push({ postId: post.id, status: anyOk ? "published" : "failed", platform: "all", channels })
           continue
         }
 
         // Step 3: SELECT social_media_accounts WHERE id = post.social_account_id
         const { data: account, error: accountError } = await supabase
           .from("social_media_accounts")
-          .select("platform, access_token, refresh_token, account_id, user_id")
+          .select("id, platform, access_token, refresh_token, account_id, user_id, agent_id, scope")
           .eq("id", post.social_account_id).eq("brokerage_id", post.brokerage_id) // wave 156 (156N): only the POST's tenant's token — social_account_id arrives from request bodies
           .eq("is_active", true)
           .maybeSingle()
+
+        // A SUPERVISOR'S HOLD parks the post (a lift re-queues it) — read whether or not the account is still connected.
+        {
+          const posting = await import("@/lib/social/coordinated-posting")
+          const row = await supabase.from("social_media_accounts").select("user_id, platform").eq("id", post.social_account_id).eq("brokerage_id", post.brokerage_id).maybeSingle()
+          const owner = row.data as { user_id?: string | null; platform?: string | null } | null
+          const holds = owner?.user_id ? await posting.readSocialHolds(supabase, post.brokerage_id) : null
+          if (row.error || (holds && !holds.ok)) throw new Error("Held: whether this account is still approved could not be checked — not posted.")
+          if (holds?.ok && posting.isSocialHeld(holds.holds[posting.socialHoldKey(owner!.user_id!, String(owner!.platform))])) {
+            const h = await posting.holdScheduledPost(supabase, post, posting.HELD_WHY, "account")
+            if (h.error) console.error(`[publish-social-posts] post ${post.id} park incomplete (still not posted): ${h.error}`)
+            results.push({ postId: post.id, status: "skipped", platform: post.platform, error: posting.HELD_WHY })
+            continue
+          }
+        }
 
         if (accountError || !account) {
           throw new Error(`No active account found for social_account_id: ${post.social_account_id}`)
@@ -422,16 +469,25 @@ export async function GET(request: Request) {
           const idv = connectionIdentityVerdict(account as { platform: string; account_id: string | null; user_id: string | null })
           if (!idv.ok) throw new Error(`Not posted — ${idv.why}`)
         }
+        // LV-COMMS G4 — the one question of whose account may carry this post (its author's, the brokerage channel, an opted-in
+        // brokerage page), and never one a supervisor holds.
+        {
+          const { postingAccountVerdict } = await import("@/lib/social/coordinated-posting")
+          const may = await postingAccountVerdict(supabase as never, { brokerageId: post.brokerage_id, account: account as never, posterUserId: post.user_id ?? null, approverUserId: post.approved_by ?? null, postId: post.id })
+          if (!may.ok) throw new Error(may.why.startsWith("Held: ") ? may.why : `Not posted — ${may.why}`)
+        }
 
         // Step 4: Append required real-estate disclosures (brokerage name +
         // license # + Equal Housing) resolved from the agent→brokerage settings
         // cascade, then publish. Final chokepoint, so every published post is
         // compliant by construction regardless of how it was created.
+        const placement: DisclosurePlacement = {}
         const disclosures = await assembleSocialDisclosures(supabase, {
           brokerageId: post.brokerage_id,
           userId: post.user_id,
+          placement,
         })
-        const compliantContent = appendDisclosures(post.content, disclosures)
+        const compliantContent = appendDisclosures(post.content, disclosures, placement)
 
         // Wave 143 (lane 143F; the 142K open item): a YouTube upload NAMES its privacy. It is decided HERE, at send
         // time, from the classification of the file about to leave (lib/video/youtube-publish.ts resolveYouTubePrivacy):
@@ -574,6 +630,16 @@ export async function GET(request: Request) {
         }
       } catch (postError: any) {
         console.error(`[cron/publish-social-posts] Failed to publish post ${post.id}:`, postError.message)
+
+        // Lane LV-COMMS: a HELD post (a check that could not run, a name or approval that could not be read) is not a failure — it
+        // stays queued with the reason, and no provider was called.
+        if (String(postError?.message).startsWith("Held: ")) {
+          const { holdScheduledPost } = await import("@/lib/social/coordinated-posting")
+          const h = await holdScheduledPost(supabase, post, postError.message, "check") // bounded (HELD_POST_MAX_HOLDS)
+          if (h.error) console.error(`[publish-social-posts] post ${post.id} hold NOT recorded (still not posted): ${h.error}`)
+          results.push({ postId: post.id, status: "skipped", platform: post.platform, error: postError.message })
+          continue
+        }
 
         // Get current retry count
         const retryCount = (post.error_count || 0) + 1

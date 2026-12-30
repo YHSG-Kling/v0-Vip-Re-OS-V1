@@ -154,3 +154,16 @@ export async function authorizeTelephoneOwner(svc: any, actor: TelephoneActor, o
   if (brk?.plan_tier !== "multi_location") return { ok: false, error: "The brokerage's own Twilio account is a Multi-Location tier feature — other tiers run on platform-managed numbers. Agents and teams can still connect their own. Nothing was changed." }
   return { ok: true }
 }
+
+/** WHO SUPERVISES SEAT-OWNED PHONE AND SOCIAL ACCOUNTS (LV-COMMS P1-5, 3b): the brokerage's admins and its compliance officer. */
+export const TELEPHONE_SUPERVISOR_USER_TYPES: ReadonlySet<string> = new Set([...BROKERAGE_FINANCE_ADMIN_USER_TYPES, "compliance_officer"])
+
+export async function authorizeTelephoneSupervisor(svc: any, actor: TelephoneActor, mode: "read" | "write"): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (mode === "write" && actor.isImpersonating) return { ok: false, error: "Accounts cannot be supervised while viewing as someone else. Nothing was changed." }
+  const { data: u, error } = await svc.from("users").select("id, brokerage_id, user_type, status, deleted_at").eq("id", actor.userId).maybeSingle()
+  if (error) return { ok: false, error: `Your seat could not be checked (${error.message}). Nothing was changed.` }
+  const { holdsWorkingSeatStatus } = await import("@/lib/kernel/seat-usage")
+  if (!u || u.brokerage_id !== actor.brokerageId || !holdsWorkingSeatStatus(u)) return { ok: false, error: "Only an active seat supervises accounts. Nothing was changed." }
+  if (!TELEPHONE_SUPERVISOR_USER_TYPES.has(String(u.user_type ?? ""))) return { ok: false, error: "Only a brokerage admin or the compliance officer supervises phone accounts. Nothing was changed." }
+  return { ok: true }
+}

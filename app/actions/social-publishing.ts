@@ -41,6 +41,108 @@ async function resolveCaller(): Promise<
   }
 }
 
+// ─── SUPERVISION OF SEATS' SOCIAL ACCOUNTS (wave 160 lane LV-COMMS) ────────────────────────────────────────────────────
+// The telephone module's supervisor rule (authorizeTelephoneSupervisor): a brokerage admin or the compliance officer.
+
+/** The account a supervisor may act on: this tenant's, someone's. Null when the caller does not supervise it. */
+async function supervisedSocialAccount(caller: { userId: string; brokerageId: string; userType: string }, accountId: string): Promise<{ userId: string; platform: string; refusal: string | null } | null> {
+  const svc = createServiceClient()
+  const { authorizeTelephoneSupervisor } = await import("@/lib/auth/authorize-for-user")
+  const allowed = await authorizeTelephoneSupervisor(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, "write")
+  if (!allowed.ok) return null
+  const { data, error } = await svc.from("social_media_accounts").select("user_id, platform").eq("id", accountId).eq("brokerage_id", caller.brokerageId).maybeSingle()
+  if (error) throw new Error(`The account could not be read (${error.message}) — nothing was changed`)
+  if (!data?.user_id) return null
+  // A revoke (and an approval) takes a seat ranking ABOVE the holder — the one rank rule — so every hold can be lifted.
+  const { seatSupervisionRefusal } = await import("@/lib/auth/role-grants")
+  const refusal = await seatSupervisionRefusal(svc, { brokerageId: caller.brokerageId, callerUserId: caller.userId, callerUserType: caller.userType, targetUserId: data.user_id as string })
+  return { userId: data.user_id as string, platform: String(data.platform), refusal }
+}
+
+async function writeSocialHold(brokerageId: string, seat: { userId: string; platform: string }, patch: Record<string, unknown>): Promise<void> {
+  const { SOCIAL_SUPERVISION_KEY, socialHoldKey } = await import("@/lib/social/coordinated-posting")
+  const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+  const key = socialHoldKey(seat.userId, seat.platform)
+  // THE one settings writer: the holds map is computed from the FRESH value, so no concurrent key or hold is erased.
+  const merged = await mergeBrokerageSettings(createServiceClient(), brokerageId, (current) => {
+    const holds = (current[SOCIAL_SUPERVISION_KEY] ?? {}) as Record<string, Record<string, unknown>>
+    return { [SOCIAL_SUPERVISION_KEY]: { ...holds, [key]: "revoked_at" in patch ? patch : { ...holds[key], ...patch } } }
+  })
+  if (!merged.ok) throw new Error(merged.error)
+}
+
+/** Seat- and team-owned social accounts of this tenant, for a supervisor. */
+export async function getSeatSocialAccountsAction(input?: { brokerageId?: string }): Promise<{ ok: boolean; error?: string; accounts?: Array<{ accountId: string; platform: string; owner: string; held: boolean; active: boolean }> }> {
+  const svc = createServiceClient()
+  // `brokerageId` is honoured for PLATFORM STAFF only; everyone else reads the session's own tenant.
+  let brokerageId: string
+  if (input?.brokerageId) {
+    const staff = await (await import("@/lib/auth/platform-guard")).requirePlatformStaff()
+    if (!staff.ok) return { ok: false, error: "Only platform staff read another business's accounts." }
+    brokerageId = String(input.brokerageId)
+  } else {
+    const caller = await resolveCaller()
+    if (!caller.ok) return { ok: false, error: "Unauthorized" }
+    const { authorizeTelephoneSupervisor } = await import("@/lib/auth/authorize-for-user")
+    const allowed = await authorizeTelephoneSupervisor(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, "read")
+    if (!allowed.ok) return { ok: false, error: allowed.error }
+    brokerageId = caller.brokerageId
+  }
+  const { readSocialHolds, isSocialHeld, socialHoldKey } = await import("@/lib/social/coordinated-posting")
+  const [accounts, users, teams, held] = await Promise.all([
+    svc.from("social_media_accounts").select("id, user_id, platform, scope, is_active").eq("brokerage_id", brokerageId),
+    svc.from("users").select("id, full_name, email").eq("brokerage_id", brokerageId),
+    svc.from("teams").select("name, team_lead_id").eq("brokerage_id", brokerageId),
+    readSocialHolds(svc as never, brokerageId),
+  ])
+  const failed = accounts.error?.message ?? users.error?.message ?? teams.error?.message ?? (held.ok ? null : held.error)
+  if (failed || !held.ok) return { ok: false, error: `The accounts could not be read (${failed}).` }
+  return {
+    ok: true,
+    accounts: ((accounts.data ?? []) as Array<Record<string, any>>).filter((a) => a.user_id && a.scope !== "brokerage").map((a) => {
+      const team = ((teams.data ?? []) as Array<Record<string, any>>).find((t) => t.team_lead_id === a.user_id)
+      const user = ((users.data ?? []) as Array<Record<string, any>>).find((u) => u.id === a.user_id)
+      return {
+        accountId: a.id as string, platform: String(a.platform), active: a.is_active !== false,
+        held: isSocialHeld(held.holds[socialHoldKey(a.user_id, String(a.platform))]),
+        owner: team ? `Team: ${team.name}` : `Agent: ${user?.full_name || user?.email || "unnamed seat"}`,
+      }
+    }),
+  }
+}
+
+export async function approveSeatSocialAccountAction(input: { accountId: string }): Promise<{ ok: boolean; error?: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
+  const accountId = String(input?.accountId ?? "")
+  // PLATFORM STAFF are the ledgered backstop: they lift any hold, so no hold is ever stuck (the owner of record's included).
+  const { requirePlatformStaff } = await import("@/lib/auth/platform-guard")
+  const staff = await requirePlatformStaff()
+  let actorUserId: string, brokerageId: string, seat: { userId: string; platform: string }
+  if (staff.ok) {
+    const { data, error } = await createServiceClient().from("social_media_accounts").select("user_id, platform, brokerage_id").eq("id", accountId).maybeSingle()
+    if (error || !data?.user_id) return { ok: false, error: error?.message ?? "There is no such account." }
+    if (data.user_id === staff.userId) return { ok: false, error: "Nothing was changed: you cannot approve your own account." }
+    actorUserId = staff.userId; brokerageId = data.brokerage_id as string; seat = { userId: data.user_id as string, platform: String(data.platform) }
+  } else {
+    const caller = await resolveCaller()
+    if (!caller.ok) return { ok: false, error: "Unauthorized" }
+    const sup = await supervisedSocialAccount(caller, accountId)
+    if (!sup) return { ok: false, error: "Nothing was changed: only a brokerage supervisor approves another person's account." }
+    if (sup.refusal) return { ok: false, error: sup.refusal }
+    actorUserId = caller.userId; brokerageId = caller.brokerageId; seat = sup
+  }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction({ brokerageId, action: "social.account.approve", actor: { type: "user", userId: actorUserId }, subject: { type: "social_media_account", id: accountId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { platform_staff: staff.ok } }, async (): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      await writeSocialHold(brokerageId, seat, { approved_by: actorUserId, approved_at: new Date().toISOString() })
+      // A lifted hold puts the posts it parked back in the queue, once (the approval-push sweep repeats it after a reconnect).
+      const { requeueHeldPosts } = await import("@/lib/social/coordinated-posting")
+      const back = await requeueHeldPosts(createServiceClient(), brokerageId, seat)
+      return back.error ? { ok: true, error: `Approved. Held posts could not be re-queued yet: ${back.error}` } : { ok: true }
+    } catch (e) { return { ok: false, error: (e as Error).message } }
+  }).then((r) => ("ok" in r ? r : { ok: false as const, error: r.error ?? "Not run" }))
+}
+
 // =====================================================
 // EVENT HANDLERS — none remain (see the two tombstones below)
 // =====================================================
@@ -157,6 +259,7 @@ export async function disconnectSocialAccount(accountId: string, _userId?: strin
   const caller = await resolveCaller()
   if (!caller.ok) throw new Error("Unauthorized")
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const disconnectDetail = { kind: "owner_disconnect" as "owner_disconnect" | "supervisor_revoke", by: caller.userId, by_role: caller.userType }
   const ledgered = async () => {
 
   const supabase = createServiceClient()
@@ -171,10 +274,26 @@ export async function disconnectSocialAccount(accountId: string, _userId?: strin
     .eq("id", accountId)
     .eq("brokerage_id", caller.brokerageId)
     .eq("user_id", caller.userId)
-    .select("id")
+    .select("id, platform")
 
   if (error) throw error
-  if (!disconnected || disconnected.length === 0) throw new Error("That social account is not one of yours — nothing was disconnected")
+  if (disconnected?.length) {
+    const { readSocialHolds, isSocialHeld, socialHoldKey } = await import("@/lib/social/coordinated-posting")
+    const platform = String((disconnected[0] as { platform?: string }).platform)
+    const held = await readSocialHolds(supabase as never, caller.brokerageId)
+    if (held.ok && isSocialHeld(held.holds[socialHoldKey(caller.userId, platform)])) await writeSocialHold(caller.brokerageId, { userId: caller.userId, platform }, { closed_at: new Date().toISOString() })
+  }
+  if (!disconnected || disconnected.length === 0) {
+    // The same ONE door for a supervisor: the revoke is recorded first, so a reconnect does not undo it.
+    const supervisedAccount = await supervisedSocialAccount(caller, accountId)
+    if (!supervisedAccount) throw new Error("That social account is not one of yours, nor one you supervise — nothing was disconnected")
+    if (supervisedAccount.refusal) throw new Error(supervisedAccount.refusal)
+    await writeSocialHold(caller.brokerageId, supervisedAccount, { revoked_by: caller.userId, revoked_at: new Date().toISOString() })
+    const { data: off, error: offError } = await supabase.from("social_media_accounts").update({ is_active: false }).eq("id", accountId).eq("brokerage_id", caller.brokerageId).select("id")
+    if (offError) throw offError
+    if (!off?.length) throw new Error("The revoke is recorded, but the account row was not switched off — try again")
+    disconnectDetail.kind = "supervisor_revoke"
+  }
 
   // /settings/social-accounts has no page.tsx. social_media_accounts is connected
   // and disconnected from app/dashboard/profile (profile-settings-client.tsx:245) and
@@ -182,7 +301,7 @@ export async function disconnectSocialAccount(accountId: string, _userId?: strin
   revalidatePath("/dashboard/profile")
   revalidatePath("/dashboard/social")
   }
-  return ledgerSessionAction({ brokerageId: caller.brokerageId, action: "social.account.disconnect", actor: { type: "user", userId: caller.userId }, subject: { type: "social_media_account", id: accountId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, ledgered).then((r) => r as Awaited<ReturnType<typeof ledgered>>)
+  return ledgerSessionAction({ brokerageId: caller.brokerageId, action: "social.account.disconnect", actor: { type: "user", userId: caller.userId }, subject: { type: "social_media_account", id: accountId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: disconnectDetail }, ledgered).then((r) => r as Awaited<ReturnType<typeof ledgered>>)
 }
 
 export async function getSocialPosts(filters?: {
@@ -266,8 +385,8 @@ export async function createSocialPost(params: {
 }
 
 // TOMBSTONE (wave 155, lane 155R29; CLAUDE.md §1 case 1 — DUPLICATES): updateSocialPost and deleteSocialPost DELETED. Survivors:
-// app/actions/social-media-automation.ts:1391 updateSocialPost (app/dashboard/social/components/post-composer-dialog.tsx:61 import,
-// :355 call) and app/actions/social-media-automation.ts:1339 deleteSocialPost (app/dashboard/social/social-dashboard-client.tsx:61
+// app/actions/social-media-automation.ts:1392 updateSocialPost (app/dashboard/social/components/post-composer-dialog.tsx:61 import,
+// :355 call) and app/actions/social-media-automation.ts:1340 deleteSocialPost (app/dashboard/social/social-dashboard-client.tsx:61
 // import, :260 call). Neither twin had an importer.
 // MERGED onto the survivors first: the per-user rule (an ordinary agent edits / cancels only their own post) and, on the edit, the
 // tenant pin. NOT merged, on purpose: this updateSocialPost accepted a caller-supplied `status`, so an author could move their own

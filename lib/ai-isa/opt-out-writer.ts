@@ -330,13 +330,25 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
 
   // THE ONE STOP RULE (opt-out-utils stopRequestChannels): a texted or spoken stop = texts + calls, plus only the channels the
   // words name. The e-mail / social / signed-in doors keep their own scope. The SMS route quotes the words inside a label.
-  const words = String(rawMessage ?? "").replace(/^STOP keyword received[^:]*: "([\s\S]*)"$/, "$1")
+  const words = String(rawMessage ?? "").replace(/^STOP keyword received[^:]*: "([\s\S]*)"$/, "$1").replace(/^\[(?:whatsapp|rcs)\] /, "")
   const stop = (source === "inbound_sms" || source === "inbound_call" || params.texting) && (channel === "all" || channel === "sms" || channel === "phone" || channel === "telephone")
     ? stopRequestChannels(words) : channel === "telephone" ? (["sms", "phone"] as const).slice() : null
 
   // Determine scope of suppression. TOMBSTONE (§1.1): this writer's own "everything" list; SURVIVOR
   // lib/ai-isa/opt-out-utils.ts namesEverything.
   const isGlobal = stop ? stop.length === 4 : channel === "all" || namesEverything(rawMessage)
+
+  // IDEMPOTENT ON THE MESSAGE (LV-COMMS): a redelivery that finds its own tag on every channel writes nothing at all.
+  const tag = params.messageRef ? `[msg:${params.messageRef}/${entityId}]` : null
+  if (tag) {
+    const scope = isGlobal ? ["email", "sms", "phone", "direct_mail"] : [...(stop ?? [channel])]
+    const seen = await Promise.all(scope.map(async (c) => {
+      const { data, error } = await supabase.from("contact_suppression_list").select("id").eq("brokerage_id", brokerageId).eq("channel", c === "direct_mail" ? "mail" : c)
+        .ilike("suppression_reason", `%${tag.replace(/[\\%_]/g, (x) => `\\${x}`)}%`).limit(1).maybeSingle()
+      return !error && !!data
+    }))
+    if (seen.every(Boolean)) return { success: true, channelsSuppressed: scope, globalDNC: isGlobal, listSynced: true, enrollmentsEnded: null }
+  }
 
   // IDEMPOTENT PER (person, brokerage, channel): a second stop from someone already stopped adds no list or consent row.
   const listName: Record<string, string> = { email: "email", sms: "sms", phone: "phone", direct_mail: "mail" }
@@ -381,6 +393,13 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
     }
     channelsSuppressed.push("email", "sms", "phone", "direct_mail")
     globalDNC = true
+  } else if (stop) {
+    const column = { sms: "sms_opt_out", phone: "phone_opt_out", email: "email_opt_out", direct_mail: "direct_mail_opt_out" }
+    for (const c of stop) { updates[column[c]] = true; channelsSuppressed.push(c) }
+    updates.call_stop_flag = true // the second spelling of a phone stop (outbound-predicates CHANNEL_OPT_OUT_COLUMNS)
+    const { data: current, error: currentError } = await supabase.from(table).select("opt_out_channels").eq("id", entityId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (currentError) console.error(`[processOptOut] opt_out_channels read refused — the flags are still written: ${currentError.message}`)
+    if (current) updates.opt_out_channels = [...new Set([...((current as { opt_out_channels?: string[] }).opt_out_channels ?? []), ...stop])]
   } else {
     const channelColumn: Partial<Record<OptOutChannel, string>> = {
       email: "email_opt_out",
@@ -456,7 +475,7 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
         contactId: entityType === "contact" ? entityId : null,
         email, phone,
         channel: listChannel,
-        reason: `Opt-out via ${source}${rawMessage ? `: "${rawMessage.slice(0, 120)}"` : ""}`,
+        reason: `Opt-out via ${source}${rawMessage ? `: "${rawMessage.slice(0, 120)}"` : ""}${tag ? ` ${tag}` : ""}`,
         source,
       }, { client: supabase, writeContactFlags: false })
       if (!listed.suppressed) { listSynced = false; console.error(`[processOptOut] suppression-list row for ${ch} NOT written: ${listed.errors.join(" | ") || "unknown"}`) }
