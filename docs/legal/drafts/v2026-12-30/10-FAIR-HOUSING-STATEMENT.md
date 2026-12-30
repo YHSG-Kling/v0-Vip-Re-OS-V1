@@ -58,6 +58,7 @@ You will not ask the Service to:
 
 - **Writing.** AI assistants are instructed to follow fair housing rules when they write, not only checked afterwards.
 - **Targeting.** Advertising tools offer no targeting by protected characteristics, or by stand-ins for them.
+- **People in ads.** Housing advertising never shows AI-generated people. The only exception is a subscriber's own likeness, made with that subscriber's release.
 - **Review.** Content is checked before it is used. A clear fair housing violation is held until a person decides. Lesser warnings are shown to you and the content goes ahead.
 - **Names with a religious word.** The Service never describes a home by its nearness to a place of worship or by a religious group. A property's recorded proper name that contains a religious word may be used only exactly as recorded, such as the legal name of a subdivision or a building. It must carry this statement: "“[Name]” is the property's recorded name and states no preference. Equal Housing Opportunity — we welcome everyone, whatever their religion or background."
 
