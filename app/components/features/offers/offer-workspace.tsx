@@ -69,6 +69,8 @@ interface OfferWorkspaceProps {
   // 6%), resolved server-side via getDefaultCommissionStructure. Forwarded to
   // NetSheetView, which otherwise falls back to a hardcoded 6% placeholder.
   commissionRate?: number
+  /** The deal's next step, backup setting and counter timeline: under the offer's own heading, above the tabs. */
+  aboveTabs?: React.ReactNode
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -82,6 +84,7 @@ export function OfferWorkspace({
   brokerageId,
   buyerPath,
   commissionRate,
+  aboveTabs,
 }: OfferWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<"details" | "net-sheet" | "history" | "documents" | "copilot">("details")
   const [isPending, startTrans]   = useTransition()
@@ -179,18 +182,13 @@ export function OfferWorkspace({
   ] as const
 
   return (
-    <div className="flex flex-col h-full bg-background">
+    <div className="flex flex-col min-h-full bg-background">
 
       {/* ── Header ── */}
       <div className="px-6 py-4 border-b border-border">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground mb-2">
-          <Link href={buyerPath} className="hover:text-foreground transition-colors">
-            {contact ? `${contact.first_name} ${contact.last_name}` : "Buyer"}
-          </Link>
-          <span>/</span>
-          <Link href={`${buyerPath}/offers`} className="hover:text-foreground transition-colors">Offers</Link>
-          {offer.offer_number && (<><span>/</span><span className="text-foreground">{offer.offer_number}</span></>)}
-        </div>
+        {/* TOMBSTONE (§1): the second breadcrumb that stood here repeated the page's own, which survives in
+            app/crm/contacts/[contactId]/offers/[offerId]/page.tsx. The offer number is what it added. */}
+        {offer.offer_number && <p className="text-xs text-muted-foreground mb-1">{offer.offer_number}</p>}
 
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1 min-w-0">
@@ -266,15 +264,17 @@ export function OfferWorkspace({
         )}
       </div>
 
+      {aboveTabs}
+
       {/* ── Tabs ── */}
-      <div className="border-b border-border px-6">
+      <div className="border-b border-border px-2 sm:px-6 overflow-x-auto">
         <div className="flex gap-0 -mb-px">
           {tabs.map(tab => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
               className={cn(
-                "px-4 py-2.5 text-sm font-medium border-b-2 transition-colors",
+                "px-2.5 sm:px-4 py-2.5 whitespace-nowrap text-sm font-medium border-b-2 transition-colors",
                 activeTab === tab.id
                   ? "border-primary text-primary"
                   : "border-transparent text-muted-foreground hover:text-foreground"
