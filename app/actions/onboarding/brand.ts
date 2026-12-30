@@ -693,7 +693,7 @@ export async function uploadLogo(
       .getPublicUrl(fileName)
 
     // …and the address pieces will fetch must serve that image.
-    if (!(await logoFileReadable(urlData.publicUrl))) return { success: false, error: LOGO_UNREADABLE }
+    if (!(await logoFileReadable(urlData.publicUrl, brokerageId))) return { success: false, error: LOGO_UNREADABLE }
 
     if (teamId) {
       // supabase-js resolves a refused or unmatched UPDATE: count the rows.

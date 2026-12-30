@@ -68,7 +68,7 @@ export default async function RecruitingLandingPage({ params, searchParams }: Pa
 
   const logoUrl = (await resolveBrandLogo({ brokerageId: brokerage.id })) ?? brokerage.logo_url ?? null
   if (!logoUrl) return <LogoHeld />
-  if (!(await logoFileReadable(logoUrl))) return <LogoHeld unreadable />
+  if (!(await logoFileReadable(logoUrl, brokerage.id))) return <LogoHeld unreadable />
 
   return (
     <RecruitingLandingClient

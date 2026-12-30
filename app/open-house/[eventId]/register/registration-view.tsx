@@ -51,7 +51,7 @@ export const loadRegistrationEvent = cache(async (eventId: string, siteBrokerage
 export async function EventRegistrationView({ eventId, siteBrokerageId }: { eventId: string; siteBrokerageId?: string | null }) {
   const { ev, kind, spec, copy, brand, title } = await loadRegistrationEvent(eventId, siteBrokerageId)
   if (brand.owner !== "platform") if (!brand.logoUrl) return <LogoHeld />
-  if (brand.owner !== "platform") if (!(await logoFileReadable(brand.logoUrl))) return <LogoHeld unreadable />
+  if (brand.owner !== "platform") if (!(await logoFileReadable(brand.logoUrl, ev.brokerage_id))) return <LogoHeld unreadable />
   const online = isOnlineEvent(ev.event_type, ev.virtual_provider)
 
   return (

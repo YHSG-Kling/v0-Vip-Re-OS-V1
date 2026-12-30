@@ -212,7 +212,7 @@ export async function runListingCarousels(svc: any): Promise<ListingCarouselsRes
       // for nothing. One refused slide refuses the SET (a carousel is one post),
       // by name, before a single row or render minute is spent.
       if (!brand.logoUrl) { console.warn(`[social-carousel] listing ${l.id} carousel held — add your logo under Settings, Branding; all marketing carries it.`); continue }
-      if (!(await logoFileReadable(brand.logoUrl))) { console.warn(`[social-carousel] listing ${l.id} carousel held — ${LOGO_UNREADABLE}`); continue }
+      if (!(await logoFileReadable(brand.logoUrl, l.brokerage_id))) { console.warn(`[social-carousel] listing ${l.id} carousel held — ${LOGO_UNREADABLE}`); continue }
       const planned: Array<Record<string, unknown>> = slides.map((s, i) => ({
         role: s.role, slideIndex: i, slideCount: slides.length,
         kicker: s.kicker, title: s.title, body: s.body,
