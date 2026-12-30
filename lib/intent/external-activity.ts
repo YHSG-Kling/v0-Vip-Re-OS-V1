@@ -617,6 +617,70 @@ export async function syncConnectedIdxActivity(
   return { synced, reason: synced ? undefined : lastRefusal ?? (tally.researchOnly > 0 ? "idx_activity_undated_research_only" : "no_rows_admitted"), ...tally, poll: poll.status }
 }
 
+// ── the scheduled sweep (wave 160, F7) ──────────────────────────────────────────────────────────────────────────────────
+
+/** Contacts polled per tenant per run; the window rotates by day, so a larger book is covered over several days. */
+export const IDX_SWEEP_CONTACTS_PER_TENANT = 100
+
+export interface IdxSweepResult { tenants: number; notConnected: number; polled: number; admitted: number; retracted: number; escalated: number }
+
+/**
+ * The scheduled door to syncConnectedIdxActivity (it had only a manual caller). Caller: app/api/cron/intent-campaign
+ * ?phase=idx-activity. A tenant with no IDX account of its own is counted "not connected" and nothing is fetched. An
+ * unreadable read or an unreachable provider stops that tenant and files an exception — never read as "no activity".
+ * Idempotent: one poll per (tenant, contact, UTC day) and one admission per evidence digest, both on the action ledger.
+ */
+export async function sweepConnectedIdxActivity(
+  svc: Svc,
+  brokerageIds: string[],
+  deps: ExternalActivityDeps & { idxFor?: (brokerageId: string) => Promise<{ fetchLeadActivity: (email: string) => ReturnType<PollFetch<IdxLeadActivityRow>> }> } = {},
+): Promise<IdxSweepResult> {
+  const now = deps.now ?? new Date()
+  const totals: IdxSweepResult = { tenants: 0, notConnected: 0, polled: 0, admitted: 0, retracted: 0, escalated: 0 }
+  const escalate = async (brokerageId: string, reason: string) => {
+    totals.escalated++
+    const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+    await recordSelfHeal(svc, { brokerageId, domain: "data_flow", subject: `idx_activity_sync:${brokerageId}`, action: "none", outcome: "escalated", detail: { reason } })
+  }
+  for (const brokerageId of brokerageIds) {
+    totals.tenants++
+    try {
+      const refusal = integrationRefusal(await (deps.integrationStatus ?? defaultIntegrationStatus)(svc, brokerageId, "idxbroker"))
+      if (refusal) {
+        if (refusal.retry) { await escalate(brokerageId, `could not check: ${refusal.reason}`); continue }
+        totals.notConnected++
+        if (refusal.code === "integration_not_connected") {
+          const r = await retractDerivedSignals(svc, brokerageId, derivedSource("connected_idx_event", "idx_broker"))
+          if (r.ok) totals.retracted += r.retracted
+          else await escalate(brokerageId, r.error)
+        }
+        continue
+      }
+      const contacts = () => svc.from("contacts").select("id, email", { count: "exact" }).eq("brokerage_id", brokerageId).is("deleted_at", null).is("opted_out_at", null).not("email", "is", null).order("id")
+      const head = await contacts().range(0, 0)
+      if (head.error) { await escalate(brokerageId, `could not check: contacts read refused (${head.error.message})`); continue }
+      const pages = Math.max(1, Math.ceil((head.count ?? 0) / IDX_SWEEP_CONTACTS_PER_TENANT))
+      const from = (Math.floor(now.getTime() / DAY_MS) % pages) * IDX_SWEEP_CONTACTS_PER_TENANT
+      const { data, error } = await contacts().range(from, from + IDX_SWEEP_CONTACTS_PER_TENANT - 1)
+      if (error) { await escalate(brokerageId, `could not check: contacts read refused (${error.message})`); continue }
+      const idx = deps.idxFor ? await deps.idxFor(brokerageId) : await (await import("@/lib/idxbroker-client")).IDXBrokerClient.forBrokerage(brokerageId)
+      for (const c of (data ?? []) as Array<{ id: string; email: string }>) {
+        const r = await syncConnectedIdxActivity(svc, { brokerageId, contactId: c.id, email: c.email, idx }, deps)
+        totals.polled++
+        totals.admitted += r.admitted
+        totals.retracted += r.retracted
+        if (r.poll === "pending_retry" || r.poll === "retry_exhausted" || r.poll === "integration_unreadable" || r.poll === "refused") {
+          await escalate(brokerageId, r.reason ?? r.poll)
+          break // the provider or the ledger is not answering: the next contact would only repeat it
+        }
+      }
+    } catch (e) {
+      await escalate(brokerageId, e instanceof Error ? e.message : String(e))
+    }
+  }
+  return totals
+}
+
 // ── privacy: every person-level row this source chain derives ───────────────────────────────────────────────────────────
 
 /**

@@ -31,16 +31,53 @@
 // REFUSE. Sending as example.com is not a degraded send, it is an undeliverable
 // one that also spends the tenant's provider quota and reputation to fail.
 //
-// PURE HELPERS + one read. No provider calls.
+// F7 (wave 160) — THE MOST SPECIFIC VERIFIED SENDER. A configured address is not a verified one: every tenant address
+// below was handed to the PLATFORM's SendGrid account whether or not that account had authenticated its domain. Now an
+// address leaves only when its domain is authenticated on the sending account AND is this tenant's on record; the order is
+// agent, team, brokerage, platform, and a fallback's From name says who the mail is for, with Reply-To to that person.
+//
+// PURE HELPERS + reads. The one provider read is the sending account's domain list (email-deliverability.ts).
 
 /** Where the address came from — surfaced so a human can fix the right thing. */
-export type SenderSource = "tenant_credential" | "platform_env" | "agent_mailbox"
+export type SenderSource = "tenant_credential" | "tenant_settings" | "platform_env" | "agent_mailbox" | "caller"
+
+export type SenderLevel = "agent" | "team" | "brokerage" | "platform"
 
 export interface OutboundSender {
   email: string
   /** Display name, when the tenant configured one. */
   name: string | null
   source: SenderSource
+  /** Whose verified address this is. */
+  level?: SenderLevel
+  /** The person (else the brokerage) the mail speaks for. */
+  replyTo?: string | null
+}
+
+export interface ResolveSenderOptions {
+  /** users.id of the person the mail speaks for. Read pinned to the tenant; another brokerage's person is refused. */
+  userId?: string | null
+  teamId?: string | null
+  /** The address the caller asked for. Used only when it verifies like any other. */
+  preferredFrom?: string | null
+  /** The SendGrid key that will carry the send (default: the platform's). Verification is read on THAT account. */
+  apiKey?: string | null
+}
+
+/** A sender or team id belonging to another brokerage. The tenant comes from the session, so this send is refused. */
+export class ForeignSenderRefused extends Error {
+  constructor(what: "sender" | "team") {
+    super(`sender_refused: that ${what} does not belong to this brokerage, so nothing was sent.`)
+    this.name = "ForeignSenderRefused"
+  }
+}
+
+/** A sender record that could not be READ is not "not configured": the send stops with this reason, never a fallback. */
+export class SenderUnreadable extends Error {
+  constructor(what: string) {
+    super(`sender_unreadable: the ${what} could not be read, so nothing was sent. Try again; if it persists, check Settings → Integrations.`)
+    this.name = "SenderUnreadable"
+  }
 }
 
 /**
@@ -98,52 +135,118 @@ export function bareAddress(address: string): string {
 
 type AnyClient = { from: (t: string) => any }
 
+const hostOf = (v: unknown): string => String(v ?? "").trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/\/.*$/, "").replace(/^.*@/, "").replace(/^www\./, "")
+
 /**
- * The tenant's outbound sender, or null when none is established.
+ * Is this authenticated domain THIS tenant's? SendGrid's domain list is account-wide and records no tenant, so without this
+ * one brokerage could configure a from-address on another's authenticated domain. Yes only when the brokerage's own record
+ * (its email or website, a team website, or a DNS-proven custom domain) names the domain and no other brokerage's does.
+ * BLIND SPOT, stated: a stored per-tenant domain-authentication record would be stronger; none exists.
+ */
+async function domainIsTenants(svc: AnyClient, brokerageId: string, domain: string): Promise<boolean> {
+  if (!/^[a-z0-9.-]+$/.test(domain)) return false
+  const reads = await Promise.all([
+    svc.from("brokerages").select("id, email, website").or(`email.ilike.%@${domain},website.ilike.%${domain}%`),
+    svc.from("teams").select("brokerage_id, website").ilike("website", `%${domain}%`),
+    svc.from("tenant_custom_domains").select("brokerage_id, domain").eq("status", "verified").in("domain", [domain, `www.${domain}`]),
+  ])
+  if (reads.some((r: { error?: unknown }) => r.error)) throw new SenderUnreadable("record of which brokerage owns the sending domain")
+  const owners = new Set<string>()
+  for (const b of (reads[0].data ?? []) as any[]) if (hostOf(b.email) === domain || hostOf(b.website) === domain) owners.add(b.id)
+  for (const t of (reads[1].data ?? []) as any[]) if (hostOf(t.website) === domain) owners.add(t.brokerage_id)
+  for (const d of (reads[2].data ?? []) as any[]) if (hostOf(d.domain) === domain) owners.add(d.brokerage_id)
+  return owners.size === 1 && owners.has(brokerageId)
+}
+
+function platformEnvSenders(): string[] {
+  return [process.env.SENDGRID_FROM_EMAIL, process.env.OUTBOUND_EMAIL_FROM]
+    .map((v) => (v ?? "").trim()).filter((v) => isUsableSender(v)).map((v) => bareAddress(v))
+}
+
+/**
+ * The most specific VERIFIED sender, or null when none is established (null means REFUSE).
  *
- * The cascade, most specific first:
- *   1. the brokerage's OWN active SendGrid credential (config.from_email) —
- *      the surface where a tenant actually configures this, and the only one
- *      that keeps a brokerage's mail on its own verified domain;
- *   2. the platform's SENDGRID_FROM_EMAIL / OUTBOUND_EMAIL_FROM env, for
- *      single-tenant and transactional platform mail;
- *   3. null.
- *
- * Step 3 is the point of the module. Every level is validated, so a placeholder
- * sitting in an env var is treated as absent rather than sent from.
- *
- * NOTE ON THE AGENT MAILBOX: when an agentUserId is available, sendEmail
- * already prefers the agent's connected Gmail/Outlook, which sets its own From
- * and never consults this resolver. That path is untouched — this is the
- * fallback lane, which is exactly the lane that was fabricating.
+ * agent (their SendGrid credential, their own address) → team credential → the caller's address → brokerage credential →
+ * brokerage settings → the platform's SENDGRID_FROM_EMAIL / OUTBOUND_EMAIL_FROM. Every tenant level must pass
+ * isUsableSender, be authenticated on the sending account, and be this tenant's domain. The next level is tried only after
+ * a SUCCESSFUL read shows no verified sender; an unreadable record throws SenderUnreadable (the send stops). The agent
+ * level applies only when the caller passes userId — an explicit ask, never a guess from who triggered the send. The agent's connected Gmail/Outlook path sets its own From and never consults this.
  */
 export async function resolveOutboundSender(
   svc: AnyClient,
   brokerageId: string | null | undefined,
+  opts: ResolveSenderOptions = {},
 ): Promise<OutboundSender | null> {
-  if (brokerageId) {
-    try {
-      const { data } = await svc.from("platform_credentials")
-        .select("config")
-        .eq("brokerage_id", brokerageId)
-        .eq("platform", "sendgrid")
-        .eq("is_active", true)
-        .maybeSingle()
-      const cfg = (data as { config?: Record<string, unknown> | null } | null)?.config ?? null
-      const email = typeof cfg?.from_email === "string" ? cfg.from_email.trim() : ""
-      if (isUsableSender(email)) {
-        const name = typeof cfg?.from_name === "string" && cfg.from_name.trim() ? cfg.from_name.trim() : null
-        return { email: bareAddress(email), name, source: "tenant_credential" }
-      }
-    } catch { /* fall through to the platform env */ }
+  const { listAuthenticatedSenderDomains } = await import("@/lib/kernel/email-deliverability")
+  const env = platformEnvSenders()
+  const asked = opts.preferredFrom && isUsableSender(opts.preferredFrom) ? bareAddress(opts.preferredFrom) : null
+  const askedIsPlatform = !!asked && env.some((e) => e.toLowerCase() === asked.toLowerCase())
+  const domains = () => listAuthenticatedSenderDomains(opts.apiKey ?? process.env.SENDGRID_API_KEY)
+  const domainOf = (email: string) => email.slice(email.lastIndexOf("@") + 1).toLowerCase()
+
+  if (!brokerageId) {
+    if (asked && !askedIsPlatform && (await domains())?.has(domainOf(asked))) return { email: asked, name: null, source: "caller", level: "platform" }
+    return env[0] ? { email: env[0], name: null, source: "platform_env", level: "platform" } : null
   }
 
-  for (const env of [process.env.SENDGRID_FROM_EMAIL, process.env.OUTBOUND_EMAIL_FROM]) {
-    const v = (env ?? "").trim()
-    if (isUsableSender(v)) return { email: bareAddress(v), name: null, source: "platform_env" }
+  const read = async (what: string, q: PromiseLike<{ data: any; error: any }>): Promise<any> => {
+    let res: { data: any; error: any }
+    try { res = await q } catch { throw new SenderUnreadable(what) }
+    if (res.error) throw new SenderUnreadable(what)
+    return res.data
+  }
+  const [person, firm, settings, creds] = await Promise.all([
+    opts.userId ? read("sender's own record", svc.from("users").select("brokerage_id, platform_role, team_id, first_name, last_name, email").eq("id", opts.userId).maybeSingle()) : null,
+    read("brokerage record", svc.from("brokerages").select("name, dba, email").eq("id", brokerageId).maybeSingle()),
+    read("brokerage sender settings", svc.from("global_settings").select("from_email, from_name").eq("brokerage_id", brokerageId).maybeSingle()),
+    read("brokerage sender credential", svc.from("platform_credentials").select("owner_type, owner_id, agent_user_id, config").eq("brokerage_id", brokerageId).eq("platform", "sendgrid").eq("is_active", true)),
+  ])
+  if (person?.brokerage_id && person.brokerage_id !== brokerageId && !person.platform_role) throw new ForeignSenderRefused("sender")
+  const speaker = person && person.brokerage_id === brokerageId ? person : null
+
+  const teamId = opts.teamId ?? speaker?.team_id ?? null
+  const team = teamId ? await read("team record", svc.from("teams").select("brokerage_id, name").eq("id", teamId).maybeSingle()) : null
+  if (team && team.brokerage_id !== brokerageId) throw new ForeignSenderRefused("team")
+
+  const rows = (Array.isArray(creds) ? creds : []) as Array<{ owner_type?: string | null; owner_id?: string | null; agent_user_id?: string | null; config?: Record<string, unknown> | null }>
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null)
+  const agentCred = speaker ? rows.find((r) => r.owner_type === "agent" && (r.agent_user_id === opts.userId || r.owner_id === opts.userId))?.config : null
+  const teamCred = team ? rows.find((r) => r.owner_type === "team" && r.owner_id === teamId)?.config : null
+  const firmCred = rows.find((r) => (!r.owner_type && !r.agent_user_id) || r.owner_type === "brokerage")?.config // an agent's account is never the brokerage's sender
+
+  const speakerName = speaker ? text([speaker.first_name, speaker.last_name].filter(Boolean).join(" ")) : null
+  const firmName = text(firm?.dba) ?? text(firm?.name)
+  const via = (who: string | null) => (speakerName && who ? `${speakerName} via ${who}` : who ?? speakerName)
+  const replyTo = [speaker?.email, firmCred?.from_email, settings?.from_email, firm?.email]
+    .map(text).find((v) => isUsableSender(v)) ?? null
+
+  const candidates: Array<{ email: unknown; level: SenderLevel; source: SenderSource; name: string | null }> = [
+    { email: agentCred?.from_email, level: "agent", source: "tenant_credential", name: text(agentCred?.from_name) ?? speakerName },
+    { email: speaker?.email, level: "agent", source: "agent_mailbox", name: speakerName },
+    { email: teamCred?.from_email, level: "team", source: "tenant_credential", name: via(text(team?.name)) },
+    { email: askedIsPlatform ? null : asked, level: "brokerage", source: "caller", name: via(firmName) },
+    { email: firmCred?.from_email, level: "brokerage", source: "tenant_credential", name: via(text(firmCred?.from_name) ?? firmName) },
+    { email: settings?.from_email, level: "brokerage", source: "tenant_settings", name: via(text(settings?.from_name) ?? firmName) },
+  ]
+  let verified: Set<string> | null | undefined
+  for (const c of candidates) {
+    const raw = text(c.email)
+    if (!raw || !isUsableSender(raw)) continue
+    // No sending key → no account to have verified anything on; a key whose list cannot be read is UNREADABLE.
+    if (verified === undefined) {
+      verified = await domains()
+      if (verified === null && (opts.apiKey ?? process.env.SENDGRID_API_KEY)) throw new SenderUnreadable("sending account's authenticated-domain list")
+    }
+    const email = bareAddress(raw)
+    const domain = domainOf(email)
+    if (!verified?.has(domain)) continue
+    if (!(await domainIsTenants(svc, brokerageId, domain))) continue
+    return { email, name: c.name, source: c.source, level: c.level, replyTo }
   }
 
-  return null
+  // The platform's own address speaks FOR somebody: say who.
+  const onBehalf = [speakerName, firmName].filter(Boolean).join(", ") || null
+  return env[0] ? { email: env[0], name: onBehalf, source: "platform_env", level: "platform", replyTo } : null
 }
 
 /** The machine-readable refusal, so a caller's error is greppable. */

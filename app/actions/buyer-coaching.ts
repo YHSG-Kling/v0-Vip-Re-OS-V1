@@ -101,7 +101,7 @@ export async function getBuyerCoaching(params: {
   // key: a second request is a second request. Whether THIS request hit the cache is decided inside the survivor and is not
   // visible here — the receipt records the request that authorized the spend, not a claim that one occurred.
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-  return ledgerSessionAction({ brokerageId, action: "coaching.buyer_stage_card.load", actor: { type: "user", userId: caller.userId }, subject: { type: "contact", id: params.contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { buyer_stage: stage } }, async (): Promise<BuyerCoachingResult> => {
+  const load = async (): Promise<BuyerCoachingResult> => {
   try {
     const { getBuyerCoaching: coachingSurvivor } = await import("@/lib/intelligence/coaching-engine")
     const c = await coachingSurvivor(stage, persona as Parameters<typeof coachingSurvivor>[1], brokerageId, { actorUserId: caller.userId })
@@ -124,5 +124,9 @@ export async function getBuyerCoaching(params: {
   } catch (e) {
     return { success: false, error: (e as Error)?.message ?? "Coaching could not be loaded" }
   }
-  })
+  }
+  // F7 (wave 160): a card the coaching page's one view receipt already names is not receipted again.
+  const { coveredByCoachingView } = await import("@/lib/intelligence/coaching-view")
+  if (coveredByCoachingView(brokerageId, caller.userId, `contact:${params.contactId}`)) return load()
+  return ledgerSessionAction({ brokerageId, action: "coaching.buyer_stage_card.load", actor: { type: "user", userId: caller.userId }, subject: { type: "contact", id: params.contactId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { buyer_stage: stage } }, load)
 }

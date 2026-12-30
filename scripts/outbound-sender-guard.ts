@@ -98,7 +98,10 @@ console.log("\n═══ 4. sendEmail refuses instead of inventing ═══")
     /if \(!resolvedFrom\)[\s\S]{0,120}NO_SENDER_ERROR/.test(s))
   ok("...and the refusal happens BEFORE the provider is called, so a doomed\n    send never spends the tenant's quota",
     s.indexOf("NO_SENDER_ERROR") < s.indexOf("callConnector({"))
-  ok("the provider body uses the RESOLVED address", s.includes("from: { email: resolvedFrom }"))
+  // WORDING MOVED (wave 160 F7): the From object now carries the resolved sender's NAME beside the same resolved address.
+  const RESOLVED_FROM = /\bfrom: (fromName \? \{ email: resolvedFrom, name: fromName \} : )?\{ email: resolvedFrom \}/
+  ok("the provider body uses the RESOLVED address", RESOLVED_FROM.test(s))
+  ok("[control] a body sending the caller's own from is not accepted", !RESOLVED_FROM.test("from: { email: params.from }"))
 }
 
 console.log("\n═══ 5. Every rewritten caller routes through the one resolver ═══")

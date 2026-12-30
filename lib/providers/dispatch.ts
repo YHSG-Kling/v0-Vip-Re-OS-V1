@@ -838,6 +838,8 @@ export interface DispatchEmailParams extends DispatchActorContext {
    * Always set this explicitly when the caller knows the intent.
    */
   channelPurpose?: ChannelPurpose
+  /** Where a reply goes (default: the resolved sender's person or brokerage). */
+  replyTo?: string
   /**
    * SEND AS THIS AGENT (users.id) — deliver through their own connected
    * Gmail/Outlook mailbox when one exists, so the message arrives FROM the
@@ -1144,6 +1146,11 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
   {
     const raw = await messagingSendEmail({
       from:        params.from,
+      // F7: the tenant and the person this mail speaks for (the signature's own), for the verified-sender cascade. The
+      // platform's own mail carries no tenant identity.
+      // The agent's own sender only when the send ASKS for it (sendAsAgentUserId) — never guessed from who triggered it (F7).
+      ...(publisher === "platform" ? {} : { brokerageId: params.brokerageId, senderUserId: params.sendAsAgentUserId ?? null, senderTeamId: params.teamId }),
+      replyTo: params.replyTo,
       to:          params.to,
       subject:     params.subject,
       html:        assembled.html,

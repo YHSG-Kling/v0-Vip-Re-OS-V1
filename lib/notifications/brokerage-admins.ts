@@ -21,6 +21,8 @@ export interface BrokerageAdminNotification {
   /** The record the alert is about, when the caller knows it better than (entityType, entityId) says — routes it to that
    *  record's office broker in a multi-office tenant (lib/kernel/org-recipients.ts). */
   record?: import("@/lib/kernel/org-recipients").OrgRecipientRecord | null
+  /** Who is asked instead of the broker/admin roles (the lead desk, F7). */
+  roles?: readonly string[]
 }
 
 /**
@@ -38,7 +40,7 @@ async function resolveBrokerageAdminIds(supabase: SupabaseClient, brokerageId: s
   const { resolveOrgRecipients, orgRecipientRecordForEntity } = await import("@/lib/kernel/org-recipients")
   const svc = supabase as never
   const record = n?.record ?? (await orgRecipientRecordForEntity(svc, brokerageId, n?.entityType, n?.entityId))
-  const ids = await resolveOrgRecipients(svc, brokerageId, { roles: BROKERAGE_ADMIN_ROLES, record, limit: 50, soloFallback: false })
+  const ids = await resolveOrgRecipients(svc, brokerageId, { roles: n?.roles ?? BROKERAGE_ADMIN_ROLES, record, limit: 50, soloFallback: false })
   if (ids.length) return ids
   try {
     const { resolveSoloAgentOwner } = await import("@/lib/lead-assignment/solo-agent")
@@ -76,6 +78,14 @@ export async function notifyBrokerageAdmins(
   }))
   const { error } = await supabase.from("notifications").insert(rows)
   return error ? 0 : ids.length
+}
+
+/** A request nobody holds (no agent on the contact, lead or listing) goes to the brokerage's LEAD DESK (CLAUDE.md §5). */
+export async function notifyLeadDesk(supabase: SupabaseClient, brokerageId: string, n: BrokerageAdminNotification): Promise<number> {
+  const { LEAD_DESK_USER_TYPES } = await import("@/lib/auth/lead-visibility")
+  const told = await notifyBrokerageAdmins(supabase, brokerageId, { ...n, roles: [...LEAD_DESK_USER_TYPES] })
+  if (told === 0) console.error(`[lead-desk] nobody at ${brokerageId} could be told: ${n.title}`)
+  return told
 }
 
 /** The notifications.type of a task that could not be written (no agents row to hold it). */
