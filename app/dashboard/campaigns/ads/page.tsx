@@ -183,6 +183,11 @@ export default async function AdsCampaignsPage() {
   // account_name} over the connectable-platform vocabulary. Two consumers, two
   // shapes — deliberately not collapsed.
   const adConnections = await getAdConnections(profile.brokerage_id)
+  // What the Meta connect could NOT set up for lead forms (written by the OAuth callback): said here until a reconnect clears it.
+  const { data: metaCred, error: metaCredError } = await supabase
+    .from("platform_credentials").select("config").eq("brokerage_id", profile.brokerage_id).eq("platform", "facebook")
+  if (metaCredError) console.error(`[ads] lead-form connection state could not be read: ${metaCredError.message}`)
+  const leadFormProblem = ((metaCred ?? []) as Array<{ config?: { metaLeadProblem?: string } | null }>).map((r) => r.config?.metaLeadProblem).find(Boolean) ?? null
   // Wave 159 round QZ (lane SF): the account each campaign RUNS on, through the one lookup the launch precheck reads, so
   // a live campaign on a disconnected account says its status and results are as of the last sync instead of reading
   // "Live" beside "Not connected". A platform this card does not judge (streaming TV, ChatGPT) gets no entry.
@@ -235,7 +240,14 @@ export default async function AdsCampaignsPage() {
     // C17 (wave 148D): say or type the ad you want — "create an ad for my new listing". Rendered by the client UNDER the
     // page title (wave 159 round QZ, lane R4: the title came third, below this prompt and the ad accounts).
     <AdsDashboardClient
-      assistant={<IntentAffordance screen="ads" title="Tell me the ad you want" />}
+      assistant={<>
+        {leadFormProblem && (
+          <p role="alert" className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            Facebook lead forms need a reconnect: {leadFormProblem}
+          </p>
+        )}
+        <IntentAffordance screen="ads" title="Tell me the ad you want" />
+      </>}
       userId={user.id}
       brokerageId={profile.brokerage_id}
       userRole={profile.user_type || "agent"}

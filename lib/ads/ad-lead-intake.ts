@@ -159,8 +159,8 @@ export async function ingestMetaLeadByRef(
   // (`page_<pageId>`, with the Page token encrypted beside it — connectMetaLeadPages). account_id stays as the legacy match.
   const pageId = String(input.pageId ?? "").replace(/[^A-Za-z0-9_-]/g, "")
   const credentialRows = () => svc.from("platform_credentials").select("brokerage_id, access_token, config").eq("platform", "facebook")
-  let found = await credentialRows().not(`config->>page_${pageId}`, "is", null).limit(20)
-  if (!found.error && !found.data?.length) found = await credentialRows().eq("account_id", input.pageId).limit(20)
+  let found = await credentialRows().not(`config->>page_${pageId}`, "is", null)
+  if (!found.error && !found.data?.length) found = await credentialRows().eq("account_id", input.pageId)
   // Wave 150 (150U): a REFUSED credential read is a transient failure (retryable, parked), never "this page is not mapped".
   if (found.error) {
     console.error(`[ad-lead-intake] page credential read refused for page ${input.pageId}: ${found.error.message}`)
@@ -239,6 +239,14 @@ export async function connectMetaLeadPages(userToken: string, brokerageId: strin
   const config: Record<string, string> = {}
   const pages: MetaLeadPage[] = []
   const problems: string[] = []
+  // NEEDS RECONNECT: a permission the person did not grant is named, or lead forms silently never arrive.
+  const granted = await graphGet<{ data?: Array<{ permission: string; status: string }> }>(userToken, ["me", "permissions"], {})
+  if (!granted.ok) problems.push(`the granted permissions could not be checked (${granted.error})`)
+  else {
+    const has = new Set((granted.data?.data ?? []).filter((p) => p.status === "granted").map((p) => p.permission))
+    const missing = ["pages_show_list", "pages_read_engagement", "leads_retrieval", "pages_manage_metadata"].filter((p) => !has.has(p))
+    if (missing.length) problems.push(`needs reconnect: permission not granted (${missing.join(", ")})`)
+  }
   let after: string | undefined
   for (let page = 0; page < 20; page++) {
     const res = await graphGet<{ data?: Array<{ id: string; name?: string; access_token?: string }>; paging?: { cursors?: { after?: string }; next?: string } }>(
@@ -246,7 +254,7 @@ export async function connectMetaLeadPages(userToken: string, brokerageId: strin
     if (!res.ok) { problems.push(`the Pages could not be listed (${res.error})`); break }
     for (const p of res.data?.data ?? []) {
       if (!p.id || !p.access_token) { problems.push(`Page ${p.name ?? p.id ?? "?"} gave no Page token`); continue }
-      const held = await svc.from("platform_credentials").select("brokerage_id").eq("platform", "facebook").not(`config->>page_${String(p.id).replace(/[^A-Za-z0-9_-]/g, "")}`, "is", null).limit(20)
+      const held = await svc.from("platform_credentials").select("brokerage_id").eq("platform", "facebook").not(`config->>page_${String(p.id).replace(/[^A-Za-z0-9_-]/g, "")}`, "is", null)
       if (held.error) { problems.push(`Page ${p.name ?? p.id} was not connected: whether another account holds it could not be checked`); continue }
       if (((held.data ?? []) as Array<{ brokerage_id?: string | null }>).some((r) => !!r.brokerage_id && r.brokerage_id !== brokerageId)) {
         problems.push(`Page ${p.name ?? p.id} was not connected: another account already receives its lead forms`)
