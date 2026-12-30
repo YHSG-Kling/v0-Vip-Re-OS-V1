@@ -167,6 +167,16 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
     }
   }
 
+  // A BUYER COUNTER GOES TO EVERY BUYER (wave 160, pilot A). The buyers it is sent to are recorded after the send.
+  const buyerNames = signers.filter((s) => s.role === "buyer" || s.role === "co_buyer").map((s) => s.name)
+  {
+    const { partySigners, missingSigners } = await import("@/lib/compliance/signature-completeness")
+    const party = await partySigners(supabase, { brokerageId: offer.brokerage_id as string, offerId, side: "buyer" })
+    if (!party.ok) return { success: false, error: `Who has to sign for the buyer could not be read (${party.reason}), so nothing was sent.` }
+    const missing = party.isCounter ? missingSigners(party.required, buyerNames) : []
+    if (missing.length) return { success: false, error: `This counter is still missing the buyer signer ${missing.join(", ")}. Add them before sending; nothing was sent.` }
+  }
+
   // WHO THE REPLY WILL COME FROM. Pure, so the three cases — in-house listing
   // (nothing to watch), outside listing with a counterparty (armed), outside
   // listing without one (REFUSED, and it says what is missing) — are provable
@@ -336,6 +346,12 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
     recordId:          offerId,
   })
 
+  if (dispatch.ok && buyerNames.length) {
+    // who this offer went to: the buyer parties a later counter and the deal are checked against
+    const { data: kept, error: keptError } = await supabase.from("offers").select("metadata").eq("id", offerId).eq("brokerage_id", offer.brokerage_id as string).maybeSingle()
+    const { error: partiesError } = keptError ? { error: keptError } : await supabase.from("offers").update({ metadata: { ...((kept as { metadata?: Record<string, unknown> } | null)?.metadata ?? {}), buyer_parties: buyerNames } }).eq("id", offerId).eq("brokerage_id", offer.brokerage_id as string)
+    if (partiesError) console.error(`[submit-for-signature] offer ${offerId}: the buyers it was sent to were not recorded: ${partiesError.message}`)
+  }
   if (!dispatch.ok) {
     const providerLabel = dispatch.providerName ?? "the e-sign provider"
     // Human-visible record of the fault (sentinel-ledgered, never swallowed).
