@@ -1,0 +1,118 @@
+WAVE 160 F6 — tree: /tmp/claude-0/s/693151051605/scratchpad/f6rb/base (BASE)
+
+[a] a home's value is a stored estimate or nothing
+  ✗ no stored estimate → no email and no value on any touchpoint (was purchase price × 1.04^years) — {"sent":1,"t":[{"id":"lifetime_customer_touchpoints-1","created_at":"2026-12-30T12:45:53.008Z","brokerage_id":"brokerage-a","agent_id":null,"contact_id":"c1","touchpoint_type":"annual_home_value_report","channel":"email","status":"sent","scheduled_date":"2026-12-30","sent_date":"2026-12-30","related
+  ✗ a four-year-old flat-rate figure is never emailed — [{"brokerageId":"brokerage-a","userId":"brokerage-a","contactId":"c1","from":"noreply@harbourco.com","to":"dana@example.test","subject":"Your 12 Harbor Lane home — 2 years later","html":"<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=d
+  ✗ a fresh flat-rate figure is never emailed — [{"brokerageId":"brokerage-a","userId":"brokerage-a","contactId":"c1","from":"noreply@harbourco.com","to":"dana@example.test","subject":"Your 12 Harbor Lane home — 2 years later","html":"<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=d
+  ✗ a comparable-sales figure 45 days old is never emailed — [{"brokerageId":"brokerage-a","userId":"brokerage-a","contactId":"c1","from":"noreply@harbourco.com","to":"dana@example.test","subject":"Your 12 Harbor Lane home — 2 years later","html":"<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=d
+  ✗ an estimate for another address is never emailed — [{"brokerageId":"brokerage-a","userId":"brokerage-a","contactId":"c1","from":"noreply@harbourco.com","to":"dana@example.test","subject":"Your 12 Harbor Lane home — 2 years later","html":"<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=d
+  ✗ a fresh valuation through the chain is asked for and is the figure sent — {"t":[{"id":"lifetime_customer_touchpoints-1","created_at":"2026-12-30T12:45:53.023Z","brokerage_id":"brokerage-a","agent_id":null,"contact_id":"c1","touchpoint_type":"annual_home_value_report","channel":"email","status":"sent","scheduled_date":"2026-12-30","sent_date":"2026-12-30","related_transact
+  ✗ the email calls it an automated model's estimate with its date, never "worth approximately" — Your 12 Harbor Lane home — 2 years later <!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Your 12 Harbor Lane
+  ✓ [control] with a stored estimate the report carries exactly that figure
+
+[b] a visitor's words are not forwarded to the seller
+  ✗ the seller's feedback read carries no free text — [{"id":"f1","showing_id":"s1","specific_concerns":"too close to the church","additional_notes":"buyer is divorcing","buyer_favorite_features":"kitchen","ai_summary":"private","sentiment_score":0.8,"price_opinion":"priced_right","created_at":"2026-12-01","showing":{"scheduled_at":"2026-12-01T10:00:00
+  ✓ [control] ratings and fixed verdicts still travel
+  ✗ the weekly seller pulse is handed no snippet
+
+[c] a contingency deadline is never assumed
+  ✗ no deadline row is invented — [{"id":"transaction_deadlines-1","created_at":"2026-12-30T12:45:53.102Z","transaction_id":"tx1","brokerage_id":"brokerage-a","deadline_type":"contingency_home_sale","deadline_date":"2027-01-15","status":"pending","notes":"Auto-tracked from the accepted offer's home sale contingency (default period —
+  ✗ one task names the deadlines NOT SET, once across two runs
+  ✗ a refused offer read is `unread`, never "nothing to set" — {"planned":0,"inserted":0}
+
+[d] listing appointments: one agent, their own calendar, no double booking
+  ✓ [control] a readable calendar offers the request's agent's times
+  ✗ …and nothing returned names an email, a phone or a user id
+  ✗ a brokerage id with no request of its own lists nobody — {"success":true,"agents":[{"id":"a1","userId":"u1","firstName":"Sam","lastName":"Ortiz","phone":"+15555550100","email":"sam@example.test","profileImageUrl":null,"slots":[{"startAt":"2027-01-07T09:00:00.000Z","endAt":"2027-01-07T10:00:00.000Z","label":"Thu, Jan 7, 9:00 AM"},{"startAt":"2027-01-07T10:
+  ✗ calendar not connected: no times, no booking, the homeowner is told who will reach out — {"list":{"success":true,"agents":[{"id":"a1","userId":"u1","firstName":"Sam","lastName":"Ortiz","phone":"+15555550100","email":"sam@example.test","profileImageUrl":null,"slots":[{"startAt":"2027-01-07T09:00:00.000Z","endAt":"2027-01-07T10:00:00.000Z","label":"Thu, Jan 7, 9:00 AM"},{"startAt":"2027-0
+  ✗ calendar not connected: the agent is told once that day, not per click — [{"id":"notifications-3","created_at":"2026-12-30T12:45:53.394Z","user_id":"u1","brokerage_id":"brokerage-a","type":"appointment_scheduled","title":"Listing Appointment Booked","body":"POSTED NAME booked a listing appointment for POSTED WORDS on Thu, Jan 7, 9:00 AM.","entity_type":"contact","entity_
+  ✗ calendar a failed read: no times, no booking, the homeowner is told who will reach out — {"list":{"success":true,"agents":[{"id":"a1","userId":"u1","firstName":"Sam","lastName":"Ortiz","phone":"+15555550100","email":"sam@example.test","profileImageUrl":null,"slots":[{"startAt":"2027-01-07T09:00:00.000Z","endAt":"2027-01-07T10:00:00.000Z","label":"Thu, Jan 7, 9:00 AM"},{"startAt":"2027-0
+  ✗ calendar a failed read: the agent is told once that day, not per click — [{"id":"notifications-3","created_at":"2026-12-30T12:45:53.721Z","user_id":"u1","brokerage_id":"brokerage-a","type":"appointment_scheduled","title":"Listing Appointment Booked","body":"POSTED NAME booked a listing appointment for POSTED WORDS on Thu, Jan 7, 9:00 AM.","entity_type":"contact","entity_
+  ✗ calendar a thrown read: no times, no booking, the homeowner is told who will reach out — {"list":{"success":true,"agents":[{"id":"a1","userId":"u1","firstName":"Sam","lastName":"Ortiz","phone":"+15555550100","email":"sam@example.test","profileImageUrl":null,"slots":[{"startAt":"2027-01-07T09:00:00.000Z","endAt":"2027-01-07T10:00:00.000Z","label":"Thu, Jan 7, 9:00 AM"},{"startAt":"2027-0
+  ✗ calendar a thrown read: the agent is told once that day, not per click — [{"id":"notifications-3","created_at":"2026-12-30T12:45:53.742Z","user_id":"u1","brokerage_id":"brokerage-a","type":"appointment_scheduled","title":"Listing Appointment Booked","body":"POSTED NAME booked a listing appointment for POSTED WORDS on Thu, Jan 7, 9:00 AM.","entity_type":"contact","entity_
+  ✓ [control] an offered time books once
+  ✓ the same hour and a half-hour across it are both refused
+  ✗ the record's name and address are stamped, not the posted words — {"contact_id":"c1","agent_id":"a1","property_address":"POSTED WORDS","contact_name":"POSTED NAME","source":"home_value_page","lead_time_policy":{"policy":"listing_appointment_min_full_days","min_full_days":7,"mode":"standard","full_programme_available":true,"full_days_between":7,"zone":"America/Chic
+  ✗ an external busy hour is neither offered nor bookable — {"success":true,"calendarEventId":"calendar_events-1","sellerIntakeToken":"QnC_mbbwmmFwike33Q3fDT3aFpxjFBsV"}
+  ✗ another active agent of the brokerage cannot be booked: only the request's assigned agent — {"success":true,"calendarEventId":"calendar_events-1","sellerIntakeToken":"TAo5qHajfIkU4j62WcJqpWLKIzzaOTN_"}
+  ✗ the calendar notice names the homeowner who is waiting — []
+[NotificationEngine] Resolved 2 recipients
+[NotificationEngine] Created notification for user u1
+[NotificationEngine] Resolved 0 recipients
+[NotificationEngine] Resolved 2 recipients
+[NotificationEngine] Created notification for user u1
+[NotificationEngine] Resolved 2 recipients
+[NotificationEngine] Created notification for user u1
+  ✗ no provider answer: the request stands, no estimate row, no number anywhere (was 2000 sq ft x $200) — {"r":{"success":true,"requestId":"valuation_requests-24"},"e":[{"id":"home_value_estimates-26","created_at":"2026-12-30T12:45:57.340Z","valuation_request_id":"valuation_requests-24","contact_id":"contacts-2","brokerage_id":"brokerage-a","property_address":"12 Harbor Lane","estimated_value_low":36000
+  ✗ …the homeowner reads "Sam will prepare your value" and the reason is recorded — {"seen":{"success":true,"requestId":"valuation_requests-24","contactName":"Dana Reyes","estimate":{"id":"home_value_estimates-26","propertyAddress":"12 Harbor Lane","estimatedValueLow":360000,"estimatedValueMid":400000,"estimatedValueHigh":440000,"estimatedEquity":null,"confidenceScore":35,"methodol
+[NotificationEngine] Resolved 2 recipients
+[NotificationEngine] Created notification for user u1
+[NotificationEngine] Resolved 0 recipients
+[NotificationEngine] Resolved 2 recipients
+[NotificationEngine] Created notification for user u1
+[NotificationEngine] Resolved 2 recipients
+[NotificationEngine] Created notification for user u1
+  ✗ [control] a provider answer is stored under the provider's own name and shown — {"e":[{"id":"home_value_estimates-26","created_at":"2026-12-30T12:45:57.482Z","valuation_request_id":"valuation_requests-24","contact_id":"contacts-2","brokerage_id":"brokerage-a","property_address":"12 Harbor Lane","estimated_value_low":360000,"estimated_value_mid":400000,"estimated_value_high":440
+  ✗ an inactive agent: the lead desk is told once and the homeowner hears that — {"told":{"success":false,"error":"No agents available"},"n":[]}
+
+[e] texting registration
+  ✗ eleven lines: all eleven join the sender pool (was ten) — {"n":10}
+  ✗ 501 lines are read a page at a time and all join — 10
+  ✗ a line outside the pool is "registered", not "approved"; [control] the pooled one is approved
+  ✗ an unpooled number is not test-ready and not "under carrier review" — {"ready":{"ready":true,"lanes":[{"lane":"10dlc","registered":true,"statusLine":"Registered — carrier-verified texting is active."}],"reason":null,"outstanding":[]},"view":{"phase":"approved","testUnlocked":true,"needs":[],"statusLines":["Registered — carrier-verified texting is active."]}}
+  ✗ a line with no Twilio record is told the true next step
+  ✗ mock on a fresh tenant: zero provider writes; [control] the real run writes — {"mocked":19,"real":19}
+  ✗ mock on a failed campaign: zero provider writes; [control] the real run writes — {"mocked":1,"real":1}
+  ✗ mock on an unpooled line: zero provider writes; [control] the real run writes — {"mocked":1,"real":1}
+  ✗ voice integrity mock: zero provider writes; [control] the real run writes — {"vm":11,"real":18}
+  ✓ the hourly run never deletes or re-files a failed campaign
+  ✗ a person's resume removes it and files one campaign, also after a second press — []
+  ✗ a refused delete is named and nothing is re-filed
+  ✗ two resumes at once file one campaign and the other is refused — {"both":[null,null],"s":{"customer_profile_sid":"BU1","trust_product_sid":"BU2","brand_sid":"BN1","brand_status":"APPROVED","messaging_service_sid":"MG1","number_attached":true,"campaign_sid":"QE1","campaign_status":"FAILED","attached_number_sids":["PN0000"],"updated_at":"2026-12-30T12:45:57.567Z"}}
+  ✗ a resume while another run holds the claim says so and writes nothing — Campaign FAILED
+[a2p] state NOT saved for brokerage brokerage-a: disk full
+  ✗ a refused claim write is named and nothing is filed
+  ✗ two toll-free runs file one verification — [{"method":"POST","path":"/v1/Tollfree/Verifications"},{"method":"POST","path":"/v1/Tollfree/Verifications"}]
+  ✗ the fee-bearing resume is on the action ledger and its audit insert reads its error
+  ✓ a toll-free poll: the filing run keeps its claim and succeeds
+  ✓ a toll-free poll during the brand POST: still one brand POST and one messaging-service POST across two runs
+  ✓ a mock run: the filing run keeps its claim and succeeds
+  ✗ a mock run during the brand POST: still one brand POST and one messaging-service POST across two runs — {"posts":["/v1/a2p/BrandRegistrations","/v1/a2p/BrandRegistrations","/v1/Services","/v1/Services/MG1/PhoneNumbers","/v1/Services/MG1/PhoneNumbers","/v1/Services/MG1/Compliance/Usa2p","/v1/Services","/v1/Services/MG1/PhoneNumbers","/v1/Services/MG1/PhoneNumbers","/v1/Services/MG1/Compliance/Usa2p"]}
+  ✓ the loop's phase note: the filing run keeps its claim and succeeds
+  ✓ the loop's phase note during the brand POST: still one brand POST and one messaging-service POST across two runs
+  ✗ a save lost after the brand POST is never ok: it is escalated with the id and the run stops — {}
+  ✓ …and the brand is not filed again
+  ✗ the held-text message is plain words, never "registration is registered" — {"ok":false,"reason":"not_registered","registration":"registered","message":"Texting from this line is held: its business texting registration is registered. No text was sent — calls are not affected."}
+
+[f] private listing terms are never voiced
+  ✗ refused: "We suggest a list price of $525,000."
+  ✗ refused: "Your home is worth $512,000 today."
+  ✗ refused: "Our commission is 2.75% on this listing."
+  ✗ refused: "You will net about $80,000."
+  ✗ refused: "Because of the divorce we should move fast."
+  ✗ [control] relationship and market narration passes
+  ✗ the narration door drops the script when a term is found
+
+[g] an inferred life event says it is unconfirmed
+  ✗ the signal label says unconfirmed and names its source — [{"contactId":"c1","source":"predictive_seller","reason":"Predictive seller signal: Retirement signal (confidence 60%).","boosts":{"overall":7,"motivation":12,"intent":8},"setReadinessAtLeast":"warming","evidenceId":"life:retirement:undated","evidence":{"signalKey":"life:retirement","confidence":0.6
+  ✗ the contact panel heads them "Possible life changes (unconfirmed)"
+
+[h] only an IDX activity that says saved is recorded as a save
+  ✗ the sync derives the kind from the activity's own type and skips an unknown one
+  ✗ [control] the finder sees the hard-coded save
+
+[i] a booking nobody confirms: remind, escalate, release, tell
+  ✗ the unconfirmed-booking loop exists — no export
+
+[j] a live home-value page whose calendar breaks
+  ✗ the calendar loop exists — Cannot find module '/tmp/claude-0/s/693151051605/scratchpad/f6rb/base/lib/home-value/calendar-gate.ts' imported from /tmp/claude-0/s/693151051605/scratchpad/lanes/f6/scripts/wave160-f6-guard.ts
+
+[k] no home-value page without a readable calendar
+  ✗ the gate and the magnet kernel load — Cannot find module '/tmp/claude-0/s/693151051605/scratchpad/f6rb/base/lib/home-value/calendar-gate.ts' imported from /tmp/claude-0/s/693151051605/scratchpad/lanes/f6/scripts/wave160-f6-guard.ts
+
+12 passed, 61 failed
