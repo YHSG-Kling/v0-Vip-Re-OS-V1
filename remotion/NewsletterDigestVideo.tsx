@@ -21,6 +21,7 @@
  * Composition is pure-data; the render endpoint resolves brand + facts
  * and passes inputProps.
  */
+import { useTenantFonts } from "./components/tenant-font"
 import React from "react"
 import { Audio } from "@remotion/media"
 import { AbsoluteFill, interpolate, Sequence, useCurrentFrame, useVideoConfig } from "remotion"
@@ -31,7 +32,7 @@ import { computeAssemblyTimeline, evenShotSlots, slideFadeRange } from "../lib/v
 import { compositionBookends } from "../lib/video/duration-model"
 import { cinemaFrame } from "../lib/video/cinema-finish"
 import { AdPlacementChrome } from "./components/AdPlacementChrome"
-import type { CaptionCue } from "../lib/video/caption-plan"
+import { cutOr, stressedWordFrame, type CaptionCue } from "../lib/video/caption-plan"
 
 export interface NewsletterDigestVideoProps {
   subject:        string
@@ -51,6 +52,7 @@ export interface NewsletterDigestVideoProps {
      *  wave-48 assembly audit; scripts/video-assembly-simulator.ts §branding
      *  asserts every MARKETING/CHART_REEL composition declares + renders it). */
     showEhoMark?:  boolean
+    fontFamily?:   string | null
     agentName?:     string
     agentPhone?:    string
     agentPhotoUrl?: string
@@ -147,13 +149,13 @@ const WeekScale: React.FC<{ days: number; accent: string; size: number }> = ({ d
   )
 }
 
-const Figure: React.FC<{ label: string; value: string; source: string; children?: React.ReactNode }> = ({ label, value, source, children }) => {
+const Figure: React.FC<{ label: string; value: string; valueHidden?: boolean; source: string; children?: React.ReactNode }> = ({ label, value, valueHidden, source, children }) => {
   const { width, height } = useVideoConfig()
   const { safe, type } = cinemaFrame(width, height)
   return (
     <AbsoluteFill style={{ justifyContent: "center", alignItems: "flex-start", paddingLeft: safe.left + 24, paddingRight: safe.right + 24, paddingBottom: height > width ? Math.round(height * 0.14) : 0, color: "#fff" }}>
       <div style={{ fontSize: type.body, fontWeight: 700, letterSpacing: 5, textTransform: "uppercase" }}>{label}</div>
-      <div style={{ fontSize: type.display * 2.2, fontWeight: 800, lineHeight: 1.05, fontVariantNumeric: "tabular-nums" }}>{value}</div>
+      <div style={{ fontFamily: "var(--display)", fontSize: type.display * 2.2, fontWeight: 800, lineHeight: 1.05, fontVariantNumeric: "tabular-nums", visibility: valueHidden ? "hidden" : "visible" }}>{value}</div>
       <div style={{ width: Math.min(width - safe.left - safe.right - 48, 1100) }}>{children}</div>
       <div style={{ fontSize: Math.max(type.caption, Math.ceil(height * 0.017)), opacity: 0.8, marginTop: type.body }}>{source}</div>
     </AbsoluteFill>
@@ -161,30 +163,42 @@ const Figure: React.FC<{ label: string; value: string; source: string; children?
 }
 
 /** The figure beats share the market window evenly; each states one measure and draws it. */
-const FigureBeats: React.FC<NewsletterDigestVideoProps & { windowFrames: number }> = ({ figures, brand, windowFrames }) => {
+const FigureBeats: React.FC<NewsletterDigestVideoProps & { windowFrames: number }> = ({ figures, brand, windowFrames, captionsCues }) => {
   const f = figures!
   const { width, height } = useVideoConfig()
   const { type } = cinemaFrame(width, height)
   const beats = [
     f.medianPrice ? "price" : null, f.daysOnMarket ? "days" : null, f.activeListings ? "active" : null,
   ].filter(Boolean) as string[]
-  const slots = evenShotSlots(windowFrames, Math.max(1, beats.length))
+  // Each measure arrives on its stressed word (price, days, homes listed); untimed narration shares the window evenly.
+  const spoken: Record<string, number | null> = {
+    price: stressedWordFrame(captionsCues, /^price$/i),
+    days: stressedWordFrame(captionsCues, /^days$/i, { numberLed: true }),
+    active: stressedWordFrame(captionsCues, /^(homes|listings)$/i, { numberLed: true }),
+  }
+  const starts = beats.map((b, i) => (i === 0 ? 0 : (spoken[b] ?? -1) - INTRO))
+  const timed = starts.every((f, i) => i === 0 || (f >= starts[i - 1] + 30 && f <= windowFrames - 30))
+  const slots = timed
+    ? starts.map((from, i) => ({ from, durationInFrames: (starts[i + 1] ?? windowFrames) - from }))
+    : evenShotSlots(windowFrames, Math.max(1, beats.length))
+  const revealAt = beats[0] === "price" && spoken.price !== null ? Math.max(0, spoken.price - INTRO) : 0
   return (
     <>
       {beats.map((b, i) => (
         <Sequence key={b} from={slots[i].from} durationInFrames={slots[i].durationInFrames}>
-          <FigureBeat kind={b} figures={f} accent={brand.accentColor} size={type.body} />
+          <FigureBeat kind={b} figures={f} accent={brand.accentColor} size={type.body} revealAt={i === 0 ? revealAt : 0} />
         </Sequence>
       ))}
     </>
   )
 }
 
-const FigureBeat: React.FC<{ kind: string; figures: NonNullable<NewsletterDigestVideoProps["figures"]>; accent: string; size: number }> = ({ kind, figures: f, accent, size }) => {
-  const frame = useCurrentFrame()
+const FigureBeat: React.FC<{ kind: string; figures: NonNullable<NewsletterDigestVideoProps["figures"]>; accent: string; size: number; revealAt: number }> = ({ kind, figures: f, accent, size, revealAt }) => {
+  const now = useCurrentFrame()
+  const frame = Math.max(0, now - revealAt)
   if (kind === "price") {
     return (
-      <Figure label={`${f.area} median price`} value={shortValue(countUp(frame, f.medianPrice!))} source={f.sourceLine}>
+      <Figure label={`${f.area} median price`} value={shortValue(f.medianPrice!)} valueHidden={now < revealAt} source={f.sourceLine}>
         {f.priceLow && f.priceHigh ? <MedianRule low={f.priceLow} high={f.priceHigh} median={f.medianPrice!} accent={accent} size={size} /> : null}
       </Figure>
     )
@@ -218,12 +232,16 @@ const AgentCard: React.FC<{ brand: NewsletterDigestVideoProps["brand"]; hiddenFr
 
 export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (props) => {
   const { durationInFrames } = useVideoConfig()
+  const fonts = useTenantFonts(props.brand.fontFamily)
   const timeline = computeAssemblyTimeline({ durationInFrames, introFrames: INTRO, outroFrames: OUTRO })
   const BODY     = timeline.body.durationInFrames
-  const MARKET   = Math.round(BODY * 8 / 15)
+  // The sections open on the narration's own call to read; without word timings the body splits 8:7.
+  const readAt = stressedWordFrame(props.captionsCues, /^(open|read)$/i, { after: INTRO + 90 })
+  const readSplit = readAt !== null && readAt < INTRO + BODY - 30 ? readAt - INTRO : null
+  const MARKET   = cutOr(Math.round(BODY * 8 / 15), readSplit)
   const SECTIONS = BODY - MARKET
   return (
-    <AbsoluteFill style={{ backgroundColor: props.brand.primaryColor, fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif" }}>
+    <AbsoluteFill style={{ backgroundColor: props.brand.primaryColor, fontFamily: fonts.body, "--display": fonts.display } as React.CSSProperties}>
       <MapLines color={props.brand.accentColor} />
       {props.voiceoverUrl && <Audio src={props.voiceoverUrl} />}
 
@@ -262,6 +280,7 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
         hiddenFromFrame={INTRO + BODY}
         cut
         scale={0.72}
+        fontFamily={fonts.body}
       />
     </AbsoluteFill>
   )
@@ -274,9 +293,9 @@ const IntroFrame: React.FC<NewsletterDigestVideoProps> = ({ subject, brand, figu
   return (
     <AbsoluteFill style={{ paddingLeft: safe.left + 24, paddingRight: safe.right + 24, justifyContent: "center", color: "#fff" }}>
       {brand.logoUrl && <SafeImg src={brand.logoUrl} style={{ width: 200, height: "auto", marginBottom: 32 }} />}
-      {figures?.medianPrice ? <div style={{ fontSize: type.display * 2.2, fontWeight: 800, lineHeight: 1 }}>{shortValue(figures.medianPrice)}</div> : null}
+      {figures?.medianPrice ? <div style={{ fontFamily: "var(--display)", fontSize: type.display * 2.2, fontWeight: 800, lineHeight: 1 }}>{shortValue(figures.medianPrice)}</div> : null}
       <div style={{ width: type.display * 1.2, height: 8, backgroundColor: brand.accentColor, margin: "24px 0" }} />
-      <h1 style={{ fontSize: type.display, margin: 0, fontWeight: 800, lineHeight: 1.08, textWrap: "balance" }}>{headline(subject)}</h1>
+      <h1 style={{ fontFamily: "var(--display)", fontSize: type.display, margin: 0, fontWeight: 800, lineHeight: 1.08, textWrap: "balance" }}>{headline(subject)}</h1>
       <p style={{ fontSize: type.body, fontWeight: 600, marginTop: 16 }}>{brand.brokerageName}</p>
     </AbsoluteFill>
   )
