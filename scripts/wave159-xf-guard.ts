@@ -240,7 +240,7 @@ async function main() {
   const agentTables = () => ({
     agents: [{ id: "a1", public_slug: "jordan-reyes", user_id: "u1", brokerage_id: "b1", license_number: "SL3401", license_state: "FL", photo_url: null, bio: null, specializations: null, years_experience: 9, phone_mobile: "(850) 555-0188", phone_office: null, total_sales_lifetime: null, listings_active: 2 }],
     users: [{ id: "u1", first_name: "Jordan", last_name: "Reyes", email: "jordan@larkhaven.example", phone: null }],
-    brokerages: [{ id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", logo_url: null, primary_color: "#1d4ed8", slug: "larkhaven", widget_enabled: true, status: "active", deleted_at: null }],
+    brokerages: [{ id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1d4ed8", slug: "larkhaven", widget_enabled: true, status: "active", deleted_at: null }],
     listings: [
       { id: uuid(6), agent_id: "a1", address: "214 Heron Bay Drive", city: "Port Wren", state: "FL", list_price: 425000, bedrooms: 3, bathrooms: 2, sqft: 1850, status: "active", deleted_at: null, primary_photo_url: null },
       { id: uuid(7), agent_id: "a1", address: "9 Osprey Lane", city: "Port Wren", state: "FL", list_price: 389000, bedrooms: 2, bathrooms: 2, sqft: 1320, status: "active", deleted_at: null, primary_photo_url: null },
@@ -252,6 +252,11 @@ async function main() {
   const agEl = fn(P, "default") ? await quiet(() => P.default({ params: Promise.resolve({ agentSlug: "jordan-reyes" }) })) : null
   const ag = (agEl && !threw(agEl) ? render(agEl) : `NOT RENDERED ${P?.__err ?? threw(agEl) ?? ""}`)
   const agText = visible(ag)
+  G.__XF.db = fakeDb({ ...agentTables(), brokerages: agentTables().brokerages.map((b) => ({ ...b, logo_url: null })) })
+  const bareEl = fn(P, "default") ? await quiet(() => P.default({ params: Promise.resolve({ agentSlug: "jordan-reyes" }) })) : null
+  const bareAg = visible(bareEl && !threw(bareEl) ? render(bareEl) : "")
+  G.__XF.db = fakeDb(agentTables())
+  check("OI-W160-13 control — the same agent page with no logo on file is held", /This page is on hold/.test(bareAg) && !bareAg.includes("9 Osprey Lane"))
   check("XF1 POSITIVE CONTROL: the real /p page renders the agent, both listings and the form (no bio, stats or reviews stored — the fixture's agent)",
     agText.includes("Jordan Reyes") && agText.includes("9 Osprey Lane") && ag.includes('id="contact"') && agText.includes("Get in touch with Jordan"), agText.slice(0, 200))
   const contactAt = ag.indexOf('id="contact"')
@@ -326,7 +331,7 @@ async function main() {
   const listingPage = async (similar: Row[]) => {
     G.__XF.similar = similar
     G.__XF.db = fakeDb({ listings: [{ ...base }], listing_media: [], agents: [{ id: "a1", brokerage_id: "b1", user_id: "u1", profile_image_url: null }],
-      users: [{ id: "u1", first_name: "Darius", last_name: "Kemp", email: "darius@larkhaven.example", phone: null }], brokerages: [{ id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", logo_url: null, primary_color: "#1f4e5f" }] })
+      users: [{ id: "u1", first_name: "Darius", last_name: "Kemp", email: "darius@larkhaven.example", phone: null }], brokerages: [{ id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1f4e5f" }] })
     const el = fn(LP, "default") ? await quiet(() => LP.default({ params: Promise.resolve({ listingId: LID }), searchParams: Promise.resolve({}) })) : null
     return (el && !threw(el) ? render(el) : `NOT RENDERED ${LP?.__err ?? threw(el) ?? ""}`).replace(/<script\b[\s\S]*?<\/script>/g, "")
   }

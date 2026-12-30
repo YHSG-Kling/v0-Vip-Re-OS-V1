@@ -354,13 +354,15 @@ async function main() {
   const formPage = async (office: Row) => {
     G.__SE.db = fakeDb({
       lead_capture_forms: [{ id: "f1", slug: "tell-us", name: "Tell us about your move", fields: [{ key: "first_name", label: "First name", type: "text", required: true }], tcpa_disclosure_text: null, thank_you_message: null, redirect_url: null, brokerage_id: "b1", agent_id: null, is_active: true }],
-      brokerages: [{ id: "b1", ...office }],
+      brokerages: [{ id: "b1", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, ...office }],
     })
     const el = fn(FORM, "default") ? await quiet(() => FORM.default({ params: Promise.resolve({ slug: "tell-us" }) })) : null
     const html = el && !threw(el) ? render(el) : `NOT RENDERED ${FORM?.__err ?? threw(el) ?? ""}`
     return { html, text: visible(html) }
   }
   const lf = await formPage({ name: "Larkhaven Realty", phone: "(850) 555-0142", email: "hello@larkhaven.example" })
+  const lfBare = await formPage({ name: "Larkhaven Realty", logo_url: null })
+  check("OI-W160-13 control — the same form with no logo on file is held", /This page is on hold/.test(lfBare.text) && !lfBare.text.includes("Tell us about your move"))
   check("SE5 POSITIVE CONTROL: the real form page renders the form's name and its consent block", lf.text.includes("Tell us about your move") && /data-consent-component=/.test(lf.html), lf.text.slice(0, 200))
   check("SE5 NEGATIVE (red at base: a bare form) — it names who replies and how", /data-form-reply-line/.test(lf.html) && lf.text.includes("Larkhaven Realty will reply to you by email or phone."), lf.text.slice(0, 300))
   check("SE5 NEGATIVE (red at base) — and offers the brokerage's own phone and email for a visitor who would rather talk now",

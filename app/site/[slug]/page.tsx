@@ -18,6 +18,7 @@
  * Server-rendered with Organization/RealEstateAgent JSON-LD; indexed by the
  * sitemap + llms.txt so search AND AI search can read the whole storefront.
  */
+import { LogoHeld } from "@/components/branding/logo-held"
 import { ASSET_PROMISING_MAGNET_TYPES } from "@/lib/lead-magnets/deliverable-asset"
 import { notFound, permanentRedirect } from "next/navigation"
 import Link from "next/link"
@@ -198,7 +199,7 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
   const noLogo = await publicPageLogoHold(b.id, "landing_page")
   if (noLogo) {
     console.warn(`[site] ${slug}: ${noLogo}`)
-    return <main className="mx-auto max-w-md px-6 py-24 text-center"><h1 className="text-lg font-semibold">This page is on hold</h1><p className="mt-2 text-sm">If this is your page: add your logo under Settings, Branding.</p></main>
+    return <LogoHeld />
   }
   const mark = tenantMarkFrom({ displayName: b.name, visual: { logoUrl, primaryColor: primary } })
   const chatOn = b.widget_enabled !== false

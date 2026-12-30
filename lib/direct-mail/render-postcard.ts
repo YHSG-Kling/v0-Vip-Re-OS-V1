@@ -105,6 +105,7 @@ export async function renderPostcardBothSides4x6(args: {
     teamId:      args.copyCtx.teamId ?? null,
     agentUserId: args.copyCtx.agentUserId ?? null,
   })
+  if (!brand.visual.logoUrl) return { ok: false, error: "Not mailed — add your logo under Settings, Branding; all marketing carries it." }
   const copyResult = await draftPostcardCopy(args.copyCtx)
   if (!copyResult.ok) {
     return { ok: false, error: "compliance_gate_failed", violations: copyResult.violations, complianceEventId: copyResult.complianceEventId }
@@ -227,6 +228,7 @@ export async function renderPostcardBothSides6x9(args: {
     teamId:      args.copyCtx.teamId ?? null,
     agentUserId: args.copyCtx.agentUserId ?? null,
   })
+  if (!brand.visual.logoUrl) return { ok: false, error: "Not mailed — add your logo under Settings, Branding; all marketing carries it." }
   const copyResult = await draftPostcardCopy(args.copyCtx)
   if (!copyResult.ok) {
     return { ok: false, error: "compliance_gate_failed", violations: copyResult.violations, complianceEventId: copyResult.complianceEventId }

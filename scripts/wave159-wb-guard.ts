@@ -209,7 +209,7 @@ async function main() {
   }
   const BRAND = "#1f4e5f"
   const BROKERAGE = "Larkhaven Realty Group"
-  const brokerage = (more: Row = {}) => ({ id: "b1", name: BROKERAGE, phone: "(555) 010-2200", logo_url: null, primary_color: BRAND, slug: "larkhaven", widget_enabled: true, status: "active", deleted_at: null, ...more })
+  const brokerage = (more: Row = {}) => ({ id: "b1", name: BROKERAGE, phone: "(555) 010-2200", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: BRAND, slug: "larkhaven", widget_enabled: true, status: "active", deleted_at: null, ...more })
   const locations = [
     { id: "loc-harbor", brokerage_id: "b1", name: "Harbor Office", city: "Port Wren", state: "FL", status: "active" },
     { id: "loc-closed", brokerage_id: "b1", name: "Bayside Office", city: "Gull Point", state: "FL", status: "inactive" },
@@ -227,6 +227,8 @@ async function main() {
     return page(P, { params: Promise.resolve({ agentSlug: "jordan-reyes" }) })
   }
   const ag = await agentPage()
+  const bareAgent = await agentPage({ brokerage: { logo_url: null } })
+  check("OI-W160-13 control — the same agent page with no logo on file is held", /This page is on hold/.test(bareAgent.text) && !bareAgent.text.includes("Jordan Reyes"))
   /** The header: the element (a <section>, or the <header> it was at base) that holds the agent's name — not the brokerage bar
    *  above it, and not the listings / brokerage cards below it. */
   const heroOf = (html: string) => { const a = html.indexOf("<h1"); if (a < 0) return ""; const s = Math.max(html.lastIndexOf("<section", a), html.lastIndexOf("<header", a)); return s < 0 ? "" : elementAt(html, s) }
@@ -242,7 +244,7 @@ async function main() {
   check("WB1 NEGATIVE (red at base: the brand a small grey line under the name, no way back) — a bar above the agent's name names the brokerage and links to its website (tenantWebsitePath, the one spelling)",
     !!bar && ag.html.indexOf(bar) < ag.html.indexOf("<h1") && visible(bar).includes(BROKERAGE) && siteLinkOf(bar) === siteHref, { bar: bar.slice(0, 300), siteHref })
   check("WB1 NEGATIVE (red at base) — the bar carries the brokerage's mark and its color (the same sanitizer as the listing page)",
-    /data-tenant-initials=""/.test(bar) && new RegExp(`border-top-color:${BRAND}`, "i").test(openTagAt(bar, 0)), openTagAt(bar, 0))
+    /<img\b[^>]*src="https:\/\/cdn\.example\.test\/logo\.png"/.test(bar) /* FIXTURE MOVED (OI-W160-13): a served page always has a logo, so the mark is the logo image */ && new RegExp(`border-top-color:${BRAND}`, "i").test(openTagAt(bar, 0)), openTagAt(bar, 0))
   const archived = await agentPage({ brokerage: { status: "archived" } }), deleted = await agentPage({ brokerage: { deleted_at: "2026-12-01T00:00:00Z" } }), noSlug = await agentPage({ brokerage: { slug: null } })
   check("WB1 POSITIVE (fail closed): archived, deleted or slug-less — the bar still names the brokerage, with NO link to a site that is not served",
     [archived, deleted, noSlug].every((p) => visible(barOf(p.html)).includes(BROKERAGE) && siteLinkOf(barOf(p.html)) === null && !/href="\/site\//.test(p.html)),

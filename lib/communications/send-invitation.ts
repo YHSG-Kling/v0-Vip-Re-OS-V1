@@ -205,6 +205,7 @@ export async function sendOpenHouseInvitation(params: SendInvitationParams): Pro
     // brand reader) — never the platform's, never a generic "our open house" with no name on it.
     const { resolveEventBrand, eventFrontDoorPath } = await import("@/lib/open-house/event-marketing")
     const brand = await resolveEventBrand(supabase as never, { id: event.id, brokerage_id: event.brokerage_id ?? contact.brokerage_id, agent_id: event.agent_id ?? null, created_by: event.created_by ?? null })
+    if (brand.owner !== "platform") if (!brand.logoUrl) return { success: false, error: "Not sent — add your logo under Settings, Branding; all marketing carries it." }
     const eventDate = new Date(event.event_date).toLocaleDateString("en-US", {
       weekday: "long",
       month: "long",

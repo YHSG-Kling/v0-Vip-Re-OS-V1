@@ -280,7 +280,7 @@ async function main(): Promise<void> {
   const render = (el: any): string => { try { return renderToStaticMarkup(el) } catch (e) { return `THREW ${String((e as Error)?.message ?? e).slice(0, 300)}` } }
   const CC = await load("lib/kernel/compliance/consent-component.ts")
   const COUNSEL = String(CC.CONSENT_COUNSEL_REVIEW_LABEL ?? "")
-  const brokerageRow = { id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", email: "hello@larkhaven.example", logo_url: null, primary_color: "#1d4ed8", slug: "larkhaven", widget_enabled: false, status: "active", deleted_at: null }
+  const brokerageRow = { id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", email: "hello@larkhaven.example", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1d4ed8", slug: "larkhaven", widget_enabled: false, status: "active", deleted_at: null }
   const LP = await load("app/listings/[listingId]/page.tsx")
   const listingPage = async (status: string, deals: Row[] = []): Promise<string> => {
     const row = { id: uuid(9), address: "231 Old Ferry Road", city: "Port Wren", state: "FL", zip: "34203", list_price: 612000, bedrooms: 4, bathrooms: 3, sqft: 2410, description: "A home.", property_type: "single_family", year_built: 2004, mls_number: "PW9", status, agent_id: null, brokerage_id: "b1", go_live_date: null, deleted_at: null }
@@ -294,6 +294,10 @@ async function main(): Promise<void> {
   const badge = (html: string): string => decode(/<span class="inline-block text-xs font-semibold px-2\.5 py-0\.5 rounded-full border mb-2[^"]*">([^<]*)<\/span>/.exec(html)?.[1] ?? "").trim()
   {
     const active = await listingPage("active"), sold = await listingPage("sold")
+  brokerageRow.logo_url = null as never
+  const bareListing = await listingPage("active")
+  brokerageRow.logo_url = "https://cdn.example.test/logo.png" as never
+  check("OI-W160-13 control — the same listing page with no logo on file is held", /This page is on hold/.test(bareListing) && !bareListing.includes("231 Old Ferry Road"))
     check("YI3 POSITIVE CONTROL: an ACTIVE home still offers the showing (header, hero, card, form) and the outside-agent form",
       (visible(active).match(/Request a showing/g) ?? []).length >= 3 && active.includes('id="showing-date"') && visible(active).includes(OUTSIDE), visible(active).slice(0, 300))
     check("YI3 NEGATIVE (rendered; red at start: a sold home offered a showing) — a SOLD home offers no showing anywhere: no \"Request a showing\", no showing form, no outside-agent form, no InStock",
