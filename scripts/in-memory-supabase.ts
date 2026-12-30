@@ -305,13 +305,14 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
       // Wave 140 (lane 140L, the synthetic canaries): PostgREST array / jsonb containment —
       // `.contains(col, [..])` (@>) and `.overlaps(col, [..])` (&&), the grammar the onboarding
       // curriculum kickoff and education seeders filter by at tenant creation. An object pattern
-      // is shallow key/value containment (jsonb @>). Anything else compares equal, like eq.
+      // is key/value containment (jsonb @>), arrays by membership. Anything else compares equal, like eq.
       contains(col: string, v: unknown) {
         filterCols.push(col)
         filters.push((r) => {
           const x = val(r, col)
           if (Array.isArray(v)) return Array.isArray(x) && v.every((e) => x.includes(e))
-          if (v && typeof v === "object") return !!x && typeof x === "object" && Object.entries(v as Row).every(([k, e]) => (x as Row)[k] === e)
+          // jsonb @> holds inside an array value too (LV-COMMS: config @> {"number_history":["+1..."]}).
+          if (v && typeof v === "object") return !!x && typeof x === "object" && Object.entries(v as Row).every(([k, e]) => Array.isArray(e) ? Array.isArray((x as Row)[k]) && e.every((i) => ((x as Row)[k] as unknown[]).includes(i)) : (x as Row)[k] === e)
           return x === v
         })
         return b
