@@ -20,6 +20,7 @@
  * and use brokerageName text in the prompt instead.
  */
 
+import { logoFileReadable, LOGO_UNREADABLE } from "@/lib/branding/logo-readable"
 import "server-only"
 // Was `import { put } from "@vercel/blob"`. Survivor:
 // lib/remotion/media-host.ts#hostRenderedMedia → Supabase `agent-media`, which
@@ -326,12 +327,12 @@ async function generateImageBehindTheDoor(input: GenerateImageInput): Promise<Ge
   //    SKIPPED entirely when mlsClean=true — MLS rules forbid agent/brokerage
   //    branding on photos and videos in the MLS feed.
   const logoUrl = input.brand?.logoUrl
-  const skipLogo = input.brand?.noLogo === true || input.brand?.mlsClean === true
+  const skipLogo = input.brand?.mlsClean === true
   if (logoUrl && !skipLogo) {
     try {
       finalImageBytes = await compositeLogoOntoImage(finalImageBytes, logoUrl)
     } catch {
-      // Logo compositing is best-effort — don't fail the whole generation
+      return { success: false, errorCode: "unknown", error: LOGO_UNREADABLE, cost: price.costUsd, costBasis: price.costBasis, booked }
     }
   }
 
@@ -388,7 +389,7 @@ async function compositeLogoOntoImage(imageBytes: Buffer, logoUrl: string): Prom
     connector: "asset-download", baseUrl: "", path: "", url: logoUrl,
     method: "GET", auth: { style: "none" }, responseType: "arraybuffer", timeoutMs: 20_000,
   })
-  if (!logoRes.ok || !logoRes.data) return imageBytes
+  if (!logoRes.ok || !logoRes.data) throw new Error("logo unreadable")
   const logoBytes = logoRes.data
 
   // Get the base image metadata to know its dimensions
@@ -611,9 +612,14 @@ function randomSlug(): string {
  * this door — named in docs/operations/WAVE156-RENDER-AND-QUEUE.md.
  */
 export async function generateImage(input: GenerateImageInput): Promise<GenerateImageResult> {
-  // OI-W160-13: a branded (marketing) image is not made without the logo it has to carry — held before any paid call.
-  // noLogo (the agent's text-brand choice) and mlsClean (MLS forbids branding) are the two stated exceptions.
-  if (input.brand && !input.brand.noLogo && !input.brand.mlsClean) if (!input.brand.logoUrl) return { success: false, errorCode: "unknown", error: "Not generated — add your logo under Settings, Branding; all marketing carries it." }
+  // OI-W160-13: public marketing carries the composited logo. Only an MLS-clean image goes without (MLS rules forbid branding
+  // on listing media), so `noLogo` alone buys nothing. Held before any paid call.
+  if (input.brand && !input.brand.mlsClean) {
+    const held = { success: false as const, errorCode: "unknown" as const, error: "Not generated — add your logo under Settings, Branding; all marketing carries it." }
+    if (input.brand.noLogo) return held
+    if (!input.brand.logoUrl) return held
+    if (!(await logoFileReadable(input.brand.logoUrl))) return { success: false, errorCode: "unknown", error: LOGO_UNREADABLE }
+  }
   const { runPaidEgress } = await import("@/lib/vendor-governance/paid-egress")
   const size = input.size ?? DEFAULT_SIZES[input.purpose]
   const quality = input.quality ?? "standard"

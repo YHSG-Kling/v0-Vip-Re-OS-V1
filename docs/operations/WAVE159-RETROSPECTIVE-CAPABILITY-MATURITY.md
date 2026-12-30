@@ -11,7 +11,7 @@ Grades follow DIRECTIVE §11.2: **M0** absent/duplicate · **M1** static/manual/
 - Capabilities annotated: **71**, covering **73** owner requirements (every one covered — §9 below). Registry ids cited: 236. Sampled call sites re-read: 305 (+ 9 plane sites).
 - Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1712**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
 - Acceptance map: **295** rows (W159 75 · OC 60 · G159 160). Open-loop inventory: 1453 items (143: 340 · 144: 275 · 145: 263 · 146: 319 · 147: 256).
-- OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3238 — working 3112 · partial 0 · missing 58 · owner-held 68. Consequential rows: 2867.
+- OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3240 — working 3113 · partial 1 · missing 58 · owner-held 68. Consequential rows: 2869.
 - Proof ownership baseline: 0 unowned proofs.
 - Before grades: M0 0 · M1 1 · M2 67 · M3 3 · M4 0. Status: COMPLETE WITH PROOF 25 · PARTIAL 26 · OPEN ENGINEERING 13 · OWNER HELD 7. On the punch list (before ≤ M2 where M3–M4 is intended): **26**.
 
@@ -379,7 +379,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE154 final report: unavailable — DIRECTIVE §11.1 row 154 quoted; traced from MAINTENANCE_DOMAINS prose and current source.
 - Registry ids: `md:marketing_attribution_lineage`, `md:qr_everywhere`, `md:roi_outcome_ledger`. Proofs (derived): `test:marketing-attribution`, `test:qr-everywhere`, `test:roi-outcome-ledger`.
 - Chain: governed QR (mintGovernedQr / resolveArtifactQrSlot) → scan → lineage → realizedReturnOnMarketingSpend → loadRoiOutcomeLedger (ROI page).
-- Evidence (re-read every run): `lib/marketing/tracked-qr.ts:458` defines `resolveArtifactQrSlot`; `app/blog/[slug]/page.tsx:153` calls `resolveArtifactQrSlot`; `lib/intelligence/roi-ledger.ts:1180` defines `loadRoiOutcomeLedger`; `app/dashboard/campaigns/roi/page.tsx:73` calls `loadRoiOutcomeLedger`.
+- Evidence (re-read every run): `lib/marketing/tracked-qr.ts:458` defines `resolveArtifactQrSlot`; `app/blog/[slug]/page.tsx:154` calls `resolveArtifactQrSlot`; `lib/intelligence/roi-ledger.ts:1180` defines `loadRoiOutcomeLedger`; `app/dashboard/campaigns/roi/page.tsx:73` calls `loadRoiOutcomeLedger`.
 - Verdict: **INTENDED** (M2 today, M2 intended). Measurement must stay deterministic; complete. It is the INPUT M4 loops need (measured winner).
 
 **`office_circles`** — Office circles and local events: offices share tactics; local events feed content with authorized sources.

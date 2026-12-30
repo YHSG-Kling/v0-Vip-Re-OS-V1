@@ -92,10 +92,6 @@ export async function recordProposedActions(args: {
 export async function executeAction(actionId: string, approverUserId: string): Promise<ActionHandlerResult> {
   const svc = createServiceClient()
 
-  // OI-W160-13: a listing plan with no logo cannot be approved. Checked BEFORE the claim, so the item stays waiting.
-  const held = await listingPlanLogoHold(svc, actionId)
-  if (held) return { status: "failed", result: { error: held } }
-
   // Claim the row — flip proposed/approved → executing atomically so
   // concurrent approve clicks don't double-fire.
   const { data: claimed, error: actionClaimErr } = await svc.from("marketing_agent_actions")
@@ -110,10 +106,22 @@ export async function executeAction(actionId: string, approverUserId: string): P
     .select("brokerage_id, action_type, action_input")
     .single()
   if (actionClaimErr) console.error(`[marketing-agent] action claim refused: ${actionClaimErr.message}`)
+  // A refused read is not "already handled": say so, and run nothing.
+  if (actionClaimErr && !claimed) return { status: "failed", result: { error: "Not released — we could not read this item. Try again." } }
   if (!claimed) {
     return { status: "skipped", result: { reason: "row not in proposed/approved state" } }
   }
   const row = claimed as { brokerage_id: string; action_type: MarketingActionType; action_input: Record<string, unknown> }
+
+  // OI-W160-13: a listing plan with no logo cannot be approved. Nothing has run yet: the claim is handed back and the item waits.
+  const held = await listingPlanLogoHold(svc, row)
+  if (held) {
+    const { error: backErr } = await svc.from("marketing_agent_actions")
+      .update({ status: "proposed", approved_at: null, approved_by: null, executed_at: null })
+      .eq("id", actionId).eq("status", "executing")
+    if (backErr) console.error(`[marketing-agent] held action NOT handed back: ${backErr.message}`)
+    return { status: "failed", result: { error: held } }
+  }
 
   let outcome: ActionHandlerResult
   try {
@@ -128,14 +136,11 @@ export async function executeAction(actionId: string, approverUserId: string): P
   return outcome
 }
 
-/** The "add your logo" step for a waiting listing-plan release, or null (any other action, or a logo is on file). */
-async function listingPlanLogoHold(svc: ReturnType<typeof createServiceClient>, actionId: string): Promise<string | null> {
+/** The "add your logo" step for a claimed listing-plan release, or null (any other action, or a readable logo is on file). */
+async function listingPlanLogoHold(svc: ReturnType<typeof createServiceClient>, a: { brokerage_id: string; action_type: string; action_input: Record<string, unknown> | null }): Promise<string | null> {
+  if (a.action_type !== "approve_prelisting_delivery" || a.action_input?.audience === "buyer") return null
   // Fail closed: a refused read means the logo was never checked, so the release waits.
   const unread = "Not released — the logo check could not read this item. Try again."
-  const { data, error } = await svc.from("marketing_agent_actions").select("brokerage_id, action_type, action_input, status").eq("id", actionId).maybeSingle()
-  if (error) return unread
-  const a = data as { brokerage_id: string; action_type: string; action_input: { presentation_id?: string; audience?: string } | null; status: string } | null
-  if (!a || a.action_type !== "approve_prelisting_delivery" || a.action_input?.audience === "buyer" || !["proposed", "approved"].includes(a.status)) return null
   const { data: pres, error: presErr } = await svc.from("listing_presentations").select("agent_user_id").eq("id", String(a.action_input?.presentation_id ?? "")).eq("brokerage_id", a.brokerage_id).maybeSingle()
   if (presErr) return unread
   const { publicPageLogoHold } = await import("@/lib/kernel/marketing/real-estate-compliance-gate")

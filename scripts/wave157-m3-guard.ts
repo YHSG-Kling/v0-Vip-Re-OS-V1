@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo is a fetchable image (sandbox host)
 /**
  * scripts/wave157-m3-guard.ts — wave 157, lane 157M.3. THE SEVEN-DAY PRE-LISTING PRESELL: THE SEND AND RELEASE SIDE, DRIVEN.
  *
