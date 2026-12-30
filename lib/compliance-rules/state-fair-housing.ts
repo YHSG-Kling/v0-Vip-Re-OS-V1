@@ -29,13 +29,13 @@ interface StateClassRow {
 const cache = new Map<string, { rows: StateClassRow[]; expiresAt: number }>()
 const CACHE_TTL_MS = 5 * 60 * 1000
 
-async function loadStateClasses(stateCode: string): Promise<StateClassRow[]> {
+async function loadStateClasses(stateCode: string, db: ReturnType<typeof createServiceClient> = createServiceClient()): Promise<StateClassRow[]> {
   const upper = stateCode.toUpperCase()
   const cached = cache.get(upper)
   if (cached && cached.expiresAt > Date.now()) return cached.rows
 
   // FAIL CLOSED: supabase-js RESOLVES refusals. An unreadable table is not "no rule" — throw, and cache nothing.
-  const { data, error } = await createServiceClient()
+  const { data, error } = await db
     .from("state_protected_classes")
     .select("*")
     .eq("state_code", upper)
@@ -60,11 +60,14 @@ export async function evaluateStateProtectedClasses(params: {
   content:      string
   stateCode?:   string | null
   brokerageId?: string | null
+  /** A caller that already holds a gate client (lib/kernel/compliance.ts evaluateOutbound) reads through it. */
+  client?: unknown
 }): Promise<{ violations: RuleViolation[]; advisories: string[] }> {
+  const db = () => (params.client ?? createServiceClient()) as ReturnType<typeof createServiceClient>
   let tenantStates: string[] = []
   if (params.brokerageId) {
     const { loadTenantJurisdictions } = await import("@/lib/kernel/law-rule-healing")
-    const j = await loadTenantJurisdictions(createServiceClient(), params.brokerageId)
+    const j = await loadTenantJurisdictions(db(), params.brokerageId)
     if (j.unread) throw new Error(`the states this brokerage works in could not be read: ${j.refusedRails.join("; ")}`)
     tenantStates = j.jurisdictions
   }
@@ -73,11 +76,33 @@ export async function evaluateStateProtectedClasses(params: {
   const violations: RuleViolation[] = []
   const advisories: string[] = []
   for (const state of states) {
-    const classes = await loadStateClasses(state)
+    const classes = await loadStateClasses(state, db())
     if (!classes.some((c) => (c.rule_scope ?? "advertising") === "advertising")) advisories.push(noStateRuleAdvisory(state))
     violations.push(...violationsFor(params.content, state, classes))
   }
   return { violations, advisories }
+}
+
+/**
+ * What a writing prompt may say about state coverage for THIS brokerage, derived from the registry's rows — never
+ * typed into a prompt. An unreadable read says so (the gate itself still refuses on its own).
+ */
+export async function stateCoverageLine(brokerageId: string): Promise<string> {
+  const db = createServiceClient()
+  try {
+    const { loadTenantJurisdictions } = await import("@/lib/kernel/law-rule-healing")
+    const j = await loadTenantJurisdictions(db, brokerageId)
+    if (j.unread) throw new Error(j.refusedRails.join("; "))
+    const covered: string[] = [], uncovered: string[] = []
+    for (const state of j.jurisdictions.filter((s) => s !== FEDERAL_JURISDICTION)) {
+      const classes = await loadStateClasses(state, db)
+      ;(classes.some((c) => (c.rule_scope ?? "advertising") === "advertising") ? covered : uncovered).push(state)
+    }
+    if (!covered.length && !uncovered.length) return "State Fair Housing classes: this brokerage's state is unknown, so only the federal classes are checked."
+    return `State Fair Housing classes checked for: ${covered.join(", ") || "no state"}.${uncovered.length ? ` No state rule on file for: ${uncovered.join(", ")} — only the federal classes are checked there; say it is not verified.` : ""}`
+  } catch (e) {
+    return `State Fair Housing coverage could not be read (${(e as Error)?.message ?? String(e)}) — treat every state as not verified.`
+  }
 }
 
 function violationsFor(content: string, stateCode: string, classes: StateClassRow[]): RuleViolation[] {
