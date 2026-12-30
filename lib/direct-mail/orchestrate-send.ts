@@ -94,6 +94,8 @@ export interface OrchestrateSendArgs {
 
 export interface OrchestrateSendResult {
   success:    boolean
+  /** Held with no address verdict yet (wave 160 TZC) — nothing mailed, nothing ruled; keep the unit of work. */
+  deferred?: boolean
   providerKey?: string
   messageId?:   string
   /** When true the orchestrator used the rendered piece; when false
@@ -394,6 +396,7 @@ export async function orchestrateRenderAndSend(
     variantPick,
     complianceEventId,
     error:          dispatch.error,
+    deferred:       dispatch.deferred,
     mailed: {
       kind: !rendered ? "provider_template" : backTemplateForLob ? "rendered_image_urls" : "rendered_html",
       content: backTemplateForLob ? JSON.stringify({ front: templateForLob, back: backTemplateForLob }) : templateForLob,
