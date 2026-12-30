@@ -606,6 +606,9 @@ export async function coordinatedEgressVerdict(svc: Svc, post: Record<string, an
   const a = acct as DestinationAccount | null
   if (!a) return { ok: false, final: true, why: "This account is no longer connected in this workspace." }
   if (a.user_id !== post.user_id) return { ok: false, final: true, why: "This account now belongs to someone else — the earlier opt-in does not carry over." }
+  const holds = await readSocialHolds(svc, brokerageId)
+  if (!holds.ok) return { ok: false, final: false, why: "Whether this account is still approved could not be checked — held, not sent." }
+  if (isSocialHeld(holds.holds[socialHoldKey(a.user_id, a.platform)])) return { ok: false, final: true, why: HELD_WHY }
   const v = classifyDestination(a, now)
   if (v.route !== "publish") return { ok: false, final: v.route === "manual_share" || (v.route === "refused" && v.code !== "token_expired"), why: v.why }
   const covers = grantCovers(set.setting.destinations[a.id], a, reachKind)
@@ -938,4 +941,51 @@ export async function settleHeldPublishByPerson(svc: Svc, actor: CoordinatedActo
   const { error: postErr } = await svc.from("social_posts").update({ status: "scheduled", scheduled_for: stamp, error_message: "A person checked the destination and found no post — it will be sent once more.", updated_at: stamp }).eq("id", p.id).eq("brokerage_id", actor.brokerageId)
   if (postErr) return { ok: false, error: "The retry could not be scheduled — the post stays held." }
   return { ok: true, outcome: "retry_once" }
+}
+
+// ─── SUPERVISOR HOLDS ON A SEAT'S SOCIAL ACCOUNT (wave 160 lane LV-COMMS) ──────────────────────────────────────────────
+// A supervisor's revoke outlives a reconnect: the hold is kept on brokerage_settings, keyed by person and platform, and every
+// egress (publish cron, coordinated posting, DM replies) asks it. A read that fails sends nothing.
+export const SOCIAL_SUPERVISION_KEY = "social_supervision" as const
+export interface SocialHold { revoked_by: string; revoked_at: string; approved_by?: string | null; approved_at?: string | null }
+export const socialHoldKey = (userId: string, platform: string): string => `${userId}:${String(platform).toLowerCase()}`
+export const isSocialHeld = (h: SocialHold | null | undefined): boolean => !!h && !h.approved_at
+export const HELD_WHY = "A supervisor revoked this account. It stays off until a supervisor approves it again. Nothing was posted."
+
+export async function readSocialHolds(svc: Svc, brokerageId: string): Promise<{ ok: true; holds: Record<string, SocialHold> } | { ok: false; error: string }> {
+  const { data, error } = await svc.from("brokerage_settings").select("settings").eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return { ok: false, error: error.message }
+  const holds = (data?.settings as Record<string, unknown> | null)?.[SOCIAL_SUPERVISION_KEY]
+  return { ok: true, holds: isObj(holds) ? (holds as unknown as Record<string, SocialHold>) : {} }
+}
+
+/** Why this account may not send, or null. */
+export async function socialHoldRefusal(svc: Svc, brokerageId: string, account: { user_id?: string | null; platform?: string | null } | null | undefined): Promise<string | null> {
+  if (!account?.user_id) return null
+  const held = await readSocialHolds(svc, brokerageId)
+  if (!held.ok) return "Whether this account is still approved could not be checked — not sent."
+  return isSocialHeld(held.holds[socialHoldKey(account.user_id, String(account.platform))]) ? "A supervisor revoked this account. It stays off until a supervisor approves it again." : null
+}
+
+/** WHOSE ACCOUNT MAY CARRY A POST (G4): its author's own, the brokerage channel, or a brokerage page opted in to coordinated
+ *  posting — and never one a supervisor holds. The one automated door is the approved-video YouTube publish, named on the video. */
+export async function postingAccountVerdict(svc: Svc, i: { brokerageId: string; account: { id?: string | null; user_id?: string | null; platform?: string | null; account_id?: string | null; scope?: string | null }; posterUserId: string | null; postId?: string | null }): Promise<{ ok: true } | { ok: false; why: string }> {
+  const a = i.account
+  const held = await readSocialHolds(svc, i.brokerageId)
+  if (!held.ok) return { ok: false, why: "Held: whether this account is still approved could not be checked — not posted." }
+  if (a.user_id) {
+    if (isSocialHeld(held.holds[socialHoldKey(a.user_id, String(a.platform))])) return { ok: false, why: HELD_WHY }
+  }
+  if (i.posterUserId && a.user_id === i.posterUserId) return { ok: true }
+  if (a.scope === "brokerage") return { ok: true }
+  if (i.postId && String(a.platform).toLowerCase() === "youtube") {
+    const { data, error } = await svc.from("ai_video_projects").select("id").eq("brokerage_id", i.brokerageId).eq("video_metadata->youtube->>queued_social_post_id", i.postId).limit(1)
+    if (error) return { ok: false, why: "Held: the video this post carries could not be checked — not posted." }
+    if (data?.length) return { ok: true }
+  }
+  const set = await readCoordinatedPostingSetting(svc, i.brokerageId)
+  if (!set.ok) return { ok: false, why: "Held: whether this page is open to other authors could not be checked — not posted." }
+  const grant = a.id ? set.setting.destinations[a.id] : undefined
+  if (set.setting.enabled && grant?.authority === "brokerage_controlled" && grant.account_ref === `${a.platform}:${a.account_id}`) return { ok: true }
+  return { ok: false, why: "This account belongs to someone other than the post's author and is not a brokerage page — nothing was posted." }
 }

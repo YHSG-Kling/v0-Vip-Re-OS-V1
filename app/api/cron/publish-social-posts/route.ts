@@ -326,7 +326,7 @@ export async function GET(request: Request) {
           if (!post.user_id) throw new Error("platform=all names no author — whose accounts would it post to? Not posted")
           const { data: accounts, error: allAcctErr } = await supabase
             .from("social_media_accounts")
-            .select("platform, access_token, account_id, user_id")
+            .select("id, platform, access_token, account_id, user_id, scope")
             .eq("brokerage_id", post.brokerage_id)
             .eq("user_id", post.user_id)
             .eq("is_active", true)
@@ -334,7 +334,12 @@ export async function GET(request: Request) {
           // Stored tokens are enc:v1 envelopes (legacy plaintext passes through) — decrypt before use.
           // 157C round 2: only connections that name a REAL provider identity (never the placeholder / a Page not yet chosen).
           const { connectionIdentityVerdict: identityOf } = await import("@/lib/social/coordinated-posting")
-          const targets = ((accounts ?? []) as Array<{ platform: string; access_token: string; account_id: string; user_id: string | null }>).filter((a) => identityOf(a).ok).map((a) => decryptSecretFields(a, ["access_token"]))
+          const named = ((accounts ?? []) as Array<{ id: string; platform: string; access_token: string; account_id: string; user_id: string | null; scope: string | null }>).filter((a) => identityOf(a).ok)
+          // LV-COMMS: an account a supervisor holds is left out of the fan-out.
+          const { socialHoldRefusal } = await import("@/lib/social/coordinated-posting")
+          const open: typeof named = []
+          for (const a of named) if (!(await socialHoldRefusal(supabase as never, post.brokerage_id, a))) open.push(a)
+          const targets = open.map((a) => decryptSecretFields(a, ["access_token"]))
           if (targets.length === 0) {
             await sentinelWrite(supabase, supabase.from("social_posts").update({
               status: "failed", error_message: "platform=all but no connected social accounts", updated_at: new Date().toISOString(),
@@ -342,8 +347,9 @@ export async function GET(request: Request) {
             results.push({ postId: post.id, status: "failed", platform: "all", error: "no connected accounts" })
             continue
           }
-          const fanDisclosures = await assembleSocialDisclosures(supabase, { brokerageId: post.brokerage_id, userId: post.user_id })
-          const fanContent = appendDisclosures(post.content, fanDisclosures)
+          const fanPlacement: { florida?: boolean } = {}
+          const fanDisclosures = await assembleSocialDisclosures(supabase, { brokerageId: post.brokerage_id, userId: post.user_id, placement: fanPlacement })
+          const fanContent = appendDisclosures(post.content, fanDisclosures, fanPlacement)
           let anyOk = false
           for (const acct of targets) {
             try {
@@ -406,7 +412,7 @@ export async function GET(request: Request) {
         // Step 3: SELECT social_media_accounts WHERE id = post.social_account_id
         const { data: account, error: accountError } = await supabase
           .from("social_media_accounts")
-          .select("platform, access_token, refresh_token, account_id, user_id")
+          .select("id, platform, access_token, refresh_token, account_id, user_id, scope")
           .eq("id", post.social_account_id).eq("brokerage_id", post.brokerage_id) // wave 156 (156N): only the POST's tenant's token — social_account_id arrives from request bodies
           .eq("is_active", true)
           .maybeSingle()
@@ -422,16 +428,25 @@ export async function GET(request: Request) {
           const idv = connectionIdentityVerdict(account as { platform: string; account_id: string | null; user_id: string | null })
           if (!idv.ok) throw new Error(`Not posted — ${idv.why}`)
         }
+        // LV-COMMS G4 — the one question of whose account may carry this post (its author's, the brokerage channel, an opted-in
+        // brokerage page), and never one a supervisor holds.
+        {
+          const { postingAccountVerdict } = await import("@/lib/social/coordinated-posting")
+          const may = await postingAccountVerdict(supabase as never, { brokerageId: post.brokerage_id, account: account as never, posterUserId: post.user_id ?? null, postId: post.id })
+          if (!may.ok) throw new Error(may.why.startsWith("Held: ") ? may.why : `Not posted — ${may.why}`)
+        }
 
         // Step 4: Append required real-estate disclosures (brokerage name +
         // license # + Equal Housing) resolved from the agent→brokerage settings
         // cascade, then publish. Final chokepoint, so every published post is
         // compliant by construction regardless of how it was created.
+        const placement: { florida?: boolean } = {}
         const disclosures = await assembleSocialDisclosures(supabase, {
           brokerageId: post.brokerage_id,
           userId: post.user_id,
+          placement,
         })
-        const compliantContent = appendDisclosures(post.content, disclosures)
+        const compliantContent = appendDisclosures(post.content, disclosures, placement)
 
         // Wave 143 (lane 143F; the 142K open item): a YouTube upload NAMES its privacy. It is decided HERE, at send
         // time, from the classification of the file about to leave (lib/video/youtube-publish.ts resolveYouTubePrivacy):
@@ -574,6 +589,17 @@ export async function GET(request: Request) {
         }
       } catch (postError: any) {
         console.error(`[cron/publish-social-posts] Failed to publish post ${post.id}:`, postError.message)
+
+        // Lane LV-COMMS: a HELD post (a check that could not run, a name or approval that could not be read) is not a failure — it
+        // stays queued with the reason, and no provider was called.
+        if (String(postError?.message).startsWith("Held: ")) {
+          const { error: heldErr } = await supabase.from("social_posts")
+            .update({ status: "scheduled", error_message: postError.message, updated_at: new Date().toISOString() })
+            .eq("id", post.id).eq("brokerage_id", post.brokerage_id)
+          if (heldErr) console.error(`[publish-social-posts] post ${post.id} hold NOT recorded (still not posted): ${heldErr.message}`)
+          results.push({ postId: post.id, status: "skipped", platform: post.platform, error: postError.message })
+          continue
+        }
 
         // Get current retry count
         const retryCount = (post.error_count || 0) + 1
