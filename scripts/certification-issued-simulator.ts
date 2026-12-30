@@ -55,14 +55,17 @@ async function liveLayer() {
     const ctx = { supabase: svc as any, brokerageId }
     const r1 = await handler(signal, ctx)
     check("live: handler proposed a gated social-proof post", typeof r1 === "string" && /social-proof/.test(r1))
-    const { data: post } = await svc.from("social_posts").select("id, status, approval_status, content").eq("brokerage_id", brokerageId).eq("agent_id", agentRowId).ilike("post_brief", `%cert:${(cert as any).id}%`).maybeSingle()
+    // post_brief is jsonb (m1607), where ILIKE is refused: the agent's posts are read and the cert matched here.
+    const certPosts = async () => ((await svc.from("social_posts").select("id, status, approval_status, content, post_brief").eq("brokerage_id", brokerageId).eq("agent_id", agentRowId).limit(1000)).data ?? [])
+      .filter((p: any) => typeof p.post_brief === "string" && p.post_brief.includes(`cert:${(cert as any).id}`))
+    const post = (await certPosts())[0]
     if (post) cleanup.push({ table: "social_posts", id: (post as any).id })
     check("live: the post is DRAFT + pending approval (nothing auto-publishes)", (post as any)?.status === "draft" && (post as any)?.approval_status === "pending")
     check("live: the copy congratulates on the certification", /Congratulations[\s\S]*Luxury Home Specialist/.test((post as any)?.content ?? ""))
 
     const r2 = await handler(signal, ctx)
     check("live: idempotent — a second run does NOT add another post", /already proposed/.test(String(r2)))
-    const { count } = await svc.from("social_posts").select("id", { count: "exact", head: true }).eq("agent_id", agentRowId).ilike("post_brief", `%cert:${(cert as any).id}%`)
+    const count = (await certPosts()).length
     check("live: exactly ONE cert social post per award", count === 1)
   } finally {
     for (const c of cleanup.reverse()) await svc.from(c.table).delete().eq("id", c.id)

@@ -141,10 +141,10 @@ export function platformOptedOut(details: Record<string, unknown> | null | undef
 
 /**
  * PURE — does a platform_suppression_list row with this reason bind a send on this channel? `federal_dnc` is the telephone
- * registry (calls and texts only); every other reason — and an unknown or missing one (fail closed) — binds every channel.
+ * registry and `sms_stop` a texted STOP (calls and texts only, both); every other reason — and an unknown or missing one (fail closed) — binds every channel.
  */
 function platformReasonBinds(reason: string | null | undefined, channel: SuppressionChannel): boolean {
-  if (reason === 'federal_dnc') return channel === 'sms' || channel === 'phone'
+  if (reason === 'federal_dnc' || reason === 'sms_stop') return channel === 'sms' || channel === 'phone'
   return true
 }
 

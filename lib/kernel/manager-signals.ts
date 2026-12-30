@@ -741,6 +741,16 @@ export async function answerConsentedIntake(
   return `consented intake answered on the record (${consentLine}) — ${decision}`
 }
 
+/** Has this agent already a post whose brief starts with `brief`? post_brief is jsonb (m1607), where ILIKE is refused, so the
+ *  prefix is compared here over every one of the agent's posts. null = the read was refused. */
+async function postBriefStartsWith(client: any, brokerageId: string, agentId: string, brief: string): Promise<boolean | null> {
+  const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  const read = await readRosterPages<{ post_brief: unknown }>((from, to) =>
+    client.from("social_posts").select("id, post_brief").eq("brokerage_id", brokerageId).eq("agent_id", agentId).order("id").range(from, to))
+  if (!read.ok) { console.error(`[manager-signals] post history for "${brief}" refused: ${read.error}`); return null }
+  return read.rows.some((r) => typeof r.post_brief === "string" && r.post_brief.startsWith(brief))
+}
+
 export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
   // WAVE 147 (lane 147Z — lane 147A Outside-lane 2): Data Steward → AI ISA — the consented intake is ACTED on (it was feed-only).
   "ai_isa:contact_consented_intake": (signal, ctx) => answerConsentedIntake(signal, ctx),
@@ -930,8 +940,8 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
     if (!certId || !agentRowId || !certName) return null
 
     const brief = `CERTIFICATION SOCIAL PROOF — cert:${certId}`
-    const { data: prior } = await ctx.supabase.from("social_posts").select("id")
-      .eq("brokerage_id", ctx.brokerageId).eq("agent_id", agentRowId).ilike("post_brief", `${brief}%`).limit(1).maybeSingle()
+    const prior = await postBriefStartsWith(ctx.supabase, ctx.brokerageId, agentRowId, brief)
+    if (prior === null) return null // the history could not be read: propose nothing rather than a duplicate
     if (prior) return "cert social-proof post already proposed"
 
     // Agent display name via agents.user_id → users, sanitized for client-facing copy.
@@ -2976,8 +2986,8 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
     if (!agentRowId) return null
 
     const brief = `ONBOARDING SOCIAL PROOF — onboarding:${onboardingId}`
-    const { data: prior } = await ctx.supabase.from("social_posts").select("id")
-      .eq("brokerage_id", ctx.brokerageId).eq("agent_id", agentRowId).ilike("post_brief", `${brief}%`).limit(1).maybeSingle()
+    const prior = await postBriefStartsWith(ctx.supabase, ctx.brokerageId, agentRowId, brief)
+    if (prior === null) return null // the history could not be read: propose nothing rather than a duplicate
     if (prior) return "onboarding welcome post already proposed"
 
     const { sanitizeProperNoun } = await import("@/lib/compliance/client-text-guard")
@@ -3575,8 +3585,8 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
     if (!ep?.agent_id) return null
 
     const brief = `PODCAST SNIPPET — episode:${episodeId}`
-    const { data: prior } = await ctx.supabase.from("social_posts").select("id")
-      .eq("brokerage_id", ctx.brokerageId).eq("agent_id", ep.agent_id).ilike("post_brief", `${brief}%`).limit(1).maybeSingle()
+    const prior = await postBriefStartsWith(ctx.supabase, ctx.brokerageId, ep.agent_id, brief)
+    if (prior === null) return null // the history could not be read: propose nothing rather than a duplicate
     if (prior) return "podcast snippet already proposed"
 
     const title = ep.title ?? "our latest podcast episode"
@@ -4123,8 +4133,8 @@ export const SIGNAL_HANDLERS: Record<string, SignalHandler> = {
     if (!badgeAwardId || !agentRowId || !badgeName) return null
 
     const brief = `GAMIFICATION BADGE SOCIAL PROOF — badge:${badgeAwardId}`
-    const { data: prior } = await ctx.supabase.from("social_posts").select("id")
-      .eq("brokerage_id", ctx.brokerageId).eq("agent_id", agentRowId).ilike("post_brief", `${brief}%`).limit(1).maybeSingle()
+    const prior = await postBriefStartsWith(ctx.supabase, ctx.brokerageId, agentRowId, brief)
+    if (prior === null) return null // the history could not be read: propose nothing rather than a duplicate
     if (prior) return "badge social-proof post already proposed"
 
     // Agent display name via agents.user_id → users, sanitized for client-facing copy.

@@ -19,6 +19,8 @@ import { createServiceClient } from "@/lib/supabase/service"
 
 type SuppressionReason =
   | "explicit_opt_out"
+  /** A STOP texted to us: binds texts and calls only (OI-W160-10). Migration m1602 adds it to the live CHECK. */
+  | "sms_stop"
   | "tcpa_violation"
   | "federal_dnc"
   | "spam_complaint"
