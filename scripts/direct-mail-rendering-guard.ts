@@ -1,4 +1,4 @@
-import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo is a fetchable image (sandbox host)
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * scripts/direct-mail-rendering-guard.ts — test:direct-mail-rendering (wave 151, lane 151H).
  *

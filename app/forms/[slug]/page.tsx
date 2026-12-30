@@ -68,7 +68,7 @@ export default async function FormPage({ params }: PageProps) {
   const mark = tenantMarkFrom(branded ? { displayName: consentBrandName, visual: { logoUrl: brandLogo ?? officeRow?.logo_url ?? null, primaryColor: officeRow?.primary_color ?? null } } : null)
   const logo = brandLogo ?? officeRow?.logo_url ?? null
   if (branded) if (!logo) return <LogoHeld />
-  if (branded) if (!(await logoFileReadable(logo))) return <LogoHeld unreadable />
+  if (branded) if (!(await logoFileReadable(logo, form.brokerage_id))) return <LogoHeld unreadable />
   const siteHref = officeRow?.slug && !officeRow.deleted_at && officeRow.status !== 'archived' ? tenantWebsitePath(officeRow.slug) : null
 
   return (

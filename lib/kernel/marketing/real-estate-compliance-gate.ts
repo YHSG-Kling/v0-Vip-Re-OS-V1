@@ -171,7 +171,7 @@ async function logoHold(params: RunComplianceGateParams): Promise<string | null>
   }
   if (logoUrl) {
     const { logoFileReadable, LOGO_UNREADABLE } = await import('@/lib/branding/logo-readable')
-    if (!(await logoFileReadable(logoUrl))) return LOGO_UNREADABLE
+    if (!(await logoFileReadable(logoUrl, params.brokerageId))) return LOGO_UNREADABLE
   }
   const judged = validateBrandCompliance(
     { raw_content: params.content, metadata: { logo_url: logoUrl } },

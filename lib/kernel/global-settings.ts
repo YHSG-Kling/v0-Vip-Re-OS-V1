@@ -323,6 +323,14 @@ export async function updateGlobalSettings(params: {
   // roster (admin | broker | broker_owner) plus the platform superadmin.
   const svc = createServiceClient()
 
+  // OI-W160-13: a storage logo must sit in THIS tenant's folders — another tenant's object is never saved here. (An address
+  // outside our bucket is held at render, lib/branding/logo-readable.ts.)
+  const logoUpdate = (params.updates as { app_logo_url?: unknown }).app_logo_url
+  if (typeof logoUpdate === "string" && logoUpdate.trim()) {
+    const { logoStoragePath, logoBelongsTo } = await import("@/lib/branding/logo-readable")
+    if (logoStoragePath(logoUpdate.trim()) && !(await logoBelongsTo(logoUpdate.trim(), brokerageId))) throw new Error("That logo file is not one of your brokerage's. Upload your own logo.")
+  }
+
   const { error } = await svc
     .from("global_settings")
     .update({
