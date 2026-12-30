@@ -69,6 +69,7 @@
  * NO new tables (the packet rides generated_documents). Best-effort throughout —
  * the caller (the APPRAISAL_ORDERED hook) treats this as non-blocking garnish.
  */
+import { compProvenanceProven } from "@/lib/vendors/appraiser-independence"
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import {
@@ -407,10 +408,13 @@ async function gatherComps(
         ? `sold within the last ${p.soldWindowMonths} months${p.soldWindowWidened ? " (window expanded from 6 — fewer than 3 qualifying sales closed inside 6 months)" : ""}`
         : null
 
+    // Unknown provenance never goes in (the same rule as the reconsideration package). An AI web-search row stays, labelled,
+    // and the send door refuses a packet that holds one.
+    const known = (rows: ScoredComp[]) => rows.filter((c) => c.sourceProvider === "perplexity" || compProvenanceProven(c.sourceProvider))
     return {
-      closed: sourced.closedComps,
-      pending: sourced.pendingComps,
-      active: sourced.activeComps,
+      closed: known(sourced.closedComps),
+      pending: known(sourced.pendingComps),
+      active: known(sourced.activeComps),
       provenance: p,
       tierLabel,
     }
@@ -424,6 +428,8 @@ function compSourceLabel(c: ScoredComp): string {
   switch (c.sourceProvider) {
     case "rentcast":
       return "RentCast (data provider)"
+    case "batchdata":
+      return "BatchData (data provider)"
     case "idxbroker":
       return "IDX Broker feed (MLS)"
     case "perplexity":

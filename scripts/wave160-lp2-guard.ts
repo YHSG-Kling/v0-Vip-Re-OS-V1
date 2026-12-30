@@ -521,12 +521,17 @@ async function main() {
   const DEF = "app/actions/appraisal-defense.ts"
   const defWorld = () => { const m = world({
     cma_reports: [{ id: "r1", brokerage_id: B1, property_address: "1 Oak", recommended_price: 400000 }],
-    cma_comparables: [{ id: "k1", cma_id: "r1", address: "2 Elm", sale_price: 390000, distance_miles: 0.5, source_provider: "rentcast" }, { id: "k2", cma_id: "r1", address: "3 AI Way", sale_price: 900000, distance_miles: 0.1, source_provider: "perplexity" }],
+    cma_comparables: [{ id: "k1", cma_id: "r1", address: "2 Elm", sale_price: 390000, distance_miles: 0.5, source_provider: "rentcast" }, { id: "k2", cma_id: "r1", address: "3 AI Way", sale_price: 900000, distance_miles: 0.1, source_provider: "perplexity" }, { id: "k3", cma_id: "r1", address: "4 Unsourced Ct", sale_price: 910000, distance_miles: 0.05, source_provider: null }],
     cma_price_adjustments: [{ cma_report_id: "r1", adjustment_type: "price_recommendation", adjustment_amount: 5, rationale: "MODEL SAYS raise it" }, { cma_report_id: "r1", comparable_property_id: "k1", comparable_address: "2 Elm", adjustment_type: "bedrooms", adjustment_amount: 1000, rationale: "state rate" }],
   }); G.__LP2.seat = { id: U_SEAT, email: "seat@example.test" }; return m }
   const build = async (m: any) => { defWorld(); return String(JSON.stringify(await quiet(() => m.buildAppraisalDefensePackage?.({ cmaReportId: "r1" })))) }
   const made = await build(await load(DEF))
   check("7i DRIVEN the reconsideration package is stored facts: no AI-sourced comparable, no model rationale, the factual adjustment kept", /"success":true/.test(made) && made.includes("2 Elm") && made.includes("state rate") && !made.includes("3 AI Way") && !made.includes("MODEL SAYS"), made)
+  check("7i-2 a comparable with NO recorded source is not in the package", !made.includes("4 Unsourced Ct"), made)
+  check("7i-3 one provenance rule: provider and MLS rows pass; no record, 'none' and an AI search do not", ["idxbroker", "rentcast", "batchdata"].every((s) => ai.compProvenanceProven?.(s) === true) && [null, undefined, "", "none", "perplexity"].every((s) => ai.compProvenanceProven?.(s as any) === false))
+  const loose = await mutant(DEF, "const recorded = comps.filter((c) => compProvenanceProven(c.source_provider))", 'const recorded = comps.filter((c) => c.source_provider !== "perplexity")')
+  check("7i-4 CONTROL the old filter lets the unsourced row through", (await build(loose)).includes("4 Unsourced Ct"), loose.__noMutation ?? loose.__loadError)
+  check("7i-5 the appraiser packet applies the same rule where it gathers comparables (source check)", /closed: known\(sourced\.closedComps\),\s*pending: known\(sourced\.pendingComps\),\s*active: known\(sourced\.activeComps\)/.test(code("lib/kernel/appraiser-packet.ts")) && /compProvenanceProven\(c\.sourceProvider\)/.test(code("lib/kernel/appraiser-packet.ts")))
   const leaky = await mutant(DEF, 'const factual = (adjustments ?? []).filter((a: any) => a.adjustment_type !== "price_recommendation")', "const factual = (adjustments ?? [])")
   check("7j MUTATION without the filter the model's words reach the package", (await build(leaky)).includes("MODEL SAYS"), leaky.__noMutation ?? leaky.__loadError)
   const blank = await build(await load(DEF))
