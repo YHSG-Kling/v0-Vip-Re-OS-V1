@@ -329,7 +329,8 @@ function readBrowserSiteState(): BrowserSiteState {
   try { framed = window.self !== window.top } catch { framed = true }
   let reopenable = false
   try { reopenable = /^\/(privacy|legal)(\/|$)/.test(window.location.pathname) } catch { reopenable = false }
-  return { choices: siteTrackingChoices({ cookieValue, gpc, optInRegion: isOptInRegionTimeZone(timeZone) }), framed, reopenable }
+  // An unreadable time zone is an unknown region, which counts as opt-in.
+  return { choices: siteTrackingChoices({ cookieValue, gpc, optInRegion: !timeZone || isOptInRegionTimeZone(timeZone) }), framed, reopenable }
 }
 
 /** PURE read of this browser's Functional choice — what keeps an identifier in browser storage asks it first (wave 160 LP2). */
@@ -338,7 +339,9 @@ export function browserAllowsFunctional(): boolean {
   return readBrowserSiteState().choices.functional
 }
 
-function writeSiteChoices(analytics: boolean, marketing: boolean, functional: boolean, gpcSeen: boolean): void {
+/** The banner's one writer: the choice itself is a strictly necessary cookie, set whatever was chosen.
+ *  @proofSeam the banner below is its runtime caller; scripts/wave159-e1-guard.ts drives it with Functional off. */
+export function writeSiteChoices(analytics: boolean, marketing: boolean, functional: boolean, gpcSeen: boolean): void {
   const value = serializeSiteChoices({ ackVersion: siteAcknowledgmentVersion(), analytics, marketing, functional, gpcSeen, chosenAtMs: Date.now() })
   const secure = typeof window !== "undefined" && window.location.protocol === "https:" ? "; Secure" : ""
   document.cookie = `${SITE_CHOICES_COOKIE}=${value}; Path=/; Max-Age=${SITE_CHOICES_MAX_AGE_DAYS * 86_400}; SameSite=Lax${secure}`

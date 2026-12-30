@@ -927,6 +927,15 @@ export function siteChoicesFromCookieHeader(cookieHeader: string | null | undefi
   return null
 }
 
+/** The EU / EEA, the United Kingdom, Switzerland and their territories, as ISO 3166-1 alpha-2. */
+const OPT_IN_COUNTRIES = new Set('AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB UK CH AX GF GP MQ RE YT MF GI GG JE IM'.split(' '))
+/** PURE — the same question at a server door, from the hosting platform's country header (x-vercel-ip-country; no address is
+ *  read or kept). An unknown region counts as opt-in: Functional stays off until the visitor chooses (wave 160 LP2 r8). */
+export function isOptInRegionCountry(country: string | null | undefined): boolean {
+  const c = String(country ?? '').trim().toUpperCase()
+  return !/^[A-Z]{2}$/.test(c) || c === 'XX' || OPT_IN_COUNTRIES.has(c)
+}
+
 /** PURE — a coarse, IP-free opt-in-region heuristic from the browser's own time zone (Europe / UK / EU Atlantic islands). */
 export function isOptInRegionTimeZone(timeZone: string | null | undefined): boolean {
   const tz = String(timeZone ?? '')

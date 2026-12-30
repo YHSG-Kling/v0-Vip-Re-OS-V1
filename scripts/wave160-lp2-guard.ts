@@ -212,8 +212,14 @@ async function main() {
   check("3c the banner shows a Functional switch", (cc.SITE_NOTICE_CATEGORIES ?? []).some((c: any) => c.wording === "cookie_category_functional" && c.switchId === "functional"))
   const ref = await load("app/api/ref/route.ts")
   const { NextRequest } = await import("next/server")
-  const hit = async (cookie: string | null) => { const res: any = await quiet(() => ref.GET?.(new NextRequest("https://app.vipagents.test/api/ref?code=PARTNER1", cookie ? { headers: { cookie } } : undefined))); return !!res?.cookies?.get?.("vip_aff_ref") }
+  // FIXTURE MOVED (r8 E): an unknown region now counts as opt-in, so the default-on control names a notice-and-choice country.
+  const hit = async (cookie: string | null, country: string | null = "US") => { const res: any = await quiet(() => ref.GET?.(new NextRequest("https://app.vipagents.test/api/ref?code=PARTNER1", { headers: { ...(cookie ? { cookie } : {}), ...(country ? { "x-vercel-ip-country": country } : {}) } }))); return !!res?.cookies?.get?.("vip_aff_ref") }
   check("3d the partner-link cookie is set by default (control) and not set when Functional is off", await hit(null) === true && await hit(`vip_privacy_choices=${off}`) === false)
+  const chose = encodeURIComponent(["v1", "website-acknowledgment-2026-12-04.draft", "a0", "m0", "g0", "1798000000", "f1"].join("|"))
+  check("3e a European visitor who has made no choice gets no partner-link cookie; nor does an unknown region", await hit(null, "DE") === false && await hit(null, "GB") === false && await hit(null, null) === false)
+  check("3f CONTRAST the same European visitor who turned Functional on gets it", await hit(`vip_privacy_choices=${chose}`, "DE") === true)
+  const signupSrc = code("app/actions/auth/signup-brokerage.ts")
+  check("3g the signup door passes the same opt-in-region signal", /optInRegion: isOptInRegionCountry\(\(await headers\(\)\)\.get\("x-vercel-ip-country"\)\)/.test(signupSrc))
   check("3e both chat widgets and sign-up ask the choice before keeping or using an identifier", /browserAllowsFunctional\(\)/.test(code("app/widget/chat/widget-chat-client.tsx")) && /browserAllowsFunctional\(\)/.test(code("app/widget/[brokerageSlug]/widget-chat-client.tsx")) && /functional \? jar\.get\(AFFILIATE_REF_COOKIE\)/.test(code("app/actions/auth/signup-brokerage.ts")))
 
   section("4 — acceptance receipts record the user id (source check)")
