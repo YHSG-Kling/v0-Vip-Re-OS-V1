@@ -1,0 +1,7 @@
+wave160-f5-guard — tree: /tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad/wave159/successor/ads
+
+[x] after launch: paused when it goes wrong, resumed only on a press, every proposal expires (SIMULATED)
+  ✓ journey: launched and live
+  ✗ [x] ran — "TypeError: Cannot read properties of undefined (reading 'negatives')\n    at screenGoogleSearchTerm (/tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad/wave159/successor/ads/lib/ads/connectors/ad-payload.ts:699:57)\n    at <anonymous> (/tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad/wave159/successor/ads/lib/ads/ad-pla
+
+wave160-f5: 1 passed, 1 failed

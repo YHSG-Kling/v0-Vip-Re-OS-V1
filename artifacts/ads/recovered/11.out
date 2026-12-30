@@ -1,0 +1,203 @@
+    // Record the staged campaign on the action so the ledger names it.
+    input.campaign_id = campaignId
+  }
+  // A `content_winner` proposal (ads_manager:content_winner) carries the winning
+  // post and no campaign either — it failed the same way. On approval it STAGES
+  // the paid campaign from the post (lib/ads/promote-post.ts): compliance-first
+  // creative in the one approval queue, then the ordinary Meta launch gates.
+  if (!campaignId && action === "launch_ad_campaign" && input.post_id) {
+    const { stageCampaignFromSocialPost } = await import("@/lib/ads/promote-post")
+    const staged = await stageCampaignFromSocialPost({ brokerageId, postId: String(input.post_id), client: svc })
+    if (!staged.ok || !staged.campaignId) return { status: "failed", result: { error: `could not stage a paid campaign from the post: ${staged.reason}` } }
+    campaignId = staged.campaignId
+    input.campaign_id = campaignId
+    if (!staged.alreadyStaged) {
+      // The creative is a DRAFT until a human approves the words; say so
+      // rather than fall through to "campaign is draft, must be approved".
+      return { status: "skipped", result: { campaign_id: campaignId, creative_id: staged.creativeId, reason: "paid campaign staged from the winning post — approve the creative in the ad approval queue, then approve the campaign to launch" } }
+    }
+  }
+  if (!campaignId) return { status: "failed", result: { error: "campaign_id required" } }
+  const { data: c } = await svc.from("ad_campaigns").select("id, brokerage_id, status, daily_budget, platform, targeting_config, agent_user_id, team_id").eq("id", campaignId).maybeSingle()
+  const campaign = c as { id: string; brokerage_id: string; status: string; daily_budget: number | null; platform: string; targeting_config: Record<string, unknown> | null; agent_user_id: string | null; team_id: string | null } | null
+  if (!campaign) return { status: "failed", result: { error: "campaign not found" } }
+  if (campaign.brokerage_id !== brokerageId) return { status: "failed", result: { error: "campaign outside brokerage" } }
+  const currentDaily = Number(campaign.daily_budget ?? 0)
+
+  switch (action) {
+    case "launch_ad_campaign": {
+      if (!approverUserId) return { status: "skipped", result: { reason: "launching an ad needs a person's approval" } }
+      const authority = await adSpendAuthority(svc, brokerageId, approverUserId, campaign)
+      if (!authority.mayRelease) return { status: "skipped", result: { reason: authority.reason ?? `only ${authority.waitsFor} can release this spend` } }
+      // ── Streaming TV (Vibe.co) ──────────────────────────────────────────
+      // The creative is the rendered video on the staged row, not an
+      // ad_creative_variations row; the connection is the Connection OS's
+      // 'vibe' credential, not platform_credentials; and the publish is the
+      // real Vibe chain. The human gate is the approval of THIS action.
+      if (campaign.platform === "vibe_ctv") {
+        if (!["draft", "approved"].includes(campaign.status)) return { status: "skipped", result: { reason: `campaign is ${campaign.status}, nothing to launch` } }
+        if (currentDaily > MAX_AD_DAILY_BUDGET_USD) return { status: "failed", result: { error: `daily budget $${currentDaily} exceeds cap $${MAX_AD_DAILY_BUDGET_USD}` } }
+        const { launchCtvCampaignOnVibe } = await import("@/lib/ads/ctv-campaign")
+        const r = await launchCtvCampaignOnVibe({ campaignId, brokerageId, actorUserId: null, launchedVia: "ads_manager", client: svc })
+        if (!r.dispatched) {
+          // not connected / unreadable / Vibe refused: the row stays draft and
+          // the manual vibe.co + Mark-as-launched path remains. Honest skip.
+          return { status: "skipped", result: { campaign_id: campaignId, reason: r.reason } }
+        }
+        return { status: "succeeded", result: { campaign_id: campaignId, status: "live", external_campaign_id: r.vibeCampaignId, launched_via: "ads_manager" } }
+      }
+      // ── ChatGPT Ads (OpenAI Advertiser API) ─────────────────────────────
+      // The copy is the APPROVED creative in the one queue; the connection is
+      // the Ads API key (provider 'openai_ads'); the publish is the real chain
+      // (geo lookup → upload → campaign → ad group → ad → activate). The human
+      // gate is the approval of THIS action. Not connected → honest skip; the
+      // staged package + ads.openai.com by hand remains.
+      if (campaign.platform === "chatgpt") {
+        if (!["draft", "approved"].includes(campaign.status)) return { status: "skipped", result: { reason: `campaign is ${campaign.status}, nothing to launch` } }
+        if (currentDaily > MAX_AD_DAILY_BUDGET_USD) return { status: "failed", result: { error: `daily budget $${currentDaily} exceeds cap $${MAX_AD_DAILY_BUDGET_USD}` } }
+        const { launchChatgptCampaignOnOpenai } = await import("@/lib/ads/chatgpt-campaign")
+        const r = await launchChatgptCampaignOnOpenai({ campaignId, brokerageId, actorUserId: null, launchedVia: "ads_manager", client: svc })
+        if (!r.dispatched) return { status: "skipped", result: { campaign_id: campaignId, reason: r.reason } }
+        return { status: "succeeded", result: { campaign_id: campaignId, status: "live", external_campaign_id: r.openaiCampaignId, review_status: r.reviewStatus ?? null, launched_via: "ads_manager" } }
+      }
+      // ── The two other TV connections (GroundTruth / StackAdapt — wave 146, ruling 8) ──
+      // Same shape as Vibe: the staged TV master is the creative, the human gate is the approval of THIS action, and
+      // the ONE TV router publishes through the connector whose publish re-runs the broadcast gate first.
+      if (TV_CONNECTION_PLATFORMS.has(campaign.platform)) {
+        if (!["draft", "approved"].includes(campaign.status)) return { status: "skipped", result: { reason: `campaign is ${campaign.status}, nothing to launch` } }
+        if (currentDaily > MAX_AD_DAILY_BUDGET_USD) return { status: "failed", result: { error: `daily budget $${currentDaily} exceeds cap $${MAX_AD_DAILY_BUDGET_USD}` } }
+        const { launchTvCampaign } = await import("@/lib/ads/ctv-campaign")
+        const r = await launchTvCampaign({ campaignId, brokerageId, actorUserId: null, launchedVia: "ads_manager", client: svc })
+        if (!r.dispatched) return { status: "skipped", result: { campaign_id: campaignId, reason: r.reason } }
+        return { status: "succeeded", result: { campaign_id: campaignId, status: "live", external_campaign_id: r.externalCampaignId ?? null, platform: campaign.platform, launched_via: "ads_manager" } }
+      }
+      // TRY AGAIN ON A CAMPAIGN THAT EXISTS BUT WAS NOT SWITCHED ON (moved here from the card door, so both doors run it under
+      // the same approver): mark the switch-on due under this person; the publisher re-checks everything before it spends.
+      if (campaign.status === "paused" && isRetryableActivation(campaign.targeting_config)) {
+        const { data: due, error: dueErr } = await svc.from("ad_campaigns")
+          .update({ targeting_config: { ...(campaign.targeting_config ?? {}), activation_step: "due", launch_approved_by: approverUserId, launch_account: authority.account, payer: authority.payer } })
+          .eq("id", campaignId).eq("brokerage_id", brokerageId).eq("status", "paused").select("id")
+        if (dueErr || !due?.length) return { status: "failed", result: { error: dueErr?.message ?? "campaign not found" } }
+        const { publishLaunchingCampaigns } = await import("@/lib/ads/launch-assembler")
+        const run = await publishLaunchingCampaigns(brokerageId, svc, null, campaignId)
+        return run.published === 1 && run.failed === 0
+          ? { status: "succeeded", result: { campaign_id: campaignId, status: "switched_on" } }
+          : { status: "failed", result: { error: "It still could not be switched on. The reason is on the campaign." } }
+      }
+      if (campaign.status !== "approved") return { status: "skipped", result: { reason: `campaign is ${campaign.status}, must be approved` } }
+      // A REFUSED LAUNCH IS PUT ON THE CAMPAIGN (review M2) — the card shows the reason and offers Try again.
+      const refused = async (out: AdActionResult): Promise<AdActionResult> => {
+        const r = out.result as { reason?: string; error?: string; missing?: string[]; violations?: string[] }
+        const need = (r.missing ?? []).map((m) => AD_MISSING_WORDS[m] ?? m)
+        const why = [r.reason ?? r.error, need.length ? `it still needs ${need.join(", ")}` : "", ...(r.violations ?? [])].filter(Boolean).join("; ")
+        const { data, error } = await svc.from("ad_campaigns").update({ targeting_config: { ...(campaign.targeting_config ?? {}), last_publish_error: why } })
+          .eq("id", campaignId).eq("brokerage_id", brokerageId).eq("status", "approved").select("id")
+        if (error || !data?.length) console.error(`[ad-manager] campaign ${campaignId}: launch refusal not saved: ${error?.message ?? "no row matched"}`)
+        return { ...out, result: { ...out.result, reason: why } }
+      }
+      // Must have at least one APPROVED creative before any spend.
+      const { count } = await svc.from("ad_creative_variations").select("id", { count: "exact", head: true })
+        .eq("ad_campaign_id", campaignId).eq("approval_status", "approved")
+      if ((count ?? 0) === 0) return refused({ status: "skipped", result: { reason: "no approved creative — cannot launch" } })
+      // THE APPROVED VERSION IS WHAT PUBLISHES (wave 146, lane 146E — owner ruling 9 + contract C4's version ledger;
+      // closes 145Z's "the launched ad has no publication check against its final"). Each approved creative's copy must
+      // be the final a person approved (lib/marketing/humanize-final.ts checkDistributionPublication) — an edit after
+      // staging is re-audited for what no approval waives (fair housing, prohibited words, carried disclosures). A
+      // refused read of the version ledger refuses the launch (fail closed).
+      {
+        const { data: approvedCreatives, error: acErr } = await svc.from("ad_creative_variations").select("id, primary_text")
+          .eq("ad_campaign_id", campaignId).eq("brokerage_id", brokerageId).eq("approval_status", "approved")
+        if (acErr) return refused({ status: "skipped", result: { reason: `approved creatives could not be read: ${acErr.message}` } })
+        const { checkDistributionPublication } = await import("@/lib/marketing/humanize-final")
+        for (const cr of (approvedCreatives ?? []) as Array<{ id: string; primary_text: string | null }>) {
+          if (!cr.primary_text?.trim()) continue
+          const v = await checkDistributionPublication(svc as never, { brokerageId, assetKind: "ad_creative", assetTable: "ad_creative_variations", assetId: cr.id, content: cr.primary_text, approval: { approved: true, by: null, at: null } })
+          if (!v.ok) return refused({ status: "skipped", result: { reason: `approved creative ${cr.id} is not publishable as approved: ${v.reason}` } })
+        }
+      }
+      // Provider connection required before spend (business rule #9): no fake launch
+      // on a platform with no connected ad account.
+      const { isAdPlatformConnected } = await import("@/lib/ads/connection-status")
+      const conn = await isAdPlatformConnected(brokerageId, campaign.platform, svc, (await import("./connection-status")).adOwnerOfCampaign(campaign))
+      if (!conn.connected) return refused({ status: "skipped", result: { reason: conn.reason ?? "ad platform not connected" } })
+      // Hard cap: never launch a campaign whose daily budget exceeds the ceiling.
+      if (currentDaily > MAX_AD_DAILY_BUDGET_USD) return refused({ status: "failed", result: { error: `daily budget $${currentDaily} exceeds cap $${MAX_AD_DAILY_BUDGET_USD}` } })
+      // Assemble the EXACT provider payload + validate every required param and the
+      // Fair Housing rules BEFORE anything reaches the platform. Missing params or a
+      // Housing violation blocks the launch with the specific reason.
+      const { assembleAdFromCampaign } = await import("@/lib/ads/launch-assembler")
+      const { validateAdReadiness, assembleAd } = await import("@/lib/ads/connectors/ad-payload")
+      const asm = await assembleAdFromCampaign(campaignId, svc)
+      if (!asm.ok || !asm.input) return refused({ status: "skipped", result: { reason: asm.error ?? "could not assemble ad" } })
+      const readiness = validateAdReadiness(asm.input)
+      if (!readiness.ready) return refused({ status: "skipped", result: { reason: "ad not ready to publish", missing: readiness.missing, violations: readiness.violations } })
+      // Store the assembled provider structure; flip to 'launching'. The publisher
+      // (ad-publish, async) makes the real Meta/Google create calls and flips to live.
+      const assembled = assembleAd(asm.input)
+      // A refused flip used to report "succeeded" while the campaign never reached
+      // the publisher's 'launching' queue.
+      // launch_approved_by is the person whose approval lets the publisher switch the ad on (never taken from action input).
+      // WHO PAID stays on the campaign (launch_account beside agent_user_id / team_id), so a lead it brings can inherit it.
+      const { data: flipped, error: launchErr } = await svc.from("ad_campaigns").update({ status: "launching", targeting_config: { ...(campaign.targeting_config ?? {}), assembled_ad: assembled.meta ?? assembled.google, last_publish_error: null, launch_approved_by: approverUserId, launch_attempt: crypto.randomUUID(), launch_account: authority.account, payer: authority.payer } })
+        .eq("id", campaignId).eq("brokerage_id", brokerageId).eq("status", "approved").select("id")
+      if (launchErr || !flipped?.length) return { status: "failed", result: { error: `ad campaign launch refused: ${launchErr?.message ?? "the campaign changed while it was being launched"}` } }
+      await sentinelWrite(svc, import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({ brokerageId: brokerageId, entityType: "ad_campaign", entityId: campaignId, event: "ad_campaign_launched", actorUserId: approverUserId, metadata: { via: "ads_manager" },
+ auditOnly: true}).then(k.asWriteResult)), { table: "lifecycle_events", flow: "ad_campaign_launched_echo", brokerageId, reason: "lifecycle echo after the launch flip landed" })
+      return { status: "succeeded", result: { campaign_id: campaignId, status: "launching", validated: true } }
+    }
+    case "pause_ad_campaign":
+      // A refused pause reported "succeeded" while the campaign kept SPENDING; wave 160 F5 round 3: the pause is the platform's.
+      return pauseAdCampaignAtProvider(brokerageId, campaignId, svc)
+    case "shift_ad_budget":
+    case "scale_ad_creative": {
+      const requested = Number(input.new_daily_budget ?? 0)
+      if (!(requested > 0)) return { status: "failed", result: { error: "new_daily_budget required" } }
+      // HARD CAP enforced at execution — clamp to the ceiling + scale limit even if
+      // the proposal (or an edited approval) asked for more.
+      const applied = clampDailyBudget(requested, currentDaily)
+      const { error: budgetErr } = await svc.from("ad_campaigns").update({ daily_budget: applied }).eq("id", campaignId)
+      if (budgetErr) return { status: "failed", result: { error: `ad budget change refused: ${budgetErr.message}` } }
+      return { status: "succeeded", result: { campaign_id: campaignId, requested_daily_budget: requested, applied_daily_budget: applied, capped: applied < requested } }
+    }
+    default:
+      return { status: "failed", result: { error: "unknown ad action_type" } }
+  }
+}
+
+
+// ── Wave 108F — the envelope-bound autonomous REALLOCATION ──────────────────
+
+export interface AutonomousShiftResult { ok: boolean; shiftedDailyUsd: number; from: { id: string; before: number; after: number } | null; to: { id: string; before: number; after: number } | null; error?: string }
+
+/** PURE — the daily amounts after moving `shift` from one campaign to another under the hard caps (the receiving
+ *  side is clamped by clampDailyBudget; the shift shrinks to what it can absorb; a campaign never drops below $1/day).
+ * @proofSeam scripts/autonomous-budgeting-guard.ts asserts the reallocation under the caps directly. */
+export function planBudgetShift(fromDaily: number, toDaily: number, shift: number): { shift: number; fromAfter: number; toAfter: number } {
+  const want = Math.max(0, Math.min(shift, fromDaily - 1))
+  const toAfter = clampDailyBudget(toDaily + want, toDaily)
+  const moved = Math.max(0, Math.round((toAfter - toDaily) * 100) / 100)
+  return { shift: moved, fromAfter: Math.round((fromDaily - moved) * 100) / 100, toAfter: Math.round((toDaily + moved) * 100) / 100 }
+}
+
+/**
+ * Execute an ENVELOPE-AUTHORISED shift (the caller already consumed autonomy_budgets' ads_budget_shift envelope):
+ * two ad_manager_actions rows (shift_ad_budget, approved_by NULL = autonomous, rationale names the policy ref) run
+ * through the SAME handler and hard caps as a human-approved shift. Tenant-pinned reads; outcomes recorded.
+ */
+export async function executeAutonomousBudgetShift(
+  svc: ReturnType<typeof createServiceClient>,
+  input: { brokerageId: string; fromCampaignId: string; toCampaignId: string; dailyShiftUsd: number; policyRef: string; reason: string },
+): Promise<AutonomousShiftResult> {
+  const fail = (error: string): AutonomousShiftResult => ({ ok: false, shiftedDailyUsd: 0, from: null, to: null, error })
+  const { data, error } = await svc.from("ad_campaigns").select("id, brokerage_id, status, daily_budget, platform, agent_user_id, team_id, targeting_config").eq("brokerage_id", input.brokerageId).in("id", [input.fromCampaignId, input.toCampaignId])
+  if (error) return fail(`ad_campaigns read refused: ${error.message}`)
+  const rows = (data ?? []) as Array<{ id: string; status: string; daily_budget: number | null; platform: string; agent_user_id: string | null; team_id: string | null; targeting_config: Record<string, any> | null }>
+  const from = rows.find((r) => r.id === input.fromCampaignId), to = rows.find((r) => r.id === input.toCampaignId)
+  if (!from || !to) return fail("both campaigns must belong to this brokerage")
+  if (from.status !== "live" || to.status !== "live") return fail("both campaigns must be live")
+  // MONEY NEVER MOVES BETWEEN PAYERS (levels review G7): both must spend from the same ad account — the one each was released
+  // on, else the one the owner cascade gives it. An account that cannot be told is not "the same account".
+  const paidFrom = async (r: (typeof rows)[number]): Promise<string | null> => {
+    if (!["facebook", "instagram", "google"].includes(r.platform)) return `brokerage:${r.platform}`
+ performance; deriveMetrics; toAdPerformanceRow column mapping. Layer 2 \u2014 live (gated): a custom audience with NO connected account records a REAL \"" },
+using-clean, not a copy). Layer 2 \u2014 live (gated): ingest an ad lead \u2192 assert a CONSENTED contact + consent event; seed competitor_ads + an Asset-Manager vid\"" },
