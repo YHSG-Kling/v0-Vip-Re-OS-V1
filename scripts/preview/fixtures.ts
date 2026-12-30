@@ -419,7 +419,7 @@ export function buildFixtures(): Db {
   chainRow(2, { offer_price: 384000, status: "accepted", buyer_signed_at: iso(-32), seller_signed_at: iso(-31), transaction_id: fx("f2", 1), compliance_passed_at: iso(-31), inspection_period_days: 32, financing_contingency_days: 45, metadata: { outside_loop: { issued_by: "buyer" } } })
   const firstDeal = (db.transactions ?? []).find((t) => t.id === fx("f2", 1))
   // the offer bridge books the deal to the offer's agent, so that agent can open it
-  if (firstDeal) Object.assign(firstDeal, { offer_id: chainIds[2], agent_id: buyerAgent.agentId })
+  if (firstDeal) Object.assign(firstDeal, { offer_id: chainIds[2], agent_id: buyerAgent.agentId, compliance_passed_at: iso(-31) })
   put("offers", { id: fx("f9", 13), brokerage_id: TENANT, agent_id: buyerAgent.agentId, contact_id: buyerId, listing_id: marsh.id, property_address: marsh.address, offer_price: 388500, offer_type: "backup", current_round: 1, status: "accepted", buyer_signed_at: iso(-6), seller_signed_at: iso(-5), compliance_passed_at: iso(-5), financing_type: "cash", earnest_money: 12000, closing_date: day(45), metadata: { backup: { position: 2, recorded_at: iso(-5) } }, submitted_at: iso(-7), created_at: iso(-7), updated_at: iso(-5) })
   marsh.metadata = { backup_offers: { accepting: true, set_by: PERSONAS.agent.userId, set_at: iso(-8) } }
 
