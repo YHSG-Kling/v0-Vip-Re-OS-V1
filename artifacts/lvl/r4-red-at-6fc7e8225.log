@@ -1,0 +1,149 @@
+━━ LV-LEADS — ROUTE TO WHO PAID (wave 160, SIMULATED) ━━
+
+§1 — the five journeys (Meta lead form → contact)
+  ✓ agent-paid → the paying agent, at once, reason recorded
+  ✓ …campaign_attribution_id = the marketing campaign; metadata.ad_campaign_id = the ad campaign; payer kept
+  ✓ …and Graph was asked for campaign_id, ad_id, adset_id
+  ✓ team-paid → the team's own routing picks a member; contacts.team_id = the payer team; reason recorded
+  ✓ brokerage-paid → the brokerage's own rules, as before
+  ✓ inactive paying agent → falls through to the rules, never the inactive agent
+  ✗ …and the record says why — {"method":"solo_agent","rule_id":null,"creator_user_id":null,"reason":"the brokerage's single agent owns every contact; paid-source owner rule skipped: paid by agent 00000000-0000-4000-8000-000000000012, inactive → brokerage lead desk"}
+  ✓ unattributed → the brokerage's rules; nothing stamped
+  | agent-paid (solo tenant) | paying agent | paid_source | team_id=none | campaign=stamped |
+  | team-paid | team member | team_load_balance | team_id=payer team | campaign=stamped |
+  | brokerage-paid | house agent (brokerage rules) | load_balance | team_id=none | campaign=stamped |
+  | inactive paying agent (solo tenant) | house agent (brokerage rules) | solo_agent | team_id=none | campaign=stamped |
+  | unattributed | house agent (brokerage rules) | load_balance | team_id=none | campaign=none |
+
+§2 — adverse
+  ✓ duplicate callback → one contact, same agent
+  ✓ wrong tenant: another brokerage's campaign id is never ours → unattributed
+  ✓ a payer with no agent seat (an AI / staff seat) takes no person
+  ✓ an existing agent keeps the person (no reassignment by buying an ad)
+[ad-lead-intake] lead lg-jo not captured (will be retried): captureContact: the ad campaign could not be read (ad_campaigns refused) (nothing written)
+  ✓ a refused campaign read PARKS the lead (retryable), nothing written
+  ✓ MUTATION CONTROL: the same campaign with the payer key removed no longer reaches the payer
+  ✓ MUTATION CONTROL (Page map): account_id is the AD ACCOUNT, so without the recorded Page the lead is parked
+[ad-lead-intake] lead lg-c not captured (will be retried): this exact submission is being recorded right now — not captured twice
+  ✓ CONCURRENT duplicate webhooks → one contact
+
+§3 — the lead path (autoAssignLead)
+  ✓ an UNQUALIFIED paid lead stays with the brokerage
+  ✓ qualified agent-paid lead → the paying agent, reason in routing_reason
+  ✓ qualified team-paid lead → the team's board
+  ✓ qualified brokerage-paid lead → the brokerage's rules
+  ✓ inactive paying agent → rules, and the skip is said
+  ✓ paying agent's book on an open transfer → the covering agent
+  ✓ team tier: a paying agent off the team's board is passed over
+  ✓ a marketing campaign id with no ad tag is NOT paid on the lead path
+
+§3b — a paying team's own routing, never widened
+  ✓ the team lead's RULE decides, not the default method
+  ✓ a brokerage rule naming an outsider cannot take it or hide the team's rule
+  ✓ …nor on the contact path
+  ✓ a brokerage rule naming nobody is never widened into the team
+  ✓ the coverage hop never leaves the team (lead path)
+  ✓ …nor on the contact path (cover)
+  ✓ TEAM-TIER tenant: the team's account is the tenant's own → normal tenant routing, no paid rung
+  ✓ team-paid under a Manual default → PARKED with the brokerage (contact, no agent, team kept), never rejected
+  ✓ …and the lead desk is told once
+
+§4 — cost, doors, the Page map
+  ✓ P1-3: a paid lead's tenant cost is the ad budget, joined on ad_campaigns.marketing_campaign_id
+  ✓ untagged: only the brokerage-paid budget is pooled
+  ✓ a lead from the agent's ad carries none of the brokerage's budget
+  ✓ POSITIVE CONTROL: a live site ad's tag on the website → payer, attribution + utm
+  ✓ the ad for THIS listing, on this listing's door → payer
+  ✓ ad tag ignored on another listing's door (listing agent keeps the lead): no payer, no paid stamp
+  ✓ ad tag ignored on a form the ad does not point at: no payer, no paid stamp
+  ✓ ad tag ignored on a paused campaign: no payer, no paid stamp
+  ✓ an email link with only a marketing campaign id is not paid
+  ✓ the second spelling is gone: ?vipc is not a tag
+  ✓ /listing/<slug> resolves to that listing's door
+  ✓ the listing inquiry door, its form and the widget door carry the tag
+  ✓ the OAuth callback exchanges for the long-lived token BEFORE storing or listing Pages
+  ✓ …and asks for the lead-form permissions
+  ✗ C: nothing is subscribed before the save — [{"token":"page-derived-tok","path":["page-lvl","subscribed_apps"],"body":{"subscribed_fields":"leadgen"}},{"token":"tok-2","path":["pg-bad","subscribed_apps"],"body":{"subscribed_fields":"leadgen"}}]
+  ✓ the Page token is kept, encrypted
+  ✓ every Page (both result pages) is subscribed to leadgen; a refusal is named
+
+§5 — the review's cases
+  ✓ Meta: submitted more than 24h after the pause → not paid, and said
+  ✗ POSITIVE CONTROL: within 24h of the pause → still paid — {"id":"3558ba1b-0bec-46d1-a1dc-8d53349d6a54","brokerage_id":"00000000-0000-4000-8000-000000000001","agent_id":"00000000-0000-4000-8000-000000000010","first_name":"quin","last_name":"Tester","email":"quin@example.test","phone":null,"phone_secondary":null,"address":null,"city":null,"state":null,"zip_code":null,"mailing_address":null,"mailing_city":null,"mailing_state":null,"mailing_zip":null,"preferred_channel":null,"source":"ad_lead_form:facebook","tcpa_consent":false,"tcpa_consent_date":null,"isa_reengage_allowed":true,"dnc_status":false,"last_scored_at":"2026-12-30T11:20:58.958Z"}
+  ✓ Meta: an organic submission is not paid
+  ✓ a covered paying agent: the cover takes it and is named
+[ad-lead-intake] lead lg-tia not captured (will be retried): resolveAgentForContact: the covering agent could not be read (cover refused) (no agent picked on a guess)
+  ✓ a refused cover read HOLDS (retryable), nobody routed on a guess
+[ad-lead-intake] lead lg-rk not captured (will be retried): Failed to create contact: contacts insert refused
+  ✓ a save that fails is retryable, never a terminal rejection
+  ✓ …and the retry then lands the person
+
+§7 — the idle paid-lead loop (owner 2026-12-30), a pass of the speed-to-lead sweep; 15 working minutes
+  ✓ inside the window nothing moves
+  ✗ first miss: the holder is ASKED, nothing moves — ["reroute"]
+  ✗ no response and no activity in the grace window → re-routed to another agent, both told, ledgered — {"r1":{"scanned":1,"rerouted":0,"escalated":1,"reminded":0,"closed":0,"unchecked":0},"first":"00000000-0000-4000-8000-000000000010","second":"00000000-0000-4000-8000-000000000016","s":["reroute","escalate"]}
+  ✓ a duplicate tick does nothing again
+  ✗ second miss → the BROKER (brokerage-paid), not another re-route — {"r2":{"scanned":1,"rerouted":0,"escalated":0,"reminded":0,"closed":0,"unchecked":0},"n":[{"id":"175efc96-5f84-495c-a134-2904769e8079","user_id":"00000000-0000-4000-8000-000000000026","brokerage_id":"00000000-0000-4000-8000-000000000001","contact_id":"068e5fc6-fe1f-46a0-a2da-43d06322e0ec","type":"paid_lead_watch","title":"pat is yours now","body":"They answered a paid ad and had no touch for 15 working minutes. Reach out now.","entity_type":"contact","entity_id":"068e5fc6-fe1f-46a0-a2da-43d06322e0ec","priority":"high","channel":"in_app","is_read":false,"created_at":"2026-12-30T11:20:59.047Z"},{"id":"39eb9abb-e715-4392-a34f-e93df62ad509","user_id":"00000000-0000-4000-8000-000000000020","brokerage_id":"00000000-0000-4000-8000-000000000001","contact_id":"068e5fc6-fe1f-46a0-a2da-43d06322e0ec","type":"paid_lead_watch","title":"pat moved to another agent","body":"No touch for 15 working minutes on a paid-ad contact.","entity_type":"contact","entity_id":"068e5fc6-fe1f-46a0-a2da-43d06322e0ec","priority":"high","channel":"in_app","is_read":false,"created_at":"2026-12-30T11:20:59.047Z"},{"id":"e26700b4-ae6d-41c3-a686-8f71406a7bb4","user_id":"00000000-0000-4000-8000-000000000040","brokerage_id":"00000000-0000-4000-8000-000000000001","contact_id":"068e5fc6-fe1f-46a0-a2da-43d06322e0ec","type":"paid_lead_watch","title":"pat is still untouched","body":"A paid-ad contact was not worked twice over. Take it or place it.","entity_type":"contact","entity_id":"068e5fc6-fe1f-46a0-a2da-43d06322e0ec","priority":"high","channel":"in_app","is_read":false,"created_at":"2026-12-30T11:20:59.050Z"}]}
+  ✓ …once
+  ✓ a person's touch closes the loop
+  ✓ …and it stays closed
+  ✓ team-paid: re-routed INSIDE the team only
+  ✓ …second miss → the TEAM LEAD, not the broker
+  ✗ nobody else in the paying team → the team lead, never an outsider — {"a":"00000000-0000-4000-8000-000000000013","s":["escalate"]}
+  ✓ agent-paid: REMINDED, never re-routed
+  ✓ …two reminders, then closed; still theirs
+  ✓ they replied → not re-routed; holder and broker told once; closed
+  ✓ opted out → closed, nobody moved, nobody belled
+  ✓ outside working hours it waits
+  ✓ POSITIVE CONTROL: 16 working minutes into the morning it is asked, then moves
+  ✓ due, but it is after hours → it waits for the morning
+  ✓ AI off: observed and told, nothing moved
+  ✓ an unreadable read escalates 'could not check' once, moves nobody
+  ✓ roster unreadable → could not check, nobody moved
+  ✓ parked: escalated at each bound
+  ✓ …then to platform staff only after a working day
+  ✓ …the next day: broker again and platform staff
+  ✓ claimed → ledgered and the clock restarts for the holder
+  ✓ seven days: expired, the supervisor told, closed
+[completion-tracking] durable check not scheduled for 4fe61732-c026-462f-8457-e94debf4d408 (the decision is recorded in the same call) — the cron net reconciles it
+  ✓ the sweep first-touches a PARKED paid person as the brokerage and runs the watch
+
+§8 — r4: the independent review's cases
+  ✗ A: agent payer inside a BROKERAGE → brokerage rules, an exception — {"c":"00000000-0000-4000-8000-000000000011","e":[]}
+  ✗ A: …one open exception per campaign, not one per lead — 0
+  ✗ A: malformed payer ('Agent') → exception, said, never silently the brokerage — {"why":"round robin — the next agent in the rotation","c":"00000000-0000-4000-8000-000000000010"}
+  ✗ A: malformed payer ('Team') → exception, said, never silently the brokerage — {"why":"round robin — the next agent in the rotation","c":"00000000-0000-4000-8000-000000000010"}
+  ✗ A: malformed payer (no owner_id) → exception, said, never silently the brokerage — {"why":"round robin — the next agent in the rotation","c":"00000000-0000-4000-8000-000000000010"}
+  ✗ A: inactive agent → exception; the record names the actual assignee — {"why":"the brokerage's single agent owns every contact; paid-source owner rule skipped: paid by agent 00000000-0000-4000-8000-000000000012, inactive → brokerage lead desk"}
+  ✗ A: another tenant's team → exception; the record names the actual assignee — {"why":"round robin — the next agent in the rotation; paid-source owner rule skipped: paid by team 00000000-0000-4000-8000-000000000030, no such team → brokerage lead desk"}
+  ✗ A: a team tenant's payer off the routing team (contact path) → exception, not them — {"a":"00000000-0000-4000-8000-000000000011","e":[]}
+  ✓ A: POSITIVE CONTROL: a solo tenant's agent payer is honoured, no exception
+  ✗ B: consume mode: the team payer's pick stands — {"assigned":true,"agentId":"00000000-0000-4000-8000-000000000013","tier":"brokerage","method":"round_robin","reason":"[ai_isa_qualified][gate:qualified] paid-source owner: team paid for the ad (campaign 00000000-0000-4000-8000-000000000102) — the team's own routing; team tier — the team lead's default method, applied within the team; chosen by the brokerage-wide default policy, not by a rule; round robin — the next agent in the rotation; consume"}
+  ✗ B: consume mode: the agent payer keeps the lead — {"assigned":true,"agentId":"00000000-0000-4000-8000-000000000013","tier":"team","method":"ai_recommendation","reason":"[ai_isa_qualified][gate:qualified] paid-source owner: this agent paid for the ad (campaign 00000000-0000-4000-8000-000000000101); consume"}
+  ✓ B: POSITIVE CONTROL: an unpaid lead is still consumed
+  ✗ C: two tenants map one Page (A first) → parked, nobody gets it, an exception each — {"r":{"ok":true,"stage":"ingested","brokerageId":"00000000-0000-4000-8000-000000000001","contactId":"dae92b92-8f2c-448f-b6bc-1eaf4733f5a6"},"e":0}
+[ad-lead-intake] lead lg-amy not captured (will be retried): captureContact: no eligible agent in brokerage 00000000-0000-4000-8000-000000000002
+  ✗ C: two tenants map one Page (B first) → parked, nobody gets it, an exception each — {"r":{"ok":false,"stage":"capture_failed","brokerageId":"00000000-0000-4000-8000-000000000002"},"e":0}
+  ✓ C: POSITIVE CONTROL: two connections of ONE tenant still land
+  ✗ C: connecting a Page another tenant holds is refused and said — {"config":{"page_page-lvl":"Alpha","page_token_page-lvl":"enc:v1:OZ+NXhw0XnkhUt7S:AEDR7UcH6Yrn3wIB69qj3g==:AIJcPnbu0a0="},"problem":null}
+  ✗ C: the callback subscribes only after the credential is saved
+  ✗ D: a CRM-logged call (names no agent) → never moved — {"ad_campaign_id":"00000000-0000-4000-8000-000000000103","paid_source":{"owner_type":"brokerage","owner_id":"00000000-0000-4000-8000-000000000001","credential_id":"pc-x"},"paid_watch":{"stage":2,"since":"2026-06-10T15:32:00.000Z"}}
+  ✗ D: a contact note → never moved — {"ad_campaign_id":"00000000-0000-4000-8000-000000000103","paid_source":{"owner_type":"brokerage","owner_id":"00000000-0000-4000-8000-000000000001","credential_id":"pc-x"},"paid_watch":{"stage":2,"since":"2026-06-10T15:32:00.000Z"}}
+  ✗ D: a showing → never moved — {"ad_campaign_id":"00000000-0000-4000-8000-000000000103","paid_source":{"owner_type":"brokerage","owner_id":"00000000-0000-4000-8000-000000000001","credential_id":"pc-x"},"paid_watch":{"stage":2,"since":"2026-06-10T15:32:00.000Z"}}
+  ✓ D: POSITIVE CONTROL: the client's own intake row is not agent activity
+  ✗ D: the one tap is the holder's only — {"stranger":null,"mine":null}
+  ✗ D: after "I'm working it" the grace window ends with no move — {"ad_campaign_id":"00000000-0000-4000-8000-000000000103","paid_source":{"owner_type":"brokerage","owner_id":"00000000-0000-4000-8000-000000000001","credential_id":"pc-x"},"paid_watch":{"stage":2,"since":"2026-06-10T15:32:00.000Z"}}
+  ✗ D: the bell offers the tap on the ask
+  ✗ E: 200 closed rows do not crowd out the newest — {"scanned":0,"rerouted":0,"escalated":0,"reminded":0,"closed":0,"unchecked":0}
+  ✗ E: 450 open people are all looked at (paged) — 200
+[org-recipients] contact 00000000-0000-4000-8000-000000000001 unreadable — only tenant-wide seats are told: contacts refused
+  ✗ E: a refused read writes one 'could not check' ledger row and one exception — {"led":0,"e":[]}
+  ✗ P2: a re-route whose bell fails moves once and never bounces — {"holders":["00000000-0000-4000-8000-000000000016","00000000-0000-4000-8000-000000000010","00000000-0000-4000-8000-000000000016","00000000-0000-4000-8000-000000000016","00000000-0000-4000-8000-000000000016","00000000-0000-4000-8000-000000000016"]}
+  ✗ P2: AI off → nobody moved, the lead desk has a 'needs a person' item — {"e":[],"n":[{"id":"63ad89d7-12fd-468b-862d-d9b68eb0710c","user_id":"00000000-0000-4000-8000-000000000040","brokerage_id":"00000000-0000-4000-8000-000000000001","contact_id":"847f3ff5-ffd0-4cfb-b0d5-f918e16ba3de","type":"paid_lead_watch","title":"pip has had no touch","body":"A paid-ad contact is idle. The AI is off, so nothing was moved — re-assign or nudge the agent.","entity_type":"contact","entity_id":"847f3ff5-ffd0-4cfb-b0d5-f918e16ba3de","priority":"high","channel":"in_app","is_read":false,"created_at":"2026-12-30T11:21:01.227Z"}]}
+  ✗ P2: paused 3 days ago (edited just now) → not paid — {"id":"d325738a-19ca-4b7f-ba0a-149928bfb92b","brokerage_id":"00000000-0000-4000-8000-000000000001","agent_id":"00000000-0000-4000-8000-000000000011","first_name":"qed","last_name":"Tester","email":"qed@example.test","phone":null,"phone_secondary":null,"address":null,"city":null,"state":null,"zip_code":null,"mailing_address":null,"mailing_city":null,"mailing_state":null,"mailing_zip":null,"campaign_attribution_id":"00000000-0000-4000-8000-000000000201","preferred_channel":null,"source":"ad_lead_form:facebook","tcpa_consent":false,"tcpa_consent_date":null,"metadata":{"ad_campaign_id":"00000000-0000-4000-8000-000000000101","paid_source":{"owner_type":"agent","owner_id":"00000000-0000-4000-8000-000000000021","credential_id":"pc-x"}},"isa_reengage_allowed":true,"dnc_status":false,"last_scored_at":"2026-12-30T11:21:01.231Z"}
+  ✗ P2: …the Ads Manager's own pause row dates it too — {"id":"22d02ab0-6ce9-4317-892a-ffdbcfcde408","brokerage_id":"00000000-0000-4000-8000-000000000001","agent_id":"00000000-0000-4000-8000-000000000011","first_name":"rex","last_name":"Tester","email":"rex@example.test","phone":null,"phone_secondary":null,"address":null,"city":null,"state":null,"zip_code":null,"mailing_address":null,"mailing_city":null,"mailing_state":null,"mailing_zip":null,"campaign_attribution_id":"00000000-0000-4000-8000-000000000201","preferred_channel":null,"source":"ad_lead_form:facebook","tcpa_consent":false,"tcpa_consent_date":null,"metadata":{"ad_campaign_id":"00000000-0000-4000-8000-000000000101","paid_source":{"owner_type":"agent","owner_id":"00000000-0000-4000-8000-000000000021","credential_id":"pc-x"}},"isa_reengage_allowed":true,"dnc_status":false,"last_scored_at":"2026-12-30T11:21:01.236Z"}
+  ✓ P2: POSITIVE CONTROL: paused 12 hours ago → still paid
+  ✗ P2: the callback requires the signed-in user to be the one the state was issued to, before the exchange
+  ✗ P2: widget, nobody eligible → parked on the lead desk, a friendly answer, no id in an error — {"status":500,"body":{"error":"captureContact: no eligible agent in brokerage 00000000-0000-4000-8000-000000000001"}}
+
+RESULT: 82 passed, 36 failed
