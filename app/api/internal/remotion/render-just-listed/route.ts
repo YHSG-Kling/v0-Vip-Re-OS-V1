@@ -470,9 +470,9 @@ export async function POST(req: NextRequest) {
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-async function framedPhotos(listingPhotos: unknown, mediaUrls: string[]): Promise<{ images: string[]; photoFocus: Record<string, { x: number; y: number }> }> {
+async function framedPhotos(listingPhotos: unknown, media: Array<{ file_url: string; photo_source?: string | null }>): Promise<{ images: string[]; photoFocus: Record<string, { x: number; y: number }> }> {
   const { listingPhotoFrames } = await import("@/lib/video/reel-brand")
-  const f = listingPhotoFrames(listingPhotos, mediaUrls)
+  const f = listingPhotoFrames(listingPhotos, media.map((m) => m.file_url).filter(Boolean), { mediaSources: media.map((m) => m.photo_source ?? null) })
   if (f.note) console.warn(`[render-just-listed] ${f.note}`)
   return { images: f.imageUrls, photoFocus: f.photoFocus }
 }
@@ -485,7 +485,7 @@ async function loadListingFacts(svc: ReturnType<typeof createServiceClient>, lis
   if (!l) throw new Error("listing not found")
   const lr = l as { photos?: unknown; id: string; brokerage_id: string; address: string | null; city: string | null; state: string | null; list_price: number | null; bedrooms: number | null; bathrooms: number | null; sqft: number | null; property_type: string | null; sold_price: number | null; sold_date: string | null; created_at: string | null }
   const { data: media } = await svc.from("listing_media")
-    .select("file_url, sort_order, is_primary, media_type")
+    .select("file_url, sort_order, is_primary, media_type, photo_source")
     .eq("listing_id", listingId)
     .eq("media_type", "photo")  // listing_media says 'photo'; 'image' matched nothing, so the just-listed video had no stills
     .order("sort_order", { ascending: true })
@@ -502,7 +502,7 @@ async function loadListingFacts(svc: ReturnType<typeof createServiceClient>, lis
     bathrooms:     lr.bathrooms != null ? String(lr.bathrooms) : "",
     sqft:          lr.sqft != null ? lr.sqft.toLocaleString("en-US") : "",
     property_type: lr.property_type ?? "",
-    ...await framedPhotos(lr.photos, (media ?? []).map((m: { file_url: string }) => m.file_url).filter(Boolean)),
+    ...await framedPhotos(lr.photos, (media ?? []) as Array<{ file_url: string; photo_source?: string | null }>),
     soldPrice:     usd(lr.sold_price),
     daysOnMarket:  daysOnMarketAtSale(lr.created_at, lr.sold_date),
     // The render path has no open-house schedule source (eventContext is not

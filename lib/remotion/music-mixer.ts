@@ -232,6 +232,7 @@ export async function mixBackgroundMusic(
       // task brief, covering both "no narration to key off" (caller never
       // sets duckToNarration) and "sidechain attempt itself failed" (here).
       let bedVolume = volume
+      let bedBoost = 1 // a bed file too quiet for the target even at unity is lifted before the graph
       if (input.bedUnderVoiceDb) {
         // Gain reduction follows the VOICE only, so the bed's level is linear in this gain: one measurement sets it.
         const probe = buildMusicDuckFilterGraph({ loop: input.loop, volume, videoSeconds: null, fadeInSeconds: 0, fadeOutSeconds: 0, duck: MUSIC_SIDECHAIN_DUCK_SETTINGS })
@@ -245,8 +246,10 @@ export async function mixBackgroundMusic(
         })
         const [voice, bed] = [await meter("[0:a]ebur128=peak=true:framelog=quiet[m]"), await meter(probe.replace(/;\[0:a\]\[a1d\]amix[^;]*\[aout\]$/, ";[a1d]ebur128=peak=true:framelog=quiet[m]"))]
         if (voice !== null && bed !== null && bed > -69 && voice > -69) {
-          bedVolume = Math.min(1, volume * Math.pow(10, (voice - input.bedUnderVoiceDb - bed) / 20))
-          bedUnderVoiceDb = Number((voice - (bed + 20 * Math.log10(bedVolume / volume))).toFixed(1))
+          const need = volume * Math.pow(10, (voice - input.bedUnderVoiceDb - bed) / 20)
+          bedVolume = Math.min(1, need)
+          bedBoost = Math.min(8, Math.max(1, need))
+          bedUnderVoiceDb = Number((voice - (bed + 20 * Math.log10((bedVolume * bedBoost) / volume))).toFixed(1))
         } else console.warn("[music-mixer] the voice or the bed could not be measured; the set level is used")
       }
       const duckFilter = buildMusicDuckFilterGraph({
@@ -256,7 +259,7 @@ export async function mixBackgroundMusic(
         fadeInSeconds: input.fadeInSeconds,
         fadeOutSeconds: input.fadeOutSeconds,
         duck: MUSIC_SIDECHAIN_DUCK_SETTINGS,
-      })
+      }).replace("[1:a]", bedBoost > 1 ? `[1:a]volume=${bedBoost.toFixed(4)},` : "[1:a]")
       if (wantMaster) {
         try {
           await runMix(withMasterLoudness(duckFilter))
