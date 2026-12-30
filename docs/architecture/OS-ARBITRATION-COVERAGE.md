@@ -62,10 +62,10 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 | P4 raw acquisition · RawData · Raw Lead · Lead | 539 | 519 | 0 | 17 |
 | P5 prospects · contacts · portal · conversation | 935 | 917 | 0 | 7 |
 | P6 marketing · content · channels · ads | 1028 | 1015 | 0 | 2 |
-| P7 listings · shopping agent · MLS / IDX | 556 | 552 | 0 | 2 |
+| P7 listings · shopping agent · MLS / IDX | 558 | 554 | 0 | 2 |
 | P8 offers · transactions · documents · closing | 1006 | 997 | 0 | 1 |
 | P9 commission · settlement · brokerage finance | 528 | 519 | 0 | 6 |
-| P10 recruiting · gamification · support · ops | 1054 | 1026 | 0 | 7 |
+| P10 recruiting · gamification · support · ops | 1056 | 1028 | 0 | 7 |
 
 Unclassified rows (no plane matcher): 232.
 
@@ -111,7 +111,7 @@ Unclassified rows (no plane matcher): 232.
 | Recruitment / onboarding | 87 | 84 | 0 | 0 | `capability:app:recruit_outreach` @ lib/agentic-os/app-capability-registry.ts:216 |
 | Sphere / lifetime / reviews | 136 | 132 | 0 | 0 | `kernel_event:anniversary_triggered` @ lib/kernel/event-fanout.ts:661 |
 | Support / education | 25 | 23 | 0 | 0 | `server_action:app/actions/knowledge/search.ts#backfillAllEmbeddings` @ app/actions/knowledge/search.ts:824 |
-| Operations and incidents | 672 | 664 | 0 | 3 | `http:/api/blog/track-share` @ app/api/blog/track-share/route.ts:26 |
+| Operations and incidents | 674 | 666 | 0 | 3 | `http:/api/blog/track-share` @ app/api/blog/track-share/route.ts:26 |
 | Audit / security / production | 26 | 25 | 0 | 0 | `server_action:app/actions/campaign-readiness.ts#batchEvaluateContentReadiness` @ app/actions/campaign-readiness.ts:134 |
 
 ## 5. Human-versus-autonomy decision matrix (driven through the real deciders, SIMULATED inputs)
