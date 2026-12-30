@@ -50,14 +50,18 @@ const G = globalThis as any
 G.__F6 = { sent: [] as any[], notices: [] as any[] }
 const clone = <T,>(v: T): T => (v === undefined ? v : JSON.parse(JSON.stringify(v)))
 const at = (row: Row, col: string) => col.split(/->>?/).reduce<any>((v, k) => (v == null ? v : v[k]), row)
+/** The partial index's predicate AS WRITTEN, with Postgres's NULL rule: `status <> 'cancelled'` leaves a blank status out. */
+const INDEX_SQL = existsSync(join(ROOT, M1603)) ? readFileSync(join(ROOT, M1603), "utf8").replace(/--.*$/gm, "") : ""
+let BLANK_IS_LIVE = /status is distinct from 'cancelled'/i.test(INDEX_SQL)
+const indexed = (status: unknown) => (status == null ? BLANK_IS_LIVE : status !== "cancelled")
 function fakeDb(seed: Record<string, Row[]> = {}) {
   const t: Record<string, Row[]> = clone(seed)
   const writes: Array<{ table: string; op: string; row: any }> = []
   const fail: Record<string, string> = {}
   let n = 0
   const unique = (table: string, row: Row, rows: Row[]) => {
-    if (table === "calendar_events" && row.event_type === "listing_appointment" && row.status !== "cancelled")
-      return BOOKING_KEY.length > 0 && BOOKING_KEY.every((c) => row[c] != null) && rows.some((r) => r.event_type === "listing_appointment" && r.status !== "cancelled" && BOOKING_KEY.every((c) => r[c] === row[c]))
+    if (table === "calendar_events" && row.event_type === "listing_appointment" && indexed(row.status))
+      return BOOKING_KEY.length > 0 && BOOKING_KEY.every((c) => row[c] != null) && rows.some((r) => r.event_type === "listing_appointment" && indexed(r.status) && BOOKING_KEY.every((c) => r[c] === row[c]))
     if (table === "agent_action_ledger" && row.idempotency_key) return rows.some((r) => r.idempotency_key === row.idempotency_key && r.brokerage_id === row.brokerage_id)
     return false
   }
@@ -469,6 +473,13 @@ async function sectionI() {
   const held = world("lb2"); sends.length = 0
   await run(held, start - HOUR, "held")
   check("no standing grant: the message is HELD for a person and the staff are told the homeowner has not been told", rows(held, "agent_client_messages").length === 1 && rows(held, "notifications").some((n) => /not told yet/.test(n.body)), { m: held.t.agent_client_messages, n: held.t.notifications })
+  const escalated = (d: any) => rows(d, "self_heal_events").filter((e) => e.outcome === "escalated" && e.detail?.flow === "unconfirmed_booking_unreached")
+  for (const gate of ["consent_purpose_gate", "lead_channel_gate"]) {
+    const final = world(`lb-${gate}`); sends.length = 0
+    await quiet(() => P.runUnconfirmedBookingLoop(final, { now: new Date(start - HOUR), findTimes: async () => [], send: async (m: any) => { sends.push(m); return { success: false, providerKey: gate, error: "Outbound blocked" } } }))
+    await run(final, start - HOUR + 60_000)
+    check(`a ${gate} refusal is final: escalated at once, never retried`, sends.length === 1 && escalated(final).length === 1, { sends: sends.length, e: final.t.self_heal_events })
+  }
   const dry = world("lb6"); sends.length = 0
   await run(dry, start - HOUR, "noGrant")
   check("no email grant: the portal carries the notice and the staff are told to contact them now", rows(dry, "portal_event_stream").some((c) => c.event_type === "listing_appointment_unconfirmed" && /could not confirm/.test(c.customer_copy)) && rows(dry, "notifications").some((n) => /not told: no email consent/.test(n.body) && /Contact them now/.test(n.body)), { n: dry.t.notifications })
@@ -476,7 +487,6 @@ async function sectionI() {
   await run(off, start - HOUR); await run(off, start - HOUR)
   check("AI off: nothing is released or sent; the people are told and a draft is filed once", off.t.calendar_events[0]!.status === "pending_agent_confirmation" && sends.length === 0 && rows(off, "agent_client_messages").length === 1 && rows(off, "notifications").some((n) => /tell the homeowner now/.test(n.title)), { n: off.t.notifications, m: off.t.agent_client_messages })
   check("the homeowner reads the time in the market's zone, never UTC", /C[SD]T/.test(card?.customer_copy ?? "") && !/UTC/.test(card?.customer_copy ?? ""), card?.customer_copy)
-  const escalated = (d: any) => rows(d, "self_heal_events").filter((e) => e.outcome === "escalated" && e.detail?.flow === "unconfirmed_booking_unreached")
   const flaky = world("lb7"); sends.length = 0; flaky.fail["notifications:insert"] = "boom"
   await run(flaky, start - HOUR)
   delete flaky.fail["notifications:insert"]
@@ -578,6 +588,11 @@ async function sectionK() {
   const book = (contactId: string) => quiet(() => H.scheduleSellerListingAppointment({ contactId, agentId: "a1", brokerageId: B, startAt: slot.startAt, endAt: slot.endAt, propertyAddress: "x", contactName: "x" })) as Promise<any>
   const both = slot ? await Promise.all([book("c1"), book("c2")]) : []
   check("two bookings at once: one success, one \"no longer available\" (under m1603's own columns)", both.filter((r) => r.success).length === 1 && both.some((r) => /no longer available/.test(r.error ?? "")) && race.t.calendar_events.length === 1, { both, key: BOOKING_KEY })
+  check("the seller page writes a status (blank is the column's default)", race.t.calendar_events[0]?.status === "scheduled", race.t.calendar_events)
+  const blankRow = { brokerage_id: B, entity_type: "agent", entity_id: "a1", agent_user_id: "u1", event_type: "listing_appointment", start_at: slot?.startAt }
+  const twice = async () => { const d = world2(); await d.from("calendar_events").insert(blankRow); await d.from("calendar_events").insert(blankRow); return d.t.calendar_events.length }
+  const now = await twice(); const was = BLANK_IS_LIVE; BLANK_IS_LIVE = false; const old = await twice(); BLANK_IS_LIVE = was
+  check("two seller-page rows with a blank status: 1 lands under m1603; [control] the old `<>` predicate lets 2 through", now === 1 && old === 2, { now, old })
   const hold = world2()
   const isa = await hold.from("calendar_events").insert({ brokerage_id: B, entity_type: "contact", entity_id: "c2", agent_user_id: "u1", event_type: "listing_appointment", status: "pending_agent_confirmation", start_at: slot?.startAt }) as any
   const clash = await hold.from("calendar_events").insert({ brokerage_id: B, entity_type: "agent", entity_id: "a1", agent_user_id: "u1", event_type: "listing_appointment", start_at: slot?.startAt }) as any
@@ -589,6 +604,8 @@ async function sectionK() {
 const SECTIONS: Array<[string, () => Promise<void>]> = [["a", sectionA], ["b", sectionB], ["c", sectionC], ["d", sectionD], ["e", async () => { await sectionE(); await sectionE2() }], ["f", sectionF], ["g", sectionG], ["h", sectionH], ["i", sectionI], ["j", sectionJ], ["k", sectionK]]
 /** [section, file, find, replace] — each removes one fix; its section must go red. */
 const MUTATIONS: Array<[string, string, string, string]> = [
+  ["k", M1603, "where event_type = 'listing_appointment' and status is distinct from 'cancelled';", "where event_type = 'listing_appointment' and status <> 'cancelled';"],
+  ["k", "app/actions/home-value.ts", `status: "scheduled",\n      start_at: slot.startAt,`, "start_at: slot.startAt,"],
   ["k", "lib/kernel/lead-magnets.ts", "return cal.ok ? null : cal.error", "return null"],
   ["k", "lib/lead-magnets/magnet-funnel.ts", `if (reads === "home_valuation" || reads === "generic_form") {`, "if (false) {"],
   ["d", "app/actions/home-value.ts", "const v = outcome.valuation\n", `const v = outcome.valuation ?? { value: propertyData.squareFeet * 200, rangeLow: propertyData.squareFeet * 180, rangeHigh: propertyData.squareFeet * 220, confidence: 0.35, source: "rentcast" as const, fetchedAt: new Date().toISOString() }\n`],

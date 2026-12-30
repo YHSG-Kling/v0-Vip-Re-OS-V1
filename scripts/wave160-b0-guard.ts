@@ -80,7 +80,7 @@ async function main() {
     check(`${f}: readable, and no string a homeowner reads calls the fallback a "regional average"`, src.length > 0 && !saysRegionalAverage(src), src.length ? (src.match(/[^"`]*regional average[^"`]*/i) ?? [""])[0] : "absent")
   }
   const hv = code(HV)
-  // WORDING MOVED (wave 160 F6 review, integrator ruling: never show a flat-rate figure; no provider answer → no number).
+  // STRICTER ASSERTION (wave 160 F6 review, integrator ruling: never show a flat-rate figure; no provider answer → no number).
   // These two checks read the flat-rate constants, which are deleted. The control: the finder still sees the old arithmetic.
   const flatArithmetic = (s: string) => /squareFeet\s*\*\s*(200|pricePerSqft|FLAT_STARTING_RATE_PER_SQFT)/.test(s)
   check("[control] the finder sees the old flat-rate arithmetic in a specimen", flatArithmetic("const mid = propertyData.squareFeet * pricePerSqft"))

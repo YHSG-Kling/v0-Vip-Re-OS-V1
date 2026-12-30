@@ -32,6 +32,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { dispatchEmail } from "@/lib/providers/dispatch"
 import { buildHomeValueEmailHtml, buildHomeValueEmailSubject } from "@/lib/marketing/home-value-email"
+import { AUTOMATED_ESTIMATE_METHODS } from "@/lib/home-value/estimate-methods"
 
 interface ReportInput {
   contactId: string
@@ -139,8 +140,6 @@ async function buildAnnualHomeValueReport(
 }
 
 const REPORT_ESTIMATE_MAX_AGE_DAYS = 30
-/** Stored methods that ARE an automated or comparable-sales model. sqft_regional_average and manual are not. */
-const AUTOMATED_ESTIMATE_METHODS = ["ai_cma", "rentcast", "batchdata", "attom", "housecanary"]
 
 interface CurrentValuation { value: number; source: string; date: string; comps: number; equity: number | null; summary: string }
 

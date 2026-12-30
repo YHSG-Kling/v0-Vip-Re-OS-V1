@@ -577,7 +577,7 @@ export async function runUnconfirmedBookingLoop(svc: Svc, deps: UnconfirmedLoopD
           const sent = await sendOrHoldMachineMessage({ brokerageId: r.brokerage_id, contactId: r.entity_id, channel: "email", audience: "seller", subject, body, why: "UNCONFIRMED APPOINTMENT — the homeowner must not wait for a visit nobody confirmed.", send: () => send({ brokerageId: r.brokerage_id, contactId: r.entity_id, to: contact.email!, subject, html: body }) }, svc)
           if (sent.outcome === "sent") f.homeowner = "told by email"
           else if (sent.outcome === "held") f.homeowner = "not told yet: the email is waiting for approval"
-          else if (sent.providerKey === "compliance_gate") {
+          else if (["compliance_gate", "consent_purpose_gate", "lead_channel_gate"].includes(sent.providerKey ?? "")) {
             // Consent or opt-out: trying again cannot change it, so a person reaches them.
             f.homeowner = `not told: ${sent.error}`
             await escalate(`the email was refused (${sent.error}), so staff must reach them`)
