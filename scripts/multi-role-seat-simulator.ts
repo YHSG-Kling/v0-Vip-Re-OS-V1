@@ -473,10 +473,14 @@ function sourceLayer() {
 
   console.log("\n[the shared reader · source — a refusal is not an empty result]")
   const rg = codeOnly(readFileSync(join(ROOT, "lib/auth/role-grants.ts"), "utf8"))
+  const takesOne = (src: string) => { const at = src.indexOf("function readRoleGrants"); return at < 0 || /\.maybeSingle\(\)|\.single\(\)/.test(src.slice(at, src.indexOf("\n}\n", at))) }
   check("readRoleGrants destructures `error` and returns a DISCRIMINATED result",
     /const \{ data, error \} = await supabase/.test(rg) && /if \(error\) return \{ ok: false/.test(rg))
   check("readRoleGrants never takes a single object itself",
-    !/\.maybeSingle\(\)|\.single\(\)/.test(rg))
+    !takesOne(rg))
+  // WORDING MOVED (integration): the rule is about the grant reader. memberRankRefusal (LV-COMMS moved it into this file)
+  // reads one brokerage row and one user row by id, which is not a grant read.
+  check("[control] a single-row take planted in readRoleGrants is red", takesOne(rg.replace("const { data, error } = await supabase", "await x.maybeSingle()\n  const { data, error } = await supabase")))
 
   // Every file that reads grants through the shared reader must ALSO handle the
   // refusal. A caller that ignores `.ok` has reintroduced the original defect at

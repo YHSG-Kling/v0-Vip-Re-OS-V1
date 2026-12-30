@@ -32,7 +32,7 @@ async function step(svc: Svc, brokerageId: string, presetId: string, name: strin
     async () => ({ ran: true, error: await run() }),
     {
       settle: (r) => r.error ? { status: "failed", outcome: "refused", error: r.error } : { status: "executed", outcome: name },
-      replay: () => ({ ran: false, error: null }),
+      replay: (claim) => ({ ran: false, error: claim.kind === "refused" ? claim.error : null }),
     },
     { client: svc },
   )
