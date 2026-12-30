@@ -382,6 +382,8 @@ async function national() {
   check("L17 no missing state becomes FL / TX in the four named files", bad.length === 0 && DEFAULTED.test(`x.state || "FL"`) && DEFAULTED.test("s ?? 'TX'"), bad.join(", "))
   const ms = stripComments(src("lib/transactions/milestone-service.ts"))
   check("L18 the deadline zone is the property state's, from the one table", /STATE_TO_IANA_TIMEZONE\[/.test(ms) && /property_state/.test(ms) && !/America\/New_York/.test(ms))
+  const prompt = src("lib/agents/marketing-agent.ts")
+  check("L19 the marketing prompt claims no state coverage the registry may not hold", !/Florida etc/.test(prompt) && /ONLY where the law-rule registry holds active rows/.test(prompt))
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })

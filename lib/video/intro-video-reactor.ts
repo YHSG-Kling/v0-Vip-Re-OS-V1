@@ -658,7 +658,7 @@ async function runReactor(input: ReactorInput): Promise<ReactorResult> {
   //    dispatchEmail / dispatchVideo, so nothing slips through there.
   //    The four broadcast-relevant gates still run: Brand voice (brokerage
   //    prohibited words + tone), Fair Housing (state-specific via
-  //    state_protected_classes — Florida included), Them-First, and the
+  //    state_protected_classes, only where the registry holds rows for the state), Them-First, and the
   //    brand-voice corrections layer.
   //
   // Wave 22 — assignment intro is the ONE moment we set context for the
