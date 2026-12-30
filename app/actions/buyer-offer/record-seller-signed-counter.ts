@@ -57,6 +57,8 @@ export interface RecordSellerSignedCounterParams {
   sellerSignedDocumentUrl?: string
   /** ISO timestamp the seller signed — defaults to now if not provided. */
   sellerSignedAt?: string
+  /** Who signed for the seller side, as read from the signed counter. */
+  sellerSignerNames?: string[]
 }
 
 export interface RecordSellerSignedCounterResult {
@@ -129,6 +131,9 @@ export async function recordSellerSignedCounter(
   // (finalizeMatchingOffer) never fires when the buyer signs, so a fully executed
   // counter never converts to a transaction. This is reported, never swallowed.
   const now = sellerSignedAt ?? new Date().toISOString()
+  const signers = (params.sellerSignerNames ?? []).map((n) => String(n).trim().slice(0, 120)).filter(Boolean).slice(0, 6)
+  const { data: made, error: madeError } = await supabase.from("offers").select("metadata").eq("id", counterId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (madeError) console.error(`[record-seller-signed-counter] counter ${counterId} metadata not read, so the signer's name is not recorded on it: ${madeError.message}`)
   const { error: stampError } = await supabase
     .from("offers")
     .update({
@@ -137,6 +142,7 @@ export async function recordSellerSignedCounter(
       // The counter is now waiting for the buyer's signature. We use
       // 'partially_signed' since the seller's side is done.
       esign_status:                "partially_signed",
+      ...(!madeError && signers.length ? { metadata: { ...((made as { metadata?: Record<string, unknown> } | null)?.metadata ?? {}), seller_counter_signer: { names: signers, signed_at: now, recorded_by: raiserUserId } } } : {}),
     })
     .eq("id", counterId)
 

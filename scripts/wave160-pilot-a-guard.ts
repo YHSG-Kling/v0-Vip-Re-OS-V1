@@ -235,6 +235,11 @@ async function section2() {
   const altered = await call({ "x-docusign-signature-1": mac }, body.replace("completed", "declined"))
   const none = await call({})
   check("a wrong HMAC, an altered body and a missing header are each refused (401) and nothing is kept", wrong.status === 401 && altered.status === 401 && none.status === 401 && F.db.tables.documents.length === 0, [wrong.status, altered.status, none.status])
+  const one = JSON.stringify({ event: "recipient-completed", data: { envelopeId: ENVELOPE, envelopeSummary: { status: "sent" } } })
+  await call({ "x-docusign-signature-1": createHmac("sha256", process.env.DOCUSIGN_WEBHOOK_SECRET!).update(one).digest("base64") }, one)
+  check("one signer of several finishing is not fully signed: nothing is stamped or kept", F.db.tables.offers[0].esign_status !== "fully_signed" && !F.db.tables.offers[0].fully_signed_contract_received_at && F.db.tables.documents.length === 0, F.db.tables.offers[0])
+  const recipients = bodies.find((s) => s.path.endsWith("/recipients"))!.body.signers as Row[]
+  check("the envelope's recipients are exactly the signers given: each name with its own email, none added or dropped", recipients.map((r) => `${r.name}<${r.email}>`).join() === request.signers.map((r) => `${r.name}<${r.email}>`).join(), recipients)
   const first = await call({ "x-docusign-signature-1": mac })
   const kept = () => F.db.tables.documents.filter((d: Row) => d.metadata?.upload_source === "provider_retained")
   const after = kept().length, bells = F.db.tables.notifications.length
@@ -249,7 +254,144 @@ async function section2() {
   check("a tampered kept copy is refused (500) and raised to a person", tampered.status === 500 && /no longer matches the SHA-256/.test(await tampered.clone().text()) && (F.db.tables.self_heal_events ?? []).some((e: Row) => e.outcome === "escalated"), { status: tampered.status, body: await tampered.clone().text() })
 }
 
+/** An outside-listing chain: offer (buyer) -> counter 1 (seller) -> counter 2 (buyer), with the paper of the final contract. */
+const C1 = u(41), C2 = u(42), DOC = u(50), TC_OTHER = u(61)
+const signedBy = (...who: Array<[role: string, signed: boolean, name?: string]>) => ({ signatures: who.map(([signer_role, signed, signer_name]) => ({ signer_role, signed, signer_name })), initials: ["buyer", "seller"].map((signer_role) => ({ signer_role, all_required_initials_present: true })) })
+async function chainWorld(final: Row = {}) {
+  await packetWorld()
+  const at = "2027-03-02T12:00:00Z"
+  const row = (id: string, parent: string | null, n: number, extra: Row) => ({ id, brokerage_id: B, agent_id: AG, contact_id: BUYER, listing_id: null, parent_offer_id: parent, property_address: ADDRESS.street, offer_type: n ? "counter" : "standard", current_round: n + 1, status: "countered", offer_price: 400000 + n * 1000, financing_type: "cash", buyer_signed_at: null, seller_signed_at: null, seller_response_type: null, fully_signed_contract_received_at: null, compliance_passed_at: null, transaction_id: null, esign_status: null, metadata: {}, created_at: at, earnest_money: 10000, closing_date: "2027-04-15", response_deadline: null, ...extra })
+  F.db.tables.offers = [
+    row(O, null, 0, { buyer_signed_at: at }),
+    row(C1, O, 1, { seller_signed_at: at }),
+    row(C2, C1, 2, { status: "accepted", buyer_signed_at: at, seller_signed_at: at, fully_signed_contract_received_at: at, compliance_passed_at: at, ...final }),
+  ]
+  F.db.tables.documents = [{ id: DOC, brokerage_id: B, classification: "signed_contract", metadata: { linked_offer_id: C2 }, offer_id: C2, contact_id: BUYER, listing_id: null, transaction_id: null, signature_completeness: signedBy(["buyer", true], ["seller", true]), extracted_fields: { price: 402000, earnest_money_amount: 10000, closing_date: "2027-04-15", property_address: ADDRESS.street }, ai_extraction_status: "completed", scanned_at: at, scan_error: null, classification_confidence: "high", deleted_at: null, created_at: at }]
+  F.db.tables.contract_term_versions = []
+  F.db.tables.brokerage_required_documents = []
+  // the compliance checkpoint's own audit row, written by its real writer's event name
+  F.db.tables.activities = final.compliance_passed_at === null ? [] : [C1, C2].map((id) => ({ id: `ev-${id}`, brokerage_id: B, entity_type: "offer", entity_id: id, activity_type: PASSED_EVENT, status: "completed", created_at: at }))
+}
+let PASSED_EVENT = ""
+const gate = async (offerId: string, brokerageId = B) => {
+  const G1 = await load("lib/transactions/transaction-creation-gate.ts")
+  return quiet<any>(() => G1.assertTransactionCreationAllowed(F.db, { brokerageId, offerId, contactIds: [BUYER], agentUserId: AU, dealType: "buyer", stateCode: "FL" }))
+}
+const why = (r: any) => (r.refusals ?? []).map((x: any) => `${x.requirement}: ${x.message}`).join(" | ")
+
+async function section3() {
+  PASSED_EVENT = (await load("lib/buyer-offer/offer-lifecycle.ts")).OFFER_AUDIT_EVENT?.COMPLIANCE_PASSED ?? (await load("lib/buyer-offer/compliance-gate.ts")).OFFER_AUDIT_EVENT?.COMPLIANCE_PASSED
+  const { createTransactionFromOffer } = await load("lib/transactions/offer-bridge.ts")
+  const { submitOfferToCompliance } = await load("app/actions/buyer-offer/submit-to-compliance.ts")
+  const made = () => F.db.tables.transactions.length
+  const create = () => quiet<any>(() => createTransactionFromOffer({ offerId: C2, brokerageId: B, contractDate: "2027-03-02", compliancePassedAt: "2027-03-02T12:00:00Z", contractTerms: {} }).catch((e: Error) => ({ success: false, error: e.message })))
+
+  await chainWorld({ buyer_signed_at: null })
+  const half = await gate(C2)
+  check("the final counter signed by one side only forms no contract", half.allowed === false && /fully_executed/.test(why(half)), why(half))
+  await chainWorld({ fully_signed_contract_received_at: null })
+  const undelivered = await gate(C2)
+  check("signed by both but the executed copy not delivered forms no contract", undelivered.allowed === false && /fully_executed/.test(why(undelivered)), why(undelivered))
+  await chainWorld()
+  F.db.tables.documents[0].signature_completeness = signedBy(["buyer", true, "Aisha Morgan"], ["co_buyer", false, "Sam Morgan"], ["seller", true])
+  const co = await gate(C2)
+  check("a named co-buyer's blank signature block holds the contract, naming them", co.allowed === false && /Sam Morgan/.test(why(co)), why(co))
+
+  await chainWorld()
+  const ok = await gate(C2)
+  check("[control] every party signed the final counter and it is delivered: the gate allows", ok.allowed === true, why(ok))
+  const TG = await load("lib/offers/governing-terms.ts")
+  const packet = await quiet<any>(() => TG.governingOfferPacket(F.db, B, C2))
+  check("the contract is the buyer-signed original, each signed counter and the acceptance of the last, in order", JSON.stringify(packet.packet?.sequence ?? packet.sequence) === JSON.stringify([O, C1, C2]), packet)
+  // the superseded counter: both signatures on counter 1, which was then countered again and never accepted
+  await chainWorld({ status: "submitted", seller_signed_at: null, fully_signed_contract_received_at: null, compliance_passed_at: null })
+  Object.assign(F.db.tables.offers[1], { buyer_signed_at: "2027-03-02T12:00:00Z", fully_signed_contract_received_at: "2027-03-02T12:00:00Z", compliance_passed_at: "2027-03-02T12:00:00Z" })
+  F.db.tables.documents[0].offer_id = C1
+  F.db.tables.documents[0].metadata = { linked_offer_id: C1 }
+  const stale = await gate(C1)
+  check("a signed but superseded counter never forms a contract", stale.allowed === false && /governing_packet/.test(why(stale)), why(stale))
+
+  await chainWorld()
+  const [first, second] = [await create(), await create()]
+  check("the transaction is created once: a duplicate completion callback is refused", first.success === true && second.success === false && made() === 1, { first, second, n: made() })
+  check("its price and closing date are the final counter's, not the original's", F.db.tables.transactions[0]?.purchase_price === 402000 && F.db.tables.transactions[0]?.close_date === "2027-04-15", F.db.tables.transactions[0])
+  const again = await gate(C2)
+  check("the gate refuses the same contract a second time", again.allowed === false && /already became transaction/.test(why(again)), why(again))
+
+  const other = await (async () => { await chainWorld(); F.db.tables.brokerages.push({ id: u(999) }); return gate(C2, u(999)) })()
+  check("[adverse] a second tenant: the gate refuses the foreign offer and nothing is made", other.allowed === false && made() === 0, why(other))
+  F.db.tables.users.push({ id: TC_OTHER, brokerage_id: u(999), user_type: "broker_owner", status: "active", deleted_at: null, platform_role: null, team_id: null })
+  const submit = (seat: string | null) => { F.seat = seat; return quiet<any>(() => submitOfferToCompliance({ offerId: C2, userId: seat ?? AU })) }
+  const foreign = await submit(TC_OTHER)
+  check("[adverse] a second tenant's broker is refused at the door", foreign.success === false && /not in your brokerage|not found/i.test(foreign.error ?? "") && made() === 0, foreign)
+  const expired = await submit(null)
+  check("[adverse] an expired session is refused and nothing is made", expired.success === false && /Unauthorized/.test(expired.error ?? "") && made() === 0, expired)
+  for (const [label, patch] of [["suspended account", () => { F.db.tables.users.find((x: Row) => x.id === AU).status = "suspended" }], ["deactivated agent seat", () => { F.db.tables.agents.find((x: Row) => x.id === AG).is_active = false }]] as const) {
+    await chainWorld()
+    patch()
+    const revoked = await submit(AU)
+    check(`[adverse] revoked access (${label}) is refused for the access and nothing is made`, revoked.success === false && /suspended|deactivated|not active|no longer|removed/i.test(revoked.error ?? "") && made() === 0, revoked)
+  }
+  await chainWorld()
+  const allowed = await submit(AU)
+  check("[control] the offer's own active agent passes the door (what stops it next is compliance's own reading, not access)", !/Unauthorized|Forbidden|suspended|deactivated|not in your brokerage/i.test(allowed.error ?? ""), allowed)
+}
+
 async function main() {
+  await sec("1d  recovered must-passes: right signers at send, no signing after the deadline, sold homes, non-standard dates, phone booking", async () => {
+    const files = await packetWorld()
+    const S = await load("scripts/wave160-pilot-a-packet.ts")
+    const { dispatchEsignPacket } = await load("lib/esign/dispatch-packet.ts")
+    const two = await fillAndReadBack(files, "offer-two-buyers", await S.sampleForm("Offer (sample)", [S.OFFER_FIELDS[0], { ...S.OFFER_FIELDS[0], name: "Buyer 2 Name" }]), { propertyAddress: "88 Saltmeadow Lane", parties: { mode: "offer", buyers: ["Aisha Morgan", "Sam Morgan"], sellers: ["Devon Kirk"], agentName: "Jordan Reyes" }, fieldValues: {} })
+    const send = (names: string[]) => quiet<any>(() => dispatchEsignPacket(F.db, { brokerageId: B, userId: AU, teamId: null, transactionType: "purchase", propertyAddress: "88 Saltmeadow Lane", signers: names.map((name) => ({ name, email: `${name.split(" ")[0].toLowerCase()}@example.com`, role: "buyer" })), documents: [{ name: "Offer", storagePath: two.filledPath! }] }))
+    F.esignAsked = 0
+    const short = await send(["Aisha Morgan"])
+    check("a buyer the form names who is not a signer holds the send, named", short.ok === false && /Sam Morgan/.test(short.error ?? "") && F.esignAsked === 0, { short, fields: two.fields })
+    await send(["Aisha Morgan", "Sam Morgan"])
+    check("[control] with both named buyers as signers it goes on to the provider", F.esignAsked === 1, F.esignAsked)
+
+    const late = async (deadline: string | null) => {
+      await chainWorld({ status: "submitted", buyer_signed_at: null, fully_signed_contract_received_at: null, compliance_passed_at: null, seller_response_type: null, esign_status: "sent", provider_envelope_id: "env-late", response_deadline: deadline })
+      const { finalizeVoiceCockpitPacket } = await load("lib/esign-webhooks/finalize-packet.ts")
+      await quiet<any>(() => finalizeVoiceCockpitPacket(F.db, "env-late", "docusign"))
+      return F.db.tables.offers.find((o: Row) => o.id === C2)!
+    }
+    const after = await late("2026-01-01T00:00:00Z")
+    check("a signature that completes after the response deadline forms no contract and tells a person", after.status !== "accepted" && !after.fully_signed_contract_received_at && (F.db.tables.activities ?? []).some((a: Row) => a.activity_type === "offer.signature.after_deadline"), after)
+    const intime = await late("2099-01-01T00:00:00Z")
+    check("[control] inside the deadline the same completion accepts the counter", intime.status === "accepted" && !!intime.fully_signed_contract_received_at, intime)
+    check("sending for signature refuses a passed response deadline (wired)", /responseDeadlinePassed\(/.test(code("app/actions/buyer-offer/submit-for-signature.ts")))
+    check("the other completion path holds a late signature too (wired)", /heldLateSignature\(/.test(code("lib/forms/esign-execution-loop.ts")))
+
+    const C = await load("lib/transactions/contingency-deadlines.ts")
+    const yes = (status: string) => ({ status, metadata: { backup_offers: { accepting: true } } })
+    check("a sold or withdrawn home invites no backup, whatever the seller said earlier", ["sold", "withdrawn", "cancelled", "expired", "active"].every((s) => !C.invitesBackupOffers(yes(s), "Active Under Contract")))
+
+    await chainWorld()
+    const sent = () => F.db.tables.notifications.map((n: Row) => String(n.type))
+    F.db.tables.transactions.push({ id: u(830), brokerage_id: B, agent_id: AG, property_address: "9 Gull Way", status: "under_contract", deleted_at: null })
+    F.db.tables.users.push({ id: u(832), brokerage_id: B, user_type: "broker_owner", status: "active", deleted_at: null, team_id: null })
+    F.db.tables.transaction_deadlines = [{ id: u(831), brokerage_id: B, transaction_id: u(830), deadline_type: "contingency_hoa_review", deadline_date: "2027-03-01", extension_date: null, completed_at: null, status: "pending" }]
+    const W = await load("lib/kernel/calendar-deadline-watcher.ts")
+    await quiet<any>(() => W.runDealDeadlineLoops(F.db, new Date("2027-03-03T12:00:00Z")))
+    check("a passed non-standard contingency (HOA review) tells the agent and escalates like a standard one", sent().some((t: string) => t.startsWith("contingency_hoa_review_passed")) && sent().some((t: string) => t.startsWith("contingency_hoa_review_escalated")), sent())
+
+    const V = await load("lib/voice/twilio-voice.ts")
+    const book = async (listing: Row) => {
+      await chainWorld()
+      F.db.tables.listings = [{ id: u(840), brokerage_id: B, address: "9 Gull Way", deleted_at: null, metadata: {}, ...listing }]
+      F.db.tables.showings = []
+      const out = await quiet<any>(() => V.bookShowingFromCall(F.db, { brokerageId: B, agentUserId: AU, identity: { agentName: "Jordan" } } as never, { id: u(841), contact_id: BUYER, agent_id: AG }, "2027-03-05T15:00:00Z", { checkWindow: async () => ({ confirm: true, reason: "calendar_open", agentUserId: null }), text: async () => {} } as never, "9 Gull Way"))
+      return { out, rows: F.db.tables.showings as Row[] }
+    }
+    const open = await book({ status: "active" })
+    check("a phone booking carries the listing id", open.rows.length === 1 && open.rows[0].listing_id === u(840), open)
+    const held = await book({ status: "pending" })
+    check("[adverse] a home under contract is not booked from a call", held.rows.length === 0 && held.out.booked === "failed", held)
+  })
+
+  await sec("1c  the countered chain and the transaction gate (SIMULATED)", async () => { await section3() })
+
   await sec("1b  e-sign without a key: envelope shape, Connect HMAC, duplicate, pinned SHA (CONTRACT TEST, SIMULATED provider)", async () => { await section2() })
 
   await sec("1  three real filled PDFs, read back; a blank required field is flagged and never sent (SIMULATED database, real PDF bytes)", async () => { await section1() })
@@ -360,6 +502,9 @@ async function main() {
     check("a passed response deadline is passed; none is open; garbage is passed", states.responseDeadlinePassed("2026-01-01T00:00:00Z") && !states.responseDeadlinePassed(null) && states.responseDeadlinePassed("next week"))
     check("accept is refused past the deadline (wired)", /responseDeadlinePassed\(/.test(code("app/actions/buyer-offer/respond-to-counter.ts")))
     check("promotion needs the seller's recorded yes and is a person's act", /sellerAgreed !== true/.test(code("app/actions/buyer-offer/submit-to-compliance.ts")))
+    check("an agent's note never stands in for the seller: promotion needs the seller's own signature on the backup contract", /if \(!isOfferFullyExecuted\(offer as never\)\) return/.test(code("app/actions/buyer-offer/submit-to-compliance.ts")))
+    const bar = code("app/crm/contacts/[contactId]/offers/[offerId]/offer-actions-bar.tsx")
+    check("on screen the agent's yes is labelled an attestation, not the seller's signature", /I attest the seller agreed/.test(bar) && /agent attestation/.test(bar) && /The seller has not signed it/.test(bar))
   })
 
   await sec("5  a signed deal offers no contract action, only its next step", async () => {

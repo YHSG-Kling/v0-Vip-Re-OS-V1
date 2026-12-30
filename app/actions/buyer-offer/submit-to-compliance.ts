@@ -54,7 +54,7 @@ import { governingOfferPacket }      from "@/lib/offers/governing-terms"
 // checkpoint refuses on it, the offer bridge refuses on it, and the
 // transaction-creation gate now refuses on it as a NAMED obligation — one
 // reading, three enforcement points, no drift.
-import { offerExecutionPath, SELLER_EXECUTION_EVIDENCE } from "@/lib/transactions/offer-execution-state"
+import { offerExecutionPath, SELLER_EXECUTION_EVIDENCE, isOfferFullyExecuted } from "@/lib/transactions/offer-execution-state"
 import { scanOfferPacketCompleteness } from "@/lib/workflow/intelligence/scan-offer-packet"
 import { notifyComplianceFlag }       from "@/lib/notifications/notify-helpers"
 import { resolveOfferComplianceFlags } from "@/lib/compliance/offer-flag-resolution"
@@ -1023,13 +1023,15 @@ export async function promoteBackupOffer(input: { offerId: string; sellerAgreed:
   if (!caller.ok) return { success: false, error: "Unauthorized" }
   if (input.sellerAgreed !== true) return { success: false, error: "Record the seller's agreement before making this backup the contract." }
   const svc = createServiceClient()
-  const { data: offer, error } = await svc.from("offers").select("id, brokerage_id, listing_id, transaction_id, compliance_passed_at, closing_date, metadata").eq("id", input.offerId).eq("brokerage_id", caller.brokerageId).maybeSingle()
+  const { data: offer, error } = await svc.from("offers").select("id, brokerage_id, listing_id, transaction_id, compliance_passed_at, closing_date, metadata, buyer_signed_at, seller_signed_at, seller_response_type, fully_signed_contract_received_at").eq("id", input.offerId).eq("brokerage_id", caller.brokerageId).maybeSingle()
   if (error) return { success: false, error: `Could not read the offer: ${error.message}` }
   if (!offer) return { success: false, error: "Offer not found" }
   const meta = (offer.metadata ?? {}) as { backup?: { position?: number } } & Record<string, unknown>
   if (!offer.listing_id || !(Number(meta.backup?.position ?? 0) > 1)) return { success: false, error: "This offer is not a backup." }
   if (offer.transaction_id) return { success: false, error: "This offer is already a deal." }
   if (!offer.compliance_passed_at) return { success: false, error: "This backup has not passed compliance." }
+  // THE SELLER'S CONSENT IS THE SELLER'S SIGNATURE on the backup contract; the yes above is the agent's attestation only.
+  if (!isOfferFullyExecuted(offer as never)) return { success: false, error: "The seller's own signature on this backup contract is not on file. An agent's note cannot stand in for it." }
   const { data: listing, error: listingError } = await svc.from("listings").select("agent_id").eq("id", offer.listing_id).eq("brokerage_id", caller.brokerageId).maybeSingle()
   if (listingError || !listing) return { success: false, error: "The listing could not be read." }
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
@@ -1045,9 +1047,9 @@ export async function promoteBackupOffer(input: { offerId: string; sellerAgreed:
   if (ahead) return { success: false, error: "An earlier backup is ahead of this one." }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction<{ success: boolean; error?: string; transaction_id?: string }>(
-    { brokerageId: caller.brokerageId, action: "offer.backup.promote", actor: { type: "user", userId: caller.userId }, reasonCode: "HUMAN_REQUESTED", subject: { type: "offer", id: input.offerId }, riskClass: "IRREVERSIBLE", detail: { position, seller_agreed: true } },
+    { brokerageId: caller.brokerageId, action: "offer.backup.promote", actor: { type: "user", userId: caller.userId }, reasonCode: "HUMAN_REQUESTED", subject: { type: "offer", id: input.offerId }, riskClass: "IRREVERSIBLE", detail: { position, seller_agreement: "agent_attestation" } },
     async () => {
-      const { data: saved, error: saveError } = await svc.from("offers").update({ metadata: { ...meta, backup: { ...meta.backup, seller_agreed: { by: caller.userId, at: new Date().toISOString() } } } }).eq("id", input.offerId).eq("brokerage_id", caller.brokerageId).select("id")
+      const { data: saved, error: saveError } = await svc.from("offers").update({ metadata: { ...meta, backup: { ...meta.backup, seller_agreed: { attested_by: caller.userId, at: new Date().toISOString(), kind: "agent_attestation" } } } }).eq("id", input.offerId).eq("brokerage_id", caller.brokerageId).select("id")
       if (saveError || (saved ?? []).length === 0) return { success: false, error: `The seller's agreement was not saved: ${saveError?.message ?? "no row"}` }
       try {
         const made = await createTransactionFromOffer({ offerId: input.offerId, brokerageId: caller.brokerageId, contractDate: new Date().toISOString().slice(0, 10), compliancePassedAt: offer.compliance_passed_at as string, actorUserId: caller.userId, dealType: "seller", contractTerms: { closingDate: (offer.closing_date as string | null) ?? undefined } })

@@ -71,7 +71,9 @@ export function CounterOfferHistory({ history, currentOfferId }: CounterOfferHis
           const issued = (o.metadata as { outside_loop?: { issued_by?: string } } | null | undefined)?.outside_loop?.issued_by
           const from = i === 0 || issued === "buyer" ? "buyer" : issued ? "seller" : o.seller_signed_at && !o.buyer_signed_at ? "seller" : "buyer"
           const change = i === 0 ? 0 : (o.offer_price ?? 0) - (sorted[i - 1].offer_price ?? 0)
-          const signed = [o.buyer_signed_at ? `buyer ${formatDate(o.buyer_signed_at)}` : null, o.seller_signed_at ? `seller ${formatDate(o.seller_signed_at)}` : null].filter(Boolean).join(" and ")
+          const sellerNames = (o.metadata as { seller_counter_signer?: { names?: string[] } } | null | undefined)?.seller_counter_signer?.names?.join(" and ")
+          const signed = [o.buyer_signed_at ? `buyer ${formatDate(o.buyer_signed_at)}` : null, o.seller_signed_at ? `seller ${sellerNames ? `${sellerNames} ` : ""}${formatDate(o.seller_signed_at)}` : null].filter(Boolean).join(" and ")
+          const owed = o.id === last.id && counters > 0 && !["rejected", "withdrawn", "expired", "voided"].includes(o.status) ? [o.buyer_signed_at ? null : "buyer", o.seller_signed_at || o.status === "accepted" ? null : "seller"].filter(Boolean).join(" and ") : ""
           const operative = o.id === last.id && counters > 0
           const viewing = o.id === currentOfferId
           return (
@@ -90,6 +92,7 @@ export function CounterOfferHistory({ history, currentOfferId }: CounterOfferHis
                   {(o.submitted_at || o.created_at) && <span className="text-sm text-muted-foreground">sent {formatDate(o.submitted_at || o.created_at)}</span>}
                 </p>
                 {signed && <p className="text-sm">Signed by {signed}</p>}
+                {owed && <p className="text-sm font-medium">Still to sign: {owed}</p>}
               </div>
             </li>
           )

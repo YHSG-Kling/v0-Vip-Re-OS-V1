@@ -95,7 +95,7 @@ export function buildOutboundPrompt(id: InboundIdentity, brief: {
 export type VoiceTurnAction =
   | { kind: "say" }                                     // keep talking
   | { kind: "transfer" }                                // dial the human
-  | { kind: "book"; dateTime: string }                  // book appointment/showing
+  | { kind: "book"; dateTime: string; address?: string } // book appointment/showing (address: the home they want to see)
   | { kind: "rsvp"; address: string }                   // RSVP the caller to an open house
   | { kind: "seller_lead"; address: string | null }     // "what's my home worth" → gated CMA
   // Owner ruling (wave 55): "the ai assistant or receptionist needs to be able
@@ -176,7 +176,7 @@ export const TURN_INSTRUCTIONS = [
   '{ "say": "<what you speak next — one to three short sentences>",',
   '  "action": "continue" | "transfer" | "book" | "rsvp" | "seller_lead" | "callback" | "hangup",',
   '  "date_time": "<ISO 8601, ONLY when action is book>",',
-  '  "address": "<the property address, ONLY when action is rsvp or seller_lead>",',
+  '  "address": "<the property address: when action is rsvp or seller_lead, or book for seeing a particular home>",',
   '  "callback_phone": "<a DIFFERENT callback number the caller gave, ONLY when action is callback and they gave one other than the number they are calling from — otherwise omit>",',
   '  "callback_when": "<the caller\'s OWN words for when, ONLY when action is callback — e.g. \\"3pm today\\", \\"tomorrow morning\\", \\"in an hour\\". Never convert it yourself.>",',
   '  "callback_reason": "<one short phrase for why they want a call back, ONLY when action is callback>" }',
@@ -268,7 +268,7 @@ export function parseTurnPlan(raw: string): VoiceTurnPlan {
     if (a === "transfer") return { say, action: { kind: "transfer" } }
     if (a === "hangup") return { say, action: { kind: "hangup" } }
     if (a === "book" && p.date_time && !Number.isNaN(new Date(p.date_time).getTime())) {
-      return { say, action: { kind: "book", dateTime: new Date(p.date_time).toISOString() } }
+      return { say, action: { kind: "book", dateTime: new Date(p.date_time).toISOString(), ...(p.address?.trim() ? { address: p.address.trim().slice(0, 120) } : {}) } }
     }
     // rsvp needs a real address to match a listing; without one it degrades to
     // continue (the model is told to include it — garbage never RSVPs).
