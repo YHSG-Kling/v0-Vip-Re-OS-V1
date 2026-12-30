@@ -265,6 +265,32 @@ async function main() {
     await quiet(() => M.launchCampaignAsApprover("brk1", "c1", "ag-seat", w))
     check("solo tenant typed agent: the connect task has a recipient", w.tables.notifications.some((r: Row) => r.user_id === "ag-seat"), w.tables.notifications)
   }
+
+  console.log("\n[x] after launch: watch and auto-pause; resume only on the releaser's press")
+  const NOW = new Date()
+  const loopWorld = async (spend: number) => {
+    const w = await publish(world("facebook", { daily_budget: 25 }))
+    w.tables.ad_campaigns[0].targeting_config.launched_at = NOW.toISOString()
+    w.tables.ad_campaigns[0].targeting_config.provider_status = { state: "active", review: null, read_at: NOW.toISOString() }
+    w.tables.ad_performance = [{ id: "p1", ad_campaign_id: "c1", brokerage_id: "brk1", spend, leads: 0, captured_at: NOW.toISOString() }]
+    w.tables.notifications = []; w.tables.listings = []
+    return w
+  }
+  const watch = (w: MemClient, deps: Row = {}) => quiet(() => M.watchLiveAdCampaigns?.(w, "brk1", NOW, { checkUrl: async () => ({ ok: true }), ...deps }) ?? Promise.resolve({ paused: -1 }))
+  {
+    let w = await loopWorld(10); let r: any = await watch(w)
+    check("positive control: a healthy ad is left running", r.paused === 0 && row(w).status === "live", { r, row: row(w) })
+    w = await loopWorld(90); r = await watch(w)
+    check("over the approved daily spend → paused at the platform, payer told, one ledger row", r.paused === 1 && row(w).status === "paused" && !!row(w).targeting_config.auto_pause && w.tables.notifications.length > 0, { r, row: row(w) })
+    const told = () => w.tables.notifications.filter((x: Row) => x.title === "We paused your ad").length
+    const n = told(); r = await watch(w)
+    check("duplicate tick: nothing paused or told twice", n > 0 && r.paused === 0 && told() === n, { r, n })
+    const req = w.tables.ad_manager_actions.filter((a: Row) => a.action_input?.kind === "resume")
+    check("resume is proposed once, not switched on by itself", req.length === 1 && req[0].status === "proposed" && row(w).status === "paused", req)
+    w = await loopWorld(0); w.tables.ad_performance = []; row(w).targeting_config.provider_status = { read_error: "down", read_at: NOW.toISOString() }
+    r = await watch(w)
+    check("unreadable: 'could not check', never read as fine", r.unchecked === 1 && w.tables.notifications.some((x: Row) => /could not check/i.test(x.title)), { r, notes: w.tables.notifications })
+  }
   console.log(`\nwave160-f5: ${passed} passed, ${failed} failed`)
   process.exit(failed ? 1 : 0)
 }
