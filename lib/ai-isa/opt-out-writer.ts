@@ -179,7 +179,11 @@ async function ledgeredStop(
     write,
     {
       settle: (r) => r.success ? { status: "executed", outcome: "recorded" } : { status: "failed", outcome: "refused", error: r.error },
-      replay: () => write(),
+      // A protective write runs even when the ledger refuses the claim; the refusal is said, never swallowed.
+      replay: (claim) => {
+        if (claim.kind === "refused") console.error(`[opt-out] the stop is written without its ledger row: ${claim.error}`)
+        return write()
+      },
     },
     { client: supabase as never },
   )

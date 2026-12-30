@@ -427,7 +427,7 @@ const MUTATIONS: Array<[string, string, string, string]> = [
   ["c", "lib/billing/dunning.ts", "if (priorError) throw", "if (false) throw"],
   ["d", "lib/finance/usage-metering.ts", "if (!events.ok || !logs.ok || !ai.ok) {", "if (false) {"],
   // the old single read restated: one request, cut at max-rows (FIXTURE MOVED, wave 160 F7: the AI ledger's one read is readAITokenLedger)
-  ["d", "lib/billing/ai-overage.ts", "const { readRosterPages } = await import(\"@/lib/kernel/resolve-user-team\")", "const readRosterPages = async <T,>(page: any) => { const r = await page(0, 19999); return r.error ? { ok: false as const, error: String(r.error.message) } : { ok: true as const, rows: r.data as T[] } }"],
+  ["d", "lib/usage/period.ts", /* FIXTURE MOVED (integration): the one read moved to this leaf */ "const { readRosterPages } = await import(\"@/lib/kernel/resolve-user-team\")", "const readRosterPages = async <T,>(page: any) => { const r = await page(0, 19999); return r.error ? { ok: false as const, error: String(r.error.message) } : { ok: true as const, rows: r.data as T[] } }"],
   ["h", "lib/billing/subscription-activation.ts", "return (rows.find(isStripeBillingLive)", "return (rows.find((r) => r.status === \"active\" || r.status === \"trialing\")"],
   ["h", "app/api/billing/webhook/route.ts", "if (rowErr) return", "if (false) return"],
   // the notice deciding the status, restated
