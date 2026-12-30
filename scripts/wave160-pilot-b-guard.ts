@@ -249,7 +249,7 @@ async function m() {
   check("source: the render route feeds the composition from that record and stops on a refused read", /videoMarketFigures\(camp\.content\)/.test(route) && /if \(campaignError\) throw/.test(route) && /figures: marketFigures/.test(route))
   check("source: an issue with no dated figures renders no market video, and its QR opens the home-value page", /if \(!marketFigures\) throw/.test(route) && /kind:\s+"cma"/.test(route))
   const comp = stripComments(readFileSync(join(ROOT, "remotion/NewsletterDigestVideo.tsx"), "utf8"))
-  check("source: the composition holds the producer's string after its count-up, never a typed number", /if \(t >= 1 \|\|/.test(comp) && /value=\{b\.value\}/.test(comp) && /\{lead\.value\}/.test(comp) && !/shortValue|medianPrice/.test(comp))
+  check("source: the composition prints the producer's string, never a counted or typed number", !/counted\(|Math\.round\(raw/.test(comp) && />\{value\}<\/div>/.test(comp) && /value=\{b\.value\}/.test(comp) && /\{lead\.value\}/.test(comp) && !/shortValue|medianPrice/.test(comp))
 }
 
 async function p() {
@@ -348,8 +348,43 @@ async function s() {
   check("16:9: nothing sits on the demo header line (the section highlights included)", wideLines.length >= 10 && over.length === 0, over.slice(0, 4))
 }
 
-const SECTIONS: Record<string, () => Promise<void>> = { l, m, n, o, p, s, v, w }
+// r9: one narration line per shot, shots cut to those words, and the trim's limiter.
+async function sectionR() {
+  const src = (f: string) => stripComments(readFileSync(join(ROOT, f), "utf8"))
+  const { listingShotLines, marketShotLines } = await import("../lib/video/script-structure")
+  const { shotCutFrames } = await import("../lib/video/caption-plan")
+  const names = ["setting from above", "entry", "great room", "kitchen", "primary bedroom", "primary bath"]
+  const lines = listingShotLines({ address: "1 A St", city_state: "B, ST", price: "$1", bedrooms: "4", bathrooms: "3", sqft: "2,600" }, "Just listed", names, "DM me to tour.")
+  check("listing: one line per shot, in shot order, and no unlisted feature", lines.length === 9 && names.every((n, i) => lines[i + 1].startsWith(`The ${n}.`)) && !/pool/i.test(lines.join(" ")), lines)
+  const figs = [{ key: "median_sale_price", value: "$5" }]
+  check("market: a change is spoken only when both periods exist", !/year earlier/.test(marketShotLines({ area: "B", figures: figs }).join(" ")) && /up 4\.2% from a year earlier/.test(marketShotLines({ area: "B", figures: [...figs, { key: "price_12m", value: "+4.2%" }] }).join(" ")))
+  const cues = lines.map((text, i) => ({ text, fromFrame: i * 70 }))
+  const cuts = shotCutFrames(cues, names.slice(1))
+  check("each shot cuts on the cue that names it (the kitchen on 'The kitchen')", !!cuts && cuts.every((f, i) => cues.find((c) => c.fromFrame === f)!.text.includes(names[i + 1])), cuts)
+  check("control: a name the narration never says gives no word cuts", shotCutFrames(cues, ["pool"]) === null)
+  check("source: the composition cuts on those frames", /shotCutFrames\(props\.captionsCues/.test(src("remotion/JustListedReel.tsx")))
+  check("source: both writing prompts carry the fair-housing floor", ["render-just-listed", "render-newsletter-video"].every((r) => /\$\{FAIR_HOUSING_WRITING_FLOOR\.join/.test(src(`app/api/internal/remotion/${r}/route.ts`))))
+  // The limiter, on real files (the mixer's trim applies exactly this filter).
+  const { masterTrimFilter, masterTrimGainDb } = await import("../lib/remotion/music-filter-graph")
+  const ffmpeg = (await import("ffmpeg-static")).default as unknown as string
+  const { execFileSync, spawnSync } = await import("node:child_process")
+  const { mkdtempSync } = await import("node:fs")
+  const dir = mkdtempSync("/tmp/w160-lim-")
+  const make = (name: string, expr: string) => { execFileSync(ffmpeg, ["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=8", "-f", "lavfi", "-i", `aevalsrc=${expr}:d=8:s=48000`, "-shortest", "-c:a", "aac", `${dir}/${name}.mp4`]); return readFileSync(`${dir}/${name}.mp4`) }
+  const meter = (b: Buffer) => { writeFileSync(`${dir}/m.mp4`, b); const e = spawnSync(ffmpeg, ["-nostats", "-i", `${dir}/m.mp4`, "-af", "ebur128=peak=true", "-f", "null", "-"]).stderr.toString(); const t = e.slice(e.lastIndexOf("Summary:")); return { i: Number(/I:\s*(-?[\d.]+)/.exec(t)?.[1]), tp: Number(/Peak:\s*(-?[\d.]+)/.exec(t)?.[1]) } }
+  const trim = (name: string, b: Buffer) => { const m = meter(b); const x = { integratedLufs: m.i, truePeakDbtp: m.tp }; const t = masterTrimFilter(x, masterTrimGainDb(x)); if (!t.filter) return { ...t, out: b }; execFileSync(ffmpeg, ["-y", "-v", "error", "-i", `${dir}/${name}.mp4`, "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-af", t.filter, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", `${dir}/${name}-out.mp4`]); return { ...t, out: readFileSync(`${dir}/${name}-out.mp4`) } }
+  const hot = trim("hot", make("hot", "'0.12*sin(2*PI*440*t)+0.75*sin(2*PI*997*t)*lt(mod(t\\,1)\\,0.001)'"))
+  const h = meter(hot.out)
+  check("limiter: a peak-capped programme reaches -14 LUFS with true peak at or under -1 dBTP", h.tp <= -1 && Math.abs(h.i + 14) <= 1, { ...h, gain: hot.gainDb, filter: hot.filter })
+  const s0 = trim("silent", make("silent", "0"))
+  check("limiter: a silent input is left untouched", s0.filter === null && s0.gainDb === 0)
+  check("source: the mixer's trim runs that filter", /masterTrimFilter\(measured, /.test(src("lib/remotion/music-mixer.ts")))
+}
+
+const SECTIONS: Record<string, () => Promise<void>> = { r: sectionR, l, m, n, o, p, s, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["r", "lib/remotion/music-filter-graph.ts", "const gainDb = limited ? wanted : capped", "const gainDb = capped"],
+  ["r", "lib/video/caption-plan.ts", "out.push([...starts].reverse().find((s) => s.at <= at)!.frame)", "out.push(0)"],
   ["s", "remotion/NewsletterDigestVideo.tsx", "paddingTop: safe.top + Math.round(height * 0.08), paddingBottom: safe.bottom + Math.round(height * 0.08), justifyContent", "paddingTop: 0, paddingBottom: \"40%\", justifyContent"],
   ["p", "lib/video/reel-brand.ts", "if (!opts.demo && sources.some", "if (opts.demo && sources.some"],
   ["v", "lib/video/promo-approval-loop.ts", "if (!reelBrand.logoUrl) return", "if (reelBrand.logoUrl === undefined) return"],
