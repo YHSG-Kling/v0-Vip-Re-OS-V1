@@ -22,6 +22,9 @@ import type { ChatgptEligibleListing } from "./chatgpt-lane"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 import { VIDEO_FINISHED_STATUSES } from "@/lib/video/video-pipeline-reaper-policy"
 import { loadAdsWorkspace, presentAdsKpis } from "@/lib/kernel/ads"
+import { adProposalsWaitingFor } from "@/lib/kernel/approval-authority"
+import { createServiceClient } from "@/lib/supabase/service"
+import { PayerProposals } from "./payer-proposals"
 
 export const dynamic = "force-dynamic"
 
@@ -241,6 +244,8 @@ export default async function AdsCampaignsPage() {
     // page title (wave 159 round QZ, lane R4: the title came third, below this prompt and the ad accounts).
     <AdsDashboardClient
       assistant={<>
+        {/* The payer's own waiting changes (session ids only; the bell's ad_campaign notification lands here). */}
+        <PayerProposals {...await adProposalsWaitingFor(createServiceClient(), profile.brokerage_id, user.id)} />
         {leadFormProblem && (
           <p role="alert" className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
             Facebook lead forms need a reconnect: {leadFormProblem}

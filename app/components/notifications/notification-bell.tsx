@@ -92,6 +92,7 @@ function resolveNotificationUrl(entityType: string | null, entityId: string | nu
     case "listing": return `/dashboard/listings/${id}`
     case "open_house": return `/dashboard/open-houses?event=${id}`
     case "deal": return `/dashboard/transactions/${id}`
+    case "ad_campaign": return `/dashboard/campaigns/ads?campaign=${id}`
     default: return null
   }
 }
