@@ -1,0 +1,117 @@
+
+> vip-smart-real-estate-os@0.0.0 test:wave159-za
+> tsx --conditions=react-server scripts/wave159-retrospective-maturity.ts
+
+wave159-retrospective-maturity (lane ZA) — tree: /tmp/claude-0/s/693151051605/scratchpad/lanes/lvl
+
+── REGISTRIES · derived, never restated
+  ✓ MANAGERS derives 13 keys, MAINTENANCE_DOMAINS 1713, CRON_MANAGER 212, TABLE_MANAGER 797 (all non-empty)
+  ✓ the acceptance map derives 295 rows and they equal its own FROZEN total (295)
+  ✓ the open-loop inventory derives 1453 items
+  ✓ every maintenance domain's manager is one of the derived MANAGERS keys (so a derived manager is never a ghost)
+
+── RA01 · the inventory is real: every id resolves, every requirement has a row, every cited call site still exists
+  ✓ RA01 POSITIVE · every one of 236 annotation ids resolves in an existing registry (md / acc / olk / cron / table)
+  ✓ RA01 NEGATIVE · a FABRICATED id (an invented domain, acceptance row and open-loop item) is caught as an orphan — all three
+  ✓ RA01 POSITIVE · every one of the 73 owner requirements (Waves 146–159, the 137–145 kernel, the RA15 journeys) has a row
+  ✓ …and no row claims a requirement that is not on the list
+  ✓ RA01 NEGATIVE · removing the only row for one requirement (design → print) is caught as uncovered
+  ✓ every row's accountable manager is DERIVED from its registry ids and is one of the 13 keys
+  ✓ every derived proof named by a row's maintenance domains is a package script
+  ✓ every annotation is in the §11.2 vocabulary, the punch-list rule holds (≤ M2 where M3–M4 is intended ⇒ a lane or OWNER and a priority), and every row cites a live call site in product code
+  ✓ …POSITIVE CONTROL · an M1 row where M4 is intended with no lane, no priority and only script evidence is caught (3 defects)
+  ✓ every lane result (3 recorded) names a proof that is a package script
+  ✓ …POSITIVE CONTROL · a lane result above the intended grade, from no lane, with no package-script proof and no evidence is caught (4 defects)
+  ✗ RA01 POSITIVE · all 314 sampled call sites still exist and carry their symbol IN CODE (comments stripped, strings blanked)
+      lead_contact_assignment: lib/lead-assignment/tier-routing.ts:588 no longer carries `autoAssignLead` in code (first code occurrence now at :589)
+  ✓ RA15 baseline · every baseline row names an annotated capability, and each of the 8 representative journeys has a baseline row
+  ✓ …every baseline row's existing guard is a package script
+  ✓ drift POSITIVE CONTROL · a correctly cited line holds (definition :2 and call :5)
+  ✓ drift NEGATIVE · a MOVED line is caught (citing :4 for a call that is on :5) and the new location is named
+  ✓ drift NEGATIVE · a symbol present only in a COMMENT is not a call site (:1, :3 and the tombstone :6)
+  ✓ drift NEGATIVE · a symbol present only inside a STRING is not a call site (:4 and the template text :7)
+  ✓ drift NEGATIVE · a missing file and a line past the end are caught
+  ✓ drift NEGATIVE · on the real tree, 290 of 304 cited sites moved one line down are caught (14 whose next line also carries the token are, correctly, not)
+  ✓ every requirement source is honest: no report in the tree is called unavailable, every cited docs/ file exists
+  ✓ …POSITIVE CONTROL · calling the WAVE159 report unavailable and citing a non-existent doc are both caught
+  · THE DIRECTIVE is not on this machine — the frozen requirement list stands (blind spot, not a pass)
+  · Z-LANES is not on this machine — the frozen requirement list stands (blind spot, not a pass)
+
+── HEADER · lib/kernel/manager-registry.ts states the count it derives (§3)
+  ✓ the header's stated counts equal the derived count (13): "13 accountable managers", "The 13th is the", "LOCKED at 13 seats", "the 13th seat" (inside MANAGERS), self-citation :90
+  ✓ …POSITIVE CONTROL · a header saying "12 accountable managers" and "the 14th seat" against the derived count is caught (both)
+
+── RA02 · the nine governance planes: derived from the code, each mapped to a call site, a guard, a positive and a negative
+  ✓ RA02 POSITIVE · the plane map is EXACTLY the 9 planes of GOVERNANCE_VERB_MAP (tool_boundary, delegation, contact_engagement, ledger_decision, dispatch, approval, resource, closing, action_sink)
+  ✓ RA02 NEGATIVE · a DROPPED plane (closing) and an INVENTED one are both caught
+  ✓ RA02 POSITIVE · every plane's positive and negative assertion is a literal in a package-script guard (read from its string literals, comments excluded)
+  ✓ …POSITIVE CONTROL · an assertion name that no guard holds is not found
+
+── RA02 · DRIVEN (SIMULATED) — the real lib/kernel/action-ledger.ts doors over scripts/in-memory-supabase.ts, receipts read back
+  ✓ RA02 POSITIVE · governanceRecord reads a verb for one real spelling of EACH of the 9 planes, and RA02 NEGATIVE · an unmapped spelling reads null on every plane
+  ✓ RA02 POSITIVE · tool_boundary / action_sink: a COMMUNICATION call on a verified first-party origin RUNS once and settles one executed row whose governance reads ALLOW (receipt read back)
+  ✓ …recovery: the SAME call replayed is answered from the receipt — the run is not called again, still one row
+  ✓ RA02 NEGATIVE · tool_boundary: the same call resting on PUBLIC WEB TEXT with no verification is HELD before the claim — the run is never called, typed feedback, ONE decision row on plane tool_boundary
+  ✓ RA02 NEGATIVE · a MODEL that claims it was approved and verified changes nothing: HELD, the run never called (model claims are never read)
+  ✓ RA02 NEGATIVE · a model-named target manager outside the caller's capability set is DENIED, nothing ran
+  ✓ RA02 NEGATIVE · action_sink: withActionLedger refuses a carried decision of ANOTHER TENANT before the claim — run never called, one do_nothing decision row recorded DENY on plane action_sink (the generic door's own plane, P19 — never tool_boundary)
+
+── LANE UPGRADES · before → after, keyed by existing rows, each with live evidence and a red-at-base guard
+  ✓ every one of 32 lane-upgrade rows names an existing capability, starts from its baseline, stays within its intended grade and names a package-script guard
+  ✓ …POSITIVE CONTROL · an invented row id, a before that is not the baseline, an after above the intended grade, a guard that is no script and script-only evidence are each caught
+  ✓ every one of the 171 upgrade citations still exists and carries its symbol IN CODE (comments stripped, strings blanked)
+  ✓ …POSITIVE CONTROL · the same citation moved one line is caught
+
+── DOC · docs/operations/WAVE159-RETROSPECTIVE-CAPABILITY-MATURITY.md is what the registries generate
+  ✓ the OS coverage ledger's totals line is read from its generated doc (Rows: 3239 — working 3113 · partial 0 · missing 58 · owner-held 68. Consequentia…)
+  ✓ the committed doc is exactly what the registries generate (895 lines)
+  ✓ …POSITIVE CONTROL · a one-character edit to the generated text is detected as stale
+  ✓ the doc names no model identifier and no hard-coded tenant identity
+  ✓ …POSITIVE CONTROL · a planted model identifier is caught
+
+── PUNCH LIST (derived) — before ≤ M2 where M3–M4 is intended, plus OPEN ENGINEERING, by business impact
+   1 ZB    live_voice_avatar            M2 → M2  lib/did/speech-route.ts:600
+   2 ZB    recovery_bindings            M2 → M3  lib/intelligence/reaper-net.ts:361
+   4 ZD2   net_sheet_provenance         M2 → M2  lib/offers/net-sheet-calc.ts:1218
+   4 ZD2   private_artifact_scan        M2 → M2  lib/listing-presentation/meeting-kit.ts:519
+   4 ZD3   consent_two_boxes            M2 → M2  lib/communication/tcpa-gate.ts:176
+   5 ZD3   missing_commission_close     M2 → M2  lib/finance/commission-leak-reaper.ts:437
+   7 ZC    unified_inbox                M2 → M4  lib/communications/inbound-record.ts:449
+   8 ZS    design_studio                M2 → M3  lib/design-studio/design-store.ts:189
+   8 ZT    design_to_print              M2 → M2  lib/design-studio/design-document.ts:78
+   9 ZB    provider_adapter_self_heal   M2 → M3  lib/kernel/provider-adapters.ts:584
+   9 ZN    newsletter                   M2 → M3  lib/kernel/newsletter/section-planner.ts:749
+  10 ZD1   refurbish_measured_winner    M2 → M4  lib/repurpose/refurbish-run.ts:720
+  10 ZD1   trend_topic_pool             M2 → M3  lib/content-intel/topic-intake.ts:817
+  10 ZD3   persona_portals              M1 → M3  lib/portal/persona-config.ts:2948
+  11 ZD3   portal_questions_learning    M2 → M3  lib/portal/question-answer-decision.ts:505
+  11 ZD3   coaching                     M2 → M3  lib/kernel/agent-coaching.ts:434
+  12 ZC    manager_delegation           M2 → M3  lib/kernel/manager-delegation.ts:408
+  12 ZC    command_center               M2 → M3  app/config/navigation-config.ts:1570
+  13 ZD2   buyer_experience             M2 → M3  lib/buyer-search/criteria-turn.ts:190
+  13 ZD2   buyer_shopping_handoff       M2 → M3  lib/buyer-search/search-engine.ts:241
+  14 ZD2   persona_preferences          M2 → M3  lib/behavior-learning/preference-updater.ts:70
+  14 ZD2   media_producing_paths        M2 → M3  lib/video/situation-artifact-choice.ts:209
+  14 ZD2   prelisting_presell           M2 → M3  lib/listing-presentation/section-drip.ts:2307
+  14 ZD2   meeting_kit                  M2 → M3  lib/listing-presentation/meeting-kit.ts:181
+  15 ZD2   campaign_follow_ons          M2 → M3  lib/direct-mail/orchestrate-bundle-send.ts:803
+  15 ZD2   campaign_command             M2 → M4  lib/kernel/campaign-center.ts:51
+  16 ZD2   movement_intelligence        M2 → M3  lib/intent/moving-moments.ts:322
+  16 ZD2   early_opportunity_plays      M2 → M3  lib/acquisition-plays/runner.ts:93
+  16 ZD2   readiness_dimensions         M2 → M3  lib/intent/moving-moments.ts:587
+  17 ZD1   acquisition_waterfall        M2 → M3  lib/lead-pipeline/source-discovery-planner.ts:514
+  18 ZB    welcome_videos               M2 → M3  lib/contact-promotion/conversion-welcome.ts:430
+  20 ZD2   platform_prospect_funnel     M2 → M3  lib/platform/prospect-followup.ts:161
+
+47 passed, 1 failed
+WAVE159_ZA_FAIL
+failed: RA01 POSITIVE · all 314 sampled call sites still exist and carry their symbol IN CODE (comments stripped, strings blanked)
+
+BLIND SPOTS
+  - Historical final reports for waves 146–155 are UNAVAILABLE on this machine (not in the tree or git history). Requirements for those waves are taken from THE DIRECTIVE §11.1's dated summary, the open-loop inventory (143–147 excerpts) and MAINTENANCE_DOMAINS prose — never invented.
+  - Grades are a judgement from sampled call sites and the existing driven guards; this guard proves the cited sites EXIST and carry the symbol in code, not that the grade is right. A reviewer other than the author should re-grade.
+  - Every driven proof here is SIMULATED (in-memory client, injected seams). No live database, provider or model was touched. Live verification is owner-held (release states 2–5).
+  - The trust-class census (Wave 156: 52 unstated autonomous sites) was NOT re-counted — a whole-tree scan is outside this lane's budget.
+  - RA02: all nine planes have a driven guard at a product or function door (the closing plane since ZA2 — test:wave159-za2 drives approveCdaAction; before it the plane was structural only). ZA itself drives the shared sink (tool_boundary + action_sink + ledger_decision rows) and the decision vocabulary of all nine. Every one of those drives is SIMULATED.
+  - The REQUIRED list's phrases are checked against THE DIRECTIVE and Z-LANES only when those files are on the machine (they are not in CI); elsewhere the frozen list stands.
+  - The generated doc embeds live registry counts: after another lane adds a maintenance domain or acceptance row, run --write again (a stale doc fails this guard by design).

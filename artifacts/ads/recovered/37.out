@@ -1,0 +1,131 @@
+416:const session = { isAuthenticated: true, userId: "u1", agentId: "ag1", brokerageId: "brk1", userType: "broker" }
+417:function adWorld(platform: "facebook" | "google", over: Row = {}, media = "https://cdn.example.test/a.png") {
+418-  G.__F5.session = session
+419-  Object.assign(meta, { campaign: "PAUSED", ad: "CAMPAIGN_PAUSED", readFails: false, imageFails: false, bytes: PNG, activateFails: false, inReview: false, pauseFails: false, pauseIgnored: false })
+420-  Object.assign(google, { approval: "APPROVED", pauseIgnored: false }); google.status = "PAUSED"; google.geoHits = 1; G.__F5.gateway = googleGateway
+421-  const g = googleInput()
+422-  const cr = (i: number, headline: string) => ({ id: `cr${i}`, brokerage_id: "brk1", ad_campaign_id: "c1", approval_status: "approved", headline, primary_text: g.creative.primaryText, description: g.creative.description, destination_url: g.creative.destinationUrl, media_asset_url: media, updated_at: `2026-12-0${4 - i}` })
+423-  return db({
+424-    ad_campaigns: [{ id: "c1", brokerage_id: "brk1", platform, objective: "traffic", campaign_name: "12 Harbor Lane", daily_budget: 25, status: "approved", start_date: null, end_date: null, targeting_config: { locations: [{ city: "Destin", state: "FL" }], keywords: ["homes destin"], ad_plan: approvedPlan() }, ...over }],
+425-    ad_creative_variations: [cr(0, "Harbor Lane 3-bed"), cr(1, "Tour Harbor Lane"), cr(2, "Near the water in Destin")],
+426-    agent_action_ledger: [], facebook_custom_audiences: [], ad_manager_actions: [], ad_performance: [], ...seats(),
+427-  })
+--
+429:const door = async () => (await load("lib/ads/ad-creator.ts")).launchAdCampaign("", "c1", "") as Promise<{ success: boolean; error?: string }>
+430:const runPublisher = async (svc: MemClient) => { const { publishLaunchingCampaigns } = await load("lib/ads/launch-assembler.ts"); await quiet(() => publishLaunchingCampaigns("brk1", svc as never)) }
+431-const creates = () => calls().filter((c) => c.via === "graphPost" && c.path.endsWith("/campaigns")).length
+432-const switchedOn = () => calls().filter((c) => c.via === "graphPost" && c.body?.status === "ACTIVE").map((c) => c.path)
+433-
+434-async function i() {
+435-  console.log("\n[i] a refused launch is visible and can be tried again")
+436-  const T = await load("lib/ads/ad-creator-types.ts")
+437-  const row = (svc: MemClient) => svc.tables.ad_campaigns[0]
+438-  const problem = (svc: MemClient) => T.adLaunchProblem?.({ status: row(svc).status, targetingConfig: row(svc).targeting_config }) ?? null
+439-  let svc = adWorld("facebook", {}, "https://cdn.example.test/reel.mp4")
+440-  let r = await quiet(door)
+--
+565:const camp = (svc: MemClient) => svc.tables.ad_campaigns[0]
+566-const launchThen = async (platform: "facebook" | "google", over: Row, edit: Row = {}) => {
+567-  const svc = adWorld(platform, platform === "google" ? { objective: "leads", ...over } : over)
+568-  await quiet(door); Object.assign(camp(svc), edit); G.__F5.calls = []; await runPublisher(svc)
+569-  return svc
+570-}
+571-const note = (svc: MemClient) => String(camp(svc).targeting_config.provider_activation_note ?? "")
+572-const held = (svc: MemClient) => camp(svc).status === "paused" && camp(svc).targeting_config.activation_step === "held" && switchedOn().length === 0
+573-const googleOn = () => calls().flatMap((c) => c.body?.mutateOperations ?? []).filter((o: any) => Object.values<any>(o)[0]?.update?.status === "ENABLED")
+574-
+575-async function m() {
+const SECTIONS: Record<string, () => Promise<void>> = { a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s: s_, t, u, v, w }
+const CONTROLS: Array<[string, string, string, string, string]> = [
+  ["a", "every publish stamped live", "lib/ads/launch-assembler.ts", 'status: serving ? "live" : "paused",', 'status: "live",'],
+  ["b", "stock headlines added", "lib/ads/connectors/ad-payload.ts", "headlines: googleSearchCopy(input).headlines.map", 'headlines: [...googleSearchCopy(input).headlines, "Local Real Estate Experts"].map'],
+  ["c", "image never attached", "lib/ads/connectors/meta.ts", "image_hash: hash } }", "} }"],
+  ["d", "X media dropped", "lib/social/publisher.ts", 'if (params.mediaUrls?.length) {\n    throw new Error("X', 'if (false) {\n    throw new Error("X'],
+  ["e", "extra photos dropped", "lib/social/publisher.ts", "(params.mediaUrls?.length ?? 0) > 1", "(params.mediaUrls?.length ?? 0) > 99"],
+  ["f", "publish_id read as published", "lib/social/publisher.ts", 'if (state.kind === "published") return', "return { success: true, externalPostId: publishId, platform: \"tiktok\" }\n  if (state.kind === \"published\") return"],
+  ["g", "topicType omitted", "lib/social/publisher.ts", 'topicType: "STANDARD",', ""],
+  ["a", "a campaign paused here is read and promoted", "lib/ads/ad-performance-ingest.ts", '.filter((c) => c.status !== "paused" || c.targeting_config?.provider_activation === "awaiting"\n      || (!!c.targeting_config?.external_campaign_id && !c.targeting_config?.provider_pause_confirmed_at))', ""],
+  ["b", "keyword refusal dropped", "lib/ads/connectors/google.ts", "if (!s.keywords?.length) return", "if (false) return"],
+  ["b", "location refusal dropped", "lib/ads/connectors/google.ts", "if (!s.locations?.length) return", "if (false) return"],
+  ["i", "refused row left 'launching'", "lib/ads/launch-assembler.ts", '    status: "approved",\n    targeting_config: { ...tc, last_publish_error', '    status: "launching",\n    targeting_config: { ...tc, last_publish_error'],
+  ["i", "video allowed through", "lib/ads/connectors/ad-payload.ts", 'if (pkg || classifyMediaUrl(media) === "video" ||', "if (false &&"],
+  ["m", "lifetime and end date never compared", "lib/ads/launch-assembler.ts", "if (differences.length) return", "if (false) return"],
+  ["m", "lifetime cap dropped from the comparison", "lib/ads/connectors/ad-payload.ts", "if (cap !== sentCap) {", "if (false) {"],
+  ["n", "daily budget edit not compared", "lib/ads/connectors/ad-payload.ts", "if (Math.round(daily * 100) !== Math.round(sentDaily * 100))", "if (false)"],
+  ["o", "paused here only in the database (round 2)", "lib/ads/ad-manager.ts", "return pauseAdCampaignAtProvider(brokerageId, campaignId, svc)", 'await svc.from("ad_campaigns").update({ status: "paused" }).eq("id", campaignId); return { status: "succeeded", result: {} }'],
+  ["o", "pause believed without a readback", "lib/ads/connectors/meta.ts", 'return state === "PAUSED" ? { ok: true }', "return true ? { ok: true }"],
+  ["o", "unconfirmed pause stops being read", "lib/ads/ad-performance-ingest.ts", "|| (!!c.targeting_config?.external_campaign_id && !c.targeting_config?.provider_pause_confirmed_at))", ")"],
+  ["p", "endpoint writes 'launching' again", "lib/ads/ad-creator.ts", 'if (newStatus === "launching" || newStatus === "live") return', "if (false) return"],
+  ["p", "old approval kept on refusal", "lib/ads/launch-assembler.ts", "const { launch_approved_by: _approval, assembled_ad: _stale, launch_attempt: _attempt, launch_account: _account, payer: _payer, ...tc } =", "const { ...tc } ="],
+  ["u", "the payer's owner is not checked", "lib/ads/ad-manager.ts", "if (wrong) return no(wrong)", "if (wrong && !wrong) return no(wrong)"],
+  ["u", "the launch drops the attribution tag", "lib/ads/launch-assembler.ts", "destinationUrl: taggedDestination(creative.destination_url, { ...campaign, id: campaignId }),", "destinationUrl: creative.destination_url,"],
+  ["u", "a team tenant's own account is recorded as team-paid", "lib/ads/ad-manager.ts", 'planTier === "solo_agent" || planTier === "team" ?', 'planTier === "solo_agent" ?'],
+  ["p", "a request body sets the approver", "lib/kernel/ads.ts", "keepServerOwnedTargeting(existing.targeting_config, updates.targetingConfig)", "updates.targetingConfig"],
+  ["q", "any seat releases brokerage spend", "lib/ads/ad-manager.ts", "return { ...out, mayRelease: approver, mayRequest: true }", "return { ...out, mayRelease: true, mayRequest: true }"],
+  ["q", "AI seat launches", "lib/kernel/approval-authority.ts", "if (isMachineActorSeat(s.user_type, s.platform_role) || namedByOwnTenant) {", "if (false) {"],
+  ["u", "any team lead releases a team's spend", "lib/ads/ad-manager.ts", "(team as { team_lead_id?: string | null }).team_lead_id === userId", "true"],
+  ["u", "the broker releases team money", "lib/ads/ad-manager.ts", "(team as { team_lead_id?: string | null }).team_lead_id === userId", "(team as { team_lead_id?: string | null }).team_lead_id === userId || approver"],
+  ["w", "team money goes to the broker's queue", "lib/ads/ad-manager.ts", 'if (at?.owner_type !== "team") return', "if (true) return"],
+  ["w", "a solo tenant's connect task goes to nobody", "lib/ads/ad-manager.ts", '(tier === "solo_agent" ? campaign.agent_user_id ?? null : null)', "null"],
+  ["w", "a request keeps its old address", "lib/ads/ad-manager.ts", "if (!to.ok || (to.userId ?? undefined) === input.release_user_id) continue", "continue"],
+  ["w", "requests never expire", "lib/ads/ad-manager.ts", "const AD_REQUEST_EXPIRY_DAYS = 14", "const AD_REQUEST_EXPIRY_DAYS = 9999"],
+  ["w", "a card request has no releaser", "lib/ads/ad-manager.ts", "...(to.userId ? { release_user_id: to.userId } : {}) },", "},"],
+  ["w", "a team_id alone charges the team", "lib/ads/connection-status.ts", "if (owner.teamPays) return only(\"team\")", "if (owner.teamId) return only(\"team\")"],
+  ["u", "another agent's account is used", "lib/ads/connection-status.ts", "const hit = owned.find((o) => o.at.owner_type === tier.ownerType && o.at.owner_id === tier.ownerId)", "const hit = owned.find(() => true)"],
+  ["u", "the account level is ignored", "lib/ads/ad-manager.ts", 'if (type === "agent" && owner) {', "if (false) {"],
+  ["u", "compliance cannot pause", "lib/ads/ad-creator.ts", 'const supervisor = userType !== "team_lead" && TENANT_ADMIN_USER_TYPES.has(userType)', "const supervisor = false"],
+  ["w", "an agent's card is charged unasked", "lib/ads/connection-status.ts", 'if (tier !== "team") return rest', 'if (tier !== "team") return only("agent")'],
+  ["u", "the broker releases agent money", "lib/ads/ad-manager.ts", "if (userId === owner) return { ...out, mayRelease: true, mayRequest: true }", "if (userId === owner || approver) return { ...out, mayRelease: true, mayRequest: true }"],
+  ["w", "agent money goes to the broker's queue", "lib/ads/ad-manager.ts", 'if (at?.owner_type === "agent") return', "if (false) return"],
+  ["w", "an unreadable plan is waved through", "lib/ads/ad-manager.ts", "if (tierErr) return no(", "if (false) return no("],
+  ["w", "the supervising lead cannot stop spend", "lib/ads/ad-creator.ts", "if (!leads && !(", "if (!("],
+  ["v", "any owner's account is loaded", "lib/ads/connection-status.ts", "const hit = owned.find((o) => o.at.owner_type === tier.ownerType && o.at.owner_id === tier.ownerId)", "const hit = owned.find(() => true)"],
+  ["v", "the brokerage name is not required", "lib/ads/connectors/ad-payload.ts", "&& !namesBrokerage([", "&& false && !namesBrokerage(["],
+  ["v", "the description is not pinned", "lib/ads/connectors/ad-payload.ts", 'pinned_field: "DESCRIPTION_1"', 'x: 1'],
+  ["v", "everyone sees every campaign", "lib/kernel/ads.ts", 'if (userType === "team_lead" || !TENANT_ADMIN_USER_TYPES.has(userType)) {', "if (false) {"],
+  ["v", "a team tenant's own name is accepted as the broker", "lib/branding/resolve-brand-context.ts", 'if (tenant.plan_tier === "team" || tenant.plan_tier === "solo_agent") {', "if (false) {"],
+  ["v", "money moves between payers", "lib/ads/ad-manager.ts", "if (!paidFromA || paidFromA !== paidFromB) return", "if (false) return"],
+  ["v", "a team campaign cannot be expressed", "lib/ads/connection-status.ts", "if (led?.length === 1) return (led[0] as { id: string }).id", "return null"],
+  ["u", "swapped account switched on", "lib/ads/launch-assembler.ts", "if (was && (", "if (false && ("],
+  ["q", "approver not re-checked at switch-on", "lib/ads/launch-assembler.ts", "if (notAllowed) return", "if (false) return"],
+  ["r", "no ledger key on the create", "lib/ads/launch-assembler.ts", 'idempotencyKey: c.status === "launching" ? `${action}:${c.id}:${tc.launch_attempt ?? "first"}` : null,', "idempotencyKey: null,"],
+  ["r", "stamp by id only", "lib/ads/launch-assembler.ts", '}).eq("id", c.id).eq("brokerage_id", brokerageId).eq("status", "launching").select("id")\n      if (liveErr', '}).eq("id", c.id).select("id")\n      if (liveErr'],
+  ["s", "ENABLED alone read as serving", "lib/ads/connectors/google.ts", 'state: approved ? "enabled" :', 'state: on.length ? "enabled" :'],
+  ["t", "published_at nulled on republish", "app/actions/podcast-generation.ts", '...(episode.status === "published" ? {} : { published_at: null }),', "published_at: null,"],
+  ["t", "no status counted as published", "lib/podcast/transistor-client.ts", 'if (state !== "published") return', 'if (state && state !== "published") return'],
+  ["j", "switched on without a person's approval", "lib/ads/launch-assembler.ts", "if (!connector.activateCampaign || !tc.launch_approved_by) return false", 'if (!connector.activateCampaign) return false; tc.launch_approved_by ??= "u1"'],
+  ["j", "never switched on", "lib/ads/launch-assembler.ts", "&& stamped.launch_approved_by) await activateLaunched(", "&& false) await activateLaunched("],
+  ["j", "live without a readback", "lib/ads/launch-assembler.ts", "const serving = st.ok && adProviderSaysServing(st.state)", "const serving = true"],
+  ["k", "published before Transistor answers", "app/actions/podcast-generation.ts", '        ...(episode.status === "published" ? {} : { published_at: null }),\n', '        published_at: new Date().toISOString(),\n        status: "published",\n'],
+  ["l", "post id read as a number", "lib/social/publisher.ts", "providerRef: res.postId ?? ref }", "providerRef: String(res.data.publicaly_available_post_id?.[0] ?? ref) }"],
+  ["l", "later leg overwrites", "lib/social/coordinated-posting.ts", 'const kept = post.status === "published"', "const kept = false"],
+  ["h", "create without looking", "lib/podcast/transistor-client.ts", "const mine = same.filter(", "const mine = same.filter(() => false).filter("],
+]
+
+async function main() {
+  console.log(`wave160-f5-guard — tree: ${ROOT}${AT_BASE ? " (BASE)" : ""}`)
+  for (const [key, run] of Object.entries(SECTIONS)) {
+    if (ONLY && ONLY !== key) continue
+    try { await run() } catch (err) { check(`[${key}] ran`, false, String((err as Error)?.stack ?? err)) }
+  }
+  if (!ONLY && !AT_BASE) {
+    console.log("\n[negative controls] each defect re-introduced must turn its section red")
+    for (const [section, label, file, from, to] of CONTROLS) {
+      const path = join(ROOT, file)
+      const original = readFileSync(path, "utf8")
+      if (!original.includes(from)) { check(`control ${section} (${label}) applies`, false, `mutation target not found in ${file}`); continue }
+      try {
+        writeFileSync(path, original.replace(from, () => to))
+        const child = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url)], { env: { ...process.env, W160F5_ONLY: section }, encoding: "utf8" })
+        const red = (child.stdout ?? "").split("\n").filter((l) => l.startsWith("  ✗")).length
+        check(`control ${section}: ${label} → ${red} red`, child.status !== 0 && red > 0, (child.stdout ?? "").slice(-300) + (child.stderr ?? "").slice(-300))
+      } finally { writeFileSync(path, original) }
+    }
+  }
+  console.log(`\nwave160-f5: ${passed} passed, ${failed} failed`)
+  process.exit(failed ? 1 : 0)
+}
+void main()
+168:const approvedPlan = () => ({ platform: "google", version: 1, approved_version: 1 })
+252:  const svc = db({ ad_campaigns: [{ id: "g1", brokerage_id: "brk1", platform: "google", objective: "leads", campaign_name: "H", daily_budget: 10, status: "approved", targeting_config: { locations: [{ city: "Destin", state: "FL" }], keywords: ["homes destin"], ad_plan: approvedPlan() } }], ad_creative_variations: [cr(0, "One"), cr(1, "Two"), cr(2, "Three"), cr(3, "Unapproved")], facebook_custom_audiences: [], ...seats() })
+424:    ad_campaigns: [{ id: "c1", brokerage_id: "brk1", platform, objective: "traffic", campaign_name: "12 Harbor Lane", daily_budget: 25, status: "approved", start_date: null, end_date: null, targeting_config: { locations: [{ city: "Destin", state: "FL" }], keywords: ["homes destin"], ad_plan: approvedPlan() }, ...over }],
