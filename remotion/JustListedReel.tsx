@@ -24,6 +24,7 @@
  */
 import { DemoLabel } from "./components/DemoLabel"
 import { PhotoStage } from "./components/PhotoStage"
+import { safeInsets } from "../lib/video/body-visual-model"
 import { LogoPlate } from "./components/LogoPlate"
 import { SafeProbe } from "./components/SafeProbe"
 import { useTenantFonts } from "./components/tenant-font"
@@ -352,14 +353,15 @@ const CTAFrame: React.FC<JustListedReelProps> = (props) => {
       </AbsoluteFill>
     )
   }
-  const face = Math.round(Math.min(width, height) * (wide ? 0.22 : 0.26))
+  const face = Math.round(Math.min(width, height) * (wide ? 0.22 : 0.2))
   return (
-    <AbsoluteFill style={{ backgroundColor: "#0B101C", color: "#fff", justifyContent: "center", alignItems: "center", opacity }}>
-      <div style={{ display: "flex", flexDirection: wide ? "row" : "column", alignItems: "center", gap: type.body, textAlign: wide ? "left" : "center", marginBottom: Math.round(height * (height > width ? 0.2 : 0.04)) }}>
+    <AbsoluteFill style={{ backgroundColor: "#0B101C", color: "#fff", justifyContent: "center", alignItems: "center", opacity, paddingTop: safeInsets(width, height).top + Math.round(Math.min(width, height) * 0.15), paddingBottom: safeInsets(width, height).bottom + type.body * 2 }}>
+      {/* Upright frames: the headshot and the code share the first row, the words the second. */}
+      <div style={{ display: "flex", flexDirection: "row", flexWrap: wide ? "nowrap" : "wrap", justifyContent: "center", alignItems: "center", gap: type.body, textAlign: wide ? "left" : "center" }}>
         {brand.agentPhotoUrl && (
           <SafeImg src={brand.agentPhotoUrl} style={{ width: face, height: face, borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%", border: `6px solid ${brand.accentColor}` }} />
         )}
-        <div>
+        <div style={wide ? undefined : { order: 3, flexBasis: "100%" }}>
           <LogoPlate src={brand.logoUrl} center={!wide} />
           <h1 style={{ fontFamily: "var(--display)", fontSize: type.title, margin: 0, fontWeight: 800 }}>DM me to tour.</h1>
           {brand.agentName && <p style={{ color: brand.accentColor, fontSize: type.body * 1.2, margin: "16px 0 0", fontWeight: 700 }}>{brand.agentName}</p>}
