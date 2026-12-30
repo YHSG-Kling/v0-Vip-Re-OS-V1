@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveInboundContext, validateTwilioSignature, planReceptionTurn } from "@/lib/voice/twilio-voice"
 import { twimlGatherTurn, twimlTransfer, twimlHangup, appendTranscript } from "@/lib/voice/reception-brain"
-import { OPT_OUT_KEY, PLATFORM_REMOVAL_LINE, objectsToRecording } from "@/lib/communication/call-disclosures"
+import { OPT_OUT_KEY, OTHER_KEY_LINE, PLATFORM_REMOVAL_LINE, objectsToRecording } from "@/lib/communication/call-disclosures"
 import { claimsRemoval, detectOptOutIntent } from "@/lib/ai-isa/opt-out-utils"
 import { isPlatformNumber, resolvePlatformReceptionContext, capturePhoneProspect } from "@/lib/voice/platform-reception"
 
@@ -43,6 +43,7 @@ export async function POST(request: NextRequest) {
       .select("id, transcript, prospect_id").eq("call_sid", callSid).maybeSingle()
     const transcript = (call as any)?.transcript ?? null
 
+    if (!speech && params.Digits) return xml(twimlGatherTurn(OTHER_KEY_LINE, url))
     if (!speech) {
       const closer = "No problem — call back any time. Goodbye!"
       if (call) await finishPlatformCall(svc, (call as any).id, appendTranscript(transcript, null, closer), "completed", "silence")
@@ -104,6 +105,8 @@ export async function POST(request: NextRequest) {
     .eq("vendor_call_id", callSid).maybeSingle()
   const transcript = (call as any)?.transcription ?? null
 
+  // A key that is not the opt-out key is not silence: the prompt is repeated and the call stays open.
+  if (!speech && params.Digits) return xml(twimlGatherTurn(OTHER_KEY_LINE, url))
   // Silence (Gather timed out with nothing) → one gentle retry then goodbye.
   if (!speech) {
     const closer = "No problem — call back any time. Goodbye!"
