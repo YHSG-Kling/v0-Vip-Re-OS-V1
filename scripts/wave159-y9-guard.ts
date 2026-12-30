@@ -212,10 +212,18 @@ async function main() {
       mkdirSync(dirname(join(tmp, generatedPath)), { recursive: true })
       for (const f of readdirSync(join(ROOT, folder))) if (!statSync(join(ROOT, folder, f)).isDirectory()) copyFileSync(join(ROOT, folder, f), join(tmp, folder, f))
       copyFileSync(join(ROOT, generatedPath), join(tmp, generatedPath))
+      // FIXTURE MOVED (legal lane, 2026-12-30, the earlier versions stay readable): the generator now also keeps the exact text of every
+      // published version that is no longer current, in its own generated module, and refuses when one is missing — so the copy
+      // carries that module too. CONTROL: the same copy without it is refused, naming the version whose text would be lost.
+      const previousPath: string | null = typeof genScript.PREVIOUS_PATH === "string" ? genScript.PREVIOUS_PATH : null
+      const rLost = previousPath ? genScript.generatePlatformLegalTexts(tmp, hash, folder) : null
+      check("N18-N2 CONTROL (FIXTURE MOVED) without the earlier-texts module the generator refuses: a published version that is no longer current must stay readable",
+        !previousPath || !has(previousPath) || (rLost?.ok === false && (rLost.errors ?? []).some((e: string) => /stay readable/.test(e))), rLost?.ok === false ? rLost.errors.slice(0, 2) : rLost)
+      if (previousPath && has(previousPath)) copyFileSync(join(ROOT, previousPath), join(tmp, previousPath))
       const doc = readdirSync(join(tmp, folder)).find((f) => readFileSync(join(tmp, folder, f), "utf8").includes(`Document key: \`${CALLING}\``)) ?? ""
       const md = doc ? readFileSync(join(tmp, folder, doc), "utf8") : ""
       const r0 = genScript.generatePlatformLegalTexts(tmp, hash, folder)
-      check("N18-N2 POSITIVE CONTROL the generator on an unedited copy reproduces the committed module byte for byte", r0?.ok === true && r0.source === raw(generatedPath), r0?.errors)
+      check("N18-N2 POSITIVE CONTROL the generator on an unedited copy reproduces the committed module byte for byte (and the earlier-texts module, where the generator keeps one)", r0?.ok === true && r0.source === raw(generatedPath) && (!previousPath || !has(previousPath) || r0.previousSource === raw(previousPath)), r0?.errors)
       writeFileSync(join(tmp, folder, doc), md.replace("<!-- PUBLIC TEXT END -->", "An added sentence that changes the published text.\n<!-- PUBLIC TEXT END -->"))
       const r1 = genScript.generatePlatformLegalTexts(tmp, hash, folder)
       check("N18-N2 NEGATIVE (red at base) the generator REFUSES a document whose public text changed while its Version: label did not (a published version is immutable)",
