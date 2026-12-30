@@ -621,6 +621,19 @@ export const AD_READING_TIE_WINDOW = 5
 // Tables written: none
 // Returns: AdsWorkspaceData with campaigns, audiences, performance, account status
 
+const SERVER_OWNED_TARGETING_KEYS = ["payer", "pay_from_own", "pay_from_team", "launch_approved_by", "launched_at", "assembled_ad", "external_campaign_id", "provider_activation", "activation_step", "provider_status", "provider_pause_confirmed_at"] as const
+
+/** An edit keeps the stored server-owned keys and cannot plant one. */
+function keepServerOwnedTargeting(incoming: Record<string, unknown> | null | undefined, stored: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (incoming == null) return incoming ?? null
+  const out: Record<string, unknown> = { ...incoming }
+  for (const k of SERVER_OWNED_TARGETING_KEYS) {
+    delete out[k]
+    if (stored && stored[k] !== undefined) out[k] = stored[k]
+  }
+  return out
+}
+
 export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<KernelAdsResult> {
   const { ctx } = input
 
@@ -989,7 +1002,7 @@ export async function createAdCampaign(input: CreateAdCampaignInput): Promise<Ke
         lifetime_budget: lifetimeBudget || null,
         start_date: startDate || null,
         end_date: endDate || null,
-        targeting_config: targetingConfig as any,
+        targeting_config: keepServerOwnedTargeting(targetingConfig as Record<string, unknown>, null) as any,
         visibility_scope: "agent",
       })
       .select("id, campaign_name, platform, status, created_at")
@@ -1106,7 +1119,12 @@ export async function updateAdCampaign(input: UpdateAdCampaignInput): Promise<Ke
     if (updates.lifetimeBudget !== undefined) updateObj.lifetime_budget = updates.lifetimeBudget
     if (updates.startDate) updateObj.start_date = updates.startDate
     if (updates.endDate) updateObj.end_date = updates.endDate
-    if (updates.targetingConfig) updateObj.targeting_config = updates.targetingConfig
+    if (updates.targetingConfig) {
+      // Who pays, who approved and what the platform holds are written by the launch path only, never by an edit (wave 160).
+      const { data: stored, error: storedErr } = await supabase.from("ad_campaigns").select("targeting_config").eq("id", campaignId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (storedErr) return { success: false, error: `Nothing was saved: the campaign could not be read (${storedErr.message})` }
+      updateObj.targeting_config = keepServerOwnedTargeting(updates.targetingConfig as Record<string, unknown>, (stored?.targeting_config ?? null) as Record<string, unknown> | null)
+    }
 
     const { data: campaign, error } = await supabase
       .from("ad_campaigns")

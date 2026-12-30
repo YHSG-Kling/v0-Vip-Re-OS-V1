@@ -104,3 +104,15 @@ export async function updateAdCampaignAction(
   return { success: true }
   })
 }
+
+/** "Pay with my own / the team's ad account" (OI-W160-3; lib/ads/ad-manager.ts setAdPayerChoice). Tenant from the session. */
+export async function chooseAdPayerAction(campaignId: string, own: boolean, as: "agent" | "team" = "agent"): Promise<{ success: boolean; error?: string }> {
+  const session = await getStaffAgentContext()
+  if (!session.isAuthenticated || !session.brokerageId) return { success: false, error: "Not authenticated" }
+  if (!campaignId) return { success: false, error: "campaignId required" }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { setAdPayerChoice } = await import("@/lib/ads/ad-manager")
+  const r = await setAdPayerChoice(createServiceClient(), { brokerageId: session.brokerageId, userId: session.userId }, campaignId, own === true, as === "team" ? "team" : "agent")
+  if (r.success) revalidatePath("/dashboard/campaigns/ads")
+  return r
+}
