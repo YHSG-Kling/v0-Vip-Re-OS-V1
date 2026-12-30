@@ -18,6 +18,7 @@
  *    anonymous until a sealed recipient grant exists; see the lane notes.)
  *   ?utm_source=…    — traffic source (newsletter, social, organic, ai_overview)
  */
+import { logoFileReadable } from "@/lib/branding/logo-readable"
 import { LogoHeld } from "@/components/branding/logo-held"
 import { notFound } from "next/navigation"
 import Image from "next/image"
@@ -143,6 +144,7 @@ export default async function PublicBlogPage({ params, searchParams }: PageProps
     locale:  [brokerage?.city, brokerage?.state].filter(Boolean).join(", "),
   }
   if (!brand.logo) return <LogoHeld />
+  if (!(await logoFileReadable(brand.logo))) return <LogoHeld unreadable />
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? ""
   const shareUrl = `${baseUrl}/blog/${post.slug}`
   // WAVE 155 (lane 155E) — the post's ONE optional QR slot, PRINT-ONLY: a reader on screen taps links; a printed copy

@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo is a fetchable image (sandbox host)
 /**
  * WAVE 159 ROUND QZ — LANE WB: the public agent and listing pages (screen pass 9; findings scores-p8/score-U3.md).
  *
@@ -244,7 +245,7 @@ async function main() {
   check("WB1 NEGATIVE (red at base: the brand a small grey line under the name, no way back) — a bar above the agent's name names the brokerage and links to its website (tenantWebsitePath, the one spelling)",
     !!bar && ag.html.indexOf(bar) < ag.html.indexOf("<h1") && visible(bar).includes(BROKERAGE) && siteLinkOf(bar) === siteHref, { bar: bar.slice(0, 300), siteHref })
   check("WB1 NEGATIVE (red at base) — the bar carries the brokerage's mark and its color (the same sanitizer as the listing page)",
-    /<img\b[^>]*src="https:\/\/cdn\.example\.test\/logo\.png"/.test(bar) /* FIXTURE MOVED (OI-W160-13): a served page always has a logo, so the mark is the logo image */ && new RegExp(`border-top-color:${BRAND}`, "i").test(openTagAt(bar, 0)), openTagAt(bar, 0))
+    /<img\b[^>]*src="https:\/\/cdn\.example\.test\/logo\.png"/.test(bar) /* RULE MOVED BY THE OWNER (OI-W160-13): a served page always has a logo, so the mark is the logo image, not the initials tile */ && new RegExp(`border-top-color:${BRAND}`, "i").test(openTagAt(bar, 0)), openTagAt(bar, 0))
   const archived = await agentPage({ brokerage: { status: "archived" } }), deleted = await agentPage({ brokerage: { deleted_at: "2026-12-01T00:00:00Z" } }), noSlug = await agentPage({ brokerage: { slug: null } })
   check("WB1 POSITIVE (fail closed): archived, deleted or slug-less — the bar still names the brokerage, with NO link to a site that is not served",
     [archived, deleted, noSlug].every((p) => visible(barOf(p.html)).includes(BROKERAGE) && siteLinkOf(barOf(p.html)) === null && !/href="\/site\//.test(p.html)),

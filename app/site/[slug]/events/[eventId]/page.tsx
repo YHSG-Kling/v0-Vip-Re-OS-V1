@@ -11,6 +11,7 @@
  *      this in-website path, so search and AI search attribute the event to the tenant's site.
  * The registration POST stays the one public door (app/api/open-house/register — the event row decides the tenant).
  */
+import { logoFileReadable } from "@/lib/branding/logo-readable"
 import { LogoHeld } from "@/components/branding/logo-held"
 import Link from "next/link"
 import { notFound } from "next/navigation"
@@ -49,6 +50,7 @@ export default async function TenantEventRegistrationPage({ params }: PageProps)
   const site = await loadSite(slug)
   if (!site) notFound()
   if (!site.logoUrl) return <LogoHeld />
+  if (!(await logoFileReadable(site.logoUrl))) return <LogoHeld unreadable />
   const primary = siteBrandColor(site.primaryColor).color
   return (
     <>
