@@ -107,7 +107,12 @@ export interface BuildCaptionPlanOptions {
   /** Leave the last `tailPaddingFrames` of the timeline caption-free so the
    *  final cue isn't clipped at the very last frame. Default 0. */
   tailPaddingFrames?: number
+  /** True → break where a speaker would (commas, and before a preposition once a cue has 3 words), never mid-phrase at a
+   *  fixed count. */
+  phrases?: boolean
 }
+
+const PHRASE_OPENERS = new Set(["in", "on", "at", "with", "for", "to", "from", "of", "and", "but", "near"])
 
 /** The first argument: either the raw script TEXT (fallback) or real alignment. */
 export type CaptionSource = string | CharacterAlignment | null | undefined
@@ -130,12 +135,13 @@ const splitWords = spokenWords
 
 /** Group an ordered word list into ≤maxWords-per-phrase chunks, breaking
  *  PREFERENTIALLY at sentence punctuation so a cue never straddles a sentence. */
-function chunkWords(words: string[], maxWords: number): string[][] {
+function chunkWords(words: string[], maxWords: number, natural = false): string[][] {
   const chunks: string[][] = []
   let current: string[] = []
   for (const w of words) {
+    if (natural && current.length >= 3 && PHRASE_OPENERS.has(w.toLowerCase())) { chunks.push(current); current = [] }
     current.push(w)
-    const endsSentence = /[.!?]["')\]]?$/.test(w)
+    const endsSentence = /[.!?]["')\]]?$/.test(w) || (natural && current.length >= 2 && w.endsWith(","))
     if (current.length >= maxWords || endsSentence) {
       chunks.push(current)
       current = []
@@ -166,7 +172,7 @@ export function buildCaptionPlan(
 
   // ── Path A — REAL alignment (word-accurate) ──────────────────────────────
   if (isAlignment(source)) {
-    const cues = stripTagsFromCues(cuesFromAlignment(source, usableFrames, safeFps, maxWords, minCueFrames))
+    const cues = stripTagsFromCues(cuesFromAlignment(source, usableFrames, safeFps, maxWords, minCueFrames, opts.phrases))
     if (cues.length > 0) return { cues, timingSource: "alignment" }
     // Alignment present but unusable (all-whitespace / empty arrays, or every
     // word an authorized tag that stripped to nothing) → empty.
@@ -178,7 +184,7 @@ export function buildCaptionPlan(
   const words = splitWords(text)
   if (words.length === 0) return { cues: [], timingSource: "empty" }
 
-  const cues = stripTagsFromCues(cuesFromEvenDistribution(words, usableFrames, maxWords, minCueFrames))
+  const cues = stripTagsFromCues(cuesFromEvenDistribution(words, usableFrames, maxWords, minCueFrames, opts.phrases))
   return { cues, timingSource: cues.length > 0 ? "even" : "empty" }
 }
 
@@ -269,6 +275,7 @@ function cuesFromAlignment(
   fps: number,
   maxWords: number,
   minCueFrames: number,
+  natural?: boolean,
 ): CaptionCue[] {
   const chars = a.characters
   const starts = a.character_start_times_seconds
@@ -295,7 +302,7 @@ function cuesFromAlignment(
   if (words.length === 0) return []
 
   // Chunk into phrases on word boundaries / sentence punctuation.
-  const phrases = chunkWords(words.map((w) => w.text), maxWords)
+  const phrases = chunkWords(words.map((w) => w.text), maxWords, natural)
 
   // Re-walk to attach each phrase's first-word startFrame — and every word's
   // own REAL start frame for the kinetic highlight (lane 77D).
@@ -326,8 +333,9 @@ function cuesFromEvenDistribution(
   usableFrames: number,
   maxWords: number,
   minCueFrames: number,
+  natural?: boolean,
 ): CaptionCue[] {
-  const phrases = chunkWords(words, maxWords)
+  const phrases = chunkWords(words, maxWords, natural)
   if (phrases.length === 0) return []
 
   const texts = phrases.map((p) => p.join(" "))
