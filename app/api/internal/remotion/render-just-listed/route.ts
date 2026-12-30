@@ -154,7 +154,7 @@ interface BrandContext {
   agentPhotoUrl?: string
   showEhoMark:  boolean
   /** Brokerage trade name — the square event compositions' disclosure line. */
-  brokerageName?: string
+  brokerageName?: string; fontFamily?: string | null
 }
 
 export async function POST(req: NextRequest) {
@@ -522,6 +522,7 @@ async function loadBrandContext(svc: ReturnType<typeof createServiceClient>, bro
     agentName:    [ur?.first_name, ur?.last_name].filter(Boolean).join(" ") || undefined,
     agentPhone:   ur?.phone ?? undefined,
     showEhoMark:  reelBrand.showEhoMark,
+    fontFamily:   reelBrand.fontFamily,
     brokerageName: reelBrand.brokerageName,
   }
 }
