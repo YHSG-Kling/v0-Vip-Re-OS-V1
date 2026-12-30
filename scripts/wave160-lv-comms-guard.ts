@@ -8,7 +8,7 @@
  * where one line carries the rule — a MUTATION control: the module is copied with that line disabled and the case must flip.
  */
 import { registerHooks } from "node:module"
-import { readFileSync, writeFileSync, unlinkSync, existsSync, statSync } from "node:fs"
+import { readFileSync, writeFileSync, unlinkSync, existsSync, statSync, readdirSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join, dirname, basename } from "node:path"
 import { stripComments } from "./strip-comments"
@@ -743,6 +743,85 @@ async function main() {
   check("FAILING CASE every account held: the post is parked, not failed as 'no connected accounts'", none.posted.length === 0 && none.post.status === "draft" && /^Held — parked \(account\)/.test(none.post.error_message ?? "") && none.result?.channels?.length === 2, none)
   const clean = await cronRun([])
   check("POSITIVE CONTROL with no hold both post and nothing is reported held", clean.posted.sort().join() === "facebook,twitter" && clean.post.status === "published" && !clean.post.error_message, clean)
+
+  {
+  section("r7.1 · social_posts.post_brief is jsonb (m1606): each reader finds its row, and a refused read is said")
+  // The column's type is what the migrations declare: text until a packet alters it. The fake refuses exactly what live does.
+  const migDir = join(process.cwd(), "supabase/migrations")
+  const declared: "text" | "jsonb" = readdirSync(migDir).some((f) => /ALTER COLUMN post_brief\s+TYPE jsonb/i.test(readFileSync(join(migDir, f), "utf8"))) ? "jsonb" : "text"
+  check("FAILING CASE a migration makes post_brief jsonb", declared === "jsonb")
+  const { memSupabase: mem7 } = await import("./in-memory-supabase")
+  const typedDb = (seed: Record<string, any[]>, kind: "text" | "jsonb" = declared) => mem7(seed, { columnTypes: { social_posts: { post_brief: kind } }, uuidIds: true }) as any
+  const sp = (over: Record<string, any>) => ({ id: "sp-1", brokerage_id: B, user_id: U.agent, agent_id: "ag-a", platform: "facebook", status: "scheduled", approval_status: "approved", approved_by: U.broker, approved_at: new Date().toISOString(), ai_generated: true, created_at: new Date().toISOString(), content: "Just listed on Elm", media_urls: [], hashtags: [], ...over })
+
+  // coordinated posting: the duplicate check reads post_brief->>source
+  const CP7 = await load("lib/social/coordinated-posting.ts")
+  const plan = async (kind: "text" | "jsonb", media: string[], deps: any = {}, prior: any[] = []) => {
+    const db = typedDb({
+      users: [{ id: U.agent, brokerage_id: B, first_name: "Ana", last_name: "A", status: "active", team_id: "t1", location_id: null }, { id: U.broker, brokerage_id: B, first_name: "Bo", last_name: "B", status: "active", team_id: null, location_id: null }],
+      social_media_accounts: [{ id: "acct-7", brokerage_id: B, user_id: U.agent, agent_id: "ag-a", platform: "facebook", account_id: "page-7", account_name: "Ana", scope: "pages_manage_posts", is_active: true, token_expires_at: null }],
+      brokerage_settings: [{ brokerage_id: B, settings: { coordinated_posting: { enabled: true, tenant_wide: true, destinations: { "acct-7": { owner_user_id: U.agent, granted_by: U.agent, account_ref: "facebook:page-7", auto_approve: true, accept_reach: ["agents", "team", "office", "tenant"], authority: "owner_opt_in" } } } } }],
+      social_posts: [sp({ id: "src-7", user_id: U.broker, agent_id: null, status: "published", media_urls: media, post_brief: null }), ...prior],
+    }, kind)
+    G.__LV.mem = db; G.__LV.scope = { ok: true, scope: { kind: "tenant", canWrite: true, locationIds: [] } }
+    const res = await settle<any>(() => CP7.planCoordinatedPost(db, { brokerageId: B, userId: U.broker, userType: "broker" }, { sourcePostId: "src-7", reach: { kind: "tenant" }, launch: true }, { complianceGate: async () => ({ passed: true, requiresHumanReview: false, violations: [] }), hasOwnVoice: async () => false, ...deps }))
+    return { res: res.value, threw: res.threw, child: db.tables.social_posts.find((p: any) => p.id !== "src-7" && !prior.some((x) => x.id === p.id)) }
+  }
+  const earlier = () => sp({ id: "kid-0", social_account_id: "acct-7", post_brief: { source: "coordinated_posting", coordinated_source_post_id: "src-7" } })
+  const again = await plan(declared, [], {}, [earlier()])
+  check("FAILING CASE coordinated posting reads its earlier copy by post_brief->>source and does not send it twice", again.res?.ok === true && again.res.staged === 0 && again.res.destinations.some((d: any) => d.route === "duplicate"), again)
+  const refusedPlan = await plan("text", [])
+  check("the refusal is surfaced, never read as 'no earlier copy'", refusedPlan.res?.ok === false && /duplicates/.test(refusedPlan.res.error) && !refusedPlan.child, refusedPlan)
+  const fresh = await plan(declared, [])
+  check("POSITIVE CONTROL with no earlier copy it is staged", fresh.res?.staged === 1 && fresh.child?.post_brief?.source === "coordinated_posting", fresh)
+
+  // the refurbish media rail
+  const AM = await load("lib/agents/asset-manager-actions.ts")
+  const mediaRun = (kind: "text" | "jsonb") => settle<any>(() => AM.runApprovedTopicMediaJobs(typedDb({ social_posts: [sp({ id: "m-1", status: "draft", post_brief: { source: "topic_refurbish", role: "master", topic_id: "tp", media_partial: ["video"] } })] }, kind), { scope: { kind: "tenant", brokerageId: B }, max: 0 }, { record: async () => ({ recorded: true }) }))
+  const am = await mediaRun(declared)
+  check("FAILING CASE the media rail reads the approved master (post_brief->>source, ->>role, ->media_job)", am.value?.errors?.length === 0, am)
+  const amRefused = await mediaRun("text")
+  check("the refusal is surfaced in errors", /text ->> unknown/.test(amRefused.value?.errors?.join(" ") ?? ""), amRefused)
+
+  // the delegated queue: returnQueuedWork, scheduling duplicate check and receipts
+  const DW = await load("lib/marketing/agent-delegated-work.ts")
+  const q = (kind: "text" | "jsonb") => typedDb({ social_posts: [sp({ id: "d-1", post_brief: { source: "delegated_marketing", delegation_asset_id: "as-1", delegation_grant_id: "gr-1" } })], notifications: [] }, kind)
+  for (const [kind, label] of [[declared, "FAILING CASE"], ["text", "REFUSAL"]] as const) {
+    const db = q(kind)
+    const byAsset = await db.from("social_posts").select("id").eq("brokerage_id", B).eq("post_brief->>delegation_asset_id", "as-1")
+    check(`${label} delegated queue filter by asset (${kind})`, label === "REFUSAL" ? byAsset.error?.code === "42883" : !byAsset.error && byAsset.data.length === 1, byAsset)
+  }
+  const dwSrc = readFileSync(join(process.cwd(), "lib/marketing/agent-delegated-work.ts"), "utf8")
+  check("POSITIVE CONTROL the three delegated readers filter on post_brief->> and read the refusal (returnQueuedWork, schedule, receipts)", !!DW && /post_brief->>delegation_grant_id/.test(dwSrc) && /if \(error\) throw new Error\(`the queued posts could not be read/.test(dwSrc) && /if \(dErr\) return \{ success: false, error: `The queue could not be read/.test(dwSrc) && /receiptsError: string \| null = posts\.error\?\.message/.test(dwSrc))
+
+  // what the type change would have broken: LIKE / = readers
+  const YT = await load("lib/video/youtube-publish.ts")
+  const likeDb = typedDb({ social_posts: [sp({ post_brief: "video_project:x" })] })
+  check("POSITIVE CONTROL the fake refuses ILIKE on a jsonb column as live does", declared !== "jsonb" || (await likeDb.from("social_posts").select("id").ilike("post_brief", "video%")).error?.code === "42883")
+  const MS = readFileSync(join(process.cwd(), "lib/kernel/manager-signals.ts"), "utf8"), YTS = readFileSync(join(process.cwd(), "lib/video/youtube-publish.ts"), "utf8"), ES = readFileSync(join(process.cwd(), "lib/knowledge/embedding-service.ts"), "utf8")
+  check("FAILING CASE no LIKE or = filter is left on post_brief", !/\.(ilike|like|eq)\("post_brief"/.test(MS + YTS) && !/textColumns: \[[^\]]*"post_brief"/.test(ES) && !!YT)
+  const CC = await load("lib/kernel/campaign-center.ts")
+  const tag = await settle<any>(async () => [CC.playTagOf({ source: "coordinated_posting" }), CC.playTagOf("IDLE HANDS — x")])
+  check("FAILING CASE an object brief does not crash the campaign center; a string one keeps its tag", !tag.threw && tag.value?.[0] === null && tag.value?.[1] === "Idle Hands", tag)
+
+  section("r7.2 · OI-W160-13: a coordinated picture carries the sender's team or brokerage logo")
+  const PIC = ["https://cdn.example.test/slide-1.png", "https://cdn.example.test/slide-2.png"]
+  const asked: any[] = [], stamped: any[] = []
+  const logoDeps = (logo: any, fail = false) => ({ resolveLogo: async (i: any) => { asked.push(i); return logo }, brandImage: async (i: any) => { stamped.push(i); return fail ? { ok: false, why: "the logo file could not be downloaded" } : { ok: true, url: i.imageUrl + "?branded=" + encodeURIComponent(i.logoUrl) } } })
+  const team = await plan(declared, PIC, logoDeps({ url: "https://cdn.example.test/team-logo.png", level: "team" }))
+  check("FAILING CASE a carousel copy carries the logo on every slide, resolved for the sender's team", team.child?.media_urls?.length === 2 && team.child.media_urls.every((u: string) => /branded=.*team-logo/.test(u)) && team.child.post_brief.coordinated_logo_level === "team" && asked[0]?.teamId === "t1" && asked[0]?.agentUserId === U.agent, { team, asked })
+  const bare = await plan(declared, PIC, logoDeps(null))
+  check("FAILING CASE with no logo on file nothing is staged and the next step is said", !bare.child && bare.res?.staged === 0 && /add your logo/i.test(bare.res.destinations[0]?.why ?? ""), bare)
+  const broke = await plan(declared, PIC, logoDeps({ url: "https://cdn.example.test/l.png", level: "brokerage" }, true))
+  check("FAILING CASE a logo that cannot be placed holds the piece", !broke.child && /could not be placed/.test(broke.res?.destinations?.[0]?.why ?? ""), broke)
+  stamped.length = 0
+  const text = await plan(declared, [], logoDeps(null))
+  const video = await plan(declared, ["https://cdn.example.test/tour.mp4"], logoDeps(null))
+  check("POSITIVE CONTROL a text-only post and a video are not asked for a picture logo", text.res?.staged === 1 && video.res?.staged === 1 && video.child?.media_urls?.[0]?.endsWith("tour.mp4") && stamped.length === 0, { text, video })
+  const unbranded = await CP7.coordinatedEgressVerdict(typedDb({ brokerage_settings: [{ brokerage_id: B, settings: { coordinated_posting: { enabled: true, tenant_wide: true, destinations: { "acct-7": { owner_user_id: U.agent, granted_by: U.agent, account_ref: "facebook:page-7", auto_approve: true, accept_reach: ["tenant"], authority: "owner_opt_in" } } } } }], social_media_accounts: [{ id: "acct-7", brokerage_id: B, user_id: U.agent, platform: "facebook", account_id: "page-7", scope: "pages_manage_posts", is_active: true }], social_posts: [] }), sp({ social_account_id: "acct-7", media_urls: PIC, post_brief: { source: "coordinated_posting", coordinated_reach: "tenant" } }), new Date(), { seatStanding: async () => ({ ok: true, seat: { team_id: null, location_id: null } }) })
+  check("FAILING CASE at send time a picture staged without a logo is not posted", unbranded.ok === false && unbranded.final === true && /without your logo/.test(unbranded.why), unbranded)
+
+  }
 
   console.log(`\nwave160-lv-comms-guard: ${passed} passed, ${failed} failed · evidence SIMULATED (in-memory database, no provider)`)
   process.exit(failed ? 1 : 0)
