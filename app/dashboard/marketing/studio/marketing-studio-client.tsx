@@ -1,5 +1,6 @@
 "use client"
 
+import { NarrationRecordingUpload } from "@/app/components/video/narration-recording-upload"
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useToast } from "@/hooks/use-toast"
 import { StagedDraftBanner } from "@/app/components/shared/staged-draft-banner"
@@ -3247,7 +3248,7 @@ export default function MarketingStudioClient({ userId: userIdProp, agentId: age
                                   )}
                                 </p>
                               )}
-                              <NarrationRecordingUpload campaignId={campaign.id} />
+                              <NarrationRecordingUpload target="newsletter" targetId={campaign.id} />
                             </div>
                             <div className="flex items-center gap-2 flex-wrap">
                               {/* newsletter_video_renders status — vocabulary
@@ -5020,44 +5021,6 @@ import { sendEmailCampaign } from "@/app/actions/email-campaigns"
 
 // WAVE 159 resume (lane 159A3, owner ruling OC-4): the button also hands the server the campaign's version as this row shows it
 // (`updated_at`) — a compliance officer's send is a recorded, version-checked write and is refused if the campaign changed since.
-/** "Use my own recording": the campaign's video speaks this audio and its script instead of a synthesized voice. */
-function NarrationRecordingUpload({ campaignId }: { campaignId: string }) {
-  const [audio, setAudio] = useState<File | null>(null)
-  const [timings, setTimings] = useState<File | null>(null)
-  const [script, setScript] = useState("")
-  const [status, setStatus] = useState<string | null>(null)
-  const save = async () => {
-    if (!audio || !timings || !script.trim()) return setStatus("Add the recording, its word timings and the script.")
-    setStatus("Saving...")
-    try {
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "")
-        reader.onerror = () => reject(new Error("The recording could not be read."))
-        reader.readAsDataURL(audio)
-      })
-      const words = JSON.parse(await timings.text()).words
-      const { uploadNarrationRecording } = await import("@/app/actions/twin-studio-upload")
-      const r = await uploadNarrationRecording({ target: "newsletter", targetId: campaignId, base64, mimeType: audio.type, script: script.trim(), words })
-      setStatus(r.ok ? "Saved. The next video for this campaign uses your recording." : (r.error ?? "Not saved."))
-    } catch (e) {
-      setStatus(`Not saved: ${(e as Error).message}`)
-    }
-  }
-  return (
-    <details className="mt-1 text-sm">
-      <summary className="cursor-pointer text-muted-foreground">Use my own recording</summary>
-      <div className="mt-2 space-y-2">
-        <label className="block">Recording <input type="file" accept="audio/*" onChange={(e) => setAudio(e.target.files?.[0] ?? null)} /></label>
-        <label className="block">Word timings (.json) <input type="file" accept="application/json,.json" onChange={(e) => setTimings(e.target.files?.[0] ?? null)} /></label>
-        <label className="block">Script<textarea className="mt-1 block w-full rounded border bg-background p-2" rows={3} value={script} onChange={(e) => setScript(e.target.value)} /></label>
-        <button type="button" className="rounded border px-3 py-1" onClick={save}>Save recording</button>
-        {status && <p role="status">{status}</p>}
-      </div>
-    </details>
-  )
-}
-
 function EmailCampaignSendButton({ campaignId, campaignName, version, onDone }: { campaignId: string; campaignName: string; version?: string | null; onDone: (message: string) => void }) {
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)

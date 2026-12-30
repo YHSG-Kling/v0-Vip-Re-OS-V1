@@ -196,7 +196,7 @@ async function n() {
   for (const id of ["JustListedReel", "NewsletterDigestVideo"]) {
     const d = planCompositionDuration({ compositionId: id, spokenSeconds: 14.37, spokenSecondsSource: "measured" })
     const tail = d.durationInFrames / d.fps - 14.37
-    check(`${id}: the render is its narration plus about 2 s`, tail >= 1.5 && tail <= 2.6, { tail })
+    check(`${id}: the render is its narration plus the end card (r10: the voice ends before a 4 s card)`, tail >= 3.5 && tail <= 4.6, { tail })
     const src = stripComments(readFileSync(join(ROOT, `remotion/${id}.tsx`), "utf8"))
     check(`${id}: shots cut on stressed words and type is set in the tenant fonts`, /stressedWordFrame\(/.test(src) && /useTenantFonts\(props\.brand\.fontFamily\)/.test(src) && !/system-ui/.test(src))
   }
@@ -268,7 +268,7 @@ async function p() {
   const framed = brand.listingPhotoFrames?.([{ url: "a", focus: { x: 0.2, y: 0.7 } }, { url: "b" }, { url: "c", focus: { x: 9, y: 0 } }], [])
   check("a saved focus point frames its photo; a missing or impossible one is centred and said", !!framed && framed.photoFocus.a?.x === 0.2 && !framed.photoFocus.b && !framed.photoFocus.c && /2 of 3/.test(framed.note), framed)
   const src = (f: string) => stripComments(readFileSync(join(ROOT, f), "utf8"))
-  check("source: the render route reads listings.photos and stages the focus points", /created_at, photos"\)/.test(src("app/api/internal/remotion/render-just-listed/route.ts")) && /photoFocus:\s+args\.facts\.photoFocus/.test(src("app/api/internal/remotion/render-just-listed/route.ts")))
+  check("source: the render route reads listings.photos and stages the focus points", /created_at, photos, mls_number"\)/.test(src("app/api/internal/remotion/render-just-listed/route.ts")) && /photoFocus:\s+args\.facts\.photoFocus/.test(src("app/api/internal/remotion/render-just-listed/route.ts")))
   check("source: with no prior period there is no comparison chip and no placeholder words", !/No prior period/.test(src("remotion/NewsletterDigestVideo.tsx")) && /median_sale_price" && change \?/.test(src("remotion/NewsletterDigestVideo.tsx")))
   const { qrDestinationForKind } = await import("../lib/video/video-qr")
   // The market and listing CTAs. (open_house, lead_intro, explainer and testimonial still point at /rsvp and /book, which have
@@ -284,7 +284,7 @@ async function p() {
   const fit = ((await import("../lib/video/cinema-finish")) as any).photoFit
   check("every photo fills the frame on all three shapes, and an enlargement past 1.6x is reported", !!fit && [[1080, 1920], [1080, 1080], [1920, 1080]].every(([w, h]) => 1248 * fit(1248, 832, w, h).from >= w - 0.5 && 832 * fit(1248, 832, w, h).from >= h - 0.5) && fit(1248, 832, 1080, 1920).soft && !fit(2752, 1536, 1080, 1920).soft)
   check("source: both compositions carry the demo label on every frame", ["remotion/JustListedReel.tsx", "remotion/NewsletterDigestVideo.tsx"].every((f) => /<DemoLabel /.test(src(f))))
-  // The bed: two synthesized beds 20 dB apart must both land 18-20 dB under the voice.
+  // The bed: two synthesized beds 20 dB apart must both land at the ruled level under the voice (r10: about 12 dB).
   const { mixBackgroundMusic } = await import("../lib/remotion/music-mixer")
   const dir = mkdtempSync(join(tmpdir(), "w160-bed-"))
   const ff = (createRequire(import.meta.url)("ffmpeg-static") as string) || "ffmpeg"
@@ -292,8 +292,8 @@ async function p() {
   const video = make("v.mp4", ["-f", "lavfi", "-i", "color=c=black:s=64x64:d=6", "-f", "lavfi", "-i", "anoisesrc=d=6:c=pink:a=0.5", "-shortest", "-c:v", "libx264", "-c:a", "aac"])
   for (const level of [0.6, 0.06]) {
     const bed = make(`bed${level}.mp3`, ["-f", "lavfi", "-i", `sine=f=220:d=8`, "-af", `volume=${level * 8}`])
-    const r: any = await mixBackgroundMusic({ videoBuffer: video, musicUrl: `data:audio/mpeg;base64,${bed.toString("base64")}`, musicVolumePct: 12, loop: true, videoSeconds: 6, duckToNarration: true, bedUnderVoiceDb: 19, speechSeconds: 5 } as any)
-    check(`a swapped bed (level ${level}) is ducked to 18-20 dB under the voice`, r.ok && r.ducked && r.bedUnderVoiceDb >= 18 && r.bedUnderVoiceDb <= 20, { ok: r.ok, ducked: r.ducked, db: r.bedUnderVoiceDb, why: r.error ?? r.skippedReason })
+    const r: any = await mixBackgroundMusic({ videoBuffer: video, musicUrl: `data:audio/mpeg;base64,${bed.toString("base64")}`, musicVolumePct: 12, loop: true, videoSeconds: 6, duckToNarration: true, bedUnderVoiceDb: (await import("../lib/video/realism-profile")).MUSIC_BED_UNDER_VOICE_DB, speechSeconds: 5 } as any)
+    check(`a swapped bed (level ${level}) is ducked to 11-13 dB under the voice`, r.ok && r.ducked && r.bedUnderVoiceDb >= 11 && r.bedUnderVoiceDb <= 13, { ok: r.ok, ducked: r.ducked, db: r.bedUnderVoiceDb, why: r.error ?? r.skippedReason })
   }
   rmSync(dir, { recursive: true, force: true })
 }
@@ -316,7 +316,69 @@ async function l() {
   const src = (f: string) => stripComments(readFileSync(join(ROOT, f), "utf8"))
   const just = src("app/api/internal/remotion/render-just-listed/route.ts"), news = src("app/api/internal/remotion/render-newsletter-video/route.ts")
   check("source: both render routes hold a logo-less video before any voice is made", /if \(!brand\.logoUrl\) \{/.test(just) && just.indexOf("!brand.logoUrl") < just.indexOf("await renderVoiceover(") && /if \(!reelBrand\.logoUrl\) throw/.test(news) && news.indexOf("!reelBrand.logoUrl") < news.indexOf("await prepareReelVoiceover"))
-  check("source: cover, intro and both end cards draw the logo", (src("remotion/JustListedReel.tsx").match(/<LogoPlate /g)?.length ?? 0) === 2 && /<LogoPlate /.test(src("remotion/NewsletterDigestVideo.tsx")) && /<LogoPlate /.test(src("remotion/components/EndCard.tsx")))
+  check("source: cover, intro and both end cards draw the logo", /<LogoPlate /.test(src("remotion/JustListedReel.tsx")) && /<EndCard\b/.test(src("remotion/JustListedReel.tsx")) && /<LogoPlate /.test(src("remotion/NewsletterDigestVideo.tsx")) && /<LogoPlate /.test(src("remotion/components/EndCard.tsx")))
+}
+
+type OutroEl = { el: string; top: number; bottom: number; left: number; right: number; opacity: number; ai: boolean; text: string; bg: string | null; words: Array<{ size: number; color: string; qr: boolean }> }
+
+/** The rules of the outro, judged on measured boxes. `beat` is the offer (price, action, code) or the brand card. */
+function outroDefects(els: OutroEl[], frame: { width: number; height: number }, beat: "offer" | "card", photoSource: string | null): string[] {
+  const out: string[] = []
+  const shape = frame.height / frame.width >= 1.7 ? "tall" : frame.width > frame.height ? "wide" : "square"
+  const [l, r, t, b] = shape === "tall" ? [0.06, 0.85, 0.14, 0.65] : shape === "wide" ? [0.05, 0.95, 0.05, 0.95] : [0.06, 0.94, 0.06, 0.94]
+  const e = 0.003
+  for (const x of els) if (x.left < l - e || x.right > r + e || x.top < t - e || x.bottom > b + e) out.push(`zone: ${x.el}`)
+  if (els.length > (beat === "offer" ? 3 : 5)) out.push(`count: ${els.length}`)
+  if (beat === "offer") return out
+  const size = (name: string) => Math.max(0, ...els.filter((x) => x.el === name).flatMap((x) => x.words.filter((w) => !w.qr).map((w) => w.size)))
+  const contactText = Math.max(size("agent"), size("cta"))
+  if (!size("brokerage") || size("brokerage") < 0.5 * contactText) out.push("brokerage name: missing or under half the contact text")
+  if (new Set(els.flatMap((x) => x.words.filter((w) => !w.qr).map((w) => Math.round(w.size)))).size > 3) out.push("more than three type sizes")
+  const lum = (c: string) => { const [R, G, B] = (c.startsWith("#") ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : (c.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number)).map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * R + 0.7152 * G + 0.0722 * B }
+  for (const x of els) for (const w of x.words.filter((w) => !w.qr)) { const [hi, lo] = [lum(w.color), lum(x.bg ?? "#FFFFFF")].sort((p, q) => q - p); if ((hi + 0.05) / (lo + 0.05) < 4.5) out.push(`contrast: ${x.el}`) }
+  const band = els.find((x) => x.el === "compliance")
+  if (!band || !/Equal Housing Opportunity/.test(band.text)) out.push("no Equal Housing Opportunity")
+  else {
+    if (Math.min(...band.words.map((w) => w.size)) < 0.022 * frame.height - 0.5) out.push("compliance text under 2.2% of the height")
+    if (shape === "wide" && band.top < 0.66) out.push("wide compliance band above the lower third")
+    if (/^ai(_|$)/.test(photoSource ?? "") && !band.ai) out.push("AI photos without the disclosure")
+  }
+  return out
+}
+
+/** Every composition at every shape, on the boxes the browser measured. */
+function outroCheck(rows: Array<{ id: string; placement: string; width: number; height: number; duration: number; frame: number; elements: OutroEl[] }>) {
+  const HOLD = 105, STILL = 45
+  for (const id of ["JustListedReel", "NewsletterDigestVideo"]) for (const placement of ["vertical_9x16", "square_1x1", "landscape_16x9"]) {
+    const mine = rows.filter((x) => x.id === id && x.placement === placement)
+    const at = (frame: (n: number) => number) => mine.find((x) => x.frame === frame(x.duration))
+    const offer = at((n) => n - 150), card = at((n) => n - 80), still = at((n) => n - STILL - 1), last = at((n) => n - 1)
+    const tag = `${id} ${placement}`
+    const found = [offer, card, still, last].every((x) => (x?.elements.length ?? 0) > 0)
+    check(`${tag}: the outro was measured`, found, { rows: mine.length })
+    if (!found) continue
+    check(`${tag}: the offer beat is price, action and code only, inside the zone`, offer!.elements.every((x) => ["price", "cta", "qr"].includes(x.el)) && outroDefects(offer!.elements, offer!, "offer", null).length === 0, outroDefects(offer!.elements, offer!, "offer", null))
+    const d = outroDefects(last!.elements, last!, "card", "ai_generated_demo")
+    check(`${tag}: the brand end card passes every rule`, d.length === 0 && last!.elements.every((x) => x.opacity > 0.99), d)
+    const boxes = (x: { elements: OutroEl[] }) => JSON.stringify(x.elements.map((y) => [y.el, y.top, y.left, y.bottom, y.right, y.opacity]))
+    check(`${tag}: nothing moves in the last 1.5 s`, boxes(still!) === boxes(last!))
+  }
+  check("the end card holds at least 3.5 s", ["JustListedReel", "NewsletterDigestVideo"].every((id) => new RegExp(`${id}: +\\{[^}]*outroFrames: (\\d+)`).test(readFileSync(join(ROOT, "lib/video/duration-model.ts"), "utf8")) && Number(new RegExp(`${id}: +\\{[^}]*outroFrames: (\\d+)`).exec(readFileSync(join(ROOT, "lib/video/duration-model.ts"), "utf8"))![1]) >= HOLD))
+  // Controls: each rule fails on a deliberately bad layout.
+  const word = (size: number, color = "rgb(255, 255, 255)") => [{ size, color, qr: false }]
+  const el = (name: string, size: number, over: Partial<OutroEl> = {}): OutroEl => ({ el: name, top: 0.2, bottom: 0.3, left: 0.1, right: 0.6, opacity: 1, ai: true, text: "Equal Housing Opportunity", bg: "#0B101C", words: word(size), ...over })
+  const good = [el("logo", 56, { words: [] }), el("brokerage", 72), el("agent", 56), el("cta", 56), el("compliance", 43)]
+  const tall = { width: 1080, height: 1920 }
+  const fails = (els: OutroEl[], rule: RegExp) => outroDefects(els, tall, "card", "ai_generated_demo").some((x) => rule.test(x))
+  const swap = (name: string, over: Partial<OutroEl>) => good.map((x) => (x.el === name ? { ...x, ...over } : x))
+  check("control: the good layout passes", outroDefects(good, tall, "card", "ai_generated_demo").length === 0, outroDefects(good, tall, "card", "ai_generated_demo"))
+  check("control: a box in the right 15% or bottom 35% fails", fails(swap("cta", { right: 0.95 }), /zone/) && fails(swap("compliance", { bottom: 0.9 }), /zone/))
+  check("control: a fine-print brokerage name fails", fails(swap("brokerage", { words: word(20) }), /brokerage name/))
+  check("control: grey on the dark ground fails contrast", fails(swap("compliance", { words: word(43, "rgb(80, 80, 90)") }), /contrast/))
+  check("control: a sixth element fails", fails([...good, el("extra", 56)], /count/))
+  check("control: a band without Equal Housing fails", fails(swap("compliance", { text: "Sample" }), /Equal Housing/))
+  check("control: AI photos without the disclosure fail", fails(swap("compliance", { ai: false }), /AI photos/))
+  check("control: small compliance text fails", fails(swap("compliance", { words: word(24) }), /2\.2%/))
 }
 
 /** §s measures real boxes in a browser. Without one it says NOT MEASURED and counts nothing. */
@@ -328,11 +390,12 @@ async function s() {
   const browser = process.env.REMOTION_BROWSER ?? "/opt/pw-browsers/chromium"
   if (!existsSync(browser)) { process.stdout.write("  NOT MEASURED: no browser on this host (set REMOTION_BROWSER); the boxes were not checked\n"); return }
   const run = spawnSync(join(ROOT, "node_modules/.bin/tsx"), [join(ROOT, "scripts/wave160-pilot-b-safe-zone.ts")], { env: { ...process.env, NODE_OPTIONS: "--max-old-space-size=4096", REMOTION_BROWSER: browser }, encoding: "utf8", maxBuffer: 1e8 })
+  outroCheck((run.stdout ?? "").split("\n").filter((l) => l.startsWith("ELEMENTS ")).map((l) => JSON.parse(l.slice(9))))
   const lines = (run.stdout ?? "").split("\n").filter((l) => l.startsWith("SAFEBOX ")).map((l) => JSON.parse(l.slice(8)) as { id: string; frame: number; boxes: Array<{ text: string; top: number; bottom: number; left: number; right: number; demo: boolean }> })
   const outside = (b: { top: number; bottom: number }) => b.top < 0.14 - 0.002 || b.bottom > 0.65 + 0.002
   check("control: a box in the bottom 35% is called outside", outside({ top: 0.7, bottom: 0.72 }) && !outside({ top: 0.5, bottom: 0.52 }))
   for (const id of ["JustListedReel", "NewsletterDigestVideo"]) {
-    const boxes = lines.filter((l) => l.id === id && !(l as any).wide).flatMap((l) => l.boxes.map((b) => ({ ...b, frame: l.frame })))
+    const boxes = lines.filter((l) => l.id === id && !(l as any).wide && !(l as any).square).flatMap((l) => l.boxes.map((b) => ({ ...b, frame: l.frame })))
     check(`${id}: the probe found the brokerage name and the text of its frames`, boxes.length > 15 && boxes.some((b) => /Harborline/.test(b.text)), { n: boxes.length, err: (run.stderr ?? "").slice(-400) })
     const first = Math.min(...boxes.map((b) => b.frame)), last = Math.max(...boxes.map((b) => b.frame))
     check(`${id}: the logo is on the cover frame and the end card`, [first, last].every((f) => boxes.some((b) => b.frame === f && b.text === "LOGO")))
@@ -430,6 +493,7 @@ async function sectionT() {
   check("supplied: a failed read is refused, not treated as absent", await refuses(store({}, "permission denied")))
   const upload = src("app/actions/twin-studio-upload.ts")
   check("source: the upload takes the tenant from the session, gates the file and checks the target's owner", /uploadNarrationRecording[\s\S]*resolveWriteContextForTenant\(\)[\s\S]*gateBase64Upload\(VOICE_BUCKET[\s\S]*\.eq\("brokerage_id", ctx\.brokerageId\)[\s\S]*isAdminOrBroker/.test(upload))
+  check("source: the listing create flow and the newsletter list both mount the one upload control", /<NarrationRecordingUpload target="listing_promo" targetId=\{promoId\}/.test(src("app/dashboard/listings/[id]/media/components/video-panel.tsx")) && /<NarrationRecordingUpload target="newsletter"/.test(src("app/dashboard/marketing/studio/marketing-studio-client.tsx")) && /uploadNarrationRecording\(\{ target, targetId,/.test(src("app/components/video/narration-recording-upload.tsx")))
   check("source: both routes speak it", ["render-just-listed", "render-newsletter-video"].every((r) => /supplied \?\? await/.test(src(`app/api/internal/remotion/${r}/route.ts`))))
 }
 
@@ -452,7 +516,7 @@ const CONTROLS: Array<[string, string, string, string]> = [
   ["m", "lib/kernel/newsletter/assemble.ts", "label: f.label, value: f.value,", "label: f.label, value: String(f.raw),"],
   ["m", "app/api/internal/remotion/render-newsletter-video/route.ts", "videoMarketFigures(camp.content)", "null"],
   ["n", "lib/video/caption-plan.ts", "while (at > 0 && NUMBER_WORD.test(bare(words[at - 1].text))) at--", ""],
-  ["n", "lib/video/duration-model.ts", 'NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 60,', 'NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 90,'],
+  ["n", "lib/video/duration-model.ts", 'NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 120,', 'NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 60,'],
   ["v", "lib/video/promo-approval-loop.ts", 'if (project.approval_status !== "approved") continue', ""],
   ["v", "lib/video/promo-approval-loop.ts", "if (!(await approverAllowed(svc, project))) {", "if (!project) {"],
   ["v", "lib/video/promo-approval-loop.ts", "if (await promoAiHalted(svc, project.brokerage_id)) return false", ""],
