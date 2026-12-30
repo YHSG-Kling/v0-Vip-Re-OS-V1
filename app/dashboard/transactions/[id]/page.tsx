@@ -18,7 +18,7 @@ import { DealOwnershipSection } from "./deal-ownership-section"; import { Closin
 import { CommissionTermsPanel } from "@/app/dashboard/financials/agent/components/commission-terms-panel"
 import { AddendumSection } from "./addendum-section" // wave 157 (157O.1): the proposed-addendum panel on the deal page
 import { ClosingGiftPurchaseSection } from "./closing-gift-purchase-section" // wave 157 (157N r2): record the closing-gift purchase on the deal
-import { LenderInsuranceCheckpointCard } from "./lender-insurance-checkpoint-card"
+import { LenderInsuranceCheckpointCard } from "./lender-insurance-checkpoint-card"; import { DealBoard, DealTools } from "./deal-board" // wave 160 (pilot A): the signed deal leads with its status
 import { AiCoordinatorPanel } from "./ai-coordinator-panel"
 import { SmartChecklistPanel } from "./smart-checklist-panel"
 import { getBuyerMoveCase } from "@/lib/transactions/buyer-move"
@@ -489,9 +489,10 @@ export default async function TransactionDetailPage({ params }: PageProps) {
   const stages = Object.values(TRANSACTION_STAGES).filter(s => s !== "LOST") as TransactionStage[]
   const currentStageIndex = stages.indexOf(transaction.stage as TransactionStage)
 
+  const signedDeal = (transaction as { status?: string | null }).status === "under_contract" // no new lines: this file is cited by line
   return (
     <>
-      {agentOfRecord?.departed && (
+      {signedDeal && <DealBoard transactionId={id} brokerageId={brokerageId} />}{agentOfRecord?.departed && (
         <div className="px-4 sm:px-6 text-sm text-muted-foreground">
           Agent of record: {agentOfRecord.name ?? "an agent who left for their own account"} — left for their own account
           {agentOfRecord.departedAt ? ` on ${new Date(agentOfRecord.departedAt).toLocaleDateString("en-US", { timeZone: "UTC" })}` : ""}.
@@ -500,7 +501,7 @@ export default async function TransactionDetailPage({ params }: PageProps) {
       )}
       {/* Title & Closing Watchtower — server-rendered date-chain status with
           severity badges (pure core shared with the hourly watchtower cron). */}
-      <ClosingWatchtowerSection milestones={(milestones ?? []) as any} />
+      <DealTools folded={signedDeal}><ClosingWatchtowerSection milestones={(milestones ?? []) as any} />
       {/* THE DATES, ON A CALENDAR. createDeadlineEventsFromMilestones turns each
           pending milestone with a target_date into a system-generated deadline
           event. Its docblock said "called when a transaction is created or
@@ -610,7 +611,7 @@ export default async function TransactionDetailPage({ params }: PageProps) {
           deadlines) that no page could show, and the generator itself had no
           caller. Reader + completion writer + generate control, all reporting
           the server's verdict. */}
-      <SmartChecklistPanel transactionId={id} stage={(transaction as any).stage ?? null} />
+      <SmartChecklistPanel transactionId={id} stage={(transaction as any).stage ?? null} /></DealTools>
       <TransactionDetailClient
       transaction={transaction}
       brokerageId={brokerageId}
