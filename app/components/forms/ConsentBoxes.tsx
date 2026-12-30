@@ -332,8 +332,14 @@ function readBrowserSiteState(): BrowserSiteState {
   return { choices: siteTrackingChoices({ cookieValue, gpc, optInRegion: isOptInRegionTimeZone(timeZone) }), framed, reopenable }
 }
 
-function writeSiteChoices(analytics: boolean, marketing: boolean, gpcSeen: boolean): void {
-  const value = serializeSiteChoices({ ackVersion: siteAcknowledgmentVersion(), analytics, marketing, gpcSeen, chosenAtMs: Date.now() })
+/** PURE read of this browser's Functional choice — what keeps an identifier in browser storage asks it first (wave 160 LP2). */
+export function browserAllowsFunctional(): boolean {
+  if (typeof window === "undefined") return false
+  return readBrowserSiteState().choices.functional
+}
+
+function writeSiteChoices(analytics: boolean, marketing: boolean, functional: boolean, gpcSeen: boolean): void {
+  const value = serializeSiteChoices({ ackVersion: siteAcknowledgmentVersion(), analytics, marketing, functional, gpcSeen, chosenAtMs: Date.now() })
   const secure = typeof window !== "undefined" && window.location.protocol === "https:" ? "; Secure" : ""
   document.cookie = `${SITE_CHOICES_COOKIE}=${value}; Path=/; Max-Age=${SITE_CHOICES_MAX_AGE_DAYS * 86_400}; SameSite=Lax${secure}`
 }
@@ -342,7 +348,7 @@ export function SiteConsentBanner() {
   const [site, setSite] = useState<BrowserSiteState | null>(null)
   const [open, setOpen] = useState(false)
   const [managing, setManaging] = useState(false)
-  const [draft, setDraft] = useState<{ analytics: boolean; marketing: boolean }>({ analytics: false, marketing: false })
+  const [draft, setDraft] = useState<{ analytics: boolean; marketing: boolean; functional: boolean }>({ analytics: false, marketing: false, functional: false })
   const [announcement, setAnnouncement] = useState("")
   const analyticsAllowed = useRef(false)
 
@@ -355,7 +361,7 @@ export function SiteConsentBanner() {
   const reopen = useCallback(() => {
     const now = refresh()
     // The panel starts from what is IN FORCE for this browser right now, so it never shows a state that is not the real one.
-    setDraft({ analytics: now.choices.analytics, marketing: now.choices.marketing })
+    setDraft({ analytics: now.choices.analytics, marketing: now.choices.marketing, functional: now.choices.functional })
     setManaging(true)
     setOpen(true)
   }, [refresh])
@@ -375,11 +381,13 @@ export function SiteConsentBanner() {
   useEffect(() => { analyticsAllowed.current = analyticsOn }, [analyticsOn])
   const beforeSend = useCallback(<E,>(event: E): E | null => (analyticsAllowed.current ? event : null), [])
 
-  const save = useCallback((analytics: boolean, marketing: boolean) => {
+  const save = useCallback((analytics: boolean, marketing: boolean, functional: boolean) => {
     // Off takes effect at once (the gate), before the re-render; on waits for the re-render that loads the script.
     if (!analytics) analyticsAllowed.current = false
     try {
-      writeSiteChoices(analytics, marketing, choices?.gpc === true)
+      writeSiteChoices(analytics, marketing, functional, choices?.gpc === true)
+      // Off removes what Functional kept in this browser; the partner-link cookie is httpOnly and is ignored server-side.
+      if (!functional) { window.localStorage.removeItem("vip_visitor_id"); window.sessionStorage.removeItem("vip_widget_session") }
     } catch {
       setAnnouncement("Your browser blocked saving this choice. Nothing beyond necessary cookies is used until it can be saved.")
       analyticsAllowed.current = false
@@ -390,8 +398,8 @@ export function SiteConsentBanner() {
     setManaging(false)
     setOpen(false)
     setAnnouncement(
-      analytics || marketing
-        ? `Your choices are saved: analytics ${analytics ? "on" : "off"}, visit linking ${marketing ? "on" : "off"}.`
+      analytics || marketing || functional
+        ? `Your choices are saved: functional ${functional ? "on" : "off"}, analytics ${analytics ? "on" : "off"}, visit linking ${marketing ? "on" : "off"}.`
         : "Your choices are saved: only necessary cookies are used.",
     )
   }, [choices?.gpc, refresh])
@@ -446,8 +454,8 @@ export function SiteConsentBanner() {
                       id={`site-consent-${c.switchId}`}
                       type="checkbox"
                       className="mt-1 h-4 w-4 shrink-0 accent-primary"
-                      checked={draft[c.switchId as "analytics" | "marketing"]}
-                      onChange={(e) => setDraft({ ...draft, [c.switchId as "analytics" | "marketing"]: e.target.checked })}
+                      checked={draft[c.switchId as "analytics" | "marketing" | "functional"]}
+                      onChange={(e) => setDraft({ ...draft, [c.switchId as "analytics" | "marketing" | "functional"]: e.target.checked })}
                     />
                     <span>{c.text?.text}</span>
                   </label>
@@ -458,10 +466,10 @@ export function SiteConsentBanner() {
             </div>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" className={BUTTON} onClick={() => save(true, true)}>Accept all</button>
-            <button type="button" className={BUTTON} onClick={() => save(false, false)}>Necessary only</button>
+            <button type="button" className={BUTTON} onClick={() => save(true, true, true)}>Accept all</button>
+            <button type="button" className={BUTTON} onClick={() => save(false, false, false)}>Necessary only</button>
             {managing ? (
-              <button type="button" className={BUTTON} onClick={() => save(draft.analytics, draft.marketing)}>Save my choices</button>
+              <button type="button" className={BUTTON} onClick={() => save(draft.analytics, draft.marketing, draft.functional)}>Save my choices</button>
             ) : (
               <button type="button" className={BUTTON} aria-expanded={false} onClick={reopen}>Choose</button>
             )}

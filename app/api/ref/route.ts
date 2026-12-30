@@ -6,6 +6,7 @@ import {
   normalizeAffiliateCode,
 } from "@/lib/platform/affiliates"
 import { isSafeRefReturn } from "@/lib/platform/affiliate-ref-capture"
+import { siteChoicesFromCookieHeader, siteTrackingChoices } from "@/lib/kernel/compliance/consent-component"
 
 /**
  * AFFILIATE ATTRIBUTION CAPTURE — the marketing link target.
@@ -34,7 +35,9 @@ export async function GET(req: NextRequest) {
   const dest = new URL(isSafeRefReturn(to) ? (to as string) : "/get-started", url.origin)
 
   const res = NextResponse.redirect(dest, { status: 307 })
-  if (AFFILIATE_CODE_RE.test(code)) {
+  // Wave 160 LP2: the partner-link cookie is a Functional cookie — a visitor who turned Functional off gets none.
+  const functional = siteTrackingChoices({ cookieValue: siteChoicesFromCookieHeader(req.headers.get("cookie")), gpc: false }).functional
+  if (functional && AFFILIATE_CODE_RE.test(code)) {
     res.cookies.set(AFFILIATE_REF_COOKIE, code, {
       maxAge: AFFILIATE_REF_COOKIE_DAYS * 24 * 60 * 60,
       path: "/",
