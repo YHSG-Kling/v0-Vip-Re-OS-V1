@@ -85,7 +85,7 @@ async function w() {
 async function v() {
   console.log("\n[v] script approval → render release → reminders → underperformer → next piece")
   const loop = await import("../lib/video/promo-approval-loop")
-  const { detectContentWinners } = await import("../lib/marketing/content-winner")
+  const { detectContentWinnersAll } = await import("../lib/marketing/content-winner")
   const { __clearPlatformHaltCache } = await import("../lib/platform/platform-controls")
   __clearPlatformHaltCache()
   const B = "b0000000-0000-4000-8000-000000000001", OFF = "b0000000-0000-4000-8000-000000000002"
@@ -138,8 +138,8 @@ async function v() {
   db.tables.social_posts = [{ id: "sp1", brokerage_id: B, platform: "instagram", post_type: "new_listing", listing_id: "l1", agent_id: "ag1", status: "published", external_post_id: "sim-1", published_at: hours(-48) }]
   db.tables.social_media_analytics = [{ brokerage_id: B, post_id: "sp1", impressions: 500, engagements: 5, measured_at: hours(0) }]
   const baselines = [{ brokerageId: B, platform: "instagram", postType: "new_listing", postsMeasured: 6, engagementRate: 0.08 }] as any
-  await detectContentWinners(B, db as any, new Date(), baselines)
-  await detectContentWinners(B, db as any, new Date(), baselines)
+  await detectContentWinnersAll(db as any, new Date(), baselines)
+  await detectContentWinnersAll(db as any, new Date(), baselines)
   const next = db.tables.ai_video_projects.filter((r) => r.video_metadata?.next_piece)
   check("one next piece is proposed for the loser across two ticks, citing the measured figures", next.length === 1 && next[0].approval_status === "pending_review" && /500 views at 1\.0% engagement/.test(next[0].title) && /8\.0%/.test(next[0].title), next.map((n) => n.title))
   const commissions: any[] = []
