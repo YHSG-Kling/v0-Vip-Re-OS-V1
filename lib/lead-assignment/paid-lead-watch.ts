@@ -4,6 +4,7 @@
 // speed-to-lead sweep (lib/ai-isa/speed-to-lead.ts, every 2 minutes) — no second scheduler, queue or notifier.
 //
 //   routed → no human touch in the tenant's window, counted in working hours
+//     · before any move the holder is ASKED (one tap "I'm working it" in the bell) and given one more window as grace
 //     · agent-paid : the paying agent is REMINDED, never re-routed (they paid for it); a second miss reminds once more → closed
 //     · otherwise  : RE-ROUTED once, inside the payer's pool, by the same rules (contact-assignment resolvePaidReroute);
 //                    a second miss ESCALATES — the team lead for team-paid, the brokerage's admins for brokerage-paid
@@ -13,7 +14,8 @@
 // Fails closed: an unreadable read is "could not check" (escalated once a day), never "nothing due". With the AI ISA switched off
 // (or unreadable) it observes and notifies and re-routes nobody. Every step is one ledger row, once per stage.
 //
-// HUMAN TOUCH = an action-ledger row a PERSON made about the contact, or an outbound message a person sent.
+// HUMAN TOUCH = an action-ledger row a PERSON made about the contact (the one tap included), an outbound message a person sent,
+// a logged call / note / showing / meeting activity, a contact note, or a showing.
 // BLIND SPOT, published: a call from the agent's own telephone that nobody logged is invisible, so it reads as no touch.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -23,6 +25,9 @@ import type { AdPayer } from "./paid-source-owner"
 
 type Db = { from: (table: string) => any }
 
+/** Activity types only a person working the contact produces (a client's own requests and the OS's rows are not here). */
+const WORKED_ACTIVITY = /^(call(_inbound|_outbound|_initiated|_negative_outcome)?|note|voice_note|showing|text|email|sms|meeting|appointment|listing_appointment|tour|follow_up)$/
+
 /** After this a person is no longer watched: the loop's terminal bound. */
 const WATCH_DAYS = 7
 const DAY = 86_400_000
@@ -30,7 +35,7 @@ const DAY = 86_400_000
 export interface PaidWatchResult { scanned: number; rerouted: number; escalated: number; reminded: number; closed: number; unchecked: number }
 
 /** `from` = when the current holder took over: touches before it (a broker placing a parked person) are not theirs. */
-interface WatchState { stage: number; since: string; from?: string; parked?: boolean; closed?: string }
+interface WatchState { stage: number; since: string; from?: string; parked?: boolean; closed?: string; asked?: string }
 
 /** PURE — minutes of `zone` local time inside [startHour, endHour) between two instants, counted no further than `cap`. */
 function workingMinutes(fromMs: number, toMs: number, zone: string, window: { startHour: number; endHour: number }, cap: number): number {
@@ -179,6 +184,15 @@ async function watchOne(
     return save(next)
   }
 
+  if (state.stage === 0 && t.aiOn && !state.asked) {
+    // ASK BEFORE ANY MOVE: the holder (the desk when the seat has no sign-in) can say they are working it.
+    const holder = await userOfAgent(svc, brokerageId, c.agent_id)
+    const ids = holder ? [holder] : (await supervisor()).ids
+    await once(svc, brokerageId, c.id, "ask", "lead_routing.paid_watch.ask", { agent_id: c.agent_id, grace_minutes: t.minutes }, () =>
+      tell(svc, brokerageId, ids, c.id, `Are you working ${who}?`, `No touch yet on a paid-ad contact. Tap "I'm working it" or contact them within ${t.minutes} working minutes, or they move to another agent.`, "paid_lead_watch_ask"))
+    return save({ ...state, asked: t.now.toISOString(), since: t.now.toISOString() })
+  }
+
   if (state.stage === 0 && t.aiOn) {
     const { resolvePaidReroute } = await import("./contact-assignment")
     const to = await resolvePaidReroute({
@@ -236,11 +250,11 @@ async function once(svc: Db, brokerageId: string, contactId: string, stage: stri
   if (!r.ok) throw new Error(`the ${stage} step was not ledgered (${r.error ?? "refused"}) — nothing advanced`)
 }
 
-async function tell(svc: Db, brokerageId: string, userIds: Array<string | null>, contactId: string, title: string, body: string): Promise<void> {
+async function tell(svc: Db, brokerageId: string, userIds: Array<string | null>, contactId: string, title: string, body: string, type = "paid_lead_watch"): Promise<void> {
   const ids = [...new Set(userIds.filter((u): u is string => !!u))]
   if (ids.length === 0) throw new Error(`nobody could be told: ${title}`)
   const { error } = await svc.from("notifications").insert(ids.map((user_id) => ({
-    user_id, brokerage_id: brokerageId, contact_id: contactId, type: "paid_lead_watch", title: title.slice(0, 200), body: body.slice(0, 480),
+    user_id, brokerage_id: brokerageId, contact_id: contactId, type, title: title.slice(0, 200), body: body.slice(0, 480),
     entity_type: "contact", entity_id: contactId, priority: "high", channel: "in_app", is_read: false,
   })))
   if (error) throw new Error(`the notification could not be written (${error.message})`)
@@ -252,7 +266,16 @@ async function humanTouched(svc: Db, brokerageId: string, contactId: string, sin
   if (acts?.length) return true
   const sent = read("the messages", await svc.from("messages").select("id")
     .eq("brokerage_id", brokerageId).eq("contact_id", contactId).eq("direction", "outbound").eq("sender_type", "agent").gte("created_at", since).limit(1)) as unknown[] | null
-  return !!sent?.length
+  if (sent?.length) return true
+  // A call logged in the CRM writes ONLY `activities` (and names no agent), so the type is what says a person worked them.
+  const logged = read("the activities", await svc.from("activities").select("activity_type, agent_user_id")
+    .eq("brokerage_id", brokerageId).eq("contact_id", contactId).gte("created_at", since).limit(200)) as Array<{ activity_type: string | null; agent_user_id?: string | null }> | null
+  if ((logged ?? []).some((a) => WORKED_ACTIVITY.test(a.activity_type ?? "") || (/^(email_sent|sms_sent)$/.test(a.activity_type ?? "") && !!a.agent_user_id))) return true
+  for (const [what, table] of [["the contact notes", "contact_notes"], ["the showings", "showings"]] as const) {
+    const rows = read(what, await svc.from(table).select("id").eq("brokerage_id", brokerageId).eq("contact_id", contactId).gte("created_at", since).limit(1)) as unknown[] | null
+    if (rows?.length) return true
+  }
+  return false
 }
 
 async function replied(svc: Db, brokerageId: string, contactId: string, since: string): Promise<boolean> {
