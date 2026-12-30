@@ -621,7 +621,7 @@ export const AD_READING_TIE_WINDOW = 5
 // Tables written: none
 // Returns: AdsWorkspaceData with campaigns, audiences, performance, account status
 
-const SERVER_OWNED_TARGETING_KEYS = ["payer", "pay_from_own", "pay_from_team", "launch_approved_by", "launched_at", "assembled_ad", "external_campaign_id", "provider_activation", "activation_step", "provider_status", "provider_pause_confirmed_at"] as const
+const SERVER_OWNED_TARGETING_KEYS = ["payer", "pay_from_own", "pay_from_team", "launch_approved_by", "launched_at", "assembled_ad", "external_campaign_id", "provider_activation", "activation_step", "provider_status", "provider_pause_confirmed_at", "ad_plan"] as const
 
 /** An edit keeps the stored server-owned keys and cannot plant one. */
 function keepServerOwnedTargeting(incoming: Record<string, unknown> | null | undefined, stored: Record<string, unknown> | null): Record<string, unknown> | null {
@@ -703,6 +703,9 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
       .limit(50)
 
     if (campaignsError) throw campaignsError
+    const { adCampaignReach } = await import("@/lib/ads/connection-status")
+    const reach = await adCampaignReach(supabase, ctx.brokerageId, ctx.userId)
+    const visible = (campaigns ?? []).filter(reach)
 
     // Load audiences with their sync-run history. Business rule 2 — audience
     // sync failures must be VISIBLE — is only satisfiable if the runs come back
@@ -734,7 +737,7 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
     // all. When the bound cuts it, a campaign whose newest reading fell past the
     // bound is read ON ITS OWN, so a disconnected campaign's last reading is
     // never dropped for the live ones' fresher rows — and the cut is SAID.
-    const campaignIds = campaigns?.map((c) => c.id) || []
+    const campaignIds = visible.map((c) => c.id)
     let performanceData: any[] = []
     let performanceReadCut: AdsWorkspaceData["performanceReadCut"] = null
 
@@ -783,7 +786,9 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
     // A CURRENT total (OI-P10-7): a campaign whose newest reading is older than AD_READING_STALE_AFTER_MS at the caller's `now`
     // is left out of the headline figures and listed in readingCurrency — `performanceData` keeps its reading for display.
     const currency: AdReadingCurrency = { now: nowMs, staleAfterMs: AD_READING_STALE_AFTER_MS }
-    const totals = totalNewestAdReadings(performanceData, undefined, currency)
+    // OI-W160-12: the brokerage's totals leave agent-paid ads out (the payer's own view keeps theirs)
+    const othersPay = new Set(visible.filter((c: any) => c.targeting_config?.pay_from_own && c.targeting_config.pay_from_own !== ctx.userId).map((c: any) => String(c.id)))
+    const totals = totalNewestAdReadings(performanceData.filter((p: any) => !othersPay.has(String(p.ad_campaign_id))), undefined, currency)
     const staleIds = new Set(totals.staleReadings.map((r) => String(r.ad_campaign_id)))
     const totalSpend = totals.spend
     const totalImpressions = totals.impressions
@@ -880,7 +885,7 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
     })
 
     const workspaceData: AdsWorkspaceData = {
-      campaigns: campaigns || [],
+      campaigns: visible,
       audiences: audiences || [],
       performance: performanceData,
       performanceSummary: {

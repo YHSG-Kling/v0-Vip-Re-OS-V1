@@ -40,7 +40,7 @@
  * lib/listing-presentation/section-drip.ts:831 states for a portal link.
  */
 import type { createServiceClient } from "@/lib/supabase/service"
-import { leadMagnetLandingUrl, type LeadMagnetAttribution } from "@/lib/lead-magnets/attribution"
+import { LEAD_MAGNET_ATTRIBUTION_PARAMS, leadMagnetLandingUrl, type LeadMagnetAttribution } from "@/lib/lead-magnets/attribution"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -179,6 +179,32 @@ async function leadMagnetAdDestination(
   return leadMagnetLandingUrl(origin, row.slug, attribution ?? null)
 }
 
+/** A listing with no published landing page still has its own public page (app/listing/[slug]), for a public status only. */
+async function listingOwnPage(supabase: Svc, brokerageId: string, listingId: string | null | undefined): Promise<string | null> {
+  const origin = publicOrigin()
+  if (!origin || !listingId) return null
+  const { publiclyVisibleListingStatuses } = await import("@/lib/listings/listing-status-sync")
+  const { data, error } = await supabase.from("listings").select("id, slug").eq("id", listingId).eq("brokerage_id", brokerageId).in("status", publiclyVisibleListingStatuses()).is("deleted_at", null).maybeSingle()
+  if (error) console.error("[ad-destination] listing read was refused:", error.message)
+  const row = data as { id: string; slug: string | null } | null
+  return row ? `${origin}/listing/${row.slug || row.id}` : null
+}
+
+/** PURE. THE ONE PAID TAG on an ad's destination: `ad_campaign_id` (what lead routing reads, lib/lead-assignment/
+ *  paid-source-owner) plus the utm_* analytics names. The URL's own query string is kept; the campaign id is always ours. */
+export function tagAdDestination(url: string | null | undefined, adCampaignId: string | null | undefined, attribution: LeadMagnetAttribution = {}): string | null {
+  if (!url) return null
+  if (!adCampaignId) return url
+  let u: URL
+  try { u = new URL(url) } catch { return url }
+  for (const key of ["utmSource", "utmMedium", "utmCampaign"] as const) {
+    const name = LEAD_MAGNET_ATTRIBUTION_PARAMS[key], value = attribution[key]
+    if (value && !u.searchParams.has(name)) u.searchParams.set(name, value)
+  }
+  u.searchParams.set(LEAD_MAGNET_ATTRIBUTION_PARAMS.adCampaignId, adCampaignId)
+  return u.toString()
+}
+
 /**
  * The destination for a creative: the lead magnet's capture page when the campaign names one, else
  * the listing's landing page when the campaign is about a listing, else the advertiser's own site.
@@ -200,7 +226,7 @@ export async function resolveAdDestination(
     // the brand site, which would send paid traffic past the capture the campaign was built around.
     return leadMagnetAdDestination(supabase, params.brokerageId, params.leadMagnetId, params.attribution)
   }
-  const listingUrl = await listingAdDestination(supabase, params.listingId)
-  if (listingUrl) return listingUrl
-  return brandAdDestination(supabase, params.brokerageId, params.teamId ?? null)
+  const url = (await listingAdDestination(supabase, params.listingId)) ?? (await listingOwnPage(supabase, params.brokerageId, params.listingId))
+    ?? (await brandAdDestination(supabase, params.brokerageId, params.teamId ?? null))
+  return tagAdDestination(url, params.attribution?.adCampaignId, params.attribution ?? {})
 }
