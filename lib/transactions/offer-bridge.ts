@@ -600,7 +600,8 @@ export async function createTransactionFromOffer(params: {
   // existing deadline table + watcher; idempotent + best-effort — never blocks the offer→deal bridge.
   try {
     const { ensureContingencyDeadlines } = await import("./contingency-deadlines")
-    await ensureContingencyDeadlines(supabase, { transactionId: transaction.id, brokerageId: params.brokerageId })
+    const { taskAssignee } = await import("@/lib/notifications/brokerage-admins")
+    await ensureContingencyDeadlines(supabase, { transactionId: transaction.id, brokerageId: params.brokerageId, assignee: (preferred, title) => taskAssignee(supabase, params.brokerageId, { preferred, title, flow: "contingency_deadline_task", entityType: "transaction", entityId: transaction.id }) })
   } catch { /* best-effort — the deadline-watcher + reapers are the safety net */ }
 
   // Create first activity — Agent task (correct location, no changes) — activity_type: transaction_started
