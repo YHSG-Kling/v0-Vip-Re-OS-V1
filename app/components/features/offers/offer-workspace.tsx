@@ -189,8 +189,7 @@ export function OfferWorkspace({
           </Link>
           <span>/</span>
           <Link href={`${buyerPath}/offers`} className="hover:text-foreground transition-colors">Offers</Link>
-          <span>/</span>
-          <span className="text-foreground">{offer.offer_number ?? offer.id.slice(0, 8)}</span>
+          {offer.offer_number && (<><span>/</span><span className="text-foreground">{offer.offer_number}</span></>)}
         </div>
 
         <div className="flex items-start justify-between gap-4">
@@ -203,7 +202,7 @@ export function OfferWorkspace({
             </div>
             <p className="text-xl font-bold text-foreground">{fmt(offer.offer_price)}</p>
             <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
-              {offer.financing_type && <span className="uppercase">{offer.financing_type}</span>}
+              {offer.financing_type && <span className="capitalize">{offer.financing_type}</span>}
               {offer.closing_date && <span>Closes {fmtDate(offer.closing_date)}</span>}
               {offer.submitted_at && <span>Submitted {fmtDate(offer.submitted_at)}</span>}
               {listing && (

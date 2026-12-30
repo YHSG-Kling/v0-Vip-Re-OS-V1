@@ -255,6 +255,8 @@ export function OfferAgentActions({ offerId, agentUserId, state, onResult }: Off
           Commission disclosed
         </span>
       )}
+      {/* A signed deal offers no contract action: they are gone, not greyed out. */}
+      {!state.transaction_id && (<>
       <Button size="sm" variant="default" onClick={submit} disabled={!canSubmit || pending}>
         {busy === "submit" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Send className="h-3 w-3 mr-1" />}
         Submit to compliance
@@ -267,14 +269,17 @@ export function OfferAgentActions({ offerId, agentUserId, state, onResult }: Off
         {busy === "counter" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <FileText className="h-3 w-3 mr-1" />}
         Record counter
       </Button>
+      </>)}
       <Button size="sm" variant="outline" onClick={pickFile} disabled={!canUpload || pending}>
         {busy === "upload" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Upload className="h-3 w-3 mr-1" />}
         Upload document
       </Button>
+      {!state.transaction_id && (<>
       <Button size="sm" variant="outline" onClick={runScan} disabled={!canScan || pending}>
         {busy === "scan" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <RefreshCw className="h-3 w-3 mr-1" />}
         Run packet scan
       </Button>
+      </>)}
       <Button size="sm" variant="outline" onClick={flag} disabled={!canFlag || pending}>
         {busy === "flag" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Flag className="h-3 w-3 mr-1" />}
         Flag issue
@@ -282,7 +287,7 @@ export function OfferAgentActions({ offerId, agentUserId, state, onResult }: Off
       {state.transaction_id && (
         <span className="text-xs text-emerald-700 inline-flex items-center gap-1">
           <CheckCircle2 className="h-3 w-3" />
-          Under contract — tx {state.transaction_id.slice(0, 8)}
+          Signed and under contract
         </span>
       )}
       {!canSubmit && !state.transaction_id && state.buyer_signed && (

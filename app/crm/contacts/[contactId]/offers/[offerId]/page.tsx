@@ -9,6 +9,8 @@ import { CounterOfferHistory } from "@/app/components/features/offers/counteroff
 import { executedContractLabel } from "@/lib/transactions/transaction-creation-gate"
 import { offerRowToActionsState } from "@/app/components/offer/offer-actions-state"
 import { ChevronLeft }         from "lucide-react"
+import { Button } from "@/components/ui/button"
+import type { ContingencyState } from "@/lib/transactions/contingency-deadlines"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
 
 /**
@@ -108,21 +110,31 @@ export default async function OfferDetailPage({ params }: PageProps) {
     if (homeError) console.error("[offer-page] listing backup setting read refused:", homeError.message)
     const position = Number((offer.metadata as { backup?: { position?: number } } | null | undefined)?.backup?.position ?? 0)
     if (home && (home.status === "pending" || position > 1)) {
-      const setting = (home.metadata as { backup_offers?: { accepting?: boolean; set_by?: string; set_at?: string } } | null)?.backup_offers
+      const setting = (home.metadata as { backup_offers?: { accepting?: boolean; showings?: boolean; set_by?: string; set_at?: string } } | null)?.backup_offers
       const { data: setter } = setting?.set_by ? await supabase.from("users").select("first_name, last_name").eq("id", setting.set_by).eq("brokerage_id", offer.brokerage_id).maybeSingle() : { data: null }
       backups = {
-        listingId: listing.id, offerId: offer.id, accepting: setting?.accepting === true,
+        listingId: listing.id, offerId: offer.id, accepting: setting?.accepting === true, showings: setting?.showings === true,
         setBy: setter ? `${setter.first_name ?? ""} ${setter.last_name ?? ""}`.trim() || null : null, setAt: setting?.set_at ?? null,
         position: position > 1 && !offer.transaction_id ? position : null, listingUnderContract: home.status === "pending",
       }
     }
   }
 
+  // A signed deal has no contract actions left on the offer: what it needs next is on the deal (contingencies and dates).
+  let next: React.ComponentProps<typeof DealNextStep> | null = null
+  if (offer.transaction_id) {
+    const { DEAL_CONTINGENCY_COLUMNS, dealContingencyStates } = await import("@/lib/transactions/contingency-deadlines")
+    const { data: deal, error: dealError } = await supabase.from("transactions").select(`id, status, contract_closing_date, estimated_close_date, ${DEAL_CONTINGENCY_COLUMNS}`).eq("id", offer.transaction_id).eq("brokerage_id", offer.brokerage_id as string).maybeSingle()
+    if (dealError) console.error("[offer-page] deal read refused:", dealError.message)
+    const d = deal as unknown as Record<string, unknown> | null
+    next = { dealId: offer.transaction_id as string, unread: !d, states: d ? dealContingencyStates(d).filter((c) => c.inContract || c.waived) : [], closing: (d?.contract_closing_date ?? d?.estimated_close_date ?? null) as string | null }
+  }
+
   return (
     <div className="flex flex-col h-full overflow-auto">
       {/* Breadcrumb + agent action toolbar */}
       <div className="border-b border-border bg-background sticky top-0 z-10">
-        <div className="flex items-center gap-2 px-6 py-4">
+        <div className="flex flex-wrap items-center gap-2 px-4 sm:px-6 py-4">
           <Link
             href={`/crm/contacts/${contactId}/offers`}
             className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
@@ -131,7 +143,7 @@ export default async function OfferDetailPage({ params }: PageProps) {
             {contactName}
           </Link>
           <span className="text-muted-foreground">/</span>
-          <span className="text-sm font-medium text-foreground truncate max-w-xs">
+          <span className="text-sm font-medium text-foreground">
             {propertyLabel}
           </span>
           {/* A countered deal says what its executed contract is (lib/transactions/transaction-creation-gate.ts). */}
@@ -142,7 +154,7 @@ export default async function OfferDetailPage({ params }: PageProps) {
         {/* Agent action toolbar — submit to compliance, record seller response,
             record counter, upload document, run packet scan, flag issue.
             Gated by offer state; client-side. */}
-        <div className="px-6 pb-4">
+        <div className="px-4 sm:px-6 pb-4">
           <OfferActionsBar
             offerId={offer.id}
             agentUserId={agentProfile.id}
@@ -151,10 +163,15 @@ export default async function OfferDetailPage({ params }: PageProps) {
         </div>
       </div>
 
-      {(history.length > 1 || backups) && (
-        <div className="px-4 py-4 sm:px-6 space-y-4 max-w-3xl w-full">
-          {backups && <BackupOffersPanel {...backups} />}
-          {history.length > 1 && <CounterOfferHistory history={history} currentOfferId={offer.id} />}
+      {(next || history.length > 1 || backups) && (
+        <div className="px-4 py-4 sm:px-6 w-full shrink-0 grid gap-4 items-start max-w-3xl lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
+          {(next || backups) && (
+            <div className="space-y-4 lg:order-2">
+              {next && <DealNextStep {...next} />}
+              {backups && <BackupOffersPanel {...backups} />}
+            </div>
+          )}
+          {history.length > 1 && <div className="lg:order-1 min-w-0"><CounterOfferHistory history={history} currentOfferId={offer.id} /></div>}
         </div>
       )}
 
@@ -172,5 +189,40 @@ export default async function OfferDetailPage({ params }: PageProps) {
         />
       </div>
     </div>
+  )
+}
+
+/** The signed deal's next step: the contingency that falls due first, every contingency with its date, and closing. */
+function DealNextStep({ dealId, unread, states, closing }: { dealId: string; unread: boolean; states: ContingencyState[]; closing: string | null }) {
+  const day = (v: string | null) => (v ? new Date(`${v.slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) : null)
+  const open = states.filter((c) => c.open).sort((a, b) => String(a.deadline ?? "9999").localeCompare(String(b.deadline ?? "9999")))
+  const first = open[0]
+  const left = first?.deadline ? Math.round((Date.parse(first.deadline) - Date.parse(new Date().toISOString().slice(0, 10))) / 86_400_000) : null
+  const headline = unread ? "The deal could not be read. Open it to check its deadlines."
+    : first ? `${first.deadlinePassed ? "Overdue" : "Next"}: clear the ${first.label.toLowerCase()} contingency${first.deadline ? ` by ${day(first.deadline)}` : ""}`
+    : states.length ? "Every contingency is cleared. Next: closing." : "No contingency dates are recorded on this deal. Add them on the deal."
+  return (
+    <section aria-label="Next step on this deal" data-deal-next-step="" className="rounded-lg border-2 border-primary/60 p-3 sm:p-4 space-y-3">
+      <div>
+        <h2 className="text-base font-semibold text-foreground text-balance">{headline}</h2>
+        {left !== null && left >= 0 && <p className="text-sm text-muted-foreground">{left === 0 ? "Due today." : `${left} ${left === 1 ? "day" : "days"} left.`}</p>}
+      </div>
+      {states.length > 0 && (
+        <dl className="divide-y divide-border text-sm">
+          {states.map((c) => (
+            <div key={c.kind} className="flex items-baseline justify-between gap-3 py-2">
+              <dt className="font-medium capitalize">{c.label}</dt>
+              <dd className={c.deadlinePassed ? "text-right font-semibold text-destructive" : "text-right text-muted-foreground"}>
+                {c.waived ? "Waived" : c.removedAt ? `Cleared ${day(c.removedAt)}` : c.deadline ? `${c.deadlinePassed ? "Was due" : "Due"} ${day(c.deadline)}` : "Open, no date recorded"}
+              </dd>
+            </div>
+          ))}
+          {closing && (
+            <div className="flex items-baseline justify-between gap-3 py-2"><dt className="font-medium">Closing</dt><dd className="text-right text-muted-foreground">{day(closing)}</dd></div>
+          )}
+        </dl>
+      )}
+      <Button asChild className="w-full sm:w-auto"><Link href={`/dashboard/transactions/${dealId}`}>Open the deal</Link></Button>
+    </section>
   )
 }

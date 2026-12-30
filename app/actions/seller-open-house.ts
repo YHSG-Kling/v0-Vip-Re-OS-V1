@@ -988,6 +988,11 @@ export async function scheduleShowingFromAttendee(params: {
 
   const serviceClient = createServiceClient()
 
+  // No showing on a home under contract (owner, 2026-12-29 — lib/transactions/contingency-deadlines.ts readShowingHold).
+  const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+  const held = await readShowingHold(serviceClient, params.listingId, auth.brokerageId)
+  if (held) return { success: false, error: held }
+
   const tomorrow = new Date()
   tomorrow.setDate(tomorrow.getDate() + 1)
   const requestedDate = tomorrow.toISOString().slice(0, 10)
