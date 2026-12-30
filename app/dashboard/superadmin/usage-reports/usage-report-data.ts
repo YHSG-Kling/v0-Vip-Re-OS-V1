@@ -6,6 +6,7 @@
 // usage_counters, and per-tenant head counts on the three core tables.
 
 import type { SupabaseClient } from "@supabase/supabase-js"
+import { readAITokensUsed } from "@/lib/billing/ai-overage"
 
 export const USAGE_CORE_TABLES = ["contacts", "listings", "transactions"] as const
 
@@ -57,7 +58,12 @@ export async function loadUsageReportRows(svc: SupabaseClient): Promise<
         .from("users")
         .select("id", { count: "exact", head: true })
         .eq("brokerage_id", t.id)
-      return { tenant: t, counts, userCount: userCount ?? 0, usage: countersByTenant.get(t.id) ?? {} }
+      // AI tokens off the cost ledger — the invoice's number (F7). Unreadable → absent, shown as not measured.
+      const ai = await readAITokensUsed(svc, t.id)
+      const usage = { ...(countersByTenant.get(t.id) ?? {}) }
+      if (ai.ok) usage.ai_tokens_monthly = ai.used
+      else delete usage.ai_tokens_monthly
+      return { tenant: t, counts, userCount: userCount ?? 0, usage }
     })
   )
   return { ok: true, rows }
@@ -71,12 +77,13 @@ export function usageReportCsv(rows: UsageReportRow[]): string {
   }
   const header = [
     "subscriber", "tier", "status", "users", "contacts", "listings", "transactions",
-    "avatar_minutes_month", "avatar_sessions_month", "tts_characters_month", "created_at",
+    "avatar_minutes_month", "avatar_sessions_month", "tts_characters_month", "ai_tokens_month", "created_at",
   ]
   const lines = rows.map(({ tenant, counts, userCount, usage }) => [
     esc(tenant.name ?? tenant.id), esc(tenant.plan_tier ?? ""), esc(tenant.status ?? ""),
     userCount, counts.contacts ?? 0, counts.listings ?? 0, counts.transactions ?? 0,
     usage.live_avatar_minutes ?? 0, usage.live_avatar_sessions ?? 0, usage.tts_characters ?? 0,
+    usage.ai_tokens_monthly ?? "",
     esc(tenant.created_at ?? ""),
   ].join(","))
   return [header.join(","), ...lines].join("\n") + "\n"

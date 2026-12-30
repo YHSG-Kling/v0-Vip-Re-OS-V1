@@ -71,6 +71,7 @@ export default async function UsageReportsPage() {
                 <th className="p-2 text-right">Avatar min (mo)</th>
                 <th className="p-2 text-right">Avatar sessions (mo)</th>
                 <th className="p-2 text-right">TTS chars (mo)</th>
+                <th className="p-2 text-right">AI tokens (mo)</th>
               </tr>
             </thead>
             <tbody>
@@ -90,6 +91,7 @@ export default async function UsageReportsPage() {
                   <td className="p-2 text-right">{fmtMetric(usage.live_avatar_minutes)}</td>
                   <td className="p-2 text-right">{fmtMetric(usage.live_avatar_sessions)}</td>
                   <td className="p-2 text-right">{fmtMetric(usage.tts_characters)}</td>
+                  <td className="p-2 text-right">{fmtMetric(usage.ai_tokens_monthly)}</td>
                 </tr>
               ))}
             </tbody>

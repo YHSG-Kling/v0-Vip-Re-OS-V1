@@ -73,12 +73,13 @@ globalThis.fetch = (async (input: any, init?: any) => {
   if (method === "GET" || method === "HEAD") {
     if (refused.has(table)) return json({ code: "57014", message: "timeout" }, 500)
     const rows = filtered(table, url.searchParams)
+    if ((url.searchParams.get("select") ?? "").includes("request_id:context_json->>request_id")) for (const r of rows) r.request_id = r.context_json?.request_id ?? null
     if (single) return rows.length === 1 ? json(rows[0]) : json({ code: "PGRST116", message: "rows", details: "0 rows" }, 406)
     return json(rows, 200, { "content-range": `0-${Math.max(rows.length - 1, 0)}/${rows.length}` })
   }
   const body = init?.body ? JSON.parse(String(init.body)) : {}
   if (method === "POST") {
-    const rows = (Array.isArray(body) ? body : [body]).map((r, n) => ({ id: `${table}-${(db[table]?.length ?? 0) + n + 1}`, ...r }))
+    const rows = (Array.isArray(body) ? body : [body]).map((r, n) => ({ id: `${table}-${(db[table]?.length ?? 0) + n + 1}`, ...(table === "agent_action_ledger" ? { attempts: 1 } : {}), ...r })) // the column default
     if (rows.some((r) => (db[table] ?? []).some((e) => e.id === r.id || (table === "agent_action_ledger" && r.idempotency_key && e.idempotency_key === r.idempotency_key)))) return json({ code: "23505", message: "duplicate key" }, 409)
     ;(db[table] ??= []).push(...rows)
     return single ? json(rows[0], 201) : json(rows, 201)
@@ -227,19 +228,21 @@ async function item8() {
   const { runUsageMeteringRollup } = await import("../lib/finance/usage-metering")
   const svc = (await import("../lib/supabase/service")).createServiceClient()
   const now = new Date("2026-12-15T12:00:00Z")
-  const row = (id: string, tokens: number, at: string, brokerage = A) => ({ id, brokerage_id: brokerage, agent_id: null, team_id: null, tokens_used: tokens, cost_cents: 1, created_at: at })
+  // FIXTURE MOVED (round 2, independent review): rows carry context_json.request_id as cost-tracking writes it, the duplicate
+  // event shares one, and the tie-out counts it once (was 1740 with both copies billed). Control: M2 and the check below.
+  const row = (id: string, tokens: number, at: string, brokerage = A, request_id = `ai-${id}`) => ({ id, brokerage_id: brokerage, agent_id: null, team_id: null, tokens_used: tokens, cost_cents: 1, created_at: at, context_json: { request_id } })
   // The duplicate event: the same call booked twice is two ledger rows; both sides must say the same about it.
-  const usage = [row("1", 700, "2026-12-02T00:00:00Z"), row("2", 500, "2026-12-03T00:00:00Z"), row("3", 500, "2026-12-03T00:00:00Z"), row("4", 999, "2026-11-30T23:59:59Z"), row("5", 123, "2026-12-04T00:00:00Z", B), row("6", 40, "2026-12-31T23:59:59.500Z")]
+  const usage = [row("1", 700, "2026-12-02T00:00:00Z"), row("2", 500, "2026-12-03T00:00:00Z"), row("3", 500, "2026-12-03T00:00:00Z", A, "ai-2"), row("4", 999, "2026-11-30T23:59:59Z"), row("5", 123, "2026-12-04T00:00:00Z", B), row("6", 40, "2026-12-31T23:59:59.500Z")]
   Object.assign(db, {
     brokerages: [{ id: A, name: "Harbour Realty", plan_tier: "agent" }], ai_tool_usage: usage, usage_events: [], usage_logs: [], meter_readings: [], cost_allocation: [], ai_quota_overrides: [], tenant_policies: [],
     plan_limits: [{ plan_tier: "agent", metric: "ai_tokens_monthly", limit_value: 1000, overage_allowed: true, overage_rate_cents_per_1k: 10, updated_at: null }],
     // The second rail, one concurrent increment short.
-    usage_counters: [{ id: "u", brokerage_id: A, metric: "ai_tokens_monthly", period_start: "2026-12-01T00:00:00.000Z", value: 1240 }],
+    usage_counters: [{ id: "u", brokerage_id: A, metric: "ai_tokens_monthly", period_start: "2026-12-01T00:00:00.000Z", value: 999 }],
   })
   const meter = () => (db.meter_readings ?? []).filter((r) => r.brokerage_id === A && r.meter_type === "ai_tokens")
   await runUsageMeteringRollup(svc, now)
   const status: any = await getAIOverageStatus(A, now, "ai_tokens_monthly", svc)
-  ok("usage in = metered out = billed usage (one tenant, one period, a duplicate event)", Number(meter()[0]?.total_units) === 1740 && status.usedTokens === 1740, { meter: meter()[0]?.total_units, billed: status.usedTokens })
+  ok("usage in = metered out = billed usage (one tenant, one period, a duplicate event)", Number(meter()[0]?.total_units) === 1240 && status.usedTokens === 1240, { meter: meter()[0]?.total_units, billed: status.usedTokens })
   const id = meter()[0]?.id
   calls.length = 0
   await runUsageMeteringRollup(svc, now)
@@ -259,6 +262,9 @@ async function recovered() {
   const seals = /config: Object\.fromEntries\([^\n]*type === "password"[^\n]*encryptSecret\(v\)/
   ok("R1 password fields (SendGrid, dotloop, GoHighLevel, Lob) are sealed at the save and both readers open them", seals.test(stack) && /decryptSecret\(config\[field\.key\]\)/.test(stack) && /decryptSecret\(v\)/.test(src("app/api/integrations/test/[provider]/route.ts")))
   ok("R1 an older plaintext row still reads (control: a sealed one is not its plaintext)", decryptSecret("SG.plain") === "SG.plain" && encryptSecret("SG.plain") !== "SG.plain" && decryptSecret(encryptSecret("SG.plain")) === "SG.plain")
+
+  const integ = src("app/actions/settings/integrations.ts")
+  ok("R1 the partner key is sealed at both writers and opened before it is masked", /f\.type === "password" \|\| k === "partner_key"/.test(stack) && /partner_key: encryptSecret\(/.test(integ) && /decryptSecret\(config\.partner_key\)/.test(integ))
 
   // R2 — every link either resolver builds opens a page.
   const pages = (readdirSync("app", { recursive: true }) as string[]).filter((f) => /(^|\/)page\.tsx?$/.test(f)).map((f) => f.split("/").slice(0, -1).filter((x) => !/^\(.*\)$/.test(x)))
@@ -313,12 +319,76 @@ async function recovered() {
   world(); db.listings[0].listing_agent_email = null; sent.length = 0
   await scheduleShowingAdapter.execute(ctx({ enrollmentId: "e3", agentUserId: null, agentId: null }))
   ok("R8 no agent and no listing-agent email → the lead desk is told", (db.notifications ?? []).some((n) => n.user_id === "u-desk" && n.type === "showing_manual_contact_required"), db.notifications)
+  // Round 2: P2 — the time, the ShowingTime replay, the unreadable reason at the dispatcher.
+  const { zonedWallTimeToInstant } = await import("../lib/compliance/trid-disclosure-clock")
+  world(); db.contacts = []; sent.length = 0; skew += 120_000
+  await scheduleShowingAdapter.execute(ctx({ enrollmentId: "e4" }))
+  const at = new Date(db.showings[0]?.scheduled_at)
+  const local = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", weekday: "short", hour: "numeric", hourCycle: "h23" }).format(at)
+  ok("T6 the request is a weekday 10-to-4 window in the listing's zone, not now-plus-N", /^(Mon|Tue|Wed|Thu|Fri)\D+10$/.test(local) && JSON.stringify(sent[0]?.content).includes("between 10:00 AM and 4:00 PM C") && !!zonedWallTimeToInstant, { local })
+
+  const inner = globalThis.fetch
+  let stDown = true, mailDown = true, stCalls = 0
+  globalThis.fetch = (async (input: any, init?: any) => {
+    const u = String(typeof input === "string" ? input : input.url ?? input)
+    if (u.includes("showingtime.com")) { stCalls++; if (stDown) return json({ error: "down" }, 400) ; return json({ id: "st-1" }) }
+    if (u.includes("/v3/mail/send") && mailDown) return json({ errors: [{ message: "down" }] }, 400)
+    return inner(input, init)
+  }) as typeof fetch
+  world(); db.contacts = []; sent.length = 0; skew += 120_000
+  db.brokerage_integrations = [{ brokerage_id: A, provider_type: "showingtime", status: "connected", metadata: { api_key: "st-fake" } }]
+  const failed: any = await scheduleShowingAdapter.execute(ctx({ enrollmentId: "e5" }))
+  mailDown = false
+  const retried: any = await scheduleShowingAdapter.execute(ctx({ enrollmentId: "e5" }))
+  ok("T5 ShowingTime and email both failed → the re-run emails, never 'already booked'", failed.status === "error" && retried.status === "sent" && !retried.output?.already_booked && sent.length === 1 && stCalls === 1, { failed, retried, sent: sent.length, stCalls })
+  world(); db.contacts = []; db.listings[0].listing_agent_email = null
+  db.brokerage_integrations = [{ brokerage_id: A, provider_type: "showingtime", status: "connected", metadata: { api_key: "st-fake" } }]
+  await scheduleShowingAdapter.execute(ctx({ enrollmentId: "e6" }))
+  const nobody: any = await scheduleShowingAdapter.execute(ctx({ enrollmentId: "e6" }))
+  ok("T5 ...and with nobody to email the re-run raises", nobody.status === "error" && /nobody has been asked/.test(nobody.error ?? ""), nobody)
+  stDown = false
+  world(); db.contacts = []; db.brokerage_integrations = [{ brokerage_id: A, provider_type: "showingtime", status: "connected", metadata: { api_key: "st-fake" } }]
+  await scheduleShowingAdapter.execute(ctx({ enrollmentId: "e7" }))
+  stCalls = 0
+  const done: any = await scheduleShowingAdapter.execute(ctx({ enrollmentId: "e7" }))
+  ok("T5 control: a showing ShowingTime did take is not asked for again", done.status === "sent" && done.output?.already_booked === true && stCalls === 0, { done, stCalls })
+  globalThis.fetch = inner
+
+  ok("T7 the showing dispatcher reports the unreadable reason", !/resolveOutboundSender\([^\n]*\.catch\(\(\) => null\)/.test(src("lib/showings/dispatchers.ts")) && /\{ reason \}/.test(src("lib/showings/dispatchers.ts")))
   ok("R3 the sequence runner does not apply the contact's gate to a showing step", /const toContact = step\.channel !== "schedule_showing"\s*if \(contactId && toContact\)/.test(src("lib/campaign-sequences/step-executor.ts")))
   ok("R8 the portal and public request doors tell the lead desk when nobody holds it", (src("app/actions/showings.ts").match(/notifyLeadDesk\(createServiceClient\(\)/g)?.length ?? 0) === 2 && /!listing\.agent_id\) \{[\s\S]{0,200}notifyLeadDesk\(/.test(src("app/actions/listing-landing.ts")))
 }
 
+// ── Round 2 money: one rail, one event once ─────────────────────────────────
+async function money() {
+  console.log("\n═══ M. Screen = cap = report = invoice ═══")
+  const now = new Date()
+  const at = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 1)).toISOString()
+  const ev = (id: string, tokens: number, request_id?: string) => ({ id, brokerage_id: A, tokens_used: tokens, cost_cents: 1, created_at: at, context_json: request_id ? { request_id } : {} })
+  Object.assign(db, {
+    brokerages: [{ id: A, name: "Harbour Realty", plan_tier: "brokerage", status: "active", created_at: at, deleted_at: null }],
+    plan_limits: [{ plan_tier: "brokerage", metric: "ai_tokens_monthly", limit_value: 1000, soft_limit_threshold: 0.8, overage_allowed: true, overage_rate_cents_per_1k: 10 }],
+    ai_tool_usage: [ev("1", 700, "ai-a"), ev("2", 500, "ai-b"), ev("3", 500, "ai-b"), ev("4", 40), ev("5", 40)],
+    usage_counters: [{ brokerage_id: A, metric: "ai_tokens_monthly", value: 9, period_start: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString() }],
+    ai_quota_overrides: [], contacts: [], listings: [], transactions: [], users: [],
+  })
+  const { getAIOverageStatus } = await import("../lib/billing/ai-overage")
+  const { checkUsageCap } = await import("../lib/usage/check-cap")
+  const { loadUsageReportRows } = await import("../app/dashboard/superadmin/usage-reports/usage-report-data")
+  const svc = (await import("../lib/supabase/service")).createServiceClient()
+  const invoice: any = await getAIOverageStatus(A, now, "ai_tokens_monthly", svc)
+  const cap = await checkUsageCap({ brokerageId: A, metric: "ai_tokens_monthly" })
+  const report: any = await loadUsageReportRows(svc)
+  const screen = report.rows?.[0]?.usage.ai_tokens_monthly
+  ok("M1 cap = report = invoice for one tenant and period (the counter says 9)", invoice.usedTokens === 1280 && cap.used === 1280 && screen === 1280, { invoice: invoice.usedTokens, cap: cap.used, report: screen })
+  ok("M2 a duplicate event (same request_id) is billed once; rows with no request_id each count (control)", invoice.usedTokens === 700 + 500 + 40 + 40, invoice.usedTokens)
+  const { readFileSync } = await import("node:fs")
+  const read = (p: string) => readFileSync(p, "utf8")
+  ok("M1 the tenant usage screen, the quota card and the entitlements panel take the same number", /usedByMetric\.set\("ai_tokens_monthly", ai\.used\)/.test(read("app/actions/usage-overview.ts")) && /ledgerQuota\(data, ai\.used\)/.test(read("lib/ai/fair-use.ts")) && /tokens_used: ai\.used/.test(read("app/actions/superadmin/tenant-entitlements.ts")))
+}
+
 async function main() {
-  for (const step of [item1, item2, item4, item5, item6, item8, recovered]) {
+  for (const step of [item1, item2, item4, item5, item6, item8, recovered, money]) {
     try { await step() } catch (e) { fail++; console.log(`  ✗ ${step.name} threw — ${e instanceof Error ? e.message : e}`) }
   }
   console.log(`\nWAVE160 F7 — ${pass} passed, ${fail} failed`)
