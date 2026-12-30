@@ -437,7 +437,7 @@ export const COMPOSITION_DURATION_RULES: Record<string, CompositionDurationSpec>
   // body-visual plan's intro/body/outro split and memoryVideoChapterLayout
   // agree by construction (30 fps is the registered geometry).
   MemoryVideoReel:           { purpose: "memory", host: "voiceover", introFrames: MEMORY_VIDEO_COVER_SECONDS * 30, outroFrames: MEMORY_VIDEO_OUTRO_SECONDS * 30, bodyMode: "narration", multiClip: true, durationFromProps: (props, fps) => memoryVideoDurationFrames(props as unknown as MemoryVideoTimelineProps, fps) },
-  JustListedReel:            { purpose: "listing_promo", host: "voiceover", introFrames: 60, outroFrames: 90, bodyMode: "narration", narrationFrom: "cover", bodyTail: { frames: 120, treatment: "stat_card", what: "FactCards — price / beds / baths / sqft" } },
+  JustListedReel:            { purpose: "listing_promo", host: "voiceover", introFrames: 60, outroFrames: 60, bodyMode: "narration", narrationFrom: "cover", bodyTail: { frames: 120, treatment: "stat_card", what: "FactCards — price / beds / baths / sqft" } },
   JustListedReelSquare:      { purpose: "listing_promo", host: "voiceover", introFrames: 60, outroFrames: 60, bodyMode: "narration", narrationFrom: "cover" },
   JustListedReelHorizontal:  { purpose: "listing_promo", host: "voiceover", introFrames: 90, outroFrames: 90, bodyMode: "narration", narrationFrom: "cover", bodyTail: { frames: 120, treatment: "brand_card", what: "SPLIT FACTS — the agent identity card" } },
   JustSoldReelSquare:        { purpose: "listing_promo", host: "voiceover", introFrames: 60, outroFrames: 60, bodyMode: "narration", narrationFrom: "cover" },
@@ -446,7 +446,7 @@ export const COMPOSITION_DURATION_RULES: Record<string, CompositionDurationSpec>
   PhotoWalkthroughReel:      { purpose: "photo_walkthrough", host: "voiceover", introFrames: 60, outroFrames: 90, bodyMode: "narration", narrationFrom: "cover" },
   NeighborhoodSpotlightReel: { purpose: "neighborhood_spotlight", host: "voiceover", introFrames: 90, outroFrames: 60, bodyMode: "narration", narrationFrom: "cover" },
   TestimonialReel:           { purpose: "testimonial", host: "voiceover", introFrames: 60, outroFrames: 60, bodyMode: "narration" },
-  NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 90, bodyMode: "narration", narrationFrom: "cover" },
+  NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 60, bodyMode: "narration", narrationFrom: "cover" },
   PartnersMeetingReel:       { purpose: "partners_meeting", host: "voiceover", introFrames: 75, outroFrames: 45, bodyMode: "narration", narrationFrom: "cover" },
   ProductPromoReel:          { purpose: "product_demo", host: "voiceover", introFrames: 0, outroFrames: 120, bodyMode: "narration", note: "the hook shot is narrated, so it is part of the body; only the CTA tile is chrome" },
   // Wave 159 (159V): the full presentation — its length is its own planned timeline (cards + chapters + call to action).
