@@ -189,10 +189,13 @@ export async function deliverCompletedReels(
 
 /** PURE — the render's photos and their SAVED focus points. A focus lives on the listings.photos element itself
  *  (`{ url, focus: { x, y } }`, 0..1); a photo without one is centred and counted in the note. */
-export function listingPhotoFrames(listingPhotos: unknown, mediaUrls: string[]): { imageUrls: string[]; photoFocus: Record<string, { x: number; y: number }>; note: string | null } {
+export function listingPhotoFrames(listingPhotos: unknown, mediaUrls: string[], opts: { demo?: boolean; mediaSources?: Array<string | null> } = {}): { imageUrls: string[]; photoFocus: Record<string, { x: number; y: number }>; note: string | null } {
   const entries = (Array.isArray(listingPhotos) ? listingPhotos : []).map((p) => (typeof p === "string" ? { url: p, focus: null } : (p as { url?: unknown; focus?: any })))
   const imageUrls = (mediaUrls.length ? mediaUrls : entries.map((e) => String(e?.url ?? "")).filter(Boolean)).slice(0, 12)
   const photoFocus: Record<string, { x: number; y: number }> = {}
+  // A real listing never shows an AI image (MLS misrepresentation): only a demo render may, and it is labelled.
+  const sources = [...(opts.mediaSources ?? []), ...entries.map((e) => (e as { source?: unknown })?.source)]
+  if (!opts.demo && sources.some((v) => /^ai(_|$)/i.test(String(v ?? "")))) throw new Error("this listing's photos include AI-generated images, which a real listing may never show: no video is rendered")
   const unit = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 1
   for (const e of entries) if (e?.focus && unit(e.focus.x) && unit(e.focus.y) && imageUrls.includes(String(e.url))) photoFocus[String(e.url)] = { x: e.focus.x, y: e.focus.y }
   const missing = imageUrls.filter((u) => !photoFocus[u]).length
