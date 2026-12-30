@@ -25,6 +25,8 @@
  */
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
+import { AGENT_ACTION_APPROVER_USER_TYPES } from "@/lib/auth/resolve-user-role"
+import { isMachineActorSeat } from "@/lib/platform/platform-staff-roster"
 import { TV_AD_CAMPAIGN_PLATFORMS } from "@/lib/integrations/ad-campaign-vocabulary"
 
 /** The TV connections OTHER than Vibe (wave 146, ruling 8) — Vibe keeps its own branch (its launch path predates the
@@ -364,7 +366,7 @@ export async function executeAdManagerAction(actionId: string, approverUserId: s
 
   let outcome: AdActionResult
   try {
-    outcome = await runAdHandler(row.action_type, row.brokerage_id, row.action_input, svc)
+    outcome = await runAdHandler(row.action_type, row.brokerage_id, row.action_input, svc, approverUserId)
   } catch (e) {
     outcome = { status: "failed", result: { error: (e as Error).message } }
   }
@@ -373,8 +375,29 @@ export async function executeAdManagerAction(actionId: string, approverUserId: s
   return outcome
 }
 
+/** WHY this seat may not release ad spend, or null. One bar for the card and the queue; an AI seat never releases. */
+async function adReleaseRefusal(svc: ReturnType<typeof createServiceClient>, brokerageId: string, userId: string): Promise<string | null> {
+  const { data, error } = await svc.from("users").select("user_type, platform_role").eq("id", userId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return `your seat could not be read (${error.message})`
+  const u = data as { user_type?: string | null; platform_role?: string | null } | null
+  if (!u) return "you are not a member of this brokerage"
+  const { data: brk, error: brkErr } = await svc.from("brokerages").select("ai_isa_system_user_id").eq("id", brokerageId).maybeSingle()
+  if (brkErr) return `the brokerage could not be read (${brkErr.message})`
+  if (isMachineActorSeat(u.user_type, u.platform_role) || (brk as { ai_isa_system_user_id?: string | null } | null)?.ai_isa_system_user_id === userId) return "an AI seat cannot release ad spend"
+  return AGENT_ACTION_APPROVER_USER_TYPES.has(String(u.user_type)) ? null : "only your broker can release this spend"
+}
+
+/** THE ONE LAUNCH DOOR for a person's own click: the same gates the approved manager action runs. The dashboard button used to
+ *  flip the row to 'launching' with nothing assembled, so it was never published. */
+export async function launchCampaignAsApprover(
+  brokerageId: string, campaignId: string, approverUserId: string, client?: ReturnType<typeof createServiceClient>,
+): Promise<AdActionResult> {
+  return runAdHandler("launch_ad_campaign", brokerageId, { campaign_id: campaignId }, client ?? createServiceClient(), approverUserId)
+}
+
 async function runAdHandler(
   action: string, brokerageId: string, input: Record<string, unknown>, svc: ReturnType<typeof createServiceClient>,
+  approverUserId: string | null = null,
 ): Promise<AdActionResult> {
   let campaignId = String(input.campaign_id ?? "")
   // A `video_ready` proposal (lib/kernel/manager-signals.ts ads_manager:video_ready)
@@ -416,6 +439,9 @@ async function runAdHandler(
 
   switch (action) {
     case "launch_ad_campaign": {
+      if (!approverUserId) return { status: "skipped", result: { reason: "launching an ad needs a person's approval" } }
+      const unfit = await adReleaseRefusal(svc, brokerageId, approverUserId)
+      if (unfit) return { status: "skipped", result: { reason: unfit } }
       // ── Streaming TV (Vibe.co) ──────────────────────────────────────────
       // The creative is the rendered video on the staged row, not an
       // ad_creative_variations row; the connection is the Connection OS's
@@ -500,19 +526,15 @@ async function runAdHandler(
       const assembled = assembleAd(asm.input)
       // A refused flip used to report "succeeded" while the campaign never reached
       // the publisher's 'launching' queue.
-      const { error: launchErr } = await svc.from("ad_campaigns").update({ status: "launching", targeting_config: { ...(campaign.targeting_config ?? {}), assembled_ad: assembled.meta ?? assembled.google } }).eq("id", campaignId)
+      const { error: launchErr } = await svc.from("ad_campaigns").update({ status: "launching", targeting_config: { ...(campaign.targeting_config ?? {}), assembled_ad: assembled.meta ?? assembled.google, launch_approved_by: approverUserId, launched_at: new Date().toISOString() } }).eq("id", campaignId)
       if (launchErr) return { status: "failed", result: { error: `ad campaign launch refused: ${launchErr.message}` } }
       await sentinelWrite(svc, import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({ brokerageId: brokerageId, entityType: "ad_campaign", entityId: campaignId, event: "ad_campaign_launched", actorUserId: null, metadata: { via: "ads_manager" },
  auditOnly: true}).then(k.asWriteResult)), { table: "lifecycle_events", flow: "ad_campaign_launched_echo", brokerageId, reason: "lifecycle echo after the launch flip landed" })
       return { status: "succeeded", result: { campaign_id: campaignId, status: "launching", validated: true } }
     }
-    case "pause_ad_campaign": {
-      if (!["live", "launching"].includes(campaign.status)) return { status: "skipped", result: { reason: `campaign is ${campaign.status}, nothing to pause` } }
-      // A refused pause reported "succeeded" while the campaign kept SPENDING.
-      const { error: pauseErr } = await svc.from("ad_campaigns").update({ status: "paused" }).eq("id", campaignId)
-      if (pauseErr) return { status: "failed", result: { error: `ad campaign pause refused: ${pauseErr.message}` } }
-      return { status: "succeeded", result: { campaign_id: campaignId, status: "paused" } }
-    }
+    case "pause_ad_campaign":
+      // A refused pause reported "succeeded" while the campaign kept SPENDING; wave 160 F5: the pause is the platform's.
+      return pauseAdCampaignAtProvider(brokerageId, campaignId, svc)
     case "shift_ad_budget":
     case "scale_ad_creative": {
       const requested = Number(input.new_daily_budget ?? 0)
@@ -529,6 +551,56 @@ async function runAdHandler(
   }
 }
 
+
+/**
+ * THE ONE PAUSE (wave 160 F5 round 3): the Command Center's pause_ad_campaign and the card's Pause / Cancel scheduled start.
+ * The row says 'paused' ONLY after the ad platform's own readback says the campaign is paused. When it cannot be paused there, the
+ * row keeps its status and carries the reason (targeting_config.pause_failed) with Try again on the card. A campaign with nothing
+ * on the platform yet is stopped here. Tenant-pinned; the caller has already resolved who may ask.
+ */
+export async function pauseAdCampaignAtProvider(
+  brokerageId: string, campaignId: string, client?: ReturnType<typeof createServiceClient>,
+): Promise<AdActionResult> {
+  const svc = client ?? createServiceClient()
+  const read = async () => {
+    const { data, error } = await svc.from("ad_campaigns").select("id, platform, status, start_date, targeting_config").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+    return { row: data as { id: string; platform: string; status: string; targeting_config: Record<string, any> | null } | null, error }
+  }
+  const { row, error } = await read()
+  if (error) return { status: "failed", result: { error: `ad campaign pause refused: the campaign could not be read (${error.message})` } }
+  if (!row) return { status: "failed", result: { error: "campaign not found" } }
+  const tc = row.targeting_config ?? {}
+  const external = typeof tc.external_campaign_id === "string" && tc.external_campaign_id ? tc.external_campaign_id : null
+  const pausable = row.status === "live" || row.status === "launching" || (row.status === "paused" && !!external && !tc.provider_pause_confirmed_at)
+  if (!pausable) return { status: "skipped", result: { reason: `campaign is ${row.status}, nothing to pause` } }
+
+  const stopped = { pause_failed: null, provider_activation: null, provider_activation_note: null, activation_step: "cancelled" }
+  if (!external) {
+    if (row.status !== "launching") return { status: "failed", result: { error: "this campaign has no platform id here, so it cannot be paused from here — pause it in the ad platform's ads manager" } }
+    const { data, error: e } = await svc.from("ad_campaigns").update({ status: "paused", targeting_config: { ...tc, ...stopped } })
+      .eq("id", campaignId).eq("brokerage_id", brokerageId).eq("status", "launching").select("id")
+    return e || !data?.length ? { status: "failed", result: { error: `ad campaign pause refused: ${e?.message ?? "the campaign changed; try again"}` } }
+      : { status: "succeeded", result: { campaign_id: campaignId, status: "paused", note: "nothing had been created on the ad platform yet" } }
+  }
+
+  const { getConnector, loadConnectorCredential } = await import("./connectors/registry")
+  const { adCredentialPlatform } = await import("./connection-status")
+  const connector = getConnector(row.platform)
+  const cred = connector?.pauseCampaign ? await loadConnectorCredential(brokerageId, adCredentialPlatform(row.platform), svc) : null
+  const paused = !connector?.pauseCampaign ? { ok: false as const, reason: "pausing from here is not connected for this platform — pause it in the platform's ads manager" }
+    : !cred ? { ok: false as const, reason: "the ad account is not connected — pause it in the platform's ads manager, or reconnect and try again" }
+    : await connector.pauseCampaign({ campaignExternalId: external, cred }).catch((e) => ({ ok: false as const, reason: (e as Error).message }))
+
+  const latest = (await read()).row ?? row
+  const patch = paused.ok
+    ? { status: "paused", targeting_config: { ...(latest.targeting_config ?? {}), ...stopped, provider_pause_confirmed_at: new Date().toISOString() } }
+    : { targeting_config: { ...(latest.targeting_config ?? {}), pause_failed: paused.reason } }
+  const { data: saved, error: saveErr } = await svc.from("ad_campaigns").update(patch).eq("id", campaignId).eq("brokerage_id", brokerageId).select("id")
+  if (saveErr || !saved?.length) return { status: "failed", result: { error: `${paused.ok ? "the platform paused it but that was not recorded" : paused.reason}: ${saveErr?.message ?? "no row matched"}` } }
+  return paused.ok
+    ? { status: "succeeded", result: { campaign_id: campaignId, status: "paused", confirmed_by_platform: true } }
+    : { status: "failed", result: { campaign_id: campaignId, error: `not paused — it may still be running: ${paused.reason}` } }
+}
 
 // ── Wave 108F — the envelope-bound autonomous REALLOCATION ──────────────────
 
