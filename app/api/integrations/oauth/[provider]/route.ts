@@ -114,7 +114,8 @@ const OAUTH_CONFIGS: Record<OAuthProvider, OAuthConfig> = {
     clientSecretEnv: "FACEBOOK_APP_SECRET",
     authUrl: "https://www.facebook.com/v19.0/dialog/oauth",
     tokenUrl: "https://graph.facebook.com/v19.0/oauth/access_token",
-    scopes: ["business_management", "ads_management", "ads_read"],
+    // The last four receive lead-form submissions (Meta App Review is the owner's step).
+    scopes: ["business_management", "ads_management", "ads_read", "pages_show_list", "pages_read_engagement", "leads_retrieval", "pages_manage_metadata"],
   },
   // Google ADS — Customer Match + reporting. Needs GOOGLE_ADS_DEVELOPER_TOKEN (env,
   // injected into config below). Stored under platform='google_ads' (wave 145, lane 145D; m862).
@@ -302,6 +303,14 @@ export async function GET(
       const tokens = tokenResponse.data as any
 
       // Calculate token expiry
+      // META: THE LONG-LIVED TOKEN FIRST (the short one dies within hours) — what is stored, dated, and what lists the Pages.
+      let longProblem: string | null = null
+      if (oauthProvider === "meta_ads") {
+        const { exchangeMetaLongLivedToken } = await import("@/lib/platform/platform-social")
+        const long = await exchangeMetaLongLivedToken(tokens.access_token)
+        if (long.ok) { tokens.access_token = long.token; tokens.expires_in = long.expiresInSeconds ?? undefined }
+        else longProblem = "the sign-in could not be extended and will expire within hours"
+      }
       const expiresAt = tokens.expires_in
         ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
         : null
@@ -336,6 +345,10 @@ export async function GET(
       let adAccountId: string | null = null
       let adConfigExtra: Record<string, unknown> = {}
       if (oauthProvider === "meta_ads") {
+        const { connectMetaLeadPages } = await import("@/lib/ads/ad-lead-intake")
+        const pages = await connectMetaLeadPages(tokens.access_token)
+        const problem = [longProblem, pages.problem].filter(Boolean).join("; ")
+        adConfigExtra = { ...pages.config, ...(problem ? { metaLeadProblem: problem } : {}) }
         try {
           // Wave 71A: routes through the official `facebook-nodejs-business-sdk`
           // adapter instead of the connector gateway.

@@ -21,8 +21,9 @@
  *                          person through meterVendorSpend's `attribution`
  *                          (lane 87F); the one reader is
  *                          lib/lead-intelligence/person-spend.ts.
- *   3. campaignCostShare — ad_campaigns.lifetime_budget for this lead's
- *                          campaign_attribution_id, split evenly across every
+ *   3. campaignCostShare — the BROKERAGE-paid ad_campaigns.lifetime_budget under this
+ *                          lead's campaign_attribution_id (ad_campaigns.marketing_campaign_id;
+ *                          only the named ad when the click named one), split evenly across every
  *                          OTHER lead in the same brokerage sharing that same
  *                          campaign id. Best-effort and approximate by
  *                          construction (an even split, not a click-weighted
@@ -50,6 +51,8 @@ export interface AcquisitionCostInput {
   brokerageId: string | null
   costPerRecord: number | null | undefined
   campaignAttributionId: string | null | undefined
+  /** ad_campaigns.id the person's click named (lead.source_page_url) — the share is that row's budget only. */
+  adCampaignId?: string | null
 }
 
 export interface AcquisitionCostResult {
@@ -94,17 +97,21 @@ export async function resolveLeadAcquisitionCost(
   // ── 2. Campaign cost share — ad_campaigns.lifetime_budget ÷ leads sharing it ─
   if (input.campaignAttributionId && input.brokerageId) {
     try {
-      const { data: campaign, error: campaignError } = await supabase
+      // campaign_attribution_id is a marketing_campaigns id; the money is on the ad campaigns launched under it.
+      const { data: ads, error: campaignError } = await supabase
         .from("ad_campaigns")
-        .select("lifetime_budget, daily_budget")
-        .eq("id", input.campaignAttributionId)
+        .select("id, lifetime_budget, targeting_config")
+        .eq("marketing_campaign_id", input.campaignAttributionId)
         .eq("brokerage_id", input.brokerageId)
-        .maybeSingle()
       if (campaignError) {
         warnings.push(`campaign cost share not read (ad_campaigns): ${campaignError.message}`)
-      } else if (campaign) {
-        const budget = (campaign as { lifetime_budget: number | null }).lifetime_budget
-        if (typeof budget === "number" && budget > 0) {
+      } else {
+        // WHO PAID: an agent's or a team's ad budget is never the brokerage's lead cost. A lifetime budget only — a daily-only
+        // campaign has no derivable share and stays unresolved.
+        const budget = ((ads ?? []) as Array<{ id: string; lifetime_budget: number | null; targeting_config: { payer?: { owner_type?: string } } | null }>)
+          .filter((a) => (!input.adCampaignId || a.id === input.adCampaignId) && (a.targeting_config?.payer?.owner_type ?? "brokerage") === "brokerage")
+          .reduce((sum, a) => sum + (typeof a.lifetime_budget === "number" && a.lifetime_budget > 0 ? a.lifetime_budget : 0), 0)
+        if (budget > 0) {
           const { count, error: countError } = await supabase
             .from("leads")
             .select("id", { count: "exact", head: true })
@@ -117,9 +124,6 @@ export async function resolveLeadAcquisitionCost(
             campaignCostShare = Math.round((budget / denominator) * 100) / 100
           }
         }
-        // No lifetime_budget (daily-budget-only campaign): an even per-day
-        // share is not derivable without a flight-length figure this table
-        // does not carry — left null (unresolved) rather than guessed.
       }
     } catch (e: any) {
       warnings.push(`campaign cost share read threw: ${e?.message ?? "unknown error"}`)
