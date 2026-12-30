@@ -286,11 +286,20 @@ export async function withTenantRoleGrants<A extends { userId: string; grantedRo
   return { actor: { ...actor, grantedRoles: roles }, note: null }
 }
 
+/** PURE: the owner the tenant-creation record names (brokerages.billing_metadata.provisioning.owner_user_id), or null. */
+export function ownerOfRecordFrom(billingMetadata: unknown): string | null {
+  if (!billingMetadata || typeof billingMetadata !== "object") return null
+  const prov = (billingMetadata as { provisioning?: unknown }).provisioning
+  if (!prov || typeof prov !== "object") return null
+  const id = (prov as { owner_user_id?: unknown }).owner_user_id
+  return typeof id === "string" && id.trim() ? id.trim() : null
+}
+
 /**
  * THE ONE RANK RULE FOR CHANGING ANOTHER MEMBER — written by fix lane FP1 inside revokeMemberAccess (wave 159 round QZ, independent
  * review A, P2-7) and moved here, unchanged, by fix lane FP3 (FP1 note 5) so updateUser asks the SAME question: updateUser could
  * set the broker_owner's `status` to suspended, or change their role, from a peer admin seat — the very act revokeMemberAccess
- * refuses. Nobody changes the tenant's owner (the owner of record, lib/kernel/resolve-user-office.ts ownerOfRecordFrom, or a
+ * refuses. Nobody changes the tenant's owner (the owner of record, ownerOfRecordFrom above, or a
  * team-scale tenant's principal, resolveTenantPrincipalTeamLead), nor a seat ranked AT OR ABOVE their own by the one authority
  * ordering (lib/auth/role-grants.ts authorityRankOf — the user type and every grant pinned to this tenant; the owner of record and
  * a tenant principal rank as the broker_owner). Every fact is read; a read that fails refuses (fail closed). Returns null when the
@@ -301,8 +310,8 @@ export async function memberRankRefusal(
   at: { brokerageId: string; callerUserId: string; callerRole: string; callerIsPrincipal: boolean; targetUserId: string; targetUserType: string | null | undefined },
   words: { owner: string; atOrAbove: string; unreadable: string },
 ): Promise<string | null> {
-  const [{ authorityRankOf, readRoleGrants }, { ownerOfRecordFrom }, { resolveTenantPrincipalTeamLead }] = await Promise.all([
-    import("@/lib/auth/role-grants"), import("@/lib/kernel/resolve-user-office"), import("@/lib/auth/resolve-user-role"),
+  const [{ authorityRankOf, readRoleGrants }, { resolveTenantPrincipalTeamLead }] = await Promise.all([
+    import("@/lib/auth/role-grants"), import("@/lib/auth/resolve-user-role"),
   ])
   const [{ data: brk, error: brkErr }, callerGrants, targetGrants, targetPrincipal] = await Promise.all([
     service.from("brokerages").select("billing_metadata").eq("id", at.brokerageId).maybeSingle(),
