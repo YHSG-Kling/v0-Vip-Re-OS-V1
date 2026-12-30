@@ -1,0 +1,24 @@
+
+> vip-smart-real-estate-os@0.0.0 test:os-coverage-ledger
+> tsx scripts/os-coverage-ledger.ts
+
+
+═══ A — the vocabularies are loaded from their owners, and each still sees its defect (positive controls) ═══
+  ✓ PLANE_RES (7 planes) evaluated out of scripts/manager-ownership-matrix-guard.ts
+  ✓ NEXT_RE / RECOVERY_RE / OUTCOME_RE / WRITE_RE / READ_RE still recognise their specimens
+  ✓ DOOR_TOKENS (10) evaluated out of scripts/action-evidence-census.ts
+  ✓ egress doors derived from lib/providers/dispatch.ts exports (redispatchSendIntent, dispatchEmail, dispatchPlatformEmail, dispatchSms, dispatchDirectMail, dispatchVideo, dispatchWebSearch)
+  ✓ POSITIVE CONTROL: the gate vocabulary recognises the payout release gate as a call, and not as a word in a comment (lane 154A3)
+  ✓ POSITIVE CONTROL (lane 155R16 / 155R17 request 5): the gate vocabulary reads the first-touch arbiter as a call, not as a word — and the function still exists
+  ✓ every outbound gate this file names is still called in lib/providers/dispatch.ts
+
+═══ B — the fact extractor reads code, not words (planted fixture; a tombstone and a string are not a call) ═══
+  ✓ the export extractor finds all four planted exports
+  ✓ POSITIVE CONTROL: a write whose ledger door is only in a comment and a string has NO evidence and NO gate
+  ✓ …and the same write inside withActionLedger( has evidence
+  ✓ a read-only export is not consequential (no write, no egress)
+  ✓ POSITIVE CONTROL (newly FOUND): a same-file helper called with explicit type arguments is followed to its receipt
+  ✓ …a plain call to the same helper is still followed
+  ✓ NEGATIVE CONTROL: a comparison (`a < b && b > (a)`) is not read as a call
+
+═══ C — the census (every population read from its registry) ═══
