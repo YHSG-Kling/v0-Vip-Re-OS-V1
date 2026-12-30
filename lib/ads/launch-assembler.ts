@@ -12,7 +12,7 @@ import type { ActionContext } from "@/lib/kernel/action-ledger"
 import type { AdBuildInput, AdObjective, VideoAdPackageSpec } from "./connectors/ad-payload"
 import { verifyOnCameraReleases, onCameraSubjectsOf } from "@/lib/video/video-staging"
 import { getConnector, loadConnectorCredential } from "./connectors/registry"
-import { adCredentialPlatform } from "./connection-status"
+import { adCredentialPlatform, adOwnerOfCampaign } from "./connection-status"
 import { adProviderSaysServing } from "./connectors/types"
 // THE LAST DOOR BEFORE THE PLATFORM. The define doors gate the exclusion slot
 // when it is written; this one gates it again on the way OUT, because the row
@@ -293,14 +293,23 @@ export async function publishLaunchingCampaigns(
   const supabase = client ?? createServiceClient()
   const { data: campaigns } = await supabase
     .from("ad_campaigns")
-    .select("id, platform, targeting_config")
+    .select("id, platform, targeting_config, agent_user_id, team_id")
     .eq("brokerage_id", brokerageId).eq("status", "launching")
-  const list = (campaigns ?? []) as Array<{ id: string; platform: string; targeting_config: Record<string, any> | null }>
+  const list = (campaigns ?? []) as Array<{ id: string; platform: string; targeting_config: Record<string, any> | null; agent_user_id?: string | null; team_id?: string | null }>
 
   // WAVE 155 (lane 155R8, D 152) — THE ONE DECISION RECORD AT THE AD-BUDGET SINK: with something to publish, the pure sink rule
   // decides before any credential or provider call; the batch runs inside ledgerToolCall (claim → publish → settle on ONE row per
   // run; nothing to publish = no row, as before). The sweep's own trust is the tenant's: each row reached 'launching' through the
   // human launch gate. Round trips: claim + settle per non-empty run (refusal: 1 insert).
+  // Created earlier and due to be switched on: its start date arrived, or a person pressed Try again.
+  const { data: waiting, error: waitErr } = await supabase.from("ad_campaigns").select("id, platform, targeting_config, agent_user_id, team_id")
+    .eq("brokerage_id", brokerageId).eq("status", "paused").in("targeting_config->>activation_step", ["due", "scheduled"])
+  if (waitErr) console.error(`[ad-publish] waiting switch-ons could not be read: ${waitErr.message}`)
+  for (const c of (waiting ?? []) as typeof list) {
+    const connector = getConnector(c.platform)
+    const cred = await loadConnectorCredential(brokerageId, adCredentialPlatform(c.platform), supabase, { credentialId: c.targeting_config?.payer?.credential_id, owner: adOwnerOfCampaign(c) })
+    if (connector) await activateLaunched(supabase, brokerageId, c.id, connector, cred)
+  }
   if (list.length === 0) return { published: 0, failed: 0 }
   const { ledgerToolCall, governanceRecord } = await import("@/lib/kernel/action-ledger")
   const trustClass = origin?.trustClass ?? "tenant_policy"
@@ -326,8 +335,10 @@ export async function publishLaunchingCampaigns(
     const platform = adCredentialPlatform(c.platform)
     const connector = getConnector(c.platform)
     if (!connector) { failed++; continue }
-    if (!credCache.has(platform)) credCache.set(platform, await loadConnectorCredential(brokerageId, platform, supabase))
-    const cred = credCache.get(platform)
+    const paysFrom = { credentialId: c.targeting_config?.payer?.credential_id as string | undefined, owner: adOwnerOfCampaign(c) }
+    const account = `${platform}:${paysFrom.credentialId ?? JSON.stringify(paysFrom.owner)}`
+    if (!credCache.has(account)) credCache.set(account, await loadConnectorCredential(brokerageId, platform, supabase, paysFrom))
+    const cred = credCache.get(account)
     if (!cred) { failed++; continue }
 
     const res = await connector.publishCampaign({ structure, cred })
@@ -387,7 +398,7 @@ async function activateLaunched(
   const { data: fresh, error: freshErr } = await supabase.from("ad_campaigns")
     .select("id, platform, status, agent_user_id, team_id, daily_budget, lifetime_budget, start_date, end_date, targeting_config")
     .eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
-  const c = fresh as { id: string; platform: string; status: string; daily_budget?: number | null; lifetime_budget?: number | null; start_date?: string | null; end_date?: string | null; targeting_config: Record<string, any> | null } | null
+  const c = fresh as { id: string; platform: string; status: string; agent_user_id?: string | null; team_id?: string | null; daily_budget?: number | null; lifetime_budget?: number | null; start_date?: string | null; end_date?: string | null; targeting_config: Record<string, any> | null } | null
   if (freshErr || !c) { console.error(`[ad-publish] campaign ${campaignId}: not switched on, the row could not be read: ${freshErr?.message ?? "no row"}`); return false }
   const tc = c.targeting_config ?? {}
   if (c.status !== "paused" || tc.provider_activation !== "awaiting") return false
@@ -437,10 +448,14 @@ async function activateLaunched(
 
 const startsLater = (start: string | null | undefined) => !!start && start.slice(0, 10) > new Date().toISOString().slice(0, 10)
 
-/** Why the recorded approver may no longer switch this on, or null. Fail closed. */
+/** Why the recorded approver may no longer switch this on, or null. The same level rule as the launch, asked again now. */
 async function approverRefusal(
-  supabase: ReturnType<typeof createServiceClient>, brokerageId: string, _c: unknown, tc: Record<string, any>,
+  supabase: ReturnType<typeof createServiceClient>, brokerageId: string,
+  c: { platform: string; agent_user_id?: string | null; team_id?: string | null; targeting_config: Record<string, any> | null }, tc: Record<string, any>,
 ): Promise<string | null> {
-  const { data, error } = await supabase.from("users").select("id").eq("id", String(tc.launch_approved_by)).eq("brokerage_id", brokerageId).maybeSingle()
-  return error ? "who approved it could not be read" : data ? null : "the person who approved it is no longer in this brokerage"
+  const { adSpendAuthority } = await import("./ad-manager")
+  const now = await adSpendAuthority(supabase, brokerageId, String(tc.launch_approved_by), c)
+  if (!now.mayRelease) return now.reason ?? `only ${now.waitsFor} can release this spend`
+  if (tc.payer && now.payer && (tc.payer.owner_type !== now.payer.owner_type || tc.payer.owner_id !== now.payer.owner_id)) return "who pays changed after it was approved"
+  return null
 }
