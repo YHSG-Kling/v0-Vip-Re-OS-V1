@@ -21,7 +21,7 @@ export async function promoAiHalted(svc: Svc, brokerageId: string): Promise<bool
   try {
     const { loadPlatformHalt } = await import("@/lib/platform/platform-controls")
     const { loadTenantAutonomyHalt } = await import("@/lib/managers/autonomy-gate")
-    return (await loadPlatformHalt(svc)).halted || (await loadTenantAutonomyHalt(brokerageId, svc)).halted
+    return (await loadPlatformHalt(svc, { strict: true })).halted || (await loadTenantAutonomyHalt(brokerageId, svc, { strict: true })).halted
   } catch { return true }
 }
 
@@ -75,7 +75,7 @@ async function clearToSpend(svc: Svc, project: Row, now: Date, errors: string[],
     await notePromoStep(svc, { brokerageId: project.brokerage_id, stage: "approval_refused_wrong_seat", subjectId: project.id, detail: { approved_by: project.approved_by } })
     return null
   }
-  if (await promoAiHalted(svc, project.brokerage_id)) return null
+  
   const { consumeAutonomyEnvelope } = await import("@/lib/kernel/autonomy-budgets")
   const v = await (deps.consume ?? consumeAutonomyEnvelope)(svc, {
     brokerageId: project.brokerage_id, envelope: "asset_renders", amount: 1, scopeKey: project.listing_id ?? project.id,

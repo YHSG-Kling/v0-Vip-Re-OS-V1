@@ -183,6 +183,20 @@ async function n() {
   }
 }
 
+// ── o. AI off: a switch that cannot be read refuses ──────────────
+async function o() {
+  console.log("\n[o] the AI switch fails closed")
+  const { promoAiHalted } = await import("../lib/video/promo-approval-loop")
+  const refusing = (table: string) => {
+    const db = fakeDb({ platform_settings: [{ ai_enabled: true, emergency_mode: false }], feature_access_overrides: [] }, "u")
+    return { from: (t: string) => { if (t !== table) return db.from(t); const q: any = new Proxy({}, { get: (_o, k) => (k === "then" ? (ok: any) => ok({ data: null, error: { message: "permission denied" } }) : () => q) }); return q } }
+  }
+  check("positive control: a readable switch that is on lets the work run", (await promoAiHalted(fakeDb({ platform_settings: [{ ai_enabled: true }] }, "u") as any, "bk-on")) === false)
+  check("a readable switch that is off halts", (await promoAiHalted(fakeDb({ platform_settings: [{ ai_enabled: false }] }, "u") as any, "bk-off")) === true)
+  check("an unreadable platform switch halts", (await promoAiHalted(refusing("platform_settings") as any, "bk-p")) === true)
+  check("an unreadable tenant switch halts", (await promoAiHalted(refusing("feature_access_overrides") as any, "bk-t")) === true)
+}
+
 // ── m. the video's market figures are the email's ──────────────
 async function m() {
   console.log("\n[m] one stored market record feeds the email and the video")
@@ -218,10 +232,12 @@ async function m() {
   check("source: the composition prints the producer's string, never a counted or typed number", /value=\{b\.value\}/.test(comp) && /\{lead\.value\}/.test(comp) && !/shortValue|medianPrice/.test(comp))
 }
 
-const SECTIONS: Record<string, () => Promise<void>> = { m, n, v, w }
+const SECTIONS: Record<string, () => Promise<void>> = { m, n, o, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
   ["m", "lib/kernel/newsletter/assemble.ts", "label: f.label, value: f.value,", "label: f.label, value: String(f.raw),"],
   ["m", "app/api/internal/remotion/render-newsletter-video/route.ts", "videoMarketFigures(camp.content)", "null"],
+  ["o", "lib/video/promo-approval-loop.ts", "loadPlatformHalt(svc, { strict: true })", "loadPlatformHalt(svc)"],
+  ["o", "lib/video/promo-approval-loop.ts", "loadTenantAutonomyHalt(brokerageId, svc, { strict: true })", "loadTenantAutonomyHalt(brokerageId, svc)"],
   ["n", "lib/video/caption-plan.ts", "while (at > 0 && NUMBER_WORD.test(bare(words[at - 1].text))) at--", ""],
   ["n", "lib/video/duration-model.ts", 'NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 60,', 'NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 90,'],
   ["v", "lib/video/promo-approval-loop.ts", 'if (project.approval_status !== "approved") continue', ""],
