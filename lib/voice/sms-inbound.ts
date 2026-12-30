@@ -41,6 +41,20 @@ async function e164Digits(phone: string | null | undefined): Promise<string | nu
 }
 
 /** The Twilio accounts that send from this number now (`current`), or ever did (the history, asked by containment). */
+/** The tenants a STOP to this number is owed to: whoever HOLDS it now; only when nobody single does, everyone who ever held it. */
+export async function stopTenantsFor(svc: any, phone: string | null | undefined): Promise<string[]> {
+  const holder = await resolveTenantByOwnNumber(svc, phone)
+  return holder ? [holder.brokerageId] : tenantsForNumber(svc, phone)
+}
+
+/** A STOP texted to the PLATFORM's own number goes on the platform list. null = the number is not the platform's. */
+export async function recordPlatformStop(to: string | null | undefined, from: string): Promise<{ added: boolean; reason?: string } | null> {
+  const platform = (process.env.TWILIO_PHONE_NUMBER ?? "").replace(/\D/g, "")
+  if (!platform || platform !== String(to ?? "").replace(/\D/g, "")) return null
+  const { addToSuppressionList } = await import("@/lib/platform/suppression-list")
+  return addToSuppressionList({ phone: from, reason: "explicit_opt_out", notes: "STOP texted to the platform's own number" })
+}
+
 async function connectionsForNumber(svc: any, digits: string, which: "current" | "history"): Promise<any[]> {
   const e164 = `+${digits}`
   return everyRow(() => {

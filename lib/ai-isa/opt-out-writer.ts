@@ -26,7 +26,7 @@ import { sentinelWrite, recordBestEffortLoss } from "@/lib/kernel/write-sentinel
 import { KernelEvent } from "@/lib/kernel/events"
 // From its own module, not the lib/kernel barrel (the barrel would drag every kernel module into each importer's graph).
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
-import type { OptOutChannel } from "@/lib/ai-isa/opt-out-utils"
+import { stopRequestChannels, type OptOutChannel } from "@/lib/ai-isa/opt-out-utils"
 
 /**
  * Inbound provenance — the doors that verified a provider signature before calling.
@@ -48,6 +48,8 @@ interface OptOutWriteParams {
   channel: OptOutChannel
   source: OptOutSource
   rawMessage?: string
+  /** The provider's message id: the same message delivered again writes nothing more. */
+  messageRef?: string | null
 }
 
 export interface OptOutResult {
@@ -173,11 +175,30 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
   let globalDNC = false
   const now = new Date().toISOString()
 
+  // THE ONE STOP RULE (lib/ai-isa/opt-out-utils.ts stopRequestChannels): a texted or spoken stop = texts + calls, plus only
+  // the channels the words name. Email / social doors and signed-in doors keep their own scope.
+  const stop = (source === "inbound_sms" || source === "inbound_call") && (channel === "all" || channel === "sms" || channel === "phone")
+    ? stopRequestChannels(rawMessage) : null
+
   // Determine scope of suppression
-  const isGlobal =
+  const isGlobal = stop ? stop.length === 4 : (
     channel === "all" ||
     (rawMessage != null &&
-      /\b(stop all|do not contact|dnc|remove me from everything|unsubscribe all)\b/i.test(rawMessage))
+      /\b(stop all|do not contact|dnc|remove me from everything|unsubscribe all)\b/i.test(rawMessage)))
+
+  // IDEMPOTENT ON THE MESSAGE: one list row per (message, person, channel); a redelivery that finds them all writes nothing.
+  const tag = params.messageRef ? `[msg:${params.messageRef}/${entityId}]` : null
+  const listName: Record<string, string> = { email: "email", sms: "sms", phone: "phone", direct_mail: "mail" }
+  const recorded = async (listChannel: string): Promise<boolean> => {
+    if (!tag) return false
+    const { data, error } = await supabase.from("contact_suppression_list").select("id").eq("brokerage_id", brokerageId).eq("channel", listChannel)
+      .ilike("suppression_reason", `%${tag.replace(/[\\%_]/g, (c) => `\\${c}`)}%`).limit(1).maybeSingle()
+    return !error && !!data
+  }
+  const scope = isGlobal ? ["email", "sms", "phone", "direct_mail"] : stop ?? [channel]
+  if (tag && (await Promise.all(scope.map((c) => recorded(listName[c] ?? c)))).every(Boolean)) {
+    return { success: true, channelsSuppressed: scope, globalDNC: isGlobal, listSynced: true, enrollmentsEnded: null }
+  }
 
   const updates: Record<string, unknown> = {
     opted_out_at: now,
@@ -201,6 +222,13 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
     }
     channelsSuppressed.push("email", "sms", "phone", "direct_mail")
     globalDNC = true
+  } else if (stop) {
+    const column = { sms: "sms_opt_out", phone: "phone_opt_out", email: "email_opt_out", direct_mail: "direct_mail_opt_out" }
+    for (const c of stop) { updates[column[c]] = true; channelsSuppressed.push(c) }
+    updates.call_stop_flag = true // the second spelling of a phone stop (outbound-predicates CHANNEL_OPT_OUT_COLUMNS)
+    const { data: current, error: currentError } = await supabase.from(table).select("opt_out_channels").eq("id", entityId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (currentError) console.error(`[processOptOut] opt_out_channels read refused — the flags are still written: ${currentError.message}`)
+    if (current) updates.opt_out_channels = [...new Set([...((current as { opt_out_channels?: string[] }).opt_out_channels ?? []), ...stop])]
   } else {
     const channelColumn: Partial<Record<OptOutChannel, string>> = {
       email: "email_opt_out",
@@ -267,12 +295,13 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
       const email = listChannel === "email" ? ((who as { email?: string | null } | null)?.email ?? null) : null
       const phone = listChannel === "sms" || listChannel === "phone" ? ((who as { phone?: string | null } | null)?.phone ?? null) : null
       if (entityType === "lead" && !email && !phone) continue
+      if (await recorded(listChannel)) continue
       const listed = await addSuppression({
         brokerageId,
         contactId: entityType === "contact" ? entityId : null,
         email, phone,
         channel: listChannel,
-        reason: `Opt-out via ${source}${rawMessage ? `: "${rawMessage.slice(0, 120)}"` : ""}`,
+        reason: `Opt-out via ${source}${rawMessage ? `: "${rawMessage.slice(0, 120)}"` : ""}${tag ? ` ${tag}` : ""}`,
         source,
       }, { client: supabase, writeContactFlags: false })
       if (!listed.suppressed) { listSynced = false; console.error(`[processOptOut] suppression-list row for ${ch} NOT written: ${listed.errors.join(" | ") || "unknown"}`) }
@@ -393,4 +422,15 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
   })
 
   return { success: true, channelsSuppressed, globalDNC, listSynced, enrollmentsEnded }
+}
+
+/** A STOP whose write was REFUSED (integrator STOP ruling): the exception a person confirms it from. False = it could not be
+ *  filed either, so nothing may be promised to the sender. */
+export async function fileUnsavedStop(svc: any, at: { brokerageId: string; phone: string; why: string }): Promise<boolean> {
+  const { error } = await svc.from("self_heal_events").insert({
+    brokerage_id: at.brokerageId, domain: "data_flow", subject: `stop_not_saved:${at.brokerageId}:${at.phone}`, action: "none", outcome: "escalated",
+    detail: { flow: "stop_not_saved", reason: "A texted STOP could not be saved. Confirm it with the sender and record the opt-out.", phone: at.phone, error: at.why },
+  })
+  if (error) console.error(`[opt-out] the unsaved STOP could NOT be filed: ${error.message}`)
+  return !error
 }
