@@ -449,9 +449,11 @@ console.log("\n── SOURCE: wiring ──")
   const mockWrites = (t: string) => /Mock: true/.test(t) || /opts\?\.mock\) return \{ sid: tpSid/.test(t)
   check("[control] the mock-write finder sees the Mock=true brand call and the draft-bundle return",
     mockWrites('...(opts?.mock ? { Mock: true } : {}),') && mockWrites('if (opts?.mock) return { sid: tpSid, status: "draft" }'))
+  // WORDING MOVED (wave 160 F6 review item 3): the mock's state save is now checked, so the line it returns on reads differently.
+  // The rule is unchanged: the mock returns before any step writes.
   check("A2P: campaign review polled by the campaign's OWN sid; a MOCK run returns before any step writes",
     a2pLib.includes("Compliance/Usa2p/${state.campaign_sid}") && !mockWrites(a2pLib)
-    && /if \(opts\?\.mock\) \{\s*await saveA2pState\(svc, brokerageId, ref, state\)\s*return \{ ok: true, state, advancedTo: step \}/.test(a2pLib))
+    && /if \(opts\?\.mock\) \{\s*if \(!\(await saveA2pState\(svc, brokerageId, ref, state\)\)\) return lost\(NOT_SAVED, true\)\s*return \{ ok: true, state, advancedTo: step \}/.test(a2pLib))
   check("GATEWAY: form arrays serialize as REPEATED keys (Twilio array params) — comma-joined would be rejected",
     src("lib/agentic-os/connector-gateway.ts").includes("Array.isArray(v)) for (const item of v) p.append(k"))
   check("BARGE-IN wired end-to-end: companion counts interrupt frames → plan request → composePacingRule threaded into every scope's prompt",

@@ -749,7 +749,9 @@ async function findUnexpiredEstimate(
     // Only a real valuation is reused. The sqft_regional_average fallback is the submitter's own square feet times a flat rate
     // (written when the comps lookup fails or is budget-blocked): reusing it would serve one visitor's guess — or a hostile
     // one — to the next person who asks about that home for 30 days.
-    .in("methodology", ["ai_cma", "rentcast", "batchdata"])
+    // Any stored method but the flat rate. (The provider names cannot be listed here until m1604 is applied and the
+    // vocabulary cache regenerated.)
+    .neq("methodology", "sqft_regional_average")
     .gt("expires_at", new Date().toISOString())
   if (houseNumber) query = query.ilike("property_address", `%${houseNumber}%`)
   const { data, error } = await query.order("generated_at", { ascending: false }).limit(200)
