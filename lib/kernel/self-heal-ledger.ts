@@ -184,6 +184,12 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
     reason: "The provider redelivers, but a disconnected account or a bad file needs a person; the item closes itself when a later delivery keeps the files.",
     describes: "a completed e-signature envelope whose signed PDF or certificate was not kept in the deal file",
   },
+  video_render_held: {
+    tier: "escalate",
+    action: null,
+    reason: "An approved video is held only by the plan or by a render limit the brokerage set; a person with that authority releases it, and the item closes itself when it renders.",
+    describes: "an approved video that could not be rendered because the plan excludes it or the brokerage's render limit is reached",
+  },
   reaper_run_failed: {
     tier: "escalate",
     action: null,
