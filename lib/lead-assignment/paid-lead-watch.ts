@@ -21,7 +21,7 @@
 
 import { withActionLedger } from "@/lib/kernel/action-ledger"
 import { assignmentOptOut } from "./rule-matcher"
-import type { AdPayer } from "./paid-source-owner"
+import { raisePaidException, type AdPayer } from "./paid-source-owner"
 
 type Db = { from: (table: string) => any }
 
@@ -31,6 +31,9 @@ const WORKED_ACTIVITY = /^(call(_inbound|_outbound|_initiated|_negative_outcome)
 /** After this a person is no longer watched: the loop's terminal bound. */
 const WATCH_DAYS = 7
 const DAY = 86_400_000
+/** The open people of one tick are read in pages; past MAX_PAGES the tick says it could not check the rest. */
+const PAGE_SIZE = 200
+const MAX_PAGES = 50
 
 export interface PaidWatchResult { scanned: number; rerouted: number; escalated: number; reminded: number; closed: number; unchecked: number }
 
@@ -62,18 +65,28 @@ interface Contact {
 export async function runPaidLeadWatch(svc: Db, brokerageId: string, opts: { now?: Date } = {}): Promise<PaidWatchResult> {
   const now = opts.now ?? new Date()
   const out: PaidWatchResult = { scanned: 0, rerouted: 0, escalated: 0, reminded: 0, closed: 0, unchecked: 0 }
-  // One day past the watch, so an expiring row is seen once more and closed.
-  const res = await svc.from("contacts")
-    .select("id, agent_id, team_id, first_name, created_at, zip_code, contact_type, source, metadata, dnc_status, email_opt_out, sms_opt_out, phone_opt_out, opt_out_channels")
-    .eq("brokerage_id", brokerageId).is("deleted_at", null).not("metadata->>ad_campaign_id", "is", null)
-    .gte("created_at", new Date(now.getTime() - (WATCH_DAYS + 1) * DAY).toISOString())
-    .order("created_at", { ascending: true }).limit(200)
-  if (res.error) {
-    out.unchecked++
-    await couldNotCheck(svc, brokerageId, null, `the paid contacts could not be read (${res.error.message})`, now)
-    return out
+  // Every OPEN person, newest first; closed rows are excluded by the query, so they can never crowd a new one out. All pages are
+  // read before any row is changed (a closing row would shift the offsets). One day past the watch, so an expiring row is closed.
+  const contacts: Contact[] = []
+  let truncated = true
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const res = await svc.from("contacts")
+      .select("id, agent_id, team_id, first_name, created_at, zip_code, contact_type, source, metadata, dnc_status, email_opt_out, sms_opt_out, phone_opt_out, opt_out_channels")
+      .eq("brokerage_id", brokerageId).is("deleted_at", null).not("metadata->>ad_campaign_id", "is", null).is("metadata->paid_watch->>closed", null)
+      .gte("created_at", new Date(now.getTime() - (WATCH_DAYS + 1) * DAY).toISOString())
+      .order("created_at", { ascending: false }).range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1)
+    if (res.error) {
+      out.unchecked++
+      await couldNotCheck(svc, brokerageId, null, `the paid contacts could not be read (${res.error.message})`, now)
+      return out
+    }
+    contacts.push(...((res.data ?? []) as Contact[]))
+    if ((res.data ?? []).length < PAGE_SIZE) { truncated = false; break }
   }
-  const contacts = ((res.data ?? []) as Contact[]).filter((c) => !(c.metadata?.paid_watch as WatchState | undefined)?.closed)
+  if (truncated) {
+    out.unchecked++
+    await couldNotCheck(svc, brokerageId, null, `more than ${MAX_PAGES * PAGE_SIZE} open paid contacts: the oldest were not looked at`, now)
+  }
   if (contacts.length === 0) return out
 
   let zone = "UTC"
@@ -321,6 +334,18 @@ async function platformStaff(svc: Db): Promise<string[]> {
 /** "Could not check" is escalated once a day per contact (or per tenant), never read as "nothing due". */
 async function couldNotCheck(svc: Db, brokerageId: string, contactId: string | null, why: string, now: Date): Promise<void> {
   try {
+    // The durable record first: one ledger row a day and one open exception; the bell below is only the nudge.
+    const subject = contactId ? { type: "contact", id: contactId } : { type: "brokerage", id: brokerageId }
+    const logged = await withActionLedger<{ ok: boolean }>(
+      { brokerageId, action: "lead_routing.paid_watch.unchecked", actor: { type: "system", userId: null }, subject,
+        idempotencyKey: `paid-watch:unchecked:${subject.id}:${now.toISOString().slice(0, 10)}`, reasonCode: "STAFF_ALERT", reasonDetail: `could not check: ${why}`.slice(0, 300),
+        riskClass: "LOW_RISK_WRITE", systemSource: "paid_lead_watch" },
+      async () => ({ ok: true }),
+      { settle: () => ({ status: "executed", outcome: "could_not_check" }), replay: () => ({ ok: true }) },
+      { client: svc as never },
+    )
+    if (!logged.ok) console.error(`[paid-lead-watch] could not check, and the ledger row was refused: ${why}`)
+    await raisePaidException(svc, brokerageId, `${subject.type}:${subject.id}`, "paid_watch_unchecked", `the idle paid-lead watch could not check: ${why}`)
     const { notifyBrokerageAdmins } = await import("@/lib/notifications/brokerage-admins")
     const since = new Date(now.getTime() - DAY).toISOString()
     let q = svc.from("notifications").select("id").eq("brokerage_id", brokerageId).eq("type", "paid_lead_watch_unchecked").gte("created_at", since)
