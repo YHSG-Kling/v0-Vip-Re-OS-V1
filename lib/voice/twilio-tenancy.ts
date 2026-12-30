@@ -354,6 +354,13 @@ async function registrationOf(svc: any, brokerageId: string, d: Extract<Telephon
   }
 }
 
+/** Why a line cannot text yet, in words (the status key alone read "registration is registered"). */
+const HELD_BECAUSE: Record<Exclude<TelephoneRegistrationStatus, "approved">, string> = {
+  registered: "its business texting registration has been filed, but the carriers have not cleared this line yet",
+  pending: "its business texting registration has not been filed or confirmed yet",
+  rejected: "the carriers rejected its business texting registration",
+}
+
 export type TelephoneSenderResult =
   | (Extract<TelephoneSenderDecision, { ok: true }> & { registration: TelephoneRegistrationStatus })
   | { ok: false; reason: Extract<TelephoneSenderDecision, { ok: false }>["reason"] | "read_failed" | "not_registered"; message: string; registration?: TelephoneRegistrationStatus
@@ -429,7 +436,7 @@ export async function resolveTelephoneSender(svc: any, input: { brokerageId: str
   const registration = purpose === "sms" ? await registrationOf(svc, brokerageId, decision, connections) : "approved"
   if (purpose === "sms" && registration !== "approved") {
     return { ok: false, reason: "not_registered", registration,
-      message: `Texting from this line is held: its business texting registration is ${registration}. No text was sent — calls are not affected.` }
+      message: `Texting from this line is held: ${HELD_BECAUSE[registration]}. No text was sent — calls are not affected.` }
   }
   return { ...decision, registration }
 }

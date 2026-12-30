@@ -1077,15 +1077,17 @@ export async function createMagnetFunnel(brief: MagnetFunnelBrief, deps: FunnelD
     const verdict = await gate({ brokerageId, estTokens: FUNNEL_PLAN_EST_TOKENS, actor: brief.actor ?? null }).catch((e: unknown) => ({ allowed: false, reason: `entitlement_threw: ${e instanceof Error ? e.message : String(e)}` }) as { allowed: boolean; reason: string; message?: string })
     if (!verdict.allowed) return { ok: false, stage: "entitlement", error: verdict.message ?? `AI funnel building is not available right now (${verdict.reason}).` }
 
-    // A home value needs the agent's calendar — asked BEFORE any spend: here for a brief that reads as one, and again below
-    // if the planner itself chose a valuation.
+    // A home value needs the agent's calendar — asked BEFORE any spend, the planner call included: here for every brief the
+    // planner could turn into a valuation (one that reads as a home value, or names no other magnet), and again below if the
+    // planner chose a valuation for a brief that named another.
     const { classifyConceptMagnetType: concept } = await import("./ai-draft")
     const calendarRefusal = async (): Promise<string | null> => {
       const { homeValueCalendarGate } = await import("@/lib/home-value/calendar-gate")
       const cal = await homeValueCalendarGate(svc, { brokerageId, agentId: brief.agentId }, deps.calendarReadable)
       return cal.ok ? null : cal.error
     }
-    if (concept(`${brief.benefit} ${brief.outcome} ${brief.magnet?.topic ?? ""}`) === "home_valuation") {
+    const reads = concept(`${brief.audience} ${brief.benefit} ${brief.outcome} ${brief.magnet?.topic ?? ""}`)
+    if (reads === "home_valuation" || reads === "generic_form") {
       const no = await calendarRefusal()
       if (no) return { ok: false, stage: "input", error: no }
     }

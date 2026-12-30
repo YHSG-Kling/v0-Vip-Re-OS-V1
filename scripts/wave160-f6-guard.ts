@@ -18,17 +18,25 @@
  *
  * Run:          NODE_OPTIONS=--max-old-space-size=6144 npx tsx scripts/wave160-f6-guard.ts
  * Red at base:  F6_ROOT=<a 7bdd21065 tree> npx tsx scripts/wave160-f6-guard.ts   (every section has checks that fail there)
+ * Then each key check is mutated (the calendar gate, the gate order, seller truth, the report's address match, the claim on
+ * saves, the check on a post-POST save, the unique booking rule) and its section must go red; the source is restored.
  * Harness: node module hooks and an in-memory PostgREST-shaped fake. No network, database, send or charge. Evidence: SIMULATED.
  * BLIND SPOTS: the fake is not Postgres (no RLS, no triggers; only the two unique rules below are enforced); no provider was called;
  * cards and pages are read as source, not rendered.
  */
 import { registerHooks } from "node:module"
+import { spawnSync } from "node:child_process"
+import { writeFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { readFileSync, existsSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join } from "node:path"
 import { stripComments } from "./strip-comments"
 
 const ROOT = process.env.F6_ROOT || process.cwd()
+/** The booking index's columns AS THE MIGRATION WRITES THEM: the fake enforces the unique rule m1603 will, or none. */
+const M1603 = "supabase/migrations/m1603-one-live-listing-appointment-per-entity-and-start.sql"
+const BOOKING_KEY: string[] = (() => { const p = join(ROOT, M1603); const m = existsSync(p) ? readFileSync(p, "utf8").match(/^\s*on public\.calendar_events \(([^)]+)\)/m) : null; return m ? m[1]!.split(",").map((c) => c.trim()) : [] })()
 let passed = 0, failed = 0
 function check(name: string, ok: boolean, detail?: unknown) {
   if (ok) { passed++; console.log(`  ✓ ${name}`) }
@@ -49,7 +57,7 @@ function fakeDb(seed: Record<string, Row[]> = {}) {
   let n = 0
   const unique = (table: string, row: Row, rows: Row[]) => {
     if (table === "calendar_events" && row.event_type === "listing_appointment" && row.status !== "cancelled")
-      return rows.some((r) => r.event_type === "listing_appointment" && r.status !== "cancelled" && r.entity_id === row.entity_id && r.start_at === row.start_at)
+      return BOOKING_KEY.length > 0 && BOOKING_KEY.every((c) => row[c] != null) && rows.some((r) => r.event_type === "listing_appointment" && r.status !== "cancelled" && BOOKING_KEY.every((c) => r[c] === row[c]))
     if (table === "agent_action_ledger" && row.idempotency_key) return rows.some((r) => r.idempotency_key === row.idempotency_key && r.brokerage_id === row.brokerage_id)
     return false
   }
@@ -115,6 +123,7 @@ const use = (seed: Record<string, Row[]> = {}) => { const db = fakeDb(seed); G._
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 const S = "globalThis.__F6"
 const BY_SPEC: Record<string, string> = {
+  "@/lib/avm/provider-chain": `export async function requestPropertyValuation(r){ (${S}.avm ??= []).push(r); const v = ${S}.valuation ?? null; return { valuation: v, rentcastMiss: v ? null : "no key", overBudget: false, providersTried: [], skipped: v ? [] : [{ provider: "rentcast", reason: "no sandbox key" }], costUsd: 0 } }`,
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}",
   "next/headers": "export async function headers(){ return { get(k){ return k === 'x-forwarded-for' ? 'ip-' + Math.random() : null } } }; export async function cookies(){ return { get(){}, getAll(){ return [] } } }",
@@ -147,7 +156,18 @@ async function sectionA() {
   const none = use(world([]))
   await mod.generateAnnualHomeValueReportsCronTick()
   check("no stored estimate → no email and no value on any touchpoint (was purchase price × 1.04^years)", G.__F6.sent.length === 0 && !(none.t.lifetime_customer_touchpoints ?? []).some((r) => r.engagement_data?.currentEstimatedValue), { sent: G.__F6.sent.length, t: none.t.lifetime_customer_touchpoints })
-  const some = use(world([{ id: "e1", contact_id: "c1", brokerage_id: B, estimated_value_low: 440000, estimated_value_mid: 470000, estimated_value_high: 500000, generated_at: new Date().toISOString() }]))
+  const stored = (o: Row = {}) => ({ id: "e1", contact_id: "c1", brokerage_id: B, property_address: "12 Harbor Lane", methodology: "ai_cma", estimated_value_low: 440000, estimated_value_mid: 470000, estimated_value_high: 500000, generated_at: new Date().toISOString(), ...o })
+  for (const [label, row] of [["a four-year-old flat-rate figure", stored({ methodology: "sqft_regional_average", generated_at: "2022-01-01T00:00:00Z" })], ["a fresh flat-rate figure", stored({ methodology: "sqft_regional_average" })], ["a comparable-sales figure 45 days old", stored({ generated_at: new Date(Date.now() - 45 * 86_400_000).toISOString() })], ["an estimate for another address", stored({ property_address: "99 Other Road" })]] as const) {
+    const db = use(world([row]))
+    await mod.generateAnnualHomeValueReportsCronTick()
+    check(`${label} is never emailed`, G.__F6.sent.length === 0 && !(db.t.lifetime_customer_touchpoints ?? []).some((r) => r.engagement_data?.currentEstimatedValue), G.__F6.sent)
+  }
+  const fresh = use(world([stored({ methodology: "sqft_regional_average" })])); G.__F6.valuation = { value: 512000, rangeLow: 490000, rangeHigh: 530000, confidence: 0.8, source: "rentcast", fetchedAt: new Date().toISOString() }
+  await mod.generateAnnualHomeValueReportsCronTick()
+  const mail = `${G.__F6.sent[0]?.subject} ${G.__F6.sent[0]?.html}`
+  check("a fresh valuation through the chain is asked for and is the figure sent", G.__F6.avm?.[0]?.systemSource === "annual_home_value_report" && fresh.t.lifetime_customer_touchpoints?.[0]?.engagement_data?.currentEstimatedValue === 512000, { avm: G.__F6.avm, t: fresh.t.lifetime_customer_touchpoints })
+  check("the email calls it an automated model's estimate with its date, never \"worth approximately\"", /automated model estimates your home at \$512,000/i.test(mail) && /Estimate dated [A-Z][a-z]+ \d{1,2}, \d{4}/.test(mail) && !/worth approximately|home is worth/i.test(mail) && !/Based on 0 comparable/.test(mail), mail.slice(0, 200))
+  const some = use(world([stored()]))
   await mod.generateAnnualHomeValueReportsCronTick()
   check("[control] with a stored estimate the report carries exactly that figure", (some.t.lifetime_customer_touchpoints ?? [])[0]?.engagement_data?.currentEstimatedValue === 470000 && G.__F6.sent.length === 1, some.t.lifetime_customer_touchpoints)
 }
@@ -222,6 +242,25 @@ async function sectionD() {
   const busy = await mod.getListingAppointmentSlots(B, "r1")
   const taken = await book(slots[0].startAt)
   check("an external busy hour is neither offered nor bookable", busy.success === true && busy.agents[0].slots.every((x: any) => x.startAt !== slots[0].startAt) && taken.success === false, taken)
+  const two = world(); two.agents.push({ id: "a2", brokerage_id: B, user_id: "u2", is_active: true, users: { first_name: "Lee" } } as any)
+  const dbt = use(two)
+  const other = await mod.scheduleSellerListingAppointment({ contactId: "c1", agentId: "a2", brokerageId: B, requestId: "r1", startAt: slots[0].startAt, endAt: slots[0].endAt, propertyAddress: "x", contactName: "x" })
+  check("another active agent of the brokerage cannot be booked: only the request's assigned agent", other.success === false && (dbt.t.calendar_events ?? []).length === 0, other)
+  const dbn = use(world()); G.__F6.cal = null
+  await mod.getListingAppointmentSlots(B, "r1")
+  check("the calendar notice names the homeowner who is waiting", notices(dbn).some((n) => n.type === "calendar_unreadable" && /Dana Reyes/.test(n.body)), notices(dbn))
+  // Seller truth: no comparable sales, and the provider chain answers or does not.
+  const page = () => ({ ...world(), brokerages: [{ id: B, state: "TX", slug: "kling", name: "Kling", status: "active" }], agents: [{ ...world().agents[0], public_slug: "sam" }], contacts: [] as Row[], valuation_requests: [] as Row[] })
+  const form = { propertyAddress: "12 Harbor Lane", city: "Austin", state: "TX", zipCode: "78701", bedrooms: 3, bathrooms: 2, squareFeet: 2000, yearBuilt: 1990, condition: "good", propertyType: "single_family", firstName: "Dana", lastName: "Reyes", email: "dana@example.test", phone: "", agentSlug: "sam", tcpaConsent: false, tcpaConsentText: "" }
+  const submit = async (valuation: Row | null) => { const db = use(page()); G.__F6.valuation = valuation; const r = await quiet(() => mod.submitHomeValueRequest(form)) as any; const seen = r.requestId ? await quiet(() => mod.getHomeValueResult(r.requestId)) as any : null; return { db, r, seen } }
+  const none = await submit(null)
+  const everything = JSON.stringify(none.db.t) + JSON.stringify(G.__F6.sent)
+  check("no provider answer: the request stands, no estimate row, no number anywhere (was 2000 sq ft x $200)", none.r.success === true && (none.db.t.home_value_estimates ?? []).length === 0 && !/400000|400,000|360000|440000/.test(everything), { r: none.r, e: none.db.t.home_value_estimates })
+  check("…the homeowner reads \"Sam will prepare your value\" and the reason is recorded", none.seen?.estimate === null && none.seen?.pendingLine === "Sam will prepare your value." && (none.db.t.activities ?? []).some((a) => /no sandbox key/.test(a.description ?? "")), { seen: none.seen, a: none.db.t.activities })
+  const got = await submit({ value: 612000, rangeLow: 590000, rangeHigh: 640000, confidence: 0.82, source: "rentcast", fetchedAt: new Date().toISOString() })
+  check("[control] a provider answer is stored under the provider's own name and shown", got.db.t.home_value_estimates?.[0]?.methodology === "rentcast" && got.seen?.estimate?.valueRange?.mid !== undefined ? true : got.db.t.home_value_estimates?.[0]?.estimated_value_mid === 612000 && got.db.t.home_value_estimates[0].methodology === "rentcast", { e: got.db.t.home_value_estimates, seen: got.seen })
+  G.__F6.valuation = null
+
   const gone = world(); gone.agents[0].is_active = false
   const dbi = use(gone)
   await mod.getListingAppointmentSlots(B, "r1"); const told = await mod.getListingAppointmentSlots(B, "r1")
@@ -314,6 +353,47 @@ async function sectionE() {
   check("the fee-bearing resume is on the action ledger and its audit insert reads its error", /platform\.business_registration\.resume/.test(action) && /withActionLedger/.test(action) && /error: auditError/.test(action))
 }
 
+async function sectionE2() {
+  const A = await load("lib/voice/a2p-registration.ts")
+  if (A.__err) return
+  const base = { customer_profile_sid: "BU1", trust_product_sid: "BU2" }
+  const seed = (config: Row) => use({
+    platform_credentials: [{ id: "cred1", brokerage_id: B, platform: "twilio_a2p", is_active: true, config }],
+    tenant_phone_numbers: [{ brokerage_id: B, is_active: true, phone_number: "+15552010000", twilio_number_sid: "PN0000" }, { brokerage_id: B, is_active: true, phone_number: "+18005550100", twilio_number_sid: "PNTF" }],
+    brokerages: [{ id: B, name: "Kling Realty Group LLC", address: "100 Congress Ave", city: "Austin", state: "TX", zip: "78701", phone: "+15125550100", email: "office@kling.example", website: "https://kling.example", slug: "kling" }],
+    users: [{ id: "u-owner", brokerage_id: B, user_type: "broker_owner", first_name: "Dana", last_name: "Kling", email: "dana@kling.example", phone: "+15125550111", deleted_at: null }],
+    brokerage_settings: [{ id: "bs1", brokerage_id: B, settings: { business_registration: { ein: "123456789", businessType: "Limited Liability Corporation", privacyPolicyUrl: "https://kling.example/privacy", termsUrl: "https://kling.example/terms" } } }],
+  })
+  let posts: string[] = [], during: null | (() => Promise<unknown>) = null
+  const deps = {
+    transport: async (r: any) => { if (r.method === "POST") posts.push(r.path); if (r.method === "POST" && /BrandRegistrations$/.test(r.path) && during) { const f = during; during = null; await f() } return { ok: true, status: 201, data: { sid: /BrandRegistrations/.test(r.path) ? "BN1" : /Services$/.test(r.path) ? "MG1" : "XX1", status: "APPROVED", campaign_status: "PENDING" } } },
+    master: { accountSid: "AC0", authToken: "t" }, tenantCreds: async () => ({ accountSid: "AC1", authToken: "t", tier: "subaccount" }),
+  }
+  const count = (re: RegExp) => posts.filter((p) => re.test(p)).length
+  const age = (db: any) => { const c = db.t.platform_credentials[0].config; if (c.campaign_claimed_at) c.campaign_claimed_at = "2020-01-01T00:00:00Z" }
+  for (const [label, other] of [["a toll-free poll", (db: any) => A.runTollfreeVerification(db, B, { deps })], ["a mock run", (db: any) => A.runA2pRegistration(db, B, { deps, mock: true })], ["the loop's phase note", (db: any) => A.recordLoopPhase(db, B, "filing")]] as const) {
+    const db = seed({ ...base, tollfree_verification_sid: "HH1", tollfree_status: "PENDING_REVIEW" }); posts = []; during = () => other(db)
+    const r1 = await quiet(() => A.runA2pRegistration(db, B, { deps })) as any
+    age(db)
+    await quiet(() => A.runA2pRegistration(db, B, { deps }))
+    check(`${label} during the brand POST: still one brand POST and one messaging-service POST across two runs`, count(/BrandRegistrations$/) === 1 && count(/\/v1\/Services$/) === 1 && db.t.platform_credentials[0].config.brand_sid === "BN1", { posts, r: r1.error })
+  }
+  const db = seed({ ...base }); posts = []
+  during = async () => { const c = db.t.platform_credentials[0].config; c.updated_at = new Date(Date.now() + 60_000).toISOString() }
+  const lost = await quiet(() => A.runA2pRegistration(db, B, { deps })) as any
+  const esc = (db.t.self_heal_events ?? []).filter((e) => e.outcome === "escalated" && e.detail?.flow === "a2p_paid_result_not_saved")
+  check("a save lost after the brand POST is never ok: it is escalated with the id and the run stops", lost.ok === false && esc.length === 1 && esc[0]!.detail.brand_sid === "BN1" && count(/\/v1\/Services$/) === 0, { lost: lost.error, e: db.t.self_heal_events })
+  await quiet(() => A.runA2pRegistration(db, B, { deps })); age(db); await quiet(() => A.runA2pRegistration(db, B, { deps }))
+  check("…and the brand is not filed again", count(/BrandRegistrations$/) === 1, posts)
+  const T = await load("lib/voice/twilio-tenancy.ts")
+  const line = seed({ campaign_sid: "QE1", campaign_status: "PENDING" })
+  line.t.tenant_phone_numbers = [{ brokerage_id: B, is_active: true, phone_number: "+15552010000", twilio_number_sid: "PN0000", scope_type: "brokerage" }]
+  line.t.platform_credentials.push({ id: "tw", brokerage_id: B, platform: "twilio", is_active: true, owner_type: "brokerage", account_id: "AC1", config: { subaccount_sid: "AC1", subaccount_auth_token: "t" } })
+  process.env.TWILIO_ACCOUNT_SID = "AC0"
+  const held = await quiet(() => T.resolveTelephoneSender(line, { brokerageId: B, sender: { kind: "brokerage" }, purpose: "sms" })) as any
+  check("the held-text message is plain words, never \"registration is registered\"", held.ok === false && held.reason === "not_registered" && /has been filed, but the carriers have not cleared/.test(held.message) && !/registration is registered/.test(held.message), held)
+}
+
 async function sectionF() {
   console.log("\n[f] private listing terms are never voiced")
   const mod = await load("lib/cma/customer-facing-guard.ts")
@@ -357,7 +437,7 @@ async function sectionI() {
   const world = (brk: string, halted = false) => use({
     calendar_events: [{ id: "ev1", brokerage_id: brk, entity_type: "contact", entity_id: "c1", agent_user_id: "u1", event_type: "listing_appointment", status: "pending_agent_confirmation", start_at: new Date(start).toISOString(), created_at: new Date(Date.now() - 6 * HOUR).toISOString(), location: "1 A St", metadata: {} }],
     agents: [{ id: "ag1", user_id: "u1", brokerage_id: brk, team_id: "t1", is_active: true }], teams: [{ id: "t1", brokerage_id: brk, team_lead_id: "lead1" }],
-    contacts: [{ id: "c1", brokerage_id: brk, first_name: "Dana", email: "dana@example.test" }], users: [],
+    contacts: [{ id: "c1", brokerage_id: brk, first_name: "Dana", email: "dana@example.test" }], users: [], brokerages: [{ id: brk, state: "TX" }],
     portal_event_stream: [{ id: "card1", brokerage_id: brk, event_type: "listing_appointment_confirmation_needed", metadata: { calendar_event_id: "ev1" }, agent_action_status: "open" }],
     feature_access_overrides: halted ? [{ brokerage_id: brk, feature_key: "autonomy", override_type: "disable", user_id: null, team_id: null }] : [],
   })
@@ -389,6 +469,19 @@ async function sectionI() {
   const off = world("lb3", true); sends.length = 0
   await run(off, start - HOUR); await run(off, start - HOUR)
   check("AI off: nothing is released or sent; the people are told and a draft is filed once", off.t.calendar_events[0]!.status === "pending_agent_confirmation" && sends.length === 0 && rows(off, "agent_client_messages").length === 1 && rows(off, "notifications").some((n) => /tell the homeowner now/.test(n.title)), { n: off.t.notifications, m: off.t.agent_client_messages })
+  check("the homeowner reads the time in the market's zone, never UTC", /C[SD]T/.test(card?.customer_copy ?? "") && !/UTC/.test(card?.customer_copy ?? ""), card?.customer_copy)
+  const escalated = (d: any) => rows(d, "self_heal_events").filter((e) => e.outcome === "escalated" && e.detail?.flow === "unconfirmed_booking_unreached")
+  const flaky = world("lb7"); sends.length = 0; flaky.fail["notifications:insert"] = "boom"
+  await run(flaky, start - HOUR)
+  delete flaky.fail["notifications:insert"]
+  await run(flaky, start - HOUR + 60_000); await run(flaky, start - HOUR + 120_000)
+  check("a staff notice that fails after the release is tried again, and the homeowner is written once", told(flaky, "u1") === 1 && sends.length === 1 && escalated(flaky).length === 0, { n: flaky.t.notifications, sends: sends.length })
+  const dead = world("lb8"); sends.length = 0; dead.fail["notifications:insert"] = "boom"
+  for (let i = 0; i < 6; i++) await run(dead, start - HOUR + i * 60_000)
+  check("…and when it keeps failing it becomes ONE exception item after 3 tries, never a silent failed row", escalated(dead).length === 1 && sends.length === 1 && rows(dead, "agent_action_ledger").filter((r) => r.action === "appointment.confirmation.expire").length === 3, { e: dead.t.self_heal_events, l: acts(dead) })
+  const mute = world("lb9"); mute.t.contacts[0]!.email = null; sends.length = 0
+  await run(mute, start - HOUR); await run(mute, start - HOUR + 60_000)
+  check("a homeowner with no email becomes a \"staff must reach them\" item, once", escalated(mute).length === 1 && /staff must reach them/.test(escalated(mute)[0]!.detail.reason) && rows(mute, "notifications").some((n) => /no email on file/.test(n.body)), mute.t.self_heal_events)
   const blind = world("lb4"); blind.fail["calendar_events:select"] = "boom"
   const rb = await run(blind, start - HOUR)
   check("unreadable bookings are \"could not check\", never nothing due", rb.errors.some((e: string) => /could not check/.test(e)) && rows(blind, "notifications").length === 0, rb)
@@ -428,6 +521,17 @@ async function sectionJ() {
   const rv = world(); G.__F6.cal = { success: false, error: "token revoked" }
   const ru = await quiet(() => C.runCalendarBrokenLoop(rv)) as any
   check("the REAL readiness read: a refused calendar counts as broken", ru.alerted === 1, ru)
+  const unk = world()
+  const ur = await quiet(() => C.runCalendarBrokenLoop(unk, { readable: async () => "unchecked" })) as any
+  check("a calendar that cannot be checked is said so: no reconnect alert, no escalation", ur.alerted === 0 && ur.escalated === 0 && rows(unk, "notifications").length === 0 && ur.errors.some((e: string) => /we could not read the calendar/.test(e)), ur)
+  const cred = world(); cred.fail.agent_api_credentials = "permission denied"; cred.fail.platform_credentials = "permission denied"
+  const PC = await load("lib/providers/calendar/personal-calendar.ts")
+  const busy = await quiet(() => PC.getBusyViaPersonal("u1", { startDate: new Date().toISOString(), endDate: new Date(Date.now() + HOUR).toISOString() })) as any
+  check("a refused credential read is \"could not check\", not \"not connected\"", busy?.success === false && busy.unchecked === true, busy)
+  const many = world()
+  many.t.lead_capture_forms = [...Array.from({ length: 1200 }, (_, i) => ({ id: `f${String(i).padStart(5, "0")}`, brokerage_id: "cb1", agent_id: "ag2", magnet_type: "buyer_guide", is_active: true, settings: {}, fields: [] })), { id: "zz", brokerage_id: "cb1", agent_id: "ag1", magnet_type: "home_valuation", is_active: true, settings: {}, fields: [] }]
+  const paged = await run(many, false)
+  check("a home-value page past the first 500 forms is still watched", paged.alerted === 1 && paged.errors.length === 0, paged)
   check("both loops run on the hourly appointment-noshow cron", /runUnconfirmedBookingLoop\(supabase\)[\s\S]*runCalendarBrokenLoop\(supabase\)/.test(code("app/api/cron/appointment-noshow/route.ts")))
 }
 
@@ -448,15 +552,59 @@ async function sectionK() {
   check("[control] a form with no address needs no calendar", rp.success === true, rp)
   const f = code("lib/lead-magnets/magnet-funnel.ts"), pb = code("app/actions/creative-playbooks.ts"), d = code("lib/lead-magnets/ai-draft.ts")
   check("funnel, playbook and AI draft ask the gate before they spend", f.indexOf("calendarRefusal()") > 0 && f.indexOf("calendarRefusal()") < f.indexOf("await readFunnelContext(") && pb.indexOf("homeValueCalendarGate(") > 0 && pb.indexOf("homeValueCalendarGate(") < pb.indexOf("await author(\"lead_magnet\"") && d.indexOf("homeValueCalendarGate(") > 0 && d.indexOf("homeValueCalendarGate(") < d.indexOf("await gate({"))
-  const m = existsSync(join(ROOT, "supabase/migrations/m1603-one-live-listing-appointment-per-entity-and-start.sql")) ? readFileSync(join(ROOT, "supabase/migrations/m1603-one-live-listing-appointment-per-entity-and-start.sql"), "utf8") : ""
-  check("m1603 is written: one live listing appointment per entity and start", /create unique index[\s\S]*\(entity_id, start_at\)[\s\S]*status <> 'cancelled'/.test(m))
+  const F = await load("lib/lead-magnets/magnet-funnel.ts")
+  use({ brokerages: [{ id: B, name: "Kling", slug: "kling" }], agents: [{ id: "ag1", user_id: "u1", brokerage_id: B, is_active: true }], users: [{ id: "u1", first_name: "Sam" }] })
+  let planCalls = 0
+  const funnel = await quiet(() => F.createMagnetFunnel({ brokerageId: B, agentId: "ag1", createdBy: "u1", audience: "empty nesters in the suburbs", benefit: "a calm, organised move", outcome: "a moving timeline they trust" }, { client: G.__F6.db, entitlement: async () => ({ allowed: true, reason: "ok" }), calendarReadable: async () => false, plan: async () => { planCalls++; return null as any } })) as any
+  check("funnel with no readable calendar and a brief the planner could make a valuation: 0 planner calls, then the refusal", planCalls === 0 && funnel.ok === false && /Connect your Google or Microsoft calendar/.test(funnel.error ?? ""), { planCalls, funnel })
+
+  const H = await load("app/actions/home-value.ts")
+  const world2 = () => use({ brokerages: [{ id: B, state: "TX" }], agents: [{ id: "a1", brokerage_id: B, user_id: "u1", is_active: true, users: { first_name: "Sam" } }], contacts: [{ id: "c1", brokerage_id: B, first_name: "Dana" }, { id: "c2", brokerage_id: B, first_name: "Ana" }], valuation_requests: [{ id: "r1", brokerage_id: B, contact_id: "c1", agent_id: "a1", property_address: "12 Harbor Lane", submitted_at: "2026-12-01" }, { id: "r2", brokerage_id: B, contact_id: "c2", agent_id: "a1", property_address: "14 Harbor Lane", submitted_at: "2026-12-01" }] })
+  world2()
+  const offered = await H.getListingAppointmentSlots(B, "r1")
+  const slot = offered.agents?.[0]?.slots?.[0]
+  const race = world2()
+  const book = (contactId: string) => quiet(() => H.scheduleSellerListingAppointment({ contactId, agentId: "a1", brokerageId: B, startAt: slot.startAt, endAt: slot.endAt, propertyAddress: "x", contactName: "x" })) as Promise<any>
+  const both = slot ? await Promise.all([book("c1"), book("c2")]) : []
+  check("two bookings at once: one success, one \"no longer available\" (under m1603's own columns)", both.filter((r) => r.success).length === 1 && both.some((r) => /no longer available/.test(r.error ?? "")) && race.t.calendar_events.length === 1, { both, key: BOOKING_KEY })
+  const hold = world2()
+  const isa = await hold.from("calendar_events").insert({ brokerage_id: B, entity_type: "contact", entity_id: "c2", agent_user_id: "u1", event_type: "listing_appointment", status: "pending_agent_confirmation", start_at: slot?.startAt }) as any
+  const clash = await hold.from("calendar_events").insert({ brokerage_id: B, entity_type: "agent", entity_id: "a1", agent_user_id: "u1", event_type: "listing_appointment", start_at: slot?.startAt }) as any
+  check("an AI ISA hold (contact) and a seller-door booking (agent) collide on the agent's slot", !isa.error && clash.error?.code === "23505", { isa: isa.error, clash: clash.error, key: BOOKING_KEY })
+  const m = existsSync(join(ROOT, M1603)) ? readFileSync(join(ROOT, M1603), "utf8") : ""
+  check("m1603 says booking is not safe until it is applied", /CONCURRENT BOOKING IS NOT SAFE UNTIL THIS IS APPLIED/.test(m) && !/safe before this is applied/.test(m))
 }
 
-const SECTIONS: Array<[string, () => Promise<void>]> = [["a", sectionA], ["b", sectionB], ["c", sectionC], ["d", sectionD], ["e", sectionE], ["f", sectionF], ["g", sectionG], ["h", sectionH], ["i", sectionI], ["j", sectionJ], ["k", sectionK]]
+const SECTIONS: Array<[string, () => Promise<void>]> = [["a", sectionA], ["b", sectionB], ["c", sectionC], ["d", sectionD], ["e", async () => { await sectionE(); await sectionE2() }], ["f", sectionF], ["g", sectionG], ["h", sectionH], ["i", sectionI], ["j", sectionJ], ["k", sectionK]]
+/** [section, file, find, replace] — each removes one fix; its section must go red. */
+const MUTATIONS: Array<[string, string, string, string]> = [
+  ["k", "lib/kernel/lead-magnets.ts", "return cal.ok ? null : cal.error", "return null"],
+  ["k", "lib/lead-magnets/magnet-funnel.ts", `if (reads === "home_valuation" || reads === "generic_form") {`, "if (false) {"],
+  ["d", "app/actions/home-value.ts", "const v = outcome.valuation\n", `const v = outcome.valuation ?? { value: propertyData.squareFeet * 200, rangeLow: propertyData.squareFeet * 180, rangeHigh: propertyData.squareFeet * 220, confidence: 0.35, source: "rentcast" as const, fetchedAt: new Date().toISOString() }\n`],
+  ["a", "lib/marketing/annual-home-value-report.ts", `!!wanted && normalizeAddress(String(r.property_address ?? "")) === wanted &&`, ""],
+  ["e", "lib/voice/a2p-registration.ts", "if (!ref.holdsClaim && claimIsLive(ref.readClaim)) {", "if (false) {"],
+  ["e", "lib/voice/a2p-registration.ts", "if (await saveA2pState(svc, brokerageId, ref, state)) return null\n  let recovered", "await saveA2pState(svc, brokerageId, ref, state); return null\n  let recovered"],
+  ["k", M1603, "on public.calendar_events (agent_user_id, start_at)", "on public.calendar_events (entity_id, start_at)"],
+]
+
 async function main() {
   console.log(`WAVE 160 F6 — tree: ${ROOT}${ROOT === process.cwd() ? "" : " (BASE)"}`)
-  for (const [name, run] of SECTIONS) {
+  const only = process.env.F6_ONLY
+  for (const [name, run] of SECTIONS.filter(([n]) => !only || n === only)) {
     try { await run() } catch (e) { check(`section ${name} ran`, false, String((e as Error)?.message ?? e)) }
+  }
+  if (!only && ROOT === process.cwd()) {
+    console.log("\n[mutations] each key check goes red when its fix is removed")
+    for (const [key, file, find, replace] of MUTATIONS) {
+      const path = join(ROOT, file), original = readFileSync(path, "utf8")
+      if (!original.includes(find)) { check(`control ${key} (${file}): the mutation point exists`, false, find); continue }
+      try {
+        writeFileSync(path, original.replace(find, () => replace))
+        const child = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url)], { env: { ...process.env, F6_ONLY: key }, encoding: "utf8", timeout: 300_000 })
+        const red = child.status === 1 && /✗ /.test(child.stdout) && !/✗ section \w ran/.test(child.stdout)
+        check(`control ${key}: ${file} without ${JSON.stringify(find.slice(0, 40))} → section ${key} goes red`, red, { status: child.status, tail: (child.stdout + child.stderr).slice(-300) })
+      } finally { writeFileSync(path, original) }
+    }
   }
   console.log(`\n${passed} passed, ${failed} failed${failed ? "" : " · WAVE160_F6_PASS"}`)
   process.exit(failed ? 1 : 0)
