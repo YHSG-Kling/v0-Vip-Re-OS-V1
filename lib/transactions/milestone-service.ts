@@ -207,6 +207,25 @@ const DEADLINE_BEARING: Array<{
   calendarEventType: e.deadline.calendarEventType,
 }))
 
+/** States with more than one time zone in force (AZ: the Navajo Nation observes daylight time). */
+const SPLIT_STATE_ZONES: Record<string, readonly string[]> = {
+  AK: ["America/Anchorage", "America/Adak"],
+  AZ: ["America/Phoenix", "America/Denver"],
+  FL: ["America/New_York", "America/Chicago"],
+  ID: ["America/Boise", "America/Los_Angeles"],
+  IN: ["America/Indiana/Indianapolis", "America/Chicago"],
+  KS: ["America/Chicago", "America/Denver"],
+  KY: ["America/New_York", "America/Chicago"],
+  MI: ["America/Detroit", "America/Menominee"],
+  NE: ["America/Chicago", "America/Denver"],
+  NV: ["America/Los_Angeles", "America/Denver"],
+  ND: ["America/Chicago", "America/Denver"],
+  OR: ["America/Los_Angeles", "America/Boise"],
+  SD: ["America/Chicago", "America/Denver"],
+  TN: ["America/Chicago", "America/New_York"],
+  TX: ["America/Chicago", "America/Denver"],
+}
+
 // Module-private since 2026-09-08 — no importer outside this file (category B tranche).
 async function ensureTransactionDeadlines(
   transactionId: string,
@@ -275,8 +294,9 @@ async function ensureTransactionDeadlines(
 
   const existingCalTypes = new Set((existingCalEvents ?? []).map((e: any) => e.event_type))
 
-  // The deadline's 5pm is the PROPERTY's: its state through the one state→zone table. A state with two zones gets its
-  // primary zone (no county zone table exists). An unknown state says so — it is never assumed to be Eastern.
+  // The deadline's 5pm is the PROPERTY's: its state through the one state→zone table. No county→zone table exists, so a
+  // state with more than one zone takes the zone where 5pm arrives FIRST (a deadline may be early, never late), and the
+  // row says why. An unknown state says so — it is never assumed to be Eastern.
   const { data: txn, error: txnError } = await supabase
     .from("transactions")
     .select("property_state")
@@ -287,14 +307,21 @@ async function ensureTransactionDeadlines(
     console.error(`[ensureTransactionDeadlines] calendar mirror SKIPPED for transaction ${transactionId} — the property state could not be read (${txnError.message}).`)
     return
   }
-  const zone = STATE_TO_IANA_TIMEZONE[String(txn?.property_state ?? "").trim().toUpperCase()] ?? null
+  const state = String(txn?.property_state ?? "").trim().toUpperCase()
+  const stateZone = STATE_TO_IANA_TIMEZONE[state] ?? null
 
   const calRowsToInsert = DEADLINE_BEARING
     .filter(d => d.calendarEventType && contractTerms[d.milestone] && !existingCalTypes.has(d.calendarEventType))
     .map(d => {
       const day = new Date(contractTerms[d.milestone] as string).toISOString().slice(0, 10)
-      // End of business (5pm) where the property is; with no known state, 17:00 UTC labelled as such.
+      // End of business (5pm) where the property is; with no known state, 17:00 UTC labelled as such. Judged per day:
+      // which zone comes first can change with daylight saving (Arizona).
+      const split = SPLIT_STATE_ZONES[state]
+      const zone = split
+        ? [...split].sort((a, b) => fromZonedTime(`${day}T17:00:00`, a).getTime() - fromZonedTime(`${day}T17:00:00`, b).getTime())[0]
+        : stateZone
       const date = fromZonedTime(`${day}T17:00:00`, zone ?? "UTC")
+      const basis = split ? `earliest zone in ${state}; county not on file` : zone ? null : "state unknown"
       return {
         brokerage_id:        brokerageId,
         entity_type:         "transaction",
@@ -304,7 +331,7 @@ async function ensureTransactionDeadlines(
         timezone_name:       zone ?? "UTC",
         is_system_generated: true,
         deadline_notified:   false,
-        metadata:            { milestone_name: d.milestone, deadline_type: d.deadlineType, ...(zone ? {} : { time_zone_basis: "state unknown" }) },
+        metadata:            { milestone_name: d.milestone, deadline_type: d.deadlineType, ...(basis ? { time_zone_basis: basis } : {}) },
         created_at:          now,
       }
     })
