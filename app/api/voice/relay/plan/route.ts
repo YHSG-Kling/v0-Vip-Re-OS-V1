@@ -5,6 +5,8 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { resolveInboundContext, planReceptionTurn, planTurnWithPrompt, bookShowingFromCall, validateTwilioSignature, rsvpOpenHouseFromCall, proposeSellerLeadFromCall, createCallbackTaskFromCall } from "@/lib/voice/twilio-voice"
 import { appendTranscript, buildOutboundPrompt } from "@/lib/voice/reception-brain"
 import { parseRelayPlanRequest, composePacingRule, relayCallUrl, type RelayPlanResponse } from "@/lib/voice/conversation-relay"
+import { PLATFORM_REMOVAL_LINE, OPT_OUT_KEY, objectsToRecording } from "@/lib/communication/call-disclosures"
+import { claimsRemoval, detectOptOutIntent } from "@/lib/ai-isa/opt-out-utils"
 import { isPlatformNumber, resolvePlatformReceptionContext, capturePhoneProspect } from "@/lib/voice/platform-reception"
 import { decodeOutboundBrief } from "@/lib/voice/twilio-outbound"
 
@@ -55,6 +57,7 @@ export async function POST(request: NextRequest) {
     // Lane 76B — same server-resolved prospect identity the <Gather> turn passes.
     const plan = await planReceptionTurn({ deployment: "platform", ctx: pctx, transcript, utterance: req.utterance, extraRules: composePacingRule(req.interrupts),
       prospect: { phone: callerPhone, prospectId: call.prospect_id ?? null, callId: call.id } })
+    if (plan.action.kind === "opt_out" || claimsRemoval(plan.say)) plan.say = PLATFORM_REMOVAL_LINE
     const newTranscript = appendTranscript(transcript, req.utterance, plan.say)
     if (call) await sentinelWrite(svc, svc.from("platform_reception_calls").update({ transcript: newTranscript }).eq("id", (call as any).id), { table: "platform_reception_calls", flow: "reception_transcript", reason: "a live call must keep answering; a lost transcript write is ledgered" })
 
@@ -92,41 +95,39 @@ export async function POST(request: NextRequest) {
   const transcript = (call as any)?.transcription ?? null
   const brief = (call as any)?.direction === "outbound" ? decodeOutboundBrief((call as any)?.ai_notes) : null
 
-  // Deterministic opt-out on outbound — same law, same writer as the turn route.
-  // Lane 76A identity fix: a LEAD-only outbound leg (voice_calls.lead_id, no
-  // contact_id) was skipped here entirely — the turn route already honoured it
-  // under entityType "lead". Same rule, same entity class, both transports.
-  if (brief && call && ((call as any).contact_id || (call as any).lead_id)) {
-    const { detectOptOutIntent } = await import("@/lib/ai-isa/opt-out-utils")
-    const opt = detectOptOutIntent(req.utterance)
-    if (opt.isOptOut && opt.confidence === "high") {
-      const ack = "Understood — I've recorded that, and we won't call again. Sorry to have bothered you. Goodbye."
-      // The secret-verified door's writer (wave 146) — not the "use server" action. Wave 160 F1b: the result is READ,
-      // and a refused (or thrown) write is never closed or counted as honoured.
-      const { processOptOutFromVerifiedInbound, raiseSpokenOptOutNotRecorded, OPT_OUT_NOT_RECORDED_LINE, OPT_OUT_HANGUP_LINE } = await import("@/lib/ai-isa/opt-out-writer")
-      // Leads are NOT contacts — the opt-out lands on the right entity class.
-      const entity = { entityType: (call as any).contact_id ? "contact" as const : "lead" as const, entityId: ((call as any).contact_id ?? (call as any).lead_id) as string }
-      let refusal: string | null = null
-      try {
-        const result = await processOptOutFromVerifiedInbound({
-          ...entity, channel: opt.channel === "all" ? "all" : "phone",
-          source: "inbound_call", rawMessage: req.utterance.slice(0, 300), brokerageId: ctx.brokerageId,
-        })
-        if (!result.success) refusal = result.error ?? "refused"
-      } catch (e) { refusal = e instanceof Error ? e.message : String(e) }
-      if (refusal) {
-        await raiseSpokenOptOutNotRecorded(svc, { ...entity, brokerageId: ctx.brokerageId, callId: (call as any).id, agentUserId: ctx.agentUserId ?? null, error: refusal })
-        const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
-        const creds = ctx.forwardNumber ? await resolveTenantTwilioCreds(svc, ctx.brokerageId) : null
-        const transferred = creds && ctx.forwardNumber ? await redirectLiveCallToDial(req.callSid, OPT_OUT_NOT_RECORDED_LINE, ctx.forwardNumber, creds) : false
-        const heard = appendTranscript(transcript, req.utterance, transferred ? OPT_OUT_NOT_RECORDED_LINE : OPT_OUT_HANGUP_LINE)
-        await sentinelWrite(svc, svc.from("voice_calls").update({ status: "completed", outcome: transferred ? "transferred" : "completed", ended_at: new Date().toISOString(), transcription: heard }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_transcript", reason: "a live call must keep answering; a lost transcript write is ledgered" })
-        return json(transferred ? { say: "", endSession: true, transferred } : { say: OPT_OUT_HANGUP_LINE, endSession: true })
-      }
-      await sentinelWrite(svc, svc.from("voice_calls").update({ status: "completed", outcome: "opt_out", ended_at: new Date().toISOString(), transcription: appendTranscript(transcript, req.utterance, ack) }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_opt_out_close", reason: "the opt-out is recorded on the suppression rails above; the call-row close is ledgered if lost" })
-      return json({ say: ack, endSession: true })
+  // THE STOP, both directions, BEFORE any model turn — the same one path as the turn route (honorSpokenStop).
+  const honorStop = async (channel: "telephone" | "all" | "email") => {
+    const { honorSpokenStop } = await import("@/lib/ai-isa/opt-out-writer")
+    const res = await honorSpokenStop(svc, {
+      channel, brokerageId: ctx.brokerageId, contactId: (call as any).contact_id ?? null, leadId: (call as any).lead_id ?? null,
+      callerPhone: (ledger.direction === "outbound" ? ledger.phone_to : ledger.phone_from) || null, callId: (call as any).id, agentUserId: ctx.agentUserId ?? null, words: req.utterance,
+    })
+    const heard = appendTranscript(transcript, req.utterance, res.say)
+    if (channel === "email") {
+      await sentinelWrite(svc, svc.from("voice_calls").update({ transcription: heard }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_transcript", reason: "a live call must keep answering; a lost transcript write is ledgered" })
+      return json({ say: res.say, endSession: false })
+    }
+    let transferred = false
+    if (res.outcome === "refused" && ctx.forwardNumber) {
+      const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
+      const creds = await resolveTenantTwilioCreds(svc, ctx.brokerageId)
+      transferred = creds ? await redirectLiveCallToDial(req.callSid, res.say, ctx.forwardNumber, creds) : false
+    }
+    await sentinelWrite(svc, svc.from("voice_calls").update({ status: "completed", outcome: res.outcome === "recorded" ? "opt_out" : transferred ? "transferred" : "completed", ended_at: new Date().toISOString(), transcription: heard }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_opt_out_close", reason: "the opt-out is recorded on the suppression rails; the call-row close is ledgered if lost" })
+    return json(transferred ? { say: "", endSession: true, transferred } : { say: res.say, endSession: true })
+  }
+  const pressed = req.utterance === `(pressed ${OPT_OUT_KEY})`
+  if (objectsToRecording(req.utterance)) {
+    const { honorRecordingObjection } = await import("@/lib/ai-isa/opt-out-writer")
+    const line = await honorRecordingObjection(svc, { brokerageId: ctx.brokerageId, callSid: req.callSid, callId: (call as any).id, agentUserId: ctx.agentUserId ?? null })
+    if (!detectOptOutIntent(req.utterance, { spoken: true }).isOptOut) {
+      await sentinelWrite(svc, svc.from("voice_calls").update({ transcription: appendTranscript(transcript, req.utterance, line) }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_transcript", reason: "a live call must keep answering; a lost transcript write is ledgered" })
+      return json({ say: line, endSession: false })
     }
   }
+  if (pressed) return honorStop("telephone")
+  const opt = detectOptOutIntent(req.utterance, { spoken: true })
+  if (opt.isOptOut) return honorStop(opt.channel === "all" ? "all" : opt.channel === "email" ? "email" : "telephone")
 
   const pacing = composePacingRule(req.interrupts)
   const plan = brief
@@ -140,6 +141,8 @@ export async function POST(request: NextRequest) {
         // agentId = voice_calls.agent_id (agents.id) — never ctx.agentUserId (users.id). Lane 76A.
         voiceToolCtx: call ? { callId: (call as any).id, contactId: (call as any).contact_id ?? null, leadId: (call as any).lead_id ?? null, agentId: (call as any).agent_id ?? null } : undefined,
       })
+  const claimed = claimsRemoval(plan.say)
+  if (plan.action.kind === "opt_out" || claimed) return honorStop(claimed && /e ?-?mail/i.test(plan.say) && !/\b(?:call|text)/i.test(plan.say) ? "email" : "telephone")
   const newTranscript = appendTranscript(transcript, req.utterance, plan.say)
   if (call) await sentinelWrite(svc, svc.from("voice_calls").update({ transcription: newTranscript }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_transcript", reason: "a live call must keep answering; a lost transcript write is ledgered" })
 

@@ -1112,39 +1112,18 @@ async function tryVoiceDrop(
       .select('id').eq('brokerage_id', brokerageId).eq('is_active', true)
       .order('created_at', { ascending: true }).limit(1).maybeSingle()
     if (!preset?.id) return null
-    // SITUATIONAL + AI-GENERATED — the voice drop is WRITTEN by the gateway for this person
-    // (them-first NLP grounded in their real facts), NOT a hardwired template. The deterministic
-    // builder is only the FALLBACK when the gateway is unavailable. Spoken in the agent's voice,
-    // so no agent-name placeholder is needed.
+    // TOMBSTONE (wave 160 LP1): a paid AI draft of this voicemail stood here. A recorded drop now speaks FIXED words
+    // (lib/voice/twilio-outbound.ts:composeVoicemailMessage), so nothing may spend on words nobody hears. The deterministic
+    // situational line stays as the send's recorded intent.
     const { buildSituationalVoicemailScript } = await import('@/lib/ai-isa/situational-voicemail')
     const side = contact.contact_type === 'seller' ? 'seller'
       : contact.contact_type === 'both' ? 'both'
       : isLifetimeCustomerType(contact.contact_type) ? 'lifetime' : 'buyer'
     const stageHint = (contact.buyer_stage as string | null) ?? (contact.motivation_type as string | null) ?? null
-    const fallbackVm = buildSituationalVoicemailScript({
+    const scriptOverride = buildSituationalVoicemailScript({
       firstName: contact.first_name || 'there', side, stage: stageHint,
       hasFreshHook: reason === 'reactivation' || reason === 'stale' || reason === 'ghosted',
     })
-    let scriptOverride = fallbackVm
-    try {
-      const { generatePersonaCopy, realCopyGenerator } = await import('@/lib/kernel/ai-copy')
-      const vmFacts: string[] = []
-      if (stageHint) vmFacts.push(`Stage/intent: ${stageHint}`)
-      if (contact.timeline) vmFacts.push(`Timeline: ${contact.timeline}`)
-      if (typeof contact.budget_min === 'number' && typeof contact.budget_max === 'number') vmFacts.push(`Budget: $${Number(contact.budget_min).toLocaleString()}–$${Number(contact.budget_max).toLocaleString()}`)
-      // 151I: the assigned agent's voice (compiled from the identity ref inside the generator) and THIS person's own-words
-      // audience brief condition the voicemail BEFORE the first draft.
-      const { loadAudienceBrief } = await import('@/lib/campaign-sequences/persona-render')
-      const audienceBrief = await loadAudienceBrief(supabase as never, { brokerageId, contactId: contact.id }).catch(() => null)
-      const drafted = await generatePersonaCopy(
-        { goal: `a warm, them-first ringless VOICEMAIL for a real-estate ${side} client — reference where they actually are, ≤25 seconds spoken (~50 words), natural and personal, end with a soft "call me back when you get a sec". No protected-class or age language.`,
-          facts: vmFacts, channel: 'voicedrop',
-          persona: { name: contact.first_name ?? undefined, audience: side, situation: stageHint }, words: 50,
-          sender: { brokerageId, agentId: contact.agent_id ?? null }, audience: audienceBrief ?? undefined },
-        { body: fallbackVm }, { generator: realCopyGenerator },
-      )
-      if (drafted.body?.trim()) scriptOverride = drafted.body.trim()
-    } catch { /* gateway down → the deterministic them-first fallback stands */ }
     // IDENTITY: a contact's voicemail speaks in the ASSIGNED AGENT's cloned voice. Resolve
     // the agent's user_id (agents.id → users.id) so synthVoicemail uses the agent's voice,
     // not the preset default. Null (unassigned) → the brokerage default ISA voice.
