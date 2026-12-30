@@ -90,7 +90,8 @@ export async function GET(request: NextRequest) {
     const { data: episodes, error: fetchError } = await supabase
       .from("podcast_episodes")
       .select("*")
-      .eq("status", "completed")
+      // A scheduled episode (app/actions/podcast-generation.ts) is due once its time has passed — it was never picked up.
+      .in("status", ["completed", "scheduled"])
       .eq("approval_status", "approved")
       .is("published_at", null)
       .not("publish_channels", "eq", "{}")
@@ -113,7 +114,9 @@ export async function GET(request: NextRequest) {
     // ══════════════════════════════════════════════════════════════════════════
     // STEP 2: Process each episode
     // ══════════════════════════════════════════════════════════════════════════
+    syndicationByEpisode.clear() // a warm instance replayed last tick's answer
     for (const episode of episodes) {
+      if (episode.status === "scheduled" && !(Date.parse(String(episode.scheduled_at ?? "")) <= Date.now())) continue
       results.processed++
 
       try {
@@ -174,6 +177,8 @@ export async function GET(request: NextRequest) {
 
           // Skip if channel is not enabled for this brokerage
           if (!channelConfig) {
+            allSucceeded = false // a requested channel did not get it: the episode is not "published"
+            results.errors.push(`Episode ${episode.id} → ${channelName}: the channel is not enabled for this brokerage`)
             continue
           }
 
@@ -184,6 +189,7 @@ export async function GET(request: NextRequest) {
 
           // Skip if already processed (success or permanent failure)
           if (existingLog && existingLog.distribution_status !== "queued") {
+            if (existingLog.distribution_status !== "published") allSucceeded = false // an earlier failure stays a failure
             continue
           }
           // A transient failure re-queued by the retry policy waits for its next_attempt_at (bounded backoff).
@@ -439,7 +445,7 @@ async function distributeToChannel(
     title: episode.title ?? "Episode",
     summary: episode.description ?? episode.summary ?? "",
     audioUrl: episode.audio_url ?? "",
-  })
+  }, { brokerageId: episode.brokerage_id, episodeId: episode.id })
   if (!syn.ok || !syn.episodeId) {
     const failure = { error: syn.error ?? "Distributor rejected the episode" }
     syndicationByEpisode.set(episode.id, failure)
