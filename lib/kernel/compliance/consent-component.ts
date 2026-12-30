@@ -762,6 +762,13 @@ export type ConsentWordingActivation =
   | { state: 'held'; key: string; version: string | null; label: typeof CONSENT_WORDING_HELD_LABEL; reason: string }
   | { state: 'live_predates_store' | 'provider_verbatim'; key: string; version: string }
 
+/** PURE — the exact text an approval's hash covers: every sentence this version may say, the voicemail words included
+ *  (wave 160 LP1 — a hash of `template` alone could never approve them). */
+export function consentWordingApprovalText(entry: ConsentWordingEntry): string | null {
+  if (entry.template === null) return null
+  return entry.voicemailTemplate ? `${entry.template}\n${entry.voicemailTemplate}` : entry.template
+}
+
 /**
  * PURE — is THIS version of THIS wording active? Only a recorded approval of the exact text: approved, active, a named approver,
  * the same version label, and the sha-256 of the stored template (computed by the caller — this module stays client-safe). A
@@ -772,7 +779,7 @@ export function consentWordingActivation(entry: ConsentWordingEntry | null, appr
   if (!entry) return { state: 'held', key: '(unknown)', version: null, label: CONSENT_WORDING_HELD_LABEL, reason: 'This wording is not in the consent-wording store.' }
   if (entry.status === 'live_predates_store' || entry.status === 'provider_verbatim') return { state: entry.status, key: entry.key, version: entry.version }
   if (entry.template === null) return { state: 'held', key: entry.key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: `The text lives at ${entry.source ?? 'its source'} and carries its own approval state there.` }
-  const want = sha256(entry.template)
+  const want = sha256(consentWordingApprovalText(entry)!)
   const mine = approvals.filter((a) => a.name === entry.key)
   if (mine.length === 0) return { state: 'held', key: entry.key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: 'No owner / counsel approval of this wording has been recorded.' }
   const exact = mine.find((a) => a.version_label === entry.version && a.content_sha256 === want)

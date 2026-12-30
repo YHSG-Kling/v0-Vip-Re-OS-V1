@@ -291,7 +291,7 @@ async function main() {
     const approval = (e: { key: string; version: string }, hash: string) => [{ name: e.key, version_label: e.version, content_sha256: hash, approval_status: "approved", is_active: true, approved_by: "owner-record", approved_at: "2026-12-04T00:00:00Z" }]
     const leaked = drafts.filter((e) => consent.consentWordingActivation(e, approval(e, contentHash(raw(d07 ?? ""))), sha256).state === "active").map((e) => e.key)
     check(`B4 an approval carrying a draft FILE's hash activates none of the ${drafts.length} held consent wordings (approval binds the exact wording, not a document about it)`, drafts.length > 0 && !!d07 && leaked.length === 0, { leaked })
-    const exact = drafts.filter((e) => consent.consentWordingActivation(e, approval(e, sha256(e.template!)), sha256).state === "active").length
+    const exact = drafts.filter((e) => consent.consentWordingActivation(e, approval(e, sha256(consent.consentWordingApprovalText?.(e) ?? e.template!)), sha256).state === "active").length /* WORDING MOVED (wave 160 LP1): the hash covers the voicemail words too */
     check("B4 POSITIVE CONTROL an approval of the exact wording's hash, version and approver does activate each one", exact === drafts.length && exact > 0, { exact, of: drafts.length })
   } else check("B4 the consent-wording store and its activation rule load from ROOT", false)
 
