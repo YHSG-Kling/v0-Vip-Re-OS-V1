@@ -1842,7 +1842,7 @@ async function main() {
       && src("app/api/voice/twilio/inbound/route.ts").includes("lead_id: leadId")
       && src("app/api/voice/twilio/turn/route.ts").includes("maybeRoutePostCall")
       // WORDING MOVED (wave 160 F1): the turn route writes the pair with `as const`; a contact-only entity still fails this.
-      // ASSERTION MOVED (wave 160 LP1): both transports stop through honorSpokenStop, which writes the contact AND the lead the call
+      // FIXTURE MOVED (wave 160 LP1): both transports stop through honorSpokenStop, which writes the contact AND the lead the call
       // carries; a contact-only writer still fails this. Stripped source.
       && /entityType: "contact" as const, entityId: p\.contactId[\s\S]{0,120}entityType: "lead" as const, entityId: p\.leadId/.test(stripComments(src("lib/ai-isa/opt-out-writer.ts")))
       && /leadId: \(call as any\)\?\.lead_id/.test(stripComments(src("app/api/voice/twilio/turn/route.ts")))

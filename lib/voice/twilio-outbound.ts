@@ -565,7 +565,7 @@ export async function placeWhisperBridgeCall(
     })
     if (actErr) console.error("[whisper-bridge] whisper_bridge_initiated activity REJECTED — the call was placed (the ledger row records it):", actErr.message)
     return { ok: true, callSid: res.data.sid, voiceCallId, fromNumber: from }
-  })
+  }, { facts: () => handDial })
 }
 
 /**

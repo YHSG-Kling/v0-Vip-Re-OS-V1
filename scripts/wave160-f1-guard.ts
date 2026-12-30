@@ -207,12 +207,12 @@ async function main() {
   const turn = "app/api/voice/twilio/turn/route.ts"
   const relayProbe = async (mod: any) => {
     const r = await relayRun(mod, true, null)
-    // ASSERTION MOVED (integrator ruling, wave 160 LP1): never promise a removal that was not saved.
+    // WORDING MOVED (integrator ruling, wave 160 LP1): never promise a removal that was not saved.
     return r.endSession === true && r.say === "I've noted your request and a team member will confirm it." && !/I've recorded|won't call/.test(r.say) && tables.voice_calls[0].outcome !== "opt_out" && inserts.some((i) => i.table === "self_heal_events")
   }
   const turnProbe = async (mod: any) => {
     const x = await turnRun(mod, true, null)
-    return x.includes("<Hangup/>") && !x.includes("<Gather") && /* ASSERTION MOVED (integrator ruling, wave 160 LP1) */ x.includes("team member will confirm it") && !/call you again|I(&apos;|')ve recorded/.test(x) && inserts.some((i) => i.table === "self_heal_events") && tables.voice_calls[0].outcome !== "opt_out"
+    return x.includes("<Hangup/>") && !x.includes("<Gather") && /* WORDING MOVED (integrator ruling, wave 160 LP1) */ x.includes("team member will confirm it") && !/call you again|I(&apos;|')ve recorded/.test(x) && inserts.some((i) => i.table === "self_heal_events") && tables.voice_calls[0].outcome !== "opt_out"
   }
   await check("relay: a refused write with nobody to hand to says goodbye, hangs up, raises, is not counted", async () => relayProbe(await load(relay)))
   await check("turn: a refused write with nobody to hand to says goodbye, hangs up, raises, is not counted", async () => turnProbe(await load(turn)))
@@ -226,7 +226,7 @@ async function main() {
     const x = await turnRun(await load(turn), false, null)
     return relayOk && x.includes("<Hangup/>") && tables.voice_calls[0].outcome === "opt_out"
   })
-  // ANCHOR MOVED (integrator ruling, wave 160 LP1): both transports read the result in ONE place now, honorSpokenStop.
+  // FIXTURE MOVED (integrator ruling, wave 160 LP1): both transports read the result in ONE place now, honorSpokenStop.
   const sharedProbe = async (mod: any) => {
     reset(seed()); refuse = (t, op) => t === "contacts" && op === "update"
     const r = await mod.honorSpokenStop(G.__W160.db, { channel: "telephone", brokerageId: B, contactId: "c1", leadId: null, callerPhone: "+1305", callId: "v1", agentUserId: "u1", words: "stop calling me" })
@@ -235,7 +235,7 @@ async function main() {
   await control("the shared path ignores the result", writer, "if (!result.success) refusal", "if (false) refusal", sharedProbe)
 
   const gatherAgain = async (mod: any) => turnProbe(mod)
-  /* ANCHOR MOVED (integrator ruling, wave 160 LP1) */ await control("the AI keeps talking", turn, "return xml(twimlHangup(res.say))", "return xml(twimlGatherTurn(res.say, url))", gatherAgain)
+  /* FIXTURE MOVED (integrator ruling, wave 160 LP1) */ await control("the AI keeps talking", turn, "return xml(twimlHangup(res.say))", "return xml(twimlGatherTurn(res.say, url))", gatherAgain)
 
   console.log("\nc — the legacy box")
   const capture = "lib/contact-pipeline/contact-capture.ts"
