@@ -22,7 +22,7 @@
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import { currentUsagePeriod } from "./period"
-import { readAITokensUsed } from "@/lib/billing/ai-overage"
+import { readAITokensUsed } from "@/lib/usage/period"
 import type { MediaMetric } from "./log-media-usage"
 
 export type CapMetric = MediaMetric | "llm_calls" | "sms_sent" | "emails_sent" | "storage_gb" | "ai_tokens_monthly"
