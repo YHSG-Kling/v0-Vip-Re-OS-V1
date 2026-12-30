@@ -182,6 +182,12 @@ async function n() {
   check("every caption word lands on its own provider timing", frames.join() === said.map(([, at]) => Math.round(at * 30)).join(), frames)
   const at = (cap as any).stressedWordFrame as undefined | ((c: unknown, k: RegExp, o?: { numberLed?: boolean }) => number | null)
   check("a figure is stressed from its first spoken number", at?.(cues, /^days$/i, { numberLed: true }) === 233 && at?.(cues, /^homes$/i, { numberLed: true }) === 312 && at?.(cues, /^price$/i) === 102)
+  const read = cap.buildCaptionPlan("The median price was five hundred twelve thousand dollars. It has two thousand six hundred square feet, today.", 600, 30, { maxWordsPerCue: 6, phrases: true }).cues.map((c) => c.text)
+  check("a cue never splits a spoken figure from its unit", read.includes("five hundred twelve thousand dollars.") && read.some((t) => t.includes("two thousand six hundred square feet,")), read)
+  const { cinemaFinishFor, edgeFadeFrames } = await import("../lib/video/cinema-finish")
+  for (const id of ["JustListedReel", "NewsletterDigestVideo"]) { const spec = cinemaFinishFor(id); check(`${id}: no frame is faded out or dipped to an empty card`, edgeFadeFrames(spec, 30, 600).tail === 0 && spec.dipPeak === 0 && spec.dipPeakUnderVoice === 0) }
+  check("control composition still fades out", edgeFadeFrames(cinemaFinishFor("ComingSoonReel"), 30, 600).tail > 0)
+  check("the listing tour never shows the cover photo again", /const images = all\.length > 1 \? all\.slice\(1\) : all/.test(stripComments(readFileSync(join(ROOT, "remotion/JustListedReel.tsx"), "utf8"))))
   check("untimed narration names no cut", at?.([{ text: "price", fromFrame: 0, durationFrames: 9 }], /^price$/i) === null)
   for (const id of ["JustListedReel", "NewsletterDigestVideo"]) {
     const d = planCompositionDuration({ compositionId: id, spokenSeconds: 14.37, spokenSecondsSource: "measured" })
@@ -237,12 +243,16 @@ async function m() {
   check("an issue whose market record cannot be read refuses the video", refused)
   const route = stripComments(readFileSync(join(ROOT, "app/api/internal/remotion/render-newsletter-video/route.ts"), "utf8"))
   check("source: the render route feeds the composition from that record and stops on a refused read", /videoMarketFigures\(camp\.content\)/.test(route) && /if \(campaignError\) throw/.test(route) && /figures: marketFigures/.test(route))
+  check("source: an issue with no dated figures renders no market video, and its QR opens the home-value page", /if \(!marketFigures\) throw/.test(route) && /kind:\s+"cma"/.test(route))
   const comp = stripComments(readFileSync(join(ROOT, "remotion/NewsletterDigestVideo.tsx"), "utf8"))
   check("source: the composition prints the producer's string, never a counted or typed number", /value=\{b\.value\}/.test(comp) && /\{lead\.value\}/.test(comp) && !/shortValue|medianPrice/.test(comp))
 }
 
 const SECTIONS: Record<string, () => Promise<void>> = { m, n, o, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["n", "lib/video/caption-plan.ts", "for (const atom of natural ? spokenAtoms(words) : words.map((w) => [w])) {", "for (const atom of words.map((w) => [w])) {"],
+  ["n", "lib/video/cinema-finish.ts", "tailFadeSeconds: poster ? 0 : 0.5,", "tailFadeSeconds: 0.5,"],
+  ["m", "app/api/internal/remotion/render-newsletter-video/route.ts", "if (!marketFigures) throw", "if (marketFigures === undefined) throw"],
   ["v", "lib/video/promo-approval-loop.ts", "if (!(policy.asset_manager.max_renders_per_campaign > 0)) return { consumptionId: null }", "if (!(policy.asset_manager.max_renders_per_campaign > 0)) return false"],
   ["o", "lib/video/promo-approval-loop.ts", "loadPlatformHalt(svc, { strict: true })", "loadPlatformHalt(svc)"],
   ["o", "lib/video/promo-approval-loop.ts", "loadTenantAutonomyHalt(brokerageId, svc, { strict: true })", "loadTenantAutonomyHalt(brokerageId, svc)"],
