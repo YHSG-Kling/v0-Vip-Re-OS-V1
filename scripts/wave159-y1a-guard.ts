@@ -24,6 +24,7 @@
  * Run: NODE_OPTIONS=--max-old-space-size=3072 npx tsx scripts/wave159-y1a-guard.ts — WITHOUT --conditions=react-server (§1E renders the
  * page with react-dom/server, which that condition refuses; a run under it fails the §1E harness check by name).
  */
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (nothing fetched)
 import { existsSync, readFileSync, statSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
