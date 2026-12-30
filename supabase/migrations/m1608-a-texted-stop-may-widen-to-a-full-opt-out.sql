@@ -3,10 +3,10 @@
 -- m1608 — A TEXTED STOP MAY WIDEN TO A FULL OPT-OUT, NEVER NARROW
 --
 -- m1347 refuses ANY change to platform_suppression_list.reason, and the phone number is unique, so a later "never contact me"
--- from a listed person could not be recorded. The only changes now allowed: a channel-scoped reason (sms_stop, federal_dnc,
--- spam_complaint) -> explicit_opt_out | litigator | tcpa_violation. Those three are terminal and manual_admin stays: none of
--- the four moves. Every other change of reason, every other column, DELETE and TRUNCATE are refused exactly as before (the
--- function is m1347's, one condition changed; its triggers are unchanged). Writer: lib/platform/suppression-list.ts.
+-- from a listed person could not be recorded. The only change now allowed is to a STRICTLY wider scope, per the one map
+-- (lib/platform/suppression-list.ts REASON_CHANNELS): sms_stop or federal_dnc (calls and texts) -> any all-channel reason.
+-- An all-channel reason never moves; equal scope never moves. Every other column, DELETE and TRUNCATE are refused exactly as
+-- before (the function is m1347's, one condition changed). The lane guard holds the two lists below equal to the map.
 
 BEGIN;
 
@@ -28,7 +28,7 @@ BEGIN
      OR NEW.email IS DISTINCT FROM OLD.email
      OR NEW.phone_digits IS DISTINCT FROM OLD.phone_digits
      OR (NEW.reason IS DISTINCT FROM OLD.reason
-         AND NOT COALESCE(OLD.reason IN ('sms_stop','federal_dnc','spam_complaint') AND NEW.reason IN ('explicit_opt_out','litigator','tcpa_violation'), false))
+         AND NOT COALESCE(OLD.reason IN ('sms_stop','federal_dnc') AND NEW.reason IN ('spam_complaint','explicit_opt_out','litigator','tcpa_violation','manual_admin'), false))
      OR NEW.source_contact_id IS DISTINCT FROM OLD.source_contact_id
      OR NEW.source_lead_id IS DISTINCT FROM OLD.source_lead_id
      OR NEW.added_by_user_id IS DISTINCT FROM OLD.added_by_user_id

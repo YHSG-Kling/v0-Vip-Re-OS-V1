@@ -30,6 +30,13 @@ export function logoMarker(logoUrl: string): string {
   return `-logo-${createHash("sha256").update(logoUrl).digest("hex").slice(0, 12)}`
 }
 
+/** The logo marker on a picture OUR OWN generators stored (generated art, rendered carousel slides), else null. */
+export function carriedLogoMarker(url: string): string | null {
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL
+  if (!base || !url.startsWith(`${base}/storage/v1/object/public/`) || !/\/(agent-media\/ai-images|compositions)\//.test(url)) return null
+  return /(-logo-[0-9a-f]{12})\.png$/.exec(url)?.[1] ?? null
+}
+
 export type ParsedStorageObject = { bucket: string; objectPath: string }
 
 /**

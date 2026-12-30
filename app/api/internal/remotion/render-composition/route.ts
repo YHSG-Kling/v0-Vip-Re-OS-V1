@@ -304,6 +304,9 @@ export async function POST(req: NextRequest) {
       //     have no audio to mix or bookends to concat).
       const bytes = await renderStillToBuffer(bundleLocation, row.composition_id, renderInputProps, executablePath, row.id)
       const { hostRenderedMedia, renderHostBucketFor, RENDER_MEDIA_BUCKET } = await import("@/lib/remotion/media-host")
+      // OI-W160-13: a carousel slide draws the logo itself, so its file says which one and nothing stamps it again.
+      const slideLogo = row.composition_id === "CarouselSlide" ? (inputProps as { brand?: { logoUrl?: string | null } }).brand?.logoUrl : null
+      const slideMarker = slideLogo ? (await import("@/lib/storage/parse-object-url")).logoMarker(slideLogo) : ""
       // 146C-SO-04 (wave 153, lane 153Q): the MOVING path (render-coordinator.ts) and the card below already
       // host a project addressed to ONE contact in the private bucket; this STILL path took the public
       // default, so a contact-only still of a welcome-video project landed in `video-assets`. Same rule,
@@ -318,7 +321,7 @@ export async function POST(req: NextRequest) {
       }
       // Extension + content type come from the ONE decision helper the
       // simulator proves (render-decision.ts), not a literal restated here.
-      const uploaded = { url: await hostRenderedMedia(svc, `compositions/${row.brokerage_id}/${row.composition_id}/${row.id}.${outputExtension(composition.duration_frames)}`, bytes, outputContentType(composition.duration_frames), stillBucket) }
+      const uploaded = { url: await hostRenderedMedia(svc, `compositions/${row.brokerage_id}/${row.composition_id}/${row.id}${slideMarker}.${outputExtension(composition.duration_frames)}`, bytes, outputContentType(composition.duration_frames), stillBucket) }
       await recordRenderCompleted({
         renderId: row.id, compositionId: row.composition_id,
         status: "succeeded", outputUrl: uploaded.url, thumbnailUrl: uploaded.url,

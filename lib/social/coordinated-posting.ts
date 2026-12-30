@@ -35,7 +35,7 @@
  * it — not the cron, not a person's retry — until `reconcileSocialPublishLedger` has asked the provider.
  */
 import { createHash } from "node:crypto"
-import { logoMarker } from "@/lib/storage/parse-object-url"
+import { carriedLogoMarker, logoMarker } from "@/lib/storage/parse-object-url"
 import { mergeBrokerageSettings } from "@/lib/settings/brokerage-settings-merge"
 import { resolveTenantAdmin, TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 
@@ -389,11 +389,11 @@ async function defaultStoredType(url: string): Promise<string | null> {
   if (error) { console.error(`[coordinated-posting] storage metadata unread for ${obj.objectPath}: ${error.message}`); return null }
   return (data as { contentType?: string | null } | null)?.contentType ?? null
 }
+const OTHER_LOGO_WHY = "Held — This image already carries another logo — choose the original photo."
 /** Is THIS logo already on the picture? The listing record says a logo overlay, or our generator marked the object. */
 function alreadyCarries(f: MediaFact, logoUrl: string): boolean {
   if (f.hasLogoOverlay) return true
-  const base = process.env.NEXT_PUBLIC_SUPABASE_URL
-  return !!base && f.url.startsWith(`${base}/storage/v1/object/public/agent-media/ai-images/`) && f.url.endsWith(`${logoMarker(logoUrl)}.png`)
+  return carriedLogoMarker(f.url) === logoMarker(logoUrl)
 }
 const ADD_LOGO_WHY = "Held — add your logo (team or brokerage brand settings), then coordinate this post again. A picture is never posted without it."
 
@@ -550,6 +550,8 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
       try { logo = await (deps.resolveLogo ?? defaultResolveLogo)({ brokerageId: actor.brokerageId, teamId: teamOfSeat.get(owner) ?? null, agentUserId: owner }) }
       catch (e) { unreadable = true; console.error(`[coordinated-posting] logo for ${a.id}: ${e instanceof Error ? e.message : String(e)}`) }
       if (!logo) { destinations.push({ accountId: a.id, platform: a.platform, accountName: a.account_name ?? null, ownerUserId: owner, ownerName: nameOf.get(owner) ?? null, route: "refused", why: unreadable ? "Your logo could not be read — nothing was sent to this account." : ADD_LOGO_WHY }); continue }
+      const mine = logoMarker(logo.url)
+      if (pictureFacts.some((f) => !f.hasLogoOverlay && (carriedLogoMarker(f.url) ?? mine) !== mine)) { destinations.push({ accountId: a.id, platform: a.platform, accountName: a.account_name ?? null, ownerUserId: owner, ownerName: nameOf.get(owner) ?? null, route: "refused", why: OTHER_LOGO_WHY }); continue }
     }
     let copy: "sender_variant" | "same_text" = ownVoice.get(owner) ? "sender_variant" : "same_text"
     let variantVersion: string | null = null

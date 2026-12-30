@@ -22,6 +22,7 @@
  */
 
 import { createServiceClient } from '@/lib/supabase/service'
+import { blockedChannels } from '@/lib/platform/suppression-list'
 import { IDENTITY_INFERRED_OUTREACH_POLICY, inferredIdentityStamps } from '@/lib/lead-pipeline/social-identity-resolve'
 import { isStaffAttestationRow } from '@/lib/contact-pipeline/staff-consent-attestation'
 
@@ -139,13 +140,10 @@ export function platformOptedOut(details: Record<string, unknown> | null | undef
   return !!((details ?? {}) as { email_opt_out?: unknown }).email_opt_out
 }
 
-/**
- * PURE — does a platform_suppression_list row with this reason bind a send on this channel? `federal_dnc` is the telephone
- * registry and `sms_stop` a texted STOP (calls and texts only, both); every other reason — and an unknown or missing one (fail closed) — binds every channel.
- */
+/** PURE — does a platform_suppression_list row with this reason bind a send on this channel? The ONE map says
+ *  (lib/platform/suppression-list.ts REASON_CHANNELS). */
 function platformReasonBinds(reason: string | null | undefined, channel: SuppressionChannel): boolean {
-  if (reason === 'federal_dnc' || reason === 'sms_stop') return channel === 'sms' || channel === 'phone'
-  return true
+  return blockedChannels(reason).includes(channel)
 }
 
 /**

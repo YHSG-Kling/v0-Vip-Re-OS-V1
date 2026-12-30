@@ -869,19 +869,32 @@ async function main() {
   const stuck = await settle<any>(() => SL.addToSuppressionList({ phone: "+15551230000", email: "p@example.test", reason: "explicit_opt_out" }))
   check("ADVERSE a refused widening fails loud and the email row is still written", stuck.value?.added === false && /could not be widened/.test(stuck.value.reason) && listed().some((r) => r.email === "p@example.test"), { stuck, rows: listed() })
   const M8 = readdirSync(migDir).filter((f) => f.startsWith("m1608")).map((f) => readFileSync(join(migDir, f), "utf8")).join("")
-  check("FAILING CASE m1608 lets only the channel-scoped reasons widen (the trigger itself is proven in Postgres)", /OLD\.reason IN \('sms_stop','federal_dnc','spam_complaint'\) AND NEW\.reason IN \('explicit_opt_out','litigator','tcpa_violation'\)/.test(M8) && /NEW\.phone_digits IS DISTINCT FROM OLD\.phone_digits/.test(M8))
-  const widenFrom = async (from: string, to: string) => {
+  const map = SL.REASON_CHANNELS ?? {}
+  const wider = (f: string, t: string) => map[f].every((c: string) => map[t].includes(c)) && map[t].length > map[f].length
+  const fromMap = Object.keys(map).flatMap((f) => Object.keys(map).filter((t) => wider(f, t)).map((t) => `${f}>${t}`)).sort()
+  const lists = /OLD\.reason IN \(([^)]*)\) AND NEW\.reason IN \(([^)]*)\)/.exec(M8)
+  const names = (x: string) => x.split(",").map((v) => v.trim().replace(/'/g, ""))
+  const fromSql = lists ? names(lists[1]).flatMap((f) => names(lists[2]).map((t) => `${f}>${t}`)).sort() : []
+  check("FAILING CASE m1608's trigger allows exactly the strictly-wider moves of the one map", fromMap.length === 10 && fromMap.join() === fromSql.join(), { fromMap, fromSql })
+  const widenFrom = async (from: string, to: string, email?: string) => {
     G.__LV.mem = mem7({ platform_suppression_list: [{ id: "x", phone_digits: "5551230000", reason: from }] }, { uuidIds: true, unique: { platform_suppression_list: [["phone_digits"], ["email"]] } })
-    const r = await settle<any>(() => SL.addToSuppressionList({ phone: "+15551230000", reason: to }))
+    const r = await settle<any>(() => SL.addToSuppressionList({ phone: "+15551230000", email, reason: to }))
     return { r, reason: listed()[0].reason }
   }
-  for (const from of ["sms_stop", "federal_dnc", "spam_complaint"]) {
+  const spam = await widenFrom("sms_stop", "spam_complaint", "p@example.test")
+  const spamMail = await settle<any>(() => CS.checkSuppression({ phone: "+15551230000", brokerageId: B, channel: "email" }))
+  check("FAILING CASE sms_stop then a spam complaint: the phone row widens and email is blocked", spam.reason === "spam_complaint" && spamMail.value?.suppressed === true, { spam, spamMail })
+  for (const from of ["sms_stop", "federal_dnc"]) {
     const got = await widenFrom(from, "litigator")
     check(`FAILING CASE ${from} widens`, got.r.value?.added === true && got.reason === "litigator", got)
   }
-  for (const held of ["explicit_opt_out", "litigator", "tcpa_violation", "manual_admin"]) {
-    const got = await widenFrom(held, held === "explicit_opt_out" ? "litigator" : "explicit_opt_out")
-    check(`POSITIVE CONTROL terminal reason ${held} is refused a move and still counts as listed`, got.r.value?.added === true && got.reason === held, got)
+  for (const [held, asked] of [["sms_stop", "federal_dnc"], ["federal_dnc", "sms_stop"], ["explicit_opt_out", "litigator"], ["spam_complaint", "explicit_opt_out"], ["manual_admin", "tcpa_violation"]]) {
+    const got = await widenFrom(held, asked)
+    check(`POSITIVE CONTROL equal scope: ${held} then ${asked} changes nothing`, got.r.value?.added === true && got.reason === held, got)
+  }
+  for (const [held, asked] of [["explicit_opt_out", "sms_stop"], ["spam_complaint", "federal_dnc"]]) {
+    const got = await widenFrom(held, asked)
+    check(`ADVERSE narrowing is refused: ${held} stays after ${asked}`, got.reason === held, got)
   }
   process.env.TWILIO_PHONE_NUMBER = prevNum
 
@@ -893,9 +906,20 @@ async function main() {
   const gen = (name: string) => `https://ref.supabase.example.test/storage/v1/object/public/agent-media/ai-images/social_post/${name}.png`
   const marked = gen(`1-a${PU.logoMarker?.(BRAND.url)}`), otherLogo = gen(`2-b${PU.logoMarker?.("https://cdn.example.test/old.png")}`), plain = gen("3-c")
   stamped.length = 0
-  const two = await plan(declared, [marked, otherLogo, plain], logoDeps(BRAND))
+  const two = await plan(declared, [marked, plain], logoDeps(BRAND))
   check("FAILING CASE a generated picture already carrying this logo is not stamped again", two.child?.media_urls?.[0] === marked && !stamped.some((x) => x.imageUrl === marked), { two, stamped })
-  check("POSITIVE CONTROL another logo's marker and an unmarked picture are stamped", stamped.map((x) => x.imageUrl).join() === [otherLogo, plain].join(), stamped)
+  check("POSITIVE CONTROL an unmarked picture beside it is stamped", stamped.map((x) => x.imageUrl).join() === plain, stamped)
+  // Integrator review (r10): another logo's marker used to be stamped over; it is now held, never a second logo.
+  stamped.length = 0
+  const second = await plan(declared, [otherLogo], logoDeps(BRAND))
+  check("FAILING CASE a picture carrying another logo is held, nothing stamped", !second.child && stamped.length === 0 && /This image already carries another logo — choose the original photo/.test(second.res?.destinations?.[0]?.why ?? ""), second)
+  const slide = (n: number) => `https://ref.supabase.example.test/storage/v1/object/public/video-assets/compositions/${B}/CarouselSlide/r${n}${PU.logoMarker?.(BRAND.url)}.png`
+  const carousel = await plan(declared, [slide(1), slide(2)], logoDeps(BRAND))
+  check("FAILING CASE rendered carousel slides carrying this logo go out unstamped", carousel.child?.media_urls?.join() === [slide(1), slide(2)].join() && stamped.length === 0 && carousel.child.post_brief.coordinated_logo_url === BRAND.url, { carousel, stamped })
+  const teamCarousel = await plan(declared, [slide(1)], logoDeps({ url: "https://cdn.example.test/team-logo.png", level: "team" }))
+  check("ADVERSE a team sender's copy of a brokerage-logo carousel is held", !teamCarousel.child && /another logo/.test(teamCarousel.res?.destinations?.[0]?.why ?? ""), teamCarousel)
+  const RC = stripComments(readFileSync(join(process.cwd(), "app/api/internal/remotion/render-composition/route.ts"), "utf8"))
+  check("FAILING CASE the slide render names its file with the logo it draws", /composition_id === "CarouselSlide" \? [^\n]*brand\?\.logoUrl/.test(RC) && /\$\{row\.id\}\$\{slideMarker\}\./.test(RC))
   const withRecords = async (records: Record<string, any[]>, url: string, extra: any = {}) => { stamped.length = 0; const r = await plan(declared, [url], { ...logoDeps(null), ...extra }, [], records); return r }
   const overlay = await plan(declared, [PIC[0]], logoDeps(BRAND), [], { listing_media: [{ brokerage_id: B, file_url: PIC[0], media_type: "photo", has_logo_overlay: true }] })
   check("FAILING CASE a listing photo recorded with a logo overlay is left as it is", overlay.child?.media_urls?.[0] === PIC[0], overlay)
