@@ -30,6 +30,7 @@ import { LandingVideo } from "@/app/components/public-site/LandingVideo"
 import { pickSiteHeroVideo } from "@/lib/video/public-video"
 import { tenantLandingPagePath, tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { resolveArchivedSiteSuccessor } from "@/lib/tenant-site/successor"
+import { resolveBrandLogo } from "@/lib/branding/resolve-brand-context"
 import { listingPhotoUrl, siteBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata } from "@/lib/platform/product-brand"
 import { HomeCover } from "@/app/components/portal/HomeCover"
 import { formatCalendarDateLong, formatTimeRange12 } from "@/lib/format/dates"
@@ -191,7 +192,8 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
   const teamLeads = new Set<string>(teamLeadUserIds ?? [])
   const primary = siteBrandColor(b.primary_color).color
   // The tenant's mark on a listing with no photo (the ONE sanitizer, lib/platform/product-brand.ts tenantMarkFrom).
-  const mark = tenantMarkFrom({ displayName: b.name, visual: { logoUrl: b.logo_url, primaryColor: primary } })
+  const logoUrl = (await resolveBrandLogo({ brokerageId: b.id })) ?? b.logo_url
+  const mark = tenantMarkFrom({ displayName: b.name, visual: { logoUrl, primaryColor: primary } })
   const chatOn = b.widget_enabled !== false
   const place = [b.city, b.state].filter(Boolean).join(", ")
   const about = (b.about_text ?? b.bio_text ?? "").trim()
@@ -203,7 +205,7 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
     "@type": "RealEstateAgent",
     name: b.name,
     url: pageUrl,
-    ...(b.logo_url ? { logo: b.logo_url } : {}),
+    ...(logoUrl ? { logo: logoUrl } : {}),
     ...(b.phone ? { telephone: b.phone } : {}),
     ...(b.email ? { email: b.email } : {}),
     ...(b.city || b.state ? { address: { "@type": "PostalAddress", ...(b.city ? { addressLocality: b.city } : {}), ...(b.state ? { addressRegion: b.state } : {}), addressCountry: "US" } } : {}),
@@ -216,9 +218,9 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
       {/* HERO — the tenant's brand, full bleed */}
       <header style={{ backgroundColor: primary }} className="text-white">
         <div className="container mx-auto px-6 py-20">
-          {b.logo_url && (
+          {logoUrl && (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={b.logo_url} alt={b.name} className="h-14 mb-8 object-contain" />
+            <img src={logoUrl} alt={b.name} className="h-14 mb-8 object-contain" />
           )}
           <h1 className="text-4xl md:text-6xl font-black tracking-tight text-balance">{b.name}</h1>
           {office && <p className="mt-3 text-xl md:text-2xl font-semibold text-white/90">{office.name}</p>}
