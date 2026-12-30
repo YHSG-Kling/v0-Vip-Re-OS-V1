@@ -1,0 +1,36 @@
+}
+export interface ClosureRecord { wave: number; lane: string; text: string }
+export interface Inventory { generatedFrom: string; items: InventoryItem[]; closureRecords: ClosureRecord[] }
+
+export interface Disposition {
+  s: Status
+  /** evidence for a closure: `path#anchor` · `mig:mNNN` · `key:test:name` · `env:NAME` (a carried item's proof that the name is real) */
+  e?: string[]
+  k?: CarryKind
+  o?: Owner
+  /** reason (carried / none-recorded) — free text, or a legend code `[XX]` */
+  r?: string
+  /** who closed it (closed rows) */
+  by?: string
+  lc?: boolean
+}
+export interface Row extends InventoryItem { d: Disposition; basis: string; launchCritical: boolean; resolved: ResolvedEvidence[] }
+export interface ResolvedEvidence { ev: string; ok: boolean; at?: string; why?: string }
+
+// ── extraction ───────────────────────────────────────────────────────────�
+const HEADING_TO_SECTION: Array<[RegExp, SectionCode]> = [
+  [/still open/i, "SO"], [/outside[- ]lane/i, "OL"], [/blind spot/i, "BS"], [/waiting[_ ]external/i, "WE"],
+  [/owner decision/i, "OD"], [/items not (closed|applied)/i, "NC"], [/owner items/i, "OI"], [/still red/i, "SR"],
+]
+const CLOSURE_HEADINGS = /items closed|items applied|closure table|what changed/i
+
+export function normalizeText(s: string): string {
+  return s.replace(/\s+/g, " ").trim()
+}
+export function digestOf(s: string): string {
+  return createHash("sha1").update(normalizeText(s)).digest("hex").slice(0, 12)
+scripts/open-loop-ledger-dispositions-154k.ts:34:  // WORDING MOVED (wave 160 F1): the home-value door's import now also names legacyBoxPhoneConsent; the evidence is the same door on captureConsentedContact.
+{
+ "generatedFrom": "60 files: lane14[2-7]*-notes.md + WAVE14[2-7]_FINAL_REPORT.md",
+ "items": [
+  {"id":"146R-RP-01","wave":146,"lane":"R","section":"RP","text":"**P0 — security, release-blocking, owner SQL (not code):** the five document buckets read `open` from `pg_policies` (`storage_bucket_policy_readiness()`, m874): any signed-in user of any tenant can read, overwrite or delete every object in `agent-documents`, `brokerage-forms`, `client-documents`, `offer-documents`, `transaction-documents` (0 objects live today). The code side is finished — per-party path rules, the …","digest":
