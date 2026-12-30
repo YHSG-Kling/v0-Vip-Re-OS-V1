@@ -158,7 +158,7 @@ const approvedPlan = () => ({ platform: "google", version: 1, approved_version: 
 const googleInput = (over: Row = {}) => ({
   platform: "google", objective: "leads", campaignName: "12 Harbor Lane", dailyBudgetUsd: 25, brokerageName: "Fixture Realty",
   creative: { headline: "Harbor Lane 3-bed", primaryText: "A bright 3-bed near the water.", description: "Tour it with Fixture Realty.", destinationUrl: "https://example.test/h", mediaAssetUrl: "https://cdn.example.test/a.png", approvedHeadlines: ["Tour Harbor Lane", "Near the water in Destin"] },
-  targeting: { locations: [{ city: "Destin", state: "FL" }], keywords: ["homes for sale destin"] }, specialAdCategory: "HOUSING", ...over,
+  targeting: { locations: [{ city: "Destin", state: "FL" }], keywordGroups: [{ name: "Homes in Destin", keywords: [{ text: "homes for sale destin", match: "PHRASE" }] }], negativeKeywords: ["jobs", "rent"] }, specialAdCategory: "HOUSING", ...over,
 })
 const metaInput = () => ({
   platform: "facebook", objective: "traffic", campaignName: "12 Harbor Lane", dailyBudgetUsd: 25, brokerageName: "Fixture Realty",
@@ -168,6 +168,8 @@ const metaInput = () => ({
 
 async function main() {
   console.log(`wave160-f5-guard — tree: ${ROOT}${AT_BASE ? " (BASE)" : ""}`)
+  // the approved image is read with fetch before anything is created
+  globalThis.fetch = (async () => (meta.imageFails ? new Response("no", { status: 404 }) : new Response(meta.bytes))) as typeof fetch
   const M = await load("lib/ads/ad-manager.ts")
   const { publishLaunchingCampaigns } = await load("lib/ads/launch-assembler.ts")
   const { ingestAdPerformance } = await load("lib/ads/ad-performance-ingest.ts")
@@ -290,6 +292,34 @@ async function main() {
     w = await loopWorld(0); w.tables.ad_performance = []; row(w).targeting_config.provider_status = { read_error: "down", read_at: NOW.toISOString() }
     r = await watch(w)
     check("unreadable: 'could not check', never read as fine", r.unchecked === 1 && w.tables.notifications.some((x: Row) => /could not check/i.test(x.title)), { r, notes: w.tables.notifications })
+  }
+
+  console.log("\n[b/c] Google sends keywords, locations and copy, or nothing; Meta carries the approved image, or nothing")
+  for (const [label, over, ok] of [
+    ["positive: complete", {}, true], ["no keywords", { keywordGroups: [] }, false], ["no city or state", { locations: [] }, false],
+  ] as const) {
+    Object.assign(google, { approval: "APPROVED", status: "PAUSED" }); G.__F5.gateway = googleGateway
+    const structure = P.buildGoogleAdStructure(googleInput())
+    Object.assign(structure, over)
+    const before = calls().length
+    const { googleConnector } = await load("lib/ads/connectors/google.ts")
+    const r: any = await quiet(() => googleConnector.publishCampaign({ structure, cred: { accessToken: "t", accountId: "123", config: { developer_token: "d" }, brokerageId: "brk1" } }))
+    const made = calls().slice(before).flatMap((c) => c.body?.mutateOperations ?? [])
+    check(`google ${label}`, r.ok === ok && (ok ? ["adGroupCriterionOperation", "campaignCriterionOperation", "adGroupAdOperation"].every((k) => made.some((o: Row) => k in o)) : made.length === 0), { r, made: made.length })
+  }
+  {
+    const s = P.buildGoogleAdStructure(googleInput())
+    check("negatives are sent as negative criteria, ZIP and demographics never", s.negativeKeywords.length > 0 && !JSON.stringify(s).match(/32459|"age|gender|"zip/i), s)
+  }
+  for (const [label, url, imageFails, ok] of [["positive: approved image", "https://cdn.example.test/a.png", false, true], ["no image", null, false, false], ["image unreadable", "https://cdn.example.test/a.png", true, false]] as const) {
+    Object.assign(meta, { imageFails, bytes: PNG })
+    const structure = P.buildMetaAdStructure(metaInput())
+    structure.media.url = url
+    const before = calls().length
+    const { metaConnector } = await load("lib/ads/connectors/meta.ts")
+    const r: any = await quiet(() => metaConnector.publishCampaign({ structure, cred: { accessToken: "t", accountId: "9", config: {}, brokerageId: "brk1" } }))
+    const posts = calls().slice(before).filter((c) => c.via === "graphPost")
+    check(`meta ${label}`, r.ok === ok && (ok ? posts.some((c) => c.body?.object_story_spec?.link_data?.image_hash) : !posts.some((c) => /campaigns/.test(String(c.path ?? c.url ?? "")))), { r, posts: posts.length })
   }
   console.log(`\nwave160-f5: ${passed} passed, ${failed} failed`)
   process.exit(failed ? 1 : 0)

@@ -231,6 +231,8 @@ export async function assembleAdFromCampaign(
   }
   const inclusionGated = true
 
+  // Google Search publishes what the person approved on the ad plan (lib/ads/ad-plan.ts): keywords, negatives, lines.
+  const plan = campaign.platform === "google" && tc.ad_plan?.approved_at ? tc.ad_plan : null
   const input: AdBuildInput = {
     platform:       campaign.platform as AdBuildInput["platform"],
     objective:      (campaign.objective as AdObjective) ?? "leads",
@@ -246,8 +248,10 @@ export async function assembleAdFromCampaign(
       mediaAssetUrl:  creative.media_asset_url,
       destinationUrl: creative.destination_url,
       videoAd,
+      ...(plan ? { headlines: plan.copy.headlines as string[], descriptions: plan.copy.descriptions as string[] } : {}),
     },
     targeting: {
+      ...(plan ? { keywordGroups: plan.channel.groups, negativeKeywords: plan.channel.negatives } : {}),
       locations: locations.map((l: any) => ({ city: l.city, state: l.state, zip: l.zip, radiusMiles: l.radius_miles ?? l.radiusMiles })),
       audienceExternalId: (tc.audience_external_id as string | null) ?? null,
       audienceExternalIds: includedExternal.ids,

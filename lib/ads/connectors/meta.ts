@@ -72,6 +72,24 @@ async function graph(path: string, init: RequestInit & { token: string }): Promi
   return { ok: res.ok, json: res.data, status: res.status ?? (res.ok ? 200 : 400) }
 }
 
+/** The approved image's bytes: a public https JPEG or PNG, read before anything is created. */
+async function approvedImageBytes(url: string | null): Promise<{ ok: true; base64: string } | { ok: false; error: string }> {
+  if (!url) return { ok: false, error: "this ad has no approved image" }
+  try {
+    const u = new URL(url)
+    if (u.protocol !== "https:" || /^(localhost|127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[)|\.(local|internal)$/i.test(u.hostname)) return { ok: false, error: "the image address is not a public web address" }
+    const res = await fetch(u, { redirect: "error", signal: AbortSignal.timeout(15000) })
+    if (!res.ok) return { ok: false, error: `the image could not be read (${res.status})` }
+    const bytes = Buffer.from(await res.arrayBuffer())
+    const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8, png = bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    if (!jpeg && !png) return { ok: false, error: "the approved file is not a JPEG or PNG image (video ads are not published from here)" }
+    if (bytes.length > 30 * 1024 * 1024) return { ok: false, error: "the image is over Meta's 30 MB limit" }
+    return { ok: true, base64: bytes.toString("base64") }
+  } catch (e) {
+    return { ok: false, error: `the image could not be read (${(e as Error).message})` }
+  }
+}
+
 export const metaConnector: AdConnector = {
   platform: "facebook",
 
@@ -104,13 +122,21 @@ export const metaConnector: AdConnector = {
     const acct = `act_${cred.accountId}`
     const post = (path: string, body: Record<string, unknown>) =>
       graph(path, { method: "POST", token: cred.accessToken, headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+    // WAVE 160 (F5): the creative carries the APPROVED image or nothing is created (Meta would otherwise invent one from the page).
+    const image = await approvedImageBytes((args.structure as { media?: { url?: string | null } }).media?.url ?? null)
+    if (!image.ok) return { ok: false, error: `${image.error} — nothing was created` }
     try {
+      const uploaded = await post(`${acct}/adimages`, { bytes: image.base64 })
+      const hash = (Object.values(uploaded.json?.images ?? {})[0] as { hash?: string } | undefined)?.hash
+      if (!uploaded.ok || !hash) return { ok: false, error: uploaded.json?.error?.message ?? "Meta did not accept the image — nothing was created" }
+      const spec = s.adCreative!.object_story_spec as { link_data?: Record<string, unknown> }
+      const adCreative = { ...s.adCreative, object_story_spec: { ...spec, link_data: { ...spec?.link_data, image_hash: hash } } }
       const camp = await post(`${acct}/campaigns`, s.campaign)
       if (!camp.ok || !camp.json?.id) return { ok: false, error: camp.json?.error?.message ?? `campaign create failed (${camp.status})` }
       const campaignId = String(camp.json.id)
       const set = await post(`${acct}/adsets`, { ...s.adSet, campaign_id: campaignId })
       if (!set.ok || !set.json?.id) return { ok: false, externalCampaignId: campaignId, error: set.json?.error?.message ?? "ad set create failed" }
-      const creative = await post(`${acct}/adcreatives`, s.adCreative)
+      const creative = await post(`${acct}/adcreatives`, adCreative)
       if (!creative.ok || !creative.json?.id) return { ok: false, externalCampaignId: campaignId, error: creative.json?.error?.message ?? "creative create failed" }
       const ad = await post(`${acct}/ads`, { ...s.ad, adset_id: set.json.id, creative: { creative_id: creative.json.id } })
       if (!ad.ok || !ad.json?.id) return { ok: false, externalCampaignId: campaignId, error: ad.json?.error?.message ?? "ad create failed" }
