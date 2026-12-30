@@ -432,8 +432,10 @@ async function sectionE() {
   const before = await S.checkSuppression({ brokerageId: A, contactId: C, phone: "+18135550147", channel: "sms" }, { client: svc })
   check("T0−1: the person is sendable (control — the gate is not simply always closed)", before.suppressed === false)
   // T0 — the STOP arrives on the verified inbound door and is written through THE one writer.
-  const stop = U.detectOptOutIntent("STOP")
-  const w = await W.processOptOutFromVerifiedInbound({ entityType: "contact", entityId: C, channel: stop.channel, source: "inbound_sms", rawMessage: "STOP" }, { client: svc as never, emit: (async () => {}) as never })
+  // RULE MOVED (integrator ruling under §6, 2026-12-30; owner may override): a plain texted STOP is texts and calls; the all-channel
+  // sync this section judges is the words that name everything. (Plain STOP is held by test:wave160-lv-comms and suppression-everywhere.)
+  const stop = U.detectOptOutIntent("do not contact me")
+  const w = await W.processOptOutFromVerifiedInbound({ entityType: "contact", entityId: C, channel: stop.channel, source: "inbound_sms", rawMessage: "do not contact me" }, { client: svc as never, emit: (async () => {}) as never })
   const list = rows(svc, "contact_suppression_list").filter((r) => r.contact_id === C)
   check("T0: the STOP lands on the contact flags (all four channels) AND one list row per channel (email, sms, phone, mail)",
     w.success && w.globalDNC && w.listSynced === true && JSON.stringify(list.map((r) => r.channel).sort()) === JSON.stringify(["email", "mail", "phone", "sms"]), JSON.stringify({ w, n: list.length }))

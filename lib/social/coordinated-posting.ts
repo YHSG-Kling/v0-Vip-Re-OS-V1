@@ -1007,7 +1007,7 @@ export async function requeueHeldPosts(svc: any, brokerageId: string, seat: { us
 // ─── WHOSE ACCOUNT MAY A POST LEAVE ON ──────────────────────────────────────────────────────────────────────────────────
 /** WHOSE ACCOUNT MAY CARRY A POST (G4): its author's own, the brokerage channel, or a brokerage page opted in to coordinated
  *  posting — and never one a supervisor holds. The one automated door is the approved-video YouTube publish, named on the video. */
-export async function postingAccountVerdict(svc: Svc, i: { brokerageId: string; account: { id?: string | null; user_id?: string | null; platform?: string | null; account_id?: string | null; scope?: string | null }; posterUserId: string | null; postId?: string | null }): Promise<{ ok: true } | { ok: false; why: string }> {
+export async function postingAccountVerdict(svc: Svc, i: { brokerageId: string; account: { id?: string | null; user_id?: string | null; platform?: string | null; account_id?: string | null; scope?: string | null; agent_id?: string | null }; posterUserId: string | null; postId?: string | null }): Promise<{ ok: true } | { ok: false; why: string }> {
   const a = i.account
   const held = await readSocialHolds(svc, i.brokerageId)
   if (!held.ok) return { ok: false, why: "Held: whether this account is still approved could not be checked — not posted." }
@@ -1015,6 +1015,13 @@ export async function postingAccountVerdict(svc: Svc, i: { brokerageId: string; 
     if (isSocialHeld(held.holds[socialHoldKey(a.user_id, a.platform)])) return { ok: false, why: HELD_WHY }
   }
   if (i.posterUserId && a.user_id === i.posterUserId) return { ok: true }
+  // A row naming no person: the brokerage's own when it names no agent either; else it is that agent's.
+  if (!a.user_id) {
+    if (!a.agent_id) return { ok: true }
+    const { data, error } = await svc.from("agents").select("user_id").eq("id", a.agent_id).eq("brokerage_id", i.brokerageId).maybeSingle()
+    if (error) return { ok: false, why: "Held: whose account this is could not be checked — not posted." }
+    if (i.posterUserId && (data as { user_id?: string } | null)?.user_id === i.posterUserId) return { ok: true }
+  }
   if (a.scope === "brokerage") return { ok: true }
   if (i.postId && String(a.platform).toLowerCase() === "youtube") {
     const { data, error } = await svc.from("ai_video_projects").select("id").eq("brokerage_id", i.brokerageId).eq("video_metadata->youtube->>queued_social_post_id", i.postId).limit(1)
