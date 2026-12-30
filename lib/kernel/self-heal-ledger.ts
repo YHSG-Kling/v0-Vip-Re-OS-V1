@@ -184,6 +184,12 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
     reason: "The provider redelivers, but a disconnected account or a bad file needs a person; the item closes itself when a later delivery keeps the files.",
     describes: "a completed e-signature envelope whose signed PDF or certificate was not kept in the deal file",
   },
+  shared_state_rule: {
+    tier: "escalate",
+    action: null,
+    reason: "A state rule every brokerage in the state shares is changed by platform staff only; an approval of a rule nothing runs needs an engineering change.",
+    describes: "an approved state-rule change waiting on platform staff",
+  },
   reaper_run_failed: {
     tier: "escalate",
     action: null,
