@@ -380,6 +380,8 @@ async function national() {
   const files = ["app/dashboard/listings/[id]/cma/tabs/cma-report-tab.tsx", "app/portal/[contactId]/documents/[documentId]/page.tsx", "app/actions/ai-transaction-coordinator.ts", "app/actions/ai-predictions.ts"]
   const bad = files.filter((f) => DEFAULTED.test(stripComments(src(f))))
   check("L17 no missing state becomes FL / TX in the four named files", bad.length === 0 && DEFAULTED.test(`x.state || "FL"`) && DEFAULTED.test("s ?? 'TX'"), bad.join(", "))
+  const ms = stripComments(src("lib/transactions/milestone-service.ts"))
+  check("L18 the deadline zone is the property state's, from the one table", /STATE_TO_IANA_TIMEZONE\[/.test(ms) && /property_state/.test(ms) && !/America\/New_York/.test(ms))
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })
