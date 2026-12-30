@@ -1,0 +1,391 @@
+{
+ "evidence": "SANDBOX (ElevenLabs TEST account, owner: test only)",
+ "voice": "Lola - American Documentary Narrator (MQCqYs9QBU817XwwHCTz, from creative_list_voices)",
+ "model": "eleven_v4",
+ "input": "listing-tts.txt",
+ "provider_duration_secs": 33.04,
+ "file": "listing.mp3",
+ "note": "[short pause] tags removed from the word list; times are the provider's alignment",
+ "words": [
+  {
+   "text": "Just",
+   "start": 0,
+   "end": 0.24
+  },
+  {
+   "text": "listed",
+   "start": 0.32,
+   "end": 0.72
+  },
+  {
+   "text": "at",
+   "start": 0.84,
+   "end": 0.96
+  },
+  {
+   "text": "forty-eight",
+   "start": 1.04,
+   "end": 1.52
+  },
+  {
+   "text": "Harbor",
+   "start": 1.68,
+   "end": 2
+  },
+  {
+   "text": "View",
+   "start": 2.12,
+   "end": 2.24
+  },
+  {
+   "text": "Drive",
+   "start": 2.32,
+   "end": 2.72
+  },
+  {
+   "text": "in",
+   "start": 2.8,
+   "end": 2.88
+  },
+  {
+   "text": "Sampleton.",
+   "start": 2.96,
+   "end": 3.627
+  },
+  {
+   "text": "The",
+   "start": 4.6,
+   "end": 4.64
+  },
+  {
+   "text": "setting",
+   "start": 4.72,
+   "end": 4.96
+  },
+  {
+   "text": "from",
+   "start": 5.04,
+   "end": 5.2
+  },
+  {
+   "text": "above",
+   "start": 5.44,
+   "end": 5.68
+  },
+  {
+   "text": "takes",
+   "start": 5.76,
+   "end": 6
+  },
+  {
+   "text": "in",
+   "start": 6.08,
+   "end": 6.16
+  },
+  {
+   "text": "a",
+   "start": 6.2,
+   "end": 6.24
+  },
+  {
+   "text": "pool",
+   "start": 6.4,
+   "end": 6.72
+  },
+  {
+   "text": "and",
+   "start": 6.8,
+   "end": 6.96
+  },
+  {
+   "text": "dock.",
+   "start": 7.04,
+   "end": 7.46
+  },
+  {
+   "text": "The",
+   "start": 8.2,
+   "end": 8.24
+  },
+  {
+   "text": "entry",
+   "start": 8.32,
+   "end": 8.72
+  },
+  {
+   "text": "has",
+   "start": 8.8,
+   "end": 9.04
+  },
+  {
+   "text": "wide-plank",
+   "start": 9.12,
+   "end": 9.84
+  },
+  {
+   "text": "white",
+   "start": 10,
+   "end": 10.16
+  },
+  {
+   "text": "oak.",
+   "start": 10.24,
+   "end": 10.64
+  },
+  {
+   "text": "The",
+   "start": 11.24,
+   "end": 11.28
+  },
+  {
+   "text": "great",
+   "start": 11.36,
+   "end": 11.6
+  },
+  {
+   "text": "room",
+   "start": 11.68,
+   "end": 11.92
+  },
+  {
+   "text": "has",
+   "start": 12,
+   "end": 12.16
+  },
+  {
+   "text": "vaulted",
+   "start": 12.32,
+   "end": 12.64
+  },
+  {
+   "text": "glass",
+   "start": 12.72,
+   "end": 13.12
+  },
+  {
+   "text": "to",
+   "start": 13.2,
+   "end": 13.28
+  },
+  {
+   "text": "the",
+   "start": 13.32,
+   "end": 13.36
+  },
+  {
+   "text": "bay.",
+   "start": 13.44,
+   "end": 13.84
+  },
+  {
+   "text": "The",
+   "start": 14.36,
+   "end": 14.4
+  },
+  {
+   "text": "kitchen",
+   "start": 14.48,
+   "end": 14.8
+  },
+  {
+   "text": "has",
+   "start": 14.88,
+   "end": 15.12
+  },
+  {
+   "text": "sage",
+   "start": 15.2,
+   "end": 15.52
+  },
+  {
+   "text": "cabinets",
+   "start": 15.6,
+   "end": 16.16
+  },
+  {
+   "text": "and",
+   "start": 16.24,
+   "end": 16.32
+  },
+  {
+   "text": "quartz.",
+   "start": 16.48,
+   "end": 17.04
+  },
+  {
+   "text": "The",
+   "start": 17.6,
+   "end": 17.68
+  },
+  {
+   "text": "primary",
+   "start": 17.92,
+   "end": 18.16
+  },
+  {
+   "text": "bedroom",
+   "start": 18.24,
+   "end": 18.64
+  },
+  {
+   "text": "has",
+   "start": 18.72,
+   "end": 18.88
+  },
+  {
+   "text": "a",
+   "start": 18.92,
+   "end": 18.96
+  },
+  {
+   "text": "sloped",
+   "start": 19.04,
+   "end": 19.44
+  },
+  {
+   "text": "ceiling.",
+   "start": 19.52,
+   "end": 20.069
+  },
+  {
+   "text": "The",
+   "start": 20.52,
+   "end": 20.56
+  },
+  {
+   "text": "primary",
+   "start": 20.64,
+   "end": 21.04
+  },
+  {
+   "text": "bath",
+   "start": 21.12,
+   "end": 21.44
+  },
+  {
+   "text": "has",
+   "start": 21.52,
+   "end": 21.68
+  },
+  {
+   "text": "a",
+   "start": 21.76,
+   "end": 21.84
+  },
+  {
+   "text": "freestanding",
+   "start": 21.92,
+   "end": 22.48
+  },
+  {
+   "text": "tub.",
+   "start": 22.64,
+   "end": 22.98
+  },
+  {
+   "text": "Four",
+   "start": 23.68,
+   "end": 23.84
+  },
+  {
+   "text": "bedrooms,",
+   "start": 23.92,
+   "end": 24.72
+  },
+  {
+   "text": "three",
+   "start": 24.8,
+   "end": 24.96
+  },
+  {
+   "text": "baths,",
+   "start": 25.04,
+   "end": 25.76
+  },
+  {
+   "text": "two",
+   "start": 25.8,
+   "end": 25.84
+  },
+  {
+   "text": "thousand",
+   "start": 26,
+   "end": 26.32
+  },
+  {
+   "text": "six",
+   "start": 26.48,
+   "end": 26.64
+  },
+  {
+   "text": "hundred",
+   "start": 26.72,
+   "end": 26.96
+  },
+  {
+   "text": "square",
+   "start": 27.04,
+   "end": 27.28
+  },
+  {
+   "text": "feet.",
+   "start": 27.44,
+   "end": 27.829
+  },
+  {
+   "text": "Offered",
+   "start": 28.32,
+   "end": 28.72
+  },
+  {
+   "text": "at",
+   "start": 28.8,
+   "end": 28.96
+  },
+  {
+   "text": "eight",
+   "start": 29.04,
+   "end": 29.2
+  },
+  {
+   "text": "hundred",
+   "start": 29.28,
+   "end": 29.52
+  },
+  {
+   "text": "forty-nine",
+   "start": 29.68,
+   "end": 30.16
+  },
+  {
+   "text": "thousand",
+   "start": 30.32,
+   "end": 30.56
+  },
+  {
+   "text": "dollars.",
+   "start": 30.72,
+   "end": 31.28
+  },
+  {
+   "text": "Message",
+   "start": 31.76,
+   "end": 32.08
+  },
+  {
+   "text": "me",
+   "start": 32.16,
+   "end": 32.24
+  },
+  {
+   "text": "to",
+   "start": 32.32,
+   "end": 32.4
+  },
+  {
+   "text": "tour.",
+   "start": 32.48,
+   "end": 33.12
+  }
+ ]
+}
