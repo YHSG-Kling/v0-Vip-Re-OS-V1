@@ -41,6 +41,7 @@ import { loadRoutingProfiles, loadTerritoryClaimFacts } from "./routing-profiles
 import { assignByDefaultMethod } from "./default-assignment"
 import { resolveSoloAgentOwner } from "./solo-agent"
 import { resolvePlanTier } from "@/lib/billing/plan-tier"
+import { resolvePaidSourceOwner, type PaidSourceRef, type PaidTeam } from "./paid-source-owner"
 
 export interface ResolveAgentForContactInput {
   brokerageId: string
@@ -63,12 +64,15 @@ export interface ResolveAgentForContactInput {
    * own gated client (service / session / a proof's in-memory client). Omitted → the service client (unchanged).
    */
   client?: { from: (table: string) => any }
+  /** ROUTE TO WHO PAID (OI-W160-2): the paid click this person came from (./paid-source-owner.ts). */
+  paidSource?: PaidSourceRef | null
 }
 
 export interface ResolveAgentForContactResult {
   agentId: string | null
   method:
     | "owner"
+    | "paid_source"
     | "solo_agent"
     | "rule"
     /** An admin-approved agent ZIP territory took it (wave 159 Y5, G159-N11). */
@@ -82,6 +86,10 @@ export interface ResolveAgentForContactResult {
   teamId?: string | null
   /** Wave 159 ZL — why this agent (or why nobody), in words, for the capture's assignment record. */
   reason?: string
+  /** The paying team, when the payer's own routing was applied (the person never leaves it). */
+  paidTeamId?: string | null
+  /** Why a payer was passed over (the rules decided), for the capture's record. */
+  paidNote?: string
 }
 
 
@@ -102,6 +110,24 @@ const RULE_FIELDS =
 
 export async function resolveAgentForContact(
   input: ResolveAgentForContactInput
+): Promise<ResolveAgentForContactResult> {
+  if (!input.paidSource) return resolveByRungs(input, null)
+  const supabase = (input.client ?? createServiceClient()) as ReturnType<typeof createServiceClient>
+  const paid = await resolvePaidSourceOwner(supabase, input.brokerageId, input.paidSource)
+  if (paid.kind === "error") throw new Error(`resolveAgentForContact: ${paid.error} (no agent picked on a guess)`)
+  // The payer's claim outranks the door's owner hint: they bought this click.
+  if (paid.kind === "agent") return { agentId: paid.agentId, method: "paid_source", reason: paid.reason }
+  if (paid.kind === "none") {
+    const routed = await resolveByRungs(input, null)
+    return paid.note ? { ...routed, paidNote: paid.note, reason: `${routed.reason ?? routed.method}; ${paid.note}` } : routed
+  }
+  const scoped = await resolveByRungs({ ...input, teamId: paid.teamId }, paid)
+  return { ...scoped, teamId: paid.teamId, paidTeamId: paid.teamId, reason: `${paid.reason}; ${scoped.reason ?? scoped.method}` }
+}
+
+/** The one rung ladder. `paidTeam` narrows every rung to the team that paid. */
+async function resolveByRungs(
+  input: ResolveAgentForContactInput, paidTeam: PaidTeam | null,
 ): Promise<ResolveAgentForContactResult> {
   const supabase = (input.client ?? createServiceClient()) as ReturnType<typeof createServiceClient>
   const { brokerageId, ownerAgentId, source, propertyZipCode } = input
@@ -125,19 +151,19 @@ export async function resolveAgentForContact(
       .eq("id", ownerAgentId)
       .eq("brokerage_id", brokerageId)
       .maybeSingle())
-    if (ownerAgent?.id && ownerAgent.is_active) {
+    if (ownerAgent?.id && ownerAgent.is_active && (!paidTeam || paidTeam.memberIds.includes(ownerAgent.id))) {
       return { agentId: ownerAgent.id, method: "owner", teamId: ownerAgent.team_id ?? null, reason: "the agent who already owns this person keeps them" }
     }
     // Owner unavailable (left / deactivated) — the contact stays with the
     // owner's TEAM: keep their team as the affinity for the steps below.
-    if (ownerAgent?.team_id && !teamHint) teamHint = ownerAgent.team_id
+    if (ownerAgent?.team_id && !teamHint && !paidTeam) teamHint = ownerAgent.team_id
   }
 
   // 2. SOLO TENANT — the one agent owns everything, ahead of rules and ahead of
   //    the brokerage default. Shared with Engine 2 so the guarantee holds on the
   //    lead side too; see lib/lead-assignment/solo-agent.ts.
   const soloOwner = await resolveSoloAgentOwner(supabase, brokerageId)
-  if (soloOwner) {
+  if (soloOwner && !paidTeam) {
     return { agentId: soloOwner, method: "solo_agent", reason: "the brokerage's single agent owns every contact" }
   }
 
@@ -162,18 +188,18 @@ export async function resolveAgentForContact(
   //     in the same ZIP cannot come to different answers. A refused read throws (assignmentRead's rule: no pick on a guess);
   //     anything the territory cannot decide falls through to the rules below.
   {
-    const facts = await loadTerritoryClaimFacts(supabase, brokerageId, propertyZipCode, { teamId: teamHint })
+    const facts = await loadTerritoryClaimFacts(supabase, brokerageId, propertyZipCode, { teamId: teamHint, ...(paidTeam ? { agentIds: paidTeam.memberIds } : {}) })
     if (!facts.ok) throw new Error(`resolveAgentForContact: ${facts.error} (no agent picked on a guess)`)
     const territory = decideTerritoryAssignment({ zip: propertyZipCode, onDate: new Date().toISOString().slice(0, 10), claims: facts.claims })
-    if (territory.kind === "assign") return { agentId: territory.agentId, method: "territory", teamId: teamHint, reason: territory.reason }
+    if (territory.kind === "assign" && (!paidTeam || paidTeam.memberIds.includes(territory.agentId))) return { agentId: territory.agentId, method: "territory", teamId: teamHint, reason: territory.reason }
     // Wave 159 ZL (Z11 territory collision) — the same deterministic tie-break the lead resolver uses (tier-routing territoryRung):
     // the tenant's default method among ONLY the tied agents, them-first; a Manual default keeps the fall-through.
     if (territory.kind === "fall_through" && territory.why === "overlap" && (territory.tiedAgentIds?.length ?? 0) > 1) {
       const tie = await assignByDefaultMethod(supabase, brokerageId, hints, territory.tiedAgentIds)
       if (tie.error) refusedPick(tie.error)
-      if (tie.agentId) {
+      if (tie.agentId && (!paidTeam || paidTeam.memberIds.includes(tie.agentId))) {
         return {
-          agentId: await coveredBy(supabase, tie.agentId), method: "territory", teamId: teamHint,
+          agentId: await coveredBy(supabase, tie.agentId, paidTeam?.memberIds), method: "territory", teamId: teamHint,
           reason: `territory collision: ZIP ${territoryZip(propertyZipCode)} is in ${territory.tiedAgentIds!.length} agents' approved territories at the same priority; the brokerage's default method broke the tie among only those agents — ${tie.reason ?? "picked by the default method"}`,
         }
       }
@@ -202,9 +228,12 @@ export async function resolveAgentForContact(
     priority: number
     times_triggered: number | null
   }>).sort((a, b) =>
-    b.priority - a.priority !== 0
-      ? b.priority - a.priority
-      : Number(!!b.team_id) - Number(!!a.team_id),
+    // A paying team's OWN rules decide before any brokerage rule, whatever its priority.
+    paidTeam && !a.team_id !== !b.team_id
+      ? Number(!!b.team_id) - Number(!!a.team_id)
+      : b.priority - a.priority !== 0
+        ? b.priority - a.priority
+        : Number(!!b.team_id) - Number(!!a.team_id),
   )
 
   for (const rule of ruleRows) {
@@ -221,6 +250,8 @@ export async function resolveAgentForContact(
         .eq("is_active", true))
       pool = ((members ?? []) as Array<{ id: string }>).map((m) => m.id)
     }
+    // Filtered, never widened: a brokerage rule naming nobody of the paying team does not turn into "the whole team".
+    if (paidTeam) pool = pool.filter((id) => paidTeam.memberIds.includes(id))
     if (pool.length === 0) continue
 
     // Same fix as Engine 2: every method other than round_robin used to be
@@ -259,7 +290,7 @@ export async function resolveAgentForContact(
       .eq("is_active", true)
       .maybeSingle())
     if (confirmed?.id) {
-      return { agentId: await coveredBy(supabase, confirmed.id), method: "rule", ruleId: rule.id, teamId: rule.team_id ?? teamHint, reason: `matched an assignment rule — ${chosen.explanation}` }
+      return { agentId: await coveredBy(supabase, confirmed.id, paidTeam?.memberIds), method: "rule", ruleId: rule.id, teamId: rule.team_id ?? teamHint, reason: `matched an assignment rule — ${chosen.explanation}` }
     }
   }
 
@@ -294,7 +325,7 @@ export async function resolveAgentForContact(
         return { agentId: null, method: "manual_hold", teamId: teamHint, reason: "the default method is Manual — held for a person to place" }
       }
       if (teamPick.agentId) {
-        return { agentId: await coveredBy(supabase, teamPick.agentId), method: "team_load_balance", teamId: teamHint, reason: `the default method, within the team — ${teamPick.reason ?? ""}`.trim() }
+        return { agentId: await coveredBy(supabase, teamPick.agentId, paidTeam?.memberIds), method: "team_load_balance", teamId: teamHint, reason: `the default method, within the team — ${teamPick.reason ?? ""}`.trim() }
       }
     }
 
@@ -318,6 +349,9 @@ export async function resolveAgentForContact(
     }
     // Team has nobody routable — fall through to brokerage-wide load balance.
   }
+
+  // A paid team's person never leaves the team: nobody to take them means they are parked for a person, not widened.
+  if (paidTeam) return { agentId: null, method: "manual_hold", teamId: teamHint, reason: "nobody in the paying team could take this person — parked with the brokerage" }
 
   // 4. THE DEFAULT — brokerages.default_assignment_method (m305). This step used
   //    to be hardcoded capacity-based load balancing, which meant the method
@@ -344,10 +378,11 @@ export async function resolveAgentForContact(
  * new contact: the same one-hop coverage redirect the lead path applies (lib/agents/coverage-mode.ts redirectForCoverage — an
  * ACTIVE cover in the SAME brokerage, else the original pick). Not applied to the owner rung: a person's existing agent keeps them.
  */
-async function coveredBy(supabase: { from: (table: string) => any }, agentId: string): Promise<string> {
+async function coveredBy(supabase: { from: (table: string) => any }, agentId: string, within?: string[]): Promise<string> {
   const { redirectForCoverage } = await import("@/lib/agents/coverage-mode")
   const redirected = await redirectForCoverage(supabase as never, agentId)
-  return redirected || agentId
+  // The coverage hop never leaves a paying team.
+  return redirected && (!within || within.includes(redirected)) ? redirected : agentId
 }
 
 // Only condition types that have useful values at contact-creation time.

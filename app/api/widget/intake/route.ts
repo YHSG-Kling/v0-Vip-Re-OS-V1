@@ -128,8 +128,11 @@ export async function POST(req: NextRequest) {
           { family: 'email' as const, given: tcpa_consent === true && !!email, text: WIDGET_INTAKE_CONSENT_TEXT, textVersion: WIDGET_INTAKE_CONSENT_VERSION },
         ]
     const consentGiven = intakeConsents.some((g) => g.given)
+    const { paidSourceFromPageUrl } = await import('@/lib/lead-assignment/paid-source-owner')
+    const paidSource = paidSourceFromPageUrl(source_page_url)
     const intake = await captureConsentedContact({
       brokerageId: brokerage_id,
+      ...(paidSource ? { paidSource, utm_source: utm_source ?? null, utm_medium: utm_medium ?? null, utm_campaign: utm_campaign ?? null } : {}),
       ownerAgentId: agent_id,
       source: source || 'website_widget',
       first_name: first_name ?? null,

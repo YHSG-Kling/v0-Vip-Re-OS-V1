@@ -1265,6 +1265,8 @@ export async function captureFormSubmission(
       source: input.source ?? CONTACT_SOURCE_LEAD_MAGNET,
       source_channel: sourceChannelFor(attribution),
       campaign_attribution_id: verifiedCampaignId,
+      // Route to who paid (OI-W160-2): verified by the capture — live campaign, this tenant, this form.
+      paidSource: attribution?.adCampaignId ? { via: "web" as const, adCampaignId: attribution.adCampaignId, door: { kind: "form" as const, id: input.formId } } : null,
       // 'lead' → 'new' (§6 merge, 2026-08-31): a lead-magnet capture is a NEW contact — leads are a different entity that
       // belongs to the brokerage (CLAUDE.md §5). Vocabulary: lib/contact-promotion/qualification.ts CONTACT_STATUSES.
       status: "new",
