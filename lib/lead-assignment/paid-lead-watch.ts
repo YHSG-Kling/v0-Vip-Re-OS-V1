@@ -258,7 +258,7 @@ async function watchOne(
 
 /** One ledger row per contact and stage; a repeat tick replays and does nothing. A refused claim throws (nothing moves). */
 async function once(svc: Db, brokerageId: string, contactId: string, stage: string, action: string, detail: Record<string, unknown>, run: () => Promise<void>): Promise<void> {
-  const r = await withActionLedger<{ ok: boolean; error?: string }>(
+  const ledgered = await withActionLedger<{ ok: boolean; error?: string }>(
     {
       brokerageId, action, actor: { type: "system", userId: null }, subject: { type: "contact", id: contactId },
       idempotencyKey: `paid-watch:${contactId}:${stage}`, reasonCode: "STAFF_ALERT", reasonDetail: `idle paid lead: ${stage}`,
@@ -271,7 +271,7 @@ async function once(svc: Db, brokerageId: string, contactId: string, stage: stri
     },
     { client: svc as never },
   )
-  if (!r.ok) throw new Error(`the ${stage} step was not ledgered (${r.error ?? "refused"}) — nothing advanced`)
+  if (!ledgered.ok) throw new Error(`the ${stage} step was not ledgered (${ledgered.error ?? "refused"}) — nothing advanced`)
 }
 
 async function tell(svc: Db, brokerageId: string, userIds: Array<string | null>, contactId: string, title: string, body: string, type = "paid_lead_watch"): Promise<void> {
