@@ -1,0 +1,1 @@
+S=/tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad; grep -h "✗\|FAIL\|✖\|passed.*failed" $S/g_action-ledger.log $S/g_check-vocabulary.log | head -30 | cut -c1-600
