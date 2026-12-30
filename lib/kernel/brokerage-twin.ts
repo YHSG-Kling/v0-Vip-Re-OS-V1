@@ -1332,7 +1332,10 @@ const DEFAULT_SLICE_READERS: Partial<Record<ManagerKey, TwinSliceReader>> = {
     // totalNewestAdReadings). A reading is the platform's own last-30-days total as of its sync; adding the 30 days' rows counted
     // each campaign's same dollars once per 6-hour sync — up to 120×.
     const { totalNewestAdReadings } = await import("@/lib/kernel/ads")
-    const ads = totalNewestAdReadings(perf)
+    // BROKERAGE MONEY ONLY (OI-W160-12): what an agent or a team paid for is not this total (lib/lead-assignment/paid-source-owner.ts).
+    const { brokerageAdReadings } = await import("@/lib/lead-assignment/paid-source-owner")
+    const paid = await brokerageAdReadings(svc, b, perf)
+    const ads = totalNewestAdReadings(paid.rows)
     const spendCents30d = cents(ads.spend), leads30d = ads.leads
     const measures: Record<string, number> = { liveCampaigns: live, spendCents30d, leads30d, conversions30d: ads.conversions }
     if (leads30d > 0) measures.costPerLeadCents = Math.round(spendCents30d / leads30d)
@@ -1340,7 +1343,7 @@ const DEFAULT_SLICE_READERS: Partial<Record<ManagerKey, TwinSliceReader>> = {
     const stale = live > 0 && (!asOf || new Date(asOf).getTime() < ctx.at.getTime() - SLICE_STALE_DAYS * 86_400_000) ? `${live} live campaign(s) but no ad_performance reading in ${SLICE_STALE_DAYS}d — spend is a floor` : null
     return { measures, asOf: asOf ?? ctx.at.toISOString(), stale, evidence: [
       { table: "ad_campaigns", filter: `brokerage_id=${b} ∧ status=live`, count: live, via: "lib/kernel/ads.ts (campaign lifecycle)" },
-      { table: "ad_performance", filter: `brokerage_id=${b} ∧ captured_at ≥ at−30d ∧ each campaign's newest reading (${ads.campaigns} campaign(s), ${perf.length} reading(s) read${ads.unattributed ? `, ${ads.unattributed} naming no campaign not counted` : ""})`, count: ads.campaigns, via: "lib/ads/ad-performance-ingest.ts → lib/kernel/ads.ts totalNewestAdReadings" },
+      { table: "ad_performance", filter: `brokerage_id=${b} ∧ captured_at ≥ at−30d ∧ each campaign's newest reading (${ads.campaigns} campaign(s), ${perf.length} reading(s) read${ads.unattributed ? `, ${ads.unattributed} naming no campaign not counted` : ""}${paid.leftOut ? `; ${paid.leftOut} campaign(s) paid by an agent or a team excluded` : ""})`, count: ads.campaigns, via: "lib/ads/ad-performance-ingest.ts → lib/kernel/ads.ts totalNewestAdReadings" },
     ] }
   },
   campaign_orchestrator: async (svc, b, ctx) => {
