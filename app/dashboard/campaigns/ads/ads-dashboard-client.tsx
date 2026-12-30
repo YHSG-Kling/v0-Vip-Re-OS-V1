@@ -84,7 +84,9 @@ import {
   previewAudienceReach,
 } from "@/lib/ads/facebook-audience-sync"
 import type { AudienceResolutionPreview } from "@/lib/kernel/ads"
-import { updateAdCampaignAction, chooseAdPayerAction, remindAdSpendApproverAction } from "./ads-campaign-actions"
+import { updateAdCampaignAction, chooseAdPayerAction, adPayerOptionsAction, adLoopItemsAction, approveAdLoopItemAction, remindAdSpendApproverAction } from "./ads-campaign-actions"
+import { AdPlanPanel } from "./ad-plan-panel"
+import type { AdPlan } from "@/lib/ads/ad-plan"
 import type { AudienceType, SourceRule } from "@/lib/ads/facebook-audience-sync-types"
 import { templateAudienceUse, type AudienceTemplate } from "@/lib/ads/fb-audience-templates"
 import {
@@ -362,9 +364,34 @@ function AdAccountConnectCard({ connections }: { connections: Array<{ platform: 
   )
 }
 
+/** What the watch loop proposes (better searches, resume a paused ad): read, then one press. */
+function AdLoopItems({ campaignId }: { campaignId: string }) {
+  const router = useRouter()
+  const [items, setItems] = useState<Array<{ id: string; kind: string; text: string }>>([])
+  useEffect(() => { void adLoopItemsAction(campaignId).then(setItems).catch(() => {}) }, [campaignId])
+  return (
+    <>
+      {items.map((i) => (
+        <div key={i.id} className="mb-4 rounded-lg border border-amber-300 p-3 text-sm" data-ad-loop-item>
+          <p className="break-words">{i.text}</p>
+          <Button className="mt-2 min-h-11" onClick={async () => {
+            const r = await approveAdLoopItemAction(campaignId, i.id)
+            if (!r.success) return void toast.error(r.error || "Nothing changed.")
+            toast.success(i.kind === "resume" ? "Resumed" : "Searches updated")
+            setItems((all) => all.filter((x) => x.id !== i.id))
+            router.refresh()
+          }}>{i.kind === "resume" ? "Resume the ad" : "Approve the change"}</Button>
+        </div>
+      ))}
+    </>
+  )
+}
+
 /** Who pays, and a reminder to the approver. The server refuses what this seat may not do and says why. */
 function AdPayerControl({ campaignId, status }: { campaignId: string; status: string }) {
   const router = useRouter()
+  const [may, setMay] = useState({ own: false, team: false })
+  useEffect(() => { void adPayerOptionsAction(campaignId).then(setMay).catch(() => {}) }, [campaignId])
   const run = async (work: Promise<{ success: boolean; error?: string }>, done: string) => {
     const r = await work
     if (!r.success) return void toast.error(r.error || "Operation failed")
@@ -373,9 +400,9 @@ function AdPayerControl({ campaignId, status }: { campaignId: string; status: st
   }
   return (
     <div className="flex flex-wrap gap-2">
-      <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(chooseAdPayerAction(campaignId, true), "Paid from your own ad account")}>Pay with my own ad account</Button>
-      <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(chooseAdPayerAction(campaignId, true, "team"), "Paid from the team's ad account")}>Put on the team&apos;s account</Button>
-      <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(chooseAdPayerAction(campaignId, false), "Paid by the brokerage")}>Use the default account</Button>
+      {may.own && <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(chooseAdPayerAction(campaignId, true), "Paid from your own ad account")}>Pay with my own ad account</Button>}
+      {may.team && <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(chooseAdPayerAction(campaignId, true, "team"), "Paid from the team's ad account")}>Put on the team&apos;s account</Button>}
+      {(may.own || may.team) && <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(chooseAdPayerAction(campaignId, false), "Paid by the brokerage")}>Use the default account</Button>}
       {status === "approved" && <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(remindAdSpendApproverAction(campaignId), "Reminder sent")}>Remind the approver</Button>}
     </div>
   )
@@ -938,6 +965,9 @@ export function AdsDashboardClient({
     statusFilter,
   )
 
+  const accountMissing = !campaigns.length || campaigns.some((c) => ["facebook", "instagram", "google"].includes(c.platform)
+    && !adConnections.some((x) => x.platform === (c.platform === "google" ? "google" : "facebook") && x.connected))
+
   return (
     <TooltipProvider>
       <div className="container mx-auto py-6 px-4 max-w-7xl">
@@ -954,7 +984,8 @@ export function AdsDashboardClient({
           </Button>
         </div>
         {assistant ? <div className="mb-4">{assistant}</div> : null}
-        <AdAccountConnectCard connections={adConnections} />
+        {/* The accounts card leads only while a campaign still waits on a connection; otherwise it follows the work. */}
+        {accountMissing && <AdAccountConnectCard connections={adConnections} />}
 
         {/* Results — the kernel's summary, worded by presentAdsKpis: "—" until an ad has produced a result. */}
         <section aria-label="Ad results" className="mb-6">
@@ -1154,7 +1185,7 @@ export function AdsDashboardClient({
                               })()}
                             </div>
                             <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
-                              {campaign.status === "draft" && (
+                              {campaign.platform !== "google" && campaign.status === "draft" && (
                                 <>
                                   <Button
                                     size="sm"
@@ -1180,9 +1211,6 @@ export function AdsDashboardClient({
                                     Approve
                                   </Button>
                                 </>
-                              )}
-                              {["draft", "pending_review", "approved"].includes(campaign.status) && ["facebook", "instagram", "google"].includes(campaign.platform) && (
-                                <AdPayerControl campaignId={campaign.id} status={campaign.status} />
                               )}
                               {campaign.status === "approved" && (
                                 <Button
@@ -1223,7 +1251,7 @@ export function AdsDashboardClient({
                           </div>
                           {/* Why Approve is off, in words on the screen (it was a hover-only title): a campaign is approved only once
                               one of its variations is (wave 159 round QZ, lane TF). */}
-                          {campaign.status === "draft" && !hasApprovedCreatives && (
+                          {campaign.platform !== "google" && campaign.status === "draft" && !hasApprovedCreatives && (
                             <p id={`approve-why-${campaign.id}`} className="mt-2 text-xs text-muted-foreground" data-approve-reason>
                               {campaign.ad_creative_variations?.length
                                 ? "Approve is off until one of the variations below is approved (✓)."
@@ -1232,6 +1260,14 @@ export function AdsDashboardClient({
                           )}
                         </CardHeader>
                         <CardContent>
+                          {["draft", "pending_review", "approved"].includes(campaign.status) && ["facebook", "instagram", "google"].includes(campaign.platform) && (
+                            <AdPayerControl campaignId={campaign.id} status={campaign.status} />
+                          )}
+                          {["facebook", "instagram", "google"].includes(campaign.platform) && ["live", "paused"].includes(campaign.status) && <AdLoopItems campaignId={campaign.id} />}
+                          {campaign.platform === "google" && (
+                            <AdPlanPanel campaignId={campaign.id} stored={(campaign.targeting_config as { ad_plan?: AdPlan } | null)?.ad_plan ?? null} status={campaign.status} dailyBudget={campaign.daily_budget}
+                              sent={["launching", "live", "ended"].includes(campaign.status) || !!(campaign.targeting_config as { external_campaign_id?: string } | null)?.external_campaign_id} />
+                          )}
                           {/* Performance Summary */}
                           {reading && (
                             <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground" data-ad-reading-window>
@@ -1324,7 +1360,7 @@ export function AdsDashboardClient({
                                 })}
                               </div>
                             </div>
-                          ) : (
+                          ) : campaign.platform === "google" ? null : (
                             <div className="text-center py-4 text-muted-foreground">
                               <Image className="h-8 w-8 mx-auto mb-2 opacity-50" />
                               <p className="text-sm">No creative variations yet</p>
@@ -1860,6 +1896,7 @@ export function AdsDashboardClient({
             </Card>
           </TabsContent>
         </Tabs>
+        {!accountMissing && <div className="mt-6"><AdAccountConnectCard connections={adConnections} /></div>}
 
         {/* ═══════════════════════════════════════════════════════════════════ */}
         {/* CREATE CAMPAIGN WIZARD DIALOG */}
