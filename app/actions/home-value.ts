@@ -1287,7 +1287,7 @@ async function generateAIValuation(propertyData: {
     estimated_value_high: Math.round(v.rangeHigh),
     confidence_score: Math.round(v.confidence * 100),
     market_trend: marketTrend,
-    ai_narrative: `This is an automated valuation model's estimate (${v.source}), dated ${dated}. It is not an appraisal, and no one has walked the property.`,
+    ai_narrative: `This is an automated valuation model's estimate, dated ${dated}. It is not an appraisal, and no one has walked the property.`,
     comps: [],
     methodology: v.source,
   } }
