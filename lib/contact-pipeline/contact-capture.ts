@@ -253,6 +253,8 @@ export interface CaptureContactParams {
   /** ROUTE TO WHO PAID (OI-W160-2): the paid click this person came from. Verified here; the payer then outranks the door's owner
    *  hint. Stamps campaign_attribution_id and metadata.ad_campaign_id / paid_source only for a click that proves out. */
   paidSource?: import('@/lib/lead-assignment/paid-source-owner').PaidSourceRef | null
+  /** A public door: nobody eligible parks the person with the brokerage's lead desk instead of refusing them. */
+  parkWhenUnassignable?: boolean
   utm_source?: string | null
   utm_medium?: string | null
   utm_campaign?: string | null
@@ -746,7 +748,7 @@ export async function captureContact(
       paidSource: params.paidSource ?? null,
       client: supabase,
     })
-    if (!assignment.agentId) {
+    if (!assignment.agentId && !params.parkWhenUnassignable) {
       throw new Error(
         `captureContact (lead-conversion): no eligible agent in brokerage ${params.brokerageId}`,
       )
@@ -858,7 +860,7 @@ export async function captureContact(
         client: supabase,
       })
       mergeAgentId = assignment.agentId
-      if (!assignment.agentId && paidStamp) await bellLeadDeskForParkedPaid(supabase, params.brokerageId, String(bestId), params.first_name ?? null, assignment.reason ?? assignment.method)
+      if (!assignment.agentId && (paidStamp || params.parkWhenUnassignable)) await bellLeadDeskForParkedPaid(supabase, params.brokerageId, String(bestId), params.first_name ?? null, assignment.reason ?? assignment.method)
     }
 
     // Read-merge-write enrichment_profile so a landing-page disclosure (Article 16) is
@@ -1050,7 +1052,7 @@ export async function captureContact(
     })
     createPaidTeamId = createAssignment.paidTeamId ?? null
     // A PAID person is never thrown away for want of an agent: they are parked with the brokerage and the lead desk is told.
-    if (!createAssignment.agentId && paidStamp) parkedPaidNote = createAssignment.reason ?? createAssignment.method
+    if (!createAssignment.agentId && (paidStamp || params.parkWhenUnassignable)) parkedPaidNote = createAssignment.reason ?? createAssignment.method
     else if (!createAssignment.agentId) {
       throw new Error(
         `captureContact: no eligible agent in brokerage ${params.brokerageId}`,
