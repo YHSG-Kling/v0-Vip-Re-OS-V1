@@ -750,45 +750,16 @@ export async function launchAdCampaign(
     }
   }
 
-  // ── 2. Update campaign status ───────────────────────────────────────────────
-  // The tenant predicate was present on the read above but MISSING on this write.
-  // Added, plus `.select("id")` so a no-op update cannot report a launch.
-  const { data: launched, error: updateError } = await supabase
-    .from("ad_campaigns")
-    .update({
-      status: "launching",
-      // kernel_event_id RETIRED (m597): the column linked to a kernel_events
-      // table that never existed, no publisher ever produced an id ("will be
-      // set by kernel event" was a promise nothing kept), and after the drop a
-      // write naming it would PGRST204-refuse the ENTIRE row — failing every
-      // launch. The durable event link is the lifecycle_events insert below.
-    })
-    .eq("id", campaignId)
-    .eq("brokerage_id", brokerageId)
-    .select("id")
-
-  if (updateError) {
-    return { success: false, error: updateError.message }
+  // ── 2. THE ONE LAUNCH DOOR (wave 160 F5) ────────────────────────────────────
+  // MERGED-THEN-DELETED: this used to flip the row to 'launching' itself, with no creative check, no connection check, no budget
+  // cap and no assembled payload, so the publisher skipped the row for ever. SURVIVOR: lib/ads/ad-manager.ts
+  // launchCampaignAsApprover (runAdHandler "launch_ad_campaign"), which also emits ad_campaign_launched.
+  const { launchCampaignAsApprover } = await import("@/lib/ads/ad-manager")
+  const out = await launchCampaignAsApprover(brokerageId, campaignId, userId)
+  if (out.status !== "succeeded") {
+    const r = out.result as { reason?: string; error?: string }
+    return { success: false, error: r.reason ?? r.error ?? "The launch was refused" }
   }
-
-  if (!launched?.length) {
-    return { success: false, error: "Campaign not found" }
-  }
-
-  // ── 3. Record lifecycle event ───────────────────────────────────────────────
-  await bestEffort(import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({
-    brokerageId: brokerageId,
-    entityType: "ad_campaign",
-    entityId: campaignId,
-    event: "ad_campaign_launched",
-    actorUserId: userId,
-    metadata: {
-      platform: campaign.platform,
-      campaign_name: campaign.campaign_name,
-    },
-    auditOnly: true,
-  }).then(k.asWriteResult)), "lifecycle_events audit echo of a change the caller already made; a lost row is ledgered (service client) or logged (user client), never silently dropped")
-
   return { success: true }
 }
 
@@ -820,6 +791,15 @@ export async function updateCampaignStatus(
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction({ brokerageId: brokerageId, action: "marketing.ad_campaign.update_status", actor: { type: "user", userId: actor.userId }, subject: { type: "ad_campaign", id: campaignId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { status: newStatus } }, async () => {
 
+  // WAVE 160 (lane F5): 'launching' and 'live' are written only by the launch door and the provider's readback, and a pause is
+  // the platform's (ad-manager pauseAdCampaignAtProvider), never a word in our row.
+  if (newStatus === "launching" || newStatus === "live") return { success: false, error: "Use Launch: a campaign goes live only when the ad platform says so." }
+  if (newStatus === "paused") {
+    const { pauseAdCampaignAtProvider } = await import("@/lib/ads/ad-manager")
+    const out = await pauseAdCampaignAtProvider(brokerageId, campaignId)
+    const r = out.result as { reason?: string; error?: string }
+    return out.status === "succeeded" ? { success: true } : { success: false, error: r.error ?? r.reason ?? "It was not paused." }
+  }
   const supabase = await createClient()
 
   const { data: updated, error } = await supabase

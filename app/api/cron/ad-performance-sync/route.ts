@@ -22,7 +22,7 @@ export async function GET(request: Request) {
   if (cronDoor.held) return NextResponse.json({ success: true, held: true, decision: cronDoor.decision })
   try {
     const svc = createServiceClient()
-    const { data: live } = await svc.from("ad_campaigns").select("brokerage_id").in("status", ["live", "launching"])
+    const { data: live } = await svc.from("ad_campaigns").select("brokerage_id").in("status", ["live", "launching", "paused"])
     const brokerageIds = Array.from(new Set((live ?? []).map((r: { brokerage_id: string }) => r.brokerage_id)))
     let campaigns = 0, ingested = 0, skipped = 0, historyRecorded = 0, fatigued = 0
     for (const bid of brokerageIds) {
