@@ -3,7 +3,7 @@ export function LogoHeld({ unreadable = false }: { unreadable?: boolean }) {
   return (
     <main className="mx-auto max-w-md px-6 py-24 text-center">
       <h1 className="text-lg font-semibold">This page is on hold</h1>
-      <p className="mt-2 text-sm">{unreadable ? "If this is your page: your logo file can't be read; re-upload it under Settings, Branding." : "If this is your page: add your logo under Settings, Branding."}</p>
+      <p className="mt-2 text-sm">{unreadable ? "If this is your page: your logo file can't be read. Re-upload your logo under Settings, Branding so we can verify it." : "If this is your page: add your logo under Settings, Branding."}</p>
     </main>
   )
 }
