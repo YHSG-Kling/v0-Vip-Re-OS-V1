@@ -126,7 +126,10 @@ export async function approveSeatSocialAccountAction(input: { accountId: string 
   return ledgerSessionAction({ brokerageId, action: "social.account.approve", actor: { type: "user", userId: actorUserId }, subject: { type: "social_media_account", id: accountId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { platform_staff: staff.ok } }, async (): Promise<{ ok: boolean; error?: string }> => {
     try {
       await writeSocialHold(brokerageId, seat, { approved_by: actorUserId, approved_at: new Date().toISOString() })
-      return { ok: true }
+      // A lifted hold puts the posts it parked back in the queue, once (the approval-push sweep repeats it after a reconnect).
+      const { requeueHeldPosts } = await import("@/lib/social/coordinated-posting")
+      const back = await requeueHeldPosts(createServiceClient(), brokerageId, seat)
+      return back.error ? { ok: true, error: `Approved. Held posts could not be re-queued yet: ${back.error}` } : { ok: true }
     } catch (e) { return { ok: false, error: (e as Error).message } }
   }).then((r) => ("ok" in r ? r : { ok: false as const, error: r.error ?? "Not run" }))
 }

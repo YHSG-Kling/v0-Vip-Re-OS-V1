@@ -947,7 +947,7 @@ export async function settleHeldPublishByPerson(svc: Svc, actor: CoordinatedActo
 // A supervisor's revoke outlives a reconnect: the hold is kept on brokerage_settings, keyed by person and platform, and every
 // egress (publish cron, coordinated posting, DM replies) asks it. A read that fails sends nothing.
 export const SOCIAL_SUPERVISION_KEY = "social_supervision" as const
-export interface SocialHold { revoked_by: string; revoked_at: string; approved_by?: string | null; approved_at?: string | null }
+export interface SocialHold { closed_at?: string | null; revoked_by: string; revoked_at: string; approved_by?: string | null; approved_at?: string | null }
 export const socialHoldKey = (userId: string, platform: string | null | undefined): string => `${userId}:${String(platform).toLowerCase()}`
 export const isSocialHeld = (h: SocialHold | null | undefined): boolean => !!h && !h.approved_at
 export const HELD_WHY = "A supervisor revoked this account. It stays off until a supervisor approves it again. Nothing was posted."
@@ -967,6 +967,44 @@ export async function socialHoldRefusal(svc: Svc, brokerageId: string, account: 
   return isSocialHeld(held.holds[socialHoldKey(account.user_id, String(account.platform))]) ? "A supervisor revoked this account. It stays off until a supervisor approves it again." : null
 }
 
+// ─── A HELD POST IS BOUNDED (LV-COMMS r5; autonomy loop rules 5, 6, 8) ──────────────────────────────────────────────────
+/** One publish tick is 15 minutes: 96 re-schedules is one day, then the post is parked for a person. */
+export const HELD_POST_MAX_HOLDS = 96
+const PARKED = "Held — parked"
+/** "account": a supervisor's hold — parked at once (only a lift frees it). "check": a check that may pass later — re-scheduled
+ *  up to HELD_POST_MAX_HOLDS times, then parked. Parked = draft, with the reason; the author and the supervisors are told once. */
+export async function holdScheduledPost(svc: any, post: { id: string; brokerage_id: string; user_id?: string | null; error_count?: number | null }, why: string, kind: "account" | "check"): Promise<{ parked: boolean; error?: string }> {
+  const n = (post.error_count ?? 0) + 1
+  const parked = kind === "account" || n >= HELD_POST_MAX_HOLDS
+  const at = new Date().toISOString()
+  const { data, error } = await svc.from("social_posts")
+    .update(parked ? { status: "draft", error_message: `${PARKED} (${kind}): ${why}`, error_count: n, updated_at: at } : { status: "scheduled", error_message: why, error_count: n, updated_at: at })
+    .eq("id", post.id).eq("brokerage_id", post.brokerage_id).in("status", ["scheduled", "publishing"]).select("id")
+  if (error) return { parked: false, error: error.message }
+  if (!parked || !data?.length) return { parked: false }
+  const [{ withActionLedger }, { TELEPHONE_SUPERVISOR_USER_TYPES }] = await Promise.all([import("@/lib/kernel/action-ledger"), import("@/lib/auth/authorize-for-user")])
+  return withActionLedger({ brokerageId: post.brokerage_id, action: "social.post.hold_park", actor: { type: "system" }, subject: { type: "social_post", id: post.id }, riskClass: "LOW_RISK_WRITE", detail: { kind, tries: n } }, async () => {
+    const sup = await svc.from("users").select("id").eq("brokerage_id", post.brokerage_id).in("user_type", [...TELEPHONE_SUPERVISOR_USER_TYPES]).limit(5)
+    const to = [...new Set([post.user_id, ...((sup.data ?? []) as Array<{ id: string }>).map((u) => u.id)].filter(Boolean))] as string[]
+    for (const user_id of to) {
+      const { error: nErr } = await svc.from("notifications").insert({ user_id, brokerage_id: post.brokerage_id, type: "social_post_held", title: "A scheduled post is held", body: `It was not posted and will not be retried: ${why}`, entity_type: "social_post", entity_id: post.id, priority: "medium", is_read: false, created_at: at })
+      if (nErr) return { parked: true, error: nErr.message }
+    }
+    return { parked: true, ...(sup.error ? { error: sup.error.message } : {}) }
+  }, { settle: (r: { error?: string }) => ({ status: r.error ? "failed" : "executed", outcome: r.error ? "notice_failed" : "parked", error: r.error ?? null }), replay: () => ({ parked: true }) }, { client: svc })
+}
+/** A lifted hold puts the posts it parked back in the queue ONCE (the parked marker is cleared). Only onto a connected account. */
+export async function requeueHeldPosts(svc: any, brokerageId: string, seat: { userId: string; platform: string }): Promise<{ requeued: number; error?: string }> {
+  const acct = await svc.from("social_media_accounts").select("id, platform").eq("brokerage_id", brokerageId).eq("user_id", seat.userId).eq("is_active", true)
+  if (acct.error) return { requeued: 0, error: acct.error.message }
+  const ids = ((acct.data ?? []) as Array<{ id: string; platform: string }>).filter((a) => String(a.platform).toLowerCase() === seat.platform.toLowerCase()).map((a) => a.id)
+  if (!ids.length) return { requeued: 0 }
+  const { data, error } = await svc.from("social_posts").update({ status: "scheduled", error_message: null, error_count: 0, updated_at: new Date().toISOString() })
+    .eq("brokerage_id", brokerageId).eq("status", "draft").in("social_account_id", ids).like("error_message", `${PARKED} (account)%`).select("id")
+  return error ? { requeued: 0, error: error.message } : { requeued: data?.length ?? 0 }
+}
+
+// ─── WHOSE ACCOUNT MAY A POST LEAVE ON ──────────────────────────────────────────────────────────────────────────────────
 /** WHOSE ACCOUNT MAY CARRY A POST (G4): its author's own, the brokerage channel, or a brokerage page opted in to coordinated
  *  posting — and never one a supervisor holds. The one automated door is the approved-video YouTube publish, named on the video. */
 export async function postingAccountVerdict(svc: Svc, i: { brokerageId: string; account: { id?: string | null; user_id?: string | null; platform?: string | null; account_id?: string | null; scope?: string | null }; posterUserId: string | null; postId?: string | null }): Promise<{ ok: true } | { ok: false; why: string }> {

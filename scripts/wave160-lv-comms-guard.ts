@@ -247,9 +247,9 @@ async function main() {
   // ═══ G13 ═══
   section("G13 · the social compliance check fails closed")
   const sm = stripComments(readFileSync(join(ROOT, "app/actions/social-media-automation.ts"), "utf8"))
-  const closed = (s: string) => /catch \(complianceError\) \{\s*console\.warn\([^\n]*\)\s*return \{ success: false/.test(s)
-  check("FAILING CASE a compliance check that errored schedules nothing", closed(sm))
-  check("CONTROL the fail-open shape is caught", !closed(`catch (complianceError) {\n console.warn("x", complianceError)\n }`))
+  const failsClosed = (s: string) => /catch \(complianceError\) \{\s*console\.warn\([^\n]*\)\s*return \{ success: false/.test(s)
+  check("FAILING CASE a compliance check that errored schedules nothing", failsClosed(sm))
+  check("CONTROL the fail-open shape is caught", !failsClosed(`catch (complianceError) {\n console.warn("x", complianceError)\n }`))
 
   // ═══ G10 ═══
   section("G10 · an agent's email campaign stays within the agent's reach")
@@ -268,8 +268,8 @@ async function main() {
   check("FAILING CASE an agent's campaign reaches only the agent's own contacts", mineOnly.mail === "mine@example.test", mineOnly)
   const wide = await send({ ok: true, scope: { kind: "tenant", agentIds: [] } })
   check("POSITIVE CONTROL a tenant-wide seat keeps the whole segment", wide.mail === "mine@example.test,theirs@example.test", wide)
-  const blind = await send({ ok: false, error: "Your seat could not be read." })
-  check("ADVERSE a reach that cannot be read sends nothing", blind.mail === "" && blind.r.value?.ok === false, blind)
+  const noReach = await send({ ok: false, error: "Your seat could not be read." })
+  check("ADVERSE a reach that cannot be read sends nothing", noReach.mail === "" && noReach.r.value?.ok === false, noReach)
 
   // ═══ G11 ═══
   section("G11 · a team name is not a brokerage name")
@@ -523,8 +523,56 @@ async function main() {
   check("the reel page answers not-found (never a 500, never without disclosure) when the disclosure cannot be built", pageSrc.match(/\}\)\.catch\(\(e: unknown\)[^\n]*return null \}\)/g)?.length === 2 && pageSrc.match(/if \(disclosures === null\) return null/g)?.length === 2 && existsSync(join(ROOT, "app/v/[slug]/not-found.tsx")))
   const src = (p: string) => stripComments(readFileSync(join(ROOT, p), "utf8"))
   check("a team name typed at creation is refused when it reads like a brokerage", /isBrokerageLikeName\(name\)\) throw/.test(src("app/actions/multi-persona.ts")) && TN.isBrokerageLikeName("Vale Realty") === true && TN.isBrokerageLikeName("The Vale Group") === false)
-  check("the cron returns a held post to scheduled", /startsWith\("Held: "\)[\s\S]{0,200}status: "scheduled"/.test(cron))
+  // WORDING MOVED (r5): the cron asks the one bounded hold (holdScheduledPost); its behaviour is driven in the r5 loop section.
+  check("the cron returns a held post through the bounded hold", /startsWith\("Held: "\)[\s\S]{0,300}holdScheduledPost\(supabase, post, postError\.message, "check"\)/.test(cron))
   check("an automatic owner team never takes a brokerage-like name", TN.ownerTeamName("Smith Realty") === "Owner Team" && TN.ownerTeamName("The Smith Group", "TX") === "The Smith Group")
+
+  section("r5 loop · held posts are bounded; a held account is reminded, escalated and closed; lines are surfaced")
+  const Q = await load("lib/intelligence/mobile-approval-queue.ts")
+  const STAFF2 = "u-staff2"
+  const HELD = { revoked_by: U.broker, revoked_at: "2026-12-20T00:00:00Z" }
+  const A1 = "5a000000-0000-4000-8000-000000000001"
+  const at = (h: number) => ({ now: new Date(Date.parse(HELD.revoked_at) + h * 3_600_000) })
+  const loopSeed = (hold: Row = HELD) => tenantSeed({ users: [...USERS, user(STAFF2, "admin", { brokerage_id: null, platform_role: "superadmin" })], brokerage_settings: [{ brokerage_id: B, settings: { social_supervision: { [`${U.agent}:facebook`]: { ...hold } } } }],
+    social_media_accounts: [{ id: A1, brokerage_id: B, user_id: U.agent, platform: "facebook", is_active: true }], notifications: [], action_ledger: [], agent_action_ledger: [],
+    social_posts: [{ id: "p1", brokerage_id: B, user_id: U.agent, social_account_id: A1, status: "scheduled", error_count: 0, error_message: null }] })
+  const notes = (type?: string) => rows("notifications").filter((n) => !type || n.type === type)
+  const post1 = () => rows("social_posts")[0]
+  loopSeed()
+  await CP.holdScheduledPost(G.__LV.mem, post1(), "Held: the check could not run", "check")
+  check("POSITIVE CONTROL a first failed check stays scheduled, counted", post1().status === "scheduled" && post1().error_count === 1 && notes().length === 0, post1())
+  post1().error_count = CP.HELD_POST_MAX_HOLDS - 1
+  await CP.holdScheduledPost(G.__LV.mem, post1(), "Held: the check could not run", "check")
+  check("FAILING CASE at the cap the post is parked with its reason and the author and supervisors are told", post1().status === "draft" && /^Held — parked \(check\)/.test(post1().error_message) && notes("social_post_held").some((n) => n.user_id === U.agent) && notes("social_post_held").length > 1, { p: post1(), n: notes().length })
+  loopSeed()
+  await CP.holdScheduledPost(G.__LV.mem, post1(), CP.HELD_WHY, "account")
+  check("FAILING CASE a supervisor's hold parks at once", post1().status === "draft", post1())
+  const s1 = await Q.enqueueHeldAccountReminders(B, G.__LV.mem, at(1))
+  const first_ = notes("social_hold_reminder").map((n) => n.user_id)
+  check("FAILING CASE first tick tells the holder and one seat that may lift", s1.errors.length === 0 && first_.length === 2 && first_.includes(U.agent) && notes("social_hold_escalation").length === 0, { s1, first_ })
+  const dup = await Q.enqueueHeldAccountReminders(B, G.__LV.mem, at(2))
+  check("ADVERSE a second tick in the same stage sends nothing", dup.sent === 0, dup)
+  await Q.enqueueHeldAccountReminders(B, G.__LV.mem, at(49))
+  const up2 = notes("social_hold_escalation").map((n) => n.user_id)
+  check("FAILING CASE after 48h the other seats that may lift are told, once", up2.length >= 1 && !up2.includes(U.agent) && !up2.some((id) => first_.includes(id)) && (await Q.enqueueHeldAccountReminders(B, G.__LV.mem, at(50))).sent === 0, up2)
+  await Q.enqueueHeldAccountReminders(B, G.__LV.mem, at(97))
+  check("FAILING CASE after 96h platform staff are told", notes("social_hold_platform").map((n) => n.user_id).join() === STAFF2, notes("social_hold_platform"))
+  G.__LV.mem.tables.brokerage_settings[0].settings.social_supervision[`${U.agent}:facebook`].approved_at = "2026-12-25T00:00:00Z"
+  const closed = await Q.enqueueHeldAccountReminders(B, G.__LV.mem, at(120))
+  check("FAILING CASE a lift closes every reminder and re-queues the parked post once", closed.closed > 0 && closed.requeued === 1 && post1().status === "scheduled" && notes().filter((n) => /^social_hold/.test(n.type)).every((n) => n.dismissed_at), { closed, p: post1() })
+  check("ADVERSE the next tick re-queues nothing", (await Q.enqueueHeldAccountReminders(B, G.__LV.mem, at(121))).requeued === 0)
+  loopSeed({ ...HELD, closed_at: "2026-12-21T00:00:00Z" }); rows("social_media_accounts")[0].is_active = false
+  check("POSITIVE CONTROL a holder's disconnect ends the reminders", (await Q.enqueueHeldAccountReminders(B, G.__LV.mem, at(49))).sent === 0 && notes().length === 0)
+  G.__LV.mem = memSupabase({ brokerage_settings: [], notifications: [] }, { refuse: { brokerage_settings: "down" } })
+  const blind = await Q.enqueueHeldAccountReminders(B, G.__LV.mem, at(1))
+  check("ADVERSE unreadable holds send nothing and say so", blind.sent === 0 && blind.errors.length === 1, blind)
+  tenantSeed({ notifications: [], tenant_phone_numbers: [{ id: "l1", brokerage_id: B, phone_number: "+15125550001", is_active: false }, { id: "l2", brokerage_id: B, phone_number: "+15125550002", is_active: true, agent_user_id: U.susp }, { id: "l3", brokerage_id: B, phone_number: "+15125550003", is_active: true, agent_user_id: U.agent }, { id: "l4", brokerage_id: B2, phone_number: "+15125550004", is_active: false }] })
+  const before = JSON.stringify(rows("tenant_phone_numbers"))
+  const ln = await Q.enqueueUnassignedLineNotices(B, G.__LV.mem)
+  const told = [...new Set(notes("phone_line_unassigned").map((n) => n.entity_id))].sort().join()
+  check("FAILING CASE a released line and a departed seat's line reach the admins; nothing is changed", ln.errors.length === 0 && ln.sent > 0 && told === "l1,l2" && JSON.stringify(rows("tenant_phone_numbers")) === before && !notes().some((n) => n.user_id === U.agent), { ln, told })
+  check("ADVERSE a second tick says nothing", (await Q.enqueueUnassignedLineNotices(B, G.__LV.mem)).sent === 0)
+  check("approval-push runs both sweeps", (() => { const s = stripComments(readFileSync(join(ROOT, "app/api/cron/approval-push/route.ts"), "utf8")); return /enqueueHeldAccountReminders\(s\.brokerage_id/.test(s) && /enqueueUnassignedLineNotices\(brokerageId/.test(s) })())
 
   // ═══ G12 ═══
   section("G12 · a reel never prints a placeholder brokerage name")

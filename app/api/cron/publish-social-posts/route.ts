@@ -207,16 +207,18 @@ export async function GET(request: Request) {
       if (coordinated) {
         const v = await coordinatedEgressVerdict(supabase, post, now, { seatStanding: (await import("@/lib/kernel/sponsor-conversion")).makeSponsorshipSeatStanding(now) })
         if (!v.ok) {
-          if (v.final) {
+          const posting = await import("@/lib/social/coordinated-posting")
+          if (v.why === posting.HELD_WHY) {
+            const h = await posting.holdScheduledPost(supabase, post, v.why, "account")
+            if (h.error) console.error(`[publish-social-posts] coordinated post ${post.id} park incomplete (still not posted): ${h.error}`)
+          } else if (v.final) {
             const { error: refuseErr } = await supabase.from("social_posts")
               .update({ status: "cancelled", error_message: `Not posted — ${v.why}`, updated_at: new Date().toISOString() })
               .eq("id", post.id).eq("brokerage_id", post.brokerage_id).eq("status", "scheduled")
             if (refuseErr) console.error(`[publish-social-posts] coordinated post ${post.id} refusal NOT recorded (still not posted): ${refuseErr.message}`)
           } else {
-            const { error: holdErr } = await supabase.from("social_posts")
-              .update({ error_message: `Held — ${v.why}`, updated_at: new Date().toISOString() })
-              .eq("id", post.id).eq("brokerage_id", post.brokerage_id).eq("status", "scheduled")
-            if (holdErr) console.error(`[publish-social-posts] coordinated post ${post.id} hold note NOT recorded (still not posted): ${holdErr.message}`)
+            const h = await posting.holdScheduledPost(supabase, post, `Held — ${v.why}`, "check") // bounded (HELD_POST_MAX_HOLDS)
+            if (h.error) console.error(`[publish-social-posts] coordinated post ${post.id} hold note NOT recorded (still not posted): ${h.error}`)
           }
           results.push({ postId: post.id, status: "skipped", platform: post.platform, error: v.why })
           continue
@@ -417,6 +419,21 @@ export async function GET(request: Request) {
           .eq("is_active", true)
           .maybeSingle()
 
+        // A SUPERVISOR'S HOLD parks the post (a lift re-queues it) — read whether or not the account is still connected.
+        {
+          const posting = await import("@/lib/social/coordinated-posting")
+          const row = await supabase.from("social_media_accounts").select("user_id, platform").eq("id", post.social_account_id).eq("brokerage_id", post.brokerage_id).maybeSingle()
+          const owner = row.data as { user_id?: string | null; platform?: string | null } | null
+          const holds = owner?.user_id ? await posting.readSocialHolds(supabase, post.brokerage_id) : null
+          if (row.error || (holds && !holds.ok)) throw new Error("Held: whether this account is still approved could not be checked — not posted.")
+          if (holds?.ok && posting.isSocialHeld(holds.holds[posting.socialHoldKey(owner!.user_id!, String(owner!.platform))])) {
+            const h = await posting.holdScheduledPost(supabase, post, posting.HELD_WHY, "account")
+            if (h.error) console.error(`[publish-social-posts] post ${post.id} park incomplete (still not posted): ${h.error}`)
+            results.push({ postId: post.id, status: "skipped", platform: post.platform, error: posting.HELD_WHY })
+            continue
+          }
+        }
+
         if (accountError || !account) {
           throw new Error(`No active account found for social_account_id: ${post.social_account_id}`)
         }
@@ -593,10 +610,9 @@ export async function GET(request: Request) {
         // Lane LV-COMMS: a HELD post (a check that could not run, a name or approval that could not be read) is not a failure — it
         // stays queued with the reason, and no provider was called.
         if (String(postError?.message).startsWith("Held: ")) {
-          const { error: heldErr } = await supabase.from("social_posts")
-            .update({ status: "scheduled", error_message: postError.message, updated_at: new Date().toISOString() })
-            .eq("id", post.id).eq("brokerage_id", post.brokerage_id)
-          if (heldErr) console.error(`[publish-social-posts] post ${post.id} hold NOT recorded (still not posted): ${heldErr.message}`)
+          const { holdScheduledPost } = await import("@/lib/social/coordinated-posting")
+          const h = await holdScheduledPost(supabase, post, postError.message, "check") // bounded (HELD_POST_MAX_HOLDS)
+          if (h.error) console.error(`[publish-social-posts] post ${post.id} hold NOT recorded (still not posted): ${h.error}`)
           results.push({ postId: post.id, status: "skipped", platform: post.platform, error: postError.message })
           continue
         }
