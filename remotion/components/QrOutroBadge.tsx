@@ -37,6 +37,8 @@ export interface QrOutroBadgeProps {
   corner?: "bottom-right" | "bottom-left"
   /** True → the badge sits where the caller lays it out (inside an end card), not in the corner slot. */
   inline?: boolean
+  /** The code's edge in px, for a card that must be scanned from the video. Defaults to the badge step. */
+  codeSize?: number
 }
 
 /**
@@ -59,6 +61,7 @@ export const QrOutroBadge: React.FC<QrOutroBadgeProps> = ({
   mlsClean = false,
   corner = "bottom-right",
   inline = false,
+  codeSize = QR_OUTRO_BADGE.code,
 }) => {
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
@@ -101,7 +104,7 @@ export const QrOutroBadge: React.FC<QrOutroBadgeProps> = ({
     >
       <Img
         src={qrCodeDataUrl}
-        style={{ width: QR_OUTRO_BADGE.code, height: QR_OUTRO_BADGE.code, objectFit: "contain" }}
+        style={{ width: codeSize, height: codeSize, objectFit: "contain" }}
       />
       <div
         style={{
