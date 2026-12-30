@@ -85,7 +85,7 @@ Keep that evidence for at least five years after the last call or text made unde
 
 **A7. Voice calls and voice messages.** A message left in a voicemail box without ringing the phone is a call. Every call or message that uses an artificial, prerecorded or AI-generated voice:
 
-- states at the start your brokerage's licensed name and that the voice is AI-generated;
+- states at the start the name under which your brokerage is registered to do business, and that the voice is AI-generated;
 - gives a callback number that reaches your brokerage during business hours and accepts do-not-call requests. That number is never the number of the dialing system.
 
 A marketing call also offers an automated way to opt out during the call. A marketing voice message also gives a toll-free number that reaches that automated opt-out. The Service holds marketing voice messages until that number is available.
@@ -132,10 +132,11 @@ The pattern, which is adapted to each form:
 ## Sources (read 2026-12-30 for this revision)
 
 - 47 C.F.R. § 64.1200, read on eCFR 2026-12-22 text, 2026-12-30:
-  - (a)(10)–(12): revocation by any reasonable means; the stop words; honored within 10 business days; one confirmation text within 5 minutes;
+  - (a)(10)–(12): the stop words, and a caller may designate exclusive revocation methods. A caller that designates none must take any reasonable means. Revocation is honored within 10 business days, and one confirmation text within 5 minutes is presumed allowed. The Service designates no exclusive method;
   - (b)(1)–(3): identity, callback number, automated opt-out, and a toll-free number in marketing voice messages;
   - (c)(1): 8 a.m. to 9 p.m. for telephone solicitations;
-  - (f)(9): prior express written consent.
+  - (f)(9): prior express written consent; the signature may be electronic.
+  - The section's latest listed amendment is 91 FR 67219 (October 26, 2026). Which paragraphs it changed was not determined, so the current text above was read in its place.
 - FCC 24-17 (AI voices are artificial voices) and FCC 22-85 (ringless voicemail is a call), read 2026-12-30.
 - FCC 24-24 (revocation): the status of its remaining "revoke all" provision was not re-read 2026-12-30 (unverified). The owner's rule (a stop blocks all automated calls and texts from the brokerage) meets it either way.
 - Fla. Stat. § 501.059, read 2026-12-30: the (1) definition of prior express written consent names text messages, voicemail transmissions and an "automated system for the selection and dialing of telephone numbers"; (8)(a) requires that consent for automated sales calls. Fla. Stat. § 501.616(6), read 2026-12-30: no commercial solicitation calls before 8 a.m. or after 8 p.m., and no more than three in 24 hours on the same subject.

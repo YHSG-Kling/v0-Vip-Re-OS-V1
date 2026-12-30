@@ -67,7 +67,7 @@ A call or voice message that uses an AI-generated, cloned or prerecorded voice i
 
 Such a call may be made only to a person who gave prior express consent, and a marketing call only to a person who gave prior express written consent. Every such call or message:
 
-- states at the start the brokerage's licensed name and that the voice is AI-generated;
+- states at the start the name under which the brokerage is registered to do business, and that the voice is AI-generated;
 - gives a callback number that reaches the brokerage during business hours and accepts do-not-call requests. It is never the number of the dialing system.
 
 A marketing call also offers an automated way to opt out during the call. A marketing voice message also gives a toll-free number that reaches that automated opt-out.
