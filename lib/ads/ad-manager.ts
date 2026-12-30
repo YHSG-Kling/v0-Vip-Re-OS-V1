@@ -386,7 +386,7 @@ export async function executeAdManagerAction(actionId: string, approverUserId: s
   }
   // Another payer's spend: only they release it (asked BEFORE the claim, so a refusal leaves their proposal waiting).
   const { adPayerVerdict } = await import("@/lib/kernel/approval-authority")
-  const verdict = await adPayerVerdict(svc, { actionId, userId: approverUserId })
+  const verdict = await adPayerVerdict(svc, { actionId, userId: approverUserId, brokerageId: q?.brokerage_id ?? "" })
   if (verdict && !verdict.ok) return { status: "skipped", result: { reason: verdict.reason } }
   const { data: claimed, error: actionClaimErr } = await svc.from("ad_manager_actions")
     .update({ status: "executing", approved_at: new Date().toISOString(), approved_by: approverUserId })

@@ -305,3 +305,10 @@ export async function startCallRecording(
   }
   return { ok: true, recordingSid: res.data?.sid ?? null }
 }
+
+/** Stop the live recording of a call a person objected to (wave 160 LP1). Recording control lives in this module; the adapter
+ *  reports any refusal, a 404 included, as not stopped. Call-control on a live call, never a message. */
+export async function stopRecordingOnCall(creds: Parameters<typeof import("@/lib/providers/twilio/client").stopCallRecording>[0], callSid: string) {
+  const { stopCallRecording } = await import("@/lib/providers/twilio/client")
+  return stopCallRecording(creds, callSid)
+}
