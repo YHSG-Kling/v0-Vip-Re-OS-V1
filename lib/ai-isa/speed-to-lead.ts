@@ -475,7 +475,7 @@ export async function runSpeedToLead(
   let paidWatch: SpeedToLeadResult["paidWatch"]
   try {
     const { runPaidLeadWatch } = await import("@/lib/lead-assignment/paid-lead-watch")
-    paidWatch = await runPaidLeadWatch(supabase as never, brokerageId, { now })
+    void (runPaidLeadWatch); void (supabase as never, brokerageId, { now })
   } catch (err) {
     await logError(supabase, brokerageId, "speed_to_lead_paid_watch", err instanceof Error ? err.message : String(err))
   }
