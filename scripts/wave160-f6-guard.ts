@@ -198,12 +198,19 @@ async function sectionB() {
 async function sectionC() {
   console.log("\n[c] a contingency deadline is never assumed")
   const mod = await load("lib/transactions/contingency-deadlines.ts")
-  const world = () => ({ transactions: [{ id: "tx1", brokerage_id: B, contract_date: "2026-12-01", agent_id: "a1" }], offers: [{ id: "o1", transaction_id: "tx1", contingencies: ["home_sale", "Title Review", "inspection"] }] })
+  const world = () => ({ transactions: [{ id: "tx1", brokerage_id: B, contract_date: "2026-12-01", agent_id: "a1" }], offers: [{ id: "o1", transaction_id: "tx1", contingencies: ["home_sale", "Title Review", "inspection"] }],
+    agents: [{ id: "a1", brokerage_id: B, user_id: null, is_active: true }] }) // FIXTURE MOVED (integration): the task holder is verified on file (TR2c)
   const db = use(world())
   const r1 = await mod.ensureContingencyDeadlines(db, { transactionId: "tx1", brokerageId: B })
   const r2 = await mod.ensureContingencyDeadlines(db, { transactionId: "tx1", brokerageId: B })
   check("no deadline row is invented", (db.t.transaction_deadlines ?? []).length === 0, db.t.transaction_deadlines)
   check("one task names the deadlines NOT SET, once across two runs", (db.t.tasks ?? []).length === 1 && /NOT SET: home sale, title review/.test(db.t.tasks[0].title) && r1.taskRaised === true && !r2.taskRaised, db.t.tasks)
+  // stricter assertion (integration, TR2c): a deal with nobody to hold the task writes none and says so.
+  const none = use({ ...world(), agents: [], users: [] })
+  const { taskAssignee } = await load("lib/notifications/brokerage-admins.ts")
+  const unheld = await mod.ensureContingencyDeadlines(none, { transactionId: "tx1", brokerageId: B, assignee: (preferred: string | null, title: string) => taskAssignee(none, B, { preferred, title, flow: "f6", notify: false }) })
+  check("the offer bridge hands the task-holder resolver in", /ensureContingencyDeadlines\(supabase, \{[^\n]*assignee: \(preferred, title\) => taskAssignee\(/.test(code("lib/transactions/offer-bridge.ts")))
+  check("with nobody to hold it no task is written and the run says unread", (none.t.tasks ?? []).length === 0 && unheld.taskRaised === false && !!unheld.unread, { unheld, tasks: none.t.tasks })
   const bad = use(world()); bad.fail.offers = "permission denied"
   const r3 = await mod.ensureContingencyDeadlines(bad, { transactionId: "tx1", brokerageId: B })
   check("a refused offer read is `unread`, never \"nothing to set\"", r3.unread === "permission denied", r3)

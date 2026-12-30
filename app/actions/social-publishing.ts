@@ -91,7 +91,7 @@ export async function getSeatSocialAccountsAction(input?: { brokerageId?: string
   const { readSocialHolds, isSocialHeld, socialHoldKey } = await import("@/lib/social/coordinated-posting")
   const [accounts, users, teams, held] = await Promise.all([
     svc.from("social_media_accounts").select("id, user_id, platform, scope, is_active").eq("brokerage_id", brokerageId),
-    svc.from("users").select("id, full_name, email").eq("brokerage_id", brokerageId),
+    svc.from("users").select("id, first_name, last_name, email").eq("brokerage_id", brokerageId),
     svc.from("teams").select("name, team_lead_id").eq("brokerage_id", brokerageId),
     readSocialHolds(svc as never, brokerageId),
   ])
@@ -105,7 +105,7 @@ export async function getSeatSocialAccountsAction(input?: { brokerageId?: string
       return {
         accountId: a.id as string, platform: String(a.platform), active: a.is_active !== false,
         held: isSocialHeld(held.holds[socialHoldKey(a.user_id, String(a.platform))]),
-        owner: team ? `Team: ${team.name}` : `Agent: ${user?.full_name || user?.email || "unnamed seat"}`,
+        owner: team ? `Team: ${team.name}` : `Agent: ${[user?.first_name, user?.last_name].filter(Boolean).join(" ") || user?.email || "unnamed seat"}`,
       }
     }),
   }
