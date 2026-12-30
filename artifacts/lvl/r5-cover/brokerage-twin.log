@@ -1,0 +1,140 @@
+
+> vip-smart-real-estate-os@0.0.0 test:brokerage-twin
+> tsx scripts/brokerage-twin-guard.ts
+
+
+A. the twin builds — evidence on every conclusion
+  ✓ A1 now: leads / contacts / listings / open deals read as written
+  ✓ A2 every conclusion carries an evidence ref (table + filter + via)
+  ✓ A3 every tenant-pinned evidence filter names brokerage_id
+  ✓ A4 capacity: capacityFor per ACTIVE agent, bands summed, headroom summed, ceiling from the roster
+  ✓ A5 objectives: agent_goals with progress + pending strategy recommendations
+  ✓ A6 economic: closed GCI 90d, latest forecast per agent, AI cost 30d
+  ✓ A7 the snapshot persisted with the tenant stamp and the digest
+  ✓ A8 digest is stable for equal measures and moves when a measure moves
+
+B. what changed — prior snapshot vs honest baseline
+  ✓ B1 diffs against THIS tenant's latest prior snapshot (not the foreign one)
+  ✓ B2 a risk that APPEARED is a change against 0
+  ✓ B3 the new snapshot chains previous_snapshot_id
+  ✓ B4 an unapplied m708 → BASELINE with the refusal named, the insert error read, the twin still built
+  ✓ B5 pure detectTwinChanges: equal → none; a cleared measure → change to 0
+
+C. at risk — the predictors' outputs, never a prediction
+  ✓ C1 deal health: LATEST score per OPEN transaction (tx1 critical, not its older watch; closed tx3 excluded), exposure = open commission
+  ✓ C2 listing health: only ACTIVE listings (sold ls3's critical excluded)
+  ✓ C3 stall: unconsumed *_stall_predicted signals only (consumed one excluded), via the predictor runners
+  ✓ C4 fatigue high/critical, compliance flagged/reviewed (resolved excluded), retention latest tier at_risk
+  ✓ C5 (control) the twin module imports NO predictor — it reads output tables (deal_health_scores / listing_health_scores / manager_signals)
+
+D. scenario — derived fields recomputed, unsupported stays unsupported
+  ✓ D1 +2 agents: capacity recomputed through the capacityFor math (ceiling, headroom up, inputs + predictor named)
+  ✓ D2 −1 agent: the least-loaded leaves, its load redistributes (fewer agents, no fabricated headroom)
+  ✓ D3 +2000% load per agent (5 → 105 against a 75 ceiling): every agent lands over (the band math, not a guess)
+  ✓ D4 pipeline value scales the forecaster's output; AI cost scales the meter — each names its predictor
+  ✓ D5 (control) an unknown delta → 'unsupported', never a number
+  ✓ D6 (control) no forecast snapshot → pipeline value 'unsupported' with the reason
+  ✓ D7 (control) removing every agent → capacity 'unsupported'
+  ✓ D8 the supported delta vocabulary is published
+
+E. tenant isolation
+  ✓ E1 every read is pinned to brokerage_id
+  ✓ E2 tenant B's rows never reach A's twin (B has the same shape — the counts are A's alone)
+  ✓ E3 a team scope narrows through agents.team_id — the team sees only its board (1 agent, its lead / listing / deal)
+  ✓ E4 a team twin's snapshot is stamped with brokerage_id AND team_id
+  ✓ E5 (fail closed) no brokerage id → refused, never every tenant
+  ✓ E6 (control) the scan recognises an unpinned read
+
+F. objective decomposition
+  ✓ F1 gross_commission → closings needed from the twin's own average close (3.6M¢ ÷ 800k¢ = 4.5 → 5), measured by economic.closedCount90d
+  ✓ F2 every sub-target names the twin field that measures it
+  ✓ F3 (control) no closes to average → closings_needed 'unsupported' with a reason, never a number
+  ✓ F4 avg_days_to_close / referrals / reviews → honestly unsupported (no twin measure)
+  ✓ F5 an unknown goal type → unsupported naming the vocabulary
+  ✓ F6 OBJECTIVE_MEASURES covers the whole agent_goals vocabulary (one entry per type)
+  ✓ F7 conversion_rate → conversions needed on the current lead base (50% of 2 = 1)
+
+G. seams — 104A economic graph, 104D missions
+  ✓ G1 unregistered seams degrade: missions 'none', contribution margin 'unavailable' (named)
+  ✓ G2 registered seams are read and cited as evidence
+  ✓ G3 a seam that throws degrades to 'none' and is named in blindSpots
+  ✓ G4 registerTwinSeam lands in the registry
+  ✓ G5 twinCapacityForAgent: the stand-up's one read (present / absent → null)
+
+H. wiring — one read, not six
+  ✓ H1 Command Center builds the twin ONCE (buildBrokerageTwin) and carries it on CommandCenterData
+  ✓ H2 …and hands THAT twin to the exec plan (twin: brokerageTwin)
+  ✓ H3 a team scope builds the team's own twin (teamId through the scope), platform/brokerage-wide otherwise
+  ✓ H4 the exec plan reads inputs.twin's risk list (deal_risk + compliance_exposure) instead of re-querying
+  ✓ H5 the morning stand-up takes the agent's capacity line from the twin when handed one, else capacityFor
+  ✓ H6 (control) a tombstone naming the builder is NOT read as a call site
+  ✓ H7 (before) the economic-graph seam is absent until its module loads (G1 proved the degrade on that absence)
+  ✓ H7 lib/kernel/economic-graph.ts registers registerTwinSeam('contributionMargin') AT MODULE LOAD
+  ✓ H7 lib/kernel/missions.ts registers registerTwinSeam('missions') (source; the missions proof drives it)
+  ✓ H7 the economic seam answers 0¢ (measured) on an empty ledger and null (unmeasured, refusal named) on a refused one — never a fake margin
+  ✓ H7 with the module loaded the twin's economic.contributionMargin reads 'present' through the registered seam (no seams option passed): −Σ tenant-borne cost rows
+  ✓ H7 THE YEAR-TO-DATE RULE, through the same seam: the same cost rows dated in the last millisecond of LAST year are not this year's margin — 0¢, and measured (not a refusal)
+  ✓ H7 POSITIVE CONTROL: dated at the run, the same rows ARE this year's margin (−Σ) — the seam reads the year, it does not ignore the ledger
+  ✓ H8 the Command Center loads economic-graph + missions (lazily, settled, degrading) BEFORE buildBrokerageTwin, and feeds the built twin to syncMissionProgressFromTwin
+  ✓ H9 createMission derives a brokerage_objective's criteria through decomposeObjective (lib/kernel/missions.ts)
+
+J. the last persisted twin — morning stand-up + team-lead brief read it, never rebuild
+  ✓ J1 snapshot mode returns THIS tenant's latest persisted twin (not the older one, not tenant B's) without building
+  ✓ J2 a teamId reads the team's own persisted twin (1 scored member), brokerage-wide reads the team_id IS NULL row
+[brokerage-twin] snapshot read refused for aaaaaaaa-0000-0000-0000-000000000001: relation "brokerage_twin_snapshots" does not exist
+  ✓ J3 a snapshot older than TWIN_SNAPSHOT_MAX_AGE_HOURS → null (the surface falls back to capacityFor, never yesterday's board); a refused read → null
+  ✓ J4 (fail closed) a persisted twin stamped with another tenant inside is refused even when the row matches
+  ✓ J5 the morning stand-up reads the last persisted twin when none is handed in (readBrokerageTwin snapshot mode), then twinCapacityForAgent
+  ✓ J6 the team-lead brief reads the team's persisted twin for capacity exceptions (twinCapacityForAgent), capacityFor only for members the twin lacks
+
+K. manager slices — one per MANAGERS key, owned, read through a survivor, re-homed not duplicated
+  ✓ K1 one slice per MANAGERS key — the slice table and the built twin both hold exactly the registry's 13 seats, each slice owned by its key
+  ✓ K2 the sections the twin ALREADY carried are RE-HOMED under their manager (deal_coordinator, recruiting_manager, finance_manager, compliance_officer, ai_isa, listing_concierge): they point at existing sections and copy NO numbers
+  ✓ K2b WAVE 137 — the ai_isa slice counts CONTACTS (system contact stage) and names the raw-lead queue split; POSITIVE CONTROL: the base reader string (leads only) would fail it
+  ✓ K3 (control) a section path that does not exist is caught by the resolver K2 uses
+  ✓ K4 every reader slice reads through a survivor: present, fresh-stamped, evidence pinned to brokerage_id and naming its producer
+  ✓ K5 slice numbers are A's rows as written (B's 9-row fixture never bleeds): buyer tours 3, live campaigns 1, ad spend $120, experiences 3 (wait 1 / education 2, the allocation row excluded), touchpoints 3 opened 2, sphere avg 60, cron failed 1
+  ✓ K6 the data steward's slice is the build's own confidence (refusals, blind spots, snapshot baseline, competency source)
+  ✓ K7 reader-slice measures ride the snapshot measures (change detection), re-homed slices add none
+  ✓ K8 a refused survivor read → the slice reads 'refused' with the refusal named in blindSpots, no partial numbers; other slices unaffected
+  ✓ K9 registerTwinSeam('slice:<manager>') — the same registry as contributionMargin / missions — overrides the default reader and is cited as the reader
+  ✓ K10 a TEAM twin withholds the brokerage-wide slices (ads, campaign, cron) and never reads their tables; team-narrowable slices narrow through agent_id / team_id
+  ✗ K11 every read of the build (slices + flow included) is pinned to the tenant — brokerages[eq:id]
+
+L. system view — the owner's pipeline: raw lead → lead → contact (← inbound direct) → appointment → agreement → transaction → closed, with the bottleneck named
+  ✓ L1 the stages in the owner's flow order (raw lead → lead → contact → appointment → agreement → transaction → closed) with an owner and evidence each
+  ✓ L2 stage counts are the window's rows (appointments = presentations + tours by contacts; agreements = listings taken + offers written; closed = the economic section's count)
+  ✓ L2b the contact stage has TWO entries (owner ruling): 4 arrived DIRECT from inbound sources, 1 from a converted lead — lead → contact converts on the converted lead (1/3), never contacts ÷ leads (7/3)
+  ✓ L2c raw → lead converts on the leads promoted FROM a raw row (source_family 'raw': 2 of 4 = 50%), not on every lead created
+  ✓ L2d (control) the naive ratio the rule replaced would have read > 100% — the defect L2b catches
+  ✓ L3 (positive control) appointment → agreement at 10% against ≥ 40% elsewhere is NAMED the bottleneck, with the median it was judged against and both stages' evidence
+  ✓ L4 (control) an UNMEASURED transition is never named even when it would be lowest; nothing measured → null (never a guessed bottleneck)
+  ✓ L5 a refused stage read → that stage's count is null (not 0) and both its transitions read 'unmeasured'
+  ✓ L6 capacity constraint: half the scored roster at capacity or over (capacityFor) → 'agent capacity' named with the capacity evidence
+  ✓ L7 the flow counts ride the snapshot measures (system.<stage>)
+
+N. wave 108 domain corrections — the Shopping Agent / Listing Concierge read CONTACTS; only contacts tour; Sphere = LIFETIME contacts
+  ✓ N1 the build never reads leads by lead_type (the buyer / seller demand reads are contacts by contact_type)
+  ✓ N2 (positive control) the N1 finder recognises the retired shape (a leads read filtered by lead_type)
+  ✓ N3 only CONTACTS tour: every tours read requires contact_id (the contact-less tour is never counted — shopping tours30d = 3 of 4 rows)
+  ✓ N4 the Shopping Agent's buyer demand = contacts buyer|both (3; the deleted buyer and the seller excluded); the Sphere slice counts LIFETIME customers by type alone (2 — lane CV: the 'sphere' TAG is not lifetime history) and the Sphere Manager's book apart (2 + the tag = 3), each cited
+  ✓ N5 the Listing Concierge's territory demand counts a seller CONTACT in the farm (1) and never a seller LEAD (0) — a lead converts to a contact first
+  ✓ N6 a TEAM board withholds the raw-lead stage (raw rows carry no agent) — null, published as a blind spot, never the brokerage's count
+  ✓ N7 (stripped source) no twin read filters leads by lead_type any more — the demand vocabulary is the contact-type survivor (BUYER_SIDE / SELLER_SIDE / LIFETIME_CONTACT_TYPES); positive control: the finder catches the retired call
+
+M. one-reader census (stripped source) — managers read the twin, they do not re-derive it
+  ✓ M1 no product module reaches the twin's internals (loader / composer) — only the builder and the ONE reader
+  ✓ M2 exactly one product BUILDER (the Command Center, which persists the snapshot every reader serves)
+  ✓ M3 the readers read through readBrokerageTwin — stand-up, team-lead brief, recruiting, allocation, and now the broker brief
+  ✓ M4 the broker brief's active-agent head count (a re-derivation of capacity.activeAgents) is gone; the metric and the bottleneck line read the twin
+  ✓ M5 (positive control) the census regex recognises the removed head-count shape (comment-stripped source, strings kept)
+  ✓ M6 (control) a tombstone naming the loader is not read as a reach into the internals
+
+I. registration + ownership
+  ✓ I1 package.json: test:brokerage-twin → this guard, in the chain after test:scrapers
+  ✓ I2 MAINTENANCE_DOMAINS.brokerage_digital_twin: data_steward owns it, proof test:brokerage-twin, co-owners named in the prose
+  ✓ I3 TABLE_MANAGER names the snapshot table's steward
+  ✓ I4 m708 creates the table the loader reads (brokerage_id, team_id, at, twin, digest, previous_snapshot_id) — RLS on, authenticated SELECT only
+
+FAIL brokerage-twin: 103 passed, 1 failed
+  - K11 every read of the build (slices + flow included) is pinned to the tenant — brokerages[eq:id]
