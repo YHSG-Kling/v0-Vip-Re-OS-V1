@@ -1,0 +1,44 @@
+export type AdPlanResult = { ok: true; plan: AdPlan; unchanged?: boolean } | { ok: false; error: string; plan?: AdPlan; stale?: boolean }
+
+/** PROPOSE (and Refresh). The rules core always; the model only when something changed; volume only from the tenant's account. */
+export async function proposeAdPlan(db: Db, adapter: AdPlanAdapter, actor: AdPlanActor, campaignId: string, deps: AdPlanDeps = {}): Promise<AdPlanResult> {
+  const read = await readCampaign(db, actor.brokerageId, campaignId)
+  if (!read.ok) return read
+  const c = read.campaign
+  if (c.platform !== adapter.platform) return { ok: false, error: `This list is for ${adapter.platform} campaigns.` }
+  const sent = sentAlready(c)
+  if (sent) return { ok: false, error: sent }
+  const reach = await (deps.reach ?? defaults.reach)(db, actor, c.agent_user_id)
+  if (!reach.ok) return { ok: false, error: reach.error }
+  const loaded = await loadAdPlanFacts(db, actor, c, deps)
+  if (!loaded.ok) return loaded
+  const facts = loaded.facts
+  if (!facts.listingId && !facts.brandName && !facts.agentName) return { ok: false, error: "Add a listing to this campaign first." }
+  const unwritable = adapter.refuse(facts)
+  if (unwritable) return { ok: false, error: unwritable }
+  const prior = storedPlan(c)
+  // The paid model is asked again only when what it is told changes.
+  const factsKey = hash(adapter.prompt ? adapter.prompt(facts) : JSON.stringify(facts))
+  const volumeFor = async (draft: AdPlanDraft) => {
+    const seeds = adapter.volume?.seeds(draft) ?? []
+    return seeds.length ? (deps.volumes ?? defaults.volumes)({ brokerageId: actor.brokerageId, platform: adapter.platform, keywords: seeds, locations: facts.locations }).catch(() => null) : null
+  }
+  // The same facts and an AI answer already paid for: no model call. (A failed or switched-off AI step is tried again.)
+  let modelText: string | null = prior && prior.facts_key === factsKey ? prior.model_text : null
+  let aiNote: string | null = null
+211:async function readCampaign(db: Db, brokerageId: string, campaignId: string): Promise<{ ok: true; campaign: AdPlanCampaign } | { ok: false; error: string }> {
+233:async function loadAdPlanFacts(db: Db, actor: AdPlanActor, c: AdPlanCampaign, deps: AdPlanDeps = {}): Promise<{ ok: true; facts: AdPlanFacts } | { ok: false; error: string }> {
+304:async function writePlan(db: Db, brokerageId: string, campaignId: string, priorVersion: number | null, config: Record<string, unknown>, approving = false): Promise<{ ok: true } | { ok: false; error: string; stale?: true }> {
+321:export async function proposeAdPlan(db: Db, adapter: AdPlanAdapter, actor: AdPlanActor, campaignId: string, deps: AdPlanDeps = {}): Promise<AdPlanResult> {
+374:export async function editAdPlan(db: Db, adapter: AdPlanAdapter, actor: AdPlanActor, campaignId: string, version: number, edit: { add?: string; remove?: string; swap?: { id: string; text: string }; copy?: { kind: "headlines" | "descriptions"; line: string; next: string | null } }, deps: AdPlanDeps = {}): Promise<AdPlanResult> {
+411:export async function approveAdPlan(db: Db, adapter: AdPlanAdapter, actor: AdPlanActor, campaignId: string, version: number, deps: AdPlanDeps = {}): Promise<AdPlanResult> {
+121:  recordFacts?: string[]
+287:      const bare = blankRecordFacts(k, input.targeting.recordFacts).text
+502:  /** The exact names on record a proxy rule reads past (the launch re-runs the rule with the same list). */
+503:  exact: string[]
+682:const withoutNames = (text: string, f: AdPlanFacts) => [...f.recordFacts, f.address, f.city, f.neighborhood, ...(f.remarks?.match(/\bLake (?!Views?\b|Front\b|Access\b)[A-Z][a-z]+/g) ?? [])].filter((n): n is string => !!n?.trim())
+716:    .filter((t) => t && !kept.removedCopy.includes(t) && !copyRefusal(t, kind, f.recordFacts)))).slice(0, max)
+720:  const top = place && place.length <= RSA_LIMITS.headlineChars ? place : keywords.filter((k) => k.group !== "this_home").concat(keywords).map((k) => titleCase(k.text, f.recordFacts)).find((t) => t.length <= RSA_LIMITS.headlineChars)
+732:  const unfair = [...searches.filter((t) => fairHousingRefusal(t, c.exact)), ...lines.filter(([kind, t]) => copyRefusal(t, kind, c.exact)?.startsWith("Fair housing")).map(([, t]) => t)]
+780:    const f = unfit ? { ...facts, neighborhood: null, recordFacts: facts.recordFacts.filter((x) => x !== hood) } : facts
+789:      const why = googleKeywordRefusal(k.text, { negatives, address: f.address, facts: f.recordFacts })
