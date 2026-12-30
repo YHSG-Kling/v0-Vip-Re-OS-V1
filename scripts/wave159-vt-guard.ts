@@ -107,7 +107,8 @@ const BY_SPEC: Record<string, string> = {
   // the phone actions' seams
   "@/lib/identity": "export async function getAgentContext() { return { isAuthenticated: true, brokerageId: 'brk-1', userId: 'u-agent-1', userType: 'agent' } }",
   "@/lib/connections/scope": "export function writeScopeFor(a) { return { ownerType: a.agentUserId ? 'agent' : 'brokerage', ownerId: a.agentUserId || a.brokerageId } }",
-  "@/lib/security/secret-crypto": "export function encryptSecret() { return 'enc:v1:sealed' }; export function decryptSecret(s) { return s }; export function isEncrypted(s) { return String(s).startsWith('enc:v1:') }; export function decryptSecretFields(r) { return r }; export function signPurposeToken() { return null }; export function verifyPurposeToken() { return null }",
+  // FIXTURE MOVED (wave 160 lane LV-COMMS): the phone door's imports now reach a module that names this export.
+  "@/lib/security/secret-crypto": "export const SPONSOR_OFFER_LINK_PURPOSE = 'sponsor_offer'; export function encryptSecret() { return 'enc:v1:sealed' }; export function decryptSecret(s) { return s }; export function isEncrypted(s) { return String(s).startsWith('enc:v1:') }; export function decryptSecretFields(r) { return r }; export function signPurposeToken() { return null }; export function verifyPurposeToken() { return null }",
   "@/lib/kernel/action-ledger": "export async function ledgerSessionAction(_spec, fn) { return await fn() }",
   "@/lib/platform/acting-context": "export async function resolveActingContext() { return { ok: true, brokerageId: 'brk-1', userType: 'broker_owner', actorUserId: 'u-owner-1' } }; export const resolveWriteContext = resolveActingContext",
   // The REAL module (its pure telephone-owner helpers answer getTwilioByoStatusAction's row pick, wave 159 QZ lane TW), with its
