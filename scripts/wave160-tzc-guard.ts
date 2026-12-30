@@ -186,8 +186,18 @@ async function main() {
   await check("CONTROL the same address written again, and a phone edit, stay verified", async () =>
     (await corrected(kernel, { mailing_zip: "42001" })).row.mailing_address_verified === true && (await corrected(kernel, { phone: "+12705550101" })).row.mailing_address_verified === true)
   const gate = await load("lib/providers/mailing-cass-gate.ts")
-  await check("the address verifier's own verdict on the new address is kept", () => gate.unverifyChangedMailing(person(), { mailing_zip: "40202", mailing_address_verified: true, mailing_address_source: "lob_cass" }).mailing_address_verified === true
-    && gate.unverifyChangedMailing(person(), { mailing_zip: "40202", mailing_address_verified: true, mailing_address_source: "enrichment" }).mailing_address_verified === false)
+  await check("an address written together with a verdict keeps it, Lob's or a provider's", () => ["lob_cass", "enrichment"].every((s) => gate.unverifyChangedMailing(person(), { mailing_zip: "40202", mailing_address_verified: true, mailing_address_source: s }).mailing_address_verified === true))
+  await check("an unchanged address with a provider verdict: kept", () => gate.unverifyChangedMailing(person(), { mailing_zip: "42001", mailing_address_verified: true, mailing_address_source: "enrichment" }).mailing_address_verified === true)
+  const { resolveMailingAddressForContact: resolveMailingAddress } = await load("lib/contacts/resolve-mailing-address.ts")
+  await check("a ZIP edited with no verdict: unverified, strictest window, mail blocked until a verdict arrives", async () => {
+    const { row } = await corrected(kernel, { mailing_zip: "40202" })
+    Object.assign(row, { city: "Louisville", state: "KY", zip_code: "40202" })
+    const basis = cc.checkQuietHours("+12705550100", new Date("2026-12-30T13:30:00Z"), cc.recipientLocationEvidence(row)).basis
+    const blocked = await resolveMailingAddress({ contactId: "c1", brokerageId: "b1" })
+    Object.assign(row, { mailing_address_verified: true })
+    const open = await resolveMailingAddress({ contactId: "c1", brokerageId: "b1" })
+    return (basis === "conservative" && blocked === null && open?.street === "1 River St") || { basis, blocked, open }
+  })
   for (const [label, rel, call] of [["capture merge", "lib/contact-pipeline/contact-capture.ts", "update(unverifyChangedMailing(existing, {"], ["lead-to-contact link", "lib/contact-promotion/contact-creator.ts", "unverifyChangedMailing(c, patch)"], ["contact enrichment", "lib/lead-pipeline/enrichment-orchestrator.ts", "unverifyChangedMailing(entity, guardedContact.patch)"]]) {
     await check(`the ${label} writer goes through the same rule`, () => blankComments(readFileSync(join(ROOT, rel), "utf8")).includes(call))
   }
@@ -200,9 +210,11 @@ async function main() {
     const row = tables.contacts?.[0]
     return row ? `${row.mailing_address_verified} ${cc.recipientLocationEvidence(row).verifiedState}` : `no contact: ${r.error}`
   }
-  await check("a lead's provider flag does not make the new contact verified", async () => { const v = await converted("enrichment"); return v === "false null" || v })
-  await check("CONTROL the lead's lob_cass verdict carries", async () => { const v = await converted("lob_cass"); return v === "true FL" || v })
-  await check("a provider's flag on an unchanged address leaves the contact's own", () => !("mailing_address_verified" in gate.unverifyChangedMailing(person(), { mailing_zip: "42001", mailing_address_verified: true, mailing_address_source: "enrichment" })))
+  await check("a converted provider-verified contact is verified for calling and Lob-verified at its first send", async () => {
+    const v = await converted("enrichment")
+    return (v === "true FL" && gate.needsCassCheck(tables.contacts[0]) === true) || v
+  })
+  await check("CONTROL a Lob-verified one carries and is not re-bought", async () => (await converted("lob_cass")) === "true FL" && gate.needsCassCheck(tables.contacts[0]) === false)
 
   console.log("\nD3. an allowed send keeps where its zone came from")
   await check("the compliance log row of an allowed text names state, ZIP, county, zone and map digest", async () => {
