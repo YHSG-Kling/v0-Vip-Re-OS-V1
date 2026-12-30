@@ -7,7 +7,7 @@
  *
  * The report MAPPER (mapReport) is pure + exported for unit tests.
  */
-import type { AdConnector, AudiencePushArgs, AudienceSyncResult, ConnectorCredential, LookalikeArgs, PerformanceQuery, ProviderPerformanceRow } from "./types"
+import type { AdConnector, AudiencePushArgs, AudienceSyncResult, ConnectorCredential, LookalikeArgs, PerformanceQuery, ProviderPerformanceRow, ProviderStatusQuery, ProviderStatusResult } from "./types"
 import { callConnector } from "@/lib/agentic-os/connector-gateway"
 import { VENDOR_CONTRACTS } from "@/lib/agentic-os/connector-registry"
 import { deriveMetrics } from "./types"
@@ -57,6 +57,26 @@ async function adsPost(cred: ConnectorCredential, path: string, body: unknown): 
   return { ok: res.ok, status: res.status ?? 0, json: async () => (res.ok ? res.data : res.errorBody ?? null) }
 }
 
+const US_STATES: Record<string, string> = { AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware", DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming" }
+
+/** City / state → Google geoTargetConstants. Fail closed: a place Google does not return exactly is not guessed. */
+async function googleGeoTargets(cred: ConnectorCredential, locations: Array<{ city?: string | null; state?: string | null }>): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
+  const ids: string[] = []
+  for (const l of locations) {
+    const state = l.state ? US_STATES[l.state.toUpperCase()] ?? l.state : null
+    const name = l.city || state
+    if (!name) continue
+    const res = await adsPost(cred, "/geoTargetConstants:suggest", { locale: "en", countryCode: "US", locationNames: { names: [name] } })
+    const json: any = await res.json().catch(() => null)
+    if (!res.ok) return { ok: false, error: json?.error?.message ?? `the location lookup failed (${res.status})` }
+    const hit = ((json?.geoTargetConstantSuggestions ?? []) as any[]).map((x) => x.geoTargetConstant)
+      .find((g) => String(g?.name ?? "").toLowerCase() === name.toLowerCase() && (!l.city || !state || String(g?.canonicalName ?? "").includes(`,${state},`)))
+    if (!hit?.resourceName) return { ok: false, error: `Google has no location called ${[l.city, l.state].filter(Boolean).join(", ")}` }
+    ids.push(hit.resourceName)
+  }
+  return ids.length ? { ok: true, ids } : { ok: false, error: "no city or state to show the ad in" }
+}
+
 export const googleConnector: AdConnector = {
   platform: "google",
 
@@ -64,35 +84,90 @@ export const googleConnector: AdConnector = {
     const cred = args.cred
     if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token) return { ok: false, error: "google credential not connected" }
     const customerId = String(cred.accountId).replace(/-/g, "")
-    const s = args.structure as { budget?: Record<string, unknown>; campaign?: Record<string, unknown>; adGroup?: Record<string, unknown>; ad?: Record<string, unknown> }
-    // WAVE 160 (Batch 0, truth before features): the campaign goes out WITH its ad group and ad, or not at all. This used to
-    // send only the budget and the campaign and return ok, so the Ads Manager recorded a published campaign that had no ad
-    // group and no ad — nothing that could ever serve. The four creates now travel in ONE atomic googleAds:mutate (Google
-    // applies all or none), linked by temporary resource names, and success needs all four results back.
+    const s = args.structure as { budget?: Record<string, unknown>; campaign?: Record<string, unknown>; adGroup?: Record<string, unknown>; ad?: Record<string, any>; keywordGroups?: Array<{ name: string; keywords: Array<{ text: string; match: string }> }>; negativeKeywords?: string[]; locations?: Array<{ city?: string | null; state?: string | null }> }
+    // WAVE 160: the campaign goes out complete or not at all. All creates travel in ONE atomic googleAds:mutate (Google applies
+    // all or none), and success needs every result back.
     if (!s.budget || !s.campaign || !s.adGroup || !s.ad) return { ok: false, error: "incomplete ad structure — a campaign is sent with its budget, ad group and ad, never alone" }
-    // A display campaign needs a responsive DISPLAY ad (images, logos), which buildGoogleAdStructure does not build: refuse it
-    // rather than send a search ad Google will reject, or a campaign that cannot serve.
+    // A display campaign needs a responsive DISPLAY ad (images, logos), which buildGoogleAdStructure does not build.
     if (s.campaign.advertising_channel_type !== "SEARCH") return { ok: false, error: "a Google display campaign needs a responsive display ad with images, which this connector does not build yet — nothing was created" }
-    const budgetRn = `customers/${customerId}/campaignBudgets/-1`
-    const campaignRn = `customers/${customerId}/campaigns/-2`
-    const adGroupRn = `customers/${customerId}/adGroups/-3`
+    const groups = (s.keywordGroups ?? []).filter((g) => g.keywords?.length)
+    if (!groups.length) return { ok: false, error: "this Google campaign has no keywords, so its ad could never serve — nothing was created" }
+    const rsa = s.ad.responsive_search_ad as { headlines?: unknown[]; descriptions?: unknown[] } | undefined
+    if ((rsa?.headlines?.length ?? 0) < 3 || (rsa?.descriptions?.length ?? 0) < 2) return { ok: false, error: "Google needs at least 3 headlines of 30 characters and 2 descriptions of 90 — nothing was created" }
+    if (!s.ad.final_urls?.[0]) return { ok: false, error: "the ad has no page to send people to — nothing was created" }
+    if (!s.locations?.length) return { ok: false, error: "this Google campaign names no city or state, so it would show everywhere — nothing was created" }
     try {
-      const res = await adsPost(cred, `/customers/${customerId}/googleAds:mutate`, { mutateOperations: [
-          { campaignBudgetOperation: { create: { ...s.budget, resourceName: budgetRn } } },
-          { campaignOperation: { create: { ...s.campaign, resourceName: campaignRn, campaignBudget: budgetRn } } },
-          { adGroupOperation: { create: { ...s.adGroup, resourceName: adGroupRn, campaign: campaignRn } } },
-          { adGroupAdOperation: { create: { adGroup: adGroupRn, status: "PAUSED", ad: s.ad } } },
-        ] })
+      const geo = await googleGeoTargets(cred, s.locations)
+      if (!geo.ok) return { ok: false, error: `${geo.error} — nothing was created` }
+      const budgetRn = `customers/${customerId}/campaignBudgets/-1`
+      const campaignRn = `customers/${customerId}/campaigns/-2`
+      const negatives = s.negativeKeywords ?? []
+      const operations: Array<Record<string, unknown>> = [
+        { campaignBudgetOperation: { create: { ...s.budget, resourceName: budgetRn } } },
+        { campaignOperation: { create: { ...s.campaign, resourceName: campaignRn, campaignBudget: budgetRn } } },
+        ...geo.ids.map((id) => ({ campaignCriterionOperation: { create: { campaign: campaignRn, location: { geoTargetConstant: id } } } })),
+        ...negatives.map((text) => ({ campaignCriterionOperation: { create: { campaign: campaignRn, negative: true, keyword: { text, matchType: "PHRASE" } } } })),
+      ]
+      groups.forEach((g, i) => {
+        const rn = `customers/${customerId}/adGroups/-${3 + i}`
+        operations.push(
+          { adGroupOperation: { create: { ...s.adGroup, name: `${String(s.adGroup!.name ?? "Ad Group")} · ${g.name}`, resourceName: rn, campaign: campaignRn } } },
+          { adGroupAdOperation: { create: { adGroup: rn, status: "PAUSED", ad: s.ad } } },
+          ...g.keywords.map((k) => ({ adGroupCriterionOperation: { create: { adGroup: rn, status: "ENABLED", keyword: { text: k.text, matchType: k.match } } } })),
+        )
+      })
+      const res = await adsPost(cred, `/customers/${customerId}/googleAds:mutate`, { mutateOperations: operations })
       const json: any = await res.json().catch(() => null)
       if (!res.ok) return { ok: false, error: json?.error?.message ?? `campaign create failed (${res.status})` }
       const results: any[] = Array.isArray(json?.mutateOperationResponses) ? json.mutateOperationResponses : []
-      const campRn = results.find((r) => r?.campaignResult)?.campaignResult?.resourceName
-      const missing = [["campaign", campRn], ["ad group", results.find((r) => r?.adGroupResult)?.adGroupResult?.resourceName], ["ad", results.find((r) => r?.adGroupAdResult)?.adGroupAdResult?.resourceName]]
-        .filter(([, rn]) => !rn).map(([label]) => label)
-      if (missing.length) return { ok: false, error: `Google answered without the ${missing.join(", ")} — the campaign is not recorded as published; check the account before retrying` }
-      return { ok: true, externalCampaignId: String(campRn).split("/").pop() }
+      const made = (key: string) => results.filter((r) => r?.[key]?.resourceName).map((r) => String(r[key].resourceName))
+      const campRn = made("campaignResult")[0]
+      const want: Array<[string, string, number]> = [["campaign", "campaignResult", 1], ["ad group", "adGroupResult", groups.length], ["ad", "adGroupAdResult", groups.length],
+        ["keywords", "adGroupCriterionResult", groups.reduce((n, g) => n + g.keywords.length, 0)], ["locations and negative keywords", "campaignCriterionResult", geo.ids.length + negatives.length]]
+      const missing = want.filter(([, key, n]) => made(key).length < n).map(([label]) => label)
+      if (missing.length) return { ok: false, externalCampaignId: campRn?.split("/").pop(), error: `Google answered without the ${missing.join(", ")} — the campaign is not recorded as published; check the account before retrying` }
+      return { ok: true, externalCampaignId: campRn.split("/").pop() }
     } catch (e) {
       return { ok: false, error: (e as Error).message }
+    }
+  },
+
+  // Search terms report, last 7 days (https://developers.google.com/google-ads/api/fields/latest/search_term_view). SIMULATED only.
+  async searchTerms(args: ProviderStatusQuery) {
+    const cred = args.cred
+    if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token || !/^\d+$/.test(args.campaignExternalId)) return { ok: false as const, reason: "google credential not connected" }
+    try {
+      const res = await adsPost(cred, `/customers/${String(cred.accountId).replace(/-/g, "")}/googleAds:searchStream`, { query: `SELECT search_term_view.search_term, metrics.clicks, metrics.cost_micros, metrics.conversions FROM search_term_view WHERE campaign.id = ${args.campaignExternalId} AND segments.date DURING LAST_7_DAYS` })
+      const json: any = await res.json().catch(() => null)
+      if (!res.ok) return { ok: false as const, reason: json?.error?.message ?? `search terms read failed (${res.status})` }
+      const rows: any[] = (Array.isArray(json) ? json : [json]).flatMap((b) => b?.results ?? [])
+      return { ok: true as const, rows: rows.map((r) => ({ term: String(r?.searchTermView?.searchTerm ?? ""), clicks: Number(r?.metrics?.clicks ?? 0), cost: Number(r?.metrics?.costMicros ?? 0) / 1_000_000, conversions: Number(r?.metrics?.conversions ?? 0) })) }
+    } catch (e) {
+      return { ok: false as const, reason: (e as Error).message }
+    }
+  },
+
+  // Approved keyword changes: campaign negatives, and new exact keywords in the campaign's first ad group. One atomic mutate.
+  async changeKeywords(args: ProviderStatusQuery & { negatives: string[]; add: string[] }) {
+    const cred = args.cred
+    if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token || !/^\d+$/.test(args.campaignExternalId)) return { ok: false as const, reason: "google credential not connected" }
+    const customer = `customers/${String(cred.accountId).replace(/-/g, "")}`
+    try {
+      let adGroup: string | null = null
+      if (args.add.length) {
+        const found = await adsPost(cred, `/${customer}/googleAds:searchStream`, { query: `SELECT ad_group.resource_name FROM ad_group WHERE campaign.id = ${args.campaignExternalId} AND ad_group.status != 'REMOVED'` })
+        const json: any = await found.json().catch(() => null)
+        adGroup = (Array.isArray(json) ? json : [json]).flatMap((b) => b?.results ?? [])[0]?.adGroup?.resourceName ?? null
+        if (!found.ok || !adGroup) return { ok: false as const, reason: "the ad group could not be read" }
+      }
+      const res = await adsPost(cred, `/${customer}/googleAds:mutate`, { mutateOperations: [
+        ...args.negatives.map((text) => ({ campaignCriterionOperation: { create: { campaign: `${customer}/campaigns/${args.campaignExternalId}`, negative: true, keyword: { text, matchType: "EXACT" } } } })),
+        ...args.add.map((text) => ({ adGroupCriterionOperation: { create: { adGroup, status: "ENABLED", keyword: { text, matchType: "EXACT" } } } })),
+      ] })
+      const json: any = await res.json().catch(() => null)
+      return res.ok ? { ok: true as const } : { ok: false as const, reason: json?.error?.message ?? `keyword change failed (${res.status})` }
+    } catch (e) {
+      return { ok: false as const, reason: (e as Error).message }
     }
   },
 
@@ -168,4 +243,73 @@ export const googleConnector: AdConnector = {
       return { spend: agg.spend ?? 0, impressions: agg.impressions ?? 0, clicks: agg.clicks ?? 0, leads: agg.leads ?? 0, conversions: agg.conversions ?? 0, ctr, costPerLead, revenue: agg.revenue ?? 0 }
     } catch { return null }
   },
+
+  // WAVE 160 (lane F5): what Google says about the campaign, its ad group and its ad
+  // (https://developers.google.com/google-ads/api/fields/latest/ad_group_ad). "enabled" only when all three are ENABLED AND
+  // Google's policy review approved the ad: ENABLED alone is the switch WE flipped, read back (round 3).
+  async fetchStatus(args: ProviderStatusQuery): Promise<ProviderStatusResult> {
+    const cred = args.cred
+    if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token) return { ok: false, reason: "google credential not connected" }
+    if (!/^\d+$/.test(args.campaignExternalId)) return { ok: false, reason: "not a Google campaign id" }
+    try {
+      const res = await adsPost(cred, `/customers/${String(cred.accountId).replace(/-/g, "")}/googleAds:searchStream`, { query: `SELECT campaign.status, ad_group.status, ad_group_ad.status, ad_group_ad.policy_summary.approval_status FROM ad_group_ad WHERE campaign.id = ${args.campaignExternalId}` })
+      const json: any = await res.json().catch(() => null)
+      if (!res.ok) return { ok: false, reason: json?.error?.message ?? `campaign read failed (${res.status})` }
+      const rows: any[] = (Array.isArray(json) ? json : [json]).flatMap((b) => b?.results ?? [])
+      if (!rows.length) return { ok: false, reason: "Google returned no ad for this campaign" }
+      const on = rows.filter((r) => r?.campaign?.status === "ENABLED" && r?.adGroup?.status === "ENABLED" && r?.adGroupAd?.status === "ENABLED")
+      const approval = (r: any) => String(r?.adGroupAd?.policySummary?.approvalStatus ?? "")
+      const approved = on.some((r) => ["APPROVED", "APPROVED_LIMITED", "AREA_OF_INTEREST_ONLY"].includes(approval(r)))
+      // the review is reported for a paused ad too, so a fixed disapproval can be seen (the watch loop)
+      const review = approval(on[0] ?? rows[0]).toLowerCase() || null
+      return { ok: true, state: approved ? "enabled" : on.length ? (review === "disapproved" ? "disapproved" : "in_review") : "paused", review }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
+  // WAVE 160 (lane F5): switch on what publishCampaign created PAUSED — campaign, ad group and ad in ONE atomic mutate
+  // (https://developers.google.com/google-ads/api/docs/mutating/overview — update with updateMask "status"). Idempotent.
+  async activateCampaign(args: ProviderStatusQuery): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const cred = args.cred
+    if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token) return { ok: false, reason: "google credential not connected" }
+    if (!/^\d+$/.test(args.campaignExternalId)) return { ok: false, reason: "not a Google campaign id" }
+    const customer = `/customers/${String(cred.accountId).replace(/-/g, "")}`
+    try {
+      const read = await adsPost(cred, `${customer}/googleAds:searchStream`, { query: `SELECT campaign.resource_name, ad_group.resource_name, ad_group_ad.resource_name FROM ad_group_ad WHERE campaign.id = ${args.campaignExternalId}` })
+      const json: any = await read.json().catch(() => null)
+      if (!read.ok) return { ok: false, reason: json?.error?.message ?? `campaign read failed (${read.status})` }
+      const rows: any[] = (Array.isArray(json) ? json : [json]).flatMap((b) => b?.results ?? [])
+      const names = (key: string) => [...new Set(rows.map((r) => r?.[key]?.resourceName).filter(Boolean) as string[])]
+      const ops = ([["campaignOperation", "campaign"], ["adGroupOperation", "adGroup"], ["adGroupAdOperation", "adGroupAd"]] as const)
+        .flatMap(([op, key]) => names(key).map((resourceName) => ({ [op]: { update: { resourceName, status: "ENABLED" }, updateMask: "status" } })))
+      if (ops.length < 3) return { ok: false, reason: "Google returned no ad for this campaign, so it was not switched on" }
+      const res = await adsPost(cred, `${customer}/googleAds:mutate`, { mutateOperations: ops })
+      const out: any = await res.json().catch(() => null)
+      if (!res.ok) return { ok: false, reason: out?.error?.message ?? `switching on failed (${res.status})` }
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
+  // Stop spend: the campaign is set PAUSED and read back; only the readback says it is paused.
+  async pauseCampaign(args: ProviderStatusQuery): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const cred = args.cred
+    if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token) return { ok: false, reason: "google credential not connected" }
+    if (!/^\d+$/.test(args.campaignExternalId)) return { ok: false, reason: "not a Google campaign id" }
+    const customer = `/customers/${String(cred.accountId).replace(/-/g, "")}`
+    try {
+      const res = await adsPost(cred, `${customer}/googleAds:mutate`, { mutateOperations: [{ campaignOperation: { update: { resourceName: `${customer.slice(1)}/campaigns/${args.campaignExternalId}`, status: "PAUSED" }, updateMask: "status" } }] })
+      const out: any = await res.json().catch(() => null)
+      if (!res.ok) return { ok: false, reason: out?.error?.message ?? `pause failed (${res.status})` }
+      const read = await adsPost(cred, `${customer}/googleAds:searchStream`, { query: `SELECT campaign.status FROM campaign WHERE campaign.id = ${args.campaignExternalId}` })
+      const json: any = await read.json().catch(() => null)
+      const state = (Array.isArray(json) ? json : [json]).flatMap((b) => b?.results ?? [])[0]?.campaign?.status
+      return read.ok && state === "PAUSED" ? { ok: true } : { ok: false, reason: `Google still reports the campaign ${state ?? "unreadable"}` }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
 }

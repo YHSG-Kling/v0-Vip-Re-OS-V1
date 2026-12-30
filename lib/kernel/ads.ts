@@ -621,6 +621,19 @@ export const AD_READING_TIE_WINDOW = 5
 // Tables written: none
 // Returns: AdsWorkspaceData with campaigns, audiences, performance, account status
 
+const SERVER_OWNED_TARGETING_KEYS = ["payer", "pay_from_own", "pay_from_team", "launch_approved_by", "launched_at", "assembled_ad", "external_campaign_id", "provider_activation", "activation_step", "provider_status", "provider_pause_confirmed_at", "ad_plan"] as const
+
+/** An edit keeps the stored server-owned keys and cannot plant one. */
+function keepServerOwnedTargeting(incoming: Record<string, unknown> | null | undefined, stored: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (incoming == null) return incoming ?? null
+  const out: Record<string, unknown> = { ...incoming }
+  for (const k of SERVER_OWNED_TARGETING_KEYS) {
+    delete out[k]
+    if (stored && stored[k] !== undefined) out[k] = stored[k]
+  }
+  return out
+}
+
 export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<KernelAdsResult> {
   const { ctx } = input
 
@@ -690,6 +703,9 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
       .limit(50)
 
     if (campaignsError) throw campaignsError
+    const { adCampaignReach } = await import("@/lib/ads/connection-status")
+    const reach = await adCampaignReach(supabase, ctx.brokerageId, ctx.userId)
+    const visible = (campaigns ?? []).filter(reach)
 
     // Load audiences with their sync-run history. Business rule 2 — audience
     // sync failures must be VISIBLE — is only satisfiable if the runs come back
@@ -721,7 +737,7 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
     // all. When the bound cuts it, a campaign whose newest reading fell past the
     // bound is read ON ITS OWN, so a disconnected campaign's last reading is
     // never dropped for the live ones' fresher rows — and the cut is SAID.
-    const campaignIds = campaigns?.map((c) => c.id) || []
+    const campaignIds = visible.map((c) => c.id)
     let performanceData: any[] = []
     let performanceReadCut: AdsWorkspaceData["performanceReadCut"] = null
 
@@ -770,7 +786,9 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
     // A CURRENT total (OI-P10-7): a campaign whose newest reading is older than AD_READING_STALE_AFTER_MS at the caller's `now`
     // is left out of the headline figures and listed in readingCurrency — `performanceData` keeps its reading for display.
     const currency: AdReadingCurrency = { now: nowMs, staleAfterMs: AD_READING_STALE_AFTER_MS }
-    const totals = totalNewestAdReadings(performanceData, undefined, currency)
+    // OI-W160-12: the brokerage's totals leave agent-paid ads out (the payer's own view keeps theirs)
+    const othersPay = new Set(visible.filter((c: any) => c.targeting_config?.pay_from_own && c.targeting_config.pay_from_own !== ctx.userId).map((c: any) => String(c.id)))
+    const totals = totalNewestAdReadings(performanceData.filter((p: any) => !othersPay.has(String(p.ad_campaign_id))), undefined, currency)
     const staleIds = new Set(totals.staleReadings.map((r) => String(r.ad_campaign_id)))
     const totalSpend = totals.spend
     const totalImpressions = totals.impressions
@@ -867,7 +885,7 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
     })
 
     const workspaceData: AdsWorkspaceData = {
-      campaigns: campaigns || [],
+      campaigns: visible,
       audiences: audiences || [],
       performance: performanceData,
       performanceSummary: {
@@ -989,7 +1007,7 @@ export async function createAdCampaign(input: CreateAdCampaignInput): Promise<Ke
         lifetime_budget: lifetimeBudget || null,
         start_date: startDate || null,
         end_date: endDate || null,
-        targeting_config: targetingConfig as any,
+        targeting_config: keepServerOwnedTargeting(targetingConfig as Record<string, unknown>, null) as any,
         visibility_scope: "agent",
       })
       .select("id, campaign_name, platform, status, created_at")
@@ -1106,7 +1124,12 @@ export async function updateAdCampaign(input: UpdateAdCampaignInput): Promise<Ke
     if (updates.lifetimeBudget !== undefined) updateObj.lifetime_budget = updates.lifetimeBudget
     if (updates.startDate) updateObj.start_date = updates.startDate
     if (updates.endDate) updateObj.end_date = updates.endDate
-    if (updates.targetingConfig) updateObj.targeting_config = updates.targetingConfig
+    if (updates.targetingConfig) {
+      // Who pays, who approved and what the platform holds are written by the launch path only, never by an edit (wave 160).
+      const { data: stored, error: storedErr } = await supabase.from("ad_campaigns").select("targeting_config").eq("id", campaignId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (storedErr) return { success: false, error: `Nothing was saved: the campaign could not be read (${storedErr.message})` }
+      updateObj.targeting_config = keepServerOwnedTargeting(updates.targetingConfig as Record<string, unknown>, (stored?.targeting_config ?? null) as Record<string, unknown> | null)
+    }
 
     const { data: campaign, error } = await supabase
       .from("ad_campaigns")

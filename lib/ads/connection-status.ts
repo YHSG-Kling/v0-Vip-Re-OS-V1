@@ -106,3 +106,75 @@ export async function isAdPlatformConnected(
   if (!conn.accountId) return { connected: false, reason: `${platform} connected but no ad account selected` }
   return { connected: true }
 }
+
+// ── WHOSE AD ACCOUNT PAYS (wave 160, OI-W160-1/3) ─────────────────────────────────────────────────────────────────────────
+// Owner: the brokerage pays unless the tenant is a team or a solo agent; inside a brokerage tenant an agent or a team pays only
+// when they CHOSE to (a team_id on a campaign is not a choice).
+
+export interface AdOwner { agentUserId: string | null; teamId: string | null; payFromOwn: boolean; payFromTeam: boolean; problem?: string }
+export interface AdAccountRow { id?: string; access_token?: string | null; account_id: string | null; account_name?: string | null; config?: Record<string, unknown> | null; owner_type?: string | null; owner_id?: string | null; agent_user_id?: string | null; test_status?: string | null; is_active?: boolean | null }
+export type AdPayerLevel = "brokerage" | "team" | "agent"
+
+export function adOwnerOfCampaign(c: { agent_user_id?: string | null; team_id?: string | null; targeting_config?: unknown }): AdOwner {
+  const tc = (c.targeting_config ?? {}) as { pay_from_own?: unknown; pay_from_team?: unknown; auto_kind?: unknown; play?: unknown }
+  const payFromOwn = !!c.agent_user_id && tc.pay_from_own === c.agent_user_id && !tc.auto_kind && !tc.play
+  const payFromTeam = !!c.team_id && tc.pay_from_team === c.team_id
+  // A payer mark that does not fit its campaign refuses (OI-W160-12): never silently re-labelled as anyone's.
+  const problem = (tc.pay_from_own != null && !payFromOwn) || (tc.pay_from_team != null && !payFromTeam)
+    ? "who pays for this ad does not match the campaign, so nothing can be spent. Choose who pays again." : undefined
+  return { agentUserId: c.agent_user_id ?? null, teamId: c.team_id ?? null, payFromOwn, payFromTeam, ...(problem ? { problem } : {}) }
+}
+
+export function adAccountOwnerOf(row: AdAccountRow, brokerageId: string): { owner_type: AdPayerLevel; owner_id: string } {
+  if (row.owner_type === "agent") return { owner_type: "agent", owner_id: String(row.owner_id ?? row.agent_user_id ?? "") }
+  if (row.owner_type === "team") return { owner_type: "team", owner_id: String(row.owner_id ?? "") }
+  return { owner_type: "brokerage", owner_id: row.owner_id ?? brokerageId }
+}
+
+/** PURE. The one row this campaign spends from, or null (not connected for that payer: never another payer's card). */
+function pickAdAccountRow(rows: readonly AdAccountRow[], owner: AdOwner, planTier: string | null): AdAccountRow | null {
+  const of = (type: string, id: string | null) => rows.find((r) => r.owner_type === type && (r.owner_id ?? r.agent_user_id) === id) ?? null
+  const house = rows.find((r) => !r.owner_type || r.owner_type === "brokerage") ?? null
+  // the tenant's own account under another label, only when there is exactly one: never a guess between two people's cards
+  const sole = (type: string) => { const all = rows.filter((r) => r.owner_type === type); return all.length === 1 ? all[0] : null }
+  if (planTier === "solo_agent") return (owner.agentUserId ? of("agent", owner.agentUserId) : null) ?? house ?? sole("agent")
+  // OI-W160-12 (owner: "Agent may pay"): the agent's OWN account or nothing, never the brokerage's card instead.
+  if (owner.payFromOwn) return of("agent", owner.agentUserId)
+  if (owner.payFromTeam) return of("team", owner.teamId)
+  if (planTier === "team") return (owner.teamId ? of("team", owner.teamId) : null) ?? house ?? (owner.teamId ? null : sole("team"))
+  return house
+}
+
+export async function resolveAdAccount(
+  db: { from: (t: string) => any }, brokerageId: string, credentialPlatform: string, owner: AdOwner,
+): Promise<{ ok: true; row: AdAccountRow | null; planTier: string | null } | { ok: false; error: string }> {
+  if (owner.problem) return { ok: false, error: owner.problem }
+  const { data: tenant, error: tierErr } = await db.from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle()
+  if (tierErr) return { ok: false, error: `the plan could not be read (${tierErr.message})` }
+  const { data, error } = await db.from("platform_credentials").select("id, access_token, account_id, account_name, config, owner_type, owner_id, agent_user_id, test_status, is_active")
+    .eq("brokerage_id", brokerageId).eq("platform", credentialPlatform).eq("is_active", true)
+  if (error) return { ok: false, error: `the ad account could not be read (${error.message})` }
+  const planTier = (tenant as { plan_tier?: string | null } | null)?.plan_tier ?? null
+  return { ok: true, row: pickAdAccountRow((data ?? []) as AdAccountRow[], owner, planTier), planTier }
+}
+
+/** WHICH CAMPAIGNS A SEAT MAY SEE, SPEND REPORT AND PAUSE: an agent their own; a team lead their own and their teams'; the
+ *  broker-class seats every campaign of the tenant. A read that fails reaches nothing. */
+export async function adCampaignReach(db: { from: (t: string) => any }, brokerageId: string, userId: string): Promise<(c: { agent_user_id?: string | null; team_id?: string | null }) => boolean> {
+  const { data: me, error } = await db.from("users").select("user_type").eq("id", userId).eq("brokerage_id", brokerageId).maybeSingle()
+  const type = String((me as { user_type?: string | null } | null)?.user_type ?? "")
+  // nobody checked is not "nothing to show": the caller refuses
+  if (error || !me) throw new Error(`your seat could not be read (${error?.message ?? "not a member of this brokerage"})`)
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  if (type !== "team_lead" && TENANT_ADMIN_USER_TYPES.has(type)) return () => true
+  const { data: brk } = await db.from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle()
+  if ((brk as { plan_tier?: string | null } | null)?.plan_tier === "solo_agent") return () => true
+  const { data: teams } = type === "team_lead" ? await db.from("teams").select("id").eq("team_lead_id", userId).eq("brokerage_id", brokerageId) : { data: [] }
+  const led = new Set(((teams ?? []) as Array<{ id: string }>).map((t) => t.id))
+  // a lead also reaches their members' campaigns (an agent-paid one carries no team_id)
+  const { data: members } = led.size ? await db.from("team_members").select("agent_id").in("team_id", [...led]).eq("brokerage_id", brokerageId).eq("is_active", true) : { data: [] }
+  const ids = ((members ?? []) as Array<{ agent_id: string }>).map((m) => m.agent_id)
+  const { data: agents } = ids.length ? await db.from("agents").select("user_id").in("id", ids).eq("brokerage_id", brokerageId) : { data: [] }
+  const mine = new Set([userId, ...((agents ?? []) as Array<{ user_id: string }>).map((a) => a.user_id)])
+  return (c) => (!!c.agent_user_id && mine.has(c.agent_user_id)) || (!!c.team_id && led.has(c.team_id))
+}
