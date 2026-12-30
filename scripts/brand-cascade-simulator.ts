@@ -203,8 +203,17 @@ async function logoBehaviour() {
     if (/lib\/supabase\/server(\.ts)?$/.test(request)) return { createClient: async () => client, createServerClient: async () => client }
     if (request === "@/components/branding/logo-held") return load.call(this, join(process.cwd(), "components/branding/logo-held.tsx"), ...rest)
     if (/lib\/supabase\/service(\.ts)?$/.test(request)) return { createServiceClient: () => client }
+    // Paid egress stand-ins: nothing in this section reaches a provider, a ledger or a bucket.
+    const stub = (over: Record<string, unknown>) => ({ ...(load.call(this, request, ...rest) as object), ...over })
+    if (/connector-gateway$/.test(request)) return stub({ callConnector: async (a: { connector: string }) => ({ ok: true, status: 200, data: a.connector === "openai" ? { data: [{ url: "https://img.example.test/x" }] } : PIXEL }) })
+    if (/vendor-governance\/paid-egress$/.test(request)) return stub({ runPaidEgress: async (_a: unknown, fn: () => Promise<unknown>) => ({ ran: true, result: await fn() }) })
+    if (/ai\/cost-tracking$/.test(request)) return stub({ logAIImageUsage: async () => ({ booked: true, duplicate: false }) })
+    if (/remotion\/media-host$/.test(request)) return stub({ hostRenderedMedia: async () => "https://example.test/regen.png" })
+    if (/kernel\/cron-logging$/.test(request)) return stub({ decideCronRun: async () => ({ held: false }) })
+    if (/assets\/screenshot-capture$/.test(request)) return stub({ enqueueStaleScreenshotStills: async () => ({}), seedMissingDemoStill: async () => ({}) })
     return load.call(this, request, ...rest)
   }
+  const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpRqwAAAABJRU5ErkJggg==", "base64")
   const req = Module.createRequire(join(process.cwd(), "scripts", "brand-cascade-simulator.ts"))
   const GATE = req("../lib/kernel/marketing/real-estate-compliance-gate") as typeof import("../lib/kernel/marketing/real-estate-compliance-gate")
   const { resolveBrandContext } = req("../lib/branding/resolve-brand-context") as typeof import("../lib/branding/resolve-brand-context")
@@ -325,6 +334,20 @@ async function logoBehaviour() {
     check("another tenant's team is refused, nothing stored", !foreign.success && /does not exist in your brokerage/.test(String(foreign.error)) && stored.length === 0 && logoOf("t9") === null)
     const admin = await send("t2", PNG, "broker_owner")
     check("CONTROL — the brokerage's owner uploads any team's logo in the tenant", admin.success && !!logoOf("t2"), admin.error)
+    // THE OFFICE BROKER's limit: two active offices, the broker sits in L1.
+    const officeSend = async (teamId: string) => {
+      tables = world(); stored.length = 0
+      tables.locations = [{ id: "L1", brokerage_id: "b1", status: "active" }, { id: "L2", brokerage_id: "b1", status: "active" }]
+      tables.users = [{ id: "u1", brokerage_id: "b1", user_type: "broker", location_id: "L1" }]
+      tables.teams = [{ id: "t2", brokerage_id: "b1", location_id: "L1", logo_url: null, team_lead_id: "u2", deleted_at: null }, { id: "t3", brokerage_id: "b1", location_id: "L2", logo_url: null, team_lead_id: "u3", deleted_at: null }]
+      ;(globalThis as any).__actor = { ok: true, userId: "u1", brokerageId: "b1", userType: "broker", db: client, readOnly: false, isImpersonating: false }
+      const fd = new FormData(); fd.append("file", new File([new Uint8Array(PNG)], "logo.png", { type: "image/png" })); fd.append("teamId", teamId)
+      return uploadLogo(fd)
+    }
+    const inOffice = await officeSend("t2")
+    check("an office broker sets the logo of a team in their own office", inOffice.success && stored[0] === "teams/t2/logo.png" && !!logoOf("t2"), inOffice.error)
+    const elsewhere = await officeSend("t3")
+    check("another office's team is refused to an office broker, nothing stored", !elsewhere.success && /team you lead/.test(String(elsewhere.error)) && stored.length === 0 && logoOf("t3") === null, elsewhere.error)
     // THE BROKERAGE's logo: a team lead only where the team is the business.
     const brokerageSend = async (userType: string, tier: string | null) => {
       tables = world(); stored.length = 0
@@ -347,7 +370,9 @@ async function logoBehaviour() {
   {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://sb.example.test"
     const { logoFileReadable } = req("../lib/branding/logo-readable") as typeof import("../lib/branding/logo-readable")
-    const own = (name: string) => `https://sb.example.test/storage/v1/object/public/brokerage-assets/b1/${name}`
+    const at = (path: string) => `https://sb.example.test/storage/v1/object/public/brokerage-assets/${path}`
+    const own = (name: string) => at(`b1/${name}`)
+    tables = { teams: [{ id: "t1", brokerage_id: "b1" }, { id: "t9", brokerage_id: "b2" }] }
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpRqwAAAABJRU5ErkJggg==", "base64")
     const asked: string[] = []
     ;(client as any).storage = { from: (bucket: string) => ({ download: async (path: string) => { asked.push(`${bucket}/${path}`)
@@ -356,14 +381,38 @@ async function logoBehaviour() {
     let fetched = 0
     globalThis.fetch = (async () => { fetched++; return new Response(png) }) as typeof fetch
     try {
-      check("an image object in our bucket passes", await logoFileReadable(own("logo.png")) && asked.includes("brokerage-assets/b1/logo.png"))
-      check("a non-image object in our bucket is held", !(await logoFileReadable(own("text.png"))))
-      check("a refused storage read holds", !(await logoFileReadable(own("refused.png"))))
+      check("an image object in our bucket passes", await logoFileReadable(own("logo.png"), "b1") && asked.includes("brokerage-assets/b1/logo.png"))
+      check("a non-image object in our bucket is held", !(await logoFileReadable(own("text.png"), "b1")))
+      check("a refused storage read holds", !(await logoFileReadable(own("refused.png"), "b1")))
       const before = asked.length
       const outside = ["https://cdn.example.com/logo.png", "http://169.254.169.254/latest", "https://evil.example.com/storage/v1/object/public/brokerage-assets/b1/logo.png"]
-      const passed = await Promise.all(outside.map((u) => logoFileReadable(u)))
+      const passed = await Promise.all(outside.map((u) => logoFileReadable(u, "b1")))
       check("an external address is held: never fetched, storage never asked", passed.every((x) => !x) && fetched === 0 && asked.length === before)
+      const reads = asked.length
+      check("another tenant's folder is refused, storage never asked", !(await logoFileReadable(at("b2/logo.png"), "b1")) && !(await logoFileReadable(at("teams/t9/logo.png"), "b1")) && asked.length === reads)
+      check("CONTROL — the tenant's own folder and its own team's folder are accepted", await logoFileReadable(at("b1/brand.png"), "b1") && await logoFileReadable(at("teams/t1/logo.png"), "b1"))
+      check("the other tenant reads its own path; a platform/ object is for platform pieces only", await logoFileReadable(at("b2/logo.png"), "b2") && await logoFileReadable(at("platform/logo.png"), null) && !(await logoFileReadable(at("platform/logo.png"), "b1")) && !(await logoFileReadable(at("b1/logo.png"), null)))
+      const { updateGlobalSettings } = req("../lib/kernel/global-settings") as typeof import("../lib/kernel/global-settings")
+      const save = async (url: string) => { try { await updateGlobalSettings({ brokerageId: "b1", userId: "u1", updates: { app_logo_url: url } } as never); return "" } catch (e) { return String((e as Error).message) } }
+      tables = { teams: [], users: [{ id: "u1", brokerage_id: "b1", user_type: "broker_owner" }], global_settings: [{ brokerage_id: "b1", app_logo_url: null }], brokerages: [{ id: "b1", logo_url: null }] }
+      const stolen = await save(at("b2/logo.png"))
+      check("a settings save naming another tenant's logo object is refused, nothing written", /not one of your brokerage/.test(stolen) && tables.brokerages[0].logo_url === null && tables.global_settings[0].app_logo_url === null, stolen)
     } finally { globalThis.fetch = real }
+  }
+  // THE REGEN CRON, DRIVEN (the route's GET; the model, storage and ledger are stand-ins — no paid call).
+  {
+    const { GET } = req("../app/api/cron/marketing-image-regen/route") as typeof import("../app/api/cron/marketing-image-regen/route")
+    process.env.CRON_SECRET = "sandbox-cron"; process.env.OPENAI_API_KEY = "sandbox-not-a-key"; delete process.env.AI_GATEWAY_API_KEY
+    const regen = async (usage: string) => {
+      tables = { ...tenant(null, null), marketing_assets: [{ id: "m1", brokerage_id: "b1", agent_user_id: null, regen_status: "requested", asset_url: "old", metadata: { original_prompt: "A fictional porch", usage_intent: usage } }] }
+      const res = await GET(new Request("https://app.example.test/api/cron/marketing-image-regen", { headers: { authorization: "Bearer sandbox-cron" } }) as never)
+      return { body: await res.json() as { ok?: boolean; error?: string }, row: tables.marketing_assets[0] }
+    }
+    const mls = await regen("mls")
+    check("cron: an MLS regeneration succeeds with no logo on file", mls.body.ok === true && mls.row.regen_status === null && mls.row.asset_url === "https://example.test/regen.png", mls.body.error)
+    const pub = await regen("social")
+    check("cron: a public regeneration with no logo is held, the asset marked failed", pub.body.ok === false && /add your logo/i.test(String(pub.body.error)) && pub.row.regen_status === "failed" && pub.row.asset_url === "old", pub.body.error)
+    delete process.env.OPENAI_API_KEY
   }
   // EMAIL: the dispatcher's assembly names a missing or unreadable logo (dispatch refuses commercial mail with a missing part).
   const { assembleEmail } = req("../lib/kernel/communications/assemble-email") as typeof import("../lib/kernel/communications/assemble-email")

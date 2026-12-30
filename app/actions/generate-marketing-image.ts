@@ -196,6 +196,7 @@ export async function generateMarketingImage(
     quality: input.quality,
     style: input.style,
     brand: {
+      brokerageId: ctx.brokerageId,
       brokerageName: brokerage?.name ?? null,
       brokerageDba: brokerage?.dba ?? null,
       brokerageLicense: brokerage?.license_number ?? null,

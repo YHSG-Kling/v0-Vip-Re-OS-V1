@@ -1,5 +1,5 @@
 #!/usr/bin/env tsx
-import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo is a fetchable image (sandbox host)
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * scripts/wave159-k3-guard.ts — wave 159, lane 159K3. THE CONTACT PORTAL BY KERNEL PERSONA, AND THE SELLER PLAN DOOR.
  *

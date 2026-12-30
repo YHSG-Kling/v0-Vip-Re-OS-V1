@@ -31,14 +31,32 @@ export function logoStoragePath(url: string): string | null {
   }
 }
 
+/** THE TENANT'S OWN FOLDERS, and no other: `<brokerageId>/` or `teams/<one of ITS teams>/`. The platform's own pieces (no
+ *  tenant) use `platform/`, which no tenant may. A team read that is refused holds. */
+async function ownsLogoPath(path: string, brokerageId: string | null): Promise<boolean> {
+  const [first, second, ...rest] = path.split("/")
+  if (!brokerageId) return first === "platform" && !!second
+  if (first === brokerageId) return !!second
+  if (first !== "teams" || !second || !rest.length) return false
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { data, error } = await createServiceClient().from("teams").select("id").eq("id", second).eq("brokerage_id", brokerageId).maybeSingle()
+  return !error && !!data
+}
+
+/** True when `url` is an object of our bucket inside this tenant's own folders. */
+export async function logoBelongsTo(url: string, brokerageId: string | null): Promise<boolean> {
+  const path = logoStoragePath(url)
+  return !!path && ownsLogoPath(path, brokerageId)
+}
+
 /** The ONE read. One object per process (a module can be loaded twice, as import and require), so a guard can stand in for
  *  storage (scripts/logo-fetch-stub.ts). */
-type LogoStorage = { read(url: string): Promise<Buffer | null> }
+type LogoStorage = { read(url: string, brokerageId: string | null): Promise<Buffer | null> }
 const shared = globalThis as unknown as { __vipLogoStorage?: LogoStorage }
 export const logoStorage: LogoStorage = (shared.__vipLogoStorage ??= {
-  async read(url) {
+  async read(url, brokerageId) {
     const path = logoStoragePath(url)
-    if (!path) return null
+    if (!path || !(await ownsLogoPath(path, brokerageId))) return null
     const { createServiceClient } = await import("@/lib/supabase/service")
     const { data, error } = await createServiceClient().storage.from(BUCKET).download(path)
     if (error || !data) return null
@@ -49,12 +67,13 @@ export const logoStorage: LogoStorage = (shared.__vipLogoStorage ??= {
 // Only a READABLE answer is remembered (a re-upload is picked up at once); it is re-checked after ten minutes.
 const readableUntil = new Map<string, number>()
 
-export async function logoFileReadable(url: string): Promise<boolean> {
-  if ((readableUntil.get(url) ?? 0) > Date.now()) return true
+export async function logoFileReadable(url: string, brokerageId: string | null): Promise<boolean> {
+  const key = `${brokerageId}|${url}`
+  if ((readableUntil.get(key) ?? 0) > Date.now()) return true
   try {
-    const bytes = await logoStorage.read(url)
+    const bytes = await logoStorage.read(url, brokerageId)
     if (!bytes || !(await decodesAsImage(bytes))) return false
-    readableUntil.set(url, Date.now() + 10 * 60_000)
+    readableUntil.set(key, Date.now() + 10 * 60_000)
     return true
   } catch {
     return false

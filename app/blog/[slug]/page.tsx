@@ -144,7 +144,7 @@ export default async function PublicBlogPage({ params, searchParams }: PageProps
     locale:  [brokerage?.city, brokerage?.state].filter(Boolean).join(", "),
   }
   if (!brand.logo) return <LogoHeld />
-  if (!(await logoFileReadable(brand.logo))) return <LogoHeld unreadable />
+  if (!(await logoFileReadable(brand.logo, post.brokerage_id))) return <LogoHeld unreadable />
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL ?? ""
   const shareUrl = `${baseUrl}/blog/${post.slug}`
   // WAVE 155 (lane 155E) — the post's ONE optional QR slot, PRINT-ONLY: a reader on screen taps links; a printed copy

@@ -5,7 +5,7 @@ import { logoStorage } from "../lib/branding/logo-readable"
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpRqwAAAABJRU5ErkJggg==", "base64")
 const real = logoStorage.read
-logoStorage.read = async (url: string) =>
+logoStorage.read = async (url: string, brokerageId: string | null) =>
   /^https:\/\/[a-z0-9.-]+\.(test|example)\/(?!storage\/v1\/)[^?#]*\.(png|jpe?g|svg)$/i.test(url)
     ? url.includes("broken") ? Buffer.from("not an image") : PNG
-    : real(url)
+    : real(url, brokerageId)

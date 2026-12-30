@@ -1,5 +1,5 @@
 #!/usr/bin/env tsx
-import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo is a fetchable image (sandbox host)
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * scripts/wave159-fe-guard.ts (npm run test:wave159-fe) — WAVE 159 · ROUND QZ · FIX LANE FE.
  *

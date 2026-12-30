@@ -141,7 +141,7 @@ In-product (presence only, no value ever carried into the result): **Superadmin 
 | `GOOGLE_AI_API_KEY` | UNUSED | server secret | platform | Declared by CONNECTOR_REGISTRY.google_ai for direct Gemini access; no code path reads it (measured 2026-10-23). Leave unset. | declared @ lib/agentic-os/connector-registry.ts:339 | .env.example |
 | `HEALER_MODEL` | OPTIONAL | server config | platform | Gateway slug for the connector healer; code default anthropic/claude-haiku-4-5-20251001 (lib/agentic-os/connector-healer.ts:65). | 1 @ lib/agentic-os/connector-healer.ts:65 | .env.example |
 | `HTML_EXTRACTOR_MODEL` | OPTIONAL | server config | platform | Gateway slug for the scraping HTML extractor; code default anthropic/claude-haiku-4-5-20251001 (lib/external/llm-html-extractor.ts:11). | 1 @ lib/external/llm-html-extractor.ts:11 | .env.example |
-| `OPENAI_API_KEY` | OPTIONAL | server secret | platform | Direct OpenAI access (2 read sites); the primary route is the Gateway. | 2 @ lib/ai/image-generation.ts:237 | .env.example |
+| `OPENAI_API_KEY` | OPTIONAL | server secret | platform | Direct OpenAI access (2 read sites); the primary route is the Gateway. | 2 @ lib/ai/image-generation.ts:239 | .env.example |
 | `PHOTO_INTEL_MODEL` | OPTIONAL | server config | platform | Gateway slug for listing photo intelligence; code default anthropic/claude-haiku-4-5-20251001 (lib/listings/photo-intelligence.ts:39). | 1 @ lib/listings/photo-intelligence.ts:39 | .env.example |
 | `VISION_PROPERTY_MODEL` | OPTIONAL | server config | platform | Gateway slug for property-vision extraction; code default anthropic/claude-haiku-4-5-20251001 (lib/external/vision-property.ts:13). | 1 @ lib/external/vision-property.ts:13 | .env.example |
 

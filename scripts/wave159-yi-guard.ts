@@ -1,5 +1,5 @@
 #!/usr/bin/env tsx
-import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo is a fetchable image (sandbox host)
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * WAVE 159 ROUND QZ, pass 11 — LANE YI. Owner, verbatim (2026-12-26): "Listing status after a compliance-gate deal should go
  * active-under contract." Lane YD moved the listing to `pending` when its deal is made and labelled it "Under Contract" because
