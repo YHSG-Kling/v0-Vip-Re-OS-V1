@@ -1,0 +1,29 @@
+scripts/check-vocabularies.ts:58:  ad_manager_actions: {
+scripts/check-vocabularies.ts-59-    action_type: ["launch_ad_campaign", "pause_ad_campaign", "scale_ad_creative", "shift_ad_budget"],
+scripts/check-vocabularies.ts-60-    status: ["approved", "executing", "failed", "proposed", "skipped", "succeeded"],
+scripts/check-vocabularies.ts-61-  },
+scripts/check-vocabularies.ts-62-  ad_retarget_presets: {
+scripts/check-vocabularies.ts-63-    scope_type: ["agent", "brokerage", "multi_location", "platform", "team"],
+scripts/check-vocabularies.ts-64-  },
+scripts/check-vocabularies.ts-65-  affiliate_commission_events: {
+scripts/check-vocabularies.ts-66-    status: ["accrued", "paid", "void"],
+scripts/check-vocabularies.ts
+44:  ad_campaigns: {
+45-    platform: ["chatgpt", "facebook", "google", "groundtruth", "instagram", "linkedin", "stackadapt", "tiktok", "vibe_ctv"],
+46-    status: ["approved", "draft", "ended", "failed", "launching", "live", "paused", "pending_review"],
+47-    visibility_scope: ["agent", "brokerage", "multi_location", "platform", "team"],
+48-  },
+49-  ad_creative_variations: {
+50-    approval_status: ["approved", "draft", "pending_review", "rejected"],
+51-  },
+52-  ad_insights: {
+--
+58:  ad_manager_actions: {
+59-    action_type: ["launch_ad_campaign", "pause_ad_campaign", "scale_ad_creative", "shift_ad_budget"],
+60-    status: ["approved", "executing", "failed", "proposed", "skipped", "succeeded"],
+61-  },
+62-  ad_retarget_presets: {
+63-    scope_type: ["agent", "brokerage", "multi_location", "platform", "team"],
+64-  },
+65-  affiliate_commission_events: {
+66-    status: ["accrued", "paid", "void"],
