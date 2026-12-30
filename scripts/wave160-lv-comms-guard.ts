@@ -51,8 +51,31 @@ const CRON_SPEC: Record<string, string> = {
   "@/lib/video/youtube-publish": "export async function sweepYouTubeBackfill(){ return { queued: 0, tenants: 0, notes: [] } } export async function resolveYouTubePrivacy(){ return { ok: true, privacyStatus: 'private' } } export async function recordYouTubePublishOnAsset(){ return { ok: true } }",
   "@/lib/agents/asset-manager-actions": "export async function runApprovedTopicMediaJobs(){ return { commissioned: 0, alreadyStaged: 0, held: [], errors: [] } }",
 }
+// The render route alone is driven with a recording renderer; the slide composition alone with a recording <Img>.
+const SLIDE = `${S}.slide`
+const RENDER_SPEC: Record<string, string> = {
+  "@/lib/cron-auth": "export const verifyCronAuth = () => null",
+  "@/lib/billing/plan-tier": "export const resolvePlanTier = async () => 'brokerage'",
+  "@/lib/remotion/bundle-cache": "export const getBundle = async () => 'bundle'",
+  "@/lib/remotion/chromium-executable": "export const resolveChromiumExecutable = async () => undefined",
+  "@/lib/remotion/registry": `export const claimQueuedRender = async () => ({ data: ${SLIDE}.row, error: null }); export const getComposition = async () => ({ is_active: true, duration_frames: 1 }); export const canAccessComposition = () => true; export const recordRenderCompleted = async (i) => { ${SLIDE}.done.push(i) }`,
+  "@/lib/remotion/render-coordinator": "export const finalizeCoordinatedRender = async () => ({})",
+  "@/lib/remotion/composition-cache": "export const NO_FINISH = {}",
+  "@/lib/remotion/render-cache": "export const predictFinishInputs = async () => ({}); export const probeRenderCache = async () => ({ hit: null, cacheable: false }); export const serveFromCache = async () => ({ ok: false }); export const stampRenderKeys = async () => {}",
+  "@/lib/remotion/content-contract": "export const missingContentProps = () => []; export const describeMissingContent = () => ''; export const contentContractError = () => ''; export const finishVoiceoverUrl = () => null",
+  "@/lib/video/reel-voiceover": "export const stagedVoiceoverRefusal = async () => null; export const stagedLikenessRefusal = async () => null",
+  "@/lib/storage/signed-doc-url": "export const resolveDocumentRefsInProps = async (_s, p) => ({ ok: true, props: p })",
+  "@/lib/remotion/media-host": `export const RENDER_MEDIA_BUCKET = 'video-assets'; export const renderHostBucketFor = () => 'video-assets'; export const hostRenderedMedia = async (_s, p) => { ${SLIDE}.hosted.push(p); return 'https://x.test/' + p }`,
+  "@/lib/marketing/capture-render-asset": "export const captureRenderAsMarketingAsset = async () => {}",
+  "@remotion/renderer": `import fs from 'node:fs/promises'; export const selectComposition = async () => ({ duration_frames: 1 }); export const renderMedia = async () => ({}); export const renderStill = async (o) => { if (${SLIDE}.renderFails) throw new Error("Your logo file can't be read. Re-upload your logo so we can verify it."); ${SLIDE}.rendered++; await fs.writeFile(o.output, 'png') }`,
+}
+const SLIDE_SPEC: Record<string, string> = {
+  remotion: `export const AbsoluteFill = ({ children }) => children; export const useVideoConfig = () => ({ width: 1080, height: 1350 }); export const Img = (p) => { ${S}.imgs.push(p); return null }; export const cancelRender = (e) => { ${S}.cancelled.push(e.message) }`,
+}
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
+    if (RENDER_SPEC[spec] !== undefined && String(ctx?.parentURL ?? "").includes("/render-composition/")) return { url: dataUrl(RENDER_SPEC[spec]), shortCircuit: true }
+    if (SLIDE_SPEC[spec] !== undefined && /remotion\/(CarouselSlide|components\/SafeImg)/.test(String(ctx?.parentURL ?? ""))) return { url: dataUrl(SLIDE_SPEC[spec]), shortCircuit: true }
     if (CRON_SPEC[spec] !== undefined && String(ctx?.parentURL ?? "").includes("/publish-social-posts/")) return { url: dataUrl(CRON_SPEC[spec]), shortCircuit: true }
     // dispatch.ts is driven for real in P2.6 (vendorBudgetPreflight) — everywhere else it is the recording stub.
     // The final-copy phase is stubbed for the campaign sender only (its own proofs hold it); every other importer gets the module.
@@ -918,8 +941,6 @@ async function main() {
   check("FAILING CASE rendered carousel slides carrying this logo go out unstamped", carousel.child?.media_urls?.join() === [slide(1), slide(2)].join() && stamped.length === 0 && carousel.child.post_brief.coordinated_logo_url === BRAND.url, { carousel, stamped })
   const teamCarousel = await plan(declared, [slide(1)], logoDeps({ url: "https://cdn.example.test/team-logo.png", level: "team" }))
   check("ADVERSE a team sender's copy of a brokerage-logo carousel is held", !teamCarousel.child && /another logo/.test(teamCarousel.res?.destinations?.[0]?.why ?? ""), teamCarousel)
-  const RC = stripComments(readFileSync(join(process.cwd(), "app/api/internal/remotion/render-composition/route.ts"), "utf8"))
-  check("FAILING CASE the slide render names its file with the logo it draws", /composition_id === "CarouselSlide" \? [^\n]*brand\?\.logoUrl/.test(RC) && /\$\{row\.id\}\$\{slideMarker\}\./.test(RC))
   const withRecords = async (records: Record<string, any[]>, url: string, extra: any = {}) => { stamped.length = 0; const r = await plan(declared, [url], { ...logoDeps(null), ...extra }, [], records); return r }
   const overlay = await plan(declared, [PIC[0]], logoDeps(BRAND), [], { listing_media: [{ brokerage_id: B, file_url: PIC[0], media_type: "photo", has_logo_overlay: true }] })
   check("FAILING CASE a listing photo recorded with a logo overlay is left as it is", overlay.child?.media_urls?.[0] === PIC[0], overlay)
@@ -933,6 +954,44 @@ async function main() {
   const IG = stripComments(readFileSync(join(process.cwd(), "lib/ai/image-generation.ts"), "utf8"))
   check("the generator marks the object only when the logo actually went on", /finalImageBytes !== before\) marker = logoMarker\(logoUrl\)/.test(IG) && /\$\{randomSlug\(\)\}\$\{marker\}\.png/.test(IG))
   process.env.NEXT_PUBLIC_SUPABASE_URL = prevUrl
+
+  section("r11 · a slide is marked only after a logo verified readable; otherwise the carousel is held")
+  const prevUrl11 = process.env.NEXT_PUBLIC_SUPABASE_URL
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://ref.supabase.example.test"
+  const logoFile = (n: string) => `https://ref.supabase.example.test/storage/v1/object/public/brokerage-assets/${B}/${n}.png`
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWmP0gAAAABJRU5ErkJggg==", "base64")
+  // The REAL logo check runs; only the storage download underneath it is stood in for.
+  const downloads: string[] = []
+  const logoBucket = { from: (bucket: string) => ({ download: async (path: string) => { downloads.push(`${bucket}/${path}`); const bytes = path.includes("good") ? png : path.includes("garbled") ? Buffer.from("not an image") : null; return bytes ? { data: new Blob([bytes]), error: null } : { data: null, error: { message: "Object not found" } } } }) }
+  const slideRun = async (logoUrl: string | null, renderFails = false) => {
+    G.__LV.slide = { row: { id: "r-" + Math.random().toString(36).slice(2), brokerage_id: B, composition_id: "CarouselSlide", input_props: { brand: { logoUrl }, title: "t", body: "b", kicker: "k" }, entity_type: "social_carousel", entity_id: "l1" }, done: [], hosted: [], rendered: 0, renderFails }
+    G.__LV.mem = mem7({}, {}); (G.__LV.mem as any).storage = logoBucket
+    const route = await load("app/api/internal/remotion/render-composition/route.ts")
+    const res = await settle<any>(async () => (await route.POST({ headers: new Headers(), json: async () => ({ render_id: G.__LV.slide.row.id }) } as any)).json())
+    return { res: res.value, threw: res.threw, ...G.__LV.slide }
+  }
+  const PU11 = await load("lib/storage/parse-object-url.ts")
+  const okRun = await slideRun(logoFile("good"))
+  check("FAILING CASE a readable logo: rendered, and the file is marked with it", okRun.rendered === 1 && okRun.hosted.length === 1 && okRun.hosted[0].endsWith(`${PU11.logoMarker(logoFile("good"))}.png`) && okRun.done.at(-1)?.status === "succeeded", okRun)
+  for (const [label, url] of [["missing from storage", logoFile("gone")], ["not an image", logoFile("garbled")], ["an outside address", "https://cdn.example.test/good.png"]] as const) {
+    const held = await slideRun(url)
+    check(`FAILING CASE a logo ${label}: held with the gate's message, nothing rendered or marked`, held.rendered === 0 && held.hosted.length === 0 && held.done.at(-1)?.status === "failed" && /can't be read/.test(held.done.at(-1)?.errorMessage ?? ""), held)
+  }
+  const none = await slideRun(null)
+  check("FAILING CASE no logo on file: held with 'Add your logo'", none.rendered === 0 && none.hosted.length === 0 && /Add your logo/.test(none.done.at(-1)?.errorMessage ?? ""), none)
+  const midRender = await slideRun(logoFile("good"), true)
+  check("FAILING CASE the logo errors during the render: no file, no marker, held", midRender.hosted.length === 0 && midRender.done.at(-1)?.status === "failed" && /can't be read/.test(midRender.done.at(-1)?.errorMessage ?? ""), midRender)
+  // The composition itself: its logo image cancels the render on error instead of degrading to a blank panel.
+  G.__LV.imgs = []; G.__LV.cancelled = []
+  const slideMod = await load("remotion/CarouselSlide.tsx")
+  const React = (await import("react")).default
+  const { renderToStaticMarkup } = await import("react-dom/server")
+  const drawn = await settle<any>(async () => renderToStaticMarkup(React.createElement(slideMod.CarouselSlide, { role: "value", slideIndex: 0, slideCount: 3, kicker: "k", title: "t", body: "b", brand: { logoUrl: logoFile("good"), primaryColor: "#000", accentColor: "#fff" } })))
+  const logoImg = G.__LV.imgs.find((i: any) => i.src === logoFile("good"))
+  logoImg?.onError?.(new Error("load failed"))
+  check("FAILING CASE the slide's logo cancels the render when it cannot load", !!logoImg && G.__LV.cancelled.length === 1 && /can't be read/.test(G.__LV.cancelled[0]), { drawn: drawn.threw, imgs: G.__LV.imgs.length, cancelled: G.__LV.cancelled })
+  check("the outside address was never read; the tenant's own bucket was", downloads.length > 0 && downloads.every((d) => d.startsWith(`brokerage-assets/${B}/`)), downloads)
+  process.env.NEXT_PUBLIC_SUPABASE_URL = prevUrl11
 
   }
 

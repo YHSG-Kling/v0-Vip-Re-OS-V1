@@ -228,6 +228,22 @@ export async function POST(req: NextRequest) {
     const inputProps = resolveInputProps(row.input_props)
     const isStill = isStillComposition(composition.duration_frames)
 
+    // OI-W160-13: a carousel slide draws the logo itself, so the logo is verified from our own storage BEFORE anything renders
+    // (lib/branding/logo-readable.ts, never a fetch of the URL). Held, nothing rendered, when there is none or it can't be read.
+    let slideMarker = "" // names the file with the logo it carries, so nothing stamps it again
+    if (row.composition_id === "CarouselSlide") {
+      const logo = (inputProps as { brand?: { logoUrl?: string | null } } | null)?.brand?.logoUrl?.trim() || null
+      const { logoFileReadable, LOGO_UNREADABLE } = await import("@/lib/branding/logo-readable")
+      const why = !logo
+        ? "Add your logo: this carousel is held because no brokerage or team logo is on file. Upload it under Settings, Branding, then run it again."
+        : (await logoFileReadable(logo, row.brokerage_id)) ? null : LOGO_UNREADABLE
+      if (why) {
+        await recordRenderCompleted({ renderId: row.id, compositionId: row.composition_id, status: "failed", errorMessage: why })
+        return NextResponse.json({ skipped: "logo_held", render_id: row.id, detail: why }, { status: 200 })
+      }
+      slideMarker = (await import("@/lib/storage/parse-object-url")).logoMarker(logo!)
+    }
+
     // 2c. CACHE PROBE — before the bundle, before Chromium, before any spend.
     //     Identity is (composition + deploy code revision + geometry + canonical
     //     props) for the frames, plus the finish inputs the coordinator will mux
@@ -304,9 +320,6 @@ export async function POST(req: NextRequest) {
       //     have no audio to mix or bookends to concat).
       const bytes = await renderStillToBuffer(bundleLocation, row.composition_id, renderInputProps, executablePath, row.id)
       const { hostRenderedMedia, renderHostBucketFor, RENDER_MEDIA_BUCKET } = await import("@/lib/remotion/media-host")
-      // OI-W160-13: a carousel slide draws the logo itself, so its file says which one and nothing stamps it again.
-      const slideLogo = row.composition_id === "CarouselSlide" ? (inputProps as { brand?: { logoUrl?: string | null } }).brand?.logoUrl : null
-      const slideMarker = slideLogo ? (await import("@/lib/storage/parse-object-url")).logoMarker(slideLogo) : ""
       // 146C-SO-04 (wave 153, lane 153Q): the MOVING path (render-coordinator.ts) and the card below already
       // host a project addressed to ONE contact in the private bucket; this STILL path took the public
       // default, so a contact-only still of a welcome-video project landed in `video-assets`. Same rule,
