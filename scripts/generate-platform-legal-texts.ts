@@ -49,7 +49,7 @@ export const GENERATED_PATH = "lib/legal/platform-legal-texts.generated.ts"
 const BEGIN = "<!-- PUBLIC TEXT BEGIN -->"
 const END = "<!-- PUBLIC TEXT END -->"
 
-/** One promise a document's clause map does not record as kept (its Today cell starts with neither Present nor Held), with the
+/** One promise a document's clause map does not record as kept (its Today cell does not start with Present), with the
  *  clearance memo strings named in that cell. The binding rule and the approval refuse a version while it has any
  *  (lib/legal/subscription-agreement.ts legalDocumentBinding, templatePromiseRefusalIn) — an approval cannot bind a promise the
  *  product does not keep. */
@@ -78,7 +78,9 @@ export function extractOpenPromises(markdown: string): LegalOpenPromise[] | { er
     const cells = line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim())
     if (cells.length !== 5 || !/^PL-\d{2}-\d{2}$/.test(cells[0]) || !cells[4]) return { error: `clause map row not readable: ${line.slice(0, 80)}` }
     const today = cells[4]
-    if (/^(Present|Held)\b/.test(today)) continue
+    // STRICTER (2026-12-30, review of d415cee67): only a kept promise passes. A held promise is open — where the hold IS the
+    // behavior the text describes, the row says "Present" and names the hold.
+    if (/^Present\b/.test(today)) continue
     out.push({ id: cells[0], clause: cells[1].replace(/`/g, ""), today: today.replace(/`/g, ""), memoStrings: memoStringsIn(today) })
   }
   return out

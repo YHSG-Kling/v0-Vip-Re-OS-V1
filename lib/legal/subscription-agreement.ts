@@ -106,12 +106,12 @@ function parseLegalDocumentHeader(markdown: string): LegalDocumentHeader {
 // the owner must fill — `[[NAME]]` is the set's one blank form; `{{NAME}}`, a run of underscores, `[TBD]`, `[TODO]` and
 // `[INSERT …]` are refused too, so no other spelling slips through — can be neither recorded approved nor bind anyone. The ONLY
 // fields a text may carry unfilled are the ones a brokerage, or the product at run time, fills for each reader, and only in the
-// one document that declares them (memo part C): the consumer privacy notice template each brokerage adopts, and the topic the
-// calling and texting consent form names. Anywhere else the same name is an open blank like any other.
+// one document that declares them (memo part C): the consumer privacy notice template each brokerage adopts, and the brokerage
+// and the topic each calling and texting consent form names. Anywhere else the same name is an open blank like any other.
 const BLANK_RE = /\[\[\s*([^\[\]\n]{1,80}?)\s*\]\]|\{\{\s*([^{}\n]{1,80}?)\s*\}\}|_{4,}|\[(?:TBD|TODO|TBC|INSERT[^\]\n]{0,60})\]/g
 export const LEGAL_RUN_TIME_FIELDS: Readonly<Record<string, readonly string[]>> = {
   consumer_privacy_notice: ["BROKERAGE_LEGAL_NAME", "BROKERAGE_ADDRESS", "BROKERAGE_PRIVACY_EMAIL", "BROKERAGE_RETENTION_SCHEDULE", "BROKERAGE_SALE_OR_SHARE_STATEMENT", "RESPONSE_DAYS"],
-  calling_texting_consent_terms: ["CONSENT_PURPOSES"],
+  calling_texting_consent_terms: ["BROKERAGE_LEGAL_NAME", "CONSENT_PURPOSES"],
 }
 
 /** PURE: every blank still open in this text, by name, in first-seen order. `documentKey` admits that document's own run-time
