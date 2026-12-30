@@ -150,6 +150,7 @@ export function cinemaFinishFor(compositionId: string, entityType?: string | nul
       purpose, look: CINEMA_LOOKS.true_color, cutSeconds: 0, dipPeak: 0, dipPeakUnderVoice: 0, headFadeSeconds: 0, tailFadeSeconds: 0,
     }
   }
+  const poster = compositionId === "JustListedReel" || compositionId === "NewsletterDigestVideo"
   const look = purpose && TRUE_COLOR_PURPOSES.has(purpose) ? CINEMA_LOOKS.true_color
     : purpose && WARM_PURPOSES.has(purpose) ? CINEMA_LOOKS.warm
     : CINEMA_LOOKS.natural
@@ -158,9 +159,10 @@ export function cinemaFinishFor(compositionId: string, entityType?: string | nul
     reason: `moving video (${purpose ?? "no registered purpose"}) → ${look.id} look`,
     purpose, look,
     cutSeconds: cutSecondsFor(purpose),
+    // These two open on a complete frame, which is also the frame a paused player shows: no fade from black over it.
     dipPeak: 0.45,
     dipPeakUnderVoice: 0.22,
-    headFadeSeconds: 0.35,
+    headFadeSeconds: poster ? 0 : 0.35,
     tailFadeSeconds: 0.5,
   }
 }
@@ -227,7 +229,7 @@ export function edgeFadeFrames(spec: CinemaFinishSpec, fps: number, durationInFr
   if (!spec.enabled) return { head: 0, tail: 0 }
   const cap = Math.max(1, Math.floor(durationInFrames / 4))
   return {
-    head: Math.min(cap, Math.max(1, Math.round(spec.headFadeSeconds * fps))),
+    head: spec.headFadeSeconds > 0 ? Math.min(cap, Math.max(1, Math.round(spec.headFadeSeconds * fps))) : 0,
     tail: Math.min(cap, Math.max(1, Math.round(spec.tailFadeSeconds * fps))),
   }
 }
