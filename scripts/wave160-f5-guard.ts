@@ -238,7 +238,9 @@ async function main() {
   for (const [label, tc, tier, account, releasers] of [
     ["agent on a team, nothing chosen", {}, "brokerage", "house", ["u1"]],
     ["team chose to pay", { pay_from_team: "t1" }, "brokerage", "teamacct", ["lead1"]],
-    ["agent chose own account", { pay_from_own: "ag-seat" }, "brokerage", "own", ["ag-seat"]],
+    // RULE MOVED BY THE OWNER HOLD (RULINGS.md, 2026-12-29/30): inside a brokerage tenant an agent payer is brokerage-paid.
+    ["agent payer inside a brokerage is brokerage-paid; the agent cannot release", { pay_from_own: "ag-seat" }, "brokerage", "house", ["u1"]],
+    ["team tenant: agent's own account", { pay_from_own: "ag-seat" }, "team", "own", ["ag-seat"]],
     ["solo tenant typed agent", {}, "solo_agent", "own", ["ag-seat"]],
   ] as const) {
     const got: string[] = []
@@ -252,7 +254,7 @@ async function main() {
     check(`${label} → pays ${account}, released by ${releasers.join(",")}`, paid === account && got.join() === releasers.join(), { paid, got })
   }
   {
-    const w = lw({ pay_from_own: "ag-seat" })
+    const w = lw({ pay_from_own: "ag-seat" }, "team")
     await quiet(() => M.requestAdLaunchApproval?.("brk1", "c1", "u1", w, "the agent") ?? Promise.resolve(null))
     const open = () => w.tables.ad_manager_actions.filter((r: Row) => r.status === "proposed")
     check("request is addressed to the one payer", open().length === 1 && open()[0].action_input.release_user_id === "ag-seat", w.tables.ad_manager_actions)
@@ -320,6 +322,79 @@ async function main() {
     const r: any = await quiet(() => metaConnector.publishCampaign({ structure, cred: { accessToken: "t", accountId: "9", config: {}, brokerageId: "brk1" } }))
     const posts = calls().slice(before).filter((c) => c.via === "graphPost")
     check(`meta ${label}`, r.ok === ok && (ok ? posts.some((c) => c.body?.object_story_spec?.link_data?.image_hash) : !posts.some((c) => /campaigns/.test(String(c.path ?? c.url ?? "")))), { r, posts: posts.length })
+  }
+
+  console.log("\n[y] agent-pays: refused and not offered inside a brokerage tenant; unchanged for team and solo")
+  for (const [tier, ok] of [["brokerage", false], ["multi_location", false], ["team", true], ["solo_agent", true]] as const) {
+    const w = lw({}, tier); w.tables.ad_campaigns[0].created_by = "ag-seat"
+    const who = { brokerageId: "brk1", userId: "ag-seat" }
+    const o: any = await quiet(() => M.adPayerOptions?.(w, who, "c1") ?? Promise.resolve({}))
+    const r: any = await quiet(() => M.setAdPayerChoice?.(w, who, "c1", true) ?? Promise.resolve({}))
+    check(`${tier} tenant: offered=${ok}, server ${ok ? "accepts" : "refuses"}`, o.own === ok && r.success === ok && !!w.tables.ad_campaigns[0].targeting_config.pay_from_own === ok, { o, r })
+  }
+  {
+    const w = await publish(world("facebook")); w.tables.ad_campaigns[0].targeting_config.payer = { owner_type: "agent", owner_id: "ag-seat" }
+    w.tables.notifications = []
+    for (let i = 0; i < 2; i++) await quiet(() => M.watchLiveAdCampaigns?.(w, "brk1", new Date(), { checkUrl: async () => ({ ok: true }) }) ?? Promise.resolve(null))
+    const n = w.tables.notifications.filter((x: Row) => x.title === "An ad names an agent as payer")
+    check("an existing agent-payer row in a brokerage raises one exception", n.length >= 1 && new Set(n.map((x: Row) => x.user_id)).size === n.length, n)
+  }
+
+  console.log("\n[z] weekly search terms: proposed, approved in one press by the payer, expiring")
+  {
+    const w = await publish(world("google"))
+    const c = () => w.tables.ad_campaigns[0]
+    c().targeting_config = { ...c().targeting_config, listing_id: "l1", launched_at: new Date().toISOString(), provider_status: { state: "enabled", review: "approved", read_at: new Date().toISOString() }, ad_plan: { version: 1, channel: { groups: [{ tier: "homes_like_it", keywords: [{ text: "homes for sale in destin" }] }], negatives: ["rent", "jobs"] }, copy: { headlines: [], descriptions: [] } } }
+    w.tables.listings = [{ id: "l1", brokerage_id: "brk1", status: "active", address: "12 Harbor Lane", city: "Destin", state: "FL", public_remarks: "" }]
+    w.tables.ad_performance = [{ id: "p1", ad_campaign_id: "c1", brokerage_id: "brk1", spend: 5, leads: 0, captured_at: new Date().toISOString() }]
+    w.tables.notifications = []
+    const realGateway = G.__F5.gateway
+    G.__F5.gateway = async (call: any) => call.body?.query?.includes("search_term_view")
+      ? { ok: true, status: 200, data: [{ results: [["destin condo for rent", 2, 3, 0], ["harbor lane destin house", 3, 9, 1], ["christian homes destin", 9, 40, 0], ["homes for sale in destin", 30, 60, 2]].map(([t, clicks, cost, conv]) => ({ searchTermView: { searchTerm: t }, metrics: { clicks, costMicros: Number(cost) * 1e6, conversions: conv } })) }] }
+      : call.body?.query?.includes("FROM ad_group WHERE") ? { ok: true, status: 200, data: [{ results: [{ adGroup: { resourceName: "customers/1/adGroups/3" } }] }] } : realGateway(call)
+    const tick = () => quiet(() => M.watchLiveAdCampaigns?.(w, "brk1", new Date(), { checkUrl: async () => ({ ok: true }) }) ?? Promise.resolve(null))
+    await tick(); await tick()
+    const req = () => w.tables.ad_manager_actions.filter((a: Row) => a.action_input?.kind === "keywords")
+    const q = req()[0]?.action_input ?? {}
+    check("one proposal a week: the rental search is a negative, the converting one a keyword, the fair-housing one neither", req().length === 1 && q.negatives?.join() === "destin condo for rent" && q.add?.join() === "harbor lane destin house", req())
+    const before = calls().length
+    const changed = () => calls().slice(before).filter((x) => x.body?.mutateOperations?.some((o: Row) => o.campaignCriterionOperation || o.adGroupCriterionOperation)).length
+    check("nothing changes before the press", changed() === 0)
+    G.__F5.client = w
+    await quiet(() => M.executeAdManagerAction?.(req()[0]?.id, "ag-seat") ?? Promise.resolve(null))
+    check("a seat that does not pay cannot approve it, and it stays waiting", changed() === 0 && req()[0]?.status === "proposed", req()[0])
+    await quiet(() => M.executeAdManagerAction?.(req()[0]?.id, "u1") ?? Promise.resolve(null))
+    check("the payer's one press sends it", changed() === 1 && req()[0]?.status === "succeeded", req()[0])
+    w.tables.ad_manager_actions.push({ id: "old", brokerage_id: "brk1", action_type: "scale_ad_creative", status: "proposed", proposed_at: new Date(Date.now() - 20 * 86_400_000).toISOString(), action_input: { campaign_id: "c1", kind: "keywords" } })
+    await quiet(() => M.settleAdLaunchRequests?.(w, "brk1") ?? Promise.resolve())
+    check("an unanswered proposal expires", w.tables.ad_manager_actions.find((a: Row) => a.id === "old").status === "skipped")
+    G.__F5.gateway = realGateway
+  }
+  console.log("\n[meta] a paused ad's disapproval clears or closes; it never sits")
+  {
+    const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
+    const paused = async (days: number) => {
+      const w = await publish(world("facebook"))
+      const c = w.tables.ad_campaigns[0]
+      c.status = "paused"; c.targeting_config = { ...c.targeting_config, provider_activation: null, auto_pause: { kind: "disapproved", why: "the ad platform disapproved the ad", at: at(days) } }
+      w.tables.notifications = []; w.tables.ad_performance = []
+      return w
+    }
+    const { metaConnector } = await load("lib/ads/connectors/meta.ts")
+    Object.assign(meta, { campaign: "PAUSED", ad: "DISAPPROVED" })
+    const st: any = await quiet(() => metaConnector.fetchStatus({ campaignExternalId: "1", cred: { accessToken: "t", accountId: "9", config: {}, brokerageId: "brk1" } }))
+    check("a paused campaign's disapproved ad is still reported", st.ok && st.review === "disapproved", st)
+    let w = await paused(1)
+    await quiet(() => M.watchLiveAdCampaigns?.(w, "brk1", new Date()) ?? Promise.resolve(null))
+    check("still disapproved: no resume offered", !w.tables.ad_manager_actions.some((a: Row) => a.action_input?.kind === "resume") && w.tables.ad_campaigns[0].status === "paused", { a: w.tables.ad_manager_actions, s: w.tables.ad_campaigns[0].status, p: w.tables.ad_campaigns[0].targeting_config.provider_status })
+    Object.assign(meta, { ad: "PENDING_REVIEW" })
+    w = await paused(20)
+    await quiet(() => M.watchLiveAdCampaigns?.(w, "brk1", new Date()) ?? Promise.resolve(null))
+    check("never approved in 14 days: closed and told, not left paused", w.tables.ad_campaigns[0].status === "ended" && w.tables.notifications.length > 0, w.tables.ad_campaigns[0])
+    Object.assign(meta, { ad: "CAMPAIGN_PAUSED" })
+    w = await paused(1)
+    await quiet(() => M.watchLiveAdCampaigns?.(w, "brk1", new Date()) ?? Promise.resolve(null))
+    check("positive: approved again → resume offered once", w.tables.ad_manager_actions.filter((a: Row) => a.action_input?.kind === "resume").length === 1, w.tables.ad_manager_actions)
   }
   console.log(`\nwave160-f5: ${passed} passed, ${failed} failed`)
   process.exit(failed ? 1 : 0)
