@@ -224,6 +224,62 @@ export const metaConnector: AdConnector = {
     }
   },
 
+  async fetchStatus(args: ProviderStatusQuery): Promise<ProviderStatusResult> {
+    if (!args.cred.accessToken) return { ok: false, reason: "meta credential not connected" }
+    try {
+      const res = await graph(`${args.campaignExternalId}?fields=effective_status,configured_status`, { method: "GET", token: args.cred.accessToken })
+      if (!res.ok) return { ok: false, reason: res.json?.error?.message ?? `campaign read failed (${res.status})` }
+      let state = String(res.json?.effective_status ?? res.json?.configured_status ?? "").toLowerCase()
+      // WAVE 160 (lane F5): a campaign's effective_status ignores its ad sets and ads; an AD's carries its parents'
+      // (https://developers.facebook.com/docs/marketing-api/reference/adgroup/). "active" means an ad can actually serve.
+      if (state === "active") {
+        const ads = await graph(`${args.campaignExternalId}/ads?fields=effective_status&limit=100`, { method: "GET", token: args.cred.accessToken })
+        if (!ads.ok) return { ok: false, reason: ads.json?.error?.message ?? `ad read failed (${ads.status})` }
+        if (!((ads.json?.data ?? []) as Array<{ effective_status?: string }>).some((a) => a.effective_status === "ACTIVE")) state = "no_active_ad"
+      }
+      return state ? { ok: true, state, review: null } : { ok: false, reason: "Meta returned no campaign status" }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
+  // Switch on what publishCampaign created PAUSED: campaign, then its ad sets and ads.
+  async activateCampaign(args: ProviderStatusQuery): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (!args.cred.accessToken) return { ok: false, reason: "meta credential not connected" }
+    const token = args.cred.accessToken
+    const set = (id: string) => graph(id, { method: "POST", token, headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "ACTIVE" }) })
+    try {
+      const children: string[] = []
+      for (const edge of ["adsets", "ads"]) {
+        const list = await graph(`${args.campaignExternalId}/${edge}?fields=id`, { method: "GET", token })
+        const ids = ((list.json?.data ?? []) as Array<{ id?: string }>).map((r) => r.id).filter((x): x is string => !!x)
+        if (!list.ok || !ids.length) return { ok: false, reason: list.json?.error?.message ?? `Meta returned no ${edge} for this campaign, so it was not switched on` }
+        children.push(...ids)
+      }
+      for (const id of [...children, args.campaignExternalId]) {
+        const res = await set(id)
+        if (!res.ok) return { ok: false, reason: res.json?.error?.message ?? `switching on failed (${res.status})` }
+      }
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
+  async pauseCampaign(args: ProviderStatusQuery): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (!args.cred.accessToken) return { ok: false, reason: "meta credential not connected" }
+    const token = args.cred.accessToken
+    try {
+      const res = await graph(args.campaignExternalId, { method: "POST", token, headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "PAUSED" }) })
+      if (!res.ok) return { ok: false, reason: res.json?.error?.message ?? `pause failed (${res.status})` }
+      const read = await graph(`${args.campaignExternalId}?fields=effective_status`, { method: "GET", token })
+      const state = String(read.json?.effective_status ?? "").toUpperCase()
+      return read.ok && state === "PAUSED" ? { ok: true } : { ok: false, reason: `Meta still reports the campaign ${state || "unreadable"}` }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
   async fetchPerformance(args: PerformanceQuery): Promise<ProviderPerformanceRow | null> {
     if (!args.cred.accessToken) return null
     try {
