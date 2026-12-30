@@ -73,7 +73,6 @@ globalThis.fetch = (async (input: any, init?: any) => {
   if (method === "GET" || method === "HEAD") {
     if (refused.has(table)) return json({ code: "57014", message: "timeout" }, 500)
     const rows = filtered(table, url.searchParams)
-    if ((url.searchParams.get("select") ?? "").includes("request_id:context_json->>request_id")) for (const r of rows) r.request_id = r.context_json?.request_id ?? null
     if (single) return rows.length === 1 ? json(rows[0]) : json({ code: "PGRST116", message: "rows", details: "0 rows" }, 406)
     return json(rows, 200, { "content-range": `0-${Math.max(rows.length - 1, 0)}/${rows.length}` })
   }
@@ -230,7 +229,7 @@ async function item8() {
   const now = new Date("2026-12-15T12:00:00Z")
   // FIXTURE MOVED (round 2, independent review): rows carry context_json.request_id as cost-tracking writes it, the duplicate
   // event shares one, and the tie-out counts it once (was 1740 with both copies billed). Control: M2 and the check below.
-  const row = (id: string, tokens: number, at: string, brokerage = A, request_id = `ai-${id}`) => ({ id, brokerage_id: brokerage, agent_id: null, team_id: null, tokens_used: tokens, cost_cents: 1, created_at: at, context_json: { request_id } })
+  const row = (id: string, tokens: number, at: string, brokerage = A, request_id = `ai-${id}`) => ({ id, brokerage_id: brokerage, agent_id: null, team_id: null, tokens_used: tokens, cost_cents: 1, created_at: at, context_json: JSON.stringify({ request_id }) }) // FIXTURE MOVED (integration): context_json is TEXT live
   // The duplicate event: the same call booked twice is two ledger rows; both sides must say the same about it.
   const usage = [row("1", 700, "2026-12-02T00:00:00Z"), row("2", 500, "2026-12-03T00:00:00Z"), row("3", 500, "2026-12-03T00:00:00Z", A, "ai-2"), row("4", 999, "2026-11-30T23:59:59Z"), row("5", 123, "2026-12-04T00:00:00Z", B), row("6", 40, "2026-12-31T23:59:59.500Z")]
   Object.assign(db, {
@@ -364,11 +363,11 @@ async function money() {
   console.log("\n═══ M. Screen = cap = report = invoice ═══")
   const now = new Date()
   const at = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 1)).toISOString()
-  const ev = (id: string, tokens: number, request_id?: string) => ({ id, brokerage_id: A, tokens_used: tokens, cost_cents: 1, created_at: at, context_json: request_id ? { request_id } : {} })
+  const ev = (id: string, tokens: number, request_id?: string) => ({ id, brokerage_id: A, tokens_used: tokens, cost_cents: 1, created_at: at, context_json: JSON.stringify(request_id ? { request_id } : {}) }) // FIXTURE MOVED (integration): context_json is TEXT live
   Object.assign(db, {
     brokerages: [{ id: A, name: "Harbour Realty", plan_tier: "brokerage", status: "active", created_at: at, deleted_at: null }],
     plan_limits: [{ plan_tier: "brokerage", metric: "ai_tokens_monthly", limit_value: 1000, soft_limit_threshold: 0.8, overage_allowed: true, overage_rate_cents_per_1k: 10 }],
-    ai_tool_usage: [ev("1", 700, "ai-a"), ev("2", 500, "ai-b"), ev("3", 500, "ai-b"), ev("4", 40), ev("5", 40)],
+    ai_tool_usage: [ev("1", 700, "ai-a"), ev("2", 500, "ai-b"), ev("3", 500, "ai-b"), ev("4", 40), ev("5", 40), { ...ev("6", 3), context_json: "not json" }],
     usage_counters: [{ brokerage_id: A, metric: "ai_tokens_monthly", value: 9, period_start: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString() }],
     ai_quota_overrides: [], contacts: [], listings: [], transactions: [], users: [],
   })
@@ -380,10 +379,20 @@ async function money() {
   const cap = await checkUsageCap({ brokerageId: A, metric: "ai_tokens_monthly" })
   const report: any = await loadUsageReportRows(svc)
   const screen = report.rows?.[0]?.usage.ai_tokens_monthly
-  ok("M1 cap = report = invoice for one tenant and period (the counter says 9)", invoice.usedTokens === 1280 && cap.used === 1280 && screen === 1280, { invoice: invoice.usedTokens, cap: cap.used, report: screen })
-  ok("M2 a duplicate event (same request_id) is billed once; rows with no request_id each count (control)", invoice.usedTokens === 700 + 500 + 40 + 40, invoice.usedTokens)
-  const { readFileSync } = await import("node:fs")
+  ok("M1 cap = report = invoice for one tenant and period (the counter says 9)", invoice.usedTokens === 1283 && cap.used === 1283 && screen === 1283, { invoice: invoice.usedTokens, cap: cap.used, report: screen })
+  ok("M2 a duplicate event (same request_id) is billed once; rows with no request_id each count, and an unreadable one counts once (control)", invoice.usedTokens === 700 + 500 + 40 + 40 + 3, invoice.usedTokens)
+  const { readFileSync, readdirSync } = await import("node:fs")
   const read = (p: string) => readFileSync(p, "utf8")
+  // stricter assertion (integration): context_json is TEXT live and text has no -> / ->> operator (42883), so no PostgREST
+  // string and no SQL may apply one to the bare column. Comments are stripped from TypeScript (the string literals stay, and
+  // are what is scanned); SQL is scanned whole because a migration's readback queries are run too.
+  const bare = /context_json\s*->/
+  const { stripComments } = await import("./strip-comments")
+  const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(`${d}/${e.name}`) : [`${d}/${e.name}`])
+  const ts = [...walk("lib"), ...walk("app")].filter((f) => /\.tsx?$/.test(f) && bare.test(stripComments(read(f))))
+  const sql = walk("supabase/migrations").filter((f) => f.endsWith(".sql") && bare.test(read(f)))
+  ok("[control] the finder catches the old select and the old view line", bare.test(stripComments('q.select("tokens_used, request_id:context_json->>request_id")')) && bare.test("u.context_json->>'request_id'") && !bare.test("(context_json::jsonb) ->> 'idempotency_key'"))
+  ok("M2 no query string and no migration applies -> or ->> to the TEXT column context_json", ts.length === 0 && sql.length === 0, [...ts, ...sql])
   ok("M1 the tenant usage screen, the quota card and the entitlements panel take the same number", /usedByMetric\.set\("ai_tokens_monthly", ai\.used\)/.test(read("app/actions/usage-overview.ts")) && /ledgerQuota\(data, ai\.used\)/.test(read("lib/ai/fair-use.ts")) && /tokens_used: ai\.used/.test(read("app/actions/superadmin/tenant-entitlements.ts")))
 }
 

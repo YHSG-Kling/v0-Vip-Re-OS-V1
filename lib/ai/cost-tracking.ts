@@ -329,11 +329,11 @@ export async function logAIUsage(params: {
   }
 }
 
-/** The idempotency key a stored context_json (TEXT holding JSON, or an object) carries, or null. */
-function contextKey(raw: unknown): string | null {
+/** A key a stored context_json (TEXT holding JSON, or an object) carries, or null. The one parser of that column. */
+export function contextKey(raw: unknown, key: "idempotency_key" | "request_id" = "idempotency_key"): string | null {
   try {
-    const o = (typeof raw === "string" ? JSON.parse(raw) : raw) as { idempotency_key?: unknown } | null
-    return typeof o?.idempotency_key === "string" ? o.idempotency_key : null
+    const value = ((typeof raw === "string" ? JSON.parse(raw) : raw) as Record<string, unknown> | null)?.[key]
+    return typeof value === "string" ? value : null
   } catch { return null }
 }
 

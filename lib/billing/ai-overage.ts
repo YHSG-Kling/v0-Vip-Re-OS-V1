@@ -224,14 +224,16 @@ export interface AITokenLedgerRow { tokens_used: number | null; cost_cents: numb
  *  meter rollup (lib/finance/usage-metering.ts). */
 export async function readAITokenLedger(svc: any, brokerageId: string, startIso: string, endIso: string) {
   const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
-  const read = await readRosterPages<AITokenLedgerRow & { request_id?: string | null }>((from, to) =>
-    svc.from("ai_tool_usage").select("tokens_used, cost_cents, agent_id, team_id, request_id:context_json->>request_id")
+  const { contextKey } = await import("@/lib/ai/cost-tracking")
+  // context_json is TEXT live, and text has no ->> operator: the column is read whole and parsed here.
+  const read = await readRosterPages<AITokenLedgerRow & { context_json?: unknown }>((from, to) =>
+    svc.from("ai_tool_usage").select("tokens_used, cost_cents, agent_id, team_id, context_json")
       .eq("brokerage_id", brokerageId).gte("created_at", startIso).lt("created_at", endIso).order("id").range(from, to))
   if (!read.ok) return read
   // ONE EVENT, ONCE (F7): rows sharing a request_id are one AI call recorded twice. A row with no request_id has no identity
   // to match on and counts as written.
   const seen = new Set<string>()
-  return { ...read, rows: read.rows.filter((r) => !r.request_id || (!seen.has(r.request_id) && !!seen.add(r.request_id))) }
+  return { ...read, rows: read.rows.filter((r) => { const id = contextKey(r.context_json, "request_id"); return !id || (!seen.has(id) && !!seen.add(id)) }) }
 }
 
 /** THE used-token number: invoice, meter, usage screen, fair-use cap and platform report all read this. */

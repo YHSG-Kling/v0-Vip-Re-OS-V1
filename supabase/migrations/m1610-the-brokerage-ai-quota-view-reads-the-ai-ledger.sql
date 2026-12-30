@@ -12,7 +12,8 @@
 -- WHY: the app's used-token number (lib/billing/ai-overage.ts readAITokensUsed) comes from ai_tool_usage, each
 -- event once. The view still summed usage_counters, so the platform margin view could say a different number from
 -- the invoice. The view now derives it the same way: rows of the current UTC month, one per
--- context_json->>'request_id'; a row with no request_id counts once by its own id.
+-- request_id in context_json; a row with no request_id (or unreadable JSON) counts once by its own id. context_json is TEXT
+-- live and text has no ->> operator, so it is cast to jsonb only where pg_input_is_valid says it can be.
 --
 -- SHAPE UNCHANGED: same columns, order and types (tokens_used stays integer, as usage_counters.value). If a live
 -- type differs, CREATE OR REPLACE VIEW refuses and the transaction changes nothing: stop and read the BEFORE types.
@@ -36,7 +37,7 @@
 --   1. The column query, the reloptions/relacl query and the v_platform_margin count return what they did BEFORE.
 --   2. The view equals the ledger, counted independently (expect ZERO rows):
 --      WITH one AS (
---        SELECT brokerage_id, coalesce(nullif(context_json->>'request_id', ''), 'row:' || id::text) AS k, min(tokens_used) AS t
+--        SELECT brokerage_id, coalesce(nullif(CASE WHEN pg_input_is_valid(context_json, 'jsonb') THEN (context_json::jsonb)->>'request_id' END, ''), 'row:' || id::text) AS k, min(tokens_used) AS t
 --          FROM public.ai_tool_usage
 --         WHERE created_at >= (date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
 --           AND created_at <  ((date_trunc('month', now() AT TIME ZONE 'UTC') + interval '1 month') AT TIME ZONE 'UTC')
@@ -57,13 +58,13 @@ WITH period AS (
     date_trunc('month', now() AT TIME ZONE 'UTC') + interval '1 month'     AS period_end
 ),
 one_event AS (
-  SELECT DISTINCT ON (u.brokerage_id, COALESCE(NULLIF(u.context_json->>'request_id', ''), 'row:' || u.id::text))
+  SELECT DISTINCT ON (u.brokerage_id, COALESCE(NULLIF(CASE WHEN pg_input_is_valid(u.context_json, 'jsonb') THEN (u.context_json::jsonb)->>'request_id' END, ''), 'row:' || u.id::text))
     u.brokerage_id,
     u.tokens_used
   FROM public.ai_tool_usage u, period p
   WHERE u.created_at >= (p.period_start AT TIME ZONE 'UTC')
     AND u.created_at <  (p.period_end   AT TIME ZONE 'UTC')
-  ORDER BY u.brokerage_id, COALESCE(NULLIF(u.context_json->>'request_id', ''), 'row:' || u.id::text), u.id
+  ORDER BY u.brokerage_id, COALESCE(NULLIF(CASE WHEN pg_input_is_valid(u.context_json, 'jsonb') THEN (u.context_json::jsonb)->>'request_id' END, ''), 'row:' || u.id::text), u.id
 ),
 used AS (
   SELECT brokerage_id, COALESCE(SUM(tokens_used), 0)::integer AS value
