@@ -390,7 +390,7 @@ const DAY_MS = 86_400_000
 /** Stripe's own customer.subscription.trial_will_end lead time — the sweep matches it. */
 const TRIAL_REMINDER_DAYS = 3
 /** Renewal notice lead time (auto-renewal notice before the charge): monthly, and annual or longer. The subscriber gets the whole
- *  of it from FIRST DELIVERY : a notice delivered later than this moves the charge. */
+ *  of it from FIRST DELIVERY (integrator practice ruling 2026-12-30): a notice delivered later than this moves the charge. */
 const RENEWAL_REMINDER_DAYS = 7
 const ANNUAL_REMINDER_DAYS = 30
 /** The send window opens this much before the lead time, so a daily tick delivers with the whole lead still ahead. */
@@ -1103,6 +1103,8 @@ export async function sendSubscriptionReminder(
   return notice({ attempted, sent, replayed })
 }
 
+/** The send-ledger cycle of the corrected notice a late-landing hold owes. */
+const movedCycle = (cycle: string) => `${cycle}:moved`
 const HOLD_ACTION = "billing.subscription.hold_renewal"
 const RESUME_ACTION = "billing.subscription.resume_renewal"
 
@@ -1114,7 +1116,9 @@ const RESUME_ACTION = "billing.subscription.resume_renewal"
  * could not be checked before the send, when it is delivered late or not delivered 2 days out (platform billing is told at 3). releaseRenewalHolds below sends the notice and resumes by itself.
  * Called TWICE around the send: first with r = null, so a notice that can only arrive late is held BEFORE it is written and
  * states the moved date; then with the send's result.
- * A protective act, deterministic, no model and no tenant autonomy setting in it. One hold per renewal.
+ * A protective act, deterministic, no model and no tenant autonomy setting in it. A refused pause is tried again on each day's
+ * tick until the original charge date (one ledger cycle a day, so the failure cap cannot end it). A hold that lands after the
+ * subscriber was emailed the original date sends one corrected notice, keyed on the hold, in the held wording.
  */
 async function guardRenewal(
   svc: any,
@@ -1162,8 +1166,8 @@ async function guardRenewal(
   const outcome = await withActionLedger<"held" | "unconfirmed" | "replayed">(
     { brokerageId: sub.brokerage_id, action: HOLD_ACTION, actor: { type: "system" },
       subject: { type: "subscription", id: sub.id }, reasonCode: "COMPLIANCE_NOTICE",
-      reasonDetail: `renewal held: ${why}`.slice(0, 500), cycle: `hold:${plan.cycle}`, riskClass: "FINANCIAL",
-      systemSource: "billing_lifecycle", detail: { renewal: plan.aboutIso, behavior: "keep_as_draft" } },
+      reasonDetail: `renewal held: ${why}`.slice(0, 500), cycle: `hold:${plan.cycle}:${now.toISOString().slice(0, 10)}`, riskClass: "FINANCIAL",
+      systemSource: "billing_lifecycle", detail: { renewal: plan.aboutIso, behavior: "keep_as_draft", correction: delivered } },
     async () => {
       try {
         const pause = deps.pauseRenewal ?? ((id: string) => stripePauseCollection(id, true, "keep_as_draft"))
@@ -1185,6 +1189,8 @@ async function guardRenewal(
   if (outcome === "replayed") return { held: false, error: null }
   if (outcome === "held") {
     await tell(`hold:${plan.cycle}`, `The renewal is HELD: collection is paused (invoice kept as draft), confirmed by Stripe; service continues. ${why}. The daily run sends the notice if it has not arrived and resumes collection by itself ${lead / DAY_MS} days after first delivery.`)
+    // Already emailed the original date → the corrected notice now; the release retries it and does not resume without it.
+    if (delivered) await sendSubscriptionReminder(svc, sub, { kind: "renewal", cycle: movedCycle(plan.cycle), aboutIso: plan.aboutIso, held: { now } }, { send: deps.send, stripe: deps.stripe, notifyStaff: deps.notifyStaff })
     return { held: true, error: null }
   }
   await tell(`hold-failed:${plan.cycle}`, "COULD NOT CHECK OR HOLD: Stripe did not confirm the pause. Pause collection by hand before the renewal date; do not let it charge.")
@@ -1192,7 +1198,7 @@ async function guardRenewal(
 }
 
 /**
- * THE RELEASE: a held renewal is releasable. Every hold this loop made (the
+ * THE RELEASE (integrator practice ruling 2026-12-30: a held renewal must be releasable). Every hold this loop made (the
  * action ledger) that is not yet resumed, whatever the row's period now says: the notice is sent while paused if it has not
  * arrived; once the lead time from first delivery has passed, collection resumes EXACTLY ONCE (idempotency key on the ledger):
  * unset the pause, turn automatic collection on for the held draft, read both back. A pause a person set (another behaviour)
@@ -1201,7 +1207,7 @@ async function guardRenewal(
  */
 async function releaseRenewalHolds(svc: any, now: Date, deps: LifecycleSweepDeps, out: LifecycleSweepResult): Promise<Set<string>> {
   const stillHeld = new Set<string>()
-  type H = { brokerage_id: string; subject_id: string; action: string; status: string; detail: { renewal?: string } | null }
+  type H = { brokerage_id: string; subject_id: string; action: string; status: string; detail: { renewal?: string; correction?: boolean } | null }
   const keyOf = (h: H) => (h.detail?.renewal ? `${h.subject_id}:${reminderCycle("renewal", h.detail.renewal)}` : null)
   // EVERY hold, oldest first, a page at a time, keeping only the unreleased: no cap across tenants can hide an old one.
   const open: H[] = []
@@ -1213,14 +1219,18 @@ async function releaseRenewalHolds(svc: any, now: Date, deps: LifecycleSweepDeps
     if (error) { await unchecked(svc, out, "send ledger", `renewal holds could not be read: ${error.message}`, now, deps); return stillHeld }
     const holds = (data ?? []) as H[]
     if (holds.length) {
-      const { data: done, error: doneErr } = await svc.from("agent_action_ledger").select("brokerage_id, subject_id, action, status, detail, created_at")
-        .eq("action", RESUME_ACTION).in("subject_id", [...new Set(holds.map((h) => h.subject_id))])
-      if (doneErr) { await unchecked(svc, out, "send ledger", `renewal resumes could not be read: ${doneErr.message}`, now, deps); return stillHeld }
-      for (const r of (done ?? []) as H[]) if (resumes.get(keyOf(r)) !== "executed") resumes.set(keyOf(r), r.status)
+      const ids = [...new Set(holds.map((h) => h.subject_id))]
+      for (let i = 0; i < ids.length; i += 100) { // a hundred ids a read: the filter travels in the request URL
+        const { data: done, error: doneErr } = await svc.from("agent_action_ledger").select("brokerage_id, subject_id, action, status, detail, created_at")
+          .eq("action", RESUME_ACTION).in("subject_id", ids.slice(i, i + 100))
+        if (doneErr) { await unchecked(svc, out, "send ledger", `renewal resumes could not be read: ${doneErr.message}`, now, deps); return stillHeld }
+        for (const r of (done ?? []) as H[]) if (resumes.get(keyOf(r)) !== "executed") resumes.set(keyOf(r), r.status)
+      }
       open.push(...holds.filter((h) => resumes.get(keyOf(h)) !== "executed"))
     }
     if (holds.length < PAGE) break
   }
+  const owesCorrection = new Set(open.filter((h) => h.detail?.correction).map(keyOf))
   for (const h of open) {
     const key = keyOf(h)
     if (!key || stillHeld.has(key) || resumes.get(key) === "executed") continue
@@ -1245,9 +1255,10 @@ async function releaseRenewalHolds(svc: any, now: Date, deps: LifecycleSweepDeps
       }
       const keys = await executedNoticeKeys(svc, row)
       if (keys.error) throw new Error(`the send ledger could not be read: ${keys.error}`)
-      const first = firstDelivery(keys.at, cycle)
+      const owed = owesCorrection.has(key) ? movedCycle(cycle) : cycle
+      const first = firstDelivery(keys.at, owed)
       if (first === null) {
-        const r = await sendSubscriptionReminder(svc, row, { kind: "renewal", cycle, aboutIso: renewal, held: { now } }, { send: deps.send, stripe: deps.stripe, notifyStaff: deps.notifyStaff })
+        const r = await sendSubscriptionReminder(svc, row, { kind: "renewal", cycle: owed, aboutIso: renewal, held: { now } }, { send: deps.send, stripe: deps.stripe, notifyStaff: deps.notifyStaff })
         out.remindersAttempted += r.attempted
         out.remindersSent += r.sent
         if (r.error) out.errors.push(`${row.id}: ${r.error}`)

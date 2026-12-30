@@ -441,8 +441,8 @@ async function main() {
   rm = rWorld({ daysLeft: 29, start: false }); st = stripeFor(29); reset(); await sweep(rm, st)
   check("9o a row with no period start: Stripe says it is annual and the notice goes", mail.length === 1, { mail: mail.length })
   rm = rWorld({ daysLeft: 3 }); st = stripeFor(3); reset(); await sweep(rm, st, { sends: false }); await sweep(rm, st, { sends: false })
-  // Stricter assertion (CONTROL 9x / 9y kept): a notice that can now only arrive late is held at the first attempt, before it is
-  // written, not two days out.
+  // PENDING OWNER RULING (integrator): a notice that can only arrive late pauses collection at the first attempt, not 2 days out.
+  // CONTROL 9x / 9y.
   check("9p undelivered at 3 days: held at the first late attempt, billing told once", said9(/ANNUAL renewal/) === 1 && st.calls === 1 && st.paused, staff.map((n) => n.body))
   rm = rWorld({ daysLeft: 2 }); st = stripeFor(2); reset()
   const h1 = await sweep(rm, st, { sends: false }); const h2 = await sweep(rm, st, { sends: false })
@@ -482,7 +482,7 @@ async function main() {
   check("9t-12 CONTROL an on-time notice keeps the original date and is not held", mail.length === 1 && !st.paused && mail[0].text.includes(dayOf(T0 + 31 * DAY)) && !/moved|on or after/.test(mail[0].subject + mail[0].text), mail[0]?.text)
   const lateAfter = await mutant(OPS, `const pre = reminder.kind === "renewal" ? await guardRenewal(svc, row, reminder, null, !!longTerm, now, deps) : null`, `const pre = null as { held: boolean; error: string | null } | null`)
   rm = rWorld({ daysLeft: 20 }); st = stripeFor(20); reset(); await sweep(rm, st, { mod: lateAfter })
-  check("9t-13 CONTROL holding only after the send writes the old date", !lateAfter.__noMutation && !lateAfter.__loadError && mail.length === 1 && !/on or after/.test(mail[0].text), lateAfter.__loadError ?? mail[0]?.text)
+  check("9t-13 CONTROL holding only after the send writes the old date", !lateAfter.__noMutation && !lateAfter.__loadError && mail.length === 2 && !/on or after/.test(mail[0].text) && /on or after/.test(mail[1].text), lateAfter.__loadError ?? mail[0]?.text)
 
   // r9 P2: 1,001 old released holds and ONE unreleased, older than all of them.
   const many = async (mod: any) => { const m: any = rWorld({ daysLeft: 1.5 }); const s9 = stripeFor(1.5); reset(); await sweep(m, s9)
@@ -495,6 +495,38 @@ async function main() {
   const unordered = await mutant(OPS, `.order("created_at", { ascending: true }).order("id", { ascending: true }).range(from, from + PAGE - 1)`, `.order("created_at", { ascending: false }).range(from, 999)`)
   const newest = await many(unordered)
   check("9t-15 CONTROL a newest-first read capped at 1,000 misses it", !unordered.__noMutation && !unordered.__loadError && newest.resumes === 0 && newest.paused, { r: newest.resumes, e: unordered.__loadError })
+
+  // r10: a refused pause is retried each tick; a hold that lands after the original-date email sends ONE corrected notice.
+  const refusingR10 = (mod: any, n: number) => async () => { rm = rWorld({ daysLeft: 20 }); st = stripeFor(20); reset(); let calls = 0
+    const stripe = st; const run = (at: number, sends = true) => { G.__LP2.clock = at; return quiet(() => mod.runSubscriptionLifecycleSweep(rm, new Date(at), { stripe: stripe.client, notifyStaff: async (_s: any, x: any) => { staff.push(x); return 1 }, resumeRenewal: stripe.resume,
+      pauseRenewal: async (id: string) => { if (++calls <= n) throw new Error("stripe refused"); return stripe.pause(id) },
+      send: async (p: any) => { if (!sends || !p.ledger.cycle.startsWith("renewal")) return { success: false }; mail.push(p); rm.tables.agent_action_ledger.push({ brokerage_id: B1, subject_type: "subscription", subject_id: S1, idempotency_key: `k:${p.ledger.cycle}`, status: "executed", settled_at: new Date(at).toISOString() }); return { success: true } } })) as Promise<any> }
+    return { run, calls: () => calls } }
+  let r3 = await refusingR10(ops, 4)()
+  for (const d of [0, 1, 2, 3]) await r3.run(T0 + d * DAY)
+  const beforeR10 = { calls: r3.calls(), paused: st.paused, mail: mail.length, text: mail[0]?.text ?? "" }
+  await r3.run(T0 + 4 * DAY); await r3.run(T0 + 5 * DAY)
+  check("9t-16 a refused pause is retried every tick (past the 3-failure cap) until it lands", beforeR10.calls === 4 && !beforeR10.paused && beforeR10.mail === 1 && beforeR10.text.includes(dayOf(T0 + 20 * DAY)) && r3.calls() === 5 && st.paused, { beforeR10, calls: r3.calls(), paused: st.paused })
+  check("9t-17 the hold after the original-date email sends exactly ONE corrected notice, in the moved wording", mail.length === 2 && /renewal charge is moved/.test(mail[1].subject) && mail[1].text.includes(`Charge date: on or after ${dayOf(T0 + 34 * DAY)}`), mail.map((m) => m.subject))
+  await r3.run(T0 + 30.1 * DAY); const early10 = st.resumes; await r3.run(T0 + 34.1 * DAY)
+  check("9t-18 it resumes 30 days after the CORRECTED notice, never before the date that notice gave", early10 === 0 && st.resumes === 1 && mail.length === 2, { early10, r: st.resumes, m: mail.length })
+  const silent = await mutant(OPS, "correction: delivered }", "correction: false }")
+  const noCorr = await mutant(OPS, "if (delivered) await sendSubscriptionReminder(", "if (false) await sendSubscriptionReminder(")
+  r3 = await refusingR10(noCorr, 1)(); await r3.run(T0); await r3.run(T0 + DAY)
+  check("9t-19 CONTROL without the corrected send the only email keeps the old date", !noCorr.__noMutation && !noCorr.__loadError && !silent.__noMutation && st.paused && mail.length === 1, noCorr.__loadError ?? mail.length)
+
+  // r10: 250 subscriptions' holds: the released ids are asked for a hundred at a time.
+  const chunked = async (mod: any) => { const m: any = rWorld({ daysLeft: 1.5 }); const s10 = stripeFor(1.5); reset(); await sweep(m, s10)
+    const led = m.tables.agent_action_ledger as any[]
+    for (let n = 0; n < 249; n++) for (const action of ["billing.subscription.hold_renewal", "billing.subscription.resume_renewal"]) led.push({ id: `c-${action}-${n}`, brokerage_id: B2, subject_type: "subscription", subject_id: `old-sub-${n}`, action, status: "executed", detail: { renewal: "2021-02-01T00:00:00.000Z" }, created_at: "2021-01-01T00:00:00Z", idempotency_key: `c:${action}:${n}` })
+    const sizes: number[] = []
+    const spy = new Proxy(m, { get(t: any, k) { if (k !== "from") return typeof t[k] === "function" ? t[k].bind(t) : t[k]; return (tb: string) => { const q = t.from(tb); if (tb !== "agent_action_ledger") return q; const wrap = (o: any): any => new Proxy(o, { get(x: any, m2) { if (m2 === "in") return (c: string, v: any[]) => { if (c === "subject_id") sizes.push(v.length); return wrap(x.in(c, v)) }; const f = x[m2]; if (m2 === "then") return f?.bind(x); return typeof f === "function" ? (...a: any[]) => { const r = f.apply(x, a); return r === x ? wrap(x) : r } : f } }); return wrap(q) } } })
+    await sweep(spy, s10, { at: T0 + 30.1 * DAY, mod }); return { sizes, resumes: s10.resumes } }
+  const c100 = await chunked(ops)
+  check("9t-20 250 ids are read in chunks of at most 100 and the unreleased hold still resumes", c100.sizes.reduce((a, b) => a + b, 0) === 250 && Math.max(...c100.sizes) <= 100 && c100.resumes === 1, c100)
+  const wholeR10 = await mutant(OPS, "ids.slice(i, i + 100)", "ids")
+  const cw = await chunked(wholeR10)
+  check("9t-21 CONTROL an unchunked read sends all 250 at once", !wholeR10.__noMutation && !wholeR10.__loadError && Math.max(...cw.sizes) === 250, cw)
 
   // r9 P2: the ledger AND the exception store refuse: staff are rung, and the answer is never "known".
   const mute = (m: any) => new Proxy(m, { get(t: any, k) { if (k !== "from") return typeof t[k] === "function" ? t[k].bind(t) : t[k]; return (tb: string) => { if (tb !== "agent_action_ledger" && tb !== "self_heal_events") return t.from(tb); const q: any = new Proxy(function () {}, { get(_x, m2) { if (m2 === "then") return (res: any) => res({ data: null, error: { message: "refused" } }); return () => q } }); return q } } })
@@ -520,8 +552,7 @@ async function main() {
   check("9u unreadable subscription: a hold is attempted and 'could not check' is escalated, never silent", st.calls === 1 && u1?.renewalsHeld === 0 && said9(/COULD NOT CHECK OR HOLD/) === 1 && u1.errors.some((e: string) => /not confirmed/.test(e)), { u1, s: staff.map((n) => n.body) })
   rm = rWorld({ daysLeft: 2 }); st = stripeFor(2, "year", { ignoresPause: true }); reset(); const u2 = await sweep(rm, st, { sends: false })
   check("9v a pause Stripe does not show back is not reported as held", u2?.renewalsHeld === 0 && said9(/renewal is HELD/) === 0 && said9(/COULD NOT CHECK OR HOLD/) === 1, u2)
-  // Stricter assertion (CONTROL 9x kept): the lead time is the subscriber's for monthly too, so an undelivered monthly notice holds
-  // the charge as an annual one does.
+  // PENDING OWNER RULING (integrator): an undelivered MONTHLY renewal notice holds the charge as an annual one does. CONTROL 9x.
   rm = rWorld({ daysLeft: 1, term: 30 }); st = stripeFor(1, "month"); reset(); await sweep(rm, st, { sends: false })
   check("9w an undelivered monthly renewal is held too", st.calls === 1 && said9(/renewal is HELD/) === 1, st.calls)
   rm = rWorld({ daysLeft: 2, over: { cancel_at: new Date(T0 + 2 * DAY).toISOString() } }); st = stripeFor(2); reset(); await sweep(rm, st, { sends: false })
