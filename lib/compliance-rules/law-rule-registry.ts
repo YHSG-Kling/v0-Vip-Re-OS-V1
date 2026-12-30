@@ -25,6 +25,20 @@
 // The federal floor is FEDERAL_CALLING_FLOOR; the state rows are SEED DATA (./state-calling-rules.json, each with its primary
 // citation, effective date and last-verified date), so this module still names no state.
 import STATE_CALLING_SEED from "./state-calling-rules.json"
+import STATE_ZONE_SEED from "./state-zones.json"
+
+interface StateZones { also: string[]; byZip?: { stateZip: string; straddling: string[]; other: string; where: Array<{ zip: string; zone: string }> } }
+
+/** PURE: every zone a person verified in `state` can be in. A split state answers all of its zones (`primary` first) unless
+ *  the data names the zone of that ZIP code; a straddling or unreadable ZIP answers all of them, so the stricter window holds. */
+export function zonesForState(state: string, primary: string, zip?: string | null): string[] {
+  const row = (STATE_ZONE_SEED as Record<string, StateZones>)[state]
+  const all = [primary, ...(row?.also ?? [])]
+  const z = String(zip ?? "").trim().slice(0, 5)
+  const by = row?.byZip
+  if (!by || !new RegExp(by.stateZip).test(z) || by.straddling.includes(z)) return all
+  return [by.where.find((w) => new RegExp(w.zip).test(z))?.zone ?? by.other]
+}
 
 export const LAW_RULE_SCOPES = ["advertising", "communications", "disclosures", "agency", "wire_fraud", "privacy", "licensing"] as const
 type LawRuleScope = (typeof LAW_RULE_SCOPES)[number]

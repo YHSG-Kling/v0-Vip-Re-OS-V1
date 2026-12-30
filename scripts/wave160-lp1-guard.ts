@@ -12,6 +12,7 @@ import { registerHooks } from "node:module"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs"
 import { join, resolve, dirname, basename } from "node:path"
+import { blankComments } from "./strip-comments"
 
 const ROOT = resolve(process.env.W160_ROOT ?? join(dirname(fileURLToPath(import.meta.url)), ".."))
 process.env.NEXT_PUBLIC_APP_URL = "https://app.test"
@@ -325,7 +326,14 @@ async function main() {
   await check("El Paso 07:30 Mountain is refused", () => at(cc, "2026-12-30T14:30:00Z", { verifiedState: "TX" }).allowed === false)
   // 09:30 Central / 08:30 Mountain: only the second Texas zone refuses it (the 9am row alone would not).
   await check("El Paso 08:30 Mountain (09:30 Central) is refused under Texas' 9am", () => at(cc, "2026-12-30T15:30:00Z", { verifiedState: "TX" }).allowed === false)
-  await control("one zone per state again", CC, "...(STATE_EXTRA_TIMEZONES[s] ?? [])", "", (m) => at(m, "2026-12-30T15:30:00Z", { verifiedState: "TX" }).allowed === false)
+  await control("one zone per state again", CC, "zonesForState(s, STATE_TO_IANA_TIMEZONE[s], zip)", "[STATE_TO_IANA_TIMEZONE[s]]", // FIXTURE MOVED: the zones are registry data
+    (m) => at(m, "2026-12-30T15:30:00Z", { verifiedState: "TX" }).allowed === false)
+  // The review's case (every state, not one): a verified address AND an explicit time zone must both hold. 20:30 Central.
+  const pacific = (m: any) => { const r = at(m, "2026-12-31T02:30:00Z", { verifiedState: "OK", explicitTimeZone: "America/Los_Angeles" }); return r.allowed === false || r }
+  await check("a verified Oklahoma address with a Pacific zone on file is refused at 20:30 Central", () => pacific(cc))
+  await control("an explicit zone overrides the address again", CC, "if (known) return judge(", "if (known && !explicit) return judge(", pacific)
+  await check("no single-state branch: the quiet-hours code compares no state code", () => { const src = blankComments(readFileSync(join(ROOT, CC), "utf8")); return !/(?:===|!==|case)\s*"[A-Z]{2}"/.test(src) })
+  await check("CONTROL the single-state finder sees a branch", () => /(?:===|!==|case)\s*"[A-Z]{2}"/.test(blankComments('if (verified === "FL") return judge()')) && !/(?:===|!==|case)\s*"[A-Z]{2}"/.test(blankComments('// was: verified === "FL"')))
   const TG = "lib/communication/tcpa-gate.ts"
   const gateCall = async (m: any, extra: Row = {}) => m.enforceTCPACompliance({ channel: "call", phone: "+13055550123", contactId: "c1", brokerageId: B, liveHumanCall: true, ...extra })
   const open = (extra: Row = {}): Row => person({ dnc_status: false, dnc_verified_at: "2026-12-29T00:00:00Z", phone_status: "valid", ...extra })
