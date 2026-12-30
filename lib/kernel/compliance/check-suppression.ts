@@ -21,6 +21,7 @@
  * Returns { suppressed: boolean, reason?: string }
  */
 
+import { STOP_REQUEST_SOURCES } from "@/lib/kernel/compliance/active-representation"
 import { createServiceClient } from '@/lib/supabase/service'
 import { IDENTITY_INFERRED_OUTREACH_POLICY, inferredIdentityStamps } from '@/lib/lead-pipeline/social-identity-resolve'
 import { isStaffAttestationRow } from '@/lib/contact-pipeline/staff-consent-attestation'
@@ -185,7 +186,10 @@ async function platformScopeSuppression(p: PlatformSuppressionParams, supabase: 
 
 export async function checkSuppression(
   input: CheckSuppressionParams | PlatformSuppressionParams,
-  opts: { client?: SuppressionClient } = {},
+  opts: { client?: SuppressionClient
+    /** Wave 160 (LP1) — a PERSON'S hand dial to a party in an open deal (the caller has proven both): a stop request is passed
+     *  over for the phone channel. Do-not-call, the platform list and every other suppression still refuse. */
+    passSpokenStop?: boolean } = {},
 ): Promise<SuppressionResult> {
   const supabase: any = opts.client ?? createServiceClient()
   // WAVE 159 (159I): the platform scope never reaches a tenant arm below.
@@ -247,7 +251,7 @@ export async function checkSuppression(
         // (CHANNEL_FLAG_COLUMN) and app/actions/ai-isa/process-opt-out.ts both
         // write for a phone opt-out, and this gate did not read it — so a person
         // who opted out through EITHER of those writers was still callable.
-        if (contact.dnc_status || contact.call_stop_flag || contact.phone_opt_out) {
+        if (contact.dnc_status || (!opts.passSpokenStop && (contact.call_stop_flag || contact.phone_opt_out))) {
           return { suppressed: true, reason: 'Contact is on DNC / call stop list' }
         }
       }
@@ -282,12 +286,13 @@ export async function checkSuppression(
   // phone like "(555) 123-4567" carries the or-grammar's own delimiters and broke the filter, and `phone.eq.<raw>` matched
   // only the identical spelling (a STOP stored "+15551234567" never matched a send to "555-123-4567"). The phone is asked in
   // every stored spelling, the email case-folded. Each read FAILS CLOSED exactly as the single read did.
+  const passStop = opts.passSpokenStop === true && params.channel === 'phone'
   if (params.contactId || params.email || params.phone) {
     // 159E2: a verified transactional email reads each row's SOURCE (up to 50 per identity) so it can pass over a marketing
     // unsubscribe and still be bound by anything else; every other send reads exactly what it always read.
     const base = () => supabase
       .from('contact_suppression_list')
-      .select(transactionalEmail ? 'id, suppression_reason, source' : 'id, suppression_reason')
+      .select(transactionalEmail || passStop ? 'id, suppression_reason, source' : 'id, suppression_reason')
       .eq('brokerage_id', params.brokerageId)
       .eq('channel', params.channel)
     const reads: Array<{ what: string; q: any }> = []
@@ -300,9 +305,10 @@ export async function checkSuppression(
     if (phones.length) reads.push({ what: 'phone', q: base().in('phone', phones) })
 
     for (const r of reads) {
-      const { data: listed, error: suppressionError } = await r.q.limit(transactionalEmail ? 50 : 1)
+      const { data: listed, error: suppressionError } = await r.q.limit(transactionalEmail || passStop ? 50 : 1)
       const suppressionRows = transactionalEmail
         ? ((listed ?? []) as Array<{ source?: string | null }>).filter((row) => !UNSUBSCRIBE_LINK_SOURCES.has(String(row.source ?? '')))
+        : passStop ? ((listed ?? []) as Array<{ source?: string | null }>).filter((row) => !STOP_REQUEST_SOURCES.has(String(row.source ?? '')))
         : listed
 
       // FAIL CLOSED. This read used to be `const { data } = await query` — the

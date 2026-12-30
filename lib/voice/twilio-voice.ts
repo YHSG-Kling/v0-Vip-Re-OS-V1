@@ -149,6 +149,8 @@ export async function resolveInboundContext(svc: any, toNumber: string): Promise
       prohibitedLanguage: profile?.prohibited_language ?? null,
       elevenlabsVoiceId: profile?.elevenlabs_voice_id ?? null,
       forwardNumber,
+      // The number that was dialled (inbound) or that dialled (outbound): this tenant's own, never another's.
+      callbackNumber: digits,
       answerMode: profile?.ai_answer_mode ?? null,
       businessHours: profile?.business_hours ?? null,
       brand,
