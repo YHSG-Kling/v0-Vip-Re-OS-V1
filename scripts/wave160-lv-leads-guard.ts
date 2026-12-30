@@ -303,6 +303,137 @@ async function main() {
     check("…and the retry then lands the person", again.r.stage === "ingested", again.r)
   }
 
+  console.log("\n§7 — the idle paid-lead loop (owner 2026-12-30), a pass of the speed-to-lead sweep; 15 working minutes")
+  {
+    const { runPaidLeadWatch } = await import("../lib/lead-assignment/paid-lead-watch")
+    const T0 = Date.parse("2026-06-10T15:00:00Z") // 11:00 in the brokerage's zone
+    const at = (min: number, base = T0) => new Date(base + min * 60_000)
+    const BROKER_U = U(40), STAFF_U = U(41), SECOND = U(16), SECOND_U = U(26)
+    const users = [{ id: BROKER_U, brokerage_id: A, user_type: "broker" }, { id: TEAMMATE_U, brokerage_id: A, user_type: "team_lead" }, { id: STAFF_U, brokerage_id: null, user_type: "admin", platform_role: "support" }]
+    /** A paid contact as the real intake leaves it, then pinned to T0. */
+    const paid = async (no: number, over: Record<string, any[]> = {}, opts: Record<string, unknown> = {}) => {
+      const svc = db({ users: [...users], messages: [], global_settings: [{ id: "gs", brokerage_id: A, timezone: "America/New_York" }], ai_isa_settings: [], ...over }, { stampCreatedAt: true, ...opts })
+      const { contact } = await metaLead(svc, no, "pat")
+      contact.created_at = at(0).toISOString(); contact.deleted_at = null
+      for (const t of ["notifications", "agent_action_ledger", "lifecycle_events"]) rows(svc, t).length = 0
+      return { svc, c: contact as any, run: (min: number) => runPaidLeadWatch(svc as never, A, { now: at(min) }) }
+    }
+    const told = (svc: MemClient, u: string) => rows(svc, "notifications").filter((n) => n.user_id === u).length
+    const stages = (svc: MemClient) => rows(svc, "agent_action_ledger").filter((x) => String(x.action).startsWith("lead_routing.")).map((x) => x.action.split(".").pop())
+    const twoHouse = { agents: [agent(HOUSE, HOUSE_U, "2026-01-01"), agent(SECOND, SECOND_U, "2026-06-01")] }
+
+    // THE JOURNEY: brokerage-paid → routed → idle → re-routed → idle → broker → claimed by a person → closed.
+    const j = await paid(3, twoHouse)
+    const first = j.c.agent_id
+    await j.run(10)
+    check("inside the window nothing moves", j.c.agent_id === first && rows(j.svc, "notifications").length === 0)
+    const r1 = await j.run(16)
+    const second = j.c.agent_id
+    check("no touch in 15 working minutes → re-routed to another agent, both told, ledgered", r1.rerouted === 1 && !!second && second !== first && stages(j.svc).join() === "reroute", { r1, first, second, s: stages(j.svc) })
+    const n1 = rows(j.svc, "notifications").length
+    await j.run(16)
+    check("a duplicate tick does nothing again", j.c.agent_id === second && rows(j.svc, "notifications").length === n1 && stages(j.svc).length === 1)
+    const r2 = await j.run(32)
+    check("second miss → the BROKER (brokerage-paid), not another re-route", r2.escalated === 1 && r2.rerouted === 0 && j.c.agent_id === second && told(j.svc, BROKER_U) === 1, { r2, n: rows(j.svc, "notifications") })
+    await j.run(60)
+    check("…once", told(j.svc, BROKER_U) === 1)
+    rows(j.svc, "agent_action_ledger").push({ id: U(900), brokerage_id: A, subject_type: "contact", subject_id: j.c.id, actor_type: "user", action: "crm.activity.log", idempotency_key: "human", created_at: at(61).toISOString() })
+    const r3 = await j.run(62)
+    check("a person's touch closes the loop", r3.closed === 1 && j.c.metadata.paid_watch.closed === "touched", j.c.metadata)
+    const r4 = await j.run(120)
+    check("…and it stays closed", r4.scanned === 0, r4)
+
+    const tm = await paid(2, { agents: [agent(TEAMMATE, TEAMMATE_U, "2026-04-01", { team_id: TEAM }), agent(SECOND, SECOND_U, "2026-06-01", { team_id: TEAM }), agent(HOUSE, HOUSE_U, "2026-01-01")] })
+    const tf = tm.c.agent_id
+    await tm.run(16)
+    check("team-paid: re-routed INSIDE the team only", tm.c.agent_id !== tf && [TEAMMATE, SECOND].includes(tm.c.agent_id), { tf, to: tm.c.agent_id })
+    await tm.run(32)
+    check("…second miss → the TEAM LEAD, not the broker", told(tm.svc, TEAMMATE_U) >= 1 && told(tm.svc, BROKER_U) === 0 && stages(tm.svc).includes("escalate"), rows(tm.svc, "notifications"))
+    const lone = await paid(2)
+    await lone.run(16)
+    check("nobody else in the paying team → the team lead, never an outsider", lone.c.agent_id === TEAMMATE && stages(lone.svc).join() === "escalate", { a: lone.c.agent_id, s: stages(lone.svc) })
+
+    const ag = await paid(1)
+    const r5 = await ag.run(16)
+    check("agent-paid: REMINDED, never re-routed", ag.c.agent_id === PAYER && r5.reminded === 1 && r5.rerouted === 0 && told(ag.svc, PAYER_U) === 1, { r5, a: ag.c.agent_id })
+    await ag.run(32)
+    await ag.run(48)
+    check("…two reminders, then closed; still theirs", ag.c.agent_id === PAYER && told(ag.svc, PAYER_U) === 2 && ag.c.metadata.paid_watch.closed === "reminded", ag.c.metadata)
+
+    const rep = await paid(3, twoHouse)
+    const rh = rep.c.agent_id
+    rows(rep.svc, "messages").push({ id: "m1", brokerage_id: A, contact_id: rep.c.id, direction: "inbound", sender_type: "contact", created_at: at(5).toISOString() })
+    await rep.run(16)
+    check("they replied → not re-routed; holder and broker told once; closed", rep.c.agent_id === rh && told(rep.svc, BROKER_U) === 1 && rep.c.metadata.paid_watch.closed === "replied", { m: rep.c.metadata, n: rows(rep.svc, "notifications") })
+    const out7 = await paid(3, twoHouse)
+    out7.c.dnc_status = true
+    await out7.run(16)
+    check("opted out → closed, nobody moved, nobody belled", out7.c.metadata.paid_watch.closed === "opted_out" && rows(out7.svc, "notifications").length === 0 && !stages(out7.svc).includes("reroute"), out7.c.metadata)
+
+    const NIGHT = Date.parse("2026-06-11T02:00:00Z") // 22:00 in the brokerage's zone
+    const nt = await paid(3, twoHouse)
+    nt.c.created_at = new Date(NIGHT).toISOString()
+    const nf = nt.c.agent_id
+    await runPaidLeadWatch(nt.svc as never, A, { now: at(60, NIGHT) })
+    await runPaidLeadWatch(nt.svc as never, A, { now: at(605, NIGHT) }) // 08:05 — five working minutes
+    check("outside working hours it waits", nt.c.agent_id === nf && rows(nt.svc, "notifications").length === 0)
+    await runPaidLeadWatch(nt.svc as never, A, { now: at(616, NIGHT) })
+    check("POSITIVE CONTROL: 16 working minutes into the morning it moves", nt.c.agent_id !== nf, stages(nt.svc))
+
+    const EVE = Date.parse("2026-06-11T00:40:00Z") // 20:40: twenty working minutes are left, the tick comes at 21:30
+    const ev = await paid(3, twoHouse)
+    ev.c.created_at = new Date(EVE).toISOString()
+    const ef = ev.c.agent_id
+    await runPaidLeadWatch(ev.svc as never, A, { now: at(50, EVE) })
+    check("due, but it is after hours → it waits for the morning", ev.c.agent_id === ef && rows(ev.svc, "notifications").length === 0, ev.c.metadata)
+
+    const off = await paid(3, twoHouse)
+    rows(off.svc, "ai_isa_settings").push({ id: "isa", owner_type: "brokerage", brokerage_id: A, is_active: false })
+    const { readAiIsaSwitch } = await import("../lib/ai-isa/resolve-isa-settings")
+    const sw = await readAiIsaSwitch({ brokerageId: A }, off.svc as never)
+    const of = off.c.agent_id
+    await off.run(16)
+    check("AI off: observed and told, nothing moved", !sw.on && off.c.agent_id === of && told(off.svc, BROKER_U) === 1, { sw, n: rows(off.svc, "notifications") })
+
+    const bad = await paid(3, twoHouse)
+    const bf = bad.c.agent_id
+    ;(bad.svc as any).from = ((orig) => (t: string) => t === "messages" ? { select: () => { const q: any = { eq: () => q, in: () => q, gte: () => q, limit: async () => ({ data: null, error: { message: "messages refused" } }) }; return q } } : orig(t))((bad.svc as any).from.bind(bad.svc))
+    const r6 = await bad.run(16)
+    await bad.run(18)
+    const unchecked = rows(bad.svc, "notifications").filter((n) => n.type === "paid_lead_watch_unchecked")
+    check("an unreadable read escalates 'could not check' once, moves nobody", r6.unchecked === 1 && bad.c.agent_id === bf && unchecked.length >= 1 && unchecked.filter((n) => n.user_id === BROKER_U).length === 1, { r6, unchecked })
+    const nr = await paid(3, twoHouse)
+    const nrf = nr.c.agent_id
+    ;(nr.svc as any).from = ((orig) => (t: string) => t === "agents" ? { select: () => { const q: any = { eq: () => q, in: () => q, maybeSingle: async () => ({ data: null, error: { message: "roster refused" } }), then: (f: any) => f({ data: null, error: { message: "roster refused" } }) }; return q } } : orig(t))((nr.svc as any).from.bind(nr.svc))
+    const r7 = await nr.run(16)
+    check("roster unreadable → could not check, nobody moved", r7.unchecked === 1 && r7.rerouted === 0 && nr.c.agent_id === nrf && rows(nr.svc, "notifications").some((n) => n.type === "paid_lead_watch_unchecked"), r7)
+
+    // PARKED (nobody could take them): escalated on a time bound until owned, then watched as the holder's.
+    const pk = await paid(3, twoHouse)
+    pk.c.agent_id = null
+    await pk.run(16)
+    await pk.run(32)
+    check("parked: escalated at each bound", told(pk.svc, BROKER_U) === 2 && pk.c.metadata.paid_watch.parked, pk.c.metadata)
+    await pk.run(48)
+    check("…then to platform staff only after a working day", told(pk.svc, STAFF_U) === 0)
+    await runPaidLeadWatch(pk.svc as never, A, { now: at(24 * 60 + 50) })
+    check("…the next day: broker again and platform staff", told(pk.svc, BROKER_U) === 3 && told(pk.svc, STAFF_U) === 1, rows(pk.svc, "notifications").map((n) => n.user_id))
+    pk.c.agent_id = HOUSE
+    await runPaidLeadWatch(pk.svc as never, A, { now: at(24 * 60 + 60) })
+    check("claimed → ledgered and the clock restarts for the holder", stages(pk.svc).includes("claimed") && pk.c.metadata.paid_watch.stage === 0 && !pk.c.metadata.paid_watch.closed, pk.c.metadata)
+    const exp = await paid(3, twoHouse)
+    await runPaidLeadWatch(exp.svc as never, A, { now: at(7 * 24 * 60 + 1) })
+    check("seven days: expired, the supervisor told, closed", exp.c.metadata.paid_watch.closed === "expired" && told(exp.svc, BROKER_U) === 1, exp.c.metadata)
+
+    // THROUGH THE SWEEP: the same 2-minute tick runs the watch and gives a parked paid person the first touch with no agent.
+    const sweep = await paid(3, twoHouse)
+    sweep.c.agent_id = null; sweep.c.first_touched_at = null; sweep.c.last_contacted_at = null; sweep.c.tcpa_consent = false
+    const engaged: any[] = []
+    const { runSpeedToLead } = await import("../lib/ai-isa/speed-to-lead")
+    const sr = await runSpeedToLead(A, { now: at(16) }, { supabase: sweep.svc as never, contactEngagement: async (p: any) => { engaged.push(p); return { success: true, channel: "email" } } } as never)
+    check("the sweep first-touches a PARKED paid person as the brokerage and runs the watch", engaged.some((p) => p.contactId === sweep.c.id && p.brokerageId === A) && sr.paidWatch?.escalated === 1, { engaged, sr })
+  }
+
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail === 0 ? " ✅ WAVE160_LV_LEADS_PASS" : ""}`)
   process.exit(fail === 0 ? 0 : 1)
 }

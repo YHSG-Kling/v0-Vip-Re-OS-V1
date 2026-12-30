@@ -40,6 +40,7 @@ const LIMITS: NumField[] = [
   { group: "guardrails", key: "agentActiveDays", label: "Days a human agent's own touch keeps the AI hands-off" },
   { group: "guardrails", key: "callCooldownDays", label: "AI ISA calls: days before the same person is proposed for another call" },
   { group: "guardrails", key: "coldCallCooldownDays", label: "…and after a call that went cold" },
+  { group: "guardrails", key: "paidLeadResponseMinutes", label: "Paid-ad lead: working minutes without a human touch before it is re-routed or the agent is reminded" },
   { group: "arbiter", key: "maxDeferDays", label: "Longest the AI may postpone a follow-up (days)" },
 ]
 const ENVELOPE: NumField[] = [
