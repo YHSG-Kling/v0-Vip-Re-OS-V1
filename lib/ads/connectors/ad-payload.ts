@@ -328,7 +328,9 @@ export function buildGoogleAdStructure(input: AdBuildInput): GoogleAdStructure {
       responsive_search_ad: {
         // Only lines inside Google's sizes are sent; the publisher refuses when too few remain (it never cuts words for us).
         headlines: searchLines(input.creative.headlines ?? [input.creative.headline, "Local Real Estate Experts", "Your Move Starts Here"], RSA_LIMITS.headlineChars, RSA_LIMITS.maxHeadlines),
-        descriptions: searchLines(input.creative.descriptions ?? [input.creative.primaryText, input.creative.description], RSA_LIMITS.descriptionChars, RSA_LIMITS.maxDescriptions),
+        descriptions: searchLines(input.creative.descriptions ?? [input.creative.primaryText, input.creative.description], RSA_LIMITS.descriptionChars, RSA_LIMITS.maxDescriptions)
+          // Google rotates unpinned lines; the brokerage name must show in every ad served.
+          .map((d) => (d.text.startsWith("Presented by ") ? { ...d, pinned_field: "DESCRIPTION_1" } : d)),
       },
     },
     keywordGroups: (input.targeting.keywordGroups ?? []).filter((g) => g.keywords.length > 0),
