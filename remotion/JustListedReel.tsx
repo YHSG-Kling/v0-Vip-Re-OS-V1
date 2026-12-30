@@ -23,8 +23,8 @@
  * passes it in via inputProps.
  */
 import { DemoLabel } from "./components/DemoLabel"
+import { EndCard, OfferBeat } from "./components/EndCard"
 import { PhotoStage } from "./components/PhotoStage"
-import { safeInsets } from "../lib/video/body-visual-model"
 import { LogoPlate } from "./components/LogoPlate"
 import { SafeProbe } from "./components/SafeProbe"
 import { useTenantFonts } from "./components/tenant-font"
@@ -32,7 +32,6 @@ import React from "react"
 import { Audio } from "@remotion/media"
 import { AbsoluteFill, interpolate, Sequence, useCurrentFrame, useVideoConfig } from "remotion"
 import { SafeImg } from "./components/SafeImg"
-import { QrOutroBadge } from "./components/QrOutroBadge"
 import { CaptionLayer } from "./components/CaptionLayer"
 import { EqualHousingMark } from "./components/EqualHousingMark"
 import { AdPlacementChrome } from "./components/AdPlacementChrome"
@@ -42,7 +41,7 @@ import { PlannedBrollLayer, type BrollClip } from "./_BrollLayer"
 import { bodyTailFrames, compositionBookends } from "../lib/video/duration-model"
 import { mlsNeutralTitle } from "../lib/video/render-cut"
 import { shotCutFrames, cutOr, stressedWordFrame, clipCaptionCuesBeforeFrame, clipCaptionCuesFromFrame, type CaptionCue } from "../lib/video/caption-plan"
-import { cinemaDisclosureStyle, cinemaFrame, slideDisclosureText } from "../lib/video/cinema-finish"
+import { cinemaFrame } from "../lib/video/cinema-finish"
 
 export interface JustListedReelProps {
   /** Hook label — "Just Listed" / "Just Sold" / "Price Update". */
@@ -60,6 +59,8 @@ export interface JustListedReelProps {
   imageUrls: string[]
   /** "ai_generated_demo" on a demo render only: every frame then says so. Real listings never carry AI images. */
   photoSource?: string | null
+  /** MLS attribution on the end card, when the listing carries a number. */
+  mlsNumber?: string | null
   /** Brokerage + agent branding. */
   brand: {
     primaryColor: string
@@ -74,6 +75,7 @@ export interface JustListedReelProps {
     fontFamily?:    string | null
     /** The agent's headshot on the end card. */
     agentPhotoUrl?: string
+    agentPhotoConsent?: boolean
   }
   /** Where each photo is looked at, 0-1 per axis, keyed by URL. Absent → centre. */
   photoFocus?: Record<string, { x: number; y: number }> | null
@@ -190,14 +192,16 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
       </Sequence>
 
       <Sequence from={COVER + IMAGES} durationInFrames={FACTS_FRAMES}>
-        <FactCards {...props} />
+        <OfferBeat photo={all[0]} focus={props.photoFocus?.[all[0]]} price={props.price} action={props.mlsClean ? null : "Book a private tour"} qrCodeDataUrl={props.mlsClean ? null : props.qrCodeDataUrl} qrCaption={props.qrCaption} primaryColor={props.brand.primaryColor} accentColor={props.brand.accentColor} frames={FACTS_FRAMES} />
       </Sequence>
 
       <Sequence from={COVER + BODY} durationInFrames={CTA}>
         <CTAFrame {...props} />
       </Sequence>
 
-      <DemoLabel photoSource={props.photoSource} brokerageName={props.brand.brokerageName} />
+      <Sequence from={0} durationInFrames={COVER + BODY} layout="none">
+        <DemoLabel photoSource={props.photoSource} brokerageName={props.brand.brokerageName} />
+      </Sequence>
       <SafeProbe on={(props as { measureSafeArea?: boolean }).measureSafeArea} />
       {/* A demo render carries the brokerage name in its one header line instead. */}
       {props.photoSource !== "ai_generated_demo" && (
@@ -207,19 +211,21 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
         brokerageName={props.mlsClean ? "" : (props.brand.brokerageName ?? "")}
         showEhoMark={props.brand.showEhoMark}
         accentColor={props.brand.accentColor}
-        hiddenFromFrame={props.mlsClean ? 0 : COVER + BODY}
+        hiddenFromFrame={props.mlsClean ? 0 : COVER + IMAGES}
       />
       )}
       {/* A placed (ad-framed) cut carries the line in the chrome and on the end card instead of the corner badge. */}
-      {props.brand.showEhoMark && !(props as { placement?: string }).placement && <EqualHousingMark variant="badge" />}
+      {props.brand.showEhoMark && !(props as { placement?: string }).placement && (
+        <Sequence from={0} durationInFrames={COVER + BODY} layout="none"><EqualHousingMark variant="badge" /></Sequence>
+      )}
 
       {/* NO CAPTION OVER BRANDING (wave 57) — clip before the CTA/QR tile; spoken lines only over the photo tour. */}
       <CaptionLayer
         // Every spoken line after the cover is captioned at its own word timings, up to the end card.
-        cues={props.captionsCues ? clipCaptionCuesBeforeFrame(clipCaptionCuesFromFrame(props.captionsCues, COVER), COVER + BODY) : props.captionsCues}
+        cues={props.captionsCues ? clipCaptionCuesBeforeFrame(clipCaptionCuesFromFrame(props.captionsCues, COVER), COVER + IMAGES) : props.captionsCues}
         script={props.captionScript}
         accentColor={props.brand.accentColor}
-        hiddenFromFrame={COVER + BODY}
+        hiddenFromFrame={COVER + IMAGES}
         cut
         scale={0.72}
         fontFamily={fonts.body}
@@ -306,45 +312,8 @@ const PropertyImages: React.FC<{ images: string[]; spans: Array<{ from: number; 
   )
 }
 
-const FactCards: React.FC<JustListedReelProps> = ({ price, bedrooms, bathrooms, sqft, brand }) => {
-  const frame = useCurrentFrame()
-  const { width, height } = useVideoConfig()
-  const { type } = cinemaFrame(width, height)
-  const rise = (at: number) => interpolate(frame, [at, at + 12], [28, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
-  const show = (at: number) => interpolate(frame, [at, at + 12], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
-  const cards = [
-    { label: "Beds",  value: bedrooms },
-    { label: "Baths", value: bathrooms },
-    { label: "Sq ft", value: sqft },
-  ].filter((c) => c.value)
-  return (
-    <AbsoluteFill style={{ backgroundColor: brand.primaryColor, color: "#fff", justifyContent: "center", alignItems: "center" }}>
-      <div style={{ position: "relative", textAlign: "center", marginBottom: height > width ? Math.round(height * 0.16) : 0 }}>
-        {price && <div style={{ fontFamily: "var(--display)", fontSize: type.display * 1.5, fontWeight: 800, translate: `0 ${rise(0)}px` }}>{price}</div>}
-        <div style={{ width: type.display * 1.2, height: 8, backgroundColor: brand.accentColor, margin: `${type.body}px auto` }} />
-        <div style={{ display: "flex", justifyContent: "center", gap: type.body * 1.8 }}>
-          {cards.map((c, i) => (
-            <div key={c.label} style={{ opacity: show(6 + i * 4), translate: `0 ${rise(6 + i * 4)}px` }}>
-              <div style={{ fontSize: type.display, fontWeight: 800 }}>{c.value}</div>
-              <div style={{ fontSize: type.caption, letterSpacing: 4, textTransform: "uppercase", opacity: 0.8 }}>{c.label}</div>
-            </div>
-          ))}
-        </div>
-        {brand.brokerageName && <div style={{ fontSize: type.caption, marginTop: type.body * 1.2, opacity: 0.75 }}>Listing details: {brand.brokerageName}</div>}
-      </div>
-    </AbsoluteFill>
-  )
-}
-
 const CTAFrame: React.FC<JustListedReelProps> = (props) => {
   const { brand, address, cityState, mlsClean, qrCodeDataUrl, qrCaption } = props
-  const framed = !!(props as { placement?: string }).placement && !!brand.showEhoMark
-  const frame = useCurrentFrame()
-  const { width, height } = useVideoConfig()
-  const { type } = cinemaFrame(width, height)
-  const wide = width > height
-  // The persistent EqualHousingMark badge already carries the mark — the line adds the attribution.
-  const attribution = slideDisclosureText({ brokerageName: brand.brokerageName, showEhoMark: framed, licenseLine: brand.licenseLine })
   // The end card is complete on its first frame and stays to the last.
   const opacity = 1
   // THE MLS CUT'S END CARD is neutral: the address (descriptive of the
@@ -360,35 +329,21 @@ const CTAFrame: React.FC<JustListedReelProps> = (props) => {
       </AbsoluteFill>
     )
   }
-  const face = Math.round(Math.min(width, height) * (wide ? 0.22 : 0.2))
+  // The one brand end card (remotion/components/EndCard.tsx): lockup, agent and action, compliance band.
   return (
-    <AbsoluteFill style={{ backgroundColor: "#0B101C", color: "#fff", justifyContent: "center", alignItems: "center", opacity, paddingTop: safeInsets(width, height).top + Math.round(Math.min(width, height) * 0.15), paddingBottom: safeInsets(width, height).bottom + type.body * 2 }}>
-      {/* Upright frames: the headshot and the code share the first row, the words the second. */}
-      <div style={{ display: "flex", flexDirection: "row", flexWrap: wide ? "nowrap" : "wrap", justifyContent: "center", alignItems: "center", gap: type.body, textAlign: wide ? "left" : "center" }}>
-        {brand.agentPhotoUrl && (
-          <SafeImg src={brand.agentPhotoUrl} style={{ width: face, height: face, borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%", border: `6px solid ${brand.accentColor}` }} />
-        )}
-        <div style={wide ? undefined : { order: 3, flexBasis: "100%" }}>
-          <LogoPlate src={brand.logoUrl} center={!wide} />
-          <h1 style={{ fontFamily: "var(--display)", fontSize: type.title, margin: 0, fontWeight: 800 }}>DM me to tour.</h1>
-          {brand.agentName && <p style={{ color: brand.accentColor, fontSize: type.body * 1.2, margin: "16px 0 0", fontWeight: 700 }}>{brand.agentName}</p>}
-          {brand.agentPhone && brand.brokerageName && <p style={{ fontSize: type.body, margin: "6px 0 0", fontWeight: 700 }}>{brand.brokerageName}</p>}
-          {brand.agentPhone && <p style={{ fontSize: type.body, margin: "6px 0 0" }}>{brand.agentPhone}</p>}
-        </div>
-        <QrOutroBadge
-          qrCodeDataUrl={qrCodeDataUrl}
-          caption={qrCaption ?? "Scan to tour"}
-          primaryColor={brand.primaryColor}
-          accentColor={brand.accentColor}
-          mlsClean={mlsClean}
-          inline
-        />
-      </div>
-      {/* Wave 91 — the brokerage's name on the listing ad's end card (lane 91E — the producers staged brand.brokerageName and nothing read it; lib/video/cinema-finish.ts slideDisclosureText), on the safe bottom inset at the caption step. */}
-      {attribution && (
-        <div style={{ position: "absolute", ...cinemaDisclosureStyle(width, height), color: "#fff" }}>{attribution}</div>
-      )}
-    </AbsoluteFill>
+    <EndCard
+      brand={brand}
+      headline="Book a private tour"
+      subline={brand.agentName}
+      detail={brand.agentPhone}
+      footer={brand.brokerageName}
+      qrCodeDataUrl={qrCodeDataUrl}
+      qrCaption={qrCaption ?? "Scan to tour"}
+      mlsNumber={props.mlsNumber}
+      photoSource={props.photoSource}
+      fontFamily="inherit"
+      fadeInFrames={0}
+    />
   )
 }
 
