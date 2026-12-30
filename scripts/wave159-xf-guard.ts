@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo is a fetchable image (sandbox host)
 /**
  * WAVE 159 ROUND QZ — LANE XF: the five public plans the counsel label holds (scores-p10/score-F07.md, score-F08.md) —
  * public-agent, public-listing (and its /listing/<key> redirect), public-lead-form, open-house-signin. The owner's label

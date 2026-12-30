@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo is a fetchable image (sandbox host)
 /**
  * WAVE 159 ROUND QZ, pass 11 — LANE YD: register row OI-P10-1. Owner, verbatim (2026-12-26): "Listing status after a
  * compliance-gate deal should go active-under contract."
