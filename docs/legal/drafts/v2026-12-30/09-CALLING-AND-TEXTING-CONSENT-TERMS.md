@@ -23,18 +23,6 @@ Part A: what a subscriber must do before the Service calls or texts anyone for i
 
 | Variable | Meaning | Status |
 |---|---|---|
-| `[[EFFECTIVE_DATE]]` | Date the approved version takes effect | Set at approval |
-| `[[QUIET_HOURS_WINDOW]]` | Calling and texting hours, including stricter state windows | Owner decision D17 — counsel supplies |
-| `[[STATE_SMS_RULES]]` | State telemarketing and text-message laws in the footprint | Owner decision D17 — counsel supplies |
-| `[[REVOCATION_HONOR_DAYS]]` | Days within which an opt-out is honored | Counsel — federal rule sets a maximum |
-| `[[CONSENT_RECORD_RETENTION_YEARS]]` | Years consent evidence is kept | Owner decision — open |
-| `[[BROKERAGE_LEGAL_NAME]]` | The sending brokerage in the consumer box | Filled per subscriber |
-| `[[CONSENT_PURPOSES]]` | What the calls and texts are about | Filled per form |
-
-## Variables
-
-| Variable | Meaning | Status |
-|---|---|---|
 | `[[EFFECTIVE_DATE]]` | Date the approved version takes effect | Set at approval (index §4 step 5) |
 | `[[BROKERAGE_LEGAL_NAME]]` | The sending brokerage in the consumer box | Filled per subscriber |
 | `[[CONSENT_PURPOSES]]` | What the calls and texts are about | Filled per form |
