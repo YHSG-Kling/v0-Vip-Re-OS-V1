@@ -1,0 +1,150 @@
+/**
+ * scripts/wave160-f7-guard.ts — wave 160 lane F7. SIMULATED: the REAL functions run against an in-memory PostgREST and a
+ * fake SendGrid (both at fetch); no network, no database, no send. Red at 7bdd21065, green at head.
+ */
+export {}
+process.env.NEXT_PUBLIC_SUPABASE_URL = "http://db.fake"
+process.env.SUPABASE_SERVICE_ROLE_KEY = "fake-service-key"
+process.env.SENDGRID_API_KEY = "fake-sendgrid-key"
+process.env.SENDGRID_FROM_EMAIL = "mail@platformsender.net"
+process.env.NEXT_PUBLIC_APP_URL = "https://app.fake"
+delete process.env.OUTBOUND_EMAIL_FROM
+
+let pass = 0, fail = 0
+function ok(label: string, cond: boolean, detail?: unknown) {
+  if (cond) { pass++; console.log(`  ✓ ${label}`) }
+  else { fail++; console.log(`  ✗ ${label}${detail !== undefined ? ` — ${JSON.stringify(detail)}` : ""}`) }
+}
+
+// ── the fake world ───────────────────────────────────────────────────────────
+type Row = Record<string, any>
+const db: Record<string, Row[]> = {}
+let authDomains: string[] = []
+const sent: any[] = []
+const calls: Array<{ method: string; table: string }> = []
+
+function matches(row: Row, key: string, expr: string): boolean {
+  const i = expr.indexOf("."), op = expr.slice(0, i), raw = expr.slice(i + 1)
+  const v = row[key]
+  const like = (pat: string) => new RegExp("^" + pat.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/[%*]/g, ".*") + "$", "i").test(String(v ?? ""))
+  if (op === "eq") return String(v) === raw
+  if (op === "neq") return String(v) !== raw
+  if (op === "is") return raw === "null" ? v == null : String(v) === raw
+  if (op === "ilike" || op === "like") return like(raw)
+  if (op === "in") return raw.slice(1, -1).split(",").map((x) => x.replace(/^"|"$/g, "")).includes(String(v))
+  if (op === "not") return !matches(row, key, raw)
+  return true
+}
+function filtered(table: string, params: URLSearchParams): Row[] {
+  let rows = db[table] ?? []
+  for (const [k, v] of params) {
+    if (["select", "order", "limit", "offset", "on_conflict", "columns"].includes(k)) continue
+    if (k === "or") {
+      const parts = v.slice(1, -1).split(",")
+      rows = rows.filter((r) => parts.some((p) => { const j = p.indexOf("."); return matches(r, p.slice(0, j), p.slice(j + 1)) }))
+    } else rows = rows.filter((r) => matches(r, k, v))
+  }
+  const limit = params.get("limit")
+  return limit ? rows.slice(0, Number(limit)) : rows
+}
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } })
+
+globalThis.fetch = (async (input: any, init?: any) => {
+  const url = new URL(typeof input === "string" ? input : input.url ?? String(input))
+  const method = (init?.method ?? input?.method ?? "GET").toUpperCase()
+  if (url.host === "api.sendgrid.com") {
+    if (url.pathname === "/v3/whitelabel/domains") return json(authDomains.map((domain) => ({ domain, valid: true })))
+    if (url.pathname === "/v3/mail/send") { sent.push(JSON.parse(String(init.body))); return new Response(null, { status: 202, headers: { "x-message-id": "sg-1" } }) }
+    return json({}, 404)
+  }
+  if (url.host !== "db.fake") return json({ error: "offline" }, 503)
+  if (url.pathname.startsWith("/rest/v1/rpc/")) return json(null)
+  const table = url.pathname.replace("/rest/v1/", "")
+  calls.push({ method, table })
+  const headers = new Headers(init?.headers)
+  const single = (headers.get("accept") ?? "").includes("vnd.pgrst.object")
+  if (method === "GET" || method === "HEAD") {
+    const rows = filtered(table, url.searchParams)
+    if (single) return rows.length === 1 ? json(rows[0]) : json({ code: "PGRST116", message: "rows", details: "0 rows" }, 406)
+    return json(rows, 200, { "content-range": `0-${Math.max(rows.length - 1, 0)}/${rows.length}` })
+  }
+  const body = init?.body ? JSON.parse(String(init.body)) : {}
+  if (method === "POST") {
+    const rows = (Array.isArray(body) ? body : [body]).map((r, n) => ({ id: `${table}-${(db[table]?.length ?? 0) + n + 1}`, ...r }))
+    ;(db[table] ??= []).push(...rows)
+    return single ? json(rows[0], 201) : json(rows, 201)
+  }
+  const hit = filtered(table, url.searchParams)
+  if (method === "PATCH") for (const r of hit) Object.assign(r, body)
+  if (method === "DELETE") db[table] = (db[table] ?? []).filter((r) => !hit.includes(r))
+  return single ? json(hit[0] ?? null) : json(hit)
+}) as typeof fetch
+
+// The domain list is cached briefly; the guard moves the clock to lapse it.
+const realNow = Date.now.bind(Date)
+let skew = 0
+Date.now = () => realNow() + skew
+
+const A = "11111111-1111-4111-8111-111111111111"
+const B = "22222222-2222-4222-8222-222222222222"
+
+async function item1() {
+  console.log("\n═══ 1. Sender fallback: the most specific VERIFIED sender ═══")
+  const { sendEmail } = await import("../lib/providers/messaging")
+  Object.assign(db, {
+    brokerages: [
+      { id: A, name: "Harbour Realty", dba: null, email: "office@harbourrealty.com", website: "https://www.janedoehomes.com" },
+      { id: B, name: "Other Co", dba: null, email: "office@othercoestates.com", website: null },
+    ],
+    users: [
+      { id: "u-jane", brokerage_id: A, platform_role: null, team_id: null, first_name: "Jane", last_name: "Doe", email: "jane@janedoehomes.com" },
+      { id: "u-other", brokerage_id: B, platform_role: null, team_id: null, first_name: "Sam", last_name: "Else", email: "sam@othercoestates.com" },
+    ],
+    teams: [], tenant_custom_domains: [], global_settings: [],
+    platform_credentials: [{ owner_type: "brokerage", owner_id: A, brokerage_id: A, platform: "sendgrid", is_active: true, config: { from_email: "hello@harbourrealty.com" } }],
+  })
+  const send = async (extra: Record<string, unknown> = {}) => {
+    skew += 120_000
+    sent.length = 0
+    const r = await sendEmail({ to: "client@buyer-mail.net", subject: "s", html: "<p>h</p>", brokerageId: A, senderUserId: "u-jane", from: "jane@janedoehomes.com", ...extra } as any)
+    return { r, from: sent[0]?.from, reply: sent[0]?.reply_to?.email }
+  }
+
+  authDomains = ["janedoehomes.com", "harbourrealty.com"]
+  let s = await send()
+  ok("agent verified → the agent's own address", s.from?.email === "jane@janedoehomes.com", s)
+  ok("...named for the agent, reply to the agent", s.from?.name === "Jane Doe" && s.reply === "jane@janedoehomes.com", s)
+
+  authDomains = ["harbourrealty.com"]
+  s = await send()
+  ok("only brokerage verified → the brokerage's address, never the agent's unverified domain", s.from?.email === "hello@harbourrealty.com", s)
+  ok("...From says who it is for, reply to the agent", s.from?.name === "Jane Doe via Harbour Realty" && s.reply === "jane@janedoehomes.com", s)
+
+  authDomains = []
+  s = await send()
+  ok("nothing verified → the platform's address", s.from?.email === "mail@platformsender.net", s)
+  ok("...still says who, reply to the agent", s.from?.name === "Jane Doe, Harbour Realty" && s.reply === "jane@janedoehomes.com", s)
+
+  authDomains = ["janedoehomes.com"]
+  const first = await send()
+  authDomains = []
+  const second = await send()
+  ok("verification revoked mid-campaign → the next send leaves from the platform (control: the first left from the agent)",
+    first.from?.email === "jane@janedoehomes.com" && second.from?.email === "mail@platformsender.net", { first: first.from, second: second.from })
+
+  authDomains = ["othercoestates.com"]
+  s = await send({ from: "ceo@othercoestates.com" })
+  ok("another brokerage's authenticated domain is not borrowed", s.from?.email === "mail@platformsender.net", s)
+  s = await send({ senderUserId: "u-other" })
+  ok("a sender id from another brokerage is refused and nothing is sent", s.r.success === false && /sender_refused/.test(s.r.error ?? "") && !s.from, s)
+}
+
+async function main() {
+  for (const step of [item1]) {
+    try { await step() } catch (e) { fail++; console.log(`  ✗ ${step.name} threw — ${e instanceof Error ? e.message : e}`) }
+  }
+  console.log(`\nWAVE160 F7 — ${pass} passed, ${fail} failed`)
+  process.exit(fail > 0 ? 1 : 0)
+}
+void main()

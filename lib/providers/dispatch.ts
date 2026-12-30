@@ -1144,6 +1144,9 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
   {
     const raw = await messagingSendEmail({
       from:        params.from,
+      // F7: the tenant and the person this mail speaks for (the signature's own), for the verified-sender cascade. The
+      // platform's own mail carries no tenant identity.
+      ...(publisher === "platform" ? {} : { brokerageId: params.brokerageId, senderUserId: signatureUserId, senderTeamId: params.teamId }),
       to:          params.to,
       subject:     params.subject,
       html:        assembled.html,

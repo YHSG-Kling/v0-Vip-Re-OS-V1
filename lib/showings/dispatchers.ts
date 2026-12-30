@@ -287,6 +287,7 @@ export async function dispatchViaEmail(
   ctx: DispatchContext,
   agentUserId: string | null,
   sendgridApiKey: string | null,
+  brokerageId: string,
 ): Promise<DispatchResult> {
   const tpl = buildEmailTemplate(ctx)
   const to = ctx.stop.listing_agent_email ?? ""
@@ -328,7 +329,14 @@ export async function dispatchViaEmail(
   }
 
   // 2. SendGrid fallback.
-  if (sendgridApiKey && ctx.buyerAgent.email) {
+  // F7: the agent's address is From only when its domain verifies on the carrying account; else the next verified level,
+  // named for the agent, with replies still going to them. No verified sender → the mailto draft below.
+  const { resolveOutboundSender } = await import("@/lib/providers/outbound-sender")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const sender = sendgridApiKey && ctx.buyerAgent.email
+    ? await resolveOutboundSender(createServiceClient(), brokerageId, { userId: agentUserId, apiKey: sendgridApiKey }).catch(() => null)
+    : null
+  if (sendgridApiKey && sender) {
     const res = await callConnector({
       connector: "sendgrid",
       baseUrl: "https://api.sendgrid.com",
@@ -337,7 +345,7 @@ export async function dispatchViaEmail(
       auth: { style: "bearer", token: sendgridApiKey },
       body: {
         personalizations: [{ to: [{ email: to }] }],
-        from:             { email: ctx.buyerAgent.email, name: ctx.buyerAgent.fullName },
+        from:             sender.name ? { email: sender.email, name: sender.name } : { email: sender.email },
         reply_to:         { email: ctx.buyerAgent.email },
         subject:          tpl.subject,
         content:          [{ type: "text/plain", value: tpl.body }],

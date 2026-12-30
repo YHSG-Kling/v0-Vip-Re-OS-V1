@@ -183,7 +183,7 @@ export async function dispatchStopScheduling(
     // Pass agentUserId so the email dispatcher tries the agent's connected
     // Gmail/Outlook OAuth account first (sends from their real address +
     // replies threads in their inbox).
-    result = await dispatchViaEmail(dispatchCtx, ctx.userId ?? null, sendgridKey)
+    result = await dispatchViaEmail(dispatchCtx, ctx.userId ?? null, sendgridKey, ctx.brokerageId)
   }
 
   // Record the dispatch attempt — agent UI reads this to show history.

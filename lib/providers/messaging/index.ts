@@ -21,7 +21,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { resolveSMSProviderForActor } from "./resolve-sms-provider"
 import { callConnector } from "@/lib/agentic-os/connector-gateway"
 import { SMS_ADAPTERS } from "./sms-adapters"
-import { isUsableSender, NO_SENDER_ERROR } from "@/lib/providers/outbound-sender"
+import { isUsableSender, NO_SENDER_ERROR, resolveOutboundSender, bareAddress, ForeignSenderRefused, type OutboundSender } from "@/lib/providers/outbound-sender"
 import { createServiceClient } from "@/lib/supabase/service"
 
 // ─── PROVIDER LOG (merged onto the survivor, duplicates round 5) ───────────────
@@ -320,6 +320,11 @@ export interface SendEmailParams {
   html: string
   text?: string
   from?: string
+  /** Where a reply goes. Default: the person (else brokerage) the resolved sender speaks for. */
+  replyTo?: string
+  /** users.id the mail speaks for, and their team — the sender resolver's agent and team levels (brokerageId is the tenant). */
+  senderUserId?: string | null
+  senderTeamId?: string | null
   contactId?: string
   /** Tenant for the message_provider_logs audit row (brokerage_id NOT NULL there); no tenant → no row. */
   brokerageId?: string
@@ -481,7 +486,21 @@ export async function sendEmail(params: SendEmailParams): Promise<SendEmailResul
   const apiKey = process.env.SENDGRID_API_KEY
   const callerFrom = isUsableSender(params.from) ? (params.from as string) : null
   const envFrom = isUsableSender(process.env.SENDGRID_FROM_EMAIL) ? (process.env.SENDGRID_FROM_EMAIL as string) : null
-  const resolvedFrom = callerFrom ?? envFrom
+  // F7: the caller's address is a REQUEST, not a verification — the ONE resolver (outbound-sender.ts) picks the most
+  // specific VERIFIED sender. If it cannot run, only the platform's own address leaves.
+  let sender: OutboundSender | null = null
+  try {
+    sender = await resolveOutboundSender(params.brokerageId ? createServiceClient() : (null as never), params.brokerageId, {
+      userId: params.senderUserId, teamId: params.senderTeamId, preferredFrom: callerFrom, apiKey,
+    })
+  } catch (err) {
+    if (err instanceof ForeignSenderRefused) return { success: false, error: err.message }
+    console.error("[sendEmail] sender resolution failed, platform address only:", err instanceof Error ? err.message : err)
+    sender = envFrom ? { email: bareAddress(envFrom), name: null, source: "platform_env" } : null
+  }
+  const resolvedFrom = sender?.email ?? null
+  const fromName = sender?.name ?? null
+  const replyTo = isUsableSender(params.replyTo) ? bareAddress(params.replyTo as string) : sender?.replyTo ?? null
 
   if (!resolvedFrom) {
     return { success: false, error: NO_SENDER_ERROR }
@@ -503,7 +522,8 @@ export async function sendEmail(params: SendEmailParams): Promise<SendEmailResul
     auth: { style: "bearer", token: apiKey },
     body: {
       personalizations: [{ to: [{ email: params.to }] }],
-      from: { email: resolvedFrom },
+      from: fromName ? { email: resolvedFrom, name: fromName } : { email: resolvedFrom },
+      ...(replyTo ? { reply_to: { email: replyTo } } : {}),
       subject: params.subject,
       content: [
         { type: "text/plain", value: params.text || params.html.replace(/<[^>]*>/g, "") },
