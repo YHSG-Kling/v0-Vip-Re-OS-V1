@@ -1,0 +1,45 @@
+    .eq("brokerage_id", brokerageId)
+    .single()
+
+  if (fetchError || !campaign) {
+    return { success: false, error: "Campaign not found" }
+  }
+
+  // ── 2. THE ONE LAUNCH DOOR (wave 160 F5) ────────────────────────────────────
+  // MERGED-THEN-DELETED: this used to flip the row to 'launching' itself, with no creative check, no connection check, no budget
+  // cap and no assembled payload — so the publisher skipped the row for ever. SURVIVOR: lib/ads/ad-manager.ts
+  // launchCampaignAsApprover (runAdHandler "launch_ad_campaign"), which also emits ad_campaign_launched and, on a campaign that
+  // exists but was not switched on, retries the switch-on.
+  // WHOSE MONEY (round 3, owner 2026-12-29): lib/ads/ad-manager.ts adSpendAuthority — brokerage, team or agent level, read from
+  // the ad account. A seat that may not release it files the launch for whoever owns that money.
+  const M = await import("@/lib/ads/ad-manager")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const authority = await M.adSpendAuthority(svc, brokerageId, userId, campaign)
+  if (!authority.account && !authority.reason) await M.requestAdAccountConnection(svc, brokerageId, campaign)
+  if (!authority.mayRelease) {
+    if (!authority.mayRequest) return { success: false, error: authority.reason ?? "This launch is not yours to make" }
+    const filed = await M.requestAdLaunchApproval(brokerageId, campaignId, userId, svc, authority.waitsFor)
+    return filed.ok ? { success: true, waitingForApproval: authority.waitsFor } : { success: false, error: filed.error }
+  }
+  // A request already waiting is the one this releases — it is not left open in the queue.
+  await M.settleAdLaunchRequests(svc, brokerageId, campaignId)
+  const { data: open, error: openErr } = await svc.from("ad_manager_actions").select("id")
+    .eq("brokerage_id", brokerageId).eq("action_type", "launch_ad_campaign").contains("action_input", { campaign_id: campaignId }).eq("status", "proposed").limit(1)
+  if (openErr) return { success: false, error: `The approval queue could not be read: ${openErr.message}` }
+  const out = open?.length ? await M.executeAdManagerAction((open[0] as { id: string }).id, userId) : await M.launchCampaignAsApprover(brokerageId, campaignId, userId)
+  if (out.status !== "succeeded") {
+    const r = out.result as { reason?: string; error?: string }
+    return { success: false, error: r.reason ?? r.error ?? "The launch was refused" }
+  }
+  return { success: true }
+}
+1619:                                  {launchProblem?.tryAgain ? "Try again" : "Launch Campaign"}
+28:// NOT exported — a "use server" module may only export async functions, and this
+64:export async function updateAdCampaignAction(
+154:export async function proposeAdPlanAction(campaignId: string): Promise<AdPlanResult> {
+163:export async function editAdPlanAction(campaignId: string, version: number, edit: { add?: string; remove?: string; swap?: { id: string; text: string }; copy?: { kind: "headlines" | "descriptions"; line: string; next: string | null } }): Promise<AdPlanResult> {
+167:export async function approveAdPlanAction(campaignId: string, version: number): Promise<AdPlanResult> {
+174:export async function adPlanBriefAction(campaignId: string): Promise<AdPlanBrief> {
+264:export async function remindAdSpendApproverAction(campaignId: string): Promise<{ success: boolean; error?: string; told?: number }> {
+274:export async function chooseAdPayerAction(campaignId: string, own: boolean, as: "agent" | "team" = "agent"): Promise<{ success: boolean; error?: string }> {
