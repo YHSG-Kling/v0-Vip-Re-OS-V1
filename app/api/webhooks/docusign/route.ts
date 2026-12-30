@@ -11,7 +11,8 @@ import { providerTerminalState } from "@/lib/esign/packet-states"
 // about envelope-completed events (envelope.status = "completed" / "Completed"),
 // which fire when every signer has signed. The webhook header
 // `X-DocuSign-Signature-1` carries an HMAC-SHA256 of the raw body using the
-// secret configured in DocuSign Admin → Connect → Integrations.
+// secret configured in DocuSign Admin → Connect → Integrations. With more than one HMAC key on the account DocuSign sends
+// `-1`, `-2`, … and ONE of them must match (developers.docusign.com/platform/webhooks/connect/validate/).
 //
 // Storage envelope ID: in our system, dispatchTransactionPacket stamps the
 // envelope ID onto:
@@ -24,32 +25,29 @@ import { providerTerminalState } from "@/lib/esign/packet-states"
 // provider the agent has configured in Settings → Integrations.
 // ─────────────────────────────────────────────────────────────────────────────
 
-function verifyDocusignSignature(rawBody: string, signatureHeader: string | null): boolean {
+function verifyDocusignSignature(rawBody: string, signatureHeaders: string[]): boolean {
   const secret = process.env.DOCUSIGN_WEBHOOK_SECRET
   if (!secret) {
     console.warn("[docusign-webhook] DOCUSIGN_WEBHOOK_SECRET not set — rejecting request")
     return false
   }
-  if (!signatureHeader) return false
+  if (signatureHeaders.length === 0) return false
 
   // DocuSign computes HMAC-SHA256 over the raw body and base64-encodes the digest.
   // The header value is the raw base64 string (no prefix).
   const computed = createHmac("sha256", secret).update(rawBody, "utf-8").digest("base64")
-  try {
-    const a = Buffer.from(computed)
-    const b = Buffer.from(signatureHeader)
-    if (a.length !== b.length) return false
-    return timingSafeEqual(a, b)
-  } catch {
-    return false
-  }
+  const a = Buffer.from(computed)
+  return signatureHeaders.some((header) => {
+    const b = Buffer.from(header)
+    return a.length === b.length && timingSafeEqual(a, b)
+  })
 }
 
 export async function POST(request: NextRequest) {
   const rawBody = await request.text()
 
-  const signatureHeader = request.headers.get("x-docusign-signature-1")
-  if (!verifyDocusignSignature(rawBody, signatureHeader)) {
+  const signatureHeaders = [...request.headers.entries()].filter(([name]) => /^x-docusign-signature-\d+$/i.test(name)).map(([, value]) => value)
+  if (!verifyDocusignSignature(rawBody, signatureHeaders)) {
     return NextResponse.json({ error: "Invalid or missing webhook signature" }, { status: 401 })
   }
 

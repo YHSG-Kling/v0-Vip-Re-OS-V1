@@ -1,0 +1,378 @@
+/**
+ * scripts/wave160-pilot-a-guard.ts — WAVE 160, PILOT A: the signed deal's deadlines and backups.
+ *
+ * REBUILT 2026-12-30 after the container change. It holds the sections that could be restored: the deal deadline loops
+ * (with the AI-off case), backup offers, and the signed-deal screen. The earlier sections that drove FormWizard → DocuSign →
+ * signed packet were lost with the old machine and are NOT in this file.
+ *
+ * Run:  npx tsx --conditions=react-server scripts/wave160-pilot-a-guard.ts
+ * Evidence label: SIMULATED — the database is in memory; nothing is sent.
+ */
+import { registerHooks } from "node:module"
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { pathToFileURL } from "node:url"
+import { createHash, createHmac } from "node:crypto"
+import { join } from "node:path"
+import { stripComments } from "./strip-comments"
+import { memSupabase, type Row } from "./in-memory-supabase"
+
+const ROOT = process.cwd()
+let passed = 0, failed = 0
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) { passed++; console.log(`  ✓ ${name}`) }
+  else { failed++; console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${JSON.stringify(detail)?.slice(0, 600)}`}`) }
+}
+const code = (f: string) => (existsSync(join(ROOT, f)) ? stripComments(readFileSync(join(ROOT, f), "utf8")) : "")
+const G = globalThis as any
+const F = (G.__PA = { db: null as any, seat: null as string | null, ev: [] as string[] })
+
+const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
+const REPLACE: Record<string, string> = {
+  "lib/supabase/service.ts": "export function createServiceClient(){ return globalThis.__PA.db }",
+  "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__PA.db }",
+  "lib/kernel/action-ledger.ts": "export async function withActionLedger(_c, run){ return run() }; export async function ledgerToolCall(_c, run){ return run() }; export async function ledgerSessionAction(_c, run){ globalThis.__PA.ev.push('ledger:'+_c.action); return run() }; export const governanceRecord = () => ({})",
+  // The provider choice is where a packet leaves the building: counted, and refused here (no provider is reached).
+  "lib/integrations/resolve-esign-provider.ts": "export async function resolveESignChoice(){ globalThis.__PA.esignAsked = (globalThis.__PA.esignAsked||0)+1; return { ok: false, error: 'no provider in this guard' } }; export async function resolveESignProviderForActor(){ return globalThis.__PA.provider }",
+  // The one egress door (the DocuSign account is mocked) and the filing service (rows only: no classifier, no model).
+  "lib/agentic-os/connector-gateway.ts": "export async function callConnector(r){ return globalThis.__PA.connector(r) }",
+  "lib/documents/upload-document.ts": "export async function uploadDocument(d){ const t = globalThis.__PA.db.tables.documents ||= []; if (t.some(x => x.id === d.documentId)) return { success: false, error: 'duplicate key' }; t.push({ id: d.documentId, brokerage_id: d.brokerageId, storage_url: d.storageUrl, metadata: d.metadata, offer_id: d.offerId ?? null }); return { success: true, documentId: d.documentId } }",
+  "lib/kernel/manager-signals.ts": "export async function publishManagerSignal(){ globalThis.__PA.ev.push('publishManagerSignal'); return { ok: true } }",
+}
+const BY_SPEC: Record<string, string> = {
+  "server-only": "export {}",
+  "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
+  "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
+}
+process.env.NEXT_PUBLIC_SUPABASE_URL ||= "http://in-memory.invalid"
+process.env.SUPABASE_SERVICE_ROLE_KEY ||= "in-memory-not-a-key"
+const real = (p: string) => pathToFileURL(join(ROOT, p)).href
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    const rel = spec.startsWith("@/") ? spec.slice(2) : null
+    const hit = rel ? [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`].map((c) => join(ROOT, c)).find((p) => existsSync(p) && !statSync(p).isDirectory()) : null
+    const r = hit ? { url: pathToFileURL(hit).href, shortCircuit: true } : next(spec, ctx)
+    const rep = Object.keys(REPLACE).find((k) => String(r.url ?? "").split("?")[0] === real(k))
+    return rep ? { url: dataUrl(REPLACE[rep]), shortCircuit: true } : r
+  },
+})
+const load = async (f: string): Promise<any> => { try { return await import(real(f)) } catch (e) { check(`module loads: ${f}`, false, String((e as Error).message).slice(0, 300)); return {} } }
+const quiet = async <T>(f: () => Promise<T>): Promise<T> => { const k = { log: console.log, warn: console.warn, error: console.error }; console.log = console.warn = console.error = () => {}; try { return await f() } finally { Object.assign(console, k) } }
+async function sec(name: string, fn: () => Promise<void>) {
+  console.log(`\n${name}`)
+  try { await fn() } catch (e) { check(`${name} ran`, false, String((e as Error).stack ?? e).slice(0, 500)) }
+}
+
+const u = (n: number) => `0b000000-0000-4000-8000-${String(n).padStart(12, "0")}`
+const B = u(1), L = u(2), AG = u(3), AU = u(4), AG2 = u(15), OTHER = u(16), BUYER = u(20), SELLER = u(21), O = u(40)
+const ADDRESS = { street: "14 Cedar Run" }
+async function world() {
+  F.ev = []
+  F.db = memSupabase({
+    brokerages: [{ id: B }],
+    users: [{ id: AU, brokerage_id: B, team_id: null, user_type: "agent" }, { id: OTHER, brokerage_id: B, team_id: null, user_type: "agent" }],
+    agents: [{ id: AG, user_id: AU, brokerage_id: B }, { id: AG2, user_id: OTHER, brokerage_id: B }],
+    contacts: [{ id: BUYER, brokerage_id: B }, { id: SELLER, brokerage_id: B }],
+    listings: [{ id: L, brokerage_id: B, agent_id: AG2, seller_contact_id: SELLER, address: ADDRESS.street, status: "active", deleted_at: null, metadata: {} }],
+    offers: [{ id: O, brokerage_id: B, agent_id: AG, contact_id: BUYER, listing_id: null, parent_offer_id: null, property_address: ADDRESS.street, offer_price: 400000, status: "submitted", response_deadline: null, metadata: {}, transaction_id: null }],
+    transactions: [], activities: [], teams: [], notifications: [], platform_settings: [], events: [], lifecycle_events: [],
+  })
+}
+
+/** An in-memory private bucket beside the in-memory tables, and the session the server actions read. */
+function withStorage(files: Map<string, Uint8Array>) {
+  F.db.storage = { from: (b: string) => ({
+    download: async (p: string) => files.has(`${b}/${p}`) ? { data: new Blob([files.get(`${b}/${p}`)! as BlobPart]), error: null } : { data: null, error: { message: "not found" } },
+    upload: async (p: string, body: any) => { files.set(`${b}/${p}`, new Uint8Array(body)); return { data: { path: p }, error: null } },
+    createSignedUrl: async (p: string) => ({ data: { signedUrl: `https://signed.invalid/${b}/${p}` }, error: null }),
+  }) }
+  F.db.auth = { getUser: async () => ({ data: { user: F.seat ? { id: F.seat } : null } }) }
+}
+
+async function packetWorld() {
+  await world()
+  const files = new Map<string, Uint8Array>()
+  withStorage(files)
+  F.db.tables.users.forEach((x: Row) => Object.assign(x, { status: "active", deleted_at: null, platform_role: null, location_id: null }))
+  F.db.tables.agents.forEach((x: Row) => Object.assign(x, { is_active: true }))
+  Object.assign(F.db.tables.listings[0], { address: "14 Cedar Run", city: "Port Wren", state: "FL", zip: "34201", list_price: 415000, legal_description: "Lot 7, Block 2, Cedar Run Sample Subdivision" })
+  F.seat = AU
+  return files
+}
+
+type Source = Record<string, [value: string, source: string]>
+
+/** Run the FormWizard's own fill action on a sample form and read every field back out of the saved PDF. */
+async function fillAndReadBack(files: Map<string, Uint8Array>, name: string, blank: Uint8Array, input: Record<string, unknown>) {
+  const { prefillStorageFormAction } = await load("app/actions/buyer-offer/prefill-storage-form.ts")
+  const { readPdfTextFields } = await load("lib/forms/pdf-form-fill.ts")
+  const formPath = `brokerage/${B}/${name}.pdf`
+  files.set(`brokerage-forms/${formPath}`, blank)
+  const r = await quiet<any>(() => prefillStorageFormAction({ formPath, ...input }))
+  const bytes = r.filledPath ? files.get(`brokerage-forms/${r.filledPath}`)! : null
+  const fields: Array<{ name: string; value: string }> = bytes ? await readPdfTextFields(bytes) : []
+  if (bytes && process.env.PA_OUT) writeFileSync(join(process.env.PA_OUT, `${name}.pdf`), bytes)
+  return { r, bytes, fields, filledPath: r.filledPath as string | undefined }
+}
+const wrongFields = (fields: Array<{ name: string; value: string }>, source: Source) =>
+  [...new Set([...fields.map((f) => f.name), ...Object.keys(source)])].filter((n) => (fields.find((f) => f.name === n)?.value ?? "<absent>") !== (source[n]?.[0] ?? ""))
+
+async function section1() {
+  const S = await load("scripts/wave160-pilot-a-packet.ts")
+  const W = await load("lib/forms/form-wizard-sequence.ts")
+  const { dispatchEsignPacket } = await load("lib/esign/dispatch-packet.ts")
+  const files = await packetWorld()
+  const outside = "88 Saltmeadow Lane"
+  const listingIntake = { representation: "exclusive_right_to_sell", listing_start: "2027-03-01", listing_end: "2027-09-01", list_price_confirmed: true, special_terms: "Washer and dryer stay.", pre_1978: false, hoa: false }
+  const offerIntake = { property_source: "outside", offer_price: 512000, financing_type: "conventional", earnest_money: 10000, closing_date: "2027-04-15", inspection_period_days: 10, financing_contingency_days: 30, appraisal_contingency: false, sale_of_buyer_home: false, pre_1978: false, hoa: false }
+  check("the intake has no unanswered required question for either purpose", W.missingRequiredIntake("listing", listingIntake).length === 0 && W.missingRequiredIntake("offer", offerIntake).length === 0, [W.missingRequiredIntake("listing", listingIntake), W.missingRequiredIntake("offer", offerIntake)])
+  check("[control] an unanswered required question is named", W.missingRequiredIntake("offer", { ...offerIntake, offer_price: "" }).some((p: string) => /offer price/i.test(p)))
+  const terms = W.offerTermsToCreateOfferFields(offerIntake)
+
+  const listing = await fillAndReadBack(files, "listing-agreement", await S.sampleForm("Exclusive Listing Agreement (sample)", S.LISTING_FIELDS), {
+    listingId: L, parties: { mode: "listing", buyers: [], sellers: ["Rosalind Ferry"], agentName: "Jordan Reyes" },
+    fieldValues: { "List Price": "415000", "Listing Start Date": listingIntake.listing_start, "Listing Expiration Date": listingIntake.listing_end, "Representation": "Exclusive right to sell", "Special Terms": listingIntake.special_terms },
+  })
+  const offer = await fillAndReadBack(files, "buyer-offer-outside-listing", await S.sampleForm("Residential Purchase Offer (sample)", S.OFFER_FIELDS), {
+    propertyAddress: outside, propertyCity: "Bayhollow", propertyState: "FL", parties: { mode: "offer", buyers: ["Aisha Morgan"], sellers: ["Devon Kirk"], agentName: "Jordan Reyes" },
+    fieldValues: { "Property Zip": "34215", "Offer Price": String(terms.offer_price), "Earnest Money": String(terms.earnest_money), "Financing Type": terms.financing_type, "Closing Date": terms.closing_date, "Inspection Period Days": String(terms.inspection_period_days), "Financing Contingency Days": String(terms.financing_contingency_days) },
+  })
+  const counter = await fillAndReadBack(files, "counteroffer", await S.sampleForm("Counteroffer No. 1 (sample)", S.COUNTER_FIELDS), {
+    propertyAddress: outside, parties: { mode: "offer", buyers: ["Aisha Morgan"], sellers: ["Devon Kirk"], agentName: null },
+    fieldValues: { "Original Offer Price": String(terms.offer_price), "Counter Price": "527500", "Counter Closing Date": "2027-04-22", "Counter Response Deadline": "2027-03-05 17:00", "Counter Terms": "Seller to retain the porch swing." },
+  })
+  const listingSource: Source = { "Seller Name": ["Rosalind Ferry", "party"], "Property Address": ["14 Cedar Run", "listing"], "Property City": ["Port Wren", "listing"], "Property State": ["FL", "listing"], "Property Zip": ["34201", "listing"], "Legal Description": ["Lot 7, Block 2, Cedar Run Sample Subdivision", "listing"], "List Price": ["415000", "typed"], "Listing Start Date": ["2027-03-01", "intake"], "Listing Expiration Date": ["2027-09-01", "intake"], "Representation": ["Exclusive right to sell", "intake"], "Listing Agent Name": ["Jordan Reyes", "party"], "Special Terms": ["Washer and dryer stay.", "intake"] }
+  const offerSource: Source = { "Buyer Name": ["Aisha Morgan", "party"], "Seller Name": ["Devon Kirk", "party"], "Property Address": [outside, "entered"], "Property City": ["Bayhollow", "entered"], "Property State": ["FL", "entered"], "Property Zip": ["34215", "typed"], "Offer Price": ["512000", "intake"], "Earnest Money": ["10000", "intake"], "Financing Type": ["conventional", "intake"], "Closing Date": ["2027-04-15", "intake"], "Inspection Period Days": ["10", "intake"], "Financing Contingency Days": ["30", "intake"], "Buyer Agent Name": ["Jordan Reyes", "party"] }
+  const counterSource: Source = { "Buyer Name": ["Aisha Morgan", "party"], "Seller Name": ["Devon Kirk", "party"], "Property Address": [outside, "entered"], "Original Offer Price": ["512000", "offer"], "Counter Price": ["527500", "typed"], "Counter Closing Date": ["2027-04-22", "typed"], "Counter Response Deadline": ["2027-03-05 17:00", "typed"], "Counter Terms": ["Seller to retain the porch swing.", "typed"], "Listing Agent Name": ["", "not ours"] }
+  for (const [label, doc, source] of [["listing agreement", listing, listingSource], ["buyer offer on an outside listing", offer, offerSource], ["counteroffer", counter, counterSource]] as const) {
+    check(`${label}: a real PDF is saved and every field equals its source (${doc.fields.length} read back)`, doc.r.success === true && doc.fields.length > 0 && wrongFields(doc.fields, source).length === 0, { error: doc.r.error, wrong: wrongFields(doc.fields, source), got: doc.fields })
+    check(`${label}: nothing required is left empty`, Array.isArray(doc.r.requiredEmpty) && doc.r.requiredEmpty.length === 0, doc.r.requiredEmpty)
+  }
+  check("[control] the read-back catches one wrong value", wrongFields(offer.fields, { ...offerSource, "Offer Price": ["1", "planted"] }).join() === "Offer Price")
+
+  const gap = await fillAndReadBack(files, "offer-missing-closing", await S.sampleForm("Residential Purchase Offer (sample)", S.OFFER_FIELDS), {
+    propertyAddress: outside, propertyCity: "Bayhollow", propertyState: "FL", parties: { mode: "offer", buyers: ["Aisha Morgan"], sellers: ["Devon Kirk"], agentName: "Jordan Reyes" },
+    fieldValues: { "Property Zip": "34215", "Offer Price": "512000", "Earnest Money": "10000", "Financing Type": "conventional", "Inspection Period Days": "10", "Financing Contingency Days": "30" },
+  })
+  check("a required field left empty is flagged by name before signing", JSON.stringify(gap.r.requiredEmpty) === '["Closing Date"]', gap.r.requiredEmpty)
+  const send = (path: string) => quiet<any>(() => dispatchEsignPacket(F.db, { brokerageId: B, userId: AU, teamId: null, transactionType: "purchase", propertyAddress: outside, signers: [{ name: "Aisha Morgan", email: "aisha@example.com", role: "buyer" }], documents: [{ name: "Offer", storagePath: path }] }))
+  F.esignAsked = 0
+  const refused = await send(gap.filledPath!)
+  check("it is never sent: the send refuses naming the field, before a provider is chosen", refused.ok === false && /"Closing Date"/.test(refused.error ?? "") && F.esignAsked === 0, { refused, asked: F.esignAsked })
+  await send(offer.filledPath!)
+  check("[control] the complete offer goes on to the e-sign provider", F.esignAsked === 1, F.esignAsked)
+  return { files }
+}
+
+/** The DocuSign account, mocked at the one egress door: every request is kept, and the answers follow the v2.1 responses. */
+const ENVELOPE = "7d3c1c2e-1111-4222-8333-944444444444"
+function docusignMock(signed: { bytes: Uint8Array }) {
+  const sent: Array<{ method: string; path: string; body?: any; query?: any }> = []
+  F.connector = async (req: any) => {
+    const ok = (data: unknown) => ({ ok: true, status: 200, data, error: null })
+    if (req.connector === "asset-download") return ok(Buffer.from(signed.bytes))
+    const path = String(req.path).replace(/^restapi\/v2\.1\/accounts\/[^/]+/, "")
+    sent.push({ method: req.method ?? "GET", path, body: req.body, query: req.query })
+    if (req.method === "POST" && path === "/envelopes") return ok({ envelopeId: ENVELOPE })
+    if (path.endsWith("/views/sender")) return ok({ url: "https://demo.docusign.net/Signing/sender.invalid" })
+    if (req.method === "GET" && path === `/envelopes/${ENVELOPE}`) return ok({ status: "completed", completedDateTime: "2027-03-03T10:00:00Z" })
+    if (req.method === "GET" && path === `/envelopes/${ENVELOPE}/documents`) return ok({ envelopeDocuments: [{ documentId: "1", name: "Offer.pdf", type: "content" }] })
+    if (req.method === "GET") return ok(Buffer.from(signed.bytes))
+    return ok({})
+  }
+  return sent
+}
+
+/** Every key of a request body, checked against the property names of its eSignature v2.1 definition. */
+function unknownKeys(shape: Record<string, string[]>, def: string, body: any, at = def): string[] {
+  const CHILD: Record<string, string> = { "envelopeDefinition.documents": "document", "envelopeRecipients.signers": "signer", "signer.tabs": "tabs", "tabs.signHereTabs": "signHere", "tabs.initialHereTabs": "initialHere", "tabs.dateSignedTabs": "dateSigned", "envelopeViewRequest.settings": "envelopeViewSettings" }
+  const props = def === "envelopeRecipients" ? ["signers"] : shape[def]
+  return Object.entries(body ?? {}).flatMap(([k, v]) => {
+    if (!props?.includes(k)) return [`${at}.${k}`]
+    const child = CHILD[`${def}.${k}`]
+    return child ? (Array.isArray(v) ? v : [v]).flatMap((x) => unknownKeys(shape, child, x, `${at}.${k}`)) : []
+  })
+}
+
+async function section2() {
+  const shape = JSON.parse(readFileSync(join(ROOT, "scripts/fixtures/docusign-esign-v2.1-shape.json"), "utf8")).definitions
+  const files = await packetWorld()
+  const { DocusignProvider } = await load("lib/integrations/providers/docusign-provider.ts")
+  const { anchorsForProvider } = await load("lib/forms/esign-anchor-adapters.ts")
+  const { sampleForm, OFFER_FIELDS } = await load("scripts/wave160-pilot-a-packet.ts")
+  const signed = { bytes: await sampleForm("Signed copy (mock)", OFFER_FIELDS) }
+  const sent = docusignMock(signed)
+  const provider = new DocusignProvider({ apiKey: "mock-token", profileId: "mock-account", baseUri: "https://demo.docusign.net" })
+  const address = `88 Saltmeadow Lane, ${"Unit 1200 Building C ".repeat(5)}`
+  const made = await provider.createTransaction({ propertyAddress: address, transactionType: "purchase" })
+  await provider.attachForms({ externalTransactionId: ENVELOPE, forms: [{ formName: "Offer", formUrl: "https://signed.invalid/offer.pdf" }] })
+  const tags = anchorsForProvider("docusign", [{ key: "b1", role: "buyer", type: "signature", fieldName: "BuyerSignature" }, { key: "b2", role: "buyer", type: "initial", fieldName: "BuyerInitial" }, { key: "s1", role: "seller", type: "date", fieldName: "SellerDate" }])
+  const request = { externalTransactionId: ENVELOPE, documentId: O, signers: [{ name: "Aisha Morgan", email: "aisha@example.com", role: "buyer" }, { name: "Devon Kirk", email: "devon@example.com", role: "seller" }], tags, message: `Please sign the offer for ${address}` }
+  await provider.sendForSignature(request)
+  await provider.prepareEmbeddedSend(request, "https://app.invalid/return")
+  const DEF: Array<[RegExp, string]> = [[/^POST \/envelopes$/, "envelopeDefinition"], [/^PUT .*\/documents$/, "envelopeDefinition"], [/^POST .*\/recipients$/, "envelopeRecipients"], [/^POST .*\/views\/sender$/, "envelopeViewRequest"], [/^PUT \/envelopes\/[^/]+$/, "envelope"]]
+  const bodies = sent.filter((s) => s.body).map((s) => ({ ...s, def: DEF.find(([re]) => re.test(`${s.method} ${s.path}`))?.[1] ?? "" }))
+  const unknown = bodies.flatMap((s) => (s.def ? unknownKeys(shape, s.def, s.body) : [`no definition for ${s.method} ${s.path}`]))
+  check("the envelope is created as a draft, documents attached, signers and tabs added, then sent (REST v2.1 paths)", made.success && ["POST /envelopes", `PUT /envelopes/${ENVELOPE}/documents`, `POST /envelopes/${ENVELOPE}/recipients`, `PUT /envelopes/${ENVELOPE}`, `POST /envelopes/${ENVELOPE}/views/sender`].every((p) => sent.some((s) => `${s.method} ${s.path}` === p)), sent.map((s) => `${s.method} ${s.path}`))
+  check("every key of every request body is a property of its eSignature definition", bodies.length >= 5 && unknown.length === 0, unknown)
+  check("[control] a key DocuSign does not define is caught", unknownKeys(shape, "signer", { email: "a", recipientRole: "Buyer" }).join() === "signer.recipientRole")
+  check("no email subject is over the 100-character limit", bodies.filter((s) => s.body.emailSubject).length >= 2 && bodies.every((s) => !s.body.emailSubject || s.body.emailSubject.length <= 100), bodies.map((s) => s.body.emailSubject?.length))
+  const doc = bodies.find((s) => s.path.endsWith("/documents"))!.body.documents[0]
+  check("the document travels base64 with a name, extension and id, and decodes to the PDF", doc.documentId === "1" && doc.fileExtension === "pdf" && Buffer.from(doc.documentBase64, "base64").subarray(0, 5).toString() === "%PDF-")
+
+  // ── the Connect callback, through the real route ────────────────────────
+  process.env.DOCUSIGN_WEBHOOK_SECRET = "guard-only-hmac-secret"
+  Object.assign(F.db.tables.offers[0], { provider_envelope_id: ENVELOPE, buyer_signed_at: null, esign_status: "sent" })
+  F.db.tables.documents = []
+  F.provider = { providerName: "docusign", provider }
+  const route = await load("app/api/webhooks/docusign/route.ts")
+  const { NextRequest } = await import("next/server")
+  const body = JSON.stringify({ event: "envelope-completed", data: { envelopeId: ENVELOPE, envelopeSummary: { status: "completed" } } })
+  const mac = createHmac("sha256", process.env.DOCUSIGN_WEBHOOK_SECRET).update(body).digest("base64")
+  const call = (headers: Record<string, string>, raw = body) => Promise.resolve().then(() => route.POST(new NextRequest("https://app.invalid/api/webhooks/docusign", { method: "POST", headers, body: raw })))
+  const wrong = await call({ "x-docusign-signature-1": createHmac("sha256", "another-secret").update(body).digest("base64") })
+  const altered = await call({ "x-docusign-signature-1": mac }, body.replace("completed", "declined"))
+  const none = await call({})
+  check("a wrong HMAC, an altered body and a missing header are each refused (401) and nothing is kept", wrong.status === 401 && altered.status === 401 && none.status === 401 && F.db.tables.documents.length === 0, [wrong.status, altered.status, none.status])
+  const first = await call({ "x-docusign-signature-1": mac })
+  const kept = () => F.db.tables.documents.filter((d: Row) => d.metadata?.upload_source === "provider_retained")
+  const after = kept().length, bells = F.db.tables.notifications.length
+  check("a correct HMAC is accepted and the signed copy and certificate are retrieved and kept", first.status === 200 && after === 2, { status: first.status, body: await first.clone().text(), after })
+  const combined = kept().find((d: Row) => d.metadata.external_document_id === "combined")
+  const sha = createHash("sha256").update(signed.bytes).digest("hex")
+  check("the kept copy's SHA-256 is pinned to the bytes retrieved", combined?.metadata?.sha256 === sha, { pinned: combined?.metadata?.sha256, sha })
+  const again = await call({ "x-docusign-signature-2": mac, "x-docusign-signature-1": "bm90LWl0" })
+  check("a duplicate callback (the account's second HMAC key) changes nothing: same copies, no new bell", again.status === 200 && kept().length === after && F.db.tables.notifications.length === bells, { status: again.status, kept: kept().length, bells: [bells, F.db.tables.notifications.length] })
+  files.set(`documents/${combined?.metadata?.storage_path}`, new TextEncoder().encode("%PDF-1.7 altered after signing"))
+  const tampered = await call({ "x-docusign-signature-1": mac })
+  check("a tampered kept copy is refused (500) and raised to a person", tampered.status === 500 && /no longer matches the SHA-256/.test(await tampered.clone().text()) && (F.db.tables.self_heal_events ?? []).some((e: Row) => e.outcome === "escalated"), { status: tampered.status, body: await tampered.clone().text() })
+}
+
+async function main() {
+  await sec("1b  e-sign without a key: envelope shape, Connect HMAC, duplicate, pinned SHA (CONTRACT TEST, SIMULATED provider)", async () => { await section2() })
+
+  await sec("1  three real filled PDFs, read back; a blank required field is flagged and never sent (SIMULATED database, real PDF bytes)", async () => { await section1() })
+
+  await sec("2e  deal deadline loops: contingency, counter, backup (SIMULATED clock)", async () => {
+    await world()
+    const loops = await load("lib/kernel/calendar-deadline-watcher.ts")
+    const expiry = await load("lib/buyer-offer/expire-offers.ts")
+    const BROKER = u(800), LEAD = u(801), TEAM = u(802), BUY = u(803), T = u(810), RO = u(820), CO = u(821), BK = u(822)
+    const t0 = Date.parse("2027-03-01T12:00:00Z"), at = (h: number) => new Date(t0 + h * 3_600_000)
+    const db = () => F.db
+    db().tables.users.push({ id: BROKER, brokerage_id: B, team_id: null, user_type: "broker_owner" }, { id: LEAD, brokerage_id: B, team_id: TEAM, user_type: "team_lead" })
+    db().tables.users.find((x: Row) => x.id === AU).team_id = TEAM
+    db().tables.teams = [{ id: TEAM, brokerage_id: B, team_lead_id: LEAD }]
+    db().tables.notifications = []
+    const bells = (prefix: string) => db().tables.notifications.filter((n: Row) => String(n.type).startsWith(prefix))
+    const who = (prefix: string) => bells(prefix).map((n: Row) => n.user_id ?? n.contact_id).sort()
+    const tick = (h: number, client: any = db()) => quiet<any>(() => loops.runDealDeadlineLoops(client, at(h)))
+
+    // 1 · contingency: passed → agent; still open 24h later → team lead; once each
+    db().tables.transactions.push({ id: T, brokerage_id: B, agent_id: AG, listing_id: L, offer_id: null, status: "under_contract", stage: "UNDER_CONTRACT", property_address: ADDRESS.street, inspection_deadline: "2027-03-01T10:00:00Z", deleted_at: null })
+    await tick(-3)
+    check("[control] before the deadline nothing is sent", bells("contingency_").length === 0, bells("contingency_"))
+    await tick(0); await tick(0)
+    check("a passed contingency deadline tells the agent once (two ticks)", who("contingency_inspection_passed").join() === AU && bells("contingency_").length === 1, bells("contingency_"))
+    await tick(25); await tick(26)
+    check("still open 24h later: the team lead is told once, past the agent", who("contingency_inspection_escalated").join() === LEAD && bells("contingency_").length === 2, bells("contingency_"))
+    check("each step is ledgered", F.ev.filter((e: string) => e.startsWith("ledger:deal.deadline.contingency")).length === 2, F.ev)
+    db().tables.notifications = []; db().tables.transactions[0].inspection_contingency_removed_at = "2027-03-01T09:00:00Z"
+    await tick(48)
+    check("[adverse] a deadline already met: nothing", bells("contingency_").length === 0, bells("contingency_"))
+    db().tables.transactions[0].inspection_contingency_removed_at = null
+    const blind = { from: (t: string) => (t === "transactions" ? { select: () => ({ eq: () => ({ eq: () => Promise.resolve({ data: null, error: { message: "permission denied" } }) }) }) } : db().from(t)) }
+    const unread = await tick(1, blind)
+    check("[adverse] unreadable deadlines: 'could not check' to the brokers, never clear", unread.couldNotCheck.some((x: string) => /contingency/.test(x)) && who("deadlines_unchecked_contingency").includes(BROKER) && bells("contingency_").length === 0, { unread, n: db().tables.notifications })
+    db().tables.transactions[0].inspection_deadline = "next Friday"
+    const garbled = await tick(1)
+    check("[adverse] an unreadable deadline value is could-not-check, not 'not due'", garbled.couldNotCheck.some((x: string) => /unreadable/.test(x)), garbled)
+    const scan = await load("lib/workflow/intelligence/proactive-checks.ts")
+    const keep = F.db; F.db = { from: () => ({ select: () => ({ in: () => ({ eq: () => Promise.resolve({ data: null, error: { message: "permission denied" } }) }) }) }) }
+    const refused = await quiet<any>(() => scan.scanContingenciesNearingDeadline({ brokerageId: B }).then(() => "answered", () => "refused"))
+    F.db = keep
+    check("the daily contingency scan refuses on a read error", refused === "refused", refused)
+
+    // 2 · counter: reminders to the side that must answer, then both sides on expiry
+    db().tables.transactions.length = 0; db().tables.notifications = []
+    Object.assign(db().tables.listings[0], { agent_id: u(15), seller_contact_id: SELLER, status: "active", metadata: {} })
+    const base = db().tables.offers[0]
+    Object.assign(base, { id: RO, listing_id: L, status: "countered" })
+    db().tables.offers.push({ ...base, id: CO, parent_offer_id: RO, offer_type: "counter", status: "submitted", seller_signed_at: "2027-02-28T00:00:00Z", buyer_signed_at: null, response_deadline: at(20).toISOString(), metadata: {} })
+    await tick(0); await tick(0)
+    check("24h ahead: the BUYER side (the seller countered) is reminded once", who("offer_deadline_24h").join() === [AU, BUYER].sort().join(), bells("offer_deadline_"))
+    await tick(18.5); await tick(19)
+    check("2h ahead: one more, once", who("offer_deadline_2h").join() === [AU, BUYER].sort().join() && bells("offer_deadline_").length === 4, bells("offer_deadline_"))
+    db().tables.activities.push({ id: u(830), brokerage_id: B, entity_type: "offer", entity_id: CO, activity_type: "buyer.offer.submitted", status: "completed", created_at: "2027-02-28T00:00:00Z" })
+    const sweep = await quiet<any>(() => expiry.sweepDueOfferExpirations({ from: (t: string) => db().from(t) } as never, { now: at(21) }))
+    await quiet(() => loops.tellBothSidesExpired(db(), B, CO))
+    check("expiry tells both agents and both people they represent, once", sweep.expired === 1 && who("offer_expired").join() === [AU, OTHER, BUYER, SELLER].sort().join(), { sweep, w: who("offer_expired") })
+
+    // 3 · backup: the first contract ends
+    db().tables.notifications = []
+    db().tables.transactions.push({ id: T, brokerage_id: B, agent_id: AG, listing_id: L, offer_id: CO, status: "lost", stage: "LOST", deleted_at: null })
+    db().tables.offers.push({ ...base, id: BK, parent_offer_id: null, offer_type: "backup", status: "accepted", transaction_id: null, response_deadline: null, metadata: { backup: { position: 2 } } })
+    const propose = (h: number) => quiet<any>(() => loops.proposeBackupPromotion(db(), B, L, at(h)))
+    check("[adverse] no seller opt-in: no proposal", (await propose(0)) === "none" && bells("backup_").length === 0)
+    db().tables.listings[0].metadata = { backup_offers: { accepting: true } }
+    db().tables.transactions[0].status = "under_contract"; db().tables.transactions[0].stage = "UNDER_CONTRACT"
+    check("[control] while the first contract stands: no proposal", (await propose(0)) === "none")
+    db().tables.transactions[0].status = "lost"; db().tables.transactions[0].stage = "LOST"
+    const ran = await tick(0); const again = await propose(1)
+    check("the tick proposes to the LISTING agent once, with a manager signal; nothing is promoted", ran.backup === 1 && again === "waiting" && who("backup_promotion_proposed").join() === OTHER && F.ev.filter((e: string) => e === "publishManagerSignal").length === 1 && db().tables.transactions.length === 1, { ran, again, w: who("backup_promotion_proposed"), ev: F.ev })
+    const up = await propose(73), still = await propose(74), gone = await propose(146), after = await propose(300)
+    check("unanswered: escalates once at 72h, expires once at 144h, then stays closed", up === "escalated" && still === "waiting" && gone === "expired" && after === "none" && who("backup_promotion_escalated").join() === BROKER, { up, still, gone, after, w: who("backup_promotion_escalated") })
+    check("the stage change also proposes (event reactor wire)", /TRANSACTION_STAGE_CHANGED && params\.entityType === "transaction"[\s\S]{0,600}proposeBackupPromotion\(/.test(code("lib/kernel/event-reactor.ts")))
+    check("the hourly cron runs the loops", /runDealDeadlineLoops\(/.test(code("app/api/cron/deadline-watcher/route.ts")))
+
+    // 4 · AI OFF (the platform switch): the loop still observes and notifies, and executes nothing
+    const controls = await load("lib/platform/platform-controls.ts")
+    db().tables.platform_settings = [{ id: u(840), ai_enabled: false, emergency_mode: false }]
+    db().tables.notifications = []; db().tables.offers.find((o: Row) => o.id === BK).metadata = { backup: { position: 2 } }
+    Object.assign(db().tables.transactions[0], { status: "lost", stage: "LOST" })
+    db().tables.transactions.push({ ...db().tables.transactions[0], id: u(841), listing_id: null, status: "under_contract", stage: "UNDER_CONTRACT", inspection_deadline: "2027-03-01T10:00:00Z", inspection_contingency_removed_at: null })
+    const state = () => JSON.stringify([db().tables.transactions, db().tables.listings, db().tables.offers.map((o: Row) => [o.id, o.status, o.transaction_id, o.offer_price])])
+    const before = state()
+    const dark = await tick(1)
+    check("[control] the switch really is off", controls.resolvePlatformHalt((await controls.getPlatformControls(db() as never)) as never).halted === true)
+    check("AI off: a passed contingency and a ready backup are still observed and told", dark.contingency > 0 && dark.backup === 1 && who("contingency_inspection_passed").join() === AU && who("backup_promotion_proposed").join() === OTHER, { dark, n: db().tables.notifications })
+    check("AI off: nothing executed (no deal, listing or offer changed)", state() === before, { before, after: state() })
+    check("the loop asks no model (no AI import)", !/from ["']@\/lib\/ai\/|import\(["']@\/lib\/ai\/|generateText/.test(code("lib/kernel/calendar-deadline-watcher.ts")))
+  })
+  await sec("2d  backups: the seller's yes, one standing contract per listing, the deadline", async () => {
+    await world()
+    const C = await load("lib/transactions/contingency-deadlines.ts")
+    const G1 = await load("lib/transactions/transaction-creation-gate.ts")
+    const bridge = await load("lib/transactions/offer-bridge.ts")
+    const states = await load("lib/esign/packet-states.ts")
+    const yes = { status: "pending", metadata: { backup_offers: { accepting: true } } }
+    check("backups invited only on the seller's recorded yes while Active Under Contract", C.invitesBackupOffers(yes, "Active Under Contract") === true && !C.invitesBackupOffers({ status: "pending", metadata: {} }, "Active Under Contract") && !C.invitesBackupOffers(yes, "Pending") && !C.invitesBackupOffers(yes, "Under Contract"))
+    F.db.tables.transactions.push({ id: u(810), brokerage_id: B, listing_id: L, offer_id: u(900), status: "under_contract", deleted_at: null })
+    F.db.tables.offers.push({ id: u(900), brokerage_id: B, listing_id: L, metadata: {} }, { id: u(901), brokerage_id: B, listing_id: L, metadata: {} })
+    const standing = await G1.standingDealsOnListing(F.db, { brokerageId: B, listingId: L, offerId: u(901) })
+    check("a second offer sees the standing contract", standing.ok && standing.dealIds.length === 1, standing)
+    check("[control] the deal's own offer does not stand in its own way", (await G1.standingDealsOnListing(F.db, { brokerageId: B, listingId: L, offerId: u(900) })).dealIds.length === 0)
+    const held = await bridge.recordBackupPosition(F.db, { brokerageId: B, offerId: u(901), listingId: L })
+    check("the second offer is held at position 2, kept on a second call, and no deal is made", held.position === 2 && (await bridge.recordBackupPosition(F.db, { brokerageId: B, offerId: u(901), listingId: L })).position === 2 && F.db.tables.transactions.length === 1, held)
+    check("[adverse] another tenant cannot take a position", (await bridge.recordBackupPosition(F.db, { brokerageId: u(999), offerId: u(901), listingId: L })).ok === false)
+    check("a signed contract with a missing signature is held whatever the side's checklist lists", G1.findUnexecutedContractInstruments([{ id: "d1", classification: "signed_contract", extracted_fields: null, ai_extraction_status: null }], { sequence: ["a"], addendumDocumentIds: [] }).length === 1)
+    check("a passed response deadline is passed; none is open; garbage is passed", states.responseDeadlinePassed("2026-01-01T00:00:00Z") && !states.responseDeadlinePassed(null) && states.responseDeadlinePassed("next week"))
+    check("accept is refused past the deadline (wired)", /responseDeadlinePassed\(/.test(code("app/actions/buyer-offer/respond-to-counter.ts")))
+    check("promotion needs the seller's recorded yes and is a person's act", /sellerAgreed !== true/.test(code("app/actions/buyer-offer/submit-to-compliance.ts")))
+  })
+
+  await sec("5  a signed deal offers no contract action, only its next step", async () => {
+    const actions = code("app/components/offer/offer-agent-actions.tsx")
+    const gated = (label: string) => new RegExp(`\\{!signed && \\(<>(?:(?!</>)[\\s\\S])*?${label}`).test(actions)
+    check("submit, accept, counter and packet scan are absent once signed", ["Submit to compliance", "Record seller accepted", "Record counter", "Run packet scan"].every(gated))
+    check("a held backup is signed too: the same actions are gone", /const signed\s*=\s*!!state\.transaction_id \|\| !!state\.held_backup/.test(actions))
+    const { offerRowToActionsState } = await load("app/components/offer/offer-actions-state.ts")
+    check("[control] a backup row reads held; an ordinary offer does not", offerRowToActionsState({ metadata: { backup: { position: 2 } } }).held_backup === true && offerRowToActionsState({ metadata: {} }).held_backup === false)
+    check("[control] upload and flag stay", !gated("Upload document") && !gated("Flag issue") && /Upload document/.test(actions))
+    check("the offer page shows the deal's contingencies and dates", /dealContingencyStates\(/.test(code("app/crm/contacts/[contactId]/offers/[offerId]/page.tsx")))
+  })
+
+  console.log(`\n${failed === 0 ? "WAVE160_PILOT_A_PASS" : "WAVE160_PILOT_A_FAIL"} — ${passed} passed, ${failed} failed`)
+  process.exit(failed === 0 ? 0 : 1)
+}
+main().catch((e) => { console.error(e); console.log("WAVE160_PILOT_A_FAIL — threw"); process.exit(1) })
