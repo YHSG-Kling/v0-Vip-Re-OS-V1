@@ -1,0 +1,74 @@
+
+> vip-smart-real-estate-os@0.0.0 test:wave159-fx
+> tsx scripts/wave159-fx-guard.ts
+
+wave159-fx-guard — ROOT=/tmp/claude-0/s/693151051605/scratchpad/lanes/lvl
+
+═══ S · every fixture column exists in the schema snapshot, every vocabulary-bound value is one the live CHECK admits ═══
+  ✓ S1 every one of 58 fixture tables (502 rows, 910 table-columns) names only snapshot columns and admitted CHECK values
+  ✓ S1 POSITIVE CONTROL — the finder refuses an invented column (PGRST204), the way live refuses the whole INSERT
+  ✓ S1 POSITIVE CONTROL — the finder refuses a value the CHECK does not admit (ad_campaigns.status "active" → 23514; the CHECK says "live")
+
+═══ FX1 · /dashboard/campaigns/ads — loadAdsWorkspace (lib/kernel/ads.ts) as the broker owner ═══
+  ✓ FX1 the workspace read succeeds over the fixture backend (entitlement and every read answered)
+  ✓ FX1 NEGATIVE (red at base) — Larkhaven's campaigns cover draft, live and ended, each a status the live CHECK admits
+  ✓ FX1 NEGATIVE (red at base) — every campaign that ran has results rows and an approved creative; the draft has its draft creative
+  ✓ FX1 NEGATIVE (red at base) — each campaign carries what its card prints: name, platform, objective and a budget
+  ✓ FX1 NEGATIVE (red at base) — every KPI tile is MEASURED (spend, impressions, clicks, CTR, leads, cost per lead)
+  ✓ FX1 the results rows agree with themselves (ctr = clicks ÷ impressions; cost per lead = spend ÷ leads, null with no lead)
+  ✓ FX1 POSITIVE CONTROL — the same read for the EMPTY tenant succeeds with no campaign and every tile unmeasured (the finder sees an empty workspace)
+
+═══ FX2 · /lender/dashboard and /title/dashboard — the vendor seats on Larkhaven deals ═══
+  ✓ FX2 the lender seat resolves to its lending company (a vendor CATEGORY on a vendor seat — CLAUDE.md §4)
+  ✓ FX2 NEGATIVE (red at base) — the lender is assigned to Larkhaven deals, and the dashboard's deal read returns them
+  ✓ FX2 the pipeline panel still reads lender_applications by lender_id (the read replayed below is the panel's)
+  ✓ FX2 NEGATIVE (red at base) — the lender's applications hold one approved, one denied and one pending, each named by its borrower
+  ✓ FX2 the applications on a deal name that deal, and the approved one carries its approval time
+  ✓ FX2 the title seat passes the one title gate (portal-auth resolveTitleVendorActor)
+  ✓ FX2 NEGATIVE (red at base) — the title company is assigned to Larkhaven deals, has an order on each, and one order is at `issue`
+  ✓ FX2 `issue` is one of the statuses the title dashboard flags (TITLE_ORDER_ISSUE_STATUSES)
+  ✓ FX2 POSITIVE CONTROL — the photographer seat is no lender and fails the title gate in words (the reads can say no)
+
+═══ FX3 · /dashboard/communications as Jordan Reyes — the 30-day ledger, the reply-gap average, the sequence panel ═══
+  ✓ FX3 getCommunicationStats reads the messages ledger for Jordan without a refusal
+  ✓ FX3 NEGATIVE (red at base) — Jordan has messages in BOTH directions, by text and by email, inside the 30-day window
+  ✓ FX3 NEGATIVE (red at base) — the reply-gap average is MEASURED from real gaps (several replies, a non-null minute count) and is the one rule's answer over the same rows
+  ✓ FX3 POSITIVE CONTROL — the same rule over outbound-only rows measures nothing (null, never 0), so a null above would be caught
+  ✓ FX3 every message sits on or before the capture day and within 16 days of it (a capture up to two weeks later still has them in its window)
+  ✓ FX3 the page still reads active enrollments of the agent's own contacts (contacts!inner on contacts.agent_id)
+  ✓ FX3 NEGATIVE (red at base) — the sequence panel lists Jordan's own contacts in active sequences, each with its sequence's name and step count
+  ✓ FX3 POSITIVE CONTROL — the same read for an agent with no enrolled contact returns none (the inner filter really narrows)
+
+═══ FX4 · /dashboard/intelligence as the broker owner — patterns, predictions, this month's points ═══
+  ✓ FX4 NEGATIVE (red at base) — getActivePatterns finds Larkhaven's active detections, each with its pattern's name and recommended action
+  ✓ FX4 NEGATIVE (red at base) — predictions are on record: some scored (correct and incorrect) and some still pending
+  ✓ FX4 the page's "a pattern check ran" evidence read counts detections (so Exception Patterns is a result, not "Not checked yet")
+  ✓ FX4 NEGATIVE (red at base) — this month's brokerage points board has standings (getLeaderboard, the page's call)
+  · NOTE the page asks for 2026-12; the fixture's boards are stamped 2026-12 (they agree today)
+  ✓ FX4 NEGATIVE (red at base) — the stored board IS the populator's fold of the points ledger (lib/recruiting/leaderboard.ts rankPoints), not typed-in numbers
+  ✓ FX4 every ledger row pays a reason POINT_VALUES names, at the amount it names
+  ✓ FX4 NEGATIVE (red at base) — agents.gamification_points is the ledger's sum for every agent (award-points keeps the two equal), and the team rail has points to rank
+  ✓ FX4 POSITIVE CONTROL — the EMPTY tenant's owner gets no standing and no pattern through the same calls
+
+═══ FX5 · the brokerage profile's licence number ═══
+  ✓ FX5 NEGATIVE (red at base) — Larkhaven's licence reads as a Florida brokerage licence (CQ or BK and seven digits, not one repeated digit)
+  ✓ FX5 POSITIVE CONTROL — the finder flags the old "BK-0000000" and a run of one digit
+
+═══ FX6 · the stored listing presentation pitches the presenting agent's own listing ═══
+  ✓ FX6 NEGATIVE (red at base) — every presentation's property is a listing whose agent is the presenter (agents.user_id = agent_user_id)
+  ✓ FX6 the seller's listing is listed by the seller's own agent (contacts.agent_id = listings.agent_id)
+  ✓ FX6 NEGATIVE (red at base) — the listing appointment came before the listing went live (built_at ≤ listing_date)
+  ✓ FX6 POSITIVE CONTROL — the finder flags the base pairing (Jordan presenting a listing whose agent is Priya)
+
+═══ C · the fixture marks nobody consented in the rows this lane adds, or on any contact ═══
+  ✓ C1 no row in the lane's tables, and no contact, carries a consent mark
+  ✓ C1 POSITIVE CONTROL — the finder sees a consent mark when one is there
+
+43 passed, 0 failed
+WAVE159_FX_PASS
+BLIND SPOTS: no browser and no next dev — the pages' own server components are not rendered (each screen is judged by
+  the loader it calls, or, for the lender pipeline and the communications sequence panel, by the read it makes, replayed with the
+  same select over the same backend); the fixture backend emulates TENANT row security only (finer policies are not emulated);
+  the capture's clock is real time while the fixture's is NOW (2026-12-14), so a capture more than about two weeks later loses
+  messages from the 30-day window and, in a later month, the month's points board (FX3 and FX4 report both); the "this week"
+  points board is not seeded (the page reads the month).
