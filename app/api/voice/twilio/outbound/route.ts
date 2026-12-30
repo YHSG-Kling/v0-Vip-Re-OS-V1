@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveInboundContext, validateTwilioSignature } from "@/lib/voice/twilio-voice"
 import { buildOutboundPrompt, twimlGatherTurn, twimlHangup, twimlPlay, appendTranscript } from "@/lib/voice/reception-brain"
+import { CAMPAIGN_DROP_HOLD_IN_FORCE, CAMPAIGN_VOICEMAIL_HELD } from "@/lib/communication/call-disclosures"
 import { decodeOutboundBrief, composeVoicemailMessage } from "@/lib/voice/twilio-outbound"
 import { relayConfigured, twimlConnectRelay, gatedPhoneVoiceAttrs, relayCallUrl } from "@/lib/voice/conversation-relay"
 
@@ -90,8 +91,18 @@ export async function POST(request: NextRequest) {
   const { resolveCallRecordingPolicy, disclosureCoversRecording } = await import("@/lib/voice/call-recording")
   const recordingPolicy = await resolveCallRecordingPolicy(svc, ctx.brokerageId)
 
+  // CAMPAIGN VOICEMAIL HOLD (wave 160 LP1): a telemarketing call not answered by a person (a machine, fax or unknown) leaves
+  // no recorded message until the toll-free opt-out line exists (lib/communication/call-disclosures.ts).
+  if (answeredBy !== "human" && !brief.nonTelemarketing && CAMPAIGN_DROP_HOLD_IN_FORCE) {
+    await sentinelWrite(svc, svc.from("voice_calls").update({
+      status: "completed", outcome: "voicemail", ended_at: new Date().toISOString(),
+      transcription: appendTranscript(null, null, `(no message left — ${CAMPAIGN_VOICEMAIL_HELD})`),
+    }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_voicemail_close", reason: "the call must be answered; a lost status stamp is ledgered" })
+    return xml(`<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>`)
+  }
+
   if (answeredBy.startsWith("machine")) {
-    const vm = composeVoicemailMessage(brief, ctx.identity.brokerageName, { recorded: recordingPolicy.enabled })
+    const vm = composeVoicemailMessage(brief, ctx.identity.brokerageName, { recorded: recordingPolicy.enabled, callbackNumber: ctx.identity.callbackNumber })
 
     // WAVE 58 — the AMD voice-drop <Play>. Same honest, disclosure-compliant
     // script as the <Say> fallback (ONE vocabulary for "what does this
