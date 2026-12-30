@@ -18,6 +18,7 @@ function ok(label: string, cond: boolean, detail?: unknown) {
 
 // ── the fake world ───────────────────────────────────────────────────────────
 type Row = Record<string, any>
+const refused = new Set<string>()
 const db: Record<string, Row[]> = {}
 let authDomains: string[] = []
 const sent: any[] = []
@@ -70,6 +71,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
   const headers = new Headers(init?.headers)
   const single = (headers.get("accept") ?? "").includes("vnd.pgrst.object")
   if (method === "GET" || method === "HEAD") {
+    if (refused.has(table)) return json({ code: "57014", message: "timeout" }, 500)
     const rows = filtered(table, url.searchParams)
     if (single) return rows.length === 1 ? json(rows[0]) : json({ code: "PGRST116", message: "rows", details: "0 rows" }, 406)
     return json(rows, 200, { "content-range": `0-${Math.max(rows.length - 1, 0)}/${rows.length}` })
@@ -77,6 +79,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
   const body = init?.body ? JSON.parse(String(init.body)) : {}
   if (method === "POST") {
     const rows = (Array.isArray(body) ? body : [body]).map((r, n) => ({ id: `${table}-${(db[table]?.length ?? 0) + n + 1}`, ...r }))
+    if (rows.some((r) => (db[table] ?? []).some((e) => e.id === r.id))) return json({ code: "23505", message: "duplicate key" }, 409)
     ;(db[table] ??= []).push(...rows)
     return single ? json(rows[0], 201) : json(rows, 201)
   }
@@ -243,8 +246,78 @@ async function item8() {
   ok("a second run rewrites the same row (one meter, never deleted mid-rebuild)", meter().length === 1 && meter()[0].id === id && !!id && !calls.some((c) => c.table === "meter_readings" && c.method === "DELETE"), { rows: meter().length, calls: calls.filter((c) => c.table === "meter_readings") })
 }
 
+// ── the recovered F7 scope (R1..R8) ──────────────────────────────────────────
+async function recovered() {
+  console.log("\n═══ R. The recovered F7 scope ═══")
+  const { readFileSync, readdirSync } = await import("node:fs")
+  const { stripComments } = await import("./strip-comments")
+  const src = (p: string) => stripComments(readFileSync(p, "utf8"))
+
+  process.env.SECRETS_ENCRYPTION_KEY = "a".repeat(64)
+  const { encryptSecret, decryptSecret } = await import("../lib/security/secret-crypto")
+  const stack = src("app/actions/onboarding/tech-stack.ts")
+  const seals = /config: Object\.fromEntries\([^\n]*type === "password"[^\n]*encryptSecret\(v\)/
+  ok("R1 password fields (SendGrid, dotloop, GoHighLevel, Lob) are sealed at the save and both readers open them", seals.test(stack) && /decryptSecret\(config\[field\.key\]\)/.test(stack) && /decryptSecret\(v\)/.test(src("app/api/integrations/test/[provider]/route.ts")))
+  ok("R1 an older plaintext row still reads (control: a sealed one is not its plaintext)", decryptSecret("SG.plain") === "SG.plain" && encryptSecret("SG.plain") !== "SG.plain" && decryptSecret(encryptSecret("SG.plain")) === "SG.plain")
+
+  // R2 — every link either resolver builds opens a page.
+  const pages = (readdirSync("app", { recursive: true }) as string[]).filter((f) => /(^|\/)page\.tsx?$/.test(f)).map((f) => f.split("/").slice(0, -1).filter((x) => !/^\(.*\)$/.test(x)))
+  const exists = (url: string) => { const parts = url.split("?")[0].split("/").filter(Boolean); return pages.some((p) => p.length === parts.length && p.every((x, i) => (parts[i] === "X" ? x.startsWith("[") : x === parts[i]))) }
+  const links = ["lib/notifications/route-resolver.ts", "app/components/notifications/notification-bell.tsx"].flatMap((f) =>
+    [...src(f).matchAll(/return [^\n]*?[`"](\/[^`"]*)[`"]/g)].map((m) => m[1].replace(/\$\{[^}]*\}/g, "X")))
+  const dead = links.filter((u) => !exists(u))
+  ok("R2 every notification link opens a route that exists (control: a made-up route is caught)", links.length > 10 && dead.length === 0 && !exists("/dashboard/showings/X") && !exists("/dashboard/nowhere"), { checked: links.length, dead })
+
+  const { sendEmail } = await import("../lib/providers/messaging")
+  const { resolveOutboundSender } = await import("../lib/providers/outbound-sender")
+  const svc = (await import("../lib/supabase/service")).createServiceClient()
+  const world = () => Object.assign(db, {
+    brokerages: [{ id: A, name: "Harbour Realty", dba: null, email: "office@harbourrealty.com", website: null, state: "TX" }, { id: B, name: "Other Co", email: "o@othercoestates.com", website: null, state: "NY" }],
+    users: [{ id: "u-jane", brokerage_id: A, platform_role: null, team_id: null, first_name: "Jane", last_name: "Doe", email: "jane@harbourrealty.com" }, { id: "u-desk", brokerage_id: A, user_type: "broker_owner", status: "active", email: "owner@harbourrealty.com" }],
+    teams: [], tenant_custom_domains: [], global_settings: [], notifications: [], showings: [], contacts: [], contact_suppression_list: [],
+    listings: [{ id: "l1", brokerage_id: A, address: "1 Bay St", city: "Austin", state: "TX", zip: "78701", listing_agent_email: "lister@their-firm.net" }, { id: "l-other", brokerage_id: B, address: "9 Far Rd", state: "NY", listing_agent_email: "x@their-firm.net" }],
+    platform_credentials: [{ owner_type: null, agent_user_id: "u-jane", owner_id: "u-jane", brokerage_id: A, platform: "sendgrid", is_active: true, config: { from_email: "jane@harbourrealty.com" } }],
+  })
+  world(); authDomains = ["harbourrealty.com"]; skew += 120_000
+  const firm = await resolveOutboundSender(svc, A)
+  ok("R4 an agent's account never becomes the brokerage's sender", firm?.email === "mail@platformsender.net", firm)
+  ok("R4 the dispatcher asks for an agent's sender only with sendAsAgentUserId", /senderUserId: params\.sendAsAgentUserId \?\? null/.test(src("lib/providers/dispatch.ts")))
+
+  for (const table of ["global_settings", "platform_credentials"]) {
+    refused.add(table); sent.length = 0; skew += 120_000
+    const r = await sendEmail({ to: "client@buyer-mail.net", subject: "s", html: "<p>h</p>", brokerageId: A })
+    ok(`R5 unreadable ${table} → nothing sent, with the reason (never the platform fallback)`, r.success === false && /sender_unreadable/.test(r.error ?? "") && sent.length === 0, r)
+    refused.clear()
+  }
+
+  const { scheduleShowingAdapter, stepShowingId } = await import("../lib/workflow/adapters/schedule-showing")
+  const ctx = (over: Row = {}) => ({
+    enrollmentId: "e1", brokerageId: A, agentUserId: "u-jane", agentId: "ag-1", resolvedVars: {}, previousOutputs: {}, supabase: svc,
+    contact: { id: "c1", first_name: "Pat", last_name: "Buyer", email: "pat@buyer-mail.net", email_unsubscribed: true, dnc_status: true },
+    step: { id: "s1", sequence_id: "q1", showing_property_id: "l1", showing_duration_minutes: 30, tour_date_offset_days: 1 }, ...over,
+  }) as any
+  world(); db.contacts = [{ id: "c1", brokerage_id: A, email_unsubscribed: true, dnc_status: true }]; sent.length = 0; skew += 120_000
+  const one: any = await scheduleShowingAdapter.execute(ctx())
+  const wire = sent[0]
+  ok("R3 the buyer's unsubscribe / do-not-call do not block the request to the listing agent", one.status === "sent" && wire?.personalizations?.[0]?.to?.[0]?.email === "lister@their-firm.net", { one, sent: sent.length })
+  const body = JSON.stringify(wire?.content ?? "")
+  ok("R7 names the requesting agent, replies to them, and states the listing's time zone", wire?.reply_to?.email === "jane@harbourrealty.com" && body.includes("Jane Doe") && /C[SD]T/.test(body), { reply: wire?.reply_to, body: body.slice(0, 400) })
+  const bell = (db.notifications ?? []).find((n) => n.user_id === "u-jane")
+  ok("R2 the alert is addressed to the assigned agent (so the bell and its count hold it) and links to the listing", !!bell && bell.entity_type === "listing" && bell.entity_id === "l1", db.notifications)
+  await scheduleShowingAdapter.execute(ctx())
+  ok("R6 a re-run books once and emails once", db.showings.length === 1 && db.showings[0].id === stepShowingId(A, "e1", "s1") && sent.length === 1, { showings: db.showings.length, sent: sent.length })
+  sent.length = 0
+  const foreign: any = await scheduleShowingAdapter.execute(ctx({ enrollmentId: "e2", step: { id: "s1", sequence_id: "q1", showing_property_id: "l-other", showing_duration_minutes: 30 } }))
+  ok("R7 another brokerage's listing is not found", foreign.status === "error" && sent.length === 0, foreign)
+  world(); db.listings[0].listing_agent_email = null; sent.length = 0
+  await scheduleShowingAdapter.execute(ctx({ enrollmentId: "e3", agentUserId: null, agentId: null }))
+  ok("R8 no agent and no listing-agent email → the lead desk is told", (db.notifications ?? []).some((n) => n.user_id === "u-desk" && n.type === "showing_manual_contact_required"), db.notifications)
+  ok("R3 the sequence runner does not apply the contact's gate to a showing step", /const toContact = step\.channel !== "schedule_showing"\s*if \(contactId && toContact\)/.test(src("lib/campaign-sequences/step-executor.ts")))
+  ok("R8 the portal and public request doors tell the lead desk when nobody holds it", (src("app/actions/showings.ts").match(/notifyLeadDesk\(createServiceClient\(\)/g)?.length ?? 0) === 2 && /!listing\.agent_id\) \{[\s\S]{0,200}notifyLeadDesk\(/.test(src("app/actions/listing-landing.ts")))
+}
+
 async function main() {
-  for (const step of [item1, item2, item4, item5, item6, item8]) {
+  for (const step of [item1, item2, item4, item5, item6, item8, recovered]) {
     try { await step() } catch (e) { fail++; console.log(`  ✗ ${step.name} threw — ${e instanceof Error ? e.message : e}`) }
   }
   console.log(`\nWAVE160 F7 — ${pass} passed, ${fail} failed`)

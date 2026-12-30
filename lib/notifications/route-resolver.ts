@@ -25,7 +25,7 @@ export function resolveNotificationHref(input: {
       case "listing":
         return `/dashboard/listings/${entityId}`
       case "document":
-        return `/dashboard/documents/${entityId}`
+        return `/dashboard/documents?document=${entityId}`
       case "contact":
         return `/crm?contact=${entityId}`
       case "offer":
@@ -34,9 +34,9 @@ export function resolveNotificationHref(input: {
         // (URL fragment lets the page scroll to / open the row).
         return `/dashboard/transactions?offer=${entityId}`
       case "showing":
-        return `/dashboard/showings/${entityId}`
+        return `/dashboard/showings/prep/${entityId}`
       case "buyer_tour":
-        return `/dashboard/tours/${entityId}`
+        return `/dashboard/showings/prep`
       case "campaign_sequence":
         return `/dashboard/campaigns/sequences/${entityId}`
       case "sequence_enrollment":
@@ -56,10 +56,10 @@ export function resolveNotificationHref(input: {
       return `/crm?contact=${entityId}`
     }
     if (type === "offer_packet_ready" && entityId) {
-      return `/dashboard/documents/${entityId}`
+      return `/dashboard/documents?document=${entityId}`
     }
     if (type === "listing_agreement_packet_ready" && entityId) {
-      return `/dashboard/listings/new?documentId=${entityId}`
+      return `/listings/new?documentId=${entityId}`
     }
     if (type === "listing_presentation_ready") {
       return entityId ? `/dashboard/listings/presentations/${entityId}` : "/dashboard/listings"
@@ -68,7 +68,7 @@ export function resolveNotificationHref(input: {
       return "/settings/integrations"
     }
     if (type === "showing_manual_contact_required" && entityId) {
-      return `/dashboard/showings/${entityId}`
+      return `/dashboard/showings/prep/${entityId}`
     }
   }
 

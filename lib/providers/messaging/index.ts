@@ -21,7 +21,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { resolveSMSProviderForActor } from "./resolve-sms-provider"
 import { callConnector } from "@/lib/agentic-os/connector-gateway"
 import { SMS_ADAPTERS } from "./sms-adapters"
-import { isUsableSender, NO_SENDER_ERROR, resolveOutboundSender, bareAddress, ForeignSenderRefused, type OutboundSender } from "@/lib/providers/outbound-sender"
+import { isUsableSender, NO_SENDER_ERROR, resolveOutboundSender, bareAddress, type OutboundSender } from "@/lib/providers/outbound-sender"
 import { createServiceClient } from "@/lib/supabase/service"
 
 // ─── PROVIDER LOG (merged onto the survivor, duplicates round 5) ───────────────
@@ -494,9 +494,8 @@ export async function sendEmail(params: SendEmailParams): Promise<SendEmailResul
       userId: params.senderUserId, teamId: params.senderTeamId, preferredFrom: callerFrom, apiKey,
     })
   } catch (err) {
-    if (err instanceof ForeignSenderRefused) return { success: false, error: err.message }
-    console.error("[sendEmail] sender resolution failed, platform address only:", err instanceof Error ? err.message : err)
-    sender = envFrom ? { email: bareAddress(envFrom), name: null, source: "platform_env" } : null
+    // A foreign sender id, or a sender record that could not be read: nothing is sent and the reason is returned.
+    return { success: false, error: err instanceof Error ? err.message : "sender_unreadable: nothing was sent." }
   }
   const resolvedFrom = sender?.email ?? null
   const fromName = sender?.name ?? null
