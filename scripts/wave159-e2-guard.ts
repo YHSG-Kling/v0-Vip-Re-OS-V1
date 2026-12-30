@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo is a fetchable image (sandbox host)
 /**
  * scripts/wave159-e2-guard.ts — WAVE 159, lane 159E2: a working unsubscribe / preference link in every marketing email;
  * transactional mail classified by its primary purpose and never suppressed by a marketing opt-out.

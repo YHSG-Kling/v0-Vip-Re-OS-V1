@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo is a fetchable image (sandbox host)
 /**
  * scripts/wave159-y10-guard.ts — WAVE 159, round Y, lane Y10 (gates G159-N20, G159-N21, G159-N22).
  *
