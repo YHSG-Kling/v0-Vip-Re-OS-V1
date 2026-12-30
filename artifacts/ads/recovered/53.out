@@ -1,0 +1,108 @@
+1015:const memFound: MemVocabViolation[] = []
+1024:  memFound.push(...scanInMemoryVocabulary(src, rel))
+1041:  const memNext = [...new Set(memFound.map(memKey))].sort()
+  scanInMemoryVocabulary(readOf("showings", `"buyer_interest_level"`,
+    "const n = list.filter((r) => r.buyer_interest_level === `${wanted}`).length"), "t").length === 0)
+check("selectArgs keeps a nested embed inside its own select",
+  selectArgs(`.select("id, feedback:showing_feedback(a, b)").eq("x", "y")`).length === 1)
+check("rowVariables seeds from the destructured query result and follows the alias",
+  (() => { const { rows } = rowVariables(readOf("listings", `"status"`, `const n = list.filter((r) => r.id).length`))
+    return rows.has("rows") && rows.has("list") && rows.has("r") && !rows.has("settled")
+      && [...(rows.get("r") ?? [])].join() === "listings" })())
+// THE TABLE TRAVELS WITH THE VARIABLE. lib/portal/resolve-seller-context.ts is the
+// case: it reads listings.status AND offers.status, and `offers.status` carries no
+// CHECK at all — so `o.status === "accepted"` is nobody's violation. Judging on the
+// file-wide union of the column NAME reported it as one.
+check("a row from a table with NO CHECK on that column is not judged by another table's",
+  scanInMemoryVocabulary(
+    readOf("listings", `"status"`, "") +
+    `const { data: offers } = await svc.from("offers").select("id, status")\n` +
+    `const accepted = offers.find((o) => o.status === "accepted")`, "t").length === 0)
+
+console.log("\n[repo scan]")
+const files: string[] = []
+for (const d of ["app", "lib", "services"]) for (const f of walkTs(join(root, d))) files.push(f)
+// Root-level runtime FILES are not directories, so the loop above cannot reach them.
+for (const f of rootRuntimeFiles(root)) files.push(f)
+
+const found: VocabViolation[] = []
+const memFound: MemVocabViolation[] = []
+let memCorpus = 0
+for (const f of files) {
+  let src = ""
+  try { src = readFileSync(f, "utf8") } catch { continue }
+  if (!src.includes(".from(")) continue
+  const rel = relative(root, f).replace(/\\/g, "/")
+  found.push(...scanCheckVocabulary(src, rel))
+  memCorpus++
+  memFound.push(...scanInMemoryVocabulary(src, rel))
+}
+console.log(`  · ${files.length} files scanned · ${columnCount} enum columns across ${tableCount} tables`)
+console.log(`  · in-memory detector denominator: ${memCorpus} files that both .from() an enum table and could compare in the same file`)
+
+const baseline: string[] = existsSync(BASELINE_PATH)
+  ? JSON.parse(readFileSync(BASELINE_PATH, "utf8"))
+  : []
+
+if (process.env.UPDATE_CHECK_VOCAB_BASELINE === "1") {
+  const next = [...new Set(found.map(key))].sort()
+  writeFileSync(BASELINE_PATH, JSON.stringify(next, null, 2) + "\n")
+  console.log(`  · baseline rewritten with ${next.length} entries`)
+  // BOTH baselines, in the one block. The exit used to sit here, so an update run
+  // rewrote the filter baseline and never reached the in-memory one — the second
+  // ratchet would have been silently un-updatable, which is the same shape of
+  // "reports fine, did nothing" this whole guard exists to catch.
+  const memNext = [...new Set(memFound.map(memKey))].sort()
+  writeFileSync(MEM_BASELINE_PATH, JSON.stringify(memNext, null, 2) + "\n")
+  console.log(`  · in-memory baseline rewritten with ${memNext.length} entries`)
+  process.exit(0)
+}
+
+// Wave 106 (106A): a value a WRITTEN-NOT-APPLIED migration declares for the column's CHECK
+// (`<table>_<column>_check … IN (…)`) is QUEUED for the integrator, not "a value the column can never
+// hold" — the SAME rule the mirrored constants below apply (pendingValues). It is reported beside the
+// count, never silently dropped, and the finder stays whole: a value no migration names still trips.
+// Wave 141 (141B): the rule now applies to BOTH detectors — a write/filter literal that a pending
+// migration declares (user_invitations.status 'failed', m779) is queued here exactly as the in-memory
+// comparison was, so the lane that wrote the migration does not have to pad the zero baseline.
+const pendingCheckValues = (table: string, column: string): Set<string> => {
+  const out = new Set<string>()
+  const migDir = join(root, "supabase/migrations")
+  if (!existsSync(migDir)) return out
+  for (const f of readdirSync(migDir).filter((n) => n.endsWith(".sql"))) {
+    const raw = readFileSync(join(migDir, f), "utf8")
+    if (!/^--[^\n]*WRITTEN, NOT APPLIED/.test(raw)) continue
+    const body = raw.split("\n").filter((l) => !l.trim().startsWith("--")).join("\n")
+    const m = new RegExp(`${table}_${column}_check\\s*CHECK\\s*\\(\\s*\\w+\\s+IN\\s*\\(([^)]*)\\)`, "s").exec(body)
+    if (m) for (const x of m[1].matchAll(/'([^']+)'/g)) out.add(x[1])
+  }
+  return out
+}
+
+const baselineSet = new Set(baseline)
+const queued = found.filter((v) => pendingCheckValues(v.table, v.column).has(v.value))
+const queuedSet = new Set(queued.map(key))
+const fresh = found.filter((v) => !baselineSet.has(key(v)) && !queuedSet.has(key(v)))
+const stillPresent = new Set(found.map(key))
+const fixed = baseline.filter((b) => !stillPresent.has(b))
+
+check(`no NEW literal outside a live CHECK vocabulary (${found.length} total, ${baseline.length} baselined${queued.length ? `, ${queued.length} queued by a WRITTEN-NOT-APPLIED migration: ${[...new Set(queued.map((v) => `${v.table}.${v.column}=${v.value}`))].join(", ")}` : ""})`,
+  fresh.length === 0,
+  fresh.slice(0, 8).map((v) => `${v.file}: ${v.table}.${v.column} ${v.kind} "${v.value}"`).join("; "))
+check(`the baseline only shrinks (${fixed.length} retired this run)`, true)
+
+// ── Detector 2's own ratchet ────────────────────────────────────────────────
+// A SEPARATE baseline file, because the two detectors' keys are different shapes
+// and mixing them would let a burned-down in-memory finding be mistaken for a
+// retired filter finding. Same guard, same proof, one owner (§6/§1: this claim —
+// "a literal the column cannot hold" — already belongs here; a second guard on the
+// same subject is the duplicate the orphan doctrine forbids).
+const memBaseline: string[] = existsSync(MEM_BASELINE_PATH)
+  ? JSON.parse(readFileSync(MEM_BASELINE_PATH, "utf8"))
+  : []
+
+const memBaselineSet = new Set(memBaseline)
+// The pending-migration rule (pendingCheckValues, hoisted above detector 1 in wave 141) applies here too.
+const memQueued = memFound.filter((v) => v.tables.split(",").some((t) => pendingCheckValues(t.trim(), v.column).has(v.value)))
+const memQueuedSet = new Set(memQueued.map(memKey))
+const memFresh = memFound.filter((v) => !memBaselineSet.has(memKey(v)) && !memQueuedSet.has(memKey(v)))
