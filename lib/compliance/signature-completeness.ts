@@ -95,17 +95,46 @@ export function evaluateExecution(
 }
 
 /**
- * SPOUSAL JOINDER (wave 160, pilot A). The national floor: a married seller's spouse signs, or the seller's statement that the
- * spouse need not join is recorded by the agent (never the seller's own signature; labelled so). In the states below the law can
- * require joinder, so the statement is accepted only with a reason. CITATIONS ARE BEING CONFIRMED by the legal lane.
+ * SPOUSAL JOINDER (wave 160, pilot A). Source: docs/legal/drafts/v2026-12-30/00-CLEARANCE-MEMO.md § "Spouse joinder (for Pilot A)".
+ * Three triggers for a married owner: HOMESTEAD (the home, whoever holds title), COMMUNITY property (home or not) and DOWER (any
+ * real property; only the spouse's own signature releases it). Unlisted states impose nothing. `verified: false` rows are enforced
+ * anyway and shown as not yet confirmed by counsel. It bites on the purchase agreement, the seller counter and the deed, never on
+ * the listing agreement.
  */
-export const SPOUSAL_JOINDER_STATES: Record<string, string> = {
-  FL: "Fla. Const. art. X, §4(c) (homestead)",
-  TX: "Tex. Fam. Code §5.001 (homestead); community property",
-  AZ: "community property", CA: "community property", ID: "community property", LA: "community property",
-  NV: "community property", NM: "community property", WA: "community property", WI: "community (marital) property",
+export type JoinderTrigger = "homestead" | "community" | "dower"
+const row = (trigger: JoinderTrigger, citation: string, verified = true) => ({ trigger, citation, verified })
+export const SPOUSAL_JOINDER_STATES: Record<string, ReturnType<typeof row>> = {
+  FL: row("homestead", "Fla. Const. art. X § 4(c)"),
+  TX: row("homestead", "Tex. Fam. Code § 5.001"),
+  WI: row("homestead", "Wis. Stat. § 706.02(1)(f)", false),
+  MN: row("homestead", "Minn. Stat. § 507.02"),
+  IA: row("homestead", "Iowa Code § 561.13"),
+  KS: row("homestead", "Kan. Const. art. 15 § 9"),
+  OK: row("homestead", "16 O.S. § 4(A)"),
+  NE: row("homestead", "Neb. Rev. Stat. § 40-104"),
+  ND: row("homestead", "N.D.C.C. § 47-18-05"),
+  VT: row("homestead", "27 V.S.A. § 141(a)"),
+  AL: row("homestead", "Ala. Code § 6-10-3", false),
+  MS: row("homestead", "Miss. Code § 89-1-29", false),
+  AZ: row("community", "A.R.S. § 25-214(C)(1)"),
+  CA: row("community", "Cal. Fam. Code § 1102(a)"),
+  ID: row("community", "Idaho Code § 32-912"),
+  LA: row("community", "La. Civ. Code art. 2347", false),
+  NV: row("community", "NRS 123.230(3)"),
+  NM: row("community", "NMSA 1978 § 40-3-13(A)", false),
+  WA: row("community", "RCW 26.16.030(3)"),
+  OH: row("dower", "Ohio Rev. Code § 2103.02"),
+  KY: row("dower", "KRS 392.020", false),
+  AR: row("dower", "Ark. Code § 28-11-301", false),
 }
-export const SPOUSE_JOINDER_REASONS = { separate_property: "The property is the seller's separate property", not_homestead: "The property is not the couple's homestead" } as const
+
+/** The FACTS that remove the requirement, and where each one does. Dower states accept none. */
+export const SPOUSE_JOINDER_FACTS: Record<string, { label: string; triggers: JoinderTrigger[] }> = {
+  unmarried: { label: "The seller is not married", triggers: ["homestead", "community"] },
+  not_homestead: { label: "The property is not the seller's homestead", triggers: ["homestead"] },
+  separate_property: { label: "The property is the seller's separate property", triggers: ["community"] },
+  recorded_instrument: { label: "A power of attorney, court order or waiver is recorded", triggers: ["homestead", "community"] },
+}
 
 /** PURE. Is the recorded marital status married, unmarried, or neither (unknown)? */
 export function maritalStanding(value: unknown): "married" | "unmarried" | "unknown" {
@@ -114,22 +143,22 @@ export function maritalStanding(value: unknown): "married" | "unmarried" | "unkn
   return /^(single|unmarried|divorced|widowed|partner|domestic[_ ]partner)$/.test(v) ? "unmarried" : "unknown"
 }
 
-/** `listings.metadata.spouse_joinder`: the agent's record of the seller's statement, never the seller's signature. */
-export interface SpouseJoinderStatement { marital?: "married" | "unmarried"; not_required?: boolean; reason?: string | null }
+/** `listings.metadata.spouse_joinder`: a FACT, who stated it and when, recorded by the agent. Never the spouse's signature. */
+export interface SpouseJoinderStatement { fact?: string; stated_by?: string; attested_by?: string; at?: string }
 
-/** PURE. Why a seller's paper cannot go out yet over a spouse, or null. `unknown` = sellers whose marital status nobody recorded. */
+/** PURE. Why a paper the seller signs cannot go out yet over a spouse, or null. `unknown` = sellers whose marital status nobody recorded. */
 export function spousalJoinderHold(input: { state: string | null; married: string[]; unknown?: string[]; signers: Array<{ role: string; email: string; name: string }>; attestation: SpouseJoinderStatement | null }): string | null {
   if (input.signers.some((s) => s.role === "spouse" && s.email.trim() && s.name.trim())) return null
   const state = String(input.state ?? "").trim().toUpperCase()
-  const law = SPOUSAL_JOINDER_STATES[state]
-  const a = input.attestation
-  const exempt = a?.not_required === true && (!law || (a.reason ?? "") in SPOUSE_JOINDER_REASONS)
-  if (input.married.length === 0) {
-    if (law && (input.unknown ?? []).length > 0 && !exempt && a?.marital !== "unmarried") return `Confirm the seller's marital status: ${state} may require the spouse to sign. Record the seller as unmarried, or add the spouse as a signer, or record why the spouse does not need to sign.`
-    return null
-  }
-  if (exempt) return null
-  return `The spouse of ${input.married.join(" and ")} has not been added to sign${law ? ` (${law})` : ""}. Add the spouse as a signer with the role Spouse, or record the seller's statement that the spouse does not need to sign.`
+  const rule = SPOUSAL_JOINDER_STATES[state]
+  if (state && !rule) return null
+  const fact = SPOUSE_JOINDER_FACTS[input.attestation?.fact ?? ""]
+  if (rule && fact?.triggers.includes(rule.trigger)) return null
+  const unconfirmed = rule && !rule.verified ? " Rule not yet confirmed by counsel." : ""
+  const remedy = rule?.trigger === "dower" ? "The spouse's own signature releases dower; no statement replaces it." : "Or record the fact that removes the requirement."
+  if (input.married.length > 0) return `The spouse of ${input.married.join(" and ")} has not been added to sign${rule ? ` (${state}: ${rule.citation})` : " (the property's state is not recorded)"}. Add the spouse as a signer with the role Spouse. ${remedy}${unconfirmed}`
+  if (rule && (input.unknown ?? []).length > 0) return `Confirm the seller's marital status: ${state} may require the spouse to sign (${rule.citation}). ${remedy}${unconfirmed}`
+  return null
 }
 
 const nameKey = (n: string) => { const t = n.toLowerCase().replace(/[^a-z\s'-]/g, " ").trim().split(/\s+/); return `${t[0]} ${t[t.length - 1]}` }

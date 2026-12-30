@@ -258,8 +258,9 @@ const psf = code("app/actions/buyer-offer/prefill-storage-form.ts")
 check("WIRED into the FormWizard's Fill step: prefillStorageFormAction asks the requirement from the PDF's fields and resolves (typed value wins) before the fill; the result carries `incomplete`",
   /legalDescriptionRequirement\(await listPdfFields\(srcBytes\), facts\)/.test(psf) && /resolveLegalDescriptionForForm\(svc, \{/.test(psf) && /typedValue: typedLegal/.test(psf) && psf.indexOf("resolveLegalDescriptionForForm(") < psf.indexOf("prefillPropertyIntoPdf(srcBytes") && /incomplete,/.test(psf))
 const dp = code("lib/esign/dispatch-packet.ts")
+// WORDING MOVED (wave 160, pilot A): the reader now also takes the signers; the order it must run in is unchanged
 check("THE SEND REFUSES an incomplete packet BEFORE the e-sign choice, the envelope and the Drive copy (the ONE dispatch core)",
-  /legalDescriptionGate\(inspected\)/.test(dp) && dp.indexOf("incompletePacketReason(svc, input.documents)") > 0 && dp.indexOf("incompletePacketReason(svc, input.documents)") < dp.indexOf("resolveESignChoice({ brokerageId: input.brokerageId"))
+  /legalDescriptionGate\(inspected\)/.test(dp) && dp.indexOf("incompletePacketReason(svc, input.documents,") > 0 && dp.indexOf("incompletePacketReason(svc, input.documents,") < dp.indexOf("resolveESignChoice({ brokerageId: input.brokerageId"))
 const wiz = code("app/components/form-wizard/FormWizard.tsx")
 check("the wizard shows the INCOMPLETE state with its reason (not a rewrite — one notice beside the preview)", /fs\.incomplete/.test(wiz) && /legal description required/i.test(wiz) && /incomplete: res\.incomplete \?\? null/.test(wiz))
 

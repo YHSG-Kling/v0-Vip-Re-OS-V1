@@ -401,35 +401,48 @@ async function section7() {
   check("losing the race at the insert rewrites that row as the backup activity", raced.success === true && raced.backup_position === 2 && heldRow(X).length === 1 && accepted(X).length === 0, { raced, rows: F.db.tables.activities.map((a: Row) => a.title) })
 
   })
+  // RULE MOVED BY THE LEGAL LANE (00-CLEARANCE-MEMO § Spouse joinder): triggers by state, on the purchase agreement and counters, never the listing agreement
   await sec("7c the spouse", async () => {
-  // spouse
-  const { dispatchEsignPacket } = await load("lib/esign/dispatch-packet.ts")
-  const seller = { name: "Rosalind Ferry", email: "rosalind@example.com", role: "seller" }
-  const spouse = { name: "Marco Ferry", email: "marco@example.com", role: "spouse" }
-  const listingSend = async (state: string, marital: string, signers: Row[], metadata: Row = {}) => {
-    await packetWorld()
-    Object.assign(F.db.tables.listings[0], { state, metadata })
-    Object.assign(F.db.tables.contacts.find((c: Row) => c.id === SELLER)!, { first_name: "Rosalind", last_name: "Ferry", email: seller.email, marital_status: marital })
-    F.esignAsked = 0
-    const r = await quiet<any>(() => dispatchEsignPacket(F.db, { brokerageId: B, userId: AU, teamId: null, transactionType: "listing", listingId: L, propertyAddress: "14 Cedar Run", signers: signers as never, documents: [] }))
-    return { sent: F.esignAsked === 1, error: String(r.error ?? "") }
-  }
-  const alone = await listingSend("FL", "married", [seller])
-  check("a married Florida seller without the spouse is held, the missing signer named", !alone.sent && /spouse of Rosalind Ferry/.test(alone.error) && /art\. X/.test(alone.error), alone)
-  check("with the spouse added it goes to the provider", (await listingSend("FL", "married", [seller, spouse])).sent)
-  check("an unmarried seller has no spouse requirement", (await listingSend("FL", "single", [seller])).sent)
-  check("in a joinder state a statement without a reason does not pass", !(await listingSend("TX", "married", [seller], { spouse_joinder: { not_required: true } })).sent)
-  check("[control] outside those states the recorded statement is enough", (await listingSend("GA", "married", [seller], { spouse_joinder: { not_required: true } })).sent && !(await listingSend("GA", "married", [seller])).sent)
-  await listingSend("FL", "married", [seller])
-  F.db.tables.users.find((x: Row) => x.id === OTHER)!.user_type = "agent"
-  F.seat = OTHER // the listing's own agent
-  const { attestSpouseJoinderAction } = await load("app/actions/listings-kernel.ts")
-  const said = await quiet<any>(() => attestSpouseJoinderAction({ listingId: L, reason: "not_homestead" }))
-  F.esignAsked = 0
-  await quiet<any>(() => dispatchEsignPacket(F.db, { brokerageId: B, userId: AU, teamId: null, transactionType: "listing", listingId: L, propertyAddress: "14 Cedar Run", signers: [seller], documents: [] }))
-  const kept = F.db.tables.listings[0].metadata?.spouse_joinder
-  check("the agent's attestation with a reason is recorded as an attestation and the packet goes", said.success === true && kept?.kind === "agent_attestation" && kept?.attested_by === OTHER && F.esignAsked === 1, { said, kept, asked: F.esignAsked })
-
+    const { dispatchEsignPacket } = await load("lib/esign/dispatch-packet.ts")
+    const seller = { name: "Rosalind Ferry", email: "rosalind@example.com", role: "seller" }
+    const spouse = { name: "Marco Ferry", email: "marco@example.com", role: "spouse" }
+    const send = async (state: string, marital: string | null, signers: Row[] = [seller], metadata: Row = {}, transactionType = "purchase") => {
+      await packetWorld()
+      Object.assign(F.db.tables.listings[0], { state, metadata })
+      Object.assign(F.db.tables.contacts.find((c: Row) => c.id === SELLER)!, { first_name: "Rosalind", last_name: "Ferry", email: seller.email, marital_status: marital })
+      F.esignAsked = 0
+      const r = await quiet<any>(() => dispatchEsignPacket(F.db, { brokerageId: B, userId: AU, teamId: null, transactionType, listingId: L, propertyAddress: "14 Cedar Run", signers: signers as never, documents: [] }))
+      return { sent: F.esignAsked === 1, error: String(r.error ?? "") }
+    }
+    const fl = await send("FL", "married")
+    check("a Florida homestead with no spouse is held, the seller's spouse named with the citation", !fl.sent && /spouse of Rosalind Ferry/.test(fl.error) && /art\. X/.test(fl.error) && !/counsel/.test(fl.error), fl)
+    check("a Texas homestead with no spouse is held", !(await send("TX", "married")).sent)
+    check("with the spouse added it goes to the provider", (await send("FL", "married", [seller, spouse])).sent)
+    check("California community property held as separate, the fact recorded: sends", (await send("CA", "married", [seller], { spouse_joinder: { fact: "separate_property", stated_by: "Rosalind Ferry" } })).sent)
+    check("[control] 'not the homestead' does nothing for California community property", !(await send("CA", "married", [seller], { spouse_joinder: { fact: "not_homestead" } })).sent)
+    const oh = await send("OH", "married", [seller], { spouse_joinder: { fact: "not_homestead" } })
+    check("an Ohio married seller is held whatever is stated, until the spouse signs the release", !oh.sent && /releases dower/.test(oh.error) && (await send("OH", "married", [seller, spouse])).sent, oh)
+    check("an unlisted state imposes nothing, married or unknown", (await send("GA", "married")).sent && (await send("GA", null)).sent)
+    for (const state of ["FL", "CA", "OH"]) {
+      const unknown = await send(state, null)
+      check(`${state}: unknown marital status is held to confirm`, !unknown.sent && /Confirm the seller's marital status/.test(unknown.error), unknown)
+    }
+    check("an unverified row is enforced and says counsel has not confirmed it", /not yet confirmed by counsel/.test((await send("LA", "married")).error))
+    check("the listing agreement itself is never held", (await send("FL", "married", [seller], {}, "listing")).sent)
+    const agent = async (state: string, marital: string | null, fact: string) => {
+      await send(state, marital)
+      F.db.tables.users.find((x: Row) => x.id === OTHER)!.user_type = "agent"
+      F.seat = OTHER // the listing's own agent
+      const { attestSpouseJoinderAction } = await load("app/actions/listings-kernel.ts")
+      const r = await quiet<any>(() => attestSpouseJoinderAction({ listingId: L, fact }))
+      return { r, kept: F.db.tables.listings[0].metadata?.spouse_joinder, status: F.db.tables.contacts.find((c: Row) => c.id === SELLER)!.marital_status }
+    }
+    const said = await agent("FL", "married", "not_homestead")
+    check("the record names the fact, who stated it, who took it down and when", said.r.success === true && said.kept?.fact === "not_homestead" && said.kept?.stated_by === "Rosalind Ferry" && said.kept?.attested_by === OTHER && !!said.kept?.at, said)
+    const ohio = await agent("OH", "married", "unmarried")
+    check("an attestation is refused in a dower state and nothing is written", ohio.r.success === false && /releases dower/.test(ohio.r.error) && !ohio.kept && ohio.status === "married", ohio)
+    const filled = await agent("OH", null, "unmarried")
+    check("[control] an unknown status can be recorded as not married there", filled.r.success === true && filled.status === "single", filled)
   })
   await sec("7d party names", async () => {
   const { dispatchEsignPacket } = await load("lib/esign/dispatch-packet.ts")
@@ -545,22 +558,6 @@ async function section8() {
     F.seat = AU
     const sent = await quiet<any>(() => submitForSignature({ offerId: C2, signers: [{ name: `${buyer.first_name} ${buyer.last_name}`, email: "b@example.com", role: "buyer" }] }))
     check("a buyer counter sent without the co-buyer is refused before the provider", sent.success === false && /missing the buyer signer Sam Morgan/.test(sent.error), sent)
-  })
-  await sec("8c unknown marital status in a joinder state", async () => {
-    const { dispatchEsignPacket } = await load("lib/esign/dispatch-packet.ts")
-    const send = async (state: string, marital: string | null, metadata: Row = {}) => {
-      await packetWorld()
-      Object.assign(F.db.tables.listings[0], { state, metadata })
-      Object.assign(seller(), { email: "rosalind@example.com", marital_status: marital })
-      F.esignAsked = 0
-      const r = await quiet<any>(() => dispatchEsignPacket(F.db, { brokerageId: B, userId: AU, teamId: null, transactionType: "listing", listingId: L, propertyAddress: "14 Cedar Run", signers: [{ name: "Rosalind Ferry", email: "rosalind@example.com", role: "seller" }] as never, documents: [] }))
-      return { sent: F.esignAsked === 1, error: String(r.error ?? "") }
-    }
-    const unknown = await send("FL", null)
-    check("Florida, status unknown: held, asking to confirm it", !unknown.sent && /Confirm the seller's marital status: FL may require the spouse to sign/.test(unknown.error), unknown)
-    check("Florida, unmarried: sends", (await send("FL", "single")).sent)
-    check("Florida, the agent recorded the seller as unmarried: sends", (await send("FL", null, { spouse_joinder: { marital: "unmarried" } })).sent)
-    check("[control] outside the joinder states an unknown status imposes nothing", (await send("GA", null)).sent)
   })
 }
 

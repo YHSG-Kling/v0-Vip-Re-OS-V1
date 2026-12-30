@@ -176,14 +176,15 @@ async function bytesFor(svc: SupabaseClient, docs: DispatchDoc[]): Promise<{ ok:
   return { ok: true, files }
 }
 
-/** A married seller signing without the spouse (lib/compliance/signature-completeness.ts). A read that fails holds the send. */
-async function marriedSellerHold(svc: SupabaseClient, input: DispatchPacketInput): Promise<string | null> {
+/** A married seller signing without the spouse (lib/compliance/signature-completeness.ts). A read that fails holds the send.
+ *  Exported so the listing send can ASK about it without being held. */
+export async function marriedSellerHold(svc: SupabaseClient, input: DispatchPacketInput): Promise<string | null> {
   const sellers = input.signers.filter((s) => s.role === "seller" || s.role === "co_seller")
-  if (input.transactionType !== "listing" && sellers.length === 0) return null
+  if (sellers.length === 0) return null
   const unread = "Whether the seller's spouse has to sign could not be checked, so nothing was sent. Please try again."
   const { data: listing, error } = input.listingId ? await svc.from("listings").select("state, seller_contact_id, metadata").eq("id", input.listingId).eq("brokerage_id", input.brokerageId).maybeSingle() : { data: null, error: null }
   if (error) return unread
-  const l = listing as { state?: string | null; seller_contact_id?: string | null; metadata?: { spouse_joinder?: { marital?: "married" | "unmarried"; not_required?: boolean; reason?: string | null } } | null } | null
+  const l = listing as { state?: string | null; seller_contact_id?: string | null; metadata?: { spouse_joinder?: { fact?: string } } | null } | null
   const emails = sellers.map((s) => s.email.trim().toLowerCase()).filter(Boolean)
   const [byId, byEmail] = await Promise.all([
     l?.seller_contact_id ? svc.from("contacts").select("first_name, last_name, marital_status").eq("brokerage_id", input.brokerageId).eq("id", l.seller_contact_id) : Promise.resolve({ data: [], error: null }),
@@ -263,7 +264,8 @@ export async function dispatchEsignPacket(svc: SupabaseClient, input: DispatchPa
   // INCOMPLETE packets never leave (wave 141) — refused BEFORE the choice, the envelope or the Drive copy.
   const incomplete = await incompletePacketReason(svc, input.documents, input.signers, input.transactionType === "listing" ? "Seller" : "Buyer")
   if (incomplete) return { ok: false, error: incomplete }
-  const spouse = await marriedSellerHold(svc, input)
+  // the listing agreement is never held over a spouse; the purchase agreement and counters are
+  const spouse = input.transactionType === "listing" ? null : await marriedSellerHold(svc, input)
   if (spouse) return { ok: false, error: spouse }
 
   const choice = await resolveESignChoice({ brokerageId: input.brokerageId, userId: input.userId, teamId: input.teamId })

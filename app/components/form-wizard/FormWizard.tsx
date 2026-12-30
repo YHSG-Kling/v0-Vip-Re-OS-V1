@@ -69,7 +69,7 @@ import { matchStatePackage } from "@/lib/forms/state-package-match"
 import { getCatalogEntry } from "@/lib/integrations/providers/catalog"
 import { submitForSignature } from "@/app/actions/buyer-offer/submit-for-signature"
 import { attestSpouseJoinderAction } from "@/app/actions/listings-kernel"
-import { SPOUSE_JOINDER_REASONS } from "@/lib/compliance/signature-completeness"
+import { SPOUSE_JOINDER_FACTS, SPOUSAL_JOINDER_STATES } from "@/lib/compliance/signature-completeness"
 import { prefillStorageFormAction } from "@/app/actions/buyer-offer/prefill-storage-form"
 import { buildEsignAnchorPlanAction } from "@/app/actions/buyer-offer/esign-anchor-plan"
 import { resolveOfferPropertyPrefillAction } from "@/app/actions/buyer-offer/prefill-offer"
@@ -257,6 +257,7 @@ export function FormWizard({ mode: initialMode, contact, brokerageId, agentUserI
   const [draftChecked, setDraftChecked] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [spouseAsk, setSpouseAsk] = useState<string | null>(null)
   const [myForms, setMyForms] = useState<LibraryEntry[]>([])
   const [formsLoaded, setFormsLoaded] = useState(false)
   const [providerInfo, setProviderInfo] = useState<ProviderWindow | null | "loading">("loading")
@@ -778,6 +779,7 @@ export function FormWizard({ mode: initialMode, contact, brokerageId, agentUserI
         return
       }
       setHandoff(sent.handoff ?? null)
+      setSpouseAsk(sent.spouseAsk ?? null)
       setSendNotice(sent.recordWarning ?? (sent.dispatchStatus === "sent"
         ? `Listing agreement sent to the seller via ${sent.esignProvider}.`
         : `Listing agreement staged in ${sent.esignProvider} — send it from the window that just opened.`))
@@ -807,7 +809,8 @@ export function FormWizard({ mode: initialMode, contact, brokerageId, agentUserI
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           )}
-          {(error?.includes("The spouse of") || error?.includes("marital status")) && state.listingId && <SpouseJoinderAttest listingId={state.listingId} onDone={() => setError("Recorded as your statement of the seller's answer, not the seller's signature. Send again.")} />}
+          {spouseAsk && stepKey === "monitor" && <p className="mb-2 text-sm">{spouseAsk}</p>}
+          {(spouseAsk || error?.includes("The spouse of") || error?.includes("marital status")) && state.listingId && <SpouseJoinderAttest listingId={state.listingId} stateCode={state.propertyState} onDone={() => { setSpouseAsk(null); setError(null); setSendNotice("Recorded as the seller's stated fact, taken down by you. It is not a signature.") }} />}
           {/* NAR 2024: submitForSignature refuses until the buyer's commission disclosure is
               recorded, and a brand-new offer never has one — so the wizard's own send could
               never succeed. The existing disclosure dialog clears it in place; then Send again. */}
@@ -2766,25 +2769,30 @@ interface ProviderDirectoryPage {
 }
 
 /** The married seller's other answer (wave 160, pilot A): the agent records that the spouse need not sign, with a reason. */
-function SpouseJoinderAttest({ listingId, onDone }: { listingId: string; onDone: () => void }) {
+function SpouseJoinderAttest({ listingId, stateCode, onDone }: { listingId: string; stateCode: string; onDone: () => void }) {
+  const rule = SPOUSAL_JOINDER_STATES[stateCode.trim().toUpperCase()]
+  // dower states take no statement; "not married" stays, to fill in an unknown marital status
+  const facts = Object.entries(SPOUSE_JOINDER_FACTS).filter(([key, f]) => !rule || (rule.trigger === "dower" ? key === "unmarried" : f.triggers.includes(rule.trigger)))
   const [reason, setReason] = useState("")
+  const [statedBy, setStatedBy] = useState("")
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
   async function record() {
     setBusy(true)
-    const r = await attestSpouseJoinderAction({ listingId, reason })
+    const r = await attestSpouseJoinderAction({ listingId, fact: reason, statedBy })
     setBusy(false)
     if (r.success) onDone()
     else setFailed(r.error ?? "That was not recorded.")
   }
   return (
     <div className="mb-4 space-y-2 rounded-lg border p-3">
-      <label className="block text-sm font-medium" htmlFor="spouse-joinder-reason">What the seller told you about a spouse signing (or add the spouse as a signer)</label>
+      <label className="block text-sm font-medium" htmlFor="spouse-joinder-reason">About a spouse signing: the fact that removes the requirement (or add the spouse as a signer)</label>
       <select id="spouse-joinder-reason" className="w-full rounded-md border bg-background p-2 text-sm" value={reason} onChange={(e) => setReason(e.target.value)}>
-        <option value="">Choose a reason</option>
-        <option value="unmarried">The seller is not married</option>
-        {Object.entries(SPOUSE_JOINDER_REASONS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        <option value="">Choose the fact</option>
+        {facts.map(([key, f]) => <option key={key} value={key}>{f.label}</option>)}
       </select>
+      <input aria-label="Who stated this fact" placeholder="Who stated it (blank means the seller)" className="w-full rounded-md border bg-background p-2 text-sm" value={statedBy} onChange={(e) => setStatedBy(e.target.value)} />
+      {rule && !rule.verified && <p className="text-xs">Rule not yet confirmed by counsel.</p>}
       <Button size="sm" variant="outline" disabled={!reason || busy} onClick={record}>I attest the seller told me this</Button>
       {failed && <p className="text-xs text-destructive">{failed}</p>}
     </div>
