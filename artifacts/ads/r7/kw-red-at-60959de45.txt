@@ -1,0 +1,4 @@
+wave160-kw-guard — tree: /tmp/claude-0/s/693151051605/scratchpad/base-r7 (BASE)
+  ✗ the ad-plan spine exists — "lib/ads/ad-plan.ts is absent"
+
+wave160-kw: 0 passed, 1 failed
