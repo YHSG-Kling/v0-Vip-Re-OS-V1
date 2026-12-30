@@ -17,7 +17,7 @@ import { loadSentinelLosses } from "@/lib/kernel/write-sentinel"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { composeExceptionCenter } from "@/lib/kernel/exception-center"
-import { loadSharedRuleRows } from "@/lib/kernel/law-rule-healing"
+import { loadSharedRuleRows, writesSharedStateRule } from "@/lib/kernel/law-rule-healing"
 import { StateRuleDecision } from "./state-rule-decision"
 
 export const dynamic = "force-dynamic"
@@ -64,6 +64,17 @@ export default async function PlatformContinuityPage() {
     ruleRows.map((r) => ({ id: r.id, subject: r.subject, action: null, outcome: r.outcome, detail: r.detail, createdAt: r.created_at })),
     { maxOpen: ruleRows.length },
   ).open
+
+  // Applied shared rules (every one, paged): platform staff roll one back here.
+  const applied: Array<{ id: string; brokerage_id: string; proposed_change: { summary?: string; draft?: Parameters<typeof writesSharedStateRule>[0] } | null }> = []
+  let appliedError: string | null = null
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await svc.from("improvement_proposals").select("id, brokerage_id, proposed_change")
+      .eq("subject_kind", "law_rule").eq("status", "PROMOTED").order("promoted_at", { ascending: false }).range(from, from + 999)
+    if (error) { appliedError = `Applied state rules could not be read: ${error.message}`; break }
+    applied.push(...((data ?? []) as typeof applied).filter((r) => writesSharedStateRule(r.proposed_change?.draft)))
+    if ((data ?? []).length < 1000) break
+  }
 
   // Fold the week's ledger per tenant (platform-scoped rows fold under "platform").
   const byTenant = new Map<string, { healed: number; escalated: number; failed: number }>()
@@ -140,6 +151,29 @@ export default async function PlatformContinuityPage() {
                   </li>
                 )
               })}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Applied shared state rules ({applied.length})</CardTitle>
+          <p className="text-xs text-muted-foreground">Rolling one back changes it for every brokerage in the state.</p>
+        </CardHeader>
+        <CardContent>
+          {appliedError ? (
+            <p className="text-sm text-red-600">{appliedError}</p>
+          ) : applied.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No shared state rule has been applied.</p>
+          ) : (
+            <ul className="space-y-1.5">
+              {applied.map((r) => (
+                <li key={r.id} className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="min-w-0 flex-1">{r.proposed_change?.summary ?? r.id}</span>
+                  <StateRuleDecision brokerageId={r.brokerage_id} proposalId={r.id} direction="rollback" />
+                </li>
+              ))}
             </ul>
           )}
         </CardContent>

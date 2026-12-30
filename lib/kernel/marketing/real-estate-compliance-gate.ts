@@ -128,6 +128,8 @@ export interface RunComplianceGateParams {
   authorUserId: string
   contentType: 'social_post' | 'ad' | 'listing_remarks' | 'comment_reply' | 'newsletter' | 'blog'
   platforms?: string[]
+  /** The listing the content is about: its OWN state's rules apply even where the brokerage holds no licence or territory. */
+  listingId?: string | null
 }
 
 /** Orchestrator-facing result — enriches ComplianceGateResult with action fields */
@@ -160,6 +162,14 @@ export async function runComplianceGate(
     stateCode = await (await import('@/lib/compliance-rules/state-fair-housing')).resolveBrokerageState(params.brokerageId)
   }
 
+  let listingRefusal: string | null = null
+  if (params.listingId && params.brokerageId) {
+    const { createServiceClient } = await import('@/lib/supabase/service')
+    const { data, error } = await createServiceClient().from('listings').select('state').eq('id', params.listingId).eq('brokerage_id', params.brokerageId).maybeSingle()
+    if (error) listingRefusal = `the listing's state could not be read: ${error.message}`
+    else stateCode = (data as { state?: string | null } | null)?.state || stateCode
+  }
+
   const result = await realEstateComplianceGate({
     content: params.content,
     contentType: params.contentType,
@@ -181,6 +191,7 @@ export async function runComplianceGate(
     const state = await evaluateStateProtectedClasses({ content: params.content, stateCode, brokerageId: params.brokerageId })
     for (const v of state.violations) stateWarnings.push(formatStateFairHousingAdvisory(v))
     stateAdvisories.push(...state.advisories)
+    if (listingRefusal) throw new Error(listingRefusal)
   } catch (e) {
     stateCheckRefusal = `State Fair Housing rules could not be checked: ${(e as Error)?.message ?? String(e)}`
   }

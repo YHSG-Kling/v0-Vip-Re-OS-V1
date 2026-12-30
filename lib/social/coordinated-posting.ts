@@ -344,7 +344,7 @@ export interface PlanDeps extends VariantDeps {
 
 async function defaultComplianceGate(i: { content: string; brokerageId: string; authorUserId: string }) {
   const { runComplianceGate } = await import("@/lib/kernel/marketing/real-estate-compliance-gate")
-  return runComplianceGate({ content: i.content, brokerageId: i.brokerageId, authorUserId: i.authorUserId, contentType: "social_post" })
+  return runComplianceGate({ content: i.content, brokerageId: i.brokerageId, authorUserId: i.authorUserId, contentType: "social_post", listingId: i.listingId })
 }
 async function defaultHasOwnVoice(svc: Svc, brokerageId: string, userId: string): Promise<boolean> {
   const { senderHasOwnVoice } = await import("@/lib/repurpose/refurbish-run")
@@ -480,7 +480,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
       const v = await draft(svc, { brokerageId: actor.brokerageId, senderUserId: owner, platform: String(a.platform).toLowerCase(), approvedText: content })
       if (v.ok) {
         // THE EXISTING FAIR-HOUSING GATE on the exact words this sender will publish.
-        const vg = await complianceGate({ content: v.text, brokerageId: actor.brokerageId, authorUserId: owner })
+        const vg = await complianceGate({ content: v.text, brokerageId: actor.brokerageId, authorUserId: owner, listingId: source.listing_id ?? null })
         if (vg.passed) { content = v.text; variantVersion = v.voiceVersion; advisories = vg.advisories }
         else { copy = "same_text"; why = " Their drafted variant was held by the fair-housing gate, so the approved text is used." }
       } else { copy = "same_text"; why = ` ${v.reason} — the approved text is used.` }

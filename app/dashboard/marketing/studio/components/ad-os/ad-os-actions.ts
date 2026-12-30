@@ -584,6 +584,7 @@ export async function launchListingCampaign(params: {
   // with the reason; the operator retries when the gate is back.
   const adCopyText = params.adCopyText?.trim() || params.campaignName
   const complianceResult = await runComplianceGate({
+    listingId: params.listingId ?? null,
     content: adCopyText,
     brokerageId: tenant.brokerageId,
     authorUserId: tenant.userId,

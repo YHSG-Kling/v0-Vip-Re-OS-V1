@@ -530,6 +530,90 @@ async function national() {
   const g4 = await outbound("CA", "Your new home has updated floors.", [caClass], new Set(["agent_licenses"]))
   check("G-3 state rules that cannot be read refuse the script", !g4.allowed && vids(g4).some((v) => /could not be checked/.test(v)), JSON.stringify(g4.violations))
 
+  // R3 — the second review's cases.
+  const ageRow = { id: "n1", state_code: "NY", protected_class: "age", is_active: true, regulation_reference: "NY Exec. Law 296", severity_default: "high", patterns: [], rule_scope: "advertising" }
+  const kidsRow = { ...ageRow, id: "n2", state_code: "NY", patterns: ["(?:no|adults?\\s+only).*(?:children|kids)"] }
+  const nyHits = async (row: Row, content: string) => (await outbound("NY", content, [row])).violations.filter((v) => /State Fair Housing/.test(v)).length
+  const ordinary = ["Ask your agent about it.", "See the open house page.", "Your mortgage message is ready.", "Two-car garage."]
+  const found: string[] = []
+  for (const [i, t] of ordinary.entries()) {
+    db = mem({ brokerages: [{ id: BROKERAGE, state: "WV" }] })
+    found.push(...(await outbound("NY", t, [ageRow])).violations.filter((v) => /State Fair Housing/.test(v)).map(() => `${i}:${t}`))
+  }
+  check("R1 'age' is not found inside agent, page, message, mortgage or garage", found.length === 0, found.join(" | "))
+  const sectionRow = { ...caClass, id: "n3", state_code: "NY" }
+  const ctl = [await nyHits(kidsRow, "Adults only, no kids."), await nyHits(sectionRow, "Sorry, no Section 8.")]
+  check("R1c CONTROL — 'adults only, no kids' and 'no Section 8' still block where the row applies", ctl.every((n) => n >= 1), JSON.stringify(ctl))
+
+  const gaRow = { ...caClass, id: "ga1", state_code: "GA" }
+  const gateOn = async (listingId: string | null) => {
+    db = mem({ brokerages: [{ id: BROKERAGE, state: "WV", name: "Fictional Realty" }], brokerage_settings: [], farm_territories: [], agent_licenses: [], listings: [{ id: "l-ga", brokerage_id: BROKERAGE, state: "GA" }], state_protected_classes: [gaRow] })
+    return GATE.runComplianceGate({ content: "Fictional Realty: no Section 8.", brokerageId: BROKERAGE, authorUserId: "u1", contentType: "newsletter", listingId })
+  }
+  const withListing = await gateOn("l-ga"), withoutListing = await gateOn(null)
+  const gaHit = (r: { violations: Array<{ detail: string }> }) => r.violations.some((v) => /^State Fair Housing \(GA, /.test(v.detail))
+  check("R2 a Georgia listing applies Georgia's rows at the gate with no Georgia licence or territory", gaHit(withListing) && !gaHit(withoutListing), JSON.stringify(withListing.violations))
+  db = mem({ brokerages: [{ id: BROKERAGE, state: "WV" }], brokerage_settings: [], farm_territories: [], agent_licenses: [], listings: [{ id: "l-ga", brokerage_id: BROKERAGE, state: "GA" }], state_protected_classes: [gaRow],
+    agent_client_messages: [{ id: "m1", brokerage_id: BROKERAGE, status: "proposed", agent_kind: "sphere_of_influence", channel: "email", subject: "Fictional unit", body: "Sorry, no Section 8.", rationale: "", recipient_contact_id: null, entity_type: "listing", entity_id: "l-ga" }] })
+  await DISSENT.runManagerDissent(BROKERAGE)
+  check("R2b …and in the client-message dissent", /State Fair Housing \(GA/.test(String(db.tables.agent_client_messages[0].rationale)), String(db.tables.agent_client_messages[0].rationale))
+
+  // R3 — the healing loop.
+  const run3 = (now: Date) => runLawRuleHealing(db, BROKERAGE, { ...seams({ afford: false, hits: () => [] }).deps, now } as any)
+  const oldItem = (extra: Row[] = [], refuse = new Set<string>()) => mem({ brokerages: [{ id: BROKERAGE, state: TX }], users: extra, improvement_proposals: [{ ...prop("p-old", add, "APPROVED"), decided_at: at(0).toISOString(), decided_by: "u-co" }], state_protected_classes: [], agent_action_ledger: [], self_heal_events: [], notifications: [] }, refuse)
+  db = oldItem([], new Set(["self_heal_events"]))
+  const unread3 = await run3(at(1))
+  check("R3a an unreadable read is said as 'could not check' in the run status", /^could not check: /.test(unread3.status), unread3.status)
+  db = oldItem([])
+  await run3(at(1))
+  for (const d of [8, 15, 22]) await run3(at(d))
+  const stages = () => (db.tables.self_heal_events ?? []).map((r) => r.detail.stage)
+  const before4 = stages().includes("overdue")
+  const last = await run3(at(29))
+  check("R3b nobody told → not marked overdue, retried, and capped at 4 tries with the reason on the item", !before4 && stages().filter((x) => x === "overdue").length === 1 && /Nobody on the platform could be notified/.test(open(db)[0]?.reason ?? ""), JSON.stringify({ before4, stages: stages(), rails: last.refusedRails }))
+  db = oldItem([{ id: "u-staff", platform_role: "superadmin", brokerage_id: null }])
+  await run3(at(1)); await run3(at(8))
+  check("R3c a tenantless platform staff seat is told", (db.tables.notifications ?? []).some((n) => n.user_id === "u-staff" && n.brokerage_id === null) && stages().includes("overdue"), JSON.stringify(db.tables.notifications))
+  await run3(at(31))
+  check("R3d an expiry writes an action-ledger row", (db.tables.agent_action_ledger ?? []).some((r) => r.action === "compliance.law_rule.expire"), JSON.stringify(db.tables.agent_action_ledger?.map((r) => r.action)))
+  const refusedWrite = mem({ self_heal_events: [] })
+  const failing = { ...refusedWrite, from: (t: string) => t === "self_heal_events" ? Object.assign(refusedWrite.from(t), { insert: () => ({ then: (ok: any) => Promise.resolve({ data: null, error: { message: "refused" } }).then(ok) }) }) : refusedWrite.from(t) }
+  let raisedAs = ""
+  try { raisedAs = String(await HEAL.raiseSharedRuleItem(failing, { brokerageId: BROKERAGE, proposalId: "p-x", draft: add, direction: "promote" })) } catch (e) { raisedAs = (e as Error).message }
+  check("R3e a refused item insert is reported, never read as raised", /NOT written/.test(raisedAs), raisedAs)
+  db = mem({ brokerages: [{ id: BROKERAGE, state: TX }], improvement_proposals: [prop("p-rb", add, "PROMOTED")], state_protected_classes: [], agent_action_ledger: [], self_heal_events: [] }, new Set(["self_heal_events"]))
+  const askedRb = await PROPS.rollbackProposal(db, { brokerageId: BROKERAGE, id: "p-rb", actor: officerActor })
+  db = mem(db.tables)
+  await run3(at(1))
+  check("R3f a rollback request whose item was refused is raised by the next pass", !askedRb.ok && /weekly pass sends it/.test(askedRb.error) && open(db).length === 1 && db.tables.self_heal_events[0].detail.direction === "rollback", JSON.stringify({ askedRb, items: open(db) }))
+
+  // R4 — the platform rollback door (the board is stripped source; the action it presses is driven in L20).
+  const board3 = stripComments(src("app/dashboard/superadmin/continuity/page.tsx"))
+  check("R4 the continuity board lists applied shared rules, counted and paged, with a roll-back button", /\.eq\("status", "PROMOTED"\)/.test(board3) && /\{applied\.length\}/.test(board3) && /direction="rollback"/.test(board3) && /\.range\(from, from \+ 999\)/.test(board3))
+
+  // R5 — truthful wording when the same change is already in force.
+  db = mem({ brokerages: [{ id: BROKERAGE, state: TX }], improvement_proposals: [{ ...prop("p-b", add, "APPROVED"), subject_key: "law_rule:v", decided_at: at(0).toISOString(), decided_by: "u-co" }, { ...prop("p-a", add, "PROMOTED"), brokerage_id: "b-other", subject_key: "law_rule:v" }],
+    state_protected_classes: [{ id: "s1", state_code: TX, protected_class: add.name, is_active: true, enforcement_mode: "enforce" }], agent_action_ledger: [], self_heal_events: [], notifications: [] })
+  await run3(at(31))
+  const said = (db.tables.notifications ?? []).map((n) => `${n.title} ${n.body}`).join(" ")
+  check("R5 the asker is told an equivalent rule was applied, never that the rule is unchanged", /equivalent rule approved by another brokerage was applied/.test(said) && !/unchanged|changed nothing/.test(said) && !/b-other/.test(said), said)
+
+  // R6/R7 — readers (stripped source).
+  const approvals = stripComments(src("app/actions/marketing-ai-approvals.ts")), approvalsUi = stripComments(src("app/dashboard/admin/marketing-approvals/marketing-approvals-client.tsx"))
+  check("R6 script approvers are shown the state advisories", /row\.state_advisories = await advisoriesFor/.test(approvals) && /r\.state_advisories\.join/.test(approvalsUi))
+  const social = stripComments(src("app/dashboard/social/social-dashboard-client.tsx")), writer = stripComments(src("lib/social/create-social-post-draft.ts"))
+  check("R7 the draft stores TEXT and the card parses it", /JSON\.stringify\(\{ prompt/.test(writer) && /briefAdvisories\(post\.post_brief\)/.test(social) && /JSON\.parse\(value\)/.test(social))
+  check("R7b the deadline list shows the time-zone basis", /time_zone_basis: basisByType/.test(stripComments(src("app/dashboard/transactions/[id]/page.tsx"))) && /d\.time_zone_basis \?/.test(stripComments(src("app/dashboard/transactions/[id]/transaction-detail-client.tsx"))))
+
+  // R8 — AI off.
+  db = mem({ brokerages: [{ id: "b-off", state: TX }], farm_territories: [], agent_licenses: [], state_protected_classes: [], agent_action_ledger: [], notifications: [], self_heal_events: [],
+    improvement_proposals: [{ ...prop("p-off", add, "APPROVED"), brokerage_id: "b-off", decided_at: at(0).toISOString() }],
+    feature_access_overrides: [{ brokerage_id: "b-off", feature_key: (req("../lib/managers/autonomy-gate") as any).TENANT_AUTONOMY_FEATURE_KEY ?? "autonomous_ai", user_id: null, team_id: null, override_type: "disable", disabled_reason: "paused (fixture)" }] })
+  const offSeams = seams({ maxCalls: 20, budgetUsd: 1, hits: () => [] })
+  const asked8: string[] = []
+  const off = await runLawRuleHealing(db, "b-off", { ...offSeams.deps, now: at(1), search: async ({ query }: { query: string }) => { asked8.push(query); return { answer: null, hits: [], provider: "tavily" } } } as any)
+  check("R8 with autonomy off: nothing researched or enabled, it says so, and the waiting item is still raised", asked8.length === 0 && /autonomy is off/.test(off.status) && db.tables.state_protected_classes.length === 0 && open(db).length === 1, JSON.stringify({ status: off.status, asked: asked8.length }))
+
   // D — a deadline in a two-zone state is never late.
   const MS = req("../lib/transactions/milestone-service") as typeof import("../lib/transactions/milestone-service")
   const CAT = req("../lib/transactions/milestone-catalog") as typeof import("../lib/transactions/milestone-catalog")

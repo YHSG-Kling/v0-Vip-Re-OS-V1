@@ -489,6 +489,14 @@ export default async function TransactionDetailPage({ params }: PageProps) {
   const stages = Object.values(TRANSACTION_STAGES).filter(s => s !== "LOST") as TransactionStage[]
   const currentStageIndex = stages.indexOf(transaction.stage as TransactionStage)
 
+  // Why a deadline fires at the time it does (milestone-service writes the basis on its calendar mirror).
+  const { data: deadlineEvents, error: deadlineEventsError } = await supabase
+    .from("calendar_events").select("metadata").eq("entity_type", "transaction").eq("entity_id", id).eq("brokerage_id", brokerageId)
+  if (deadlineEventsError) console.error(`[transaction page] deadline time-zone basis unread: ${deadlineEventsError.message}`)
+  const basisByType = new Map(((deadlineEvents ?? []) as Array<{ metadata: { deadline_type?: string; time_zone_basis?: string } | null }>)
+    .map((e) => [e.metadata?.deadline_type ?? "", e.metadata?.time_zone_basis ?? null]))
+  const deadlinesWithBasis = ((deadlines ?? []) as Array<{ deadline_type: string }>).map((d) => ({ ...(d as any), time_zone_basis: basisByType.get(d.deadline_type) ?? null }))
+
   return (
     <>
       {agentOfRecord?.departed && (
@@ -619,7 +627,7 @@ export default async function TransactionDetailPage({ params }: PageProps) {
       userType={userType}
       userId={user.id}
       milestones={milestones ?? []}
-      deadlines={deadlines ?? []}
+      deadlines={deadlinesWithBasis}
       participants={participants ?? []}
       participantCountsByRole={participantCountsByRole}
       documents={documents ?? []}

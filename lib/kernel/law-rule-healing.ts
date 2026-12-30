@@ -134,20 +134,36 @@ function warnRowFor(draft: LawRuleDraft, nowIso: string, evidence: Record<string
 
 /** Run ONE law-rule healing pass for one tenant. Never throws into the cron; every refusal is reported. */
 export async function runLawRuleHealing(svc: Svc, brokerageId: string, deps: LawRuleHealingDeps = {}): Promise<LawRuleHealingResult> {
+  const unchecked: string[] = []
+  const out = await healingPass(svc, brokerageId, deps, unchecked)
+  if (unchecked.length) out.status = `could not check: ${unchecked.join("; ")}. ${out.status}`
+  return out
+}
+
+async function healingPass(svc: Svc, brokerageId: string, deps: LawRuleHealingDeps, unchecked: string[]): Promise<LawRuleHealingResult> {
   const now = deps.now ?? new Date()
   const out: LawRuleHealingResult = { jurisdictions: [], findings: [], researched: 0, spentUsd: 0, verified: [], enabledWarn: [], proposed: [], refused: [], refusedRails: [], status: "" }
   if (!brokerageId) { out.status = "no tenant — nothing run"; return out }
 
   // Waiting state-rule approvals first: they age whether or not this run finds anything new.
-  out.refusedRails.push(...(await sweepSharedRuleItems(svc, brokerageId, now)).refusedRails)
+  const swept = (await sweepSharedRuleItems(svc, brokerageId, now)).refusedRails
+  out.refusedRails.push(...swept); unchecked.push(...swept)
 
   const j = await loadTenantJurisdictions(svc, brokerageId)
   out.jurisdictions = j.jurisdictions; out.refusedRails.push(...j.refusedRails)
+  if (j.unread) unchecked.push("the states this brokerage works in")
   const reg = await loadLawRuleRegistry(svc, brokerageId, j.jurisdictions)
   // FAIL CLOSED: a registry we cannot read cannot be compared — nothing is drafted or enabled blind.
   if (!reg.ok) { out.refusedRails.push(reg.error); out.status = "registry unreadable — nothing drafted (fail closed)"; return out }
   out.findings = detectLawRuleGaps(reg.registry, j.jurisdictions, now)
   if (out.findings.length === 0) { out.status = "registry current for every tenant jurisdiction"; return out }
+
+  // The autonomy switch (platform god switch and the tenant's pause): off → the loop still observes, escalates and
+  // expires (above), and researches, enables and proposes nothing.
+  const { autonomyDecision, loadTenantAutonomyHalt } = await import("@/lib/managers/autonomy-gate")
+  const { loadPlatformHalt } = await import("@/lib/platform/platform-controls")
+  const autonomy = autonomyDecision({ managerKey: "compliance_officer", effective: null, platformHalt: await loadPlatformHalt(svc as never), tenantHalt: await loadTenantAutonomyHalt(brokerageId, svc as never) })
+  if (!autonomy.allow) { out.status = `autonomy is off (${autonomy.reason}) — ${out.findings.length} finding(s) reported, nothing researched or enabled`; return out }
 
   const afford = deps.afford ?? (async (b: string) => {
     const { mayUseAndAfford } = await import("@/lib/billing/billing-access")
@@ -330,6 +346,7 @@ export async function applyLawRuleProposal(svc: Svc, brokerageId: string, draft:
 export const SHARED_RULE_FLOW = "shared_state_rule"
 export const SHARED_RULE_ESCALATE_DAYS = 7
 export const SHARED_RULE_EXPIRE_DAYS = 30
+const SHARED_RULE_NOTIFY_TRIES = 4
 export const NEEDS_ENGINEERING = "needs an engineering change — nothing runs a rule of this kind as drafted, so there is no row to apply; the approval is the review"
 
 type Direction = "promote" | "rollback"
@@ -358,7 +375,8 @@ export async function loadSharedRuleRows(svc: Svc, scope: { brokerageId?: string
 
 async function appendSharedRow(svc: Svc, brokerageId: string, proposalId: string, outcome: "escalated" | "resolved" | "dismissed", detail: Record<string, unknown>) {
   const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
-  await recordSelfHeal(svc, { brokerageId, domain: "data_flow", subject: proposalId, action: SHARED_RULE_FLOW, outcome, detail: { ...detail, flow: SHARED_RULE_FLOW } })
+  const written = await recordSelfHeal(svc, { brokerageId, domain: "data_flow", subject: proposalId, action: SHARED_RULE_FLOW, outcome, detail: { ...detail, flow: SHARED_RULE_FLOW } })
+  if (!written) throw new Error(`the waiting item for ${proposalId} was NOT written (self_heal_events refused it)`)
 }
 
 /** Raise the item (idempotent: an open item for the same direction is left alone). Returns true when a row was written. */
@@ -379,6 +397,27 @@ export async function closeSharedRuleItem(svc: Svc, brokerageId: string, proposa
   if (open) await appendSharedRow(svc, brokerageId, proposalId, closure, { direction: open.detail?.direction ?? null })
 }
 
+/** Non-null = the change this proposal asks for is already in force, worded for its asker (no tenant is named). THROWS on a refused read. */
+async function sameChangeInForce(svc: Svc, brokerageId: string, proposalId: string): Promise<string | null> {
+  const { data: mine, error } = await svc.from("improvement_proposals").select("subject_key, proposed_change").eq("id", proposalId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) throw new Error(`the proposal could not be read: ${error.message}`)
+  const draft = (mine as { proposed_change?: { draft?: LawRuleDraft } } | null)?.proposed_change?.draft
+  if (!draft || !writesSharedStateRule(draft)) return null
+  const base = svc.from("state_protected_classes").select("id, is_active, enforcement_mode")
+  const { data: rows, error: rErr } = draft.change === "loosen"
+    ? await base.eq("id", draft.targetRowId)
+    : await base.eq("state_code", draft.jurisdiction).eq("protected_class", draft.name)
+  if (rErr) throw new Error(`state_protected_classes could not be read: ${rErr.message}`)
+  const row = (rows ?? [])[0] as { is_active?: boolean | null; enforcement_mode?: string | null } | undefined
+  const done = draft.change === "loosen" ? row?.is_active === false : !!row && row.is_active !== false && row.enforcement_mode !== "warn"
+  if (!done) return null
+  const { data: other, error: oErr } = await svc.from("improvement_proposals").select("brokerage_id").eq("subject_kind", "law_rule").eq("subject_key", (mine as { subject_key: string }).subject_key).eq("status", "PROMOTED")
+  if (oErr) throw new Error(`applied proposals could not be read: ${oErr.message}`)
+  const elsewhere = ((other ?? []) as Array<{ brokerage_id: string }>).some((o) => o.brokerage_id !== brokerageId)
+  const state = draft.change === "loosen" ? `"${draft.name}" is switched off` : `"${draft.name}" is enforced`
+  return `${elsewhere ? "an equivalent rule approved by another brokerage was applied" : "the same change is already in force"}: ${state} in ${draft.jurisdiction} for every brokerage, so there is nothing left to apply`
+}
+
 /**
  * The tenant's waiting state rules, on the healing run's cadence: raise any approval that has no item, escalate an
  * overdue one once to platform staff, and expire one nobody decided, telling whoever asked.
@@ -394,27 +433,65 @@ async function sweepSharedRuleItems(svc: Svc, brokerageId: string, now: Date): P
       if (known.has(p.id)) continue
       if (await raiseSharedRuleItem(svc, { brokerageId, proposalId: p.id, draft: p.proposed_change?.draft, direction: "promote", summary: p.proposed_change?.summary, askerUserId: p.decided_by, since: p.decided_at ?? now.toISOString() })) out.raised++
     }
+    // A rollback request whose item was never written (refused insert) is raised now.
+    const { data: promoted, error: pErr } = await svc.from("improvement_proposals").select("id, proposed_change, evaluation")
+      .eq("brokerage_id", brokerageId).eq("subject_kind", "law_rule").eq("status", "PROMOTED")
+    if (pErr) throw new Error(`applied law-rule proposals could not be read: ${pErr.message}`)
+    const itemRows = await loadSharedRuleRows(svc, { brokerageId })
+    for (const p of (promoted ?? []) as Array<{ id: string; proposed_change: { draft?: LawRuleDraft; summary?: string } | null; evaluation: { rollback_requested?: { by: string | null; at: string } } | null }>) {
+      const asked = p.evaluation?.rollback_requested
+      if (!asked || itemRows.some((r) => r.subject === p.id && r.detail?.direction === "rollback")) continue
+      if (await raiseSharedRuleItem(svc, { brokerageId, proposalId: p.id, draft: p.proposed_change?.draft, direction: "rollback", summary: p.proposed_change?.summary, askerUserId: asked.by, since: asked.at })) out.raised++
+    }
     for (const item of openSharedItems(await loadSharedRuleRows(svc, { brokerageId }))) {
       const d = item.detail ?? {}
       const days = (now.getTime() - new Date(String(d.since ?? item.created_at)).getTime()) / 86_400_000
       const summary = String(d.summary ?? "A state rule change")
-      if (days >= SHARED_RULE_EXPIRE_DAYS) {
+      const tellAsker = async (title: string, body: string) => {
+        if (!d.asker) return
+        const { error: nErr } = await svc.from("notifications").insert({ brokerage_id: brokerageId, user_id: d.asker, type: "law_rule.expired", title, body: body.slice(0, 480), entity_type: "improvement_proposal", entity_id: item.subject, channel: "in_app", priority: "medium", is_read: false })
+        if (nErr) out.refusedRails.push(`the asker was not told: ${nErr.message}`)
+      }
+      // Close a waiting approval with its reason: ledgered, rejected through the proposal door, item closed.
+      const close = async (why: string, outcome: "expired" | "already_in_force") => {
+        const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+        return withActionLedger<{ ok: true } | { ok: false; error: string }>(
+          { brokerageId, action: "compliance.law_rule.expire", actor: { type: "manager", managerKey: "compliance_officer" }, subject: { type: "improvement_proposal", id: item.subject }, reasonCode: "COMPLIANCE_NOTICE", reasonDetail: why.slice(0, 500), idempotencyKey: `compliance.law_rule.expire:${item.subject}:${String(d.direction)}:${String(d.since)}`, riskClass: "LOW_RISK_WRITE", systemSource: SYSTEM_SOURCE, detail: { direction: d.direction, outcome } },
+          async () => {
+            if (d.direction !== "promote") { await closeSharedRuleItem(svc, brokerageId, item.subject, "dismissed"); return { ok: true as const } }
+            const { decideProposal } = await import("@/lib/kernel/improvement-proposals")
+            const r = await decideProposal(svc, { brokerageId, id: item.subject, decision: "reject", actor: { type: "system" }, reason: why })
+            return r.ok ? { ok: true as const } : { ok: false as const, error: r.error }
+          },
+          { settle: (r) => (r.ok ? { status: "executed", outcome } : { status: "failed", outcome: "refused", error: r.error }), replay: () => ({ ok: false as const, error: "already recorded" }) },
+          { client: svc },
+        )
+      }
+      // Another approval of the same change may already be in force: say exactly that.
+      const inForce = d.direction === "promote" ? await sameChangeInForce(svc, brokerageId, item.subject) : null
+      if (inForce) {
+        const r = await close(inForce, "already_in_force")
+        if (!r.ok) { out.refusedRails.push(`not closed (${item.subject}): ${r.error}`); continue }
+        await tellAsker("Your state rule change is already in force", `${summary} — ${inForce}.`)
+        out.expired++
+      } else if (days >= SHARED_RULE_EXPIRE_DAYS) {
         const why = `expired: platform staff did not decide it within ${SHARED_RULE_EXPIRE_DAYS} days`
-        if (d.direction === "promote") {
-          const { decideProposal } = await import("@/lib/kernel/improvement-proposals")
-          const r = await decideProposal(svc, { brokerageId, id: item.subject, decision: "reject", actor: { type: "system" }, reason: why })
-          if (!r.ok) { out.refusedRails.push(`expiry refused for ${item.subject}: ${r.error}`); continue }
-        } else await closeSharedRuleItem(svc, brokerageId, item.subject, "dismissed")
-        if (d.asker) {
-          const { error: nErr } = await svc.from("notifications").insert({ brokerage_id: brokerageId, user_id: d.asker, type: "law_rule.expired", title: "A state rule change expired unapplied", body: `${summary} — ${why}. The rule is unchanged; approve it again when it can be applied.`.slice(0, 480), entity_type: "improvement_proposal", entity_id: item.subject, channel: "in_app", priority: "medium", is_read: false })
-          if (nErr) out.refusedRails.push(`the asker was not told of the expiry: ${nErr.message}`)
-        }
+        const r = await close(why, "expired")
+        if (!r.ok) { out.refusedRails.push(`expiry refused for ${item.subject}: ${r.error}`); continue }
+        await tellAsker("A state rule change expired unapplied", `${summary} — ${why}. This approval changed nothing; approve it again when it can be applied.`)
         out.expired++
       } else if (days >= SHARED_RULE_ESCALATE_DAYS && d.stage !== "overdue") {
+        const today = now.toISOString().slice(0, 10)
+        if (d.lastTry === today) continue
         const { notifyPlatformStaff } = await import("@/lib/notifications/platform-staff")
-        await notifyPlatformStaff(svc as never, { type: "law_rule.waiting", title: "A state rule change is overdue", body: summary, entityType: "improvement_proposal", entityId: item.subject })
-        await appendSharedRow(svc, brokerageId, item.subject, "escalated", { ...d, stage: "overdue", reason: `Waiting ${Math.floor(days)} days. ${String(d.reason ?? "")}` })
-        out.escalated++
+        const told = await notifyPlatformStaff(svc as never, { type: "law_rule.waiting", title: "A state rule change is overdue", body: summary, entityType: "improvement_proposal", entityId: item.subject })
+        const tries = Number(d.notifyTries ?? 0) + 1
+        const waited = `Waiting ${Math.floor(days)} days. ${String(d.reason ?? "")}`
+        if (told === 0) out.refusedRails.push(`nobody on the platform could be told about ${item.subject} (try ${tries} of ${SHARED_RULE_NOTIFY_TRIES})`)
+        // Marked overdue only when somebody was told, or the tries are used up (then the item says so).
+        const overdue = told > 0 || tries >= SHARED_RULE_NOTIFY_TRIES
+        await appendSharedRow(svc, brokerageId, item.subject, "escalated", { ...d, notifyTries: tries, lastTry: today, ...(overdue ? { stage: "overdue", reason: told > 0 ? waited : `${waited} Nobody on the platform could be notified.` } : {}) })
+        if (overdue) out.escalated++
       }
     }
   } catch (e) {

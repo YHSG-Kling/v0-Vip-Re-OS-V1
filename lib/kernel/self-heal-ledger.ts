@@ -268,7 +268,7 @@ export async function recordSelfHeal(svc: any, evt: {
   action: string
   outcome: SelfHealOutcome
   detail?: Record<string, unknown>
-}): Promise<void> {
+}): Promise<boolean> {
   // Best-effort and NEVER throws (its callers record a heal after the decision already ran),
   // but a refusal is READ and reported, never swallowed (CLAUDE.md §3) — a resolved { error }
   // and a thrown/rejected insert both land in the same log line.
@@ -282,8 +282,10 @@ export async function recordSelfHeal(svc: any, evt: {
       detail: (evt.detail ?? {}) as any,
     })) ?? {}
     if (ledgerErr) console.error(`[self-heal-ledger] self_heal_events row refused: ${ledgerErr.message}`)
+    return !ledgerErr
   } catch (e) {
     console.error(`[self-heal-ledger] self_heal_events insert threw: ${e instanceof Error ? e.message : String(e)}`)
+    return false
   }
 }
 

@@ -899,10 +899,13 @@ async function sharedRuleRefusal(svc: Svc, row: ImprovementProposalRow, actor: P
   if (!rule.protectedActs.includes(healing.SHARED_RULE_FLOW) || rule.protectedSeats.has(String(actor.userType ?? ""))) return null
   // An approval already raised its item (decideProposal; the healing sweep backfills). A refused ROLLBACK has no other door.
   if (direction === "promote") return healing.PLATFORM_ONLY_RULE_CHANGE
+  // The request is kept on the proposal first, so a refused item write is raised by the weekly pass.
+  const asked = { by: actor.userId ?? null, at: new Date().toISOString() }
+  const kept = await patchProposal(svc, row.brokerage_id, row.id, { evaluation: { ...(row.evaluation ?? { evaluator: "none", verdict: "inconclusive", score: null, why: "", detail: {} }), rollback_requested: asked } })
   try {
     await healing.raiseSharedRuleItem(svc, { brokerageId: row.brokerage_id, proposalId: row.id, draft, direction, summary: (row.proposed_change ?? {}).summary as string | undefined, askerUserId: actor.userId })
   } catch (e) {
-    return `${healing.PLATFORM_ONLY_RULE_CHANGE}. It could NOT be sent to them: ${(e as Error).message}`
+    return `${healing.PLATFORM_ONLY_RULE_CHANGE}. It could NOT be sent to them${kept.ok ? " yet (the weekly pass sends it)" : ""}: ${(e as Error).message}`
   }
   return healing.PLATFORM_ONLY_RULE_CHANGE
 }
