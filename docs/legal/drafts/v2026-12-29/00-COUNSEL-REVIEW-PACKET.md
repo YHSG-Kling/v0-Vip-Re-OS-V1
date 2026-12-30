@@ -53,6 +53,10 @@ the machine that held them. Revisions of 02, 03, 05, 07 and 09 were rebuilt from
     before a monthly charge and 32 days before an annual one. If the notice can no longer reach the subscriber 7 days (monthly)
     or 30 days (annual) ahead, collection is paused before the notice is sent, with the invoice kept as a draft, so the notice
     states the moved date; service continues, and collection resumes by itself 7 or 30 days after the first delivery.
+    A MONTHLY renewal is held this way only when it changes the price or terms or ends a trial or promotional price; a routine
+    one at the same price is charged as planned even if the notice did not arrive, and a receipt states the amount. We follow the
+    consumer standard although subscribers are businesses. Counsel confirms this, and whether a change of written terms with no
+    price change (not detected) needs the same hold.
     "Delivered" means the email provider accepted the message; no bounce feedback is read. A subscriber who cancels during the
     pause is not charged for that renewal. Is that lead enough, is moving the charge date acceptable, and is it enough for a
     trial's first annual charge 3 days after sign-up, for which no hold applies?

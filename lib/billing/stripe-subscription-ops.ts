@@ -1103,6 +1103,57 @@ export async function sendSubscriptionReminder(
   return notice({ attempted, sent, replayed })
 }
 
+/**
+ * DOES THIS MONTHLY RENEWAL CHANGE ANYTHING (OI-W160-14)? Stripe's next invoice against the last one it was paid for: each
+ * subscription line's price, and for licensed lines the amount after line discounts (usage varies and is not a change). A trial,
+ * a different price, quantity or discount → the reason. Anything that cannot be compared is a reason too: fail closed.
+ */
+async function renewalChangesTerms(stripeId: string, client?: ChargeStripe): Promise<string | null> {
+  try {
+    const stripe: ChargeStripe = client ?? ((await (await import("@/lib/stripe")).getPlatformStripe()) as unknown as ChargeStripe)
+    const sub = await stripe.subscriptions.retrieve(stripeId, { expand: ["items.data.price.product"] })
+    if (sub?.status === "trialing") return "the renewal ends a trial"
+    const metered = new Set((sub?.items?.data ?? []).filter((i: any) => i.price?.recurring?.usage_type === "metered").map((i: any) => i.id))
+    const terms = (invoice: any): string | null => {
+      if (!invoice?.lines?.data || invoice.lines.has_more) return null
+      const out: string[] = []
+      for (const l of invoice.lines.data as any[]) {
+        const d = l.parent?.subscription_item_details
+        if (l.parent?.type !== "subscription_item_details" || d?.proration) continue
+        if (!Number.isInteger(l.amount)) return null
+        const net = l.amount - (l.discount_amounts ?? []).reduce((t: number, x: any) => t + (x?.amount ?? 0), 0)
+        out.push(`${l.pricing?.price_details?.price ?? d.subscription_item}:${metered.has(d.subscription_item) ? "usage" : net}`)
+      }
+      return out.length ? out.sort().join("|") : null
+    }
+    if (!stripe.invoices.list) return "the last charge could not be read"
+    const paid: any[] = (await stripe.invoices.list({ subscription: stripeId, status: "paid", limit: 5 }))?.data ?? []
+    const before = paid.map(terms).find((t) => t !== null)
+    const next = terms(await stripe.invoices.createPreview({ subscription: stripeId }))
+    if (!before || !next) return "the renewal could not be compared with the last charge"
+    return before === next ? null : "the price or terms change"
+  } catch (err) { return `the renewal could not be compared with the last charge (${(err as Error)?.message})` }
+}
+
+/** THE RECEIPT of a renewal that was charged: Stripe's own paid amount, once per invoice, on the billing rail. */
+export async function sendPaymentReceipt(
+  svc: any,
+  sub: Pick<LifecycleSubRow, "id" | "brokerage_id">,
+  invoice: { id: string; amount_paid: number; currency: string },
+  deps: ChargeNoticeDeps = {},
+): Promise<NoticeResult> {
+  if (invoice.currency !== "usd" || !(invoice.amount_paid > 0)) return notice()
+  const who = await billingNoticeAudience(svc, sub, deps.stripe)
+  if (who.error) return unread("recipients", who.error)
+  const amount = `$${(invoice.amount_paid / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`
+  const url = await billingPageUrl("/settings/billing")
+  const r = await sendBillingNotice(svc, sub, who.people, () => ({
+    subject: `Your ${who.name} payment receipt: ${amount}`,
+    lines: [`We charged ${amount} for the subscription for ${who.name}.`, ...(url ? [`Billing and cancellation: ${url}`] : [])],
+  }), { cycle: `receipt:${invoice.id}`, detail: "payment receipt" }, deps.send)
+  return notice({ ...r, ...(r.sent < r.attempted ? { error: "a receipt was not accepted" } : {}) })
+}
+
 /** The send-ledger cycle of the corrected notice a late-landing hold owes. */
 const movedCycle = (cycle: string) => `${cycle}:moved`
 const HOLD_ACTION = "billing.subscription.hold_renewal"
@@ -1112,7 +1163,8 @@ const RESUME_ACTION = "billing.subscription.resume_renewal"
  * THE RENEWAL HOLD (wave 160 LP2) — MONEY MUST-PASS: a renewal is never charged without its notice, and the subscriber has the
  * whole lead time (30 days annual, 7 monthly) from its FIRST DELIVERY. Run on the same daily tick, after the send. Delivery is
  * PROVEN only by a send that succeeded now or an executed ledger key. Collection is paused, keeping the invoice as a DRAFT
- * (nothing charged, nothing voided; service continues), when the notice can no longer arrive the lead time ahead; where that
+ * (nothing charged, nothing voided; service continues), when the notice can no longer arrive the lead time ahead (a MONTHLY one only when the renewal changes price or terms or
+ * ends a trial or promotion, OI-W160-14); where that
  * could not be checked before the send, when it is delivered late or not delivered 2 days out (platform billing is told at 3). releaseRenewalHolds below sends the notice and resumes by itself.
  * Called TWICE around the send: first with r = null, so a notice that can only arrive late is held BEFORE it is written and
  * states the moved date; then with the send's result.
@@ -1161,6 +1213,12 @@ async function guardRenewal(
     why = r.held ?? r.error ?? "no send succeeded"
     await tell(`${plan.cycle}:t-3`, `${term} renewal on ${plan.aboutIso.slice(0, 10)} and its notice is not delivered: ${why}`)
     if (left > ANNUAL_HOLD_DAYS * DAY_MS) return { held: false, error: null }
+  }
+  // A routine MONTHLY renewal at the same price is charged as planned (OI-W160-14): the notice keeps retrying, staff are told.
+  if (!longTerm) {
+    const change = await renewalChangesTerms(sub.stripe_subscription_id!, deps.stripe)
+    if (!change) return { held: false, error: null }
+    why = `${why}; ${change}`
   }
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
   const outcome = await withActionLedger<"held" | "unconfirmed" | "replayed">(

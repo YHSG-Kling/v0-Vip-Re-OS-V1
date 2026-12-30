@@ -8,7 +8,7 @@ import { setStripeOnboardingByAccount } from "@/lib/connections/vendor-stripe"
 import { buildSubscriptionPatch, otherLiveSubscription, upsertBrokerageSubscription, type NormalizedStripeSub } from "@/lib/billing/subscription-activation"
 import { deriveSubscriptionSeatState, itemFactsOf, normalizeStripeSubscription, type TierSeatLink } from "@/lib/billing/seat-packages"
 import { TENANT_BILLING_WEBHOOK_EVENTS } from "@/lib/billing/stripe-account-scope"
-import { emitSubscriptionTransition, reminderCycle, sendSubscriptionReminder, sendSubscriptionConfirmation, resolveStripeEventTenant, withStripeEventLedger } from "@/lib/billing/stripe-subscription-ops"
+import { emitSubscriptionTransition, reminderCycle, sendSubscriptionReminder, sendSubscriptionConfirmation, sendPaymentReceipt, resolveStripeEventTenant, withStripeEventLedger } from "@/lib/billing/stripe-subscription-ops"
 // The tenant-admin roster, DERIVED (CLAUDE.md §4: spread the Set, never retype
 // `["broker", "admin", …]`) — lane 140O replaced the inline owner lookup below.
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
@@ -324,6 +324,15 @@ export async function POST(request: NextRequest) {
         if (error) {
           refused.push(`billing_invoices: ${error.message}`)
         } else {
+          // THE RECEIPT of a renewal (OI-W160-14). Once per invoice per person (action ledger); a failure lets Stripe redeliver.
+          const inv = invoice as any
+          const stripeSubId = inv.parent?.subscription_details?.subscription ?? inv.subscription
+          if (inv.billing_reason === "subscription_cycle" && typeof stripeSubId === "string") {
+            const { data: row, error: rowErr } = await supabase.from("subscriptions").select("id, brokerage_id")
+              .eq("stripe_subscription_id", stripeSubId).eq("brokerage_id", brokerageId).maybeSingle()
+            const receipt = row ? await sendPaymentReceipt(supabase, row, inv) : null
+            if (rowErr || receipt?.error) refused.push(`payment receipt: ${rowErr?.message ?? receipt?.error}`)
+          }
           // RECONCILIATION (wave 141H, m777): the discount STRIPE applied, from the invoice's own
           // total_discount_amounts — amount_cents above is already the discounted amount_paid. A
           // SEPARATE write: until m777 is applied the column is absent and this UPDATE is refused

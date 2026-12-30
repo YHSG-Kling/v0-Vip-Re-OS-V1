@@ -249,7 +249,7 @@ console.log("\n━━━ C · the triage ━━━")
   const t4 = ticket(svc, { lane: "tenant_to_platform", subject: "Our office cannot see the compliance queue", submitted_by_user_id: ADMIN })
   let affordCalled = false
   const r4 = await triageSupportTicket(svc, input(t4, { actor: { userType: "broker" } }), { afford: async () => { affordCalled = true; return { allowed: true, reason: "x" } }, model: async (p) => { calls.push({ platformPaid: p.platformPaid, brokerageId: p.brokerageId }); return verdict({ category: "technical", priority: "medium", answer: null, groundedIn: [], needsHuman: true }) } })
-  // PENDING OWNER RULING (integrator): a platform-lane ticket consults the tenant's AI gate (CONTROL: C4's platformPaid).
+  // RULE MOVED BY THE OWNER (OI-W160-14): a platform-lane ticket consults the tenant's AI gate (CONTROL: C4's platformPaid).
   // The platform lane still books on the platform (platformPaid) but now consults
   // the tenant's AI gate too — a tenant with AI off has its ticket read by no model (was: "no tenant budget gate").
   ok(affordCalled && calls[calls.length - 1].platformPaid === true && r4.model === "routed" && r4.needsHuman, "the platform lane consults the tenant's AI gate and rides the platform's own ledger (platformPaid)")

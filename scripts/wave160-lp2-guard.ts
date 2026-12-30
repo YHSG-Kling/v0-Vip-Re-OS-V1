@@ -408,14 +408,15 @@ async function main() {
       subscriptions: [{ id: S1, brokerage_id: B1, status: "active", stripe_subscription_id: "sub_lp2", stripe_customer_id: null, tier_id: null, trial_end: null, cancel_at: null, created_at: "2024-01-01T00:00:00Z", current_period_start: o.start === false ? null : new Date(end - (o.term ?? 365) * DAY).toISOString(), current_period_end: new Date(end).toISOString(), ...o.over }],
       notifications: [],
     }) }
-  const stripeFor = (daysLeft: number, interval = "year", o: { dead?: boolean; ignoresPause?: boolean; ignoresResume?: boolean } = {}) => {
+  const stripeFor = (daysLeft: number, interval = "year", o: { dead?: boolean; ignoresPause?: boolean; ignoresResume?: boolean; last?: number; lastOff?: number } = {}) => {
     const st: any = { paused: false, behavior: "keep_as_draft", calls: 0, resumes: 0, cancel: false, draft: null, draftUpdates: 0 }
     const end = Math.floor((T0 + daysLeft * DAY) / 1000)
     const price = { recurring: { interval, interval_count: 1, usage_type: "licensed" }, product: { name: "Brokerage plan" } }
     const sub = () => stripeSub({ pause_collection: st.paused ? { behavior: st.behavior } : null, cancel_at_period_end: st.cancel, items: { data: [{ current_period_end: end, price }], has_more: false } })
+    const billed = (amount: number, off = 0) => preview({ amount_due: 199000, lines: { has_more: false, data: [{ amount, discount_amounts: off ? [{ amount: off }] : [], parent: { type: "subscription_item_details", subscription_item_details: { proration: false, subscription_item: "si_1" } } }] } })
     // The fake Stripe keeps the renewal's invoice as a draft once the renewal date passes while paused.
     const drafts = () => { if (!st.draft && st.paused && (G.__LP2.clock ?? T0) >= end * 1000) st.draft = { ...preview({ amount_due: 199000 }), id: "in_held", created: end, auto_advance: false }; return st.draft ? [st.draft] : [] }
-    st.client = { subscriptions: { retrieve: async () => { if (o.dead) throw new Error("stripe down"); return sub() } }, invoices: { createPreview: async () => preview({ amount_due: 199000 }), list: async () => ({ data: drafts(), has_more: false }), update: async (_id: string, p: any) => { st.draftUpdates++; drafts(); Object.assign(st.draft, p); return st.draft } } }
+    st.client = { subscriptions: { retrieve: async () => { if (o.dead) throw new Error("stripe down"); return sub() } }, invoices: { createPreview: async () => billed(199000), list: async (q: any) => ({ data: q?.status === "paid" ? [billed(o.last ?? 199000, o.lastOff)] : drafts(), has_more: false }), update: async (_id: string, p: any) => { st.draftUpdates++; drafts(); Object.assign(st.draft, p); return st.draft } } }
     st.pause = async () => { st.calls++; if (o.dead) return { applied: false, skipped: false, error: "down" }; if (!o.ignoresPause) st.paused = true; return { applied: true, skipped: false } }
     st.resume = async () => { st.resumes++; drafts(); if (!o.ignoresResume) st.paused = false; return { applied: true, skipped: false } }
     return st
@@ -441,7 +442,7 @@ async function main() {
   rm = rWorld({ daysLeft: 29, start: false }); st = stripeFor(29); reset(); await sweep(rm, st)
   check("9o a row with no period start: Stripe says it is annual and the notice goes", mail.length === 1, { mail: mail.length })
   rm = rWorld({ daysLeft: 3 }); st = stripeFor(3); reset(); await sweep(rm, st, { sends: false }); await sweep(rm, st, { sends: false })
-  // PENDING OWNER RULING (integrator): a notice that can only arrive late pauses collection at the first attempt, not 2 days out.
+  // RULE MOVED BY THE OWNER (OI-W160-14): an annual notice that can only arrive late pauses collection at the first attempt, not 2 days out.
   // CONTROL 9x / 9y.
   check("9p undelivered at 3 days: held at the first late attempt, billing told once", said9(/ANNUAL renewal/) === 1 && st.calls === 1 && st.paused, staff.map((n) => n.body))
   rm = rWorld({ daysLeft: 2 }); st = stripeFor(2); reset()
@@ -467,7 +468,8 @@ async function main() {
   await sweep(rm, st, { at: T0 + 30.4 * DAY }); const early = st.resumes; await sweep(rm, st, { at: T0 + 30.6 * DAY })
   check("9t-4 …and it resumes 30 days after THAT delivery, not after the hold", early === 0 && st.resumes === 1 && st.draft?.auto_advance === true, { early, r: st.resumes })
 
-  rm = rWorld({ daysLeft: 6, term: 30 }); st = stripeFor(6, "month"); reset(); await sweep(rm, st)
+  // FIXTURE MOVED (OI-W160-14): only a monthly renewal that CHANGES price is held, so this one does.
+  rm = rWorld({ daysLeft: 6, term: 30 }); st = stripeFor(6, "month", { last: 150000 }); reset(); await sweep(rm, st)
   await sweep(rm, st, { at: T0 + 6.9 * DAY }); const m7 = st.resumes; await sweep(rm, st, { at: T0 + 7.1 * DAY })
   check("9t-5 monthly delivered 6 days out: held, then collected 7 days after delivery", st.calls === 1 && m7 === 0 && st.resumes === 1 && st.draft?.auto_advance === true, { calls: st.calls, m7, r: st.resumes })
   rm = rWorld({ daysLeft: 31 }); st = stripeFor(31); reset(); await sweep(rm, st)
@@ -552,9 +554,24 @@ async function main() {
   check("9u unreadable subscription: a hold is attempted and 'could not check' is escalated, never silent", st.calls === 1 && u1?.renewalsHeld === 0 && said9(/COULD NOT CHECK OR HOLD/) === 1 && u1.errors.some((e: string) => /not confirmed/.test(e)), { u1, s: staff.map((n) => n.body) })
   rm = rWorld({ daysLeft: 2 }); st = stripeFor(2, "year", { ignoresPause: true }); reset(); const u2 = await sweep(rm, st, { sends: false })
   check("9v a pause Stripe does not show back is not reported as held", u2?.renewalsHeld === 0 && said9(/renewal is HELD/) === 0 && said9(/COULD NOT CHECK OR HOLD/) === 1, u2)
-  // PENDING OWNER RULING (integrator): an undelivered MONTHLY renewal notice holds the charge as an annual one does. CONTROL 9x.
-  rm = rWorld({ daysLeft: 1, term: 30 }); st = stripeFor(1, "month"); reset(); await sweep(rm, st, { sends: false })
-  check("9w an undelivered monthly renewal is held too", st.calls === 1 && said9(/renewal is HELD/) === 1, st.calls)
+  // RULE MOVED BY THE OWNER (OI-W160-14): an undelivered MONTHLY notice holds the charge only when the renewal changes price or terms or ends a
+  // trial or promotion. A routine one is charged as planned; the notice keeps retrying, staff are told, the receipt goes out.
+  const monthly = async (o: { last?: number; lastOff?: number }, mod = ops) => { rm = rWorld({ daysLeft: 2, term: 30 }); st = stripeFor(2, "month", o); reset(); let tries = 0
+    const wrapped = { ...mod, runSubscriptionLifecycleSweep: (m: any, at: Date, d: any) => mod.runSubscriptionLifecycleSweep(m, at, { ...d, send: async (p: any) => { if (p.ledger.cycle.startsWith("renewal")) tries++; return d.send(p) } }) }
+    await sweep(rm, st, { sends: false, mod: wrapped }); await sweep(rm, st, { sends: false, at: T0 + DAY, mod: wrapped }); return { calls: st.calls, paused: st.paused, tries, told: said9(/not delivered/), held: said9(/renewal is HELD/) } }
+  const same = await monthly({})
+  check("9w a same-price monthly renewal is charged on time: never paused, the notice retried each tick, billing told once", same.calls === 0 && !same.paused && same.tries === 2 && same.told === 1 && same.held === 0, same)
+  const dearer = await monthly({ last: 150000 })
+  check("9w-2 a monthly renewal that changes the price is held", dearer.calls === 1 && dearer.paused && dearer.held === 1, dearer)
+  const promo = await monthly({ lastOff: 40000 })
+  check("9w-3 a monthly renewal that ends a promotional price is held", promo.calls === 1 && promo.paused && promo.held === 1, promo)
+  const holdsAll = await mutant(OPS, "if (!change) return { held: false, error: null }", "")
+  const all9 = await monthly({}, holdsAll)
+  check("9w-4 CONTROL without the comparison the routine renewal is paused too", !holdsAll.__noMutation && !holdsAll.__loadError && all9.paused, holdsAll.__loadError ?? all9)
+  rm = rWorld({ daysLeft: 2, term: 30 }); reset(); const got: any[] = []
+  const pay = () => quiet(() => ops.sendPaymentReceipt?.(rm, { id: S1, brokerage_id: B1 }, { id: "in_1", amount_paid: 199000, currency: "usd" }, { send: async (p: any) => { got.push(p); return { success: true } } })) as Promise<any>
+  await pay()
+  check("9w-5 the charged renewal's receipt states Stripe's paid amount, once per invoice and person, from the webhook", got.length === 1 && /\$1,990\.00 USD/.test(got[0].text) && got[0].ledger.cycle === `receipt:in_1:${U_SEAT}` && /sendPaymentReceipt\(supabase, row, inv\)/.test(code("app/api/billing/webhook/route.ts")), got)
   rm = rWorld({ daysLeft: 2, over: { cancel_at: new Date(T0 + 2 * DAY).toISOString() } }); st = stripeFor(2); reset(); await sweep(rm, st, { sends: false })
   check("9x a subscription set to cancel is not paused", st.calls === 0)
   const noGuard = await mutant(OPS, "const end = Date.parse(plan.aboutIso)\n  const left", "return { held: false, error: null }\n  const end = Date.parse(plan.aboutIso)\n  const left")
