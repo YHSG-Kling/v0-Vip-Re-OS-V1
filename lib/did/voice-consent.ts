@@ -899,12 +899,14 @@ async function writeLikenessTask(svc: Svc, brokerageId: string, title: string, d
  * in the tenant's own words and a ledger entry, so it stays on a board until someone closes it. A task that cannot be written is
  * said, whether or not the bell rang.
  */
-async function platformProviderTask(svc: Svc, brokerageId: string, staffText: string, tenantTitle: string, tenantDetail: string = tenantTitle): Promise<{ told: boolean; id: string | null; error: string | null }> {
+async function platformProviderTask(svc: Svc, brokerageId: string, withdrawal: string[], staffText: string, tenantTitle: string, tenantDetail: string = tenantTitle): Promise<{ told: boolean; id: string | null; error: string | null }> {
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
   const { createHash } = await import("node:crypto")
   return withActionLedger<{ told: boolean; id: string | null; error: string | null }>(
     { brokerageId, action: "voice.provider_deletion.task", actor: { type: "system" }, subject: { type: "brokerage", id: brokerageId }, riskClass: "LEGAL", reasonCode: "COMPLIANCE_NOTICE",
-      reasonDetail: staffText.slice(0, 500), idempotencyKey: `voice_provider_deletion:${brokerageId}:${createHash("sha256").update(staffText).digest("hex").slice(0, 20)}`, detail: { staff: staffText } },
+      reasonDetail: staffText.slice(0, 500),
+      // Keyed on the WITHDRAWAL (the grant rows it withdrew): the same event is one task; withdrawing a new grant of the same face is a new one.
+      idempotencyKey: `voice_provider_deletion:${brokerageId}:${createHash("sha256").update(`${[...withdrawal].sort().join(",")}|${staffText}`).digest("hex").slice(0, 20)}`, detail: { staff: staffText, withdrawal } },
     async () => {
       let told = 0
       try {
@@ -1003,7 +1005,7 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
   // Each human task is a REAL task row a person sees on the brokerage's task board — never only a string in a JSON column.
   for (const title of reach.humanTasks) {
     const staff = forPlatform.get(title)
-    const t = staff ? await platformProviderTask(svc, a.brokerageId, staff, title) : { told: false, ...(await writeLikenessTask(svc, a.brokerageId, title, title)) }
+    const t = staff ? await platformProviderTask(svc, a.brokerageId, w.ids ?? [], staff, title) : { told: false, ...(await writeLikenessTask(svc, a.brokerageId, title, title)) }
     if (t.id) reach.humanTaskIds.push(t.id)
     else if (t.error) reach.errors.push(`human task not written: ${t.error}`)
   }
@@ -1045,7 +1047,7 @@ export async function revokeTwinLikenessEverywhere(svc: Svc, a: { brokerageId: s
   withdrawn += w.ids.length
   if (w.ids.length) {
     const why = "its owner withdrew the grant. Until then it cannot appear here: every route asks the grant ledger."
-    const t = await platformProviderTask(svc, a.brokerageId, `Delete the twin's face ${a.likenessId} at its provider (D-ID / Simli): ${why}`, `Ask VIPAgents.ai support to delete the twin's face ${a.likenessId} at its provider (D-ID / Simli): ${why} ${HELD_BY_PLATFORM}`)
+    const t = await platformProviderTask(svc, a.brokerageId, w.ids, `Delete the twin's face ${a.likenessId} at its provider (D-ID / Simli): ${why}`, `Ask VIPAgents.ai support to delete the twin's face ${a.likenessId} at its provider (D-ID / Simli): ${why} ${HELD_BY_PLATFORM}`)
     if (t.id) humanTaskIds.push(t.id)
     else if (t.error) errors.push(`human task not written: ${t.error}`)
   }
@@ -1152,6 +1154,7 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
   }
 
   // ── Wave 159 (Y8, DG-02): grants that cover only a FACE (no voice) — withdrawn too, so the ledger refuses them at once ──────
+  const withdrawnFaceGrants: string[] = []
   const faceGrants = await readTwinGrantTerms(svc, { brokerageId: a.brokerageId, agentId: a.agentId })
   if (faceGrants.ledger === "unreadable") {
     out.errors.push(`face grants could not be listed: ${faceGrants.error}`)
@@ -1161,6 +1164,7 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
     const w = await withdrawRowsById(svc, { brokerageId: a.brokerageId, ids, revokedByUserId: a.revokedByUserId })
     if (!w.ok) { out.errors.push(`face grants not withdrawn: ${w.error}`); task("Withdraw the departed agent's face grants by hand — the automatic withdrawal was refused.") }
     else if (w.ids.length !== ids.length) out.errors.push(`face grants: ${ids.length} standing, ${w.ids.length} withdrawn`)
+    if (w.ok) withdrawnFaceGrants.push(...w.ids)
   }
 
   // ── Faces: the agent's twins in this tenant ────────────────────────────────────────────────────────────────────────────
@@ -1221,7 +1225,7 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
   for (const v of out.voices) if (v.reach) { out.humanTasks.push(...v.reach.humanTasks); out.humanTaskIds.push(...v.reach.humanTaskIds); out.errors.push(...v.reach.errors.map((e) => `voice ${v.voiceId}: ${e}`)) }
   for (const { title, detail, staff } of ownTasks) {
     out.humanTasks.push(detail)
-    const t = staff ? await platformProviderTask(svc, a.brokerageId, staff, title, detail) : { told: false, ...(await writeLikenessTask(svc, a.brokerageId, title, detail)) }
+    const t = staff ? await platformProviderTask(svc, a.brokerageId, [...voiceIds, ...withdrawnFaceGrants], staff, title, detail) : { told: false, ...(await writeLikenessTask(svc, a.brokerageId, title, detail)) }
     if (t.id) out.humanTaskIds.push(t.id)
     else if (t.error) out.errors.push(`human task not written: ${t.error}`)
   }
