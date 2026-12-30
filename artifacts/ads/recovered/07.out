@@ -1,0 +1,99 @@
+237:      "WAVE 103 (lane 103B). The agent_overloaded signal (recruiting_manager → ai_isa, lib/kernel/capacity-guardian-runner.ts) has been the wire since the guardian was built; the ONE capacity answer (MAINTENANCE_DOMAINS agent_capacity_one_answer, capacity_guardian) now also THROTTLES the ISA's stale-contact / contact-NBA batch (app/api/cron/stale-contact-monitor — fewer automated touches on a book whose agent is over; every reply lands on that agent) and raises agent_reassignment_suggested after N days over. The contact scope of the same layer is the over-touch engine (lib/kernel/deconflict, campaign_orchestrator-stewarded): every outbound chokepoint consults it and it reads buyer_fatigue_scores. Three stewardships execute one rule — nobody is handed, or hammered with, work they cannot carry.",
+347:      "THE SECOND CONSUMER OF THE SAME TABLE, and a different crossing than public_records_seller_signals above. lib/external/batchdata-seller-signals.ts (MAINTENANCE_DOMAINS.batchdata_seller_signals → data_steward) writes motivated_seller_signals, a table TABLE_MANAGER stewards to ai_isa; lib/education/seller-signal-education-context.ts now READS four of its signal kinds — senior_owner, inherited_property, recent_divorce, household_outgrown — and the band, personas and protected-class basis it derives decide WHICH LESSON and WHICH RAIL the side-appropriate concierge proposes (MAINTENANCE_DOMAINS.education_delivery_loop → shopping_agent; conciergeForSide routes the seller side to listing_concierge, and these are SELLER signals, so the seller-side concierge is the primary consumer, not an incidental one). Three stewardships on one path and no manager owns two of them.\n\nWHY recruiting_manager IS NOT IN THIS ENTRY, stated rather than left to inference: it stewards learning_modules and learning_assignments and authors the client lessons (MAINTENANCE_DOMAINS.client_education_author), so the assignment row this wire writes lands on its table — but that overlap is with the CONCIERGES over the education catalog and is already carried by client_education_author's own charter. This domain is the SIGNAL reaching the selector. Adding a fifth manager here would license referral edges the overlap does not justify.\n\nDeclared WITH the wire rather than after it — the note on public_records_seller_signals records what it cost to do the opposite.",
+397:  // MAINTENANCE_DOMAINS entries below had said "CROSS-COOPERATED … co-owners …" in
+1587:  ad_connector: { manager: "ads_manager", proof: "test:ad-connector", what: "LANE 73C proof-ownership burn-down (2026-09-18): this proof was package.json-registered and running, but had no MAINTENANCE_DOMAINS owner (part of the ~301 unowned-proof debt the census found). Owner assigned by domain keyword; the proof's own header: \"scripts/ad-connector-simulator.ts Wave 42 \u2014 the AD CONNECTOR layer (Meta + Google): PII is normalized + SHA-256 hashed before leaving our server, provider responses map cleanly to ad_performance, audiences route by type (custom upload / lookalike seed / platform-native), and an audience never fake-succeeds without a connected account. Layer 1 \u2014 pure: PII normalization + hashing (Meta/Google match-key spec); Meta Insights + Google report \u2192 normal
+action-ledger-guard.ts
+agent-booking-ledger-simulator.ts
+commission-ledger-sync-simulator.ts
+compliance-ledger-simulator.ts
+concession-ledger-guard.ts
+content-lane-ledger-simulator.ts
+event-claims-ledger.ts
+ledger-receipts-acquisition-guard.ts
+ledger-receipts-customer1-guard.ts
+ledger-receipts-customer2-guard.ts
+ledger-receipts-finance1-guard.ts
+ledger-receipts-last-guard.ts
+ledger-receipts-late-guard.ts
+ledger-receipts-marketing1-guard.ts
+ledger-receipts-platform1-guard.ts
+ledger-receipts-platform2-guard.ts
+ledger-receipts-platform2-rows.json
+ledger-receipts-round5-guard.ts
+ledger-receipts-tail-guard.ts
+ledger-receipts-transaction1-guard.ts
+ledger-receipts-transaction2-guard.ts
+ledger-receipts-visible-guard.ts
+lifetime-ledger-guard.ts
+migration-ledger-guard.ts
+open-loop-ledger-dispositions-149j.ts
+open-loop-ledger-dispositions-153k.ts
+open-loop-ledger-dispositions-153l.ts
+open-loop-ledger-dispositions-154k.ts
+open-loop-ledger-dispositions-154m.ts
+open-loop-ledger-dispositions-155k.ts
+open-loop-ledger-dispositions.ts
+open-loop-ledger-guard.ts
+open-loop-ledger.ts
+os-coverage-ledger-baseline.json
+os-coverage-ledger.ts
+outcome-ledger-simulator.ts
+roi-outcome-ledger-guard.ts
+seat-gate-census-ledger.json
+sequence-step-ledger-simulator.ts
+/**
+ * scripts/open-loop-ledger.ts — WAVE 148, lane 148K: "every open loop and every blind spot, waves 142–147".
+ *
+ * Owner ruling 18 (2026-11-01): "Handle ALL blind spots of ALL waves — every '## Blind spots' paragraph in lane142–147
+ * notes is a line item: closed, or honestly carried with its reason." Ruling 23: close every autonomous loop; build every
+ * "not available yet" capability. This script is the BOOKS for that: one row per recorded item, each with a status and
+ * either PROOF (closed — a repo file:line the generator re-derives every run) or a REASON + OWNER (carried).
+ *
+ * Three modes:
+ *   npx tsx scripts/open-loop-ledger.ts --extract <notesDir>   capture the recorded items from the lane notes
+ *        (lane14*-notes.md: "## Still open", "## Outside-lane", "## Blind spots", "## WAITING_EXTERNAL",
+ *        "## Owner decisions", the convergence lanes' "Items NOT closed" / "Owner items" / "Still red") and the wave
+ *        reports' §18–§19 into docs/operations/open-loop-ledger-inventory.json. The notes live in the integrator's
+ *        scratchpad, not the repo, so the inventory is the checked-in snapshot; the guard re-extracts and compares
+ *        whenever OPEN_LOOP_NOTES_DIR points at the notes.
+ *   npx tsx scripts/open-loop-ledger.ts --write                render docs/operations/OPEN-LOOP-LEDGER.md
+ *   npx tsx scripts/open-loop-ledger.ts                        print the summary (no write)
+ *
+ * Statuses are DERIVED, never pinned: a closure names evidence as `path#anchor` (the generator finds the anchor in
+ * STRIPPED source — a tombstone is not a call site, CLAUDE.md §2 — and prints the line it lands on), `mig:mNNN` (line 1
+ * of the migration carries the APPLIED LIVE stamp), or `key:test:x` (the key is in package.json). Evidence that stops
+ * resolving turns test:open-loop-ledger red rather than reading as closed. An item with no manual disposition and no
+ * rule match is carried as `unverified` with the owning wave-148 lane derived from the files it cites — the honest
+ * default: "recorded open, no closure evidence found", never "closed".
+ */
+import { createHash } from "node:crypto"
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import path from "node:path"
+import { stripComments } from "./strip-comments"
+import { MANUAL_DISPOSITIONS } from "./open-loop-ledger-dispositions"
+
+export const INVENTORY_PATH = "docs/operations/open-loop-ledger-inventory.json"
+export const LEDGER_PATH = "docs/operations/OPEN-LOOP-LEDGER.md"
+export const CAPABILITY_AUDIT_PATH = "docs/architecture/CAPABILITY-SURFACE-AUDIT.md"
+
+// ── vocabularies (one spelling each — CLAUDE.md §6) ──────────────────────────────────────────────�
+export const SECTION_CODES = {
+  SO: "Still open", OL: "Outside-lane", BS: "Blind spots", WE: "WAITING_EXTERNAL", OD: "Owner decisions",
+  NC: "Items not closed", OI: "Owner items", SR: "Still red", RP: "Wave report §18–19", CS: "Capability surface",
+} as const
+21: * of the migration carries the APPLIED LIVE stamp), or `key:test:x` (the key is in package.json). Evidence that stops
+76:  /** evidence for a closure: `path#anchor` · `mig:mNNN` · `key:test:name` · `env:NAME` (a carried item's proof that the name is real) */
+200:// ── repo reads (evidence) ──────────────────────────────────────────────────────�
+273:  if (ev.startsWith("key:")) {
+281:    return at ? { ev, ok: true, at } : { ev, ok: false, why: `no stripped lib/ app/ source reads process.env.${ev.slice(4)}` }
+297:  if (hash < 0) return { ev, ok: false, why: "evidence must be path#anchor, raw:, absent:, mig:, key:, chain: or env:" }
+327:  [/^lib\/ads\/ad-lead-intake\.ts$/, "lane148B"],
+338:  [/^(lib\/ads\/|lib\/compliance-rules\/)/, "lane148C"],
+358:  WE_CRED: "External credential named by VARIABLE only; the owner provides it (wave-148 ruling: no keys, no purchases, no env changes). The proof column shows where the runtime reads the name.",
+364:  BS_STATIC: "A static census reads stripped source: each finder carries a positive control, and a semantically equivalent shape outside its pattern stays unseen. Inherent to static measurement.",
+388:    const keyOk = keys.every((k) => resolveEvidence(`key:${k}`).ok)
+390:      return { d: { s: "closed", e: [...migs.map((m) => `mig:${m}`), ...keys.map((k) => `key:${k}`)], by: "integrator (Supabase MCP apply)", r: "[CHORE_MIG]" }, basis: "rule:migration-applied" }
+393:  if (keys.length > 0 && /^(\**)?(lane \d{0,3}I\b|lane I\b|package\.json|integrator|I:|keys?)/i.test(t) && keys.every((k) => resolveEvidence(`key:${k}`).ok) && !/\b(replace|build|wire|delete|inser
+394:    return { d: { s: "closed", e: keys.map((k) => `key:${k}`), by: "registry/keys lane (I) of the wave", r: "[CHORE_KEYS]" }, basis: "rule:keys-present" }
+476:      const text = `Migration-gated fallback at ${mig[1]} names ${mig[2]}, which the audit reads as WRITTEN`
+560:  return [reason, proofs && `reads: ${proofs}`].filter(Boolean).join(" ")
