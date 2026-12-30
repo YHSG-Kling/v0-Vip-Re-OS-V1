@@ -43,9 +43,13 @@ was re-read for this rebuild.
 ## Questions for counsel
 
 17. **Reach of the automatic-renewal law.** Which state automatic-renewal statutes reach a business subscriber, including a solo
-    licensed agent? The product sends a renewal notice 7 days before a monthly charge and 30 days before an annual one, and holds
-    an annual charge whose notice was not delivered. Is that lead enough, including for a trial's first annual charge 3 days after
-    sign-up?
+    licensed agent? What the product does today (run only against a simulated Stripe): a renewal notice is sent from 9 days
+    before a monthly charge and 32 days before an annual one. If the notice is first delivered with less than 7 days (monthly) or
+    30 days (annual) left, or has not been delivered 2 days before the charge, collection is paused with the invoice kept as a
+    draft, service continues, and collection resumes by itself 7 or 30 days after the first delivery, so the charge date moves.
+    "Delivered" means the email provider accepted the message; no bounce feedback is read. A subscriber who cancels during the
+    pause is not charged for that renewal. Is that lead enough, is moving the charge date acceptable, and is it enough for a
+    trial's first annual charge 3 days after sign-up, for which no hold applies?
 18. **Annual reminder.** Where a statute requires an annual reminder to a monthly subscriber (for example California AB 2863), none
     is built. Is one required for this audience?
 19. **Records kept at the platform.** On what basis does the platform keep a departed brokerage's records, for how long, and who may

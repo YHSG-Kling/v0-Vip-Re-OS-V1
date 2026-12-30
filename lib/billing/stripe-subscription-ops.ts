@@ -389,14 +389,17 @@ const DAY_MS = 86_400_000
 
 /** Stripe's own customer.subscription.trial_will_end lead time — the sweep matches it. */
 const TRIAL_REMINDER_DAYS = 3
-/** Renewal notice lead time (auto-renewal notice before the charge): monthly, and annual or longer. */
+/** Renewal notice lead time (auto-renewal notice before the charge): monthly, and annual or longer. The subscriber gets the whole
+ *  of it from FIRST DELIVERY (integrator practice ruling 2026-12-30): a notice delivered later than this moves the charge. */
 const RENEWAL_REMINDER_DAYS = 7
 const ANNUAL_REMINDER_DAYS = 30
-/** An annual notice not delivered this close to the charge: platform billing is told. */
+/** The send window opens this much before the lead time, so a daily tick delivers with the whole lead still ahead. */
+const SEND_MARGIN_DAYS = 2
+/** A notice not delivered this close to the charge: platform billing is told. */
 const ANNUAL_ESCALATE_DAYS = 3
 /** …and this close the charge is HELD. Two days, so the daily sweep has a tick before the charge. */
 const ANNUAL_HOLD_DAYS = 2
-/** A renewal hold a person has not lifted is raised again after this long, once. */
+/** A held renewal whose notice is still undelivered after this long is raised again, once. */
 const HOLD_FOLLOW_UP_DAYS = 7
 
 export type LifecycleReminderKind = "trial_end" | "renewal"
@@ -448,7 +451,7 @@ export function planLifecycleReminder(
     const end = Date.parse(sub.current_period_end)
     if (!Number.isFinite(end)) return null
     const left = end - now.getTime()
-    return left > 0 && left <= (longTermRow(sub) ? ANNUAL_REMINDER_DAYS : RENEWAL_REMINDER_DAYS) * DAY_MS ? { kind: "renewal", cycle: reminderCycle("renewal", sub.current_period_end), aboutIso: sub.current_period_end } : null
+    return left > 0 && left <= ((longTermRow(sub) ? ANNUAL_REMINDER_DAYS : RENEWAL_REMINDER_DAYS) + SEND_MARGIN_DAYS) * DAY_MS ? { kind: "renewal", cycle: reminderCycle("renewal", sub.current_period_end), aboutIso: sub.current_period_end } : null
   }
   return null
 }
@@ -548,7 +551,8 @@ async function stripeConvertTrial(args: {
 
 export interface ChargeStripe {
   subscriptions: { retrieve: (id: string, params?: any) => Promise<any> }
-  invoices: { createPreview: (params: any) => Promise<any> }
+  /** list/update: only the release of a held renewal (the draft invoice kept while collection was paused). */
+  invoices: { createPreview: (params: any) => Promise<any>; list?: (params: any) => Promise<any>; update?: (id: string, params: any) => Promise<any> }
   customers?: { retrieve: (id: string) => Promise<any> }
 }
 
@@ -638,6 +642,40 @@ async function readRenewalCharge(stripeSubscriptionId: string, client?: ChargeSt
   } catch (err: any) { return holdCharge(`Stripe read failed: ${err?.message ?? String(err)}`) }
 }
 
+/** The draft invoice Stripe kept for the renewal dated `renewalIso` (created at the renewal), and any other drafts beside it. */
+async function renewalDrafts(stripe: ChargeStripe, stripeSubscriptionId: string, renewalIso: string): Promise<{ held: any[]; others: any[] }> {
+  if (!stripe.invoices.list) throw new Error("Stripe invoices cannot be listed")
+  const res = await stripe.invoices.list({ subscription: stripeSubscriptionId, status: "draft", limit: 20 })
+  if (res?.has_more) throw new Error("more draft invoices than could be read")
+  const drafts: any[] = res?.data ?? []
+  const forRenewal = (d: any) => Math.abs(Number(d?.created) * 1000 - Date.parse(renewalIso)) <= 3 * DAY_MS
+  return { held: drafts.filter(forRenewal), others: drafts.filter((d) => !forRenewal(d)) }
+}
+
+/**
+ * THE CHARGE OF A HELD RENEWAL, for a notice sent while collection is paused. Before the renewal date it is Stripe's preview;
+ * after it, the draft invoice Stripe kept. The date stated is when it can first be collected: the full lead time from now.
+ */
+async function readHeldCharge(stripeSubscriptionId: string, renewalIso: string, now: Date, client?: ChargeStripe, overageItems?: ReadonlyMap<string, string>): Promise<RenewalCharge> {
+  try {
+    const stripe: ChargeStripe = client ?? ((await (await import("@/lib/stripe")).getPlatformStripe()) as unknown as ChargeStripe)
+    const sub = await stripe.subscriptions.retrieve(stripeSubscriptionId, { expand: ["items.data.price.product"] })
+    const open = { ...sub, pause_collection: null }
+    if ((sub?.status !== "active" && sub?.status !== "trialing") || sub.cancel_at_period_end || sub.cancel_at) return judgeRenewalCharge(open, null)
+    let invoice: any
+    if (now.getTime() < Date.parse(renewalIso)) invoice = await stripe.invoices.createPreview({ subscription: stripeSubscriptionId })
+    else {
+      const { held } = await renewalDrafts(stripe, stripeSubscriptionId, renewalIso)
+      if (held.length !== 1) return holdCharge(`${held.length} draft invoices for the held renewal; exactly one was expected`)
+      invoice = held[0]
+    }
+    const charge = judgeRenewalCharge(open, invoice, now, overageItems)
+    if (!charge.ok) return charge
+    const lead = charge.interval === "year" || (charge.interval === "month" && charge.intervalCount >= 12) ? ANNUAL_REMINDER_DAYS : RENEWAL_REMINDER_DAYS
+    return { ...charge, nextChargeIso: new Date(Math.max(Date.parse(renewalIso), now.getTime() + lead * DAY_MS)).toISOString() }
+  } catch (err: any) { return holdCharge(`Stripe read failed: ${err?.message ?? String(err)}`) }
+}
+
 export type NoticeKind = "confirmation" | "renewal" | "trial_end"
 
 /**
@@ -674,12 +712,14 @@ export function chargeNoticeEmail(
   brokerageName: string,
   c: Extract<RenewalCharge, { ok: true }>,
   billingUrl: string,
-  opts: { zone?: string | null; askThese?: string[]; askSupport?: boolean } = {},
+  /** movedFrom: the renewal date of a HELD charge; c.nextChargeIso is then the earliest date it can be collected. */
+  opts: { zone?: string | null; askThese?: string[]; askSupport?: boolean; movedFrom?: string } = {},
 ): { subject: string; lines: string[] } {
   const { date, deadline } = noticeWhen(c.nextChargeIso, opts.zone ?? null)
   const usd = (cents: number) => `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${c.currency.toUpperCase()}`
   const amount = usd(c.amountCents)
-  const charged = c.trialing ? "first charge" : "next renewal charge"
+  const movedFrom = opts.movedFrom ? noticeWhen(opts.movedFrom, opts.zone ?? null).date : null
+  const charged = movedFrom ? "renewal charge" : c.trialing ? "first charge" : "next renewal charge"
   const m = c.metered
   const overageCents = c.overage.reduce((t, o) => t + o.cents, 0)
   const overageLines = c.overage.map((o) => `Includes ${o.label} from the last period: ${usd(o.cents)}`)
@@ -693,22 +733,25 @@ export function chargeNoticeEmail(
     ...overageLines,
     `Usage until the billing period ends can change the final total of the ${charged}.`,
   ]
-  const subject = kind === "confirmation" ? `Your ${brokerageName} subscription confirmation`
+  const subject = movedFrom ? `Your ${brokerageName} renewal charge is moved to ${date}`
+    : kind === "confirmation" ? `Your ${brokerageName} subscription confirmation`
     : kind === "trial_end" ? `Your ${brokerageName} trial ends on ${date}`
     : `Your ${brokerageName} subscription renews on ${date}`
+  const ends = movedFrom ? "This renewal is then not charged." : "The subscription then ends at the close of the period already paid and does not renew."
   const how = opts.askSupport
-    ? `To cancel before ${deadline}: no sign-in on this account can cancel online yet. Contact VIPAgents.ai support before then and we will cancel it. The subscription then ends at the close of the period already paid and does not renew.`
+    ? `To cancel before ${deadline}: no sign-in on this account can cancel online yet. Contact VIPAgents.ai support before then and we will cancel it. ${ends}`
     : opts.askThese?.length
-    ? `To cancel online before ${deadline}: your sign-in cannot cancel this subscription. Ask one of these people, who can, at ${billingUrl}: ${opts.askThese.join(", ")}. The subscription then ends at the close of the period already paid and does not renew.`
-    : `To cancel online before ${deadline}: sign in at ${billingUrl} and choose "Cancel subscription". The subscription then ends at the close of the period already paid and does not renew.`
+    ? `To cancel online before ${deadline}: your sign-in cannot cancel this subscription. Ask one of these people, who can, at ${billingUrl}: ${opts.askThese.join(", ")}. ${ends}`
+    : `To cancel online before ${deadline}: sign in at ${billingUrl} and choose "Cancel subscription". ${ends}`
   const lines = [
-    kind === "confirmation" ? `This confirms the subscription for ${brokerageName}.`
+    movedFrom ? `The subscription for ${brokerageName} renews automatically on ${movedFrom}. This notice reaches you late, so the charge is moved: it will not be taken before ${date}. Your service continues in the meantime.`
+      : kind === "confirmation" ? `This confirms the subscription for ${brokerageName}.`
       : kind === "trial_end" ? `The free trial for ${brokerageName} ends on ${date}. If no payment method is on file, nothing is charged and access pauses when the trial ends; nothing is deleted.`
       : `The subscription for ${brokerageName} renews automatically on ${date}.`,
     `Plan: ${c.planName}`,
     ...amountLines,
     `Billing frequency: ${frequencyWords(c.interval, c.intervalCount)}`,
-    `${c.trialing ? "First charge date" : "Next renewal date"}: ${date}`,
+    movedFrom ? `Charge date: on or after ${date}` : `${c.trialing ? "First charge date" : "Next renewal date"}: ${date}`,
     ...(c.discounted ? ["This amount includes a discount. Later charges may be higher when the discount ends."] : []),
     m ? "If the plan or seats change, the amount changes." : "Usage charges above your plan's included amounts, if any, are billed in addition to this amount. If the plan or seats change, the amount changes.",
     "The subscription renews automatically until it is canceled.",
@@ -812,15 +855,21 @@ async function billingNoticeAudience(svc: any, sub: Pick<LifecycleSubRow, "id" |
 }
 
 /** The ledger keys already EXECUTED for this subscription's notices: who has already been told. */
-async function executedNoticeKeys(svc: any, sub: Pick<LifecycleSubRow, "id" | "brokerage_id">): Promise<{ all: string[]; executed: string[]; error: string | null }> {
-  const { data, error } = await svc.from("agent_action_ledger").select("idempotency_key, status")
+async function executedNoticeKeys(svc: any, sub: Pick<LifecycleSubRow, "id" | "brokerage_id">): Promise<{ all: string[]; executed: string[]; at: Array<{ key: string; ms: number }>; error: string | null }> {
+  const { data, error } = await svc.from("agent_action_ledger").select("idempotency_key, status, settled_at, created_at")
     .eq("brokerage_id", sub.brokerage_id).eq("subject_type", "subscription").eq("subject_id", sub.id)
-  const rows = (data ?? []) as Array<{ idempotency_key: string | null; status: string | null }>
+  const rows = (data ?? []) as Array<{ idempotency_key: string | null; status: string | null; settled_at?: string | null; created_at?: string | null }>
   return {
     all: rows.map((r) => r.idempotency_key ?? ""),
     executed: rows.filter((r) => r.status === "executed").map((r) => r.idempotency_key ?? ""),
+    at: rows.filter((r) => r.status === "executed").map((r) => ({ key: r.idempotency_key ?? "", ms: Date.parse(r.settled_at ?? r.created_at ?? "") })),
     error: error ? error.message : null,
   }
+}
+/** When a notice of this cycle FIRST reached anyone (the send ledger). Null = none delivered, or the ledger does not say when. */
+const firstDelivery = (at: Array<{ key: string; ms: number }>, cycle: string): number | null => {
+  const times = at.filter((r) => r.key.includes(`:${cycle}:`) && Number.isFinite(r.ms)).map((r) => r.ms)
+  return times.length ? Math.min(...times) : null
 }
 const told = (executed: string[], cycle: string, userId: string) => executed.some((k) => k.endsWith(`:${cycle}:${userId}`))
 
@@ -931,7 +980,7 @@ export async function sendSubscriptionConfirmation(
 export async function sendSubscriptionReminder(
   svc: any,
   sub: Pick<LifecycleSubRow, "id" | "brokerage_id"> & { stripe_subscription_id?: string | null },
-  plan: { kind: LifecycleReminderKind; cycle: string; aboutIso: string },
+  plan: { kind: LifecycleReminderKind; cycle: string; aboutIso: string; held?: { now: Date } },
   deps?: ChargeNoticeDeps & {
     /** Kernel-event seam (default: emitKernelEvent). */
     emit?: (e: { event: string; brokerageId: string; entityType: string; entityId: string; source: "cron"; metadata: Record<string, unknown>; dedupeKey: string; dedupeWindowSec: number }) => Promise<unknown>
@@ -947,7 +996,10 @@ export async function sendSubscriptionReminder(
   if (who.people.length > 0 && pending.length === 0) return notice({ replayed })
   let charge: RenewalCharge | null = null
   if (kind === "renewal" || sub.stripe_subscription_id) {
-    charge = sub.stripe_subscription_id ? await readRenewalCharge(sub.stripe_subscription_id, deps?.stripe, undefined, undefined, await overageInvoiceItems(svc, sub.brokerage_id)) : holdCharge("no Stripe subscription on the row")
+    const overage = sub.stripe_subscription_id ? await overageInvoiceItems(svc, sub.brokerage_id) : new Map<string, string>()
+    charge = !sub.stripe_subscription_id ? holdCharge("no Stripe subscription on the row")
+      : plan.held ? await readHeldCharge(sub.stripe_subscription_id, plan.aboutIso, plan.held.now, deps?.stripe, overage)
+      : await readRenewalCharge(sub.stripe_subscription_id, deps?.stripe, undefined, undefined, overage)
     if (!charge.ok && charge.noCharge) return notice({ replayed, nothingDue: true })
   }
   const billingUrl = await billingPageUrl(charge ? "/settings/billing" : "/dashboard/admin/billing")
@@ -963,7 +1015,7 @@ export async function sendSubscriptionReminder(
   const { date } = noticeWhen(plan.aboutIso, zone)
   const askThese = who.people.filter((p) => p.canCancel).map((p) => p.email)
   const compose = (p: Recipient) => charge?.ok
-    ? chargeNoticeEmail(kind, who.name, charge, billingUrl!, { zone, ...cancelWords(p, askThese) })
+    ? chargeNoticeEmail(kind, who.name, charge, billingUrl!, { zone, ...cancelWords(p, askThese), ...(plan.held ? { movedFrom: plan.aboutIso } : {}) })
     : {
         subject: `Your ${who.name} trial ends on ${date}`,
         lines: [`Your free trial for ${who.name} ends on ${date}. If a payment method is on file, your plan continues automatically. If not, access pauses when the trial ends — nothing is deleted, and adding a payment method restores it. Manage billing: ${billingUrl ?? "/dashboard/admin/billing"}`],
@@ -985,32 +1037,50 @@ export async function sendSubscriptionReminder(
   return notice({ attempted, sent, replayed })
 }
 
+const HOLD_ACTION = "billing.subscription.hold_renewal"
+const RESUME_ACTION = "billing.subscription.resume_renewal"
+
 /**
- * THE ANNUAL RENEWAL LOOP (wave 160 LP2) — MONEY MUST-PASS: an annual renewal is never charged without its notice. Run on the
- * same daily tick, after the send: delivery is PROVEN only by a send that succeeded now or an executed ledger key; anything
- * else (held, refused, unreadable) escalates to platform billing at 3 days and, at 2, pauses collection keeping the invoice as
- * a DRAFT (nothing charged, nothing voided), then reads Stripe back. A protective act, deterministic, no model and no tenant
- * autonomy setting in it; resuming is a person's decision (setSubscriptionPause), never this sweep's. One hold per renewal.
+ * THE RENEWAL HOLD (wave 160 LP2) — MONEY MUST-PASS: a renewal is never charged without its notice, and the subscriber has the
+ * whole lead time (30 days annual, 7 monthly) from its FIRST DELIVERY. Run on the same daily tick, after the send. Delivery is
+ * PROVEN only by a send that succeeded now or an executed ledger key. Collection is paused, keeping the invoice as a DRAFT
+ * (nothing charged, nothing voided; service continues), when the notice is delivered with less than the lead left, or is not
+ * delivered 2 days out (platform billing is told at 3). releaseRenewalHolds below sends the notice and resumes by itself.
+ * A protective act, deterministic, no model and no tenant autonomy setting in it. One hold per renewal.
  */
-async function guardAnnualRenewal(
+async function guardRenewal(
   svc: any,
   sub: LifecycleSubRow,
   plan: { cycle: string; aboutIso: string },
   r: NoticeResult,
+  longTerm: boolean,
   now: Date,
   deps: LifecycleSweepDeps,
 ): Promise<{ held: boolean; error: string | null }> {
-  const left = Date.parse(plan.aboutIso) - now.getTime()
-  if (r.sent > 0 || r.replayed > 0 || r.nothingDue || left > ANNUAL_ESCALATE_DAYS * DAY_MS) return { held: false, error: null }
-  const why = r.held ?? r.error ?? "no send succeeded"
+  const end = Date.parse(plan.aboutIso)
+  const left = end - now.getTime()
+  const lead = (longTerm ? ANNUAL_REMINDER_DAYS : RENEWAL_REMINDER_DAYS) * DAY_MS
+  const delivered = r.sent > 0 || r.replayed > 0
+  if (r.nothingDue) return { held: false, error: null }
   const tell = (cycle: string, reason: string) => alertHeldNotice(svc, { brokerageId: sub.brokerage_id, subscriptionId: sub.id, kind: "renewal", cycle, reason }, deps.notifyStaff)
-  await tell(`${plan.cycle}:t-3`, `ANNUAL renewal on ${plan.aboutIso.slice(0, 10)} and its notice is not delivered: ${why}`)
-  if (left > ANNUAL_HOLD_DAYS * DAY_MS) return { held: false, error: null }
+  const term = longTerm ? "ANNUAL" : "MONTHLY"
+  let why: string
+  if (delivered) {
+    const keys = await executedNoticeKeys(svc, sub)
+    const first = firstDelivery(keys.at, plan.cycle) ?? now.getTime()
+    if (end - first >= lead || first + lead <= now.getTime()) return { held: false, error: null }
+    why = `the notice was first delivered ${Math.round(((end - first) / DAY_MS) * 10) / 10} days before the charge, under the ${lead / DAY_MS}-day lead`
+  } else {
+    if (left > ANNUAL_ESCALATE_DAYS * DAY_MS) return { held: false, error: null }
+    why = r.held ?? r.error ?? "no send succeeded"
+    await tell(`${plan.cycle}:t-3`, `${term} renewal on ${plan.aboutIso.slice(0, 10)} and its notice is not delivered: ${why}`)
+    if (left > ANNUAL_HOLD_DAYS * DAY_MS) return { held: false, error: null }
+  }
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
   const outcome = await withActionLedger<"held" | "unconfirmed" | "replayed">(
-    { brokerageId: sub.brokerage_id, action: "billing.subscription.hold_renewal", actor: { type: "system" },
+    { brokerageId: sub.brokerage_id, action: HOLD_ACTION, actor: { type: "system" },
       subject: { type: "subscription", id: sub.id }, reasonCode: "COMPLIANCE_NOTICE",
-      reasonDetail: `annual renewal notice not delivered: ${why}`.slice(0, 500), cycle: `hold:${plan.cycle}`, riskClass: "FINANCIAL",
+      reasonDetail: `renewal held: ${why}`.slice(0, 500), cycle: `hold:${plan.cycle}`, riskClass: "FINANCIAL",
       systemSource: "billing_lifecycle", detail: { renewal: plan.aboutIso, behavior: "keep_as_draft" } },
     async () => {
       try {
@@ -1032,14 +1102,111 @@ async function guardAnnualRenewal(
   )
   if (outcome === "replayed") return { held: false, error: null }
   if (outcome === "held") {
-    await tell(`hold:${plan.cycle}`, `The renewal is HELD: collection is paused (invoice kept as draft), confirmed by Stripe. After the notice reaches them, a person resumes it.`)
+    await tell(`hold:${plan.cycle}`, `The renewal is HELD: collection is paused (invoice kept as draft), confirmed by Stripe; service continues. ${why}. The daily run sends the notice if it has not arrived and resumes collection by itself ${lead / DAY_MS} days after first delivery.`)
     return { held: true, error: null }
   }
   await tell(`hold-failed:${plan.cycle}`, "COULD NOT CHECK OR HOLD: Stripe did not confirm the pause. Pause collection by hand before the renewal date; do not let it charge.")
-  return { held: false, error: "annual renewal notice undelivered and the hold is not confirmed" }
+  return { held: false, error: "renewal notice undelivered or late and the hold is not confirmed" }
 }
 
-/** A hold nobody has lifted or recorded after HOLD_FOLLOW_UP_DAYS is raised once more. Ends when Stripe shows no pause. */
+/**
+ * THE RELEASE (integrator practice ruling 2026-12-30: a held renewal must be releasable). Every hold this loop made (the
+ * action ledger) that is not yet resumed, whatever the row's period now says: the notice is sent while paused if it has not
+ * arrived; once the lead time from first delivery has passed, collection resumes EXACTLY ONCE (idempotency key on the ledger):
+ * unset the pause, turn automatic collection on for the held draft, read both back. A pause a person set (another behaviour)
+ * or already lifted is left alone. Cancelled during the hold → nothing is collected and a person voids the draft.
+ * Returns the `${subscriptionId}:${cycle}` still held, so the sweep sends no second, ordinary reminder for them.
+ */
+async function releaseRenewalHolds(svc: any, now: Date, deps: LifecycleSweepDeps, out: LifecycleSweepResult): Promise<Set<string>> {
+  const stillHeld = new Set<string>()
+  const { data, error } = await svc.from("agent_action_ledger").select("brokerage_id, subject_id, action, status, detail, created_at")
+    .in("action", [HOLD_ACTION, RESUME_ACTION]).order("created_at", { ascending: false }).limit(1000)
+  if (error) { out.errors.push(`renewal holds could not be read: ${error.message}`); return stillHeld }
+  type H = { brokerage_id: string; subject_id: string; action: string; status: string; detail: { renewal?: string } | null }
+  const all = (data ?? []) as H[]
+  const keyOf = (h: H) => (h.detail?.renewal ? `${h.subject_id}:${reminderCycle("renewal", h.detail.renewal)}` : null)
+  const resumes = new Map(all.filter((h) => h.action === RESUME_ACTION).map((h) => [keyOf(h), h.status]))
+  for (const h of all.filter((x) => x.action === HOLD_ACTION)) {
+    const key = keyOf(h)
+    if (!key || stillHeld.has(key) || resumes.get(key) === "executed") continue
+    const renewal = h.detail!.renewal!
+    const cycle = reminderCycle("renewal", renewal)
+    try {
+      const { data: found, error: rowErr } = await svc.from("subscriptions").select("id, brokerage_id, status, trial_end, current_period_end, current_period_start, cancel_at, stripe_subscription_id, stripe_customer_id, tier_id, created_at")
+        .eq("id", h.subject_id).eq("brokerage_id", h.brokerage_id).maybeSingle()
+      if (rowErr) throw new Error(`subscriptions read refused: ${rowErr.message}`)
+      const row = found as LifecycleSubRow | null
+      if (!row?.stripe_subscription_id) continue
+      const stripeId = row.stripe_subscription_id
+      const tell = (c: string, reason: string) => alertHeldNotice(svc, { brokerageId: row.brokerage_id, subscriptionId: row.id, kind: "renewal", cycle: c, reason }, deps.notifyStaff)
+      const stripe: ChargeStripe = deps.stripe ?? ((await (await import("@/lib/stripe")).getPlatformStripe()) as unknown as ChargeStripe)
+      const sub = await stripe.subscriptions.retrieve(stripeId, { expand: ["items.data.price.product"] })
+      if (!resumes.has(key) && sub?.pause_collection?.behavior !== "keep_as_draft") continue
+      stillHeld.add(key)
+      if (sub.status === "canceled" || sub.cancel_at_period_end || sub.cancel_at) {
+        const drafts = now.getTime() >= Date.parse(renewal) ? (await renewalDrafts(stripe, stripeId, renewal)).held : []
+        if (drafts.length) await tell(`cancelled:${cycle}`, `Cancelled while the renewal of ${renewal.slice(0, 10)} was held. It is not being collected: cancel now and void the draft invoice ${drafts.map((d) => d.id).join(", ")}.`)
+        continue
+      }
+      const keys = await executedNoticeKeys(svc, row)
+      if (keys.error) throw new Error(`the send ledger could not be read: ${keys.error}`)
+      const first = firstDelivery(keys.at, cycle)
+      if (first === null) {
+        const r = await sendSubscriptionReminder(svc, row, { kind: "renewal", cycle, aboutIso: renewal, held: { now } }, { send: deps.send, stripe: deps.stripe, notifyStaff: deps.notifyStaff })
+        out.remindersAttempted += r.attempted
+        out.remindersSent += r.sent
+        if (r.error) out.errors.push(`${row.id}: ${r.error}`)
+        continue
+      }
+      const interval = sub.items?.data?.[0]?.price?.recurring
+      const lead = (interval?.interval === "month" && (interval.interval_count ?? 1) < 12 ? RENEWAL_REMINDER_DAYS : ANNUAL_REMINDER_DAYS) * DAY_MS
+      if (now.getTime() < first + lead) continue
+      const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+      const outcome = await withActionLedger<"resumed" | "unconfirmed" | "replayed">(
+        { brokerageId: row.brokerage_id, action: RESUME_ACTION, actor: { type: "system" },
+          subject: { type: "subscription", id: row.id }, reasonCode: "COMPLIANCE_NOTICE",
+          reasonDetail: `notice first delivered ${new Date(first).toISOString()}; the lead time has passed`, cycle: `resume:${cycle}`, riskClass: "FINANCIAL",
+          systemSource: "billing_lifecycle", detail: { renewal, delivered: new Date(first).toISOString() } },
+        async () => {
+          try {
+            if (sub.pause_collection) await (deps.resumeRenewal ?? ((id: string) => stripePauseCollection(id, false)))(stripeId)
+            if ((await stripe.subscriptions.retrieve(stripeId))?.pause_collection) return "unconfirmed"
+            if (now.getTime() < Date.parse(renewal)) return "resumed" // not yet renewed: Stripe charges at the renewal
+            const { held, others } = await renewalDrafts(stripe, stripeId, renewal)
+            for (const d of held) {
+              if (!stripe.invoices.update) return "unconfirmed"
+              const back = await stripe.invoices.update(d.id, { auto_advance: true })
+              if (back?.auto_advance !== true) return "unconfirmed"
+            }
+            if (others.length) await tell(`other-drafts:${cycle}`, `Collection resumed for the renewal of ${renewal.slice(0, 10)}. Other draft invoices kept while paused are NOT being collected and need a person: ${others.map((d) => d.id).join(", ")}.`)
+            return "resumed"
+          } catch (err) {
+            console.error("[billing] renewal resume:", (err as Error)?.message)
+            return "unconfirmed"
+          }
+        },
+        {
+          settle: (o) => ({ status: o === "resumed" ? "executed" : "failed", outcome: o, provider: "stripe", providerRef: stripeId, error: o === "resumed" ? null : "Stripe did not confirm the resume" }),
+          replay: (claim) => (claim.kind === "refused" ? "unconfirmed" : "replayed"),
+        },
+        deps.ledgerClient ? { client: deps.ledgerClient } : { client: svc },
+      )
+      if (outcome === "resumed") { out.renewalsResumed += 1; stillHeld.delete(key) }
+      else if (outcome === "unconfirmed") {
+        await tell(`resume-failed:${cycle}`, "COULD NOT RESUME a held renewal: Stripe did not confirm. The notice lead time has passed; resume collection and the draft invoice by hand. The daily run keeps trying.")
+        out.errors.push(`${row.id}: the lead time has passed and the resume is not confirmed`)
+      }
+    } catch (e) {
+      stillHeld.add(key)
+      out.errors.push(`${h.subject_id}: held renewal could not be checked — ${(e as Error)?.message}`)
+      await alertHeldNotice(svc, { brokerageId: h.brokerage_id, subscriptionId: h.subject_id, kind: "renewal", cycle: `release-unchecked:${cycle}`, reason: `COULD NOT CHECK a held renewal: ${(e as Error)?.message}` }, deps.notifyStaff)
+    }
+  }
+  return stillHeld
+}
+
+/** A held renewal whose notice STILL has not arrived after HOLD_FOLLOW_UP_DAYS is raised once more. Ends when it arrives or
+ *  Stripe shows no pause. A delivered one is waiting out its lead time and resumes by itself. */
 async function followUpRenewalHolds(svc: any, rows: LifecycleSubRow[], now: Date, deps: LifecycleSweepDeps): Promise<string | null> {
   const { data, error } = await svc.from("self_heal_events").select("brokerage_id, subject, created_at")
     .eq("domain", "data_flow").eq("outcome", "escalated").limit(1000)
@@ -1048,12 +1215,14 @@ async function followUpRenewalHolds(svc: any, rows: LifecycleSubRow[], now: Date
     if (!/^billing:notice_held:renewal:[^:]+:hold:/.test(h.subject) || !h.created_at || now.getTime() - Date.parse(h.created_at) < HOLD_FOLLOW_UP_DAYS * DAY_MS) continue
     const row = rows.find((r) => r.brokerage_id === h.brokerage_id && h.subject.startsWith(`billing:notice_held:renewal:${r.id}:`))
     if (!row?.stripe_subscription_id) continue
+    const keys = await executedNoticeKeys(svc, row)
+    if (!keys.error && firstDelivery(keys.at, h.subject.slice(h.subject.indexOf(":hold:") + 6)) !== null) continue
     let paused = true // unreadable counts as still held: said again, never silently cleared
     try {
       const stripe: ChargeStripe = deps.stripe ?? ((await (await import("@/lib/stripe")).getPlatformStripe()) as unknown as ChargeStripe)
       paused = !!(await stripe.subscriptions.retrieve(row.stripe_subscription_id))?.pause_collection
     } catch (err) { console.error("[billing] hold follow-up read:", (err as Error)?.message) }
-    if (paused) await alertHeldNotice(svc, { brokerageId: h.brokerage_id, subscriptionId: row.id, kind: "renewal", cycle: `follow-up:${h.subject}`, reason: `A renewal held ${HOLD_FOLLOW_UP_DAYS}+ days ago is still paused. Resume it or cancel it.` }, deps.notifyStaff)
+    if (paused) await alertHeldNotice(svc, { brokerageId: h.brokerage_id, subscriptionId: row.id, kind: "renewal", cycle: `follow-up:${h.subject}`, reason: `A renewal held ${HOLD_FOLLOW_UP_DAYS}+ days ago is still paused and its notice has still not been delivered. Get the notice to them, or cancel it.` }, deps.notifyStaff)
   }
   return null
 }
@@ -1069,8 +1238,10 @@ export interface LifecycleSweepResult {
   confirmationsSent: number
   /** Notices already delivered earlier (the ledger) — never counted as sends. */
   noticesReplayed: number
-  /** Annual renewals paused because the notice was not delivered. */
+  /** Renewals paused because the notice was not delivered with the full lead time. */
   renewalsHeld: number
+  /** Held renewals whose collection resumed after the lead time from first delivery. */
+  renewalsResumed: number
   errors: string[]
 }
 
@@ -1082,6 +1253,8 @@ export interface LifecycleSweepDeps {
   notifyStaff?: ChargeNoticeDeps["notifyStaff"]
   /** Pause seam (default: stripePauseCollection, keeping the invoice as a draft). */
   pauseRenewal?: (stripeSubscriptionId: string) => Promise<StripeOpResult>
+  /** Resume seam (default: stripePauseCollection(id, false)). */
+  resumeRenewal?: (stripeSubscriptionId: string) => Promise<StripeOpResult>
   /** Ledger client seam (default: the service client inside withActionLedger). */
   ledgerClient?: { from: (table: string) => any }
   /** wave 141H: the discount resolver seam (default: lib/billing/discount-codes.ts resolveDiscountForCheckout). */
@@ -1094,7 +1267,7 @@ export interface LifecycleSweepDeps {
  * inside withActionLedger with cycle = the trial end it is about, so it happens once.
  */
 export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Date(), deps: LifecycleSweepDeps = {}): Promise<LifecycleSweepResult> {
-  const out: LifecycleSweepResult = { scanned: 0, converted: 0, expired: 0, cancelAtReached: 0, remindersAttempted: 0, remindersSent: 0, confirmationsSent: 0, noticesReplayed: 0, renewalsHeld: 0, errors: [] }
+  const out: LifecycleSweepResult = { scanned: 0, converted: 0, expired: 0, cancelAtReached: 0, remindersAttempted: 0, remindersSent: 0, confirmationsSent: 0, noticesReplayed: 0, renewalsHeld: 0, renewalsResumed: 0, errors: [] }
   const { data: rows, error } = await svc
     .from("subscriptions")
     .select("id, brokerage_id, status, trial_end, current_period_end, current_period_start, cancel_at, stripe_subscription_id, stripe_customer_id, tier_id, created_at")
@@ -1117,6 +1290,9 @@ export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Da
   const hasPm = deps.hasPaymentMethod ?? stripeCustomerHasPaymentMethod
   const convert = deps.convert ?? stripeConvertTrial
   const ledgerOpts = deps.ledgerClient ? { client: deps.ledgerClient } : undefined
+
+  // Holds from earlier ticks first: send their notice, resume the ones whose lead time has passed.
+  const stillHeld = await releaseRenewalHolds(svc, now, deps, out)
 
   for (const row of list) {
     try {
@@ -1247,7 +1423,7 @@ export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Da
       // The row does not say how long its term is → Stripe does; unreadable is treated as annual (notice early, hold late).
       let longTerm = longTermRow(row)
       const left = Date.parse(row.current_period_end ?? "") - now.getTime()
-      if (longTerm === null && !isTrial && row.stripe_subscription_id && left > 0 && left <= ANNUAL_REMINDER_DAYS * DAY_MS) {
+      if (longTerm === null && !isTrial && row.stripe_subscription_id && left > 0 && left <= (ANNUAL_REMINDER_DAYS + SEND_MARGIN_DAYS) * DAY_MS) {
         try {
           const stripe: ChargeStripe = deps.stripe ?? ((await (await import("@/lib/stripe")).getPlatformStripe()) as unknown as ChargeStripe)
           const rec = (await stripe.subscriptions.retrieve(row.stripe_subscription_id))?.items?.data?.[0]?.price?.recurring
@@ -1260,14 +1436,14 @@ export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Da
       const planned = longTerm && row.current_period_end ? { ...row, current_period_start: new Date(Date.parse(row.current_period_end) - 365 * DAY_MS).toISOString() } : row
 
       const reminder = planLifecycleReminder(planned, now, fallback)
-      if (reminder) {
+      if (reminder && !stillHeld.has(`${row.id}:${reminder.cycle}`)) {
         const r = await sendSubscriptionReminder(svc, row, reminder, { send: deps.send, stripe: deps.stripe, notifyStaff: deps.notifyStaff })
         out.remindersAttempted += r.attempted
         out.remindersSent += r.sent
         out.noticesReplayed += r.replayed
         if (r.error) out.errors.push(`${row.id}: ${r.error}`)
-        if (reminder.kind === "renewal" && longTerm) {
-          const g = await guardAnnualRenewal(svc, row, reminder, r, now, deps)
+        if (reminder.kind === "renewal") {
+          const g = await guardRenewal(svc, row, reminder, r, !!longTerm, now, deps)
           if (g.held) out.renewalsHeld += 1
           if (g.error) out.errors.push(`${row.id}: ${g.error}`)
         }

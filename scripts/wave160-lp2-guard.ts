@@ -43,7 +43,7 @@ const OVERRIDE: Record<string, string> = {
 }
 const REPLACE: Record<string, string> = {
   "lib/kernel/notification-engine.ts": "export async function processKernelEvent(){ return { ok: true } }",
-  "lib/kernel/action-ledger.ts": "export async function withActionLedger(m, fn, o){ const L = globalThis.__LP2.ledger; if (!L) return await fn(); const key = m.idempotencyKey ?? m.action + ':' + m.subject.id + ':' + m.cycle; if (L.some((x) => x.key === key && x.status === 'executed')) return o.replay({ kind: 'replayed' }); const r = await fn(); L.push({ key, action: m.action, status: o?.settle?.(r)?.status ?? 'executed' }); return r }; export async function ledgerSessionAction(m, fn){ return globalThis.__LP2.ledger ? withActionLedger({ ...m, idempotencyKey: m.idempotencyKey ?? m.action + ':' + m.subject.id + ':' + globalThis.__LP2.ledger.length }, fn, { replay: () => ({ success: true }), settle: (r) => ({ status: r && r.ok === false ? 'failed' : 'executed' }) }) : await fn() }; export function resultFamily(r){ return r }",
+  "lib/kernel/action-ledger.ts": "export async function withActionLedger(m, fn, o){ const L = globalThis.__LP2.ledger; if (!L) return await fn(); const key = m.idempotencyKey ?? m.action + ':' + m.subject.id + ':' + m.cycle; if (L.some((x) => x.key === key && x.status === 'executed')) return o.replay({ kind: 'replayed' }); const r = await fn(); const status = o?.settle?.(r)?.status ?? 'executed'; L.push({ key, action: m.action, status }); const at = new Date(globalThis.__LP2.clock ?? Date.now()).toISOString(); globalThis.__LP2.mem?.tables?.agent_action_ledger?.push({ brokerage_id: m.brokerageId, subject_type: m.subject.type, subject_id: m.subject.id, action: m.action, status, detail: m.detail ?? null, idempotency_key: key, created_at: at, settled_at: at }); return r }; export async function ledgerSessionAction(m, fn){ return globalThis.__LP2.ledger ? withActionLedger({ ...m, idempotencyKey: m.idempotencyKey ?? m.action + ':' + m.subject.id + ':' + globalThis.__LP2.ledger.length }, fn, { replay: () => ({ success: true }), settle: (r) => ({ status: r && r.ok === false ? 'failed' : 'executed' }) }) : await fn() }; export function resultFamily(r){ return r }",
   "lib/errors/collect-error.ts": "export async function collectError(){ return null }",
   "lib/identity/get-agent-context.ts": "export async function getAgentContext(){ return globalThis.__LP2.ctx }",
   "lib/stripe.ts": "export const stripe = { subscriptions: { update: async (id, p) => { (globalThis.__LP2.stripeUpdates ||= []).push([id, p]); return { cancel_at: globalThis.__LP2.periodEnd } } } }; export async function getPlatformStripe(){ return stripe }",
@@ -314,22 +314,28 @@ async function main() {
       subscriptions: [{ id: S1, brokerage_id: B1, status: "active", stripe_subscription_id: "sub_lp2", stripe_customer_id: null, tier_id: null, trial_end: null, cancel_at: null, created_at: "2024-01-01T00:00:00Z", current_period_start: o.start === false ? null : new Date(end - (o.term ?? 365) * DAY).toISOString(), current_period_end: new Date(end).toISOString(), ...o.over }],
       notifications: [],
     }) }
-  const stripeFor = (daysLeft: number, interval = "year", o: { dead?: boolean; ignoresPause?: boolean } = {}) => {
-    const st: any = { paused: false, calls: 0 }
+  const stripeFor = (daysLeft: number, interval = "year", o: { dead?: boolean; ignoresPause?: boolean; ignoresResume?: boolean } = {}) => {
+    const st: any = { paused: false, behavior: "keep_as_draft", calls: 0, resumes: 0, cancel: false, draft: null, draftUpdates: 0 }
     const end = Math.floor((T0 + daysLeft * DAY) / 1000)
-    const sub = () => stripeSub({ pause_collection: st.paused ? { behavior: "keep_as_draft" } : null, items: { data: [{ current_period_end: end, price: { recurring: { interval, interval_count: 1, usage_type: "licensed" }, product: { name: "Brokerage plan" } } }], has_more: false } })
-    st.client = { subscriptions: { retrieve: async () => { if (o.dead) throw new Error("stripe down"); return sub() } }, invoices: { createPreview: async () => preview({ amount_due: 199000 }) } }
+    const price = { recurring: { interval, interval_count: 1, usage_type: "licensed" }, product: { name: "Brokerage plan" } }
+    const sub = () => stripeSub({ pause_collection: st.paused ? { behavior: st.behavior } : null, cancel_at_period_end: st.cancel, items: { data: [{ current_period_end: end, price }], has_more: false } })
+    // The fake Stripe keeps the renewal's invoice as a draft once the renewal date passes while paused.
+    const drafts = () => { if (!st.draft && st.paused && (G.__LP2.clock ?? T0) >= end * 1000) st.draft = { ...preview({ amount_due: 199000 }), id: "in_held", created: end, auto_advance: false }; return st.draft ? [st.draft] : [] }
+    st.client = { subscriptions: { retrieve: async () => { if (o.dead) throw new Error("stripe down"); return sub() } }, invoices: { createPreview: async () => preview({ amount_due: 199000 }), list: async () => ({ data: drafts(), has_more: false }), update: async (_id: string, p: any) => { st.draftUpdates++; drafts(); Object.assign(st.draft, p); return st.draft } } }
     st.pause = async () => { st.calls++; if (o.dead) return { applied: false, skipped: false, error: "down" }; if (!o.ignoresPause) st.paused = true; return { applied: true, skipped: false } }
+    st.resume = async () => { st.resumes++; drafts(); if (!o.ignoresResume) st.paused = false; return { applied: true, skipped: false } }
     return st
   }
   const mail: any[] = [], staff: any[] = []
-  const sweep = async (m: any, st: any, o: { sends?: boolean; at?: number; mod?: any } = {}) => quiet(() => (o.mod ?? ops).runSubscriptionLifecycleSweep?.(m, new Date(o.at ?? T0), {
-    stripe: st.client, pauseRenewal: st.pause, notifyStaff: async (_s: any, n: any) => { staff.push(n); return 1 },
-    send: async (p: any) => { if (o.sends === false || !p.ledger.cycle.startsWith("renewal")) return { success: false }; mail.push(p); m.tables.agent_action_ledger.push({ brokerage_id: B1, subject_type: "subscription", subject_id: S1, idempotency_key: `k:${p.ledger.cycle}`, status: "executed" }); return { success: true } },
-  })) as Promise<any>
+  const sweep = async (m: any, st: any, o: { sends?: boolean; at?: number; mod?: any } = {}) => { G.__LP2.clock = o.at ?? T0; return quiet(() => (o.mod ?? ops).runSubscriptionLifecycleSweep?.(m, new Date(o.at ?? T0), {
+    stripe: st.client, pauseRenewal: st.pause, resumeRenewal: st.resume, notifyStaff: async (_s: any, n: any) => { staff.push(n); return 1 },
+    send: async (p: any) => { if (o.sends === false || !p.ledger.cycle.startsWith("renewal")) return { success: false }; mail.push(p); m.tables.agent_action_ledger.push({ brokerage_id: B1, subject_type: "subscription", subject_id: S1, idempotency_key: `k:${p.ledger.cycle}`, status: "executed", settled_at: new Date(o.at ?? T0).toISOString() }); return { success: true } },
+  })) as Promise<any> }
   const reset = () => { mail.length = 0; staff.length = 0 }
   const said9 = (re: RegExp) => staff.filter((n) => re.test(n.body)).length
-  let rm: any = rWorld({ daysLeft: 29 }); let st = stripeFor(29); reset()
+  const resumed = () => (G.__LP2.ledger ?? []).filter((l: any) => l.action === "billing.subscription.resume_renewal" && l.status === "executed").length
+  // FIXTURE MOVED: the send window now opens before the lead, so "30 days ahead" is driven at 31 days (29 is late and holds, 9t).
+  let rm: any = rWorld({ daysLeft: 31 }); let st = stripeFor(31); reset()
   await sweep(rm, st); await sweep(rm, st)
   check("9l an annual renewal is announced 30 days ahead, once", mail.length === 1 && st.calls === 0 && /renews/.test(mail[0].subject), { mail: mail.length })
   rm = rWorld({ daysLeft: 20, term: 30 }); st = stripeFor(20, "month"); reset(); await sweep(rm, st)
@@ -349,18 +355,51 @@ async function main() {
   check("9r a hold nobody lifts is raised once more", said9(/still paused/) === 1, staff.map((n) => n.body))
   st.paused = false; reset(); await sweep(rm, st, { sends: false })
   check("9s after a person resumes, the sweep does not pause it again", st.calls === 1, st.calls)
-  rm = rWorld({ daysLeft: 1.5 }); st = stripeFor(1.5); reset(); await sweep(rm, st)
-  check("9t a notice delivered late, before the charge: no hold", mail.length === 1 && st.calls === 0 && said9(/HELD/) === 0, { calls: st.calls })
+  // Integrator practice ruling 2026-12-30: a late notice moves the charge; the subscriber has the whole lead from first delivery.
+  rm = rWorld({ daysLeft: 1.5 }); st = stripeFor(1.5); reset(); const l1 = await sweep(rm, st)
+  check("9t a notice delivered late, before the charge: the charge is held (never 1.5 days of notice)", mail.length === 1 && st.calls === 1 && st.paused && l1?.renewalsHeld === 1 && said9(/renewal is HELD/) === 1, { calls: st.calls, l1 })
+  await sweep(rm, st, { at: T0 + 29.9 * DAY })
+  check("9t-1 the day before the 30 days end, nothing resumes and no draft is collected", st.resumes === 0 && st.paused && st.draft?.auto_advance !== true && resumed() === 0, { r: st.resumes, d: st.draft?.auto_advance })
+  const l2 = await sweep(rm, st, { at: T0 + 30.1 * DAY }); await sweep(rm, st, { at: T0 + 31 * DAY })
+  check("9t-2 after 30 days collection resumes exactly once: pause off, the held draft on, read back, ledgered", st.resumes === 1 && st.paused === false && st.draft?.auto_advance === true && st.draftUpdates === 1 && l2?.renewalsResumed === 1 && resumed() === 1, { r: st.resumes, u: st.draftUpdates, l2 })
+
+  rm = rWorld({ daysLeft: 2 }); st = stripeFor(2); reset(); await sweep(rm, st, { sends: false })
+  await sweep(rm, st, { at: T0 + 0.5 * DAY })
+  const movedTo = new Date(T0 + 30.5 * DAY).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
+  check("9t-3 held undelivered: the notice still goes while paused, states the exact amount and the moved date", mail.length === 1 && st.paused && /renewal charge is moved/.test(mail[0].subject) && mail[0].text.includes(`Charge date: on or after ${movedTo}`) && /\$1,990\.00 USD/.test(mail[0].text) && /This renewal is then not charged/.test(mail[0].text), { n: mail.length, t: mail[0]?.text })
+  await sweep(rm, st, { at: T0 + 30.4 * DAY }); const early = st.resumes; await sweep(rm, st, { at: T0 + 30.6 * DAY })
+  check("9t-4 …and it resumes 30 days after THAT delivery, not after the hold", early === 0 && st.resumes === 1 && st.draft?.auto_advance === true, { early, r: st.resumes })
+
+  rm = rWorld({ daysLeft: 6, term: 30 }); st = stripeFor(6, "month"); reset(); await sweep(rm, st)
+  await sweep(rm, st, { at: T0 + 6.9 * DAY }); const m7 = st.resumes; await sweep(rm, st, { at: T0 + 7.1 * DAY })
+  check("9t-5 monthly delivered 6 days out: held, then collected 7 days after delivery", st.calls === 1 && m7 === 0 && st.resumes === 1 && st.draft?.auto_advance === true, { calls: st.calls, m7, r: st.resumes })
+  rm = rWorld({ daysLeft: 31 }); st = stripeFor(31); reset(); await sweep(rm, st)
+  check("9t-6 CONTRAST a notice delivered with the whole lead ahead holds nothing", mail.length === 1 && st.calls === 0, { n: mail.length, calls: st.calls })
+
+  rm = rWorld({ daysLeft: 1.5 }); st = stripeFor(1.5); reset(); await sweep(rm, st); st.cancel = true
+  await sweep(rm, st, { at: T0 + 2 * DAY }); await sweep(rm, st, { at: T0 + 31 * DAY })
+  check("9t-7 cancelled during the hold: nothing is collected and billing is told to void the draft", st.resumes === 0 && st.draft?.auto_advance === false && said9(/void the draft invoice in_held/) === 1, staff.map((n) => n.body))
+  rm = rWorld({ daysLeft: 1.5 }); st = stripeFor(1.5); reset(); await sweep(rm, st); st.behavior = "void"
+  await sweep(rm, st, { at: T0 + 31 * DAY })
+  check("9t-8 CONTRAST a pause a person set afterwards is left alone", st.resumes === 0 && st.paused, st.resumes)
+  rm = rWorld({ daysLeft: 1.5 }); st = stripeFor(1.5, "year", { ignoresResume: true }); reset(); await sweep(rm, st)
+  const bad = await sweep(rm, st, { at: T0 + 31 * DAY })
+  check("9t-9 a resume Stripe does not show back is not recorded as done, and is said", bad?.renewalsResumed === 0 && resumed() === 0 && said9(/COULD NOT RESUME/) === 1 && bad.errors.some((e: string) => /not confirmed/.test(e)), { bad, s: staff.map((n) => n.body) })
+  const noRelease = await mutant(OPS, "const stillHeld = await releaseRenewalHolds(svc, now, deps, out)", "const stillHeld = new Set<string>()")
+  rm = rWorld({ daysLeft: 1.5 }); st = stripeFor(1.5); reset(); await sweep(rm, st, { mod: noRelease }); await sweep(rm, st, { at: T0 + 31 * DAY, mod: noRelease })
+  check("9t-10 CONTROL without the release the hold is never lifted", !noRelease.__noMutation && !noRelease.__loadError && st.calls === 1 && st.resumes === 0 && st.paused, noRelease.__loadError)
   rm = rWorld({ daysLeft: 2 }); st = stripeFor(2, "year", { dead: true }); reset()
   const u1 = await sweep(rm, st, { sends: false })
   check("9u unreadable subscription: a hold is attempted and 'could not check' is escalated, never silent", st.calls === 1 && u1?.renewalsHeld === 0 && said9(/COULD NOT CHECK OR HOLD/) === 1 && u1.errors.some((e: string) => /not confirmed/.test(e)), { u1, s: staff.map((n) => n.body) })
   rm = rWorld({ daysLeft: 2 }); st = stripeFor(2, "year", { ignoresPause: true }); reset(); const u2 = await sweep(rm, st, { sends: false })
   check("9v a pause Stripe does not show back is not reported as held", u2?.renewalsHeld === 0 && said9(/renewal is HELD/) === 0 && said9(/COULD NOT CHECK OR HOLD/) === 1, u2)
+  // RULE MOVED (integrator practice ruling 2026-12-30): the lead time is the subscriber's for monthly too, so an undelivered
+  // monthly notice holds the charge as an annual one does (was: "a monthly renewal is never paused").
   rm = rWorld({ daysLeft: 1, term: 30 }); st = stripeFor(1, "month"); reset(); await sweep(rm, st, { sends: false })
-  check("9w CONTRAST a monthly renewal is never paused", st.calls === 0, st.calls)
+  check("9w an undelivered monthly renewal is held too", st.calls === 1 && said9(/renewal is HELD/) === 1, st.calls)
   rm = rWorld({ daysLeft: 2, over: { cancel_at: new Date(T0 + 2 * DAY).toISOString() } }); st = stripeFor(2); reset(); await sweep(rm, st, { sends: false })
   check("9x a subscription set to cancel is not paused", st.calls === 0)
-  const noGuard = await mutant(OPS, "const g = await guardAnnualRenewal(svc, row, reminder, r, now, deps)", "const g = { held: false, error: null }")
+  const noGuard = await mutant(OPS, "const g = await guardRenewal(svc, row, reminder, r, !!longTerm, now, deps)", "const g = { held: false, error: null }")
   rm = rWorld({ daysLeft: 2 }); st = stripeFor(2); reset(); await sweep(rm, st, { sends: false, mod: noGuard })
   check("9y CONTROL without the stage the annual charge goes unheld", !noGuard.__noMutation && !noGuard.__loadError && st.calls === 0, noGuard.__loadError)
   const key = process.env.STRIPE_SECRET_KEY; process.env.STRIPE_SECRET_KEY = "sk_test_proof"; G.__LP2.stripeUpdates = []
