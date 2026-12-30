@@ -75,6 +75,8 @@ function aliasPath(rel: string): string | null {
   }
   return null
 }
+// FIXTURE MOVED (wave 160 F7): the sending account has authenticated the tenant's domain (the provider's domain list, faked).
+BY_SPEC["@/lib/kernel/email-deliverability"] = `export * from "${pathToFileURL(join(ROOT, "lib/kernel/email-deliverability.ts")).href}"; export async function listAuthenticatedSenderDomains(){ return new Set(["harborrealty.test"]) }`
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
@@ -119,7 +121,8 @@ function contact(cid: string, brokerageId = B, extra: Row = {}): Row {
 function world(extra: Partial<Parameters<typeof memSupabase>[1]> = {}): MemClient {
   const mem = memSupabase({
     brokerages: [
-      { id: B, name: "Harbor Realty", dba: null, address: "100 Harbor Blvd", address_line2: "Suite 2", city: "Destin", state: "FL", zip: "32541", license_number: "CQ1001234", license_state: "fl" },
+      // FIXTURE MOVED (wave 160 F7): the sender's domain is on the brokerage's own record — a configured address is no longer enough.
+      { id: B, name: "Harbor Realty", email: "office@harborrealty.test", dba: null, address: "100 Harbor Blvd", address_line2: "Suite 2", city: "Destin", state: "FL", zip: "32541", license_number: "CQ1001234", license_state: "fl" },
       { id: B_BARE, name: "Bare Realty", dba: null, address: null, city: null, state: null, zip: null },
       // An address and a name on file, but NO License # (and no office that holds one).
       { id: B_NOLIC, name: "Unlicensed Listing Co", dba: null, address: "9 Gulf Way", address_line2: null, city: "Navarre", state: "FL", zip: "32566", license_number: null, license_state: null },
