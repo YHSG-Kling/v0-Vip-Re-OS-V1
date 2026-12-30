@@ -1,0 +1,17 @@
+
+> vip-smart-real-estate-os@0.0.0 test:use-server-exports
+> tsx scripts/use-server-export-guard.ts
+
+
+[use-server export guard — a 'use server' file may only export async functions]
+  scanned 3522 .ts files under app/, lib/ and the root; 676 carry a top-level "use server" directive (10 of them under lib/)
+  ✓ directive detector: sees a directive under a doc block, ignores prose / post-import / absent
+  ✓ no non-async value exports in any top-level 'use server' file
+  ✓ local-type-re-export detector: finds one-line, multi-line and inline `type` local lists; ignores the `from` form, comments and declarations
+  ✓ no local `export type { … }` in any top-level 'use server' file
+  ✓ cron-tick detector: matches CronTick exports, ignores getCronHealth and non-exported helpers
+  ✓ no platform-wide cron sweep is exposed as a 'use server' RPC
+
+──────────────────────────────────────────────────
+ RESULT: 6 passed, 0 failed
+ ✅ USE_SERVER_EXPORTS_PASS — no RSC page-data build-breaker, no ungated cron sweep
