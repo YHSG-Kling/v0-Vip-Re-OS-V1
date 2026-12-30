@@ -96,7 +96,6 @@ const OUTRO = BOOKENDS.outroFrames
 const headline = (s: string) => s.replace(/^discover\s*:\s*/i, "")
 /** The display size at which a figure fits the safe width on one line (never wrapped, never cropped). */
 const fitFigure = (value: string, width: number, max: number) => Math.min(max, Math.floor(width / (Math.max(1, value.length) * 0.66)))
-const countUp = (frame: number, to: number) => Math.round(interpolate(frame, [0, 15], [0, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }))
 
 /** A drawn street grid behind the type: texture only, it carries no data. */
 const MapLines: React.FC<{ color: string }> = ({ color }) => {
@@ -115,15 +114,37 @@ const MapLines: React.FC<{ color: string }> = ({ color }) => {
   )
 }
 
-/** One mark per day on the market, seven to a row. */
-const WeekScale: React.FC<{ days: number; accent: string; size: number }> = ({ days, accent, size }) => {
+/** Days on a ruled scale: one tick a week, so the figure is read against a length of time. */
+const DayRuler: React.FC<{ days: number; accent: string; size: number }> = ({ days, accent, size }) => {
   const frame = useCurrentFrame()
-  const shown = countUp(frame, days)
-  const cells = Math.ceil(days / 7) * 7
+  const weeks = Math.max(1, Math.ceil(days / 7) + 1)
+  const fill = interpolate(frame, [0, 15], [0, (days / (weeks * 7)) * 100], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   return (
-    <div style={{ display: "grid", gridTemplateColumns: `repeat(7, ${size}px)`, gap: Math.round(size * 0.3), marginTop: size }}>
-      {Array.from({ length: cells }, (_, i) => (
-        <div key={i} style={{ height: size, borderRadius: 6, backgroundColor: i < shown ? accent : "rgba(255,255,255,0.18)" }} />
+    <div style={{ width: "100%", marginTop: size }}>
+      <div style={{ position: "relative", height: size, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.22)" }}>
+        <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${fill}%`, borderRadius: 999, backgroundColor: accent }} />
+      </div>
+      <div style={{ position: "relative", height: size * 1.8, fontSize: Math.round(size * 0.8) }}>
+        {Array.from({ length: weeks }, (_, i) => (
+          <span key={i} style={{ position: "absolute", left: `${((i + 1) / weeks) * 100}%`, translate: "-100% 0", paddingTop: size * 0.4, whiteSpace: "nowrap" }}>{`${i + 1} wk`}</span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** Two counts the source measured, as bars on one scale, each labelled with its own string. */
+const CountBars: React.FC<{ rows: Array<{ label: string; value: string; raw: number }>; accent: string; size: number }> = ({ rows, accent, size }) => {
+  const frame = useCurrentFrame()
+  const top = Math.max(...rows.map((r) => r.raw), 1)
+  const grow = interpolate(frame, [0, 15], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+  return (
+    <div style={{ width: "100%", marginTop: size }}>
+      {rows.map((r, i) => (
+        <div key={r.label} style={{ marginTop: size * 0.6, fontSize: size }}>
+          <div>{`${r.label}: ${r.value}`}</div>
+          <div style={{ height: size * 0.7, width: `${(r.raw / top) * 100 * grow}%`, borderRadius: 999, backgroundColor: i === 0 ? accent : "rgba(255,255,255,0.55)" }} />
+        </div>
       ))}
     </div>
   )
@@ -142,20 +163,6 @@ const Figure: React.FC<{ label: string; value: string; revealAt: number; source:
       <div style={{ width: Math.min(width - safe.left - safe.right - 48, 1100) }}>{children}</div>
       <div style={{ fontSize: Math.max(type.caption, Math.ceil(height * 0.017)), opacity: 0.8, marginTop: type.body }}>{source}</div>
     </AbsoluteFill>
-  )
-}
-
-/** One dot per home listed, filling as the measure is named. */
-const HomeField: React.FC<{ homes: number; accent: string; size: number }> = ({ homes, accent, size }) => {
-  const frame = useCurrentFrame()
-  const total = Math.min(240, Math.round(homes))
-  const shown = countUp(frame, total)
-  return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: Math.round(size * 0.22), marginTop: size, maxWidth: size * 24 }}>
-      {Array.from({ length: total }, (_, i) => (
-        <div key={i} style={{ width: Math.round(size * 0.42), height: Math.round(size * 0.42), borderRadius: 999, backgroundColor: i < shown ? accent : "rgba(255,255,255,0.18)" }} />
-      ))}
-    </div>
   )
 }
 
@@ -182,14 +189,15 @@ const FigureBeats: React.FC<NewsletterDigestVideoProps & { windowFrames: number 
   const slots = timed ? starts.map((from, i) => ({ from, durationInFrames: (starts[i + 1] ?? windowFrames) - from })) : slots0
   const priceAt = beats[0]?.key === "median_sale_price" ? spoken.median_sale_price : null
   const change = f.figures.find((x) => x.key === "price_12m")
+  const fresh = f.figures.find((x) => x.key === "new_30d")
   return (
     <>
       {beats.map((b, i) => (
         <Sequence key={b.key} from={slots[i].from} durationInFrames={slots[i].durationInFrames}>
           <Figure label={`${f.area} · ${b.label}`} value={b.value} revealAt={i === 0 && priceAt !== null ? Math.max(0, priceAt - INTRO) : 0} source={`Source: ${f.source} · ${b.window}`}>
             {b.key === "median_sale_price" && change ? <div style={{ fontSize: type.body, marginTop: type.body, color: brand.accentColor, fontWeight: 700 }}>{`${change.value} · ${change.window}`}</div> : null}
-            {b.key === "dom" ? <WeekScale days={Math.round(b.raw)} accent={brand.accentColor} size={type.body} /> : null}
-            {b.key === "active" ? <HomeField homes={b.raw} accent={brand.accentColor} size={type.body} /> : null}
+            {b.key === "dom" ? <DayRuler days={b.raw} accent={brand.accentColor} size={type.body} /> : null}
+            {b.key === "active" && fresh ? <CountBars rows={[b, fresh]} accent={brand.accentColor} size={type.body} /> : null}
           </Figure>
         </Sequence>
       ))}
@@ -360,7 +368,8 @@ const OutroCta: React.FC<NewsletterDigestVideoProps> = ({ brand, qrCodeDataUrl, 
   <EndCard
     brand={brand}
     headline={endHeadline || "Open the email"}
-    subline={endSubline || "for this week's full digest"}
+    subline={endSubline || [brand.agentName, brand.brokerageName].filter(Boolean).join(" · ")}
+    detail={brand.agentPhone}
     align="start"
     logoHeight={64}
     qrCodeDataUrl={qrCodeDataUrl}
