@@ -661,7 +661,58 @@ async function main() {
     const { resolvePaidReroute } = await import("../lib/lead-assignment/contact-assignment") as any
     const back = await resolvePaidReroute({ brokerageId: A, client: db() as never, payer: { owner_type: "agent", owner_id: PAYER_U, credential_id: `pc-${PAYER_U}` }, adCampaignId: U(101), excludeAgentIds: [HOUSE], source: "ad_lead_form:meta" })
     check("W12: a re-route of an agent-paid person goes back to who paid, never the rotation", back.agentId === PAYER, back)
-    check("W12: the ROI totals are filtered by who paid", /!brokerageTotal && \(v\.kind/.test(src("lib/intelligence/roi-ledger.ts")))
+    check("W12: the ROI totals use the one payer filter", /adSpendCounts\(a\.targeting_config, planTier, payerIds\)/.test(src("lib/intelligence/roi-ledger.ts")))
+  }
+
+  {
+    // §10 — r5: one payer filter; the brokerage's figures leave agent and team money out; a payer's figures are the payer's.
+    const at = new Date()
+    const excs = (svc: MemClient) => rows(svc, "self_heal_events").filter((x) => x.outcome === "escalated")
+    const BROKER_U = U(40), OTHER_U = U(41), LEAD_U = TEAMMATE_U
+    const reading = (n: number, spend: number, leads: number) => ({ id: U(900 + n), brokerage_id: A, ad_campaign_id: U(100 + n), spend, leads, conversions: 0, impressions: 100, clicks: 10, captured_at: new Date(at.getTime() - 3600_000).toISOString() })
+    const users = [{ id: BROKER_U, brokerage_id: A, user_type: "broker" }, { id: PAYER_U, brokerage_id: A, user_type: "agent" }, { id: OTHER_U, brokerage_id: A, user_type: "agent" }, { id: LEAD_U, brokerage_id: A, user_type: "team_lead" }]
+    // Campaign 1 the agent paid ($70, 7 leads), 2 the team ($50, 5), 3 the brokerage ($20, 2).
+    const world = (over: Record<string, any[]> = {}) => db({ users, ad_performance: [reading(1, 70, 7), reading(2, 50, 5), reading(3, 20, 2)], facebook_custom_audiences: [], social_post_baselines_28d: [], ...over })
+
+    const { loadBrokerageTwinFacts } = await import("../lib/kernel/brokerage-twin")
+    const twin: any = await loadBrokerageTwinFacts(world() as never, A, { at })
+    const slice = twin.slices?.ads_manager
+    check("§10 P1: the twin's ads_manager spend and leads are the brokerage's alone (CONTROL: its $20 is counted)", slice?.measures?.spendCents30d === 2000 && slice?.measures?.leads30d === 2, slice?.measures)
+
+    const { brokerageAdReadings, adSpendCounts } = await import("../lib/lead-assignment/paid-source-owner") as any
+    const kept = await brokerageAdReadings(world() as never, A, [reading(1, 70, 7), reading(2, 50, 5), reading(3, 20, 2)])
+    check("§10 P1: …the shared filter keeps only the brokerage-paid reading", kept.rows.length === 1 && kept.leftOut === 2 && kept.rows[0].spend === 20, kept)
+    check("§10 P1: …a solo or team tenant keeps its own; an unreadable payer is never the brokerage's", adSpendCounts({ payer: { owner_type: "team", owner_id: TEAM } }, "team") === true && adSpendCounts({ payer: "x" }, "brokerage") === false)
+    const unread = await brokerageAdReadings(db({ ad_performance: [] }, { refuse: { ad_campaigns: "permission denied" } }) as never, A, [reading(1, 70, 7)]).then(() => "counted", (e: Error) => e.message)
+    check("§10 P1: who paid unreadable → no figure, never a blind total", /could not be read/.test(unread), unread)
+    check("§10 P1: broker objectives sum through the same filter", /brokerageAdReadings\(svc as never, brokerageId, ads\)[\s\S]*split\(brokerageAds/.test(src("lib/kernel/broker-objectives.ts")))
+
+    const { loadAdsWorkspace } = await import("../lib/kernel/ads")
+    const see = async (userId: string) => { const r: any = await loadAdsWorkspace({ ctx: { brokerageId: A, userId, agentId: userId }, now: at }); if (!r.success) throw new Error(r.error); return r.workspace }
+    const payer = await see(PAYER_U), other = await see(OTHER_U), broker = await see(BROKER_U), lead = await see(LEAD_U)
+    check("§10 P2: the agent sees their own cost per lead", payer.paidBy.own?.spend === 70 && payer.paidBy.own?.leads === 7 && payer.paidBy.own?.cpl === 10, payer.paidBy)
+    check("§10 P2: …another agent gets neither that figure nor the reading", other.paidBy.own === null && !other.performance.some((p: any) => p.ad_campaign_id === U(101)) && other.paidBy.privateCampaignIds.includes(U(101)), other.paidBy)
+    check("§10 P2: …the team lead sees the team's spend only", lead.paidBy.own?.spend === 50 && !lead.performance.some((p: any) => p.ad_campaign_id === U(101)), lead.paidBy)
+    check("§10 P2: …the broker keeps sight of each campaign, outside the totals", broker.performance.length === 3 && broker.performanceSummary.totalSpend === 20 && broker.paidBy.own === null, broker.performanceSummary)
+    check("§10 P2: CONTROL: every seat's headline is the brokerage's $20", [payer, other, lead].every((w: any) => w.performanceSummary.totalSpend === 20))
+
+    const { loadRoiOutcomeLedger } = await import("../lib/intelligence/roi-ledger")
+    const day = at.toISOString().slice(0, 10), since = new Date(at.getTime() - 30 * 86_400_000).toISOString().slice(0, 10)
+    const mk = (n: number) => ({ id: U(200 + n), brokerage_id: A, campaign_name: `c${n}`, campaign_type: "ads", status: "active", budget_spent: 0, created_at: at.toISOString(), start_date: since, agent_user_id: null, team_id: null })
+    const roi: any = await loadRoiOutcomeLedger(world({ marketing_campaigns: [mk(1), mk(3)] }) as never, { userId: BROKER_U, brokerageId: A }, { sinceDay: since, untilDay: day })
+    const row = (n: number) => roi.ledger?.campaigns?.find((c: any) => c.campaignId === U(200 + n))
+    check("§10 P2: an agent-paid-only campaign says who paid, not 'no spend source'", /paid by an agent; that amount is excluded from brokerage totals/.test(row(1)?.cost?.note ?? "") && !/no spend source/.test(row(1)?.cost?.note ?? ""), roi.ok ? row(1)?.cost : roi.error)
+    check("§10 P2: CONTROL: the brokerage-paid campaign still carries its $20", row(3)?.cost?.cents === 2000, row(3)?.cost)
+
+    // Pause with no record of when.
+    const { resolvePaidSourceOwner } = await import("../lib/lead-assignment/paid-source-owner")
+    const ref = { via: "meta" as const, externalCampaignId: "meta-1", createdTime: at.toISOString(), isOrganic: false }
+    const paused = db({ ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { status: "paused" })] })
+    await resolvePaidSourceOwner(paused as never, A, ref)
+    check("§10 P2: an unrecorded pause on an agent-paid ad raises an exception naming why", excs(paused).some((x) => x.detail?.flow === "paid_pause_unrecorded" && /paused is not recorded/.test(x.detail?.reason ?? "")), excs(paused))
+    const house = db({ ad_campaigns: [campaign(3, { owner_type: "brokerage", owner_id: A }, { status: "paused" })] })
+    await resolvePaidSourceOwner(house as never, A, { ...ref, externalCampaignId: "meta-3" })
+    check("§10 P2: CONTROL: brokerage-paid → nothing to raise", excs(house).length === 0, excs(house))
   }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail === 0 ? " ✅ WAVE160_LV_LEADS_PASS" : ""}`)
