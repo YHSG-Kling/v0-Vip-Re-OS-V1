@@ -481,6 +481,12 @@ export async function GET(request: Request) {
             post_brief: { ...briefOf(post), deferrals },
             updated_at: new Date().toISOString(),
           }).eq("id", post.id)
+          // Closed on the bound: the author is told which platforms never got it, and why.
+          if (gaveUp) {
+            const unsent = later.join(" and ")
+            const why = disconnected.length === later.length ? "for the account to be reconnected" : "for a provider limit"
+            await tellAuthor(supabase, post, "A scheduled post was not posted", `Not posted to ${unsent}: closed after ${deferrals} waits ${why}.`)
+          }
           if (warnings.length) await tellAuthor(supabase, post, "A post went out, not exactly as laid out", warnings.join(" "))
           if (fanoutStatusErr) console.error(`[publish-social-posts] fan-out outcome NOT saved on the post: ${fanoutStatusErr.message}`)
           results.push({ postId: post.id, status: allOk ? "published" : status === "failed" ? "failed" : "skipped", platform: "all", channels })

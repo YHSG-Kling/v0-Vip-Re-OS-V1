@@ -530,6 +530,13 @@ async function main() {
   await tick(w, limit(50))
   check("deferrals are bounded: the 96th closes the post and tells the author", rowOf(w).status === "failed" && w.tables.notifications.length === 1, { status: rowOf(w).status, told: w.tables.notifications.length })
 
+  w = world([post("p-96all", { platform: "all", media_urls: img(1), post_brief: { deferrals: 95 } })])
+  w.tables.social_media_accounts.push(acct("acct-ig", "instagram", ME) as never)
+  w.tables.notifications ??= []
+  await tick(w, limit(50))
+  const told = w.tables.notifications[0] as any
+  check("a 'post to every platform' row closed on the bound tells the author what was not sent and why", rowOf(w).status === "failed" && w.tables.notifications.length === 1 && told?.body === "Not posted to instagram: closed after 96 waits for a provider limit.", { status: rowOf(w).status, body: told?.body, msg: rowOf(w).error_message })
+
   const NOTE = "Slide shapes not checked: Instagram crops every slide to the first one's shape"
   k = await asTenant(assets(five.map((u) => ({ asset_url: u, asset_type: "image" }))), "instagram", five)
   check("slides with no stored dimensions: posted with the note, never as cleanly checked", k.r.success === true && k.r.warning === NOTE, k.r)
