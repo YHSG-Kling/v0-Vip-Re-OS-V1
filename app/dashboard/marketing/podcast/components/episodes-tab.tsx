@@ -53,6 +53,7 @@ import {
   DropdownMenuTrigger,
 } from "@/app/components/ui/dropdown-menu"
 import { formatDateShort } from "@/lib/format/dates"
+import { toast } from "sonner"
 import {
   generatePodcastAudio,
   publishPodcastEpisode,
@@ -150,7 +151,7 @@ export function EpisodesTab({ episodes, loading, onRefresh, channels, initialEpi
         setSelectedEpisode(null)
         setSelectedChannels([])
       } else {
-        console.error("Failed to publish:", result.error)
+        toast.error(result.error ?? "The episode was not published.") // the reason, where the person can read it
       }
     } finally {
       setProcessingId(null)

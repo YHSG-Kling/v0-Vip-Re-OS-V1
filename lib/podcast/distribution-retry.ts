@@ -19,6 +19,8 @@ export const PODCAST_RETRY_CAP_MINUTES = 6 * 60
 export type PodcastFailureClass = "transient" | "terminal"
 
 const TERMINAL = [
+  /outcome unknown/i, // may already be at the host — a retry could publish it twice
+  /loop.?stopped/i,
   /no podcast distributor connected/i,
   /refusing to simulate/i,
   /distributor rejected/i,
@@ -29,7 +31,7 @@ const TERMINAL = [
 const TRANSIENT = [
   /timeout|timed out|etimedout|econnreset|econnrefused|enotfound|eai_again|socket hang up|network|fetch failed/i,
   /\b(408|429|500|502|503|504)\b/,
-  /rate limit|temporarily|unavailable|try again/i,
+  /rate limit|temporarily|unavailable|try again|already being published/i,
 ]
 
 /** PURE — classify one failure message. Unknown messages are TERMINAL: an unexplained refusal is not retried blindly. */
