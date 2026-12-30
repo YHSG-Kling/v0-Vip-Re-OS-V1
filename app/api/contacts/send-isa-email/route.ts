@@ -110,9 +110,10 @@ export async function POST(req: NextRequest) {
     // configured sender, because sendEmail resolves params.from first.
     const { resolveOutboundSender, formatSender, NO_SENDER_ERROR } =
       await import("@/lib/providers/outbound-sender")
-    const sender = await resolveOutboundSender(service, contact.brokerage_id)
+    let unreadable: string | null = null
+    const sender = await resolveOutboundSender(service, contact.brokerage_id).catch((e: Error) => { unreadable = e.message; return null })
     if (!sender) {
-      return NextResponse.json({ success: false, error: NO_SENDER_ERROR }, { status: 422 })
+      return NextResponse.json({ success: false, error: unreadable ?? NO_SENDER_ERROR }, { status: 422 })
     }
 
     await dispatchEmail({
