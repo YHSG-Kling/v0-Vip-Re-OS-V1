@@ -21,6 +21,8 @@
 
 import { updateAdCampaign, type AdsActorContext, type TargetingConfig } from "@/lib/kernel/ads"
 import { revalidatePath } from "next/cache"
+import { approveAdPlan, editAdPlan, proposeAdPlan, type AdPlanActor, type AdPlanEdit, type AdPlanResult } from "@/lib/ads/ad-plan"
+import { launchAdCampaign } from "@/lib/ads/ad-creator"
 import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // NOT exported — a "use server" module may only export async functions, and this
@@ -125,4 +127,40 @@ export async function remindAdSpendApproverAction(campaignId: string): Promise<{
   const { createServiceClient } = await import("@/lib/supabase/service")
   const { remindAdSpendApprover } = await import("@/lib/ads/ad-manager")
   return remindAdSpendApprover(createServiceClient(), { brokerageId: session.brokerageId, userId: session.userId }, campaignId)
+}
+
+// ── THE GOOGLE KEYWORD PLAN (lib/ads/ad-plan.ts). Tenant and seat from the session only. ─────────────────────────────
+
+async function planActor(): Promise<{ actor: AdPlanActor; svc: any } | { error: string }> {
+  const session = await getStaffAgentContext()
+  if (!session.isAuthenticated || !session.brokerageId) return { error: "Not authenticated" }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  return { actor: { brokerageId: session.brokerageId, userId: session.userId, userType: session.userType }, svc: createServiceClient() }
+}
+
+export async function proposeAdPlanAction(campaignId: string, refresh = false): Promise<AdPlanResult> {
+  const who = await planActor()
+  if ("error" in who) return { ok: false, error: who.error }
+  return proposeAdPlan(who.svc, who.actor, String(campaignId), { refresh: refresh === true })
+}
+
+export async function editAdPlanAction(campaignId: string, version: number, edit: AdPlanEdit): Promise<AdPlanResult> {
+  const who = await planActor()
+  if ("error" in who) return { ok: false, error: who.error }
+  return editAdPlan(who.svc, who.actor, String(campaignId), Number(version), edit ?? {})
+}
+
+/** "Approve and start": the plan and ad lines are approved, then the launch door releases the spend or files the request. */
+export async function approveAdPlanAction(campaignId: string, version: number): Promise<{ success: boolean; error?: string; message?: string }> {
+  const who = await planActor()
+  if ("error" in who) return { success: false, error: who.error }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const approved = await ledgerSessionAction<{ success: boolean; error?: string }>({ brokerageId: who.actor.brokerageId, action: "ads.campaign.plan_approve", actor: { type: "user", userId: who.actor.userId }, subject: { type: "ad_campaign", id: String(campaignId) }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { version: Number(version) } }, async () => {
+    const r = await approveAdPlan(who.svc, who.actor, String(campaignId), Number(version))
+    return r.ok ? { success: true } : { success: false, error: r.error }
+  })
+  if (!approved.success) return approved
+  const launched = await launchAdCampaign(who.actor.userId, String(campaignId), who.actor.brokerageId)
+  revalidatePath("/dashboard/campaigns/ads")
+  return launched.success ? { success: true, message: "Approved. It is being sent to Google and shows Live once Google reports it running." } : { success: true, message: `Approved. ${launched.error ?? ""}` }
 }
