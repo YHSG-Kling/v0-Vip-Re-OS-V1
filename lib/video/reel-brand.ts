@@ -40,6 +40,8 @@ export interface ReelBrand {
   brokerageName: string
   logoUrl: string | null
   showEhoMark: boolean
+  /** global_settings.font_family — null when the tenant set none. */
+  fontFamily: string | null
 }
 
 // File-local (not exported): callers pass an object literal; nothing imports the shape.
@@ -56,7 +58,7 @@ interface ReelBrandScope {
 /** The tenant's video brand through the ONE brand cascade (resolveBrandContext),
  *  adapted to the shape every reel composition's `brand` prop consumes. */
 export async function resolveReelBrand(svc: any, brokerageId: string, scope: ReelBrandScope = {}): Promise<ReelBrand> {
-  let name = "Your Brokerage", primary: string | null = null, logo: string | null = null, accent: string | null = null
+  let name = "Your Brokerage", primary: string | null = null, logo: string | null = null, accent: string | null = null, font: string | null = null
   try {
     // The team tier is keyed by teams.id; an agent-scoped render finds it
     // through agents.team_id (users.id → agents.user_id — the two id classes
@@ -76,6 +78,7 @@ export async function resolveReelBrand(svc: any, brokerageId: string, scope: Ree
     primary = ctx.visual.primaryColor
     logo = ctx.visual.logoUrl
     accent = ctx.visual.accentColor
+    font = ctx.visual.fontFamily
   } catch { /* defaults below */ }
   return {
     primaryColor: HEX.test(primary ?? "") ? (primary as string) : "#0F172A",
@@ -83,6 +86,7 @@ export async function resolveReelBrand(svc: any, brokerageId: string, scope: Ree
     brokerageName: name,
     logoUrl: logo,
     showEhoMark: true,
+    fontFamily: font,
   }
 }
 

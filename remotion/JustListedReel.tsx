@@ -22,6 +22,7 @@
  * pure-data — no DB access; the render endpoint resolves data and
  * passes it in via inputProps.
  */
+import { useTenantFonts } from "./components/tenant-font"
 import React from "react"
 import { Audio } from "@remotion/media"
 import { AbsoluteFill, interpolate, Sequence, useCurrentFrame, useVideoConfig } from "remotion"
@@ -35,7 +36,7 @@ import { brollMountWindows, fitBodyVisualPlan, photoSpansAround, type BodyVisual
 import { PlannedBrollLayer, type BrollClip } from "./_BrollLayer"
 import { bodyTailFrames, compositionBookends } from "../lib/video/duration-model"
 import { mlsNeutralTitle } from "../lib/video/render-cut"
-import { clipCaptionCuesBeforeFrame, clipCaptionCuesFromFrame, type CaptionCue } from "../lib/video/caption-plan"
+import { stressedWordFrame, clipCaptionCuesBeforeFrame, clipCaptionCuesFromFrame, type CaptionCue } from "../lib/video/caption-plan"
 import { cinemaDisclosureStyle, cinemaFrame, slideDisclosureText } from "../lib/video/cinema-finish"
 
 export interface JustListedReelProps {
@@ -63,6 +64,7 @@ export interface JustListedReelProps {
     /** Wave 91: the brokerage attribution printed on the end card (every producer stages it). */
     brokerageName?: string
     licenseLine?:   string
+    fontFamily?:    string | null
     /** The agent's headshot on the end card. */
     agentPhotoUrl?: string
   }
@@ -110,7 +112,6 @@ const COVER = BOOKENDS.introFrames
 // b-roll beat lands on the fact cards.
 const CTA   = BOOKENDS.outroFrames
 const PHOTO_GRADE = "url(#w160-warm) saturate(1.08)"
-const FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif"
 const focusOf = (focus: JustListedReelProps["photoFocus"], url: string) => {
   const f = focus?.[url]
   return f ? `${Math.round(f.x * 100)}% ${Math.round(f.y * 100)}%` : "50% 50%"
@@ -118,18 +119,32 @@ const focusOf = (focus: JustListedReelProps["photoFocus"], url: string) => {
 
 export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
   const { durationInFrames } = useVideoConfig()
+  const fonts = useTenantFonts(props.brand.fontFamily)
   const timeline = computeAssemblyTimeline({ durationInFrames, introFrames: COVER, outroFrames: CTA })
   const BODY = timeline.body.durationInFrames
-  const FACTS_FRAMES = bodyTailFrames("JustListedReel", BODY)
+  // The price reveal lands on the word the narration stresses; without word timings the registered tail stands.
+  const priceAt = stressedWordFrame(props.captionsCues, /^(offered|priced)$/i, { after: COVER + 60 })
+  const tail = bodyTailFrames("JustListedReel", BODY)
+  const FACTS_FRAMES = priceAt !== null && priceAt < COVER + BODY - 45 ? COVER + BODY - priceAt : tail
   const IMAGES = BODY - FACTS_FRAMES
   // WAVE 92 (lane 92E): footage only in the plan's narration gaps inside the image tour; the
   // photos tile the frames the footage leaves (photoSpansAround — no photo repeats).
   const images = props.imageUrls.slice(0, 8)
   const footage = props.mlsClean && props.brollSource !== "own" ? [] : (props.brollClips ?? [])
   const brollWins = footage.length > 0 ? brollMountWindows(fitBodyVisualPlan(props.bodyVisualPlan, "JustListedReel", durationInFrames), { within: { from: COVER, durationInFrames: IMAGES } }) : []
-  const spans = photoSpansAround(IMAGES, brollWins.map((w) => ({ from: w.from - COVER, durationInFrames: w.durationInFrames })), images.length)
+  const even = photoSpansAround(IMAGES, brollWins.map((w) => ({ from: w.from - COVER, durationInFrames: w.durationInFrames })), images.length)
+  // Shots change on the stressed words (bedrooms, square feet, pool) when the narration is timed and no footage is planned.
+  const cuts = [/^bedrooms?$/i, /^square$/i, /^pool$/i]
+    .map((k) => stressedWordFrame(props.captionsCues, k, { after: COVER }))
+    .filter((f): f is number => f !== null)
+    .map((f) => f - COVER)
+    .filter((f, i, all) => f >= 30 && f <= IMAGES - 30 && (i === 0 || f - all[i - 1] >= 30))
+    .slice(0, Math.max(0, images.length - 1))
+  const spans = cuts.length > 0 && brollWins.length === 0
+    ? [0, ...cuts].map((from, i, all) => ({ from, durationInFrames: (all[i + 1] ?? IMAGES) - from, photoIndex: i }))
+    : even
   return (
-    <AbsoluteFill style={{ backgroundColor: "#111", fontFamily: FONT }}>
+    <AbsoluteFill style={{ backgroundColor: "#111", fontFamily: fonts.body, "--display": fonts.display } as React.CSSProperties}>
       {/* Warm grade: a gamma lift on red, a small cut on blue. */}
       <svg width="0" height="0" style={{ position: "absolute" }}>
         <filter id="w160-warm" colorInterpolationFilters="sRGB">
@@ -173,13 +188,14 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
 
       {/* NO CAPTION OVER BRANDING (wave 57) — clip before the CTA/QR tile; spoken lines only over the photo tour. */}
       <CaptionLayer
-        // Spoken lines ride the photo tour only; the cover and the fact cards carry their own words.
-        cues={props.captionsCues ? clipCaptionCuesBeforeFrame(clipCaptionCuesFromFrame(props.captionsCues, COVER), COVER + IMAGES) : props.captionsCues}
+        // Every spoken line after the cover is captioned at its own word timings, up to the end card.
+        cues={props.captionsCues ? clipCaptionCuesBeforeFrame(clipCaptionCuesFromFrame(props.captionsCues, COVER), COVER + BODY) : props.captionsCues}
         script={props.captionScript}
         accentColor={props.brand.accentColor}
         hiddenFromFrame={COVER + BODY}
         cut
         scale={0.72}
+        fontFamily={fonts.body}
       />
     </AbsoluteFill>
   )
@@ -201,7 +217,7 @@ const CoverFrame: React.FC<JustListedReelProps> = ({ hook, address, cityState, p
       <div style={{ position: "absolute", left: safe.left + 16, right: safe.right + 16, bottom: safe.bottom, color: "#fff" }}>
         <div style={{ width: type.display * 1.2, height: 8, backgroundColor: brand.accentColor, marginBottom: 24 }} />
         {!mlsClean && <div style={{ fontSize: type.body, fontWeight: 700, letterSpacing: 6, textTransform: "uppercase" }}>{hook}</div>}
-        <h1 style={{ fontSize: type.display, margin: "8px 0 0", fontWeight: 800, lineHeight: 1.04, textWrap: "balance" }}>
+        <h1 style={{ fontFamily: "var(--display)", fontSize: type.display, margin: "8px 0 0", fontWeight: 800, lineHeight: 1.04, textWrap: "balance" }}>
           {mlsClean ? mlsNeutralTitle(address) : address}
         </h1>
         <p style={{ fontSize: type.body, margin: "14px 0 0" }}>{[cityState, price].filter(Boolean).join("  ·  ")}</p>
@@ -291,7 +307,7 @@ const FactCards: React.FC<JustListedReelProps> = ({ price, bedrooms, bathrooms, 
       {back && <SafeImg src={back} style={{ position: "absolute", width: "100%", height: "100%", objectFit: "cover", objectPosition: focusOf(photoFocus, back), filter: PHOTO_GRADE }} />}
       <AbsoluteFill style={{ backgroundColor: brand.primaryColor, opacity: 0.84 }} />
       <div style={{ position: "relative", textAlign: "center" }}>
-        {price && <div style={{ fontSize: type.display * 1.5, fontWeight: 800, opacity: show(0), translate: `0 ${rise(0)}px` }}>{price}</div>}
+        {price && <div style={{ fontFamily: "var(--display)", fontSize: type.display * 1.5, fontWeight: 800, opacity: show(0), translate: `0 ${rise(0)}px` }}>{price}</div>}
         <div style={{ width: type.display * 1.2, height: 8, backgroundColor: brand.accentColor, margin: `${type.body}px auto` }} />
         <div style={{ display: "flex", justifyContent: "center", gap: type.body * 1.8 }}>
           {cards.map((c, i) => (
@@ -339,7 +355,7 @@ const CTAFrame: React.FC<JustListedReelProps> = (props) => {
         )}
         <div>
           {brand.logoUrl && <SafeImg src={brand.logoUrl} style={{ width: 140, height: "auto", marginBottom: 16 }} />}
-          <h1 style={{ fontSize: type.title, margin: 0, fontWeight: 800 }}>DM me to tour.</h1>
+          <h1 style={{ fontFamily: "var(--display)", fontSize: type.title, margin: 0, fontWeight: 800 }}>DM me to tour.</h1>
           {brand.agentName && <p style={{ color: brand.accentColor, fontSize: type.body * 1.2, margin: "16px 0 0", fontWeight: 700 }}>{brand.agentName}</p>}
           {brand.agentPhone && brand.brokerageName && <p style={{ fontSize: type.caption, margin: "6px 0 0" }}>{brand.brokerageName}</p>}
           {brand.agentPhone && <p style={{ fontSize: type.body, margin: "6px 0 0" }}>{brand.agentPhone}</p>}

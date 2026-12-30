@@ -56,6 +56,8 @@ export interface CaptionLayerProps {
    *  Absent (the default), the band's BOTTOM sits on the frame's safe-area bottom inset
    *  (lib/video/cinema-finish.ts cinemaCaptionStyle), above the platform UI. */
   bottomPercent?: number
+  /** The composition's own font stack; the system stack when absent. */
+  fontFamily?: string
   /** Accent color for the underline tick. Defaults to a warm amber. */
   accentColor?: string
   /** Tuning forwarded to buildCaptionPlan when planning from `script`. */
@@ -220,7 +222,7 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = (props) => {
               lineHeight: cs.lineHeight,
               fontWeight: 800,
               letterSpacing: -0.5,
-              fontFamily: FONT,
+              fontFamily: props.fontFamily ?? FONT,
               // High-contrast stroke so the text survives over ANY frame muted.
               WebkitTextStroke: `${cs.strokePx}px rgba(0,0,0,0.85)`,
               paintOrder: "stroke fill",
