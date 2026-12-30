@@ -344,7 +344,8 @@ export async function GET(
           if (aa.ok) adAccountId = aa.data?.data?.[0]?.account_id ?? null
         } catch {}
       } else if (oauthProvider === "google_ads") {
-        adConfigExtra = { developer_token: process.env.GOOGLE_ADS_DEVELOPER_TOKEN ?? null }
+        // SEALED (F7 review): a signed-in browser can read `config`. Opened only by lib/ads/connectors/registry.
+        adConfigExtra = { developer_token: encryptSecret(process.env.GOOGLE_ADS_DEVELOPER_TOKEN ?? null) }
       }
 
       // For Google/Microsoft, resolve the connected mailbox address up front so it is stored on the
