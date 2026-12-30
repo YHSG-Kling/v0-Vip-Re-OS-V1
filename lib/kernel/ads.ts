@@ -621,7 +621,7 @@ export const AD_READING_TIE_WINDOW = 5
 // Tables written: none
 // Returns: AdsWorkspaceData with campaigns, audiences, performance, account status
 
-const SERVER_OWNED_TARGETING_KEYS = ["payer", "pay_from_own", "pay_from_team", "launch_approved_by", "launched_at", "assembled_ad", "external_campaign_id", "provider_activation", "activation_step", "provider_status", "provider_pause_confirmed_at"] as const
+const SERVER_OWNED_TARGETING_KEYS = ["payer", "pay_from_own", "pay_from_team", "launch_approved_by", "launched_at", "assembled_ad", "external_campaign_id", "provider_activation", "activation_step", "provider_status", "provider_pause_confirmed_at", "ad_plan"] as const
 
 /** An edit keeps the stored server-owned keys and cannot plant one. */
 function keepServerOwnedTargeting(incoming: Record<string, unknown> | null | undefined, stored: Record<string, unknown> | null): Record<string, unknown> | null {
