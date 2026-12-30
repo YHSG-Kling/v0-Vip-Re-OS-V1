@@ -374,6 +374,12 @@ async function national() {
   try { await fh.evaluateStateProtectedClasses({ content: "x", brokerageId: BROKERAGE }) } catch (e) { refusal = (e as Error).message }
   const vRef = await engine.evaluateContentCompliance(input)
   check("L16 a refused read refuses (throws; the engine verdict is fail)", /could not be read/.test(refusal) && vRef.compliance_status === "fail", `${refusal} / ${vRef.compliance_status}`)
+
+  // No silent state default (stripped source, with a control).
+  const DEFAULTED = /(\?\?|\|\|)\s*["'](FL|TX|Florida)["']/
+  const files = ["app/dashboard/listings/[id]/cma/tabs/cma-report-tab.tsx", "app/portal/[contactId]/documents/[documentId]/page.tsx", "app/actions/ai-transaction-coordinator.ts", "app/actions/ai-predictions.ts"]
+  const bad = files.filter((f) => DEFAULTED.test(stripComments(src(f))))
+  check("L17 no missing state becomes FL / TX in the four named files", bad.length === 0 && DEFAULTED.test(`x.state || "FL"`) && DEFAULTED.test("s ?? 'TX'"), bad.join(", "))
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })
