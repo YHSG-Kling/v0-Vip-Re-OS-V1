@@ -21,6 +21,7 @@
 // truth is lost forever). Both callers get a result they can log.
 
 import "server-only"
+import { ADDRESS_WAIT_LABEL, DEFERRED_MAIL_MAX_ATTEMPTS, nextDeferredRetryAt, retriesItself } from "@/lib/direct-mail/address-wait"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { publishManagerSignal } from "@/lib/kernel/manager-signals"
@@ -569,6 +570,9 @@ export async function recoverOutcomeUnknownSends(
       if (Array.isArray(moved) && moved.length === 1) out.promoted++
     }
 
+    // ── 1b. A MAIL PIECE HELD WITH NO ADDRESS VERDICT (wave 160 TZC) ─────────────────────────────────────────────────────
+    await retryDeferredMail(svc, brokerageId, now, deps, out, opts.limit ?? 100)
+
     // ── 2. EACH UNKNOWN SEND INTENT, under a lease ───────────────────────────────────────────────────────────────────────
     const { data: rows, error: rowsErr } = await svc.from("agent_action_ledger").select(RECOVERY_COLS)
       .eq("brokerage_id", brokerageId).eq("status", "unknown").eq("risk_class", "COMMUNICATION")
@@ -674,6 +678,39 @@ export async function recoverOutcomeUnknownSends(
   } catch (e) {
     out.errors.push(e instanceof Error ? e.message : String(e))
     return out
+  }
+}
+
+/** A single mail send held for want of an address verdict re-enters the SAME re-send door (same key, every gate again), 30
+ *  minutes later and doubling; the dispatcher's guarded re-claim admits one worker. After the bound, or 72 hours, it goes to
+ *  a person. The campaign drain and the campaign's Send button retry their own rows and are not touched. */
+async function retryDeferredMail(svc: RecoverySvc, brokerageId: string, now: Date, deps: SendRecoveryDeps, out: SendRecoveryResult, limit: number): Promise<void> {
+  const { data, error } = await svc.from("agent_action_ledger").select(RECOVERY_COLS)
+    .eq("brokerage_id", brokerageId).eq("status", "skipped").eq("channel", "direct_mail")
+    .in("outcome", ["address_check_gate", "provider_config_gate"])
+    .order("created_at", { ascending: true }).limit(limit)
+  if (error) { out.errors.push(`held mail read refused: ${error.message}`); return }
+  for (const row of (data ?? []) as RecoveryLedgerRow[]) {
+    const replay = intentOf(row)?.replay
+    const key = row.idempotency_key
+    if (!replay || !key || retriesItself((replay.params as Record<string, unknown>).systemSource)) continue
+    const attempts = (row as unknown as { attempts?: number }).attempts ?? 1
+    if (attempts >= DEFERRED_MAIL_MAX_ATTEMPTS || now.getTime() - Date.parse(row.created_at) > 72 * 3_600_000) {
+      const { data: closed, error: closeErr } = await svc.from("agent_action_ledger")
+        .update({ outcome: "address_check_exhausted", updated_at: now.toISOString() })
+        .eq("id", row.id).eq("brokerage_id", brokerageId).eq("status", "skipped").eq("updated_at", (row as unknown as { updated_at: string }).updated_at)
+        .select("id")
+      if (closeErr) out.errors.push(`held mail close ${row.id} refused: ${closeErr.message}`)
+      else if (Array.isArray(closed) && closed.length === 1) {
+        out.exceptions++
+        await (deps.escalate ?? liveRecoveryEscalation)(svc, brokerageId, row, `${ADDRESS_WAIT_LABEL}: no verdict after ${attempts} tries — nothing was mailed; fix the mail provider or the address, then send it again`, "lob_direct_mail")
+      }
+      continue
+    }
+    if (nextDeferredRetryAt((row as unknown as { updated_at: string }).updated_at, attempts).getTime() > now.getTime()) continue
+    const redispatch = deps.redispatch ?? (async (r, k) => (await import("@/lib/providers/dispatch")).redispatchSendIntent(r as never, k))
+    await redispatch(replay, key)
+    out.retried++
   }
 }
 

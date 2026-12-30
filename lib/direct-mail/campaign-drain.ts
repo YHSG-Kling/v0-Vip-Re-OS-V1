@@ -36,6 +36,8 @@
 
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import type { SupabaseClient } from "@supabase/supabase-js"
+import { DEFERRED_MAIL_MAX_ATTEMPTS, nextDrainRunAt } from "./address-wait"
+import { isOutcomePendingRecovery } from "@/lib/outcomes/send-intent-scope"
 import { refreshNeighborCampaignCounters } from "./neighbor-campaign-rollup"
 
 type Svc = SupabaseClient<any, any, any>
@@ -51,7 +53,7 @@ export interface CampaignDrainResult {
 }
 
 /** Wave 160 TZC: how many times one approved piece is re-asked (since its approval, within 30 days) before it rests. */
-const MAX_ADDRESS_CHECK_WAITS = 5
+const MAX_ADDRESS_CHECK_WAITS = DEFERRED_MAIL_MAX_ATTEMPTS
 
 export async function runDirectMailCampaignDrain(
   svc: Svc,
@@ -291,7 +293,8 @@ export async function runDirectMailCampaignDrain(
 
       // NO VERDICT IS NOT A FAILURE (wave 160 TZC): the approved row stays "planning" for the next run, the unprinted
       // mailing-list row is withdrawn, and the wait is shown to a person in the Exception Center.
-      if (result.deferred) {
+      // An earlier attempt of this same piece is unresolved (a process died mid-send): recovery owns it, the row waits.
+      if (result.deferred || isOutcomePendingRecovery(result)) {
         if (recipientRowId) {
           await sentinelWrite(svc, svc.from("direct_mail_recipients").delete().eq("id", recipientRowId).eq("delivery_status", "pending"), { table: "direct_mail_recipients", flow: "direct_mail_drain_failed", reason: "unprinted staging row withdrawn while the piece waits on its address check" })
         }
@@ -300,7 +303,7 @@ export async function runDirectMailCampaignDrain(
           brokerageId: input.brokerageId, domain: "data_flow",
           subject: `mail_address_check:${row.id}`,
           action: "none", outcome: "escalated",
-          detail: { flow: "egress_rejected", connector: "lob", campaignId: row.id, attempt: (waits ?? []).length + 1, of: MAX_ADDRESS_CHECK_WAITS, reason: `Waiting on address check — ${result.error ?? "no verdict yet"}` },
+          detail: { flow: "egress_rejected", connector: "lob", campaignId: row.id, next_retry_at: (waits ?? []).length + 1 < MAX_ADDRESS_CHECK_WAITS ? nextDrainRunAt(new Date()).toISOString() : null, attempt: (waits ?? []).length + 1, of: MAX_ADDRESS_CHECK_WAITS, reason: `Waiting on address check — ${result.error ?? "no verdict yet"}` },
         })
         out.waitingOnAddressCheck++
         continue

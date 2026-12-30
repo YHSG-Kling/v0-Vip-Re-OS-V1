@@ -42,6 +42,7 @@ import { deleteMailCampaign, sendCampaign, updateMailCampaign } from "@/app/acti
 import { submitToPrintFulfillment, validateMailingList } from "@/app/actions/ai-direct-mail"
 
 import { createClient } from "@/lib/supabase/client"
+import { addressWaitLine } from "@/lib/direct-mail/address-wait"
 
 interface CampaignsTabProps {
   campaigns: Campaign[]
@@ -367,6 +368,9 @@ export function CampaignsTab({
               <CardDescription className="line-clamp-2">
                 {campaign.target_audience}
               </CardDescription>
+              {campaign.address_wait && (
+                <p className="text-sm text-amber-700">{addressWaitLine(campaign.address_wait)}</p>
+              )}
             </CardHeader>
             <CardContent>
               <div className="grid grid-cols-2 gap-3 text-sm">

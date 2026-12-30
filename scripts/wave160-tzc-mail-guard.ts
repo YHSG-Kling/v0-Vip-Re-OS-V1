@@ -27,7 +27,7 @@ function from(table: string) {
       // The ledger's one rule the claim depends on: idempotency_key is UNIQUE.
       if (table === "agent_action_ledger" && payload.some((p) => p.idempotency_key && all.some((r) => r.idempotency_key === p.idempotency_key))) return { data: null, error: { code: "23505", message: "duplicate key" } }
       // attempts: the live column's default, which the ledger's guarded re-claim filters on.
-      const made = payload.map((r, i) => ({ id: `${table}-${all.length + i}`, ...(table === "agent_action_ledger" ? { attempts: 1 } : {}), created_at: new Date().toISOString(), ...r }))
+      const made = payload.map((r, i) => ({ id: `${table}-${all.length + i}`, updated_at: new Date().toISOString(), ...(table === "agent_action_ledger" ? { attempts: 1 } : {}), created_at: new Date().toISOString(), ...r }))
       all.push(...made)
       return { data: made, error: null }
     }
@@ -45,6 +45,7 @@ function from(table: string) {
       if (k === "delete") return () => { remove = true; return q }
       if (k === "eq") return (c: string, v: unknown) => { filters.push((r) => r[c] === v); return q }
       if (k === "in") return (c: string, v: unknown[]) => { filters.push((r) => v.includes(r[c])); return q }
+      if (k === "lt") return (c: string, v: string) => { filters.push((r) => String(r[c]) < v); return q }
       if (k === "gte") return (c: string, v: string) => { filters.push((r) => String(r[c]) >= v); return q }
       return () => q
     },
@@ -65,7 +66,7 @@ const STUBS: Record<string, string> = {
   "@/lib/kernel/compliance/check-suppression": "export const checkSuppression = async () => ({ suppressed: globalThis.__SIM.optOut, reason: 'opted out of mail' })",
   "@/lib/kernel/deconflict": "export const evaluateDeconflict = async () => ({ allowed: true })",
   "@/lib/providers/content-safety": "export const contentSafetyBackstop = async () => ({ blocked: false })",
-  "@/lib/billing/billing-access": "export const mayUseAndAfford = async () => ({ allowed: true }); export const BILLING_NOTICE_SOURCES = new Set()",
+  "@/lib/billing/billing-access": "export const mayUseAndAfford = async () => ({ allowed: true }); export const mayUseFeature = async () => ({ allowed: true }); export const BILLING_NOTICE_SOURCES = new Set()",
   "@/lib/vendor-governance/usage-logger": "export const logVendorUsage = async () => {}",
   "@/lib/vendor-governance/meter-vendor": "export const meterVendorSpend = async () => {}",
   "@/lib/outcomes/reconciliation-ledger": "export const recordOutcomeClaim = async () => {}",
@@ -75,12 +76,18 @@ const STUBS: Record<string, string> = {
   "@/lib/direct-mail/variant-bandit": "export const pickVariantArm = async () => null; export const recordVariantSend = async () => {}",
   "@/lib/branding/resolve-brand-context": "export const resolveBrandLogo = async () => 'logo.png'; export const resolveBrandContext = async () => ({})",
   "@/lib/marketing/tracked-qr": "export const mintTrackedQr = async () => null",
-  "@/lib/platform/acting-context": "export const resolveWriteContext = async () => ({ ok: true, brokerageId: 'b1', agentId: null, userId: 'u1' })",
+  "@/lib/platform/acting-context": "export const resolveWriteContext = async () => ({ ok: true, brokerageId: 'b1', agentId: null, userId: 'u1' }); export const decideClaimedTenant = () => ({ ok: true })",
+  "next/cache": "export const revalidatePath = () => {}",
+  "@/lib/auth/require-caller": "export const getStaffAgentContext = async () => ({ isAuthenticated: true, userId: 'u1', brokerageId: 'b1' }); export const requireStaffCallerTenant = async () => ({ ok: true, brokerageId: 'b1' }); export const requireCaller = async () => ({ ok: true }); export const requireCallerTenant = async () => ({ ok: true, brokerageId: 'b1' })",
+  "@/lib/identity/get-agent-context": "export const getAgentContext = async () => ({ isAuthenticated: true, userId: 'u1', brokerageId: 'b1' })",
+  "@/lib/kernel/notification-engine": "export const processKernelEvent = async () => {}",
+  "@/lib/kernel/marketing": "export const createDirectMailCampaign = async () => ({})",
   "@/lib/validations": "export const isValidUUID = () => true",
   "@/lib/direct-mail/orchestrate-bundle-send": "export const orchestrateBundleSend = async () => ({ success: true, channelOutcomes: [{ channel: 'email', success: true }] })",
 }
 const SENDER = "{ name: 'Sim Realty', line1: '5 Office Rd', city: 'Paducah', state: 'KY', zip: '42001', source: 'brokerage_of_record', verification: { method: 'lob_cass', deliverability: 'deliverable', verifiedAt: '2026-12-01' } }"
-STUBS["@/lib/direct-mail/piece-type"] = `export * from ${JSON.stringify(real("lib/direct-mail/piece-type.ts"))}; export const resolveTenantSenderAddress = async () => ({ address: ${SENDER}, refusal: null }); export const readMailBrandFacts = async () => ({ facts: {} }); export const buildMailMergeVariables = () => ({ mergeVars: {}, oversize: false })`
+STUBS["@/lib/direct-mail/piece-type"] = `export * from ${JSON.stringify(real("lib/direct-mail/piece-type.ts"))}; export const resolveTenantSenderAddress = async () => ({ address: ${SENDER}, refusal: null }); export const readMailBrandFacts = async () => ({ facts: {} }); export const buildMailMergeVariables = () => ({ mergeVars: {}, oversize: false, missing: [] }); export const mailTemplateProvenance = () => ({})`
+STUBS["@/lib/direct-mail/piece-type"] = STUBS["@/lib/direct-mail/piece-type"].replace("readMailBrandFacts = async () => ({ facts: {} })", `readMailBrandFacts = async () => ({ facts: { returnAddress: ${SENDER} }, provenance: {} })`)
 const file = (base: string) => [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`].find((p) => existsSync(p) && !statSync(p).isDirectory())
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
@@ -105,7 +112,7 @@ async function check(name: string, fn: () => unknown | Promise<unknown>) {
   console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}${why ? ` — ${why}` : ""}`)
 }
 const load = (rel: string) => import(real(rel))
-const quiet = <T>(fn: () => Promise<T>): Promise<T> => { const { log, warn, error } = console; console.log = console.warn = console.error = () => {}; return fn().finally(() => Object.assign(console, { log, warn, error })) }
+const quiet = <T>(fn: () => Promise<T>): Promise<T> => { const { log, warn, error } = console; console.log = console.warn = console.error = () => {}; return Promise.resolve().then(fn).finally(() => Object.assign(console, { log, warn, error })) }
 
 const DELIVERABLE = { verified: true, deliverability: "deliverable", standardized: {} }
 const UNDELIVERABLE = { verified: false, deliverability: "undeliverable", standardized: {} }
@@ -125,6 +132,7 @@ async function main() {
   const drain = () => quiet(() => runDirectMailCampaignDrain(G.__MAIL, { brokerageId: "b1" })) as Promise<Row>
   const next = () => { tables.direct_mail_campaigns.push(campaign(`m${tables.direct_mail_campaigns.length + 1}`)); return drain() }
 
+  const dispatch = await load("lib/providers/dispatch.ts")
   console.log("\nG. a real send, the Lob stub counting")
   const bundle = await load("app/actions/campaign-bundle-dispatch.ts")
   await check("an email-only bundle to a contact with an unchecked address: 0 checks", async () => {
@@ -165,6 +173,67 @@ async function main() {
     try { const r = await drain(); return (r.waitingOnAddressCheck === 1 && cmp().status === "planning" && counts() === "0 checks, 0 pieces") || [r, cmp().status] } finally { process.env.LOB_API_KEY = "sim_key_not_real" }
   })
 
+  console.log("\nJ. a claim left by a dead process is taken over after its lease")
+  // The claim a killed send leaves behind: the address row, still 'proposed', aged by hand.
+  const orphan = async (ageMs: number) => {
+    seed(null); await drain()
+    const row = tables.agent_action_ledger.find((r) => r.action === "data.mailing_address.verify")!
+    Object.assign(row, { status: "proposed", outcome: null, updated_at: new Date(Date.now() - ageMs).toISOString() })
+    G.__SIM = { checks: 0, pieces: 0, verdict: DELIVERABLE, optOut: false }
+    return row
+  }
+  await check("a claim one minute old is left alone: deferred, 0 checks", async () => { await orphan(60_000); const r = await drain(); return (r.waitingOnAddressCheck === 1 && counts() === "0 checks, 0 pieces") || [r, counts()] })
+  await check("a claim ten minutes old is taken over: 1 check, mailed", async () => { await orphan(600_000); await drain(); return (cmp().status === "mailed" && counts() === "1 checks, 1 pieces") || [cmp().status, counts()] })
+  await check("two takers at once: one wins, 1 check", async () => {
+    await orphan(600_000)
+    const d = await load("lib/providers/dispatch.ts")
+    const send = (templateId: string) => d.dispatchDirectMail({ brokerageId: "b1", contactId: "c1", recipientName: "Sim Person", mailingAddress: "1 River St", city: "Paducah", state: "KY", zip: "42001", templateId, pieceType: "letter" }) as Promise<Row>
+    await quiet(() => Promise.all([send("tmpl_a"), send("tmpl_b")]))
+    return counts() === "1 checks, 1 pieces" || counts()
+  })
+
+  console.log("\nK. the wait shows on the campaign card")
+  const actions = await load("app/actions/direct-mail.ts")
+  const card = async () => {
+    const list = await quiet(() => actions.getMailCampaigns("b1")) as Row
+    const React = await import("react")
+    const { renderToStaticMarkup } = await import("react-dom/server")
+    const { CampaignsTab } = await load("app/dashboard/campaigns/mail/components/campaigns-tab.tsx")
+    return renderToStaticMarkup(React.createElement(CampaignsTab, { campaigns: list.campaigns.map((c: Row) => ({ quantity: 1, campaign_name: "Sim", ...c })), loading: false, onRefresh: () => {}, selectedCampaignId: null, onSelectCampaign: () => {}, brokerageId: "b1" } as any))
+  }
+  await check("a drain-held campaign's card reads Waiting on address check and the next retry time", async () => {
+    seed(null); await drain()
+    const html = await card()
+    return /Waiting on address check — next retry [A-Z][a-z]{2} \d{1,2}, 8:12 AM UTC/.test(html) || html.replace(/<[^>]+>/g, " ").slice(0, 300)
+  })
+  await check("CONTROL once mailed the card says nothing of it", async () => { G.__SIM.verdict = DELIVERABLE; await drain(); return !(await card()).includes("Waiting on address check") })
+  await check("Send on a campaign with no verdict: held words, recipient still pending, card offers the retry", async () => {
+    seed(null)
+    Object.assign(cmp(), { status: "approved" })
+    tables.direct_mail_recipients = [{ id: "r1", brokerage_id: "b1", campaign_id: "m1", contact_id: "c1", first_name: "Sim", last_name: "Person", address_line1: "1 River St", city: "Paducah", state: "KY", zip: "42001", delivery_status: "pending" }]
+    const send = () => quiet(() => actions.sendCampaign({ campaignId: "m1", actorUserId: "u1", brokerageId: "b1" })) as Promise<Row>
+    const r = await send()
+    const held = /Waiting on address check.*press Send to retry/.test(r.error ?? "") && tables.direct_mail_recipients[0].delivery_status === "pending" && cmp().status === "approved" && (await card()).includes("Waiting on address check — press Send to retry")
+    G.__SIM.verdict = DELIVERABLE
+    const again = await send()
+    return (held && again.success === true && tables.direct_mail_recipients[0].delivery_status === "mailed" && cmp().status === "mailed") || { r, again, held, rec: tables.direct_mail_recipients }
+  })
+
+  console.log("\nL. a held single send is re-tried, not lost (chosen: the recovery pass re-enters it)")
+  const { recoverOutcomeUnknownSends } = await load("lib/outcomes/reconciliation-ledger.ts")
+  const single = () => quiet(() => dispatch.dispatchDirectMail({ brokerageId: "b1", contactId: "c1", recipientName: "Sim Person", mailingAddress: "1 River St", city: "Paducah", state: "KY", zip: "42001", templateId: "tmpl_note", pieceType: "letter", systemSource: "thank_you_note" })) as Promise<Row>
+  const pass = (minutes: number) => quiet(() => recoverOutcomeUnknownSends("b1", G.__MAIL, { now: new Date(Date.now() + minutes * 60_000) })) as Promise<Row>
+  await check("its status reads Waiting on address check with the next try time", async () => { seed(null); const r = await single(); return (r.deferred === true && /^Waiting on address check — .*around \d\d:\d\d UTC\.$/.test(r.error)) || r })
+  await check("not re-sent before it is due", async () => { G.__SIM.verdict = DELIVERABLE; const r = await pass(5); return (r.retried === 0 && G.__SIM.pieces === 0) || [r, counts()] })
+  await check("due: re-sent with its own key, checked and mailed once", async () => { const r = await pass(31); await pass(120); return (r.retried === 1 && counts() === "2 checks, 1 pieces") || [r, counts()] })
+  await check("still no verdict after the bound: handed to a person, not retried again", async () => {
+    seed(null); await single()
+    for (let i = 1; i <= 8; i++) await pass(i * 600)
+    const asked = G.__SIM.checks
+    await pass(6000)
+    return (asked > 1 && asked <= 5 && G.__SIM.checks === asked && G.__SIM.pieces === 0 && (tables.self_heal_events ?? []).some((e) => /Waiting on address check/.test(e.detail?.why ?? ""))) || [counts(), tables.self_heal_events]
+  })
+
   console.log("\nI. one check per (contact, address)")
   const both = async (m: any) => {
     seed(DELIVERABLE)
@@ -172,7 +241,6 @@ async function main() {
     const [a, b] = await quiet(() => Promise.all([send("tmpl_a"), send("tmpl_b")]))
     return (G.__SIM.checks === 1 && G.__SIM.pieces === 1 && [a, b].filter((r) => r.success).length === 1 && [a, b].some((r) => r.deferred === true)) || { a, b, sim: counts() }
   }
-  const dispatch = await load("lib/providers/dispatch.ts")
   await check("two sends at once buy 1 check; the other is deferred", () => both(dispatch))
   const control = async (name: string, fixed: string, defect: string) => check(`CONTROL ${name}`, async () => {
     const src = readFileSync(join(ROOT, "lib/providers/dispatch.ts"), "utf8")
@@ -182,11 +250,11 @@ async function main() {
     writeFileSync(path, bad)
     try { return (await both(await import(pathToFileURL(path).href))) !== true } finally { unlinkSync(path) }
   })
-  await control("with no claim the two buy twice", "idempotencyKey: `address-check:", "detail: null, reasonDetail: `address-check:")
+  await control("with no claim the two buy twice", "idempotencyKey: claimKey,", "cycle: null,")
   await control("with the contact gate removed nothing is checked", "  if (addressHeld) return addressHeld\n", "")
 
   console.log(`\nWAVE160 TZC MAIL: ${passed} passed, ${failed} failed`)
-  console.log("BLIND SPOTS: only the campaign drain keeps a deferred piece for a later run; the other mail callers report the deferral as a send that did not happen. A claim left 'proposed' by a killed process defers that address until the ledger row is closed.")
+  console.log("BLIND SPOTS: a single send re-tried by the recovery pass does not update the record that asked for it (an agent message keeps its 'failed' line with the waiting words); the card is server-rendered, not opened in a browser.")
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

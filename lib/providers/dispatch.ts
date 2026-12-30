@@ -56,6 +56,7 @@ import { evaluateDeconflict, type DeconflictChannel } from "@/lib/kernel/deconfl
 import { DECONFLICT_GATE_KEY } from "@/lib/campaign-sequences/deferral-policy"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveUserIdForAgentRecord } from "@/lib/kernel/agent-identity"
+import { ADDRESS_WAIT_LABEL, retriesItself, nextDeferredRetryAt } from "@/lib/direct-mail/address-wait"
 import { needsCassCheck, interpretLobForGate, decideSenderAddress, type MailingGateLead, type SenderAddress } from "@/lib/providers/mailing-cass-gate"
 import { resolveManagerAutonomy, resolveAgentAuthorityLevel, autonomyDecision, managerForDispatch, HUMAN_APPROVED_SYSTEM_SOURCE, MACHINE_ACTOR_MANAGERS } from "@/lib/managers/autonomy-gate"
 import { managerPolicyKey } from "@/lib/kernel/tenant-policy"
@@ -75,6 +76,7 @@ import { channelRefusalForRecipient } from "@/lib/ai-isa/lead-channel-policy"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
 import {
   withActionLedger,
+  releaseStaleClaim,
   ledgerToolCall,
   governanceRecord, recordNonAction, decisionRefFromRow,
   isAiIsaSystemSource,
@@ -402,11 +404,13 @@ async function buyAddressCheck(
 ): Promise<AddressVerdict> {
   const key = [address.line, (address.zip ?? "").slice(0, 5)].join("|").trim().replace(/\s+/g, " ").toLowerCase()
   let spent = 0
+  const claimKey = `address-check:${params.brokerageId}:${subject.id}:${createHash("sha256").update(key).digest("hex").slice(0, 32)}`
+  await releaseStaleClaim(claimKey, ADDRESS_CHECK_LEASE_MS)
   return withActionLedger<AddressVerdict>(
     {
       brokerageId: params.brokerageId, action: "data.mailing_address.verify", actor: { type: "system" }, subject,
       channel: "direct_mail", systemSource: params.systemSource ?? "direct_mail_gate",
-      idempotencyKey: `address-check:${params.brokerageId}:${subject.id}:${createHash("sha256").update(key).digest("hex").slice(0, 32)}`,
+      idempotencyKey: claimKey,
     },
     async () => {
       const { verifyAddressViaLob } = await import("@/lib/external/lob-address-verify")
@@ -439,13 +443,20 @@ async function buyAddressCheck(
   )
 }
 
-const ADDRESS_WAIT = "Waiting on address check — no verdict yet; nothing was mailed and it will be asked again."
+/** Longer than any Lob request lives: a claim older than this is a dead process's. */
+const ADDRESS_CHECK_LEASE_MS = 5 * 60_000
+
+/** What the sender reads on a held piece. */
+function addressWaitWords(params: DispatchDirectMailParams, why: string): string {
+  const next = retriesItself(params.systemSource) ? "" : ` It will be tried again automatically around ${nextDeferredRetryAt(new Date(), 1).toISOString().slice(11, 16)} UTC.`
+  return `${ADDRESS_WAIT_LABEL} — ${why}; nothing was mailed.${next}`
+}
 
 /** Null = mail it. A CONTACT's mailed address needs a Lob verdict (on the contact row, the linked lead row that holds it,
  *  or bought now) and no verdict DEFERS. A LEAD with no contact keeps its own rule: checked once on the lead row, and a
  *  missing verdict proceeds on the flag the lead gate already required. */
 async function mailedAddressGate(params: DispatchDirectMailParams, leadRow: MailingGateLead | null): Promise<DispatchResult | null> {
-  const wait: DispatchResult = { success: false, providerKey: "address_check_gate", deferred: true, error: ADDRESS_WAIT }
+  const wait: DispatchResult = { success: false, providerKey: "address_check_gate", deferred: true, error: addressWaitWords(params, "no verdict yet") }
 
   if (!params.contactId) {
     const l = leadRow
@@ -2184,7 +2195,7 @@ export async function dispatchDirectMail(
       success: false,
       providerKey: "provider_config_gate",
       deferred: true,
-      error: "Direct mail provider (Lob) not configured. Add LOB_API_KEY to environment variables.",
+      error: addressWaitWords(params, "Direct mail provider (Lob) not configured. Add LOB_API_KEY to environment variables"),
     }
     return result
   }
