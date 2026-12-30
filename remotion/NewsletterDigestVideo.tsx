@@ -60,12 +60,9 @@ export interface NewsletterDigestVideoProps {
   /** Measured market figures with their source. Absent → the text beat. Nothing is computed or invented here. */
   figures?: {
     area: string
-    medianPrice?: number | null
-    priceLow?: number | null
-    priceHigh?: number | null
-    daysOnMarket?: number | null
-    activeListings?: number | null
-    sourceLine: string
+    source: string
+    asOf: string
+    figures: Array<{ key: string; label: string; value: string; raw: number; window: string }>
   } | null
   voiceoverUrl?:  string
   /** Tracked outro QR PNG data URL (lib/video/video-qr.ts). Optional +
@@ -96,7 +93,6 @@ export interface NewsletterDigestVideoProps {
 const BOOKENDS = compositionBookends("NewsletterDigestVideo")
 const INTRO = BOOKENDS.introFrames
 const OUTRO = BOOKENDS.outroFrames
-const shortValue = (n: number) => n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(2)}M` : `$${Math.round(n / 1000)}K`
 const headline = (s: string) => s.replace(/^discover\s*:\s*/i, "")
 const countUp = (frame: number, to: number) => Math.round(interpolate(frame, [0, 15], [0, to], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }))
 
@@ -117,24 +113,6 @@ const MapLines: React.FC<{ color: string }> = ({ color }) => {
   )
 }
 
-/** The measured range with the median marked on it. */
-const MedianRule: React.FC<{ low: number; high: number; median: number; accent: string; size: number }> = ({ low, high, median, accent, size }) => {
-  const frame = useCurrentFrame()
-  const at = Math.max(0, Math.min(1, (median - low) / Math.max(1, high - low)))
-  const x = interpolate(frame, [0, 15], [0, at * 100], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
-  return (
-    <div style={{ width: "100%", marginTop: size }}>
-      <div style={{ position: "relative", height: 16, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.22)" }}>
-        <div style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: `${x}%`, borderRadius: 999, backgroundColor: accent }} />
-        <div style={{ position: "absolute", left: `${x}%`, top: -12, width: 40, height: 40, marginLeft: -20, borderRadius: 999, backgroundColor: "#fff" }} />
-      </div>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: size, color: "#fff", marginTop: size * 0.7 }}>
-        <span>{shortValue(low)}</span><span>{shortValue(high)}</span>
-      </div>
-    </div>
-  )
-}
-
 /** One mark per day on the market, seven to a row. */
 const WeekScale: React.FC<{ days: number; accent: string; size: number }> = ({ days, accent, size }) => {
   const frame = useCurrentFrame()
@@ -149,68 +127,72 @@ const WeekScale: React.FC<{ days: number; accent: string; size: number }> = ({ d
   )
 }
 
-const Figure: React.FC<{ label: string; value: string; valueHidden?: boolean; source: string; children?: React.ReactNode }> = ({ label, value, valueHidden, source, children }) => {
+const Figure: React.FC<{ label: string; value: string; revealAt: number; source: string; children?: React.ReactNode }> = ({ label, value, revealAt, source, children }) => {
+  const frame = useCurrentFrame()
+  // The figure is wiped on, never counted up: no number that was not measured is ever on screen.
+  const wipe = interpolate(frame, [revealAt, revealAt + 12], [100, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   const { width, height } = useVideoConfig()
   const { safe, type } = cinemaFrame(width, height)
   return (
     <AbsoluteFill style={{ justifyContent: "center", alignItems: "flex-start", paddingLeft: safe.left + 24, paddingRight: safe.right + 24, paddingBottom: height > width ? Math.round(height * 0.14) : 0, color: "#fff" }}>
       <div style={{ fontSize: type.body, fontWeight: 700, letterSpacing: 5, textTransform: "uppercase" }}>{label}</div>
-      <div style={{ fontFamily: "var(--display)", fontSize: type.display * 2.2, fontWeight: 800, lineHeight: 1.05, fontVariantNumeric: "tabular-nums", visibility: valueHidden ? "hidden" : "visible" }}>{value}</div>
+      <div style={{ fontFamily: "var(--display)", fontSize: type.display * 2.2, fontWeight: 800, lineHeight: 1.05, fontVariantNumeric: "tabular-nums", clipPath: `inset(0 ${wipe}% 0 0)` }}>{value}</div>
       <div style={{ width: Math.min(width - safe.left - safe.right - 48, 1100) }}>{children}</div>
       <div style={{ fontSize: Math.max(type.caption, Math.ceil(height * 0.017)), opacity: 0.8, marginTop: type.body }}>{source}</div>
     </AbsoluteFill>
   )
 }
 
-/** The figure beats share the market window evenly; each states one measure and draws it. */
+/** One dot per home listed, filling as the measure is named. */
+const HomeField: React.FC<{ homes: number; accent: string; size: number }> = ({ homes, accent, size }) => {
+  const frame = useCurrentFrame()
+  const total = Math.min(240, Math.round(homes))
+  const shown = countUp(frame, total)
+  return (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: Math.round(size * 0.22), marginTop: size, maxWidth: size * 24 }}>
+      {Array.from({ length: total }, (_, i) => (
+        <div key={i} style={{ width: Math.round(size * 0.42), height: Math.round(size * 0.42), borderRadius: 999, backgroundColor: i < shown ? accent : "rgba(255,255,255,0.18)" }} />
+      ))}
+    </div>
+  )
+}
+
+/** The measures a video shows, in the order it says them. */
+const VIDEO_MEASURES = ["median_sale_price", "dom", "active", "sold_30d", "new_30d", "moi"]
+const videoMeasures = (f: NonNullable<NewsletterDigestVideoProps["figures"]>) =>
+  VIDEO_MEASURES.flatMap((k) => f.figures.filter((x) => x.key === k)).slice(0, 3)
+
+/** The figure beats share the market window; each states one measure exactly as the email prints it, and draws it. */
 const FigureBeats: React.FC<NewsletterDigestVideoProps & { windowFrames: number }> = ({ figures, brand, windowFrames, captionsCues }) => {
   const f = figures!
   const { width, height } = useVideoConfig()
   const { type } = cinemaFrame(width, height)
-  const beats = [
-    f.medianPrice ? "price" : null, f.daysOnMarket ? "days" : null, f.activeListings ? "active" : null,
-  ].filter(Boolean) as string[]
+  const beats = videoMeasures(f)
+  const slots0 = evenShotSlots(windowFrames, Math.max(1, beats.length))
   // Each measure arrives on its stressed word (price, days, homes listed); untimed narration shares the window evenly.
   const spoken: Record<string, number | null> = {
-    price: stressedWordFrame(captionsCues, /^price$/i),
-    days: stressedWordFrame(captionsCues, /^days$/i, { numberLed: true }),
+    median_sale_price: stressedWordFrame(captionsCues, /^price$/i),
+    dom: stressedWordFrame(captionsCues, /^days$/i, { numberLed: true }),
     active: stressedWordFrame(captionsCues, /^(homes|listings)$/i, { numberLed: true }),
   }
-  const starts = beats.map((b, i) => (i === 0 ? 0 : (spoken[b] ?? -1) - INTRO))
-  const timed = starts.every((f, i) => i === 0 || (f >= starts[i - 1] + 30 && f <= windowFrames - 30))
-  const slots = timed
-    ? starts.map((from, i) => ({ from, durationInFrames: (starts[i + 1] ?? windowFrames) - from }))
-    : evenShotSlots(windowFrames, Math.max(1, beats.length))
-  const revealAt = beats[0] === "price" && spoken.price !== null ? Math.max(0, spoken.price - INTRO) : 0
+  const starts = beats.map((b, i) => (i === 0 ? 0 : (spoken[b.key] ?? -1) - INTRO))
+  const timed = starts.every((from, i) => i === 0 || (from >= starts[i - 1] + 30 && from <= windowFrames - 30))
+  const slots = timed ? starts.map((from, i) => ({ from, durationInFrames: (starts[i + 1] ?? windowFrames) - from })) : slots0
+  const priceAt = beats[0]?.key === "median_sale_price" ? spoken.median_sale_price : null
+  const change = f.figures.find((x) => x.key === "price_12m")
   return (
     <>
       {beats.map((b, i) => (
-        <Sequence key={b} from={slots[i].from} durationInFrames={slots[i].durationInFrames}>
-          <FigureBeat kind={b} figures={f} accent={brand.accentColor} size={type.body} revealAt={i === 0 ? revealAt : 0} />
+        <Sequence key={b.key} from={slots[i].from} durationInFrames={slots[i].durationInFrames}>
+          <Figure label={`${f.area} · ${b.label}`} value={b.value} revealAt={i === 0 && priceAt !== null ? Math.max(0, priceAt - INTRO) : 0} source={`Source: ${f.source} · ${b.window}`}>
+            {b.key === "median_sale_price" && change ? <div style={{ fontSize: type.body, marginTop: type.body, color: brand.accentColor, fontWeight: 700 }}>{`${change.value} · ${change.window}`}</div> : null}
+            {b.key === "dom" ? <WeekScale days={Math.round(b.raw)} accent={brand.accentColor} size={type.body} /> : null}
+            {b.key === "active" ? <HomeField homes={b.raw} accent={brand.accentColor} size={type.body} /> : null}
+          </Figure>
         </Sequence>
       ))}
     </>
   )
-}
-
-const FigureBeat: React.FC<{ kind: string; figures: NonNullable<NewsletterDigestVideoProps["figures"]>; accent: string; size: number; revealAt: number }> = ({ kind, figures: f, accent, size, revealAt }) => {
-  const now = useCurrentFrame()
-  const frame = Math.max(0, now - revealAt)
-  if (kind === "price") {
-    return (
-      <Figure label={`${f.area} median price`} value={shortValue(f.medianPrice!)} valueHidden={now < revealAt} source={f.sourceLine}>
-        {f.priceLow && f.priceHigh ? <MedianRule low={f.priceLow} high={f.priceHigh} median={f.medianPrice!} accent={accent} size={size} /> : null}
-      </Figure>
-    )
-  }
-  if (kind === "days") {
-    return (
-      <Figure label="Median days on market" value={String(countUp(frame, f.daysOnMarket!))} source={f.sourceLine}>
-        <WeekScale days={f.daysOnMarket!} accent={accent} size={size} />
-      </Figure>
-    )
-  }
-  return <Figure label="Homes listed now" value={String(countUp(frame, f.activeListings!))} source={f.sourceLine} />
 }
 
 /** Who to call, under the content on upright frames. */
@@ -250,7 +232,7 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
       </Sequence>
 
       <Sequence from={INTRO} durationInFrames={MARKET}>
-        {props.figures ? <FigureBeats {...props} windowFrames={MARKET} /> : <MarketBeat {...props} />}
+        {props.figures && videoMeasures(props.figures).length > 0 ? <FigureBeats {...props} windowFrames={MARKET} /> : <MarketBeat {...props} />}
       </Sequence>
 
       <Sequence from={INTRO + MARKET} durationInFrames={SECTIONS}>
@@ -289,11 +271,12 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
 const IntroFrame: React.FC<NewsletterDigestVideoProps> = ({ subject, brand, figures }) => {
   const { width, height } = useVideoConfig()
   const { safe, type } = cinemaFrame(width, height)
+  const lead = figures?.figures.find((f) => f.key === "median_sale_price")
   // The first frame is the poster: it is complete, and leads with the measured figure when there is one.
   return (
     <AbsoluteFill style={{ paddingLeft: safe.left + 24, paddingRight: safe.right + 24, justifyContent: "center", color: "#fff" }}>
       {brand.logoUrl && <SafeImg src={brand.logoUrl} style={{ width: 200, height: "auto", marginBottom: 32 }} />}
-      {figures?.medianPrice ? <div style={{ fontFamily: "var(--display)", fontSize: type.display * 2.2, fontWeight: 800, lineHeight: 1 }}>{shortValue(figures.medianPrice)}</div> : null}
+      {lead ? <div style={{ fontFamily: "var(--display)", fontSize: type.display * 2.2, fontWeight: 800, lineHeight: 1 }}>{lead.value}</div> : null}
       <div style={{ width: type.display * 1.2, height: 8, backgroundColor: brand.accentColor, margin: "24px 0" }} />
       <h1 style={{ fontFamily: "var(--display)", fontSize: type.display, margin: 0, fontWeight: 800, lineHeight: 1.08, textWrap: "balance" }}>{headline(subject)}</h1>
       <p style={{ fontSize: type.body, fontWeight: 600, marginTop: 16 }}>{brand.brokerageName}</p>
