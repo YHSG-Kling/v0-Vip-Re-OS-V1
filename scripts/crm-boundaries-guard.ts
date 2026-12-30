@@ -344,8 +344,11 @@ async function main() {
     /g\.from_email \|\| g\.smtp_host/.test(code("lib/onboarding/setup-readiness.ts")) && /g\.from_email \|\| g\.smtp_host/.test(code("lib/onboarding/critical-setup.ts")))
   ok("SMTP secrets stay protected from snapshots (smtp_password/username/host/port in SNAPSHOT_FORBIDDEN_FIELDS)",
     ["smtp_password", "smtp_username", "smtp_host", "smtp_port"].every((c) => new RegExp(`SNAPSHOT_FORBIDDEN_FIELDS\\s*=\\s*\\[[^\\]]*"${c}"`).test(forbidden)))
+  // WORDING MOVED (F7): the union gained tenant_settings and caller; the rule is that the three original sources are still in it.
+  const sourcesNamed = (src: string) => { const union = /export type SenderSource = ([^\n]+)/.exec(src)?.[1] ?? ""; return ["tenant_credential", "platform_env", "agent_mailbox"].every((v) => union.includes(`"${v}"`)) }
+  ok("[control] a sender union that lost a source is refused", !sourcesNamed(`export type SenderSource = "tenant_credential" | "platform_env"\n`))
   ok("the one outbound email sender contract is lib/providers/outbound-sender.ts (OutboundSender: tenant_credential | platform_env | agent_mailbox), untouched by this lane",
-    existsSync(join(ROOT, "lib/providers/outbound-sender.ts")) && /export interface OutboundSender/.test(code("lib/providers/outbound-sender.ts")) && /"tenant_credential" \| "platform_env" \| "agent_mailbox"/.test(code("lib/providers/outbound-sender.ts")))
+    existsSync(join(ROOT, "lib/providers/outbound-sender.ts")) && /export interface OutboundSender/.test(code("lib/providers/outbound-sender.ts")) && sourcesNamed(code("lib/providers/outbound-sender.ts")))
 
   // ───────────────────────────────────────────────────────────────────────────
   console.log("\n[registration]")
