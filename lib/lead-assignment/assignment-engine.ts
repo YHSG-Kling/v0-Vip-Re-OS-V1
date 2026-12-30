@@ -81,6 +81,8 @@ export async function resolveAgentByRules(
   supabase: ReturnType<typeof createServiceClient>,
   brokerageId: string,
   lead: LeadRow,
+  /** Route to who paid: the paying team's own rules first, every pool narrowed to its members. */
+  paidTeam?: { teamId: string; memberIds: string[] } | null,
 ): Promise<RuleResolution> {
   const { data: rules, error: rulesError } = await supabase
     .from("assignment_rules")
@@ -96,10 +98,13 @@ export async function resolveAgentByRules(
   // Team-scoped rules outrank brokerage-wide rules at equal priority — the
   // canonical precedence: agent → team → brokerage → platform.
   const orderedRules = ((rules ?? []) as Array<AssignmentRule & { team_id: string | null }>)
+    .filter((r) => !paidTeam || !r.team_id || r.team_id === paidTeam.teamId)
     .sort((a, b) =>
-      b.priority - a.priority !== 0
-        ? b.priority - a.priority
-        : Number(!!b.team_id) - Number(!!a.team_id),
+      paidTeam && !a.team_id !== !b.team_id
+        ? Number(!!b.team_id) - Number(!!a.team_id)
+        : b.priority - a.priority !== 0
+          ? b.priority - a.priority
+          : Number(!!b.team_id) - Number(!!a.team_id),
     )
 
   for (const rule of orderedRules) {
@@ -135,6 +140,7 @@ export async function resolveAgentByRules(
       if (liveError) return { agentId: null, ruleId: rule.id, method: null, error: `the agents named by rule "${rule.name}" could not be verified as active (${liveError.message})` }
       pool = ((live ?? []) as Array<{ id: string }>).map((m) => m.id)
     }
+    if (paidTeam) pool = pool.filter((id) => paidTeam.memberIds.includes(id))
     if (pool.length === 0) continue
 
     // Apply the rule's METHOD. Every branch except round_robin used to be

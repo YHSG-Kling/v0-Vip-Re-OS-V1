@@ -172,6 +172,7 @@ export function AddressSearchForm({
         phone,
         agentSlug,
           utmSource,
+          pageQuery: window.location.search,
           consent: consent.submission,
           qualificationData: {
           sellTimeline,

@@ -72,6 +72,8 @@ export interface FollowupPolicy {
     callCooldownDays: number
     /** …and after a cold-quality call (the call told us they are not ready) this many days. */
     coldCallCooldownDays: number
+    /** A paid lead with no human touch for this many WORKING minutes is re-routed or reminded (lib/lead-assignment/paid-lead-watch.ts). */
+    paidLeadResponseMinutes: number
   }
   reengagement: {
     staleDays: number
@@ -122,6 +124,7 @@ export const DEFAULT_FOLLOWUP_POLICY: FollowupPolicy = Object.freeze({
     agentActiveDays: 7,
     callCooldownDays: 14,
     coldCallCooldownDays: 30,
+    paidLeadResponseMinutes: 15,
   }),
   reengagement: Object.freeze({
     staleDays: 14,
@@ -206,6 +209,7 @@ export function resolveFollowupPolicy(stored: unknown, source = "brokerage_setti
       // A re-dial gap of zero would switch the call cooldown off — like the fatigue floor, a tenant can shorten it, never remove it.
       callCooldownDays: int(g.callCooldownDays, D.guardrails.callCooldownDays, 1, 180, "guardrails.callCooldownDays", adj),
       coldCallCooldownDays: int(g.coldCallCooldownDays, D.guardrails.coldCallCooldownDays, 1, 365, "guardrails.coldCallCooldownDays", adj),
+      paidLeadResponseMinutes: int(g.paidLeadResponseMinutes, D.guardrails.paidLeadResponseMinutes, 5, 240, "guardrails.paidLeadResponseMinutes", adj),
     },
     reengagement: {
       staleDays: int(r.staleDays, D.reengagement.staleDays, 1, 365, "reengagement.staleDays", adj),
