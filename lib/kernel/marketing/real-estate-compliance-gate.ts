@@ -22,6 +22,7 @@
 
 import { FAIR_HOUSING_PATTERNS } from "@/lib/compliance-rules/fair-housing-patterns"
 import { priceImprovementLabel } from "@/lib/listings/price-improvement-label"
+import { getBrandRequirements, validateBrandCompliance } from "@/lib/brand-template-registry/brand-requirements"
 
 export interface ComplianceGateResult {
   passed: boolean
@@ -130,6 +131,46 @@ export interface RunComplianceGateParams {
   platforms?: string[]
   /** The listing the content is about: its OWN state's rules apply even where the brokerage holds no licence or territory. */
   listingId?: string | null
+  /** The images or video the piece carries: a social post with any is visual marketing. */
+  mediaUrls?: string[] | null
+  /** What the piece is, when the caller knows better than contentType + media. */
+  piece?: MarketingPiece | null
+}
+
+/** OI-W160-13 (owner): every VISUAL piece carries the brokerage or team logo; text carries the brokerage's name. */
+export type MarketingPiece = 'video' | 'image_post' | 'carousel' | 'ad_creative' | 'flyer' | 'mailer' | 'email_header' | 'landing_page' | 'presell_chapter' | 'text_post' | 'sms'
+/** Platforms that carry no text-only post. */
+const MEDIA_ONLY_PLATFORM = /^(instagram|tiktok|youtube|pinterest)/i
+
+/** The visual piece a gate call is about, or null for text (and for listing remarks, replies and blog text). */
+function visualPieceOf(p: RunComplianceGateParams): MarketingPiece | null {
+  if (p.piece) return p.piece === 'text_post' || p.piece === 'sms' ? null : p.piece
+  if (p.contentType === 'ad') return 'ad_creative'
+  if (p.contentType === 'newsletter') return 'email_header'
+  if (p.contentType === 'social_post' && (p.mediaUrls?.length || p.platforms?.some((x) => MEDIA_ONLY_PLATFORM.test(x)))) return 'image_post'
+  return null
+}
+
+/** The hold, in words, when a visual piece has no logo to carry — or null when it has one. */
+async function logoHold(params: RunComplianceGateParams): Promise<string | null> {
+  const piece = visualPieceOf(params)
+  if (!piece || !params.brokerageId) return null
+  let logoUrl: string | null = null
+  let unread = ''
+  try {
+    const { resolveBrandContext } = await import('@/lib/branding/resolve-brand-context')
+    const brand = await resolveBrandContext({ brokerageId: params.brokerageId, agentUserId: params.authorUserId || null })
+    logoUrl = brand.visual.logoUrl
+    unread = brand.readErrors?.join('; ') ?? ''
+  } catch (e) {
+    unread = (e as Error)?.message ?? String(e)
+  }
+  const judged = validateBrandCompliance(
+    { raw_content: params.content, metadata: { logo_url: logoUrl } },
+    getBrandRequirements({ content_type: piece, channel_intent: '', audience_scope: 'public' }),
+  )
+  if (!judged.missing_elements.includes('brokerage_logo')) return null
+  return `Add your logo: this ${piece.replace(/_/g, ' ')} is held because no brokerage or team logo is on file${unread ? ` (the brand could not be fully read: ${unread})` : ''}. Upload it under Settings, Branding, then run it again.`
 }
 
 /** Orchestrator-facing result — enriches ComplianceGateResult with action fields */
@@ -198,7 +239,10 @@ export async function runComplianceGate(
     stateCheckRefusal = `State Fair Housing rules could not be checked: ${(e as Error)?.message ?? String(e)}`
   }
 
+  const noLogo = await logoHold(params)
+
   const violations: RunComplianceGateResult['violations'] = [
+    ...(noLogo ? [{ rule: 'logo_missing', severity: 'blocker' as const, detail: noLogo }] : []),
     ...result.blockers.map((b) => ({ rule: 'blocker', severity: 'blocker' as const, detail: b })),
     ...(stateCheckRefusal ? [{ rule: 'blocker', severity: 'blocker' as const, detail: stateCheckRefusal }] : []),
     ...result.warnings.map((w) => ({ rule: 'warning', severity: 'warning' as const, detail: w })),
@@ -207,7 +251,7 @@ export async function runComplianceGate(
   ]
 
   return {
-    passed: result.passed && !stateCheckRefusal,
+    passed: result.passed && !stateCheckRefusal && !noLogo,
     violations,
     advisories: stateAdvisories,
     requiresHumanReview: result.warnings.length > 0 || stateWarnings.length > 0,
