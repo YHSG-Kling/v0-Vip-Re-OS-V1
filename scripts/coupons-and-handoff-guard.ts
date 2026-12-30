@@ -80,7 +80,7 @@ function fakeDb(seed: Record<string, Row[]> = {}) {
     const filters: Array<(r: Row) => boolean> = []
     let op: "select" | "insert" | "update" | "upsert" | "delete" = "select"
     let payload: any = null, onConflict: string | null = null
-    let order: { col: string; asc: boolean } | null = null, lim: number | null = null
+    let order: { col: string; asc: boolean } | null = null, lim: number | null = null, off = 0
     let mode: "many" | "single" | "maybe" = "many", count = false, head = false, wantRows = false
     const matched = () => t(table).filter((r) => filters.every((f) => f(r)))
     const shape = (rows: Row[]) => {
@@ -92,7 +92,7 @@ function fakeDb(seed: Record<string, Row[]> = {}) {
       if (op === "select") {
         let rows = matched()
         if (order) { const { col, asc } = order; rows = [...rows].sort((a, b2) => (a[col] < b2[col] ? -1 : a[col] > b2[col] ? 1 : 0) * (asc ? 1 : -1)) }
-        if (lim != null) rows = rows.slice(0, lim)
+        if (lim != null) rows = rows.slice(off, off + lim)
         const snap = rows.map((r) => ({ ...r }))
         if (count) return { data: head ? null : snap, error: null, count: snap.length }
         return shape(snap)
@@ -139,6 +139,7 @@ function fakeDb(seed: Record<string, Row[]> = {}) {
       ilike(c: string, p: string) { filters.push((r) => like(p).test(String(r[c] ?? ""))); return b },
       order(c: string, o?: { ascending?: boolean }) { order = { col: c, asc: o?.ascending !== false }; return b },
       limit(n: number) { lim = n; return b },
+      range(from: number, to: number) { off = from; lim = Math.max(0, to - from + 1); return b },
       maybeSingle() { mode = "maybe"; return b },
       single() { mode = "single"; return b },
       then(res: any, rej: any) { return Promise.resolve().then(exec).then(res, rej) },
