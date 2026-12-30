@@ -392,6 +392,11 @@ async function sectionE2() {
   line.t.platform_credentials.push({ id: "tw", brokerage_id: B, platform: "twilio", is_active: true, owner_type: "brokerage", account_id: "AC1", config: { subaccount_sid: "AC1", subaccount_auth_token: "t" } })
   process.env.TWILIO_ACCOUNT_SID = "AC0"
   const held = await quiet(() => T.resolveTelephoneSender(line, { brokerageId: B, sender: { kind: "brokerage" }, purpose: "sms" })) as any
+  const big = seed({ campaign_sid: "QE1", campaign_status: "PENDING" })
+  big.t.tenant_phone_numbers = Array.from({ length: 1000 }, (_, i) => ({ brokerage_id: B, is_active: true, phone_number: `+1555300${String(i).padStart(4, "0")}`, twilio_number_sid: `PN${i}` }))
+  const L = await load("lib/voice/carrier-registration-loop.ts")
+  const cut = await quiet(() => L.advanceTenantCarrier(big, B, { carrier: deps })) as any
+  check("a number list cut off at the row cap is \"could not check fully\", and nothing is run", /could not check fully/.test(cut.error ?? "") && cut.ran.length === 0, cut)
   check("the held-text message is plain words, never \"registration is registered\"", held.ok === false && held.reason === "not_registered" && /has been filed, but the carriers have not cleared/.test(held.message) && !/registration is registered/.test(held.message), held)
 }
 
@@ -483,6 +488,11 @@ async function sectionI() {
   const mute = world("lb9"); mute.t.contacts[0]!.email = null; sends.length = 0
   await run(mute, start - HOUR); await run(mute, start - HOUR + 60_000)
   check("a homeowner with no email becomes a \"staff must reach them\" item, once", escalated(mute).length === 1 && /staff must reach them/.test(escalated(mute)[0]!.detail.reason) && rows(mute, "notifications").some((n) => /no email on file/.test(n.body)), mute.t.self_heal_events)
+  const lots = world("lb10"); sends.length = 0
+  lots.t.calendar_events = [...Array.from({ length: 600 }, (_, i) => ({ ...lots.t.calendar_events[0]!, id: `far${String(i).padStart(4, "0")}`, start_at: new Date(start - HOUR + 30 * 86_400_000 + i).toISOString(), created_at: new Date(start - HOUR).toISOString() })), ...lots.t.calendar_events]
+  lots.t.calendar_events.at(-1)!.start_at = new Date(start + 60 * 86_400_000).toISOString()
+  const lr = await run(lots, start - HOUR)
+  check("unconfirmed bookings past the first 500 are still scanned", lr.scanned === 601, { scanned: lr.scanned })
   const blind = world("lb4"); blind.fail["calendar_events:select"] = "boom"
   const rb = await run(blind, start - HOUR)
   check("unreadable bookings are \"could not check\", never nothing due", rb.errors.some((e: string) => /could not check/.test(e)) && rows(blind, "notifications").length === 0, rb)
