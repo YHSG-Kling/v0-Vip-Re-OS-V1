@@ -549,6 +549,28 @@ async function main() {
     check("D: the bell offers the tap on the ask", /paid_lead_watch_ask/.test(src("app/components/notifications/notification-bell.tsx")) && /confirmPaidLeadWorking\(notification\.entity_id\)/.test(src("app/components/notifications/notification-bell.tsx")))
   }
 
+  {
+    // E. THE NEWEST ARE ALWAYS WATCHED
+    const { runPaidLeadWatch } = await import("../lib/lead-assignment/paid-lead-watch")
+    const T0 = Date.parse("2026-06-10T15:00:00Z")
+    const at = (m: number) => new Date(T0 + m * 60_000)
+    const row = (id: string, created: number, meta: Record<string, unknown> = {}) => ({ id, brokerage_id: A, agent_id: HOUSE, first_name: "Pat", created_at: at(created).toISOString(), deleted_at: null, metadata: { ad_campaign_id: U(103), ...meta } })
+    const world = (contacts: any[]) => db({ contacts, users: [{ id: U(40), brokerage_id: A, user_type: "broker" }], messages: [], global_settings: [{ id: "gs", brokerage_id: A, timezone: "America/New_York" }], ai_isa_settings: [] }, { stampCreatedAt: true })
+    const crowd = world([...Array.from({ length: 200 }, (_, i) => row(U(1000 + i), -2000 + i, { paid_watch: { stage: 0, since: at(0).toISOString(), closed: "touched" } })), row(U(601), 0)])
+    const c1 = await runPaidLeadWatch(crowd as never, A, { now: at(16) })
+    check("E: 200 closed rows do not crowd out the newest", c1.scanned === 1 && !!rows(crowd, "contacts").find((x) => x.id === U(601)).metadata.paid_watch, c1)
+    const many = world(Array.from({ length: 450 }, (_, i) => row(U(2000 + i), -500 + i)))
+    const c2 = await runPaidLeadWatch(many as never, A, { now: at(16) })
+    check("E: 450 open people are all looked at (paged)", c2.scanned === 450, c2.scanned)
+    const broke = world([row(U(602), 0)])
+    const orig = (broke as any).from.bind(broke)
+    ;(broke as any).from = (t: string) => t === "contacts" ? refusedTable("contacts refused") : orig(t)
+    await runPaidLeadWatch(broke as never, A, { now: at(16) })
+    await runPaidLeadWatch(broke as never, A, { now: at(18) })
+    const led = rows(broke, "agent_action_ledger").filter((x) => x.action === "lead_routing.paid_watch.unchecked")
+    check("E: a refused read writes one 'could not check' ledger row and one exception", led.length === 1 && excs(broke).filter((x) => x.detail?.flow === "paid_watch_unchecked").length === 1, { led: led.length, e: excs(broke) })
+  }
+
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail === 0 ? " ✅ WAVE160_LV_LEADS_PASS" : ""}`)
   process.exit(fail === 0 ? 0 : 1)
 }
