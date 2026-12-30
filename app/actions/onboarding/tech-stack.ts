@@ -7,6 +7,7 @@
 // SECURITY: Never return raw credentials after save
 // Credentials only accessed server-side during test connection
 
+import { stripCarrierVerifiedConfig } from "@/lib/connections/credential-secret"
 import { createClient } from "@/lib/supabase/server"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { transitionLifecycle } from "@/lib/kernel/lifecycle"
@@ -199,7 +200,7 @@ export async function saveCredentials(
       owner_type: "brokerage",
       owner_id: brokerageId,
       platform: provider,
-      config: credentials, // Stored encrypted
+      config: stripCarrierVerifiedConfig(credentials), // Stored encrypted; carrier-verified keys are never typed in
       is_active: true,
       test_status: "pending",
       updated_at: new Date().toISOString(),

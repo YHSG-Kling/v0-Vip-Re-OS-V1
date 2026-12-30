@@ -1,5 +1,6 @@
 "use server"
 
+import { stripCarrierVerifiedConfig } from "@/lib/connections/credential-secret"
 import { revalidatePath } from "next/cache"
 // ★ ACT-AS WRITE SEAM ★ — every export resolves the acting db through the seam:
 // writers via resolveWriteContext (read_only impersonation refused, grant
@@ -323,7 +324,7 @@ export async function upsertProviderOverride(params: {
         scope_id:     brokerageId,
         provider_type: params.provider_type,
         provider_key:  params.provider_key,
-        config:        params.config ?? {},
+        config:        stripCarrierVerifiedConfig(params.config) ?? {},
         enabled:       params.enabled ?? true,
         updated_at:    new Date().toISOString(),
       },
@@ -400,7 +401,7 @@ export async function upsertPlatformCredential(params: {
   // it sends `config` only when a NEW key is typed, and the generic integrations form never sends one. Both used to write
   // `config: {}` over the stored row on every save, which would now erase a partner key nobody retyped.
   const storedConfig = (existingCred?.config && typeof existingCred.config === "object" && !Array.isArray(existingCred.config) ? existingCred.config : {}) as Record<string, unknown>
-  const config = params.config === undefined ? (existingCred ? undefined : {}) : { ...storedConfig, ...params.config }
+  const config = params.config === undefined ? (existingCred ? undefined : {}) : { ...storedConfig, ...stripCarrierVerifiedConfig(params.config) }
   const credRow = {
     brokerage_id:  brokerageId,
     owner_type:    "brokerage",

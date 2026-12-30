@@ -66,12 +66,20 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // ── Step 1: Normalize + verify provider signature ──────────────────────────
   // Twilio: tenant numbers live on SUBACCOUNTS that sign with their own token —
   // the resolver hands the router the owning tenant's token + the master.
+  // The number is looked up ONCE per request, and never for an unsigned post. A refused registry read answers 503 (the
+  // carrier retries) — never a 401 for a number whose tenant token could not be read.
+  let registryRefused = false
+  let looked: Promise<Awaited<ReturnType<typeof import("@/lib/voice/sms-inbound").resolveTenantByOwnNumber>>> | null = null
+  const lookUp = (svc: unknown, phone: string | null | undefined) =>
+    (looked ??= import("@/lib/voice/sms-inbound").then((m) => m.resolveTenantByOwnNumber(svc, phone)).catch((e) => { registryRefused = true; throw e }))
   const result = await normalizeInbound(req, {
     twilioTokenResolver: async (params) => {
+      if (!req.headers.get("x-twilio-signature")) return []
       const { twilioTokenCandidates } = await import("@/lib/voice/sms-inbound")
-      return twilioTokenCandidates(supabase, params)
+      return twilioTokenCandidates(supabase, params, lookUp)
     },
   })
+  if (!result.ok && registryRefused) return NextResponse.json({ error: "The number registry could not be read" }, { status: 503 })
 
   if (!result.ok) {
     return NextResponse.json(
@@ -87,15 +95,52 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // registry the voice lane binds). Also remembers the number's agent so an
   // unknown texter can be captured ASSIGNED, not orphaned.
   let numberCtx: Awaited<ReturnType<typeof import("@/lib/voice/sms-inbound").resolveTenantByOwnNumber>> = null
+  const stopCheck = detectOptOutIntent(inbound.text ?? "")
+  const isStop = inbound.providerType === "twilio" && !!inbound.fromPhone && stopCheck.isOptOut && stopCheck.confidence === "high"
   if (inbound.providerType === "twilio") {
-    const { resolveTenantByOwnNumber } = await import("@/lib/voice/sms-inbound")
-    numberCtx = await resolveTenantByOwnNumber(supabase, inbound.toPhone)
+    try { numberCtx = await lookUp(supabase, inbound.toPhone) }
+    catch { return NextResponse.json({ error: "The number registry could not be read" }, { status: 503 }) }
     if (!inbound.brokerageId) {
       if (!numberCtx) {
+        // A STOP to a number with several tenants in its history is owed to each of them — never platform-wide.
+        if (isStop) {
+          const { tenantsForNumber } = await import("@/lib/voice/sms-inbound")
+          const tenants = await tenantsForNumber(supabase, inbound.toPhone)
+          const { addSuppression } = await import("@/lib/kernel/compliance/check-suppression")
+          for (const brokerageId of tenants) {
+            const r = await addSuppression({ brokerageId, phone: inbound.fromPhone as string, channel: "sms", reason: "Replied STOP", source: "sms_stop" }, { client: supabase as never, idempotent: true })
+            if (!r.suppressed) return NextResponse.json({ error: "Could not record the opt-out" }, { status: 503 })
+          }
+          if (tenants.length) return NextResponse.json({ linked: false, opt_out_recorded: true, tenants: tenants.length })
+          const platform = (process.env.TWILIO_PHONE_NUMBER ?? "").replace(/\D/g, "")
+          if (platform && platform === String(inbound.toPhone ?? "").replace(/\D/g, "")) {
+            const { addToSuppressionList } = await import("@/lib/platform/suppression-list")
+            const added = await addToSuppressionList({ phone: inbound.fromPhone, reason: "explicit_opt_out", notes: "STOP texted to the platform's own number" })
+            if (!added.added) return NextResponse.json({ error: added.reason }, { status: 503 })
+            return NextResponse.json({ linked: false, opt_out_recorded: true })
+          }
+        }
         return NextResponse.json({ error: "This number isn't registered to a tenant" }, { status: 404 })
       }
       inbound.brokerageId = numberCtx.brokerageId
     }
+    // One signed delivery to a connected account's number proves its texts reach us (LV-COMMS P1-2).
+    if (numberCtx?.connectionId && inbound.brokerageId === numberCtx.brokerageId) {
+      const { markConnectionInboundProven } = await import("@/lib/voice/twilio-tenancy")
+      const proof = await markConnectionInboundProven(supabase, { connectionId: numberCtx.connectionId, brokerageId: numberCtx.brokerageId, toNumber: inbound.toPhone })
+      if (proof.error) console.warn(`[providers/inbound] reply proof not recorded: ${proof.error}`)
+    }
+  }
+
+  // A STOP from a sender nobody can be matched or saved as is still recorded for the tenant it was texted to.
+  const unlinked = async (body: Record<string, unknown>): Promise<NextResponse> => {
+    if (isStop && inbound.brokerageId) {
+      const { addSuppression } = await import("@/lib/kernel/compliance/check-suppression")
+      const r = await addSuppression({ brokerageId: inbound.brokerageId, phone: inbound.fromPhone as string, channel: "sms", reason: "Replied STOP", source: "sms_stop" }, { client: supabase as never, idempotent: true })
+      if (!r.suppressed) return NextResponse.json({ error: "Could not record the opt-out" }, { status: 503 })
+      return NextResponse.json({ ...body, opt_out_recorded: true })
+    }
+    return NextResponse.json(body)
   }
 
   // ── Step 1b2: SENDER AUTHENTICATION (wave 153, lane 153S — carried finding 146B-SO-06) ──────────────────────────────────
@@ -210,7 +255,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     } else {
       console.error(`[InboundRouter] sender identity unresolved — nothing attached, nobody minted: ${identityHeld.reason}`)
     }
-    return NextResponse.json({ linked: false, identity: identityHeld.verdict })
+    return unlinked({ linked: false, identity: identityHeld.verdict })
   }
 
   // ── Step 5: No match. An email no-ops, but an UNKNOWN NUMBER texting the
@@ -326,7 +371,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       }
     }
 
-    if (!entityType || !entityId) return NextResponse.json({ linked: false })
+    if (!entityType || !entityId) return unlinked({ linked: false })
   }
 
   // ── Step 5b: Land the text in the UNIFIED INBOX (the messages row the
