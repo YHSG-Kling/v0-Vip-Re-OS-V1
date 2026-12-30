@@ -252,13 +252,25 @@ export async function honorSpokenStop(svc: Svc, p: SpokenStopInput): Promise<Spo
     return p.channel === "email" ? { outcome: "email_handoff", say: OPT_OUT_EMAIL_HANDOFF_LINE } : { outcome: "refused", say: OPT_OUT_NOT_RECORDED_LINE }
   }
   if (p.confirm) await raiseStopToConfirm(svc, { brokerageId: p.brokerageId, subject: `${entity.entityType}:${entity.entityId}`, words: p.words, why: "unclear" })
-  return { outcome: "recorded", say: await spokenStopAck(svc, { channel: p.channel, brokerageId: p.brokerageId, contactId: p.contactId }) }
+  // A caller with no record: only the number is on file, plus an address they spoke — and only that is claimed.
+  let emailSaved = false
+  const spokenEmail = byNumber && p.channel === "all" ? /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.exec(rawMessage)?.[0] : undefined
+  if (spokenEmail) {
+    const { addSuppression } = await import("@/lib/kernel/compliance/check-suppression")
+    const listed = await addSuppression({ brokerageId: p.brokerageId, contactId: null, email: spokenEmail.replace(/\.$/, ""), phone: null, channel: "email", reason: `Opt-out via inbound_call: "${rawMessage.slice(0, 120)}"`, source: "inbound_call" }, { client: svc, writeContactFlags: false })
+    emailSaved = listed.suppressed
+    if (!emailSaved) await raiseSpokenOptOutNotRecorded(svc, { ...entity, brokerageId: p.brokerageId, callId: p.callId, agentUserId: p.agentUserId ?? null, error: listed.errors.join(" | ") || "the e-mail row was not written", emailRequest: true })
+  }
+  return { outcome: "recorded", say: await spokenStopAck(svc, { channel: p.channel, brokerageId: p.brokerageId, contactId: p.contactId, byNumber: byNumber ? { emailSaved } : null }) }
 }
 
 /** What the caller hears AFTER the stop is written — never before. A person with an open transaction is told the truth: their
  *  agent may still call by hand about it (the hand-dial exception in lib/voice/outbound-call-gates.ts). */
-export async function spokenStopAck(svc: Svc, p: { channel: SpokenStopChannel; brokerageId: string; contactId: string | null }): Promise<string> {
+export async function spokenStopAck(svc: Svc, p: { channel: SpokenStopChannel; brokerageId: string; contactId: string | null; byNumber?: { emailSaved: boolean } | null }): Promise<string> {
   if (p.channel === "email") return "Understood — I've recorded that, and we won't e-mail you again. Is there anything else I can help with?"
+  if (p.byNumber && p.channel === "all") return p.byNumber.emailSaved
+    ? "Understood — I've recorded that, and we won't call, text or e-mail you. Goodbye."
+    : "Understood — I've recorded that, and we won't call or text you. Goodbye."
   if (p.channel === "all") return "Understood — I've recorded that, and we won't contact you again. Sorry to have bothered you. Goodbye."
   let openDeal: boolean | null = false
   if (p.contactId) {
