@@ -22,6 +22,7 @@
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import { currentUsagePeriod } from "./period"
+import { readAITokensUsed } from "@/lib/billing/ai-overage"
 import type { MediaMetric } from "./log-media-usage"
 
 export type CapMetric = MediaMetric | "llm_calls" | "sms_sent" | "emails_sent" | "storage_gb" | "ai_tokens_monthly"
@@ -98,7 +99,10 @@ export async function checkUsageCap(params: {
   // Canonical UTC period — lib/usage/period.ts is the one definition (#190).
   const { periodStartIso } = currentUsagePeriod()
 
-  const { data: counter, error: counterError } = await supabase
+  // AI tokens are the cost ledger's number — the one the invoice bills (F7).
+  const { data: counter, error: counterError } = params.metric === "ai_tokens_monthly"
+    ? await readAITokensUsed(supabase, params.brokerageId).then((r) => r.ok ? { data: { value: r.used }, error: null } : { data: null, error: { message: r.error } })
+    : await supabase
     .from("usage_counters")
     .select("value")
     .eq("brokerage_id", params.brokerageId)
@@ -107,7 +111,7 @@ export async function checkUsageCap(params: {
     .maybeSingle()
   if (counterError) {
     // The limit is known, the usage is not: allowed (advisory), and SAID.
-    return { allowed: true, used: 0, limit, percent: 0, soft_warning: false, error: `usage_counters read refused: ${counterError.message}` }
+    return { allowed: true, used: 0, limit, percent: 0, soft_warning: false, error: `usage read refused: ${counterError.message}` }
   }
 
   const used = Number(counter?.value ?? 0) + Math.max(0, params.addQuantity ?? 0)

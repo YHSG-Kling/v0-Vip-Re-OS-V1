@@ -14,7 +14,7 @@ import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { resolveActingContext, resolveWriteContext } from "@/lib/platform/acting-context"
 import { selectableConnectionsForScope, candidateProvider, providerSelectionVerdict } from "@/lib/connections/scope"
 import { canonicalProvider } from "@/lib/integrations/connection-manager"
-import { encryptSecret } from "@/lib/security/secret-crypto"
+import { encryptSecret, decryptSecret } from "@/lib/security/secret-crypto"
 import { publicCredentialSelect, CREDENTIAL_STORES } from "@/lib/security/credential-projection"
 import { CONFIG_SECRET_KEYS } from "@/lib/connections/credential-secret"
 // THE masker (wave 159, lane 159A4): a config secret reaches the browser only in its configured form.
@@ -268,7 +268,7 @@ export async function getIdxBrokerCredentialView(): Promise<{ ok: true; view: Id
       is_active: row.is_active === true,
       last_synced_at: (row.last_synced_at as string | null) ?? null,
       api_key_configured: ((keyedRows ?? []) as Array<{ id: string }>).some((k) => k.id === row.id),
-      partner_key_masked: maskStaffSecret(typeof config.partner_key === "string" ? config.partner_key : null),
+      partner_key_masked: maskStaffSecret(typeof config.partner_key === "string" ? decryptSecret(config.partner_key) : null),
     },
   }
 }
@@ -400,7 +400,9 @@ export async function upsertPlatformCredential(params: {
   // it sends `config` only when a NEW key is typed, and the generic integrations form never sends one. Both used to write
   // `config: {}` over the stored row on every save, which would now erase a partner key nobody retyped.
   const storedConfig = (existingCred?.config && typeof existingCred.config === "object" && !Array.isArray(existingCred.config) ? existingCred.config : {}) as Record<string, unknown>
-  const config = params.config === undefined ? (existingCred ? undefined : {}) : { ...storedConfig, ...params.config }
+  // A newly typed partner key is SEALED like its siblings (F7); the stored one is kept as it is.
+  const typed = typeof params.config?.partner_key === "string" && params.config.partner_key ? { partner_key: encryptSecret(params.config.partner_key as string) } : {}
+  const config = params.config === undefined ? (existingCred ? undefined : {}) : { ...storedConfig, ...params.config, ...typed }
   const credRow = {
     brokerage_id:  brokerageId,
     owner_type:    "brokerage",

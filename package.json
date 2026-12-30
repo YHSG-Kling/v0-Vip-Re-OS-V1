@@ -1507,7 +1507,8 @@
     "test:wave159-xf": "tsx scripts/wave159-xf-guard.ts",
     "test:wave159-wl": "tsx scripts/wave159-wl-guard.ts",
     "test:wave159-wk": "tsx scripts/wave159-wk-guard.ts",
-    "test:wave160-f1": "tsx scripts/wave160-f1-guard.ts"
+    "test:wave160-f1": "tsx scripts/wave160-f1-guard.ts",
+    "test:wave160-f7": "tsx --conditions=react-server scripts/wave160-f7-guard.ts"
   },
   "dependencies": {
     "@ai-sdk/gateway": "^3.0.66",
