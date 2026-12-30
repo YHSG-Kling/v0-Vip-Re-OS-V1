@@ -77,8 +77,9 @@ export const EndCard: React.FC<EndCardProps> = ({
 }) => {
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
+  // fadeInFrames 0 = the card is complete on its first frame.
   const fade = Math.max(1, fadeInFrames)
-  const opacity = interpolate(frame, [0, fade], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+  const opacity = fadeInFrames <= 0 ? 1 : interpolate(frame, [0, fade], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   const rise = interpolate(frame, [0, fade + 6], [18, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   const centered = align === "center"
   const showEho = brand.showEhoMark ?? true
