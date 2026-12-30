@@ -222,7 +222,8 @@ interface ModuleCase {
 }
 /** A read-only brand cascade stand-in: every property resolves (to another stand-in), never a value the proof asserts on. */
 const deepNull = (): any => new Proxy({}, { get: (_t, k) => (k === "then" || typeof k === "symbol" ? undefined : deepNull()) })
-const users = () => [{ id: U, brokerage_id: B, user_type: "broker", role: "broker", email: "pat@example.test", platform_role: null, team_id: null }]
+// FIXTURE MOVED (wave 160 lane LV-COMMS): the phone door asks for a working seat, so the seeded seat states its status.
+const users = () => [{ id: U, status: "active", deleted_at: null, brokerage_id: B, user_type: "broker", role: "broker", email: "pat@example.test", platform_role: null, team_id: null }]
 const CASES: ModuleCase[] = [
   { file: "app/actions/vendor-payments.ts", fn: "completeStripeConnectOnboarding", args: () => [V], action: "vendor.stripe_connect.complete", subject: ["vendor", V], risk: "FINANCIAL", flip: true,
     stubs: { "@/lib/connections/vendor-stripe": { readVendorStripeConnect: async () => (R.fail ? { accountId: null } : { accountId: "acct_test" }), setVendorStripeOnboarding: async () => ({}) },
