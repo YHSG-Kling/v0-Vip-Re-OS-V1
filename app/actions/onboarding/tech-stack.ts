@@ -202,7 +202,7 @@ export async function saveCredentials(
       owner_type: "brokerage",
       owner_id: brokerageId,
       platform: provider,
-      config: Object.fromEntries(Object.entries(credentials).map(([k, v]) => [k, v && metadata.credentialFields.some((f) => f.key === k && f.type === "password") ? encryptSecret(v) : v])),
+      config: Object.fromEntries(Object.entries(credentials).map(([k, v]) => [k, v && metadata.credentialFields.some((f) => f.key === k && (f.type === "password" || k === "partner_key")) ? encryptSecret(v) : v])),
       is_active: true,
       test_status: "pending",
       updated_at: new Date().toISOString(),
