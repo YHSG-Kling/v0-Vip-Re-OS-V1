@@ -121,7 +121,8 @@ export async function resolveAgentForContact(
   if (paid.kind === "agent") return { agentId: paid.agentId, method: "paid_source", reason: paid.reason }
   if (paid.kind === "none") {
     const routed = await resolveByRungs(input, null)
-    return paid.note ? { ...routed, paidNote: paid.note, reason: `${routed.reason ?? routed.method}; ${paid.note}` } : routed
+    const assignee = routed.agentId ? `assigned: agent ${routed.agentId}` : "nobody assigned — brokerage lead desk"
+    return paid.note ? { ...routed, paidNote: paid.note, reason: `${routed.reason ?? routed.method}; ${paid.note}; ${assignee}` } : routed
   }
   const scoped = await resolveByRungs({ ...input, teamId: paid.teamId }, paid)
   return { ...scoped, teamId: paid.teamId, paidTeamId: paid.teamId, reason: `${paid.reason}; ${scoped.reason ?? scoped.method}` }
