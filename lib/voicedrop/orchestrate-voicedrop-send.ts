@@ -284,7 +284,7 @@ export async function orchestrateVoicedropSend(
         systemSource: args.systemSource ?? "voicedrop", detail: { preset_id: preset.id },
       },
       async () => ({ success: false, error: CAMPAIGN_VOICEMAIL_HELD }),
-      { settle: () => ({ status: "skipped", outcome: "held_toll_free_opt_out", error: CAMPAIGN_VOICEMAIL_HELD }), replay: () => ({ success: false, error: CAMPAIGN_VOICEMAIL_HELD }) },
+      { settle: () => ({ status: "skipped", outcome: "held_toll_free_opt_out", error: CAMPAIGN_VOICEMAIL_HELD }), replay: (claim) => { if (claim.kind === "refused") console.error(`[voicedrop] the held drop has no ledger row: ${claim.error}`); return { success: false, error: CAMPAIGN_VOICEMAIL_HELD } } },
     )
     const { openHeldDropItem } = await import("@/lib/voicedrop/held-drop-exceptions")
     await openHeldDropItem(svc, { brokerageId: args.brokerageId, presetId: preset.id, presetName: preset.name, releaserUserId: args.agentUserId ?? preset.created_by ?? null })
