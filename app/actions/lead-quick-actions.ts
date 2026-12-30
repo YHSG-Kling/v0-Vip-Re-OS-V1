@@ -139,7 +139,9 @@ export async function verifyLeadAddressAction(params: {
     // promotion gate's own Lob buyer was retired in lane 84C: the wave-84 gate admits
     // phone/email only.)
     const { CASS_SOURCE, interpretLobForGate } = await import("@/lib/providers/mailing-cass-gate")
-    const deliverable = interpretLobForGate(data).action === "proceed" // the gate's own rule (vacant is not)
+    const decision = interpretLobForGate(data) // the gate's own rule (vacant is not)
+    if (decision.action === "defer") return { success: false, error: "Lob returned no verdict for this address — nothing was changed", cost }
+    const deliverable = decision.action === "proceed"
     const { error: verifyWriteError } = await createServiceClient()
       .from("leads")
       .update({ mailing_address_verified: deliverable, mailing_address_source: CASS_SOURCE })

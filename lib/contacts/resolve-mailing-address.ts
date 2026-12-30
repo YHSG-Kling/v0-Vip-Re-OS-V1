@@ -101,5 +101,29 @@ export async function resolveMailingAddressForContact(args: {
     }
   }
 
+  // A linked lead whose address a mail re-pull replaced gets its one check at the dispatcher.
+  const holder = await mailingAddressHolder({ contactId: args.contactId, brokerageId: args.brokerageId })
+  const h = holder?.table === "leads" ? holder.row : null
+  if (h?.mailing_city && h.mailing_state && h.mailing_zip && await (await import("@/lib/providers/dispatch")).leadAwaitsRepairCheck(args.brokerageId, h.id, h)) {
+    return { street: h.mailing_address as string, city: h.mailing_city, state: h.mailing_state, zip: h.mailing_zip, source: "linked_lead", verification: "needs_check", contactId: args.contactId, leadId: h.id }
+  }
+
   return null
 }
+
+/** The record that HOLDS a person's mailing address: the contact's own, else the most recent linked lead with one. */
+export async function mailingAddressHolder(args: { contactId?: string | null; leadId?: string | null; brokerageId: string }) {
+  const svc = createServiceClient()
+  const columns = "id, mailing_address, mailing_city, mailing_state, mailing_zip, mailing_address_verified, mailing_address_source"
+  type Held = MailingGateLead & { id: string }
+  if (args.contactId) {
+    const { data, error } = await svc.from("contacts").select(columns).eq("id", args.contactId).eq("brokerage_id", args.brokerageId).maybeSingle()
+    if (error || !data) return null
+    if ((data as Held).mailing_address?.trim()) return { table: "contacts" as const, row: data as Held }
+  }
+  const q = svc.from("leads").select(columns).eq("brokerage_id", args.brokerageId)
+  const { data, error } = await (args.contactId ? q.eq("contact_id", args.contactId) : q.eq("id", args.leadId as string)).order("updated_at", { ascending: false })
+  const hit = ((data ?? []) as Held[]).find((l) => l.mailing_address?.trim())
+  return error || !hit ? null : { table: "leads" as const, row: hit }
+}
+

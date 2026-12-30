@@ -220,7 +220,7 @@ export async function getMailCampaigns(brokerageId: string) {
     // Wave 160 TZC: a campaign held on its address check says so on its card. Only ids the caller's own (RLS) read returned
     // are asked about, in this tenant.
     const open = (data || []).filter((c) => c.status === "planning" || c.status === "approved")
-    const waits = new Map<string, { next_retry_at: string | null }>()
+    const waits = new Map<string, { next_retry_at: string | null; why?: string }>()
     if (open.length) {
       const { data: events, error: eventsError } = await createServiceClient().from("self_heal_events")
         .select("subject, outcome, detail, created_at")
