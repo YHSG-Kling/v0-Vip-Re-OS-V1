@@ -1140,6 +1140,6 @@ export function marketShotLines(m: { area: string; figures: Array<{ key: string;
     change ? `That is ${change.startsWith("-") ? "down" : "up"} ${change.replace(/^[+-]/, "")} from a year earlier.` : "",
     v("dom") ? `The average home spent ${v("dom")} days on the market.` : "",
     v("active") ? `${v("active")} homes are listed right now.` : "",
-    "Open the email for the full picture.",
+    "Find out what your home is worth.",
   ].filter(Boolean)
 }
