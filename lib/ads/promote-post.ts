@@ -75,7 +75,7 @@ export async function stageCampaignFromSocialPost(input: { brokerageId: string; 
     const { data: agentRow } = await svc.from("agents").select("team_id").eq("id", post.agent_id).maybeSingle()
     teamId = (agentRow as { team_id: string | null } | null)?.team_id ?? null
   }
-  const { resolveAdDestination } = await import("./ad-destination")
+  const { resolveAdDestination, tagAdDestination } = await import("./ad-destination")
   const destinationUrl = await resolveAdDestination(svc, { brokerageId: input.brokerageId, listingId: post.listing_id, teamId })
 
   const { data: campaign, error: cErr } = await svc.from("ad_campaigns").insert({
@@ -90,7 +90,7 @@ export async function stageCampaignFromSocialPost(input: { brokerageId: string; 
   const { data: cr, error: crErr } = await svc.from("ad_creative_variations").insert({
     brokerage_id: input.brokerageId, ad_campaign_id: campaignId, variation_name: "Organic winner — auto",
     headline, primary_text: primaryText, description: "See more", call_to_action: "LEARN_MORE",
-    media_asset_url: media, destination_url: destinationUrl, generated_from: `content_winner:${post.id}`, approval_status: "draft",
+    media_asset_url: media, destination_url: tagAdDestination(destinationUrl, campaignId, { utmSource: platform, utmMedium: "paid_social" }), generated_from: `content_winner:${post.id}`, approval_status: "draft",
   }).select("id").single()
   if (crErr || !cr) return { ok: false, campaignId, reason: `creative insert refused: ${crErr?.message ?? "no row"}` }
   return { ok: true, campaignId, creativeId: (cr as { id: string }).id }
