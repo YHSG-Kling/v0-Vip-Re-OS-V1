@@ -104,7 +104,8 @@ wss.on("connection", (ws, req) => {
     if ((!pressed && (frame?.type !== "prompt" || frame.last === false)) || !verified || !(await verified)) return
 
     try {
-      const res = await askApp(pressed ? { ...session, digit: String(frame.digit ?? ""), interrupts } : { ...session, utterance: String(frame.voicePrompt ?? ""), interrupts })
+      const said = pressed ? { digit: String(frame.digit ?? "") } : { utterance: String(frame.voicePrompt ?? "") }
+      const res = await askApp({ ...session, ...said, interrupts })
       if (!res.ok) {
         ws.send(JSON.stringify({ type: "text", token: "Sorry — could you say that once more?", last: true }))
         return
