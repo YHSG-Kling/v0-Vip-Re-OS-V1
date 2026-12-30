@@ -1,0 +1,96 @@
+
+> vip-smart-real-estate-os@0.0.0 test:lead-magnet-creation
+> tsx scripts/lead-magnet-creation-guard.ts
+
+
+── A. a tenant builds its own lead magnet as a DRAFT (real row, inactive, own questions) ──
+  ✓ A1 createLeadMagnet(draft) succeeds with a real slug
+  ✓ A2 the draft row is INACTIVE with settings.lifecycle.state = draft and magnet_type stamped
+  ✓ A3 fields = the canonical fields + the tenant's own (select carries its options; names derived from labels)
+  ✓ A4 mergeExtraQuestions never removes a canonical field and caps extras at 4
+  ✓ A5 listLeadMagnets reads magnet_type from the COLUMN (buyer_guide), lifecycleState draft, authoredBy human
+  ✓ A5 control — the old first-field sniff would have called this buyer guide a generic form
+  ✓ A6 a DRAFT refuses a capture (fail closed) and writes no submission row
+  ✓ A7 createLeadMagnet without publishState stays the live one-shot create (programmatic callers unchanged)
+
+── B. the AI creates the ACTUAL draft (gate first, real row, ledger, fair housing) ──
+  ✓ B1 classifyConceptMagnetType routes concepts onto the canonical types
+  ✓ B2 composeMagnetDraft(null) is the deterministic baseline (fromAi false, canonical fields only)
+  ✓ B3 draftFairHousingVerdict passes clean copy and flags HIGH-severity steering (control)
+  ✓ B4 an entitlement refusal writes NOTHING — no row, no ledger row, and the model is never called
+  ✓ B5 draftLeadMagnetFromConcept creates a REAL draft row from the concept (type classified, slug minted)
+  ✓ B6 the AI draft row is INACTIVE, authored by AI, with the model's landing copy and FAQ persisted
+  ✓ B7 the AI's questions were ADDED to the canonical fields (never replacing them)
+  ✓ B8 evidence: one ledger row marketing.lead_magnet.ai_draft, executed, actor the requesting user, risk LOW_RISK_WRITE
+  ✓ B9 the list shows the AI draft as authoredBy ai
+  ✓ B10 a HIGH-severity fair-housing hit refuses the AI copy: the draft lands on the baseline, with the finding kept on it
+
+── C. publish is the HUMAN approval (approver required, counted, ledgered, QR through the one minter) ──
+  ✓ C1 publish without an approving user is refused and the row stays a draft
+  ✓ C2 another tenant cannot publish this draft (absent for them)
+  ✓ C3b C11: the published guide's delivery asset is READY and approved by the publisher (C5 owner)
+  ✓ C3 the human publish activates the row and records lifecycle published / approved_by / channels
+  ✓ C4 evidence: a ledger row marketing.lead_magnet.publish, executed, HUMAN_REQUESTED by the approver
+  ✓ C5 the qr_code channel minted ONE tracked code through the one minter (label lead_magnet:<id>, purpose lead_magnet, tenant-pinned)
+  ✓ C6 the audit echo lead_magnet_published is emitted on the same client the row landed on (101C seam)
+
+── D. an ad's attribution survives capture → consent → intake → dedup → the attribution spine ──
+  ✓ D1 the capture succeeds and reports the VERIFIED campaign + its touchpoint
+  ✓ D2 the NEW contact carries campaign_attribution_id (the verified campaign), source_channel paid_ad, the seller intent, and the magnet's agent
+  ✓ D3 CONSENT: the contact is stamped (tcpa_consent, source lead_magnet, ip) and a contact_consent_events row exists
+  ✓ D4 the TOUCHPOINT lands on the existing spine: campaign, contact, converted, external_table form_submissions, creative + ad campaign in metadata
+  ✓ D5 form_submissions.source is WRITTEN (the live column had a reader and no writer) and tcpa_consent_given recorded
+  ✓ D6 the audit echo form_submission_captured carries the VERIFIED attribution on the same client (stripped source)
+  ✓ D7 DEDUP by PHONE: a second submission with the same phone and no email resolves to the SAME contact (no new row); first-touch campaign kept
+  ✓ D8 CONTROL — another tenant's campaign id is DROPPED: capture succeeds, no campaign stamp, no touchpoint, the rest of the attribution kept
+  ✓ D9 CONTROL — a submission that consented WITHOUT a phone stamps no TCPA consent on the contact (TCPA governs calls/texts) but still records the consent event
+  ✓ D10 PUBLISHED BLIND SPOT — a paid-search click keeps its contact-level campaign stamp but writes no touchpoint (no honest channel value in the live CHECK)
+  ✓ D11 the channel map: qr → qr_scan, social sources → social, email → email; source_channel qr → qr_code, paid → paid_ad, plain → online_form
+  ✓ D12 topSources is COUNTED from recorded sources (4 landing_page submissions), never a fabricated 'direct = 50%' split
+
+── E. tenants clone / customize an approved magnet (provenance kept; cross-tenant refused) ──
+  ✓ E1 the clone is a NEW DRAFT row named 'Copy of …' with the source's fields, landing copy and consent text
+  ✓ E2 provenance recorded: settings.provenance.cloned_from_id / slug / by / at, and the source's AI authoring noted
+  ✓ E3 the list shows the clone's provenance (clonedFromId + the source's name) and draft state
+  ✓ E4 the audit echo lead_magnet_cloned is emitted (audit-only) on the same client
+  ✓ E5 CONTROL — another tenant cannot clone this magnet (refused, nothing written)
+
+── F. proactive ideas: deterministic, evidence-bearing, on the manager-signal bus, deduped ──
+  ✓ F1 underperformer (60 views, 0 submissions) and test (150 views) ideas name their magnet + evidence; a 10-view page is NOT an underperformer (control)
+  ✓ F2 seasonal (January → home value check) when no live magnet of that type; local-market from the TENANT's territory; no audience-gap when the buyer side is already served
+  ✓ F3 audience gap: 30 sellers vs 1 buyer and no buyer-side magnet → a buyer guide; seasonal suppressed by the live home_valuation (control)
+  ✓ F4 local-market suppressed when a market report is live (control); at most 5 ideas; seasonFor is a calendar fact
+  ✓ F5 the signal type is registered feed-only with the kind the feed classifies it as (update)
+  ✓ F6 the runner reads the tenant's own evidence and publishes each idea ai_isa → campaign_orchestrator with its key (never another tenant's territory)
+  ✓ F7 a re-run publishes nothing new (deduped per idea key against OPEN signals)
+  ✓ F7 control — a CONSUMED idea is not a duplicate: it is raised again (one new signal, the rest deduped)
+
+── G. the ad destination writes the ONE attribution contract and fails closed ──
+  ✓ G1 leadMagnetLandingUrl ↔ parseLeadMagnetAttribution round-trips every parameter through the one vocabulary
+  ✓ G2 sanitizing drops a non-uuid campaign id, strips markup, and yields null for an empty hit
+  ✓ G3 resolveAdDestination(leadMagnetId) → the PUBLISHED magnet's /lm page carrying campaign / ad campaign / creative
+  ✓ G4 fails closed on a DRAFT magnet (control)
+  ✓ G5 fails closed on another tenant's magnet (control)
+  ✓ G6 fails closed with no configured origin (never a placeholder host)
+
+── H. wiring, read from COMMENT-BLANKED source, each with a positive control ──
+  ✓ H1 MagnetBuilder passes its channel checkboxes to publish (the QR branch is reachable)
+  ✓ H1 control — the old call with no channels would not match
+  ✓ H2 MagnetBuilder uses the REAL slug the kernel minted, never a client-side guess
+  ✓ H3 MagnetBuilder creates a DRAFT and calls the AI draft action; the notify switch stays wired (test:lead-magnet-flow's pin)
+  ✓ H4 the public page parses attribution from the query string and hands it to BOTH capture forms
+  ✓ H5 a draft preview is served only to a member of the owning tenant (session brokerage === form brokerage), never by a query parameter
+  ✓ H6 the capture action sanitizes and forwards attribution into the kernel command
+  ✓ H7 the ad creator reads targeting.lead_magnet_id and stamps the creative per variation
+  ✓ H8 AI_TASK_ROUTING carries lead_magnet_draft on MODEL_CONFIG keys (the cheapest adequate lane), and the draft names it literally
+  ✓ H9 the proof is registered and on the guard chain (membership, not position)
+  ✓ H10 MAINTENANCE_DOMAINS owns the proof (campaign_orchestrator, co-owned by ai_isa + ads_manager)
+  ✓ H11 the geo-citation cron runs the suggestion sweep per tenant
+  ✓ H12 the kernel verifies the attribution campaign against the magnet's tenant (brokerage-pinned read) before stamping
+  ✓ H12 control — an unpinned read would not satisfy the rule
+
+── background rejections observed (best-effort kernel work that cannot load under tsx; published, not asserted): 17
+   · Error: This module cannot be imported from a Client Component module. It should only be used from a Server Component. |     at Object.<anonymous> (/home/user/v0-Vip-Re-OS-V1/node_modules/server-only/index.js:1:7) |     at Module._compile (node:internal/modules/cjs/loader:1781:14)
+
+ RESULT: 70 passed, 0 failed
+ ✅ LEAD_MAGNET_CREATION_PASS — tenant builder, AI draft → human approval, clone provenance, attribution through intake, proactive ideas
