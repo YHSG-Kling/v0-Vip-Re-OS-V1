@@ -541,6 +541,8 @@ Return ONLY the spoken text.`) + fix
         // sentences the video speaks, never a second draft. `agentName` is the
         // brokerage's real name, never NewsletterDigestThumb's sample value.
         inputProps: {
+          // The whole staged props: the queue renderer re-renders the other frame shapes from this row.
+          ...inputProps,
           kind: "newsletter_digest", music_mood: "calm",
           ...(newsletterCard.card ? { thumbnail_props: newsletterCard.card } : {}),
         },
