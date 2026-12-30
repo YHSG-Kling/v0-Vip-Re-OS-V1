@@ -443,7 +443,7 @@ console.log("\n── SOURCE: wiring ──")
     a2pLib.includes("RNdfbf3fae0e1107f8aded0e7cead80bf5") && !a2pLib.includes('= "RN806dd6cd175f314e1f96a9727ee271f4"')
     && a2pLib.includes("MessageSamples: [") && a2pLib.includes("PrivacyPolicyUrl: profile.privacyPolicyUrl")
     && a2pLib.includes("TermsAndConditionsUrl") && a2pLib.includes("SubscriberOptIn: true") && a2pLib.includes("OptInKeywords"))
-  // RULE MOVED (wave 160 F6 review — the integrator's ruling "a mock makes zero provider writes"; NOT an owner ruling). This
+  // FIXTURE MOVED (wave 160 F6 review, citing the integrator's ruling "a mock makes zero provider writes"). This
   // asserted the Mock=true brand chain, whose other calls create real TrustHub objects. The control below still fails on a mock
   // that writes; the DRIVEN control (mock: 0 writes, real run: writes) is scripts/wave160-f6-guard.ts section e.
   const mockWrites = (t: string) => /Mock: true/.test(t) || /opts\?\.mock\) return \{ sid: tpSid/.test(t)
@@ -469,7 +469,7 @@ console.log("\n── SOURCE: wiring ──")
     a2pLib.includes("RNf3db3cd1fe25fcfd3c3ded065c8fea53") && a2pLib.includes("RN7a97559effdf62d00f4298208492a5ea")
     && a2pLib.includes("cnam_information") && a2pLib.includes("a2pCampaignApproved(state)")
     && a2pLib.includes("ChannelEndpointAssignments") && a2pLib.includes("cnam_trust_product_sid"))
-  // RULE MOVED (same ruling as above): a mock used to create real draft bundles. It now returns before the first number
+  // FIXTURE MOVED (same ruling as above): a mock used to create real draft bundles. It now returns before the first number
   // assignment; errors stay separate and no approval is ever fabricated. Driven control: wave160-f6 section e.
   const voiceFn = a2pLib.slice(a2pLib.indexOf("export async function runVoiceIntegrityRegistration"))
   const mockAt = voiceFn.indexOf("if (opts?.mock) return { ok: true"), writeAt = voiceFn.indexOf("await assignNumbersToBundle(")
