@@ -46,6 +46,8 @@ export interface MemOptions {
    * already resolve on their conflict columns). Off by default — existing proofs see exactly what they saw.
    */
   unique?: Record<string, string[][]>
+  /** A PARTIAL unique index's WHERE, keyed `table:col,col` as listed in `unique` (wave 160, pilot A): rows outside it do not collide. */
+  uniqueWhere?: Record<string, (row: Row) => boolean>
 }
 
 type Filter = (row: Row) => boolean
@@ -140,7 +142,7 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
           // The modelled UNIQUE (opts.unique): a duplicate key is refused 23505, the batch lands nothing further.
           // Wave 146 (lane 146B): a key column may be a JSON text path (`metadata->>provider_ref`) — the partial unique
           // indexes m488 / m876 key on one; `val` reads a plain column exactly as before.
-          const dup = (opts.unique?.[table] ?? []).find((key) => key.every((c) => val(r, c) !== undefined && val(r, c) !== null) && rows.some((x) => key.every((c) => val(x, c) === val(r, c))))
+          const dup = (opts.unique?.[table] ?? []).find((key) => { const within = opts.uniqueWhere?.[`${table}:${key.join(",")}`] ?? (() => true); return within(r) && key.every((c) => val(r, c) !== undefined && val(r, c) !== null) && rows.some((x) => within(x) && key.every((c) => val(x, c) === val(r, c))) })
           if (dup) {
             writes.push({ table, op: "insert", payload: r, matched: 0 })
             return { data: null, error: { message: `duplicate key value violates unique constraint "${table}_${dup.join("_")}_key"`, code: "23505" } }

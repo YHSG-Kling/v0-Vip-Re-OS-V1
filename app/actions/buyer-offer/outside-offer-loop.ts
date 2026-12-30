@@ -273,7 +273,9 @@ export async function confirmOutsideReply(params: {
   /** Required to act on a reply whose sender the platform could not verify. */
   acknowledgeSender?: boolean
   note?: string
-}): Promise<{ success: boolean; error?: string; needsSenderAcknowledgement?: boolean; resultingOfferId?: string }> {
+  /** Who signed the counter for the seller, when the document's reading names nobody. */
+  sellerSignerNames?: string[]
+}): Promise<{ success: boolean; error?: string; needsSellerSignerNames?: boolean; needsSenderAcknowledgement?: boolean; resultingOfferId?: string }> {
   const caller = await requireCaller()
   if (!caller.ok) return { success: false, error: caller.error }
   if (!isValidUUID(params.messageId)) return { success: false, error: "Invalid message ID" }
@@ -332,11 +334,14 @@ export async function confirmOutsideReply(params: {
     if (sig.missing.length) return { success: false, error: `The counter does not show the seller's signature${doc.signature_completeness ? "" : " (it has not been read for signatures yet)"} — the seller signs a counter first. Ask the listing agent for the signed counter.` }
     const { recordSellerSignedCounter } = await import("./record-seller-signed-counter")
     const t = c.terms as Record<string, any>
+    const read = ((doc.signature_completeness as { signatures?: Array<{ signer_role?: string; signer_name?: string | null; signed?: boolean }> } | null)?.signatures ?? []).filter((x) => x.signed === true && /seller/i.test(x.signer_role ?? "")).map((x) => x.signer_name ?? "").filter(Boolean)
+    const named = read.length ? read : (params.sellerSignerNames ?? []).map((n) => n.trim()).filter(Boolean)
+    if (named.length === 0) return { success: false, needsSellerSignerNames: true, error: "The document does not name who signed for the seller. Name each seller, co-seller and spouse who signed, then confirm again." }
     const r = await recordSellerSignedCounter({
       parentOfferId: headId, raiserUserId: caller.userId, source: "external",
       terms: { counterPrice: t.offer_price as number | undefined, closingDate: t.closing_date as string | undefined, contingencies: t.contingencies as string[] | undefined, possessionTerms: t.possession_terms as string | undefined, notes: params.note },
       sellerSignedDocumentUrl: doc.storage_url as string,
-      sellerSignerNames: ((doc.signature_completeness as { signatures?: Array<{ signer_role?: string; signer_name?: string | null; signed?: boolean }> } | null)?.signatures ?? []).filter((x) => x.signed === true && /seller/i.test(x.signer_role ?? "")).map((x) => x.signer_name ?? "").filter(Boolean),
+      sellerSignerNames: named,
     })
     if (!r.success || !r.counterOfferId) return { success: false, error: r.error ?? "The counter could not be recorded" }
     resultingOfferId = r.counterOfferId

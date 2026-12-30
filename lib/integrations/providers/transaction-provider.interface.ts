@@ -108,6 +108,8 @@ export interface SendForSignatureRequest {
    *  these anchors instead of relying on the agent to drag tabs in the provider UI. Provider-shaped
    *  by anchorsForProvider; absent → current behavior (manual placement in the provider). */
   tags?: SignatureTag[]
+  /** When signing must be over (ISO). */
+  signBy?: string
 }
 
 export interface SendForSignatureResponse {
@@ -116,6 +118,8 @@ export interface SendForSignatureResponse {
 }
 
 export interface SignatureStatusResponse {
+  /** When the last signer signed (ISO), only when every signer has a signed time. */
+  lastSignedAt?: string | null
   success: boolean
   total: number
   signed: number

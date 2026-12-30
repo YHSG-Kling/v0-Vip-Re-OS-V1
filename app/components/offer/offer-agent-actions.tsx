@@ -149,12 +149,14 @@ export function OfferAgentActions({ offerId, agentUserId, state, onResult }: Off
         const url = prompt("Seller-signed COUNTER URL (storage URL or upload separately):") ?? ""
         const priceStr = prompt("Counter price?") ?? ""
         const counterPrice = priceStr ? Number(priceStr) : undefined
+        const sellerSignerNames = (prompt("Who signed this counter for the seller? Name every seller, co-seller and spouse, separated by semicolons.") ?? "").split(";").map((n) => n.trim()).filter(Boolean)
         const r = await recordSellerSignedCounter({
           parentOfferId: offerId,
           raiserUserId:  agentUserId,
           source:        "external",
           terms:         { counterPrice },
           sellerSignedDocumentUrl: url || undefined,
+          sellerSignerNames,
         })
         report("counter", r.success, r.success
           ? `Counter round ${r.round} recorded. Dispatch to buyer for signature when ready.`

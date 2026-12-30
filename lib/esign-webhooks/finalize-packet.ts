@@ -640,7 +640,7 @@ export async function finalizeLegacyEsignArtifacts(
 /**
  * NO SIGNING AFTER THE DEADLINE (wave 160, pilot A). A completion that lands on an offer whose response deadline has passed
  * makes no contract: nothing is stamped, one row and one flag ask a person to confirm when it was signed. Fails closed — a
- * deadline that cannot be read holds too. BLIND SPOT: the time judged is the callback's arrival, not the signer's.
+ * deadline that cannot be read holds too. The provider's signedDateTime decides; when it cannot be had, arrival time does.
  */
 export async function heldLateSignature(supabase: SupabaseClient, offerId: string, provider: string, envelopeId: string | null): Promise<boolean> {
   const { data, error } = await supabase.from("offers").select("brokerage_id, agent_id, contact_id, response_deadline").eq("id", offerId).maybeSingle()
@@ -648,6 +648,9 @@ export async function heldLateSignature(supabase: SupabaseClient, offerId: strin
   const { responseDeadlinePassed } = await import("@/lib/esign/packet-states")
   if (error || !offer) { console.error(`[finalize-packet] offer ${offerId}: the response deadline could not be read, so the signature is not recorded: ${error?.message ?? "offer not found"}`); return true }
   if (!responseDeadlinePassed(offer.response_deadline)) return false
+  // THE SIGNER'S TIME, not the callback's: a notice that arrives late for a signature made in time forms the contract.
+  const signedAt = await lastSignedAt(supabase, offer, envelopeId)
+  if (signedAt && !responseDeadlinePassed(offer.response_deadline, new Date(signedAt))) return false
   const type = "offer.signature.after_deadline"
   const { data: seen, error: seenError } = await supabase.from("activities").select("id").eq("brokerage_id", offer.brokerage_id).eq("entity_type", "offer").eq("entity_id", offerId).eq("activity_type", type).limit(1).maybeSingle()
   if (seen) return true
@@ -661,4 +664,19 @@ export async function heldLateSignature(supabase: SupabaseClient, offerId: strin
   if (agentError) console.error(`[finalize-packet] offer ${offerId}: the agent could not be read: ${agentError.message}`)
   await notifyComplianceFlag(supabase as any, { brokerageId: offer.brokerage_id, agentUserId: (agent as { user_id?: string } | null)?.user_id ?? null, transactionId: null, flag: { type, severity: "high", title, body, entityType: "offer", entityId: offerId, offerId } } as any)
   return true
+}
+
+async function lastSignedAt(supabase: SupabaseClient, offer: { brokerage_id: string; agent_id: string | null }, envelopeId: string | null): Promise<string | null> {
+  if (!envelopeId) return null
+  try {
+    const { data, error } = offer.agent_id ? await supabase.from("agents").select("user_id").eq("id", offer.agent_id).maybeSingle() : { data: null, error: null }
+    if (error) console.warn(`[finalize-packet] the agent could not be read for the signed time: ${error.message}`)
+    const { resolveESignProviderForActor } = await import("@/lib/integrations/resolve-esign-provider")
+    const { provider } = await resolveESignProviderForActor({ brokerageId: offer.brokerage_id, userId: (data as { user_id?: string } | null)?.user_id } as never)
+    const status = await provider.getSignatureStatus(envelopeId)
+    return status.success ? status.lastSignedAt ?? null : null
+  } catch (e) {
+    console.warn(`[finalize-packet] the signed time could not be read from the provider: ${(e as Error).message}`)
+    return null
+  }
 }

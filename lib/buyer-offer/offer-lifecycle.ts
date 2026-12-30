@@ -129,6 +129,8 @@ export const OFFER_AUDIT_EVENT = {
   PROVIDER_SIGNATURE_FAILED:  "buyer.offer.provider.signature.failed",
   ESIGN_COMPLETED:            "buyer.offer.esign.completed",
   /** Counter paperwork moving, as distinct from the counter being ACCEPTED. */
+  /** Signed, but another contract holds the listing: held in line, never accepted. */
+  BACKUP_HELD:                "buyer.offer.backup.held",
   COUNTER_SELLER_SIGNED:      "buyer.offer.counter.seller_signed",
   COUNTER_FULLY_EXECUTED:     "buyer.offer.counter.fully_executed",
   COUNTER_EXTERNAL_RECEIVED:  "buyer.offer.counter.external_received",

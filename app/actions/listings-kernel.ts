@@ -1356,3 +1356,35 @@ export async function setListingBackupOffersAction(input: { listingId: string; a
     },
   )
 }
+
+/**
+ * THE SELLER'S STATEMENT THAT A SPOUSE NEED NOT SIGN (wave 160, pilot A), recorded by the agent on
+ * `listings.metadata.spouse_joinder`: an AGENT ATTESTATION, never the seller's signature. Same doors as the backup setting above.
+ */
+export async function attestSpouseJoinderAction(input: { listingId: string; reason: string }): Promise<{ success: boolean; error?: string }> {
+  const ctx = await resolveCallerContext()
+  if ("error" in ctx) return { success: false, error: ctx.error }
+  const { SPOUSE_JOINDER_REASONS } = await import("@/lib/compliance/signature-completeness")
+  if (!(input.reason in SPOUSE_JOINDER_REASONS)) return { success: false, error: "Choose why the spouse does not need to sign." }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: listing, error } = await svc.from("listings").select("id, brokerage_id, agent_id, metadata").eq("id", input.listingId).maybeSingle()
+  if (error) return { success: false, error: `Could not read the listing: ${error.message}` }
+  if (!listing || listing.brokerage_id !== ctx.brokerageId) return { success: false, error: "Listing not found" }
+  const { resolvePacketActor } = await import("@/lib/forms/tenant-form-packets")
+  const seat = await resolvePacketActor(svc as never, ctx.userId)
+  if (!seat.ok || seat.actor.brokerageId !== ctx.brokerageId) return { success: false, error: seat.ok ? "Listing not found" : seat.error }
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: seat.actor.userType }, { agentId: (listing.agent_id as string | null) ?? null }, "listing", { act: "deal" })
+  if (!reach.ok) return { success: false, error: reach.error }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction<{ success: boolean; error?: string }>(
+    { brokerageId: ctx.brokerageId, action: "listing.spouse_joinder.attest", actor: { type: "user", userId: ctx.userId }, reasonCode: "HUMAN_REQUESTED", subject: { type: "listing", id: input.listingId }, riskClass: "LEGAL", detail: { reason: input.reason, kind: "agent_attestation" } },
+    async () => {
+      const { data: saved, error: saveError } = await svc.from("listings").update({ metadata: { ...((listing.metadata as Record<string, unknown> | null) ?? {}), spouse_joinder: { not_required: true, reason: input.reason, attested_by: ctx.userId, at: new Date().toISOString(), kind: "agent_attestation" } } }).eq("id", input.listingId).eq("brokerage_id", ctx.brokerageId).select("id")
+      if (saveError || (saved ?? []).length === 0) return { success: false, error: `Not saved: ${saveError?.message ?? "the listing was not updated"}` }
+      return { success: true }
+    },
+  )
+}
+

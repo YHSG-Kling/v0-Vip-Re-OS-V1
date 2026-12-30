@@ -14,6 +14,9 @@ import { providerTerminalState } from "@/lib/esign/packet-states"
 // secret configured in DocuSign Admin → Connect → Integrations. With more than one HMAC key on the account DocuSign sends
 // `-1`, `-2`, … and ONE of them must match (developers.docusign.com/platform/webhooks/connect/validate/).
 //
+// SETUP (Connect configuration): HMAC on, JSON, "Include Documents" OFF (includeDocuments=false) — the signed copy is
+// fetched through the API and its SHA-256 pinned there. DOCUSIGN_WEBHOOK_SECRET may hold several keys, comma separated.
+//
 // Storage envelope ID: in our system, dispatchTransactionPacket stamps the
 // envelope ID onto:
 //   - documents.metadata.signature_request_id  (the offer / listing-agreement)
@@ -26,8 +29,9 @@ import { providerTerminalState } from "@/lib/esign/packet-states"
 // ─────────────────────────────────────────────────────────────────────────────
 
 function verifyDocusignSignature(rawBody: string, signatureHeaders: string[]): boolean {
-  const secret = process.env.DOCUSIGN_WEBHOOK_SECRET
-  if (!secret) {
+  // Several keys, comma separated, so a key can be rotated without refusing notices: add the new one, then remove the old.
+  const secrets = (process.env.DOCUSIGN_WEBHOOK_SECRET ?? "").split(",").map((s) => s.trim()).filter(Boolean)
+  if (secrets.length === 0) {
     console.warn("[docusign-webhook] DOCUSIGN_WEBHOOK_SECRET not set — rejecting request")
     return false
   }
@@ -35,16 +39,23 @@ function verifyDocusignSignature(rawBody: string, signatureHeaders: string[]): b
 
   // DocuSign computes HMAC-SHA256 over the raw body and base64-encodes the digest.
   // The header value is the raw base64 string (no prefix).
-  const computed = createHmac("sha256", secret).update(rawBody, "utf-8").digest("base64")
-  const a = Buffer.from(computed)
-  return signatureHeaders.some((header) => {
-    const b = Buffer.from(header)
-    return a.length === b.length && timingSafeEqual(a, b)
+  return secrets.some((secret) => {
+    const a = Buffer.from(createHmac("sha256", secret).update(rawBody, "utf-8").digest("base64"))
+    return signatureHeaders.some((header) => {
+      const b = Buffer.from(header)
+      return a.length === b.length && timingSafeEqual(a, b)
+    })
   })
 }
 
+/** The documents are fetched by API, never taken from the notice. The host refuses a request body near 4.5 MB. */
+const MAX_NOTICE_BYTES = 4_000_000
+const tooLarge = () => NextResponse.json({ error: "Notice too large: turn off Include Documents in Connect (the signed copy is fetched by API)." }, { status: 413 })
+
 export async function POST(request: NextRequest) {
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_NOTICE_BYTES) return tooLarge()
   const rawBody = await request.text()
+  if (rawBody.length > MAX_NOTICE_BYTES) return tooLarge()
 
   const signatureHeaders = [...request.headers.entries()].filter(([name]) => /^x-docusign-signature-\d+$/i.test(name)).map(([, value]) => value)
   if (!verifyDocusignSignature(rawBody, signatureHeaders)) {
