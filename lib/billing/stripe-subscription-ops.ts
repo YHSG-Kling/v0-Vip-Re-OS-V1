@@ -467,11 +467,12 @@ export function planLifecycleReminder(
   return null
 }
 
-/** @proofSeam scripts/wave160-lp2-guard.ts 9t-6a drives the window (9t-6b to 9t-6d the sweep); the lifecycle sweep below is its runtime caller.
- *  PURE (B-02): the SECOND notice of an annual renewal — due while the renewal is SECOND_ANNUAL_OPEN_DAYS to
+/** PURE (B-02): the SECOND notice of an annual renewal — due while the renewal is SECOND_ANNUAL_OPEN_DAYS to
  *  SECOND_ANNUAL_CLOSE_DAYS away, on its own ledger cycle (`renewal_second:<date>`), so it never counts as the first notice's
  *  delivery and the first notice's hold rule is untouched. Null for a monthly plan: its notice already goes before every charge
- *  with the plan, the amount, how often it is charged and how to cancel, which is more often than a yearly reminder. */
+ *  with the plan, the amount, how often it is charged and how to cancel, which is more often than a yearly reminder.
+ *
+ *  @proofSeam scripts/wave160-lp2-guard.ts 9t-6a drives the window (9t-6b to 9t-6d the sweep); the lifecycle sweep below is its runtime caller. */
 export function planSecondAnnualNotice(
   sub: Pick<LifecycleSubRow, "status" | "current_period_end" | "cancel_at" | "stripe_subscription_id">,
   longTerm: boolean,
