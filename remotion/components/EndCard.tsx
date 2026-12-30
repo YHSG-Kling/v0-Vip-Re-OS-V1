@@ -196,13 +196,13 @@ export const OfferStatCard: React.FC<{ photo?: string | null; focus?: { x: numbe
     <AbsoluteFill data-bg="#000000" style={{ backgroundColor: primaryColor, color: "#fff" }}>
       {photo && <PhotoStage src={photo} focus={focus} progress={frame / Math.max(1, frames)} />}
       <AbsoluteFill style={{ background: "linear-gradient(to right, rgba(0,0,0,0.72), rgba(0,0,0,0.45) 55%, rgba(0,0,0,0.05))" }} />
-      <div style={{ position: "absolute", left: zone.left, right: zone.right, bottom: zone.bottom + 48, display: "flex", alignItems: "flex-end", justifyContent: "space-between", flexWrap: "wrap", gap: 40, opacity: t, translate: `0 ${Math.round((1 - t) * 24)}px` }}>
-        <div style={{ display: "flex", flexDirection: "column", gap: 16, borderLeft: `8px solid ${accentColor}`, paddingLeft: 24 }}>
+      <div style={{ position: "absolute", left: zone.left, right: zone.right, bottom: zone.bottom + 48, display: "flex", alignItems: "flex-end", justifyContent: "space-between", flexWrap: "nowrap", gap: 40, opacity: t, translate: `0 ${Math.round((1 - t) * 24)}px` }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0, borderLeft: `8px solid ${accentColor}`, paddingLeft: 24 }}>
           {price && <div data-el="price" style={{ fontFamily: "var(--display)", fontSize: grid(lead * 1.5), fontWeight: 800, lineHeight: 1 }}>{price}</div>}
           {action && <div data-el="cta" style={{ fontSize: contact, fontWeight: 700 }}>{action}</div>}
         </div>
         {qrCodeDataUrl && action && (
-          <div data-el="qr"><QrOutroBadge inline codeSize={Math.round(Math.min(width, height) * 0.18)} qrCodeDataUrl={qrCodeDataUrl} caption={qrCaption ?? "Scan to book"} primaryColor={primaryColor} accentColor={accentColor} /></div>
+          <div data-el="qr" style={{ flexShrink: 0 }}><QrOutroBadge inline codeSize={Math.round(Math.min(width, height) * 0.18)} qrCodeDataUrl={qrCodeDataUrl} caption={qrCaption ?? "Scan to book"} primaryColor={primaryColor} accentColor={accentColor} /></div>
         )}
       </div>
     </AbsoluteFill>
