@@ -5,6 +5,7 @@ import { createServiceClient } from '@/lib/supabase/service'
 import { notFound } from 'next/navigation'
 import FormRenderer from './FormRenderer'
 import { siteBrandColor, tenantMarkFrom, tenantPageMetadata } from "@/lib/platform/product-brand"
+import { resolveBrandLogo } from "@/lib/branding/resolve-brand-context"
 import { BrokerageBrand, EqualHousingFooter } from "@/app/components/portal/HomeCover"
 import { tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 
@@ -61,7 +62,8 @@ export default async function FormPage({ params }: PageProps) {
   // website when it serves one — and the button is painted in that color.
   const branded = consentBrandName !== 'our brokerage'
   const brand = siteBrandColor(officeRow?.primary_color)
-  const mark = tenantMarkFrom(branded ? { displayName: consentBrandName, visual: { logoUrl: officeRow?.logo_url ?? null, primaryColor: officeRow?.primary_color ?? null } } : null)
+  const brandLogo = branded ? await resolveBrandLogo({ brokerageId: form.brokerage_id }) : null
+  const mark = tenantMarkFrom(branded ? { displayName: consentBrandName, visual: { logoUrl: brandLogo ?? officeRow?.logo_url ?? null, primaryColor: officeRow?.primary_color ?? null } } : null)
   const siteHref = officeRow?.slug && !officeRow.deleted_at && officeRow.status !== 'archived' ? tenantWebsitePath(officeRow.slug) : null
 
   return (

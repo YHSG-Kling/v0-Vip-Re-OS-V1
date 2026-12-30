@@ -148,6 +148,11 @@ export async function orchestrateRenderAndSend(
     return { success: false, rendered: false, fellBackReason: null, variantPick, complianceEventId, error: `Not mailed — sender address refused (${senderGate.code}): ${senderGate.reason}${senderRead.refusal ? ` — ${senderRead.refusal}` : ""}` }
   }
   const senderAddress = senderRead.address
+  // OI-W160-13: a mailer is never sent bare.
+  const { resolveBrandLogo } = await import("@/lib/branding/resolve-brand-context")
+  if (!(await resolveBrandLogo({ brokerageId: args.brokerageId, teamId: args.copyCtx.teamId ?? null, agentUserId: args.copyCtx.agentUserId ?? args.userId ?? null }))) {
+    return { success: false, rendered: false, fellBackReason: null, variantPick, complianceEventId, error: "Not mailed — add your logo: no brokerage or team logo is on file (Settings, Branding)." }
+  }
   const format: MailFormat = args.format ?? (args.pieceType === "postcard" ? "postcard" : "letter")
 
   // ── WAVE 151 (lane 151H — 151I's plug point): the SENDER'S VOICE conditions the FIRST draft. The brief is read once here
