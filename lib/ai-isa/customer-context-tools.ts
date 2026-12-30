@@ -197,6 +197,10 @@ function buildRequestShowingTool(ctx: CustomerContextToolsContext & { contactId:
       // available — never a promise the calendar did not make.
       let bookingNote: string | null = null
       if (meeting_type === "showing" && listing_id) {
+        // A home under contract: say so, offer no time and log no showing request (owner, 2026-12-29).
+        const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+        const held = await readShowingHold(createServiceClient(), listing_id, ctx.brokerageId)
+        if (held) return { success: false, mode: "not_open" as const, error: held }
         const live = await tryLiveShowingBooking(ctx, listing_id, slot_start ?? null)
         if (live.kind !== "fallback") return live.result
         bookingNote = live.reason
