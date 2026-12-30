@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo is a fetchable image (sandbox host)
 /**
  * WAVE 159 ROUND QZ — LANE UG: the PUBLIC pages a brokerage's website shows (screen pass 7; findings scores-p6/score-S5.md).
  *

@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo is a fetchable image (sandbox host)
 /**
  * scripts/wave159-g-guard.ts — wave 159, lane 159G. LAWFUL COMMUNITY, TREND AND LOCAL-MARKET CREATIVE INTELLIGENCE
  * (the Nextdoor / Facebook-groups replacement). Owner: "if we can't use nextdoor and facebook groups then we need to find the

@@ -1,3 +1,4 @@
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo is a fetchable image (sandbox host)
 /**
  * scripts/wave159-ad-guard.ts — wave 159 round QZ pass 12, lane AD: onboarding, a listing's showings page, and three small
  * public-page items (from scorers' readings of the capture at 8db4dd7a3).
