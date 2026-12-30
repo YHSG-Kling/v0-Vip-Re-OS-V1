@@ -29,13 +29,14 @@ import { SafeImg } from "./components/SafeImg"
 import { QrOutroBadge } from "./components/QrOutroBadge"
 import { CaptionLayer } from "./components/CaptionLayer"
 import { EqualHousingMark } from "./components/EqualHousingMark"
+import { AdPlacementChrome } from "./components/AdPlacementChrome"
 import { computeAssemblyTimeline, slideFadeRange } from "../lib/video/assembly-timeline"
 import { brollMountWindows, fitBodyVisualPlan, photoSpansAround, type BodyVisualPlan } from "../lib/video/body-visual-model"
 import { PlannedBrollLayer, type BrollClip } from "./_BrollLayer"
 import { bodyTailFrames, compositionBookends } from "../lib/video/duration-model"
 import { mlsNeutralTitle } from "../lib/video/render-cut"
 import type { CaptionCue } from "../lib/video/caption-plan"
-import { cinemaDisclosureStyle, slideDisclosureText } from "../lib/video/cinema-finish"
+import { cinemaDisclosureStyle, cinemaFrame, slideDisclosureText } from "../lib/video/cinema-finish"
 
 export interface JustListedReelProps {
   /** Hook label — "Just Listed" / "Just Sold" / "Price Update". */
@@ -62,7 +63,11 @@ export interface JustListedReelProps {
     /** Wave 91: the brokerage attribution printed on the end card (every producer stages it). */
     brokerageName?: string
     licenseLine?:   string
+    /** The agent's headshot on the end card. */
+    agentPhotoUrl?: string
   }
+  /** Where each photo is looked at, 0-1 per axis, keyed by URL. Absent → centre. */
+  photoFocus?: Record<string, { x: number; y: number }> | null
   /** Voiceover MP3 URL (our Supabase storage). Optional — composition
    *  works silent if the TTS step failed. */
   voiceoverUrl?: string
@@ -104,6 +109,12 @@ const COVER = BOOKENDS.introFrames
 // bodyTailFrames — the same number the visual plan carves out, so no planned
 // b-roll beat lands on the fact cards.
 const CTA   = BOOKENDS.outroFrames
+const PHOTO_GRADE = "url(#w160-warm) saturate(1.08)"
+const FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif"
+const focusOf = (focus: JustListedReelProps["photoFocus"], url: string) => {
+  const f = focus?.[url]
+  return f ? `${Math.round(f.x * 100)}% ${Math.round(f.y * 100)}%` : "50% 50%"
+}
 
 export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
   const { durationInFrames } = useVideoConfig()
@@ -118,7 +129,17 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
   const brollWins = footage.length > 0 ? brollMountWindows(fitBodyVisualPlan(props.bodyVisualPlan, "JustListedReel", durationInFrames), { within: { from: COVER, durationInFrames: IMAGES } }) : []
   const spans = photoSpansAround(IMAGES, brollWins.map((w) => ({ from: w.from - COVER, durationInFrames: w.durationInFrames })), images.length)
   return (
-    <AbsoluteFill style={{ backgroundColor: "#111" }}>
+    <AbsoluteFill style={{ backgroundColor: "#111", fontFamily: FONT }}>
+      {/* Warm grade: a gamma lift on red, a small cut on blue. */}
+      <svg width="0" height="0" style={{ position: "absolute" }}>
+        <filter id="w160-warm" colorInterpolationFilters="sRGB">
+          <feComponentTransfer>
+            <feFuncR type="gamma" exponent="0.94" />
+            <feFuncG type="gamma" exponent="0.98" />
+            <feFuncB type="gamma" exponent="1.05" />
+          </feComponentTransfer>
+        </filter>
+      </svg>
       {props.voiceoverUrl && <Audio src={props.voiceoverUrl} />}
 
       <Sequence from={0} durationInFrames={COVER}>
@@ -126,7 +147,7 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
       </Sequence>
 
       <Sequence from={COVER} durationInFrames={IMAGES}>
-        <PropertyImages images={images} spans={spans} />
+        <PropertyImages images={images} spans={spans} focus={props.photoFocus} />
         <PlannedBrollLayer clips={footage} windows={brollWins} offset={COVER}
           overlayColor={`${props.brand.primaryColor}59`} clipCaptions={false} filmGrain />
       </Sequence>
@@ -137,23 +158,28 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
 
       <Sequence from={COVER + BODY} durationInFrames={CTA}>
         <CTAFrame {...props} />
-        <QrOutroBadge
-          qrCodeDataUrl={props.qrCodeDataUrl}
-          caption={props.qrCaption ?? "Scan to tour"}
-          primaryColor={props.brand.primaryColor}
-          accentColor={props.brand.accentColor}
-          mlsClean={props.mlsClean}
-        />
       </Sequence>
 
-      {props.brand.showEhoMark && <EqualHousingMark variant="badge" />}
+      <AdPlacementChrome
+        instant
+        placement={(props as { placement?: string }).placement}
+        brokerageName={props.mlsClean ? "" : (props.brand.brokerageName ?? "")}
+        showEhoMark={props.brand.showEhoMark}
+        accentColor={props.brand.accentColor}
+        hiddenFromFrame={props.mlsClean ? 0 : COVER + BODY}
+      />
+      {/* A placed (ad-framed) cut carries the line in the chrome and on the end card instead of the corner badge. */}
+      {props.brand.showEhoMark && !(props as { placement?: string }).placement && <EqualHousingMark variant="badge" />}
 
-      {/* NO CAPTION OVER BRANDING (wave 57) — clip before the CTA/QR tile. */}
+      {/* NO CAPTION OVER BRANDING (wave 57) — clip before the CTA/QR tile; spoken lines only over the photo tour. */}
       <CaptionLayer
         cues={props.captionsCues}
         script={props.captionScript}
         accentColor={props.brand.accentColor}
-        hiddenFromFrame={COVER + BODY}
+        visibleFromFrame={COVER}
+        hiddenFromFrame={COVER + IMAGES}
+        cut
+        scale={0.72}
       />
     </AbsoluteFill>
   )
@@ -161,26 +187,30 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
 
 // ─── Frames ─────────────────────────────────────────────────────────────────
 
-const CoverFrame: React.FC<JustListedReelProps> = ({ hook, address, cityState, brand, mlsClean }) => {
+const CoverFrame: React.FC<JustListedReelProps> = ({ hook, address, cityState, price, brand, imageUrls, photoFocus, mlsClean }) => {
   const frame = useCurrentFrame()
-  const opacity = interpolate(frame, [0, 15, 45, 60], [0, 1, 1, 0.85], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+  const { width, height } = useVideoConfig()
+  const { safe, type } = cinemaFrame(width, height)
+  const cover = imageUrls[0]
+  // The first frame is complete (it is the poster): only the photo moves.
+  const scale = interpolate(frame, [0, COVER], [1.0, 1.05], { extrapolateRight: "clamp" })
   return (
-    <AbsoluteFill style={{ backgroundColor: brand.primaryColor, opacity, padding: 80 }}>
-      <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", height: "100%" }}>
-        {!mlsClean && brand.logoUrl && (
-          <SafeImg src={brand.logoUrl} style={{ width: 200, height: "auto", marginBottom: 40 }} />
-        )}
-        <h1 style={{ color: "white", fontSize: 96, margin: 0, fontWeight: 800, letterSpacing: -1 }}>
-          {mlsClean ? mlsNeutralTitle(address) : hook}
+    <AbsoluteFill style={{ backgroundColor: brand.primaryColor }}>
+      {cover && <SafeImg src={cover} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: focusOf(photoFocus, cover), scale, filter: PHOTO_GRADE }} />}
+      <AbsoluteFill style={{ background: "linear-gradient(to top, rgba(8,12,20,0.88) 8%, rgba(8,12,20,0.55) 34%, transparent 60%)" }} />
+      <div style={{ position: "absolute", left: safe.left + 16, right: safe.right + 16, bottom: safe.bottom, color: "#fff" }}>
+        <div style={{ width: type.display * 1.2, height: 8, backgroundColor: brand.accentColor, marginBottom: 24 }} />
+        {!mlsClean && <div style={{ fontSize: type.body, fontWeight: 700, letterSpacing: 6, textTransform: "uppercase" }}>{hook}</div>}
+        <h1 style={{ fontSize: type.display, margin: "8px 0 0", fontWeight: 800, lineHeight: 1.04, textWrap: "balance" }}>
+          {mlsClean ? mlsNeutralTitle(address) : address}
         </h1>
-        <p style={{ color: "white", fontSize: 56, marginTop: 24, opacity: 0.9 }}>{address}</p>
-        <p style={{ color: brand.accentColor, fontSize: 36, marginTop: 8 }}>{cityState}</p>
+        <p style={{ fontSize: type.body, margin: "14px 0 0" }}>{[cityState, price].filter(Boolean).join("  ·  ")}</p>
       </div>
     </AbsoluteFill>
   )
 }
 
-const PropertyImages: React.FC<{ images: string[]; spans: Array<{ from: number; durationInFrames: number; photoIndex: number }> }> = ({ images, spans }) => {
+const PropertyImages: React.FC<{ images: string[]; spans: Array<{ from: number; durationInFrames: number; photoIndex: number }>; focus?: JustListedReelProps["photoFocus"] }> = ({ images, spans, focus }) => {
   const frame = useCurrentFrame()
   // The window is divided across however many images actually arrived — the
   // same idiom as JustListedReelSquare/Horizontal's `perPhoto`, now the ONE
@@ -201,14 +231,10 @@ const PropertyImages: React.FC<{ images: string[]; spans: Array<{ from: number; 
   const localFrame = frame - activeSlot.from
   // Ken-burns: subtle scale + drift over each slide
   const scale = interpolate(localFrame, [0, slideFrames], [1.0, 1.08], { extrapolateLeft: "clamp", extrapolateRight: "clamp", output: "perceptual-scale" })
-  // A slot shorter than two 8-frame fades gets proportionally shorter ones
-  // (slideFadeRange) — the literal [0, 8, slideFrames − 8, slideFrames] threw
-  // inside interpolate for any slot under 17 frames and failed the whole
-  // render (lane 85E, found by a real render of a 6 s measured voiceover).
+  // The next photo wipes in over the one before it, so no frame is dim or empty.
   const fade = slideFadeRange(slideFrames, 8)
-  const opacity = fade
-    ? interpolate(localFrame, fade, [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
-    : 1
+  const wipe = fade && idx > 0 ? interpolate(localFrame, [0, fade[1] - fade[0]], [100, 0], { extrapolateRight: "clamp" }) : 0
+  const before = idx > 0 ? images[spans[idx - 1].photoIndex] : undefined
   const url = spans.length > 0 ? images[activeSlot.photoIndex] : undefined
   // HONEST EMPTY (found in the wave-48 assembly audit). Zero images used to
   // fall through this `!url` guard into a bare-null render — no message, no
@@ -230,64 +256,67 @@ const PropertyImages: React.FC<{ images: string[]; spans: Array<{ from: number; 
   }
   return (
     <AbsoluteFill>
+      {before && wipe > 0 && <SafeImg src={before} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: focusOf(focus, before), scale: 1.08, filter: PHOTO_GRADE, position: "absolute" }} />}
       <SafeImg
         src={url}
         style={{
           width: "100%",
           height: "100%",
           objectFit: "cover",
+          objectPosition: focusOf(focus, url),
           scale,
-          opacity,
+          filter: PHOTO_GRADE,
+          clipPath: `inset(0 0 0 ${wipe}%)`,
         }}
       />
-      <AbsoluteFill style={{ background: "linear-gradient(to top, rgba(0,0,0,0.6), transparent 40%)" }} />
+      <AbsoluteFill style={{ background: "linear-gradient(to top, rgba(0,0,0,0.45), transparent 32%)" }} />
     </AbsoluteFill>
   )
 }
 
-const FactCards: React.FC<JustListedReelProps> = ({ price, bedrooms, bathrooms, sqft, brand }) => {
+const FactCards: React.FC<JustListedReelProps> = ({ price, bedrooms, bathrooms, sqft, brand, imageUrls, photoFocus }) => {
   const frame = useCurrentFrame()
-  const enter = interpolate(frame, [0, 20], [60, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
-  const opacity = interpolate(frame, [0, 20], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
-  const cards = [
-    { label: "Price",    value: price    || "—" },
-    { label: "Beds",     value: bedrooms || "—" },
-    { label: "Baths",    value: bathrooms|| "—" },
-    { label: "Sq Ft",    value: sqft     || "—" },
-  ].filter((c) => c.value !== "—")
+  const { width, height } = useVideoConfig()
+  const { type } = cinemaFrame(width, height)
+  const rise = (at: number) => interpolate(frame, [at, at + 12], [28, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+  const show = (at: number) => interpolate(frame, [at, at + 12], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+  const facts = [
+    { label: "Beds",  value: bedrooms },
+    { label: "Baths", value: bathrooms },
+    { label: "Sq ft", value: sqft },
+  ].filter((c) => c.value)
+  const back = imageUrls[1] ?? imageUrls[0]
   return (
-    <AbsoluteFill style={{ backgroundColor: "#fff", padding: 80, justifyContent: "center" }}>
-      <div style={{
-        display: "grid",
-        gridTemplateColumns: `repeat(${Math.min(cards.length, 4)}, 1fr)`,
-        gap: 32,
-        translate: `0 ${enter}px`,
-        opacity,
-      }}>
-        {cards.map((c) => (
-          <div key={c.label}
-            style={{
-              padding: 32,
-              backgroundColor: brand.primaryColor,
-              borderRadius: 16,
-              color: "white",
-              textAlign: "center",
-            }}>
-            <div style={{ fontSize: 28, opacity: 0.75, fontWeight: 500 }}>{c.label}</div>
-            <div style={{ fontSize: 64, fontWeight: 800, marginTop: 12 }}>{c.value}</div>
-          </div>
-        ))}
+    <AbsoluteFill style={{ backgroundColor: brand.primaryColor, color: "#fff", justifyContent: "center", alignItems: "center" }}>
+      {back && <SafeImg src={back} style={{ position: "absolute", width: "100%", height: "100%", objectFit: "cover", objectPosition: focusOf(photoFocus, back), filter: PHOTO_GRADE }} />}
+      <AbsoluteFill style={{ backgroundColor: brand.primaryColor, opacity: 0.84 }} />
+      <div style={{ position: "relative", textAlign: "center" }}>
+        {price && <div style={{ fontSize: type.display * 1.5, fontWeight: 800, opacity: show(0), translate: `0 ${rise(0)}px` }}>{price}</div>}
+        <div style={{ width: type.display * 1.2, height: 8, backgroundColor: brand.accentColor, margin: `${type.body}px auto` }} />
+        <div style={{ display: "flex", justifyContent: "center", gap: type.body * 1.8 }}>
+          {facts.map((c, i) => (
+            <div key={c.label} style={{ opacity: show(6 + i * 4), translate: `0 ${rise(6 + i * 4)}px` }}>
+              <div style={{ fontSize: type.display, fontWeight: 800 }}>{c.value}</div>
+              <div style={{ fontSize: type.caption, letterSpacing: 4, textTransform: "uppercase", opacity: 0.8 }}>{c.label}</div>
+            </div>
+          ))}
+        </div>
+        {brand.brokerageName && <div style={{ fontSize: type.caption, marginTop: type.body * 1.2, opacity: 0.75 }}>Listing details: {brand.brokerageName}</div>}
       </div>
     </AbsoluteFill>
   )
 }
 
-const CTAFrame: React.FC<JustListedReelProps> = ({ brand, address, cityState, mlsClean }) => {
+const CTAFrame: React.FC<JustListedReelProps> = (props) => {
+  const { brand, address, cityState, mlsClean, qrCodeDataUrl, qrCaption } = props
+  const framed = !!(props as { placement?: string }).placement && !!brand.showEhoMark
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
+  const { type } = cinemaFrame(width, height)
+  const wide = width > height
   // The persistent EqualHousingMark badge already carries the mark — the line adds the attribution.
-  const attribution = slideDisclosureText({ brokerageName: brand.brokerageName, showEhoMark: false, licenseLine: brand.licenseLine })
-  const opacity = interpolate(frame, [0, 15, 75, 90], [0, 1, 1, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+  const attribution = slideDisclosureText({ brokerageName: brand.brokerageName, showEhoMark: framed, licenseLine: brand.licenseLine })
+  const opacity = interpolate(frame, [0, 10], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   // THE MLS CUT'S END CARD is neutral: the address (descriptive of the
   // property — IRMLS §1.19 f) and the fair-housing mark. No CTA, no name, no
   // phone, no logo — the unbranded end card the MLS field allows.
@@ -301,20 +330,29 @@ const CTAFrame: React.FC<JustListedReelProps> = ({ brand, address, cityState, ml
       </AbsoluteFill>
     )
   }
+  const face = Math.round(Math.min(width, height) * (wide ? 0.22 : 0.26))
   return (
-    <AbsoluteFill style={{ backgroundColor: brand.primaryColor, padding: 80, justifyContent: "center", opacity }}>
-      {brand.logoUrl && (
-        <SafeImg src={brand.logoUrl} style={{ width: 160, height: "auto", marginBottom: 32 }} />
-      )}
-      <h1 style={{ color: "white", fontSize: 80, margin: 0, fontWeight: 800 }}>DM me to tour.</h1>
-      {brand.agentName && (
-        <p style={{ color: brand.accentColor, fontSize: 48, marginTop: 32, fontWeight: 600 }}>
-          {brand.agentName}
-        </p>
-      )}
-      {brand.agentPhone && (
-        <p style={{ color: "white", fontSize: 40, opacity: 0.9, marginTop: 8 }}>{brand.agentPhone}</p>
-      )}
+    <AbsoluteFill style={{ backgroundColor: "#0B101C", color: "#fff", justifyContent: "center", alignItems: "center", opacity }}>
+      <div style={{ display: "flex", flexDirection: wide ? "row" : "column", alignItems: "center", gap: type.body, textAlign: wide ? "left" : "center", marginBottom: Math.round(height * 0.04) }}>
+        {brand.agentPhotoUrl && (
+          <SafeImg src={brand.agentPhotoUrl} style={{ width: face, height: face, borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%", border: `6px solid ${brand.accentColor}` }} />
+        )}
+        <div>
+          {brand.logoUrl && <SafeImg src={brand.logoUrl} style={{ width: 140, height: "auto", marginBottom: 16 }} />}
+          <h1 style={{ fontSize: type.title, margin: 0, fontWeight: 800 }}>DM me to tour.</h1>
+          {brand.agentName && <p style={{ color: brand.accentColor, fontSize: type.body * 1.2, margin: "16px 0 0", fontWeight: 700 }}>{brand.agentName}</p>}
+          {brand.agentPhone && brand.brokerageName && <p style={{ fontSize: type.caption, margin: "6px 0 0" }}>{brand.brokerageName}</p>}
+          {brand.agentPhone && <p style={{ fontSize: type.body, margin: "6px 0 0" }}>{brand.agentPhone}</p>}
+        </div>
+        <QrOutroBadge
+          qrCodeDataUrl={qrCodeDataUrl}
+          caption={qrCaption ?? "Scan to tour"}
+          primaryColor={brand.primaryColor}
+          accentColor={brand.accentColor}
+          mlsClean={mlsClean}
+          inline
+        />
+      </div>
       {/* Wave 91 — the brokerage's name on the listing ad's end card (lane 91E — the producers staged brand.brokerageName and nothing read it; lib/video/cinema-finish.ts slideDisclosureText), on the safe bottom inset at the caption step. */}
       {attribution && (
         <div style={{ position: "absolute", ...cinemaDisclosureStyle(width, height), color: "#fff" }}>{attribution}</div>
