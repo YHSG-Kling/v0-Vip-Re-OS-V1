@@ -1,0 +1,97 @@
+
+> vip-smart-real-estate-os@0.0.0 test:narration-word-budget
+> tsx scripts/narration-word-budget-guard.ts
+
+══════════════════════════════════════════════════
+ Narration word budgets — derived from the video, everywhere
+══════════════════════════════════════════════════
+ pace 150 wpm · headroom 0.2 · 35 registered compositions
+
+[0 — positive controls: the finders recognise the defects]
+  ✓ control · the range finder GOES RED on the retired welcome ask
+  ✓ control · …and on the retired long-tier ask
+  ✓ control · a TOMBSTONE quoting the literal does NOT satisfy it (comments stripped)
+  ✓ control · the blankStrings HAZARD is real: blanking strings would hide the
+    defect inside a prompt template, which is why these finders never use it
+  ✓ control · the derived-directive finder GOES RED when the directive is removed
+
+[1 — lib/video/intro-video-reactor.ts (welcome + anniversary)]
+   AgentTalkingHeadReel: cap 2820f @ 30fps · purpose welcome → 60s max body → 48s claimable → 36-108 words
+  ✓ no hand-typed word range survives in live code
+  ✓ …while the RAW source keeps the retired '90-130 words' legible as the record
+  ✓ the ASSIGNMENT prompt itself asks the ONE directive (anchored inside its
+    own template literal, not anywhere in the file)
+  ✓ the anniversary prompt still asks it too (no regression)
+  ✓ the model's token ceiling is derived for BOTH lanes — the flat 300 is gone
+  ✓ the returned script is FITTED for both triggers — the trim sits outside the
+    anniversary conditional and before the equity verification
+  ✓ the budget the reactor derives is the purpose's, derived here too:
+    108 words from 60s of body at the avatar pace (nothing pinned)
+  ✓ the directive the model reads quotes exactly that derived ceiling
+  ✓ an over-long welcome draft is trimmed under budget and SAYS SO
+
+[2 — app/actions/listing-video.ts (merged onto the Director rail)]
+  ✓ no hand-typed word range survives in live code
+  ✓ …while the RAW source keeps the retired map legible as the record
+  ✓ the file stages through the Director's commissionVideo (photo_walkthrough)
+  ✓ no narration is authored here any more — no model call remains
+  ✓ …and no private duration table came back (the geometry lives in
+    lib/remotion/composition-geometry.ts, §6)
+
+[3 — app/actions/video-generation.ts (1:1 contact messages, pure D-ID)]
+  ✓ no hand-typed word range survives in live code
+  ✓ …while the RAW source keeps the retired tiers legible as the record
+  ✓ the tiers declare SECONDS and derive words through targetWordCount
+  ✓ all three tiers parse from the file's own table
+   short    30-45s declared → 75-113 words at 150 wpm
+  ✓   short — the derived words are the one pace over the declared seconds
+   medium   60-90s declared → 150-225 words at 150 wpm
+  ✓   medium — the derived words are the one pace over the declared seconds
+   long     120-180s declared → 300-450 words at 150 wpm
+  ✓   long — the derived words are the one pace over the declared seconds
+
+[4 — lib/video/avatar-explainer.ts (teammate/agent explainer)]
+   TeammateExplainerReel 90s body → 162 words · AgentExplainerReel 90s body → 162 words (purpose explainer)
+  ✓ the retired '55-75 words' ask is gone from live code
+  ✓ …while the RAW source keeps it legible as the record
+  ✓ the author derives its budget from the composition it is told about
+  ✓ a composition with no runtime is a REFUSAL, not 'no limit'
+  ✓ the prompt asks the ONE directive
+  ✓ the compliance gate treats an overrun as a VIOLATION the redraft must fix
+  ✓ …and the fit backstop still runs on what parses, reported never silent
+  ✓ the commission picks the composition BEFORE authoring, so the budget the
+    writer used and the frames the render uses are the same fact
+  ✓ both live compositions carry a real budget, and it is the SAME explainer
+    window (one purpose, one word window — the composition is the cap, not the length)
+  ✓ the Director rail's call names its composition too
+
+[5 — lib/video/chapter-video-generator.ts (presentation chapters, pure D-ID)]
+  ✓ no hand-typed word range survives in live code
+  ✓ …while the RAW source keeps the retired '100-150 words' legible
+  ✓ the seconds are the ONLY length decision, and the words derive from them
+  ✓ the token ceiling is derived — the flat 400 is gone
+  ✓ the private words/2.5 pace is gone — duration estimates go through the ONE
+    estimateDurationSeconds (§6)
+   chapter target 45-60s declared → 113-150 words at 150 wpm
+  ✓ the declared chapter seconds parse and derive a real ask
+
+[6 — non-regression: the derived routes stay derived]
+  ✓ render-newsletter-video: budget derived + directive + derived tokens + fit
+  ✓ render-just-listed: promoNarrationBudget + directive + derived tokens + fit
+  ✓ neither route re-declares a words-per-minute pace of its own
+
+──────────────────────────────────────────────────
+ RESULT: 45 passed, 0 failed
+ BLIND SPOTS, published beside the number (§2):
+   · Denominator: the five census files + the two render routes named above —
+     a NEW producer that types a raw range is caught only if added here.
+   · Single-digit on-screen copy rules (explainer eyebrow/title/bullets/cta,
+     newsletter's editorial '25-35 word' target under its enforced cap) are
+     layout/editorial constraints, deliberately outside RAW_RANGE's reach.
+   · video-generation.ts asks are derived from DECLARED durations, not
+     Remotion frame caps — that lane is pure D-ID with no composition to
+     derive from. listing-video.ts's queue reachability question is RESOLVED
+     (2026-08-27): its narration lane never reached a renderer and was merged
+     onto commissionVideo — section 2 now asserts the merged state.
+ ✅ Every video producer's word ask derives from the video it rides.
+ NARRATION_WORD_BUDGET_PASS
