@@ -163,21 +163,20 @@ export default async function OfferDetailPage({ params }: PageProps) {
         </div>
       </div>
 
-      {(next || history.length > 1 || backups) && (
-        <div className="px-4 py-4 sm:px-6 w-full shrink-0 grid gap-4 items-start max-w-3xl lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
-          {(next || backups) && (
-            <div className="space-y-4 lg:order-2">
-              {next && <DealNextStep {...next} />}
-              {backups && <BackupOffersPanel {...backups} />}
-            </div>
-          )}
-          {history.length > 1 && <div className="lg:order-1 min-w-0"><CounterOfferHistory history={history} currentOfferId={offer.id} /></div>}
-        </div>
-      )}
-
       {/* Workspace */}
       <div className="flex-1 overflow-auto">
         <OfferWorkspace
+          aboveTabs={(next || history.length > 1 || backups) && (
+            <div className="px-4 py-4 sm:px-6 w-full shrink-0 grid gap-4 items-start max-w-3xl lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]">
+              {(next || backups) && (
+                <div className="space-y-4 lg:order-2">
+                  {next && <DealNextStep {...next} />}
+                  {backups && <BackupOffersPanel {...backups} />}
+                </div>
+              )}
+              {history.length > 1 && <div className="lg:order-1 min-w-0"><CounterOfferHistory history={history} currentOfferId={offer.id} /></div>}
+            </div>
+          )}
           offer={offer}
           listing={listing}
           contact={contact}
