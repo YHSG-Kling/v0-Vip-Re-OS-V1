@@ -346,10 +346,19 @@ async function registrationOf(svc: any, brokerageId: string, d: Extract<Telephon
   try {
     const { loadA2pState, registrationOfNumber } = await import("@/lib/voice/a2p-registration")
     const { state } = await loadA2pState(svc, brokerageId)
-    return registrationOfNumber(state, d.fromNumber)
+    const { data: line, error: lineError } = await svc.from("tenant_phone_numbers").select("twilio_number_sid").eq("brokerage_id", brokerageId).eq("phone_number", d.fromNumber).limit(1)
+    if (lineError) return "pending"
+    return registrationOfNumber(state, d.fromNumber, (line ?? [])[0]?.twilio_number_sid ?? null)
   } catch {
     return "pending"
   }
+}
+
+/** Why a line cannot text yet, in words (the status key alone read "registration is registered"). */
+const HELD_BECAUSE: Record<Exclude<TelephoneRegistrationStatus, "approved">, string> = {
+  registered: "its business texting registration has been filed, but the carriers have not cleared this line yet",
+  pending: "its business texting registration is still pending — not filed, or not confirmed yet",
+  rejected: "the carriers rejected its business texting registration",
 }
 
 export type TelephoneSenderResult =
@@ -427,7 +436,7 @@ export async function resolveTelephoneSender(svc: any, input: { brokerageId: str
   const registration = purpose === "sms" ? await registrationOf(svc, brokerageId, decision, connections) : "approved"
   if (purpose === "sms" && registration !== "approved") {
     return { ok: false, reason: "not_registered", registration,
-      message: `Texting from this line is held: its business texting registration is ${registration}. No text was sent — calls are not affected.` }
+      message: `Texting from this line is held: ${HELD_BECAUSE[registration]}. No text was sent — calls are not affected.` }
   }
   return { ...decision, registration }
 }

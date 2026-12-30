@@ -51,6 +51,9 @@ function methodLabel(methodology: string | null): string {
       // The honest state: no comparable sale could be sourced. Say so.
       // Wave 160 (Batch 0): the rate is ONE flat $200/sqft that no local sale produced — it was called a "regional average".
       return "We couldn't find enough recent sales of homes like yours nearby for a full market analysis, so this range is only a starting point: your square footage times a flat $200 per square foot, not a rate from sales in your area. It doesn't account for your home's condition, upgrades, or lot."
+    case "rentcast":
+    case "batchdata":
+      return "An automated valuation model's estimate. It is not an appraisal, and no one has walked the property."
     case "attom":
     case "housecanary":
     case "manual":
@@ -70,6 +73,8 @@ export async function HomeValueReportCard({ contactId }: Props) {
     .select(
       "id, valuation_request_id, brokerage_id, property_address, estimated_value_low, estimated_value_mid, estimated_value_high, confidence_score, methodology, market_trend, generated_at",
     )
+    // A legacy flat-rate row is never shown to a homeowner (wave 160 F6).
+    .neq("methodology", "sqft_regional_average")
     .eq("contact_id", contactId)
     .order("generated_at", { ascending: false })
     .limit(1)
@@ -193,6 +198,7 @@ export async function HomeValueReportCard({ contactId }: Props) {
       {estimate.brokerage_id && (
         <ListingAppointmentCard
           brokerageId={estimate.brokerage_id}
+          requestId={estimate.valuation_request_id}
           contactId={contactId}
           propertyAddress={address}
           contactName={contactName}

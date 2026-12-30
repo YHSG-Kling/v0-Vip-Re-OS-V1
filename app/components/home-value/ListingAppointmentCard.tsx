@@ -42,17 +42,16 @@ interface Slot {
 
 interface AgentOption {
   id: string
-  userId: string
   firstName: string
   lastName: string
-  phone: string | null
-  email: string | null
   profileImageUrl: string | null
   slots: Slot[]
 }
 
 interface Props {
   brokerageId: string
+  /** The valuation request this card is for: the times offered are its agent's, and no one else's. */
+  requestId: string
   contactId: string
   propertyAddress: string
   /** The HOMEOWNER's name — it is stamped on the appointment and told to the agent. */
@@ -64,6 +63,7 @@ interface Props {
 
 export function ListingAppointmentCard({
   brokerageId,
+  requestId,
   contactId,
   propertyAddress,
   contactName,
@@ -81,7 +81,7 @@ export function ListingAppointmentCard({
 
   useEffect(() => {
     let live = true
-    getListingAppointmentSlots(brokerageId).then((res) => {
+    getListingAppointmentSlots(brokerageId, requestId).then((res) => {
       if (!live) return
       if (res.success && res.agents?.length) {
         setAgents(res.agents)
@@ -97,7 +97,7 @@ export function ListingAppointmentCard({
     return () => {
       live = false
     }
-  }, [brokerageId])
+  }, [brokerageId, requestId])
 
   async function handleBook() {
     if (!selectedAgent || !selectedSlot) return
@@ -111,6 +111,7 @@ export function ListingAppointmentCard({
       endAt: selectedSlot.endAt,
       propertyAddress,
       contactName,
+      requestId,
     })
     setSubmitting(false)
     if (res.success) {

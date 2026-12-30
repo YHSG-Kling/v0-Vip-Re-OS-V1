@@ -100,6 +100,9 @@ function methodSentence(methodology: string | null, compsCount: number): string 
       "upgrades, lot, or where it sits in the neighborhood — an in-person visit is what closes that gap."
     )
   }
+  if (methodology === "rentcast" || methodology === "batchdata") {
+    return "This range is an automated valuation model's estimate. It is not an appraisal, and no one has walked the property."
+  }
   // Any other admitted methodology (attom / housecanary / manual): name it rather
   // than claim a CMA that was not run.
   return methodology

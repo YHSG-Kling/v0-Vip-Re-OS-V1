@@ -213,7 +213,7 @@ function seed(over: { plan?: string; a2p?: Row | null; subaccount?: boolean } = 
   const creds: Row[] = []
   if (over.subaccount !== false) creds.push({ id: "pc-sub-b1", brokerage_id: B1, platform: "twilio_subaccount", account_id: AC_SUB1, access_token: SUB_TOKEN, owner_type: "brokerage", owner_id: B1, is_active: true, config: {} })
   creds.push({ id: "pc-sub-b2", brokerage_id: B2, platform: "twilio_subaccount", account_id: AC_SUB2, access_token: "sub-token-FIXTURE-b2", owner_type: "brokerage", owner_id: B2, is_active: true, config: {} })
-  if (over.a2p !== null) creds.push({ id: "pc-a2p-b1", brokerage_id: B1, platform: "twilio_a2p", is_active: true, config: over.a2p ?? { campaign_sid: "QE" + "0".repeat(32), campaign_status: "VERIFIED" } })
+  if (over.a2p !== null) creds.push({ id: "pc-a2p-b1", brokerage_id: B1, platform: "twilio_a2p", is_active: true, config: over.a2p ?? { campaign_sid: "QE" + "0".repeat(32), campaign_status: "VERIFIED", attached_number_sids: ["PN-n-a", "PN-n-t2", "PN-n-t1", "PN-n-main"] } })
   return memSupabase({
     brokerages: [{ id: B1, name: "Alpha Realty", plan_tier: over.plan ?? "multi_location", state: "FL" }, { id: B2, name: "Other Realty", plan_tier: "multi_location", state: "CA" }],
     users,
@@ -224,12 +224,13 @@ function seed(over: { plan?: string; a2p?: Row | null; subaccount?: boolean } = 
     team_members: [{ id: "tm-b", agent_id: AGENT.B, team_id: TEAM1, brokerage_id: B1, is_active: true }],
     platform_credentials: creds,
     // ORDER MATTERS for the TR-S1 control: A's own line first, then another team's line, then the main line.
+    // FIXTURE MOVED (wave 160 F6): a local line is "approved" only once its Twilio record is in the campaign's sender pool.
     tenant_phone_numbers: [
-      { id: "n-a", brokerage_id: B1, phone_number: NUM.A_LINE, phone_digits: NUM.A_LINE.slice(1), agent_user_id: U.A, scope_type: "agent", team_id: null, location_id: null, is_active: true },
-      { id: "n-t2", brokerage_id: B1, phone_number: NUM.T2, phone_digits: NUM.T2.slice(1), agent_user_id: null, scope_type: "team", team_id: TEAM2, location_id: null, is_active: true },
-      { id: "n-t1", brokerage_id: B1, phone_number: NUM.T1, phone_digits: NUM.T1.slice(1), agent_user_id: null, scope_type: "team", team_id: TEAM1, location_id: null, is_active: true },
-      { id: "n-main", brokerage_id: B1, phone_number: NUM.MAIN, phone_digits: NUM.MAIN.slice(1), agent_user_id: null, scope_type: "brokerage", team_id: null, location_id: null, is_active: true },
-      { id: "n-b2", brokerage_id: B2, phone_number: NUM.B2_MAIN, phone_digits: NUM.B2_MAIN.slice(1), agent_user_id: null, scope_type: "brokerage", team_id: null, location_id: null, is_active: true },
+      { id: "n-a", twilio_number_sid: "PN-n-a", brokerage_id: B1, phone_number: NUM.A_LINE, phone_digits: NUM.A_LINE.slice(1), agent_user_id: U.A, scope_type: "agent", team_id: null, location_id: null, is_active: true },
+      { id: "n-t2", twilio_number_sid: "PN-n-t2", brokerage_id: B1, phone_number: NUM.T2, phone_digits: NUM.T2.slice(1), agent_user_id: null, scope_type: "team", team_id: TEAM2, location_id: null, is_active: true },
+      { id: "n-t1", twilio_number_sid: "PN-n-t1", brokerage_id: B1, phone_number: NUM.T1, phone_digits: NUM.T1.slice(1), agent_user_id: null, scope_type: "team", team_id: TEAM1, location_id: null, is_active: true },
+      { id: "n-main", twilio_number_sid: "PN-n-main", brokerage_id: B1, phone_number: NUM.MAIN, phone_digits: NUM.MAIN.slice(1), agent_user_id: null, scope_type: "brokerage", team_id: null, location_id: null, is_active: true },
+      { id: "n-b2", twilio_number_sid: "PN-n-b2", brokerage_id: B2, phone_number: NUM.B2_MAIN, phone_digits: NUM.B2_MAIN.slice(1), agent_user_id: null, scope_type: "brokerage", team_id: null, location_id: null, is_active: true },
     ],
     phone_number_events: [], agent_action_ledger: [],
   }, { uuidIds: true, stampCreatedAt: true })

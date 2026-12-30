@@ -9,9 +9,11 @@ import {
 import { verifyCronAuth } from "@/lib/cron-auth"
 import {
   runAppointmentNoShowAutopilot,
+  runUnconfirmedBookingLoop,
   APPOINTMENT_EVENT_TYPES,
   DEFAULT_REMINDER_WINDOW_HOURS,
 } from "@/lib/kernel/appointment-noshow-autopilot"
+import { runCalendarBrokenLoop } from "@/lib/home-value/calendar-gate"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 300
@@ -71,11 +73,16 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    // The two booking loops (wave 160 F6): an unconfirmed hold, and a broken calendar behind a live home-value page.
+    const unconfirmed = await runUnconfirmedBookingLoop(supabase)
+    const calendars = await runCalendarBrokenLoop(supabase)
+    errors.push(...unconfirmed.errors, ...calendars.errors)
+
     const processed = remindersProposed + noShowsMarked + rebooksProposed
     await recordCronSuccessAction({
       context_id: contextId,
       records_processed: processed,
-      metadata: { remindersProposed, noShowsMarked, rebooksProposed, reengaged, brokerages: brokerages.length, errors: errors.slice(0, 10) },
+      metadata: { remindersProposed, noShowsMarked, rebooksProposed, reengaged, brokerages: brokerages.length, unconfirmed: { ...unconfirmed, errors: unconfirmed.errors.length }, calendars: { ...calendars, errors: calendars.errors.length }, errors: errors.slice(0, 10) },
     }).catch(() => {})
     return NextResponse.json({ ok: true, remindersProposed, noShowsMarked, rebooksProposed, reengaged, brokerages: brokerages.length })
   } catch (e: any) {

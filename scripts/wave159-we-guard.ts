@@ -409,8 +409,10 @@ async function main() {
   // V6 — the test card lists everything the test waits for: the readiness rule's own list.
   const A2 = await load("lib/voice/a2p-registration.ts")
   const assess = fn(A2, "assessPhoneTestReadiness")
-  const local = [{ phone_number: "+15125550100" }], toll = [{ phone_number: "+18885550100" }]
-  const NONE = {}, LOCAL_OK = { campaign_sid: "CM1", campaign_status: "VERIFIED" }, BOTH_OK = { ...LOCAL_OK, tollfree_status: "TWILIO_APPROVED" }
+  // FIXTURE MOVED (wave 160 F6 review, citing the integrator's ruling that an approved campaign covers a local number only once
+  // that number is in its sender pool): the approved line now carries its Twilio record and the pool that holds it.
+  const local = [{ phone_number: "+15125550100", twilio_number_sid: "PN-we-local" }], toll = [{ phone_number: "+18885550100" }]
+  const NONE = {}, LOCAL_OK = { campaign_sid: "CM1", campaign_status: "VERIFIED", attached_number_sids: ["PN-we-local"] }, BOTH_OK = { ...LOCAL_OK, tollfree_status: "TWILIO_APPROVED" }
   const r0 = assess ? assess(NONE, []) : null, rLocal = assess ? assess(LOCAL_OK, []) : null, rBoth = assess ? assess(BOTH_OK, []) : null
   const PT = await load("app/dashboard/admin/phone-settings/phone-test-card.tsx")
   const Outstanding = PT.PhoneTestOutstanding

@@ -64,7 +64,9 @@ function fakeDb(tables: Record<string, Row[]>) {
     q.select = () => q
     q.order = () => q
     q.limit = (n: number) => { lim = n; return q }
-    q.eq = (k: string, v: any) => { preds.push((r) => r[k] === v); return q }
+    // FIXTURE MOVED (wave 160 F6): the registration save is compare-and-set on config->>updated_at, and numbers are paged.
+    q.range = () => q
+    q.eq = (k: string, v: any) => { preds.push((r) => { const [c, key] = k.split("->>"); return (key ? r[c]?.[key] : r[c]) === v }); return q }
     q.in = (k: string, vs: any[]) => { preds.push((r) => vs.includes(r[k])); return q }
     q.is = (k: string, v: any) => { preds.push((r) => (v === null ? r[k] == null : r[k] === v)); return q }
     q.not = (k: string, _op: string, v: any) => {
@@ -196,7 +198,7 @@ async function main() {
     const base: A2pState = { customer_profile_sid: "BU", trust_product_sid: "BU2", brand_sid: "BN", brand_status: "APPROVED", messaging_service_sid: "MG", number_attached: true, campaign_sid: "QE", campaign_status: "IN_PROGRESS" }
     const local = [{ id: "n1", brokerage_id: "b1", phone_number: "+15125551212", twilio_number_sid: "PN_1", is_active: true }]
     const cases: Array<{ name: string; state: A2pState; numbers: Row[]; typed?: Record<string, string> | null; phase: CarrierPhase; ui: string }> = [
-      { name: "approved → AVAILABLE", state: { ...base, campaign_status: "VERIFIED" }, numbers: local, phase: "approved", ui: "AVAILABLE" },
+      { name: "approved → AVAILABLE", state: { ...base, campaign_status: "VERIFIED", attached_number_sids: ["PN_1"] /* FIXTURE MOVED (wave 160 F6): approved covers a line only once it is in the sender pool */ }, numbers: local, phase: "approved", ui: "AVAILABLE" },
       { name: "carrier_review → PENDING_REGISTRATION", state: base, numbers: local, phase: "carrier_review", ui: "PENDING_REGISTRATION" },
       { name: "filing with the profile already submitted → PENDING_REGISTRATION", state: { customer_profile_sid: "BU", last_error: "Trust product create failed: 503", last_error_class: "transient" }, numbers: local, phase: "filing", ui: "PENDING_REGISTRATION" },
       { name: "filing with NOTHING filed yet (unregistered number) → RESTRICTED", state: {}, numbers: local, phase: "filing", ui: "RESTRICTED" },

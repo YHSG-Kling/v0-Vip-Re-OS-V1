@@ -48,6 +48,19 @@ export interface FlowContract {
  * contract are concrete rows, so a detection is a real break, never noise.
  */
 export const FLOW_CONTRACTS: Record<string, FlowContract> = {
+  unconfirmed_booking_unreached: {
+    tier: "escalate",
+    action: null,
+    reason: "Only a person can reach a homeowner who has no email, or whose notice failed after the bounded tries.",
+    describes: "a released, never-confirmed appointment whose homeowner or staff notice did not go out",
+  },
+  // Wave 160 F6: money is involved, so a person checks the carrier console; nothing re-files by itself.
+  a2p_paid_result_not_saved: {
+    tier: "escalate",
+    action: null,
+    reason: "The carrier accepted a paid filing that could not be saved; filing again could charge twice.",
+    describes: "a texting or calling registration the carrier accepted but the system could not save",
+  },
   // Wave 159 round Z (lane ZB, Z18 / RA13): the two webhook doors whose failed write used to be logged and lost.
   whisper_bridge_status_orphan: {
     tier: "probation",

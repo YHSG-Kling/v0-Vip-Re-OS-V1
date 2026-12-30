@@ -80,8 +80,11 @@ async function main() {
     check(`${f}: readable, and no string a homeowner reads calls the fallback a "regional average"`, src.length > 0 && !saysRegionalAverage(src), src.length ? (src.match(/[^"`]*regional average[^"`]*/i) ?? [""])[0] : "absent")
   }
   const hv = code(HV)
-  check("home-value.ts: the fallback multiplies by the ONE named flat rate (200), not a bare literal", /const FLAT_STARTING_RATE_PER_SQFT = 200\b/.test(hv) && /const pricePerSqft = FLAT_STARTING_RATE_PER_SQFT\b/.test(hv))
-  check("home-value.ts: the stored narrative is the flat-rate sentence, and the record keeps its honest label", /ai_narrative:\s*FLAT_RATE_NARRATIVE/.test(hv) && saysFlatRate((hv.match(/const FLAT_RATE_NARRATIVE =\s*"([^"]+)"/) ?? ["", ""])[1]) && /methodology: "sqft_regional_average"/.test(hv) && /comps: \[\]/.test(hv))
+  // STRICTER ASSERTION (wave 160 F6 review, integrator ruling: never show a flat-rate figure; no provider answer → no number).
+  // These two checks read the flat-rate constants, which are deleted. The control: the finder still sees the old arithmetic.
+  const flatArithmetic = (s: string) => /squareFeet\s*\*\s*(200|pricePerSqft|FLAT_STARTING_RATE_PER_SQFT)/.test(s)
+  check("[control] the finder sees the old flat-rate arithmetic in a specimen", flatArithmetic("const mid = propertyData.squareFeet * pricePerSqft"))
+  check("home-value.ts: no square-feet times a flat rate; the fallback is the valuation chain", !flatArithmetic(hv) && !/FLAT_STARTING_RATE_PER_SQFT|FLAT_RATE_NARRATIVE/.test(hv) && /requestPropertyValuation\(/.test(hv))
   check("HomeValueReportCard: the portal sentence names the flat rate", saysFlatRate(code(CARD)))
   check("ValuationResultCard: the badge reads \"Flat-rate starting point\" (it read \"Regional Average\")", /"Flat-rate starting point"/.test(code(BADGE)) && !/"Regional Average"/.test(code(BADGE)))
   const mail = await load(MAIL)

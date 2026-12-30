@@ -32,6 +32,7 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { dispatchEmail } from "@/lib/providers/dispatch"
 import { buildHomeValueEmailHtml, buildHomeValueEmailSubject } from "@/lib/marketing/home-value-email"
+import { AUTOMATED_ESTIMATE_METHODS } from "@/lib/home-value/estimate-methods"
 
 interface ReportInput {
   contactId: string
@@ -52,14 +53,15 @@ export interface AnnualHomeValueReport {
   comparablesUsed: number
   marketSummary: string
   agentRecommendation: string
+  /** Which model produced the value, and when. The email names both. */
+  estimateSource: string
+  estimateDate: string
 }
 
 /**
- * Builds a single annual home-value report. Pulls a current valuation from
- * the existing valuation infrastructure (cma_reports / property_valuations
- * if available) — if no fresh valuation is on file, falls back to the
- * original purchase price plus a regional appreciation default so the
- * report is never empty.
+ * Builds a single home-value report (anniversary and quarterly ticks share it). The value is a FRESH one from THE ONE
+ * valuation chain (requestPropertyValuation, lib/avm/provider-chain.ts); when no provider answers, a stored automated estimate
+ * counts only if it is at most 30 days old and for this address. Otherwise there is no report: nothing is emailed.
  */
 // Module-private since 2026-09-08 — no importer outside this file (category B tranche).
 async function buildAnnualHomeValueReport(
@@ -91,44 +93,23 @@ async function buildAnnualHomeValueReport(
     Math.floor((now.getTime() - closedDate.getTime()) / (365 * 86_400_000)),
   )
 
-  // Prefer a recent home_value_estimates row (this is the live AVM table —
-  // there is no `property_valuations` table); fall back to a 4%/yr regional
-  // default so the report is never empty.
+  // A CURRENT VALUE OR NO EMAIL (wave 160 F6). The stored row used to be mailed whatever its age, method or address — a
+  // four-year-old flat $200 × sqft figure included.
   const originalPrice = Number(txn.purchase_price ?? 0) || null
-  let currentValue: number | null = null
-  let comparablesUsed = 0
-  let marketSummary = ""
-
-  const { data: latestValuation } = await supabase
-    .from("home_value_estimates")
-    .select("estimated_value_mid, estimated_value_low, estimated_value_high, estimated_equity, comps_json, ai_narrative, generated_at")
-    .eq("contact_id", input.contactId)
-    .order("generated_at", { ascending: false })
-    .limit(1)
-    .maybeSingle()
-  if (latestValuation) {
-    currentValue = Number(latestValuation.estimated_value_mid)
-    comparablesUsed = Array.isArray(latestValuation.comps_json) ? latestValuation.comps_json.length : 0
-    marketSummary = (latestValuation.ai_narrative as string) ?? ""
-  }
-
-  if (!currentValue && originalPrice) {
-    // Default conservative national appreciation: 4% compounded annually.
-    currentValue = Math.round(originalPrice * Math.pow(1.04, Math.max(1, yearsOwned)))
-    marketSummary =
-      "Estimated using a 4% annual appreciation default — request a fresh CMA for a more accurate number."
-  }
+  const address = String(txn.property_address ?? "").trim()
+  if (!address) return null
+  const valuation = await currentValuation(supabase, { brokerageId: txn.brokerage_id as string, contactId: input.contactId, address, now })
+  if (!valuation) return null
+  const currentValue: number | null = valuation.value
+  const comparablesUsed = valuation.comps
+  const marketSummary = valuation.summary
 
   const estimatedAppreciation =
     currentValue != null && originalPrice != null ? currentValue - originalPrice : null
   const estimatedAppreciationPercent =
     estimatedAppreciation != null && originalPrice ? (estimatedAppreciation / originalPrice) * 100 : null
 
-  // home_value_estimates already carries the equity column when available.
-  const estimatedEquity =
-    latestValuation?.estimated_equity != null
-      ? Number(latestValuation.estimated_equity)
-      : null
+  const estimatedEquity = valuation.equity
 
   const agentRecommendation =
     estimatedAppreciationPercent != null && estimatedAppreciationPercent >= 25
@@ -153,6 +134,48 @@ async function buildAnnualHomeValueReport(
     comparablesUsed,
     marketSummary,
     agentRecommendation,
+    estimateSource: valuation.source,
+    estimateDate: valuation.date,
+  }
+}
+
+const REPORT_ESTIMATE_MAX_AGE_DAYS = 30
+
+interface CurrentValuation { value: number; source: string; date: string; comps: number; equity: number | null; summary: string }
+
+async function currentValuation(supabase: ReturnType<typeof createServiceClient>, q: { brokerageId: string; contactId: string; address: string; now: Date }): Promise<CurrentValuation | null> {
+  const cutoff = q.now.getTime() - REPORT_ESTIMATE_MAX_AGE_DAYS * 86_400_000
+  const { requestPropertyValuation } = await import("@/lib/avm/provider-chain")
+  const v = (await requestPropertyValuation({ brokerageId: q.brokerageId, contactId: q.contactId, address: q.address, systemSource: "annual_home_value_report" })).valuation
+  if (v && v.value > 0 && v.rangeLow && v.rangeHigh && Date.parse(v.fetchedAt) >= cutoff) {
+    return { value: Math.round(v.value), source: v.source, date: v.fetchedAt, comps: 0, equity: null, summary: "" }
+  }
+
+  const { data: rows, error } = await supabase
+    .from("home_value_estimates")
+    .select("property_address, methodology, estimated_value_mid, estimated_value_low, estimated_value_high, estimated_equity, comps_json, ai_narrative, generated_at")
+    .eq("contact_id", q.contactId)
+    .eq("brokerage_id", q.brokerageId)
+    .in("methodology", AUTOMATED_ESTIMATE_METHODS)
+    .gte("generated_at", new Date(cutoff).toISOString())
+    .order("generated_at", { ascending: false })
+    .limit(20)
+  if (error) {
+    console.error(`[annual-home-value-report] stored estimate unreadable for contact ${q.contactId}: ${error.message}`)
+    return null
+  }
+  const { normalizeAddress } = await import("@/lib/kernel/compliance/representation-gate")
+  const wanted = normalizeAddress(q.address)
+  // Age, method and address are re-judged here, on the row itself.
+  const row = (rows ?? []).find((r) => AUTOMATED_ESTIMATE_METHODS.includes(String(r.methodology)) && Date.parse(String(r.generated_at)) >= cutoff &&
+    !!wanted && normalizeAddress(String(r.property_address ?? "")) === wanted &&
+    Number(r.estimated_value_mid) > 0 && !!r.estimated_value_low && !!r.estimated_value_high)
+  if (!row) return null
+  return {
+    value: Number(row.estimated_value_mid), source: String(row.methodology), date: String(row.generated_at),
+    comps: Array.isArray(row.comps_json) ? row.comps_json.length : 0,
+    equity: row.estimated_equity != null ? Number(row.estimated_equity) : null,
+    summary: (row.ai_narrative as string | null) ?? "",
   }
 }
 

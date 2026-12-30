@@ -443,8 +443,17 @@ console.log("\n── SOURCE: wiring ──")
     a2pLib.includes("RNdfbf3fae0e1107f8aded0e7cead80bf5") && !a2pLib.includes('= "RN806dd6cd175f314e1f96a9727ee271f4"')
     && a2pLib.includes("MessageSamples: [") && a2pLib.includes("PrivacyPolicyUrl: profile.privacyPolicyUrl")
     && a2pLib.includes("TermsAndConditionsUrl") && a2pLib.includes("SubscriberOptIn: true") && a2pLib.includes("OptInKeywords"))
-  check("A2P: campaign review polled by the campaign's OWN sid + Mock-brand test path (BrandRegistrations Mock=true) for pre-production verification",
-    a2pLib.includes("Compliance/Usa2p/${state.campaign_sid}") && a2pLib.includes("Mock: true"))
+  // STRICTER ASSERTION (wave 160 F6 review, citing the integrator's ruling "a mock makes zero provider writes"). This
+  // asserted the Mock=true brand chain, whose other calls create real TrustHub objects. The control below still fails on a mock
+  // that writes; the DRIVEN control (mock: 0 writes, real run: writes) is scripts/wave160-f6-guard.ts section e.
+  const mockWrites = (t: string) => /Mock: true/.test(t) || /opts\?\.mock\) return \{ sid: tpSid/.test(t)
+  check("[control] the mock-write finder sees the Mock=true brand call and the draft-bundle return",
+    mockWrites('...(opts?.mock ? { Mock: true } : {}),') && mockWrites('if (opts?.mock) return { sid: tpSid, status: "draft" }'))
+  // STRICTER ASSERTION (wave 160 F6 review item 3): the mock's state save is now checked, so the line it returns on reads differently.
+  // The rule is unchanged: the mock returns before any step writes.
+  check("A2P: campaign review polled by the campaign's OWN sid; a MOCK run returns before any step writes",
+    a2pLib.includes("Compliance/Usa2p/${state.campaign_sid}") && !mockWrites(a2pLib)
+    && /if \(opts\?\.mock\) \{\s*if \(!\(await saveA2pState\(svc, brokerageId, ref, state\)\)\) return lost\(NOT_SAVED, true\)\s*return \{ ok: true, state, advancedTo: step \}/.test(a2pLib))
   check("GATEWAY: form arrays serialize as REPEATED keys (Twilio array params) — comma-joined would be rejected",
     src("lib/agentic-os/connector-gateway.ts").includes("Array.isArray(v)) for (const item of v) p.append(k"))
   check("BARGE-IN wired end-to-end: companion counts interrupt frames → plan request → composePacingRule threaded into every scope's prompt",
@@ -455,15 +464,19 @@ console.log("\n── SOURCE: wiring ──")
   check("CI WEBHOOK: token-gated (timing-safe, 404 silent) + our sweep's fields always WIN (merge fills only empty summary/sentiment; operators ride intent_signals)",
     ciRoute.includes("timingSafeEqual") && ciRoute.includes('"not found"')
     && ciRoute.includes("!(call as any).summary") && ciRoute.includes("intent_signals"))
-  check("A2P MOCK VERIFY: providers-gated one-click action (Mock=true chain) + audited + card on the connectors page",
+  check("A2P MOCK VERIFY: providers-gated one-click action (mock run, no provider write) + audited + card on the connectors page",
     (() => { const a = src("app/actions/superadmin/a2p-verify.ts"); return providersGated(a) && a.includes("mock: true") && a.includes("superadmin_audit_log") })()
     && src("app/dashboard/superadmin/connectors/page.tsx").includes("A2pVerifyCard"))
   check("VOICE INTEGRITY: CNAM + SHAKEN/STIR appended to the SAME step machine state (twilio_a2p jsonb, no new tables) — gated on campaign approval, Twilio-published policy SIDs, statuses POLLED never assumed",
     a2pLib.includes("RNf3db3cd1fe25fcfd3c3ded065c8fea53") && a2pLib.includes("RN7a97559effdf62d00f4298208492a5ea")
     && a2pLib.includes("cnam_information") && a2pLib.includes("a2pCampaignApproved(state)")
     && a2pLib.includes("ChannelEndpointAssignments") && a2pLib.includes("cnam_trust_product_sid"))
-  check("VOICE INTEGRITY: mock leaves bundles in Twilio's real 'draft' status (never a fabricated approval) + errors kept SEPARATE from last_error so the stall detector stays honest",
-    a2pLib.includes('{ sid: tpSid, status: "draft" }') && a2pLib.includes("voice_integrity_error") && !a2pLib.includes('cnam_status = "twilio-approved"'))
+  // STRICTER ASSERTION (same ruling as above): a mock used to create real draft bundles. It now returns before the first number
+  // assignment; errors stay separate and no approval is ever fabricated. Driven control: wave160-f6 section e.
+  const voiceFn = a2pLib.slice(a2pLib.indexOf("export async function runVoiceIntegrityRegistration"))
+  const mockAt = voiceFn.indexOf("if (opts?.mock) return { ok: true"), writeAt = voiceFn.indexOf("await assignNumbersToBundle(")
+  check("VOICE INTEGRITY: a mock returns before any Twilio write (never a fabricated approval) + errors kept SEPARATE from last_error so the stall detector stays honest",
+    mockAt > 0 && writeAt > mockAt && !mockWrites(voiceFn) && a2pLib.includes("voice_integrity_error") && !a2pLib.includes('cnam_status = "twilio-approved"'))
   check("VOICE INTEGRITY: providers-gated + audited register button on the A2P board (per-tenant cell, board idiom)",
     (() => { const a = src("app/dashboard/superadmin/a2p/actions.ts"); return providersGated(a) && a.includes("superadmin_audit_log") && a.includes("runVoiceIntegrityRegistration") })()
     && src("app/dashboard/superadmin/a2p/page.tsx").includes("VoiceIntegrityCell"))

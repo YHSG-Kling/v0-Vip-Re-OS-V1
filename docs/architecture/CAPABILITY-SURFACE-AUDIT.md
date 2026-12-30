@@ -6,7 +6,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 
 **Verdicts.** BUILT — the screen reaches a data path. PARTIAL — it reaches one and says honestly that a part is not available / not configured. UNWIRED — interactive controls, no data path. STATIC — informational, no controls, no data (not a defect). REDIRECT — an alias that lands elsewhere. MISSING — no page serves the href. Dead CONTROLS inside a BUILT screen are `test:ui-wiring-census`'s (hard zero on every journey); page role gates are `test:page-role-gate-roster`'s; colour contrast is `test:ui-palette-contrast`'s.
 
-**Totals:** 914 role-surfaces — BUILT 810 · PARTIAL 87 · UNWIRED 0 · STATIC 16 · REDIRECT 1 · MISSING 0. Public pages: 40; contact-portal pages: 31. Expected-coverage gaps: 0.
+**Totals:** 916 role-surfaces — BUILT 812 · PARTIAL 87 · UNWIRED 0 · STATIC 16 · REDIRECT 1 · MISSING 0. Public pages: 40; contact-portal pages: 31. Expected-coverage gaps: 0.
 
 ## Role × domain (B = BUILT, P = PARTIAL, U = UNWIRED, S = STATIC, R = REDIRECT, M = MISSING; **GAP** = ruling 18 expects this level here and no surface exists; · = not expected, none)
 
@@ -29,7 +29,7 @@ Owner ruling 18 (2026-10-29): *"All capabilities at all levels … Validate each
 | compliance · approvals | B5 | · | B12 P2 S1 | B8 S1 | B3 | · | B5 | B12 P1 S1 | · | · |
 | financials · billing | B9 P1 | · | B11 P1 | B7 | B6 | · | · | · | B1 | B4 |
 | operations · managers · reports | B43 P8 R1 | · | B32 P6 | B7 P2 | B12 P2 | · | B2 | · | · | P1 |
-| settings · people · support | B7 P2 | · | B28 P6 S1 | B14 | B19 P3 | B3 | B4 | B5 P1 | B2 | B4 |
+| settings · people · support | B7 P2 | · | B28 P6 S1 | B14 | B19 P3 | B3 | B5 | B6 P1 | B2 | B4 |
 | (journey) agents & vendors | · | · | B2 | B2 | B2 | B1 | · | · | · | S1 |
 | (journey) compliance | B1 | · | B1 | B1 | B1 | B1 | B1 | B1 | · | · |
 | (journey) transactions & closing | · | · | · | · | · | · | · | · | · | S1 |
@@ -193,7 +193,7 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `app/actions/data-health.ts` | 134, 360 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/document-field-audit.ts` | 65 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/external-services.ts` | 63, 102 | server | isn't available yet / not configured | implemented-missing-owner-config | code | platform env DID_API_KEY | kept: honest configuration copy (derived) |
-| `app/actions/home-value.ts` | 860 | server | not configured | implemented-missing-owner-config | code | platform env NEXT_PUBLIC_APP_URL | kept: honest configuration copy (derived) |
+| `app/actions/home-value.ts` | 887 | server | not configured | implemented-missing-owner-config | code | platform env NEXT_PUBLIC_APP_URL | kept: honest configuration copy (derived) |
 | `app/actions/income-engine.ts` | 39 | server | not configured | implemented-missing-owner-config | code | fail-closed tenant guard — the signed-in seat has no users.brokerage_id (the tenant admin attaches the seat) | kept: honest configuration copy (derived) |
 | `app/actions/investor-buybox-preview.ts` | 86 | server | not configured | implemented-missing-owner-config | code | tenant / provider connection probe (unconfigured) | kept: honest refusal (the card relays it) |
 | `app/actions/lead-intelligence.ts` | 3011 | server | not configured | implemented-missing-owner-config | code | platform env BATCHDATA_API_KEY | kept: names the variable where the line can |
@@ -310,7 +310,7 @@ Owner ruling 9 (2026-10-31): *"Build the missing capabilities and the ones that 
 | `lib/did/speech-route.ts` | 287 | server | isn't available yet | implemented-missing-owner-config | code | tenant / provider connection probe (didConfigured) | kept: honest configuration copy (derived) |
 | `lib/errors/index.ts` | 711, 712 | server | not available yet / isn't available yet | implemented-missing-owner-config | allow-list | THE tenant presenter's awaiting-activation state (presentTenantConnection 'Not available yet' / '<service> isn't available yet') — composed for a platform-provided lane whose platform key / activation is not configured (provider-posture platform_dark); nothing for the tenant to set up | kept: one honest status sentence, composed once for every connection surface (wave 152, lane 152A) |
 | `lib/integrations/providers/provider-resolver.ts` | 32 | server | not yet available | unsupported/deferred | allow-list | a legal-forms / e-sign provider listed in the catalog with implemented:false — the refusal names the providers that work | kept: honest refusal; the catalog marks it unimplemented (no adapter is claimed) |
-| `lib/kernel/manager-registry.ts` | 1921 | server | not available yet | implemented-missing-owner-config | code | platform env DID_API_KEY, ELEVENLABS_API_KEY, ZOOM_SDK_KEY, ZOOM_SDK_SECRET | kept: honest configuration copy (derived) |
+| `lib/kernel/manager-registry.ts` | 1923 | server | not available yet | implemented-missing-owner-config | code | platform env DID_API_KEY, ELEVENLABS_API_KEY, ZOOM_SDK_KEY, ZOOM_SDK_SECRET | kept: honest configuration copy (derived) |
 | `lib/kernel/tenant-creation.ts` | 2032 | server | not available yet | unsupported/deferred | allow-list | serving an office, team or agent website at its own domain needs the domain attached to the hosting project (a provider call) and a router rule from that host to /site/<slug>?office=, /team/<slug> or /p/<slug> — neither is built; the website router (tenant_custom_domains) serves brokerage domains only. Ownership proof IS built and recorded | new in wave 159 (QC2): the board says the proved domain is On hold and that the website keeps its brokerage address meanwhile — no DNS change, no provider call; routing is an owner decision (CROSS-LANE) |
 | `lib/kernel/video.ts` | 662 | server | not yet available | unsupported/deferred | allow-list | video repurposing (shorts / clips / thumbnails) has no processing backend; the old code fabricated artifact URLs | kept: honest refusal relayed by the video studio dialog; a processor (worker) is an owner decision — Still open |
 | `lib/market-reports/producer.ts` | 233 | server | not available yet | implemented-missing-owner-config | allow-list | a market datum the licensed data sources (RentCast — RENTCAST_API_KEY, the tenant's MLS / IDX feed connection) did not return for this territory; the report labels it instead of estimating it (owner ruling 6) | kept: the honest section heading the producer's validator requires |
@@ -1106,7 +1106,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | settings · people · support | Settings `/dashboard/settings/general` | `app/dashboard/settings/general/page.tsx` (redirects → app/settings/general/page.tsx) | app/actions/privacy/privacy-notice.ts (getPrivacyNoticeStatusAction, recordPrivacyNoticeShownAction, acknowledgePrivacyNoticeAction, …) · app/actions/settings/global-settings-actions.ts (getGlobalSettings, getBrokerageStateAgreementAction, alignBrokerageStateSettingsAction, …) | BUILT |
 | settings · people · support | Twin Studio `/dashboard/settings/twin-studio` | `app/dashboard/settings/twin-studio/page.tsx` | app/actions/twin-studio.ts (listMyTwins, listPendingApprovals, setDefaultTwin, …) · app/actions/settings/brokerage-column-settings.ts (getLiveFaceProviderSettingAction, saveLiveFaceProviderOrderAction) | BUILT |
 
-### transaction coordinators (56)
+### transaction coordinators (57)
 
 | domain | surface | page | action behind it | verdict |
 |---|---|---|---|---|
@@ -1150,6 +1150,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | settings · people · support | ↳ from Coordinator Command `/dashboard/settings/team/tc` | `app/dashboard/settings/team/tc/page.tsx` | app/dashboard/settings/team/tc/tc-actions.ts (createTransactionCoordinator, updateTransactionCoordinator, deleteTransactionCoordinator, …) · lib/auth/resolve-user-role.ts | BUILT |
 | settings · people · support | ↳ from Podcast Studio `/dashboard/settings/twin-studio` | `app/dashboard/settings/twin-studio/page.tsx` | app/actions/twin-studio.ts (listMyTwins, listPendingApprovals, setDefaultTwin, …) · app/actions/settings/brokerage-column-settings.ts (getLiveFaceProviderSettingAction, saveLiveFaceProviderOrderAction) | BUILT |
 | settings · people · support | ↳ from Marketing Studio `/settings/blog-cadence` | `app/settings/blog-cadence/page.tsx` | app/actions/blog-cadence-policy.ts (upsertBlogCadencePolicy, BlogCadencePolicyRow, CadenceValue) · app/actions/marketing-cadence-policy.ts (upsertMarketingCadencePolicy, CadenceChannel) | BUILT |
+| settings · people · support | ↳ from Lead Magnets `/settings/connections` | `app/settings/connections/page.tsx` | app/actions/connections/connection-center.ts (getConnectionCenter, connectApiKeyProvider, disconnectProvider, …) · app/actions/settings/global-settings-actions.ts (getByoCarrierPolicy, setByoCarrierPolicy) | BUILT |
 | transactions | Coordinator Command `/dashboard/coordinator` | `app/dashboard/coordinator/page.tsx` | app/actions/multi-persona.ts (predictDeadlineRisks, getCoordinatorDashboard, requestCoordinatorProfileSetup) · app/actions/document-extractions.ts (listRecentExtractionsAction, verifyExtractionAction, ExtractionRow) | BUILT |
 | transactions | ↳ from Coordinator Command `/dashboard/transactions` | `app/dashboard/transactions/page.tsx` | app/actions/transactions.ts (getTransactions, createTransaction) · app/actions/ai-transaction-coordinator.ts (monitorTransactionRisks) | BUILT |
 | transactions | ↳ from Coordinator Command `/dashboard/transactions/x` | `app/dashboard/transactions/[id]/page.tsx` | app/actions/transactions.ts (detectTransactionIssues, detectTransactionDelays, setMilestoneClientVisibility, …) · app/actions/buyer-offer/request-addendum-signatures.ts (proposeContractAddendum, listAddendumSignatures, reviewAddendumSignatureRequest, …) | PARTIAL |
@@ -1167,7 +1168,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | website · landing pages · lead magnets | ↳ from Marketing Studio `/lm/x${c.isActive ` | `app/lm/[slug]/page.tsx` | app/actions/calculator-artifacts.ts (computeCalculatorArtifactAction, optInCalculatorArtifactAction, recordCalculatorOpenAction) · app/actions/lead-magnet-capture.ts (captureFormSubmissionAction) | BUILT |
 | website · landing pages · lead magnets | ↳ from Video Pages `/v/x` | `app/v/[slug]/page.tsx` | app/actions/listing-video.ts (trackVideoView) · lib/kernel/agent-identity.ts | BUILT |
 
-### compliance officers (60)
+### compliance officers (61)
 
 | domain | surface | page | action behind it | verdict |
 |---|---|---|---|---|
@@ -1217,6 +1218,7 @@ A fallback naming an APPLIED migration fires only on a database missing it — d
 | settings · people · support | ↳ from Policies `/dashboard/settings/license-ce` | `app/dashboard/settings/license-ce/page.tsx` | app/actions/ce-provider.ts (getCeCenter, launchCeCourse, connectCeProvider) · app/actions/admin/license-tracking.ts (listCeCompletions, logCeCompletion) | BUILT |
 | settings · people · support | ↳ from Podcast Studio `/dashboard/settings/twin-studio` | `app/dashboard/settings/twin-studio/page.tsx` | app/actions/twin-studio.ts (listMyTwins, listPendingApprovals, setDefaultTwin, …) · app/actions/settings/brokerage-column-settings.ts (getLiveFaceProviderSettingAction, saveLiveFaceProviderOrderAction) | BUILT |
 | settings · people · support | ↳ from Marketing Studio `/settings/blog-cadence` | `app/settings/blog-cadence/page.tsx` | app/actions/blog-cadence-policy.ts (upsertBlogCadencePolicy, BlogCadencePolicyRow, CadenceValue) · app/actions/marketing-cadence-policy.ts (upsertMarketingCadencePolicy, CadenceChannel) | BUILT |
+| settings · people · support | ↳ from Lead Magnets `/settings/connections` | `app/settings/connections/page.tsx` | app/actions/connections/connection-center.ts (getConnectionCenter, connectApiKeyProvider, disconnectProvider, …) · app/actions/settings/global-settings-actions.ts (getByoCarrierPolicy, setByoCarrierPolicy) | BUILT |
 | settings · people · support | ↳ from Settings `/settings/general` | `app/settings/general/page.tsx` | app/actions/privacy/privacy-notice.ts (getPrivacyNoticeStatusAction, recordPrivacyNoticeShownAction, acknowledgePrivacyNoticeAction, …) · app/actions/settings/global-settings-actions.ts (getGlobalSettings, getBrokerageStateAgreementAction, alignBrokerageStateSettingsAction, …) | BUILT |
 | settings · people · support | ↳ from Settings `/settings/notifications` | `app/settings/notifications/page.tsx` | app/actions/push-subscriptions.ts (getVapidPublicKey, listMyPushDevices, subscribePush, …) · app/actions/settings/manage-notification-rules.ts (createRule, editRule, removeRule, …) | PARTIAL |
 | transactions | ↳ from Compliance Command `/dashboard/transactions` | `app/dashboard/transactions/page.tsx` | app/actions/transactions.ts (getTransactions, createTransaction) · app/actions/ai-transaction-coordinator.ts (monitorTransactionRisks) | BUILT |
