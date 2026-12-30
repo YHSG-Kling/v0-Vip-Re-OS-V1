@@ -41,7 +41,7 @@ const STUB: Record<string, string> = {
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     // Only the bell action gets the stand-in seat; every other importer of the acting context gets the real one.
-    const body = spec === "@/lib/platform/acting-context" && String(ctx.parentURL).endsWith("/app/actions/notifications.ts") ? "export async function resolveWriteContext(){ return { ok: true, userId: globalThis.__LVL.user, actorUserId: globalThis.__LVL.user, brokerageId: '00000000-0000-4000-8000-000000000001', db: globalThis.__LVL.svc } }; export async function resolveActingContext(){ return resolveWriteContext() }" : spec === "@/lib/billing/billing-access" && String(ctx.parentURL).endsWith("/lib/kernel/ads.ts") ? "export async function mayUseFeature(){ return { allowed: true } }" : STUB[spec]
+    const body = spec === "@/lib/platform/acting-context" && String(ctx.parentURL).endsWith("/app/actions/notifications.ts") ? "export async function resolveWriteContext(){ return { ok: true, userId: globalThis.__LVL.user, actorUserId: globalThis.__LVL.user, brokerageId: '00000000-0000-4000-8000-000000000001', db: globalThis.__LVL.svc } }; export async function resolveActingContext(){ return resolveWriteContext() }" : spec === "@/lib/billing/billing-access" && String(ctx.parentURL).endsWith("/lib/kernel/ads.ts") ? "export async function mayUseFeature(){ return globalThis.__LVL.noAds ? { allowed: false, reason: 'no ads feature' } : { allowed: true } }" : STUB[spec]
     if (body !== undefined) return { url: `data:text/javascript,${encodeURIComponent(body)}`, shortCircuit: true }
     return next(spec, ctx)
   },
@@ -838,7 +838,7 @@ async function main() {
     const { adProposalsWaitingFor } = await import("../lib/kernel/approval-authority")
     const mineRow = () => queued("shift_ad_budget", 1, { action_input: { campaign_id: U(101), new_daily_budget: 25, release_user_id: PAYER_U, campaign_name: "ad-1" } })
     const bellSrc = src("app/components/notifications/notification-bell.tsx"), adsPage = src("app/dashboard/campaigns/ads/page.tsx")
-    check("r10: the bell's ad_campaign href is the ads page, which exists, has no seat redirect and shows the panel", /case "ad_campaign": return `\/dashboard\/campaigns\/ads\?campaign=/.test(bellSrc) && bell(s1)[0].entity_type === "ad_campaign" && !/redirect\([^)]*\)[^\n]*user_type|user_type[^\n]*redirect\(/.test(adsPage) && /<PayerProposals \{\.\.\.await adProposalsWaitingFor\(createServiceClient\(\), profile\.brokerage_id, user\.id\)\}/.test(adsPage))
+    check("r10: the bell's ad_campaign href is the ads page, which exists, has no seat redirect and shows the panel", /case "ad_campaign": return `\/dashboard\/campaigns\/ads\?campaign=/.test(bellSrc) && bell(s1)[0].entity_type === "ad_campaign" && !/redirect\([^)]*\)[^\n]*user_type|user_type[^\n]*redirect\(/.test(adsPage) && /adProposalsWaitingFor\(createServiceClient\(\), profile\.brokerage_id, user\.id\)[\s\S]*<PayerProposals \{\.\.\.waiting\}/.test(adsPage))
     const seen = money([1, 3], [])
     rows(seen, "ad_manager_actions").push(mineRow())
     const waiting = await adProposalsWaitingFor(seen as never, A, PAYER_U), others = await adProposalsWaitingFor(seen as never, A, OTHER_U)
@@ -855,6 +855,26 @@ async function main() {
       const r = await no(seat), y = await door(seat, mineRow())
       check(`r10: ${who} can neither reject nor approve it`, r.r.ok === false && r.a.status === "proposed" && y.r.ok === false && y.daily(1) === 20 && y.a.status === "proposed", { r: r.r, y: y.r })
     }
+
+    // r11: a payer without the ads feature still sees their waiting change. The real page, called as the agent.
+    ;(G as any).React = await import("react")
+    const AdsPage = (await import("../app/dashboard/campaigns/ads/page")).default as () => Promise<any>
+    const { PayerProposals } = await import("../app/dashboard/campaigns/ads/payer-proposals")
+    const walk = (el: any, out: any[] = []): any[] => { if (Array.isArray(el)) el.forEach((e) => walk(e, out)); else if (el && typeof el === "object" && el.type) { out.push(el); walk(el.props?.children, out) } return out }
+    const open = async (seat: string) => {
+      const s = money([1, 3], [])
+      rows(s, "ad_manager_actions").push(mineRow())
+      ;(s as any).auth = { getUser: async () => ({ data: { user: { id: seat } } }) }
+      G.__LVL.noAds = true
+      const els = walk(await AdsPage())
+      G.__LVL.noAds = false
+      return { panel: els.find((e) => e.type === PayerProposals)?.props.rows as any[] | undefined, gated: els.some((e) => e.type?.name === "AdsWorkspaceUnavailable") }
+    }
+    const paying = await open(PAYER_U), idle = await open(OTHER_U)
+    check("r11: an agent without the ads feature still sees their own waiting change, above the gate", paying.panel?.length === 1 && paying.panel[0].id === U(950) && paying.gated, paying)
+    check("r11: CONTROL: an agent with nothing waiting still sees only 'unavailable'", idle.panel?.length === 0 && idle.gated && /if \(!rows\.length\) return null/.test(src("app/dashboard/campaigns/ads/payer-proposals.tsx")), idle)
+    const act = await door(PAYER_U, mineRow())
+    check("r11: …and can act on it (the approval door asks no ads feature)", act.r.ok === true && act.daily(1) === 25, act.r)
 
     const { runReferralSweeps } = await import("../lib/managers/cross-referral")
     const referral = async (houseLeads: number) => {

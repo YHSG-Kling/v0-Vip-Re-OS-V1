@@ -146,6 +146,10 @@ export default async function AdsCampaignsPage() {
     redirect("/dashboard/onboarding")
   }
 
+  // The payer's own waiting changes, read ABOVE the feature gate: they pay, so they can decide even without the ads feature
+  // (session ids only; the bell's ad_campaign notification lands here).
+  const waiting = await adProposalsWaitingFor(createServiceClient(), profile.brokerage_id, user.id)
+
   // ── Canonical workspace read (kernel) ────────────────────────────────────
   // Entitlement-gated, error-checked, brokerage-scoped. Returns campaigns (with
   // their marketing campaign + creative variations), audiences (with sync runs),
@@ -170,7 +174,10 @@ export default async function AdsCampaignsPage() {
   // dashboard, and the two refusal kinds do not share a message.
   if (!workspaceResult.success || !workspaceResult.workspace) {
     return (
-      <AdsWorkspaceUnavailable kind={workspaceResult.errorKind} reason={workspaceResult.error} />
+      <>
+        <div className="container mx-auto max-w-3xl px-4 pt-6"><PayerProposals {...waiting} /></div>
+        <AdsWorkspaceUnavailable kind={workspaceResult.errorKind} reason={workspaceResult.error} />
+      </>
     )
   }
 
@@ -244,8 +251,7 @@ export default async function AdsCampaignsPage() {
     // page title (wave 159 round QZ, lane R4: the title came third, below this prompt and the ad accounts).
     <AdsDashboardClient
       assistant={<>
-        {/* The payer's own waiting changes (session ids only; the bell's ad_campaign notification lands here). */}
-        <PayerProposals {...await adProposalsWaitingFor(createServiceClient(), profile.brokerage_id, user.id)} />
+        <PayerProposals {...waiting} />
         {leadFormProblem && (
           <p role="alert" className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
             Facebook lead forms need a reconnect: {leadFormProblem}
