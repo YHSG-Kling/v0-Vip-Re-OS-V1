@@ -45,6 +45,9 @@ interface ZoneDecision {
   neighbours: boolean
 }
 
+/** The digest of the generated ZIP map a decision was read from (kept as send evidence). */
+export const ZONE_MAP_DIGEST: string = ZIP_ZONE_SEED.digest
+
 const zipIndex = new Map<string, Map<string, string>>()
 function zipBucket(state: string, zip: string): string | null {
   let index = zipIndex.get(state)
@@ -73,8 +76,11 @@ export function zoneDecision(state: string, primary: string, zip?: string | null
   const stated = String(county ?? "").trim()
   const named = stated ? COUNTY_ZONES.find((c) => c.state === state && (c.fips === stated || countyName(c.county) === countyName(stated))) : undefined
   if (named) return named.split ? answer(all, "split_county", named.county) : answer([named.zone], "county", named.county)
-  const bucket = zipBucket(state, String(zip ?? "").trim().slice(0, 5))
+  // A whole US ZIP or ZIP+4 only: "42001xyz" is unreadable, not 42001.
+  const written = String(zip ?? "").trim()
+  const bucket = /^\d{5}(-?\d{4})?$/.test(written) ? zipBucket(state, written.slice(0, 5)) : null
   if (bucket === "straddling") return answer(all, "straddling_zip")
+  if (bucket?.startsWith("split:")) return answer(all, "split_county", COUNTY_ZONES.find((c) => c.fips === bucket.slice(6))?.county ?? null)
   const found = bucket ? COUNTY_ZONES.find((c) => c.fips === bucket.slice(0, 5)) : undefined
   return found ? answer([found.zone], "zip_county", found.county, bucket!.endsWith("~")) : answer(all, "county_unknown")
 }

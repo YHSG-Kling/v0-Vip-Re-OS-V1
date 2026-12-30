@@ -464,7 +464,7 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
   const qh = checkQuietHours(input.phone, new Date(), recipientLocationEvidence(locationRow, await tenantTerritoryStates(territoryTenant)), input.channel)
   // Kept as EVIDENCE beside the decision, labeled for what it is — the number's area code, not where the person is — so a
   // reviewer can see a (512) number judged on a verified Florida address, or held conservatively for want of one.
-  const quietHoursEvidence = { quiet_hours_basis: qh.basis, quiet_hours_zones: qh.zonesChecked, area_code_state: stateFromPhone(input.phone),
+  const quietHoursEvidence = { quiet_hours_basis: qh.basis, quiet_hours_zones: qh.zonesChecked, quiet_hours_place: qh.place, area_code_state: stateFromPhone(input.phone),
     ...(qh.limits ? { calling_rules: qh.limits.ruleKeys } : {}),
     ...(qh.limits?.noStateRuleOnFile.length ? { state_rule: `no state rule on file: ${qh.limits.noStateRuleOnFile.join(", ")} (federal floor applied)` } : {}) }
   if (!qh.allowed) {
