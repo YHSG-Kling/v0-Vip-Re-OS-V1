@@ -1,0 +1,204 @@
+#!/usr/bin/env tsx
+/**
+ * scripts/wave160-pub-guard.ts — wave 160, lane PUB: social publishing tells the truth. A post goes out as the user made it or is
+ * refused with the reason; success is never reported for a post the provider changed, dropped or did not confirm.
+ *
+ * Run:          npx tsx scripts/wave160-pub-guard.ts
+ * Red at base:  W160PUB_ROOT=<a 7bdd21065 tree> npx tsx scripts/wave160-pub-guard.ts
+ *
+ * Evidence: SIMULATED. The connector gateway and the Meta client are scripted fakes (no network); the database is
+ * scripts/in-memory-supabase.ts. BLIND SPOTS: no provider was called, so request shapes rest on the provider docs cited beside
+ * each call in lib/social/publisher.ts; real upload sizes, processing times and error bodies are unproven.
+ */
+import { registerHooks } from "node:module"
+import { existsSync, statSync } from "node:fs"
+import { pathToFileURL } from "node:url"
+import { join } from "node:path"
+import { memSupabase, type MemClient } from "./in-memory-supabase"
+
+const ROOT = process.env.W160PUB_ROOT || process.cwd()
+let passed = 0, failed = 0
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) { passed++; console.log(`  ✓ ${name}`) }
+  else { failed++; console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${String(JSON.stringify(detail)).slice(0, 300)}`}`) }
+}
+const section = (s: string) => console.log(`\n═══ ${s} ═══`)
+
+// ── seams ───────────────────────────────────────────────────────────────────
+type Call = { connector: string; path: string; method: string; body: any; headers: any; url?: string }
+type Reply = { ok: boolean; data?: any; error?: string | null; headers?: Record<string, string> }
+const G = globalThis as any
+G.__PUB = { calls: [] as Call[], route: (() => undefined) as (c: Call) => Reply | undefined, db: null as MemClient | null }
+const S = "globalThis.__PUB"
+const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
+const record = (connector: string, path: string, method: string, body: string) =>
+  `const c = { connector: ${connector}, path: ${path}, method: ${method}, body: ${body}, headers: a && a.headers, url: a && a.url }; ${S}.calls.push(c)`
+const STUBS: Record<string, string> = {
+  "server-only": "export {}",
+  "@/lib/agentic-os/connector-gateway": `export async function callConnector(a){ ${record("a.connector", "a.path || ''", "a.method || 'POST'", "a.body")}; const r = ${S}.route(c) || { ok: false, error: 'unscripted call ' + c.method + ' ' + (c.url || c.path) }; return { ok: r.ok, status: r.ok ? 200 : 400, data: r.data ?? null, headers: r.headers || {}, error: r.error ?? null } }`,
+  "@/lib/providers/meta/client": `async function graph(method, p, body){ const a = null; ${record("'meta'", "p.join('/')", "method", "body")}; const r = ${S}.route(c) || { ok: false, error: 'unscripted graph ' + c.path }; return { ok: r.ok, data: r.data ?? null, error: r.error ?? null } }
+    export const graphPost = (t, p, body) => graph('POST', p, body); export const graphGet = (t, p, q) => graph('GET', p, q)`,
+  "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.db }`,
+  "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_s, p){ return await p } export async function recordBestEffortLoss(){}",
+}
+function alias(rel: string): string | null {
+  for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
+  return null
+}
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    if (STUBS[spec] !== undefined) return { url: dataUrl(STUBS[spec]), shortCircuit: true }
+    const a = spec.startsWith("@/") ? alias(spec.slice(2)) : null
+    return next(a ? pathToFileURL(a).href : spec, ctx)
+  },
+})
+const load = (p: string): Promise<any> => import(pathToFileURL(join(ROOT, p)).href)
+
+const CDN = "https://cdn.example.test"
+const FILE: Record<string, string> = { jpg: "image/jpeg", png: "image/png", mp4: "video/mp4", gif: "image/gif" }
+/** Every provider answering happily; a case overrides one step. */
+function happy(c: Call): Reply {
+  const where = `${c.url ?? ""} ${c.path}`
+  if (c.connector === "asset-download") return { ok: true, data: Buffer.from("bytes"), headers: { "content-type": FILE[String(c.url).split(".").pop()!] ?? "" } }
+  if (c.connector === "meta") {
+    if (c.method === "GET") return { ok: true, data: { status_code: "FINISHED", status: { video_status: "ready" } } }
+    return { ok: true, data: { id: `m${G.__PUB.calls.length}` } }
+  }
+  if (c.connector === "twitter") {
+    if (where.includes("2/tweets")) return { ok: true, data: { data: { id: "tweet-1" } } }
+    return { ok: true, data: { data: { id: "900", processing_info: undefined } } }
+  }
+  if (c.connector === "linkedin") {
+    if (where.includes("registerUpload")) return { ok: true, data: { value: { asset: "urn:li:digitalmediaAsset:A1", uploadMechanism: { "com.linkedin.digitalmedia.uploading.MediaUploadHttpRequest": { uploadUrl: "https://upload.li.test/1" } } } } }
+    if (where.includes("initializeUpload")) return { ok: true, data: { value: { uploadUrl: "https://upload.li.test/i", image: `urn:li:image:I${G.__PUB.calls.length}` } } }
+    if (where.includes("v2/assets/")) return { ok: true, data: { recipes: [{ status: "AVAILABLE" }] } }
+    if (where.includes("rest/posts")) return { ok: true, data: {}, headers: { "x-restli-id": "urn:li:share:2" } }
+    if (where.includes("ugcPosts")) return { ok: true, data: { id: "urn:li:share:1" } }
+    return { ok: true, data: {} }
+  }
+  if (c.connector === "tiktok") {
+    if (where.includes("creator_info")) return { ok: true, data: { data: { privacy_level_options: ["PUBLIC_TO_EVERYONE"] }, error: { code: "ok" } } }
+    if (where.includes("status/fetch")) return { ok: true, data: { data: { status: "PUBLISH_COMPLETE", publicaly_available_post_id: [777] }, error: { code: "ok" } } }
+    return { ok: true, data: { data: { publish_id: "pub-1" }, error: { code: "ok" } } }
+  }
+  if (c.connector === "google_business") return { ok: true, data: { name: "accounts/1/locations/2/localPosts/3", state: "LIVE" } }
+  if (c.connector === "pinterest") return { ok: true, data: { id: "pin-1" } }
+  if (c.connector === "youtube") return c.method === "PUT" ? { ok: true, data: { id: "yt-1", status: { privacyStatus: "public", uploadStatus: "uploaded" } } } : { ok: true, data: {}, headers: { location: "https://upload.yt.test/1" } }
+  return { ok: false, error: "unknown connector" }
+}
+
+async function main() {
+  console.log(`wave160-pub-guard — tree: ${ROOT}`)
+  G.__PUB.db = memSupabase({ api_response_logs: [], marketing_assets: [], ai_video_projects: [] }, { uuidIds: true })
+  const pub = await load("lib/social/publisher.ts")
+  const run = async (platform: string, p: Record<string, unknown> = {}, over?: (c: Call) => Reply | undefined) => {
+    G.__PUB.calls = []; G.__PUB.route = (c: Call) => over?.(c) ?? happy(c)
+    const r = await pub.publishToSocialPlatform(platform, { content: "Just listed: 12 Harbor Lane", accessToken: "tok", accountId: "acct", poll: { intervalMs: 0, attempts: 3 }, ...p })
+    const calls = G.__PUB.calls as Call[]
+    return { r, calls, to: (frag: string) => calls.filter((c) => `${c.url ?? ""} ${c.path}`.includes(frag)) }
+  }
+  const at = (frag: string, reply: Reply) => (c: Call) => (`${c.url ?? ""} ${c.path}`.includes(frag) ? reply : undefined)
+  const no = { ok: false, error: "HTTP 403 forbidden" }
+  const img = (n: number) => Array.from({ length: n }, (_, i) => `${CDN}/${i + 1}.jpg`)
+  const mp4 = [`${CDN}/tour.mp4`]
+
+  section("1  X: media is uploaded and attached, or nothing is posted")
+  let x = await run("twitter", { mediaUrls: img(2) })
+  check("two photos: uploaded, then one tweet carrying both media ids", x.r.success === true && x.to("2/media/upload").length === 2 && x.to("2/tweets")[0]?.body?.media?.media_ids?.length === 2, x.r)
+  x = await run("twitter", { mediaUrls: mp4 })
+  check("video: initialize, append, finalize, then the tweet", x.r.success === true && x.to("initialize").length === 1 && x.to("/append").length === 1 && x.to("finalize").length === 1 && x.to("2/tweets").length === 1, x.r)
+  x = await run("twitter", { mediaUrls: img(1) }, at("2/media/upload", no))
+  check("ADVERSE: the upload is refused — not a success and no text-only tweet", x.r.success === false && x.to("2/tweets").length === 0 && /Nothing was posted/.test(x.r.error), x.r)
+  x = await run("twitter", { content: "a".repeat(270), hashtags: ["justlisted", "realestate"] })
+  check("hashtags push past 280: refused, never cut to fit", x.r.success === false && x.calls.length === 0 && /limit of 280/.test(x.r.error), x.r)
+  x = await run("twitter")
+  check("[control] a text post still publishes once", x.r.success === true && x.calls.length === 1 && x.calls[0].body.text === "Just listed: 12 Harbor Lane", x.r)
+
+  section("2  Instagram: a video goes through the reel container, is polled, then published")
+  let ig = await run("instagram", { mediaUrls: mp4 })
+  check("video: REELS container with video_url, status read, then media_publish", ig.r.success === true && ig.calls[0]?.body?.media_type === "REELS" && ig.calls[0]?.body?.video_url === mp4[0] && !ig.calls[0]?.body?.image_url && ig.calls.some((c) => c.method === "GET") && ig.to("media_publish").length === 1, ig.calls)
+  ig = await run("instagram", { mediaUrls: mp4 }, (c) => (c.method === "GET" ? { ok: true, data: { status_code: "ERROR" } } : undefined))
+  check("ADVERSE: processing ERROR — refused, never published", ig.r.success === false && ig.to("media_publish").length === 0 && /Nothing was posted/.test(ig.r.error), ig.r)
+  ig = await run("instagram", { mediaUrls: mp4 }, (c) => (c.method === "GET" ? { ok: true, data: { status_code: "IN_PROGRESS" } } : undefined))
+  check("ADVERSE: still processing at the deadline — refused, not published, not 'unknown'", ig.r.success === false && !ig.r.outcomeUnknown && ig.to("media_publish").length === 0 && !/timed out/i.test(ig.r.error), ig.r)
+  ig = await run("instagram", { mediaUrls: img(1) })
+  check("[control] one photo: image container then publish", ig.r.success === true && ig.calls[0]?.body?.image_url === img(1)[0] && ig.calls.length === 2, ig.calls)
+
+  section("3  Facebook: video to /videos, several photos as ONE post")
+  let fb = await run("facebook", { mediaUrls: mp4 })
+  check("video goes to acct/videos (not /photos)", fb.r.success === true && fb.to("acct/videos").length === 1 && fb.to("acct/photos").length === 0 && fb.calls[0].body.file_url === mp4[0], fb.calls)
+  fb = await run("facebook", { mediaUrls: mp4 }, (c) => (c.method === "GET" ? { ok: true, data: { status: { video_status: "error" } } } : undefined))
+  check("ADVERSE: Facebook cannot process the video — not a success", fb.r.success === false, fb.r)
+  fb = await run("facebook", { mediaUrls: img(3) })
+  check("3 photos: 3 unpublished uploads then one /feed post with all three", fb.r.success === true && fb.to("acct/photos").length === 3 && fb.to("acct/photos").every((c) => c.body.published === false) && fb.to("acct/feed")[0]?.body?.attached_media?.length === 3, fb.calls)
+  let n = 0
+  fb = await run("facebook", { mediaUrls: img(3) }, (c) => (c.path === "acct/photos" && ++n === 2 ? no : undefined))
+  check("ADVERSE: photo 2 is refused — no post with only some photos", fb.r.success === false && fb.to("acct/feed").length === 0, fb.r)
+  fb = await run("facebook")
+  check("[control] a text post goes to /feed", fb.r.success === true && fb.calls.length === 1 && fb.calls[0].path === "acct/feed", fb.calls)
+
+  section("4  LinkedIn: register, upload the bytes, post the asset URN")
+  let li = await run("linkedin", { mediaUrls: img(1) })
+  const share = (calls: Call[]) => calls.find((c) => c.path.includes("ugcPosts"))?.body?.specificContent?.["com.linkedin.ugc.ShareContent"]
+  check("photo: registerUpload, PUT, then ugcPosts with the asset URN (never the raw URL)", li.r.success === true && li.to("registerUpload").length === 1 && li.to("upload.li.test").length === 1 && share(li.calls)?.media?.[0]?.media === "urn:li:digitalmediaAsset:A1", li.calls)
+  li = await run("linkedin", { mediaUrls: mp4 })
+  check("video: asset status read before posting as VIDEO", li.r.success === true && li.to("v2/assets/A1").length === 1 && share(li.calls)?.shareMediaCategory === "VIDEO", li.calls)
+  li = await run("linkedin", { mediaUrls: img(1) }, at("upload.li.test", no))
+  check("ADVERSE: the upload fails — nothing posted", li.r.success === false && li.to("ugcPosts").length === 0, li.r)
+  li = await run("linkedin")
+  check("[control] a text post posts once, no upload", li.r.success === true && li.calls.length === 1 && share(li.calls)?.shareMediaCategory === "NONE", li.calls)
+
+  section("5  carousels where the provider has them; a refusal where it does not")
+  ig = await run("instagram", { mediaUrls: [...img(2), ...mp4] })
+  check("Instagram: 3 child containers, a CAROUSEL container, one publish", ig.r.success === true && ig.calls.filter((c) => c.body?.is_carousel_item).length === 3 && ig.calls.find((c) => c.body?.media_type === "CAROUSEL")?.body?.children?.split(",").length === 3 && ig.to("media_publish").length === 1, ig.calls)
+  li = await run("linkedin", { content: "Open house (Sat) #justlisted", mediaUrls: img(3) })
+  const multi = li.calls.find((c) => c.path === "rest/posts")?.body
+  check("LinkedIn: 3 images in one MultiImage post, reserved characters escaped, hashtag kept", li.r.success === true && multi?.content?.multiImage?.images?.length === 3 && multi?.commentary === "Open house \\(Sat\\) #justlisted", multi ?? li.r)
+  for (const p of ["pinterest", "google_business"]) {
+    const c = await run(p, { mediaUrls: img(2) })
+    check(`${p}: two photos are refused with the reason, never one posted`, c.r.success === false && c.calls.length === 0 && /media files|only some/.test(c.r.error), c.r)
+  }
+  const mixed = await run("facebook", { mediaUrls: [...img(1), ...mp4] })
+  check("Facebook: photos + video refused, not half-posted", mixed.r.success === false && mixed.calls.length === 0, mixed.r)
+  const one = await run("pinterest", { mediaUrls: img(1) })
+  check("[control] one photo still pins", one.r.success === true && one.calls.length === 1, one.r)
+
+  section("6  TikTok, Google Business, YouTube")
+  let tk = await run("tiktok", { content: "c".repeat(200), hashtags: ["tour"], mediaUrls: mp4 })
+  check("TikTok: the whole caption with its hashtags, confirmed by status before success", tk.r.success === true && tk.to("video/init")[0]?.body?.post_info?.title === `${"c".repeat(200)}\n\n#tour` && tk.to("status/fetch").length >= 1 && tk.r.externalPostId === "777", tk.r)
+  tk = await run("tiktok", { mediaUrls: mp4 }, at("status/fetch", { ok: true, data: { data: { status: "FAILED", fail_reason: "picture_size_check_failed" }, error: { code: "ok" } } }))
+  check("ADVERSE: TikTok accepts then FAILS — reported failed with the reason", tk.r.success === false && /picture_size_check_failed/.test(tk.r.error), tk.r)
+  tk = await run("tiktok", { mediaUrls: mp4 }, at("status/fetch", { ok: true, data: { data: { status: "PROCESSING_DOWNLOAD" }, error: { code: "ok" } } }))
+  check("ADVERSE: never confirmed — outcome unknown, not success", tk.r.success === false && tk.r.outcomeUnknown === true, tk.r)
+  let gb = await run("google_business", { content: "Sunday 1-3", hashtags: ["openhouse"], mediaUrls: img(1) })
+  const gbody = gb.calls[0]?.body
+  check("Google Business: hashtags kept; no button the user did not add", gb.r.success === true && gbody?.summary === "Sunday 1-3\n\n#openhouse" && !("callToAction" in (gbody ?? {})), gbody)
+  gb = await run("google_business", {}, at("localPosts", { ok: true, data: { name: "accounts/1/locations/2/localPosts/9", state: "REJECTED" } }))
+  check("ADVERSE: Google REJECTED the post — not a success", gb.r.success === false, gb.r)
+  let yt = await run("youtube", { mediaUrls: mp4, privacyStatus: "public" })
+  check("[control] YouTube upload stored as asked succeeds", yt.r.success === true && yt.r.externalPostId === "yt-1", yt.r)
+  yt = await run("youtube", { mediaUrls: mp4, privacyStatus: "public" }, (c) => (c.method === "PUT" ? { ok: true, data: { id: "yt-2", status: { privacyStatus: "private" } } } : undefined))
+  check("ADVERSE: YouTube stored it private instead of public — not a success", yt.r.success === false && /private/.test(yt.r.error), yt.r)
+  yt = await run("youtube", { mediaUrls: [...mp4, `${CDN}/two.mp4`], privacyStatus: "public" })
+  check("two videos refused, never only the first", yt.r.success === false && yt.calls.length === 0, yt.r)
+
+  section("7  unanswered publish, ledger, connection scope, egress gate")
+  x = await run("twitter", {}, at("2/tweets", { ok: false, error: "The operation was aborted due to timeout" }))
+  check("an unanswered publish call is 'outcome unknown'", x.r.outcomeUnknown === true && /^Outcome unknown/.test(x.r.error), x.r)
+  const db = memSupabase({ agent_action_ledger: [] }, { uuidIds: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
+  let sends = 0
+  const go = () => pub.ledgerSocialPublish("tiktok", { content: "x", accessToken: "t", accountId: "a" }, { brokerageId: "b1", postId: "p1", cycle: "p1:tiktok:a" },
+    async () => { sends++; return { success: false, platform: "tiktok", outcomeUnknown: true, externalPostId: "pub-9", error: "Outcome unknown — not confirmed." } }, { client: db })
+  await go(); const again = await go()
+  const row = db.tables.agent_action_ledger[0]
+  check("unconfirmed is settled 'unknown' with the accepted handle, and the retry never re-sends", row?.status === "unknown" && row?.provider_ref === "pub-9" && sends === 1 && again.success === false, { status: row?.status, sends })
+  const { SOCIAL_OAUTH_CONFIGS } = await load("lib/social/oauth-config.ts")
+  check("X connect asks for the media scope the upload needs", SOCIAL_OAUTH_CONFIGS.twitter.scopes.includes("media"))
+  const { mediaEgressVerdict } = await load("lib/video/media-variant-contract.ts")
+  check("the egress gate lets a reel through to Instagram", mediaEgressVerdict("instagram", mp4).ok === true)
+  check("[control] the egress gate still holds a text-only Instagram post and a photo on TikTok", !mediaEgressVerdict("instagram", []).ok && !mediaEgressVerdict("tiktok", img(1)).ok)
+
+  console.log(`\nwave160-pub-guard: ${passed} passed, ${failed} failed — SIMULATED (no provider, no network, no database)`)
+  process.exit(failed ? 1 : 0)
+}
+main().catch((e) => { console.error(e); process.exit(1) })

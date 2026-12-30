@@ -60,7 +60,8 @@ export const SOCIAL_OAUTH_CONFIGS: Record<SocialOAuthProvider, SocialOAuthConfig
     clientSecretEnv: "TWITTER_CLIENT_SECRET",
     authUrl: "https://twitter.com/i/oauth2/authorize",
     tokenUrl: "https://api.twitter.com/2/oauth2/token",
-    scopes: ["tweet.read", "tweet.write", "users.read", "offline.access"],
+    // `media` uploads photos and video (lib/social/publisher.ts); a connection made without it reconnects to post media.
+    scopes: ["tweet.read", "tweet.write", "users.read", "offline.access", "media"],
     usePKCE: true,
   },
   tiktok: {
