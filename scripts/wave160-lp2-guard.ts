@@ -441,7 +441,9 @@ async function main() {
   rm = rWorld({ daysLeft: 29, start: false }); st = stripeFor(29); reset(); await sweep(rm, st)
   check("9o a row with no period start: Stripe says it is annual and the notice goes", mail.length === 1, { mail: mail.length })
   rm = rWorld({ daysLeft: 3 }); st = stripeFor(3); reset(); await sweep(rm, st, { sends: false }); await sweep(rm, st, { sends: false })
-  check("9p undelivered at 3 days: platform billing told once, nothing paused yet", said9(/ANNUAL renewal/) === 1 && st.calls === 0, staff.map((n) => n.body))
+  // Stricter assertion (CONTROL 9x / 9y kept): a notice that can now only arrive late is held at the first attempt, before it is
+  // written, not two days out.
+  check("9p undelivered at 3 days: held at the first late attempt, billing told once", said9(/ANNUAL renewal/) === 1 && st.calls === 1 && st.paused, staff.map((n) => n.body))
   rm = rWorld({ daysLeft: 2 }); st = stripeFor(2); reset()
   const h1 = await sweep(rm, st, { sends: false }); const h2 = await sweep(rm, st, { sends: false })
   check("9q undelivered at 2 days: paused once, read back, billing told, second tick acts no more", st.calls === 1 && h1?.renewalsHeld === 1 && h2?.renewalsHeld === 0 && said9(/renewal is HELD/) === 1 && ledgered(rm, "billing.subscription.hold_renewal") === 1, { calls: st.calls, h1, h2 })
@@ -450,7 +452,7 @@ async function main() {
   check("9r a hold nobody lifts is raised once more", said9(/still paused/) === 1, staff.map((n) => n.body))
   st.paused = false; reset(); await sweep(rm, st, { sends: false })
   check("9s after a person resumes, the sweep does not pause it again", st.calls === 1, st.calls)
-  // Integrator practice ruling 2026-12-30: a late notice moves the charge; the subscriber has the whole lead from first delivery.
+  // A late notice moves the charge; the subscriber has the whole lead from first delivery.
   rm = rWorld({ daysLeft: 1.5 }); st = stripeFor(1.5); reset(); const l1 = await sweep(rm, st)
   check("9t a notice delivered late, before the charge: the charge is held (never 1.5 days of notice)", mail.length === 1 && st.calls === 1 && st.paused && l1?.renewalsHeld === 1 && said9(/renewal is HELD/) === 1, { calls: st.calls, l1 })
   await sweep(rm, st, { at: T0 + 29.9 * DAY })
@@ -471,6 +473,36 @@ async function main() {
   rm = rWorld({ daysLeft: 31 }); st = stripeFor(31); reset(); await sweep(rm, st)
   check("9t-6 CONTRAST a notice delivered with the whole lead ahead holds nothing", mail.length === 1 && st.calls === 0, { n: mail.length, calls: st.calls })
 
+  // r9 P1 (review probe A2): the ONLY email of a late annual notice must not promise a date that will not happen.
+  const dayOf = (ms: number) => new Date(ms).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
+  rm = rWorld({ daysLeft: 20 }); st = stripeFor(20); reset(); await sweep(rm, st); await sweep(rm, st, { at: T0 + DAY })
+  const lateText = mail[0]?.text ?? ""
+  check("9t-11 first emailed 20 days out: held first, and that email states the moved date, not the old one", mail.length === 1 && st.paused && /renewal charge is moved/.test(mail[0].subject) && lateText.includes(`Charge date: on or after ${dayOf(T0 + 30 * DAY)}`) && lateText.includes(dayOf(T0 + 20 * DAY)) && !/Next renewal date/.test(lateText) && !new RegExp(`before ${dayOf(T0 + 20 * DAY)}`).test(lateText) && said9(/renewal is HELD/) === 1, lateText)
+  rm = rWorld({ daysLeft: 31 }); st = stripeFor(31); reset(); await sweep(rm, st)
+  check("9t-12 CONTROL an on-time notice keeps the original date and is not held", mail.length === 1 && !st.paused && mail[0].text.includes(dayOf(T0 + 31 * DAY)) && !/moved|on or after/.test(mail[0].subject + mail[0].text), mail[0]?.text)
+  const lateAfter = await mutant(OPS, `const pre = reminder.kind === "renewal" ? await guardRenewal(svc, row, reminder, null, !!longTerm, now, deps) : null`, `const pre = null as { held: boolean; error: string | null } | null`)
+  rm = rWorld({ daysLeft: 20 }); st = stripeFor(20); reset(); await sweep(rm, st, { mod: lateAfter })
+  check("9t-13 CONTROL holding only after the send writes the old date", !lateAfter.__noMutation && !lateAfter.__loadError && mail.length === 1 && !/on or after/.test(mail[0].text), lateAfter.__loadError ?? mail[0]?.text)
+
+  // r9 P2: 1,001 old released holds and ONE unreleased, older than all of them.
+  const many = async (mod: any) => { const m: any = rWorld({ daysLeft: 1.5 }); const s9 = stripeFor(1.5); reset(); await sweep(m, s9)
+    const led = m.tables.agent_action_ledger as any[]; const mine = led.find((l) => l.action === "billing.subscription.hold_renewal"); mine.created_at = "2020-01-01T00:00:00Z"
+    for (let n = 0; n < 1001; n++) { const at = new Date(Date.parse("2021-01-01T00:00:00Z") + n * 60_000).toISOString(), detail = { renewal: new Date(Date.parse("2021-02-01T00:00:00Z") + n * DAY).toISOString() }
+      for (const action of ["billing.subscription.hold_renewal", "billing.subscription.resume_renewal"]) led.push({ id: `old-${action}-${n}`, brokerage_id: B2, subject_type: "subscription", subject_id: "old-sub", action, status: "executed", detail, created_at: at, idempotency_key: `old:${action}:${n}` }) }
+    await sweep(m, s9, { at: T0 + 30.1 * DAY, mod }); return s9 }
+  const paged = await many(ops)
+  check("9t-14 1,001 released holds and one unreleased: the unreleased one is resumed", paged.resumes === 1 && paged.paused === false, { r: paged.resumes })
+  const unordered = await mutant(OPS, `.order("created_at", { ascending: true }).order("id", { ascending: true }).range(from, from + PAGE - 1)`, `.order("created_at", { ascending: false }).range(from, 999)`)
+  const newest = await many(unordered)
+  check("9t-15 CONTROL a newest-first read capped at 1,000 misses it", !unordered.__noMutation && !unordered.__loadError && newest.resumes === 0 && newest.paused, { r: newest.resumes, e: unordered.__loadError })
+
+  // r9 P2: the ledger AND the exception store refuse: staff are rung, and the answer is never "known".
+  const mute = (m: any) => new Proxy(m, { get(t: any, k) { if (k !== "from") return typeof t[k] === "function" ? t[k].bind(t) : t[k]; return (tb: string) => { if (tb !== "agent_action_ledger" && tb !== "self_heal_events") return t.from(tb); const q: any = new Proxy(function () {}, { get(_x, m2) { if (m2 === "then") return (res: any) => res({ data: null, error: { message: "refused" } }); return () => q } }); return q } } })
+  const bothRefused = async (mod: any) => { rWorld({ daysLeft: 3 }); const rung: any[] = []; const out: any = await quiet(() => mod.__raiseOnce(mute(G.__LP2.svc()), { brokerageId: B1, subjectType: "subscription", subjectId: S1, subject: "billing:probe", detail: {}, title: "t", body: "b" }, async (_s: any, n: any) => { rung.push(n); return 1 })); return { out, rung: rung.length } }
+  const exposed = await mutant(OPS, "async function raiseOnce(", "export const __raiseOnce = (...a: Parameters<typeof raiseOnce>) => raiseOnce(...a)\nasync function raiseOnce(")
+  const br = await bothRefused(exposed)
+  check("9p-5 both the ledger and the exception store refused: platform staff are rung and it answers 'could_not_escalate'", br.out === "could_not_escalate" && br.rung === 1, br)
+
   rm = rWorld({ daysLeft: 1.5 }); st = stripeFor(1.5); reset(); await sweep(rm, st); st.cancel = true
   await sweep(rm, st, { at: T0 + 2 * DAY }); await sweep(rm, st, { at: T0 + 31 * DAY })
   check("9t-7 cancelled during the hold: nothing is collected and billing is told to void the draft", st.resumes === 0 && st.draft?.auto_advance === false && said9(/void the draft invoice in_held/) === 1, staff.map((n) => n.body))
@@ -488,8 +520,8 @@ async function main() {
   check("9u unreadable subscription: a hold is attempted and 'could not check' is escalated, never silent", st.calls === 1 && u1?.renewalsHeld === 0 && said9(/COULD NOT CHECK OR HOLD/) === 1 && u1.errors.some((e: string) => /not confirmed/.test(e)), { u1, s: staff.map((n) => n.body) })
   rm = rWorld({ daysLeft: 2 }); st = stripeFor(2, "year", { ignoresPause: true }); reset(); const u2 = await sweep(rm, st, { sends: false })
   check("9v a pause Stripe does not show back is not reported as held", u2?.renewalsHeld === 0 && said9(/renewal is HELD/) === 0 && said9(/COULD NOT CHECK OR HOLD/) === 1, u2)
-  // RULE MOVED (integrator practice ruling 2026-12-30): the lead time is the subscriber's for monthly too, so an undelivered
-  // monthly notice holds the charge as an annual one does (was: "a monthly renewal is never paused").
+  // Stricter assertion (CONTROL 9x kept): the lead time is the subscriber's for monthly too, so an undelivered monthly notice holds
+  // the charge as an annual one does.
   rm = rWorld({ daysLeft: 1, term: 30 }); st = stripeFor(1, "month"); reset(); await sweep(rm, st, { sends: false })
   check("9w an undelivered monthly renewal is held too", st.calls === 1 && said9(/renewal is HELD/) === 1, st.calls)
   rm = rWorld({ daysLeft: 2, over: { cancel_at: new Date(T0 + 2 * DAY).toISOString() } }); st = stripeFor(2); reset(); await sweep(rm, st, { sends: false })
@@ -617,14 +649,28 @@ async function main() {
   const r8w2 = await withdraw(bellOnly)
   check("7v CONTROL a bell-only deletion leaves no task", !bellOnly.__noMutation && !bellOnly.__loadError && r8w2.tasks.length === 0, bellOnly.__loadError)
 
+  // r9 P2: the SAME face withdrawn again (a new grant) is a new withdrawal, so a new task.
+  const twice = async (mod: any) => { const m: any = vw(); G.__LP2.ledger = null; G.__LP2.realLedger = true
+    await quiet(() => mod.revokeTwinLikenessEverywhere?.(m, { brokerageId: B1, likenessId: F1, revokedByUserId: U_SEAT }))
+    m.tables.agent_voice_consents.push({ id: "c2", brokerage_id: B1, agent_id: "a1000000-0000-4000-8000-000000000160", elevenlabs_voice_id: null, likeness_ids: [F1], revoked_at: null, twin_grant: null })
+    await quiet(() => mod.revokeTwinLikenessEverywhere?.(m, { brokerageId: B1, likenessId: F1, revokedByUserId: U_SEAT })); G.__LP2.realLedger = false; return (m.tables.tasks as any[]).length }
+  const two = await twice(vcm)
+  check("7w withdrawing the same face a second time writes a second task", two === 2, two)
+  const byText = await mutant(vc, "${[...withdrawal].sort().join(\",\")}|${staffText}", "${staffText}")
+  const oneOnly = await twice(byText)
+  check("7x CONTROL keyed on the words alone, the second withdrawal writes nothing", !byText.__noMutation && !byText.__loadError && oneOnly === 1, byText.__loadError ?? oneOnly)
+
   section("8 — counsel packet (every file stays DRAFT)")
   const packet = raw("docs/legal/drafts/v2026-12-29/00-COUNSEL-REVIEW-PACKET.md")
   const row = (t: string, id: string) => t.split("\n").find((l) => l.startsWith(`| ${id} |`)) ?? ""
-  // RULE MOVED (r8): five drafts are now rebuilt, so "did not remake 01-11" would be false. The rule: the packet names which were
-  // not rebuilt, those are absent from the folder, the rebuilt ones exist and every file says it is a draft.
+  // WORDING MOVED: the packet now says which drafts were not rebuilt, not that none of 01-11 was.
   const DIR = "docs/legal/drafts/v2026-12-29", rebuilt = ["02", "03", "05", "07", "09"], notRebuilt = ["01", "04", "06", "08", "10", "11"]
-  const inDir = (existsSync(join(ROOT, DIR)) ? readdirSync(join(ROOT, DIR)) : []).filter((f) => f.endsWith(".md"))
-  check("8a the packet says it is a partial rebuild and which drafts were not remade; the folder matches; every file is DRAFT", /DRAFT — NOT IN FORCE/.test(packet) && /DRAFT — not approved by counsel/.test(proc) && /Drafts 01, 04, 06, 08, 10 and 11 were NOT rebuilt/.test(packet) && rebuilt.every((n) => inDir.some((f) => f.startsWith(`${n}-`))) && !inDir.some((f) => notRebuilt.some((n) => f.startsWith(`${n}-`))) && inDir.every((f) => /DRAFT — NOT IN FORCE/.test(raw(`${DIR}/${f}`)) && packet.includes(f)), inDir)
+  const draftsHold = () => { const inDir = (existsSync(join(ROOT, DIR)) ? readdirSync(join(ROOT, DIR)) : []).filter((f) => f.endsWith(".md")); return rebuilt.every((n) => inDir.some((f) => f.startsWith(`${n}-`))) && !inDir.some((f) => notRebuilt.some((n) => f.startsWith(`${n}-`))) && inDir.every((f) => /DRAFT — NOT IN FORCE/.test(raw(`${DIR}/${f}`)) && packet.includes(f)) }
+  check("8a the packet says it is a partial rebuild and which drafts were not remade; the folder matches; every file is DRAFT", /DRAFT — NOT IN FORCE/.test(packet) && /DRAFT — not approved by counsel/.test(proc) && /Drafts 01, 04, 06, 08, 10 and 11 were NOT rebuilt/.test(packet) && draftsHold())
+  const planted = join(ROOT, DIR, `06-LP2-PLANTED-${process.pid}.md`)
+  let caught = false
+  if (existsSync(join(ROOT, DIR))) { writeFileSync(planted, "# A file that is not a draft and that the packet does not name\n"); try { caught = !draftsHold() } finally { unlinkSync(planted) } }
+  check("8a CONTROL a planted file in the folder is caught, and removing it restores the answer", caught && draftsHold())
   check("8d the renewal-law, annual-reminder, records and biometric questions are asked", [/17\. \*\*Reach of the automatic-renewal law/, /18\. \*\*Annual reminder/, /19\. \*\*Records kept at the platform/, /20\. \*\*Voice and face models/].every((q) => q.test(packet)))
   check("8g m1408 is recorded as applied, with its date", /Holds today: m1408 is applied \(ledger `20261216041812`, 2026-12-16\)/.test(row(packet, "MP-4")))
   check("8 CONTROL the row finder returns nothing for a row that is not there", row(packet, "MP-99") === "")
