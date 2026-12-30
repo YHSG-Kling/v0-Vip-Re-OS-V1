@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * scripts/wave159-k3-guard.ts — wave 159, lane 159K3. THE CONTACT PORTAL BY KERNEL PERSONA, AND THE SELLER PLAN DOOR.
  *
@@ -316,7 +317,7 @@ async function main() {
     ],
     seller_intakes: [], property_upgrades: [], qr_codes: [], generated_documents: [],
     users: [{ id: U_AGENT, brokerage_id: B1, first_name: "Jordan", last_name: "Rivera", user_type: "agent" }],
-    brokerages: [{ id: B1, name: "Harbourview Homes" }, { id: B2, name: "Other Tenant Realty" }],
+    brokerages: [{ id: B1, name: "Harbourview Homes", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */ }, { id: B2, name: "Other Tenant Realty" }],
   })
   G.__K3.mem = memSupabase(seedPlan())
   const mem = G.__K3.mem as MemClient
@@ -340,6 +341,11 @@ async function main() {
   if (Page && v) {
     const anon = await render({ v })
     check("HANDOFF 1 — an anonymous scan of the yard sign / postcard opens the price-free plan (the chapters render)", /Welcome to your plan/.test(anon.text) && /How we will market your home/.test(anon.text), anon.threw ?? anon.text.slice(0, 200))
+    const firm = mem.tables.brokerages.find((b) => b.id === B1)!, keptLogo = firm.logo_url
+    firm.logo_url = null
+    const bare = await render({ v })
+    firm.logo_url = keptLogo
+    check("HANDOFF 1 NEGATIVE (OI-W160-13 control) — with no logo on file the same plan is held: no chapter renders", !/Welcome to your plan/.test(bare.text) && /isn.{1,6}t available/.test(bare.text), bare.text.slice(0, 200))
     check("HANDOFF 1 NEGATIVE — the anonymous scan sees NO pricing and NO net scenarios (the share IS recorded for this version, so only WHO is looking holds it back)",
       anon.html.length > 500 && !PRICE.test(anon.text) && !/\$4[0-4]5,000/.test(anon.text), anon.text.slice(0, 400))
     check("HANDOFF 1 NEGATIVE (red at base) — the anonymous scan sees no appointment time and no private situation (the persona label of a seller during a separation)",

@@ -1713,9 +1713,9 @@ export const DECISION_DOMAINS: Record<DecisionDomain, DecisionDomainRule> = {
     label: "High-risk platform, security and legal",
     seats: AGENT_ACTION_APPROVER_USER_TYPES,
     assignedOnly: new Set<string>(),
-    protectedActs: ["public_release"], protectedSeats: new Set<string>(),
+    protectedActs: ["public_release", "shared_state_rule"], protectedSeats: new Set<string>(),
     who: "The existing privileged seat (owner, broker or admin), with separation of duty where the act requires it.",
-    protectedRule: "A public release needs the platform owner's explicit authorization — no tenant seat and no AI releases it.",
+    protectedRule: "A public release needs the platform owner's explicit authorization, and a state rule every brokerage shares is changed by platform staff — no tenant seat and no AI does either.",
     machine: "The AI prepares evidence and runs only operations it was specifically authorized for; it never acts as a privileged person.",
     door: "Owner-held release",
   },
@@ -1731,6 +1731,7 @@ const aSeat = (seat: string | null | undefined) => { const w = seatWords(seat); 
 const ACT_WORDS: Record<string, string> = {
   paid_spend: "approve paid spend", verify: "mark an item verified", payment_destination: "change where a payment goes",
   disbursement: "release a disbursement", settlement: "settle funds", public_release: "approve a public release",
+  shared_state_rule: "change a state rule every brokerage shares",
 }
 
 /** users.status carries no CHECK; these words mean the seat may not act (deleted_at set also means so). */

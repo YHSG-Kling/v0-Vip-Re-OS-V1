@@ -189,6 +189,12 @@ function getChannelSpecificNotes(channel_intent?: string): string | null {
   return channel_intent && channelNotes[channel_intent] ? channelNotes[channel_intent] : null
 }
 
+/** OI-W160-13: a text carries no logo, so it carries the brokerage's NAME (licence advertising rules). */
+export function withBrokerageName(message: string, brokerageName: string | null | undefined): string {
+  const name = brokerageName?.trim()
+  return !name || message.toLowerCase().includes(name.toLowerCase()) ? message : `${message.trimEnd()} - ${name}`
+}
+
 /**
  * Check if content meets brand requirements
  */
@@ -210,8 +216,11 @@ export function validateBrandCompliance(
 
   // Check for required elements (simple text matching)
   for (const element of requirements.required_elements) {
-    const elementPatterns = getElementPatterns(element)
-    const found = elementPatterns.some((pattern) => contentLower.includes(pattern.toLowerCase()))
+    // OI-W160-13: when the caller says which logo FILE the piece carries, the logo is judged on that file — placeholder
+    // text such as "[logo]" never counts as one.
+    const found = element === "brokerage_logo" && content.metadata && "logo_url" in content.metadata
+      ? Boolean(content.metadata.logo_url)
+      : getElementPatterns(element).some((pattern) => contentLower.includes(pattern.toLowerCase()))
 
     if (!found) {
       missing.push(element)

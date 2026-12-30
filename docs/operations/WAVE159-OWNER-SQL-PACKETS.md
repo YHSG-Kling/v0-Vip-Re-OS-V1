@@ -3960,3 +3960,9 @@ File: `supabase/migrations/m1605-an-acceptance-receipt-names-the-signed-in-perso
 **Consequence:** a `users` row that a receipt names cannot be removed (receipts are final, m1408); account deletion anonymises it.
 
 **Code waiting on this packet:** none that needs a row. The only write (`app/actions/public/tos-acceptance.ts` appendReceipts) stores the same receipt without the column while it is absent (PGRST204 / 42703), driven by `test:wave160-lp2` check 4c.
+
+## Packet — m1606: phrase patterns for the state fair-housing rows that had none (Dec 30, lane NAT-1 — owner: the OS covers all of the US)
+
+`supabase/migrations/m1606-phrase-patterns-for-the-patternless-state-fair-housing-rows.sql`. WRITTEN, NOT APPLIED. It adds
+phrase patterns to 37 `state_protected_classes` rows, so only an exclusionary phrase (never a bare class name) holds a piece.
+Tested with its rollback in a local Postgres 16 sandbox only. Until it is applied those rows raise advisories, not holds.

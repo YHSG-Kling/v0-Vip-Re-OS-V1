@@ -209,6 +209,12 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
     reason: "The provider redelivers, but a disconnected account or a bad file needs a person; the item closes itself when a later delivery keeps the files.",
     describes: "a completed e-signature envelope whose signed PDF or certificate was not kept in the deal file",
   },
+  shared_state_rule: {
+    tier: "escalate",
+    action: null,
+    reason: "A state rule every brokerage in the state shares is changed by platform staff only; an approval of a rule nothing runs needs an engineering change.",
+    describes: "an approved state-rule change waiting on platform staff",
+  },
   reaper_run_failed: {
     tier: "escalate",
     action: null,
@@ -287,7 +293,7 @@ export async function recordSelfHeal(svc: any, evt: {
   action: string
   outcome: SelfHealOutcome
   detail?: Record<string, unknown>
-}): Promise<void> {
+}): Promise<boolean> {
   // Best-effort and NEVER throws (its callers record a heal after the decision already ran),
   // but a refusal is READ and reported, never swallowed (CLAUDE.md §3) — a resolved { error }
   // and a thrown/rejected insert both land in the same log line.
@@ -301,8 +307,10 @@ export async function recordSelfHeal(svc: any, evt: {
       detail: (evt.detail ?? {}) as any,
     })) ?? {}
     if (ledgerErr) console.error(`[self-heal-ledger] self_heal_events row refused: ${ledgerErr.message}`)
+    return !ledgerErr
   } catch (e) {
     console.error(`[self-heal-ledger] self_heal_events insert threw: ${e instanceof Error ? e.message : String(e)}`)
+    return false
   }
 }
 

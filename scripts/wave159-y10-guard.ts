@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * scripts/wave159-y10-guard.ts — WAVE 159, round Y, lane Y10 (gates G159-N20, G159-N21, G159-N22).
  *
@@ -169,7 +170,7 @@ async function n20() {
   }
   const world = (audit: Row[]): MemClient => {
     const mem = memSupabase({
-      brokerages: [{ id: B, status: "active", state: "fl", name: "Harbor Fixture Realty" }],
+      brokerages: [{ id: B, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, status: "active", state: "fl", name: "Harbor Fixture Realty" }],
       subscriptions: [{ id: id(), brokerage_id: B, status: "active" }],
       lead_scraping_markets: [{ id: id(), brokerage_id: B, is_active: true, city: "Pace", state: "FL", zip_codes: ["32571"] }],
       users: people(), agents: roster(),
@@ -372,7 +373,7 @@ async function n21() {
   const origConfig = { play: "just_listed", zips: ["32571", "32583"], dmas: [], cities: [], video_project_id: V1, creative_video_url: MASTER, creative_source: "tv_master", tv_spot_spec_version: "fixture-1", version: 1 }
   const origRow = { id: ORIG, brokerage_id: B, agent_user_id: U_AGENT, team_id: null, visibility_scope: "agent", created_by: U_AGENT, campaign_name: "Spring listing spot", platform: "vibe_ctv", objective: "awareness", status: "draft", daily_budget: 25, lifetime_budget: null, start_date: null, end_date: null, marketing_campaign_id: null, targeting_config: origConfig }
   const mem = memSupabase({
-    brokerages: [{ id: B, name: "Harbor Fixture Realty", status: "active", plan_tier: null }],
+    brokerages: [{ id: B, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, name: "Harbor Fixture Realty", status: "active", plan_tier: null }],
     users: people(), agents: roster(),
     teams: [], team_members: [], locations: [], user_role_assignments: [], organization_members: [], brokerage_settings: [],
     ai_video_projects: [{ id: V1, brokerage_id: B, title: "Spring listing", status: "completed", video_url: "https://cdn.fixture.test/social.mp4", duration_seconds: 30, format: "16:9", listing_id: null,
@@ -497,7 +498,7 @@ async function n22() {
     status: "scheduled", send_date: PAST, approval_status: null, audience_segment_id: SEG, audience_filter: null, campaign_format: "one_off", updated_at: "2026-11-29T00:00:00.000Z", ...o })
   const world = (campaigns: Row[], ledger: Row[] = []): MemClient => {
     const mem = memSupabase({
-      brokerages: [{ id: B, name: "Harbor Fixture Realty", dba: null, address: "100 Harbor Blvd", address_line2: "Suite 2", city: "Destin", state: "FL", zip: "32541", license_number: "CQ1001234", license_state: "fl", status: "active", plan_tier: null }],
+      brokerages: [{ id: B, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, name: "Harbor Fixture Realty", dba: null, address: "100 Harbor Blvd", address_line2: "Suite 2", city: "Destin", state: "FL", zip: "32541", license_number: "CQ1001234", license_state: "fl", status: "active", plan_tier: null }],
       users: people(), agents: roster(),
       teams: [], team_members: [], locations: [], brokerage_brand_settings: [], user_role_assignments: [], organization_members: [], brokerage_settings: [],
       platform_credentials: [{ id: id(), brokerage_id: B, platform: "sendgrid", is_active: true, config: { from_email: "news@harbor-fixture.test", from_name: "Harbor Fixture Realty" } }],

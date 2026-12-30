@@ -226,7 +226,8 @@ export async function evaluateOutbound(
 
   // ══════════════════════════════════════════════════════════════════════════
   // GATE 4 — Fair Housing
-  // Delegates to evaluateRegulatoryCompliance (owns the rule array).
+  // Federal: evaluateRegulatoryCompliance (owns the rule array). State: the ONE state evaluator, for the states this
+  // brokerage works in (lib/compliance-rules/state-fair-housing.ts), so a video script is held to them too.
   // ══════════════════════════════════════════════════════════════════════════
 
   const regulatoryViolations = evaluateRegulatoryCompliance({
@@ -241,6 +242,21 @@ export async function evaluateOutbound(
     if (v.suggested_fix) {
       suggestedFixes.push(v.suggested_fix)
     }
+  }
+
+  const advisories: string[] = []
+  try {
+    const { evaluateStateProtectedClasses, formatStateFairHousingAdvisory } = await import("@/lib/compliance-rules/state-fair-housing")
+    const state = await evaluateStateProtectedClasses({ content, brokerageId: actorContext.brokerageId, client: opts?.client })
+    for (const v of state.violations) {
+      // Warn mode (low) is review, never a block (lib/kernel/law-rule-healing.ts).
+      if (v.severity === "low") { advisories.push(formatStateFairHousingAdvisory(v)); continue }
+      violations.push(`FairHousing: ${formatStateFairHousingAdvisory(v)}`)
+      if (v.suggested_fix) suggestedFixes.push(v.suggested_fix)
+    }
+    advisories.push(...state.advisories)
+  } catch (e) {
+    violations.push(`FairHousing: state Fair Housing rules could not be checked (${(e as Error)?.message ?? String(e)})`)
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -341,6 +357,7 @@ export async function evaluateOutbound(
   // ══════════════════════════════════════════════════════════════════════════
 
   return {
+    advisories,
     allowed,
     violations,
     blockedReason,

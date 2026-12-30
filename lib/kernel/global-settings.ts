@@ -308,14 +308,28 @@ export async function updateGlobalSettings(params: {
 }): Promise<void> {
   // Note: SMTP + API keys are secrets — do NOT update via this function.
   // A separate hardened update function will handle those fields.
-  const { brokerageId } = await requireBrokerAdmin(params.userId, params.db)
+  const { brokerageId, userType } = await requireBrokerAdmin(params.userId, params.db)
   // Guarantee a row exists first so saving on a fresh brokerage creates it
   // instead of silently updating zero rows.
+  // A seat that may not set the brokerage logo leaves it (and the website mirror of it) alone; its other settings still save.
+  if (params.updates.app_logo_url !== undefined) {
+    const { brokerageLogoRefusal } = await import("@/lib/branding/logo-authority")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    if (await brokerageLogoRefusal(createServiceClient(), brokerageId, userType)) params = { ...params, updates: { ...params.updates, app_logo_url: undefined } }
+  }
   await ensureGlobalSettingsRow(brokerageId, params.userId)
   // Service client for the same RLS reason as ensureGlobalSettingsRow. The caller
   // is already authorized by requireBrokerAdmin above — is_brokerage_admin()'s own
   // roster (admin | broker | broker_owner) plus the platform superadmin.
   const svc = createServiceClient()
+
+  // OI-W160-13: a storage logo must sit in THIS tenant's folders — another tenant's object is never saved here. (An address
+  // outside our bucket is held at render, lib/branding/logo-readable.ts.)
+  const logoUpdate = (params.updates as { app_logo_url?: unknown }).app_logo_url
+  if (typeof logoUpdate === "string" && logoUpdate.trim()) {
+    const { logoStoragePath, logoBelongsTo } = await import("@/lib/branding/logo-readable")
+    if (logoStoragePath(logoUpdate.trim()) && !(await logoBelongsTo(logoUpdate.trim(), brokerageId))) throw new Error("That logo file is not one of your brokerage's. Upload your own logo.")
+  }
 
   const { error } = await svc
     .from("global_settings")

@@ -16,6 +16,7 @@
  *   - noLogo=true: skip compositing, use brokerage name text in the prompt instead
  */
 
+import { resolveBrandLogo } from "@/lib/branding/resolve-brand-context"
 import { requireStaffWriteContextForTenant } from "@/lib/auth/require-caller"
 import { createServiceClient } from "@/lib/supabase/service"
 import {
@@ -185,6 +186,9 @@ export async function generateMarketingImage(
   } catch {}
 
   // Generate the image
+  // The ONE cascade decides the mark (team > brokerage > wizard); the reads above are the fallback.
+  logoUrl = (await resolveBrandLogo({ brokerageId: ctx.brokerageId, agentUserId: ctx.userId })) ?? logoUrl
+
   const genResult = await generateImage({
     prompt: input.prompt,
     purpose: input.purpose,
@@ -192,6 +196,7 @@ export async function generateMarketingImage(
     quality: input.quality,
     style: input.style,
     brand: {
+      brokerageId: ctx.brokerageId,
       brokerageName: brokerage?.name ?? null,
       brokerageDba: brokerage?.dba ?? null,
       brokerageLicense: brokerage?.license_number ?? null,

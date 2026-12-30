@@ -155,7 +155,7 @@ const ans = (value: unknown, when: string) => ({ value, said_by: "seller", said_
 
 function world(o: { answers: Record<string, unknown> | null }): MemClient {
   const m = memSupabase({
-    brokerages: [{ id: B1, name: "Harbor Realty", primary_color: "#1f4e79", license_number: "BK3001", license_state: "FL", is_demo: false, city: "Pace", state: "FL" }],
+    brokerages: [{ id: B1, name: "Harbor Realty", logo_url: "https://cdn.example.test/logo.png", primary_color: "#1f4e79", license_number: "BK3001", license_state: "FL", is_demo: false, city: "Pace", state: "FL" }],
     users: [{ id: U_A1, brokerage_id: B1, user_type: "agent", status: "active", first_name: "Dana", last_name: "Reyes", email: "dana@harbor.test", phone: "555-0100", location_id: null, deleted_at: null, team_id: null, email_signature: null }],
     agents: [{ id: AG_A1, user_id: U_A1, brokerage_id: B1, team_id: null, is_active: true, public_slug: "dana-reyes", license_number: "SL0012345", license_state: "FL", bio: null, specializations: [], languages: [] }],
     agent_licenses: [{ agent_id: AG_A1, license_number: "SL0012345", license_state: "FL" }],
@@ -380,6 +380,12 @@ async function main() {
     const otherUser = ready ? await render({ v: v! }, { id: U_A2, email: "other@harbor.test" }) : absent
     const staff = ready ? await render({ v: v! }, { id: U_A1, email: "dana@harbor.test" }) : absent
     const sellerText = textOf(sellerSession.html)
+    // FIXTURE MOVED (OI-W160-13) control: the same seller, the same plan, with the brokerage's logo removed — held.
+    const firm = (G.__Y.mem.tables.brokerages as Array<{ id: string; logo_url: string | null }>).find((b) => b.id === B1)!, keptLogo = firm.logo_url
+    firm.logo_url = null
+    const bare = ready ? await render({ v: v! }, { id: SELLER_USER, email: "Jane.Seller@Example.test" }) : absent
+    firm.logo_url = keptLogo
+    check("§1E NEGATIVE (OI-W160-13 control) — with no logo on file the seller's plan is held", /isn.{1,6}t available/.test(textOf(bare.html)), textOf(bare.html).slice(0, 200))
     check("§1E FIXTURE — 159D's own reader opens this version and says private pricing WOULD open (the approved estimate is recorded as shared with this seller for it), so only the page's own rule can hold the figures back",
       !!v && acc?.open === true && acc?.pricing === true, { v, acc })
     const planted = sellerSession.html.replace("</footer>", `<p class="hidden">Estimated proceeds $${(MID - 5828).toLocaleString("en-US")}</p></footer>`)

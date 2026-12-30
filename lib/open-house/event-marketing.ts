@@ -246,6 +246,7 @@ export async function draftEventMarketing(svc: Db, eventId: string, deps: DraftD
   if (error) return { ok: false, error: `event read refused: ${error.message}` }
   if (!ev?.brokerage_id || !isEventKind(ev.event_type)) return { ok: false, error: "event not found" }
   const brand = await resolveEventBrand(svc, ev, deps)
+  if (brand.owner !== "platform") if (!brand.logoUrl) return { ok: false, error: "Not drafted — add your logo under Settings, Branding; all marketing carries it." }
   const spec = EVENT_PRODUCER_REGISTRY[ev.event_type as EventKind]
   const online = isOnlineEvent(ev.event_type, ev.virtual_provider)
   const facts: EventMarketingFacts = {
