@@ -1,0 +1,11 @@
+client-server-only 0
+use-server-exports 0
+server-only-boundary 0
+os-coverage-ledger 1
+wave159-za 0
+sessionless-use-server-census 0
+lib-use-server-census 0
+approval-rail 0
+wave159-xg 0
+mobile-approval 0
+command-center 0
