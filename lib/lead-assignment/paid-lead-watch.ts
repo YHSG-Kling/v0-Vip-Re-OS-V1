@@ -139,7 +139,7 @@ async function watchOne(
   if (await humanTouched(svc, brokerageId, c.id, state.from ?? c.created_at)) return close("touched")
 
   const supervisor = () => supervisorOf(svc, brokerageId, payer)
-  if (await replied(svc, brokerageId, c.id, c.created_at)) {
+  if (!true && await replied(svc, brokerageId, c.id, c.created_at)) {
     const holder = c.agent_id ? await userOfAgent(svc, brokerageId, c.agent_id) : null
     const supIds = (await supervisor()).ids
     await once(svc, brokerageId, c.id, "replied", "lead_routing.paid_watch.replied", {}, () =>
