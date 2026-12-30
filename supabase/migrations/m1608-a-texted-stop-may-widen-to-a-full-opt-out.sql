@@ -1,0 +1,48 @@
+-- WRITTEN, NOT APPLIED (wave 160, lane LV-COMMS r8). Apply AFTER m1602 and m1607.
+--
+-- m1608 — A TEXTED STOP MAY WIDEN TO A FULL OPT-OUT, NEVER NARROW
+--
+-- m1347 refuses ANY change to platform_suppression_list.reason. With m1602 a texted STOP is `sms_stop` (texts and calls
+-- only) and the phone number is unique, so a later "never contact me" from the same number could not be recorded and email
+-- stayed open. The one change now allowed: sms_stop -> explicit_opt_out | litigator | tcpa_violation. Every other change of
+-- reason, every other column, DELETE and TRUNCATE are refused exactly as before (the function is m1347's, one condition
+-- changed; its triggers are unchanged). The writer is lib/platform/suppression-list.ts addToSuppressionList.
+
+BEGIN;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'platform_suppression_list_reason_check' AND pg_get_constraintdef(oid) LIKE '%sms_stop%') THEN
+    RAISE EXCEPTION 'm1608 needs m1602 first: sms_stop is not an allowed reason';
+  END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.platform_suppression_list_never_erased()
+RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+  IF TG_OP IN ('DELETE', 'TRUNCATE') THEN
+    RAISE EXCEPTION 'platform_suppression_list: a do-not-contact entry is never erased (m1347, Wave 159)'
+      USING ERRCODE = '42501';
+  END IF;
+  IF NEW.id IS DISTINCT FROM OLD.id
+     OR NEW.email IS DISTINCT FROM OLD.email
+     OR NEW.phone_digits IS DISTINCT FROM OLD.phone_digits
+     OR (NEW.reason IS DISTINCT FROM OLD.reason
+         AND NOT COALESCE(OLD.reason = 'sms_stop' AND NEW.reason IN ('explicit_opt_out','litigator','tcpa_violation'), false))
+     OR NEW.source_contact_id IS DISTINCT FROM OLD.source_contact_id
+     OR NEW.source_lead_id IS DISTINCT FROM OLD.source_lead_id
+     OR NEW.added_by_user_id IS DISTINCT FROM OLD.added_by_user_id
+     OR NEW.notes IS DISTINCT FROM OLD.notes
+     OR NEW.created_at IS DISTINCT FROM OLD.created_at
+     OR NEW.origin_brokerage_id IS DISTINCT FROM OLD.origin_brokerage_id
+     OR NEW.origin_recorded_at IS DISTINCT FROM OLD.origin_recorded_at
+     OR (NEW.source_brokerage_id IS DISTINCT FROM OLD.source_brokerage_id AND NEW.source_brokerage_id IS NOT NULL)
+  THEN
+    RAISE EXCEPTION 'platform_suppression_list: an opt-out and its provenance are immutable; reason may only widen from sms_stop, and only the m1346 foreign key may clear source_brokerage_id (m1347, m1608)'
+      USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+COMMIT;

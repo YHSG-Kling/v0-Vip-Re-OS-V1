@@ -19,13 +19,40 @@ import { createServiceClient } from "@/lib/supabase/service"
 
 type SuppressionReason =
   | "explicit_opt_out"
-  /** A STOP texted to us: binds texts and calls only (OI-W160-10). Migration m1602 adds it to the live CHECK. */
+  /** A STOP texted to us on ANY messaging channel (SMS, WhatsApp, RCS): despite the name it binds ALL automated texts and
+   *  calls, never email or mail (OI-W160-10). Migration m1602 adds it to the live CHECK; m1608 lets it widen. */
   | "sms_stop"
   | "tcpa_violation"
   | "federal_dnc"
   | "spam_complaint"
   | "litigator"
   | "manual_admin"
+
+/** Reasons that bind calls and texts only (check-suppression.ts platformReasonBinds); every other reason binds every channel. */
+const TELEPHONE_ONLY: ReadonlySet<string> = new Set(["sms_stop", "federal_dnc"])
+const WIDER: ReadonlySet<string> = new Set(["explicit_opt_out", "litigator", "tcpa_violation"])
+
+/**
+ * The person is already listed and now asks for MORE: an all-channel reason must not be lost to the unique key behind a
+ * narrower row. Widen it (the m1608 trigger allows only sms_stop to widen), count exactly one row, read it back.
+ * null = the entry now binds every channel; otherwise why it does not.
+ */
+async function widenEntry(supabase: any, column: "phone_digits" | "email", value: string, reason: SuppressionReason): Promise<string | null> {
+  const { data, error } = await supabase.from("platform_suppression_list").select("id, reason").eq(column, value).limit(5)
+  if (error) return `the existing entry could not be read: ${error.message}`
+  const found = (data ?? []) as Array<{ id: string; reason: string }>
+  if (found.length === 0) return "the existing entry was not found"
+  if (found.some((r) => !TELEPHONE_ONLY.has(r.reason))) return null
+  const target = WIDER.has(reason) ? reason : "explicit_opt_out"
+  for (const row of found) {
+    const { data: changed, error: upErr } = await supabase.from("platform_suppression_list").update({ reason: target }).eq("id", row.id).eq("reason", row.reason).select("id")
+    if (upErr) return `${row.reason} could not be widened to ${target}: ${upErr.message}`
+    if ((changed ?? []).length !== 1) return `${row.reason} was not widened to ${target} (${(changed ?? []).length} rows changed)`
+    const { data: back, error: backErr } = await supabase.from("platform_suppression_list").select("reason").eq("id", row.id).maybeSingle()
+    if (backErr || back?.reason !== target) return `${row.reason} still reads ${back?.reason ?? "unknown"} after widening to ${target}`
+  }
+  return null
+}
 
 function normalizePhoneDigits(phone: string | null | undefined): string | null {
   if (!phone) return null
@@ -124,6 +151,7 @@ export async function addToSuppressionList(params: {
     })
   }
 
+  const failures: string[] = [] // every identifier is attempted: a phone that cannot widen never costs the email its row
   for (const row of inserts) {
     let { error: suppressErr } = await supabase.from("platform_suppression_list").insert(row).select().single()
     // A DO-NOT-CONTACT IS NEVER LOST TO ITS PROVENANCE (wave 158, m1292). source_brokerage_id is a foreign key to brokerages
@@ -138,11 +166,18 @@ export async function addToSuppressionList(params: {
       row.notes = note
       ;({ error: suppressErr } = await supabase.from("platform_suppression_list").insert(row).select().single())
     }
-    // A unique violation means already on the list = success. Anything else is a
-    // DNC that did NOT take — never report it as suppressed.
-    if (suppressErr && (suppressErr as { code?: string }).code !== "23505") {
-      return { added: false, reason: `suppression_refused: ${suppressErr.message}` }
-    }
+    // A unique violation means already on the list — success, unless the entry is narrower than what is asked now. Anything
+    // else is a DNC that did NOT take — never report it as suppressed.
+    if (suppressErr && (suppressErr as { code?: string }).code === "23505") {
+      if (TELEPHONE_ONLY.has(params.reason)) continue
+      const why = row.phone_digits ? await widenEntry(supabase, "phone_digits", String(row.phone_digits), params.reason) : await widenEntry(supabase, "email", String(row.email), params.reason)
+      if (why) failures.push(why)
+    } else if (suppressErr) failures.push(suppressErr.message)
+  }
+
+  if (failures.length > 0) {
+    console.error(`[suppression-list] ${params.reason} NOT fully recorded: ${failures.join("; ")}`)
+    return { added: false, reason: `suppression_refused: ${failures.join("; ")}` }
   }
 
   return { added: true, reason: `suppressed_${params.reason}` }

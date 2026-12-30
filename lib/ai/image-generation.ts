@@ -29,6 +29,7 @@ import "server-only"
 import { hostRenderedMedia } from "@/lib/remotion/media-host"
 import { createServiceClient } from "@/lib/supabase/service"
 import sharp from "sharp"
+import { logoMarker } from "@/lib/storage/parse-object-url"
 import { callConnector } from "@/lib/agentic-os/connector-gateway"
 import { IMAGE_SCENE_REALISM_PROMPT_BLOCK } from "@/lib/video/realism-profile"
 import { imageUsageFrom, priceImageGeneration } from "@/lib/vendor-governance/cost-normalizer"
@@ -327,9 +328,12 @@ async function generateImageBehindTheDoor(input: GenerateImageInput): Promise<Ge
   //    branding on photos and videos in the MLS feed.
   const logoUrl = input.brand?.logoUrl
   const skipLogo = input.brand?.noLogo === true || input.brand?.mlsClean === true
+  let marker = "" // travels with the file: this logo is already on it
   if (logoUrl && !skipLogo) {
     try {
+      const before = finalImageBytes
       finalImageBytes = await compositeLogoOntoImage(finalImageBytes, logoUrl)
+      if (finalImageBytes !== before) marker = logoMarker(logoUrl)
     } catch {
       // Logo compositing is best-effort — don't fail the whole generation
     }
@@ -353,7 +357,7 @@ async function generateImageBehindTheDoor(input: GenerateImageInput): Promise<Ge
   try {
     permanentUrl = await hostRenderedMedia(
       createServiceClient(),
-      `ai-images/${input.purpose}/${Date.now()}-${randomSlug()}.png`,
+      `ai-images/${input.purpose}/${Date.now()}-${randomSlug()}${marker}.png`,
       Buffer.from(finalImageBytes),
       "image/png",
       "agent-media",

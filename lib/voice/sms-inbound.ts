@@ -47,7 +47,9 @@ export async function stopTenantsFor(svc: any, phone: string | null | undefined)
   return holder ? [holder.brokerageId] : tenantsForNumber(svc, phone)
 }
 
-/** A STOP texted to the PLATFORM's own number goes on the platform list. null = the number is not the platform's. */
+/** A STOP texted to the PLATFORM's own number goes on the platform list. null = the number is not the platform's.
+ *  WhatsApp and RCS STOPs are recorded as `sms_stop` too, on purpose: its scope is every automated text and call on every
+ *  messaging channel (OI-W160-10, the conservative reading of the FCC's 2024 revocation rules) — never split per channel. */
 export async function recordPlatformStop(to: string | null | undefined, from: string, surface: "sms" | "whatsapp" | "rcs" = "sms"): Promise<{ added: boolean; reason?: string } | null> {
   const platform = (process.env.TWILIO_PHONE_NUMBER ?? "").replace(/\D/g, "")
   if (!platform || platform !== String(to ?? "").replace(/\D/g, "")) return null
@@ -55,7 +57,7 @@ export async function recordPlatformStop(to: string | null | undefined, from: st
   const notes = `${surface.toUpperCase()} STOP to the platform's own number`
   const res = await addToSuppressionList({ phone: from, reason: "sms_stop", notes })
   // Until m1602 is applied the CHECK refuses `sms_stop`: the STOP is still kept, on the reason that blocks every channel
-  // (fail closed). The m1347 trigger refuses a later change of `reason`, so no existing row is ever rewritten.
+  // (fail closed). No existing row is narrowed or rewritten here.
   if (res.added || !/reason_check/.test(res.reason)) return res
   return addToSuppressionList({ phone: from, reason: "explicit_opt_out", notes: `${notes} (recorded before sms_stop existed)` })
 }

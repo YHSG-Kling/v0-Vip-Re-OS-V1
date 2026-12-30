@@ -326,7 +326,7 @@ async function main() {
   stopSeed([line(B, false), line(B2, false)])
   const stopRes = await settle<any>(() => deliver("STOP"))
   const scoped = rows("contact_suppression_list")
-  // RULE MOVED (integrator ruling under §6, 2026-12-30; owner may override): a texted STOP is texts AND calls, not texts only.
+  // Integrator ruling OI-W160-10 (owner may override): a texted STOP is texts AND calls. (This guard is new in wave 160: no shipped check moved.)
   const keyed = (list: Row[]) => list.map((r) => `${r.brokerage_id}:${r.channel}`).sort().join()
   check("FAILING CASE a STOP to a number in two tenants' history is a texts-and-calls opt-out in EACH, none platform-wide", stopRes.value?.status === 200 && keyed(scoped) === [`${B}:phone`, `${B}:sms`, `${B2}:phone`, `${B2}:sms`].join() && rows("platform_suppression_list").length === 0, { status: stopRes.value?.status, threw: stopRes.threw, scoped, platform: rows("platform_suppression_list") })
   const CSP = await load("lib/kernel/compliance/check-suppression.ts")
@@ -365,7 +365,7 @@ async function main() {
   const flags = (id: string) => rows("contacts").find((r) => r.id === id)!
   legacySeed()
   const old = await oldStop("STOP")
-  // RULE MOVED (integrator ruling under §6, 2026-12-30): texts AND calls. Control kept: email, mail and B3 untouched.
+  // Integrator ruling OI-W160-10: texts AND calls. Control: email, mail and B3 untouched.
   check("FAILING CASE only the number's tenant is opted out, texts and calls (B3, email and mail untouched)", old.status === 200 && flags(C[0]).sms_opt_out === true && flags(C[0]).phone_opt_out === true && !flags(C[0]).dnc_status && !flags(C[0]).email_opt_out && !flags(C[0]).direct_mail_opt_out && !flags(C[2]).sms_opt_out && !flags(C[2]).email_opt_out && !rows("contact_suppression_list").some((r) => r.brokerage_id === B3), { s: old.status, c: rows("contacts"), l: rows("contact_suppression_list") })
   legacySeed()
   await oldStop("stop calling me")
@@ -756,11 +756,12 @@ async function main() {
 
   // coordinated posting: the duplicate check reads post_brief->>source
   const CP7 = await load("lib/social/coordinated-posting.ts")
-  const plan = async (kind: "text" | "jsonb", media: string[], deps: any = {}, prior: any[] = []) => {
+  const plan = async (kind: "text" | "jsonb", media: string[], deps: any = {}, prior: any[] = [], records: Record<string, any[]> = {}) => {
     const db = typedDb({
       users: [{ id: U.agent, brokerage_id: B, first_name: "Ana", last_name: "A", status: "active", team_id: "t1", location_id: null }, { id: U.broker, brokerage_id: B, first_name: "Bo", last_name: "B", status: "active", team_id: null, location_id: null }],
       social_media_accounts: [{ id: "acct-7", brokerage_id: B, user_id: U.agent, agent_id: "ag-a", platform: "facebook", account_id: "page-7", account_name: "Ana", scope: "pages_manage_posts", is_active: true, token_expires_at: null }],
       brokerage_settings: [{ brokerage_id: B, settings: { coordinated_posting: { enabled: true, tenant_wide: true, destinations: { "acct-7": { owner_user_id: U.agent, granted_by: U.agent, account_ref: "facebook:page-7", auto_approve: true, accept_reach: ["agents", "team", "office", "tenant"], authority: "owner_opt_in" } } } } }],
+      ...records,
       social_posts: [sp({ id: "src-7", user_id: U.broker, agent_id: null, status: "published", media_urls: media, post_brief: null }), ...prior],
     }, kind)
     G.__LV.mem = db; G.__LV.scope = { ok: true, scope: { kind: "tenant", canWrite: true, locationIds: [] } }
@@ -807,7 +808,7 @@ async function main() {
   section("r7.2 · OI-W160-13: a coordinated picture carries the sender's team or brokerage logo")
   const PIC = ["https://cdn.example.test/slide-1.png", "https://cdn.example.test/slide-2.png"]
   const asked: any[] = [], stamped: any[] = []
-  const logoDeps = (logo: any, fail = false) => ({ resolveLogo: async (i: any) => { asked.push(i); return logo }, brandImage: async (i: any) => { stamped.push(i); return fail ? { ok: false, why: "the logo file could not be downloaded" } : { ok: true, url: i.imageUrl + "?branded=" + encodeURIComponent(i.logoUrl) } } })
+  const logoDeps = (logo: any, fail = false) => ({ storedType: async () => null as string | null, resolveLogo: async (i: any) => { asked.push(i); return logo }, brandImage: async (i: any) => { stamped.push(i); return fail ? { ok: false, why: "the logo file could not be downloaded" } : { ok: true, url: i.imageUrl + "?branded=" + encodeURIComponent(i.logoUrl) } } })
   const team = await plan(declared, PIC, logoDeps({ url: "https://cdn.example.test/team-logo.png", level: "team" }))
   check("FAILING CASE a carousel copy carries the logo on every slide, resolved for the sender's team", team.child?.media_urls?.length === 2 && team.child.media_urls.every((u: string) => /branded=.*team-logo/.test(u)) && team.child.post_brief.coordinated_logo_level === "team" && asked[0]?.teamId === "t1" && asked[0]?.agentUserId === U.agent, { team, asked })
   const bare = await plan(declared, PIC, logoDeps(null))
@@ -849,6 +850,52 @@ async function main() {
   check("POSITIVE CONTROL a text-only post passes the same gate", heldText.res?.staged === 1, heldText)
   const SVC = stripComments(readFileSync(join(process.cwd(), "lib/services/social-publishing.service.ts"), "utf8"))
   check("FAILING CASE scheduling a post asks the gate with its pictures and channels before it is scheduled", /mediaUrls: row\.media_urls[^}]*platforms: params\.platforms[\s\S]*runComplianceGate\(piece\)[\s\S]*if \(!gate\.passed\) return[\s\S]*status: "scheduled"/.test(SVC))
+
+  section("r8.1 · a STOP then 'never contact me' binds every channel; nothing narrows")
+  process.env.TWILIO_PHONE_NUMBER = "+15550009999"
+  const SL = await load("lib/platform/suppression-list.ts")
+  const listDb = () => mem7({ platform_suppression_list: [] }, { uuidIds: true, unique: { platform_suppression_list: [["phone_digits"], ["email"]] } })
+  const listed = () => G.__LV.mem.tables.platform_suppression_list as any[]
+  G.__LV.mem = listDb()
+  await V7.recordPlatformStop("+15550009999", "+15551230000")
+  const full = await settle<any>(() => SL.addToSuppressionList({ phone: "+15551230000", email: "p@example.test", reason: "explicit_opt_out" }))
+  const mailAfter = await settle<any>(() => CS.checkSuppression({ email: "p@example.test", brokerageId: B, channel: "email" }))
+  check("FAILING CASE the phone row widens to explicit_opt_out, the email is listed and blocked", full.value?.added === true && listed().filter((r) => r.phone_digits).every((r) => r.reason === "explicit_opt_out") && listed().some((r) => r.email === "p@example.test") && mailAfter.value?.suppressed === true, { full, rows: listed(), mailAfter })
+  const later = await settle<any>(() => V7.recordPlatformStop("+15550009999", "+15551230000"))
+  check("POSITIVE CONTROL a STOP after a full opt-out leaves it explicit_opt_out", later.value?.added === true && listed().filter((r) => r.phone_digits).map((r) => r.reason).join() === "explicit_opt_out", { later, rows: listed() })
+  G.__LV.mem = mem7({ platform_suppression_list: [{ id: "x", phone_digits: "5551230000", reason: "sms_stop" }] }, { uuidIds: true, unique: { platform_suppression_list: [["phone_digits"], ["email"]] } })
+  const realFrom = G.__LV.mem.from.bind(G.__LV.mem)
+  G.__LV.mem.from = (t: string) => { const b = realFrom(t); b.update = () => ({ eq: () => ({ eq: () => ({ select: async () => ({ data: null, error: { message: "immutable (m1347)", code: "42501" } }) }) }) }); return b }
+  const stuck = await settle<any>(() => SL.addToSuppressionList({ phone: "+15551230000", email: "p@example.test", reason: "explicit_opt_out" }))
+  check("ADVERSE a refused widening fails loud and the email row is still written", stuck.value?.added === false && /could not be widened/.test(stuck.value.reason) && listed().some((r) => r.email === "p@example.test"), { stuck, rows: listed() })
+  const M8 = readdirSync(migDir).filter((f) => f.startsWith("m1608")).map((f) => readFileSync(join(migDir, f), "utf8")).join("")
+  check("FAILING CASE m1608 lets only sms_stop widen (the trigger itself is proven in Postgres)", /OLD\.reason = 'sms_stop' AND NEW\.reason IN \('explicit_opt_out','litigator','tcpa_violation'\)/.test(M8) && /NEW\.phone_digits IS DISTINCT FROM OLD\.phone_digits/.test(M8))
+  process.env.TWILIO_PHONE_NUMBER = prevNum
+
+  section("r8.2 · one logo, never two; a video is known by its record")
+  const prevUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://ref.supabase.example.test"
+  const PU = await load("lib/storage/parse-object-url.ts")
+  const BRAND = { url: "https://cdn.example.test/brand-logo.png", level: "brokerage" }
+  const gen = (name: string) => `https://ref.supabase.example.test/storage/v1/object/public/agent-media/ai-images/social_post/${name}.png`
+  const marked = gen(`1-a${PU.logoMarker?.(BRAND.url)}`), otherLogo = gen(`2-b${PU.logoMarker?.("https://cdn.example.test/old.png")}`), plain = gen("3-c")
+  stamped.length = 0
+  const two = await plan(declared, [marked, otherLogo, plain], logoDeps(BRAND))
+  check("FAILING CASE a generated picture already carrying this logo is not stamped again", two.child?.media_urls?.[0] === marked && !stamped.some((x) => x.imageUrl === marked), { two, stamped })
+  check("POSITIVE CONTROL another logo's marker and an unmarked picture are stamped", stamped.map((x) => x.imageUrl).join() === [otherLogo, plain].join(), stamped)
+  const withRecords = async (records: Record<string, any[]>, url: string, extra: any = {}) => { stamped.length = 0; const r = await plan(declared, [url], { ...logoDeps(null), ...extra }, [], records); return r }
+  const overlay = await plan(declared, [PIC[0]], logoDeps(BRAND), [], { listing_media: [{ brokerage_id: B, file_url: PIC[0], media_type: "photo", has_logo_overlay: true }] })
+  check("FAILING CASE a listing photo recorded with a logo overlay is left as it is", overlay.child?.media_urls?.[0] === PIC[0], overlay)
+  const BARE = "https://cdn.example.test/v/9f8e7d"
+  const byRecord = await withRecords({ ai_video_projects: [{ brokerage_id: B, video_url: BARE }] }, BARE)
+  const byMime = await withRecords({}, BARE, { storedType: async () => "video/mp4" })
+  check("FAILING CASE a video link with no extension is a video by its record or stored type", byRecord.res?.staged === 1 && byMime.res?.staged === 1, { byRecord, byMime })
+  const unknown = await withRecords({}, BARE)
+  const theirs = await withRecords({ ai_video_projects: [{ brokerage_id: "other", video_url: BARE }] }, BARE)
+  check("POSITIVE CONTROL an unrecorded link (or another tenant's record) stays a picture and is held without a logo", unknown.res?.staged === 0 && theirs.res?.staged === 0, { unknown, theirs })
+  const IG = stripComments(readFileSync(join(process.cwd(), "lib/ai/image-generation.ts"), "utf8"))
+  check("the generator marks the object only when the logo actually went on", /finalImageBytes !== before\) marker = logoMarker\(logoUrl\)/.test(IG) && /\$\{randomSlug\(\)\}\$\{marker\}\.png/.test(IG))
+  process.env.NEXT_PUBLIC_SUPABASE_URL = prevUrl
 
   }
 

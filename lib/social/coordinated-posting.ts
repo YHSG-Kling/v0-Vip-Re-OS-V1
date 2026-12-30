@@ -35,6 +35,7 @@
  * it — not the cron, not a person's retry — until `reconcileSocialPublishLedger` has asked the provider.
  */
 import { createHash } from "node:crypto"
+import { logoMarker } from "@/lib/storage/parse-object-url"
 import { mergeBrokerageSettings } from "@/lib/settings/brokerage-settings-merge"
 import { resolveTenantAdmin, TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 
@@ -352,11 +353,52 @@ async function defaultComplianceGate(i: GatedPiece) {
 }
 // ── OI-W160-13: a picture or carousel carries the sender's team logo, else the brokerage's (the ONE brand resolver) ──
 const VIDEO_URL_RE = /\.(mp4|mov|webm|m4v|m3u8)($|[?#])/i
-/** The media that must carry the logo. Video is branded by its own render; a text-only post names the brokerage instead. */
-export const logoBearingMedia = (urls: unknown): string[] => (Array.isArray(urls) ? urls : []).filter((u): u is string => typeof u === "string" && !VIDEO_URL_RE.test(u))
+
+export interface MediaFact { url: string; video: boolean; hasLogoOverlay: boolean }
+/**
+ * What each file IS, from the tenant's own media records, else our storage metadata; the extension only when neither knows
+ * it. The URL is never fetched. A record that cannot be read refuses (nothing is guessed).
+ */
+async function mediaFacts(svc: Svc, brokerageId: string, urls: string[], storedType: NonNullable<LogoDeps["storedType"]>): Promise<{ ok: true; facts: MediaFact[] } | { ok: false }> {
+  if (urls.length === 0) return { ok: true, facts: [] }
+  const [listing, videos, assets] = await Promise.all([
+    svc.from("listing_media").select("file_url, media_type, has_logo_overlay").eq("brokerage_id", brokerageId).in("file_url", urls),
+    svc.from("ai_video_projects").select("video_url").eq("brokerage_id", brokerageId).in("video_url", urls),
+    svc.from("marketing_assets").select("asset_url, asset_type").eq("brokerage_id", brokerageId).in("asset_url", urls),
+  ])
+  if (listing.error || videos.error || assets.error) return { ok: false }
+  const facts: MediaFact[] = []
+  for (const url of urls) {
+    const lm = ((listing.data ?? []) as Array<{ file_url: string; media_type: string | null; has_logo_overlay: boolean | null }>).find((r) => r.file_url === url)
+    const asset = ((assets.data ?? []) as Array<{ asset_url: string; asset_type: string | null }>).find((r) => r.asset_url === url)
+    const recorded = ((videos.data ?? []) as Array<{ video_url: string }>).some((r) => r.video_url === url) ? "video" : lm?.media_type ?? asset?.asset_type ?? null
+    const type = recorded ?? (await storedType(url))
+    facts.push({ url, video: type ? /video|reel/i.test(type) : VIDEO_URL_RE.test(url), hasLogoOverlay: lm?.has_logo_overlay === true })
+  }
+  return { ok: true, facts }
+}
+/** The stored content type of a file in OUR storage (storage metadata); null for anything else. Never fetches the URL. */
+async function defaultStoredType(url: string): Promise<string | null> {
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL
+  if (!base || !url.startsWith(`${base}/storage/`)) return null
+  const { parseStorageObjectUrl } = await import("@/lib/storage/parse-object-url")
+  const obj = parseStorageObjectUrl(url)
+  if (!obj) return null
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { data, error } = await createServiceClient().storage.from(obj.bucket).info(obj.objectPath)
+  if (error) { console.error(`[coordinated-posting] storage metadata unread for ${obj.objectPath}: ${error.message}`); return null }
+  return (data as { contentType?: string | null } | null)?.contentType ?? null
+}
+/** Is THIS logo already on the picture? The listing record says a logo overlay, or our generator marked the object. */
+function alreadyCarries(f: MediaFact, logoUrl: string): boolean {
+  if (f.hasLogoOverlay) return true
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL
+  return !!base && f.url.startsWith(`${base}/storage/v1/object/public/agent-media/ai-images/`) && f.url.endsWith(`${logoMarker(logoUrl)}.png`)
+}
 const ADD_LOGO_WHY = "Held — add your logo (team or brokerage brand settings), then coordinate this post again. A picture is never posted without it."
 
 export interface LogoDeps {
+  storedType?: (url: string) => Promise<string | null>
   resolveLogo?: (i: { brokerageId: string; teamId: string | null; agentUserId: string }) => Promise<{ url: string; level: string } | null>
   brandImage?: (i: { imageUrl: string; logoUrl: string; path: string }) => Promise<{ ok: true; url: string } | { ok: false; why: string }>
 }
@@ -491,7 +533,10 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
   if (publishable.length > 0 && owners.every((o) => !ownVoice.get(o))) notes.push("Same text on every account — none of these agents has a voice of their own on file, so the approved text is used as is.")
 
   const draft = deps.draft ?? defaultDraft
-  const pictures = logoBearingMedia(source.media_urls)
+  const media0 = await mediaFacts(svc, actor.brokerageId, (source.media_urls ?? []).filter((u: unknown): u is string => typeof u === "string"), deps.storedType ?? defaultStoredType)
+  if (!media0.ok) return { ok: false, error: "The pictures on this post could not be checked — nothing was sent." }
+  const pictureFacts = media0.facts.filter((f) => !f.video)
+  const pictures = pictureFacts.map((f) => f.url)
   const teamOfSeat = new Map(seats.map((s) => [s.id as string, (s.team_id as string | null) ?? null]))
   const brandedBy = new Map<string, Array<{ ok: true; url: string } | { ok: false; why: string }>>() // one set of files per logo
   let staged = 0
@@ -529,7 +574,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
       let made = brandedBy.get(logo.url)
       if (!made) {
         made = []
-        for (const [n, imageUrl] of pictures.entries()) made.push(await (deps.brandImage ?? defaultBrandImage)({ imageUrl, logoUrl: logo.url, path: `coordinated/${actor.brokerageId}/${source.id}/${createHash("sha256").update(`${logo.url}|${imageUrl}`).digest("hex").slice(0, 24)}-${n}.png` }))
+        for (const [n, imageUrl] of pictures.entries()) made.push(alreadyCarries(pictureFacts[n], logo.url) ? { ok: true, url: imageUrl } : await (deps.brandImage ?? defaultBrandImage)({ imageUrl, logoUrl: logo.url, path: `coordinated/${actor.brokerageId}/${source.id}/${createHash("sha256").update(`${logo.url}|${imageUrl}`).digest("hex").slice(0, 24)}-${n}.png` }))
         brandedBy.set(logo.url, made)
       }
       const failed = made.find((m) => !m.ok) as { why: string } | undefined
@@ -565,6 +610,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
           coordinated_digest: digest,
           coordinated_logo_url: logo?.url ?? null,
           coordinated_logo_level: logo?.level ?? null,
+          coordinated_pictures: pictures.length,
           coordinated_copy: copy,
           coordinated_copy_digest: childDigest,
           coordinated_voice_version: variantVersion,
@@ -661,7 +707,7 @@ export async function coordinatedEgressVerdict(svc: Svc, post: Record<string, an
   const covers = grantCovers(set.setting.destinations[a.id], a, reachKind)
   if (!covers.ok) return { ok: false, final: true, why: `${covers.why} Nothing was posted.` }
 
-  if (logoBearingMedia(post.media_urls).length > 0 && !b.coordinated_logo_url) return { ok: false, final: true, why: "This picture was prepared without your logo — coordinate the post again. Nothing was posted." }
+  if (Number(b.coordinated_pictures ?? (post.media_urls ?? []).length) > 0 && !b.coordinated_logo_url) return { ok: false, final: true, why: "This picture was prepared without your logo — coordinate the post again. Nothing was posted." }
 
   // THE APPROVED VERSION: the source still approved AND unchanged; this copy still the version staged; a variant approved by its sender.
   const digest = String(b.coordinated_digest ?? "")
