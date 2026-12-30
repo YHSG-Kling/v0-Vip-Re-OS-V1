@@ -231,6 +231,8 @@ export async function proposeAdOptimizations(
       rationale: d.reason, status: "proposed",
     })
     if (!error) proposed++
+    const payer = d.verdict === "scale" ? held!.get(d.campaignId) : undefined
+    if (!error && payer?.release_user_id) await tellPayer(supabase, brokerageId, payer.release_user_id, d.campaignId, payer.campaign_name, d.suggestedDailyBudget ? `daily budget $${d.suggestedDailyBudget}` : "a higher budget")
   }
   return { scanned: perfs.length, proposed, staleSkipped }
 }
@@ -543,12 +545,12 @@ export interface AutonomousShiftResult { ok: boolean; shiftedDailyUsd: number; f
  * agent; a paying team's lead). THE ONE payer filter (lib/lead-assignment/paid-source-owner.ts adSpendCounts). Throws when who
  * paid cannot be read — no money moves on a guess.
  */
-async function payerHeldCampaigns(svc: any, brokerageId: string, campaignIds: string[]): Promise<Map<string, { release_user_id?: string; waits_for: string }>> {
+async function payerHeldCampaigns(svc: any, brokerageId: string, campaignIds: string[]): Promise<Map<string, { release_user_id?: string; waits_for: string; campaign_name?: string }>> {
   const { adSpendCounts } = await import("@/lib/lead-assignment/paid-source-owner")
-  const { data, error } = await svc.from("ad_campaigns").select("id, targeting_config").eq("brokerage_id", brokerageId).in("id", campaignIds)
+  const { data, error } = await svc.from("ad_campaigns").select("id, campaign_name, targeting_config").eq("brokerage_id", brokerageId).in("id", campaignIds)
   if (error) throw new Error(`who paid for the ads could not be read (${error.message})`)
-  const others = ((data ?? []) as Array<{ id: string; targeting_config: any }>).filter((c) => !adSpendCounts(c.targeting_config, null))
-  const held = new Map<string, { release_user_id?: string; waits_for: string }>()
+  const others = ((data ?? []) as Array<{ id: string; campaign_name?: string | null; targeting_config: any }>).filter((c) => !adSpendCounts(c.targeting_config, null))
+  const held = new Map<string, { release_user_id?: string; waits_for: string; campaign_name?: string }>()
   if (!others.length) return held
   const { resolvePlanTier } = await import("@/lib/billing/plan-tier")
   const tier = await resolvePlanTier(svc as never, brokerageId)
@@ -560,9 +562,18 @@ async function payerHeldCampaigns(svc: any, brokerageId: string, campaignIds: st
       const team = await svc.from("teams").select("team_lead_id").eq("brokerage_id", brokerageId).eq("id", payer.owner_id).maybeSingle()
       user = (team.data as { team_lead_id?: string | null } | null)?.team_lead_id ?? undefined
     }
-    held.set(c.id, { waits_for: payer?.owner_type === "team" ? "your team lead" : "the agent who pays", ...(user ? { release_user_id: user } : {}) })
+    held.set(c.id, { campaign_name: c.campaign_name ?? undefined, waits_for: payer?.owner_type === "team" ? "your team lead" : "the agent who pays", ...(user ? { release_user_id: user } : {}) })
   }
   return held
+}
+
+/** A proposal nobody sees is a dead loop: the payer is told in the bell (the `notifications` rail), by campaign and change. */
+async function tellPayer(svc: any, brokerageId: string, userId: string, campaignId: string, name: string | undefined, change: string): Promise<void> {
+  const { error } = await svc.from("notifications").insert({
+    user_id: userId, brokerage_id: brokerageId, type: "ad_payer_proposal", title: `Your ad "${name ?? "campaign"}": a budget change waits for you`.slice(0, 200),
+    body: `Proposed: ${change}. Nothing changes until you approve it.`.slice(0, 480), entity_type: "ad_campaign", entity_id: campaignId, priority: "high", channel: "in_app", is_read: false,
+  })
+  if (error) console.error(`[ad-manager] the payer was NOT told of their proposal: ${error.message}`)
 }
 
 /**
@@ -582,6 +593,7 @@ export async function holdShiftForPayer(svc: any, brokerageId: string, legs: Arr
       rationale: `Your money, your call: ${reason}`.slice(0, 1000), status: "proposed", proposed_at: new Date().toISOString(),
     })
     if (error) console.error(`[ad-manager] payer proposal NOT recorded: ${error.message}`)
+    else await tellPayer(svc, brokerageId, who.release_user_id, leg.id, who.campaign_name, `daily budget $${leg.daily}`)
   }
   return held.size > 0
 }

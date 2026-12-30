@@ -122,7 +122,7 @@ async function main() {
     table.push(`  | ${label} | ${NAMES[contact?.agent_id] ?? contact?.agent_id ?? r.stage} | ${captured?.method ?? "?"} | team_id=${contact?.team_id ? "payer team" : "none"} | campaign=${contact?.campaign_attribution_id ? "stamped" : "none"} |`)
     return { svc, r, contact, captured }
   }
-  // RULE MOVED BY THE OWNER (OI-W160-12): "Agent may pay" — inside a brokerage tenant too.
+  // RULE MOVED BY THE OWNER ("Route to who paid"): OI-W160-12 "Agent may pay" — inside a brokerage tenant too.
   const j1 = await journey("agent-paid (brokerage tenant)", 1, "ana")
   check("agent-paid → the paying agent, at once, reason recorded", j1.contact?.agent_id === PAYER && j1.captured?.method === "paid_source" && /this agent paid for/.test(j1.captured?.reason ?? ""), { c: j1.contact, a: j1.captured })
   check("…campaign_attribution_id = the marketing campaign; metadata.ad_campaign_id = the ad campaign; payer kept",
@@ -171,7 +171,7 @@ async function main() {
   const { autoAssignLead } = await import("../lib/lead-assignment/tier-routing")
   const lead = async (n: number | null, over: Record<string, any[]> = {}, extra: Record<string, unknown> = {}, plan = "brokerage") => {
     const svc = db({ ...over, leads: [{ id: U(500), brokerage_id: A, status: "new", lead_stage: "qualified", lead_type: "buyer", source: "facebook_ads", agent_id: null,
-      // RULE MOVED BY THE OWNER (r7): the captured page URL carries the click id, or the tag does not count.
+      // RULE MOVED BY THE OWNER ("Route to who paid"): the captured page URL carries the click id, or the tag does not count.
       source_page_url: n === null ? null : `https://app.example.test/?ad_campaign_id=${U(100 + n)}&fbclid=IwAR-test`, ...extra }] }, {}, plan)
     G.__LVL.assigned.length = 0
     const out: any = await autoAssignLead({ leadId: U(500), brokerageId: A, trigger: "ai_isa_qualified" })
@@ -196,7 +196,7 @@ async function main() {
     check("inactive paying agent → rules, and the skip is said", gone.to === HOUSE && /paid-source owner rule skipped/.test(gone.out.reason), gone.out)
     const book = await solo(1, { agent_book_transfers: [{ id: "bt", brokerage_id: A, from_agent_id: PAYER, to_agent_id: COVER, status: "active", created_at: "2026-06-01" }] })
     check("paying agent's book on an open transfer → the covering agent", book.to === COVER, book.out)
-    // RULE MOVED BY THE OWNER (OI-W160-12): an agent-paid lead goes to that agent, never the team rotation.
+    // RULE MOVED BY THE OWNER ("Route to who paid"): an agent-paid lead goes to that agent, never the team rotation.
     const off = await lead(1, {}, {}, "team")
     check("team tier: a paying agent off the team's board still gets their own lead", off.to === PAYER, off.out)
     const offUnpaid = await lead(null, {}, {}, "team")
@@ -254,14 +254,14 @@ async function main() {
       const c = await captureContact({ brokerageId: A, source: "website", first_name: "Mo", last_name: "Web", email: "mo@example.test", tcpa_consent: false, ownerAgentId: HOUSE, ...fields(q, _landing) } as never, { client: s as never })
       return rows(s, "contacts").find((x) => x.id === c.contactId)
     }
-    // RULE MOVED BY THE OWNER ("Route to who paid", r7): a web tag counts for an agent or a team only with the ad platform's click id.
+    // RULE MOVED BY THE OWNER ("Route to who paid"): a web tag counts for an agent or a team only with the ad platform's click id.
     const tag = `?ad_campaign_id=${U(101)}&utm_source=facebook&utm_medium=paid_social&fbclid=IwAR-test`
     const listingAd = () => [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { targeting_config: { listing_id: U(701), payer: { owner_type: "agent", owner_id: PAYER_U, credential_id: `pc-${PAYER_U}` } } })]
     const site = await web(db({}, {}, "solo_agent"), tag, { kind: "site" })
     check("POSITIVE CONTROL: a live site ad's tag on the website → payer, attribution + utm", site?.agent_id === PAYER && site?.campaign_attribution_id === U(201) && site?.utm_source === "facebook", site)
     const same = await web(db({ ad_campaigns: listingAd() }, {}, "solo_agent"), tag, { kind: "listing", id: U(701) })
     check("the ad for THIS listing, on this listing's door → payer", same?.agent_id === PAYER, same)
-    // RULE MOVED BY THE OWNER ("Route to who paid", integrator's reading, r6): the tag names the payer on any page.
+    // RULE MOVED BY THE OWNER ("Route to who paid"): the tag names the payer on any page.
     for (const [name, over, door] of [
       ["another listing's page", { ad_campaigns: listingAd() }, { kind: "listing", id: U(702) }],
       ["a form the ad does not point at", {}, { kind: "form", id: U(800) }],
@@ -512,7 +512,7 @@ async function main() {
   console.log("\n§8 — r4: the independent review's cases")
   const excs = (svc: MemClient) => rows(svc, "self_heal_events").filter((x) => x.outcome === "escalated")
   {
-    // A. PAYER RESOLUTION — RULE MOVED BY THE OWNER (OI-W160-12)
+    // A. PAYER RESOLUTION — RULE MOVED BY THE OWNER ("Route to who paid"), OI-W160-12
     const inBrk = await metaLead(db(), 1, "uma")
     check("A/W12: an agent-paid lead in a BROKERAGE reaches that agent, no exception", inBrk.contact?.agent_id === PAYER && excs(G.__LVL.svc).length === 0, { c: inBrk.contact?.agent_id, e: excs(G.__LVL.svc) })
     const brkPaid = await metaLead(db(), 3, "umb")
@@ -803,6 +803,10 @@ async function main() {
     await am.proposeAdOptimizations(A, s5 as never, at)
     const scale = (n: number) => rows(s5, "ad_manager_actions").find((a) => a.action_type === "scale_ad_creative" && a.action_input.campaign_id === U(100 + n))
     check("r7 P2: an agent-paid scale proposal is addressed to the payer (CONTROL: the brokerage's is not)", scale(1)?.action_input.release_user_id === PAYER_U && !!scale(3) && !scale(3).action_input.release_user_id, rows(s5, "ad_manager_actions"))
+
+    const bell = (s: MemClient) => rows(s, "notifications").filter((n) => n.type === "ad_payer_proposal")
+    check("r8: the payer is told of the held shift, by campaign and change (CONTROL: a brokerage shift tells nobody)", bell(s1).length === 1 && bell(s1)[0].user_id === PAYER_U && /ad-1/.test(bell(s1)[0].title) && /daily budget \$25/.test(bell(s1)[0].body) && bell(s2).length === 0, { a: bell(s1), b: bell(s2) })
+    check("r8: …and of a scale proposal on their ad (CONTROL: one bell, none for the brokerage's ad)", bell(s5).length === 1 && bell(s5)[0].user_id === PAYER_U && /ad-1/.test(bell(s5)[0].title) && /daily budget \$/.test(bell(s5)[0].body), bell(s5))
 
     const { runReferralSweeps } = await import("../lib/managers/cross-referral")
     const referral = async (houseLeads: number) => {
