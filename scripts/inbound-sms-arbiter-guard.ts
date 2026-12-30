@@ -57,7 +57,7 @@ function world(extra: Record<string, Row[]> = {}) {
   }, { uuidIds: true, stampCreatedAt: true, unique: UNIQUE })
 }
 
-type Calls = { decide: Array<{ system: string; prompt: string }>; classify: string[]; sent: Array<{ text: string; recordId: string }>; coach: number; notify: string[]; optOut: Array<{ source: string }>; respond: number; schedule: Array<{ completionId: string; checkAt: string }> }
+type Calls = { decide: Array<{ system: string; prompt: string }>; classify: string[]; sent: Array<{ text: string; recordId: string }>; coach: number; notify: string[]; optOut: Array<{ source: string; messageRef?: string | null }>; respond: number; schedule: Array<{ completionId: string; checkAt: string }> }
 
 async function main() {
   const sms = await import("../lib/voice/sms-inbound")
@@ -91,7 +91,7 @@ async function main() {
       emit: async () => ({}),
       stopSequences: async () => ({ unenrolled: 0 }),
       promise: async () => ({ action: "nothing_owed", reason: "nothing promised" }),
-      optOut: async (p: { source: string }) => { calls.optOut.push({ source: p.source }); return { success: true } },
+      optOut: async (p: { source: string; messageRef?: string | null }) => { calls.optOut.push({ source: p.source, messageRef: p.messageRef }); return { success: true } },
       respond: async (p: Parameters<typeof responder.respondToInboundCommunication>[1]) => {
         calls.respond++
         if (o.respondThrowsOnce && o.respondThrowsOnce.n-- > 0) throw new Error("function timed out mid-decision")
@@ -239,7 +239,7 @@ async function main() {
     const ro = await text(dbO, o.chain, "STOP", "SM-in-12")
     const co = completionOf(dbO)
     check("STOP: the verified-inbound opt-out writer runs with inbound_sms provenance; the responder never runs; nothing is sent",
-      o.calls.optOut.length === 1 && o.calls.optOut[0].source === "inbound_sms" && o.calls.respond === 0 && o.calls.sent.length === 0 && ro.chain?.response?.action === "no_response")
+      o.calls.optOut.length === 1 && o.calls.optOut[0].source === "inbound_sms" && o.calls.optOut[0].messageRef === "SM-in-12" && o.calls.respond === 0 && o.calls.sent.length === 0 && ro.chain?.response?.action === "no_response")
     check("(C14) the opt-out IS the response: the completion closes on the no-response decision", co.status === "closed" && co.closed_by === "decision" && co.evidence[0]?.outcome === "no_response")
     check("the route no longer writes the same suppression twice (Step 7b skips a STOP the chain applied) and labels a Twilio STOP inbound_sms (defect fixed: it read inbound_email)",
       /!smsChainOptOut/.test(route) && /inbound\.providerType === "twilio" \? "inbound_sms" : "inbound_email"/.test(route) && !/inbound\.providerType === "sms" \? "inbound_sms"/.test(route))

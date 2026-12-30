@@ -331,6 +331,11 @@ async function main() {
       ;(T.platform_credentials ??= []).push({ id: id(), brokerage_id: B, platform: "sendgrid", is_active: true, config: { from_email: TENANT_SENDER, from_name: "Harbor Realty" } })
       ;(T.email_campaigns ??= []).push({ id: CMP, brokerage_id: B, agent_id: agentId, created_by: U, subject_line: "Navarre spring market", content: "<p>Inventory in Navarre rose this month.</p>", template_id: null, status: "draft", audience_segment_id: null })
       ;(T.email_sends ??= []).push({ id: id(), campaign_id: CMP, contact_id: C1, status: "queued" })
+      // FIXTURE MOVED (wave 160 lane LV-COMMS G10): an agent's campaign now reaches only that agent's own contacts, so the queued
+      // recipient is the campaign agent's.
+      for (const c of (T.contacts ?? []) as Row[]) if (c.id === C1 && agentId) c.agent_id = agentId
+      // ...and the agent's seat is on the tenant's roster, as every live agent's is.
+      for (const u of (T.users ?? []) as Row[]) if (u.id === U_OFFICE) Object.assign(u, { brokerage_id: B, user_type: "agent", status: "active", deleted_at: null })
       return { mem, CMP, T }
     }
     const run = (mem: MemClient, cmp: string) => sendCampaignNow ? drive(() => sendCampaignNow(mem, cmp)) : Promise.resolve({ r: undefined as Row | undefined, threw: "sendCampaignNow absent" })
