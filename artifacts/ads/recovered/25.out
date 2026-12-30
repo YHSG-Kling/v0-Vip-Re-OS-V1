@@ -1,0 +1,148 @@
+35:  async sendMultiChannelNotification(params: NotificationParams): Promise<void> {
+36-    // Check global push setting
+37-    const { data: settings } = await this.supabase
+38-      .from("global_settings")
+39-      .select("push_notifications_enabled, sms_notifications_enabled")
+40-      .eq("brokerage_id", params.brokerageId)
+41-      .maybeSingle()
+42-
+43-    const pushEnabled = settings?.push_notifications_enabled ?? false
+44-    const smsEnabled  = settings?.sms_notifications_enabled ?? true
+45-
+46-    // Get recipient profiles for SMS eligibility (phone + consent)
+47-    const { data: profiles } = await this.supabase
+48-      .from("users")
+49-      .select("id, email, first_name, last_name, phone, communication_preferences")
+50-      .in("id", params.recipientIds)
+51-
+52-    // Send in-app — log every attempt
+53-    try {
+54-      await this.sendInAppNotification(params)
+55-      await this.logNotification(params, "in_app", true)
+56-    } catch (err) {
+57-      await this.logNotification(params, "in_app", false, err instanceof Error ? err.message : "Unknown error")
+58-    }
+59-
+60-    // Send email — log every attempt
+61-    try {
+62-      await this.sendEmailNotification(params, profiles ?? [])
+63-      await this.logNotification(params, "email", true)
+64-    } catch (err) {
+65-      await this.logNotification(params, "email", false, err instanceof Error ? err.message : "Unknown error")
+66-    }
+67-
+68-    // Send SMS if enabled — uses existing provider path via dispatchSms
+69-    // Log every send attempt regardless of success/failure
+70-    if (smsEnabled && profiles) {
+71-      for (const profile of profiles) {
+72-        const hasPhone   = !!profile.phone
+73-        const prefs      = (profile.communication_preferences ?? {}) as Record<string, any>
+74-        const hasConsent = prefs.sms_consent === true || prefs.sms_opt_in === true
+75-
+76-        if (hasPhone && hasConsent) {
+77-          try {
+78-            const result = await this.sendSmsNotification({
+79-              ...params,
+80-              recipientIds: [profile.id],
+81-              phone: profile.phone!,
+82-            })
+83-            await this.logNotification(
+84-              { ...params, recipientIds: [profile.id] },
+85-              "sms",
+86-              result.success,
+87-              result.error
+88-            )
+89-          } catch (err) {
+90-            await this.logNotification(
+91-              { ...params, recipientIds: [profile.id] },
+92-              "sms",
+93-              false,
+94-              err instanceof Error ? err.message : "Unknown error"
+95-            )
+96-          }
+97-        }
+98-      }
+99-    }
+100-
+101-    // Send push if global setting enabled — log every attempt
+102-    if (pushEnabled) {
+103-      try {
+104-        await this.sendPushNotification(params)
+105-        await this.logNotification(params, "push", true)
+106-      } catch (err) {
+107-        await this.logNotification(params, "push", false, err instanceof Error ? err.message : "Unknown error")
+108-      }
+109-    }
+110-  }
+111-
+112-  /**
+113-   * Legacy dual notification method (in-app + email only) — kept for backwards compatibility
+114-   */
+115-  async sendDualNotification(params: NotificationParams): Promise<void> {
+116-    await Promise.all([
+117-      this.sendInAppNotification(params),
+118-      this.sendEmailNotification(params)
+119-    ])
+120-    await this.logNotification(params, "in_app", true)
+121-    await this.logNotification(params, "email", true)
+122-  }
+123-
+124-  private async sendInAppNotification(params: NotificationParams): Promise<void> {
+125-    // Resolve the entity link. Legacy callers pass transactionId; newer
+--
+365:    await this.sendMultiChannelNotification({
+366-      transactionId: params.transactionId,
+367-      brokerageId: params.brokerageId,
+368-      recipientIds: recipients,
+369-      eventType: "transaction.stage.changed",
+370-      title: `Transaction Stage Updated: ${params.newStage}`,
+371-      message: `Transaction for ${params.propertyAddress} has moved to ${params.newStage}`,
+372-      priority: "medium",
+373-      metadata: { transaction_address: params.propertyAddress, new_stage: params.newStage }
+374-    })
+375-  }
+376-
+377-  /**
+378-   * A milestone is past its date — told to the DEAL's people, resolved here from the deal (resolveDealNoticeRecipients below).
+379-   *
+380-   * WHAT THIS REPLACED: the caller passed `agentId: txn.agent_id` and that id went straight into recipientIds. It is an
+381-   * agents.id; recipientIds are users.id (notifications.user_id FKs users), and the two classes are DISJOINT (CLAUDE.md §3), so
+382-   * the notice reached nobody. `propertyAddress` was the deal's uuid ("address resolved downstream" — nothing did), and `tcId`
+383-   * was never passed, so the coordinator was never told. All three now come from the deal itself, inside the tenant; no caller
+384-   * hands this an id it could get wrong. `brokerUserId` is an explicit users.id for a CRITICAL milestone — no caller passes one
+385-   * today (unresolved: which broker that is).
+386-   * Returns how many people were addressed; 0 with `error` when the deal could not be read.
+387-   */
+388-  async notifyMilestoneOverdue(params: {
+389-    transactionId: string
+390-    brokerageId: string
+391-    milestoneName: string
+392-    isCritical: boolean
+393-    brokerUserId?: string
+394-  }): Promise<{ notified: number; error?: string }> {
+395-    const people = await this.dealPeopleFor("milestone overdue notice", params.brokerageId, params.transactionId)
+396-    if (!people.ok) return { notified: 0, error: people.error }
+397-    const recipients = [...people.recipientUserIds]
+398-    if (params.isCritical && params.brokerUserId && !recipients.includes(params.brokerUserId)) recipients.push(params.brokerUserId)
+399-    if (recipients.length === 0) {
+400-      console.warn(`[NotificationService] milestone overdue notice for transaction ${params.transactionId} not sent — the deal has no agent or coordinator with a login`)
+401-      return { notified: 0 }
+402-    }
+403-    const where = people.propertyAddress ?? "this transaction"
+404-
+405:    await this.sendMultiChannelNotification({
+406-      transactionId: params.transactionId,
+407-      brokerageId: params.brokerageId,
+408-      recipientIds: recipients,
+409-      eventType: "transaction.milestone.overdue",
+410-      title: `${params.isCritical ? "CRITICAL " : ""}Milestone Overdue`,
+411-      message: `Milestone "${params.milestoneName}" is overdue for ${where}`,
+412-      priority: params.isCritical ? "urgent" : "high",
+10:import { enqueueApprovalNotifications } from "@/lib/intelligence/mobile-approval-queue"
+13: * APPROVAL-PUSH cron (every 2h) — approval latency is the egress's critical path.
+14: * Two-tier: the responsible AGENT is alerted on every pending approval (front line);
+23:    cron_name: "approval-push",
+24:    cron_path: "/app/api/cron/approval-push/route.ts",
+39:    // Brokerages with pending client-message OR dial-batch approvals.
+65:    // deterministic rule; when; why: the tenant's window and the hold's age), never a send. The expired hold stays in the approval
+89:        const r = await expireAgedHeldSends(supabase, { brokerageId, now, trigger: "approval-push cron" })
