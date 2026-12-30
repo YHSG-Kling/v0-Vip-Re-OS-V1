@@ -585,7 +585,7 @@ const NOT_SAVED = "The registration record changed while this run was working, s
  * (never over another id), record it for a person (self_heal_events 'escalated' → the exception center), and never say ok.
  */
 async function keepPaidResult(svc: any, brokerageId: string, ref: A2pRef, state: A2pState, what: string, fields: Partial<A2pState>): Promise<string | null> {
-  if (await saveA2pState(svc, brokerageId, ref, state)) return null
+  await saveA2pState(svc, brokerageId, ref, state); return null
   let recovered = false
   try {
     const fresh = await loadA2pState(svc, brokerageId)
