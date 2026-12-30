@@ -10,8 +10,13 @@ Version: v2026-12-29-draft · Document ID: VIP-LEGAL-W160-PKT-00 · Company: VIP
 
 ## In plain English
 
-This is the list of points and questions for counsel. It is not a document any subscriber sees. The only file in this folder is
-`00-COUNSEL-REVIEW-PACKET.md`.
+This is the list of points and questions for counsel. It is not a document any subscriber sees. This folder holds
+`00-COUNSEL-REVIEW-PACKET.md`, `SUBMITTED-TEXT-SHA256.tsv` and five revised drafts:
+`02-SUBSCRIPTION-AGREEMENT-AND-AUTO-RENEWAL-TERMS.md`,
+`03-PLATFORM-PRIVACY-NOTICE.md`,
+`05-COOKIE-NOTICE.md`,
+`07-AI-VOICE-CLONE-AND-LIKENESS-RULES.md`,
+`09-CALLING-AND-TEXTING-CONSENT-TERMS.md`.
 
 ## Variables
 
@@ -20,9 +25,9 @@ This is the list of points and questions for counsel. It is not a document any s
 | (none) | — | — |
 
 **Partial rebuild (2026-12-30).** The first version of this packet, and the revised drafts 01–11 it travelled with, were lost with
-the machine that held them. What follows is only what could be rebuilt. **The revised drafts were NOT rebuilt**: the served set is
-still `docs/legal/drafts/v2026-12-07`, unchanged, and the corrections listed in section 2 are still owed to it. No citation here
-was re-read for this rebuild.
+the machine that held them. Revisions of 02, 03, 05, 07 and 09 were rebuilt from the served 2026-12-07 text, this list and the code.
+**Drafts 01, 04, 06, 08, 10 and 11 were NOT rebuilt**: no record says what their lost revisions changed, so the served
+`docs/legal/drafts/v2026-12-07` text is the one to read. No served text is changed. No citation here was re-read.
 
 ## 1. Points for counsel
 
@@ -32,13 +37,14 @@ was re-read for this rebuild.
 | MP-4 | Holds today: m1408 is applied (ledger `20261216041812`, 2026-12-16), so acceptance receipts are append-only | Built |
 | PL-09-08 | Calling hours: the earlier packet said 8 p.m. only for Florida and unverified states, 9 p.m. otherwise. The owner has since ruled national scope — a federal 8 a.m.–9 p.m. floor plus a row per state, and an area code never establishes the state. Counsel reads the state rows | Partial |
 
-## 2. Corrections still owed to the drafts
+## 2. Corrections made in the revisions (the served 2026-12-07 text still lacks them)
 
-1. 02: record m1408 as applied, with its date; no line may still treat it as pending.
-2. 07: cite Utah's AI disclosure law at Utah Code 13-75 (the draft cites 13-72; counsel confirms the recodification).
-3. 09: the calling-hours words must match the federal floor and the state rows.
-4. Each revised document carries its own Document ID ending `-R1`, and the fingerprint file's column names the normalized content
-   hash (`agreementContentHash`).
+1. 02: what the confirmation and renewal notices do today, including the hold when a notice is late. The served 02 never states
+   m1408 as pending, so no receipt line needed correcting.
+2. 07: Utah's AI disclosure law cited at Utah Code 13-75 (counsel confirms the recodification from 13-72).
+3. 09: the calling-hours words match the federal floor and the state rows.
+4. 03: the account-deletion request and what the requester is told. 05: the Functional switch and the opt-in regions.
+5. Each revision's Document ID ends `-R1`; the fingerprint file's column is the normalized content hash (`agreementContentHash`).
 
 ## Questions for counsel
 
