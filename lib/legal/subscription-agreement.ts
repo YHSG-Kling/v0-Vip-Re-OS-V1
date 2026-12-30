@@ -145,7 +145,7 @@ export interface AgreementTemplateFacts {
 /** Why this template cannot be recorded as APPROVED — null when it can. Approval is an owner/counsel act this only admits. */
 function templateApprovalRefusal(t: AgreementTemplateFacts): string | null {
   if (!t.body_text?.trim() && !t.body_storage_path) return "This agreement has no body — there is nothing to approve."
-  if (isDraftMarked(t.body_text)) return `This text still carries the draft banner ("${DRAFT_BANNER}") — a draft cannot be recorded as approved. Remove the banner only when the owner and qualified legal counsel have approved the text.`
+  if (isDraftMarked(t.body_text)) return `This text still carries the draft banner ("${DRAFT_BANNER}") — a draft cannot be recorded as approved. Remove the banner only when the owner has approved the text.`
   // B-22: a subscription agreement or privacy notice has no run-time fields — every blank refuses, each one named.
   const blanks = openLegalBlanks(t.body_text)
   if (blanks.length) return blanksSentence(blanks)
@@ -193,7 +193,7 @@ async function templatePromiseRefusal(t: { contract_type?: string | null; versio
 export function templateActivationRefusal(t: AgreementTemplateFacts): string | null {
   const approval = templateApprovalRefusal(t)
   if (approval) return approval
-  if (t.approval_status !== "approved") return "This version has not been recorded as approved by the owner and qualified legal counsel — approve it first, then make it active."
+  if (t.approval_status !== "approved") return "This version has not been recorded as approved by the owner — approve it first, then make it active."
   return null
 }
 
@@ -551,7 +551,7 @@ export async function activateSubscriptionTemplate(svc: Client, input: { templat
 //     approvals read is "not binding" — never a pass.
 //   · PRODUCTION — where binding is required (legalBindingRequired), a self-serve account is never created on an unapproved
 //     version (decideSubscriberLegalGate). Elsewhere (preview, local, scripts) the same flow runs on the drafts, every receipt
-//     labeled not binding, so the mechanism can be seen working before counsel signs.
+//     labeled not binding, so the mechanism can be seen working before the owner approves.
 //   · CLICKWRAP — four separate required boxes (terms, subscription with its renewal sentence, privacy acknowledgment, data
 //     processing addendum), none checked in advance, each beside accessible links to the exact versions; marketing email is a
 //     separate optional choice that is never one of them (planSignupClickwrap, clickwrapRefusal).
@@ -703,7 +703,7 @@ export function legalReceiptCounts(doc: { binding?: boolean | null; approvedAt?:
   return Number.isFinite(approved) && Number.isFinite(accepted) && accepted >= approved
 }
 
-/** Is a binding (counsel-approved) version REQUIRED here? Production is: VERCEL_ENV=production, or no VERCEL_ENV and a production
+/** Is a binding (owner-approved) version REQUIRED here? Production is: VERCEL_ENV=production, or no VERCEL_ENV and a production
  *  NODE_ENV (a self-hosted production start). Preview, development, local runs and scripts are not — they run on the drafts.
  *
  *  @proofSeam scripts/wave159-l-guard.ts asserts production requires a binding version and preview does not; the production caller is the document-state reader below in this file. */
@@ -825,7 +825,7 @@ export interface ClickwrapGroup { group: SignupAcknowledgmentGroup; shortName: s
 export interface SignupClickwrapPlan {
   groups: ClickwrapGroup[]
   bindingRequired: boolean
-  /** Every required document is binding (counsel-approved). False everywhere until counsel signs. */
+  /** Every required document is binding (owner-approved). False everywhere until the owner records each approval. */
   allBinding: boolean
   /** The plain-English notice above the boxes while anything is a draft; null once all bind. */
   heldNotice: string | null
