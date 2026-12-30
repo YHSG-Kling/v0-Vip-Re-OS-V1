@@ -43,8 +43,33 @@ export function isRevocationKeyword(text: string | null | undefined): boolean {
 // contact itself; "stop by", "cancel my showing" and "the end of the month" are everyday speech. Three classes never stop:
 // a request about a third party, a channel swap, and a time (or place) limit, which is returned as a preference.
 // A stop of calls or texts is "telephone" (both). E-mail and mail are untouched unless the words name them.
-const EMAIL_STOPS = /\b(?:(?:stop|quit)(?: sending(?: me| us)?| with the)?|do not (?:send|e-?mail)(?: me| us)?|unsubscribe(?: me)?(?: from)?(?: your| the| these)?|no more)\b[^.?!,]{0,20}\be-?mail(?:s|ing)?\b|\b(?:remove|take) my e-?mail\b|\btake me off (?:your |the )?e-?mail(?: list)?\b/
-const MAIL_STOPS = /\b(?:stop|quit) (?:sending(?: me| us)? )?(?:the |your |these )?(?:mail|mailers|postcards|letters|flyers)\b|\b(?:stop|quit) mailing\b|\bdo not (?:send (?:me |us )?(?:any )?(?:mail|mailers|postcards|letters|flyers)|mail me\b)|\bno more (?:mail|mailers|postcards|flyers)\b/
+// THE ONE CHANNEL VOCABULARY: what names e-mail or mail, and what names everything. The detector, stopRequestChannels and the
+// writer (lib/ai-isa/opt-out-writer.ts, namesEverything) read these; there is no second list.
+// TOMBSTONE (§1.1, wave 160 LP1): the clause-by-clause channel check in stopRequestChannels, and lane LV-COMMS's regex list
+// under the same name (w160-lvc lib/ai-isa/opt-out-utils.ts:175), merged here; SURVIVOR namedChannels below.
+const EMAIL_NOUN = "\\be-?mail(?:s|ing)?\\b"
+const MAIL_NOUN = "(?<![-a-z])(?:mail(?:s|ing)?|mailers?|postcards?|letters?|flyers)\\b"
+const SEND_VERB = "(?:(?:stop|quit)(?: sending(?: me| us)?| with the)?|do not send(?: me| us)?|no more|unsubscribe(?: me| us)?(?: from)?|opt (?:me |us )?out of|(?:take|remove) (?:me|us) (?:off of|off|from))"
+/** "stop calling, texting and emailing me": a channel listed after calls or texts. */
+const LISTED = "(?:stop|quit|no more|no|do not|never) (?:(?:call|text|messag|phon)(?:e|es|s|ing)?(?: me| us)?(?:,? (?:and |or |nor )|, )?)+(?<=(?:and|or|nor) )(?:no )?"
+const channelStops = (noun: string, extra: string) => new RegExp(`\\b(?:${SEND_VERB}(?: the| your| these| any)?(?:(?!\\b(?:text|call|messag|phon|just|instead))[^.?!,]){0,20}${noun}|${LISTED}${noun}(?! (?:is|are)\\b)(?!(?<=mail) (?:me|us|it|them)\\b)|${extra})|${noun} (?:need to|have to|has to|must|should) stop\\b`)
+const EMAIL_STOPS = channelStops(EMAIL_NOUN, "(?:stop|quit|do not|never) e-?mail(?:ing)?\\b(?! (?:is|are)\\b)|(?:remove|take) my e-?mail\\b|(?:stop|do not|never) (?:contact|messag|reach)\\w*(?: out)?(?: to)?(?: me| us)? (?:by|via|through) e-?mail")
+const MAIL_STOPS = channelStops(MAIL_NOUN, "(?:stop|quit) mailing\\b|do not (?:mail (?:me|us)\\b)|(?:stop|do not|never) (?:contact|messag|reach)\\w*(?: out)?(?: to)?(?: me| us)? (?:by|via|through) (?:post|mail)")
+/** Words that name EVERY channel. The first set stops on its own; the second also needs the detector to read who it is about. */
+const UNMISTAKABLE = /\bdnc\b|\bunsubscribe (?:me |us )?(?:from )?(?:everything\b|all\b(?! (?:the |your |these )?(?:e-?mail|mail|text|call)))/
+const ALSO_EVERYTHING = /\bfrom everything\b|\bstop all\b(?! (?:the |these |your )?(?:calls|texts|e-?mail|mail))|\bdo not contact\b(?!(?: me| us)? (?:by|via|through|before|after|at|until)\b)/
+
+export function namesEverything(words: string | null | undefined): boolean {
+  const t = String(words ?? "").toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\bdon'?t\b/g, "do not")
+  return UNMISTAKABLE.test(t) || ALSO_EVERYTHING.test(t)
+}
+/** PURE: the written channels (e-mail, mail) a stop request NAMES. Read sentence by sentence, so "letters are fine but stop
+ *  texting" names none. */
+export function namedChannels(words: string): Array<"email" | "direct_mail"> {
+  const t = words.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\bdon'?t\b/g, "do not")
+  const parts = t.split(/[.;!?]|\b(?:but|however|though|although)\b/)
+  return [...(parts.some((s) => EMAIL_STOPS.test(s)) ? ["email" as const] : []), ...(parts.some((s) => MAIL_STOPS.test(s)) ? ["direct_mail" as const] : [])]
+}
 /** A message that IS one of these is a stop (the FCC "any reasonable means" words are on REVOCATION_KEYWORDS above). */
 const WHOLE_STOPS = new Set(["stop it", "stop it now", "please stop it", "stop now", "no more calls", "no more", "do not contact me", "do not call", "do not call me", "unsubscribe me", "opt me out", "take me off", "remove us"])
 
@@ -88,6 +113,8 @@ type SentenceRead = { stop: "all" | "telephone"; ambiguous?: boolean } | { prefe
 
 /** PURE: one sentence through the verb stops and their qualifiers. */
 function readSentence(sentence: string): SentenceRead {
+  // A sentence that names e-mail or mail and nothing of the telephone is about that channel only.
+  if (namedChannels(sentence).length && !/\b(?:call|calls|calling|text|texts|texting|phone|number)\b/.test(sentence)) return null
   if (FIRM_STOPS.some((re) => re.test(sentence))) return { stop: "telephone" }
   let preference: StopPreference | null = null
   for (const rule of VERB_STOPS) {
@@ -144,6 +171,7 @@ export function detectOptOutIntent(text: string, opts: { spoken?: boolean } = {}
   const word = lower.replace(/[.!?,;:]+/g, " ").replace(/\s+/g, " ").trim().replace(/^(?:(?:no|yeah|ok|okay|please),? )+|(?: please| thanks| thank you)+$/g, "")
   if (isRevocationKeyword(lower) || (opts.spoken && isRevocationKeyword(word))) return stop(opts.spoken ? "telephone" : "all")
   if (WHOLE_STOPS.has(word)) return stop(word === "do not contact me" ? "all" : "telephone")
+  if (UNMISTAKABLE.test(lower)) return stop("all")
 
   let telephone = false
   let unclear = false
@@ -158,10 +186,9 @@ export function detectOptOutIntent(text: string, opts: { spoken?: boolean } = {}
     telephone = true
     if (read.ambiguous) unclear = true
   }
-  const calls = /\b(?:call|calls|calling|text|texts|texting)\b/.test(lower)
   if (telephone) return stop("telephone", { ...(preference ? { preference } : {}), ...(unclear ? { ambiguous: true } : {}) })
-  if (EMAIL_STOPS.test(lower) && !calls) return stop("email")
-  if (MAIL_STOPS.test(lower) && !calls) return stop("direct_mail")
+  const [written] = namedChannels(lower)
+  if (written) return stop(written)
   if (preference) return { ...none, preference }
   if (UNCLEAR_STOPS.test(lower)) return stop("telephone", { ambiguous: true })
   return none
@@ -173,29 +200,9 @@ export function detectOptOutIntent(text: string, opts: { spoken?: boolean } = {}
  * a bare keyword is about the telephone. The e-mail and social doors keep the detector's own channel.
  */
 export function stopRequestChannels(words: string | null | undefined): Array<"sms" | "phone" | "email" | "direct_mail"> {
-  const t = String(words ?? "").toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\bdon'?t\b/g, "do not")
-  if (detectOptOutIntent(t, { spoken: true }).channel === "all" && detectOptOutIntent(t, { spoken: true }).isOptOut) return ["sms", "phone", "email", "direct_mail"]
-  if (/\bfrom everything\b|\bunsubscribe (?:me )?(?:from )?all\b|\bdnc\b|\bstop all\b(?! (?:the |these )?(?:calls|texts))/.test(t)) return ["sms", "phone", "email", "direct_mail"]
-  const out: Array<"sms" | "phone" | "email" | "direct_mail"> = ["sms", "phone"]
-  // ONLY the channels NAMED: judged clause by clause, so "letters are fine but stop texting" stops no mail.
-  const NOUN = { email: "\\be-?mail", direct_mail: "(?<![-a-z])(?:mail|mailing|mailers?|postcards?|letters?)\\b" } as const
-  const verb = /\b(?:stop|no|unsubscribe|remove|do not|quit|never)\b/
-  const fine = /\b(?:fine|ok|okay|better|good|works|instead|love|like|prefer|keep)\b/
-  const asked = t.replace(/\b(?:just|only|you can(?: still)?|please) e-?mail(?: (?:it|them|me))?\b|\be-?mail(?: (?:it|them|me))? instead\b/g, " ")
-  for (const sentence of asked.split(/[.;!?]|\b(?:but|however|though|although)\b/)) {
-    let carried = false
-    for (const part of sentence.split(",")) {
-      const says = verb.test(part)
-      if (!says && fine.test(part)) { carried = false; continue }
-      carried ||= says
-      for (const channel of ["email", "direct_mail"] as const) {
-        const n = NOUN[channel]
-        const named = says
-          ? new RegExp(`\\b(?:stop|no|no more|unsubscribe|remove|do not|quit|never)\\b[^]{0,30}${n}`).test(part) || new RegExp(`${n}\\w*[^]{0,15}\\bstop\\b(?!\\s+(?:the )?(?:text|call|messag))`).test(part)
-          : carried && part.trim().split(/\s+/).length <= 4 && new RegExp(n).test(part) // "stop calling, texting, and emailing me"
-        if (named && !out.includes(channel)) out.push(channel)
-      }
-    }
-  }
+  const t = String(words ?? "")
+  const read = detectOptOutIntent(t, { spoken: true })
+  if ((read.isOptOut && read.channel === "all") || namesEverything(t)) return ["sms", "phone", "email", "direct_mail"]
+  const out: Array<"sms" | "phone" | "email" | "direct_mail"> = ["sms", "phone", ...namedChannels(t)]
   return out
 }

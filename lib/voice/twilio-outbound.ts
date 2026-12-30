@@ -252,6 +252,10 @@ async function placeOutboundAiCallUnledgered(svc: any, params: PlaceOutboundPara
   // The call must be able to say a number that reaches this tenant back (wave 160 LP1); without one nothing is dialled.
   if (!spokenCallbackNumber(fromNumber)) return { ok: false, error: "No callback number could be confirmed for this call. No call was placed." }
 
+  // The opener must say who is calling (47 CFR 64.1200(b)(1)); "your real estate office" identifies nobody.
+  const { data: caller, error: callerError } = await svc.from("brokerages").select("name").eq("id", params.brokerageId).maybeSingle()
+  if (callerError || !String((caller as { name?: string | null } | null)?.name ?? "").trim()) return { ok: false, error: "The brokerage's name could not be confirmed, so the call could not say who is calling. No call was placed." }
+
   const appUrl = process.env.NEXT_PUBLIC_APP_URL
   if (!appUrl) return { ok: false, error: "NEXT_PUBLIC_APP_URL not set — the answer webhook can't be registered. No call was placed." }
   const base = appUrl.replace(/\/$/, "")
