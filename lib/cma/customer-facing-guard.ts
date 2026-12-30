@@ -339,3 +339,22 @@ export function findSellerPrivateFigures(text: string | null | undefined, figure
   }
   return [...hits]
 }
+
+/**
+ * THE SELLER'S PRIVATE LISTING TERMS ARE NOT NARRATION (wave 160 F6). A section's narration is free text, so the key-based
+ * leak finder above never sees it: a script that SAYS the list price, the commission, the net to the seller or why they must
+ * sell would be voiced and dripped. Returns the matched phrases; empty = safe to voice.
+ */
+const PRIVATE_NARRATION_TERMS: ReadonlyArray<RegExp> = [
+  /\b(?:list(?:ing)?|asking|suggested|recommended|target|sale|sales)\s+price\b[^.!?]{0,60}?\$\s?\d/i,
+  /\b(?:list|price|value[ds]?|worth|sell)\b[^.!?]{0,30}?\b(?:your|the)\s+(?:home|house|property)\b[^.!?]{0,40}?\$\s?\d/i,
+  /\b(?:your|the)\s+(?:home|house|property)\b[^.!?]{0,30}?\b(?:is\s+worth|valued\s+at|at)\b[^.!?]{0,15}?\$\s?\d/i,
+  /\bcommission\b[^.!?]{0,30}?\d+(?:\.\d+)?\s*(?:%|percent)|\d+(?:\.\d+)?\s*(?:%|percent)\s+commission\b/i,
+  /\b(?:net\s+(?:proceeds|to\s+(?:you|the\s+seller))|you(?:'ll| will)\s+net)\b[^.!?]{0,30}?\$\s?\d/i,
+  /\b(?:bottom\s+line|lowest\s+(?:offer|price)\s+(?:you|we)|walk[- ]away\s+(?:price|number)|divorce|foreclosure|must\s+sell)\b/i,
+]
+
+export function findPrivateNarrationTerms(t: string): string[] {
+  if (!t.trim()) return []
+  return PRIVATE_NARRATION_TERMS.map((re) => t.match(re)?.[0]).filter((m): m is string => !!m)
+}

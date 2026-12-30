@@ -167,7 +167,8 @@ export async function runClientPulse(
       : ["queued", "remotion_pending", "rendering"].includes((reel as any)?.status ?? "") ? "rendering" : null
     const pulse = composeSellerPulse((c as any).first_name ?? null, {
       address: l.address, showings: showRows.length,
-      feedbackSnippet: showRows.find((s) => s.feedback)?.feedback?.slice(0, 120) ?? null,
+      // A VISITOR'S WORDS ARE NOT FORWARDED TO THE SELLER (wave 160 F6): raw showing feedback is unreviewed text from a buyer's side.
+      feedbackSnippet: null,
       socialPosts: socialCount ?? 0, reelStatus, adsLiveInCity: adsLive,
       nextDeadline: txnRow.data ? nextDeadlineOf(txnRow.data, lender) : null,
     })
