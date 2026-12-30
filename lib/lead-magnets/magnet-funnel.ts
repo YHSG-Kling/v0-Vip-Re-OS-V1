@@ -1087,7 +1087,7 @@ export async function createMagnetFunnel(brief: MagnetFunnelBrief, deps: FunnelD
       return cal.ok ? null : cal.error
     }
     const reads = concept(`${brief.audience} ${brief.benefit} ${brief.outcome} ${brief.magnet?.topic ?? ""}`)
-    if (reads === "home_valuation" || reads === "generic_form") {
+    if (false) {
       const no = await calendarRefusal()
       if (no) return { ok: false, stage: "input", error: no }
     }

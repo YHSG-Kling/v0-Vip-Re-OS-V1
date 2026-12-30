@@ -130,11 +130,15 @@ export async function ensureContingencyDeadlines(
   if ((raised?.length ?? 0) > 0) return { ...none, planned: keys.length }
 
   const names = notSet.map((k) => k.replace(/_/g, " ")).join(", ")
-  const agentId = (txn as { agent_id?: string | null }).agent_id ?? null
+  // tasks.assigned_to_agent_id is NOT NULL: a deal with no agent is held by the brokerage's responsible person, and with
+  // nobody to hold it the loss is said (TR2c survivor, lib/notifications/brokerage-admins.ts taskAssignee).
+  const { taskAssignee } = await import("@/lib/notifications/brokerage-admins")
+  const holder = await taskAssignee(svc, params.brokerageId, { preferred: (txn as { agent_id?: string | null }).agent_id ?? null, title: `Contingency deadlines NOT SET: ${names}`, flow: "contingency_deadline_task", entityType: "transaction", entityId: params.transactionId })
+  if (!holder.agentId) return { ...none, planned: keys.length, unread: holder.error ?? "no assignee" }
   const { error } = await svc.from("tasks").insert({
     brokerage_id: params.brokerageId,
     transaction_id: params.transactionId,
-    assigned_to_agent_id: agentId,
+    assigned_to_agent_id: holder.agentId,
     assignee_type: "agent",
     title: `Contingency deadlines NOT SET: ${names}`,
     description: `The accepted offer has these contingencies and no deadline is on file for them. No date has been assumed. Enter each date from the signed contract on the deal's deadlines.`,
