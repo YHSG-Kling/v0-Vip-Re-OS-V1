@@ -9,6 +9,7 @@
  */
 import { createServiceClient } from "@/lib/supabase/service"
 import { getConnector, loadConnectorCredential } from "./connectors/registry"
+import { adOwnerOfCampaign } from "./connection-status"
 import { adProviderSaysServing, isPerformancePending, type PerformanceFetchResult, type ProviderPerformanceRow } from "./connectors/types"
 import { recordAdPerformanceSnapshot, detectCreativeFatigue } from "./creative-fatigue-runner"
 import { stampReadingProvenance } from "./ad-engagement-decay"
@@ -78,7 +79,7 @@ export async function ingestAdPerformance(
   const supabase = client ?? createServiceClient()
   const { data: campaigns, error: campaignsError } = await supabase
     .from("ad_campaigns")
-    .select("id, platform, status, targeting_config, campaign_name")
+    .select("id, platform, status, targeting_config, campaign_name, agent_user_id, team_id")
     .eq("brokerage_id", brokerageId)
     .in("status", ["live", "launching", "paused"]) // paused: only those awaiting activation at the provider (filtered below)
   if (campaignsError) {
@@ -105,8 +106,12 @@ export async function ingestAdPerformance(
     // The platform's campaign id is stored on targeting_config.external_campaign_id once launched.
     const externalId = (c.targeting_config?.external_campaign_id as string | undefined) ?? null
     if (!externalId) { skipped++; continue }
-    if (!credCache.has(c.platform)) credCache.set(c.platform, await loadConnectorCredential(brokerageId, c.platform, supabase))
-    const cred = credCache.get(c.platform)
+    // Read on the account that paid.
+    const pin = (c.targeting_config?.payer as { credential_id?: string | null } | undefined)?.credential_id
+    const owner = adOwnerOfCampaign(c as { agent_user_id?: string | null; team_id?: string | null; targeting_config?: unknown })
+    const account = `${c.platform}:${pin ?? JSON.stringify(owner)}`
+    if (!credCache.has(account)) credCache.set(account, await loadConnectorCredential(brokerageId, c.platform, supabase, { credentialId: pin, owner }))
+    const cred = credCache.get(account)
     if (!cred) { skipped++; continue }
 
     // THE PROVIDER'S OWN STATUS (wave 146, lane 146E — ruling 8 "submission/status, approval" readback): a connector
