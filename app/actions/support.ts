@@ -27,6 +27,7 @@
  */
 
 import { revalidatePath } from "next/cache"
+import { DELETION_CATEGORY } from "@/lib/support/support-sla"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { getAgentContext } from "@/lib/identity"
@@ -471,7 +472,7 @@ export async function updateTicketStatus(
 
   // The prior state, read through the SAME pinned scope — it keys the ledger (a double-click replays; a later
   // reopen-and-resolve is a new cycle) and names the submitter the closure is reported to.
-  const { data: prior, error: priorErr } = await scopeTicketQuery(svc.from("support_tickets").select("id, brokerage_id, lane, status, updated_at, subject, submitted_by_user_id, agent_id").eq("id", ticketId), scope).maybeSingle()
+  const { data: prior, error: priorErr } = await scopeTicketQuery(svc.from("support_tickets").select("id, brokerage_id, lane, category, status, updated_at, subject, submitted_by_user_id, agent_id").eq("id", ticketId), scope).maybeSingle()
   if (priorErr) return { ok: false, error: tenantSafeError("The ticket could not be read", priorErr.message) }
   if (!prior) return { ok: false, error: "Ticket not found" }
   const before = prior as { id: string; brokerage_id: string | null; lane: string | null; status: string | null; updated_at: string | null; subject: string | null; submitted_by_user_id: string | null; agent_id: string | null }
@@ -482,6 +483,8 @@ export async function updateTicketStatus(
   if (!desk.ok) return { ok: false, error: desk.error }
   if (!desk.reach.canWrite) return { ok: false, error: "Your seat can read the support queue but not change it." }
   if (!ticketInDeskReach(desk.reach, before)) return { ok: false, error: "Ticket not found" }
+  // A deletion request is completed or refused by platform staff, from their console, with the reason.
+  if ((before as { category?: string | null }).category === "account_deletion") return { ok: false, error: "VIPAgents.ai support closes an account deletion request." }
   // C23 — a status CHANGE carries its reason (lib/kernel/status-override.ts decideStatusOverride, the ONE decision); a
   // priority-only edit (status unchanged) is not a status pick and needs none.
   const statusChange = before.status !== status
@@ -532,6 +535,114 @@ export async function updateTicketStatus(
 
   revalidatePath("/dashboard/admin/support-tickets")
   return { ok: true }
+}
+
+// ─── Ask for an account to be deleted (wave 160 LP2) ─────────────────────────
+// The request door only: it records who asked, for what, and puts it on the platform's clock (lib/support/support-sla.ts,
+// acknowledge in 2 business days, complete or explain in 30). NOTHING here deletes; deletion is the two-person procedure in
+// docs/operations/POST-TERMINATION-DATA-DELETION-PROCEDURE.md. Retention expiry never deletes on its own ("Keep no clock").
+type DeletionScope = "tenant" | "seat"
+const DELETION_SUBJECT: Record<DeletionScope, string> = {
+  tenant: "Account deletion request: the brokerage account",
+  seat: "Account deletion request: one person's account",
+}
+
+export async function requestAccountDeletion(input: { scope: "tenant" | "seat"; confirmEmail: string }): Promise<{ ok: true; id: string; already: boolean } | { ok: false; error: string }> {
+  const ctx = await getAgentContext()
+  if (!ctx.isAuthenticated || !ctx.userId || !ctx.brokerageId) return { ok: false, error: "Please sign in." }
+  const userId = ctx.userId, brokerageId = ctx.brokerageId
+  const scope: DeletionScope | null = input?.scope === "tenant" || input?.scope === "seat" ? input.scope : null
+  if (!scope) return { ok: false, error: "Say which account: the brokerage account, or your own." }
+  const { data: auth } = await (await createClient()).auth.getUser()
+  const email = String(auth?.user?.email ?? "").trim().toLowerCase()
+  if (!email || String(input.confirmEmail ?? "").trim().toLowerCase() !== email) return { ok: false, error: "Type your account email exactly to confirm. Nothing was recorded." }
+
+  const svc = createServiceClient()
+  const unreadable = { ok: false as const, error: "Your account could not be checked, so nothing was recorded. Please try again." }
+  const { data: tenant, error: tenantError } = await svc.from("brokerages").select("plan_tier, billing_metadata").eq("id", brokerageId).maybeSingle()
+  if (tenantError) return unreadable
+  const planTier = (tenant as { plan_tier?: string | null } | null)?.plan_tier ?? null
+  const { resolveOwnerOfRecordSeat } = await import("@/lib/kernel/resolve-user-office")
+  const { TENANT_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  const owner = await resolveOwnerOfRecordSeat(svc, brokerageId, { roster: ["agent", ...TENANT_ADMIN_USER_TYPES], billingMetadata: (tenant as { billing_metadata?: unknown } | null)?.billing_metadata ?? null })
+  if (!owner.ok) return unreadable
+  const ownerOfRecord = owner.seat?.id === userId && (owner.basis === "owner_of_record" || planTier === "solo_agent")
+  if (scope === "tenant" && !ownerOfRecord && ctx.userType !== "broker_owner") return { ok: false, error: "Only the brokerage owner can ask for the brokerage account to be deleted. Nothing was recorded." }
+
+  // The account that pays owes first, whichever button was pressed.
+  if (scope === "tenant" || ownerOfRecord || planTier === "solo_agent") {
+    const { data: unpaid, error: unpaidError } = await svc.from("billing_invoices").select("id").eq("brokerage_id", brokerageId).eq("status", "open").limit(1)
+    const { data: late, error: lateError } = await svc.from("subscriptions").select("id").eq("brokerage_id", brokerageId).eq("status", "past_due").limit(1)
+    if (unpaidError || lateError) return unreadable
+    if ((unpaid ?? []).length || (late ?? []).length) return { ok: false, error: "There is an outstanding balance on this account. Pay or resolve it first. Nothing was recorded." }
+  }
+  let dsr = svc.from("data_subject_requests").select("id").eq("brokerage_id", brokerageId).in("status", ["received", "in_progress"])
+  if (scope === "seat") dsr = dsr.eq("subject_user_id", userId)
+  const { data: openRequests, error: dsrError } = await dsr.limit(1)
+  if (dsrError) return unreadable
+  if ((openRequests ?? []).length) return { ok: false, error: "A data request on this account is still open. It has to be answered before a deletion can be recorded." }
+
+  const subject = DELETION_SUBJECT[scope]
+  const { data: mineData, error: mineError } = await svc.from("support_tickets").select("id, status").eq("lane", "tenant_to_platform").eq("brokerage_id", brokerageId).eq("submitted_by_user_id", userId).eq("subject", subject).limit(200)
+  if (mineError) return { ok: false, error: "Your earlier requests could not be checked, so nothing was recorded. Please try again." }
+  const rows = (mineData ?? []) as Array<{ id: string; status: string }>
+  const open = rows.find((t) => t.status === "open" || t.status === "in_progress")
+  if (open) return { ok: true, id: open.id, already: true }
+  // ONE TICKET PER REQUEST under concurrency, with no new table and no migration: the ticket's primary key is derived from who
+  // asks, for what, and how many requests they have closed, so two simultaneous calls compute the same id and the second is
+  // refused 23505 by the key.
+  const { createHash, randomUUID } = await import("node:crypto")
+  const idFor = (salt: string) => {
+    const h = createHash("sha256").update(`account-deletion:${brokerageId}:${userId}:${scope}:${rows.length}${salt}`).digest("hex")
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`
+  }
+  const ticketId = idFor("")
+
+  const description = [
+    `Requested by user ${userId} (account email typed to confirm). Scope: ${scope === "tenant" ? "the brokerage account" : "this person's own account only; the brokerage's records are not theirs to delete"}.`,
+    "Nothing has been deleted. Run docs/operations/POST-TERMINATION-DATA-DELETION-PROCEDURE.md with two platform staff.",
+    "Check by hand first: legal hold and regulator request (no field records either).",
+  ].join("\n")
+  let ran = false
+  const run = async (): Promise<{ ok: true; id: string; already: boolean } | { ok: false; error: string }> => {
+    ran = true
+    const insert = (id: string) => svc.from("support_tickets").insert({
+      id, brokerage_id: brokerageId, agent_id: ctx.agentId, submitted_by_user_id: userId, lane: "tenant_to_platform",
+      subject, description, category: DELETION_CATEGORY, priority: "high", status: "open",
+    }).select("id").single()
+    let id = ticketId
+    let { data, error } = await insert(ticketId)
+    // "Already requested" ONLY when the row holding the key is this person's OPEN platform-lane deletion request in this tenant.
+    // A submitter may insert any id (m468), and an old ticket can be resolved or re-subjected. The second key is derived too,
+    // so two concurrent calls on a squatted id still converge; a random id last, so a request is never lost.
+    for (const next of [idFor(":squatted"), randomUUID()]) {
+      if ((error as { code?: string } | null)?.code !== "23505") break
+      const { data: holder, error: holderError } = await svc.from("support_tickets").select("brokerage_id, submitted_by_user_id, lane, subject, status").eq("id", id).maybeSingle()
+      if (holderError) return { ok: false, error: "Your earlier requests could not be checked, so nothing was recorded. Please try again." }
+      const h = holder as { brokerage_id?: string; submitted_by_user_id?: string; lane?: string; subject?: string; status?: string } | null
+      if (!h && id !== ticketId) break // the fallback key was refused with nobody holding it: report the refusal
+      if (h && h.brokerage_id === brokerageId && h.submitted_by_user_id === userId && h.lane === "tenant_to_platform" && h.subject === subject && (h.status === "open" || h.status === "in_progress")) return { ok: true, id, already: true }
+      id = next
+      ;({ data, error } = await insert(id))
+    }
+    if (error || !data) return { ok: false, error: tenantSafeError("Your request could not be recorded", error?.message) }
+    const { notifyTicketAnsweringSide } = await import("@/lib/support/ticket-triage")
+    await notifyTicketAnsweringSide(svc, { lane: "tenant_to_platform", brokerageId, ticketId: data.id as string, subject, description, priority: "high" })
+    return { ok: true, id: data.id as string, already: false }
+  }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const result = await ledgerSessionAction(
+    { brokerageId, action: "account.deletion.request", actor: { type: "user", userId }, subject: { type: "user", id: userId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", idempotencyKey: `account_deletion:${ticketId}`, detail: { scope } },
+    run,
+    { client: svc },
+  )
+  if (!ran) {
+    const refused = result as { success?: boolean; ok?: boolean; error?: string }
+    if (refused.success === false || refused.ok === false) return { ok: false, error: "Your request could not be recorded. Please try again." }
+    return { ok: true, id: ticketId, already: true }
+  }
+  revalidatePath("/dashboard/profile")
+  return result as { ok: true; id: string; already: boolean } | { ok: false; error: string }
 }
 
 // ─── Office intake from every channel (wave 147, lane 147H — ruling 15) ───────

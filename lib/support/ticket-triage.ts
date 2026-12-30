@@ -501,15 +501,15 @@ export async function handleSupportTicketTriaged(
   const ticketId = signal.entityId
   if (!ticketId) return `no ticket on the signal — nothing to verify (watch closed)`
   const { data, error } = await svc.from("support_tickets")
-    .select("id, status, first_response_at, resolved_at, created_at, priority, brokerage_id")
+    .select("id, status, first_response_at, resolved_at, created_at, priority, category, brokerage_id")
     .eq("id", ticketId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
   if (error) { console.error("[ticket-triage] verification read refused:", error.message); return null }
-  const t = data as { id: string; status: string | null; first_response_at: string | null; resolved_at: string | null; created_at: string; priority: string | null } | null
+  const t = data as { id: string; status: string | null; first_response_at: string | null; resolved_at: string | null; created_at: string; priority: string | null; category?: string | null } | null
   if (!t) return `ticket ${ticketId} is not on this tenant — nothing to verify (watch closed)`
   if (t.status === "resolved" || t.status === "closed") return `verified: ticket is ${t.status}${t.resolved_at ? ` (${t.resolved_at})` : ""} — AI triage watch closed`
   if (t.first_response_at) return `verified: a person on the answering side replied at ${t.first_response_at} — AI triage watch closed`
   const { evaluateTicketSla } = await import("@/lib/support/support-sla")
-  const sla = evaluateTicketSla({ created_at: t.created_at, priority: t.priority, status: t.status, first_response_at: t.first_response_at, resolved_at: t.resolved_at }, deps.now ?? new Date())
+  const sla = evaluateTicketSla({ created_at: t.created_at, category: t.category, priority: t.priority, status: t.status, first_response_at: t.first_response_at, resolved_at: t.resolved_at }, deps.now ?? new Date())
   if (sla.breaches.length > 0) return `SLA breached (${sla.breaches.join(", ")}) with no reply — the support SLA sweep owns that escalation; AI triage watch closed`
   return null
 }

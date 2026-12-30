@@ -297,7 +297,7 @@ async function loadSentinelFacts(svc: any, now: Date): Promise<SentinelFacts> {
   // made the sentinel report breaches nobody at the platform could clear.
   const { data: tickets, error: ticketErr } = await svc
     .from("support_tickets")
-    .select("id, subject, brokerage_id, created_at, priority, status, first_response_at, resolved_at")
+    .select("id, subject, brokerage_id, category, created_at, priority, status, first_response_at, resolved_at")
     .eq("lane", "tenant_to_platform")
     .in("status", ["open", "in_progress"])
     .limit(500)

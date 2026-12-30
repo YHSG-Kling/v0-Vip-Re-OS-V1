@@ -56,7 +56,7 @@ export async function GET(request: NextRequest) {
     // renewal reminders once per cycle (lib/billing/stripe-subscription-ops.ts
     // runSubscriptionLifecycleSweep). Same cron, same ledger row, third key.
     const lifecycle = await runSubscriptionLifecycleSweep(svc).catch((e: unknown) => ({
-      scanned: 0, converted: 0, expired: 0, remindersAttempted: 0, remindersSent: 0, confirmationsSent: 0, noticesReplayed: 0, cancelAtReached: 0,
+      scanned: 0, converted: 0, expired: 0, remindersAttempted: 0, remindersSent: 0, confirmationsSent: 0, noticesReplayed: 0, renewalsHeld: 0, cancelAtReached: 0,
       errors: [(e as Error)?.message ?? "lifecycle sweep threw"],
     }))
     // STEP 4 (wave 157, lane 157E — cron_manager stewards the window) — SPONSOR CONVERSION. Runs AFTER the lifecycle step so a
