@@ -285,8 +285,45 @@ async function main() {
   const dom = (MAINTENANCE_DOMAINS as Record<string, any>).law_rule_healing
   check("K5 MAINTENANCE_DOMAINS.law_rule_healing — owner compliance_officer, co-owners named in its prose", !!dom && dom.manager === "compliance_officer" && dom.proof === "test:law-rule-healing" && (dom.coOwners ?? []).every((c: string) => dom.what.includes(c)) && (dom.coOwners ?? []).length === 2)
 
+  await national()
+
   console.log(`\nRESULT: ${passed} passed, ${failed} failed`)
   if (failed) { for (const f of failures) console.log(`  - ${f}`); process.exit(1) }
+}
+
+// ── NAT-1: the registry works for every state (SIMULATED: in-memory client, injected search) ──
+const TX = "TX", FL = "FL" // fixtures, real codes on purpose: the two tenants of the proof
+const fedVerified = () => CODE_LAW_RULES.map((r) => ({ brokerage_id: BROKERAGE, action: LAW_RULE_ACTION.verify, status: "executed", subject_ref: r.key, created_at: "2026-10-01T00:00:00Z" }))
+const world = (rows: Row[] = [], ledger: Row[] = fedVerified(), refuse = new Set<string>()) => mem({ brokerages: [{ id: BROKERAGE, state: TX }], farm_territories: [], agent_licenses: [], state_protected_classes: rows, agent_action_ledger: ledger }, refuse)
+
+async function national() {
+  console.log("\nL. every state (NAT-1)")
+  const gaps = detectLawRuleGaps(buildLawRuleRegistry([]), [FEDERAL_JURISDICTION, TX], new Date("2026-10-07T12:00:00Z"))
+  check("L1 a state is expected to carry communications, privacy and wire_fraud rules too", ["communications", "privacy", "wire_fraud"].every((s) => gaps.some((g) => g.jurisdiction === TX && g.kind === "missing" && g.scope === s)))
+
+  // Budget share: 8 never-verified federal gates and the state gaps compete for 6 calls.
+  const asked: string[] = []
+  await runLawRuleHealing(world([], []), BROKERAGE, seams({ maxCalls: 6, budgetUsd: 1, hits: (q) => { asked.push(q); return [] } }).deps as any)
+  check("L2 stale federal findings cannot starve the state: each side gets its share of the pass (3 + 3)", asked.filter((q) => q.startsWith(`state ${TX}`)).length === 3 && asked.filter((q) => q.startsWith("United States federal")).length === 3, `${asked.length}`)
+
+  // Communications: a non-executable draft lands as an UNVERIFIED, inactive row and is proposed.
+  const svc = world()
+  const s = seams({ maxCalls: 20, budgetUsd: 1, hits: (q) => q.startsWith(`state ${TX}`) && q.includes("telemarketing") ? [{ title: "Telephone solicitation chapter", url: GOV("phone"), snippet: "A telephone solicitor may not call a consumer before 9 a.m." }] : [] })
+  await runLawRuleHealing(svc, BROKERAGE, s.deps as any)
+  const row = svc.tables.state_protected_classes[0]
+  check("L3 healing proposes a communications rule for the state", s.proposals.some((p) => p.proposedChange.draft.scope === "communications" && p.proposedChange.draft.jurisdiction === TX))
+  check("L4 the draft lands as an inactive row, status unverified, warn, never verified", !!row && row.is_active === false && row.evidence?.status === "unverified" && row.enforcement_mode === "warn" && row.last_verified_at === null && row.rule_scope === "communications", JSON.stringify(row ?? null).slice(0, 160))
+  const after = detectLawRuleGaps(buildLawRuleRegistry(svc.tables.state_protected_classes as any), [TX])
+  check("L5 …and never reads as covered: the scope is still missing, marked pending", after.some((g) => g.scope === "communications" && g.kind === "missing" && g.pending === true))
+
+  // "tax-exempt": the federal TCPA gate is verified, not loosened.
+  const tcpa = CODE_LAW_RULES.find((r) => r.key === "federal.tcpa.consent")!
+  const reg = buildLawRuleRegistry([])
+  const finding = { kind: "stale" as const, jurisdiction: FEDERAL_JURISDICTION, scope: tcpa.scope, ruleKey: tcpa.key, why: "" }
+  const hit = (snippet: string, url = tcpa.citations[1].url) => { const d = draftLawRule(finding, [{ title: "47 CFR 64.1200", url, snippet }], reg); return d.ok ? { d: d.drafts[0], r: resolveLawRuleDraft(d.drafts[0], reg) } : null }
+  const real = hit("Calls by a tax-exempt nonprofit organization are exempt from this paragraph. Payment of funds is not required.")
+  check("L6 ordinary 64.1200 wording with 'exempt' and the gate's own citation is VERIFIED", real?.d.change === "verify" && real.r.route === "verify", `${real?.d.change}/${real?.r.route}`)
+  check("L7 CONTROL — a repeal is still a loosening, and a different page is not the gate's citation", hit("This section was repealed.")?.d.change === "loosen" && hit("Such callers are now exempt.")?.d.change === "loosen" && hit("x", GOV("other"))?.d.citationMatch === false)
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })

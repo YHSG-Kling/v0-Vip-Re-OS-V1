@@ -163,9 +163,21 @@ export async function runLawRuleHealing(svc: Svc, brokerageId: string, deps: Law
     riskClass: "LOW_RISK_WRITE", systemSource: SYSTEM_SOURCE, detail,
   })
 
-  for (const finding of out.findings) {
+  // State findings have their OWN share of the pass: stale federal gates used to take every call. The share is carved
+  // out of the tenant's cap, never added to it; a side with fewer findings hands its unused calls to the other.
+  const isState = (f: LawRuleFinding) => f.jurisdiction !== FEDERAL_JURISDICTION
+  const stateQueue = out.findings.filter(isState).sort((a, b) => Number(!!a.pending) - Number(!!b.pending))
+  const federalQueue = out.findings.filter((f) => !isState(f))
+  const passCalls = Math.min(maxCalls, Math.floor((budget + 1e-9) / RESEARCH_CALL_ESTIMATE_USD))
+  const stateShare = Math.min(stateQueue.length, Math.max(Math.ceil(passCalls / 2), passCalls - federalQueue.length))
+  const share = { state: stateShare, federal: passCalls - stateShare }
+
+  for (const finding of [...stateQueue, ...federalQueue]) {
+    const side = isState(finding) ? "state" : "federal"
     if (out.researched >= maxCalls) { out.refused.push({ key: finding.ruleKey ?? `${finding.jurisdiction}.${finding.scope}`, why: `research call cap (${maxCalls}) reached this pass` }); continue }
     if (out.spentUsd + RESEARCH_CALL_ESTIMATE_USD > budget + 1e-9) { out.refused.push({ key: finding.ruleKey ?? `${finding.jurisdiction}.${finding.scope}`, why: `research budget $${budget.toFixed(2)} reached this pass` }); continue }
+    if (share[side] <= 0) { out.refused.push({ key: finding.ruleKey ?? `${finding.jurisdiction}.${finding.scope}`, why: `this pass's ${side} research budget share is used` }); continue }
+    share[side]--
     const query = researchQueryFor(finding)
     const res = await search({ query, brokerageId }).catch(() => ({ answer: null, hits: [], provider: "none" }))
     out.researched++
@@ -207,6 +219,15 @@ export async function runLawRuleHealing(svc: Svc, brokerageId: string, deps: Law
       // compliance_officer — a human decides (loosening, money, ambiguous).
       const subjectKey = `law_rule:${draft.key}`
       const p = await ledger<string | null | undefined>(ctx(LAW_RULE_ACTION.propose, draft.key, resolution.why, evidence), async () => {
+        // A draft no evaluator runs still lands on the survivor — INACTIVE and unverified, so it never reads as covered.
+        if (draft.change === "add" && !draft.executable && draft.jurisdiction !== FEDERAL_JURISDICTION) {
+          const { data: have, error: readErr } = await svc.from("state_protected_classes").select("id").eq("state_code", draft.jurisdiction).eq("protected_class", draft.name).limit(1)
+          if (readErr) throw new Error(`state_protected_classes read refused: ${readErr.message}`)
+          if (!(have ?? []).length) {
+            const { error } = await svc.from("state_protected_classes").insert({ ...warnRowFor(draft, now.toISOString(), { ...evidence, status: "unverified" }), is_active: false, last_verified_at: null }).select("id")
+            if (error) throw new Error(`unverified rule row refused: ${error.message}`)
+          }
+        }
         const proposal = await propose(svc, { brokerageId, subjectKind: "law_rule", subjectKey, proposer: "law_rule_healing", proposedChange: { draft, direction: resolution.direction, why: resolution.why, summary: `${draft.change} ${draft.scope} rule for ${draft.jurisdiction}: ${draft.name}` }, evidenceRefs: draft.citations })
         if (!proposal.ok) throw new Error(`law-rule proposal not recorded: ${proposal.error ?? "unknown"}`)
         return proposal.id ?? null
