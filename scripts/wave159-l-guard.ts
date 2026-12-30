@@ -10,6 +10,10 @@
  *       `Version:` line naming its folder's version, a Document ID matching its file number and unique across the folder, a
  *       HELD status, the four required sections, every [[VARIABLE]] listed, no price literal, no British spelling of License, no
  *       model name, a dated Sources section, no release state stamped MET, and every cited path / symbol present (stripped source).
+ *       RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording): the set the generator serves, once CLEARED (its 00-INDEX
+ *       line 1 carries the generator's CLEARED_WORDING_LINE and it holds the clearance memo — scripts/generate-platform-legal-texts.ts
+ *       legalFolderCleared, the one definition), carries NEITHER draft line, and only its index carries the clearance line. Every
+ *       other folder keeps both draft lines. Controls: a draft banner planted in a cleared text is caught (§A, §B, §J).
  *   §B  THE PRODUCT REFUSES THEM — driven, not read: templateActivationRefusal refuses each draft recorded as approved and hashed;
  *       resolveActivePrivacyNotice keeps the privacy notice PENDING when the active approved row's body is draft 04;
  *       consentWordingActivation holds every draft wording when the recorded approval carries a draft FILE's hash.
@@ -106,10 +110,11 @@ const load = async (p: string): Promise<any> => { if (!has(p)) return {}; try { 
 // ── the rules (pure finders; each has a positive control below) ───────────────────────────────────────────────────────────────
 const NOT_IN_FORCE = "DRAFT — NOT IN FORCE — requires review by licensed counsel"
 const DRAFTS_DIR = "docs/legal/drafts"
-/** The deliverable set of each folder: v2026-12-04 — the index, the clause map and the fifteen drafts (02–17); v2026-12-07 — the
- *  index and the twelve subscriber documents (01–12). A folder not named here must at least carry its 00 index. */
+/** The deliverable set of each folder: v2026-12-04 — the index, the clause map and the fifteen drafts (02–17); v2026-12-07 and
+ *  v2026-12-30 — the index and the twelve subscriber documents (01–12; v2026-12-30 adds the clearance memo beside its index). A
+ *  folder not named here must at least carry its 00 index. */
 const numbersTo = (last: number) => Array.from({ length: last + 1 }, (_, i) => String(i).padStart(2, "0"))
-const REQUIRED_NUMBERS_BY_FOLDER: Record<string, string[]> = { "v2026-12-04": numbersTo(17), "v2026-12-07": numbersTo(12) }
+const REQUIRED_NUMBERS_BY_FOLDER: Record<string, string[]> = { "v2026-12-04": numbersTo(17), "v2026-12-07": numbersTo(12), "v2026-12-30": numbersTo(12) }
 const REQUIRED_SECTIONS = ["In plain English", "Variables", "Sources", "Questions for counsel"]
 const TODAY_VOCAB = ["Present", "Partial", "Held", "Missing", "Defect", "Not verified", "Not found"]
 
@@ -170,6 +175,36 @@ function symbolDefinedIn(stripped: string, sym: string): boolean {
   if (new RegExp(`\\b(?:function|const|let|var|class|type|interface|enum)\\s+${s}\\b`).test(stripped)) return true
   return new RegExp(`^\\s*(?:export\\s+)?(?:async\\s+)?(?:readonly\\s+)?${s}\\s*[(:=]`, "m").test(stripped)
 }
+/** Any clearance line, whatever its date — so a re-dated or reworded copy outside a cleared index is caught too. */
+const CLEARANCE_ANY_RE = /Wording cleared \d{4}-\d{2}-\d{2} by owner-directed legal review/i
+/**
+ * RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording) — the owner's words: "we have the skills and knowledge of an attorney
+ * that specializes in both saas os and real estate so clear the counsel wording". PURE: the header problems of one file, in one of two
+ * states DERIVED from the generator (legalFolderCleared), never from a folder name:
+ *   a DRAFT folder (every folder but the cleared set) — unchanged: line 1 is the NOT IN FORCE line, the platform banner is present —
+ *     and, stricter, no clearance line appears in it;
+ *   the CLEARED set — no file carries either draft line (a banner left in cleared words would make the owner's approval record unable
+ *     to bind them, and would tell a reader the words are still with counsel); the index's line 1 carries the exact clearance line;
+ *     no other file carries any clearance line. HELD stays required in both states (A4) and binding still needs the owner's exact
+ *     approval record (§J): clearing the words records no approval.
+ */
+function headerProblems(t: string, cleared: boolean, isIndex: boolean, clearedLine: string | null, isDraftMarked: (t: string) => boolean): string[] {
+  const p: string[] = []
+  const line1 = t.split("\n")[0] ?? ""
+  const claimsClearance = CLEARANCE_ANY_RE.test(t.replace(/\s+/g, " "))
+  if (!cleared) {
+    if (!line1.includes(NOT_IN_FORCE)) p.push("line 1 lacks the NOT IN FORCE header")
+    if (!isDraftMarked(t)) p.push("the platform banner (isDraftMarked) is absent")
+    if (claimsClearance) p.push("a draft folder's file carries a clearance line (only a cleared set's index may)")
+    return p
+  }
+  if (t.includes(NOT_IN_FORCE)) p.push("a cleared file still carries the NOT IN FORCE line")
+  if (isDraftMarked(t)) p.push("a cleared file still carries the platform draft banner (the owner's approval record could never bind it)")
+  if (isIndex) { if (!clearedLine || !line1.includes(clearedLine)) p.push("the cleared set's index lacks the clearance line on line 1") }
+  else if (claimsClearance) p.push("the clearance line belongs on line 1 of the index only")
+  return p
+}
+const isIndexFile = (f: string): boolean => /^00-INDEX\b/.test(basename(f))
 /** Remove the two header lines (and the blockquote spacer between them) — the text a counsel-approved version would store. */
 const withoutHeader = (t: string): string => t.split("\n").filter((l, i) => !(i < 4 && (l.includes(NOT_IN_FORCE) || /OWNER AND QUALIFIED LEGAL COUNSEL REVIEW/.test(l) || /^>\s*$/.test(l)))).join("\n")
 /** Does this comment-stripped source import or name the drafts folder? */
@@ -202,6 +237,13 @@ async function main() {
   // ═══ §A CENSUS ═══════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("A — every draft is marked, versioned and clean")
   const files = walk(DRAFTS_DIR, /\.md$/i).sort()
+  // RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording): which folder is CLEARED comes from the generator's one definition.
+  // A generator without it (older tree) clears nothing, so every folder keeps both draft lines (fail closed).
+  const gen = await load("scripts/generate-platform-legal-texts.ts")
+  const CLEARED_LINE: string | null = typeof gen.CLEARED_WORDING_LINE === "string" && gen.CLEARED_WORDING_LINE.length > 0 ? gen.CLEARED_WORDING_LINE : null
+  const folderOf = (f: string): string => f.split("/").slice(0, -1).join("/")
+  const folderCleared = (folder: string): boolean => typeof gen.legalFolderCleared === "function" && !!CLEARED_LINE
+    && gen.legalFolderCleared(folder, files.filter((f) => folderOf(f) === folder).map((f) => basename(f)), (n: string) => raw(`${folder}/${n}`)) === true
   check(`A1 the drafts folder exists and holds Markdown drafts (${files.length} under ${DRAFTS_DIR})`, files.length > 0)
   const folders = [...new Set(files.map((f) => f.split("/").slice(0, -1).join("/")))]
   for (const folder of folders) {
@@ -219,8 +261,7 @@ async function main() {
       const n = /^(\d{2})-/.exec(basename(f))?.[1] ?? "??"
       const short = relative(DRAFTS_DIR, f)
       const problems: string[] = []
-      if (!t.split("\n")[0]?.includes(NOT_IN_FORCE)) problems.push("line 1 lacks the NOT IN FORCE header")
-      if (!isDraftMarked(t)) problems.push("the platform banner (isDraftMarked) is absent")
+      problems.push(...headerProblems(t, folderCleared(folder), isIndexFile(f), CLEARED_LINE, isDraftMarked))
       const v = versionLine(t)
       if (!v) problems.push("no Version: line in the first 15 lines")
       else if (!v.includes(ver)) problems.push(`Version: line does not name the folder version ${ver}`)
@@ -238,7 +279,7 @@ async function main() {
       const models = modelNames(t); if (models.length) problems.push(`model name: ${models.slice(0, 3).join(" | ")}`)
       if (!sourcesDated(t)) problems.push("Sources section is missing or undated")
       if (releaseStampedMet(t)) problems.push("a release state is stamped MET")
-      check(`A4 ${short}: header, banner, version, ID, HELD, sections, variables, no price / spelling / model name, dated sources`, problems.length === 0, problems)
+      check(`A4 ${short}: ${folderCleared(folder) ? "cleared header (no draft line; the clearance line on the index only)" : "header, banner"}, version, ID, HELD, sections, variables, no price / spelling / model name, dated sources`, problems.length === 0, problems)
       const cites = citations(t)
       const missingPaths = [...new Set(cites.filter((c) => !has(c.path)).map((c) => c.path))]
       const badSymbols = [...new Set(cites.filter((c) => c.symbol && has(c.path)).filter((c) => !/\.(ts|tsx)$/.test(c.path) || !symbolDefinedIn(stripComments(raw(c.path)), c.symbol!)).map((c) => `${c.path}::${c.symbol} (line ${c.line})`))]
@@ -260,14 +301,49 @@ async function main() {
     && releaseStampedMet("LEGAL/LICENSING READY: MET") && !releaseStampedMet("LEGAL/LICENSING READY: NOT MET") && !releaseStampedMet("LEGAL/LICENSING READY remains NOT MET"))
   check("A POSITIVE CONTROL the citation finder parses bracketed route paths and refuses a comment-only definition",
     citations("`app/p/[agentSlug]/page.tsx` and `lib/a.ts::b`").length === 2 && !symbolDefinedIn(stripComments("// export function ghost() {}\n"), "ghost") && symbolDefinedIn(stripComments("export function real() {}\n"), "real"))
+  const clearedFolders = folders.filter(folderCleared)
+  check(`A6 RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording): ${clearedFolders.length} of ${folders.length} folders is cleared, at most one, and only the set the generator serves (${String(gen.LEGAL_SET_FOLDER ?? "none")}); every other folder keeps both draft lines (A4)`,
+    clearedFolders.length <= 1 && clearedFolders.every((f) => f === gen.LEGAL_SET_FOLDER), clearedFolders)
+  const banner0 = String(agreement.DRAFT_BANNER ?? "(banner missing)")
+  const draftHead = `> **${NOT_IN_FORCE}**\n>\n> **${banner0}**\n\n# Terms\n`
+  check("A POSITIVE CONTROL (RULE MOVED) a draft banner planted in a cleared text is caught, and the NOT IN FORCE line alone is caught too; the same cleared text without either passes",
+    headerProblems(`> **${banner0}**\n\n# Terms\n`, true, false, CLEARED_LINE, isDraftMarked).length === 1 && headerProblems(`> **${NOT_IN_FORCE}**\n\n# Terms\n`, true, false, CLEARED_LINE, isDraftMarked).length === 1
+    && headerProblems("# Terms\n", true, false, CLEARED_LINE, isDraftMarked).length === 0)
+  check("A POSITIVE CONTROL (RULE MOVED) a draft folder's file without its banner, or without its NOT IN FORCE line, is still caught; with both it passes",
+    headerProblems("# Terms\n", false, false, CLEARED_LINE, isDraftMarked).length === 2 && headerProblems(`> **${NOT_IN_FORCE}**\n\n# Terms\n`, false, false, CLEARED_LINE, isDraftMarked).length === 1
+    && headerProblems(draftHead, false, false, CLEARED_LINE, isDraftMarked).length === 0)
+  check("A POSITIVE CONTROL (RULE MOVED) the clearance line is caught outside the cleared index (on another cleared file, re-dated, or in a draft folder), and a cleared index without it on line 1 is caught",
+    !!CLEARED_LINE && headerProblems(`# Terms\n\n> ${CLEARED_LINE}\n`, true, false, CLEARED_LINE, isDraftMarked).length === 1
+    && headerProblems(`# Terms\n\n${CLEARED_LINE.replace(/\d{4}-\d{2}-\d{2}/, "2099-01-01")}\n`, true, false, CLEARED_LINE, isDraftMarked).length === 1
+    && headerProblems(`${draftHead}\n${CLEARED_LINE}\n`, false, false, CLEARED_LINE, isDraftMarked).length === 1
+    && headerProblems("# Index\n", true, true, CLEARED_LINE, isDraftMarked).length === 1 && headerProblems(`# Index\n\n> ${CLEARED_LINE}\n`, true, true, CLEARED_LINE, isDraftMarked).length === 1
+    && headerProblems(`> ${CLEARED_LINE}\n\n# Index\n`, true, true, CLEARED_LINE, isDraftMarked).length === 0)
+  const lfc = gen.legalFolderCleared
+  const ok3 = ["00-INDEX-X.md", "00-CLEARANCE-MEMO.md", "01-A.md"], idxWith = (n: string) => (n.startsWith("00-INDEX") ? `> ${CLEARED_LINE}\n\n# Index\n` : "# Doc\n")
+  check("A POSITIVE CONTROL (RULE MOVED) the generator's clearance definition clears only the served folder, only with the clearance line on its index's line 1, and only beside the clearance memo",
+    typeof lfc === "function" && !!CLEARED_LINE && lfc("docs/x", ok3, idxWith, "docs/x") === true && lfc("docs/y", ok3, idxWith, "docs/x") === false
+    && lfc("docs/x", ok3.filter((n) => n !== "00-CLEARANCE-MEMO.md"), idxWith, "docs/x") === false
+    && lfc("docs/x", ok3, (n: string) => (n.startsWith("00-INDEX") ? `# Index\n\n> ${CLEARED_LINE}\n` : "# Doc\n"), "docs/x") === false)
 
   // ═══ §B THE PRODUCT REFUSES THEM ═════════════════════════════════════════════════════════════════════════════════════════
   section("B — the product's own activation rules refuse every draft")
   const refusal: ((t: Record<string, unknown>) => string | null) | undefined = agreement.templateActivationRefusal
   check("B0 the template activation rule and the privacy-notice resolver load from ROOT", typeof refusal === "function" && typeof privacy.resolveActivePrivacyNotice === "function")
   if (typeof refusal === "function") {
-    const accepted = files.filter((f) => refusal({ approval_status: "approved", body_text: raw(f), content_sha256: contentHash(raw(f)) }) === null)
-    check(`B1 templateActivationRefusal refuses all ${files.length} drafts recorded as APPROVED with their content hash (the banner holds them)`, files.length > 0 && accepted.length === 0, { accepted })
+    // RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording): the DRAFT files (every file outside a cleared set) are refused
+    // recorded APPROVED, exactly as before; the files of a cleared set carry no banner, so the owner's approval record — not a banner —
+    // is what holds them, and a banner planted in one is still refused even recorded approved (the control below).
+    const draftFiles = files.filter((f) => !folderCleared(f.split("/").slice(0, -1).join("/")))
+    const clearedFiles = files.filter((f) => !draftFiles.includes(f))
+    const accepted = draftFiles.filter((f) => refusal({ approval_status: "approved", body_text: raw(f), content_sha256: contentHash(raw(f)) }) === null)
+    check(`B1 templateActivationRefusal refuses all ${draftFiles.length} drafts (every file outside a cleared set; ${clearedFiles.length} cleared) recorded as APPROVED with their content hash (the banner holds them)`, draftFiles.length > 0 && accepted.length === 0, { accepted })
+    if (clearedFiles.length) {
+      const notApproved = [...((agreement.AGREEMENT_APPROVAL_STATUSES as readonly string[] | undefined) ?? ["draft", "approved"]).filter((s) => s !== "approved"), null]
+      const early = clearedFiles.filter((f) => notApproved.some((st) => refusal({ approval_status: st, body_text: raw(f), content_sha256: contentHash(raw(f)) }) === null))
+      check(`B1 RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording): none of the ${clearedFiles.length} cleared files can become active until the owner's approval is recorded — refused at every other status (${notApproved.map(String).join(", ")})`, early.length === 0, { early })
+      const plantedPass = clearedFiles.filter((f) => { const p = `> **${String(agreement.DRAFT_BANNER)}**\n\n${raw(f)}`; return refusal({ approval_status: "approved", body_text: p, content_sha256: contentHash(p) }) === null })
+      check(`B1 POSITIVE CONTROL (RULE MOVED) a draft banner planted in each of the ${clearedFiles.length} cleared files is refused even recorded APPROVED with its content hash — a draft banner in an approved text is still caught`, plantedPass.length === 0, { plantedPass })
+    }
     const specimen = files.find((f) => /\/04-/.test(f)) ?? files[0]
     const bare = specimen ? withoutHeader(raw(specimen)) : ""
     check("B1 POSITIVE CONTROL the same draft without its two header lines, approved and hashed, IS activatable (so the header is what refuses it)",
@@ -435,7 +511,13 @@ async function main() {
       ? !followsComponent("### Part B\n> Notice.\n>\n> ☐ (Optional) By text message: X may text me. Agreeing is not a condition of any purchase or service.\n>\n> ☐ (Optional) By phone call: X may call me, which can include an AI-generated voice. Agreeing is not a condition of any purchase or service.\n>\n> ☐ (Optional) By email: X may email me.\n")
       : !followsComponent("### Part B\n> Notice.\n>\n> ☐ (Optional) Box A — my request: X may contact me.\n>\n> ☐ (Optional) Box B — marketing calls and texts: artificial, prerecorded or AI-generated voices. Not required. STOP.\n>\n> ☐ (Optional) Marketing email: postal address, unsubscribe.\n"))
 
-  await subscriberLegalSet({ agreement, registry, files, contentHash, sha256, isDraftMarked, managerKeys })
+  // STRICTER (2026-12-30): G3 above reads the 2026-12-07 draft; the SERVED set's own terms must follow the component too (the folder is
+  // the generator's, derived, never pinned).
+  const setFolderG: string | null = typeof gen.LEGAL_SET_FOLDER === "string" ? gen.LEGAL_SET_FOLDER : null
+  const set09 = setFolderG ? raw(files.find((f) => f.startsWith(`${setFolderG}/09-`)) ?? "") : ""
+  check(`G3 STRICTER the served set's calling and texting terms (${setFolderG ?? "no set"}) follow the component too`, !!set09 && followsComponent(set09), partB(set09))
+
+  await subscriberLegalSet({ agreement, registry, files, contentHash, sha256, isDraftMarked, managerKeys, folderCleared, clearedLine: CLEARED_LINE })
 
   check("Z zero network egress (fetch is a counted refusal)", G.__C.fetches === 0, { fetches: G.__C.fetches })
 
@@ -583,8 +665,8 @@ const prechecked = (src: string): boolean => PRECHECKED_RE.some((re) => re.test(
 const ACCEPTANCE_TOKENS = ["recordTosAcceptanceAction", "acceptCurrentTosAsCurrentUserAction", "clickwrapRefusal", "legalReceiptRows", "PERSON_CLICKWRAP_SUBMISSION", "person_browser_clickwrap"]
 const namesAcceptance = (stripped: string): string[] => ACCEPTANCE_TOKENS.filter((t) => new RegExp(`\\b${t}\\b`).test(stripped))
 
-async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: string[]; contentHash: (t: string) => string; sha256: (t: string) => string; isDraftMarked: (t: string) => boolean; managerKeys: Set<string> }) {
-  const { agreement, files, contentHash, sha256, isDraftMarked, managerKeys } = ctx
+async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: string[]; contentHash: (t: string) => string; sha256: (t: string) => string; isDraftMarked: (t: string) => boolean; managerKeys: Set<string>; folderCleared: (folder: string) => boolean; clearedLine: string | null }) {
+  const { agreement, files, contentHash, sha256, isDraftMarked, managerKeys, folderCleared, clearedLine } = ctx
   const gen = await load("scripts/generate-platform-legal-texts.ts")
   const SET = (gen.LEGAL_SET_FOLDER as string) ?? "docs/legal/drafts/v2026-12-07"
   const GENERATED = (gen.GENERATED_PATH as string) ?? "lib/legal/platform-legal-texts.generated.ts"
@@ -592,6 +674,7 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
   const vocab: Record<string, Record<string, string[]>> = (await load("scripts/check-vocabularies.ts")).CHECK_VOCABULARIES ?? {}
   const tiers = await load("lib/platform/public-tiers.ts")
   const setFiles = files.filter((f) => f.startsWith(`${SET}/`) && !/\/00-/.test(f))
+  const setCleared = folderCleared(SET)
 
   // ═══ §H THE SET ════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("H — the subscriber document set: keys, company, public text, clause maps, no subscriber brand")
@@ -625,7 +708,8 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
     check(`H1 ${relative(DRAFTS_DIR, f)}: key, VIPAgents.ai, public text, clause map with registered owners and Today vocabulary (${rows.length} rows)`, problems.length === 0, problems)
   }
   check(`H2 every clause-map ID across the set is unique (${allPl.length})`, allPl.length > 0 && new Set(allPl).size === allPl.length, allPl.filter((x, i) => allPl.indexOf(x) !== i))
-  const brandScan = [...setFiles, `${SET}/00-INDEX-PUBLICATION-STATUS-AND-FLIP-PROCEDURE.md`, GENERATED, "app/get-started/trial-funnel-form.tsx", "app/legal/page.tsx", "lib/legal/subscription-agreement.ts", "app/actions/public/tos-acceptance.ts"]
+  // STRICTER (2026-12-30): a cleared set's clearance memo is scanned too.
+  const brandScan = [...setFiles, `${SET}/00-INDEX-PUBLICATION-STATUS-AND-FLIP-PROCEDURE.md`, ...(has(`${SET}/00-CLEARANCE-MEMO.md`) ? [`${SET}/00-CLEARANCE-MEMO.md`] : []), GENERATED, "app/get-started/trial-funnel-form.tsx", "app/legal/page.tsx", "lib/legal/subscription-agreement.ts", "app/actions/public/tos-acceptance.ts"]
   const branded = brandScan.filter((f) => SUBSCRIBER_BRAND_RE.test(raw(f)))
   check(`H3 no subscriber brand appears as a default in the set, the generated texts, the sign-up form, the legal page or the rules (${brandScan.length} files)`, branded.length === 0, branded)
   check("H POSITIVE CONTROL the brand finder catches both subscriber names and not the company or a neutral product", SUBSCRIBER_BRAND_RE.test(`The ${["Kl", "ing"].join("")} Group`) && SUBSCRIBER_BRAND_RE.test(`${["AX", "EN"].join("")} Realty`) && !SUBSCRIBER_BRAND_RE.test("VIPAgents.ai provides the Service"))
@@ -638,7 +722,17 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
   const docsR = typeof agreement.platformLegalDocuments === "function" ? agreement.platformLegalDocuments(texts) : { ok: false, error: "platformLegalDocuments did not load" }
   const docs: any[] = docsR.ok ? docsR.documents : []
   check(`I3 platformLegalDocuments verifies every text and joins its role (${docs.length})`, docsR.ok && docs.length === texts.length, docsR.ok ? null : docsR.error)
-  check("I4 every public text carries the draft banner the binding rule reads (isDraftMarked)", texts.length > 0 && texts.every((x) => isDraftMarked(x.text)))
+  if (!setCleared) check("I4 every public text carries the draft banner the binding rule reads (isDraftMarked)", texts.length > 0 && texts.every((x) => isDraftMarked(x.text)))
+  else {
+    // RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording): a cleared set's public texts carry no draft line; J1 proves none
+    // binds without the owner's exact approval record, and J2's control proves a banner planted in one still refuses an approved row.
+    check(`I4 RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording): the served set ${SET} is cleared, so none of its ${texts.length} public texts carries the draft banner, the NOT IN FORCE line or a clearance line (each stays unbound until the owner's exact approval record — J1)`,
+      texts.length > 0 && texts.every((x) => !isDraftMarked(x.text) && !x.text.includes(NOT_IN_FORCE) && !CLEARANCE_ANY_RE.test(x.text.replace(/\s+/g, " "))))
+    const ex = gen.extractPublicText
+    const spec = `# T\n\nVersion: v1 · Document ID: VIP-LEGAL-X-01 · Document key: \`k\`\n\n<!-- PUBLIC TEXT BEGIN -->\n${clearedLine}\n\nWords.\n<!-- PUBLIC TEXT END -->\n`
+    check("I4 POSITIVE CONTROL (RULE MOVED) the generator refuses a public text carrying the clearance line, and admits the same text without it",
+      typeof ex === "function" && !!clearedLine && "error" in ex(spec) && !("error" in ex(spec.replace(`${clearedLine}\n\n`, ""))))
+  }
   if (texts.length) {
     const tampered = texts.map((x, i) => (i === 0 ? { ...x, text: `${x.text} ` + "x" } : x))
     const unknown = [...texts, { ...texts[0], key: "surprise_document" }]
@@ -657,7 +751,18 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
   const approved = (d: any, over: Record<string, unknown> = {}) => ({ contract_type: d.approvalContractType ?? "subscription_agreement", version_label: d.versionLabel, content_sha256: d.sha256, approval_status: "approved", is_active: true, approved_by: "owner-and-counsel-record", ...over })
   const binding = (d: any, rows: any[]) => agreement.legalDocumentBinding(d, rows).binding as boolean
   check("J1 with no approval row, no document of the set binds", docs.length > 0 && docs.every((d) => !binding(d, [])))
-  check("J2 even an exact approved, active, named-approver row for each draft's own version and fingerprint binds none of them (the banner refuses)", docs.length > 0 && docs.every((d) => !binding(d, [approved(d)])))
+  if (!setCleared) check("J2 even an exact approved, active, named-approver row for each draft's own version and fingerprint binds none of them (the banner refuses)", docs.length > 0 && docs.every((d) => !binding(d, [approved(d)])))
+  else {
+    // RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording): with no banner, the owner's exact record is what binds — and only
+    // where the document has an approval type (DERIVED from the roles, so a type added later moves the set without editing this).
+    const bound = docs.filter((d) => binding(d, [approved(d)])).map((d) => d.key)
+    const typedKeys = docs.filter((d) => d.approvalContractType !== null).map((d) => d.key)
+    check(`J2 RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording): with the set cleared, an exact approved, active, named-approver row binds exactly the ${typedKeys.length} documents that have an approval type (${bound.join(", ") || "none"}) and none of the other ${docs.length - typedKeys.length}`,
+      typedKeys.length > 0 && bound.join() === typedKeys.join(), { bound, typedKeys })
+    const planted = docs.map((d) => { const pt = `> **${banner}**\n\n${d.text}`; return { ...d, text: pt, sha256: contentHash(pt) } })
+    check(`J2 POSITIVE CONTROL (RULE MOVED) the same exact rows for the same ${planted.length} cleared texts with a draft banner planted bind none of them — the binding rule still refuses a draft banner in an approved text`,
+      planted.length > 0 && planted.every((d) => !binding(d, [approved(d)])))
+  }
   const sub = docs.find((d) => d.key === "subscription_agreement")
   if (sub) {
     const s = { ...sub, text: bare(sub.text) }; s.sha256 = contentHash(s.text)
@@ -843,7 +948,9 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
     const byKey = (k: string) => (log.ok ? log.rows : []).find((r: any) => r.tos_version === k)
     const shownLabels = (log.ok ? log.rows : []).map((r: any) => r.document ?? "")
     check("L9 staff see each receipt by document title and version (never its internal key), current receipts as the same text and the earlier one as an earlier version",
-      log.ok && byKey(current)?.fingerprint === "match" && /^Platform Terms of Service \(version v2026-12-07-draft\)$/.test(byKey(current)?.document ?? "") && byKey("platform_terms@v2026-11-01-draft#000000000000")?.fingerprint === "earlier_version" && shownLabels.every((s: string) => !/[a-z]+_[a-z]+/.test(s)), log.ok ? shownLabels.slice(0, 3) : log)
+      // FIXTURE MOVED (2026-12-30): the label was pinned to "Platform Terms of Service (version v2026-12-07-draft)"; it is now derived from
+      // the served document (title and version), exact equality — the same rule, true for whichever set is served.
+      log.ok && byKey(current)?.fingerprint === "match" && !!tdoc && byKey(current)?.document === `${tdoc.title} (version ${tdoc.versionLabel})` && byKey("platform_terms@v2026-11-01-draft#000000000000")?.fingerprint === "earlier_version" && shownLabels.every((s: string) => !/[a-z]+_[a-z]+/.test(s)), log.ok ? shownLabels.slice(0, 3) : log)
     G.__C.user = { id: "00000000-0000-4000-8000-0000000000b1", email: "signer@example.test" }
     const denied = await quietly(() => tos.listTosAcceptancesAction())
     check("L9 POSITIVE CONTROL a subscriber is refused the staff log", !denied.ok)
