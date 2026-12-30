@@ -148,7 +148,7 @@ export async function stageSocialFromCadence(
         media_urls: mediaUrls,
         ai_generated: true, // AI-staged — the ratchet's evidence ledger reads this
         ...(autoApprove
-          // post_brief is TEXT (live contract) — a plain provenance marker, not jsonb.
+          // A plain provenance marker: post_brief is jsonb (m1607), and a string is stored as a jsonb string.
           ? { status: "scheduled", approval_status: "approved", scheduled_for: new Date().toISOString(), post_brief: `auto_approved_by_grant:${grantedShape}` }
           : { status: "draft", approval_status: "pending" }), // GATED — publish-social-posts only sends approval_status='approved'
       })

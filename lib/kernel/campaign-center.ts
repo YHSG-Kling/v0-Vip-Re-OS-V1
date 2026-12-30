@@ -37,8 +37,9 @@ export interface CampaignCenterData {
 }
 
 /** Pure: extract the play tag from an AI brief / rationale / name. */
-export function playTagOf(text: string | null | undefined): string | null {
-  const t = (text ?? "").toUpperCase()
+export function playTagOf(text: unknown): string | null {
+  // social_posts.post_brief is jsonb (m1607): only a STRING brief carries a play tag.
+  const t = (typeof text === "string" ? text : "").toUpperCase()
   if (t.includes("FARM PLAY")) return "Farm Play"
   if (t.includes("LAUNCH WAR ROOM") || t.includes("LAUNCH ")) return "Launch War Room"
   if (t.includes("INTENT CAMPAIGN")) return "Intent Campaign"
