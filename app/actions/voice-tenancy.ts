@@ -216,6 +216,8 @@ export interface TelephoneControlView {
   fromNumber: string | null
   /** Lines the brokerage account holds for this owner. */
   numbers: string[]
+  /** Every line this owner holds, each with its own texting registration (empty for a connected account). */
+  lines: Array<{ phone: string; registration: "approved" | "registered" | "pending" | "rejected" | null; note: string | null }>
   registration: "approved" | "registered" | "pending" | "rejected" | null
   usage: string
   canManage: boolean
@@ -240,13 +242,14 @@ export async function getTelephoneControlsAction(): Promise<{ ok: true; connectC
 
   const [{ data: creds, error: cErr }, { data: lines, error: nErr }] = await Promise.all([
     svc.from("platform_credentials").select("id, platform, account_id, owner_type, owner_id, agent_user_id, brokerage_id, config, is_active").eq("brokerage_id", s.brokerageId).eq("platform", "twilio_byo"),
-    svc.from("tenant_phone_numbers").select("phone_number, agent_user_id, scope_type, team_id, location_id").eq("brokerage_id", s.brokerageId).eq("is_active", true),
+    svc.from("tenant_phone_numbers").select("phone_number, twilio_number_sid, agent_user_id, scope_type, team_id, location_id").eq("brokerage_id", s.brokerageId).eq("is_active", true),
   ])
   if (cErr) return { ok: false, error: cErr.message }
   if (nErr) return { ok: false, error: nErr.message }
   let a2p: any = null
   try { a2p = (await (await import("@/lib/voice/a2p-registration")).loadA2pState(svc, s.brokerageId)).state } catch { a2p = null }
-  const { registrationOfNumber } = await import("@/lib/voice/a2p-registration")
+  const { registrationOfNumber, awaitingSenderPool, poolLine } = await import("@/lib/voice/a2p-registration")
+  const sidOf = (phone: string): string | null => ((lines ?? []) as any[]).find((n) => n.phone_number === phone)?.twilio_number_sid ?? null
   const views: TelephoneControlView[] = owners.map(({ owner, label, teamId }) => {
     const row = ((creds ?? []) as any[]).find((r) => { const o = telephoneOwnerOfRow({ ...r, brokerage_id: r.brokerage_id ?? s.brokerageId }); return o?.type === owner.type && o.id === owner.id }) ?? null
     const cfg = (row?.config && typeof row.config === "object") ? row.config : {}
@@ -254,9 +257,14 @@ export async function getTelephoneControlsAction(): Promise<{ ok: true; connectC
     const held = ((lines ?? []) as any[]).filter((n) => owner.type === "agent" ? n.agent_user_id === owner.id
       : owner.type === "team" ? (n.scope_type === "team" && n.team_id === owner.id) : (n.scope_type === "brokerage" && !n.agent_user_id))
       .map((n) => String(n.phone_number ?? "")).filter(Boolean)
-    const registration = live && live.method === "connect" ? live.registration : (held[0] && a2p ? registrationOfNumber(a2p, held[0]) : null)
+    const registration = live && live.method === "connect" ? live.registration : (held[0] && a2p ? registrationOfNumber(a2p, held[0], sidOf(held[0])) : null)
     return {
       owner: owner.type, ownerLabel: label, teamId,
+      lines: live && live.method === "connect" ? [] : held.map((phone) => ({
+        phone,
+        registration: a2p ? registrationOfNumber(a2p, phone, sidOf(phone)) : null,
+        note: a2p && awaitingSenderPool(a2p, phone, sidOf(phone)) ? poolLine(sidOf(phone)) : null,
+      })),
       connected: !!live, method: live ? live.method : null,
       accountSidLast4: last4(row?.account_id), revokedAt: typeof cfg.revoked_at === "string" ? cfg.revoked_at : null,
       // Plain words (wave 159 round QZ, lane WE): "platform-managed Telephone" → the brokerage's phone plan, which is what bills it.

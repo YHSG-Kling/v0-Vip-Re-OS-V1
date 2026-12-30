@@ -2,12 +2,9 @@
 
 // app/actions/superadmin/a2p-verify.ts
 // ─────────────────────────────────────────────────────────────────────────────
-// PRE-PRODUCTION A2P VERIFICATION — one click runs the ENTIRE ISV registration
-// chain against the LIVE Twilio account with Mock=true on the BrandRegistration
-// (Twilio's documented integration-test path: real TrustHub bundles + a mock
-// brand/campaign, no TCR filing, no fees). Providers-gated + audited. The
-// chosen tenant needs a subaccount + a saved business profile — honest errors
-// name exactly what's missing. Run once per environment before go-live.
+// PRE-PRODUCTION A2P VERIFICATION — a MOCK run of the registration step machine for one tenant. It checks the saved business
+// profile, the master account and the subaccount, reports the next step, and makes NO provider write (wave 160 F6: it used to
+// create real TrustHub bundles). Providers-gated + audited; honest errors name exactly what is missing.
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { headers } from "next/headers"
@@ -46,7 +43,7 @@ export async function verifyA2pPipelineMockAction(brokerageId: string): Promise<
 
   return {
     ok: r.ok,
-    statusLine: `${(brk as any).name}: ${describeA2pState(r.state)} (MOCK run — no real TCR filing)`,
+    statusLine: `${(brk as any).name}: ${describeA2pState(r.state)} (MOCK run — nothing was created or filed at Twilio)`,
     nextStep: nextA2pStep(r.state),
     error: r.error,
   }
