@@ -57,6 +57,7 @@ import { DECONFLICT_GATE_KEY } from "@/lib/campaign-sequences/deferral-policy"
 import { createServiceClient } from "@/lib/supabase/service"
 import { resolveUserIdForAgentRecord } from "@/lib/kernel/agent-identity"
 import { ADDRESS_WAIT_LABEL, retriesItself, nextDeferredRetryAt } from "@/lib/direct-mail/address-wait"
+import { retryPreconditionOf } from "@/lib/direct-mail/retry-precondition"
 import { needsCassCheck, interpretLobForGate, decideSenderAddress, type MailingGateLead, type SenderAddress } from "@/lib/providers/mailing-cass-gate"
 import { resolveManagerAutonomy, resolveAgentAuthorityLevel, autonomyDecision, managerForDispatch, HUMAN_APPROVED_SYSTEM_SOURCE, MACHINE_ACTOR_MANAGERS } from "@/lib/managers/autonomy-gate"
 import { managerPolicyKey } from "@/lib/kernel/tenant-policy"
@@ -416,25 +417,28 @@ async function buyAddressCheck(
       const { verifyAddressViaLob } = await import("@/lib/external/lob-address-verify")
       const { data: lob, cost } = await verifyAddressViaLob({ primary_line: address.line, city: address.city ?? undefined, state: address.state ?? undefined, zip_code: address.zip ?? undefined })
       const decision = interpretLobForGate(lob)
-      if (decision.action === "defer") return "no_verdict"
       spent = cost
-      if (stored) {
-        const now = new Date().toISOString()
-        const patch = { ...decision.patch, updated_at: now, ...(stored.table === "contacts" ? { mailing_address_verified_at: now } : {}) }
-        const { error: lobGateErr } = await createServiceClient().from(stored.table).update(patch).eq("id", stored.id).eq("brokerage_id", params.brokerageId)
-        if (lobGateErr) console.error(`[dispatch] Lob address-verify verdict NOT saved on ${stored.table}: ${lobGateErr.message}`)
-      }
+      // METERED PER REQUEST, verdict or not (wave 160 TZC): Lob prices US verification per API request
+      // (help.lob.com/address-verification/ready-to-start-av/av-pricing) and says of a 5xx or timeout only that it "may or may
+      // not have received the request" (help.lob.com/developer-docs/error-reference) — no published waiver, so it is booked.
       if (cost > 0) {
         try {
           const { meterVendorSpend } = await import("@/lib/vendor-governance/meter-vendor")
           await meterVendorSpend({ vendorName: "lob", usageType: "address_verify", cost, brokerageId: params.brokerageId, systemSource: "direct_mail_gate", metadata: { [`${subject.type}Id`]: subject.id, result: decision.reason } })
         } catch { /* metering never breaks the send */ }
       }
+      if (decision.action === "defer") return "no_verdict"
+      if (stored) {
+        const now = new Date().toISOString()
+        const patch = { ...decision.patch, updated_at: now, ...(stored.table === "contacts" ? { mailing_address_verified_at: now } : {}) }
+        const { error: lobGateErr } = await createServiceClient().from(stored.table).update(patch).eq("id", stored.id).eq("brokerage_id", params.brokerageId)
+        if (lobGateErr) console.error(`[dispatch] Lob address-verify verdict NOT saved on ${stored.table}: ${lobGateErr.message}`)
+      }
       return decision.action === "block" ? "undeliverable" : "deliverable"
     },
     {
       settle: (v) => v === "no_verdict"
-        ? { status: "skipped", outcome: "deferred" }
+        ? { status: "skipped", outcome: "deferred", costUsd: spent }
         : { status: "executed", outcome: v, provider: "lob", costUsd: spent },
       replay: (claim) => claim.kind === "replay" && (claim.entry.outcome === "deliverable" || claim.entry.outcome === "undeliverable")
         ? claim.entry.outcome
@@ -448,7 +452,10 @@ const ADDRESS_CHECK_LEASE_MS = 5 * 60_000
 
 /** What the sender reads on a held piece. */
 function addressWaitWords(params: DispatchDirectMailParams, why: string): string {
-  const next = retriesItself(params.systemSource) ? "" : ` It will be tried again automatically around ${nextDeferredRetryAt(new Date(), 1).toISOString().slice(11, 16)} UTC.`
+  const precondition = retryPreconditionOf(params.metadata)
+  const next = retriesItself(params.systemSource) || precondition?.kind === "caller_retries" ? ""
+    : precondition ? ` It will be tried again automatically around ${nextDeferredRetryAt(new Date(), 1).toISOString().slice(11, 16)} UTC.`
+    : " It is held for you — send it again from where it was made."
   return `${ADDRESS_WAIT_LABEL} — ${why}; nothing was mailed.${next}`
 }
 

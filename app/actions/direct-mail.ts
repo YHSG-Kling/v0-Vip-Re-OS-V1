@@ -223,12 +223,16 @@ export async function getMailCampaigns(brokerageId: string) {
     const waits = new Map<string, { next_retry_at: string | null }>()
     if (open.length) {
       const { data: events, error: eventsError } = await createServiceClient().from("self_heal_events")
-        .select("subject, detail, created_at")
+        .select("subject, outcome, detail, created_at")
         .eq("brokerage_id", brokerageId)
         .in("subject", open.map((c) => `mail_address_check:${c.id}`))
         .order("created_at", { ascending: true })
       if (eventsError) console.error(`[getMailCampaigns] address-check waits not read: ${eventsError.message}`)
-      for (const e of events ?? []) waits.set(String(e.subject).split(":")[1], { next_retry_at: (e.detail as { next_retry_at?: string | null } | null)?.next_retry_at ?? null })
+      for (const e of events ?? []) {
+        const id = String(e.subject).split(":")[1]
+        if (e.outcome === "resolved") waits.delete(id)
+        else waits.set(id, { next_retry_at: (e.detail as { next_retry_at?: string | null } | null)?.next_retry_at ?? null })
+      }
     }
 
     return { success: true, campaigns: (data || []).map((c) => (waits.has(c.id) ? { ...c, address_wait: waits.get(c.id) } : c)) }
@@ -968,6 +972,71 @@ export async function getResponses(campaignId: string) {
 
 // ─── SEND CAMPAIGN ────────────────────────────────────────────────────────────
 
+/** What refuses a release to print, shared by Send and by the held piece's "retry address check". */
+async function mailReleaseRefusal(supabase: Awaited<ReturnType<typeof createClient>>, brokerageId: string, campaign: { design_url?: unknown; qr_code_id?: unknown }): Promise<{ error: string; gate?: string } | null> {
+    // ── WAVE 155 (lane 155J — carries lane 155D Outside-lane 5): THE PRINTED DESIGN'S OWN APPROVAL STILL HOLDS ──
+    // When the design is a studio asset (marketing_assets.asset_url / thumbnail_url), that asset's approval must not have
+    // re-opened since — edited after approval, regenerated, or rejected (approval-authority.ts marketingApprovalReopened,
+    // the same rule the catalog shows). A refused read refuses the release (fail closed).
+    {
+      const { refuseReopenedMarketingAssets } = await import("@/lib/kernel/approval-authority")
+      const designCheck = await refuseReopenedMarketingAssets(createServiceClient() as any, brokerageId, [campaign.design_url as string | null])
+      if (!designCheck.ok) return { error: `Not mailed — ${designCheck.reason}`, gate: "stale_approval" }
+    }
+
+    // ── WAVE 154 (lane 154H2, carrying lane 154G2's request 1): A PRINTED QR MUST HAVE A LIVE DESTINATION — AT THE WRITER ──
+    // The Command Center door refused a retired / paused QR, but this writer printed whatever qr_code_id the campaign named: a
+    // retired code, a paused one, or one with no destination went to print and every scan landed nowhere. Read under THIS tenant
+    // (qr_codes columns per scripts/schema-snapshot.ts: is_active, retired_at, target_url); a refused read refuses the release.
+    if (campaign.qr_code_id) {
+      const { data: qr, error: qrErr } = await supabase
+        .from("qr_codes")
+        .select("is_active, retired_at, target_url")
+        .eq("id", campaign.qr_code_id)
+        .eq("brokerage_id", brokerageId)
+        .maybeSingle()
+      if (qrErr || !qr || qr.retired_at || qr.is_active === false || !qr.target_url) {
+        return { error: "The QR code this piece prints has no live destination. Fix the QR first, then release the mail." }
+      }
+    }
+  return null
+}
+
+/**
+ * Wave 160 TZC: a drain-held 1:1 mailer that has used up its automatic address checks. A person re-arms it here; it runs
+ * through the SAME drain, after the gates Send asks (signed-in staff of this tenant, the feature, approval, design, QR).
+ */
+export async function retryHeldMailCampaign(params: { campaignId: string; brokerageId: string }) {
+  try {
+    if (!isValidUUID(params.campaignId)) return { success: false, error: "Invalid IDs" }
+    const actor = await getStaffAgentContext()
+    if (!actor.isAuthenticated || !actor.userId || !actor.brokerageId) return { success: false, error: "Not signed in to a brokerage" }
+    if (!decideClaimedTenant({ actingBrokerageId: actor.brokerageId, claimedBrokerageId: params.brokerageId }).ok) return { success: false, error: "That brokerage is not yours" }
+    const brokerageId = actor.brokerageId
+    const access = await mayUseFeature(actor.userId, "direct_mail")
+    if (!access.allowed) return { success: false, error: access.reason ?? "Direct mail feature not available" }
+    const supabase = await createClient()
+    const { data: campaign, error } = await supabase.from("direct_mail_campaigns").select("*").eq("id", params.campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) return { success: false, error: `Could not read the campaign: ${error.message}` }
+    if (!campaign) return { success: false, error: "Campaign not found" }
+    if (campaign.approval_status !== "approved" || campaign.status !== "planning") return { success: false, error: "Only an approved, unmailed campaign can be retried" }
+    const refused = await mailReleaseRefusal(supabase, brokerageId, campaign)
+    if (refused) return { success: false, ...refused }
+
+    const svc = createServiceClient()
+    const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+    const rearmed = await recordSelfHeal(svc, { brokerageId, domain: "data_flow", subject: `mail_address_check:${params.campaignId}`, action: "none", outcome: "resolved", detail: { flow: "egress_rejected", by_user: actor.userId, reason: "A person asked for the address check again" } })
+    if (!rearmed) return { success: false, error: "The retry could not be recorded — nothing was sent" }
+    const { runDirectMailCampaignDrain } = await import("@/lib/direct-mail/campaign-drain")
+    const run = await runDirectMailCampaignDrain(svc as any, { brokerageId, campaignId: params.campaignId })
+    revalidatePath("/dashboard/campaigns/mail")
+    if (run.sent > 0) return { success: true }
+    return { success: false, error: run.waitingOnAddressCheck > 0 ? "Waiting on address check — nothing was mailed; it will be tried again on the weekly run." : "Not mailed — see the campaign's status" }
+  } catch (error) {
+    return handleError(error, "retryHeldMailCampaign")
+  }
+}
+
 /**
  * Sends a campaign via the resolved direct mail provider (Lob).
  * - canAccessFeature('direct_mail') gate
@@ -1037,31 +1106,8 @@ export async function sendCampaign(params: SendCampaignParams) {
       return { success: false, error: "Campaign already mailed" }
     }
 
-    // ── WAVE 155 (lane 155J — carries lane 155D Outside-lane 5): THE PRINTED DESIGN'S OWN APPROVAL STILL HOLDS ──
-    // When the design is a studio asset (marketing_assets.asset_url / thumbnail_url), that asset's approval must not have
-    // re-opened since — edited after approval, regenerated, or rejected (approval-authority.ts marketingApprovalReopened,
-    // the same rule the catalog shows). A refused read refuses the release (fail closed).
-    {
-      const { refuseReopenedMarketingAssets } = await import("@/lib/kernel/approval-authority")
-      const designCheck = await refuseReopenedMarketingAssets(createServiceClient() as any, params.brokerageId, [campaign.design_url as string | null])
-      if (!designCheck.ok) return { success: false, error: `Not mailed — ${designCheck.reason}`, gate: "stale_approval" }
-    }
-
-    // ── WAVE 154 (lane 154H2, carrying lane 154G2's request 1): A PRINTED QR MUST HAVE A LIVE DESTINATION — AT THE WRITER ──
-    // The Command Center door refused a retired / paused QR, but this writer printed whatever qr_code_id the campaign named: a
-    // retired code, a paused one, or one with no destination went to print and every scan landed nowhere. Read under THIS tenant
-    // (qr_codes columns per scripts/schema-snapshot.ts: is_active, retired_at, target_url); a refused read refuses the release.
-    if (campaign.qr_code_id) {
-      const { data: qr, error: qrErr } = await supabase
-        .from("qr_codes")
-        .select("is_active, retired_at, target_url")
-        .eq("id", campaign.qr_code_id)
-        .eq("brokerage_id", params.brokerageId)
-        .maybeSingle()
-      if (qrErr || !qr || qr.retired_at || qr.is_active === false || !qr.target_url) {
-        return { success: false, error: "The QR code this piece prints has no live destination. Fix the QR first, then release the mail." }
-      }
-    }
+    const refused = await mailReleaseRefusal(supabase, params.brokerageId, campaign)
+    if (refused) return { success: false, ...refused }
 
     const { data: recipients, error: recipientsError } = await supabase
       .from("direct_mail_recipients")
