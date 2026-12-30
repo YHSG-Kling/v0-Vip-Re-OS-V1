@@ -165,3 +165,20 @@ export function detectOptOutIntent(text: string, opts: { spoken?: boolean } = {}
   if (UNCLEAR_STOPS.test(lower)) return stop("telephone", { ambiguous: true })
   return none
 }
+
+/**
+ * THE ONE STOP RULE (OI-W160-10; also read by lane LV-COMMS's doors). PURE. The channels a TEXTED or SPOKEN stop writes:
+ * texts AND calls; e-mail and mail only when the words name them, or name everything ("do not contact me"). Read as speech, so
+ * a bare keyword is about the telephone. The e-mail and social doors keep the detector's own channel.
+ */
+export function stopRequestChannels(words: string | null | undefined): Array<"sms" | "phone" | "email" | "direct_mail"> {
+  const t = String(words ?? "").toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\bdon'?t\b/g, "do not")
+  if (detectOptOutIntent(t, { spoken: true }).channel === "all" && detectOptOutIntent(t, { spoken: true }).isOptOut) return ["sms", "phone", "email", "direct_mail"]
+  if (/\bfrom everything\b|\bunsubscribe (?:me )?(?:from )?all\b|\bdnc\b|\bstop all\b(?! (?:the |these )?(?:calls|texts))/.test(t)) return ["sms", "phone", "email", "direct_mail"]
+  const out: Array<"sms" | "phone" | "email" | "direct_mail"> = ["sms", "phone"]
+  const named = (noun: string) => new RegExp(`\\b(stop|no|no more|unsubscribe|remove|do not|quit)\\b[^.;!?]{0,30}${noun}`).test(t) || new RegExp(`${noun}\\w*[^.;!?]{0,15}\\bstop\\b`).test(t)
+  // "email me instead" asks FOR e-mail, it does not stop it.
+  if (named("\\be-?mail") && !/e-?mail (?:it|them|me)\b|just e-?mail|(?:you )?can (?:still )?e-?mail|e-?mail (?:is|works) (?:fine|better|ok)/.test(t)) out.push("email")
+  if (named("(?<![-a-z])(?:mail|mailing|mailers?|postcards?|letters?)\\b")) out.push("direct_mail")
+  return out
+}
