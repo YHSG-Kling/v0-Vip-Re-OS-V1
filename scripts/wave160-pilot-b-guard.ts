@@ -101,8 +101,8 @@ async function v() {
   }, "u-agent")
   const row = (t: string, id: string) => db.tables[t].find((r) => r.id === id)!
   const notes = (type: string) => (db.tables.notifications ?? []).filter((n) => n.type === type).length
-  let consumed = 0
-  const open = { consume: async () => { consumed++; return { allowed: true, consumptionId: "c1" } } }
+  let consumed = 0, metered = 0
+  const open = { gate: async () => ({ allowed: true, reason: "" }), meter: async () => { metered++ }, consume: async () => { consumed++; return { allowed: true, consumptionId: "c1" } } }
 
   const before = await loop.releaseApprovedPromos(db as any, new Date(), open)
   check("an unapproved script releases nothing and spends nothing", before.released === 0 && row("listing_promo_videos", "pv-one").status === "queued" && consumed === 0 && !(db.tables.agent_action_ledger ?? []).length, before)
@@ -111,14 +111,23 @@ async function v() {
   check("another agent's approval is put back and renders nothing", row("ai_video_projects", "one").approval_status === "pending_review" && row("listing_promo_videos", "pv-one").status === "queued" && consumed === 0)
   check("AI off: an approved script stays queued", row("listing_promo_videos", "pv-off").status === "queued")
   Object.assign(row("ai_video_projects", "one"), { approval_status: "approved", approved_by: "u-agent" })
-  const held = await loop.releaseApprovedPromos(db as any)
-  check("the real envelope with no budget set holds the render and tells the agent", held.released === 0 && row("listing_promo_videos", "pv-one").status === "queued" && notes("video_render_held") === 1, held)
+  // An explicit cap that is used up, and a plan that excludes video, each hold it: said once, one exception item.
+  db.tables.brokerage_settings = [{ brokerage_id: B, settings: { autonomy_budgets: { asset_manager: { max_renders_per_campaign: 1 } } } }]
+  const full = { ...open, consume: async () => ({ allowed: false, reason: "over the envelope" }) }
+  const held = await loop.releaseApprovedPromos(db as any, new Date(), full)
+  await loop.releaseApprovedPromos(db as any, new Date(), full)
+  const items = () => (db.tables.self_heal_events ?? []).filter((e) => e.action === "video_render_held")
+  check("an explicit cap holds the render, says why and who releases it, and files one exception item", held.released === 0 && row("listing_promo_videos", "pv-one").status === "queued" && notes("video_render_held") === 1 && /raise the limit/.test((db.tables.notifications ?? []).find((n) => n.type === "video_render_held")?.body ?? "") && items().length === 1 && items()[0].outcome === "escalated" && metered === 0, { held, items: items() })
+  const excluded = await loop.releaseApprovedPromos(db as any, new Date(), { ...open, gate: async () => ({ allowed: false, reason: "This plan does not include video." }) })
+  check("a plan without video holds it", excluded.released === 0 && metered === 0 && consumed === 0)
+  db.tables.brokerage_settings = []
   const down = { ...db, from: (t: string) => t === "listing_promo_videos" ? ({ select: () => ({ eq: () => ({ order: () => ({ limit: async () => ({ data: null, error: { message: "down" } }) }) }) }) }) : db.from(t) }
   const unread = await loop.releaseApprovedPromos(down as any, new Date(), open)
   check("an unreadable queue releases nothing and says so", unread.released === 0 && unread.errors.length === 1 && consumed === 0, unread)
   const first = await loop.releaseApprovedPromos(db as any, new Date(), open)
   const again = await loop.releaseApprovedPromos(db as any, new Date(), open)
-  check("the agent's approval releases the render once across two ticks", first.released === 1 && again.released === 0 && consumed === 1 && row("listing_promo_videos", "pv-one").status === "remotion_pending" && row("ai_video_projects", "one").video_metadata.script_approval.by === "u-agent", { first, again, consumed })
+  check("with no cap set the approved script renders on the tier, metered once across two ticks", first.released === 1 && again.released === 0 && metered === 1 && consumed === 0 && row("listing_promo_videos", "pv-one").status === "remotion_pending" && row("ai_video_projects", "one").video_metadata.script_approval.by === "u-agent", { first, again, consumed })
+  check("the held item closes when it renders", items().some((e) => e.outcome === "healed"))
   check("the approval is on the action ledger", (db.tables.agent_action_ledger ?? []).some((r) => r.action === "video.promo.script_approved"))
 
   // waiting → remind, escalate once, expire
@@ -234,15 +243,16 @@ async function m() {
 
 const SECTIONS: Record<string, () => Promise<void>> = { m, n, o, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
-  ["m", "lib/kernel/newsletter/assemble.ts", "label: f.label, value: f.value,", "label: f.label, value: String(f.raw),"],
-  ["m", "app/api/internal/remotion/render-newsletter-video/route.ts", "videoMarketFigures(camp.content)", "null"],
+  ["v", "lib/video/promo-approval-loop.ts", "if (!(policy.asset_manager.max_renders_per_campaign > 0)) return { consumptionId: null }", "if (!(policy.asset_manager.max_renders_per_campaign > 0)) return false"],
   ["o", "lib/video/promo-approval-loop.ts", "loadPlatformHalt(svc, { strict: true })", "loadPlatformHalt(svc)"],
   ["o", "lib/video/promo-approval-loop.ts", "loadTenantAutonomyHalt(brokerageId, svc, { strict: true })", "loadTenantAutonomyHalt(brokerageId, svc)"],
+  ["m", "lib/kernel/newsletter/assemble.ts", "label: f.label, value: f.value,", "label: f.label, value: String(f.raw),"],
+  ["m", "app/api/internal/remotion/render-newsletter-video/route.ts", "videoMarketFigures(camp.content)", "null"],
   ["n", "lib/video/caption-plan.ts", "while (at > 0 && NUMBER_WORD.test(bare(words[at - 1].text))) at--", ""],
   ["n", "lib/video/duration-model.ts", 'NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 60,', 'NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 90,'],
   ["v", "lib/video/promo-approval-loop.ts", 'if (project.approval_status !== "approved") continue', ""],
   ["v", "lib/video/promo-approval-loop.ts", "if (!(await approverAllowed(svc, project))) {", "if (!project) {"],
-  ["v", "lib/video/promo-approval-loop.ts", "if (await promoAiHalted(svc, project.brokerage_id)) return null", ""],
+  ["v", "lib/video/promo-approval-loop.ts", "if (await promoAiHalted(svc, project.brokerage_id)) return false", ""],
   ["v", "lib/video/promo-approval-loop.ts", "if (age >= PROMO_ESCALATE_HOURS) {", "if (age < 0) {"],
   ["v", "lib/marketing/content-winner.ts", "if (loser) {", "if (!loser) {"],
   ["v", "lib/video/listing-promo-reactor.ts", 'approval_status: "pending_review",', 'approval_status: "approved",'],
