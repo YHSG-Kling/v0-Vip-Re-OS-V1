@@ -1055,7 +1055,7 @@ export async function processEnrichmentQueue(
         if (entityType === 'lead') {
           const { error: leadWriteError } = await supabase
             .from('leads')
-            .update({
+            .update((await import('@/lib/providers/mailing-cass-gate')).unverifyChangedMailing(entity, {
               // Wave 144 (lane 144E — no silent overwrite): a GAP is filled; an e-mail the lead already holds is never
               // replaced by PeopleData's first address (PDL's list order is its own; the extras stay in enrichment_profile.emails).
               ...(primaryEmail && !entity.email && { email: primaryEmail }),
@@ -1088,7 +1088,7 @@ export async function processEnrichmentQueue(
               }),
               // Mark eligible for ISA if email is now available
               ...(primaryEmail && { minimum_viable_for_isa: true }),
-            })
+            }))
             .eq('id', entityId)
           if (leadWriteError) {
             entityWriteRefusal = `leads write refused: ${leadWriteError.message}`

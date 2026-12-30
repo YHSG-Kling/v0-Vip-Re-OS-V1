@@ -75,6 +75,8 @@ export interface OrchestrateSendArgs {
   agentName?:  string | null
   agentTitle?: string | null
   systemSource?: string
+  /** Wave 160 TZC: what must still hold for a held piece to be re-sent automatically. */
+  retryPrecondition?: import("@/lib/direct-mail/retry-precondition").MailRetryPrecondition
   /** Postcard size when pieceType='postcard'. Default 4x6. 6x9 is
    *  Lob's premium tier (~$1.10/piece vs ~$0.78 for 4x6) and gets a
    *  property photo hero + status badge — reserve for listing
@@ -360,6 +362,7 @@ export async function orchestrateRenderAndSend(
       ? { ledger: { detail: { ...experimentLedgerDetail({ key: "direct_mail_variant", arm: variantPick.variantId }), bandit_pick_reason: variantPick.pickReason }, policyKey: "direct_mail_exploration", ...(args.idempotencyKey ? { idempotencyKey: args.idempotencyKey } : {}) } }
       : args.idempotencyKey ? { ledger: { idempotencyKey: args.idempotencyKey } } : {}),
     metadata: {
+      ...(args.retryPrecondition ? { retry_precondition: args.retryPrecondition } : {}),
       template_source: templateSource,
       mail_format:      format,
       sender_address_source: senderAddress?.source ?? null,

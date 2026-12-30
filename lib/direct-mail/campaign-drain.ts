@@ -80,37 +80,40 @@ export async function runDirectMailCampaignDrain(
       continue
     }
 
-    // A piece that has waited on its address check the bounded number of times rests (still approved, already escalated)
-    // until it is approved again or the window passes. An unreadable count holds nothing back.
-    const monthAgo = new Date(Date.now() - 30 * 86_400_000).toISOString()
-    const { data: waits, error: waitsErr } = await svc.from("self_heal_events").select("id")
-      .eq("brokerage_id", input.brokerageId).eq("subject", `mail_address_check:${row.id}`)
-      .gte("created_at", row.approved_at && row.approved_at > monthAgo ? row.approved_at : monthAgo)
-    if (waitsErr) console.error(`[campaign-drain] address-check wait count unread for ${row.id}: ${waitsErr.message}`)
-    if ((waits ?? []).length >= MAX_ADDRESS_CHECK_WAITS) {
-      out.waitingOnAddressCheck++
-      continue
-    }
-
     // Resolve the recipient's name + deliverable address.
     let name = "Neighbor"
     let addr: { street: string; city: string; state: string; zip: string } | null = null
+    let lobVerified = false // Lob has ruled the address deliverable: sending it buys no check
     if (row.contact_id) {
       const { resolveMailingAddressForContact } = await import("@/lib/contacts/resolve-mailing-address")
-      addr = await resolveMailingAddressForContact({ contactId: row.contact_id, brokerageId: input.brokerageId })
+      const found = await resolveMailingAddressForContact({ contactId: row.contact_id, brokerageId: input.brokerageId })
+      addr = found
+      lobVerified = found?.verification === "verified"
       const { data: c } = await svc.from("contacts").select("first_name, last_name").eq("id", row.contact_id).maybeSingle()
       name = [(c as any)?.first_name, (c as any)?.last_name].filter(Boolean).join(" ") || name
     } else if (row.lead_id) {
       const { data: l } = await svc.from("leads")
-        .select("first_name, last_name, mailing_address, mailing_city, mailing_state, mailing_zip, mailing_address_verified")
+        .select("first_name, last_name, mailing_address, mailing_city, mailing_state, mailing_zip, mailing_address_verified, mailing_address_source")
         .eq("id", row.lead_id).maybeSingle()
       const lead = l as any
-      if (lead?.mailing_address_verified && lead.mailing_address && lead.mailing_city && lead.mailing_state && lead.mailing_zip) {
+      lobVerified = lead?.mailing_address_verified === true && lead?.mailing_address_source === "lob_cass"
+      const repairedLead = !!lead && lead.mailing_address_verified !== true && await (await import("@/lib/providers/dispatch")).leadAwaitsRepairCheck(input.brokerageId, row.lead_id, lead)
+      if ((lead?.mailing_address_verified || repairedLead) && lead.mailing_address && lead.mailing_city && lead.mailing_state && lead.mailing_zip) {
         addr = { street: lead.mailing_address, city: lead.mailing_city, state: lead.mailing_state, zip: lead.mailing_zip }
       }
       name = [lead?.first_name, lead?.last_name].filter(Boolean).join(" ") || name
     }
     if (!addr) {
+      // An address Lob (or a returned piece) ruled out is repaired, not failed: one re-pull, then one item for a person.
+      const { holdsRuledOutAddress } = await import("@/lib/enrichment/identifier-guard")
+      const { data: held, error: heldErr } = await svc.from(row.contact_id ? "contacts" : "leads")
+        .select("mailing_address, mailing_address_verified, mailing_address_source").eq("id", row.contact_id ?? row.lead_id).eq("brokerage_id", input.brokerageId).maybeSingle()
+      if (!heldErr && holdsRuledOutAddress(held)) {
+        const { repairUndeliverableAddress } = await import("@/lib/providers/dispatch")
+        await repairUndeliverableAddress({ brokerageId: input.brokerageId, contactId: row.contact_id, leadId: row.lead_id, addressLine: (held as { mailing_address: string }).mailing_address })
+        out.waitingOnAddressCheck++
+        continue
+      }
       // Honest terminal: without a deliverable address the piece can't mail.
       // EGRESS LEDGER: the refusal is a recorded fact (Exception Center +
       // digest see it) — mail to a half-address is money burned, and fixing
@@ -128,6 +131,18 @@ export async function runDirectMailCampaignDrain(
         })
       } catch { /* the failed status is the record of truth */ }
       out.skippedNoAddress++
+      continue
+    }
+
+    // Waits are counted since the approval, never over a sliding window: after the bound the piece rests, escalated once,
+    // until a person verifies or corrects the address on the record. A count that cannot be read holds it (fail closed).
+    const { data: events, error: waitsErr } = await svc.from("self_heal_events").select("id")
+      .eq("brokerage_id", input.brokerageId).eq("subject", `mail_address_check:${row.id}`)
+      .gte("created_at", row.approved_at ?? "1970-01-01T00:00:00Z")
+    if (waitsErr) console.error(`[campaign-drain] address-check wait count unread for ${row.id}: ${waitsErr.message}`)
+    const waits = (events ?? []).length
+    if (!lobVerified && (waitsErr || waits >= MAX_ADDRESS_CHECK_WAITS)) {
+      out.waitingOnAddressCheck++
       continue
     }
 
@@ -294,7 +309,16 @@ export async function runDirectMailCampaignDrain(
       // NO VERDICT IS NOT A FAILURE (wave 160 TZC): the approved row stays "planning" for the next run, the unprinted
       // mailing-list row is withdrawn, and the wait is shown to a person in the Exception Center.
       // An earlier attempt of this same piece is unresolved (a process died mid-send): recovery owns it, the row waits.
-      if (result.deferred || isOutcomePendingRecovery(result)) {
+      if (result.providerKey === "address_repair_gate") {
+      // The gate is repairing the address (or has handed it to a person): the piece stays approved, no wait is counted.
+      if (recipientRowId) {
+        const { error: delErr } = await svc.from("direct_mail_recipients").delete().eq("id", recipientRowId).eq("brokerage_id", input.brokerageId)
+        if (delErr) console.error(`[campaign-drain] pending recipient ${recipientRowId} not cleared: ${delErr.message}`)
+      }
+      out.waitingOnAddressCheck++
+      continue
+    }
+    if (result.deferred || isOutcomePendingRecovery(result)) {
         if (recipientRowId) {
           await sentinelWrite(svc, svc.from("direct_mail_recipients").delete().eq("id", recipientRowId).eq("delivery_status", "pending"), { table: "direct_mail_recipients", flow: "direct_mail_drain_failed", reason: "unprinted staging row withdrawn while the piece waits on its address check" })
         }
@@ -302,8 +326,9 @@ export async function runDirectMailCampaignDrain(
         await recordSelfHeal(svc, {
           brokerageId: input.brokerageId, domain: "data_flow",
           subject: `mail_address_check:${row.id}`,
-          action: "none", outcome: "escalated",
-          detail: { flow: "egress_rejected", connector: "lob", campaignId: row.id, next_retry_at: (waits ?? []).length + 1 < MAX_ADDRESS_CHECK_WAITS ? nextDrainRunAt(new Date()).toISOString() : null, attempt: (waits ?? []).length + 1, of: MAX_ADDRESS_CHECK_WAITS, reason: `Waiting on address check — ${result.error ?? "no verdict yet"}` },
+          // ONE escalation: the try that uses up the bound. The earlier ones are history, shown on the campaign card.
+          action: "none", outcome: waits + 1 < MAX_ADDRESS_CHECK_WAITS ? "failed" : "escalated",
+          detail: { flow: "egress_rejected", connector: "lob", campaignId: row.id, next_retry_at: waits + 1 < MAX_ADDRESS_CHECK_WAITS ? nextDrainRunAt(new Date()).toISOString() : null, attempt: waits + 1, of: MAX_ADDRESS_CHECK_WAITS, reason: `Waiting on address check — ${result.error ?? "no verdict yet"}` },
         })
         out.waitingOnAddressCheck++
         continue
