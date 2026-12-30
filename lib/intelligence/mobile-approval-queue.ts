@@ -270,7 +270,7 @@ async function noticeOnce(svc: any, n: { brokerageId: string; action: string; ty
     const r = await withActionLedger({ brokerageId: n.brokerageId, action: n.action, actor: { type: "system" }, subject: { type: n.entityType, id: n.entityId }, riskClass: "LOW_RISK_WRITE", idempotencyKey: `${n.action}:${n.type}:${n.entityId}:${user_id}:${n.since ?? "once"}`, detail: { stage: n.type } }, async (): Promise<{ sent: number; error?: string }> => {
       const { error: insertError } = await svc.from("notifications").insert({ user_id, brokerage_id: n.brokerageId, type: n.type, title: n.title, body: n.body, entity_type: n.entityType, entity_id: n.entityId, priority: n.type === HOLD_STAGES[0] ? "medium" : "high", is_read: false, created_at: n.now.toISOString() })
       return insertError ? { sent: 0, error: insertError.message } : { sent: 1 }
-    }, { settle: (x) => ({ status: x.error ? "failed" : "executed", outcome: x.error ? "notice_failed" : "told", error: x.error ?? null }), replay: () => ({ sent: 0 }) }, { client: svc })
+    }, { settle: (x) => ({ status: x.error ? "failed" : "executed", outcome: x.error ? "notice_failed" : "told", error: x.error ?? null }), replay: (claim) => (claim.kind === "refused" ? { sent: 0, error: `the notice was not ledgered, so it was not sent (${claim.error})` } : { sent: 0 }) }, { client: svc })
     sent += r.sent
     if (r.error) return { sent, error: r.error }
   }
@@ -304,7 +304,7 @@ export async function enqueueHeldAccountReminders(brokerageId: string, svc: any,
       if (data?.length) {
         out.closed += data.length
         const { withActionLedger } = await import("@/lib/kernel/action-ledger")
-        await withActionLedger({ brokerageId, action: "social.account.hold_closed", actor: { type: "system" }, subject: { type: "social_media_account", id: a.id }, riskClass: "LOW_RISK_WRITE", detail: { why: lifted ? "lifted" : "disconnected", notices: data.length } }, async () => true, { settle: () => ({ status: "executed", outcome: "closed" }), replay: () => true }, { client: svc })
+        await withActionLedger({ brokerageId, action: "social.account.hold_closed", actor: { type: "system" }, subject: { type: "social_media_account", id: a.id }, riskClass: "LOW_RISK_WRITE", detail: { why: lifted ? "lifted" : "disconnected", notices: data.length } }, async () => true, { settle: () => ({ status: "executed", outcome: "closed" }), replay: (claim) => { if (claim.kind === "refused") out.errors.push(`the closed notices were not ledgered (${claim.error})`); return true } }, { client: svc })
       }
       continue
     }

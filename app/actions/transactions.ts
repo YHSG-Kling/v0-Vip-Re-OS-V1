@@ -387,7 +387,7 @@ async function appendDealCorrection(svc: any, brokerageId: string, transactionId
 // TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED generateMilestones → SURVIVOR lib/application/transactions.ts:354 generateMilestones · CALLED BY lib/application/transactions.ts:262 generateMilestones
 //   The journey is seeded ONCE, from the one catalog (milestoneJourneyFor), when the deal is created (this file's createTransaction ←
 //   app/dashboard/transactions/components/create-transaction-sheet.tsx). A public re-seed duplicated the whole journey on a live deal.
-// TOMBSTONE (wave 155, lane 155R28 — §1 case 1) RETIRED completeMilestone → SURVIVOR lib/transactions/milestone-service.ts:309 completeMilestone · CALLED BY app/actions/transaction-milestones.ts:64 completeMilestone
+// TOMBSTONE (wave 155, lane 155R28 — §1 case 1) RETIRED completeMilestone → SURVIVOR lib/transactions/milestone-service.ts:336 completeMilestone · CALLED BY app/actions/transaction-milestones.ts:64 completeMilestone
 //   The deal page completes a milestone through completeMilestoneAction (app/actions/transaction-milestones.ts:48 ←
 //   app/dashboard/transactions/[id]/transaction-detail-client.tsx:830). MERGED FIRST: the optional completion `notes` (both
 //   files). NOT merged, deliberately: a body-supplied `completedBy` (a legal attestation — the survivor stamps the SESSION user),
@@ -1245,7 +1245,7 @@ export async function detectTransactionDelays(transactionId: string) {
   return TransactionService.detectTransactionDelays(transactionId)
 }
 
-// TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED celebrateMilestone → SURVIVOR lib/transactions/milestone-service.ts:309 completeMilestone · CALLED BY app/actions/transaction-milestones.ts:64 completeMilestone
+// TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED celebrateMilestone → SURVIVOR lib/transactions/milestone-service.ts:336 completeMilestone · CALLED BY app/actions/transaction-milestones.ts:64 completeMilestone
 //   The client hears about a completed milestone from the portal fan-out of the completion itself (MILESTONE_COMPLETED → the
 //   portal card). This door posted a canned "celebration" into the portal feed for any milestone name, untenanted.
 
@@ -1264,7 +1264,7 @@ export async function loadClientDashboard(transactionId: string, contactId?: str
 // TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED getClientTasks → SURVIVOR app/dashboard/transactions/[id]/page.tsx:308 transaction_tasks · CALLED BY app/dashboard/transactions/[id]/page.tsx:308 transaction_tasks
 //   A deal's tasks are read by the deal page (and worked on the coordinator task queue). This door read `tasks` by deal id on the
 //   caller's client and was named for clients while returning every task.
-// TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED autoProgressMilestone → SURVIVOR lib/transactions/milestone-service.ts:309 completeMilestone · CALLED BY app/actions/transaction-milestones.ts:64 completeMilestone
+// TOMBSTONE (wave 155, lane 155R28 — §1 case 2) RETIRED autoProgressMilestone → SURVIVOR lib/transactions/milestone-service.ts:336 completeMilestone · CALLED BY app/actions/transaction-milestones.ts:64 completeMilestone
 //   Completing a milestone — and what follows it: the deadline mirror, the portal card, education at the moment — is the
 //   survivor's (← completeMilestoneAction ← the deal page). This door completed EVERY milestone of a deal sharing a name, by name,
 //   with no tenant predicate, then posted a celebration and an education assignment of its own.
