@@ -366,7 +366,7 @@ export async function runSpeedToLead(
   if (parkedError) await logError(supabase, brokerageId, "speed_to_lead_parked_paid_query", parkedError.message)
 
   let claimedContactAt: string | null = null
-  for (const contact of [...(contacts ?? []), ...(parked ?? [])]) {
+  for (const contact of [...(contacts ?? []), ]) {
     try {
       const consent: FirstTouchConsentInput = {
         tcpa_consent:      !!(contact.tcpa_consent),
