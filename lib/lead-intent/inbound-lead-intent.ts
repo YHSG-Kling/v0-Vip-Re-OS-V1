@@ -233,6 +233,10 @@ export async function evaluateInboundLeadSignal(
         source: OPT_OUT_SOURCE[signal.channel],
         rawMessage: body,
       })
+      if (applied.applied && optOut.ambiguous) {
+        const { raiseStopToConfirm } = await import("@/lib/ai-isa/opt-out-writer")
+        await raiseStopToConfirm(supabase, { brokerageId: signal.brokerageId, subject: `lead:${signal.leadId}`, words: body, why: "unclear" })
+      }
       if (!applied.applied) {
         // The request was real and the write did not land. Say so — the caller
         // logs it, and the outcome is NOT reported as honoured.
