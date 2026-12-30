@@ -72,19 +72,28 @@ async function writeSocialHold(brokerageId: string, seat: { userId: string; plat
 }
 
 /** Seat- and team-owned social accounts of this tenant, for a supervisor. */
-export async function getSeatSocialAccountsAction(): Promise<{ ok: boolean; error?: string; accounts?: Array<{ accountId: string; platform: string; owner: string; held: boolean; active: boolean }> }> {
-  const caller = await resolveCaller()
-  if (!caller.ok) return { ok: false, error: "Unauthorized" }
+export async function getSeatSocialAccountsAction(input?: { brokerageId?: string }): Promise<{ ok: boolean; error?: string; accounts?: Array<{ accountId: string; platform: string; owner: string; held: boolean; active: boolean }> }> {
   const svc = createServiceClient()
-  const { authorizeTelephoneSupervisor } = await import("@/lib/auth/authorize-for-user")
-  const allowed = await authorizeTelephoneSupervisor(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, "read")
-  if (!allowed.ok) return { ok: false, error: allowed.error }
+  // `brokerageId` is honoured for PLATFORM STAFF only; everyone else reads the session's own tenant.
+  let brokerageId: string
+  if (input?.brokerageId) {
+    const staff = await (await import("@/lib/auth/platform-guard")).requirePlatformStaff()
+    if (!staff.ok) return { ok: false, error: "Only platform staff read another business's accounts." }
+    brokerageId = String(input.brokerageId)
+  } else {
+    const caller = await resolveCaller()
+    if (!caller.ok) return { ok: false, error: "Unauthorized" }
+    const { authorizeTelephoneSupervisor } = await import("@/lib/auth/authorize-for-user")
+    const allowed = await authorizeTelephoneSupervisor(svc, { userId: caller.userId, brokerageId: caller.brokerageId, userType: caller.userType }, "read")
+    if (!allowed.ok) return { ok: false, error: allowed.error }
+    brokerageId = caller.brokerageId
+  }
   const { readSocialHolds, isSocialHeld, socialHoldKey } = await import("@/lib/social/coordinated-posting")
   const [accounts, users, teams, held] = await Promise.all([
-    svc.from("social_media_accounts").select("id, user_id, platform, scope, is_active").eq("brokerage_id", caller.brokerageId),
-    svc.from("users").select("id, full_name, email").eq("brokerage_id", caller.brokerageId),
-    svc.from("teams").select("name, team_lead_id").eq("brokerage_id", caller.brokerageId),
-    readSocialHolds(svc as never, caller.brokerageId),
+    svc.from("social_media_accounts").select("id, user_id, platform, scope, is_active").eq("brokerage_id", brokerageId),
+    svc.from("users").select("id, full_name, email").eq("brokerage_id", brokerageId),
+    svc.from("teams").select("name, team_lead_id").eq("brokerage_id", brokerageId),
+    readSocialHolds(svc as never, brokerageId),
   ])
   const failed = accounts.error?.message ?? users.error?.message ?? teams.error?.message ?? (held.ok ? null : held.error)
   if (failed || !held.ok) return { ok: false, error: `The accounts could not be read (${failed}).` }

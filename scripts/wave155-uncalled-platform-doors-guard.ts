@@ -49,7 +49,8 @@ const RETIRED: Retired[] = [
   { file: "app/actions/showings.ts", name: "updateShowing", survivor: "app/actions/seller-showings.ts:589", survivorName: "suggestAlternativeTime", caller: "app/components/dashboard/listings/showings/showing-requests-panel.tsx" },
   { file: "app/actions/social-media-automation.ts", name: "connectSocialAccount", survivor: "app/api/social/oauth/[platform]/route.ts:122", survivorName: "GET", caller: "app/dashboard/profile/profile-settings-client.tsx", callerNeedle: "/api/social/oauth/" },
   { file: "app/actions/social-publishing.ts", name: "connectSocialAccount", survivor: "app/api/social/oauth/[platform]/route.ts:122", survivorName: "GET", caller: "app/dashboard/profile/profile-settings-client.tsx", callerNeedle: "/api/social/oauth/" },
-  { file: "app/actions/social-media-automation.ts", name: "disconnectSocialAccount", survivor: "app/actions/social-publishing.ts:249", survivorName: "disconnectSocialAccount", caller: "app/dashboard/profile/profile-settings-client.tsx" },
+  // FIXTURE MOVED (wave 160 lane LV-COMMS r6): the survivor export line 249 → 258 (the staff path of the seat listing above it).
+  { file: "app/actions/social-media-automation.ts", name: "disconnectSocialAccount", survivor: "app/actions/social-publishing.ts:258", survivorName: "disconnectSocialAccount", caller: "app/dashboard/profile/profile-settings-client.tsx" },
   // PIN MOVED (wave 159 round QZ pass 11, lane YN): the two social survivors' export lines :1309 → :1319 and :1361 → :1371 (lane
   // YN's pending guard on approveSocialPost, above them); same files, names and tombstone — the twin's tombstone moved with them.
   // PIN MOVED again (round QZ, integration after lane YN): :1319 → :1339 and :1371 → :1391 — rejectSocialPost, above them, now asks

@@ -993,44 +993,105 @@ export async function holdScheduledPost(svc: any, post: { id: string; brokerage_
     return { parked: true, ...(sup.error ? { error: sup.error.message } : {}) }
   }, { settle: (r: { error?: string }) => ({ status: r.error ? "failed" : "executed", outcome: r.error ? "notice_failed" : "parked", error: r.error ?? null }), replay: () => ({ parked: true }) }, { client: svc })
 }
-/** A lifted hold puts the posts it parked back in the queue ONCE (the parked marker is cleared). Only onto a connected account. */
-export async function requeueHeldPosts(svc: any, brokerageId: string, seat: { userId: string; platform: string }): Promise<{ requeued: number; error?: string }> {
+/** Content due longer ago than this is never put back on its old approval. */
+const HELD_REQUEUE_STALE_HOURS = 24
+/** A lifted hold releases the posts it parked, ONCE (the parked marker is cleared), ledgered. A fresh one goes back in the queue;
+ *  one that was due more than a day ago, or any while AI actions wait for approval (the autonomy setting or a halt), returns to a
+ *  draft that must be approved again — nothing stale publishes late. Only onto a connected account. */
+export async function requeueHeldPosts(svc: any, brokerageId: string, seat: { userId: string; platform: string }, opts: { now?: Date } = {}): Promise<{ requeued: number; reapprove?: number; error?: string }> {
   const acct = await svc.from("social_media_accounts").select("id, platform").eq("brokerage_id", brokerageId).eq("user_id", seat.userId).eq("is_active", true)
   if (acct.error) return { requeued: 0, error: acct.error.message }
   const ids = ((acct.data ?? []) as Array<{ id: string; platform: string }>).filter((a) => String(a.platform).toLowerCase() === seat.platform.toLowerCase()).map((a) => a.id)
   if (!ids.length) return { requeued: 0 }
-  const { data, error } = await svc.from("social_posts").update({ status: "scheduled", error_message: null, error_count: 0, updated_at: new Date().toISOString() })
-    .eq("brokerage_id", brokerageId).eq("status", "draft").in("social_account_id", ids).like("error_message", `${PARKED} (account)%`).select("id")
-  return error ? { requeued: 0, error: error.message } : { requeued: data?.length ?? 0 }
+  const parked = await svc.from("social_posts").select("id, scheduled_for").eq("brokerage_id", brokerageId).eq("status", "draft").in("social_account_id", ids).like("error_message", `${PARKED} (account)%`)
+  if (parked.error) return { requeued: 0, error: parked.error.message }
+  const rows = (parked.data ?? []) as Array<{ id: string; scheduled_for: string | null }>
+  if (!rows.length) return { requeued: 0 }
+  const [{ resolveManagerAutonomy }, { withActionLedger }] = await Promise.all([import("@/lib/managers/autonomy-gate"), import("@/lib/kernel/action-ledger")])
+  const waits = (await resolveManagerAutonomy(brokerageId, "campaign_orchestrator", svc)) === "approval_required"
+  const now = opts.now ?? new Date()
+  // No readable due date counts as old.
+  const fresh = rows.filter((r) => !waits && now.getTime() - Date.parse(String(r.scheduled_for ?? "")) <= HELD_REQUEUE_STALE_HOURS * 3_600_000).map((r) => r.id)
+  const again = rows.map((r) => r.id).filter((id) => !fresh.includes(id))
+  const why = waits ? "AI actions wait for approval in this brokerage" : "it was due more than a day ago"
+  return withActionLedger({ brokerageId, action: "social.post.hold_requeue", actor: { type: "system" }, subject: { type: "users", id: seat.userId }, riskClass: "LOW_RISK_WRITE", detail: { platform: seat.platform, requeued: fresh.length, reapprove: again.length } }, async (): Promise<{ requeued: number; reapprove?: number; error?: string }> => {
+    const out = { requeued: 0, reapprove: 0 }
+    const move = async (postIds: string[], values: Record<string, unknown>) => svc.from("social_posts").update({ error_count: 0, updated_at: now.toISOString(), ...values })
+      .eq("brokerage_id", brokerageId).eq("status", "draft").in("id", postIds).like("error_message", `${PARKED} (account)%`).select("id")
+    if (fresh.length) {
+      const r = await move(fresh, { status: "scheduled", error_message: null })
+      if (r.error) return { ...out, error: r.error.message }
+      out.requeued = r.data?.length ?? 0
+    }
+    if (again.length) {
+      const r = await move(again, { approval_status: "pending", error_message: `Held content needs a new approval before it posts: ${why}.` })
+      if (r.error) return { ...out, error: r.error.message }
+      out.reapprove = r.data?.length ?? 0
+    }
+    return out
+  }, { settle: (r) => ({ status: r.error ? "failed" : "executed", outcome: r.error ? "requeue_refused" : "released", error: r.error ?? null }), replay: () => ({ requeued: 0 }) }, { client: svc })
 }
 
 // ─── WHOSE ACCOUNT MAY A POST LEAVE ON ──────────────────────────────────────────────────────────────────────────────────
-/** WHOSE ACCOUNT MAY CARRY A POST (G4): its author's own, the brokerage channel, or a brokerage page opted in to coordinated
- *  posting — and never one a supervisor holds. The one automated door is the approved-video YouTube publish, named on the video. */
-export async function postingAccountVerdict(svc: Svc, i: { brokerageId: string; account: { id?: string | null; user_id?: string | null; platform?: string | null; account_id?: string | null; scope?: string | null; agent_id?: string | null }; posterUserId: string | null; postId?: string | null }): Promise<{ ok: true } | { ok: false; why: string }> {
+/** WHOSE ACCOUNT MAY CARRY A POST (G4; OI-W160-1: launch authority follows whose account is used) — the ONE answer, never one a
+ *  supervisor holds.
+ *   · a brokerage asset (scope brokerage, or a row naming no person): the author or the approver is brokerage-level, or the page
+ *     is opted in to coordinated posting (the brokerage's standing approval);
+ *   · a team lead's account used by someone else: that lead approved the post;
+ *   · anyone else's personal account: refused, unless the brokerage opted that page in;
+ *   · a post with no author goes nowhere (the approved-video YouTube publish, named on the video, is the one automated door). */
+export async function postingAccountVerdict(svc: Svc, i: { brokerageId: string; account: { id?: string | null; user_id?: string | null; platform?: string | null; account_id?: string | null; scope?: string | null; agent_id?: string | null }; posterUserId: string | null; approverUserId?: string | null; postId?: string | null }): Promise<{ ok: true } | { ok: false; why: string }> {
   const a = i.account
   const held = await readSocialHolds(svc, i.brokerageId)
   if (!held.ok) return { ok: false, why: "Held: whether this account is still approved could not be checked — not posted." }
   if (a.user_id) {
     if (isSocialHeld(held.holds[socialHoldKey(a.user_id, a.platform)])) return { ok: false, why: HELD_WHY }
   }
-  if (i.posterUserId && a.user_id === i.posterUserId) return { ok: true }
-  // A row naming no person: the brokerage's own when it names no agent either; else it is that agent's.
-  if (!a.user_id) {
-    if (!a.agent_id) return { ok: true }
-    const { data, error } = await svc.from("agents").select("user_id").eq("id", a.agent_id).eq("brokerage_id", i.brokerageId).maybeSingle()
-    if (error) return { ok: false, why: "Held: whose account this is could not be checked — not posted." }
-    if (i.posterUserId && (data as { user_id?: string } | null)?.user_id === i.posterUserId) return { ok: true }
-  }
-  if (a.scope === "brokerage") return { ok: true }
   if (i.postId && String(a.platform).toLowerCase() === "youtube") {
     const { data, error } = await svc.from("ai_video_projects").select("id").eq("brokerage_id", i.brokerageId).eq("video_metadata->youtube->>queued_social_post_id", i.postId).limit(1)
     if (error) return { ok: false, why: "Held: the video this post carries could not be checked — not posted." }
+    if (data?.length) return { ok: true }
+  }
+  if (!i.posterUserId) return { ok: false, why: "This post names no author, so whose authority it posts under is unknown — nothing was posted." }
+  // Whose asset: a row naming no person is the brokerage's when it names no agent either; else it is that agent's.
+  let holder = a.user_id ?? null
+  if (!holder && a.agent_id) {
+    const { data, error } = await svc.from("agents").select("user_id").eq("id", a.agent_id).eq("brokerage_id", i.brokerageId).maybeSingle()
+    if (error) return { ok: false, why: "Held: whose account this is could not be checked — not posted." }
+    holder = (data as { user_id?: string } | null)?.user_id ?? null
+    if (!holder) return { ok: false, why: "Held: whose account this is could not be checked — not posted." }
+  }
+  const brokerageAsset = a.scope === "brokerage" || !holder
+  if (!brokerageAsset && holder === i.posterUserId) return { ok: true }
+  if (brokerageAsset) {
+    const lead = await brokerageLevelSeat(svc, i.brokerageId, [i.posterUserId, i.approverUserId ?? null])
+    if (lead === null) return { ok: false, why: "Held: who approved this post could not be checked — not posted." }
+    if (lead) return { ok: true }
+  } else if (i.approverUserId === holder) {
+    const { data, error } = await svc.from("teams").select("id").eq("brokerage_id", i.brokerageId).eq("team_lead_id", holder).limit(1)
+    if (error) return { ok: false, why: "Held: whose team page this is could not be checked — not posted." }
     if (data?.length) return { ok: true }
   }
   const set = await readCoordinatedPostingSetting(svc, i.brokerageId)
   if (!set.ok) return { ok: false, why: "Held: whether this page is open to other authors could not be checked — not posted." }
   const grant = a.id ? set.setting.destinations[a.id] : undefined
   if (set.setting.enabled && grant?.authority === "brokerage_controlled" && grant.account_ref === `${a.platform}:${a.account_id}`) return { ok: true }
-  return { ok: false, why: "This account belongs to someone other than the post's author and is not a brokerage page — nothing was posted." }
+  return { ok: false, why: brokerageAsset
+    ? "This is the brokerage's account: a broker or brokerage admin must approve the post before it goes out — nothing was posted."
+    : "This account belongs to someone other than the post's author — their team lead's approval (for a team page) or a brokerage page opt-in is needed; nothing was posted." }
+}
+
+/** Is any of these people brokerage-level (a tenant admin seat above team lead, or the owner of record)? Null = unreadable. */
+async function brokerageLevelSeat(svc: Svc, brokerageId: string, userIds: Array<string | null>): Promise<boolean | null> {
+  const ids = [...new Set(userIds.filter((u): u is string => !!u))]
+  if (!ids.length) return false
+  const [{ TENANT_ADMIN_USER_TYPES }, { ownerOfRecordFrom }] = await Promise.all([import("@/lib/auth/resolve-user-role"), import("@/lib/kernel/resolve-user-office")])
+  const [users, brk] = await Promise.all([
+    svc.from("users").select("id, user_type").eq("brokerage_id", brokerageId).in("id", ids),
+    svc.from("brokerages").select("billing_metadata").eq("id", brokerageId).maybeSingle(),
+  ])
+  if (users.error || brk.error) return null
+  const admins = new Set<string>([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead"))
+  const owner = ownerOfRecordFrom((brk.data as { billing_metadata?: unknown } | null)?.billing_metadata)
+  return ((users.data ?? []) as Array<{ id: string; user_type: string }>).some((u) => admins.has(u.user_type) || u.id === owner)
 }

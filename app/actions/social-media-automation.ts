@@ -161,7 +161,7 @@ export async function getConnectedAccounts(agentId?: string, _brokerageId?: stri
 }
 
 // TOMBSTONE (wave 155, lane 155R29; CLAUDE.md §1 case 1 — a DUPLICATE): disconnectSocialAccount DELETED. Survivor:
-// app/actions/social-publishing.ts:249 disconnectSocialAccount (app/dashboard/profile/profile-settings-client.tsx:13 import, :245
+// app/actions/social-publishing.ts:258 disconnectSocialAccount (app/dashboard/profile/profile-settings-client.tsx:13 import, :245
 // call; receipt social.account.disconnect). This twin had no importer, ran on an RLS-only client with no session gate, and reported
 // success on a zero-row update. MERGED onto the survivor first: the uuid check, the tenant pin, and the counted update (a disconnect
 // that matched nothing now refuses instead of reporting success).

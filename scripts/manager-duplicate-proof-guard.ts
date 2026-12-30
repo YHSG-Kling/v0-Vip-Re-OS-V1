@@ -79,6 +79,7 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
   // RETIRED (wave 159 round QZ, integration after lane YN; OI-P7-3 "one approver list at every door"). Was: kept, lane_domain —
   // "both wired — listing-media.ts (listing social panel) and social-media-automation.ts (command center, social dashboard)".
   approveSocialPost: { verdict: "retired", retiredTwins: [{
+    // FIXTURE MOVED (wave 160 lane LV-COMMS): the survivor's export line 415 → 416 (the fail-closed compliance refusal above it).
     twin: "app/actions/listing-media.ts", survivor: "app/actions/social-media-automation.ts:416",
     steps: {
       file_function: "app/actions/listing-media.ts approveSocialPost(postId) — the listing media panel's Approve on a social post",
@@ -161,15 +162,15 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
   disconnectProvider: { verdict: "kept", class: "both_wired", survivor: null, dependency: "accounting-sync.ts:89 and connections/connection-center.ts:397 are both imported by the accounting provider card (and the connection center); accounting books are Finance's (consequential) — converge with finance_manager, not here." },
   disconnectSocialAccount: { verdict: "retired", retiredTwins: [{
     // FIXTURE MOVED (wave 160 lane LV-COMMS): the survivors' export lines moved (a compliance-check refusal and the supervision helpers above them).
-    twin: "app/actions/social-media-automation.ts", survivor: "app/actions/social-publishing.ts:249",
+    twin: "app/actions/social-media-automation.ts", survivor: "app/actions/social-publishing.ts:258",
     steps: {
       file_function: "app/actions/social-media-automation.ts:217 disconnectSocialAccount(accountId) (wave-155 base 6e562189)",
       intended_behaviour: "deactivate one connected social account (is_active = false)",
-      candidate_survivor: "app/actions/social-publishing.ts:249 disconnectSocialAccount — the profile page's disconnect (profile-settings-client.tsx:13 import, :245 call)",
+      candidate_survivor: "app/actions/social-publishing.ts:258 disconnectSocialAccount — the profile page's disconnect (profile-settings-client.tsx:13 import, :245 call)",
       survivor_covers: "session gate (resolveCaller), the caller's own account only, a receipt (social.account.disconnect), and now the tenant pin and a counted update",
       callers_migrated: "the twin had 0 importers and no string-keyed mention — nothing to migrate",
       unique_behaviour: "MERGED first: the uuid check; the survivor also gained the tenant pin and the counted update (a zero-row disconnect throws) — the twin reported success on zero rows",
-      retired_with_tombstone: "social-media-automation.ts — tombstone names app/actions/social-publishing.ts:249",
+      retired_with_tombstone: "social-media-automation.ts — tombstone names app/actions/social-publishing.ts:258",
       guards_rerun: RERUN + " — wave 155 lane 155R29: its own guard scripts/wave155-uncalled-platform-doors-guard.ts holds the no-call-site + tombstone rule",
     } }] },
   executeAITool: { verdict: "kept", class: "self_used", survivor: "app/actions/ai-tools-hub.ts:96", dependency: "workflows.ts:32 is called by executeWorkflow in its own file (:975); the workflow runner must move to the hub's tenanted-spend door first (campaign_orchestrator)." },
@@ -308,6 +309,7 @@ export const DUPLICATE_ACTION_LEDGER: Readonly<Record<string, LedgerRow>> = {
   // PIN MOVED again (round QZ, integration after lane YN): :1371 → :1391 — rejectSocialPost, above it, now asks the approver
   // authority and holds its write to a pending post. Same file, name and tombstone.
   updateSocialPost: { verdict: "retired", retiredTwins: [{
+    // FIXTURE MOVED (wave 160 lane LV-COMMS): the survivor export line 1391 → 1392 (the same one-line shift above it).
     twin: "app/actions/social-publishing.ts", survivor: "app/actions/social-media-automation.ts:1392",
     steps: {
       file_function: "app/actions/social-publishing.ts:308 updateSocialPost(postId, params) (wave-155 base 6e562189)",

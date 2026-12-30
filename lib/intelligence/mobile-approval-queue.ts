@@ -258,25 +258,23 @@ export const HELD_ACCOUNT_ESCALATE_HOURS = 48
 const HOLD_STAGES = ["social_hold_reminder", "social_hold_escalation", "social_hold_platform"]
 
 async function noticeOnce(svc: any, n: { brokerageId: string; action: string; type: string; entityType: string; entityId: string; userIds: string[]; title: string; body: string; since?: string; now: Date }): Promise<{ sent: number; error?: string }> {
-  const fresh: string[] = []
-  for (const userId of [...new Set(n.userIds)]) {
-    let q = svc.from("notifications").select("id").eq("user_id", userId).eq("type", n.type).eq("entity_id", n.entityId)
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  let sent = 0
+  for (const user_id of [...new Set(n.userIds)]) {
+    let q = svc.from("notifications").select("id").eq("user_id", user_id).eq("type", n.type).eq("entity_id", n.entityId)
     if (n.since) q = q.gte("created_at", n.since)
     const { data, error } = await q.limit(1).maybeSingle()
-    if (error) return { sent: 0, error: error.message }
-    if (!data) fresh.push(userId)
+    if (error) return { sent, error: error.message }
+    if (data) continue
+    // Two ticks can both read "not told": the ledger's unique key is the one claim on this person's notice (a failed one retries).
+    const r = await withActionLedger({ brokerageId: n.brokerageId, action: n.action, actor: { type: "system" }, subject: { type: n.entityType, id: n.entityId }, riskClass: "LOW_RISK_WRITE", idempotencyKey: `${n.action}:${n.type}:${n.entityId}:${user_id}:${n.since ?? "once"}`, detail: { stage: n.type } }, async (): Promise<{ sent: number; error?: string }> => {
+      const { error: insertError } = await svc.from("notifications").insert({ user_id, brokerage_id: n.brokerageId, type: n.type, title: n.title, body: n.body, entity_type: n.entityType, entity_id: n.entityId, priority: n.type === HOLD_STAGES[0] ? "medium" : "high", is_read: false, created_at: n.now.toISOString() })
+      return insertError ? { sent: 0, error: insertError.message } : { sent: 1 }
+    }, { settle: (x) => ({ status: x.error ? "failed" : "executed", outcome: x.error ? "notice_failed" : "told", error: x.error ?? null }), replay: () => ({ sent: 0 }) }, { client: svc })
+    sent += r.sent
+    if (r.error) return { sent, error: r.error }
   }
-  if (!fresh.length) return { sent: 0 }
-  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
-  return withActionLedger({ brokerageId: n.brokerageId, action: n.action, actor: { type: "system" }, subject: { type: n.entityType, id: n.entityId }, riskClass: "LOW_RISK_WRITE", detail: { stage: n.type, told: fresh.length } }, async (): Promise<{ sent: number; error?: string }> => {
-    let sent = 0
-    for (const user_id of fresh) {
-      const { error } = await svc.from("notifications").insert({ user_id, brokerage_id: n.brokerageId, type: n.type, title: n.title, body: n.body, entity_type: n.entityType, entity_id: n.entityId, priority: n.type === HOLD_STAGES[0] ? "medium" : "high", is_read: false, created_at: n.now.toISOString() })
-      if (error) return { sent, error: error.message }
-      sent++
-    }
-    return { sent }
-  }, { settle: (r) => ({ status: r.error ? "failed" : "executed", outcome: r.error ? "notice_failed" : "told", error: r.error ?? null }), replay: () => ({ sent: 0 }) }, { client: svc })
+  return { sent }
 }
 
 /** A revoked seat account: tell the holder and the nearest seat that may lift it; after HELD_ACCOUNT_ESCALATE_HOURS the other
@@ -298,7 +296,7 @@ export async function enqueueHeldAccountReminders(brokerageId: string, svc: any,
     const lifted = !posting.isSocialHeld(h)
     if (lifted || (h.closed_at && !a.is_active)) {
       if (lifted && a.is_active) {
-        const back = await posting.requeueHeldPosts(svc, brokerageId, { userId: a.user_id!, platform: a.platform })
+        const back = await posting.requeueHeldPosts(svc, brokerageId, { userId: a.user_id!, platform: a.platform }, { now })
         out.requeued += back.requeued; if (back.error) out.errors.push(back.error)
       }
       const { data, error } = await svc.from("notifications").update({ is_read: true, dismissed_at: now.toISOString() }).eq("brokerage_id", brokerageId).eq("entity_id", a.id).in("type", HOLD_STAGES).is("dismissed_at", null).select("id")

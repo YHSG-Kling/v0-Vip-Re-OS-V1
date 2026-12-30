@@ -332,12 +332,21 @@ const SEAT_PHONE_PLATFORMS = ["twilio_byo", "telnyx", "bandwidth", "twilio"]
 
 export interface SeatPhoneConnection { id: string; platform: string; ownerType: "agent" | "team"; owner: string; accountSidLast4: string | null; fromNumber: string | null; approval: "pending" | "approved" | null; active: boolean }
 
-export async function getSeatPhoneConnectionsAction(): Promise<{ ok: true; connections: SeatPhoneConnection[]; approvalRequired: boolean } | { ok: false; error: string }> {
-  const sess = await telephoneSession()
-  if (!sess.ok) return sess
+/** `brokerageId` is honoured for PLATFORM STAFF only (their lift screen); everyone else reads the session's own tenant. */
+export async function getSeatPhoneConnectionsAction(input?: { brokerageId?: string }): Promise<{ ok: true; connections: SeatPhoneConnection[]; approvalRequired: boolean } | { ok: false; error: string }> {
   const svc = createServiceClient()
-  const allowed = await authorizeTelephoneSupervisor(svc, sess.s, "read")
-  if (!allowed.ok) return allowed
+  let sess: { s: { brokerageId: string } }
+  if (input?.brokerageId) {
+    const staff = await (await import("@/lib/auth/platform-guard")).requirePlatformStaff()
+    if (!staff.ok) return { ok: false, error: "Only platform staff read another business's accounts." }
+    sess = { s: { brokerageId: String(input.brokerageId) } }
+  } else {
+    const signed = await telephoneSession()
+    if (!signed.ok) return signed
+    const allowed = await authorizeTelephoneSupervisor(svc, signed.s, "read")
+    if (!allowed.ok) return allowed
+    sess = signed
+  }
   const [creds, users, teams] = await Promise.all([
     svc.from("platform_credentials").select("id, platform, account_id, owner_type, owner_id, agent_user_id, config, is_active").eq("brokerage_id", sess.s.brokerageId).in("platform", SEAT_PHONE_PLATFORMS).eq("is_active", true),
     svc.from("users").select("id, email, first_name, last_name").eq("brokerage_id", sess.s.brokerageId),

@@ -528,14 +528,33 @@ export async function readSeatConnectionApprovalPolicy(svc: any, brokerageId: st
   return (data?.settings as Record<string, unknown> | null | undefined)?.[SEAT_PHONE_APPROVAL_KEY] === true
 }
 
+/** The top seat: the owner of record, or a broker owner. Nobody in the tenant ranks above it, so its own connection never
+ *  waits for an approval that no one could give. A read that fails answers false (it stays held). */
+async function isTopSeatConnection(svc: any, brokerageId: string, owner: { type: string; id: string }): Promise<boolean> {
+  let holder: string | null = owner.id
+  if (owner.type === "team") {
+    const team = await svc.from("teams").select("team_lead_id").eq("id", owner.id).eq("brokerage_id", brokerageId).maybeSingle()
+    holder = team.error ? null : (team.data?.team_lead_id ?? null)
+  }
+  if (!holder) return false
+  const { ownerOfRecordFrom } = await import("@/lib/kernel/resolve-user-office")
+  const [brk, user] = await Promise.all([
+    svc.from("brokerages").select("billing_metadata").eq("id", brokerageId).maybeSingle(),
+    svc.from("users").select("user_type").eq("id", holder).eq("brokerage_id", brokerageId).maybeSingle(),
+  ])
+  if (brk.error || user.error || !user.data) return false
+  return ownerOfRecordFrom(brk.data?.billing_metadata) === holder || user.data.user_type === "broker_owner"
+}
+
 /** The approval half of a seat or team account's config when it is (re)connected: a supervisor's revoke is never undone by
- *  connecting again, and the tenant's policy holds a new one. */
-export async function seatConnectionApproval(svc: any, brokerageId: string, prior: any, sameAccount: boolean): Promise<Record<string, unknown>> {
+ *  connecting again, and the tenant's policy holds a new one. A pending account reconnected with the policy off is released. */
+export async function seatConnectionApproval(svc: any, brokerageId: string, prior: any, sameAccount: boolean, owner?: { type: string; id: string }): Promise<Record<string, unknown>> {
+  if (owner && (await isTopSeatConnection(svc, brokerageId, owner))) return {}
   if (prior?.supervisor_revoked) {
     const approvedSince = prior.approval?.status === "approved" && !prior.revoked_at
     return { supervisor_revoked: prior.supervisor_revoked, approval: approvedSince && sameAccount ? prior.approval : { status: "pending" } }
   }
-  if (sameAccount && prior?.approval) return { approval: prior.approval }
+  if (sameAccount && prior?.approval && prior.approval.status !== "pending") return { approval: prior.approval }
   return (await readSeatConnectionApprovalPolicy(svc, brokerageId)) ? { approval: { status: "pending" } } : {}
 }
 
@@ -730,7 +749,7 @@ async function storeTelephoneConnection(svc: any, input: { brokerageId: string; 
     ...(prior.number_history ? { number_history: prior.number_history } : {}),
     // Reply proof survives only an unbroken reconnect of the same account.
     ...(sameAccount && !prior.revoked_at && prior.inbound_route ? { inbound_route: prior.inbound_route } : {}),
-    ...(owner.type === "brokerage" ? {} : await seatConnectionApproval(svc, brokerageId, prior, sameAccount)),
+    ...(owner.type === "brokerage" ? {} : await seatConnectionApproval(svc, brokerageId, prior, sameAccount, owner)),
   }
   const row = { ...ownerColumns(owner, brokerageId), account_id: accountSid, access_token: null, is_active: true, config, sync_error: null }
   if (existing?.id) {

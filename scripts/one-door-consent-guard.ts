@@ -432,7 +432,7 @@ async function sectionE() {
   const before = await S.checkSuppression({ brokerageId: A, contactId: C, phone: "+18135550147", channel: "sms" }, { client: svc })
   check("T0−1: the person is sendable (control — the gate is not simply always closed)", before.suppressed === false)
   // T0 — the STOP arrives on the verified inbound door and is written through THE one writer.
-  // RULE MOVED (integrator ruling under §6, 2026-12-30; owner may override): a plain texted STOP is texts and calls; the all-channel
+  // FIXTURE MOVED (integrator ruling OI-W160-10 under §6, 2026-12-30; owner may override): a plain texted STOP is texts and calls; the all-channel
   // sync this section judges is the words that name everything. (Plain STOP is held by test:wave160-lv-comms and suppression-everywhere.)
   const stop = U.detectOptOutIntent("do not contact me")
   const w = await W.processOptOutFromVerifiedInbound({ entityType: "contact", entityId: C, channel: stop.channel, source: "inbound_sms", rawMessage: "do not contact me" }, { client: svc as never, emit: (async () => {}) as never })

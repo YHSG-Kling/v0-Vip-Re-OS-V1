@@ -123,7 +123,7 @@ export async function recordInboundMessage(svc: any, input: {
   brokerageId: string
   contactId: string
   agentUserId: string | null
-  channel: "sms" | "whatsapp"
+  channel: "sms" | "whatsapp" | "rcs"
   body: string
   messageSid: string | null
   fromPhone: string | null
@@ -163,7 +163,8 @@ export async function recordInboundMessage(svc: any, input: {
   const { processInboundCommunication } = await import("@/lib/communications/inbound-record")
   const chain = await processInboundCommunication({
     brokerageId: input.brokerageId,
-    channel: input.channel,
+    // RCS threads with texts in the inbox; `surface` keeps what it came in on.
+    channel: input.channel === "rcs" ? "sms" : input.channel,
     provider: "twilio",
     providerRef: input.messageSid,
     party: { kind: "contact", id: input.contactId },
@@ -229,7 +230,7 @@ export async function recordInboundMessage(svc: any, input: {
  * IDENTITY: the caller asks THE sender verdict first (lib/contact-pipeline/contact-capture.ts resolveSenderIdentity); this runs
  * only when no record holds the number, so the placeholder name below is a label, never a name the verdict compares.
  */
-export async function captureTextingContact(ctx: TenantNumberContext, fromPhone: string, channel: "sms" | "whatsapp", opts: { providerRef?: string | null } = {}): Promise<string | null> {
+export async function captureTextingContact(ctx: TenantNumberContext, fromPhone: string, channel: "sms" | "whatsapp" | "rcs", opts: { providerRef?: string | null } = {}): Promise<string | null> {
   try {
     const digits = fromPhone.replace(/\D/g, "")
     const { captureContact } = await import("@/lib/contact-pipeline/contact-capture")
