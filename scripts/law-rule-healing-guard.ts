@@ -426,6 +426,30 @@ async function national() {
   const boss = await drive("superadmin")
   check("L20c CONTROL — a superadmin with a fresh session passes the gate and the shared row changes", boss.active === false, JSON.stringify(boss))
 
+  // L21/L22 — the two doors themselves over one fake database (SIMULATED).
+  const GATE = req("../lib/kernel/marketing/real-estate-compliance-gate") as typeof import("../lib/kernel/marketing/real-estate-compliance-gate")
+  const DISSENT = req("../lib/kernel/manager-dissent") as typeof import("../lib/kernel/manager-dissent")
+  const caClass = { id: "c1", state_code: "CA", protected_class: "source of income", is_active: true, regulation_reference: "Cal. Gov. Code 12955", severity_default: "high", patterns: ["no section 8"], rule_scope: "advertising", enforcement_mode: "enforce" }
+  const post = async (state: string, content: string, licences: Row[] = [], refuse = new Set<string>()) => {
+    db = mem({ brokerages: [{ id: BROKERAGE, state, name: "Fictional Realty" }], brokerage_settings: [], farm_territories: [], agent_licenses: licences, state_protected_classes: [caClass] }, refuse)
+    return GATE.runComplianceGate({ content, brokerageId: BROKERAGE, authorUserId: "u1", contentType: "newsletter" })
+  }
+  const CLEAN = "Fictional Realty: updated kitchen, hardwood floors and a large balcony."
+  const txPost = await post("TX", CLEAN), caPost = await post("CA", CLEAN)
+  check("L21 a clean TX post and a clean CA post get the same review decision", txPost.passed && caPost.passed && txPost.requiresHumanReview === caPost.requiresHumanReview && txPost.requiresHumanReview === false, JSON.stringify({ txPost, caPost }))
+  check("L21b TX carries the advisory, to be shown; CA does not", (txPost.advisories ?? []).some((a) => /no state rule on file for TX/.test(a)) && txPost.violations.some((v) => v.rule === "state_rules_not_verified") && (caPost.advisories ?? []).length === 0, JSON.stringify(txPost))
+  const stateHit = await post("TX", "Fictional Realty: no Section 8.", [{ brokerage_id: BROKERAGE, license_state: "CA" }])
+  check("L21c CONTROL — a real state-class hit still escalates, labelled with ITS state (CA), not the brokerage's (TX)", stateHit.requiresHumanReview && stateHit.violations.some((v) => /^State Fair Housing \(CA, /.test(v.detail)) && !stateHit.violations.some((v) => /State Fair Housing \((TX|the brokerage)/.test(v.detail)), JSON.stringify(stateHit))
+  const fed = await post("TX", "Fictional Realty: perfect for a young christian family with no children.")
+  check("L21d federal classes still apply in a state with no rule on file", !fed.passed || fed.requiresHumanReview, JSON.stringify(fed))
+  const unread = await post("TX", CLEAN, [], new Set(["farm_territories"]))
+  check("L21e an unreadable state read still refuses", !unread.passed && unread.violations.some((v) => /could not be checked/.test(v.detail)), JSON.stringify(unread))
+  db = mem({ brokerages: [{ id: BROKERAGE, state: "CA" }], brokerage_settings: [], farm_territories: [], agent_licenses: [], state_protected_classes: [caClass],
+    agent_client_messages: [{ id: "m1", brokerage_id: BROKERAGE, status: "proposed", agent_kind: "sphere_of_influence", channel: "email", subject: "Fictional unit", body: "Charming 2BR. Sorry, no Section 8 vouchers accepted.", rationale: "", recipient_contact_id: null }] })
+  const dissent = await DISSENT.runManagerDissent(BROKERAGE)
+  const note = String(db.tables.agent_client_messages[0].rationale)
+  check("L22 the client-message dissent names the finding's state (the nightly live text, \"(CA\")", /State Fair Housing \(CA/.test(note) && /DISSENTS/.test(note), JSON.stringify({ dissent, note }))
+
   // No silent state default (stripped source, with a control).
   const DEFAULTED = /(\?\?|\|\|)\s*["'](FL|TX|Florida)["']/
   const files = ["app/dashboard/listings/[id]/cma/tabs/cma-report-tab.tsx", "app/portal/[contactId]/documents/[documentId]/page.tsx", "app/actions/ai-transaction-coordinator.ts", "app/actions/ai-predictions.ts"]
