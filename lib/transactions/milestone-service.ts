@@ -1,3 +1,5 @@
+import { fromZonedTime } from "date-fns-tz"
+import { STATE_TO_IANA_TIMEZONE } from "@/lib/communication/call-compliance"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { CRITICAL_MILESTONES } from "./transaction-stages"
@@ -273,22 +275,36 @@ async function ensureTransactionDeadlines(
 
   const existingCalTypes = new Set((existingCalEvents ?? []).map((e: any) => e.event_type))
 
+  // The deadline's 5pm is the PROPERTY's: its state through the one state→zone table. A state with two zones gets its
+  // primary zone (no county zone table exists). An unknown state says so — it is never assumed to be Eastern.
+  const { data: txn, error: txnError } = await supabase
+    .from("transactions")
+    .select("property_state")
+    .eq("id", transactionId)
+    .eq("brokerage_id", brokerageId)
+    .maybeSingle()
+  if (txnError) {
+    console.error(`[ensureTransactionDeadlines] calendar mirror SKIPPED for transaction ${transactionId} — the property state could not be read (${txnError.message}).`)
+    return
+  }
+  const zone = STATE_TO_IANA_TIMEZONE[String(txn?.property_state ?? "").trim().toUpperCase()] ?? null
+
   const calRowsToInsert = DEADLINE_BEARING
     .filter(d => d.calendarEventType && contractTerms[d.milestone] && !existingCalTypes.has(d.calendarEventType))
     .map(d => {
-      const date = new Date(contractTerms[d.milestone] as string)
-      // Default deadline event time: end of business (5pm local proxy via UTC)
-      date.setUTCHours(23, 0, 0, 0)
+      const day = new Date(contractTerms[d.milestone] as string).toISOString().slice(0, 10)
+      // End of business (5pm) where the property is; with no known state, 17:00 UTC labelled as such.
+      const date = fromZonedTime(`${day}T17:00:00`, zone ?? "UTC")
       return {
         brokerage_id:        brokerageId,
         entity_type:         "transaction",
         entity_id:           transactionId,
         event_type:          d.calendarEventType!,
         start_at:            date.toISOString(),
-        timezone_name:       "America/New_York",
+        timezone_name:       zone ?? "UTC",
         is_system_generated: true,
         deadline_notified:   false,
-        metadata:            { milestone_name: d.milestone, deadline_type: d.deadlineType },
+        metadata:            { milestone_name: d.milestone, deadline_type: d.deadlineType, ...(zone ? {} : { time_zone_basis: "state unknown" }) },
         created_at:          now,
       }
     })
