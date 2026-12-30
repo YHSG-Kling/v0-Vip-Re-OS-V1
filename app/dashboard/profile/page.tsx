@@ -8,6 +8,7 @@ import { getAgentSettings } from "@/app/actions/agent-settings"
 import { getSocialAccounts } from "@/app/actions/social-publishing"
 import { getMyProfile, getMyAgentIdentity } from "@/app/actions/user-profile"
 import { AgentIdentityCard } from "./agent-identity-card"
+import { AccountDeletionCard } from "./account-deletion-card"
 import { VideoSettingsCard, SocialAccountsCard, PersonalWebsiteCard } from "./profile-settings-client"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 
@@ -104,6 +105,9 @@ export default async function AgentProfilePage() {
 
       {/* Social media account connections */}
       <SocialAccountsCard userId={user.id} initialAccounts={socialAccounts} />
+
+      {/* Ask for the account to be deleted (a request only). */}
+      <AccountDeletionCard />
     </main>
   )
 }

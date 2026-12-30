@@ -9,12 +9,35 @@
 
 import { TICKET_PRIORITIES, ticketAnsweredBy, type TicketPriority } from "./ticket-constants"
 
-/** Response/resolution targets in HOURS, by priority. */
-export const SLA_TARGETS_HOURS: Record<TicketPriority, { firstResponse: number; resolution: number }> = {
+/** The category only the account-deletion door writes (app/actions/support.ts requestAccountDeletion): its own clock, not a priority's. */
+export const DELETION_CATEGORY = "account_deletion"
+type SlaLane = TicketPriority | typeof DELETION_CATEGORY
+
+/** Response/resolution targets in HOURS, by priority — and for a deletion request: acknowledge within 2 BUSINESS days
+ *  (weekends skipped; public holidays are not), complete or explain within 30 calendar days. */
+export const SLA_TARGETS_HOURS: Record<SlaLane, { firstResponse: number; resolution: number }> = {
   urgent: { firstResponse: 1,  resolution: 8 },
   high:   { firstResponse: 4,  resolution: 24 },
   medium: { firstResponse: 8,  resolution: 72 },
   low:    { firstResponse: 24, resolution: 120 },
+  account_deletion: { firstResponse: 48, resolution: 720 },
+}
+
+/** How long before each deletion target platform staff are reminded (staged: before it, then at it). */
+const DELETION_SOON_HOURS: Record<SlaBreachKind, number> = { first_response: 24, resolution: 168 }
+
+function slaLane(t: { priority: string | null; category?: string | null }): SlaLane {
+  if (t.category === DELETION_CATEGORY) return DELETION_CATEGORY
+  return ((TICKET_PRIORITIES as readonly string[]).includes(t.priority ?? "") ? t.priority : "medium") as TicketPriority
+}
+
+/** PURE: the deadline `hours` after `createdMs`. A deletion acknowledgement counts business days only (UTC weekends). */
+function dueMs(createdMs: number, lane: SlaLane, kind: SlaBreachKind, multiplier = 1): number {
+  const hours = SLA_TARGETS_HOURS[lane][kind === "first_response" ? "firstResponse" : "resolution"] * multiplier
+  if (lane !== DELETION_CATEGORY || kind !== "first_response") return createdMs + hours * 3_600_000
+  let at = createdMs, left = hours / 24
+  while (left > 0) { at += 86_400_000; const d = new Date(at).getUTCDay(); if (d !== 0 && d !== 6) left -= 1 }
+  return at
 }
 
 export type SlaBreachKind = "first_response" | "resolution"
@@ -35,16 +58,17 @@ interface SlaTicket {
   status: string | null
   first_response_at: string | null
   resolved_at: string | null
+  category?: string | null
 }
 
 /** PURE: a ticket's SLA state at `now`. Closed/resolved tickets never breach. */
 export function evaluateTicketSla(t: SlaTicket, now: Date = new Date()): TicketSlaState {
-  const priority = ((TICKET_PRIORITIES as readonly string[]).includes(t.priority ?? "") ? t.priority : "medium") as TicketPriority
-  const target = SLA_TARGETS_HOURS[priority]
+  const lane = slaLane(t)
+  const target = SLA_TARGETS_HOURS[lane]
   const created = new Date(t.created_at).getTime()
   const nowMs = now.getTime()
-  const frDue = created + target.firstResponse * 3_600_000
-  const resDue = created + target.resolution * 3_600_000
+  const frDue = dueMs(created, lane, "first_response")
+  const resDue = dueMs(created, lane, "resolution")
 
   const isOpen = t.status === "open" || t.status === "in_progress"
   const breaches: SlaBreachKind[] = []
@@ -101,13 +125,18 @@ export async function runSupportSlaSweep(svc: any, now: Date = new Date()): Prom
   // product silently stops being measured.
   const { data: tickets, error } = await svc
     .from("support_tickets")
-    .select("id, subject, brokerage_id, lane, created_at, priority, status, first_response_at, resolved_at")
+    .select("id, subject, brokerage_id, lane, category, created_at, priority, status, first_response_at, resolved_at")
     .in("status", ["open", "in_progress"]).limit(500)
   if (error) throw new Error(`support SLA sweep could not read tickets: ${error.message}`)
 
   for (const t of (tickets ?? []) as Array<SlaTicket & { id: string; subject: string | null; brokerage_id: string | null; lane: string | null }>) {
     result.open += 1
     const sla = evaluateTicketSla(t, now)
+    if (t.category === DELETION_CATEGORY) {
+      if (sla.breaches.length > 0) result.breached += 1
+      await remindDeletion(svc, t, now, result)
+      continue
+    }
     if (sla.breaches.length === 0) continue
     result.breached += 1
 
@@ -157,6 +186,57 @@ export async function runSupportSlaSweep(svc: any, now: Date = new Date()): Prom
     }
   }
   return result
+}
+
+/**
+ * THE DELETION REQUEST'S OWN ESCALATION (wave 160 LP2): platform staff are reminded before each target and at it, once per
+ * (ticket, stage) — deduped by the notification it leaves and keyed on the action ledger, so a second tick acts once. The
+ * ticket is re-read before the send: a request completed or refused meanwhile ends the loop. Nothing here deletes anything
+ * (OI-W160-6 "Keep no clock"). A send that reaches nobody settles failed and is tried on the next hourly tick while the
+ * ticket is open. The "at target" rows reuse the breach types, so the recovery sweep's 2x second tier still follows.
+ */
+async function remindDeletion(svc: any, t: SlaTicket & { id: string; brokerage_id: string | null }, now: Date, result: SlaSweepResult): Promise<void> {
+  if (!t.brokerage_id) { result.undeliverable = (result.undeliverable ?? 0) + 1; return }
+  const created = new Date(t.created_at).getTime()
+  for (const kind of ["first_response", "resolution"] as const) {
+    if (kind === "first_response" && t.first_response_at) continue
+    const due = dueMs(created, DELETION_CATEGORY, kind)
+    const atTarget = now.getTime() >= due
+    if (!atTarget && now.getTime() < due - DELETION_SOON_HOURS[kind] * 3_600_000) continue
+    const type = atTarget ? `support_sla_breach_${kind}` : `support_deletion_${kind}_due_soon`
+    const { data: existing, error } = await svc.from("notifications").select("id").eq("type", type).eq("entity_id", t.id).limit(1).maybeSingle()
+    if (error) { console.error("[support-sla] deletion dedupe read refused:", error.message); result.undeliverable = (result.undeliverable ?? 0) + 1; continue }
+    if (existing) continue
+    const what = kind === "first_response" ? "acknowledgement (2 business days)" : "completion or a written reason (30 days)"
+    const by = new Date(due).toISOString().slice(0, 10)
+    const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+    const sent = await withActionLedger<number>(
+      {
+        brokerageId: t.brokerage_id, action: "account.deletion.sla_reminder", actor: { type: "system" },
+        subject: { type: "support_ticket", id: t.id }, reasonDetail: `${kind} ${atTarget ? "due" : "due soon"}: ${by}`,
+        idempotencyKey: `deletion_sla:${t.id}:${type}`, riskClass: "LOW_RISK_WRITE", channel: "support", detail: { stage: type, due: by },
+      },
+      async () => {
+        const { data: cur, error: curErr } = await svc.from("support_tickets").select("status, first_response_at").eq("id", t.id).eq("brokerage_id", t.brokerage_id).maybeSingle()
+        const c = cur as { status?: string; first_response_at?: string | null } | null
+        if (curErr || !c) return 0
+        if ((c.status !== "open" && c.status !== "in_progress") || (kind === "first_response" && c.first_response_at)) return -1
+        const { notifyPlatformStaff } = await import("@/lib/notifications/platform-staff")
+        return notifyPlatformStaff(svc, {
+          type, entityType: "support_ticket", entityId: t.id, priority: "high",
+          title: `Account deletion request: ${what} ${atTarget ? "is due" : "falls due soon"} (${by})`,
+          body: `Ticket ${t.id} on account ${t.brokerage_id}. Reply to acknowledge; resolve it with the outcome or the reason it is refused. Nothing is deleted automatically.`,
+        })
+      },
+      {
+        settle: (n) => ({ status: n !== 0 ? "executed" : "failed", outcome: n > 0 ? "reminded" : n < 0 ? "already_closed" : "not_delivered", error: n === 0 ? "nobody was told" : null }),
+        replay: (claim) => (claim.kind === "refused" ? 0 : -1),
+      },
+      { client: svc },
+    )
+    if (sent > 0) result.escalated += 1
+    else if (sent === 0) result.undeliverable = (result.undeliverable ?? 0) + 1
+  }
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
@@ -237,9 +317,7 @@ function supportTicketLoopState(t: LoopTicket, ev: LoopEvidence, now: Date = new
   const sla = evaluateTicketSla(t, now)
   const unescalated = sla.breaches.filter((k) => !ev.escalated.includes(k))
   if (unescalated.length) return { stage: "escalated", owed: "answering_side", next: "escalate", dueAt: null, stranded: true, reason: `${unescalated.join(" + ")} breached and nobody has been paged yet` }
-  const priority = ((TICKET_PRIORITIES as readonly string[]).includes(t.priority ?? "") ? t.priority : "medium") as TicketPriority
-  const target = SLA_TARGETS_HOURS[priority]
-  const secondDue = (k: SlaBreachKind) => created + (k === "first_response" ? target.firstResponse : target.resolution) * SECOND_TIER_MULTIPLIER * HOUR
+  const secondDue = (k: SlaBreachKind) => dueMs(created, slaLane(t), k, SECOND_TIER_MULTIPLIER)
   const owedSecond = sla.breaches.filter((k) => !ev.secondTier.includes(k) && nowMs > secondDue(k))
   if (owedSecond.length) return { stage: "escalated", owed: "second_tier", next: "escalate_second_tier", dueAt: new Date(secondDue(owedSecond[0])).toISOString(), stranded: true, reason: `${owedSecond.join(" + ")} still unmet at ${SECOND_TIER_MULTIPLIER}× its target after the first page` }
   if (sla.breaches.length) {
