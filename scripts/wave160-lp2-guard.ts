@@ -43,7 +43,7 @@ const OVERRIDE: Record<string, string> = {
 }
 const REPLACE: Record<string, string> = {
   "lib/kernel/notification-engine.ts": "export async function processKernelEvent(){ return { ok: true } }",
-  "lib/kernel/action-ledger.ts": "export async function withActionLedger(m, fn, o){ const L = globalThis.__LP2.ledger; if (!L) return await fn(); const key = m.idempotencyKey ?? m.action + ':' + m.subject.id + ':' + m.cycle; if (L.some((x) => x.key === key && x.status === 'executed')) return o.replay({ kind: 'replayed' }); const r = await fn(); const status = o?.settle?.(r)?.status ?? 'executed'; L.push({ key, action: m.action, status }); const at = new Date(globalThis.__LP2.clock ?? Date.now()).toISOString(); globalThis.__LP2.mem?.tables?.agent_action_ledger?.push({ brokerage_id: m.brokerageId, subject_type: m.subject.type, subject_id: m.subject.id, action: m.action, status, detail: m.detail ?? null, idempotency_key: key, created_at: at, settled_at: at }); return r }; export async function ledgerSessionAction(m, fn){ return globalThis.__LP2.ledger ? withActionLedger({ ...m, idempotencyKey: m.idempotencyKey ?? m.action + ':' + m.subject.id + ':' + globalThis.__LP2.ledger.length }, fn, { replay: () => ({ success: true }), settle: (r) => ({ status: r && r.ok === false ? 'failed' : 'executed' }) }) : await fn() }; export function resultFamily(r){ return r }",
+  "lib/kernel/action-ledger.ts": `import * as real from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/kernel/action-ledger.ts")).href)}; export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/kernel/action-ledger.ts")).href)}; export async function withActionLedger(m, fn, o, c){ if (globalThis.__LP2.realLedger) return real.withActionLedger(m, fn, o, c); const L = globalThis.__LP2.ledger; if (!L) return await fn(); const key = m.idempotencyKey ?? m.action + ':' + m.subject.id + ':' + m.cycle; if (L.some((x) => x.key === key && x.status === 'executed')) return o.replay({ kind: 'replayed' }); const r = await fn(); L.push({ key, action: m.action, status: o?.settle?.(r)?.status ?? 'executed' }); return r }; export async function ledgerSessionAction(m, fn){ return globalThis.__LP2.ledger ? withActionLedger({ ...m, idempotencyKey: m.idempotencyKey ?? m.action + ':' + m.subject.id + ':' + globalThis.__LP2.ledger.length }, fn, { replay: () => ({ success: true }), settle: (r) => ({ status: r && r.ok === false ? 'failed' : 'executed' }) }) : await fn() }; export function resultFamily(r){ return r }`,
   "lib/errors/collect-error.ts": "export async function collectError(){ return null }",
   "lib/identity/get-agent-context.ts": "export async function getAgentContext(){ return globalThis.__LP2.ctx }",
   "lib/stripe.ts": "export const stripe = { subscriptions: { update: async (id, p) => { (globalThis.__LP2.stripeUpdates ||= []).push([id, p]); return { cancel_at: globalThis.__LP2.periodEnd } } } }; export async function getPlatformStripe(){ return stripe }",
@@ -56,6 +56,14 @@ const BY_SPEC: Record<string, string> = {
   "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] } } }",
 }
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
+// Only for what app/api/cron/billing-dunning/route.ts itself imports: everything but the lifecycle sweep is stood in.
+const DUNNING_ROUTE_STUBS: Record<string, string> = {
+  "@/lib/billing/dunning": "export async function runDunningSweep(){ return { stepsSent: 0 } }",
+  "@/lib/billing/seat-sync": "export async function reconcileSubscriptionsFromStripe(){ return {} }",
+  "@/lib/kernel/sponsor-conversion": "export async function runSponsorConversionSweep(){ return { reconciled: 0, expired: 0, issued: 0, escalated: 0, errors: [] } }",
+  "@/app/actions/cron-kernel": "export async function createCronRunContextAction(){ return { success: true, data: { context_id: 'x' } } }; export async function recordCronStartAction(){}; export async function recordCronSuccessAction(){ globalThis.__LP2.cron.push('success') }; export async function recordCronFailureAction(i){ globalThis.__LP2.cron.push('failure:' + i.error) }",
+  "@/lib/cron-auth": "export function verifyCronAuth(){ return null }",
+}
 function aliasPath(rel: string): string | null {
   for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`]) {
     const p = join(ROOT, c)
@@ -65,6 +73,7 @@ function aliasPath(rel: string): string | null {
 }
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
+    if (DUNNING_ROUTE_STUBS[spec] !== undefined && /billing-dunning\/(\.lp2-mutant[^/]*|route\.ts)/.test(String(ctx?.parentURL ?? ""))) return { url: dataUrl(DUNNING_ROUTE_STUBS[spec]), shortCircuit: true }
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
     const aliased = spec.startsWith("@/") ? aliasPath(spec.slice(2)) : null
     const r = aliased ? { url: pathToFileURL(aliased).href, shortCircuit: true } : next(spec, ctx)
@@ -101,7 +110,7 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
     contacts: [{ id: C_ANN, brokerage_id: B1, email: "ann@example.test", phone: "5551230000", contact_user_id: U_PORTAL, opt_out_channels: [] }],
     leads: [], self_heal_events: [], agent_action_ledger: [], support_tickets: [], billing_invoices: [], subscriptions: [], data_subject_requests: [], user_role_assignments: [], notifications: [],
     ...extra,
-  }, { uuidIds: true, unique: { support_tickets: [["id"]] } }))
+  }, { uuidIds: true, unique: { support_tickets: [["id"]], agent_action_ledger: [["idempotency_key"]] } }))
 }
 
 // ═══ Stripe fixtures ═════════════════════════════════════════════════════════════════════════════════════════════════
@@ -306,6 +315,9 @@ async function main() {
 
   // ── the annual renewal ──
   const DAY = 86_400_000, T0 = Date.now()
+  const U_STAFF9 = "a0000009-0000-4000-8000-000000000160"
+  // The billing loop runs on the REAL action ledger (its unique idempotency key is the once-only guarantee under test).
+  G.__LP2.realLedger = true
   const rWorld = (o: { daysLeft: number; term?: number; start?: boolean; over?: Row } ) => { G.__LP2.ledger = []
     const end = T0 + o.daysLeft * DAY
     return world({
@@ -333,7 +345,8 @@ async function main() {
   })) as Promise<any> }
   const reset = () => { mail.length = 0; staff.length = 0 }
   const said9 = (re: RegExp) => staff.filter((n) => re.test(n.body)).length
-  const resumed = () => (G.__LP2.ledger ?? []).filter((l: any) => l.action === "billing.subscription.resume_renewal" && l.status === "executed").length
+  const ledgered = (m: any, action: string) => m.tables.agent_action_ledger.filter((l: any) => l.action === action && l.status === "executed").length
+  const resumed = () => ledgered(rm, "billing.subscription.resume_renewal")
   // FIXTURE MOVED: the send window now opens before the lead, so "30 days ahead" is driven at 31 days (29 is late and holds, 9t).
   let rm: any = rWorld({ daysLeft: 31 }); let st = stripeFor(31); reset()
   await sweep(rm, st); await sweep(rm, st)
@@ -349,7 +362,7 @@ async function main() {
   check("9p undelivered at 3 days: platform billing told once, nothing paused yet", said9(/ANNUAL renewal/) === 1 && st.calls === 0, staff.map((n) => n.body))
   rm = rWorld({ daysLeft: 2 }); st = stripeFor(2); reset()
   const h1 = await sweep(rm, st, { sends: false }); const h2 = await sweep(rm, st, { sends: false })
-  check("9q undelivered at 2 days: paused once, read back, billing told, second tick acts no more", st.calls === 1 && h1?.renewalsHeld === 1 && h2?.renewalsHeld === 0 && said9(/renewal is HELD/) === 1 && G.__LP2.ledger.filter((l: any) => l.action === "billing.subscription.hold_renewal" && l.status === "executed").length === 1, { calls: st.calls, h1, h2 })
+  check("9q undelivered at 2 days: paused once, read back, billing told, second tick acts no more", st.calls === 1 && h1?.renewalsHeld === 1 && h2?.renewalsHeld === 0 && said9(/renewal is HELD/) === 1 && ledgered(rm, "billing.subscription.hold_renewal") === 1, { calls: st.calls, h1, h2 })
   const heldRow: any = rm.tables.self_heal_events.find((e: any) => /:hold:/.test(e.subject)) ?? {}; heldRow.created_at = new Date(T0 - 8 * DAY).toISOString()
   reset(); await sweep(rm, st, { sends: false }); await sweep(rm, st, { sends: false })
   check("9r a hold nobody lifts is raised once more", said9(/still paused/) === 1, staff.map((n) => n.body))
@@ -402,6 +415,38 @@ async function main() {
   const noGuard = await mutant(OPS, "const g = await guardRenewal(svc, row, reminder, r, !!longTerm, now, deps)", "const g = { held: false, error: null }")
   rm = rWorld({ daysLeft: 2 }); st = stripeFor(2); reset(); await sweep(rm, st, { sends: false, mod: noGuard })
   check("9y CONTROL without the stage the annual charge goes unheld", !noGuard.__noMutation && !noGuard.__loadError && st.calls === 0, noGuard.__loadError)
+  // ── a record that cannot be read is never silent (r8 B), and an escalation is one however many ticks ask (r8 D) ──
+  const refusing = (): any => { const q: any = new Proxy(function () {}, { get(_t, k) { if (k === "then") return (res: any) => res({ data: null, error: { message: "refused" } }); return () => q } }); return q }
+  const broken = (m: any, table: string, ops_?: string[]) => new Proxy(m, { get(t: any, k) { if (k !== "from") return typeof t[k] === "function" ? t[k].bind(t) : t[k]; return (tb: string) => (tb !== table ? t.from(tb) : !ops_ ? refusing() : new Proxy(t.from(tb), { get(q: any, op) { return ops_.includes(String(op)) ? () => refusing() : typeof q[op] === "function" ? q[op].bind(q) : q[op] } })) } })
+  const withStaff = (m: any) => { m.tables.users.push({ id: U_STAFF9, brokerage_id: B2, user_type: "admin", platform_role: "support", email: "staff@example.test" }); return m }
+  const items = (m: any, re: RegExp) => m.tables.self_heal_events.filter((e: any) => re.test(e.subject)).length
+  rm = withStaff(rWorld({ daysLeft: 2 })); st = stripeFor(2); reset()
+  const r1 = await sweep(broken(rm, "subscriptions"), st); await sweep(broken(rm, "subscriptions"), st)
+  check("9u-2 the subscriptions read refused: nothing sent or paused, ONE 'could not check' item and bell across two ticks, the result says unchecked", mail.length === 0 && st.calls === 0 && items(rm, /could_not_check:subscriptions/) === 1 && said9(/COULD NOT CHECK/) === 1 && r1?.unchecked?.length === 1, { r1, s: staff.map((n) => n.body) })
+  for (const [label, days, term, iv] of [["annual 10 days out", 10, 365, "year"], ["monthly 5 days out", 5, 30, "month"]] as const) {
+    rm = withStaff(rWorld({ daysLeft: days, term })); st = stripeFor(days, iv); reset()
+    const r = await sweep(broken(rm, "agent_action_ledger"), st)
+    check(`9u-3 send ledger unreadable, ${label}: refused, one item, one bell`, mail.length === 0 && items(rm, /could_not_check:send ledger/) === 1 && said9(/COULD NOT CHECK \(send ledger\)/) === 1 && r?.unchecked?.length >= 1, { r, s: staff.map((n) => n.body) })
+  }
+  G.__LP2.cron = []
+  const route = await load("app/api/cron/billing-dunning/route.ts")
+  const run = async (m: any) => { G.__LP2.mem = m; G.__LP2.cron = []; const res: any = await quiet(() => route.GET?.({ headers: new Map() })); return { status: res?.status, cron: G.__LP2.cron } }
+  const down = await run(broken(withStaff(rWorld({ daysLeft: 200 })), "subscriptions")), fine = await run(rWorld({ daysLeft: 200 }))
+  check("9u-4 the dunning cron records FAILURE when a record could not be read (CONTRAST: success when it could)", down.status === 500 && down.cron.length === 1 && /^failure:.*could not check/.test(down.cron[0]) && fine.status === 200 && J9(fine.cron) === J9(["success"]), { down, fine })
+  G.__LP2.realLedger = true
+  for (const [label, ops_] of [["its reads refused", ["select"]], ["its inserts refused", ["insert"]]] as const) {
+    rm = rWorld({ daysLeft: 3 }); st = stripeFor(3); reset()
+    await sweep(broken(rm, "self_heal_events", [...ops_]), st, { sends: false }); await sweep(broken(rm, "self_heal_events", [...ops_]), st, { sends: false })
+    check(`9p-2 the exception store with ${label}: still one escalation across two ticks`, said9(/ANNUAL renewal/) === 1, staff.map((n) => n.body))
+  }
+  rm = rWorld({ daysLeft: 3 }); st = stripeFor(3); reset()
+  await quiet(async () => { G.__LP2.clock = T0; const go = () => ops.runSubscriptionLifecycleSweep?.(rm, new Date(T0), { stripe: st.client, pauseRenewal: st.pause, resumeRenewal: st.resume, notifyStaff: async (_s: any, n: any) => { staff.push(n); return 1 }, send: async () => ({ success: false }) }); await Promise.all([go(), go()]) })
+  check("9p-3 two concurrent ticks: one escalation, one row", said9(/ANNUAL renewal/) === 1 && items(rm, /:t-3$/) === 1, { bells: said9(/ANNUAL renewal/), rows: items(rm, /:t-3$/) })
+  rm = rWorld({ daysLeft: 3 }); st = stripeFor(3); reset()
+  await sweep(broken(rm, "agent_action_ledger"), st, { sends: false }); await sweep(broken(rm, "agent_action_ledger"), st, { sends: false })
+  check("9p-4 the dedupe ledger itself refused: one exception item per subject, never a second bell", items(rm, /could_not_check:send ledger/) === 1 && said9(/COULD NOT CHECK/) === 1, staff.map((n) => n.body))
+  G.__LP2.realLedger = false
+
   const key = process.env.STRIPE_SECRET_KEY; process.env.STRIPE_SECRET_KEY = "sk_test_proof"; G.__LP2.stripeUpdates = []
   await quiet(() => ops.stripePauseCollection("sub_lp2", true, "keep_as_draft"))
   if (key === undefined) delete process.env.STRIPE_SECRET_KEY; else process.env.STRIPE_SECRET_KEY = key
