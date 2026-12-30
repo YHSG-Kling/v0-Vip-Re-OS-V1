@@ -311,8 +311,23 @@ check("D9b POSITIVE CONTROL — a ToS read planted in a contract rule is caught,
     console.log("  · docs/legal does not exist at this HEAD (lane 151A2 writes it) — the census is SKIPPED, not passed; the positive controls below prove the finders")
   } else {
     const files = walk(dir)
-    const bad = files.filter((f) => { const md = readFileSync(f, "utf8"); return !L.isDraftMarked(md) || !versionOf(md) }).map((f) => f.slice(ROOT.length + 1))
-    check(`D10 docs/legal census — ${files.length} packet file(s): every one carries the draft banner and a Version: line`, files.length > 0 && bad.length === 0, bad.join(", ") || "no files")
+    // RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording) — "we have the skills and knowledge of an attorney that
+    // specializes in both saas os and real estate so clear the counsel wording". The files of the ONE cleared set (the generator's
+    // legalFolderCleared — its served folder, the clearance line on its index's line 1, the clearance memo beside it) carry NO draft
+    // banner, and still a Version: line; every other file keeps the banner, exactly as before. A generator without the definition
+    // clears nothing (fail closed: every file must carry the banner).
+    const gen: any = await import("./generate-platform-legal-texts").catch(() => ({}))
+    const rel = (f: string) => f.slice(ROOT.length + 1)
+    const folderOf = (r: string) => r.split("/").slice(0, -1).join("/")
+    const cleared = (r: string) => typeof gen.legalFolderCleared === "function" && typeof gen.CLEARED_WORDING_LINE === "string"
+      && gen.legalFolderCleared(folderOf(r), readdirSync(join(ROOT, folderOf(r))), (n: string) => readFileSync(join(ROOT, folderOf(r), n), "utf8")) === true
+    const clearedFiles = files.filter((f) => cleared(rel(f)))
+    const bad = files.filter((f) => { const md = readFileSync(f, "utf8"); return (cleared(rel(f)) ? L.isDraftMarked(md) : !L.isDraftMarked(md)) || !versionOf(md) }).map(rel)
+    check(`D10 docs/legal census — ${files.length} packet file(s): every one carries a Version: line; the ${files.length - clearedFiles.length} outside the cleared set carry the draft banner and the ${clearedFiles.length} of the cleared set carry none (RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording))`, files.length > 0 && bad.length === 0, bad.join(", ") || "no files")
+    const plantedPass = clearedFiles.filter((f) => !L.isDraftMarked(`> ${L.DRAFT_BANNER}\n\n${readFileSync(f, "utf8")}`))
+    const unbannered = files.filter((f) => !cleared(rel(f))).slice(0, 1).map((f) => readFileSync(f, "utf8").split("\n").filter((l) => !/OWNER AND QUALIFIED LEGAL COUNSEL REVIEW/i.test(l)).join("\n"))
+    check("D10 POSITIVE CONTROL (RULE MOVED) a draft banner planted in each cleared file is read as a draft (the census would refuse it), and a file outside the cleared set with its banner removed is read as not a draft (the census would refuse that too)",
+      plantedPass.length === 0 && unbannered.length === 1 && !L.isDraftMarked(unbannered[0]), plantedPass.map(rel).join(", ") || "")
   }
   const specimen = `# Packet\n\n> ${L.DRAFT_BANNER}\n\n| Field | Value |\n|---|---|\n| **Version:** | 0.1.0 |\n`
   check("D10 POSITIVE CONTROL — the census finders read the banner and a table-form Version: line, and reject a file with neither", L.isDraftMarked(specimen) && versionOf(specimen) === "0.1.0" && versionOf("**Version:** 2.3.4\n") === "2.3.4" && !L.isDraftMarked("# Final\nVersion: 1.0.0") && versionOf("# No header\n") === null)

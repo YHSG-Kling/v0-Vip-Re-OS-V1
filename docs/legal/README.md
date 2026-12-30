@@ -49,7 +49,30 @@ A second set of drafts fills what the six packets leave out: consumer-facing ter
 `drafts/v2026-12-29/00-COUNSEL-REVIEW-PACKET.md` — points, corrections still owed to the 2026-12-07 drafts, and questions.
 Rebuilt in part on 2026-12-30; it changes no served text. Revised drafts beside it: `drafts/v2026-12-29/02-SUBSCRIPTION-AGREEMENT-AND-AUTO-RENEWAL-TERMS.md`, `drafts/v2026-12-29/03-PLATFORM-PRIVACY-NOTICE.md`, `drafts/v2026-12-29/05-COOKIE-NOTICE.md`, `drafts/v2026-12-29/07-AI-VOICE-CLONE-AND-LIKENESS-RULES.md`, `drafts/v2026-12-29/09-CALLING-AND-TEXTING-CONSENT-TERMS.md`. Drafts 01, 04, 06, 08, 10 and 11 were not rebuilt.
 
+## Subscriber legal document set, wording cleared (`drafts/v2026-12-30/`) — the set the product serves; HELD for the owner's approval record
+
+The same twelve documents, revised to final wording on 2026-12-30 under the owner's ruling to clear the counsel wording. Each Document ID ends `-R2`, and the `Version:` line is `v2026-12-30`. The documents carry no draft banner: line 1 of the index records the clearance, and states that nothing binds anyone until the owner records an approval of the exact words (index §4 step 5). Release gate G159-R3 stays NOT MET until that record exists. `scripts/generate-platform-legal-texts.ts` serves this folder, and every earlier version stays in its published record, so earlier receipts still read. `drafts/v2026-12-30/SUBMITTED-TEXT-SHA256.tsv` records the fingerprint of each file.
+
+| ID | File | What it is |
+|---|---|---|
+| SUB-00 | `drafts/v2026-12-30/00-INDEX-PUBLICATION-STATUS-AND-FLIP-PROCEDURE.md` | Index, publication status, how the words reach the product, the procedure the owner follows to approve, owner decisions |
+| CLR-00 | `drafts/v2026-12-30/00-CLEARANCE-MEMO.md` | Clearance memo: every counsel question answered with its authority and wording, the product strings with their code locations, the blanks only the owner can fill, the ranked residual risk, and the spouse-joinder answer for Pilot A |
+| SUB-01 | `drafts/v2026-12-30/01-PLATFORM-TERMS-OF-SERVICE.md` | Platform terms of service |
+| SUB-02 | `drafts/v2026-12-30/02-SUBSCRIPTION-AGREEMENT-AND-AUTO-RENEWAL-TERMS.md` | Subscription agreement with automatic-renewal and cancellation terms |
+| SUB-03 | `drafts/v2026-12-30/03-PLATFORM-PRIVACY-NOTICE.md` | Privacy notice for subscribers and their users (VIPAgents.ai responsible) |
+| SUB-04 | `drafts/v2026-12-30/04-CONSUMER-PRIVACY-NOTICE-TEMPLATE.md` | Consumer privacy notice template a brokerage adopts (the brokerage responsible) |
+| SUB-05 | `drafts/v2026-12-30/05-COOKIE-NOTICE.md` | Cookie notice, including browser privacy signals |
+| SUB-06 | `drafts/v2026-12-30/06-DATA-PROCESSING-ADDENDUM.md` | Data processing addendum (the brokerage controls its clients' data; VIPAgents.ai processes it) |
+| SUB-07 | `drafts/v2026-12-30/07-AI-VOICE-CLONE-AND-LIKENESS-RULES.md` | AI, voice-clone and likeness rules |
+| SUB-08 | `drafts/v2026-12-30/08-ACCEPTABLE-USE-POLICY.md` | Acceptable use policy |
+| SUB-09 | `drafts/v2026-12-30/09-CALLING-AND-TEXTING-CONSENT-TERMS.md` | Calling and texting consent terms, including artificial and AI voice |
+| SUB-10 | `drafts/v2026-12-30/10-FAIR-HOUSING-STATEMENT.md` | Fair housing statement |
+| SUB-11 | `drafts/v2026-12-30/11-PROPERTY-ESTIMATE-NET-SHEET-AND-AVM-DISCLAIMERS.md` | Property estimate, net sheet and automated valuation labels |
+| SUB-12 | `drafts/v2026-12-30/12-ELECTRONIC-RECORDS-AND-SIGNATURE-CONSENT.md` | Electronic records and signature consent |
+
 ## Subscriber legal document set (`drafts/v2026-12-07/`) — HELD for licensed counsel
+
+Superseded as the served set by `drafts/v2026-12-30/` above. These versions stay in the generator's published record.
 
 The documents a person sees and accepts when signing up for the software, written for a nationwide multi-tenant service with AI managers. VIPAgents.ai is the company; the product name is a setting, so the texts say "the Service". Each file carries the same three header lines and a `Version:` line (`v2026-12-07-draft`), a Document key, a clause map and the block of public text between PUBLIC TEXT markers. No application code reads this folder: the public blocks reach the product only through the generated module `lib/legal/platform-legal-texts.generated.ts` (written by `scripts/generate-platform-legal-texts.ts`). Outside production the sign-up and the legal page run on these drafts, labeled as not binding; in production nothing here is offered or binding until counsel approves the exact words. Release gate G159-R3 remains NOT MET. The publication procedure (before, do, after, rollback) is section 4 of the index. The proof is `scripts/wave159-l-guard.ts`.
 

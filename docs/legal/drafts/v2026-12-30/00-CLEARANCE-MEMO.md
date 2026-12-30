@@ -479,14 +479,14 @@ Each string is exact. "{…}" marks a value filled at run time, and none of them
 - **B-20** · status labels:
   - `lib/legal/subscription-agreement.ts::LEGAL_DRAFT_STATUS_LABEL`: "Not yet in force — this version binds no one until VIPAgents.ai records its approval".
   - `app/legal/page.tsx` (empty list): "These documents are not yet in force. Nothing here binds anyone until VIPAgents.ai records its approval of the exact words."
-  - `app/legal/page.tsx` (list banner): "These documents are cleared for publication and are not yet in force. Each is labeled with its status; a version binds no one until VIPAgents.ai records its approval."
+  - `app/legal/page.tsx` (list banner): "The wording of these documents has been cleared, and they are not yet in force. Each is labeled with its status; a version binds no one until VIPAgents.ai records its approval."
   - `lib/legal/subscription-agreement.ts::planSignupClickwrap`, held notice in production: "Self-serve sign-up is paused: the subscriber documents are not yet in force and cannot bind anyone yet."
   - The same function, outside production: "These documents are not yet in force. Your choices are recorded against the exact versions linked here, marked as not binding."
 - **B-21** · `lib/legal/subscription-agreement.ts::planSignupClickwrap`, box labels:
   - subscription: "I am authorized to bind my business, and on its behalf I agree to the Subscription Agreement and Automatic Renewal Terms."
   - DPA: "On behalf of my business, which I am authorized to bind, I agree to the Data Processing Addendum for the client and lead information we keep in the Service."
   - The terms label stays as it is.
-- **B-22** · `lib/legal/subscription-agreement.ts::templateActivationRefusal`. Add a refusal when the body still contains a blank variable: "This text still has blanks to fill, so it cannot be activated." This is must-fix (part D).
+- **B-22** · `lib/legal/subscription-agreement.ts::templateActivationRefusal`. Add a refusal when the body still contains an owner blank, meaning any blank other than the 7 brokerage and run-time fields named in part C: "This text still has blanks to fill, so it cannot be activated." The generator needs the same rule before a version is approved. This is must-fix (part D).
 
 **Privacy and data**
 - **B-30** · `app/privacy/request/page.tsx`, after a decision: "If you disagree with our decision, you can appeal by replying to this message or writing to {privacy email} with the word "Appeal". We answer within 45 days. If you still disagree, you may contact your state's attorney general."
@@ -523,6 +523,8 @@ Each string is exact. "{…}" marks a value filled at run time, and none of them
 ## Part C — Variables still blank (owner only)
 
 Each is an owner fact or choice. The recommended default is what this review would choose.
+
+The public texts carry 33 distinct blanks. The 26 below are the owner's. The other 7 are filled by each brokerage, or by the product at run time, and are not owner blanks: `BROKERAGE_LEGAL_NAME`, `BROKERAGE_ADDRESS`, `BROKERAGE_PRIVACY_EMAIL`, `BROKERAGE_RETENTION_SCHEDULE`, `BROKERAGE_SALE_OR_SHARE_STATEMENT` and `RESPONSE_DAYS` (04, the template each brokerage adopts), and `CONSENT_PURPOSES` (09, the topic the form names).
 
 | Variable | Documents | Recommended default | Why |
 |---|---|---|---|
