@@ -69,7 +69,7 @@ export default async function LegalNoticePage({ searchParams }: { searchParams?:
   const askedVersion = typeof params.version === "string" ? params.version : null
   const selected = asked ? published.find((d) => d.key === asked && d.versionLabel === askedVersion) ?? null : null
   // Earlier versions under the same publication rule: an unapproved one is not published where a binding version is required.
-  const earlier = loaded?.previous?.ok ? loaded.previous.versions.filter((p) => p.approved || !state?.bindingRequired) : []
+  const earlier = loaded?.previous?.ok && legal ? legal.listablePreviousVersions(loaded.previous.versions, state?.bindingRequired) : []
   const earlierSelected = asked && !selected ? earlier.find((p) => p.key === asked && p.versionLabel === askedVersion) ?? null : null
   const allBinding = docs.length > 0 && docs.every((d) => d.binding)
   const responsibility = (key: string): string[] => {

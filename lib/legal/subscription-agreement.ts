@@ -782,6 +782,15 @@ export function previousLegalVersions(
   return out
 }
 
+/** PURE — WHICH EARLIER VERSIONS THE LEGAL PAGE LISTS. Where a binding version is required (production), only one that was
+ *  approved: a draft that never bound anyone is not published there, as a current draft is not. Elsewhere every one, labeled.
+ *  Not knowing whether binding is required is treated as required (fail closed).
+ *
+ *  @proofSeam scripts/wave159-l-guard.ts section O drives both settings and the unknown one; app/legal/page.tsx is its caller. */
+export function listablePreviousVersions(versions: readonly PreviousLegalVersion[], bindingRequired: boolean | null | undefined): PreviousLegalVersion[] {
+  return versions.filter((p) => p.approved || bindingRequired === false)
+}
+
 /** The earlier versions as generated, each marked with whether an approval of it is on record (every approval, active or not:
  *  a replaced version that bound people is no longer active). A module that cannot be loaded, or approvals that cannot be read,
  *  serve none (the page then says so) — never a version shown as unapproved because the record could not be read. */

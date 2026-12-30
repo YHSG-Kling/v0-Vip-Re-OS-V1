@@ -53,6 +53,11 @@
  *   §M  THE PAGES — the sign-up boxes start unchecked and the button stays disabled until every group is checked; marketing is a
  *       separate optional box; the legal page renders by exact version and holds drafts back in production.
  *   §N  A PERSON, NEVER AN AI — no AI tool, voice, agent or API route names the acceptance actions or the person-submission marker.
+ *   §O  THE LEGAL LANE'S PROMISES, DRIVEN (2026-12-30) — an approval cannot be recorded for a clause-map promise the product does not
+ *       keep; a receipt taken before the approval does not count after it; earlier versions are served exactly as recorded and, in
+ *       production, only if approved; the generator passes only a row recorded Present; the biometric retention schedule (B-31)
+ *       withdraws what is due through the real doors, keeps what is not, acts once, fails closed and escalates once. Blanks never bind
+ *       (B-22): §B, §J and §K controls FILL a text's blanks (FIXTURE MOVED) and a STRICTER check proves the unfilled text is refused.
  *
  * Every product module is loaded from ROOT. No database, no provider, no network (fetch is a counted refusal). Nothing is written
  * outside memory.
@@ -208,6 +213,11 @@ const isIndexFile = (f: string): boolean => /^00-INDEX\b/.test(basename(f))
 /** Remove the two header lines (and the blockquote spacer between them) — the text a counsel-approved version would store. */
 const withoutHeader = (t: string): string => t.split("\n").filter((l, i) => !(i < 4 && (l.includes(NOT_IN_FORCE) || /OWNER AND QUALIFIED LEGAL COUNSEL REVIEW/.test(l) || /^>\s*$/.test(l)))).join("\n")
 /** Does this comment-stripped source import or name the drafts folder? */
+// B-22 (review of d415cee67, P0: blanks never bind): a text still holding a blank is refused on that ground, so a control that means
+// to show what ELSE refuses a text fills its blanks first. One pattern per blank form the product refuses (openLegalBlanks); every
+// control that fills asserts openLegalBlanks of the result is empty, so a form this misses shows up red, never as a silent pass.
+const fillBlanks = (t: string): string => t.replace(/\[\[\s*[^\[\]\n]{1,80}?\s*\]\]|\{\{\s*[^{}\n]{1,80}?\s*\}\}|_{4,}|\[(?:TBD|TODO|TBC|INSERT[^\]\n]{0,60})\]/g, "a filled value")
+
 const DRAFT_READ_RES = [/docs\/legal\/drafts/, /legal\/drafts\/v\d{4}/, /["'`]legal["'`]\s*,\s*["'`]drafts["'`]/]
 const readsDrafts = (stripped: string): boolean => DRAFT_READ_RES.some((re) => re.test(stripped))
 const rendersConsentBoxes = (src: string): boolean => /<ConsentBoxes\b/.test(blankStrings(src))
@@ -344,12 +354,21 @@ async function main() {
       const plantedPass = clearedFiles.filter((f) => { const p = `> **${String(agreement.DRAFT_BANNER)}**\n\n${raw(f)}`; return refusal({ approval_status: "approved", body_text: p, content_sha256: contentHash(p) }) === null })
       check(`B1 POSITIVE CONTROL (RULE MOVED) a draft banner planted in each of the ${clearedFiles.length} cleared files is refused even recorded APPROVED with its content hash — a draft banner in an approved text is still caught`, plantedPass.length === 0, { plantedPass })
     }
+    // STRICTER (B-22): with every blank FILLED each draft is still refused recorded approved — the banner alone holds it.
+    const heldOnlyByBlanks = draftFiles.filter((f) => { const t = fillBlanks(raw(f)); return refusal({ approval_status: "approved", body_text: t, content_sha256: contentHash(t) }) === null })
+    check(`B1 STRICTER (B-22) the ${draftFiles.length} drafts with every blank filled are still refused recorded APPROVED (the banner, not the blanks, holds each one)`, draftFiles.length > 0 && heldOnlyByBlanks.length === 0, { heldOnlyByBlanks })
     const specimen = files.find((f) => /\/04-/.test(f)) ?? files[0]
-    const bare = specimen ? withoutHeader(raw(specimen)) : ""
-    check("B1 POSITIVE CONTROL the same draft without its two header lines, approved and hashed, IS activatable (so the header is what refuses it)",
-      !!specimen && !isDraftMarked(bare) && refusal({ approval_status: "approved", body_text: bare, content_sha256: contentHash(bare) }) === null)
+    const unfilled = specimen ? withoutHeader(raw(specimen)) : ""
+    const unfilledBlanks: string[] = agreement.openLegalBlanks?.(unfilled) ?? []
+    const blankRefusal = refusal({ approval_status: "approved", body_text: unfilled, content_sha256: contentHash(unfilled) }) ?? ""
+    check(`B1 STRICTER (B-22, review of d415cee67 P0) the same draft without its header lines but with its ${unfilledBlanks.length} blanks still open is refused recorded APPROVED, and the refusal names every blank`,
+      unfilledBlanks.length > 0 && !isDraftMarked(unfilled) && unfilledBlanks.every((b) => blankRefusal.includes(b)), { unfilledBlanks, blankRefusal })
+    // FIXTURE MOVED (B-22): the control fills the blanks, so the header is still the one thing it removes and the one thing it proves.
+    const bare = fillBlanks(unfilled)
+    check("B1 POSITIVE CONTROL (FIXTURE MOVED: blanks filled) the same draft without its two header lines, approved and hashed, IS activatable (so the header is what refuses it)",
+      !!specimen && (agreement.openLegalBlanks?.(bare) ?? ["unloaded"]).length === 0 && !isDraftMarked(bare) && refusal({ approval_status: "approved", body_text: bare, content_sha256: contentHash(bare) }) === null)
     const onlyNotInForce = bare ? `> **${NOT_IN_FORCE}**\n\n${bare}` : ""
-    check("B2 FINDING the product reads only the platform banner: a text carrying ONLY the NOT IN FORCE line would be activatable — which is why A4 requires both lines",
+    check("B2 FINDING (FIXTURE MOVED: blanks filled) the product reads only the platform banner: a text carrying ONLY the NOT IN FORCE line would be activatable — which is why A4 requires both lines",
       !!onlyNotInForce && refusal({ approval_status: "approved", body_text: onlyNotInForce, content_sha256: contentHash(onlyNotInForce) }) === null)
   }
   if (typeof privacy.resolveActivePrivacyNotice === "function") {
@@ -518,6 +537,7 @@ async function main() {
   check(`G3 STRICTER the served set's calling and texting terms (${setFolderG ?? "no set"}) follow the component too`, !!set09 && followsComponent(set09), partB(set09))
 
   await subscriberLegalSet({ agreement, registry, files, contentHash, sha256, isDraftMarked, managerKeys, folderCleared, clearedLine: CLEARED_LINE })
+  await legalLaneProofs({ agreement, contentHash })
 
   check("Z zero network egress (fetch is a counted refusal)", G.__C.fetches === 0, { fetches: G.__C.fetches })
 
@@ -729,9 +749,14 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
     check(`I4 RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording): the served set ${SET} is cleared, so none of its ${texts.length} public texts carries the draft banner, the NOT IN FORCE line or a clearance line (each stays unbound until the owner's exact approval record — J1)`,
       texts.length > 0 && texts.every((x) => !isDraftMarked(x.text) && !x.text.includes(NOT_IN_FORCE) && !CLEARANCE_ANY_RE.test(x.text.replace(/\s+/g, " "))))
     const ex = gen.extractPublicText
-    const spec = `# T\n\nVersion: v1 · Document ID: VIP-LEGAL-X-01 · Document key: \`k\`\n\n<!-- PUBLIC TEXT BEGIN -->\n${clearedLine}\n\nWords.\n<!-- PUBLIC TEXT END -->\n`
-    check("I4 POSITIVE CONTROL (RULE MOVED) the generator refuses a public text carrying the clearance line, and admits the same text without it",
+    // FIXTURE MOVED (review of d415cee67, P1: the clause map is the gate): a document with no clause map is now refused, so the specimen
+    // carries a one-row map; STRICTER below: the same specimen without its map is refused.
+    const map = "\n## Clause map\n\n| ID | Clause | Where | Owner | Today |\n|---|---|---|---|---|\n| PL-99-01 | Words | page | `owner` | Present |\n"
+    const spec = `# T\n\nVersion: v1 · Document ID: VIP-LEGAL-X-01 · Document key: \`k\`\n\n<!-- PUBLIC TEXT BEGIN -->\n${clearedLine}\n\nWords.\n<!-- PUBLIC TEXT END -->\n${map}`
+    check("I4 POSITIVE CONTROL (RULE MOVED; FIXTURE MOVED: the specimen has a clause map) the generator refuses a public text carrying the clearance line, and admits the same text without it",
       typeof ex === "function" && !!clearedLine && "error" in ex(spec) && !("error" in ex(spec.replace(`${clearedLine}\n\n`, ""))))
+    const noMap = typeof ex === "function" ? ex(spec.replace(`${clearedLine}\n\n`, "").replace(map, "")) : null
+    check("I4 STRICTER (the clause map is the gate) the same specimen without a clause map is refused — never read as \"nothing open\"", !!noMap && "error" in noMap && /clause map/i.test(noMap.error), noMap)
   }
   if (texts.length) {
     const tampered = texts.map((x, i) => (i === 0 ? { ...x, text: `${x.text} ` + "x" } : x))
@@ -748,31 +773,65 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
   section("J — no draft binds; only an exact recorded approval of banner-free words does")
   const banner: string = agreement.DRAFT_BANNER ?? "DRAFT — OWNER AND QUALIFIED LEGAL COUNSEL REVIEW — NOT APPROVED FOR USE"
   const bare = (t: string) => t.split("\n").filter((l) => !l.includes(banner)).join("\n").trim()
-  const approved = (d: any, over: Record<string, unknown> = {}) => ({ contract_type: d.approvalContractType ?? "subscription_agreement", version_label: d.versionLabel, content_sha256: d.sha256, approval_status: "approved", is_active: true, approved_by: "owner-and-counsel-record", ...over })
+  // FIXTURE MOVED (review of d415cee67, P1: a receipt taken before the approval does not count after it): the binding now needs the
+  // approval TIME, so the fixture row carries one; J3 proves a row without it, or with an unreadable one, binds nothing.
+  const approved = (d: any, over: Record<string, unknown> = {}) => ({ contract_type: d.approvalContractType ?? "subscription_agreement", version_label: d.versionLabel, content_sha256: d.sha256, approval_status: "approved", is_active: true, approved_by: "owner-approval-record", approved_at: "2026-12-30T12:00:00.000Z", ...over })
+  const blanksOf = (d: any): string[] => agreement.openLegalBlanks?.(d.text, d.key) ?? ["openLegalBlanks did not load"]
+  const ready = (d: any) => blanksOf(d).length === 0 && Array.isArray(d.openPromises) && d.openPromises.length === 0
+  const filledDoc = (d: any, over: Record<string, unknown> = {}) => { const t = fillBlanks(bare(d.text)); return { ...d, text: t, sha256: contentHash(t), openPromises: [], ...over } }
   const binding = (d: any, rows: any[]) => agreement.legalDocumentBinding(d, rows).binding as boolean
   check("J1 with no approval row, no document of the set binds", docs.length > 0 && docs.every((d) => !binding(d, [])))
   if (!setCleared) check("J2 even an exact approved, active, named-approver row for each draft's own version and fingerprint binds none of them (the banner refuses)", docs.length > 0 && docs.every((d) => !binding(d, [approved(d)])))
   else {
     // RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording): with no banner, the owner's exact record is what binds — and only
     // where the document has an approval type (DERIVED from the roles, so a type added later moves the set without editing this).
+    // STRICTER ASSERTION (B-22 and the clause map, review of d415cee67 P0/P1): the RULE MOVED BY THE OWNER above said an exact row binds
+    // every document that has an approval type. A document still holding an open blank, or a clause-map promise the product does not
+    // keep, now binds no one even then — the expected set is DERIVED (typed AND no open blank AND no open promise), never pinned.
     const bound = docs.filter((d) => binding(d, [approved(d)])).map((d) => d.key)
     const typedKeys = docs.filter((d) => d.approvalContractType !== null).map((d) => d.key)
-    check(`J2 RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording): with the set cleared, an exact approved, active, named-approver row binds exactly the ${typedKeys.length} documents that have an approval type (${bound.join(", ") || "none"}) and none of the other ${docs.length - typedKeys.length}`,
-      typedKeys.length > 0 && bound.join() === typedKeys.join(), { bound, typedKeys })
-    const planted = docs.map((d) => { const pt = `> **${banner}**\n\n${d.text}`; return { ...d, text: pt, sha256: contentHash(pt) } })
-    check(`J2 POSITIVE CONTROL (RULE MOVED) the same exact rows for the same ${planted.length} cleared texts with a draft banner planted bind none of them — the binding rule still refuses a draft banner in an approved text`,
+    const eligible = docs.filter((d) => d.approvalContractType !== null && ready(d)).map((d) => d.key)
+    check(`J2 STRICTER (B-22, the clause map): an exact approved, active, named-approver row binds exactly the ${eligible.length} of the ${typedKeys.length} typed documents that hold no open blank and no open promise (${bound.join(", ") || "none"}) and none of the other ${docs.length - eligible.length}`,
+      typedKeys.length > 0 && bound.join() === eligible.join(), { bound, eligible, typedKeys })
+    const unnamed = docs.filter((d) => d.approvalContractType !== null && !ready(d)).filter((d) => {
+      const why = String(agreement.legalDocumentBinding(d, [approved(d)]).reason ?? ""), b = blanksOf(d)
+      return !(b.length ? b.every((x) => why.includes(x)) : (d.openPromises ?? []).every((p: any) => why.includes(p.id)))
+    }).map((d) => d.key)
+    check("J2 STRICTER every typed document refused for that reason says why: each open blank named, or (no blank left) each open promise by its clause-map row", unnamed.length === 0, unnamed)
+    // FIXTURE MOVED: the owner's rule itself (an exact row binds every TYPED document, and only those) is proven on the same texts
+    // with their blanks filled and their promises kept — so the approval type stays the one thing that decides.
+    const filled = docs.map((d) => filledDoc(d))
+    const boundFilled = filled.filter((d) => binding(d, [approved(d)])).map((d) => d.key)
+    check(`J2 POSITIVE CONTROL (FIXTURE MOVED: blanks filled, promises kept) with nothing open, an exact approved, active, named-approver row with its approval time binds exactly the ${typedKeys.length} typed documents (${boundFilled.join(", ") || "none"}) and none of the other ${docs.length - typedKeys.length}`,
+      filled.every((d) => blanksOf(d).length === 0) && boundFilled.join() === typedKeys.join(), { boundFilled, typedKeys })
+    const plantedBlank = filled.filter((d) => d.approvalContractType !== null).map((d) => filledDoc(d, {})).map((d) => { const t = `${d.text}\n\nNotice address: [[PLANTED_BLANK]].`; return { ...d, text: t, sha256: contentHash(t) } })
+    check(`J2 POSITIVE CONTROL (planted blank) one blank planted in each of the ${plantedBlank.length} filled typed texts refuses its exact approved row, and the reason names it`,
+      plantedBlank.length > 0 && plantedBlank.every((d) => !binding(d, [approved(d)]) && /PLANTED_BLANK/.test(agreement.legalDocumentBinding(d, [approved(d)]).reason)))
+    const runTimeElsewhere = filled.filter((d) => d.approvalContractType !== null).map((d) => { const t = `${d.text}\n\n[[BROKERAGE_LEGAL_NAME]]`; return { ...d, text: t, sha256: contentHash(t) } })
+    check("J2 POSITIVE CONTROL a field another document fills at run time ([[BROKERAGE_LEGAL_NAME]], the consumer notice's) is an open blank in a document that does not declare it",
+      runTimeElsewhere.length > 0 && runTimeElsewhere.every((d) => !binding(d, [approved(d)])) && (agreement.openLegalBlanks?.("[[BROKERAGE_LEGAL_NAME]]", "consumer_privacy_notice") ?? ["x"]).length === 0)
+    const promise = { id: "PL-99-99", clause: "a planted promise", today: "Missing — planted", memoStrings: ["B-99"] }
+    const plantedPromise = filled.filter((d) => d.approvalContractType !== null).map((d) => ({ ...d, openPromises: [promise] }))
+    const unreadMap = filled.filter((d) => d.approvalContractType !== null).map((d) => ({ ...d, openPromises: undefined }))
+    check(`J2 POSITIVE CONTROL (planted open promise) one open clause-map promise refuses each of the ${plantedPromise.length} filled typed texts, naming its row and memo string; an unreadable clause map refuses too (fail closed)`,
+      plantedPromise.length > 0 && plantedPromise.every((d) => { const r = agreement.legalDocumentBinding(d, [approved(d)]); return !r.binding && /PL-99-99/.test(r.reason) && /B-99/.test(r.reason) }) && unreadMap.every((d) => !binding(d, [approved(d)])))
+    // FIXTURE MOVED: the banner is planted in the FILLED texts, so it is the only thing left that can refuse them (stricter than before).
+    const planted = filled.map((d) => { const pt = `> **${banner}**\n\n${d.text}`; return { ...d, text: pt, sha256: contentHash(pt) } })
+    check(`J2 POSITIVE CONTROL (RULE MOVED; FIXTURE MOVED: planted in the filled texts) the same exact rows for the same ${planted.length} cleared texts with a draft banner planted bind none of them — the binding rule still refuses a draft banner in an approved text`,
       planted.length > 0 && planted.every((d) => !binding(d, [approved(d)])))
   }
   const sub = docs.find((d) => d.key === "subscription_agreement")
   if (sub) {
-    const s = { ...sub, text: bare(sub.text) }; s.sha256 = contentHash(s.text)
-    check("J POSITIVE CONTROL the subscription agreement's banner-free words with an exact approved + active + approver row DO bind", !isDraftMarked(s.text) && binding(s, [approved(s)]))
-    const misses: Array<[string, Record<string, unknown>]> = [["another fingerprint", { content_sha256: "0".repeat(64) }], ["another version", { version_label: "v1999-01-01" }], ["not active", { is_active: false }], ["still a draft", { approval_status: "draft" }], ["no approver", { approved_by: null }], ["another document type", { contract_type: "privacy_notice" }]]
+    // FIXTURE MOVED (B-22): its blanks are filled and its promises kept, so the exact row is still the one thing the control varies.
+    const s = filledDoc(sub)
+    check("J POSITIVE CONTROL (FIXTURE MOVED: blanks filled) the subscription agreement's banner-free, blank-free words with an exact approved + active + approver row and its approval time DO bind", !isDraftMarked(s.text) && blanksOf(s).length === 0 && binding(s, [approved(s)]))
+    const misses: Array<[string, Record<string, unknown>]> = [["another fingerprint", { content_sha256: "0".repeat(64) }], ["another version", { version_label: "v1999-01-01" }], ["not active", { is_active: false }], ["still a draft", { approval_status: "draft" }], ["no approver", { approved_by: null }], ["another document type", { contract_type: "privacy_notice" }], ["no approval time", { approved_at: null }], ["an unreadable approval time", { approved_at: "not a time" }]]
     const leaked = misses.filter(([, over]) => binding(s, [approved(s, over)])).map(([w]) => w)
     check(`J3 every near miss of that row binds nothing (${misses.map(([w]) => w).join(", ")})`, leaked.length === 0, leaked)
   } else check("J3 the subscription agreement is in the set", false)
   const typeless = docs.filter((d) => d.approvalContractType === null)
-  check(`J4 a document with no approval record type (${typeless.length}) cannot bind even banner-free with an exact row (m1353 NOT APPLIED)`, typeless.length > 0 && typeless.every((d) => { const s = { ...d, text: bare(d.text) }; s.sha256 = contentHash(s.text); return !binding(s, [approved(s, { contract_type: d.key })]) && !binding(s, [approved(s)]) }))
+  // FIXTURE MOVED (B-22): filled and with its promises kept, so the missing approval type is the one ground left — and the reason says so.
+  check(`J4 a document with no approval record type (${typeless.length}) cannot bind even banner-free and blank-free with an exact row, and says why (m1353 NOT APPLIED)`, typeless.length > 0 && typeless.every((d) => { const s = filledDoc(d); return blanksOf(s).length === 0 && !binding(s, [approved(s, { contract_type: d.key })]) && !binding(s, [approved(s)]) && /database change/.test(agreement.legalDocumentBinding(s, [approved(s)]).reason) }))
   const liveTypes = vocab.platform_contract_templates?.contract_type ?? []
   const typed = docs.filter((d) => d.approvalContractType !== null)
   check(`J5 every approval type the roles name is a live CHECK value (${typed.map((d) => d.approvalContractType).join(", ")} ⊆ ${liveTypes.join(", ")})`, liveTypes.length > 0 && typed.length > 0 && typed.every((d) => liveTypes.includes(d.approvalContractType)))
@@ -840,18 +899,19 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
   const neverShown = agreement.documentsNeedingAcknowledgment(draftState, new Map([["2026-07-01", null]])).map((d: any) => d.key)
   const personalKeys = docs.filter((d) => draftState.documents.find((x: any) => x.key === d.key)?.personal).map((d) => d.key)
   check("K10b a draft the person never acknowledged is not put to an existing account (the older terms row alone triggers nothing)", neverShown.length === 0 && personalKeys.length > 0, neverShown)
-  const boundPersonal = (() => { const b = docs.map((d) => { const s = { ...d, text: bare(d.text), approvalContractType: "subscription_agreement" }; s.sha256 = contentHash(s.text); return s }); return agreement.legalDocumentState(b, b.map((d) => approved(d)), false) })()
+  // FIXTURE MOVED (B-22): blanks filled and promises kept, so the approval is still what moves the set into force.
+  const boundPersonal = (() => { const b = docs.map((d) => filledDoc(d, { approvalContractType: "subscription_agreement" })); return agreement.legalDocumentState(b, b.map((d) => approved(d)), false) })()
   const askedBound = agreement.documentsNeedingAcknowledgment(boundPersonal, new Map()).map((d: any) => d.key)
-  check("K10b POSITIVE CONTROL once a version is approved, a person with no receipt for it IS asked — every personal document, never the organization's",
+  check("K10b POSITIVE CONTROL (FIXTURE MOVED: blanks filled) once a version is approved, a person with no receipt for it IS asked — every personal document, never the organization's",
     askedBound.length === personalKeys.length && personalKeys.every((k) => askedBound.includes(k)) && !askedBound.includes("subscription_agreement"), { askedBound, personalKeys })
   const gate =(state: any, rec: Map<string, string | null>) => agreement.decideSubscriberLegalGate({ state, receipts: rec, tier: "team" })
-  const bound = docs.map((d) => { const s = { ...d, text: bare(d.text), approvalContractType: "subscription_agreement" }; s.sha256 = contentHash(s.text); return s })
+  const bound = docs.map((d) => filledDoc(d, { approvalContractType: "subscription_agreement" })) // FIXTURE MOVED (B-22): filled, promises kept
   const boundState = agreement.legalDocumentState(bound, bound.map((d) => approved(d)), true)
   const boundRows = agreement.legalReceiptRows(boundState, { ...full(), documentVersions: Object.fromEntries(bound.map((d) => [d.key, d.versionLabel])) }, { email: "e", ip_address: null, user_agent: null }) as any[]
   const g1 = gate(draftState, new Map()), g2 = gate(prodState, receipts), g3 = gate(boundState, new Map()), g4 = gate(boundState, new Map(boundRows.map((r) => [r.tos_version, r.content_sha256])))
   check("K11 the account gate: outside production it proceeds, labeled not binding; in production an unapproved set is HELD even with receipts",
     g1.proceed && g1.binding === false && !g2.proceed && g2.held === true && /Nothing was created/.test(g2.error))
-  check("K11 POSITIVE CONTROL an all-approved set in production refuses a signer with no receipts (not held) and admits one holding every receipt, as binding",
+  check("K11 POSITIVE CONTROL (FIXTURE MOVED: blanks filled) an all-approved set in production refuses a signer with no receipts (not held) and admits one holding every receipt, as binding",
     !g3.proceed && g3.held === false && g4.proceed && g4.binding === true, { g3, g4: g4.proceed })
   const rpc = agreement.resolvePrivacyController
   const pl = rpc({ kind: "platform" }), tn = rpc({ kind: "tenant", brokerageName: "Harbor Realty (fake)" }), tu = rpc({ kind: "tenant", brokerageName: "  " })
@@ -1006,6 +1066,178 @@ async function subscriberLegalSet(ctx: { agreement: any; registry: any; files: s
   check(`N2 the person-submission marker is spelled in exactly two places: the rules module and the person's own sign-up form (${markerFiles.join(", ")})`,
     markerFiles.length === 2 && markerFiles.includes("lib/legal/subscription-agreement.ts") && markerFiles.includes("app/get-started/trial-funnel-form.tsx"))
   check("N POSITIVE CONTROL a planted tool calling the acceptance door is caught; the same words in a comment are not", namesAcceptance(stripComments(`export const tool = async () => recordTosAcceptanceAction({ email })\n`)).length === 1 && namesAcceptance(stripComments(`// never call recordTosAcceptanceAction from a tool\nexport const x = 1\n`)).length === 0)
+}
+
+// ═══ §O THE LEGAL LANE'S PROMISES, DRIVEN (owner, 2026-12-30 "clear the counsel wording"; review of d415cee67) ═══════════════════
+// Each promise the cleared set makes that this lane built is driven here, with its adverse case: an approval cannot be recorded
+// for a promise the product does not keep; a receipt taken before the approval does not count after it; the earlier versions are
+// served exactly and only as recorded; the generator passes only a kept promise; and the biometric retention schedule (B-31)
+// withdraws what is due, keeps what is not, acts once, refuses an unreadable read and escalates an overdue destruction once.
+// The billing promises (B-02, B-03, the cancellation confirmation) are driven on the billing harness: scripts/wave160-lp2-guard.ts
+// 9t-6a to 9t-6h.
+async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) => string }) {
+  const { agreement, contentHash } = ctx
+  section("O — the legal lane's promises, driven: the clause-map gate, receipts and the approval time, earlier versions, the generator, the likeness schedule")
+  const gen = await load("scripts/generate-platform-legal-texts.ts")
+  const texts: any[] = (await load((gen.GENERATED_PATH as string) ?? "lib/legal/platform-legal-texts.generated.ts")).PLATFORM_LEGAL_TEXTS ?? []
+  const publishedRec: any[] = (await load((gen.GENERATED_PATH as string) ?? "lib/legal/platform-legal-texts.generated.ts")).PLATFORM_LEGAL_PUBLISHED_VERSIONS ?? []
+  const history: any[] = (await load((gen.PREVIOUS_PATH as string) ?? "lib/legal/platform-legal-previous-texts.generated.ts")).PLATFORM_LEGAL_PREVIOUS_TEXTS ?? []
+
+  // ── O1 the clause-map gate on recording an approval ────────────────────────────────────────────────────────────────────────
+  const gate = agreement.templatePromiseRefusalIn as ((t: any[], row: any) => string | null) | undefined
+  const sub = texts.find((t) => t.key === "subscription_agreement"), priv = texts.find((t) => t.key === "platform_privacy_notice")
+  const rowOf = (t: any, type: string, over: Record<string, unknown> = {}) => ({ contract_type: type, version_label: t?.versionLabel, content_sha256: t?.sha256, ...over })
+  if (typeof gate === "function" && sub && priv) {
+    const privWhy = gate(texts, rowOf(priv, "privacy_notice")) ?? ""
+    const privIds: string[] = (priv.openPromises ?? []).map((p: any) => p.id)
+    check(`O1 recording the approval of the platform privacy notice is refused while its clause map holds ${privIds.length} open promise(s), each named with its memo string (${privIds.join(", ") || "none"})`,
+      privIds.length > 0 && privIds.every((id) => privWhy.includes(id)) && (priv.openPromises ?? []).every((p: any) => p.memoStrings.every((m: string) => privWhy.includes(m))), privWhy)
+    const subWhy = gate(texts, rowOf(sub, "subscription_agreement"))
+    check(`O1 CONTRAST the subscription agreement, whose clause map records every promise as kept (${(sub.openPromises ?? []).length} open), passes this gate (its blanks are refused by the template rule — §B)`, (sub.openPromises ?? []).length === 0 && subWhy === null, subWhy)
+    const planted = texts.map((t) => (t.key === "subscription_agreement" ? { ...t, openPromises: [{ id: "PL-02-99", clause: "planted", today: "Partial — planted", memoStrings: ["B-98"] }] } : t))
+    const unread = texts.map((t) => (t.key === "subscription_agreement" ? { ...t, openPromises: undefined } : t))
+    const otherText = gate(texts, rowOf(sub, "subscription_agreement", { content_sha256: "0".repeat(64) })) ?? ""
+    check("O1 POSITIVE CONTROL a planted open promise is refused by name; an unreadable clause map refuses (fail closed); words other than the published text of that version are refused",
+      /PL-02-99/.test(gate(planted, rowOf(sub, "subscription_agreement")) ?? "") && /B-98/.test(gate(planted, rowOf(sub, "subscription_agreement")) ?? "")
+      && /could not be read/.test(gate(unread, rowOf(sub, "subscription_agreement")) ?? "") && /not the published text/.test(otherText), otherText)
+    check("O1 a type that approves no published document (the consent wordings) is not this gate's: it is not refused here", gate(texts, { contract_type: "consent_wording", version_label: "x", content_sha256: "y" }) === null)
+  } else check("O1 templatePromiseRefusalIn and the two typed documents load", false)
+
+  // ── O2 a receipt taken before the approval does not count after it ─────────────────────────────────────────────────────────
+  const counts = agreement.legalReceiptCounts as ((d: any, at: any) => boolean) | undefined
+  const T = "2026-12-30T12:00:00.000Z", before = "2026-12-30T11:59:59.999Z", after = "2026-12-30T12:00:00.001Z"
+  check("O2 a receipt for a BINDING version counts only at or after its approval time; no receipt time, or a binding version with no approval time, does not count (asked again)",
+    typeof counts === "function" && !counts({ binding: true, approvedAt: T }, before) && counts({ binding: true, approvedAt: T }, T) && counts({ binding: true, approvedAt: T }, after)
+    && !counts({ binding: true, approvedAt: T }, null) && !counts({ binding: true, approvedAt: null }, after))
+  check("O2 CONTRAST a receipt for a version that binds no one is the labeled acknowledgment it always was (counts at any time)", typeof counts === "function" && counts({ binding: false, approvedAt: null }, before) && counts({ binding: false }, null))
+  if (typeof agreement.readLegalReceipts === "function" && typeof agreement.legalReceiptVersionKey === "function" && sub) {
+    const doc = { key: sub.key, versionLabel: sub.versionLabel, sha256: sub.sha256 }
+    const key = agreement.legalReceiptVersionKey(doc)
+    const rows = [
+      { email: "early@example.test", tos_version: key, content_sha256: sub.sha256, accepted_at: before },
+      { email: "late@example.test", tos_version: key, content_sha256: sub.sha256, accepted_at: after },
+      { email: "undated@example.test", tos_version: key, content_sha256: sub.sha256, accepted_at: null },
+    ]
+    const mem = memSupabase({ platform_tos_acceptances: rows })
+    const read = async (email: string, binding: boolean) => (await agreement.readLegalReceipts(mem, email, [{ ...doc, binding, approvedAt: binding ? T : null }])) as Map<string, string | null>
+    const [early, late, undated, earlyDraft] = [await read("early@example.test", true), await read("late@example.test", true), await read("undated@example.test", true), await read("early@example.test", false)]
+    check("O2 DRIVEN the receipt reader: a person who accepted one millisecond before the approval holds no receipt for the binding version (asked again); one who accepted after holds it; an undated receipt counts for nothing",
+      !early.has(key) && late.get(key) === sub.sha256 && !undated.has(key), { early: [...early.keys()], late: [...late.keys()], undated: [...undated.keys()] })
+    check("O2 DRIVEN CONTRAST before the version binds anyone, the same early receipt is read (the labeled acknowledgment)", earlyDraft.get(key) === sub.sha256)
+    const src = blankComments(raw("lib/legal/subscription-agreement.ts"))
+    check("O2 the reader asks the store for the acceptance time it judges (accepted_at is selected; the judgment is legalReceiptCounts)", /\.select\("tos_version, content_sha256, accepted_at"\)/.test(src) && /legalReceiptCounts\(doc, r\.accepted_at\)/.test(src))
+  } else check("O2 readLegalReceipts and legalReceiptVersionKey load", false)
+
+  // ── O3 earlier versions: exactly the recorded ones, verified, never the current one; the page's production rule ───────────
+  const prevFn = agreement.previousLegalVersions as ((h: any[], p: any[], c: any[], a?: any[]) => any[]) | undefined
+  const listable = agreement.listablePreviousVersions as ((v: any[], b: any) => any[]) | undefined
+  if (typeof prevFn === "function" && typeof listable === "function" && texts.length && publishedRec.length) {
+    const isCur = (p: any) => texts.some((c) => c.key === p.key && c.versionLabel === p.versionLabel && c.sha256 === p.sha256)
+    const expected = publishedRec.filter((p) => !isCur(p))
+    const served = prevFn(history, publishedRec, texts)
+    check(`O3 every earlier published version (${expected.length} of the ${publishedRec.length} recorded) is served, verified, at its own address, none current, none shown as approved without a record`,
+      expected.length > 0 && served.length === expected.length && served.every((v) => !isCur(v) && v.sha256 === contentHash(v.text) && v.href === `/legal?document=${encodeURIComponent(v.key)}&version=${encodeURIComponent(v.versionLabel)}#document` && v.approved === false), { served: served.length, expected: expected.length })
+    const tampered = history.map((h, i) => (i === 0 ? { ...h, text: `${h.text} One more sentence.` } : h))
+    const unrecorded = [...history, { ...history[0], versionLabel: "v1999-01-01", sha256: history[0]?.sha256 }]
+    check("O3 POSITIVE CONTROL a tampered earlier text is not served; a version label the published record never held is not served",
+      prevFn(tampered, publishedRec, texts).length === expected.length - 1 && prevFn(unrecorded, publishedRec, texts).length === expected.length && !prevFn(unrecorded, publishedRec, texts).some((v) => v.versionLabel === "v1999-01-01"))
+    const subPrev = served.find((v) => v.key === "subscription_agreement")
+    const appr = (o: Record<string, unknown> = {}) => [{ contract_type: "subscription_agreement", version_label: subPrev?.versionLabel, content_sha256: subPrev?.sha256, approval_status: "approved", is_active: false, approved_by: "owner-approval-record", approved_at: T, ...o }]
+    const flag = (rows: any[]) => prevFn(history, publishedRec, texts, rows).find((v) => v.key === "subscription_agreement")?.approved
+    check("O3 an earlier version is marked as having been in force only on a recorded approval of its exact text with approver and time (a replaced, no-longer-active approval counts); no time, no approver or another fingerprint does not",
+      !!subPrev && flag(appr()) === true && flag(appr({ approved_at: null })) === false && flag(appr({ approved_by: null })) === false && flag(appr({ content_sha256: "0".repeat(64) })) === false)
+    const marked = prevFn(history, publishedRec, texts, appr())
+    check("O3 the page's rule: where binding is required only the approved earlier versions are listed; not knowing is treated as required; elsewhere all, labeled",
+      listable(marked, true).length === 1 && listable(marked, true)[0]?.key === "subscription_agreement" && listable(marked, undefined).length === 1 && listable(marked, null).length === 1 && listable(marked, false).length === marked.length && marked.length > 1)
+    check("O3 the legal page lists earlier versions through that rule (one decision)", /legal\.listablePreviousVersions\(loaded\.previous\.versions, state\?\.bindingRequired\)/.test(blankComments(raw("app/legal/page.tsx"))))
+  } else check("O3 previousLegalVersions, listablePreviousVersions and the generated history load", false)
+
+  // ── O4 the generator: only a kept promise passes; the history file is its output ───────────────────────────────────────────
+  const xp = gen.extractOpenPromises as ((md: string) => any) | undefined
+  if (typeof xp === "function") {
+    const doc = (rows: string[]) => `# D\n\n## Clause map\n\n| ID | Clause | Where | Owner | Today |\n|---|---|---|---|---|\n${rows.join("\n")}\n`
+    const got = xp(doc(["| PL-01-01 | a | p | `o` | Present |", "| PL-01-02 | b | p | `o` | Present — SIMULATED (case) |", "| PL-01-03 | c | p | `o` | Held — joins at integration (B-11) |", "| PL-01-04 | d | p | `o` | Partial — B-10 to B-12 |", "| PL-01-05 | e | p | `o` | Missing |"]))
+    check("O4 STRICTER only a row recorded Present passes: Held, Partial and Missing are open promises, each with the memo strings its row names",
+      Array.isArray(got) && got.map((p: any) => p.id).join() === "PL-01-03,PL-01-04,PL-01-05" && got[0].memoStrings.join() === "B-11" && got[1].memoStrings.join() === "B-10,B-11,B-12", got)
+    const genSrc = stripComments(raw("scripts/generate-platform-legal-texts.ts"))
+    check("O4 POSITIVE CONTROL (Held) the rule before this change (Present or Held passes) applied to the same rows leaves 2 open — the Held row slips through; the rule in force, read from the generator's own code, leaves 3",
+      Array.isArray(got) && got.filter((p: any) => !/^(Present|Held)\b/.test(p.today)).length === 2 && got.length === 3 && /if \(\/\^Present\\b\/\.test\(today\)\) continue/.test(genSrc) && !/Present\|Held/.test(genSrc))
+    check("O4 a document with no clause map, one with no rows, and one with an unreadable row are each refused — never \"nothing open\"",
+      "error" in xp("# D\n") && "error" in xp("# D\n\n## Clause map\n\nNone.\n") && "error" in xp(doc(["| PL-01-01 | a | p | Present |"])))
+    const out = typeof gen.generatePlatformLegalTexts === "function" ? gen.generatePlatformLegalTexts(ROOT, contentHash) : { ok: false }
+    check(`O4 ${String(gen.PREVIOUS_PATH)} equals the generator's output byte for byte (the earlier texts are generated, never hand-edited)`, out.ok === true && out.previousSource === raw(String(gen.PREVIOUS_PATH)), out.ok ? { stale: true } : out.errors)
+    const servedSet = texts.filter((t) => (t.openPromises ?? []).length === 0).map((t) => t.key)
+    check("O4 every document of the served set carries its clause-map promises into the module (an array, possibly empty, on each)", texts.length > 0 && texts.every((t) => Array.isArray(t.openPromises)), servedSet)
+  } else check("O4 extractOpenPromises loads", false)
+
+  // ── O5 the likeness retention schedule (B-31) ──────────────────────────────────────────────────────────────────────────────
+  const vc = await load("lib/did/voice-consent.ts")
+  if (typeof vc.likenessRetentionDue === "function" && typeof vc.runLikenessRetentionSweep === "function") {
+    const DAY = 86_400_000, NOW = new Date(), ago = (d: number) => new Date(NOW.getTime() - d * DAY).toISOString()
+    const TRIG = Number(vc.LIKENESS_RETENTION_TRIGGER_DAYS), ESC = Number(vc.LIKENESS_DESTRUCTION_ESCALATE_DAYS)
+    check(`O5 the schedule: destroyed when the release expires, or ${TRIG} days after the last interaction (3 years less the 30-day destruction window), escalated ${ESC} days after a withdrawal`,
+      TRIG === 3 * 365 - 30 && Number(vc.LIKENESS_DESTRUCTION_WINDOW_DAYS) === 30 && ESC > 0 && ESC < 30)
+    const due = vc.likenessRetentionDue
+    check("O5 due: expired → expired; last interaction at the trigger → inactive; one day short → not due; no readable time at all → inactive (fail closed); a future expiry does not count",
+      due({ expires_at: ago(1) }, ago(1), NOW) === "expired" && due({ expires_at: null }, ago(TRIG), NOW) === "inactive" && due({ expires_at: null }, ago(TRIG - 1), NOW) === null
+      && due({ expires_at: null }, null, NOW) === "inactive" && due({ expires_at: new Date(NOW.getTime() + DAY).toISOString() }, ago(1), NOW) === null)
+    check("O5 the latest interaction wins; an unreadable time is ignored", vc.latestInteraction([ago(10), "garbage", ago(3), null]) === ago(3) && vc.latestInteraction(["garbage", null]) === null)
+    const over = vc.likenessDestructionOverdue, none = new Map<string, string>()
+    check("O5 overdue: a withdrawal ESC days old with no confirmed deletion is overdue; younger, older than a year, provider-confirmed with no task, or every task completed is not; one task still open is",
+      over(ago(ESC), { providerVoice: { deleted: false }, humanTaskIds: [] }, none, NOW) === true && over(ago(ESC - 1), { providerVoice: { deleted: false } }, none, NOW) === false
+      && over(ago(400), { providerVoice: { deleted: false } }, none, NOW) === false && over(ago(ESC), { providerVoice: { deleted: true }, humanTaskIds: [] }, none, NOW) === false
+      && over(ago(ESC), { humanTaskIds: ["t1", "t2"] }, new Map([["t1", "completed"], ["t2", "completed"]]), NOW) === false && over(ago(ESC), { humanTaskIds: ["t1", "t2"] }, new Map([["t1", "completed"], ["t2", "open"]]), NOW) === true)
+    // DRIVEN, in memory, through the real withdrawal doors and the real action ledger.
+    const T1 = "11111111-0000-4000-8000-0000000000c1", T2 = "11111111-0000-4000-8000-0000000000c2", AG = "cccccccc-0000-4000-8000-0000000000c1"
+    const U = (n: number) => `aaaaaaaa-0000-4000-8000-00000000000${n}`
+    const release = (id: string, o: Record<string, unknown>) => ({ id, brokerage_id: T1, agent_id: null, elevenlabs_voice_id: null, voice_owner_user_id: U(1), consented_by_user_id: U(1), consented_at: ago(TRIG + 5), created_at: ago(TRIG + 5), provider_verified_at: null, expires_at: null, likeness_ids: [], revoked_at: null, revocation_reach: null, ...o })
+    const removed: string[] = []
+    const world = (refuse: Record<string, string> = {}) => {
+      const m: any = memSupabase({
+        agent_voice_consents: [
+          release("r-expired", { agent_id: AG, elevenlabs_voice_id: "clone-expired", consented_at: ago(30), created_at: ago(30), expires_at: ago(1), voice_owner_user_id: U(2), consented_by_user_id: U(2) }),
+          release("r-idle", { voice_owner_user_id: U(3), consented_by_user_id: U(3) }),
+          release("r-recent", { consented_at: ago(10), created_at: ago(10), voice_owner_user_id: U(4), consented_by_user_id: U(4) }),
+          release("r-visited", { voice_owner_user_id: U(5), consented_by_user_id: U(5) }),
+          release("r-narrated", { elevenlabs_voice_id: "clone-narrated", voice_owner_user_id: U(6), consented_by_user_id: U(6) }),
+          release("r-gone", { elevenlabs_voice_id: "clone-gone", revoked_at: ago(ESC + 1), revocation_reach: { providerVoice: { deleted: false }, humanTaskIds: [] } }),
+          release("r-gone-done", { elevenlabs_voice_id: "clone-done", revoked_at: ago(ESC + 1), revocation_reach: { humanTaskIds: ["task-done"] } }),
+        ],
+        users: [...[1, 2, 3, 4, 5, 6].map((n) => ({ id: U(n), brokerage_id: T1, user_type: "agent", last_dashboard_visit_at: n === 5 ? ago(5) : null })), { id: U(7), brokerage_id: T1, user_type: "broker_owner", created_at: ago(900), last_dashboard_visit_at: ago(1) }],
+        agents: [{ id: AG, brokerage_id: T1, user_id: U(1), is_active: true }, { id: "cccccccc-0000-4000-8000-0000000000c7", brokerage_id: T1, user_id: U(7), is_active: true }],
+        narration_cache: [{ voice_id: "clone-narrated", brokerage_id: T1, last_used_at: ago(2) }, { voice_id: "clone-narrated", brokerage_id: T2, last_used_at: ago(1) }],
+        tasks: [{ id: "task-done", brokerage_id: T1, status: "completed" }],
+        agent_action_ledger: [], self_heal_events: [], notifications: [],
+      }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] }, refuse })
+      const from = m.from.bind(m)
+      m.from = (t: string) => { const b: any = from(t); if (t === "agent_action_ledger") { const ins = b.insert.bind(b); b.insert = (p: any, o?: any) => ins(Array.isArray(p) ? p.map((r) => ({ attempts: 1, ...r })) : { attempts: 1, ...p }, o) } return b }
+      m.storage = { from: () => ({ list: async (prefix: string) => ({ data: prefix === `${T1}/${AG}` ? [{ name: "s1.wav" }, { name: "s2.wav" }] : [], error: null }), remove: async (paths: string[]) => { removed.push(...paths); return { data: paths.map((name) => ({ name })), error: null } } }) }
+      return m
+    }
+    const quietly = async <X,>(fn: () => Promise<X>): Promise<X> => { const e = console.error, w = console.warn, l = console.log; console.error = console.warn = console.log = () => {}; try { return await fn() } finally { console.error = e; console.warn = w; console.log = l } }
+    const m = world()
+    const r1: any = await quietly(() => vc.runLikenessRetentionSweep(m, NOW))
+    const live = (id: string) => m.tables.agent_voice_consents.find((r: any) => r.id === id)?.revoked_at == null
+    const withdrawn = (r1?.withdrawn ?? []).map((w: any) => `${w.rowId}:${w.reason}`).sort().join()
+    check("O5 DRIVEN one tick withdraws exactly the expired release and the idle one (through the real doors), and keeps the recent one, the one whose owner visited and the one narrated in that voice in its own account",
+      r1?.ok === true && withdrawn === "r-expired:expired,r-idle:inactive" && !live("r-expired") && !live("r-idle") && live("r-recent") && live("r-visited") && live("r-narrated"), { withdrawn, errors: r1?.errors, error: r1?.error })
+    check("O5 DRIVEN the withdrawn voice's samples are deleted from its own folder, and each withdrawal is one LEGAL ledger row naming why",
+      removed.sort().join() === `${T1}/${AG}/s1.wav,${T1}/${AG}/s2.wav` && m.tables.agent_action_ledger.filter((l: any) => l.action === "voice.retention.withdraw" && l.status === "executed").length === 2, { removed, ledger: m.tables.agent_action_ledger.map((l: any) => `${l.action}:${l.status}`) })
+    check("O5 DRIVEN a withdrawal past the escalation age with no confirmed deletion is escalated to platform staff; one whose deletion task is completed is not",
+      (r1?.escalated ?? []).includes("r-gone") && !(r1?.escalated ?? []).includes("r-gone-done"), { escalated: r1?.escalated, errors: r1?.errors, ledger: m.tables.agent_action_ledger.map((l: any) => `${l.action}:${l.status}:${l.error ?? ""}`) })
+    const ledgerBefore = m.tables.agent_action_ledger.length
+    const r2: any = await quietly(() => vc.runLikenessRetentionSweep(m, NOW))
+    check("O5 DRIVEN a second tick acts on nothing: no withdrawal, no second escalation, no new ledger row", r2?.ok === true && (r2.withdrawn ?? []).length === 0 && (r2.escalated ?? []).length === 0 && m.tables.agent_action_ledger.length === ledgerBefore, { r2, before: ledgerBefore, after: m.tables.agent_action_ledger.length })
+    const cross = world(); cross.tables.narration_cache = [{ voice_id: "clone-narrated", brokerage_id: T2, last_used_at: ago(1) }]
+    const r3: any = await quietly(() => vc.runLikenessRetentionSweep(cross, NOW))
+    check("O5 DRIVEN ADVERSE narration of the same voice id in ANOTHER account is not this person's interaction: the release is withdrawn", (r3?.withdrawn ?? []).some((w: any) => w.rowId === "r-narrated" && w.reason === "inactive"), r3?.withdrawn)
+    const shut: any = await quietly(() => vc.runLikenessRetentionSweep(world({ agent_voice_consents: "SIMULATED: permission denied" }), NOW))
+    const shutUsers: any = await quietly(() => vc.runLikenessRetentionSweep(world({ users: "SIMULATED: permission denied" }), NOW))
+    check("O5 DRIVEN FAIL CLOSED an unreadable release table or an unreadable last-visit read refuses the tick and says so — never \"nothing due\"",
+      shut?.ok === false && /could not be read/.test(shut?.error ?? "") && (shut?.withdrawn ?? []).length === 0 && shutUsers?.ok === false && /last visits could not be read/.test(shutUsers?.error ?? ""), { shut: shut?.error, users: shutUsers?.error })
+    const route = stripComments(raw("app/api/cron/likeness-retention/route.ts")), dispatch = stripComments(raw("lib/kernel/cron-dispatch.ts"))
+    check("O5 the schedule runs: its cron route calls the sweep and the dispatcher registers the route", /runLikenessRetentionSweep\(/.test(route) && /likeness-retention/.test(dispatch))
+  } else check("O5 the likeness retention schedule loads from lib/did/voice-consent.ts", false)
 }
 
 main().catch((e) => { console.error(e); console.log(`\n${passed} passed, ${failed + 1} failed`); console.log("WAVE159_L_FAIL"); process.exit(1) })
