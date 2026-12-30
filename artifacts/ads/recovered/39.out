@@ -1,0 +1,33 @@
+wave160-f5-guard — tree: /tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad/wave159/successor/ads
+
+[x] after launch: paused when it goes wrong, resumed only on a press, every proposal expires (SIMULATED)
+  ✓ journey: launched and live
+  ✓ positive control: a healthy ad is left running
+  ✓ disapproved → paused at Google and read back
+  ✓ the payer is told why, with a ledger row
+  ✓ adverse: still disapproved on the next tick → no second pause, no resume offered
+  ✓ fixed → ONE resume proposal after two ticks, nothing resumed by itself
+  ✓ adverse: the wrong seat cannot resume, and the request stays waiting
+  ✓ the releaser's press resumes it: live on Google's readback
+  ✓ control: spend within the approved $25/day is not paused
+  ✓ overspend → paused with the figures
+  ✓ resumed after overspend: what was already spent does not pause it again
+  ✓ one failed page check does not pause, and a duplicate tick is still one failure
+  ✓ the second failure on a later tick pauses it
+  ✓ page still down → no resume offered
+  ✓ page back → resume offered
+  ✓ adverse: page down again at the press → refused
+  ✓ a sold listing counts as a dead page
+  ✓ unreadable status → 'could not check', told once a day, never treated as fine
+  ✓ a pause the platform did not take is said, never called paused
+  ✓ AI held: it observes and tells, executes nothing, one pause proposal
+  ✗ an expired resume request: closed, ledgered, told, not filed again, and cannot be pressed — {"out":{"status":"skipped","result":{"reason":"not in proposed/approved state"}},"a":[{"id":"43d08eaf-a146-4be3-a659-e48756b12016","brokerage_id":"brk1","action_type":"launch_ad_campaign","action_input":{"campaign_id":"c1","kind":"resume","cause":"overspend","paused_at":"2026-12-30T03:27:12.226Z","waits_for":"your broker","expired_at":"2026-12-30T03:27:12.229Z"},"rationale":"Resume \"12 Harbor Lan
+  ✓ a scale / pause proposal leaves a ledger row
+  ✓ and expires like a launch request, without being filed again
+  ✓ search terms: one proposal (rental excluded, converting one added, the fair-housing one left to a person); nothing applied by itself
+  ✓ adverse: the wrong seat cannot change keywords
+  ✓ approved: negatives and the exact keyword are sent to Google
+  ✓ autonomous tenant: the plain negative is applied; additions and the fair-housing one still wait
+  ✓ weekly summary: once per payer per week, with spend against cap, leads and cost per lead
+
+wave160-f5: 27 passed, 1 failed
