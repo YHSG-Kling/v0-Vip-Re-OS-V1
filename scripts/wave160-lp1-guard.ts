@@ -80,7 +80,7 @@ const STUBS: Record<string, string> = {
   "@/lib/external/batchdata-mcp": "export const checkDncStatus = async () => ({ ok: true, dnc: false, unconfigured: false }); export const checkTcpaStatus = async () => ({ ok: true, tcpaLitigator: false, unconfigured: false })",
   "@/lib/ai-isa/property-lookup-rail": "export const resolveBatchDataAccess = async () => ({ allowed: true })",
   "@/lib/voice/twilio-voice": "export const resolveInboundContext = async () => globalThis.__W160.ctx; export const validateTwilioSignature = () => true; export const planReceptionTurn = async () => globalThis.__W160.plan, planTurnWithPrompt = async () => globalThis.__W160.plan; const no = async () => ({ ok: false }); export const bookShowingFromCall = no, rsvpOpenHouseFromCall = no, proposeSellerLeadFromCall = no, createCallbackTaskFromCall = no",
-  "@/lib/voice/platform-reception": "export const isPlatformNumber = () => false; export const resolvePlatformReceptionContext = async () => null; export const capturePhoneProspect = async () => null",
+  "@/lib/voice/platform-reception": "export const isPlatformNumber = () => !!globalThis.__W160.platform; export const resolvePlatformReceptionContext = async () => ({}); export const capturePhoneProspect = async () => null",
   "@/lib/voice/twilio-tenancy": "export const resolveTenantTwilioCreds = async () => ({ accountSid: 'AC-simulated', authToken: 't' }); export const resolveTelephoneSender = async () => ({ ok: true, creds: {}, fromNumber: '+13055550100' })",
   "@/lib/providers/twilio/client": "export const placeCall = async () => { globalThis.__W160.legs++; return { ok: true, status: 201, data: { sid: 'CA-sim' } } }; export const stopCallRecording = async () => globalThis.__W160.recordingStop; export const hangupCall = async () => ({ ok: true })",
   "@/lib/auth/agent-work-oversight": "export const assertWorksAgentRecord = async () => ({ ok: true })",
@@ -140,12 +140,36 @@ async function main() {
   const STOPS = ["stop calling", "please stop calling me", "don't call me again", "please don't call back", "do not call this number", "I want to be removed from your list", "can you remove me", "take me off your list", "remove me from your calls", "I revoke my consent", "I said stop", "I told you to stop calling", "stop texting me", "quit calling", "lose my number", "unsubscribe", "stop", "put me on your do not call list", "remove me please"]
   const EVERYDAY = ["I'll stop by on Saturday", "can you stop the showing", "I need to cancel my appointment", "we want to sell at the end of the month", "don't call my husband, call me", "can you remove the lockbox", "take me through the list of homes", "the bus stop is close", "I can't stop thinking about that kitchen", "stop calling the seller and call me", "quit my job last week", "remove the old carpet", "is the price firm or will it end soon", "what's the opt out period on the contract", "I want to be added to your list", "we never call the HOA", "no more stairs for us", "please call me back"]
   const spoken = (m: any, t: string) => m.detectOptOutIntent(t, { spoken: true })
-  await check("every stop phrasing is heard as a telephone stop (19)", () => { const miss = STOPS.filter((t) => { const r = spoken(utils, t); return !(r.isOptOut && r.channel === "phone") }); return miss.length === 0 || miss })
+  await check("every stop phrasing is heard as a telephone stop (19)", () => { const miss = STOPS.filter((t) => { const r = spoken(utils, t); return !(r.isOptOut && r.channel === "telephone") })  // WORDING MOVED: "phone" is now "telephone" (calls and texts); return miss.length === 0 || miss })
   await check("no everyday phrase is read as a stop (18)", () => { const hit = EVERYDAY.filter((t) => spoken(utils, t).isOptOut); return hit.length === 0 || hit })
   await check("e-mail only when named; 'do not contact me' is everything", () => spoken(utils, "stop emailing me").channel === "email" && spoken(utils, "please do not contact me").channel === "all")
-  await control("the list phrasings are dropped", U, "|| SPOKEN_LIST_STOPS.test(lower)", "", (m) => STOPS.every((t) => spoken(m, t).isOptOut))
+  // FIXTURE MOVED: the list phrasings are one rule of the one detector.
+  await control("the list phrasings are dropped", U, "  { re: /\\b(?:take|remove) (?:me|us) (?:off of|off|from)", "  { re: /(?!)", (m) => STOPS.every((t) => spoken(m, t).isOptOut))
   await check("a reply claiming removal is recognised; an ordinary reply is not", () => ["I've removed you from our list.", "We won't call you again.", "You're off our list now.", "You won't hear from us."].every((t) => utils.claimsRemoval(t)) && !["I can help with that.", "I'll have the agent call you."].some((t) => utils.claimsRemoval(t)))
 
+
+  // The independent review's own corpora (lp1r p1): kept here so both directions stay proven.
+  const REVIEW_STOPS = ["I want to be removed from your list", "please don't call back", "I revoke my consent", "I don't want any more calls", "please put me on your no-call list", "stop bothering me", "take my number off your list", "I want off your list", "never contact me again", "delete my number", "opt me out", "please stop calling me and texting me", "don't call me anymore", "I'm not interested, please don't call me", "no more phone calls please", "stop it", "I withdraw my consent to be called", "I am on the do not call list"]
+  const REVIEW_EVERYDAY = ["can we stop by Tuesday", "can you stop at the house on the way", "don't text me the address, email it", "don't call me before 10", "don't call me at work, call my cell", "don't text me, call me instead", "never call me on my work phone", "don't call back until after five", "stop calling it a fixer-upper", "do not reach out to the seller yet", "don't contact me until after the closing", "I want to be removed from the title", "I'd like to be taken off the loan", "can you remove me from the group text and add my wife", "I'll lose my number next week, I'm switching carriers", "no more calls after 8 please", "I do not want to be contacted by the lender", "take me off the list for the Oak Street showing", "I said stop at the gas station", "leave me alone with the kitchen for a minute", "stop texting at night"]
+  const REVIEW_CLAIMS = ["We'll take you off our list.", "I'll remove you from our list.", "You'll be removed from our list.", "We'll stop calling you.", "I've added you to our do-not-call list.", "Your request is recorded.", "Got it, I've recorded that.", "You have been opted out.", "No more calls from us.", "We won't reach out again.", "Consider it done.", "I've taken you off the list.", "You're unsubscribed.", "Understood, you will not be called again.", "I've noted that you don't want calls, so we'll stop."]
+  const FCC_WORDS = ["stop", "quit", "end", "revoke", "opt out", "cancel", "unsubscribe", "remove me", "no more calls", "don't contact me"]
+  const doors = (m: any, t: string) => [m.detectOptOutIntent(t), spoken(m, t)]
+  const heard = (m: any, list: string[]) => { const miss = list.filter((t) => !doors(m, t).every((r) => r.isOptOut && r.confidence === "high" && r.channel !== "sms" && r.channel !== "phone")); return miss.length === 0 || miss }
+  const quiet = (m: any) => { const hit = REVIEW_EVERYDAY.filter((t) => doors(m, t).some((r) => r.isOptOut)); return hit.length === 0 || hit }
+  await check(`the review's ${REVIEW_STOPS.length} revocations stop calls AND texts at the text door and the voice door`, () => heard(utils, REVIEW_STOPS))
+  await check("the FCC 'any reasonable means' words stop at both doors", () => heard(utils, FCC_WORDS))
+  await check(`none of the review's ${REVIEW_EVERYDAY.length} everyday phrases stops at either door`, () => quiet(utils))
+  await control("a third party is read as the caller", U, "if (OTHER_OBJECT.test(tail) &&", "if (false &&", quiet)
+  await control("a time limit is read as a stop", U, "if (TIME_LIMIT.test(tail)) {", "if (false) {", quiet)
+  await control("a channel swap is read as a stop", U, "const swap = rule.soft ?", "const swap = false ?", quiet)
+  await check("a time limit is a preference, not a stop", () => { const r = spoken(utils, "don't call me before 10"); return (r.isOptOut === false && r.preference?.key === "preferred_contact_time" && r.preference.value === "not before 10") || r })
+  await check("…and the one preference reader keeps it", async () => { const m = await load("lib/kernel/conversation-memory.ts"); const p = m.preferencesFromOwnWords("please don't call me before 10"); return p.some((x: Row) => x.key === "preferred_contact_time" && x.value === "not before 10") || p })
+  await check("an unclear request stops calls and texts and is marked for a person", () => ["these calls are too much", "don't call me, email me"].every((t) => doors(utils, t).every((r) => r.isOptOut && r.channel === "telephone" && r.ambiguous === true)))
+  await check("a texted 'stop texting me' stops calls too; bare STOP stays every channel; e-mail only when named", () => utils.detectOptOutIntent("stop texting me").channel === "telephone" && utils.detectOptOutIntent("STOP").channel === "all" && utils.detectOptOutIntent("please stop emailing me").channel === "email")
+  const claimsAll = (m: any) => { const miss = REVIEW_CLAIMS.filter((t) => !m.claimsRemoval(t)); return miss.length === 0 || miss }
+  await check(`the review's ${REVIEW_CLAIMS.length} removal claims are recognised`, () => claimsAll(utils))
+  await control("the recorded-request claim is dropped", U, "  /\\b(?:your|the) request (?:is|has been|was)", "  /(?!)", claimsAll)
+  await check("ordinary replies claim nothing", () => ["I've noted that you prefer Tuesday.", "I won't call before 10.", "Consider it done, you're booked for 3.", "We'll take you through the listing."].every((t) => !utils.claimsRemoval(t)) || ["I've noted that you prefer Tuesday.", "I won't call before 10.", "Consider it done, you're booked for 3.", "We'll take you through the listing."].filter((t) => utils.claimsRemoval(t)))
   const BR = "lib/voice/reception-brain.ts"
   const bare = (m: any) => m.parseTurnPlan('{"say":"","action":"opt_out"}').action.kind === "opt_out"
   await check("an empty say beside opt_out is honoured", async () => bare(await load(BR)))
@@ -214,6 +238,23 @@ async function main() {
   await check("a recording that cannot be stopped is not reported as stopped", async () => { reset(seed()); G.__W160.recordingStop = { ok: false, status: 404, error: "not found" }; const r = await relay(R, { utterance: "stop recording" }); G.__W160.recordingStop = { ok: true }; return (/couldn't stop/.test(r.say) && rows("self_heal_events").length > 0) || r })
   await check("a retried webhook for a closed call writes nothing", async () => { reset(seed()); rows("voice_calls")[0].ended_at = "2026-12-30T17:00:00Z"; const x = await turn(T, { SpeechResult: "stop calling me" }); return x.includes("Goodbye") && !rows("contacts")[0].call_stop_flag })
 
+  const items = () => rows("self_heal_events").filter((e) => e.action === "stop_request_confirm")
+  const unclear = async (m: any) => { reset(seed()); const r = await relay(m, { utterance: "these calls are too much" }); return (rows("contacts")[0].call_stop_flag === true && items().length === 1) || { r, items: items() } }
+  await check("relay: an unclear request stops calls and texts and files one item for a person", () => unclear(R))
+  await control("nothing is filed", "lib/ai-isa/opt-out-writer.ts", "if (p.confirm) await raiseStopToConfirm", "if (false) await raiseStopToConfirm", async (m) => {
+    reset(seed()); await m.honorSpokenStop(G.__W160.db, { channel: "telephone", confirm: true, brokerageId: B, contactId: "c1", leadId: null, callerPhone: "+13055550123", callId: "v1", words: "these calls are too much" }); return items().length === 1
+  })
+  await check("relay and turn: a time limit writes no stop", async () => { reset(seed()); G.__W160.plan = { say: "Sure.", action: { kind: "say" } }; await relay(R, { utterance: "don't call me before 10" }); await turn(T, { SpeechResult: "don't call me before 10" }); return !rows("contacts")[0].call_stop_flag && listed() === "" })
+  const texted = async (m: any) => { reset(seed()); const r = await m.processOptOutFromVerifiedInbound({ entityType: "contact", entityId: "c1", brokerageId: B, channel: utils.detectOptOutIntent("stop texting me").channel, source: "inbound_sms", rawMessage: "stop texting me" }, { client: G.__W160.db, emit: async () => {} }); const c = rows("contacts")[0]; return (r.success && c.call_stop_flag === true && c.sms_opt_out === true && !c.email_opt_out && !c.direct_mail_opt_out && listed() === "phone,sms") || { r, c, l: listed() } }
+  await check("the text door's 'stop texting me' is written for calls and texts, not e-mail or mail", async () => texted(await load("lib/ai-isa/opt-out-writer.ts")))
+  const platform = async (m: any, say: string, utterance: string) => {
+    reset({ platform_reception_calls: [{ id: "pc1", call_sid: "CAP", phone_from: "+13055550123", phone_to: "+13055550999", transcript: null, prospect_id: null, ended_at: null }] })
+    G.__W160.plan = { say, action: { kind: "say" } }; G.__W160.platform = true
+    try { const r = await relay(m, { callSid: "CAP", utterance }); return (/team member will confirm it/.test(r.say) && items().length === 1) || { r, items: items() } } finally { G.__W160.platform = false }
+  }
+  await check("platform line: a stop hears the fixed line and it is filed for a person", async () => platform(R, "No problem, you are all set.", "stop calling me"))
+  await check("platform line: a model claim is replaced and filed", async () => platform(R, "We'll take you off our list.", "I would rather you did not"))
+  await control("the platform line files nothing", relayRoute, 'await raiseStopToConfirm(svc, { brokerageId: null', 'void ({ brokerageId: null', (m) => platform(m, "ok", "stop calling me"))
   console.log("\nB. notice, voicemail words, campaign hold")
   const identity = { aiName: "Riley", brokerageName: "Sunrise Realty", callbackNumber: "+13055550111", answerMode: "always", businessHours: null, prohibitedLanguage: [] }
   await check("the opener names the business, then how to stop, then our number, then the recording notice", async () => {

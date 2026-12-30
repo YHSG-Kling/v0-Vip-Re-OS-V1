@@ -545,7 +545,7 @@ export async function processInboundCommunication(
         // vocabulary lacked when lane 146B landed (its social STOPs were written as inbound_sms). A portal-channel
         // inbound has no door feeding this record; it keeps the SMS label as before.
         const source = input.channel === "email" ? "inbound_email" : input.channel === "social_dm" || input.channel === "whatsapp" ? "inbound_social" : "inbound_sms"
-        const r = await write({ entityType: "contact", entityId: contactId, channel: d.channel, source, rawMessage: body.slice(0, 500), brokerageId })
+        const r = await write({ entityType: "contact", entityId: contactId, channel: d.channel, source, rawMessage: body.slice(0, 500), brokerageId, needsConfirmation: d.ambiguous })
         optOut = { detected: true, applied: !!r.success, ...(r.error ? { error: r.error } : {}) }
       } catch (e) {
         optOut = { detected: true, applied: false, error: e instanceof Error ? e.message : String(e) }
