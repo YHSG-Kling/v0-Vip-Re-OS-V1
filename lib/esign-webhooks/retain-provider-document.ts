@@ -46,10 +46,21 @@ async function keepProviderDocument(
   const { doc, brokerageId, envelopeId } = input
   if (!doc.download) return { ok: false, error: "the provider document carries no authenticated download" }
   const documentId = providerDocumentId(brokerageId, envelopeId, doc.externalDocumentId)
-  const existing = async () => svc.from("documents").select("id, storage_url").eq("id", documentId).eq("brokerage_id", brokerageId).maybeSingle()
+  const existing = async () => svc.from("documents").select("id, storage_url, metadata").eq("id", documentId).eq("brokerage_id", brokerageId).maybeSingle()
   const prior = await existing()
   if (prior.error) return { ok: false, error: `documents could not be read: ${prior.error.message}` }
-  if (prior.data) return { ok: true, documentId, storageRef: (prior.data as any).storage_url, duplicate: true }
+  if (prior.data) {
+    // THE KEPT COPY IS CHECKED AGAINST ITS PIN on every redelivery: a stored file that no longer hashes to the SHA-256 taken
+    // when it was retained is refused and raised, never reported as the signed copy.
+    const pinned = (prior.data as { metadata?: { sha256?: string; storage_path?: string } | null }).metadata
+    if (pinned?.sha256 && pinned.storage_path) {
+      const { data: kept, error: readError } = await svc.storage.from("documents").download(pinned.storage_path)
+      if (readError || !kept) return { ok: false, error: `the kept signed copy could not be read back: ${readError?.message ?? "missing"}` }
+      const now = createHash("sha256").update(new Uint8Array(await kept.arrayBuffer())).digest("hex")
+      if (now !== pinned.sha256) return { ok: false, error: `the kept copy of ${doc.externalDocumentId} no longer matches the SHA-256 pinned when it was retained` }
+    }
+    return { ok: true, documentId, storageRef: (prior.data as any).storage_url, duplicate: true }
+  }
 
   const got = await doc.download()
   if (!got.ok) return { ok: false, error: got.error }
