@@ -20,7 +20,7 @@
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
 import { prefillPropertyIntoPdf } from "@/lib/forms/prefill-property-into-pdf"
-import { fillPdfForm, readPdfTextFields, listPdfFields, type PdfFieldValue } from "@/lib/forms/pdf-form-fill"
+import { fillPdfForm, readPdfTextFields, listPdfFields, type PdfFieldValue, requiredEmptyFields } from "@/lib/forms/pdf-form-fill"
 import { buildPartyPrefill, type DealParties } from "@/lib/forms/party-prefill"
 import { checkFormPathsInScope } from "@/lib/forms/form-path-scope"
 // ONE bucket name (§6): survivor lib/forms/tenant-form-packets.ts FORM_PACKET_BUCKET (wave 145, lane 145A item 6 —
@@ -60,6 +60,8 @@ export interface PrefillStorageFormResult {
   /** THE FORM IS INCOMPLETE (wave 141): a legal-description field this form carries has no value from
    *  any legitimate source — a human was asked (the open task), and the send refuses until it exists. */
   incomplete?: { field: "legal_description"; fields: string[]; reason: string; asked: boolean; taskId: string | null } | null
+  /** Fields the form marks required that are still empty — named before signing; the send refuses while any remain. */
+  requiredEmpty?: string[]
   /** Who supplied the legal description that was filled (agent | rentcast), when one was. */
   legalDescriptionSource?: string | null
   error?: string
@@ -170,6 +172,7 @@ export async function prefillStorageFormAction(input: PrefillStorageFormInput): 
       fields: await readPdfTextFields(bytes),
       incomplete,
       legalDescriptionSource,
+      requiredEmpty: await requiredEmptyFields(bytes),
     }
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : "prefill failed" }

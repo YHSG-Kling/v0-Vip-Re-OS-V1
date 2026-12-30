@@ -9,7 +9,7 @@
  * Evidence label: SIMULATED — the database is in memory; nothing is sent.
  */
 import { registerHooks } from "node:module"
-import { existsSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { join } from "node:path"
 import { stripComments } from "./strip-comments"
@@ -29,7 +29,9 @@ const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 const REPLACE: Record<string, string> = {
   "lib/supabase/service.ts": "export function createServiceClient(){ return globalThis.__PA.db }",
   "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__PA.db }",
-  "lib/kernel/action-ledger.ts": "export async function withActionLedger(_c, run){ return run() }; export async function ledgerSessionAction(_c, run){ globalThis.__PA.ev.push('ledger:'+_c.action); return run() }; export const governanceRecord = () => ({})",
+  "lib/kernel/action-ledger.ts": "export async function withActionLedger(_c, run){ return run() }; export async function ledgerToolCall(_c, run){ return run() }; export async function ledgerSessionAction(_c, run){ globalThis.__PA.ev.push('ledger:'+_c.action); return run() }; export const governanceRecord = () => ({})",
+  // The provider choice is where a packet leaves the building: counted, and refused here (no provider is reached).
+  "lib/integrations/resolve-esign-provider.ts": "export async function resolveESignChoice(){ globalThis.__PA.esignAsked = (globalThis.__PA.esignAsked||0)+1; return { ok: false, error: 'no provider in this guard' } }; export async function resolveESignProviderForActor(){ return globalThis.__PA.provider }",
   "lib/kernel/manager-signals.ts": "export async function publishManagerSignal(){ globalThis.__PA.ev.push('publishManagerSignal'); return { ok: true } }",
 }
 const BY_SPEC: Record<string, string> = {
@@ -73,7 +75,94 @@ async function world() {
   })
 }
 
+/** An in-memory private bucket beside the in-memory tables, and the session the server actions read. */
+function withStorage(files: Map<string, Uint8Array>) {
+  F.db.storage = { from: (b: string) => ({
+    download: async (p: string) => files.has(`${b}/${p}`) ? { data: new Blob([files.get(`${b}/${p}`)! as BlobPart]), error: null } : { data: null, error: { message: "not found" } },
+    upload: async (p: string, body: any) => { files.set(`${b}/${p}`, new Uint8Array(body)); return { data: { path: p }, error: null } },
+    createSignedUrl: async (p: string) => ({ data: { signedUrl: `https://signed.invalid/${b}/${p}` }, error: null }),
+  }) }
+  F.db.auth = { getUser: async () => ({ data: { user: F.seat ? { id: F.seat } : null } }) }
+}
+
+async function packetWorld() {
+  await world()
+  const files = new Map<string, Uint8Array>()
+  withStorage(files)
+  F.db.tables.users.forEach((x: Row) => Object.assign(x, { status: "active", deleted_at: null, platform_role: null, location_id: null }))
+  F.db.tables.agents.forEach((x: Row) => Object.assign(x, { is_active: true }))
+  Object.assign(F.db.tables.listings[0], { address: "14 Cedar Run", city: "Port Wren", state: "FL", zip: "34201", list_price: 415000, legal_description: "Lot 7, Block 2, Cedar Run Sample Subdivision" })
+  F.seat = AU
+  return files
+}
+
+type Source = Record<string, [value: string, source: string]>
+
+/** Run the FormWizard's own fill action on a sample form and read every field back out of the saved PDF. */
+async function fillAndReadBack(files: Map<string, Uint8Array>, name: string, blank: Uint8Array, input: Record<string, unknown>) {
+  const { prefillStorageFormAction } = await load("app/actions/buyer-offer/prefill-storage-form.ts")
+  const { readPdfTextFields } = await load("lib/forms/pdf-form-fill.ts")
+  const formPath = `brokerage/${B}/${name}.pdf`
+  files.set(`brokerage-forms/${formPath}`, blank)
+  const r = await quiet<any>(() => prefillStorageFormAction({ formPath, ...input }))
+  const bytes = r.filledPath ? files.get(`brokerage-forms/${r.filledPath}`)! : null
+  const fields: Array<{ name: string; value: string }> = bytes ? await readPdfTextFields(bytes) : []
+  if (bytes && process.env.PA_OUT) writeFileSync(join(process.env.PA_OUT, `${name}.pdf`), bytes)
+  return { r, bytes, fields, filledPath: r.filledPath as string | undefined }
+}
+const wrongFields = (fields: Array<{ name: string; value: string }>, source: Source) =>
+  [...new Set([...fields.map((f) => f.name), ...Object.keys(source)])].filter((n) => (fields.find((f) => f.name === n)?.value ?? "<absent>") !== (source[n]?.[0] ?? ""))
+
+async function section1() {
+  const S = await load("scripts/wave160-pilot-a-packet.ts")
+  const W = await load("lib/forms/form-wizard-sequence.ts")
+  const { dispatchEsignPacket } = await load("lib/esign/dispatch-packet.ts")
+  const files = await packetWorld()
+  const outside = "88 Saltmeadow Lane"
+  const listingIntake = { representation: "exclusive_right_to_sell", listing_start: "2027-03-01", listing_end: "2027-09-01", list_price_confirmed: true, special_terms: "Washer and dryer stay.", pre_1978: false, hoa: false }
+  const offerIntake = { property_source: "outside", offer_price: 512000, financing_type: "conventional", earnest_money: 10000, closing_date: "2027-04-15", inspection_period_days: 10, financing_contingency_days: 30, appraisal_contingency: false, sale_of_buyer_home: false, pre_1978: false, hoa: false }
+  check("the intake has no unanswered required question for either purpose", W.missingRequiredIntake("listing", listingIntake).length === 0 && W.missingRequiredIntake("offer", offerIntake).length === 0, [W.missingRequiredIntake("listing", listingIntake), W.missingRequiredIntake("offer", offerIntake)])
+  check("[control] an unanswered required question is named", W.missingRequiredIntake("offer", { ...offerIntake, offer_price: "" }).some((p: string) => /offer price/i.test(p)))
+  const terms = W.offerTermsToCreateOfferFields(offerIntake)
+
+  const listing = await fillAndReadBack(files, "listing-agreement", await S.sampleForm("Exclusive Listing Agreement (sample)", S.LISTING_FIELDS), {
+    listingId: L, parties: { mode: "listing", buyers: [], sellers: ["Rosalind Ferry"], agentName: "Jordan Reyes" },
+    fieldValues: { "List Price": "415000", "Listing Start Date": listingIntake.listing_start, "Listing Expiration Date": listingIntake.listing_end, "Representation": "Exclusive right to sell", "Special Terms": listingIntake.special_terms },
+  })
+  const offer = await fillAndReadBack(files, "buyer-offer-outside-listing", await S.sampleForm("Residential Purchase Offer (sample)", S.OFFER_FIELDS), {
+    propertyAddress: outside, propertyCity: "Bayhollow", propertyState: "FL", parties: { mode: "offer", buyers: ["Aisha Morgan"], sellers: ["Devon Kirk"], agentName: "Jordan Reyes" },
+    fieldValues: { "Property Zip": "34215", "Offer Price": String(terms.offer_price), "Earnest Money": String(terms.earnest_money), "Financing Type": terms.financing_type, "Closing Date": terms.closing_date, "Inspection Period Days": String(terms.inspection_period_days), "Financing Contingency Days": String(terms.financing_contingency_days) },
+  })
+  const counter = await fillAndReadBack(files, "counteroffer", await S.sampleForm("Counteroffer No. 1 (sample)", S.COUNTER_FIELDS), {
+    propertyAddress: outside, parties: { mode: "offer", buyers: ["Aisha Morgan"], sellers: ["Devon Kirk"], agentName: null },
+    fieldValues: { "Original Offer Price": String(terms.offer_price), "Counter Price": "527500", "Counter Closing Date": "2027-04-22", "Counter Response Deadline": "2027-03-05 17:00", "Counter Terms": "Seller to retain the porch swing." },
+  })
+  const listingSource: Source = { "Seller Name": ["Rosalind Ferry", "party"], "Property Address": ["14 Cedar Run", "listing"], "Property City": ["Port Wren", "listing"], "Property State": ["FL", "listing"], "Property Zip": ["34201", "listing"], "Legal Description": ["Lot 7, Block 2, Cedar Run Sample Subdivision", "listing"], "List Price": ["415000", "typed"], "Listing Start Date": ["2027-03-01", "intake"], "Listing Expiration Date": ["2027-09-01", "intake"], "Representation": ["Exclusive right to sell", "intake"], "Listing Agent Name": ["Jordan Reyes", "party"], "Special Terms": ["Washer and dryer stay.", "intake"] }
+  const offerSource: Source = { "Buyer Name": ["Aisha Morgan", "party"], "Seller Name": ["Devon Kirk", "party"], "Property Address": [outside, "entered"], "Property City": ["Bayhollow", "entered"], "Property State": ["FL", "entered"], "Property Zip": ["34215", "typed"], "Offer Price": ["512000", "intake"], "Earnest Money": ["10000", "intake"], "Financing Type": ["conventional", "intake"], "Closing Date": ["2027-04-15", "intake"], "Inspection Period Days": ["10", "intake"], "Financing Contingency Days": ["30", "intake"], "Buyer Agent Name": ["Jordan Reyes", "party"] }
+  const counterSource: Source = { "Buyer Name": ["Aisha Morgan", "party"], "Seller Name": ["Devon Kirk", "party"], "Property Address": [outside, "entered"], "Original Offer Price": ["512000", "offer"], "Counter Price": ["527500", "typed"], "Counter Closing Date": ["2027-04-22", "typed"], "Counter Response Deadline": ["2027-03-05 17:00", "typed"], "Counter Terms": ["Seller to retain the porch swing.", "typed"], "Listing Agent Name": ["", "not ours"] }
+  for (const [label, doc, source] of [["listing agreement", listing, listingSource], ["buyer offer on an outside listing", offer, offerSource], ["counteroffer", counter, counterSource]] as const) {
+    check(`${label}: a real PDF is saved and every field equals its source (${doc.fields.length} read back)`, doc.r.success === true && doc.fields.length > 0 && wrongFields(doc.fields, source).length === 0, { error: doc.r.error, wrong: wrongFields(doc.fields, source), got: doc.fields })
+    check(`${label}: nothing required is left empty`, Array.isArray(doc.r.requiredEmpty) && doc.r.requiredEmpty.length === 0, doc.r.requiredEmpty)
+  }
+  check("[control] the read-back catches one wrong value", wrongFields(offer.fields, { ...offerSource, "Offer Price": ["1", "planted"] }).join() === "Offer Price")
+
+  const gap = await fillAndReadBack(files, "offer-missing-closing", await S.sampleForm("Residential Purchase Offer (sample)", S.OFFER_FIELDS), {
+    propertyAddress: outside, propertyCity: "Bayhollow", propertyState: "FL", parties: { mode: "offer", buyers: ["Aisha Morgan"], sellers: ["Devon Kirk"], agentName: "Jordan Reyes" },
+    fieldValues: { "Property Zip": "34215", "Offer Price": "512000", "Earnest Money": "10000", "Financing Type": "conventional", "Inspection Period Days": "10", "Financing Contingency Days": "30" },
+  })
+  check("a required field left empty is flagged by name before signing", JSON.stringify(gap.r.requiredEmpty) === '["Closing Date"]', gap.r.requiredEmpty)
+  const send = (path: string) => quiet<any>(() => dispatchEsignPacket(F.db, { brokerageId: B, userId: AU, teamId: null, transactionType: "purchase", propertyAddress: outside, signers: [{ name: "Aisha Morgan", email: "aisha@example.com", role: "buyer" }], documents: [{ name: "Offer", storagePath: path }] }))
+  F.esignAsked = 0
+  const refused = await send(gap.filledPath!)
+  check("it is never sent: the send refuses naming the field, before a provider is chosen", refused.ok === false && /"Closing Date"/.test(refused.error ?? "") && F.esignAsked === 0, { refused, asked: F.esignAsked })
+  await send(offer.filledPath!)
+  check("[control] the complete offer goes on to the e-sign provider", F.esignAsked === 1, F.esignAsked)
+  return { files }
+}
+
 async function main() {
+  await sec("1  three real filled PDFs, read back; a blank required field is flagged and never sent (SIMULATED database, real PDF bytes)", async () => { await section1() })
+
   await sec("2e  deal deadline loops: contingency, counter, backup (SIMULATED clock)", async () => {
     await world()
     const loops = await load("lib/kernel/calendar-deadline-watcher.ts")

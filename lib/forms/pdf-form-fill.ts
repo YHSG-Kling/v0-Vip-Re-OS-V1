@@ -7,7 +7,7 @@
 // a requested field the PDF doesn't have is returned in `skipped`, never invented. pdf-lib runs in
 // Node, so the fill is fully unit-testable headlessly (the filled bytes ARE the preview artifact).
 
-import { PDFDocument } from "pdf-lib"
+import { PDFDocument, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList } from "pdf-lib"
 
 export interface PdfFieldValue {
   name: string
@@ -87,4 +87,16 @@ export async function fillPdfForm(
   if (opts.flatten) form.flatten()
   const bytes = await doc.save()
   return { bytes, filled, skipped, available }
+}
+
+/** The fields the PDF itself marks REQUIRED (the AcroForm flag) that are still empty, by field name. */
+export async function requiredEmptyFields(pdfBytes: Uint8Array | ArrayBuffer): Promise<string[]> {
+  const doc = await PDFDocument.load(toUint8(pdfBytes), { ignoreEncryption: true })
+  return doc.getForm().getFields().filter((f) => {
+    if (!f.isRequired()) return false
+    if (f instanceof PDFTextField) return !(f.getText() ?? "").trim()
+    if (f instanceof PDFCheckBox) return !f.isChecked()
+    if (f instanceof PDFRadioGroup || f instanceof PDFDropdown || f instanceof PDFOptionList) return f.getSelected() == null || String(f.getSelected()).length === 0
+    return false // signature fields are what the send is for
+  }).map((f) => f.getName())
 }
