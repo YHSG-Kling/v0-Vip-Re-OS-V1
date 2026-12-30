@@ -248,7 +248,8 @@ async function main() {
     // PIN MOVED (wave 159 round QZ, lane YE): loadAdsWorkspace takes the CALLER's clock (`now`, required — OI-P10-7 decides which
     // readings are current from it). The guard's clock is NOW; without it the load refuses (section ST, ST2d).
     const run = async (seed: Record<string, Row[]>, refuse: Rule | null = null) => {
-      use(seed, refuse)
+      // FIXTURE MOVED (ads r7): the workspace now scopes by the viewer's seat, so the broker's users row is seeded
+      use({ users: [{ id: USER, brokerage_id: B, user_type: "broker" }], ...seed }, refuse)
       return (await quiet(() => loadWs!({ ctx: { brokerageId: B, userId: USER, agentId: null }, now: NOW }))).r as any
     }
     if (!loadWs) check("W1 NEGATIVE loadAdsWorkspace loads", false, absent(`loadAdsWorkspace ${ADS.__err ?? ""}`))
@@ -669,7 +670,7 @@ async function main() {
 
     // ST1 / ST2 — the workspace headline totals, driven through loadAdsWorkspace with the caller's clock.
     const wsRun = async (c2At: string) => {
-      use({ ad_campaigns: [stCamp(C1, "Open house weekend"), stCamp(C2, "Market report")], ad_performance: [reading(FRESH_ID, C1, freshAt, NEW), reading(STALE_ID, C2, c2At, OLD)] })
+      use({ users: [{ id: USER, brokerage_id: B, user_type: "broker" }], ad_campaigns: [stCamp(C1, "Open house weekend"), stCamp(C2, "Market report")], ad_performance: [reading(FRESH_ID, C1, freshAt, NEW), reading(STALE_ID, C2, c2At, OLD)] })
       return loadWs ? ((await quiet(() => loadWs({ ctx: { brokerageId: B, userId: USER, agentId: null }, now: NOW }))).r as any) : null
     }
     const w3d = await wsRun(staleAt), w1d = await wsRun(ago(1 * DAY - 60_000))

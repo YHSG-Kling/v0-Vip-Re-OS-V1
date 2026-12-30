@@ -179,6 +179,17 @@ async function leadMagnetAdDestination(
   return leadMagnetLandingUrl(origin, row.slug, attribution ?? null)
 }
 
+/** A listing with no published landing page still has its own public page (app/listing/[slug]), for a public status only. */
+async function listingOwnPage(supabase: Svc, brokerageId: string, listingId: string | null | undefined): Promise<string | null> {
+  const origin = publicOrigin()
+  if (!origin || !listingId) return null
+  const { publiclyVisibleListingStatuses } = await import("@/lib/listings/listing-status-sync")
+  const { data, error } = await supabase.from("listings").select("id, slug").eq("id", listingId).eq("brokerage_id", brokerageId).in("status", publiclyVisibleListingStatuses()).is("deleted_at", null).maybeSingle()
+  if (error) console.error("[ad-destination] listing read was refused:", error.message)
+  const row = data as { id: string; slug: string | null } | null
+  return row ? `${origin}/listing/${row.slug || row.id}` : null
+}
+
 /**
  * The destination for a creative: the lead magnet's capture page when the campaign names one, else
  * the listing's landing page when the campaign is about a listing, else the advertiser's own site.
@@ -200,7 +211,8 @@ export async function resolveAdDestination(
     // the brand site, which would send paid traffic past the capture the campaign was built around.
     return leadMagnetAdDestination(supabase, params.brokerageId, params.leadMagnetId, params.attribution)
   }
-  const listingUrl = await listingAdDestination(supabase, params.listingId)
-  if (listingUrl) return listingUrl
+  const tag = params.attribution && publicOrigin() ? new URL(leadMagnetLandingUrl(publicOrigin()!, "tag", params.attribution)).search : ""
+  const listingUrl = (await listingAdDestination(supabase, params.listingId)) ?? (await listingOwnPage(supabase, params.brokerageId, params.listingId))
+  if (listingUrl) return `${listingUrl}${tag && !listingUrl.includes("?") ? tag : ""}`
   return brandAdDestination(supabase, params.brokerageId, params.teamId ?? null)
 }
