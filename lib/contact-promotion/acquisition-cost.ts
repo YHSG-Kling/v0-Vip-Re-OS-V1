@@ -108,12 +108,8 @@ export async function resolveLeadAcquisitionCost(
       } else {
         // WHO PAID: an agent's or a team's ad budget is never the brokerage's lead cost. A lifetime budget only — a daily-only
         // campaign has no derivable share and stays unresolved.
-        // Inside a brokerage an agent does not pay for ads (cost pass-through is held), so that budget is the brokerage's.
-        const { resolvePlanTier } = await import("@/lib/billing/plan-tier")
-        const tier = await resolvePlanTier(supabase as never, input.brokerageId)
-        const brokeragePaid = (t?: string) => (t ?? "brokerage") === "brokerage" || (t === "agent" && tier !== "team" && tier !== "solo_agent")
         const budget = ((ads ?? []) as Array<{ id: string; lifetime_budget: number | null; targeting_config: { payer?: { owner_type?: string } } | null }>)
-          .filter((a) => (!input.adCampaignId || a.id === input.adCampaignId) && brokeragePaid(a.targeting_config?.payer?.owner_type))
+          .filter((a) => (!input.adCampaignId || a.id === input.adCampaignId) && (a.targeting_config?.payer?.owner_type ?? "brokerage") === "brokerage")
           .reduce((sum, a) => sum + (typeof a.lifetime_budget === "number" && a.lifetime_budget > 0 ? a.lifetime_budget : 0), 0)
         if (budget > 0) {
           const { count, error: countError } = await supabase

@@ -139,6 +139,8 @@ export async function resolvePaidReroute(
   const supabase = (input.client ?? createServiceClient()) as ReturnType<typeof createServiceClient>
   const owner = input.payer ? await resolvePayerOwner(supabase, input.brokerageId, input.payer, input.adCampaignId) : null
   if (owner?.kind === "error") throw new Error(`resolvePaidReroute: ${owner.error} (no agent picked on a guess)`)
+  // An agent-paid person goes back to who paid, never into a rotation.
+  if (owner?.kind === "agent" && !input.excludeAgentIds.includes(owner.agentId)) return { agentId: owner.agentId, method: "paid_source", reason: owner.reason }
   if (owner?.kind !== "team") return resolveByRungs(input, null)
   const scope = { ...owner, memberIds: owner.memberIds.filter((id) => !input.excludeAgentIds.includes(id)) }
   if (scope.memberIds.length === 0) return { agentId: null, method: "none", reason: "nobody else in the paying team" }

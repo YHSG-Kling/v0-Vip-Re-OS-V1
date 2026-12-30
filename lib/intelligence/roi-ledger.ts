@@ -1240,13 +1240,19 @@ export async function loadRoiOutcomeLedger(
       readByIds(svc, "marketing_campaign_touchpoints", "id, brokerage_id, campaign_id, contact_id, sent_at, status, channel", brokerageId, "campaign_id", campaignIds, (q) => q.gte("sent_at", sinceIso).lte("sent_at", untilIso)),
       readByIds(svc, "qr_codes", "id, brokerage_id, marketing_campaign_id, mint_context", brokerageId, "marketing_campaign_id", campaignIds),
       readByIds(svc, "direct_mail_campaigns", "id, brokerage_id, marketing_campaign_id, per_piece_cost, pieces_mailed, mailing_date", brokerageId, "marketing_campaign_id", campaignIds),
-      readByIds(svc, "ad_campaigns", "id, brokerage_id, marketing_campaign_id", brokerageId, "marketing_campaign_id", campaignIds),
+      readByIds(svc, "ad_campaigns", "id, brokerage_id, marketing_campaign_id, targeting_config", brokerageId, "marketing_campaign_id", campaignIds),
     ])
     for (const [label, r] of [["touchpoints", tpR], ["QR codes", qrR], ["direct mail", dmR], ["ad campaigns", adR]] as const) if (!r.ok) return refused(label)
     const touchpoints = mine((tpR as any).rows as Array<{ id: string; brokerage_id: string; campaign_id: string; contact_id: string | null; sent_at: string; status: string | null; channel?: string | null }>).filter((t) => t.status !== "failed" && t.status !== "queued")
     const qrCodes = mine((qrR as any).rows as Array<{ id: string; brokerage_id: string; marketing_campaign_id: string; mint_context?: { placement?: string | null } | null }>)
     const mailCampaigns = mine((dmR as any).rows as Array<{ id: string; brokerage_id: string; marketing_campaign_id: string; per_piece_cost: number | null; pieces_mailed: number | null; mailing_date: string | null }>)
-    const adCampaigns = mine((adR as any).rows as Array<{ id: string; brokerage_id: string; marketing_campaign_id: string }>)
+    // WHO PAID (OI-W160-12): a brokerage's totals leave out what an agent or a team paid for; the payer's own view keeps it.
+    const { resolvePlanTier } = await import("@/lib/billing/plan-tier")
+    const planTier = await resolvePlanTier(svc as never, brokerageId)
+    const brokerageTotal = v.kind === "tenant" && planTier !== "solo_agent" && planTier !== "team"
+    const viewerIds = new Set([...(v.userIds ?? [v.userId]), ...v.teamIds])
+    const adCampaigns = mine((adR as any).rows as Array<{ id: string; brokerage_id: string; marketing_campaign_id: string; targeting_config?: { payer?: { owner_type?: string; owner_id?: string } } | null }>)
+      .filter((a) => { const p = a.targeting_config?.payer; return !p || p.owner_type === "brokerage" || (!brokerageTotal && (v.kind === "tenant" || viewerIds.has(String(p.owner_id)))) })
     const [scanR, respR, perfR] = await Promise.all([
       readByIds(svc, "qr_scan_events", "id, brokerage_id, qr_code_id, contact_id, is_first_scan, scanned_at, traffic_class", brokerageId, "qr_code_id", qrCodes.map((q) => q.id), (q) => q.gte("scanned_at", sinceIso).lte("scanned_at", untilIso)),
       readByIds(svc, "mail_response_tracking", "id, brokerage_id, campaign_id, contact_id, lead_id, created_at", brokerageId, "campaign_id", mailCampaigns.map((m) => m.id), (q) => q.gte("created_at", sinceIso).lte("created_at", untilIso)),

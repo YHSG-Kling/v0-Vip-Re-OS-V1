@@ -661,7 +661,7 @@ export async function captureContact(
       params = {
         ...params,
         campaign_attribution_id: loaded.campaign.marketingCampaignId ?? params.campaign_attribution_id ?? null,
-        metadata: { ...(params.metadata ?? {}), ad_campaign_id: loaded.campaign.adCampaignId, ...(loaded.campaign.payer ? { paid_source: loaded.campaign.payer } : {}) },
+        metadata: { ...(params.metadata ?? {}), ad_campaign_id: loaded.campaign.adCampaignId, ...(loaded.campaign.payer ? { paid_source: loaded.campaign.payer } : {}), ...(loaded.campaign.payerProblem ? { paid_payer_unreadable: true } : {}) },
       }
     } else {
       paidSkipNote = loaded.note ?? null
