@@ -1,0 +1,123 @@
+
+> vip-smart-real-estate-os@0.0.0 test:lead-intake-pipeline
+> tsx scripts/lead-intake-pipeline-simulator.ts
+
+
+[Layer 1 · strip-comments positive control on pipeline-processor.ts]
+  ✓ comment-only token is ABSENT from stripped source (the scanner can see comments)
+  ✓ a real code token from the same region is PRESENT (the scanner did not eat the code too)
+  ✓ stripped source is never LONGER than raw (comments only shrink, never expand)
+
+[Layer 2 · dedupe ordering — pre-enrich BEFORE spend, post-enrich AFTER]
+  ✓ every gate/dedupe/spend token is actually present in the source (no silent 0)
+  ✓ territory gate runs before pre-enrich dedupe
+  ✓ identity gate runs before pre-enrich dedupe
+  ✓ PRE-enrichment dedupe runs BEFORE enrichment spend (no wasted PeopleData/Perplexity calls on a record that will be discarded as a duplicate)
+  ✓ POST-enrichment dedupe runs AFTER enrichment (the record is re-checked once identity is filled in)
+  ✓ the promotion-identity GATE runs after post-enrich dedupe, before the leads insert
+  ✓ findBestMatch exists and its body was actually sliced (not a silent empty string)
+  ✓ findBestMatch reaches ALL THREE canonical tables — raw_scraped_leads here, and leads AND contacts through THE identity verdict's finders (findIdentityTiers)
+  ✓ findBestMatch scopes leads AND contacts to the record's own brokerage (no cross-tenant PII merge) — the tenant passed to the finders is the record's, and the raw reads carry the same scope
+  ✓ findBestMatch DECIDES with THE verdict (judgeIdentityTiers / bestCaptureMatch), never the fuzzy auto-merge score (REGRESSION CONTROL: the finder sees the old decider in a specimen)
+  ✓ pre-enrich AND post-enrich both call the identical findBestMatch (one function, table set can never drift between passes)
+
+[Layer 2b · the fuzzy matcher (merge suggestions — the dedupe passes now ask THE identity verdict)]
+  ✓ THE BUG THIS GATE EXISTS TO PREVENT: name-only exact match is NOT auto-merged
+  ✓ an exact email match IS a confident auto-merge
+
+[Layer 3 · the conversion gate — owner wave 85: first+last name AND an email (phone optional), fail-closed]
+  ✓ gate refuses without BOTH first and last name, even with email+phone
+  ✓ gate refuses a full name with NO reachable channel
+  ✓ gate REFUSES name + PHONE alone (owner wave 85: 'email required so email and/or phone') — the row stays raw
+  ✓ gate promotes on name + EMAIL + PHONE
+  ✓ gate promotes on name + EMAIL alone
+  ✓ a BARE unverified mailing-address string does NOT satisfy the gate
+  ✓ a VERIFIED mailing address alone does NOT satisfy the gate either (wave-84 retired the address arm)
+  ✓ the gate-side Lob buyer (promotion-address-verification.ts) is gone and processRawRecord buys no Lob verdict
+  ✓ the refusal check follows the gate and runs before the leads insert (fail-closed: refuse, don't fall through)
+  ✓ the refusal branch actually RETURNS (never reaches the leads insert on refusal)
+
+[Layer 4 · subscription gate — upstream of any raw record existing]
+  ✓ no active subscriber ⇒ honest no-op (never scrapes past-due/cancelled/paused territory)
+  ✓ an active subscriber's territory passes the resolver through
+  ✓ a TRIALING subscriber is treated as live (not just 'active')
+  ✓ past_due is NOT eligible for scraping
+  ✓ the lead-scraping cron resolves territory through the subscription-gated resolver before scraping
+  ✓ POSITIVE CONTROL: a pull gate that does NOT call the gated resolver is not accepted
+  ✓ the kernel scraping loop resolves territory through the SAME resolver (no second, ungated code path)
+
+[Layer 5 · every terminal status is written with processed_at]
+  ✓ isTerminalRawProcessingStatus('pending') === false
+  ✓ isTerminalRawProcessingStatus('processing') === false
+  ✓ isTerminalRawProcessingStatus('queued_for_enrichment') === false
+  ✓ isTerminalRawProcessingStatus('enriching') === false
+  ✓ isTerminalRawProcessingStatus('duplicate_pre_enrich') === true
+  ✓ isTerminalRawProcessingStatus('duplicate_post_enrich') === true
+  ✓ isTerminalRawProcessingStatus('territory_mismatch') === true
+  ✓ isTerminalRawProcessingStatus('insufficient_contact_data') === true
+  ✓ isTerminalRawProcessingStatus('insufficient_identity') === true
+  ✓ isTerminalRawProcessingStatus('insufficient_identity_for_promotion') === true
+  ✓ isTerminalRawProcessingStatus('unassigned_no_market') === true
+  ✓ isTerminalRawProcessingStatus('held_stale') === true
+  ✓ isTerminalRawProcessingStatus('promoted') === true
+  ✓ isTerminalRawProcessingStatus('error') === true
+  ✓ every REJECTION status (gate-stop reason) is terminal
+  ✓ 'promoted' and 'error' are terminal
+  ✓ every IN_FLIGHT status is NOT terminal (still moving)
+  ✓ setStatus body was sliced (not a silent empty string)
+  ✓ setStatus derives processed_at from isTerminalRawProcessingStatus(status) — not a hardcoded status list
+  ✓ setStatus no longer hardcodes the old ('promoted'|'error') literal check for processed_at
+  ✓ at least one setStatus() call site exists for every rejection status this file can reach
+  ✓ the 'promoted' update (outside setStatus) also carries processed_at
+
+[Layer 6 · brokerage ownership from session/market, never a body — source_origin carried]
+  ✓ effectiveBrokerageId resolves from the explicit param OR the market's OWN brokerage_id (never a raw body field)
+  ✓ marketBrokerageId is read off lead_scraping_markets (the territory row), not a request payload
+  ✓ no brokerage owner is resolvable ⇒ the record is refused, not promoted with a guessed tenant
+  ✓ the leads insert stamps brokerage_id from effectiveBrokerageId (platform-origin leads park NULL by design)
+  ✓ the leads insert carries source_origin from the raw record
+  ✓ scrapeSocialMedia's brokerageId PARAM is explicitly documented+ignored — the real value is session-derived
+  ✓ …and getAgentContext (session resolver) is actually imported, so the doc comment has something to point at
+  ✓ the lead-scraping cron passes brokerageId from the TERRITORY row (market.brokerage_id), never a body
+
+[Layer 7 · raw_scraped_leads.dedupe_status — the reader had no writer; now it does]
+  ✓ THE READER: listRawLeadsForReview SELECTs dedupe_status off raw_scraped_leads
+  ✓ …and surfaces it on the row shape the platform bench renders (dedupeStatus)
+  ✓ the reader is wired into a real production surface (the Lead Intake Cockpit calls listRawLeadsForReview)
+  ✓ THE WRITER (built this lane): setStatus writes dedupe_status when a dedupe verdict was reached
+  ✓ every dedupe-verdict call site (pre-dup, post-dup ×3, insufficient_identity_for_promotion, error) passes dedupeComplete:true
+  ✓ gates that stop BEFORE dedupe ever runs (territory_mismatch, insufficient_identity, unassigned_no_market) do NOT claim a dedupe verdict
+  ✓ the 'promoted' update also stamps dedupe_status: 'complete' directly (both passes necessarily cleared to reach it)
+  ✓ vocabulary is DERIVED from the sibling leads.dedupe_status column's own observed values (pending/complete), not invented
+  ✓ the sibling column's only other reader in the tree uses exactly this vocabulary ('complete')
+  ✓ opposite-missing-baseline.json no longer carries raw_scraped_leads.dedupe_status as a writer-less read (the writer exists; a regression would be a NEW census finding)
+
+[Layer 8 · PeopleData identity resolution for handle-only raw leads]
+  ✓ DG-06: a reddit handle resolves to NO profile URL (no handle→person), for every Reddit source key
+  ✓ instagram handle maps to an instagram.com profile URL
+  ✓ facebook handle maps to a facebook.com profile URL
+  ✓ linkedin handle maps to a linkedin.com/in profile URL
+  ✓ an already-full profile URL passes through unchanged (never re-wrapped)
+  ✓ DG-06: a pasted Reddit profile link does not pass through either (not under a Reddit key, not under another key)
+  ✓ NEGATIVE CONTROL: a source with no handle concept (e.g. a BatchData quicklist) resolves to null — the resolver never invents a URL shape it cannot back
+  ✓ an empty/whitespace handle resolves to null regardless of source
+  ✓ an unknown/misspelled source resolves to null rather than guessing
+  ✓ enrichPerson with an EMPTY api key fails closed (ok:false, unconfigured) — no network attempted
+  ✓ username is written into normalized_preview at BOTH scraping.ts insertion sites (was dropped at both before this lane)
+  ✓ skipTraceWithPeopleData's identifier guard now admits profileUrl (no longer refuses a handle-only record outright)
+  ✓ skipTraceWithPeopleData threads profileUrl through to enrichPerson's `profile` param
+  ✓ the PDL SDK adapter's PersonEnrichParams declares profile
+  ✓ the PDL SDK adapter passes profile through to person.enrichment(...)
+  ✓ the identity gate now includes hasUsername as an anchor (username-only records no longer die at 'insufficient_identity')
+  ✓ hasUsername is computed from the record's scraped handle
+  ✓ the enrichWithPeopleData call site now passes username + source (the two facts the profile-identify path needs)
+  ✓ enrichWithPeopleData body was sliced (not a silent empty string)
+  ✓ enrichWithPeopleData derives a profile URL ONLY when name/phone/email are all absent (never overrides a real identifier)
+  ✓ enrichWithPeopleData meters the NEW profile-identify spend via meterVendorSpend (never a second unmetered PeopleData path)
+  ✓ the meter call reads the transport's per-match constants (PEOPLEDATA_MATCH_COST_USD / PEOPLEDATA_NO_MATCH_COST_USD from peopledata-client.ts) — never a second invented price
+  ✓ the username-carrying enrichWithPeopleData call still runs BEFORE the post-enrichment dedupe pass (dedup-after-enrichment order unchanged)
+  ✓ the identity gate (now including hasUsername) still runs before the enrichment call
+
+────────────────────────────────────────────────────────────
+ RESULT: 97 passed, 0 failed
+ ✅ LEAD_INTAKE_PIPELINE_CONTRACT — raw lead → dedupe → enrich → dedupe → gate → lead, proved end to end
