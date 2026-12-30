@@ -70,7 +70,7 @@ interface PresetRow {
 }
 
 // TOMBSTONE (wave 160 LP1): `interpolate` filled {first_name}/{agent_name} into a preset's own words. The words of a
-// recorded drop are fixed now — lib/voice/twilio-outbound.ts:composeVoicemailMessage.
+// recorded drop are fixed now — lib/voice/twilio-outbound.ts:93 composeVoicemailMessage.
 
 async function ensureCompliance(args: {
   brokerageId: string

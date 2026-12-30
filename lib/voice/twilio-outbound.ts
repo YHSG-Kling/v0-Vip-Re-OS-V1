@@ -85,7 +85,8 @@ export function decodeOutboundBrief(aiNotes: string | null | undefined): Outboun
 }
 
 /** PURE: the voicemail when a machine answers — FIXED words (consent-component voicemailTemplate): the AI voice, who it is
- *  for, how to stop and the number to call. No contact name and no subject (wave 160 LP1).
+ *  for, how to stop and the number to call. TOMBSTONE (wave 160 LP1): the name-and-subject voicemail; the words live at
+ *  lib/kernel/compliance/consent-component.ts:557 (voicemailTemplate).
  *
  *  `recorded` IS REQUIRED, deliberately: Twilio's Record parameter (lib/voice/call-recording.ts) captures the voicemail leg
  *  too, so no call site can reinstate "not recorded" by omission; it passes the brokerage's resolved policy. */
