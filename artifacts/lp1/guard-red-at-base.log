@@ -1,0 +1,84 @@
+
+A. one spoken stop
+  FAIL  every stop phrasing is heard as a telephone stop (19) — ["please stop calling me","I want to be removed from your list","can you remove me","take me off your list","remove me from your calls","I revoke my consent","I said stop","stop texting me","quit calling","lose my number","unsubscribe","sto
+  FAIL  no everyday phrase is read as a stop (18) — ["don't call my husband, call me","stop calling the seller and call me"]
+  PASS  e-mail only when named; 'do not contact me' is everything
+  FAIL  CONTROL the list phrasings are dropped — mutation anchor not found
+  FAIL  a reply claiming removal is recognised; an ordinary reply is not — utils.claimsRemoval is not a function
+  FAIL  an empty say beside opt_out is honoured
+  FAIL  CONTROL the empty-say refusal runs first — mutation anchor not found
+  FAIL  relay: 'stop calling' blocks calls and texts, not e-mail, then says so — Cannot read properties of null (reading 'say')
+  FAIL  turn: key 9 is a stop
+  FAIL  relay: key 9 is a stop
+  FAIL  the outbound leg's caller with no record is stopped by number (calls and texts) — Cannot read properties of null (reading 'say')
+  FAIL  an e-mail ask from a caller with no record writes nothing to phone or text and keeps the call open — Cannot read properties of null (reading 'say')
+  FAIL  CONTROL the number stop is not channel-gated — mutation anchor not found
+  FAIL  relay: a refused write promises nothing and files the exception — Cannot read properties of null (reading 'say')
+  FAIL  turn: a refused write promises nothing and files the exception — Cannot read properties of null (reading 'say')
+  FAIL  CONTROL the refusal is dropped — mutation anchor not found
+  FAIL  the model's opt_out action is written first and the model's words are not spoken for it — {"say":"","endSession":false}
+  FAIL  a model reply that claims removal is written first and the model's words are not spoken for it — {"say":"I've removed you from our list.","endSession":false}
+  FAIL  a claim of removal is never spoken when the write is refused — "I've removed you from our list."
+  FAIL  CONTROL the claim check is removed — mutation anchor not found
+  FAIL  an open deal changes the promise: automated only, the agent may still call — "I've removed you from our list."
+  FAIL  a recording objection stops the recording and keeps the call — {"say":"I've removed you from our list.","endSession":false}
+  FAIL  a recording that cannot be stopped is not reported as stopped — {"say":"I've removed you from our list.","endSession":false}
+  FAIL  a retried webhook for a closed call writes nothing
+
+B. notice, voicemail words, campaign hold
+  FAIL  the opener names the business, then how to stop, then our number, then the recording notice — "This call may be recorded for quality and training purposes. Thanks for calling Sunrise Realty — I'm Reception Assistant, the AI assistant. How can I help you today?"
+  FAIL  the voicemail is fixed words: no name, no subject, how to stop, the number — "Hi Ann, this is the AI assistant calling from Sunrise Realty. Discuss your home on 12 Oak St We'll follow up — no need to call back unless it's convenient. Thank you!"
+  FAIL  a campaign drop is held before anything is synthesized — {"success":false,"error":"no_audio_available","presetName":"Spring"}
+  FAIL  the held drop opens one item and tells the releaser why — {"e":[],"n":[]}
+  FAIL  CONTROL the hold is removed — mutation anchor not found
+
+C. open-deal hand dial (RULE MOVED BY THE OWNER, 2026-12-30: "yes an agent may still hand dial a client about an open deal since those are transaction related calls")
+  FAIL  suppression: a person may hand dial the open-deal client — {"ok":false,"error":"Outbound blocked: Contact is on DNC / call stop list","blocked":true,"blockReason":"suppressed"}
+  PASS  suppression: CONTROL a client with no open deal is still refused
+  PASS  suppression: CONTROL an AI call to the same open-deal client is still refused
+  FAIL  tcpa: a person may hand dial the open-deal client — {"ok":false,"error":"Not sent: the person opted out of voice","blocked":true,"blockReason":"opted_out"}
+  PASS  tcpa: CONTROL a client with no open deal is still refused
+  PASS  tcpa: CONTROL an AI call to the same open-deal client is still refused
+  PASS  do-not-call still refuses the open-deal hand dial
+  FAIL  the warning names the request date and the deal — AR.readSpokenStop is not a function
+  FAIL  the hand dial is not placed until the agent has read the warning — {"ok":false,"error":"Outbound blocked: Contact is on DNC / call stop list","blocked":true,"blockReason":"suppressed"}
+  FAIL  once acknowledged, one leg is placed and the warning is whispered — {"ok":false,"error":"Outbound blocked: Contact is on DNC / call stop list","blocked":true,"blockReason":"suppressed"}
+  FAIL  CONTROL the warning is skipped — mutation anchor not found
+
+D. state rows and zones
+  FAIL  every state row carries a citation, an effective date and a last-verified date (FL, OK, MD, TX) — Cannot read properties of undefined (reading 'map')
+  FAIL  FL: refused at 20:30 and 07:30 local; open at 13:00
+  PASS  FL: CONTROL without its row the 20:30 call would pass the federal floor
+  FAIL  CONTROL FL's row is dropped — mutation anchor not found
+  FAIL  OK: refused at 20:30 and 07:30 local; open at 13:00
+  PASS  OK: CONTROL without its row the 20:30 call would pass the federal floor
+  FAIL  CONTROL OK's row is dropped — mutation anchor not found
+  FAIL  MD: refused at 20:30 and 07:30 local; open at 13:00
+  PASS  MD: CONTROL without its row the 20:30 call would pass the federal floor
+  FAIL  CONTROL MD's row is dropped — mutation anchor not found
+  FAIL  TX: Sunday 10:00 refused and 13:30 open; a weekday 10:00 is open
+  PASS  TX: CONTROL the Sunday rule is the row's (texts keep the federal window)
+  FAIL  a state with no row gets the federal floor and is named 'no rule on file' — reg.callingLimitsFor is not a function
+  FAIL  unverified, tenant in FL and TX: the strictest of both (9am, 8pm, Sunday noon, 3 a day) — reg.callingLimitsFor is not a function
+  FAIL  tenant states unknown: every row on file applies — reg.callingLimitsFor is not a function
+  FAIL  the area code does not pick the rule: a 512 number verified in Florida is judged on Florida
+  FAIL  Panhandle 07:30 Central is refused; Miami at the same instant is open
+  FAIL  El Paso 07:30 Mountain is refused
+  FAIL  El Paso 08:30 Mountain (09:30 Central) is refused under Texas' 9am
+  FAIL  CONTROL one zone per state again — mutation anchor not found
+  FAIL  a state the tenant only holds a licence in still counts for an unverified address — {"allowed":true,"recipientState":null,"recipientLocalHour":20,"logEntryId":"outbound_message_compliance_log-6"}
+  FAIL  CONTROL licences are not read — mutation anchor not found
+  FAIL  a verified no-row state is logged 'no state rule on file', never 'allowed by state law' — {"live_human_call":true,"consent_decision":{"basis":"not_promotional","evidence":null,"consent_event_id":null,"privacy":{"state":"none","version":null,"consentId":null}},"quiet_hours_basis":"verified_address","quiet_hours_zones":["America/N
+  FAIL  Florida: the fourth call in 24 hours is not placed — {"allowed":true,"recipientState":"FL","recipientLocalHour":13,"logEntryId":"outbound_message_compliance_log-8"}
+  PASS  CONTROL the third is placed, and a call is not counted against itself
+  FAIL  an unreadable call history refuses
+  FAIL  CONTROL the cap is removed — mutation anchor not found
+
+E. the held-campaign loop
+  FAIL  one item per campaign, escalated once across two ticks, still held — Cannot find module '/tmp/claude-0/s/693151051605/scratchpad/lp1replay/base/lib/voicedrop/held-drop-exceptions.ts' imported from /tmp/claude-0/s/693151051605/scratchpad/lanes/lp1/scripts/wave160-lp1-gu
+  FAIL  CONTROL escalation is not claimed — ENOENT: no such file or directory, open '/tmp/claude-0/s/693151051605/scratchpad/lp1replay/base/lib/voicedrop/held-drop-exceptions.ts'
+  FAIL  a cancelled campaign closes its item; a lifted hold closes it; nothing is sent — Cannot find module '/tmp/claude-0/s/693151051605/scratchpad/lp1replay/base/lib/voicedrop/held-drop-exceptions.ts' imported from /tmp/claude-0/s/693151051605/scratchpad/lanes/lp1/scripts/wave160-lp1-gu
+  FAIL  an unreadable exception list is an error, not 'nothing held' — Cannot find module '/tmp/claude-0/s/693151051605/scratchpad/lp1replay/base/lib/voicedrop/held-drop-exceptions.ts' imported from /tmp/claude-0/s/693151051605/scratchpad/lanes/lp1/scripts/wave160-lp1-gu
+  FAIL  the approval-push cron ticks the loop
+
+wave160-lp1: 11 passed, 61 failed
