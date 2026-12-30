@@ -24,11 +24,11 @@ export interface ProviderTag {
 // ── Recipient-role naming per provider ───────────────────────────────────────
 // Every provider names the parties slightly differently; map the canonical role to theirs.
 const RECIPIENT_ROLE: Record<EsignProvider, Record<SignerRole, string>> = {
-  docusign: { buyer: "Buyer", co_buyer: "Co-Buyer", seller: "Seller", co_seller: "Co-Seller", agent: "Agent", listing_agent: "Listing Agent" },
-  dotloop:  { buyer: "BUYER", co_buyer: "BUYER", seller: "SELLER", co_seller: "SELLER", agent: "BUYING_AGENT", listing_agent: "LISTING_AGENT" },
-  skyslope: { buyer: "buyer", co_buyer: "co_buyer", seller: "seller", co_seller: "co_seller", agent: "agent", listing_agent: "listing_agent" },
-  authentisign: { buyer: "Buyer", co_buyer: "Co-Buyer", seller: "Seller", co_seller: "Co-Seller", agent: "Agent", listing_agent: "Listing Agent" },
-  generic:  { buyer: "buyer", co_buyer: "co_buyer", seller: "seller", co_seller: "co_seller", agent: "agent", listing_agent: "listing_agent" },
+  docusign: { buyer: "Buyer", co_buyer: "Co-Buyer", seller: "Seller", co_seller: "Co-Seller", agent: "Agent", listing_agent: "Listing Agent", spouse: "Spouse" },
+  dotloop:  { buyer: "BUYER", co_buyer: "BUYER", seller: "SELLER", co_seller: "SELLER", agent: "BUYING_AGENT", listing_agent: "LISTING_AGENT", spouse: "SELLER" },
+  skyslope: { buyer: "buyer", co_buyer: "co_buyer", seller: "seller", co_seller: "co_seller", agent: "agent", listing_agent: "listing_agent", spouse: "spouse" },
+  authentisign: { buyer: "Buyer", co_buyer: "Co-Buyer", seller: "Seller", co_seller: "Co-Seller", agent: "Agent", listing_agent: "Listing Agent", spouse: "Spouse" },
+  generic:  { buyer: "buyer", co_buyer: "co_buyer", seller: "seller", co_seller: "co_seller", agent: "agent", listing_agent: "listing_agent", spouse: "spouse" },
 }
 
 // DocuSign tab type names.

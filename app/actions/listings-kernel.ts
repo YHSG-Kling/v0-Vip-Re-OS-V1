@@ -1369,16 +1369,19 @@ export async function setListingBackupOffersAction(input: { listingId: string; a
 }
 
 /**
- * A FACT THAT REMOVES THE SPOUSE REQUIREMENT (wave 160, pilot A), recorded by the agent on `listings.metadata.spouse_joinder` with
- * who stated it and when: never the spouse's signature. Dower states accept none; there "not married" only fills in an unknown
- * marital status on the seller's contact.
+ * A FACT ABOUT THE SELLER'S MARRIAGE OR TITLE (wave 160, pilot A), recorded by the agent on `listings.metadata.spouse_joinder` with
+ * who stated it and when: never the spouse's signature. It is the ONLY marital status the spouse rule reads, and it needs no
+ * seller contact record. "Married" names the spouse, who then has to sign. Dower states accept no fact that removes dower.
  */
-export async function attestSpouseJoinderAction(input: { listingId: string; fact: string; statedBy?: string }): Promise<{ success: boolean; error?: string }> {
+export async function attestSpouseJoinderAction(input: { listingId: string; fact: string; statedBy?: string; spouseName?: string; spouseEmail?: string }): Promise<{ success: boolean; error?: string }> {
   const ctx = await resolveCallerContext()
   if ("error" in ctx) return { success: false, error: ctx.error }
-  const { SPOUSE_JOINDER_FACTS, SPOUSAL_JOINDER_STATES, maritalStanding } = await import("@/lib/compliance/signature-completeness")
+  const { SPOUSE_JOINDER_FACTS, SPOUSAL_JOINDER_STATES } = await import("@/lib/compliance/signature-completeness")
   const fact = SPOUSE_JOINDER_FACTS[input.fact]
-  if (!fact) return { success: false, error: "Choose the fact that removes the spouse requirement." }
+  if (!fact) return { success: false, error: "Choose the fact you are recording." }
+  const spouseName = (input.spouseName ?? "").trim().slice(0, 120)
+  const spouseEmail = (input.spouseEmail ?? "").trim().slice(0, 200)
+  if (input.fact === "married" && (!spouseName || !/^\S+@\S+\.\S+$/.test(spouseEmail))) return { success: false, error: "Enter the spouse's name and email, so they can be sent the papers to sign." }
   const { createServiceClient } = await import("@/lib/supabase/service")
   const svc = createServiceClient()
   const { data: listing, error } = await svc.from("listings").select("id, brokerage_id, agent_id, metadata, state, seller_contact_id").eq("id", input.listingId).maybeSingle()
@@ -1390,23 +1393,19 @@ export async function attestSpouseJoinderAction(input: { listingId: string; fact
   const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
   const reach = await assertOverseesAgentWork(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: seat.actor.userType }, { agentId: (listing.agent_id as string | null) ?? null }, "listing", { act: "deal" })
   if (!reach.ok) return { success: false, error: reach.error }
-  const { data: contact, error: contactError } = listing.seller_contact_id ? await svc.from("contacts").select("first_name, last_name, marital_status").eq("id", listing.seller_contact_id as string).eq("brokerage_id", ctx.brokerageId).maybeSingle() : { data: null, error: null }
+  const { data: contact, error: contactError } = listing.seller_contact_id ? await svc.from("contacts").select("first_name, last_name").eq("id", listing.seller_contact_id as string).eq("brokerage_id", ctx.brokerageId).maybeSingle() : { data: null, error: null }
   if (contactError) return { success: false, error: `Could not read the seller: ${contactError.message}` }
   const rule = SPOUSAL_JOINDER_STATES[String(listing.state ?? "").trim().toUpperCase()]
-  const standing = maritalStanding((contact as { marital_status?: string | null } | null)?.marital_status)
-  const statusOnly = rule?.trigger === "dower" && input.fact === "unmarried" && standing === "unknown" && !!contact
-  if (rule && !statusOnly && !fact.triggers.includes(rule.trigger)) return { success: false, error: rule.trigger === "dower" ? "In this state only the spouse's own signature releases dower; a statement is not accepted." : "That fact does not remove the spouse requirement in this state." }
+  const onRecord = (listing.metadata as { spouse_joinder?: { fact?: string } } | null)?.spouse_joinder?.fact
+  const dower = rule?.trigger === "dower"
+  if (rule && input.fact !== "married" && (!fact.triggers.includes(rule.trigger) || (dower && onRecord === "married"))) return { success: false, error: dower ? "In this state only the spouse's own signature releases dower; a statement is not accepted." : "That fact does not remove the spouse requirement in this state." }
   const statedBy = (input.statedBy ?? "").trim().slice(0, 120) || `${(contact as { first_name?: string } | null)?.first_name ?? ""} ${(contact as { last_name?: string } | null)?.last_name ?? ""}`.trim()
   if (!statedBy) return { success: false, error: "Name who stated this fact." }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction<{ success: boolean; error?: string }>(
     { brokerageId: ctx.brokerageId, action: "listing.spouse_joinder.attest", actor: { type: "user", userId: ctx.userId }, reasonCode: "HUMAN_REQUESTED", subject: { type: "listing", id: input.listingId }, riskClass: "LEGAL", detail: { fact: input.fact, kind: "agent_attestation" } },
     async () => {
-      if (statusOnly) {
-        const { data: marked, error: markError } = await svc.from("contacts").update({ marital_status: "single" }).eq("id", listing.seller_contact_id as string).eq("brokerage_id", ctx.brokerageId).select("id")
-        if (markError || (marked ?? []).length === 0) return { success: false, error: `Not saved: ${markError?.message ?? "the seller was not updated"}` }
-      }
-      const { data: saved, error: saveError } = await svc.from("listings").update({ metadata: { ...((listing.metadata as Record<string, unknown> | null) ?? {}), spouse_joinder: { fact: input.fact, stated_by: statedBy, attested_by: ctx.userId, at: new Date().toISOString(), kind: "agent_attestation" } } }).eq("id", input.listingId).eq("brokerage_id", ctx.brokerageId).select("id")
+      const { data: saved, error: saveError } = await svc.from("listings").update({ metadata: { ...((listing.metadata as Record<string, unknown> | null) ?? {}), spouse_joinder: { fact: input.fact, ...(input.fact === "married" ? { spouse_name: spouseName, spouse_email: spouseEmail } : {}), stated_by: statedBy, attested_by: ctx.userId, at: new Date().toISOString(), kind: "agent_attestation" } } }).eq("id", input.listingId).eq("brokerage_id", ctx.brokerageId).select("id")
       if (saveError || (saved ?? []).length === 0) return { success: false, error: `Not saved: ${saveError?.message ?? "the listing was not updated"}` }
       return { success: true }
     },

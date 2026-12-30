@@ -181,22 +181,47 @@ async function bytesFor(svc: SupabaseClient, docs: DispatchDoc[]): Promise<{ ok:
 export async function marriedSellerHold(svc: SupabaseClient, input: DispatchPacketInput): Promise<string | null> {
   const sellers = input.signers.filter((s) => s.role === "seller" || s.role === "co_seller")
   if (sellers.length === 0) return null
-  const unread = "Whether the seller's spouse has to sign could not be checked, so nothing was sent. Please try again."
-  const { data: listing, error } = input.listingId ? await svc.from("listings").select("state, seller_contact_id, metadata").eq("id", input.listingId).eq("brokerage_id", input.brokerageId).maybeSingle() : { data: null, error: null }
-  if (error) return unread
-  const l = listing as { state?: string | null; seller_contact_id?: string | null; metadata?: { spouse_joinder?: { fact?: string } } | null } | null
-  const emails = sellers.map((s) => s.email.trim().toLowerCase()).filter(Boolean)
-  const [byId, byEmail] = await Promise.all([
-    l?.seller_contact_id ? svc.from("contacts").select("first_name, last_name, marital_status").eq("brokerage_id", input.brokerageId).eq("id", l.seller_contact_id) : Promise.resolve({ data: [], error: null }),
-    emails.length ? svc.from("contacts").select("first_name, last_name, marital_status").eq("brokerage_id", input.brokerageId).in("email", emails) : Promise.resolve({ data: [], error: null }),
-  ])
-  if (byId.error || byEmail.error) return unread
-  const { spousalJoinderHold, maritalStanding } = await import("@/lib/compliance/signature-completeness")
-  const people = [...(byId.data ?? []), ...(byEmail.data ?? [])].map((c: any) => ({ name: `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim() || "the seller", standing: maritalStanding(c.marital_status) }))
-  const named = (standing: string) => [...new Set(people.filter((p) => p.standing === standing).map((p) => p.name))]
-  // a seller no contact record answers for is unknown, not unmarried
-  const unknown = people.length ? named("unknown") : sellers.map((s) => s.name)
-  return spousalJoinderHold({ state: l?.state ?? null, married: named("married"), unknown, signers: input.signers, attestation: l?.metadata?.spouse_joinder ?? null })
+  const read = await sellerListing(svc, input)
+  if (!read.ok) return "Whether the seller's spouse has to sign could not be checked, so nothing was sent. Please try again."
+  const { spousalJoinderHold } = await import("@/lib/compliance/signature-completeness")
+  return spousalJoinderHold({ state: read.listing?.state ?? null, sellers: [...new Set(sellers.map((s) => s.name.trim()).filter(Boolean))], signers: input.signers, attestation: read.listing?.metadata?.spouse_joinder ?? null })
+}
+
+type SellerListing = { state?: string | null; metadata?: { spouse_joinder?: { fact?: string; spouse_name?: string; spouse_email?: string } } | null }
+async function sellerListing(svc: SupabaseClient, input: DispatchPacketInput): Promise<{ ok: true; listing: SellerListing | null } | { ok: false }> {
+  if (!input.listingId) return { ok: true, listing: null }
+  const { data, error } = await svc.from("listings").select("state, metadata").eq("id", input.listingId).eq("brokerage_id", input.brokerageId).maybeSingle()
+  return error ? { ok: false } : { ok: true, listing: data as SellerListing | null }
+}
+
+/**
+ * THE SPOUSE SIGNS THE PAPERS (wave 160, pilot A). On a paper the seller signs, a spouse the agent named as required is added as a
+ * signer, and any spouse signer gets a signature block of their own: a page with its anchors, since the form has no spouse line.
+ */
+export async function withSpouseSigner(svc: SupabaseClient, input: DispatchPacketInput): Promise<{ ok: true; input: DispatchPacketInput } | { ok: false; error: string }> {
+  if (input.transactionType === "listing" || !input.signers.some((s) => s.role === "seller" || s.role === "co_seller" || s.role === "spouse")) return { ok: true, input }
+  let signers = input.signers
+  if (!signers.some((s) => s.role === "spouse")) {
+    const read = await sellerListing(svc, input)
+    if (!read.ok) return { ok: true, input } // the hold that follows refuses on the same unread listing
+    const fact = read.listing?.metadata?.spouse_joinder
+    const { SPOUSAL_JOINDER_STATES } = await import("@/lib/compliance/signature-completeness")
+    const state = String(read.listing?.state ?? "").trim().toUpperCase()
+    if (fact?.fact === "married" && fact.spouse_name && fact.spouse_email && (!state || SPOUSAL_JOINDER_STATES[state])) signers = [...signers, { name: fact.spouse_name, email: fact.spouse_email, role: "spouse" }]
+  }
+  const spouse = signers.find((s) => s.role === "spouse")
+  if (!spouse || input.documents.length === 0) return { ok: true, input: { ...input, signers } }
+  const { PDFDocument, StandardFonts } = await import("pdf-lib")
+  const pdf = await PDFDocument.create()
+  const page = pdf.addPage([612, 792])
+  const font = await pdf.embedFont(StandardFonts.Helvetica)
+  ;[["Spouse joinder", 720, 16], [`${spouse.name} joins in this agreement for ${input.propertyAddress}.`, 690, 11], ["Signature: /spouse_signature/", 620, 11], ["Date: /spouse_date/", 580, 11]].forEach(([text, y, size]) => page.drawText(String(text), { x: 72, y: Number(y), size: Number(size), font }))
+  const path = `${input.brokerageId}/spouse-joinder/${crypto.randomUUID()}.pdf`
+  const { error } = await svc.storage.from(FORMS_BUCKET).upload(path, await pdf.save(), { contentType: "application/pdf" })
+  if (error) return { ok: false, error: `The spouse's signature page could not be saved (${error.message}), so nothing was sent.` }
+  const { anchorsForProvider } = await import("@/lib/forms/esign-anchor-adapters")
+  const block = anchorsForProvider("docusign", [{ key: "spouse_signature", fieldName: "/spouse_signature/", role: "spouse", type: "signature" }, { key: "spouse_date", fieldName: "/spouse_date/", role: "spouse", type: "date" }] as never)
+  return { ok: true, input: { ...input, signers, documents: [...input.documents, { name: "Spouse signature page", storagePath: path }], tags: [...(input.tags ?? []), ...(block as never[])] } }
 }
 
 /** PURE: the people a party field names ("A and B", "A & B", "A; B") with no signer of that first and last name. An entity
@@ -264,6 +289,9 @@ export async function dispatchEsignPacket(svc: SupabaseClient, input: DispatchPa
   // INCOMPLETE packets never leave (wave 141) — refused BEFORE the choice, the envelope or the Drive copy.
   const incomplete = await incompletePacketReason(svc, input.documents, input.signers, input.transactionType === "listing" ? "Seller" : "Buyer")
   if (incomplete) return { ok: false, error: incomplete }
+  const joined = await withSpouseSigner(svc, input)
+  if (!joined.ok) return { ok: false, error: joined.error }
+  input = joined.input
   // the listing agreement is never held over a spouse; the purchase agreement and counters are
   const spouse = input.transactionType === "listing" ? null : await marriedSellerHold(svc, input)
   if (spouse) return { ok: false, error: spouse }

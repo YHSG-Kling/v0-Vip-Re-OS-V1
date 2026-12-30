@@ -68,8 +68,7 @@ import { getStateForms } from "@/lib/state-forms/registry"
 import { matchStatePackage } from "@/lib/forms/state-package-match"
 import { getCatalogEntry } from "@/lib/integrations/providers/catalog"
 import { submitForSignature } from "@/app/actions/buyer-offer/submit-for-signature"
-import { attestSpouseJoinderAction } from "@/app/actions/listings-kernel"
-import { SPOUSE_JOINDER_FACTS, SPOUSAL_JOINDER_STATES } from "@/lib/compliance/signature-completeness"
+import { SpouseJoinderAttest } from "./spouse-joinder-attest"
 import { prefillStorageFormAction } from "@/app/actions/buyer-offer/prefill-storage-form"
 import { buildEsignAnchorPlanAction } from "@/app/actions/buyer-offer/esign-anchor-plan"
 import { resolveOfferPropertyPrefillAction } from "@/app/actions/buyer-offer/prefill-offer"
@@ -2767,35 +2766,3 @@ interface ProviderDirectoryPage {
   refusalHref?: string | null
   paging?: { verified: boolean; note: string; source: string | null } | null
 }
-
-/** The married seller's other answer (wave 160, pilot A): the agent records that the spouse need not sign, with a reason. */
-function SpouseJoinderAttest({ listingId, stateCode, onDone }: { listingId: string; stateCode: string; onDone: () => void }) {
-  const rule = SPOUSAL_JOINDER_STATES[stateCode.trim().toUpperCase()]
-  // dower states take no statement; "not married" stays, to fill in an unknown marital status
-  const facts = Object.entries(SPOUSE_JOINDER_FACTS).filter(([key, f]) => !rule || (rule.trigger === "dower" ? key === "unmarried" : f.triggers.includes(rule.trigger)))
-  const [reason, setReason] = useState("")
-  const [statedBy, setStatedBy] = useState("")
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState<string | null>(null)
-  async function record() {
-    setBusy(true)
-    const r = await attestSpouseJoinderAction({ listingId, fact: reason, statedBy })
-    setBusy(false)
-    if (r.success) onDone()
-    else setFailed(r.error ?? "That was not recorded.")
-  }
-  return (
-    <div className="mb-4 space-y-2 rounded-lg border p-3">
-      <label className="block text-sm font-medium" htmlFor="spouse-joinder-reason">About a spouse signing: the fact that removes the requirement (or add the spouse as a signer)</label>
-      <select id="spouse-joinder-reason" className="w-full rounded-md border bg-background p-2 text-sm" value={reason} onChange={(e) => setReason(e.target.value)}>
-        <option value="">Choose the fact</option>
-        {facts.map(([key, f]) => <option key={key} value={key}>{f.label}</option>)}
-      </select>
-      <input aria-label="Who stated this fact" placeholder="Who stated it (blank means the seller)" className="w-full rounded-md border bg-background p-2 text-sm" value={statedBy} onChange={(e) => setStatedBy(e.target.value)} />
-      {rule && !rule.verified && <p className="text-xs">Rule not yet confirmed by counsel.</p>}
-      <Button size="sm" variant="outline" disabled={!reason || busy} onClick={record}>I attest the seller told me this</Button>
-      {failed && <p className="text-xs text-destructive">{failed}</p>}
-    </div>
-  )
-}
-

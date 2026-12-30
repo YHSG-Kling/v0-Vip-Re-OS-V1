@@ -10,7 +10,7 @@
 // signature/initial/date type. A field that names no party, or TWO parties, is returned as AMBIGUOUS
 // — never auto-assigned, so a signature can never land on the wrong party's line. Pure (no I/O).
 
-export type SignerRole = "buyer" | "co_buyer" | "seller" | "co_seller" | "agent" | "listing_agent"
+export type SignerRole = "buyer" | "co_buyer" | "seller" | "co_seller" | "agent" | "listing_agent" | "spouse"
 export type AnchorType = "signature" | "initial" | "date"
 
 export interface EsignAnchor {

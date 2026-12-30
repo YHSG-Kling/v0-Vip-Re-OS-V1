@@ -464,7 +464,16 @@ async function capture(browser: Browser, plan: PagePlan, persona: string | null,
   if (height > vp.height) { await page.setViewportSize({ width: vp.width, height }); await sleep(1200) }
   // the Next dev-mode indicator ("N issues" badge) is the dev server's, not the app's — keep it out of the picture
   await page.addStyleTag({ content: "nextjs-portal{display:none!important}" }).catch(() => {})
-  const shot = await page.screenshot({ path: join(OUT, file), timeout: 120_000 }).then(() => true).catch(() => false)
+  // A PICTURE OF A LOADING PAGE IS NOT THE PAGE (wave 160): wait for the data, then assert nothing is still loading.
+  let loading: string[] = []
+  if (plan.settled) {
+    const stillLoading = () => Array.from(document.querySelectorAll(".animate-pulse, .animate-spin, [aria-busy='true'], main p, main span"))
+      .filter((e) => (e as HTMLElement).offsetParent !== null && (e.matches(".animate-pulse, .animate-spin, [aria-busy='true']") || /^(reading|loading|analy[sz]ing|checking)\b.*(…|\.\.\.)$/i.test((e.textContent ?? "").trim())))
+      .map((e) => (e.textContent ?? "").trim().slice(0, 60) || String(e.className).slice(0, 60))
+    for (let i = 0; i < 90 && (loading = await page.evaluate(stillLoading)).length > 0; i++) await sleep(1000)
+    if (loading.length) pageErrors.push(`still loading: ${loading.slice(0, 3).join(" | ")}`)
+  }
+  const shot = !loading.length && await page.screenshot({ path: join(OUT, file), timeout: 120_000 }).then(() => true).catch(() => false)
   const labelPx = shot ? await stampLabel(join(OUT, file), captionFor(TREE, plan.id, variant, width, persona), SCALE).catch(() => undefined) : undefined
   const finalUrl = page.url().replace(APP, "")
   await ctx.close()
