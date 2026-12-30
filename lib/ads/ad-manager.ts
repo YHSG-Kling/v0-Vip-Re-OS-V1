@@ -207,6 +207,9 @@ export async function proposeAdOptimizations(
 
   const decisions = evaluateAdPerformance(perfs)
   let proposed = 0
+  // SCALING is releasing spend, so a payer-paid campaign's scale goes to its payer; a pause stays open to the broker.
+  const held = await payerHeldCampaigns(supabase, brokerageId, decisions.filter((d) => d.verdict === "scale").map((d) => d.campaignId))
+    .catch((e: Error) => { console.error("[ad-manager]", e.message); return null })
   for (const d of decisions) {
     if (d.verdict === "hold") continue
     const actionType = d.verdict === "scale" ? "scale_ad_creative" : "pause_ad_campaign"
@@ -220,7 +223,8 @@ export async function proposeAdOptimizations(
       .in("status", ["proposed", "approved", "executing"])
       .maybeSingle()
     if (existing) continue
-    const input: Record<string, unknown> = { campaign_id: d.campaignId }
+    if (d.verdict === "scale" && (!held || (held.has(d.campaignId) && !held.get(d.campaignId)!.release_user_id))) continue
+    const input: Record<string, unknown> = { campaign_id: d.campaignId, ...(d.verdict === "scale" ? held!.get(d.campaignId) : {}) }
     if (d.verdict === "scale" && d.suggestedDailyBudget) input.new_daily_budget = d.suggestedDailyBudget
     const { error } = await supabase.from("ad_manager_actions").insert({
       brokerage_id: brokerageId, action_type: actionType, action_input: input,
@@ -534,6 +538,54 @@ async function runAdHandler(
 
 export interface AutonomousShiftResult { ok: boolean; shiftedDailyUsd: number; from: { id: string; before: number; after: number } | null; to: { id: string; before: number; after: number } | null; error?: string }
 
+/**
+ * WHO ALONE RELEASES (OI-W160-12): the campaigns somebody other than the tenant pays for, each with that person (the paying
+ * agent; a paying team's lead). THE ONE payer filter (lib/lead-assignment/paid-source-owner.ts adSpendCounts). Throws when who
+ * paid cannot be read — no money moves on a guess.
+ */
+async function payerHeldCampaigns(svc: any, brokerageId: string, campaignIds: string[]): Promise<Map<string, { release_user_id?: string; waits_for: string }>> {
+  const { adSpendCounts } = await import("@/lib/lead-assignment/paid-source-owner")
+  const { data, error } = await svc.from("ad_campaigns").select("id, targeting_config").eq("brokerage_id", brokerageId).in("id", campaignIds)
+  if (error) throw new Error(`who paid for the ads could not be read (${error.message})`)
+  const others = ((data ?? []) as Array<{ id: string; targeting_config: any }>).filter((c) => !adSpendCounts(c.targeting_config, null))
+  const held = new Map<string, { release_user_id?: string; waits_for: string }>()
+  if (!others.length) return held
+  const { resolvePlanTier } = await import("@/lib/billing/plan-tier")
+  const tier = await resolvePlanTier(svc as never, brokerageId)
+  for (const c of others) {
+    if (adSpendCounts(c.targeting_config, tier)) continue
+    const payer = c.targeting_config.payer
+    let user: string | undefined = payer?.owner_type === "agent" ? payer.owner_id : undefined
+    if (payer?.owner_type === "team") {
+      const team = await svc.from("teams").select("team_lead_id").eq("brokerage_id", brokerageId).eq("id", payer.owner_id).maybeSingle()
+      user = (team.data as { team_lead_id?: string | null } | null)?.team_lead_id ?? undefined
+    }
+    held.set(c.id, { waits_for: payer?.owner_type === "team" ? "your team lead" : "the agent who pays", ...(user ? { release_user_id: user } : {}) })
+  }
+  return held
+}
+
+/**
+ * A budget shift touching a payer-paid campaign moves NOTHING: each such leg becomes a proposal addressed to its payer
+ * (release_user_id — the release door admits that person alone). Returns whether the shift was held.
+ */
+export async function holdShiftForPayer(svc: any, brokerageId: string, legs: Array<{ id: string; daily: number }>, reason: string): Promise<boolean> {
+  const held = await payerHeldCampaigns(svc, brokerageId, legs.map((l) => l.id))
+  for (const leg of legs) {
+    const who = held.get(leg.id)
+    if (!who?.release_user_id) continue
+    const open = await svc.from("ad_manager_actions").select("id").eq("brokerage_id", brokerageId).eq("action_type", "shift_ad_budget")
+      .contains("action_input", { campaign_id: leg.id }).in("status", ["proposed", "approved", "executing"]).limit(1)
+    if (open.error || (open.data ?? []).length) continue
+    const { error } = await svc.from("ad_manager_actions").insert({
+      brokerage_id: brokerageId, action_type: "shift_ad_budget", action_input: { campaign_id: leg.id, new_daily_budget: leg.daily, ...who },
+      rationale: `Your money, your call: ${reason}`.slice(0, 1000), status: "proposed", proposed_at: new Date().toISOString(),
+    })
+    if (error) console.error(`[ad-manager] payer proposal NOT recorded: ${error.message}`)
+  }
+  return held.size > 0
+}
+
 /** PURE — the daily amounts after moving `shift` from one campaign to another under the hard caps (the receiving
  *  side is clamped by clampDailyBudget; the shift shrinks to what it can absorb; a campaign never drops below $1/day).
  * @proofSeam scripts/autonomous-budgeting-guard.ts asserts the reallocation under the caps directly. */
@@ -565,6 +617,9 @@ export async function executeAutonomousBudgetShift(
   const now = new Date().toISOString()
   const rationale = `AUTONOMOUS (${input.policyRef}): ${input.reason}`.slice(0, 1000)
   const legs: Array<{ id: string; daily: number }> = [{ id: from.id, daily: plan.fromAfter }, { id: to.id, daily: plan.toAfter }]
+  try {
+    if (await holdShiftForPayer(svc, input.brokerageId, legs, input.reason)) return fail("one of these campaigns is paid by an agent or a team; only they can move its budget")
+  } catch (e) { return fail((e as Error).message) }
   for (const leg of legs) {
     const { data: act, error: actErr } = await svc.from("ad_manager_actions").insert({
       brokerage_id: input.brokerageId, action_type: "shift_ad_budget", action_input: { campaign_id: leg.id, new_daily_budget: leg.daily, autonomous: true, policy_ref: input.policyRef },
