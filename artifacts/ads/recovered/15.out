@@ -1,0 +1,96 @@
+lib/listing-presentation/section-drip.ts
+lib/lead-intent/lead-opt-out.ts
+lib/open-house/event-attendance.ts
+lib/agents/outcomes.ts
+lib/agents/agent-client-messages.ts
+lib/providers/dispatch.ts
+lib/services/communication.service.tsx
+lib/workflow-orchestrator/chains/listing-appt-prep.ts
+lib/offers/outside-offer-loop.ts
+lib/kernel/sponsor-conversion.ts
+lib/kernel/manager-registry.ts
+lib/kernel/manager-signals.ts
+lib/kernel/approval-authority.ts
+lib/ai-isa/listing-appointment.ts
+lib/marketing/email-campaign-sender.ts
+933:export async function dispatchEmail(params: DispatchEmailParams): Promise<DispatchResult> {
+934-  // 155R8: a stated origin passes the sink rule first; the dispatcher then re-enters with the SAME params (a forwarder — the WHY is the caller's).
+935-  if (params.origin) { const forwarded: DispatchEmailParams = { ...params, origin: null }; return originAtSink(params, "email", () => dispatchEmail(forwarded)) }
+936-  const purpose = emailPrimaryPurposeOf(params, channelPurposeFor(params))
+937-  return withActionLedger(ledgerContextFor("comms.email.send", "email", params, params.to, emailIntent(params, purpose)), async () => {
+938-  // The body runs inside the action ledger (claim → gates + send → settle). Not re-indented on purpose.
+939-  // ── AUTONOMY GATE: hold an autonomous send from a manager outside its trust boundary ──
+940-  const autonomyHeld = await autonomyGate(params, "email")
+941-  if (autonomyHeld) return autonomyHeld
+942-  // ── COMPLIANCE GATE: Check if contact is eligible for outbound ───────────────
+943-  if (params.contactId || params.leadId) {
+944-    const recipientId = params.contactId || params.leadId
+945-
+946-    // Final straggler gate (1/2): comprehensive suppression check — contact flags
+947-    // (email_unsubscribed + legacy email_opt_out) AND contact_suppression_list,
+948-    // brokerage-scoped. The contact-flag-only gate below misses list-only entries.
+949-    const suppression = await checkSuppression({
+950-      brokerageId: params.brokerageId,
+951-      contactId: params.contactId ?? null,
+952-      // 159G: a lead-keyed e-mail is judged on the lead's own provenance by the inferred-identity outreach policy.
+953-      leadId: params.contactId ? null : (params.leadId ?? null),
+954-      email: params.to ?? null,
+955-      phone: null,
+956-      channel: "email",
+957-      // 159E2: a VERIFIED transactional email is not bound by a MARKETING unsubscribe (CAN-SPAM); every other row still binds.
+958-      transactionalBasis: purpose.transactionalBasis,
+959-    })
+960-    if (suppression.suppressed) {
+961-      console.warn(`[Dispatch] Email blocked for ${recipientId}: ${suppression.reason}`)
+962-      return {
+963-        success: false,
+964-        providerKey: "compliance_gate",
+965-        error: `Outbound blocked: ${suppression.reason}`,
+966-      }
+967-    }
+968-
+969-    // Declared at their first use (159E2): the recipient read below is the first thing that needs the client or the table.
+970-    const supabase = await createServiceClient()
+971-    const table = params.contactId ? "contacts" : "leads"
+972-    const { data: recipient, error: recipientError } = await supabase
+973-      .from(table)
+11: *   user → team → brokerage → superadmin → system default
+69:import { resolvePlatformRoleIdentity, platformStaffCan } from "@/lib/platform/platform-staff-roster"
+71:// platform-side caller. A value import of this module put the platform staff evidence door on the tenant half of the import
+103: *  to the system default. The dispatcher's brokerageId is its callers' verified tenant (the same
+112:function isAutonomousSend(args: { managerKey?: ManagerKey | null; systemSource?: string; humanApproved?: boolean }): boolean {
+113:  const managerKey = managerForDispatch(args.managerKey, args.systemSource)
+115:  return !(args.humanApproved === true || args.systemSource === HUMAN_APPROVED_SYSTEM_SOURCE)
+127:  /** Source system for vendor usage attribution, e.g. 'ai_isa', 'campaign' */
+128:  systemSource?: string
+145:   * unset for transactional / B2B / system sends (never gated).
+202:  // managerKey was passed (the ledger then names brokerages.ai_isa_system_user_id, never the agent).
+203:  const managerKey = managerForDispatch(params.managerKey, params.systemSource) ?? (isAiIsaSystemSource(params.systemSource) ? "ai_isa" : null)
+208:    : { type: "system" }
+225:    systemSource: params.systemSource ?? null,
+268:  if (r.providerKey === "platform_publisher_gate") return { kind: "human", detail: "a member of the platform's staff sends it, to a prospective subscriber rather than a brokerage's contact or lead" }
+281:    brokerageId: params.brokerageId, action: `comms.${channel}.propose`, channel, actor: params.userId ? { type: "user", userId: params.userId } : { type: "system" },
+282:    subject, riskClass: "COMMUNICATION", systemSource: params.systemSource ?? null, cycle: o.cycle ?? null, trustClass: o.trustClass ?? null,
+385:  const detail = { email_primary_purpose: { commercial: purpose.commercial, channel_purpose: purpose.channelPurpose, transactional_basis: purpose.transactionalBasis, why: purpose.why } }
+474:  systemSource?: string
+478:  channelPurpose?: string | null
+480:  // Explicit managerKey wins; otherwise infer the owning manager from the systemSource so
+482:  const managerKey = managerForDispatch(args.managerKey, args.systemSource)
+484:  const humanApproved = args.humanApproved === true || args.systemSource === HUMAN_APPROVED_SYSTEM_SOURCE
+503:        systemSource: args.systemSource,
+514:  // ISA rule), NOT a reply inside the person's own live thread (channelPurpose "conversation" — they wrote first), and NOT a
+519:  const machineOnItsOwnToClient = !!args.contactId && !args.leadId && !args.userId && args.channelPurpose !== "conversation"
+555:        subject: { type: "contact", id: args.contactId ?? null }, channel: channel ?? "email", systemSource: args.systemSource ?? null,
+614:// recordSelfHeal. A broken budget system must never silence a consented client
+623:  systemSource?: string
+641:    const capability = args.systemSource && BILLING_NOTICE_SOURCES.has(args.systemSource) ? "billing.notice" : "comms.send"
+655:        system_source: args.systemSource ?? "dispatch",
+670:      // The budget system couldn't answer (ledger read failed) — FAIL OPEN: proceed,
+679:          system_source: args.systemSource ?? "dispatch",
+691:      // ride in separate (non-rendered) detail keys for platform staff.
+700:          system_source: args.systemSource ?? "dispatch",
+727:        system_source: args.systemSource ?? "dispatch",
+766:  systemSource?: string; /** WAVE 156 (156M): the send's params object — its receipt (the ledger row) carries this verdict. */ receipt?: object
+770:  const d = await evaluateDeconflict({ ...args, requestingManager: managerForDispatch(null, args.systemSource) })
+771:  if (args.receipt) rememberDeconflictVerdict(args.receipt, d, args.channel, managerForDispatch(null, args.systemSource) ?? null); if (d.allowed) return null
+786:/** PURE. The caller's explicit purpose, else the systemSource inference the email path always used. */
