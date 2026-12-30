@@ -21,7 +21,7 @@
  * - ONE FIELD DICTIONARY: LEAD_CONTACT_FIELD_DICTIONARY (at the foot of this file) says what happens to every column of both tables.
  */
 
-import { unverifyChangedMailing } from "@/lib/providers/mailing-cass-gate"
+import { carriedMailingVerification, unverifyChangedMailing } from "@/lib/providers/mailing-cass-gate"
 import { isLeadRejected, LEAD_REJECTED_REFUSAL } from "@/app/types/lead-management"
 import { peopleDataProfileToContactColumns, HOUSEHOLD_FINANCIAL_CONTACT_COLUMNS } from '@/lib/lead-pipeline/enrichment-column-map'
 import { mergeLifeEvents } from '@/lib/enrichment/life-event-vocabulary'
@@ -535,7 +535,8 @@ async function convertLeadOnce(
       zip_code:                 data.lead.zip_code ?? data.lead.property_zip_code ?? null,
       mailing_address:          data.lead.mailing_address ?? null,
       mailing_address_source:   data.lead.mailing_address_source ?? null,
-      mailing_address_verified: data.lead.mailing_address_verified ?? null,
+      // A provider's flag is not a verified address (wave 160 TZC): verified and its date travel only with the lob_cass verdict.
+      ...carriedMailingVerification(data.lead),
       // CARRY THE WHEN, NOT JUST THE WHETHER. m511 added this column for the
       // reason its own title gives — a lead address could be verified forever
       // with no record of when. The flag above was already carried and this was
@@ -545,7 +546,6 @@ async function convertLeadOnce(
       // one of the facts the conversion gate accepts as qualifying — inheriting
       // the verdict while dropping its date is how a stale verification becomes
       // permanent.
-      mailing_address_verified_at: data.lead.mailing_address_verified_at ?? null,
       mailing_city:             data.lead.mailing_city ?? null,
       mailing_state:            data.lead.mailing_state ?? null,
       mailing_zip:              data.lead.mailing_zip ?? null,
@@ -898,7 +898,8 @@ function planLinkToExisting(
   if (["mailing_address", "mailing_city", "mailing_state", "mailing_zip"].some((k) => String(cur(k) ?? "").trim().toLowerCase() !== String(incoming[k] ?? "").trim().toLowerCase())) {
     for (const k of ["mailing_address_verified", "mailing_address_verified_at", "mailing_address_source"]) delete patch[k]
   }
-  return { patch: unverifyChangedMailing(c, patch), filled, pending }
+  const written = unverifyChangedMailing(c, patch)
+  return { patch: written, filled: filled.filter((k) => k in written), pending }
 }
 
 /** Link the lead to the contact its person already is: the link FIRST (the same compare-and-set as a new contact's — the commit

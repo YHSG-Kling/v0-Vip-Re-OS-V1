@@ -34,7 +34,7 @@ export const AFTER_HOURS_FULL_SHARE = 0.5
 
 // TOMBSTONE (wave 160 TZC): the US_STATE_TIME_ZONE table that stood here was a copy of the calling window's state→zone table.
 // Survivor: lib/constants/us-states.ts STATE_TO_IANA_TIMEZONE. Puerto Rico (the one row only this copy had) stays here, so the
-// calling window's answer for PR is unchanged.
+// CDA deadline zone and the fatigue zone answer for PR as before (the calling window has no Puerto Rico row).
 const US_STATE_TIME_ZONE: Readonly<Record<string, string>> = { ...STATE_TO_IANA_TIMEZONE, PR: "America/Puerto_Rico" }
 
 /** PURE: the IANA zone for a two-letter state, or null when unknown / absent. */

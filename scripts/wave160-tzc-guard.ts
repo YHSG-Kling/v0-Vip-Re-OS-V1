@@ -188,9 +188,21 @@ async function main() {
   const gate = await load("lib/providers/mailing-cass-gate.ts")
   await check("the address verifier's own verdict on the new address is kept", () => gate.unverifyChangedMailing(person(), { mailing_zip: "40202", mailing_address_verified: true, mailing_address_source: "lob_cass" }).mailing_address_verified === true
     && gate.unverifyChangedMailing(person(), { mailing_zip: "40202", mailing_address_verified: true, mailing_address_source: "enrichment" }).mailing_address_verified === false)
-  for (const [label, rel, call] of [["capture merge", "lib/contact-pipeline/contact-capture.ts", "update(unverifyChangedMailing(existing, {"], ["lead-to-contact link", "lib/contact-promotion/contact-creator.ts", "patch: unverifyChangedMailing(c, patch)"], ["contact enrichment", "lib/lead-pipeline/enrichment-orchestrator.ts", "unverifyChangedMailing(entity, guardedContact.patch)"]]) {
+  for (const [label, rel, call] of [["capture merge", "lib/contact-pipeline/contact-capture.ts", "update(unverifyChangedMailing(existing, {"], ["lead-to-contact link", "lib/contact-promotion/contact-creator.ts", "unverifyChangedMailing(c, patch)"], ["contact enrichment", "lib/lead-pipeline/enrichment-orchestrator.ts", "unverifyChangedMailing(entity, guardedContact.patch)"]]) {
     await check(`the ${label} writer goes through the same rule`, () => blankComments(readFileSync(join(ROOT, rel), "utf8")).includes(call))
   }
+
+  const { createContactFromLead } = await load("lib/contact-promotion/contact-creator.ts")
+  const converted = async (source: string) => {
+    tables = { leads: [{ id: "l1", brokerage_id: "b1", contact_id: null }] }
+    const lead = { id: "l1", brokerage_id: "b1", first_name: "Ana", last_name: "Ray", phone: "+18505550111", mailing_address: "1 Palafox St", mailing_city: "Pensacola", mailing_state: "FL", mailing_zip: "32501", mailing_address_source: source, mailing_address_verified: true, mailing_address_verified_at: "2026-12-01T00:00:00Z" }
+    const r = await createContactFromLead(G.__TZC, { leadId: "l1", lead, agentId: "a1", brokerageId: "b1" })
+    const row = tables.contacts?.[0]
+    return row ? `${row.mailing_address_verified} ${cc.recipientLocationEvidence(row).verifiedState}` : `no contact: ${r.error}`
+  }
+  await check("a lead's provider flag does not make the new contact verified", async () => { const v = await converted("enrichment"); return v === "false null" || v })
+  await check("CONTROL the lead's lob_cass verdict carries", async () => { const v = await converted("lob_cass"); return v === "true FL" || v })
+  await check("a provider's flag on an unchanged address leaves the contact's own", () => !("mailing_address_verified" in gate.unverifyChangedMailing(person(), { mailing_zip: "42001", mailing_address_verified: true, mailing_address_source: "enrichment" })))
 
   console.log("\nD3. an allowed send keeps where its zone came from")
   await check("the compliance log row of an allowed text names state, ZIP, county, zone and map digest", async () => {

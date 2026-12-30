@@ -32,7 +32,7 @@ const MAILING_FIELDS = ["mailing_address", "mailing_city", "mailing_state", "mai
 /**
  * PURE (wave 160 TZC): `mailing_address_verified` is a statement about ONE address. A write that changes the street, city, state
  * or ZIP of a row unverifies it, unless the same write is this gate's Lob verdict on the new address (source lob_cass with its
- * flag). The verified ZIP decides the calling window, so a stale flag would judge a person in the wrong time zone. `prior` null
+ * flag). A provider's "verified" is never that verdict: on an unchanged address it is dropped, leaving the row's own. The verified ZIP decides the calling window, so a stale flag would judge a person in the wrong time zone. `prior` null
  * (unreadable) counts as changed.
  */
 export function unverifyChangedMailing<T extends object>(prior: object | null | undefined, patch: T): T {
@@ -40,8 +40,22 @@ export function unverifyChangedMailing<T extends object>(prior: object | null | 
   const next = patch as Record<string, unknown>
   const norm = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase()
   const changed = MAILING_FIELDS.some((k) => next[k] !== undefined && (!was || norm(next[k]) !== norm(was[k])))
-  if (!changed || (next.mailing_address_source === CASS_SOURCE && next.mailing_address_verified !== undefined)) return patch
+  if (next.mailing_address_source === CASS_SOURCE && next.mailing_address_verified !== undefined) return patch
+  if (!changed) {
+    if (next.mailing_address_verified !== true) return patch
+    const { mailing_address_verified, mailing_address_verified_at, mailing_address_source, ...kept } = next
+    return kept as T
+  }
   return { ...patch, mailing_address_verified: false, mailing_address_verified_at: null }
+}
+
+/** PURE: the same rule for a row carried onto a new record — its flag travels only when this verifier (lob_cass) produced it. */
+export function carriedMailingVerification(row: { mailing_address_source?: string | null; mailing_address_verified?: boolean | null; mailing_address_verified_at?: string | null }) {
+  const ours = row.mailing_address_source === CASS_SOURCE
+  return {
+    mailing_address_verified: ours ? row.mailing_address_verified ?? null : false,
+    mailing_address_verified_at: ours ? row.mailing_address_verified_at ?? null : null,
+  }
 }
 
 export interface MailingGateLead {

@@ -350,7 +350,9 @@ const create = cc.createContactFromLead as ((s: any, d: any) => Promise<any>) | 
     const full: Row = { ...L }
     for (const col of L_COLS) if (full[col] === undefined) full[col] = `L_${col}`
     Object.assign(full, { id: nextLead(), contact_id: null, brokerage_id: BA, agent_id: AG_SALLY, life_events: null, enrichment_profile: null,
-      lead_temperature: "hot", preferred_channel: "sms", tags: ["austin"], notes: null })
+      lead_temperature: "hot", preferred_channel: "sms", tags: ["austin"], notes: null,
+      // FIXTURE MOVED (wave 160 TZC): the verified flag and its date travel only with the address verifier's own verdict.
+      mailing_address_source: "lob_cass" })
     world({ leads: [full] })
     await quiet(() => create!(db(), { leadId: full.id, lead: full, agentId: AG_SALLY, brokerageId: BA }))
     const w = contactsOf(full.id)[0] ?? {}
