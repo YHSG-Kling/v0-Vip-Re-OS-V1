@@ -442,6 +442,18 @@ export async function dispatchKernelEvent(params: DispatchKernelEventParams): Pr
   // resolveEventContacts — the same resolver the portal/sequence path uses,
   // which returns BOTH represented sides of a transaction — fills in for bare
   // emitters that forward only an entity id.
+  // A deal that ended LOST may leave a backup ready on its listing: propose it to the listing agent (seller opt-in only).
+  if (params.brokerageId && params.event === KernelEvent.TRANSACTION_STAGE_CHANGED && params.entityType === "transaction") {
+    try {
+      const { data: ended } = await svc.from("transactions").select("listing_id, stage, status").eq("id", params.entityId).eq("brokerage_id", params.brokerageId).maybeSingle()
+      const t = ended as { listing_id: string | null; stage: string | null; status: string | null } | null
+      if (t?.listing_id && (t.stage === "LOST" || t.status === "lost")) {
+        const { proposeBackupPromotion } = await import("@/lib/kernel/calendar-deadline-watcher")
+        await proposeBackupPromotion(svc as never, params.brokerageId, t.listing_id)
+      }
+    } catch (e) { console.error("[event-reactor] backup proposal failed:", e) }
+  }
+
   const DEAL_END_EVENTS: string[] = [
     KernelEvent.TRANSACTION_CLOSED,
     KernelEvent.TRANSACTION_STAGE_CHANGED,

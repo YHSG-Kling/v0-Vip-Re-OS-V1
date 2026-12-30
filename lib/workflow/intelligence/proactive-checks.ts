@@ -394,7 +394,9 @@ export async function scanContingenciesNearingDeadline(input: {
 
     if (input.brokerageId) query = query.eq("brokerage_id", input.brokerageId)
 
-    const { data: transactions } = await query
+    const { data: transactions, error } = await query
+    // A refused read is not "nothing due": the caller hears it (CLAUDE.md §3).
+    if (error) throw new Error(`Contingency deadlines could not be read: ${error.message}`)
 
     const results: ContingencyExpiringSoon[] = []
     const now = Date.now()
@@ -425,8 +427,9 @@ export async function scanContingenciesNearingDeadline(input: {
     }
 
     return results
-  } catch {
-    return []
+  } catch (e) {
+    console.error("[proactive-checks] contingency scan could not check:", e)
+    throw e
   }
 }
 
