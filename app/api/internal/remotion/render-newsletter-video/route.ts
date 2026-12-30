@@ -396,6 +396,7 @@ Return ONLY the spoken text.`) + fix
         logoUrl:       reelBrand.logoUrl ?? undefined,
         brokerageName: reelBrand.brokerageName,
         showEhoMark:   reelBrand.showEhoMark,
+        fontFamily:    reelBrand.fontFamily,
       },
       voiceoverUrl: voiceoverUrlStored,
       // THE VIDEO IS AS LONG AS THE DIGEST (wave 78): the measured narration

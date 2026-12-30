@@ -48,6 +48,7 @@ export interface DirectorIdentity {
   primaryColor: string
   accentColor: string
   logoUrl: string | null
+  fontFamily?: string | null
 }
 
 /** The brand block every composition takes, from the resolved identity. */
@@ -61,6 +62,7 @@ export function brandBlock(id: DirectorIdentity): Record<string, unknown> {
     ...(id.agentPhone ? { agentPhone: id.agentPhone } : {}),
     ...(id.agentPhotoUrl ? { agentPhotoUrl: id.agentPhotoUrl } : {}),
     ...(id.logoUrl ? { logoUrl: id.logoUrl } : {}),
+    ...(id.fontFamily ? { fontFamily: id.fontFamily } : {}),
   }
 }
 
@@ -601,6 +603,7 @@ export async function resolveDirectorIdentity(
     primaryColor: brand.primaryColor,
     accentColor: brand.accentColor,
     logoUrl: brand.logoUrl,
+    fontFamily: brand.fontFamily,
   }
 }
 

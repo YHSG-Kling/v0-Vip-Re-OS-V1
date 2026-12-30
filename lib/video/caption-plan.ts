@@ -545,3 +545,30 @@ export function activeWordIndex(cue: CaptionCue, frame: number): number {
   }
   return idx
 }
+
+// ─── Stressed words — where a shot changes (the narration's own timings) ─────
+
+const NUMBER_WORD = /^(\d[\d,.]*|\$?\d.*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(thir|four|fif|six|seven|eigh|nine)teen|(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(-\w+)?|hundred|thousand|million)$/i
+const bare = (w: string) => w.replace(/[^\p{L}\p{N}$-]/gu, "")
+
+/** PURE — a cut the narration times, else the composition's untimed split (scripts/composition-segments.ts judges the latter). */
+export function cutOr(untimed: number, timed: number | null): number {
+  return timed ?? untimed
+}
+
+/**
+ * PURE — the frame a stressed word is spoken, from the cues' word timings. A figure is stressed from its FIRST spoken number
+ * ("twenty-four days" → the onset of "twenty-four"). `numberLed` takes only a match that a number leads ("136 homes", never
+ * "Sampleton homes"). No word timings, or no match → null, and the composition keeps its even split.
+ */
+export function stressedWordFrame(cues: readonly CaptionCue[] | null | undefined, key: RegExp, opts: { numberLed?: boolean; after?: number } = {}): number | null {
+  const words = (cues ?? []).flatMap((c) => c.words ?? [])
+  for (let i = 0; i < words.length; i++) {
+    if (words[i].fromFrame < (opts.after ?? 0) || !key.test(bare(words[i].text))) continue
+    let at = i
+    while (at > 0 && NUMBER_WORD.test(bare(words[at - 1].text))) at--
+    if (opts.numberLed && at === i) continue
+    return words[at].fromFrame
+  }
+  return null
+}
