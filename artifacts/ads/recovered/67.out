@@ -1,0 +1,5 @@
+Exit code 137
+406:  const claim = claimed as { brokerage_id: string; action_type: string; action_input: Record<string, unknown> }
+410:    outcome = await runAdHandler(claim.action_type, claim.brokerage_id, claim.action_input, svc, approverUserId)
+
+This command was cut off: it was killed while Claude Code was shutting down, so any exit code comes from the kill, not from the command. It will not be rerun automatically and may be half done. Check what it completed before you continue or rerun it. If it could have brought the machine down, for example by using too much memory, do the work another way.
