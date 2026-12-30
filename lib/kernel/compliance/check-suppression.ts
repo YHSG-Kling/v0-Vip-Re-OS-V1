@@ -142,10 +142,10 @@ export function platformOptedOut(details: Record<string, unknown> | null | undef
 
 /**
  * PURE — does a platform_suppression_list row with this reason bind a send on this channel? `federal_dnc` is the telephone
- * registry (calls and texts only); every other reason — and an unknown or missing one (fail closed) — binds every channel.
+ * registry and `sms_stop` a texted STOP (calls and texts only, both); every other reason — and an unknown or missing one (fail closed) — binds every channel.
  */
 function platformReasonBinds(reason: string | null | undefined, channel: SuppressionChannel): boolean {
-  if (reason === 'federal_dnc') return channel === 'sms' || channel === 'phone'
+  if (reason === 'federal_dnc' || reason === 'sms_stop') return channel === 'sms' || channel === 'phone'
   return true
 }
 
@@ -672,10 +672,18 @@ export async function addSuppression(params: {
   /** Wave 148: false when the caller ALREADY wrote the contact's opt-out flags in the same act (lib/ai-isa/opt-out-writer.ts
    *  writeOptOut) — only the list row and the ledger row are written here. Default true (unchanged). */
   writeContactFlags?: boolean
+  /** LV-COMMS: a number-keyed STOP delivered again adds no second row (same brokerage, channel and number). */
+  idempotent?: boolean
 } = {}): Promise<AddSuppressionResult> {
   const supabase: any = opts.client ?? createServiceClient()
   const now = new Date().toISOString()
   const errors: string[] = []
+
+  if (opts.idempotent && params.phone && !params.contactId) {
+    const { data: had, error: hadError } = await supabase.from('contact_suppression_list').select('id')
+      .eq('brokerage_id', params.brokerageId).eq('channel', params.channel).eq('phone', params.phone).limit(1).maybeSingle()
+    if (!hadError && had?.id) return { suppressed: true, contactFlagsUpdated: null, errors: [] } as unknown as AddSuppressionResult
+  }
 
   // ── WRITE 1 — the suppression-list row. This is the one `checkSuppression`
   //    reads, so it is the one that decides whether the opt-out BINDS.

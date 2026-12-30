@@ -118,6 +118,7 @@ export function claimsRemoval(reply: string | null | undefined): boolean {
 }
 const REMOVAL_CLAIMS: readonly RegExp[] = [
   /\b(?:i|we)(?:'ve|'ll| have| will| am going to| are going to)? (?:now )?(?:remove[d]?|take[n]?|taken|took|unsubscribe[d]?|opt(?:ed)?) you\b(?! (?:through|to the))/,
+  /\b(?:i|we)(?:'ve|'ll| have| will)? (?:removed|taken off|deleted|unsubscribed) your (?:e-?mail|address|number)\b/,
   /\byou(?:'ve| have|'ll| will| are|'re)(?: now)?(?: been| be)? (?:removed|unsubscribed|opted[- ]out|taken off)\b/,
   /\byou(?:'re| are) (?:now )?off (?:our|the) (?:list|call list)\b/,
   /\badded (?:you|your number) to (?:our |the )?(?:internal )?(?:do[- ]not[- ](?:call|contact)|no[- ]call)\b/,
@@ -164,4 +165,37 @@ export function detectOptOutIntent(text: string, opts: { spoken?: boolean } = {}
   if (preference) return { ...none, preference }
   if (UNCLEAR_STOPS.test(lower)) return stop("telephone", { ambiguous: true })
   return none
+}
+
+/**
+ * THE ONE STOP RULE (OI-W160-10; also read by lane LV-COMMS's doors). PURE. The channels a TEXTED or SPOKEN stop writes:
+ * texts AND calls; e-mail and mail only when the words name them, or name everything ("do not contact me"). Read as speech, so
+ * a bare keyword is about the telephone. The e-mail and social doors keep the detector's own channel.
+ */
+export function stopRequestChannels(words: string | null | undefined): Array<"sms" | "phone" | "email" | "direct_mail"> {
+  const t = String(words ?? "").toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\bdon'?t\b/g, "do not")
+  if (detectOptOutIntent(t, { spoken: true }).channel === "all" && detectOptOutIntent(t, { spoken: true }).isOptOut) return ["sms", "phone", "email", "direct_mail"]
+  if (/\bfrom everything\b|\bunsubscribe (?:me )?(?:from )?all\b|\bdnc\b|\bstop all\b(?! (?:the |these )?(?:calls|texts))/.test(t)) return ["sms", "phone", "email", "direct_mail"]
+  const out: Array<"sms" | "phone" | "email" | "direct_mail"> = ["sms", "phone"]
+  // ONLY the channels NAMED: judged clause by clause, so "letters are fine but stop texting" stops no mail.
+  const NOUN = { email: "\\be-?mail", direct_mail: "(?<![-a-z])(?:mail|mailing|mailers?|postcards?|letters?)\\b" } as const
+  const verb = /\b(?:stop|no|unsubscribe|remove|do not|quit|never)\b/
+  const fine = /\b(?:fine|ok|okay|better|good|works|instead|love|like|prefer|keep)\b/
+  const asked = t.replace(/\b(?:just|only|you can(?: still)?|please) e-?mail(?: (?:it|them|me))?\b|\be-?mail(?: (?:it|them|me))? instead\b/g, " ")
+  for (const sentence of asked.split(/[.;!?]|\b(?:but|however|though|although)\b/)) {
+    let carried = false
+    for (const part of sentence.split(",")) {
+      const says = verb.test(part)
+      if (!says && fine.test(part)) { carried = false; continue }
+      carried ||= says
+      for (const channel of ["email", "direct_mail"] as const) {
+        const n = NOUN[channel]
+        const named = says
+          ? new RegExp(`\\b(?:stop|no|no more|unsubscribe|remove|do not|quit|never)\\b[^]{0,30}${n}`).test(part) || new RegExp(`${n}\\w*[^]{0,15}\\bstop\\b(?!\\s+(?:the )?(?:text|call|messag))`).test(part)
+          : carried && part.trim().split(/\s+/).length <= 4 && new RegExp(n).test(part) // "stop calling, texting, and emailing me"
+        if (named && !out.includes(channel)) out.push(channel)
+      }
+    }
+  }
+  return out
 }
