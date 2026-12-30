@@ -27,6 +27,7 @@
 
 import { createServiceClient } from "@/lib/supabase/service"
 import { LANGUAGE_NAMES } from "@/lib/video/language-vocabulary"
+import { detectOptOutIntent } from "@/lib/ai-isa/opt-out-utils"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -845,12 +846,15 @@ export function preferencesFromOwnWords(body: string): StatedPreference[] {
       if (m) { out.push({ key, value: r.value, confidence: 0.9, quote: quoteOf(text, m.index) }); return }
     }
   }
-  take("channel_preference", CHANNEL_RULES)
-  take("preferred_contact_time", TIME_RULES)
+  // A limit that is not a stop ("do not call me before 10") is read by the ONE stop detector and kept as their preference.
+  const limit = detectOptOutIntent(text, { spoken: true }).preference
+  if (limit) out.push({ key: limit.key, value: limit.value, confidence: 0.9, quote: quoteOf(text, 0) })
+  if (limit?.key !== "channel_preference") take("channel_preference", CHANNEL_RULES)
+  if (limit?.key !== "preferred_contact_time") take("preferred_contact_time", TIME_RULES)
   const lang = statedLanguage(text)
   if (lang) out.push({ key: "language", value: lang.code, confidence: 0.9, quote: quoteOf(text, Math.max(0, lang.idx)) })
   take("communication_format", FORMAT_RULES)
-  take("contact_frequency", FREQUENCY_RULES)
+  if (limit?.key !== "contact_frequency") take("contact_frequency", FREQUENCY_RULES)
   take("barrier", BARRIER_RULES)
   take("explanation_style", EXPLANATION_RULES)
   take("scenario_choice", SCENARIO_RULES)

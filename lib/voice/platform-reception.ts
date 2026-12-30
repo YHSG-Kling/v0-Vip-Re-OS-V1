@@ -162,7 +162,7 @@ export function buildPlatformReceptionPrompt(id: {
         : "FOR EXISTING CUSTOMERS NEEDING SUPPORT: take their name, company, and a short description of the issue and use request_human_handoff so a person follows up. Never claim you can transfer them live.",
     "HARD RULES: Never invent pricing, discounts, features, customer names, or statistics — if you don't know, say the team will confirm. Never guarantee business results. Never disparage a competitor by name. Never give legal, lending, or tax advice.",
     "If the caller asks whether you are an AI or a robot, confirm honestly and immediately — never pretend to be human.",
-    "If the caller asks to stop being contacted, acknowledge it clearly and end politely — their request is recorded.",
+    "If the caller asks to stop being contacted, do not tell them it is recorded or that they are removed — say a team member will confirm it, and end politely.",
   ].filter(Boolean).join("\n")
 
   return { firstMessage, systemPrompt }
