@@ -1015,9 +1015,8 @@ async function renderRemotionReel(args: {
     // THE AUDIT ROW CARRIES WHAT WAS STAGED. It used to file
     // `{ kind, music_mood }` — a row the Asset Manager, the cache economics and
     // the /v/[slug] page could read nothing from. Now the composition's real
-    // props (minus the two blobs: the per-word caption cues and the QR data
-    // URI, named in `audit_omitted` so their absence is not mistaken for
-    // "never staged") plus the companion card under the ONE key
+    // props,
+    // plus the companion card under the ONE key
     // render-decision.ts resolveThumbnailProps reads, `thumbnail_props`, which
     // is where lib/geo/video-landing.ts seoHintFromRenderProps reads the hint
     // back for og:description. NO snake `voiceover_url` is filed: the
@@ -1110,24 +1109,15 @@ async function renderRemotionReel(args: {
 const THUMB_COMPOSITION = "VideoCoverThumb"
 
 /**
- * The staged props as the audit row files them: everything the composition
- * was actually given, minus the two payloads that are large and carry no
- * fact — the per-word caption cues (hundreds of entries per reel) and the QR
- * PNG data URI. Their keys are recorded in `audit_omitted` so a reader can
- * tell "omitted for size" from "never staged". PURE.
+ * The staged props as the render row files them: everything the composition was given. The row is what the queue
+ * renderer re-renders for the other frame shapes (`placement`), so a payload left out is missing from that video.
+ * (The wave-61 `audit_omitted` size trim, which dropped the caption cues and the QR code, ended here in wave 160.)
  */
-const AUDIT_OMITTED_KEYS = ["captionsCues", "qrCodeDataUrl"] as const
 function auditableProps(
   staged: Record<string, unknown>,
   extra: Record<string, unknown>,
 ): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  const omitted: string[] = []
-  for (const [k, v] of Object.entries(staged)) {
-    if ((AUDIT_OMITTED_KEYS as readonly string[]).includes(k)) { if (v != null) omitted.push(k); continue }
-    out[k] = v
-  }
-  return { ...out, ...extra, ...(omitted.length ? { audit_omitted: omitted } : {}) }
+  return { ...staged, ...extra }
 }
 
 function buildHybridHookScript(position: "intro" | "outro", facts: ListingFacts, agentName: string): string {

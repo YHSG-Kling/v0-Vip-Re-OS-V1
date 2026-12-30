@@ -404,6 +404,8 @@ async function s() {
   }
   const { DELIVERY_RENDER_OPTIONS } = await import("../lib/video/stitch-graph")
   check("a 45 s render at the delivery cap fits the host's 50 MB", (parseFloat((DELIVERY_RENDER_OPTIONS as any).encodingMaxRate ?? "Infinity") * 45) / 8 + 1.2 < 50, DELIVERY_RENDER_OPTIONS)
+  const rows = (f: string) => stripComments(readFileSync(join(ROOT, `app/api/internal/remotion/${f}/route.ts`), "utf8"))
+  check("the render row keeps every staged prop, so another frame shape can be rendered from it", /return \{ \.\.\.staged, \.\.\.extra \}/.test(rows("render-just-listed")) && /inputProps: \{\s*\.\.\.inputProps,\s*kind: "newsletter_digest"/.test(rows("render-newsletter-video")))
   const outside = (b: { top: number; bottom: number }) => b.top < 0.14 - 0.002 || b.bottom > 0.65 + 0.002
   check("control: a box in the bottom 35% is called outside", outside({ top: 0.7, bottom: 0.72 }) && !outside({ top: 0.5, bottom: 0.52 }))
   for (const id of ["JustListedReel", "NewsletterDigestVideo"]) {
