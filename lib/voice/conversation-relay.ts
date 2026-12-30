@@ -55,6 +55,7 @@
 // fallback to Google is when ElevenLabs itself is unreachable (no
 // ELEVENLABS_API_KEY) — never a vendor preference.
 
+import { OPT_OUT_KEY } from "@/lib/communication/call-disclosures"
 import { elevenLabsModelForLane, ELEVENLABS_REALISM_VOICE_SETTINGS } from "@/lib/video/realism-profile"
 
 /** Platform STOCK ElevenLabs voice (Rachel) — the SAME id as FALLBACK_VOICE_ID
@@ -284,7 +285,8 @@ export interface RelayPlanResponse {
 export function parseRelayPlanRequest(body: any): RelayPlanRequest | null {
   if (!body || typeof body !== "object") return null
   const callSid = String(body.callSid ?? "").trim()
-  const utterance = String(body.utterance ?? "").trim()
+  // A key press arrives as {digit} (wave 160 LP1): the opt-out key is honoured like the spoken words.
+  const utterance = String(body.utterance ?? "").trim() || (String(body.digit ?? "") === OPT_OUT_KEY ? `(pressed ${OPT_OUT_KEY})` : "")
   if (!callSid || !utterance) return null
   const interrupts = Number(body.interrupts)
   return { callSid, utterance: utterance.slice(0, 2000), interrupts: Number.isFinite(interrupts) && interrupts > 0 ? Math.min(Math.round(interrupts), 20) : 0 }

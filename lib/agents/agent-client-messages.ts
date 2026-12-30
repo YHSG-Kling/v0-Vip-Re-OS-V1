@@ -395,7 +395,8 @@ export async function approveClientMessage(
           if (!presetId) return await fail(supabase, messageId, "voice_drop needs a voicemail preset (subject 'preset:<id>')")
           const { orchestrateVoicedropSend } = await import("@/lib/voicedrop/orchestrate-voicedrop-send")
           const r = await orchestrateVoicedropSend({ brokerageId: m.brokerage_id, presetId, contactId: m.recipient_contact_id ?? undefined, toPhone: contact.phone, recipientFirstName: contact.first_name ?? null, systemSource: "agent_client_message" })
-          if (!(r as { success?: boolean }).success) return await fail(supabase, messageId, "voice drop failed")
+          const { CAMPAIGN_VOICEMAIL_HELD } = await import("@/lib/communication/call-disclosures")
+          if (!(r as { success?: boolean }).success) return await fail(supabase, messageId, (r as { error?: string }).error === CAMPAIGN_VOICEMAIL_HELD ? "held until a toll-free opt-out line exists" : "voice drop failed")
         }
       } else {
         // email

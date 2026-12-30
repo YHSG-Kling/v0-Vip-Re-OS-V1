@@ -21,6 +21,11 @@
 // farm territories and its agents' license states (lib/kernel/law-rule-healing.ts loads them). The
 // only literal is the FEDERAL marker.
 
+// CALLING RULES (wave 160 LP1): a `communications` rule may carry `callingRule` (window, Sunday window, calls per 24 hours).
+// The federal floor is FEDERAL_CALLING_FLOOR; the state rows are SEED DATA (./state-calling-rules.json, each with its primary
+// citation, effective date and last-verified date), so this module still names no state.
+import STATE_CALLING_SEED from "./state-calling-rules.json"
+
 export const LAW_RULE_SCOPES = ["advertising", "communications", "disclosures", "agency", "wire_fraud", "privacy", "licensing"] as const
 type LawRuleScope = (typeof LAW_RULE_SCOPES)[number]
 
@@ -37,6 +42,14 @@ const LAW_RULE_PROVENANCE = ["seed", "law_rule_healing", "compliance_officer"] a
 type LawRuleProvenance = (typeof LAW_RULE_PROVENANCE)[number]
 
 interface LawRuleCitation { title: string; url: string }
+
+export interface CallingHours { startHour: number; endHour: number }
+export interface CallingRule extends CallingHours {
+  /** A different Sunday window; null = the same every day. */
+  sunday: CallingHours | null
+  /** Calls to one person in 24 hours; null = the rule states no cap. */
+  maxCallsPer24h: number | null
+}
 
 export interface LawRule {
   key: string
@@ -57,6 +70,9 @@ export interface LawRule {
   /** state_protected_classes.id for a row rule. */
   rowId?: string
   provenance: LawRuleProvenance
+  callingRule?: CallingRule
+  /** For a seeded row: whether the primary text was read, else "unverified — counsel to confirm" (enforced either way). */
+  verification?: string
   /** The research evidence an auto-enabled / approved row carries (query, excerpt, resolution) — shown to the reviewer. */
   evidence?: Record<string, unknown> | null
 }
@@ -75,6 +91,43 @@ const STATE_EXPECTED_SCOPES: readonly LawRuleScope[] = ["advertising", "licensin
 const USC = (title: number, section: string) => `https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title${title}-section${section}&num=0&edition=prelim`
 
 /** The federal gates the OS already enforces in code — each names its file and its primary citations. */
+/** 47 CFR 64.1200(c)(1): no earlier than 8am, no later than 9pm, at the called party's location. */
+export const FEDERAL_CALLING_FLOOR: CallingRule = Object.freeze({ startHour: 8, endHour: 21, sunday: null, maxCallsPer24h: null })
+
+/** The seeded state calling rows, in the registry's one shape. */
+export const STATE_CALLING_RULES: readonly LawRule[] = Object.freeze(STATE_CALLING_SEED.map((r): LawRule => ({
+  ...r, key: `${r.jurisdiction.toLowerCase()}.communications.calling_hours`, scope: "communications", strictness: "prohibits",
+  enforcement: "enforce", source: "code", file: "lib/communication/call-compliance.ts", active: true, provenance: "seed",
+})))
+
+export interface CallingLimits extends CallingHours {
+  sunday: CallingHours
+  maxCallsPer24h: number | null
+  /** The state rows applied. */
+  ruleKeys: string[]
+  /** Jurisdictions asked about that have no row: the federal floor applied, which is NOT a finding that state law allows it. */
+  noStateRuleOnFile: string[]
+}
+
+/**
+ * PURE: the STRICTEST of the federal floor and the rows of `states`. An EMPTY list means the state could not be established
+ * from anything: every row on file applies (fail closed).
+ */
+export function callingLimitsFor(states: ReadonlyArray<string | null | undefined>): CallingLimits {
+  const asked = [...new Set(states.map((s) => String(s ?? "").trim().toUpperCase()).filter((s) => /^[A-Z]{2}$/.test(s) && s !== FEDERAL_JURISDICTION))].sort()
+  const rows = STATE_CALLING_RULES.filter((r) => r.active && (asked.length === 0 || asked.includes(r.jurisdiction)))
+  const rules = [FEDERAL_CALLING_FLOOR, ...rows.map((r) => r.callingRule!)]
+  const caps = rules.map((r) => r.maxCallsPer24h).filter((n): n is number => n !== null)
+  return {
+    startHour: Math.max(...rules.map((r) => r.startHour)),
+    endHour: Math.min(...rules.map((r) => r.endHour)),
+    sunday: { startHour: Math.max(...rules.map((r) => (r.sunday ?? r).startHour)), endHour: Math.min(...rules.map((r) => (r.sunday ?? r).endHour)) },
+    maxCallsPer24h: caps.length ? Math.min(...caps) : null,
+    ruleKeys: rows.map((r) => r.key),
+    noStateRuleOnFile: asked.filter((s) => !rows.some((r) => r.jurisdiction === s)),
+  }
+}
+
 export const CODE_LAW_RULES: readonly LawRule[] = Object.freeze([
   code("federal.fair_housing.advertising", "advertising", "Fair Housing Act — discriminatory advertising", "prohibits", "lib/compliance-rules/fair-housing-patterns.ts", "1968-04-11", [
     { title: "42 U.S.C. §3604(c)", url: USC(42, "3604") },
@@ -175,7 +228,7 @@ function lawRuleKey(jurisdiction: string, scope: LawRuleScope, name: string): st
  */
 export function buildLawRuleRegistry(rows: readonly StateRuleRow[], verifiedAt: Readonly<Record<string, string>> = {}): LawRule[] {
   const later = (a: string | null, b: string | undefined) => (!b ? a : !a ? b : (Date.parse(b) > Date.parse(a) ? b : a))
-  return [...CODE_LAW_RULES.map((r) => ({ ...r })), ...rows.map(projectStateRuleRow)].map((r) => ({ ...r, lastVerifiedAt: later(r.lastVerifiedAt, verifiedAt[r.key]) }))
+  return [...CODE_LAW_RULES.map((r) => ({ ...r })), ...STATE_CALLING_RULES.map((r) => ({ ...r })), ...rows.map(projectStateRuleRow)].map((r) => ({ ...r, lastVerifiedAt: later(r.lastVerifiedAt, verifiedAt[r.key]) }))
 }
 
 /**

@@ -1441,7 +1441,9 @@ async function main() {
         // tcpa_consent FALSE on purpose: a person's own call needs no autodialer consent — and still never passes a do-not-call.
         tcpa_consent: false, dnc_status: false, dnc_verified_at: iso(FROZEN - DAY), sms_opt_out: false, phone_status: "valid",
         phone_validated_at: iso(FROZEN - DAY), email_opt_out: false, opt_out_channels: [], deleted_at: null,
-        mailing_state: "FL", mailing_address_verified: true, ...extra,
+        mailing_state: "FL", mailing_address_verified: true,
+        // FIXTURE MOVED (wave 160 LP1): a Florida address needs its ZIP — the county picks the zone (no ZIP = both zones).
+        mailing_zip: "33101", ...extra,
       })
       const mem = memSupabase({
         brokerages: [{ id: B1, name: BRAND, phone: B1_LINE }, { id: B2, name: "Other Realty", phone: "+13055550901" }],

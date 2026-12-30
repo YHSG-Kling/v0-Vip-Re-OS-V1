@@ -139,7 +139,7 @@ export async function answerWhisperBridge(
     const { runOutboundCallGates } = await import("@/lib/voice/outbound-call-gates")
     const refusal = await runOutboundCallGates({
       brokerageId: claims.b, toNumber: phone.phone, contactId: claims.c, leadId: null,
-      initiatedBy: claims.u, transactional: false, systemSource: WHISPER_BRIDGE_SYSTEM_SOURCE, liveHumanCall: true,
+      initiatedBy: claims.u, transactional: false, systemSource: WHISPER_BRIDGE_SYSTEM_SOURCE, liveHumanCall: true, excludeVoiceCallId: row.id,
     })
     if (refusal) {
       const { error: stampErr } = await svc.from("voice_calls").update({ status: "blocked", compliance_passed: false, compliance_flags: [refusal.blockReason ?? "gate"] })
