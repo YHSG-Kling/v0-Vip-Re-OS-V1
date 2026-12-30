@@ -32,6 +32,8 @@ import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
 import { SCHEMA_SNAPSHOT } from "./schema-snapshot"
 
 const ROOT = process.env.W159A4_ROOT || process.cwd()
+// FIXTURE MOVED (wave 160 F7 round 2): the partner key is sealed at the save, so the door needs a test encryption key.
+process.env.SECRETS_ENCRYPTION_KEY = "a".repeat(64)
 const AT_BASE = ROOT !== process.cwd()
 let passed = 0, failed = 0
 const fails: string[] = []
@@ -1501,6 +1503,8 @@ async function sectionSecretMasking() {
     seed()
     ;(G.__A4.mem as MemClient).tables.platform_credentials.push(cred(IDX_ROW, "idxbroker", { partner_key: RAW.PARTNER, account_label: "Main IDX" }, { api_key: RAW.SEALED, account_name: "Main IDX" }))
   }
+  const { decryptSecret } = await import("../lib/security/secret-crypto")
+  const sealedAs = (stored: unknown, plain: string): boolean => typeof stored === "string" && stored !== plain && decryptSecret(stored) === plain
   const storedIdxConfig = (): Record<string, unknown> => ((((G.__A4.mem as MemClient).tables.platform_credentials ?? []).find((x: Row) => x.id === IDX_ROW)?.config ?? {}) as Record<string, unknown>)
   seedIdx(); as(U.OWNA)
   r = await quiet(() => integ.getIdxBrokerCredentialView())
@@ -1531,7 +1535,9 @@ async function sectionSecretMasking() {
   seedIdx(); as(U.OWNA)
   r = await quiet(() => integ.upsertPlatformCredential({ platform: "idxbroker", scope: "brokerage", account_name: "Main IDX", config: { partner_key: REPLACEMENT } }))
   check("SM-13 POSITIVE: a NEW partner key typed replaces the stored one, and the row's other config keys stay",
-    r?.success === true && storedIdxConfig().partner_key === REPLACEMENT && storedIdxConfig().account_label === "Main IDX", { r, configKeys: Object.keys(storedIdxConfig()) })
+    r?.success === true && sealedAs(storedIdxConfig().partner_key, REPLACEMENT) && storedIdxConfig().account_label === "Main IDX", { r, configKeys: Object.keys(storedIdxConfig()) })
+  check("SM-13 CONTROL (FIXTURE MOVED): a plaintext partner key in the row is RED — the check asks for a sealed value that opens to the key",
+    !sealedAs(REPLACEMENT, REPLACEMENT))
 }
 
 async function main() {
