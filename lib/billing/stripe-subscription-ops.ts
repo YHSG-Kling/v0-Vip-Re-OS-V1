@@ -390,7 +390,7 @@ const DAY_MS = 86_400_000
 /** Stripe's own customer.subscription.trial_will_end lead time — the sweep matches it. */
 const TRIAL_REMINDER_DAYS = 3
 /** Renewal notice lead time (auto-renewal notice before the charge): monthly, and annual or longer. The subscriber gets the whole
- *  of it from FIRST DELIVERY (integrator practice ruling 2026-12-30): a notice delivered later than this moves the charge. */
+ *  of it from FIRST DELIVERY : a notice delivered later than this moves the charge. */
 const RENEWAL_REMINDER_DAYS = 7
 const ANNUAL_REMINDER_DAYS = 30
 /** The send window opens this much before the lead time, so a daily tick delivers with the whole lead still ahead. */
@@ -768,13 +768,14 @@ const heldSubject = (kind: NoticeKind, subscriptionId: string, cycle: string) =>
 /**
  * ONE ITEM, ONE BELL, however many ticks ask (wave 160 LP2 r8). The dedupe key is the action ledger's unique idempotency key on
  * the subject (subscription, stage, period), so two concurrent ticks give one row and one bell. When the ledger itself refuses,
- * the exception-centre row is the only record: the bell rings only when this call wrote it, so nothing is escalated twice.
+ * the exception-centre row is the only record. When BOTH refuse, nothing is recorded: platform staff are rung directly and the
+ * answer is "could_not_escalate", never "known".
  */
 async function raiseOnce(
   svc: any,
   args: { brokerageId: string; subjectType: "subscription" | "brokerage"; subjectId: string; subject: string; detail: Record<string, unknown>; title: string; body: string },
   notify?: (svc: any, n: any) => Promise<number>,
-): Promise<void> {
+): Promise<"told" | "nobody" | "known" | "could_not_escalate"> {
   const prior = async () => svc.from("self_heal_events").select("id").eq("brokerage_id", args.brokerageId).eq("subject", args.subject).eq("outcome", "escalated").limit(1)
   const file = async (): Promise<boolean> => {
     const { error } = await svc.from("self_heal_events").insert({ brokerage_id: args.brokerageId, domain: "data_flow", subject: args.subject, action: "none", outcome: "escalated", detail: args.detail })
@@ -788,7 +789,7 @@ async function raiseOnce(
     } catch (err) { console.error("[billing] platform staff not told:", (err as Error)?.message); return false }
   }
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
-  await withActionLedger<"told" | "nobody" | "known">(
+  return withActionLedger<"told" | "nobody" | "known" | "could_not_escalate">(
     { brokerageId: args.brokerageId, action: "billing.notice.escalate", actor: { type: "system" }, subject: { type: args.subjectType, id: args.subjectId },
       reasonCode: "COMPLIANCE_NOTICE", reasonDetail: args.title, cycle: args.subject, systemSource: "billing_lifecycle", detail: args.detail },
     async () => {
@@ -804,8 +805,10 @@ async function raiseOnce(
       replay: async (claim) => {
         if (claim.kind !== "refused") return "known"
         const seen = await prior()
-        if (seen.error || (seen.data ?? []).length > 0 || !(await file())) return "known"
-        return (await ring()) ? "told" : "nobody"
+        if (!seen.error && (seen.data ?? []).length > 0) return "known"
+        const filed = await file()
+        const rang = await ring()
+        return !filed ? "could_not_escalate" : rang ? "told" : "nobody"
       },
     },
     { client: svc },
@@ -1107,15 +1110,17 @@ const RESUME_ACTION = "billing.subscription.resume_renewal"
  * THE RENEWAL HOLD (wave 160 LP2) — MONEY MUST-PASS: a renewal is never charged without its notice, and the subscriber has the
  * whole lead time (30 days annual, 7 monthly) from its FIRST DELIVERY. Run on the same daily tick, after the send. Delivery is
  * PROVEN only by a send that succeeded now or an executed ledger key. Collection is paused, keeping the invoice as a DRAFT
- * (nothing charged, nothing voided; service continues), when the notice is delivered with less than the lead left, or is not
- * delivered 2 days out (platform billing is told at 3). releaseRenewalHolds below sends the notice and resumes by itself.
+ * (nothing charged, nothing voided; service continues), when the notice can no longer arrive the lead time ahead; where that
+ * could not be checked before the send, when it is delivered late or not delivered 2 days out (platform billing is told at 3). releaseRenewalHolds below sends the notice and resumes by itself.
+ * Called TWICE around the send: first with r = null, so a notice that can only arrive late is held BEFORE it is written and
+ * states the moved date; then with the send's result.
  * A protective act, deterministic, no model and no tenant autonomy setting in it. One hold per renewal.
  */
 async function guardRenewal(
   svc: any,
   sub: LifecycleSubRow,
   plan: { cycle: string; aboutIso: string },
-  r: NoticeResult,
+  r: NoticeResult | null,
   longTerm: boolean,
   now: Date,
   deps: LifecycleSweepDeps,
@@ -1123,12 +1128,26 @@ async function guardRenewal(
   const end = Date.parse(plan.aboutIso)
   const left = end - now.getTime()
   const lead = (longTerm ? ANNUAL_REMINDER_DAYS : RENEWAL_REMINDER_DAYS) * DAY_MS
-  const delivered = r.sent > 0 || r.replayed > 0
-  if (r.nothingDue) return { held: false, error: null }
+  const delivered = !!r && (r.sent > 0 || r.replayed > 0)
+  if (r?.nothingDue) return { held: false, error: null }
   const tell = (cycle: string, reason: string) => alertHeldNotice(svc, { brokerageId: sub.brokerage_id, subscriptionId: sub.id, kind: "renewal", cycle, reason }, deps.notifyStaff)
   const term = longTerm ? "ANNUAL" : "MONTHLY"
   let why: string
-  if (delivered) {
+  if (!r) {
+    if (left >= lead) return { held: false, error: null }
+    const keys = await executedNoticeKeys(svc, sub)
+    // Already told (its dates are what they were told), or unreadable: the call after the send decides.
+    if (keys.error || firstDelivery(keys.at, plan.cycle) !== null) return { held: false, error: null }
+    try {
+      const stripe: ChargeStripe = deps.stripe ?? ((await (await import("@/lib/stripe")).getPlatformStripe()) as unknown as ChargeStripe)
+      const s = await stripe.subscriptions.retrieve(sub.stripe_subscription_id!)
+      if ((s?.status !== "active" && s?.status !== "trialing") || s.cancel_at_period_end || s.cancel_at || s.pause_collection) return { held: false, error: null }
+    } catch (err) {
+      console.error("[billing] renewal pre-hold read:", (err as Error)?.message) // the call after the send holds or escalates
+      return { held: false, error: null }
+    }
+    why = `the notice cannot now reach the subscriber ${lead / DAY_MS} days before the charge`
+  } else if (delivered) {
     const keys = await executedNoticeKeys(svc, sub)
     const first = firstDelivery(keys.at, plan.cycle) ?? now.getTime()
     if (end - first >= lead || first + lead <= now.getTime()) return { held: false, error: null }
@@ -1173,7 +1192,7 @@ async function guardRenewal(
 }
 
 /**
- * THE RELEASE (integrator practice ruling 2026-12-30: a held renewal must be releasable). Every hold this loop made (the
+ * THE RELEASE: a held renewal is releasable. Every hold this loop made (the
  * action ledger) that is not yet resumed, whatever the row's period now says: the notice is sent while paused if it has not
  * arrived; once the lead time from first delivery has passed, collection resumes EXACTLY ONCE (idempotency key on the ledger):
  * unset the pause, turn automatic collection on for the held draft, read both back. A pause a person set (another behaviour)
@@ -1182,14 +1201,27 @@ async function guardRenewal(
  */
 async function releaseRenewalHolds(svc: any, now: Date, deps: LifecycleSweepDeps, out: LifecycleSweepResult): Promise<Set<string>> {
   const stillHeld = new Set<string>()
-  const { data, error } = await svc.from("agent_action_ledger").select("brokerage_id, subject_id, action, status, detail, created_at")
-    .in("action", [HOLD_ACTION, RESUME_ACTION]).order("created_at", { ascending: false }).limit(1000)
-  if (error) { await unchecked(svc, out, "send ledger", `renewal holds could not be read: ${error.message}`, now, deps); return stillHeld }
   type H = { brokerage_id: string; subject_id: string; action: string; status: string; detail: { renewal?: string } | null }
-  const all = (data ?? []) as H[]
   const keyOf = (h: H) => (h.detail?.renewal ? `${h.subject_id}:${reminderCycle("renewal", h.detail.renewal)}` : null)
-  const resumes = new Map(all.filter((h) => h.action === RESUME_ACTION).map((h) => [keyOf(h), h.status]))
-  for (const h of all.filter((x) => x.action === HOLD_ACTION)) {
+  // EVERY hold, oldest first, a page at a time, keeping only the unreleased: no cap across tenants can hide an old one.
+  const open: H[] = []
+  const resumes = new Map<string | null, string>()
+  const PAGE = 500
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await svc.from("agent_action_ledger").select("brokerage_id, subject_id, action, status, detail, created_at")
+      .eq("action", HOLD_ACTION).order("created_at", { ascending: true }).order("id", { ascending: true }).range(from, from + PAGE - 1)
+    if (error) { await unchecked(svc, out, "send ledger", `renewal holds could not be read: ${error.message}`, now, deps); return stillHeld }
+    const holds = (data ?? []) as H[]
+    if (holds.length) {
+      const { data: done, error: doneErr } = await svc.from("agent_action_ledger").select("brokerage_id, subject_id, action, status, detail, created_at")
+        .eq("action", RESUME_ACTION).in("subject_id", [...new Set(holds.map((h) => h.subject_id))])
+      if (doneErr) { await unchecked(svc, out, "send ledger", `renewal resumes could not be read: ${doneErr.message}`, now, deps); return stillHeld }
+      for (const r of (done ?? []) as H[]) if (resumes.get(keyOf(r)) !== "executed") resumes.set(keyOf(r), r.status)
+      open.push(...holds.filter((h) => resumes.get(keyOf(h)) !== "executed"))
+    }
+    if (holds.length < PAGE) break
+  }
+  for (const h of open) {
     const key = keyOf(h)
     if (!key || stillHeld.has(key) || resumes.get(key) === "executed") continue
     const renewal = h.detail!.renewal!
@@ -1511,14 +1543,18 @@ export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Da
 
       const reminder = planLifecycleReminder(planned, now, fallback)
       if (reminder && !stillHeld.has(`${row.id}:${reminder.cycle}`)) {
-        const r = await sendSubscriptionReminder(svc, row, reminder, { send: deps.send, stripe: deps.stripe, notifyStaff: deps.notifyStaff })
+        // A renewal notice that can only arrive late is held FIRST, so what it says about the date is true when it is sent.
+        const pre = reminder.kind === "renewal" ? await guardRenewal(svc, row, reminder, null, !!longTerm, now, deps) : null
+        const r = await sendSubscriptionReminder(svc, row, pre?.held ? { ...reminder, held: { now } } : reminder, { send: deps.send, stripe: deps.stripe, notifyStaff: deps.notifyStaff })
         out.remindersAttempted += r.attempted
         out.remindersSent += r.sent
         out.noticesReplayed += r.replayed
         if (r.error) out.errors.push(`${row.id}: ${r.error}`)
         if (r.unchecked) unreadFor.set(r.unchecked, [...(unreadFor.get(r.unchecked) ?? []), `${row.id}: ${r.error}`])
         if (reminder.kind === "renewal") {
-          const g = await guardRenewal(svc, row, reminder, r, !!longTerm, now, deps)
+          // Held (or refused) before the send: not tried twice in one run. An undelivered notice is still escalated.
+          if (pre?.held && !(r.sent > 0) && Date.parse(reminder.aboutIso) - now.getTime() <= ANNUAL_ESCALATE_DAYS * DAY_MS) await alertHeldNotice(svc, { brokerageId: row.brokerage_id, subscriptionId: row.id, kind: "renewal", cycle: `${reminder.cycle}:t-3`, reason: `${longTerm ? "ANNUAL" : "MONTHLY"} renewal on ${reminder.aboutIso.slice(0, 10)} and its notice is not delivered: ${r.held ?? r.error ?? "no send succeeded"}` }, deps.notifyStaff)
+          const g = pre && (pre.held || pre.error) ? pre : await guardRenewal(svc, row, reminder, r, !!longTerm, now, deps)
           if (g.held) out.renewalsHeld += 1
           if (g.error) out.errors.push(`${row.id}: ${g.error}`)
         }

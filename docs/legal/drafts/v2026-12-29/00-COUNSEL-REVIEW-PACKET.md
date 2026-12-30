@@ -50,9 +50,9 @@ the machine that held them. Revisions of 02, 03, 05, 07 and 09 were rebuilt from
 
 17. **Reach of the automatic-renewal law.** Which state automatic-renewal statutes reach a business subscriber, including a solo
     licensed agent? What the product does today (run only against a simulated Stripe): a renewal notice is sent from 9 days
-    before a monthly charge and 32 days before an annual one. If the notice is first delivered with less than 7 days (monthly) or
-    30 days (annual) left, or has not been delivered 2 days before the charge, collection is paused with the invoice kept as a
-    draft, service continues, and collection resumes by itself 7 or 30 days after the first delivery, so the charge date moves.
+    before a monthly charge and 32 days before an annual one. If the notice can no longer reach the subscriber 7 days (monthly)
+    or 30 days (annual) ahead, collection is paused before the notice is sent, with the invoice kept as a draft, so the notice
+    states the moved date; service continues, and collection resumes by itself 7 or 30 days after the first delivery.
     "Delivered" means the email provider accepted the message; no bounce feedback is read. A subscriber who cancels during the
     pause is not charged for that renewal. Is that lead enough, is moving the charge date acceptable, and is it enough for a
     trial's first annual charge 3 days after sign-up, for which no hold applies?
