@@ -140,8 +140,24 @@ async function item1() {
   ok("a sender id from another brokerage is refused and nothing is sent", s.r.success === false && /sender_refused/.test(s.r.error ?? "") && !s.from, s)
 }
 
+async function item2() {
+  console.log("\n═══ 2. The CDA goes to title only with a readable document ═══")
+  const m: any = await import("../lib/transactions/cda-title-link")
+  const store = (exists: boolean) => ({ storage: { from: () => ({ createSignedUrl: async () => exists ? { data: { signedUrl: "https://x" }, error: null } : { data: null, error: { message: "Object not found" } } }) } })
+  const at = { bucket: "documents", path: "a/cda.pdf" }
+  ok("a stored object reads (control)", (await m.cdaObjectReadable?.(store(true), at)) === true)
+  ok("a missing object does not", (await m.cdaObjectReadable?.(store(false), at)) === false)
+  ok("storage that cannot answer does not", (await m.cdaObjectReadable?.({ storage: { from: () => { throw new Error("down") } } }, at)) === false)
+  const { stripComments } = await import("./strip-comments")
+  const { readFileSync } = await import("node:fs")
+  const code = stripComments(readFileSync("app/actions/cda-portal.ts", "utf8"))
+  const gate = code.match(/if \(!cdaLink \|\| !\(await cdaObjectReadable\([\s\S]{0,800}?return \{ success: false/)?.[0] ?? ""
+  ok("the send refuses on it, and files the exception before refusing", /recordSelfHeal\(/.test(gate) && /outcome: "escalated"/.test(gate))
+  ok("...ahead of the dispatch", code.indexOf("cdaObjectReadable(createServiceClient()") >= 0 && code.indexOf("cdaObjectReadable(createServiceClient()") < code.indexOf("const sendResult = await dispatchEmail("))
+}
+
 async function main() {
-  for (const step of [item1]) {
+  for (const step of [item1, item2]) {
     try { await step() } catch (e) { fail++; console.log(`  ✗ ${step.name} threw — ${e instanceof Error ? e.message : e}`) }
   }
   console.log(`\nWAVE160 F7 — ${pass} passed, ${fail} failed`)
