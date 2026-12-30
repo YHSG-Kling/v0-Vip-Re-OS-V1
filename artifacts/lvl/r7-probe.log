@@ -1,0 +1,8 @@
+FAIL 1a agent-paid tag on an unrelated page -> that agent :: {"kind":"none","note":"ad tag ignored: the link carries no ad click id"}
+FAIL 1b inactive payer seat -> none + paid + note + exception :: [{"kind":"none","note":"ad tag ignored: the link carries no ad click id"},[{"brokerage_id":"aaaaaaaa-0000-4000-8000-000000000001","domain":"data_flow","subject":"ad_campaign:33333333-0000-4000-8000-000000000001","action":"paid_lead_routing","outcome":"escalated","detail":{"flow":"paid_payer_unhonoured","reason":"the link carries no ad click id, so it was not counted as a click on this ad and the page's own rules decided"}}]]
+OK   1c no tag -> no paid ref (page rules apply)
+OK   2 cross-tenant tag ignored, raised in A only
+OK   3a [ABUSE] live campaign past end_date, no fbclid/gclid -> still routed to agent
+OK   3b [ABUSE] campaign not yet started (start_date future) -> still routed to agent
+OK   5 [PRIVACY] team tier: agent-paid ad is NOT counted/visible as team money (kernel ads 'continue')
+PROBE: 5 ok, 2 fail
