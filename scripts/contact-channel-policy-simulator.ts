@@ -52,6 +52,8 @@ async function main() {
   check("prefers direct_mail + NO addr → email", resolveContactChannel({ ...consented, preferred_channel: "direct_mail" }) === "email")
   check("unknown preference → email (safe default)", resolveContactChannel({ ...consented, preferred_channel: "carrier_pigeon" }) === "email")
 
+  // Wave 160 LP1: these scripts are the send's recorded intent, no longer the audio — a recorded drop speaks the fixed words
+  // of lib/voice/twilio-outbound.ts:93 composeVoicemailMessage.
   console.log("\n[Situational voice drops — them-first, not a generic blast]")
   const buyerSearch = buildSituationalVoicemailScript({ firstName: "Sam", side: "buyer", stage: "active_search", hasFreshHook: true })
   const buyerNoHook = buildSituationalVoicemailScript({ firstName: "Sam", side: "buyer", stage: "active_search", hasFreshHook: false })

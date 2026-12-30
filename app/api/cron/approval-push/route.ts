@@ -95,9 +95,20 @@ export async function GET(req: NextRequest) {
       errors.push(`held-send expiry sweep: ${e?.message ?? String(e)}`)
     }
 
+    // HELD VOICEMAIL CAMPAIGNS (wave 160 LP1): escalate once, close on a lifted hold or a cancelled campaign. Sends nothing.
+    let held = { open: 0, escalated: 0, closed: 0 }
+    try {
+      const { tickHeldDrops } = await import("@/lib/voicedrop/held-drop-exceptions")
+      const r = await tickHeldDrops(supabase)
+      held = r
+      errors.push(...r.errors)
+    } catch (e: any) {
+      errors.push(`held voicemail campaigns: ${e?.message ?? String(e)}`)
+    }
+
     await recordCronSuccessAction({
       context_id: contextId, records_processed: agentAlerts + managerEscalations + heldExpired,
-      metadata: { agentAlerts, managerEscalations, heldExpired, heldExpiryRemaining: heldRemaining, brokerages: brokerages.length, errors: errors.slice(0, 20) },
+      metadata: { agentAlerts, managerEscalations, heldExpired, heldExpiryRemaining: heldRemaining, brokerages: brokerages.length, heldDropsOpen: held.open, heldDropsEscalated: held.escalated, heldDropsClosed: held.closed, errors: errors.slice(0, 20) },
     }).catch(() => {})
     return NextResponse.json({ ok: true, agentAlerts, managerEscalations, heldExpired, heldExpiryRemaining: heldRemaining, brokerages: brokerages.length, errors: errors.length })
   } catch (e: any) {

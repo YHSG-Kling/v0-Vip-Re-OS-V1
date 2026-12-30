@@ -442,6 +442,16 @@ export async function hangupCall(creds: TwilioCreds, callSid: string): Promise<A
 
 // ─── Call recordings ────────────────────────────────────────────────────
 
+/** Stop the live recording of a call a person objected to (wave 160 LP1). Any refusal, a 404 included, is NOT "stopped". */
+export async function stopCallRecording(creds: TwilioCreds, callSid: string): Promise<AdapterResult<{ sid: string }>> {
+  try {
+    const rec = await client(creds).calls(callSid).recordings("Twilio.CURRENT").update({ status: "stopped" })
+    return { ok: true, status: 200, data: { sid: rec.sid }, error: null }
+  } catch (err) {
+    return mapError(err)
+  }
+}
+
 export interface StartRecordingParams {
   recordingChannels?: "mono" | "dual"
   recordingTrack?: "inbound" | "outbound" | "both"
