@@ -204,6 +204,9 @@ async function main() {
     return c.phone_opt_out === true && c.sms_opt_out === true && c.call_stop_flag === true && !c.email_opt_out && !c.dnc_status && /won't call or text you again/.test(r.say) && r.endSession === true
   })
   await check("turn: key 9 is a stop", async () => { reset(seed()); const x = await turn(T, { Digits: "9" }); return rows("contacts")[0].call_stop_flag === true && /call or text you again/.test(x.replace(/&apos;/g, "'")) })
+  const otherKey = async (m: any) => { reset(seed()); const x = await turn(m, { Digits: "5" }); return (x.includes("<Gather") && !x.startsWith("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Response><Say") && rows("voice_calls")[0].ended_at === null && rows("voice_calls")[0].status === undefined && !rows("contacts")[0].call_stop_flag) || x.slice(0, 200) }
+  await check("turn: any other key repeats the prompt and never hangs up the call", () => otherKey(T))
+  await control("another key is treated as silence", turnRoute, "  if (!speech && params.Digits) return xml(twimlGatherTurn(OTHER_KEY_LINE, url))\n  // Silence", "  // Silence", otherKey)
   await check("relay: key 9 is a stop", async () => { reset(seed()); await relay(R, { digit: "9" }); return rows("contacts")[0].call_stop_flag === true })
   await check("the relay companion forwards a key press to the app", () => { const c = readFileSync(join(ROOT, "tools/relay-companion/server.mjs"), "utf8"); return c.includes('frame?.type === "dtmf"') && c.includes("digit: String(frame.digit") })
   await check("the outbound leg's caller with no record is stopped by number (calls and texts)", async () => { reset(seed({ contact: false })); await relay(R, { utterance: "stop calling me" }); return listed() === "phone,sms" || listed() })

@@ -59,6 +59,8 @@ export function withAiCallDisclosures(
 
 /** The key that stops calls (wave 160 LP1): spoken in every notice, honoured by both transports. */
 export const OPT_OUT_KEY = "9"
+/** Spoken after any OTHER key press (wave 160 LP1): only the opt-out key acts, and no key ends the call. */
+export const OTHER_KEY_LINE = `I'm still here. Tell me how I can help, or press ${OPT_OUT_KEY} to stop our calls.`
 
 /** PURE: a callback number as it is spoken ("+13055550111" → "305-555-0111"); null when there is none to speak. */
 export function spokenCallbackNumber(phone: string | null | undefined): string | null {
