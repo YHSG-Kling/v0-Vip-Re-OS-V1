@@ -514,6 +514,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         entityType,
         entityId,
         channel: optOutCheck.channel,
+        needsConfirmation: optOutCheck.ambiguous,
         // DEFECT FIX (wave 147, 147G): the provider type of a text is "twilio", never "sms" — every SMS STOP through this
         // door was recorded with inbound_EMAIL provenance. A Twilio message (SMS or WhatsApp) is inbound_sms.
         source: inbound.providerType === "twilio" ? "inbound_sms" : "inbound_email",
@@ -556,6 +557,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           action_type: "review_opt_out",
           action_payload_json: JSON.stringify({
             channel: optOutCheck.channel,
+        needsConfirmation: optOutCheck.ambiguous,
             confidence: optOutCheck.confidence,
             entityType,
             entityId,

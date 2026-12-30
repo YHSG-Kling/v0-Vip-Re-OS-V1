@@ -57,7 +57,12 @@ export async function POST(request: NextRequest) {
     // Lane 76B — same server-resolved prospect identity the <Gather> turn passes.
     const plan = await planReceptionTurn({ deployment: "platform", ctx: pctx, transcript, utterance: req.utterance, extraRules: composePacingRule(req.interrupts),
       prospect: { phone: callerPhone, prospectId: call.prospect_id ?? null, callId: call.id } })
-    if (plan.action.kind === "opt_out" || claimsRemoval(plan.say)) plan.say = PLATFORM_REMOVAL_LINE
+    // The platform line writes no tenant opt-out: a stop is filed for a person, and only the fixed line is spoken about it.
+    if (req.utterance === `(pressed ${OPT_OUT_KEY})` || detectOptOutIntent(req.utterance, { spoken: true }).isOptOut || plan.action.kind === "opt_out" || claimsRemoval(plan.say)) {
+      const { raiseStopToConfirm } = await import("@/lib/ai-isa/opt-out-writer")
+      await raiseStopToConfirm(svc, { brokerageId: null, subject: `platform_call:${call.id}`, words: req.utterance, why: "not_written" })
+      plan.say = PLATFORM_REMOVAL_LINE
+    }
     const newTranscript = appendTranscript(transcript, req.utterance, plan.say)
     if (call) await sentinelWrite(svc, svc.from("platform_reception_calls").update({ transcript: newTranscript }).eq("id", (call as any).id), { table: "platform_reception_calls", flow: "reception_transcript", reason: "a live call must keep answering; a lost transcript write is ledgered" })
 
@@ -96,11 +101,11 @@ export async function POST(request: NextRequest) {
   const brief = (call as any)?.direction === "outbound" ? decodeOutboundBrief((call as any)?.ai_notes) : null
 
   // THE STOP, both directions, BEFORE any model turn — the same one path as the turn route (honorSpokenStop).
-  const honorStop = async (channel: "telephone" | "all" | "email") => {
+  const honorStop = async (channel: "telephone" | "all" | "email", confirm = false) => {
     const { honorSpokenStop } = await import("@/lib/ai-isa/opt-out-writer")
     const res = await honorSpokenStop(svc, {
       channel, brokerageId: ctx.brokerageId, contactId: (call as any).contact_id ?? null, leadId: (call as any).lead_id ?? null,
-      callerPhone: (ledger.direction === "outbound" ? ledger.phone_to : ledger.phone_from) || null, callId: (call as any).id, agentUserId: ctx.agentUserId ?? null, words: req.utterance,
+      callerPhone: (ledger.direction === "outbound" ? ledger.phone_to : ledger.phone_from) || null, callId: (call as any).id, agentUserId: ctx.agentUserId ?? null, words: req.utterance, confirm,
     })
     const heard = appendTranscript(transcript, req.utterance, res.say)
     if (channel === "email") {
@@ -127,7 +132,13 @@ export async function POST(request: NextRequest) {
   }
   if (pressed) return honorStop("telephone")
   const opt = detectOptOutIntent(req.utterance, { spoken: true })
-  if (opt.isOptOut) return honorStop(opt.channel === "all" ? "all" : opt.channel === "email" ? "email" : "telephone")
+  if (opt.isOptOut) return honorStop(opt.channel === "all" ? "all" : opt.channel === "email" ? "email" : "telephone", opt.ambiguous)
+  // A limit on WHEN or HOW to reach them is not a stop: it is remembered on the contact.
+  if (opt.preference && (call as any)?.contact_id) {
+    const { rememberStatedPreferences } = await import("@/lib/kernel/conversation-memory")
+    const kept = await rememberStatedPreferences(svc, { brokerageId: ctx.brokerageId, contactId: (call as any).contact_id, body: req.utterance, channel: "voice" })
+    if (kept.error) console.error(`[voice] the stated preference was not saved: ${kept.error}`)
+  }
 
   const pacing = composePacingRule(req.interrupts)
   const plan = brief
