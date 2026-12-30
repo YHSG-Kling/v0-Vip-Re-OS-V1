@@ -206,7 +206,10 @@ export async function logVendorUsage(event: VendorUsageEvent, deps: UsageLoggerD
       // and `workflows.ts:531` uses that predicate as an OWNERSHIP check. A
       // brokerage losing vendor-cost attribution could neither see nor
       // acknowledge that it had.
-      const { error: usageLogError } = await supabase.from('automation_errors').insert({
+      const { error: usageLogError } = await supabase
+        .from('automation_errors')
+
+        .insert({
         brokerage_id: event.brokerageId,
         workflow_name: 'vendor_usage_logging',
         error_message: `Failed to log ${event.vendorName} usage: ${error.message}`,
