@@ -179,7 +179,7 @@ async function watchOne(
     return save(next)
   }
 
-  if (state.stage === 0 && t.aiOn) {
+  if (state.stage === 0) {
     const { resolvePaidReroute } = await import("./contact-assignment")
     const to = await resolvePaidReroute({
       brokerageId, client: svc as never, payer, adCampaignId: String(c.metadata?.ad_campaign_id), excludeAgentIds: [c.agent_id],
