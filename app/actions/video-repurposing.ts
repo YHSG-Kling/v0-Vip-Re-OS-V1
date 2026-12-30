@@ -991,7 +991,7 @@ export async function scheduleSnippetToSocial(params: {
   // of them, so every "Queue to omnipresence" click failed with 23514 — the
   // live table holds zero rows in that shape because the insert can never land.
   // 'custom' is the CHECK's catch-all; the platform target it was trying to
-  // record survives in post_brief, which is free text.
+  // record survives in post_brief (a jsonb string, m1606).
   const { data: post, error } = await supabase
     .from("social_posts")
     .insert({
