@@ -2,9 +2,16 @@
 
 Version: v2026-12-30 · Document ID: VIP-LEGAL-W159-SUB-07-R2 · Document key: `ai_voice_likeness_rules` · Company: VIPAgents.ai · Wave 160, legal lane (counsel wording cleared 2026-12-30) · Written against commit `0c9a09152`
 
-**Revision.** Rebuilt 2026-12-30 (wave 160, lane LP2) from the served 2026-12-07 text, the packet's corrections and the code as it stands. It is NOT the revision that was lost. The served text is unchanged. No citation was re-read.
+**Status.** CLEARED WORDING — HELD for the owner's approval record (index §4 step 5). It is part of the Terms acknowledgment at sign-up. No approval record type exists for it yet: the owner SQL packet `supabase/migrations/m1353-platform-legal-document-set-approval-types.sql` (NOT APPLIED) proposes one. Release gate G159-R3 is NOT MET until the record exists.
 
-**Status.** HELD for licensed counsel. Part of the Terms acknowledgment at sign-up. No approval record type exists for it yet; the owner SQL packet `supabase/migrations/m1353-platform-legal-document-set-approval-types.sql` (NOT APPLIED) proposes one.
+**Revision.** R2, 2026-12-30: counsel wording cleared by owner-directed legal review, from R1 (v2026-12-29). Every change and the authority for it is in `docs/legal/drafts/v2026-12-30/00-CLEARANCE-MEMO.md` (part A, document 07). Main changes:
+
+- the AI disclosure rule is written out: at the start, whenever asked, and with a label shown throughout a chat;
+- the voice rules now cover identity, the callback number and the voice-message opt-out, and treat a ringless voice message as a call;
+- the written release is required in every state, with a destruction schedule;
+- a national rule for labeling digitally altered images;
+- a technical block on model-authored messages to appraisers;
+- the Utah citation is corrected to § 13-77.
 
 **Consolidates.** Packet 2 (`docs/legal/PACKET-2-AUTONOMOUS-AI-OPERATIONS-AND-AUTHORITY-SCHEDULE.md`), which keeps the gate-by-gate authority schedule, and `docs/legal/drafts/v2026-12-04/06-AI-AND-AUTOMATION-DISCLOSURE.md` Parts A–B, which keep the consumer disclosure and the agent's likeness release.
 
@@ -16,10 +23,10 @@ The Service has AI assistants that can act, not only suggest. These rules say wh
 
 | Variable | Meaning | Status |
 |---|---|---|
-| `[[EFFECTIVE_DATE]]` | Date the approved version takes effect | Set at approval |
-| `[[AI_DISCLOSURE_RULE]]` | State-specific AI disclosure requirements | Owner decision D17 — counsel supplies |
-| `[[VOICE_DATA_RETENTION_DAYS]]` | Days a voice or face model is kept after permission is withdrawn or the account ends | Owner decision — open |
-| `[[BIOMETRIC_CONSENT_STATES]]` | States whose biometric laws need a written release before a voice or face model is made | Counsel — open |
+| `[[EFFECTIVE_DATE]]` | Date the approved version takes effect | Set at approval (index §4 step 5) |
+| `[[AI_DISCLOSURE_RULE]]` | State AI-disclosure requirements | FILLED in §4 with one national rule meeting the strictest verified state (Utah Code §§ 13-77-103 and 13-77-104) and California's bot law |
+| `[[VOICE_DATA_RETENTION_DAYS]]` | Days a voice or face model is kept after its purpose ends | FILLED: 30, and never later than 3 years after the person's last interaction (740 ILCS 14/15(a); Texas allows up to one year) |
+| `[[BIOMETRIC_CONSENT_STATES]]` | States needing a written release | FILLED: every state. The release is required everywhere, so no state list is kept |
 
 ## Public text
 
@@ -38,7 +45,7 @@ An AI assistant never:
 - spends money beyond the limits you set;
 - claims to be a person when someone asks whether they are talking to a person or an AI;
 - steers anyone toward or away from a home or a neighborhood because of a characteristic protected by fair housing law;
-- writes anything that is sent to a licensed appraiser.
+- writes anything that is sent to a licensed appraiser. The Service blocks a message to an appraiser unless a person wrote it.
 
 ### 3. A record of what happened
 
@@ -46,19 +53,53 @@ For every consequential action, the Service records who or what started it, why,
 
 ### 4. Telling people they are dealing with AI
 
-Chats, calls and messages handled by an AI assistant say that an AI is involved, at the start and whenever someone asks. State rules may add requirements: [[AI_DISCLOSURE_RULE]]. A person can always ask for a human.
+Every call, voice message and chat handled by an AI assistant says that it is an AI:
+
+- **Calls and voice messages:** in the first sentence, before anything else.
+- **Chats:** in the first message, with a label that stays on screen for the whole conversation.
+- **Whenever someone asks:** the assistant says again that it is an AI, truthfully.
+
+A person can always ask for a human, and is told how to reach one.
 
 ### 5. AI and artificial voices on calls
 
-A call that uses an AI-generated, cloned or prerecorded voice is a call with an "artificial or prerecorded voice" under the Telephone Consumer Protection Act. It may be made only to a person who gave prior express consent — prior express written consent for a marketing call — and it must identify the business at the start and offer a way to opt out. The Calling and Texting Consent Terms apply.
+A call or voice message that uses an AI-generated, cloned or prerecorded voice is a call with an "artificial or prerecorded voice" under the Telephone Consumer Protection Act. A message left in a voicemail box without ringing the phone counts as such a call.
+
+Such a call may be made only to a person who gave prior express consent, and a marketing call only to a person who gave prior express written consent. Every such call or message:
+
+- states at the start the brokerage's licensed name and that the voice is AI-generated;
+- gives a callback number that reaches the brokerage during business hours and accepts do-not-call requests. It is never the number of the dialing system.
+
+A marketing call also offers an automated way to opt out during the call. A marketing voice message also gives a toll-free number that reaches that automated opt-out.
+
+The Calling and Texting Consent Terms apply.
 
 ### 6. Voice clones and video likenesses
 
-You may create an AI voice or video likeness only of yourself. You may not create one of any other person, living or dead, including clients, colleagues or public figures. Before a likeness is made, you give four separate permissions, each of which you can refuse: to create it, to use it in recorded marketing, to use it in live conversations, and to keep it. Where a state law treats a voice print or face model as biometric information, a written release is required first: [[BIOMETRIC_CONSENT_STATES]]. You can withdraw any permission at any time; the likeness then stops being used, and it is deleted within [[VOICE_DATA_RETENTION_DAYS]] days. If you leave a brokerage, your likeness leaves with you; the brokerage cannot keep using it.
+You may create an AI voice or video likeness only of yourself. You may not create one of any other person, living or dead, including clients, colleagues or public figures. Before a likeness is made, you give four separate permissions, each of which you can refuse: to create it, to use it in recorded marketing, to use it in live conversations, and to keep it. Because state laws treat a voice print or face model as biometric information, a written release is required first, in every state. You sign it in the Service with your typed name. The release states:
+
+- what the likeness is for;
+- which providers will process it;
+- how long it is kept;
+- that it is never sold.
+
+You can withdraw any permission at any time, and the likeness then stops being used. A voice or face model, and the recordings used to make it, are destroyed within 30 days after:
+
+- you withdraw your release;
+- your seat ends;
+- you ask.
+
+They are destroyed in any case no later than 3 years after your last interaction with the Service.
+
+If you leave a brokerage, your likeness leaves with you, and the brokerage cannot keep using it.
 
 ### 7. AI in advertising
 
-Images and video made or altered with AI are labeled as such where the change matters to a buyer or seller, such as virtual staging. AI-written advertising follows the Fair Housing Statement and your state's advertising rules, and you review it before it is published.
+An image or video of a property is labeled "Digitally altered" if it was changed by AI or any other tool beyond ordinary adjustments. Ordinary adjustments are changes of lighting, white balance, color, angle, straightening, cropping or exposure. Virtual staging, removed objects, a replaced sky or added landscaping are not ordinary.
+
+The label sits on or beside the altered image, or on the altered shot in a video. It comes with a link or QR code to the unaltered original.
+
+AI-written advertising follows the Fair Housing Statement and your state's advertising rules, and you review it before it is published.
 
 ### 8. Our rights
 
@@ -73,19 +114,36 @@ We may suspend an AI feature, or a likeness, that is used in breach of these rul
 | PL-07-02 | §3 the record of consequential actions | `lib/kernel/action-ledger.ts` | `compliance_officer` | Present |
 | PL-07-03 | §5 AI voice calls need prior express consent | `lib/kernel/compliance/require-contact-consent.ts` | `compliance_officer` | Present — consent wordings held |
 | PL-07-04 | §6 four separate likeness permissions and withdrawal | `docs/legal/drafts/v2026-12-04/06-AI-AND-AUTOMATION-DISCLOSURE.md` (Part B) | `compliance_officer` | Partial |
-| PL-07-05 | §2 nothing model-authored reaches a licensed appraiser | `docs/legal/drafts/v2026-12-04/14-ESTIMATE-AVM-AND-CLOSING-COST-DISCLAIMERS.md` | `compliance_officer` | Not verified |
+| PL-07-05 | §2 nothing model-authored reaches a licensed appraiser; the Service blocks it | `docs/legal/drafts/v2026-12-04/14-ESTIMATE-AVM-AND-CLOSING-COST-DISCLAIMERS.md` (rule); block per clearance memo string B-34 | `compliance_officer` | Not verified |
+| PL-07-06 | §4 AI disclosure at the start of every AI call and chat | `lib/communication/call-disclosures.ts::withAiCallDisclosures` and `lib/communication/call-disclosures.ts::ensureAiDisclosure` | `compliance_officer` | Partial — calls disclose; the brokerage name, the callback number and the chat label are clearance memo strings B-10 to B-12 |
+| PL-07-07 | §5 ringless voice messages: identity, callback, toll-free opt-out | `lib/voice/render-voice-drop.ts::renderVoiceDrop` and `lib/voicedrop/orchestrate-voicedrop-send.ts` | `compliance_officer` | Held — campaign drops wait for the shared toll-free line (OI-W160-7) |
+| PL-07-08 | §6 destruction within 30 days after the purpose ends, and within 3 years of the last interaction | none — clearance memo string B-31 | `compliance_officer` | Missing |
+| PL-07-09 | §7 "Digitally altered" label on or beside the image, with the original linked | `remotion/components/EndCard.tsx` (end card) and the listing photo pipeline | `compliance_officer` | Missing — clearance memo strings B-41 and B-42 |
 
-## Sources (cited 2026-12-07 from the lane's reading; counsel confirms current text)
+## Sources (read 2026-12-30 for this revision)
 
-- Federal Communications Commission, Declaratory Ruling, FCC 24-17, CG Docket No. 23-362 (released February 8, 2024): AI-generated voices are "artificial" voices under 47 U.S.C. § 227(b).
-- 47 C.F.R. § 64.1200(b) (identification and opt-out in artificial or prerecorded voice messages).
-- California Business and Professions Code §§ 17940–17943 (bot disclosure); Utah Code § 13-75 (Artificial Intelligence Policy Act; counsel confirms the recodification from 13-72); Colorado Senate Bill 24-205 (effective date delayed to June 30, 2026; counsel confirms).
-- Tennessee Code Annotated § 47-25-1101 et seq. (Ensuring Likeness, Voice, and Image Security Act of 2024); California Labor Code § 927 and Civil Code § 3344.1 (digital replicas); New York digital replica provisions.
-- Illinois Biometric Information Privacy Act, 740 ILCS 14; Texas Business and Commerce Code § 503.001; Washington RCW 19.375.
-- Packet 2 and the draft v2026-12-04/06, read at commit `79b5b19e5`.
+- Federal Communications Commission, Declaratory Ruling, FCC 24-17, CG Docket No. 23-362 (adopted February 2, released February 8, 2024), read 2026-12-30. It holds that AI-generated voices are "artificial" voices under 47 U.S.C. § 227(b), so consent, identification and opt-out rules apply.
+- FCC 22-85 (87 FR 76425, effective November 21, 2022): a ringless voicemail to a wireless number is a call needing consent.
+- 47 C.F.R. § 64.1200, read on eCFR 2026-12-30:
+  - (b)(1) identity at the start, with the registered name;
+  - (b)(2) a callback number that takes do-not-call requests in business hours, and is not the dialer's number;
+  - (b)(3) an automated opt-out in marketing calls, and a toll-free number reaching it in marketing voice messages.
+- McLaughlin Chiropractic Associates v. McKesson Corp., 606 U.S. 146 (2025): district courts are not bound by the FCC's interpretations. Read as a reason to meet the statute's text and the rules together.
+- Utah Code § 13-77-103 and § 13-77-104 (read 2026-12-30): disclose generative AI when asked, disclose "high-risk" interactions in regulated occupations prominently at the start, and a safe harbor for clear disclosure at the outset and throughout. Citation corrected from "§ 13-75", which was not found.
+- Cal. Bus. & Prof. Code §§ 17940–17943 (bot disclosure). Colorado SB 24-205; its delayed effective date was not re-read 2026-12-30 (unverified).
+- Cal. Bus. & Prof. Code § 10140.8 (AB 723, effective January 1, 2026), read 2026-12-30: digitally altered images in advertising carry a statement and a link to the unaltered image, on or adjacent to the image. Ordinary adjustments are excluded. Applied here as the national floor.
+- Illinois BIPA, 740 ILCS 14/10 and 14/15 (written release, retention schedule, no sale); its 2024 amendment adding electronic signatures to "written release". The statute site failed to load 2026-12-30 (unverified). Texas Business and Commerce Code § 503.001 and Washington RCW 19.375 (not re-read).
+- Tennessee Code Annotated § 47-25-1101 et seq. (ELVIS Act, 2024); California Labor Code § 927 and Civil Code § 3344.1 (digital replicas). Not re-read 2026-12-30.
+- Truth in Lending Act § 129E and 12 C.F.R. § 1026.42 (appraiser independence). Not re-read 2026-12-30.
 
-## Questions for counsel
+## Questions for counsel — answered 2026-12-30
 
-1. §5: are AI-voice calls to a person who called the brokerage first, about their own request, "informational" calls needing only prior express consent, and how should the consent wording separate them from marketing calls?
-2. §6: does a written release in the Service (typed name and checkbox) satisfy the biometric statutes, or must it be a signed document?
-3. §2: the owner's rule that nothing model-authored reaches a licensed appraiser — is it enough to state it, or must the Service block it technically before publication?
+1. **Are AI-voice calls to a person who called the brokerage first, about their own request, "informational" calls needing only prior express consent? How should the wording separate them from marketing calls?**
+   - **Answer.** Yes, within the scope of the request. A person who gives a number and asks to be called back consents to calls about that request. The call may not market anything beyond it. Because courts now read the statute for themselves (McLaughlin), the product relies on the form's service box (Box A), not on implied consent alone.
+   - **Wording.** The separation is by purpose. Box A covers "about my request" and never says marketing. Box B is the separate marketing consent. §5 here and document 09 Part B carry it.
+2. **Does a written release in the Service (typed name and checkbox) satisfy the biometric statutes, or must it be a signed paper document?**
+   - **Answer.** It satisfies them if it is a real electronic signature: a release screen of its own, the full release text, a typed full name, an unchecked box, and a receipt. E-SIGN gives that signature legal effect. Illinois' 2024 amendment brought electronic signatures within "written release" (not re-read). Texas and Washington ask for consent, not a particular form.
+   - **Wording.** §6: "You sign it in the Service with your typed name", with the release's four statements.
+3. **Is it enough to state the owner's rule that nothing model-authored reaches a licensed appraiser, or must the Service block it?**
+   - **Answer.** Block it. The rule protects appraiser independence (TILA § 129E). A stated rule that the product does not enforce is the failure the owner's CLAUDE.md §5 ruling exists to prevent.
+   - **Wording.** §2 adds "The Service blocks a message to an appraiser unless a person wrote it." The product change is clearance memo string B-34.
