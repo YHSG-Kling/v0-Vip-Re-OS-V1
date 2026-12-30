@@ -230,7 +230,14 @@ export async function sweepDueOfferExpirations(
       actorAgentId: row.agent_id ?? null,
       now,
     })
-    if (outcome.expired) result.expired += 1
+    if (outcome.expired) {
+      result.expired += 1
+      // Both sides are told. A notice that fails is logged; the offer stays expired.
+      try {
+        const { tellBothSidesExpired } = await import("@/lib/kernel/calendar-deadline-watcher")
+        await tellBothSidesExpired(svc as never, row.brokerage_id ?? "", row.id)
+      } catch (e) { console.error(`[offer-expiry] expiry notice for ${row.id} failed:`, e) }
+    }
     else result.skipped.push({ offerId: row.id, reason: outcome.reason })
   }
 

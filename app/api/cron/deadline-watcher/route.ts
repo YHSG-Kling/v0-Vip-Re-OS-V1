@@ -1,6 +1,6 @@
 import {
 NextResponse } from "next/server"
-import { checkUpcomingDeadlines } from "@/lib/kernel/calendar-deadline-watcher"
+import { checkUpcomingDeadlines, runDealDeadlineLoops } from "@/lib/kernel/calendar-deadline-watcher"
 import {
   createCronRunContextAction,
   recordCronStartAction,
@@ -32,6 +32,9 @@ export async function GET(request: Request) {
 
   try {
     await checkUpcomingDeadlines()
+
+    // Contingency, counter and backup deadlines (lib/kernel/calendar-deadline-watcher.ts runDealDeadlineLoops): observe and tell.
+    await runDealDeadlineLoops().catch((e) => console.error("[cron/deadline-watcher] deal deadline loops failed:", e))
 
     // THE AUTONOMY RATCHET SWEEP — same deadline domain, same heartbeat: for
     // every brokerage with human-resolved document-kernel decisions, check

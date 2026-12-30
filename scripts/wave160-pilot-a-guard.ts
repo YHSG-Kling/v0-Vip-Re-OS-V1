@@ -1,0 +1,166 @@
+/**
+ * scripts/wave160-pilot-a-guard.ts — WAVE 160, PILOT A: the signed deal's deadlines and backups.
+ *
+ * REBUILT 2026-12-30 after the container change. It holds the sections that could be restored: the deal deadline loops
+ * (with the AI-off case), backup offers, and the signed-deal screen. The earlier sections that drove FormWizard → DocuSign →
+ * signed packet were lost with the old machine and are NOT in this file.
+ *
+ * Run:  npx tsx --conditions=react-server scripts/wave160-pilot-a-guard.ts
+ * Evidence label: SIMULATED — the database is in memory; nothing is sent.
+ */
+import { registerHooks } from "node:module"
+import { existsSync, readFileSync, statSync } from "node:fs"
+import { pathToFileURL } from "node:url"
+import { join } from "node:path"
+import { stripComments } from "./strip-comments"
+import { memSupabase, type Row } from "./in-memory-supabase"
+
+const ROOT = process.cwd()
+let passed = 0, failed = 0
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) { passed++; console.log(`  ✓ ${name}`) }
+  else { failed++; console.log(`  ✗ ${name}${detail === undefined ? "" : ` — ${JSON.stringify(detail)?.slice(0, 600)}`}`) }
+}
+const code = (f: string) => (existsSync(join(ROOT, f)) ? stripComments(readFileSync(join(ROOT, f), "utf8")) : "")
+const G = globalThis as any
+const F = (G.__PA = { db: null as any, seat: null as string | null, ev: [] as string[] })
+
+const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
+const REPLACE: Record<string, string> = {
+  "lib/supabase/service.ts": "export function createServiceClient(){ return globalThis.__PA.db }",
+  "lib/supabase/server.ts": "export async function createClient(){ return globalThis.__PA.db }",
+  "lib/kernel/action-ledger.ts": "export async function withActionLedger(_c, run){ return run() }; export async function ledgerSessionAction(_c, run){ globalThis.__PA.ev.push('ledger:'+_c.action); return run() }; export const governanceRecord = () => ({})",
+  "lib/kernel/manager-signals.ts": "export async function publishManagerSignal(){ globalThis.__PA.ev.push('publishManagerSignal'); return { ok: true } }",
+}
+const BY_SPEC: Record<string, string> = {
+  "server-only": "export {}",
+  "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
+  "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }",
+}
+process.env.NEXT_PUBLIC_SUPABASE_URL ||= "http://in-memory.invalid"
+process.env.SUPABASE_SERVICE_ROLE_KEY ||= "in-memory-not-a-key"
+const real = (p: string) => pathToFileURL(join(ROOT, p)).href
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    const rel = spec.startsWith("@/") ? spec.slice(2) : null
+    const hit = rel ? [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`].map((c) => join(ROOT, c)).find((p) => existsSync(p) && !statSync(p).isDirectory()) : null
+    const r = hit ? { url: pathToFileURL(hit).href, shortCircuit: true } : next(spec, ctx)
+    const rep = Object.keys(REPLACE).find((k) => String(r.url ?? "").split("?")[0] === real(k))
+    return rep ? { url: dataUrl(REPLACE[rep]), shortCircuit: true } : r
+  },
+})
+const load = async (f: string): Promise<any> => { try { return await import(real(f)) } catch (e) { check(`module loads: ${f}`, false, String((e as Error).message).slice(0, 300)); return {} } }
+const quiet = async <T>(f: () => Promise<T>): Promise<T> => { const k = { log: console.log, warn: console.warn, error: console.error }; console.log = console.warn = console.error = () => {}; try { return await f() } finally { Object.assign(console, k) } }
+async function sec(name: string, fn: () => Promise<void>) {
+  console.log(`\n${name}`)
+  try { await fn() } catch (e) { check(`${name} ran`, false, String((e as Error).stack ?? e).slice(0, 500)) }
+}
+
+const u = (n: number) => `0b000000-0000-4000-8000-${String(n).padStart(12, "0")}`
+const B = u(1), L = u(2), AG = u(3), AU = u(4), AG2 = u(15), OTHER = u(16), BUYER = u(20), SELLER = u(21), O = u(40)
+const ADDRESS = { street: "14 Cedar Run" }
+async function world() {
+  F.ev = []
+  F.db = memSupabase({
+    brokerages: [{ id: B }],
+    users: [{ id: AU, brokerage_id: B, team_id: null, user_type: "agent" }, { id: OTHER, brokerage_id: B, team_id: null, user_type: "agent" }],
+    agents: [{ id: AG, user_id: AU, brokerage_id: B }, { id: AG2, user_id: OTHER, brokerage_id: B }],
+    contacts: [{ id: BUYER, brokerage_id: B }, { id: SELLER, brokerage_id: B }],
+    listings: [{ id: L, brokerage_id: B, agent_id: AG2, seller_contact_id: SELLER, address: ADDRESS.street, status: "active", deleted_at: null, metadata: {} }],
+    offers: [{ id: O, brokerage_id: B, agent_id: AG, contact_id: BUYER, listing_id: null, parent_offer_id: null, property_address: ADDRESS.street, offer_price: 400000, status: "submitted", response_deadline: null, metadata: {}, transaction_id: null }],
+    transactions: [], activities: [], teams: [], notifications: [], platform_settings: [], events: [], lifecycle_events: [],
+  })
+}
+
+async function main() {
+  await sec("2e  deal deadline loops: contingency, counter, backup (SIMULATED clock)", async () => {
+    await world()
+    const loops = await load("lib/kernel/calendar-deadline-watcher.ts")
+    const expiry = await load("lib/buyer-offer/expire-offers.ts")
+    const BROKER = u(800), LEAD = u(801), TEAM = u(802), BUY = u(803), T = u(810), RO = u(820), CO = u(821), BK = u(822)
+    const t0 = Date.parse("2027-03-01T12:00:00Z"), at = (h: number) => new Date(t0 + h * 3_600_000)
+    const db = () => F.db
+    db().tables.users.push({ id: BROKER, brokerage_id: B, team_id: null, user_type: "broker_owner" }, { id: LEAD, brokerage_id: B, team_id: TEAM, user_type: "team_lead" })
+    db().tables.users.find((x: Row) => x.id === AU).team_id = TEAM
+    db().tables.teams = [{ id: TEAM, brokerage_id: B, team_lead_id: LEAD }]
+    db().tables.notifications = []
+    const bells = (prefix: string) => db().tables.notifications.filter((n: Row) => String(n.type).startsWith(prefix))
+    const who = (prefix: string) => bells(prefix).map((n: Row) => n.user_id ?? n.contact_id).sort()
+    const tick = (h: number, client: any = db()) => quiet<any>(() => loops.runDealDeadlineLoops(client, at(h)))
+
+    // 1 · contingency: passed → agent; still open 24h later → team lead; once each
+    db().tables.transactions.push({ id: T, brokerage_id: B, agent_id: AG, listing_id: L, offer_id: null, status: "under_contract", stage: "UNDER_CONTRACT", property_address: ADDRESS.street, inspection_deadline: "2027-03-01T10:00:00Z", deleted_at: null })
+    await tick(-3)
+    check("[control] before the deadline nothing is sent", bells("contingency_").length === 0, bells("contingency_"))
+    await tick(0); await tick(0)
+    check("a passed contingency deadline tells the agent once (two ticks)", who("contingency_inspection_passed").join() === AU && bells("contingency_").length === 1, bells("contingency_"))
+    await tick(25); await tick(26)
+    check("still open 24h later: the team lead is told once, past the agent", who("contingency_inspection_escalated").join() === LEAD && bells("contingency_").length === 2, bells("contingency_"))
+    check("each step is ledgered", F.ev.filter((e: string) => e.startsWith("ledger:deal.deadline.contingency")).length === 2, F.ev)
+    db().tables.notifications = []; db().tables.transactions[0].inspection_contingency_removed_at = "2027-03-01T09:00:00Z"
+    await tick(48)
+    check("[adverse] a deadline already met: nothing", bells("contingency_").length === 0, bells("contingency_"))
+    db().tables.transactions[0].inspection_contingency_removed_at = null
+    const blind = { from: (t: string) => (t === "transactions" ? { select: () => ({ eq: () => ({ eq: () => Promise.resolve({ data: null, error: { message: "permission denied" } }) }) }) } : db().from(t)) }
+    const unread = await tick(1, blind)
+    check("[adverse] unreadable deadlines: 'could not check' to the brokers, never clear", unread.couldNotCheck.some((x: string) => /contingency/.test(x)) && who("deadlines_unchecked_contingency").includes(BROKER) && bells("contingency_").length === 0, { unread, n: db().tables.notifications })
+    db().tables.transactions[0].inspection_deadline = "next Friday"
+    const garbled = await tick(1)
+    check("[adverse] an unreadable deadline value is could-not-check, not 'not due'", garbled.couldNotCheck.some((x: string) => /unreadable/.test(x)), garbled)
+    const scan = await load("lib/workflow/intelligence/proactive-checks.ts")
+    const keep = F.db; F.db = { from: () => ({ select: () => ({ in: () => ({ eq: () => Promise.resolve({ data: null, error: { message: "permission denied" } }) }) }) }) }
+    const refused = await quiet<any>(() => scan.scanContingenciesNearingDeadline({ brokerageId: B }).then(() => "answered", () => "refused"))
+    F.db = keep
+    check("the daily contingency scan refuses on a read error", refused === "refused", refused)
+
+    // 2 · counter: reminders to the side that must answer, then both sides on expiry
+    db().tables.transactions.length = 0; db().tables.notifications = []
+    Object.assign(db().tables.listings[0], { agent_id: u(15), seller_contact_id: SELLER, status: "active", metadata: {} })
+    const base = db().tables.offers[0]
+    Object.assign(base, { id: RO, listing_id: L, status: "countered" })
+    db().tables.offers.push({ ...base, id: CO, parent_offer_id: RO, offer_type: "counter", status: "submitted", seller_signed_at: "2027-02-28T00:00:00Z", buyer_signed_at: null, response_deadline: at(20).toISOString(), metadata: {} })
+    await tick(0); await tick(0)
+    check("24h ahead: the BUYER side (the seller countered) is reminded once", who("offer_deadline_24h").join() === [AU, BUYER].sort().join(), bells("offer_deadline_"))
+    await tick(18.5); await tick(19)
+    check("2h ahead: one more, once", who("offer_deadline_2h").join() === [AU, BUYER].sort().join() && bells("offer_deadline_").length === 4, bells("offer_deadline_"))
+    db().tables.activities.push({ id: u(830), brokerage_id: B, entity_type: "offer", entity_id: CO, activity_type: "buyer.offer.submitted", status: "completed", created_at: "2027-02-28T00:00:00Z" })
+    const sweep = await quiet<any>(() => expiry.sweepDueOfferExpirations({ from: (t: string) => db().from(t) } as never, { now: at(21) }))
+    await quiet(() => loops.tellBothSidesExpired(db(), B, CO))
+    check("expiry tells both agents and both people they represent, once", sweep.expired === 1 && who("offer_expired").join() === [AU, OTHER, BUYER, SELLER].sort().join(), { sweep, w: who("offer_expired") })
+
+    // 3 · backup: the first contract ends
+    db().tables.notifications = []
+    db().tables.transactions.push({ id: T, brokerage_id: B, agent_id: AG, listing_id: L, offer_id: CO, status: "lost", stage: "LOST", deleted_at: null })
+    db().tables.offers.push({ ...base, id: BK, parent_offer_id: null, offer_type: "backup", status: "accepted", transaction_id: null, response_deadline: null, metadata: { backup: { position: 2 } } })
+    const propose = (h: number) => quiet<any>(() => loops.proposeBackupPromotion(db(), B, L, at(h)))
+    check("[adverse] no seller opt-in: no proposal", (await propose(0)) === "none" && bells("backup_").length === 0)
+    db().tables.listings[0].metadata = { backup_offers: { accepting: true } }
+    db().tables.transactions[0].status = "under_contract"; db().tables.transactions[0].stage = "UNDER_CONTRACT"
+    check("[control] while the first contract stands: no proposal", (await propose(0)) === "none")
+    db().tables.transactions[0].status = "lost"; db().tables.transactions[0].stage = "LOST"
+    const ran = await tick(0); const again = await propose(1)
+    check("the tick proposes to the LISTING agent once, with a manager signal; nothing is promoted", ran.backup === 1 && again === "waiting" && who("backup_promotion_proposed").join() === OTHER && F.ev.filter((e: string) => e === "publishManagerSignal").length === 1 && db().tables.transactions.length === 1, { ran, again, w: who("backup_promotion_proposed"), ev: F.ev })
+    const up = await propose(73), still = await propose(74), gone = await propose(146), after = await propose(300)
+    check("unanswered: escalates once at 72h, expires once at 144h, then stays closed", up === "escalated" && still === "waiting" && gone === "expired" && after === "none" && who("backup_promotion_escalated").join() === BROKER, { up, still, gone, after, w: who("backup_promotion_escalated") })
+    check("the stage change also proposes (event reactor wire)", /TRANSACTION_STAGE_CHANGED && params\.entityType === "transaction"[\s\S]{0,600}proposeBackupPromotion\(/.test(code("lib/kernel/event-reactor.ts")))
+    check("the hourly cron runs the loops", /runDealDeadlineLoops\(/.test(code("app/api/cron/deadline-watcher/route.ts")))
+
+    // 4 · AI OFF (the platform switch): the loop still observes and notifies, and executes nothing
+    const controls = await load("lib/platform/platform-controls.ts")
+    db().tables.platform_settings = [{ id: u(840), ai_enabled: false, emergency_mode: false }]
+    db().tables.notifications = []; db().tables.offers.find((o: Row) => o.id === BK).metadata = { backup: { position: 2 } }
+    Object.assign(db().tables.transactions[0], { status: "lost", stage: "LOST" })
+    db().tables.transactions.push({ ...db().tables.transactions[0], id: u(841), listing_id: null, status: "under_contract", stage: "UNDER_CONTRACT", inspection_deadline: "2027-03-01T10:00:00Z", inspection_contingency_removed_at: null })
+    const state = () => JSON.stringify([db().tables.transactions, db().tables.listings, db().tables.offers.map((o: Row) => [o.id, o.status, o.transaction_id, o.offer_price])])
+    const before = state()
+    const dark = await tick(1)
+    check("[control] the switch really is off", controls.resolvePlatformHalt((await controls.getPlatformControls(db() as never)) as never).halted === true)
+    check("AI off: a passed contingency and a ready backup are still observed and told", dark.contingency > 0 && dark.backup === 1 && who("contingency_inspection_passed").join() === AU && who("backup_promotion_proposed").join() === OTHER, { dark, n: db().tables.notifications })
+    check("AI off: nothing executed (no deal, listing or offer changed)", state() === before, { before, after: state() })
+    check("the loop asks no model (no AI import)", !/from ["']@\/lib\/ai\/|import\(["']@\/lib\/ai\/|generateText/.test(code("lib/kernel/calendar-deadline-watcher.ts")))
+  })
+  console.log(`\n${failed === 0 ? "WAVE160_PILOT_A_PASS" : "WAVE160_PILOT_A_FAIL"} — ${passed} passed, ${failed} failed`)
+  process.exit(failed === 0 ? 0 : 1)
+}
+main().catch((e) => { console.error(e); console.log("WAVE160_PILOT_A_FAIL — threw"); process.exit(1) })

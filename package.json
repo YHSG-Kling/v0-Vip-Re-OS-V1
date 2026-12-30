@@ -1462,6 +1462,7 @@
     "test:wave159-uc": "tsx scripts/wave159-uc-guard.ts",
     "test:wave160-b0": "tsx scripts/wave160-b0-guard.ts",
     "test:wave160-f4": "tsx scripts/wave160-f4-guard.ts",
+    "test:wave160-pilot-a": "tsx --conditions=react-server scripts/wave160-pilot-a-guard.ts",
     "test:wave159-uh": "tsx scripts/wave159-uh-guard.ts",
     "test:wave159-vc": "tsx scripts/wave159-vc-guard.ts",
     "test:wave159-vd": "tsx scripts/wave159-vd-guard.ts",
