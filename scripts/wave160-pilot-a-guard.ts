@@ -184,8 +184,11 @@ async function main() {
 
   await sec("5  a signed deal offers no contract action, only its next step", async () => {
     const actions = code("app/components/offer/offer-agent-actions.tsx")
-    const gated = (label: string) => new RegExp(`\\{!state\\.transaction_id && \\(<>(?:(?!</>)[\\s\\S])*?${label}`).test(actions)
+    const gated = (label: string) => new RegExp(`\\{!signed && \\(<>(?:(?!</>)[\\s\\S])*?${label}`).test(actions)
     check("submit, accept, counter and packet scan are absent once signed", ["Submit to compliance", "Record seller accepted", "Record counter", "Run packet scan"].every(gated))
+    check("a held backup is signed too: the same actions are gone", /const signed\s*=\s*!!state\.transaction_id \|\| !!state\.held_backup/.test(actions))
+    const { offerRowToActionsState } = await load("app/components/offer/offer-actions-state.ts")
+    check("[control] a backup row reads held; an ordinary offer does not", offerRowToActionsState({ metadata: { backup: { position: 2 } } }).held_backup === true && offerRowToActionsState({ metadata: {} }).held_backup === false)
     check("[control] upload and flag stay", !gated("Upload document") && !gated("Flag issue") && /Upload document/.test(actions))
     check("the offer page shows the deal's contingencies and dates", /dealContingencyStates\(/.test(code("app/crm/contacts/[contactId]/offers/[offerId]/page.tsx")))
   })
