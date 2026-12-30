@@ -348,7 +348,9 @@ export async function composeInboundReply(svc: Client, input: ComposeInboundRepl
       prompt: `${history ? `Conversation so far (oldest first):\n${history}\n\n` : ""}Message to answer:\n${input.inboundBody.slice(0, 1500)}`,
     })
     const reply = (text ?? "").trim().slice(0, voice.maxChars)
-    return reply.length >= 2 ? { text: reply } : null
+    // A model never asserts a removal (wave 160 LP1): such a draft is not composed; a person answers.
+    const { claimsRemoval } = await import("@/lib/ai-isa/opt-out-utils")
+    return reply.length >= 2 && !claimsRemoval(reply) ? { text: reply } : null
   } catch {
     return null
   }

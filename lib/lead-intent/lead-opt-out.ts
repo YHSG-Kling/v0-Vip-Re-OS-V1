@@ -75,7 +75,8 @@ import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { optOutListStops } from "@/lib/kernel/compliance/outbound-predicates"
 
 /** The channel a lead asked to be left alone on. `all` = a global DNC request. */
-export type LeadOptOutChannel = "email" | "sms" | "phone" | "direct_mail" | "all"
+/** `telephone` = automated calls and texts, what a stop request means (OI-W160-10). */
+export type LeadOptOutChannel = "email" | "sms" | "phone" | "telephone" | "direct_mail" | "all"
 
 /** Which inbound door carried the request. Written to `leads.opt_out_source`. */
 export type LeadOptOutSource =
@@ -103,8 +104,10 @@ export interface ApplyLeadOptOutResult {
   error?: string
 }
 
+type LeadFlagChannel = Exclude<LeadOptOutChannel, "all" | "telephone">
+
 /** leads.<channel>_opt_out — the per-channel flag columns, live-verified. */
-const CHANNEL_FLAG_COLUMN: Record<Exclude<LeadOptOutChannel, "all">, string> = {
+const CHANNEL_FLAG_COLUMN: Record<LeadFlagChannel, string> = {
   email: "email_opt_out",
   sms: "sms_opt_out",
   phone: "phone_opt_out",
@@ -120,14 +123,14 @@ const CHANNEL_FLAG_COLUMN: Record<Exclude<LeadOptOutChannel, "all">, string> = {
  * there when a mail gate exists; a suppression written only once a gate appears
  * is a suppression that misses every request made before it.
  */
-const SUPPRESSION_CHANNEL: Record<Exclude<LeadOptOutChannel, "all">, "email" | "sms" | "phone" | "mail"> = {
+const SUPPRESSION_CHANNEL: Record<LeadFlagChannel, "email" | "sms" | "phone" | "mail"> = {
   email: "email",
   sms: "sms",
   phone: "phone",
   direct_mail: "mail",
 }
 
-const ALL_CHANNELS: Exclude<LeadOptOutChannel, "all">[] = ["email", "sms", "phone", "direct_mail"]
+const ALL_CHANNELS: LeadFlagChannel[] = ["email", "sms", "phone", "direct_mail"]
 
 /**
  * applyLeadOptOut — record the request on the lead AND make it binding.
@@ -187,7 +190,7 @@ export async function applyLeadOptOut(
 
   const requested = params.channel
   const isGlobal = requested === "all"
-  const channels: Exclude<LeadOptOutChannel, "all">[] = isGlobal ? ALL_CHANNELS : [requested]
+  const channels: LeadFlagChannel[] = isGlobal ? ALL_CHANNELS : requested === "telephone" ? ["sms", "phone"] : [requested]
 
   // ── 1. THE LEAD ROW ────────────────────────────────────────────────────────
   const existingChannels: string[] = (lead as { opt_out_channels?: string[] | null }).opt_out_channels ?? []
@@ -351,7 +354,7 @@ async function writeSuppressionBridge(
     email: string | null
     phone: string | null
     phoneDigits: string | null
-    channels: Exclude<LeadOptOutChannel, "all">[]
+    channels: LeadFlagChannel[]
     reason: string
     source: string
   },
