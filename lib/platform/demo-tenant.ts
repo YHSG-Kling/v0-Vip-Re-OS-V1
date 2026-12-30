@@ -415,3 +415,10 @@ export async function getDemoTenantSnapshot(): Promise<DemoTenantSnapshot> {
     lastReset: (lastReset as DemoTenantSnapshot["lastReset"]) ?? null,
   }
 }
+
+/** Is this the demo tenant? A read that cannot be made throws: nothing renders or publishes on a guess. */
+export async function isDemoTenant(svc: { from: (t: string) => any }, brokerageId: string): Promise<boolean> {
+  const { data, error } = await svc.from("brokerages").select("is_demo").eq("id", brokerageId).maybeSingle()
+  if (error) throw new Error(`the demo flag could not be read: ${error.message}`)
+  return (data as { is_demo?: boolean | null } | null)?.is_demo === true
+}

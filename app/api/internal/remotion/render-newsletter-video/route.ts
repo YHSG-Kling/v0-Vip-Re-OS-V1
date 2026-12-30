@@ -401,17 +401,20 @@ Return ONLY the spoken text.`) + fix
 
     // The brokerage's own listing photos stand behind the figures. AI-generated photos are refused (no backdrop then).
     let backdrops: Record<string, string> | null = null
+    const { isDemoTenant } = await import("@/lib/platform/demo-tenant")
+    const demo = await isDemoTenant(svc, camp.brokerage_id)
     try {
       const { data: shots, error: shotsError } = await svc.from("listings").select("photos").eq("brokerage_id", camp.brokerage_id).eq("status", "active").limit(1)
       if (shotsError) throw new Error(shotsError.message)
       const { listingPhotoFrames, marketBackdrops } = await import("@/lib/video/reel-brand")
-      backdrops = marketBackdrops(listingPhotoFrames((shots?.[0] as { photos?: unknown } | undefined)?.photos, []).imageUrls)
+      backdrops = marketBackdrops(listingPhotoFrames((shots?.[0] as { photos?: unknown } | undefined)?.photos, [], { demo }).imageUrls)
     } catch (e) {
       console.warn("[render-newsletter-video] no photo stands behind the figures:", (e as Error).message)
     }
 
     const inputProps = {
       backdrops,
+      ...(demo ? { photoSource: "ai_generated_demo" } : {}),
       subject:        camp.subject_line ?? camp.campaign_name ?? "This week's digest",
       marketBeat,
       figures: marketFigures,
@@ -534,6 +537,7 @@ Return ONLY the spoken text.`) + fix
           scope_type: "brokerage", scope_id: camp.brokerage_id,
           input_props: { music_mood: "calm" },
         } as Parameters<typeof buildRenderIntent>[0], "brokerage")
+        if (demo) intent.applyBookends = false // bookend stings carry no demo label
         const fin = await finalizeCoordinatedRender(intent, rq.renderId, bytes)
         if (fin.ok && fin.outputUrl) finishedUrl = fin.outputUrl
       }

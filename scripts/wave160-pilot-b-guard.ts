@@ -381,8 +381,38 @@ async function sectionR() {
   check("source: the mixer's trim runs that filter", /masterTrimFilter\(measured, /.test(src("lib/remotion/music-mixer.ts")))
 }
 
-const SECTIONS: Record<string, () => Promise<void>> = { r: sectionR, l, m, n, o, p, s, v, w }
+// The demo path: admitted only for the demo tenant and marked images; labelled; never published.
+async function sectionD() {
+  const src = (f: string) => stripComments(readFileSync(join(ROOT, f), "utf8"))
+  const brand = await import("../lib/video/reel-brand")
+  const { isDemoTenant } = await import("../lib/platform/demo-tenant")
+  const ai = (source: string) => [{ url: "https://example.test/a.jpg", source, label: "kitchen", detail: "has a waterfall island" }]
+  const refused = (photos: unknown, demo: boolean) => { try { brand.listingPhotoFrames(photos, [], { demo }); return false } catch { return true } }
+  check("demo: a non-demo tenant with AI photos is refused", refused(ai("ai_generated_demo"), false))
+  check("demo: the demo tenant admits photos marked ai_generated_demo, with their label and fact", !refused(ai("ai_generated_demo"), true) && brand.listingPhotoFrames(ai("ai_generated_demo"), [], { demo: true }).photoDetails["https://example.test/a.jpg"] === "has a waterfall island")
+  check("demo: the demo tenant refuses any other AI mark", refused(ai("ai_generated"), true))
+  const { startFakeRest } = await import("./wave160-pilot-b-fake-rest")
+  const D = "00000000-0000-4000-8000-0000000000d1", R = "00000000-0000-4000-8000-0000000000e1"
+  const rest = await startFakeRest({ brokerages: [{ id: D, is_demo: true }, { id: R, is_demo: false }] })
+  const svc = (await import("../lib/supabase/service")).createServiceClient()
+  check("demo: the flag reads true for the demo tenant and false otherwise", (await isDemoTenant(svc, D)) === true && (await isDemoTenant(svc, R)) === false)
+  const { publishToSocialPlatform } = await import("../lib/social/publisher")
+  const sent = await publishToSocialPlatform("no-such-platform", { content: "x", mediaUrls: ["https://example.test/demo.mp4"], accessToken: "none", accountId: "none" } as any, { brokerageId: D })
+  check("demo: publishing a demo tenant's video is refused with the reason", sent.success === false && sent.error === brand.DEMO_PUBLISH_REFUSAL, sent.error)
+  rest.close()
+  const just = src("app/api/internal/remotion/render-just-listed/route.ts"), news = src("app/api/internal/remotion/render-newsletter-video/route.ts")
+  check("source: both routes label every demo render and take the flag from the tenant row", [just, news].every((t) => /isDemoTenant\(svc/.test(t) && /photoSource[":= ]+"ai_generated_demo"/.test(t)))
+  check("source: the scheduler never drafts a demo reel", /demo_tenant_never_published/.test(src("app/api/cron/listing-promo-social-publish/route.ts")))
+  const { listingShotLines } = await import("../lib/video/script-structure")
+  const fx = JSON.parse(readFileSync(join(ROOT, "scripts/wave160-pilot-b-listing-fixture.json"), "utf8"))
+  const lines = listingShotLines(fx.facts, "Just listed", fx.shots, "DM me to tour.")
+  const words = lines.join(" ").split(/\s+/).length
+  check("listing: every shot's line names its room and carries the listing's fact, 60-70 words", fx.shots.every((s: any, i: number) => lines[i + 1] === `The ${s.label} ${s.detail}.`) && words >= 60 && words <= 70, { words, lines })
+}
+
+const SECTIONS: Record<string, () => Promise<void>> = { d: sectionD, r: sectionR, l, m, n, o, p, s, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["d", "lib/social/publisher.ts", "return { success: false, platform, error: DEMO_PUBLISH_REFUSAL }", "void DEMO_PUBLISH_REFUSAL"],
   ["r", "lib/remotion/music-filter-graph.ts", "const gainDb = limited ? wanted : capped", "const gainDb = capped"],
   ["r", "lib/video/caption-plan.ts", "out.push([...starts].reverse().find((s) => s.at <= at)!.frame)", "out.push(0)"],
   ["s", "remotion/NewsletterDigestVideo.tsx", "paddingTop: safe.top + Math.round(height * 0.08), paddingBottom: safe.bottom + Math.round(height * 0.08), justifyContent", "paddingTop: 0, paddingBottom: \"40%\", justifyContent"],

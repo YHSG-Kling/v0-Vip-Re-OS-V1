@@ -189,7 +189,7 @@ export async function deliverCompletedReels(
 
 /** PURE — the render's photos and their SAVED focus points. A focus lives on the listings.photos element itself
  *  (`{ url, focus: { x, y } }`, 0..1); a photo without one is centred and counted in the note. */
-export function listingPhotoFrames(listingPhotos: unknown, mediaUrls: string[], opts: { demo?: boolean; mediaSources?: Array<string | null> } = {}): { imageUrls: string[]; photoFocus: Record<string, { x: number; y: number }>; photoLabels: Record<string, string>; note: string | null } {
+export function listingPhotoFrames(listingPhotos: unknown, mediaUrls: string[], opts: { demo?: boolean; mediaSources?: Array<string | null> } = {}): { imageUrls: string[]; photoFocus: Record<string, { x: number; y: number }>; photoLabels: Record<string, string>; photoDetails: Record<string, string>; note: string | null } {
   const entries = (Array.isArray(listingPhotos) ? listingPhotos : []).map((p) => (typeof p === "string" ? { url: p, focus: null } : (p as { url?: unknown; focus?: any })))
   const imageUrls = (mediaUrls.length ? mediaUrls : entries.map((e) => String(e?.url ?? "")).filter(Boolean)).slice(0, 12)
   const photoFocus: Record<string, { x: number; y: number }> = {}
@@ -201,8 +201,13 @@ export function listingPhotoFrames(listingPhotos: unknown, mediaUrls: string[], 
   // What a photo shows, when the listing says so (`{ url, label: "kitchen" }`): the narration names only these.
   const photoLabels: Record<string, string> = {}
   for (const e of entries) { const l = String((e as { label?: unknown })?.label ?? "").trim().toLowerCase(); if (/^[a-z][a-z ]{1,39}$/.test(l) && imageUrls.includes(String(e.url))) photoLabels[String(e.url)] = l }
+  // A demo tenant may show AI images only when they are marked as demo images.
+  if (opts.demo && sources.some((v) => /^ai(_|$)/i.test(String(v ?? "")) && v !== DEMO_PHOTO_SOURCE)) throw new Error(`a demo render shows AI images only when marked ${DEMO_PHOTO_SOURCE}: no video is rendered`)
+  // The listing's own fact about what a photo shows (`{ detail: "has wide-plank white oak floors" }`).
+  const photoDetails: Record<string, string> = {}
+  for (const e of entries) { const d = String((e as { detail?: unknown })?.detail ?? "").trim().replace(/[.\s]+$/, ""); if (/^[a-z0-9][a-z0-9 ,'-]{3,89}$/i.test(d) && imageUrls.includes(String(e.url))) photoDetails[String(e.url)] = d }
   const missing = imageUrls.filter((u) => !photoFocus[u]).length
-  return { imageUrls, photoFocus, photoLabels, note: missing ? `${missing} of ${imageUrls.length} photos have no saved focus point; they are centred` : null }
+  return { imageUrls, photoFocus, photoLabels, photoDetails, note: missing ? `${missing} of ${imageUrls.length} photos have no saved focus point; they are centred` : null }
 }
 
 /** PURE — which listing photo stands behind each market figure. */
@@ -210,3 +215,8 @@ export function marketBackdrops(imageUrls: string[]): Record<string, string> | n
   if (!imageUrls.length) return null
   return { median_sale_price: imageUrls[1] ?? imageUrls[0], dom: imageUrls[0], active: imageUrls[3] ?? imageUrls[0] }
 }
+
+/** The one mark an AI image may carry into a render, and only on a demo tenant (brokerages.is_demo). */
+export const DEMO_PHOTO_SOURCE = "ai_generated_demo"
+
+export const DEMO_PUBLISH_REFUSAL = "Not published — this is a demo tenant: its videos and images are fictional and can never be posted or scheduled."
