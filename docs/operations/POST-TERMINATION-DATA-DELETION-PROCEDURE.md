@@ -11,12 +11,18 @@ Deletion runs only when the account holder asks: the request door on My Profile 
 
 One EXCEPTION to "deletion runs only when the account holder asks": a biometric identifier (voice or face) is not kept after the
 purpose for collecting it has ended or after a long inactivity — the likely source is 740 ILCS 14/15(a) (not re-read; counsel to
-confirm). Until counsel answers, a person checks this by hand.
+confirm). This is the one schedule (clearance memo string B-31, built 2026-12-30): the daily retention sweep
+(`app/api/cron/likeness-retention` → `lib/did/voice-consent.ts::runLikenessRetentionSweep`) withdraws a voice or face release that
+has expired, or whose person has not interacted for 3 years less 30 days, through the same withdrawal doors a person uses. It
+deletes the voice samples in the platform's storage, asks the voice provider to delete the voice where a deleter is configured, and
+otherwise writes the platform-staff deletion task. A withdrawal whose provider deletion is not confirmed 20 days after it is escalated
+once to platform staff. "Interaction" counts the release, the provider check, the owner's last dashboard visit and the last use of
+narration in that voice; any other use is not counted, so a release can be withdrawn earlier than the law requires, never later.
 
 How many days after an account ends its data is deleted is **the owner's decision and is not made**. Nothing here sets a number.
 
-**Keep no clock.** No record is deleted because a retention period ran out. There is no timer and no scheduled job. No deletion job
-exists.
+**Keep no clock.** Apart from the biometric schedule above, no record is deleted because a retention period ran out: there is no
+timer and no scheduled job for any other record. No deletion job exists for any other record.
 
 Targets for the ticket (`lib/support/support-sla.ts`): acknowledge within 2 business days (weekends skipped, public holidays not),
 complete or write why not within 30 calendar days. Platform staff are reminded before and at each target; missing a target never
@@ -36,8 +42,9 @@ Two platform staff: one runs, one checks. The brokerage's staff do not run it.
 3. Check by hand for a legal hold, a regulator request, a pending dispute or an open privacy request. No field records a legal hold.
 4. Export the brokerage's records for them (`lib/platform/tenant-export.ts`). Deleting is not a substitute for handing them over.
 5. Voice and avatar FIRST: withdraw cloned-voice and face grants and delete the models at the provider accounts (ElevenLabs, D-ID,
-   Simli) while the rows that name them still exist. A provider delete that fails has no automatic retry: a person repeats it and
-   records the result on the ticket.
+   Simli) while the rows that name them still exist. The withdrawal door deletes the ElevenLabs voice when its deleter is configured
+   and records the provider's answer on the grant row; a face, and any voice it could not delete, becomes a platform-staff task. A
+   provider delete that fails has no automatic retry: a person repeats it and records the result on the ticket.
 6. Only then remove or anonymise database rows. A users row that an acceptance receipt names (packet m1604, when applied) is
    anonymised, not removed. Read the foreign keys first (`pg_constraint.confdeltype`): several are
    ON DELETE SET NULL, so removing a parent can leave a row with no tenant. **Never delete a `contacts` row**:
@@ -68,5 +75,5 @@ closure is written to the action ledger and the requester is told (`app/actions/
 
 ## 6. Not built
 
-A read-only self-service export, a legal-hold field, an inactivity review, an automatic provider-delete retry, and a verified D-ID
-delete call.
+A read-only self-service export, a legal-hold field, an inactivity review of anything but voice and face models, an automatic
+provider-delete retry, and a verified D-ID delete call.

@@ -6,10 +6,10 @@ Version: v2026-12-30 · Document ID: VIP-LEGAL-W159-SUB-09-R2 · Document key: `
 
 **Revision.** R2, 2026-12-30: counsel wording cleared by owner-directed legal review, from R1 (v2026-12-29; its public text carried the label v2026-12-09-draft). Every change and the authority for it is in `docs/legal/drafts/v2026-12-30/00-CLEARANCE-MEMO.md` (part A, document 09). Main changes:
 
-- one national calling window of 8 a.m. to 8 p.m., with at most three marketing contacts in 24 hours;
+- calling hours judged at the called person's local time: the federal 8 a.m. to 9 p.m. window, narrowed by the state's rule, with the county of the verified address deciding the time zone in states that span two (owner ruling 2026-12-30, "since some states are in 2 different timezones, it should be further narrowed by county for caling hours"). This replaces the single national 8 p.m. window of the first clearing. At most three marketing contacts in 24 hours, everywhere;
+- the opening of an AI or prerecorded call in the federal order: the brokerage's name, then the opt-out, then the AI and recording notices; fixed voicemail wording; the callback-number rule; marketing voice messages held until the shared toll-free line is in service (OI-W160-7);
 - stops honored as soon as practicable and within 10 business days, with a confirmation text;
 - consent evidence kept at least five years;
-- voice-call identity, callback and opt-out rules;
 - the hand-dialed transaction call after a stop;
 - Box B reworded to meet Florida's written-consent elements (voicemail, and systems that select and dial numbers). The component must move to that wording before approval (clearance memo string B-13).
 
@@ -26,7 +26,7 @@ Part A: what a subscriber must do before the Service calls or texts anyone for i
 | `[[EFFECTIVE_DATE]]` | Date the approved version takes effect | Set at approval (index §4 step 5) |
 | `[[BROKERAGE_LEGAL_NAME]]` | The sending brokerage in the consumer box | Filled per subscriber |
 | `[[CONSENT_PURPOSES]]` | What the calls and texts are about | Filled per form |
-| `[[QUIET_HOURS_WINDOW]]` | Calling and texting hours | FILLED in A4: 8 a.m. to 8 p.m. local time as the national floor (Florida, Fla. Stat. § 501.616(6), the strictest verified), narrower where a state sets less |
+| `[[QUIET_HOURS_WINDOW]]` | Calling and texting hours | FILLED in A4: the federal 8 a.m. to 9 p.m. window at the called person's local time (47 C.F.R. § 64.1200(c)(1)), narrowed by the state's rule (Florida 8 a.m. to 8 p.m., Fla. Stat. § 501.616(6)); in a two-zone state the county of the verified address decides the zone; the window must hold in every zone of the state when the county is unverified or divided, and in every state the business serves when the state is unverified |
 | `[[STATE_SMS_RULES]]` | State telemarketing and text-message laws | FILLED in A1 and A4: one national floor meeting the strictest verified state, with state rows in `lib/compliance-rules/law-rule-registry.ts` where stricter |
 | `[[REVOCATION_HONOR_DAYS]]` | Time within which an opt-out is honored | FILLED: as soon as practicable, and no later than 10 business days (47 C.F.R. § 64.1200(a)(10)) |
 | `[[CONSENT_RECORD_RETENTION_YEARS]]` | Years consent evidence is kept | FILLED: at least five years after the last call or text made under it. The federal limitations period is four years. The owner's no-clock ruling means it is not deleted on a timer after that either |
@@ -62,15 +62,21 @@ The notice on a form covers only a reply about the person's own request, by emai
 
 **A4. Do-not-call lists, hours and frequency.** You honor the National Do Not Call Registry, state lists and your own do-not-call list.
 
-Marketing calls and texts, and every automated call or text that is not a direct reply to a message the person has just sent, are made only between 8 a.m. and 8 p.m. in the recipient's local time. Where the recipient's state sets fewer hours, or excludes days, its rule applies. Where you have not verified where a person is, the window must hold in every time zone the person may be in. A telephone area code never decides which state a person is in.
+Calling hours apply to marketing calls and texts, and to every automated call or text that is not a direct reply to a message the person has just sent. They are judged at the called person's local time:
 
-You make no more than three marketing calls or texts to the same person in any 24 hours about the same subject.
+- **The federal window** is 8 a.m. to 9 p.m.
+- **The state's rule narrows it.** Where the person's state sets fewer hours, excludes days or limits how many calls may be made, the state's rule applies. Florida, for example, allows 8 a.m. to 8 p.m.
+- **States with two time zones.** The time zone comes from the county of the person's verified address. When the county is not verified, or the county itself is divided between time zones, the call must fall inside the window in every time zone of that state.
+- **Unverified state.** When the person's state is not verified, the call must fall inside the window of every state your business serves.
+- A telephone area code never decides which state or time zone a person is in.
+
+You make no more than three marketing calls or texts to the same person in any 24 hours about the same subject. Several states require this; you follow it everywhere.
 
 **A5. Stopping.** A person may withdraw consent in any reasonable way, including replying STOP or another word such as quit, end, revoke, opt out, cancel or unsubscribe, saying so on a call, or writing to you.
 
 A withdrawal is honored as soon as practicable, and no later than 10 business days after it is received. Within five minutes, the person may receive one text confirming it, with no marketing in it.
 
-A stop given by text or call blocks every automated call and text from your business to that number. It does not end email unless the person says so.
+A stop given by text or call applies to your business only. It blocks every automated call and text from your business to that number, including automated messages about a transaction the person is part of. Email and mail from your business continue unless the person asks to stop them too.
 
 The Service never tells a person a stop was saved unless it was.
 
@@ -83,14 +89,18 @@ The Service never tells a person a stop was saved unless it was.
 
 Keep that evidence for at least five years after the last call or text made under it. The Service does not delete it on a timer. A legacy yes-or-no flag without that evidence is not proof of consent.
 
-**A7. Voice calls and voice messages.** A message left in a voicemail box without ringing the phone is a call. Every call or message that uses an artificial, prerecorded or AI-generated voice:
+**A7. Voice calls and voice messages.** A message left in a voicemail box, with or without ringing the phone, is a call, and an AI-generated voice is an artificial voice. Every call or message that uses an artificial, prerecorded or AI-generated voice:
 
-- states at the start the name under which your brokerage is registered to do business, and that the voice is AI-generated;
-- gives a callback number that reaches your brokerage during business hours and accepts do-not-call requests. That number is never the number of the dialing system.
+- begins with the name under which your brokerage is registered to do business;
+- on a marketing call, offers right after that name an automated way to opt out by voice or key press; choosing it puts the number on your do-not-call list and ends the call;
+- then says that the voice is AI-generated and, where the call is recorded, that it is recorded. If the person objects to being recorded, recording stops, and the Service never says it stopped unless it did;
+- gives a callback number that reaches your brokerage during business hours and accepts do-not-call requests. The number of the system that dialed the call is never that number. The brokerage line that placed the call may be given only if calling it back reaches your brokerage during business hours and accepts a do-not-call request.
 
-A marketing call also offers an automated way to opt out during the call. A marketing voice message also gives a toll-free number that reaches that automated opt-out. The Service holds marketing voice messages until that number is available.
+A message left in a voicemail box uses fixed wording only: who is calling, the callback number and how to stop calls. It never states the reason for the call or anything private about the person.
 
-**A8. A call a person dials by hand.** After a stop, an agent may still dial by hand a person who is a party to an active transaction with your brokerage, about that transaction. The Service shows the date of the stop before the call. Automated calls and texts stay blocked.
+A marketing voice message also gives a toll-free number that connects to the automated opt-out. Until that toll-free number is in service, the Service leaves no marketing voice message: an AI marketing call that reaches a voicemail box hangs up without a message, and ringless voice messages are not sent. A message about a transaction the person is part of needs no toll-free number.
+
+**A8. A call a person dials by hand.** After a stop, an agent may still dial by hand a person who is a party to an active transaction with your brokerage, about that transaction only. The Service shows a warning with the date of the stop before the call. Automated calls and texts stay blocked.
 
 ### Part B — The consent choices on a brokerage's form
 
@@ -118,32 +128,36 @@ The pattern, which is adapted to each form:
 | ID | Clause | Where it shows | Owner manager | Today |
 |---|---|---|---|---|
 | PL-09-01 | A3 a phone number is not consent | `lib/kernel/compliance/consent-component.ts` | `compliance_officer` | Present |
-| PL-09-02 | A5 stop handling and suppression | `lib/kernel/compliance/require-contact-consent.ts` | `compliance_officer` | Present |
+| PL-09-02 | A5 a stop applies to that business only and blocks every automated call and text, transaction messages included; email and mail continue; never a removal claimed that was not saved | `lib/kernel/compliance/require-contact-consent.ts`, `lib/ai-isa/opt-out-utils.ts` | `compliance_officer` | Partial — joins at integration: a stop given on a call also blocking texts and text drips is the call-compliance lane's fix (history 2026-12-30: "The fix makes a call opt-out also block texts"); re-run the generator after it merges |
 | PL-09-03 | A6 the evidence recorded with each consent | `lib/kernel/compliance/consent-component.ts` | `compliance_officer` | Present — wordings held until approved |
 | PL-09-04 | the subscriber's acknowledgment of Part A at sign-up | `app/get-started/trial-funnel-form.tsx` (Terms box) | `compliance_officer` | Present — status label per clearance memo string B-20 |
 | PL-09-05 | B1 the request notice with no box; B2 two unchecked, optional boxes (A: the person's own request; B: marketing calls and texts) and a separate marketing-email choice, one sender named in each (C15 version `c15:2026-12-09`) | `lib/kernel/compliance/consent-component.ts::consentComponentWording`, `app/components/forms/ConsentBoxes.tsx` | `compliance_officer` | Defect — the structure is present, but the component's Box B still carries the c15:2026-12-09 words. The cleared Box B (voicemail; systems that select and dial numbers) is clearance memo string B-13. Receipts under earlier versions keep those pages' words |
 | PL-09-06 | B1 the notice never covers a text or an artificial-voice call; Box A never covers marketing | `lib/kernel/compliance/require-contact-consent.ts::phoneConsentEvidenceFor` | `compliance_officer` | Present — an automated follow-up text needs Box A; marketing needs Box B |
-| PL-09-07 | A4 the 8 a.m. to 8 p.m. floor in every zone the person may be in | `lib/communication/call-compliance.ts::checkQuietHours` | `compliance_officer` | Defect — the window ends at 9 p.m. today (line 141); the 8 p.m. floor is clearance memo string B-14 |
-| PL-09-08 | A4 no more than three marketing contacts in 24 hours about one subject | `lib/compliance-rules/law-rule-registry.ts` (state rows) | `compliance_officer` | Not verified — clearance memo string B-15 |
+| PL-09-07 | A4 hours at the called person's local time: the federal 8 a.m.–9 p.m. window, narrowed by the state's row; the county decides the zone in a two-zone state; every zone of the state when the county is unverified or divided; every served state when the state is unverified | `lib/communication/call-compliance.ts::checkQuietHours` (the federal window, line 142); state rows in `lib/compliance-rules/law-rule-registry.ts` (lane NAT, string B-14); the county-to-zone table (county lane) | `compliance_officer` | Partial — joins at integration: the federal window is present here; Florida's 8 p.m. window and the split-state rule are the call-compliance lane's fixes, the state rows lane NAT's and the county table the county lane's. Re-run the generator after they merge |
+| PL-09-08 | A4 no more than three marketing contacts in 24 hours about one subject, everywhere | `lib/compliance-rules/law-rule-registry.ts` (string B-15) | `compliance_officer` | Partial — joins at integration: Florida's limit is the call-compliance lane's; the national row is lane NAT's (B-15) |
 | PL-09-09 | A5 the stop vocabulary, the 10-business-day maximum and the confirmation text | `lib/ai-isa/opt-out-utils.ts` | `compliance_officer` | Partial — the vocabulary is one list (OI-W160-10); the confirmation text is not verified |
-| PL-09-10 | A7 identity, callback number and opt-out in AI voice calls and messages | `lib/communication/call-disclosures.ts::withAiCallDisclosures` and `lib/voice/render-voice-drop.ts::renderVoiceDrop` | `compliance_officer` | Partial — clearance memo strings B-10 to B-12; campaign drops held for the toll-free line |
-| PL-09-11 | A8 the hand-dialed call after a stop, to an active-transaction party only | the dialer warning (OI-W160-8) | `compliance_officer` | Present — per the owner's ruling; not re-run in this lane |
+| PL-09-10 | A7 the opening in order (registered name, then the opt-out, then the AI and recording notices); recording stops on an objection and is never claimed stopped otherwise; the callback number; fixed voicemail wording | `lib/communication/call-disclosures.ts::withAiCallDisclosures`, `lib/voice/twilio-outbound.ts::composeVoicemailMessage`, `lib/voice/render-voice-drop.ts::renderVoiceDrop` (strings B-10 and B-11) | `compliance_officer` | Partial — joins at integration: the order, the objection detector, the fixed voicemail wording and the refusal of a call with no verified callback number are the call-compliance lane's fixes (history 2026-12-30). In this worktree the recording notice still comes first and the voicemail reads the call's objective aloud |
+| PL-09-11 | A8 the hand-dialed call after a stop, to an active-transaction party only, about that transaction, after a warning naming the stop date | the dialer warning (OI-W160-8) | `compliance_officer` | Present — per the owner's ruling; not re-run in this lane |
+| PL-09-12 | A7 no marketing voice message is left until the shared toll-free opt-out line is in service; a transaction message is not held | `lib/communication/call-disclosures.ts::marketingVoiceMessageHold`, called by `lib/voicedrop/orchestrate-voicedrop-send.ts::orchestrateVoicedropSend` (every ringless drop is a marketing drop) and the answering-machine branch of `app/api/voice/twilio/outbound/route.ts` (the call's purpose from `lib/voice/twilio-outbound.ts::outboundMessagePurpose`); the line is `PLATFORM_TOLL_FREE_OPT_OUT_NUMBER`, set by the owner when it is live | `compliance_officer` | Present — SIMULATED (wave159-l guard section O): a held drop spends nothing; a machine answer on a marketing call hangs up with no message |
 
 ## Sources (read 2026-12-30 for this revision)
 
 - 47 C.F.R. § 64.1200, read on eCFR 2026-12-22 text, 2026-12-30:
   - (a)(10)–(12): the stop words, and a caller may designate exclusive revocation methods. A caller that designates none must take any reasonable means. Revocation is honored within 10 business days, and one confirmation text within 5 minutes is presumed allowed. The Service designates no exclusive method;
-  - (b)(1)–(3): identity, callback number, automated opt-out, and a toll-free number in marketing voice messages;
+  - (b)(1): at the beginning of the message, the identity of the business responsible for the call, by the name under which it is registered to do business;
+  - (b)(2): during or after the message, a telephone number of that business "other than that of the autodialer or prerecorded message player that placed the call"; for telemarketing to residential subscribers it must let any person make a do-not-call request during regular business hours;
+  - (b)(3): for advertising or telemarketing, an automated, interactive voice- or key-press opt-out within two seconds of the identification, which records the number on the do-not-call list and ends the call; when the message is left on an answering machine or voicemail service, a toll-free number that connects to that mechanism;
   - (c)(1): 8 a.m. to 9 p.m. for telephone solicitations;
   - (f)(9): prior express written consent; the signature may be electronic.
   - The section's latest listed amendment is 91 FR 67219 (October 26, 2026). Which paragraphs it changed was not determined, so the current text above was read in its place.
 - FCC 24-17 (AI voices are artificial voices) and FCC 22-85 (ringless voicemail is a call), read 2026-12-30.
+- 49 C.F.R. Part 71 (the standard time zone boundaries, drawn by county in the states that span two zones), not re-read 2026-12-30 (unverified); the county table is another lane's, built from it.
 - FCC 24-24 (revocation): the status of its remaining "revoke all" provision was not re-read 2026-12-30 (unverified). The owner's rule (a stop blocks all automated calls and texts from the brokerage) meets it either way.
 - Fla. Stat. § 501.059, read 2026-12-30: the (1) definition of prior express written consent names text messages, voicemail transmissions and an "automated system for the selection and dialing of telephone numbers"; (8)(a) requires that consent for automated sales calls. Fla. Stat. § 501.616(6), read 2026-12-30: no commercial solicitation calls before 8 a.m. or after 8 p.m., and no more than three in 24 hours on the same subject.
 - Other states' hours and day limits were not re-read 2026-12-30 (unverified). Examples from earlier reading: Oklahoma, Maryland, Texas, Connecticut, Alabama, Louisiana, Mississippi and Rhode Island. They belong in the state rows. The 8 p.m. floor and the "fewer hours or days" rule cover them in the meantime.
 - Insurance Marketing Coalition v. FCC (11th Cir. January 24, 2025), vacating the one-to-one consent rule (not re-read); McLaughlin Chiropractic Associates v. McKesson Corp., 606 U.S. 146 (2025).
 - Telemarketing Sales Rule, 16 C.F.R. Part 310. 28 U.S.C. § 1658(a), the four-year federal limitations period.
-- Owner rulings in force 2026-12-30: OI-W160-7 (one shared toll-free line; campaign drops held until it is live), OI-W160-8 (hand dial), OI-W160-10 (one stop vocabulary), OI-W160-11 (national scope; area code never decides).
+- Owner rulings in force 2026-12-30: OI-W160-7 (one shared toll-free line; campaign drops held until it is live), OI-W160-8 (hand dial), OI-W160-10 (one stop vocabulary), OI-W160-11 (national scope; area code never decides), and the county ruling ("since some states are in 2 different timezones, it should be further narrowed by county for caling hours").
 
 ## Questions for counsel — answered 2026-12-30
 
@@ -165,3 +179,9 @@ The pattern, which is adapted to each form:
 6. **On the forms the notice sits right after a phone-field note that says nearly the same thing. Which wording survives?**
    - **Answer.** The notice survives. The phone-field note shrinks to one short line, so the form does not say the same thing twice in two wordings.
    - **Wording.** String B-16 in the clearance memo.
+7. **Do these AI calls need a toll-free opt-out line?** (asked in the counsel packet, 2026-12-30)
+   - **Answer.** Only a marketing message left in a voicemail box does. An AI-generated voice is an artificial voice (FCC 24-17), so every AI call follows § 64.1200(b). Paragraph (b)(3) asks a marketing call for an automated opt-out within two seconds of the identification, and adds the toll-free number only "when the … message is left on an answering machine or a voice mail service". A ringless voice message is such a message (FCC 22-85). A live AI conversation needs the in-call opt-out and a callback number, not a toll-free number. A message about the person's own transaction is not advertising or telemarketing, so (b)(3) does not reach it.
+   - **Wording.** A7. The product holds every marketing voice message until the shared toll-free line (OI-W160-7) is in service (PL-09-12).
+8. **Can the line that placed the call count as the callback number?**
+   - **Answer.** Only when it is the brokerage's own business line and calling it back reaches the brokerage during business hours, where a do-not-call request is taken. Paragraph (b)(2) excludes the number "of the autodialer or prerecorded message player that placed the call". A number that only reaches the dialing system, or plays a recording that takes no request, never counts. The conservative practice is to give the brokerage's verified office number, which is what the product does: an AI call with no verified callback number is refused before it dials (history 2026-12-30). Whether the FCC would accept the dialing line in a given setup turns on how that line answers; this is not settled by any ruling read here (unverified).
+   - **Wording.** A7, the callback bullet.

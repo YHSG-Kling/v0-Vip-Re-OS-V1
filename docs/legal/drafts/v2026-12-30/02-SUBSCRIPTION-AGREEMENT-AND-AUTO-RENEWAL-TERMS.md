@@ -4,7 +4,7 @@ Version: v2026-12-30 · Document ID: VIP-LEGAL-W159-SUB-02-R2 · Document key: `
 
 **Status.** CLEARED WORDING — HELD for the owner's approval record (index §4 step 5). Not binding until that record exists: `lib/legal/subscription-agreement.ts::legalDocumentBinding` binds a version only when an approved, active `platform_contract_templates` row of type `subscription_agreement` records this exact text, its version label and its fingerprint. That approval type already exists (m481 / m959), so no schema change is needed. Release gate G159-R3 is NOT MET until the record exists.
 
-**Revision.** R2, 2026-12-30: counsel wording cleared by owner-directed legal review, from R1 (v2026-12-29). Every change and the authority for it is in `docs/legal/drafts/v2026-12-30/00-CLEARANCE-MEMO.md` (part A, document 02). Main changes: a second annual reminder inside the New York window, a yearly reminder for monthly plans, a 30-day price-change notice, the save offer beside a cancel button that stays on screen, consent records kept for the California period, prices left to the catalog (owner decision D7), and the owner's no-deletion-clock ruling in place of a deletion period.
+**Revision.** R2, 2026-12-30: counsel wording cleared by owner-directed legal review, from R1 (v2026-12-29). Every change and the authority for it is in `docs/legal/drafts/v2026-12-30/00-CLEARANCE-MEMO.md` (part A, document 02). Main changes: a second annual reminder inside the New York window, a monthly notice before every charge that also serves as the yearly reminder, a 30-day price-change notice, the save offer beside a cancel button that stays on screen, consent records kept for the California period, prices left to the catalog (owner decision D7), and the owner's no-deletion-clock ruling in place of a deletion period.
 
 **Consolidates.** Packet 1 §4–§5 and §14 (`docs/legal/PACKET-1-PLATFORM-SUBSCRIPTION-AND-SERVICES-AGREEMENT.md`) and rider R4 (`docs/legal/drafts/v2026-12-04/02-TERMS-OF-SERVICE-PLATFORM-TENANT-RIDER.md`). Price and billing cycle are never written here. The sign-up page shows them from the plan catalog in one sentence built by `lib/platform/public-tiers.ts::subscriptionRenewalTerms`, and the receipt records that exact sentence.
 
@@ -43,7 +43,7 @@ Version v2026-12-30. Effective date: [[EFFECTIVE_DATE]].
 
 ### 1. What you are buying
 
-You are subscribing to the Service provided by VIPAgents.ai on the plan you choose. Each plan includes a number of producing seats. Staff and administrator seats do not count against it. Before you subscribe, the sign-up or checkout page shows your plan, its price, its billing cycle (monthly or annual) and any one-time setup fee. Afterwards your Billing page shows them. Those details form your order. Added seat packages, and AI usage above the amount your plan includes, are charged at the prices shown for your plan on the Billing page before you buy them. Every invoice that includes usage is emailed to you with its amount.
+You are subscribing to the Service provided by VIPAgents.ai on the plan you choose. Each plan includes a number of producing seats. Staff and administrator seats do not count against it. Before you subscribe, the sign-up or checkout page shows your plan, its price, its billing cycle (monthly or annual) and any one-time setup fee. Afterwards your Billing page shows them. Those details form your order. Added seat packages, and AI usage above the amount your plan includes, are charged at the prices shown for your plan on the Billing page before you buy them. Usage charges are added to your next regular invoice, and every regular invoice is emailed to you with the amount paid once it is paid.
 
 ### 2. The free trial
 
@@ -69,27 +69,32 @@ After you subscribe, we email you a confirmation with:
 - the amount;
 - how often you are charged;
 - the next charge date;
+- that the plan renews automatically until you cancel;
 - how to cancel.
+
+Every notice we send about a charge gives the exact amount the payment processor will charge, and gives dates in your business's time zone when you have recorded one (otherwise in UTC, with the time). If part of your plan is charged by usage, the notice gives the amount so far and the date it was counted to, and later usage can change the final total. If we cannot state the exact amount — for example, when the invoice holds a prorated or one-time charge, or plan items billed on different cycles — we do not send a notice with an estimated amount; a person at VIPAgents.ai reviews it, and the rule for a late notice below applies.
 
 We keep the record of your consent to these terms for at least three years, or for one year after your subscription ends, whichever is longer.
 
 **Notices before each renewal:**
 
-- **Monthly plan.** A renewal notice at least 7 days before each charge.
+- **Monthly plan.** A renewal notice at least 7 days before each charge. It gives your plan, the amount, how often you are charged, the charge date and how to cancel, so it is also your yearly reminder of these terms.
 - **Annual plan.** Two notices: the first at least 30 days before the renewal date, and a reminder between 30 and 15 days before it.
-- **Monthly plan, once a year.** A reminder of your plan, how often and how much you are charged, and how to cancel.
 
-**When a notice is late.** Suppose any of these notices reaches you less than its stated number of days before the charge:
+We send these notices by email to the people on your account who manage billing. A notice counts from the time it is sent.
 
-- the annual renewal notice;
-- a notice of a price change;
-- a notice that a trial or promotional price is ending.
+**When a notice is late.** Suppose any of these notices is sent to you less than its stated number of days before the charge:
 
-Then we do not take the charge until that many days after the notice reached you. Your service continues meanwhile and the charge date moves. If you cancel during that time, you are not charged for that renewal.
+- the annual renewal notice (30 days);
+- a notice of a price change, including a promotional price that ends (30 days).
+
+Then we do not take the charge until that many days after the notice was sent. Your service continues meanwhile and the charge date moves. If you cancel during that time, you are not charged for that renewal.
 
 ### 4. Price changes and changes to these terms
 
-If we change your price or materially change these terms, we tell you 30 days before the change applies to your next renewal. The notice gives the new price or terms, the date it applies and how to cancel. If you cancel before the change applies, you are not charged the new price.
+If we change your price, we tell you at least 30 days before the new price applies to a renewal. The notice gives the new price, the date it applies and how to cancel. If you cancel before the new price applies, you are not charged it.
+
+A new version of these terms applies to you only once you accept it. Until then, the version you accepted continues to govern your subscription.
 
 ### 5. How to cancel
 
@@ -97,7 +102,7 @@ You can cancel online at any time from the Billing page, without calling us. We 
 
 You can also cancel by emailing [[PLATFORM_NOTICE_EMAIL]].
 
-Cancellation stops the next renewal. You keep access until the end of the period you have paid for. We confirm every cancellation by email.
+Cancellation stops the next renewal. You keep access until the end of the period you have paid for. Canceling deletes nothing (section 10). We confirm every cancellation by email.
 
 Refunds: [[REFUND_POLICY]]
 
@@ -145,14 +150,15 @@ Where the law of your state gives you more protection for automatic renewals or 
 | PL-02-01 | §1, §3 the price, cycle, setup fee and renewal shown before consent | `app/get-started/trial-funnel-form.tsx` (subscription box), built by `lib/platform/public-tiers.ts::subscriptionRenewalTerms` | `finance_manager` | Present |
 | PL-02-02 | §3 a separate, unchecked box the person checks | `app/get-started/trial-funnel-form.tsx` | `compliance_officer` | Present |
 | PL-02-03 | §3 the receipt records the exact renewal sentence; consent records kept for at least 3 years, or 1 year after the end | `app/actions/public/tos-acceptance.ts::recordTosAcceptanceAction` | `compliance_officer` | Present — receipts are append-only (m1408) and never deleted on a timer |
-| PL-02-04 | §3 confirmation email with the renewal terms and how to cancel | `lib/billing/stripe-subscription-ops.ts::sendSubscriptionConfirmation` | `finance_manager` | Present — run only against a simulated Stripe |
-| PL-02-05 | §3 the 7-day monthly notice, the first annual notice, and the hold when a notice is late | `lib/billing/stripe-subscription-ops.ts::runSubscriptionLifecycleSweep` | `finance_manager` | Partial — run only against a simulated Stripe; no bounce feedback |
-| PL-02-06 | §3 the second annual reminder (30–15 days) and the yearly reminder for monthly plans | `lib/billing/stripe-subscription-ops.ts::runSubscriptionLifecycleSweep` (to be added; clearance memo, part B, string B-02) | `finance_manager` | Missing |
-| PL-02-07 | §4 price-change notice 30 days before, and the hold when it is late | `lib/billing/stripe-subscription-ops.ts::runSubscriptionLifecycleSweep` | `finance_manager` | Partial — the hold exists; the 30-day lead is clearance memo string B-03 |
-| PL-02-08 | §5 online cancellation; the save offer beside a cancel button that stays on screen | `app/actions/billing.ts::cancelSubscription`, `app/actions/billing.ts::getCancellationSaveOfferAction` and `app/settings/billing/current-plan-card.tsx` | `finance_manager` | Not verified — the button's position beside the offer is clearance memo string B-04 |
+| PL-02-04 | §3 confirmation email with the plan, amount, cadence, next charge date, automatic renewal and how to cancel; exact amounts; dates in the business's time zone; usage wording; no estimated amount | `lib/billing/stripe-subscription-ops.ts::sendSubscriptionConfirmation`, `::chargeNoticeEmail`, `::judgeRenewalCharge`, `::noticeWhen` | `finance_manager` | Present — SIMULATED (a simulated payment processor; wave 160 LP2 guard 9) |
+| PL-02-05 | §3 the 7-day monthly notice before every charge (also the yearly reminder), the first annual notice, counted from sending, and the hold when the annual notice or a price-change notice is late | `lib/billing/stripe-subscription-ops.ts::runSubscriptionLifecycleSweep`, `::guardRenewal` | `finance_manager` | Present — SIMULATED (wave 160 LP2 guard 9); a notice counts from the time it is sent, as §3 now says |
+| PL-02-06 | §3 the second annual reminder, 30 to 15 days before the renewal | `lib/billing/stripe-subscription-ops.ts::planSecondAnnualNotice` and `::sendSecondAnnualNotice` (string B-02, built 2026-12-30) | `finance_manager` | Present — SIMULATED (wave159-l guard section O); sent on the same rail as the first notice, only after an on-time first notice |
+| PL-02-07 | §4 price-change notice 30 days before, and the hold when it is late; a new version applies only once accepted | `lib/billing/stripe-subscription-ops.ts::guardRenewal` (`PRICE_CHANGE_NOTICE_DAYS`, string B-03, built 2026-12-30); acceptance receipts per version (`lib/legal/subscription-agreement.ts::readLegalReceipts`) | `finance_manager` | Present — SIMULATED (wave159-l guard section O; wave 160 LP2 guard 9w) |
+| PL-02-08 | §5 online cancellation; the button that finishes canceling beside the save offer; the cancellation confirmed by email | `app/settings/billing/current-plan-card.tsx` (string B-04, built 2026-12-30), `app/actions/billing.ts::cancelSubscription`, `lib/billing/stripe-subscription-ops.ts::sendCancellationConfirmation` | `finance_manager` | Present — RENDERED-OPENED is pending (the dialog was not rendered in this lane); the email is SIMULATED (wave159-l guard section O) |
 | PL-02-09 | §6 failed payments, grace and dunning | `lib/billing/past-due-clock.ts` and `lib/billing/dunning.ts` | `finance_manager` | Present |
 | PL-02-10 | §9 the authorized signatory and the acceptance record | `lib/legal/subscription-agreement.ts::assessSignatoryAuthority` and `lib/legal/subscription-agreement.ts::buildAcceptanceRow` | `compliance_officer` | Present |
-| PL-02-11 | §10 no deletion on a timer; acknowledge in 2 business days, complete or explain in 30 days | `docs/operations/POST-TERMINATION-DATA-DELETION-PROCEDURE.md` | `data_steward` | Partial — the deletion request is a task and a ledger row (wave 160 lane LP2) |
+| PL-02-11 | §10 no deletion on a timer; acknowledge in 2 business days, complete or explain in 30 days | `app/actions/support.ts::requestAccountDeletion` (fixed acknowledgment on receipt), `lib/support/support-sla.ts` (the targets, with reminders to platform staff), `docs/operations/POST-TERMINATION-DATA-DELETION-PROCEDURE.md` | `data_steward` | Present — the 30-day target is a staffed procedure with reminders before and at the target (wave 160 lane LP2) |
+| PL-02-12 | §1 usage added to the next regular invoice; every paid regular invoice emailed with its amount | `lib/billing/ai-overage.ts` (usage as invoice items on the next invoice), `app/api/billing/webhook/route.ts` → `lib/billing/stripe-subscription-ops.ts::sendPaymentReceipt` (`subscription_cycle` invoices) | `finance_manager` | Present — SIMULATED (wave 160 LP2 guard 9w-5) |
 
 ## Sources (read 2026-12-30 for this revision)
 

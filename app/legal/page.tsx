@@ -10,9 +10,14 @@
 // any other version answers "not published here", never a neighboring text. The words come from the ONE generated module
 // (lib/legal/platform-legal-texts.generated.ts) through loadLegalDocumentState, which also says whether each version binds.
 // PUBLICATION IS HELD: where a binding version is required (production) an unapproved version is NOT shown as published — the
-// page says it is with counsel; elsewhere (preview, local) the draft renders under its draft label. The publish switch is the
+// page says it is not yet in force; elsewhere (preview, local) the draft renders under its draft label. The publish switch is the
 // existing approval record (an approved + active platform_contract_templates row for the exact version and fingerprint); the
 // flip procedure is the 00 index of the document set.
+//
+// EARLIER VERSIONS (review of d415cee67, P2): every earlier version in the published record whose words the generator kept
+// (lib/legal/platform-legal-previous-texts.generated.ts) is listed under "Previous versions" and opens at the same
+// `?document=&version=` address, labeled "Previous version — no longer current". Under the publication hold (production) only an
+// earlier version that was APPROVED is listed — an unapproved draft is never published there, current or earlier.
 
 import ReactMarkdown from "react-markdown"
 import { platformRightsNotice, type PlatformRightsNotice } from "@/lib/branding/platform-rights-notice"
@@ -32,12 +37,15 @@ async function productName(): Promise<string> {
 
 type LegalModule = typeof import("@/lib/legal/subscription-agreement")
 type LegalState = Awaited<ReturnType<LegalModule["loadLegalDocumentState"]>>
+type PreviousState = Awaited<ReturnType<LegalModule["loadPreviousLegalVersions"]>>
 
 /** The document set as it stands, or the reason it cannot be shown (never a guess). */
-async function legalDocuments(): Promise<{ legal: LegalModule; state: LegalState } | null> {
+async function legalDocuments(): Promise<{ legal: LegalModule; state: LegalState; previous: PreviousState } | null> {
   try {
     const [legal, { createServiceClient }] = await Promise.all([import("@/lib/legal/subscription-agreement"), import("@/lib/supabase/service")])
-    return { legal, state: await legal.loadLegalDocumentState(createServiceClient()) }
+    const svc = createServiceClient()
+    const [state, previous] = await Promise.all([legal.loadLegalDocumentState(svc), legal.loadPreviousLegalVersions(svc)])
+    return { legal, state, previous }
   } catch {
     return null
   }
@@ -60,6 +68,9 @@ export default async function LegalNoticePage({ searchParams }: { searchParams?:
   const asked = typeof params.document === "string" ? params.document : null
   const askedVersion = typeof params.version === "string" ? params.version : null
   const selected = asked ? published.find((d) => d.key === asked && d.versionLabel === askedVersion) ?? null : null
+  // Earlier versions under the same publication rule: an unapproved one is not published where a binding version is required.
+  const earlier = loaded?.previous?.ok ? loaded.previous.versions.filter((p) => p.approved || !state?.bindingRequired) : []
+  const earlierSelected = asked && !selected ? earlier.find((p) => p.key === asked && p.versionLabel === askedVersion) ?? null : null
   const allBinding = docs.length > 0 && docs.every((d) => d.binding)
   const responsibility = (key: string): string[] => {
     if (!legal) return []
@@ -94,12 +105,27 @@ export default async function LegalNoticePage({ searchParams }: { searchParams?:
                   <ReactMarkdown>{readableBlanks(selected.text)}</ReactMarkdown>
                 </article>
               </>
+            ) : earlierSelected ? (
+              <>
+                <h1 id="document-title" className="text-3xl font-bold">{earlierSelected.title}</h1>
+                <div className="rounded-md border border-slate-300 bg-slate-100 p-4 text-sm space-y-1" data-legal-status="previous">
+                  <p className="font-semibold">Previous version — no longer current</p>
+                  <p>{earlierSelected.approved
+                    ? "This version was approved and was in force until it was replaced. It still governs anyone who accepted it and has not accepted a later version."
+                    : "This version was never approved, so it did not bind anyone. It is kept here so anyone who saw it can read its exact words."}</p>
+                  <p className="text-slate-600">Version {earlierSelected.versionLabel} · Document ID {earlierSelected.documentId}</p>
+                  <p className="text-slate-600 break-all">Text fingerprint (SHA-256): <span className="font-mono text-xs">{earlierSelected.sha256}</span></p>
+                </div>
+                <article className="space-y-3 leading-relaxed [&_h3]:text-lg [&_h3]:font-semibold [&_h3]:mt-6 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:mt-1 [&_blockquote]:border-l-4 [&_blockquote]:pl-3 [&_blockquote]:text-slate-600">
+                  <ReactMarkdown>{readableBlanks(earlierSelected.text)}</ReactMarkdown>
+                </article>
+              </>
             ) : (
               <>
                 <h1 id="document-title" className="text-2xl font-bold">That version is not published here</h1>
                 <p>
                   {state?.ok && state.bindingRequired && docs.some((d) => d.key === asked && d.versionLabel === askedVersion)
-                    ? "This document is still with licensed counsel. It is not published and does not bind anyone."
+                    ? `This version is not yet in force, so it is not published here. It binds no one until ${company ?? "the company that provides the software"} records its approval of the exact words.`
                     : "No document with that name and version is published on this page. The documents that are published are listed below."}
                 </p>
               </>
@@ -112,19 +138,37 @@ export default async function LegalNoticePage({ searchParams }: { searchParams?:
           {!state || !state.ok || !legal ? (
             <p role="status">The legal documents could not be verified right now, so none is shown. Please try again later.</p>
           ) : published.length === 0 ? (
-            <p role="status">These documents are with licensed counsel and are not published yet. Nothing here binds anyone until counsel approves the exact words.</p>
+            <p role="status">These documents are not yet in force. Nothing here binds anyone until {company} records its approval of the exact words.</p>
           ) : (
             <>
-              {!allBinding && <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">These documents are drafts for review by licensed counsel. Each is labeled with its status, and a draft does not bind anyone.</p>}
+              {!allBinding && <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm">The wording of these documents has been cleared, and they are not yet in force. Each is labeled with its status; a version binds no one until {company} records its approval.</p>}
               <ul className="divide-y rounded-md border bg-white">
                 {published.map((d) => (
                   <li key={d.key} className="p-3 text-sm">
                     <a href={legal.legalDocumentHref(d)} className="font-medium underline underline-offset-2">{d.title}</a>
-                    <span className="block text-slate-600">Version {d.versionLabel} · Document ID {d.documentId} · {d.binding ? "Approved version" : "Draft — not yet approved by licensed counsel"}</span>
+                    <span className="block text-slate-600">Version {d.versionLabel} · Document ID {d.documentId} · {d.binding ? "Approved version" : legal.LEGAL_DRAFT_STATUS_LABEL}</span>
                   </li>
                 ))}
               </ul>
             </>
+          )}
+        </section>
+
+        <section id="previous-versions" aria-labelledby="previous-versions-title" className="space-y-3 text-slate-800">
+          <h2 id="previous-versions-title" className="text-xl font-bold">Previous versions</h2>
+          {!loaded?.previous?.ok ? (
+            <p role="status" className="text-sm">The earlier versions could not be verified right now, so none is shown. Please try again later.</p>
+          ) : earlier.length === 0 ? (
+            <p className="text-sm text-slate-600">{state?.bindingRequired ? "No earlier version has been in force." : "There is no earlier version."}</p>
+          ) : (
+            <ul className="divide-y rounded-md border bg-white">
+              {earlier.map((p) => (
+                <li key={`${p.key}:${p.versionLabel}:${p.sha256}`} className="p-3 text-sm">
+                  <a href={p.href} className="font-medium underline underline-offset-2">{p.title}</a>
+                  <span className="block text-slate-600">Version {p.versionLabel} · Document ID {p.documentId} · {p.approved ? "Previous version — was in force" : "Previous version — never in force"}</span>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
 

@@ -545,7 +545,7 @@ export function TrialFunnelForm({ tiers = [], funnelSnapshots = {}, initialTier 
                       {" "}— version {d.versionLabel}{d.binding ? "" : <span className="text-amber-800"> · {d.statusLabel}</span>}
                     </li>
                   ))}
-                  {g.documents.length === 0 && <li>Not available yet — licensed counsel has not approved this document.</li>}
+                  {g.documents.length === 0 && <li>Not available yet — this document is not yet in force.</li>}
                 </ul>
               </div>
             )

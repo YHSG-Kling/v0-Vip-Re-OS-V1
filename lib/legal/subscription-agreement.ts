@@ -541,7 +541,7 @@ export async function activateSubscriptionTemplate(svc: Client, input: { templat
 
 // ═══ THE PLATFORM LEGAL DOCUMENT SET AT SIGN-UP (wave 159, lane 159L resumed — gate G159-14, release gate G159-R3) ══════════
 // Owner: "the legal software privacy, terms pages and subscription legal documents need to be created for users of the
-// platform that need to be signed and [they must be] aware of when signing up." The documents are drafts for licensed counsel;
+// platform that need to be signed and [they must be] aware of when signing up." The wording is cleared (owner, 2026-12-30);
 // their public text reaches the product through ONE generated module (lib/legal/platform-legal-texts.generated.ts, written by
 // scripts/generate-platform-legal-texts.ts). This section holds the rules, and nothing else holds them:
 //
@@ -753,7 +753,9 @@ export async function loadLegalDocumentState(svc: Client, env: Record<string, st
 // lib/legal/platform-legal-previous-texts.generated.ts; each is served only when its fingerprint matches its own words AND the
 // published record lists it under that version — an unverifiable text is left out, never shown as what someone accepted.
 
-export interface PreviousLegalVersion { key: string; title: string; versionLabel: string; documentId: string; sha256: string; text: string; href: string }
+export interface PreviousLegalVersion { key: string; title: string; versionLabel: string; documentId: string; sha256: string; text: string; href: string
+  /** True when an approval of this exact version and text is on record (it bound people while it was current). */
+  approved: boolean }
 
 /** PURE: the earlier published versions that can be served, oldest record entry first (the record's order), never the current one.
  *
@@ -762,23 +764,35 @@ export function previousLegalVersions(
   previous: readonly PlatformLegalTextFacts[],
   published: ReadonlyArray<{ key: string; versionLabel: string; sha256: string }>,
   current: ReadonlyArray<{ key: string; versionLabel: string; sha256: string }>,
+  approvals: readonly LegalApprovalRow[] = [],
 ): PreviousLegalVersion[] {
   const isCurrent = (p: { key: string; versionLabel: string; sha256: string }) => current.some((c) => c.key === p.key && c.versionLabel === p.versionLabel && c.sha256 === p.sha256)
+  const approvedFor = (t: { key: string; versionLabel: string; sha256: string }) => {
+    const type = PLATFORM_LEGAL_DOCUMENT_ROLES.find((r) => r.key === t.key)?.approvalContractType ?? null
+    return !!type && approvals.some((a) => a.contract_type === type && a.version_label === t.versionLabel && a.content_sha256 === t.sha256
+      && a.approval_status === "approved" && typeof a.approved_by === "string" && a.approved_by.length > 0 && Number.isFinite(Date.parse(a.approved_at ?? "")))
+  }
   const out: PreviousLegalVersion[] = []
   for (const p of published) {
     if (isCurrent(p)) continue
     const t = previous.find((x) => x.key === p.key && x.versionLabel === p.versionLabel && x.sha256 === p.sha256)
     if (!t || agreementContentHash(t.text) !== t.sha256) continue
-    out.push({ key: t.key, title: t.title, versionLabel: t.versionLabel, documentId: t.documentId, sha256: t.sha256, text: t.text, href: legalDocumentHref(t) })
+    out.push({ key: t.key, title: t.title, versionLabel: t.versionLabel, documentId: t.documentId, sha256: t.sha256, text: t.text, href: legalDocumentHref(t), approved: approvedFor(t) })
   }
   return out
 }
 
-/** The earlier versions as generated. A module that cannot be loaded serves none (the page then says so). */
-export async function loadPreviousLegalVersions(): Promise<{ ok: true; versions: PreviousLegalVersion[] } | { ok: false; error: string }> {
+/** The earlier versions as generated, each marked with whether an approval of it is on record (every approval, active or not:
+ *  a replaced version that bound people is no longer active). A module that cannot be loaded, or approvals that cannot be read,
+ *  serve none (the page then says so) — never a version shown as unapproved because the record could not be read. */
+export async function loadPreviousLegalVersions(svc: Client): Promise<{ ok: true; versions: PreviousLegalVersion[] } | { ok: false; error: string }> {
   try {
     const [generated, history] = await Promise.all([import("@/lib/legal/platform-legal-texts.generated"), import("@/lib/legal/platform-legal-previous-texts.generated")])
-    return { ok: true, versions: previousLegalVersions(history.PLATFORM_LEGAL_PREVIOUS_TEXTS, generated.PLATFORM_LEGAL_PUBLISHED_VERSIONS ?? [], generated.PLATFORM_LEGAL_TEXTS) }
+    const { data, error } = await svc.from("platform_contract_templates")
+      .select("contract_type, version_label, content_sha256, approval_status, is_active, approved_by, approved_at")
+      .in("contract_type", [...LEGAL_APPROVAL_CONTRACT_TYPES]).eq("approval_status", "approved")
+    if (error) return { ok: false, error: `the approval record could not be read: ${error.message}` }
+    return { ok: true, versions: previousLegalVersions(history.PLATFORM_LEGAL_PREVIOUS_TEXTS, generated.PLATFORM_LEGAL_PUBLISHED_VERSIONS ?? [], generated.PLATFORM_LEGAL_TEXTS, (data ?? []) as LegalApprovalRow[]) }
   } catch (e) {
     return { ok: false, error: String((e as Error)?.message ?? e).slice(0, 200) }
   }

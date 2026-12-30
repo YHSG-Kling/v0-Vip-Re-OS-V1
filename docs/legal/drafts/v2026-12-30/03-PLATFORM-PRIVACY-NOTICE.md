@@ -110,7 +110,7 @@ We do not delete information on a timer. We keep each category for as long as th
 - **Billing records** are kept for as long as tax and accounting law requires, even after a deletion request.
 - **Acceptance records** are kept for as long as they may be needed to prove what was agreed, even after a deletion request.
 - **Raw network identifiers from website visits** are kept for 30 days by default, and never longer than 90 days.
-- **Voice and likeness information** is destroyed within 30 days after its purpose ends, and in any case no later than 3 years after your last interaction with the Service. Its purpose ends when you withdraw your release, when your seat ends, or when you ask.
+- **Voice and likeness information** is destroyed within 30 days after its purpose ends, and in any case no later than 3 years after your last interaction with the Service. Its purpose ends when you withdraw your release, when your release expires, when your seat ends, or when you ask. A daily check withdraws any release whose purpose has ended or whose 3 years are nearly over, deletes the voice recordings we hold, and has each provider delete its copy.
 
 AI service providers keep information only as their terms with us allow: [[AI_VENDOR_RETENTION_TERMS]]
 
@@ -137,7 +137,7 @@ We give these rights to everyone, wherever they live. We will not treat you diff
 
 ### 6. Global Privacy Control
 
-If your browser sends a Global Privacy Control signal, we treat it as a request to opt out of the sale or sharing of your personal information and of targeted advertising. We apply it to that browser and, when you are signed in, to your account. We do this in every state.
+If your browser sends a Global Privacy Control signal, we treat it as a request to opt out of the sale or sharing of your personal information and of targeted advertising, and we switch off analytics and marketing cookies for that browser. We do not sell or share personal information in any case (section 3). We do this in every state.
 
 ### 7. AI and automated processing
 
@@ -163,10 +163,11 @@ We post changes here with a new version label and fingerprint, and tell account 
 | PL-03-01 | §1 the platform site names VIPAgents.ai; a brokerage site names the brokerage | `lib/legal/subscription-agreement.ts::resolvePrivacyController` rendered on `app/legal/page.tsx` | `data_steward` | Present |
 | PL-03-02 | §2 acceptance records with version, fingerprint, time, network address, browser | `app/actions/public/tos-acceptance.ts::recordTosAcceptanceAction` | `compliance_officer` | Present |
 | PL-03-03 | §5 requests by page, email and phone; acknowledgment and answer times; appeal | `app/privacy/request/page.tsx` | `data_steward` | Partial — the email address and phone number are open; the appeal path is clearance memo string B-30 |
-| PL-03-04 | §6 Global Privacy Control honored for the browser and the account | `lib/kernel/compliance/consent-component.ts::siteTrackingChoices` | `data_steward` | Partial — the browser side is present; the signed-in account side is not verified |
-| PL-03-05 | §2 marketing email only by choice, with unsubscribe | `app/actions/superadmin/platform-growth.ts::getPlatformMarketingConsent` | `platform_sentinel` | Held — the wording awaits approval |
+| PL-03-04 | §6 Global Privacy Control: opt-out of sale, sharing and targeted advertising; analytics and marketing cookies off for that browser; no sale or sharing in any case | `lib/kernel/compliance/consent-component.ts::siteTrackingChoices` (GPC switches analytics and marketing off) | `data_steward` | Present — the account-side promise was narrowed out on 2026-12-30: the platform sells and shares nothing, so the browser is where the signal acts |
+| PL-03-05 | §2 marketing email only by choice, with unsubscribe | `lib/platform/platform-marketing-loop.ts` (a send needs an active, ticked consent; real sends held by the readiness checklist), `lib/kernel/communications/assemble-email.ts` (the signed one-click opt-out in every platform marketing email) | `platform_sentinel` | Present — no platform marketing email can be sent without an active consent; the consent wording itself is held, so today none is sent |
 | PL-03-06 | §4 raw website identifiers kept 30 days by default, never more than 90 | `lib/kernel/compliance/consent-component.ts::TRACKING_RAW_IDENTIFIER_RETENTION` | `data_steward` | Present |
-| PL-03-07 | §4 voice and likeness destroyed within 30 days after the purpose ends, and within 3 years of the last interaction | `lib/kernel/compliance/require-contact-consent.ts` (release gate); destruction task per clearance memo string B-31 | `compliance_officer` | Missing — no destruction schedule runs today |
+| PL-03-07 | §4 voice and likeness destroyed within 30 days after the purpose ends (withdrawal, expiry, seat end, request), and within 3 years of the last interaction; recordings deleted; each provider asked to delete its copy | `lib/did/voice-consent.ts::runLikenessRetentionSweep` on the daily cron `app/api/cron/likeness-retention` (`lib/kernel/cron-dispatch.ts`, string B-31, built 2026-12-30), through `revokeClonedVoiceEverywhere` / `revokeTwinLikenessEverywhere` and the provider-deletion task | `compliance_officer` | Present — SIMULATED (wave159-l guard section O). A face at D-ID or Simli is deleted by platform staff from the task, escalated once at day 20; no verified D-ID delete call exists (deletion procedure §6) |
+| PL-03-08 | §5 an account deletion is acknowledged within 2 business days and answered within 30 days, by a person | `app/actions/support.ts::requestAccountDeletion`, `lib/support/support-sla.ts`, `docs/operations/POST-TERMINATION-DATA-DELETION-PROCEDURE.md` | `data_steward` | Present — the 30-day target is a staffed procedure with reminders (wave 160 lane LP2) |
 
 ## Sources (read 2026-12-30 for this revision)
 
