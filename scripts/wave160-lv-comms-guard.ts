@@ -1,0 +1,483 @@
+#!/usr/bin/env tsx
+/**
+ * scripts/wave160-lv-comms-guard.ts (npm run test:wave160-lv-comms) — WAVE 160 LANE LV-COMMS: phone, texting, social and email
+ * identity at the brokerage, team and agent levels (levels review A: G3, G4, G10-G13; B: P1-1, P1-2, P1-5, P2.1, P2.5-P2.7).
+ *
+ * DRIVES the product's own modules over an in-memory database (scripts/in-memory-supabase.ts). Evidence: SIMULATED — no Twilio,
+ * no network, no live database. Each finding has a failing case (what the base did), a positive control, adverse cases, and —
+ * where one line carries the rule — a MUTATION control: the module is copied with that line disabled and the case must flip.
+ */
+import { registerHooks } from "node:module"
+import { readFileSync, writeFileSync, unlinkSync, existsSync, statSync } from "node:fs"
+import { pathToFileURL } from "node:url"
+import { join, dirname, basename } from "node:path"
+import { stripComments } from "./strip-comments"
+import { memSupabase, type MemClient, type Row } from "./in-memory-supabase"
+
+const ROOT = process.cwd()
+const G = globalThis as any
+G.__LV = { mem: null, session: null, ledger: [], budget: { allowed: true }, brand: null, mail: [], scope: null }
+const S = "globalThis.__LV"
+
+const realUrl = (p: string) => pathToFileURL(join(ROOT, p)).href
+const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
+const BY_SPEC: Record<string, string> = {
+  "server-only": "export {}",
+  "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
+  "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.mem }`,
+  "@/lib/supabase/server": `export async function createClient(){ const s = ${S}.session; return { auth: { getUser: async () => ({ data: { user: s ? { id: s.userId } : null }, error: null }) }, from: (t) => ${S}.mem.from(t) } }`,
+  "@/lib/ai/models": "export async function generateTextRouted(){ throw new Error('no model in this guard') }",
+  "@/lib/identity": `export async function getAgentContext(){ return ${S}.session ?? { isAuthenticated: false } }`,
+  "@/lib/kernel/action-ledger": `export * from ${JSON.stringify(realUrl("lib/kernel/action-ledger.ts"))}; export async function ledgerSessionAction(spec, fn){ ${S}.ledger.push(spec); return await fn() }`,
+  "@/lib/platform/acting-context": `export async function resolveActingContext(){ const s = ${S}.session; return s ? { ok: true, brokerageId: s.brokerageId, userType: s.userType, actorUserId: s.userId } : { ok: false, error: "Unauthorized" } }; export const resolveWriteContext = resolveActingContext; export function decideClaimedTenant(){ return { ok: false } }`,
+  "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_svc, q){ return await q }; export async function recordBestEffortLoss(){}; export function asWriteResult(x){ return x }",
+  "@/lib/billing/billing-access": `export async function mayUseAndAfford(){ return ${S}.budget }; export async function mayUseFeature(){ return { allowed: true } }; export const BILLING_NOTICE_SOURCES = new Set()`,
+  "@/lib/branding/resolve-brand-context": `export async function resolveBrandContext(){ if (!${S}.brand) throw new Error("brand unreadable"); return ${S}.brand }`,
+  "@/lib/marketing/humanize-final": `export async function resolveTenantBrandForFinal(){ return { brand: {} } }; export async function checkDistributionPublication(){ return { ok: true } }; export async function finalizeForDistribution(){ return null }; export async function stageDistributionFinal(){ return { ok: true } }; export async function readFinal(){ return null }; export async function recordDoorPublication(){ return { ok: true } }`,
+  "@/lib/providers/dispatch": `export async function dispatchEmail(p){ ${S}.mail.push(p.to); return { success: true, messageId: "m" + ${S}.mail.length } }`,
+  "@/lib/kernel/notification-engine": "export async function processKernelEvent(){}",
+  "@/lib/auth/agent-work-oversight": `export async function resolveAgentWorkListScope(){ return ${S}.scope }`,
+}
+function aliasPath(rel: string): string | null {
+  for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
+  return null
+}
+registerHooks({
+  resolve(spec: string, ctx: any, next: any) {
+    // dispatch.ts is driven for real in P2.6 (vendorBudgetPreflight) — everywhere else it is the recording stub.
+    // The final-copy phase is stubbed for the campaign sender only (its own proofs hold it); every other importer gets the module.
+    if (spec === "@/lib/marketing/humanize-final" && !/email-campaign-sender/.test(String(ctx?.parentURL ?? ""))) return next(realUrl("lib/marketing/humanize-final.ts"), ctx)
+    // A stub that re-exports the real module (the ledger) is let through when it asks for that module itself.
+    if (BY_SPEC[spec] !== undefined && !(spec === "@/lib/kernel/action-ledger" && String(ctx?.parentURL ?? "").startsWith("data:"))) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
+    if (spec.startsWith("@/")) { const p = aliasPath(spec.slice(2)); return next(p ? pathToFileURL(p).href : realUrl(spec.slice(2)), ctx) }
+    return next(spec, ctx)
+  },
+})
+
+let passed = 0, failed = 0
+function check(name: string, cond: unknown, detail?: unknown) {
+  if (cond) { passed++; console.log(`  ok   ${name}`) } else { failed++; console.log(`  FAIL ${name}${detail === undefined ? "" : ` — ${JSON.stringify(detail)?.slice(0, 400)}`}`) }
+}
+const section = (s: string) => console.log(`\n── ${s}`)
+const load = async (p: string): Promise<any> => { try { return await import(realUrl(p)) } catch (e) { return { __err: String((e as Error)?.message ?? e).slice(0, 300) } } }
+const settle = async <T,>(f: () => Promise<T>): Promise<{ value?: T; threw?: string; name?: string; reason?: string }> => { try { return { value: await f() } } catch (e: any) { return { threw: String(e?.message ?? e).slice(0, 300), name: e?.name, reason: e?.reason } } }
+
+/** MUTATION CONTROL: a copy of one module with `from` replaced — the copy sits beside the original so its imports resolve. */
+let mutN = 0
+async function mutated(path: string, from: string | RegExp, to: string): Promise<{ mod: any; applied: boolean }> {
+  const src = readFileSync(join(ROOT, path), "utf8")
+  const out = src.replace(from as any, to)
+  const file = join(ROOT, dirname(path), `${basename(path, ".ts")}.__mut${++mutN}.ts`)
+  writeFileSync(file, out)
+  try { return { mod: await import(pathToFileURL(file).href), applied: out !== src } } finally { unlinkSync(file) }
+}
+
+const B = "b1000000-0000-4000-8000-000000000001", B2 = "b2000000-0000-4000-8000-000000000002"
+const U = { agent: "u-agent", other: "u-other", lead: "u-lead", lead2: "u-lead2", broker: "u-broker", badmin: "u-badmin", co: "u-co", isa: "u-isa", ai: "u-ai", susp: "u-susp", foreign: "u-foreign" }
+const TEAM = "team-1", TEAM2 = "team-2"
+const AC = "AC" + "a".repeat(32)
+const user = (id: string, user_type: string, extra: Row = {}): Row => ({ id, user_type, brokerage_id: B, status: "active", deleted_at: null, email: `${id}@example.test`, ...extra })
+const USERS: Row[] = [user(U.agent, "agent"), user(U.other, "agent"), user(U.lead, "team_lead"), user(U.lead2, "team_lead"), user(U.broker, "broker"), user(U.badmin, "broker_admin"), user(U.co, "compliance_officer"), user(U.isa, "isa"), user(U.ai, "system"), user(U.susp, "agent", { status: "suspended" }), user(U.foreign, "broker", { brokerage_id: B2 })]
+const session = (userId: string, extra: Row = {}) => { const u = USERS.find((x) => x.id === userId)!; G.__LV.session = { isAuthenticated: true, userId, brokerageId: u.brokerage_id, userType: u.user_type, isImpersonating: false, ...extra } }
+const connRow = (over: Row = {}, cfg: Row = {}): Row => ({ id: "conn-a", brokerage_id: B, platform: "twilio_byo", account_id: AC, access_token: null, owner_type: "agent", owner_id: U.agent, agent_user_id: U.agent, is_active: true, config: { method: "connect", from_number: "+15125550101", registration: { status: "approved" }, ...cfg }, ...over })
+const tenantSeed = (over: Record<string, Row[]> = {}): MemClient => (G.__LV.mem = memSupabase({
+  users: USERS, teams: [{ id: TEAM, brokerage_id: B, team_lead_id: U.lead, name: "North Team" }, { id: TEAM2, brokerage_id: B, team_lead_id: U.lead2, name: "South Team" }],
+  agents: [{ id: "ag-a", brokerage_id: B, user_id: U.agent }], team_members: [], tenant_phone_numbers: [], platform_credentials: [], brokerage_settings: [], brokerages: [{ id: B, plan_tier: "multi_location" }], provider_overrides: [], ...over,
+}, { uuidIds: true }))
+
+async function main() {
+  process.env.TWILIO_AUTH_TOKEN = "platform-token-fixture"
+  process.env.SECRETS_ENCRYPTION_KEY = "0".repeat(64)
+
+  // ═══ P1-1 ═══
+  section("P1-1 · a stored Telnyx / Bandwidth / legacy Twilio account does not skip the registration gate")
+  const R = await load("lib/providers/messaging/resolve-sms-provider.ts")
+  const telnyx = (cfg: Row = {}): Row => ({ id: "tx", brokerage_id: B, platform: "telnyx", owner_type: "agent", owner_id: U.agent, agent_user_id: U.agent, scope: "agent", api_key: "KEY", config: { auth_token: "t", from_number: "+15550002222", ...cfg }, is_active: true })
+  const resolveFor = (mod: any) => settle<any>(() => mod.resolveSMSProviderForActor({ brokerageId: B, userId: U.agent }))
+  tenantSeed({ platform_credentials: [telnyx()] })
+  const un = await resolveFor(R)
+  check("FAILING CASE an agent's unregistered Telnyx account is never the sender (refused by the tenant ladder instead)", un.value?.providerName !== "telnyx" && un.name === "TenantSmsSenderRefused", un)
+  tenantSeed({ platform_credentials: [telnyx()], provider_overrides: [{ provider_type: "sms", scope_type: "user", scope_id: U.agent, enabled: true, provider_key: "telnyx" }] })
+  const sel = await resolveFor(R)
+  check("ADVERSE a SELECTED unregistered Telnyx account refuses by name (not_registered), never re-sent elsewhere", sel.reason === "not_registered", sel)
+  // EXPECTATION MOVED (round 2, review must-pass 1): a stored "approved" flag is typed text, not a carrier check — it no
+  // longer sends. The control is the brokerage's own line, which still does (P2.6 below).
+  tenantSeed({ platform_credentials: [telnyx({ registration: { status: "approved" } })] })
+  check("ADVERSE a TYPED registration flag sends nothing on a Telnyx account", (await resolveFor(R)).value?.providerName !== "telnyx")
+  tenantSeed({ platform_credentials: [telnyx({ registration: { status: "approved" } })].map((r) => ({ ...r, platform: "twilio" })) })
+  const legacy = await resolveFor(R)
+  check("FAILING CASE a legacy 'twilio' row carrying the flag never skips the telephone ladder", !legacy.value && legacy.name === "TenantSmsSenderRefused", legacy)
+  const m1 = await mutated("lib/providers/messaging/resolve-sms-provider.ts", "if (conn && tenantScoped) {", "if (false) {")
+  tenantSeed({ platform_credentials: [telnyx()] })
+  check("MUTATION with the gate removed the unregistered account sends again (the case is live)", m1.applied && (await resolveFor(m1.mod)).value?.providerName === "telnyx")
+  const CS = await load("lib/connections/credential-secret.ts")
+  const cleaned = CS.stripCarrierVerifiedConfig({ auth_token: "t", from_number: "+1", registration: { status: "approved" }, approval: {}, inbound_route: {}, number_history: ["+1"], method: "connect" })
+  check("a generic writer's config loses registration, approval, reply proof, history and method; keeps what a person types", Object.keys(cleaned).sort().join() === "auth_token,from_number", cleaned)
+  check("both generic writers strip it", /stripCarrierVerifiedConfig\(params\.config\)/.test(stripComments(readFileSync(join(ROOT, "app/actions/settings/integrations.ts"), "utf8"))) && /stripCarrierVerifiedConfig\(credentials/.test(stripComments(readFileSync(join(ROOT, "app/actions/onboarding/tech-stack.ts"), "utf8"))))
+
+  section("P1-1 / P2.5 / P2.7 · who may save a carrier account, and at which level")
+  const PC = await load("app/actions/phone-connect.ts")
+  const connect = (who: string, extra: Row = {}, params: Row = {}) => { tenantSeed(); session(who, extra); return settle<any>(() => PC.connectPhoneAction({ platform: "telnyx", accountSid: "KEY", authToken: "tok", fromNumber: "+15550002222", ...params })) }
+  const rowOf = () => G.__LV.mem.tables.platform_credentials[0]
+  const asAdmin = await connect(U.badmin)
+  check("FAILING CASE broker_admin writes the BROKERAGE scope (the hand list wrote it at agent scope)", asAdmin.value?.scope === "brokerage" && rowOf()?.owner_type === "brokerage", { asAdmin, row: rowOf()?.owner_type })
+  const asCo = await connect(U.co)
+  check("ADVERSE the compliance officer works no phone line — refused, nothing written", asCo.value?.ok === false && !rowOf(), asCo)
+  const asAi = await connect(U.ai)
+  check("ADVERSE an AI seat (system) is refused, nothing written", asAi.value?.ok === false && !rowOf(), asAi)
+  check("ADVERSE a suspended seat is refused", (await connect(U.susp)).value?.ok === false && !rowOf())
+  check("ADVERSE an impersonated session is refused", (await connect(U.agent, { isImpersonating: true })).value?.ok === false && !rowOf())
+  const asIsa = await connect(U.isa)
+  check("POSITIVE CONTROL an ISA saves its OWN agent-scope account", asIsa.value?.scope === "agent" && rowOf()?.owner_id === U.isa, asIsa)
+  const asLead = await connect(U.lead, {}, { teamId: TEAM })
+  check("FAILING CASE (P2.7) a team lead writes TEAM scope", asLead.value?.scope === "team" && rowOf()?.owner_type === "team" && rowOf()?.owner_id === TEAM && rowOf()?.agent_user_id === null, { asLead, row: rowOf() })
+  check("ADVERSE another team's lead cannot write this team", (await connect(U.lead2, {}, { teamId: TEAM })).value?.ok === false && !rowOf())
+  const FS = await load("lib/connections/field-spec.ts")
+  check("P2.5 field-spec: broker_admin owns at brokerage scope; compliance_officer and team_lead do not", FS.connectionScopeForUserType("broker_admin").scope === "brokerage" && FS.connectionScopeForUserType("compliance_officer").scope !== "brokerage" && FS.connectionScopeForUserType("team_lead").scope === "team")
+
+  // ═══ P1-2 ═══
+  section("P1-2 · a seat-owned number gets an inbound route, and texts wait until it is proven")
+  const TT = await load("lib/voice/twilio-tenancy.ts")
+  const sendFrom = (mod: any = TT) => mod.resolveTelephoneSender(G.__LV.mem, { brokerageId: B, sender: { kind: "agent", userId: U.agent }, purpose: "sms" })
+  tenantSeed({ platform_credentials: [connRow()] })
+  const unproven = await sendFrom()
+  check("FAILING CASE an approved own account with no proven route sends no text", unproven.ok === false && unproven.reason === "inbound_not_proven", unproven)
+  const m2 = await mutated("lib/voice/twilio-tenancy.ts", `if (purpose === "sms" && used?.method`, `if (false && used?.method`)
+  const m2r = await sendFrom(m2.mod)
+  check("MUTATION with the hold removed the unproven account texts (the case is live)", m2.applied && m2r.ok === true && m2r.rung === "own_connection", m2r)
+  const wrongTenant = await TT.markConnectionInboundProven(G.__LV.mem, { connectionId: "conn-a", brokerageId: B2, toNumber: "+15125550101" })
+  const wrongNumber = await TT.markConnectionInboundProven(G.__LV.mem, { connectionId: "conn-a", brokerageId: B, toNumber: "+15125559999" })
+  check("ADVERSE another tenant or another number proves nothing", !wrongTenant.proven && !wrongNumber.proven && (await sendFrom()).ok === false)
+  const first = await TT.markConnectionInboundProven(G.__LV.mem, { connectionId: "conn-a", brokerageId: B, toNumber: "+15125550101" })
+  const writes = G.__LV.mem.writes.length
+  const again = await TT.markConnectionInboundProven(G.__LV.mem, { connectionId: "conn-a", brokerageId: B, toNumber: "+15125550101" })
+  check("ADVERSE a duplicate delivery writes nothing more", first.proven && again.proven && G.__LV.mem.writes.length === writes)
+  const proven = await sendFrom()
+  check("POSITIVE CONTROL after one verified delivery the own account texts", proven.ok === true && proven.rung === "own_connection", proven)
+  tenantSeed({ platform_credentials: [connRow({ id: "conn-t", owner_type: "team", owner_id: TEAM, agent_user_id: null })] , team_members: [{ brokerage_id: B, team_id: TEAM, agent_id: "ag-a", is_active: true }] })
+  const team = await sendFrom()
+  check("FAILING CASE a team account's unproven number holds its members' texts too", team.ok === false && team.reason === "inbound_not_proven", team)
+
+  const SI = await load("lib/voice/sms-inbound.ts")
+  tenantSeed({ platform_credentials: [connRow()] })
+  const ctx = await SI.resolveTenantByOwnNumber(G.__LV.mem, "+15125550101")
+  check("FAILING CASE a STOP to the agent's own number resolves its tenant and agent (platform token)", ctx?.brokerageId === B && ctx?.agentUserId === U.agent && ctx?.connectionId === "conn-a" && ctx?.authToken === "platform-token-fixture", ctx)
+  tenantSeed({ platform_credentials: [connRow(), connRow({ id: "conn-x", brokerage_id: B2, owner_id: U.foreign })] })
+  check("ADVERSE two tenants claiming one number resolve to none", (await SI.resolveTenantByOwnNumber(G.__LV.mem, "+15125550101")) === null)
+  tenantSeed({ platform_credentials: [connRow({}, { from_number: null })] })
+  const binds: any[] = []
+  const chose = await TT.chooseConnectionNumber(G.__LV.mem, { brokerageId: B, owner: { type: "agent", id: U.agent }, e164: "+15125550101" },
+    { reader: { findNumber: async () => ({ ok: true, status: 200, data: { sid: "PN1" }, error: null }) }, appUrl: "https://app.example.test", binder: async (c: any, sid: string, url: string) => { binds.push({ sid, url, acct: c.accountSid }); return { ok: true, error: null } } })
+  check("FAILING CASE choosing the number points its texts at our ingress, on the connected account", chose.ok && chose.inboundBound && binds[0]?.sid === "PN1" && binds[0]?.url === "https://app.example.test/api/providers/inbound" && binds[0]?.acct === AC, { chose, binds })
+  const route = stripComments(readFileSync(join(ROOT, "app/api/providers/inbound/route.ts"), "utf8"))
+  check("the inbound door records the proof only for a number resolved inside the signed message's tenant", /numberCtx\?\.connectionId[^\n]*inbound\.brokerageId === numberCtx\.brokerageId[\s\S]{0,200}markConnectionInboundProven/.test(route))
+
+  // ═══ P1-5 ═══
+  section("P1-5 · the brokerage sees, revokes and (when asked) approves seat-owned phone accounts")
+  const VT = await load("app/actions/voice-tenancy.ts")
+  const supervised = () => tenantSeed({ platform_credentials: [connRow(), connRow({ id: "conn-b2", brokerage_id: B2, owner_id: U.foreign }), connRow({ id: "brk", owner_type: "brokerage", owner_id: B, agent_user_id: null }), { ...telnyx(), id: "tx-a" }] })
+  const listAs = async (who: string) => { supervised(); session(who); return VT.getSeatPhoneConnectionsAction() }
+  const seenByBroker = await listAs(U.broker), seenByCo = await listAs(U.co)
+  check("FAILING CASE broker and compliance officer SEE every seat-owned account of their tenant only", [seenByBroker, seenByCo].every((r: any) => r.ok && r.connections.map((c: any) => c.id).sort().join() === "conn-a,tx-a"), { seenByBroker, seenByCo })
+  check("ADVERSE only the last four of an AccountSid leaves the server", !JSON.stringify(seenByBroker).includes(AC))
+  for (const [label, who] of [["an agent", U.agent], ["a team lead", U.lead], ["an AI seat", U.ai]] as const) check(`ADVERSE ${label} cannot list other seats' accounts`, (await listAs(who)).ok === false)
+  const revokeAs = async (who: string, id: string, extra: Row = {}) => { supervised(); session(who, extra); G.__LV.ledger = []; return VT.revokeSeatPhoneConnectionAction({ credentialId: id }) }
+  const rv = await revokeAs(U.broker, "conn-a")
+  const after = G.__LV.mem.tables.platform_credentials.find((r: Row) => r.id === "conn-a")
+  check("FAILING CASE an admin revokes an agent's account: inactive, stamped, ledgered", rv.ok && after.is_active === false && after.config.revoked_by === U.broker && G.__LV.ledger[0]?.action === "platform.telephone_connection.supervise" && G.__LV.ledger[0]?.detail?.decision === "revoke", { rv, after, l: G.__LV.ledger })
+  session(U.broker)
+  check("ADVERSE a second revoke (duplicate) is refused", (await VT.revokeSeatPhoneConnectionAction({ credentialId: "conn-a" })).ok === false)
+  check("POSITIVE CONTROL the compliance officer revokes too (integrator decision 2)", (await revokeAs(U.co, "tx-a")).ok === true)
+  for (const [label, who, id, extra] of [["another tenant's credential", U.broker, "conn-b2", {}], ["the brokerage's own account (not seat-owned)", U.broker, "brk", {}], ["an agent", U.other, "conn-a", {}], ["an impersonated session", U.broker, "conn-a", { isImpersonating: true }]] as const) {
+    const r = await revokeAs(who, id, extra)
+    check(`ADVERSE revoke refused: ${label}`, r.ok === false && G.__LV.mem.tables.platform_credentials.every((x: Row) => x.is_active), r)
+  }
+  supervised(); session(U.broker)
+  check("policy is off by default", (await TT.readSeatConnectionApprovalPolicy(G.__LV.mem, B)) === false)
+  const pol = await VT.setSeatConnectionApprovalPolicyAction({ required: true })
+  check("a brokerage admin turns the approval policy on", pol.ok && (await TT.readSeatConnectionApprovalPolicy(G.__LV.mem, B)) === true, pol)
+  session(U.co)
+  check("ADVERSE the compliance officer does not set the tenant policy", (await VT.setSeatConnectionApprovalPolicyAction({ required: false })).ok === false)
+
+  // ═══ P2.1 ═══ (sections P2.1 to G11 were re-written after the machine change; the rest is the recovered guard)
+  section("P2.1 · the copy says what the account carries")
+  const intro = String(TT.phoneConnectionIntro?.({ statusOk: true, scope: "agent", connectReady: true, numbers: 1 }) ?? "")
+  check("FAILING CASE a seat's own account is described as its own calls and texts, with texts waiting on registration and a reply", /only your own calls and texts/.test(intro) && /registered for business texting and a reply has reached us/.test(intro), intro)
+  check("POSITIVE CONTROL with Connect not ready no connected account is promised", !/connect a Twilio account of your own/.test(String(TT.phoneConnectionIntro?.({ statusOk: true, scope: "agent", connectReady: false }))))
+
+  // ═══ P2.6 ═══
+  section("P2.6 · a text a seat's own account pays for does not spend the brokerage's vendor budget")
+  const DP = await load("lib/providers/dispatch.ts")
+  tenantSeed()
+  G.__LV.budget = { allowed: false, reason: "vendor_budget_exhausted", budgetDegraded: false, softWarning: false, remainingBudget: 0 }
+  const pre = (paidBySenderAccount: boolean) => settle<any>(() => DP.vendorBudgetPreflight({ brokerageId: B, channel: "sms", vendorKey: "twilio_sms", addCost: 0.01, paidBySenderAccount }))
+  check("POSITIVE CONTROL the brokerage's own line is stopped by an exhausted budget", (await pre(false)).value?.refusal?.providerKey === "budget_gate")
+  check("FAILING CASE the seat's own account still sends", (await pre(true)).value?.refusal === null)
+  G.__LV.budget = { allowed: false, reason: "subscription_lapsed" }
+  check("ADVERSE a lapsed subscription stops the seat's own account too", (await pre(true)).value?.refusal?.providerKey === "billing_gate")
+  G.__LV.budget = { allowed: true }
+
+  // ═══ G3 ═══
+  section("G3 · each disclosure part is checked on its own")
+  const AD = await load("lib/social/assemble-disclosures.ts")
+  const BLOCK = "Harbor · Lic# 9001 (TX) · Equal Housing Opportunity"
+  const own = AD.appendDisclosures("Just listed. Equal Housing Opportunity", BLOCK)
+  check("FAILING CASE a caption that already says Equal Housing still gets the name and licence", /Harbor/.test(own) && /Lic# 9001/.test(own) && own.match(/Equal Housing/g)?.length === 1, own)
+  check("POSITIVE CONTROL a caption carrying all three is left alone", AD.appendDisclosures(`Just listed. ${BLOCK}`, BLOCK) === `Just listed. ${BLOCK}`)
+
+  // ═══ G4 ═══
+  section("G4 · a post leaves only on its author's account, the brokerage channel, or an opted-in brokerage page")
+  const CP = await load("lib/social/coordinated-posting.ts")
+  const acct = { id: "acct-x", user_id: U.broker, platform: "facebook", account_id: "page-9", scope: "agent" }
+  const may = (over: Row = {}, seed: Record<string, Row[]> = {}, posterUserId: string | null = U.agent) => { tenantSeed(seed); return CP.postingAccountVerdict(G.__LV.mem, { brokerageId: B, account: { ...acct, ...over }, posterUserId, postId: "post-1" }) }
+  check("FAILING CASE another person's account carries nothing", (await may()).ok === false)
+  check("POSITIVE CONTROL the author's own account", (await may({ user_id: U.agent })).ok === true)
+  check("POSITIVE CONTROL the brokerage channel", (await may({ scope: "brokerage" })).ok === true)
+  const page = (authority: string) => ({ brokerage_settings: [{ brokerage_id: B, settings: { coordinated_posting: { enabled: true, destinations: { "acct-x": { account_ref: "facebook:page-9", authority, owner_user_id: U.broker, accept_reach: [], auto_approve: false } } } } }] })
+  check("POSITIVE CONTROL a brokerage page opted in", (await may({}, page("brokerage_controlled"))).ok === true)
+  check("ADVERSE a person's own opt-in to coordinated posting does not open their account to this door", (await may({}, page("owner_opt_in"))).ok === false)
+  check("POSITIVE CONTROL the approved-video publish named on the video", (await may({ platform: "youtube" }, { ai_video_projects: [{ id: "v1", brokerage_id: B, video_metadata: { youtube: { queued_social_post_id: "post-1" } } }] }, null)).ok === true)
+  tenantSeed()
+  G.__LV.mem = memSupabase({ brokerage_settings: [] }, { refuse: { brokerage_settings: "down" } })
+  const unread = await CP.postingAccountVerdict(G.__LV.mem, { brokerageId: B, account: { ...acct, user_id: U.agent }, posterUserId: U.agent })
+  check("ADVERSE unreadable approvals post nothing, held rather than failed", unread.ok === false && /^Held: /.test(unread.why), unread)
+  const cron = stripComments(readFileSync(join(ROOT, "app/api/cron/publish-social-posts/route.ts"), "utf8"))
+  check("the publish cron asks the account verdict before it posts", /postingAccountVerdict\(supabase[\s\S]{0,300}if \(!may\.ok\) throw/.test(cron))
+
+  // ═══ G13 ═══
+  section("G13 · the social compliance check fails closed")
+  const sm = stripComments(readFileSync(join(ROOT, "app/actions/social-media-automation.ts"), "utf8"))
+  const closed = (s: string) => /catch \(complianceError\) \{\s*console\.warn\([^\n]*\)\s*return \{ success: false/.test(s)
+  check("FAILING CASE a compliance check that errored schedules nothing", closed(sm))
+  check("CONTROL the fail-open shape is caught", !closed(`catch (complianceError) {\n console.warn("x", complianceError)\n }`))
+
+  // ═══ G10 ═══
+  section("G10 · an agent's email campaign stays within the agent's reach")
+  const EC = await load("lib/marketing/email-campaign-sender.ts")
+  const send = async (scope: unknown) => {
+    tenantSeed({
+      email_campaigns: [{ id: "ec-1", brokerage_id: B, agent_id: "ag-a", subject_line: "Hello", content: "<p>Hello</p>", status: "draft", audience_segment_id: "seg-1", created_by: U.agent, approval_status: "approved" }],
+      contact_segments: [{ id: "s1", brokerage_id: B, segment_id: "seg-1", contact_id: "c-mine", removed_at: null }, { id: "s2", brokerage_id: B, segment_id: "seg-1", contact_id: "c-theirs", removed_at: null }],
+      contacts: [{ id: "c-mine", brokerage_id: B, agent_id: "ag-a", email: "mine@example.test" }, { id: "c-theirs", brokerage_id: B, agent_id: "ag-b", email: "theirs@example.test" }],
+    })
+    G.__LV.scope = scope; G.__LV.mail = []
+    const r = await settle<any>(() => EC.sendCampaignNow(G.__LV.mem, "ec-1", { sentBy: U.agent }))
+    return { r, mail: [...G.__LV.mail].sort().join() }
+  }
+  const mineOnly = await send({ ok: true, scope: { kind: "own", agentIds: ["ag-a"] } })
+  check("FAILING CASE an agent's campaign reaches only the agent's own contacts", mineOnly.mail === "mine@example.test", mineOnly)
+  const wide = await send({ ok: true, scope: { kind: "tenant", agentIds: [] } })
+  check("POSITIVE CONTROL a tenant-wide seat keeps the whole segment", wide.mail === "mine@example.test,theirs@example.test", wide)
+  const blind = await send({ ok: false, error: "Your seat could not be read." })
+  check("ADVERSE a reach that cannot be read sends nothing", blind.mail === "" && blind.r.value?.ok === false, blind)
+
+  // ═══ G11 ═══
+  section("G11 · a team name is not a brokerage name")
+  const TN = await load("lib/kernel/tenant-provisioning-spec.ts")
+  check("any other owner name says it is a team", TN.ownerTeamName?.("Jordan Vale") === "Jordan Vale Team")
+  check("both automatic owner-team inserts use it", ["lib/kernel/tenant-creation.ts", "lib/kernel/users.ts"].every((p) => /insert\(\{[^}]*name: ownerTeamName\(/.test(stripComments(readFileSync(join(ROOT, p), "utf8")))))
+
+  section("2b · a STOP to a number the seat no longer uses is honoured")
+  tenantSeed({ platform_credentials: [connRow({}, { from_number: "+15125550999", number_history: ["+15125550101"] })] })
+  const oldCtx = await SI.resolveTenantByOwnNumber(G.__LV.mem, "+15125550101")
+  check("FAILING CASE an old sending number still resolves its tenant", oldCtx?.brokerageId === B, oldCtx)
+  const X = "+15125550000"
+  const line = (brokerage_id: string, is_active: boolean): Row => ({ brokerage_id, phone_digits: "15125550000", is_active })
+  tenantSeed({ tenant_phone_numbers: [line(B, false)] })
+  check("FAILING CASE a released brokerage line resolves its tenant (even with no account credentials left)", (await SI.resolveTenantByOwnNumber(G.__LV.mem, X))?.brokerageId === B)
+  tenantSeed({ tenant_phone_numbers: [line(B, false), line(B2, false)] })
+  check("ADVERSE a line two tenants released resolves to no single tenant, but names both", (await SI.resolveTenantByOwnNumber(G.__LV.mem, X)) === null && ((await SI.tenantsForNumber?.(G.__LV.mem, X)) ?? []).sort().join() === [B, B2].join())
+  tenantSeed({ tenant_phone_numbers: [line(B, true)] })
+  check("FAILING CASE an active line whose tenant has no credentials still has a known tenant", (await SI.resolveTenantByOwnNumber(G.__LV.mem, X))?.brokerageId === B)
+  G.__LV.mem = memSupabase({ tenant_phone_numbers: [] }, { refuse: { tenant_phone_numbers: "down" } })
+  check("ADVERSE a refused number read throws (the door answers 503, not 404)", !!(await settle(() => SI.resolveTenantByOwnNumber(G.__LV.mem, "+15125550101"))).threw)
+  const { NextRequest } = await import("next/server")
+  const { createHmac } = await import("node:crypto")
+  const URL_ = "https://app.example.test/api/providers/inbound"
+  const deliver = async (body: string, to = "+15125550000", signature?: string | null) => {
+    const form: Record<string, string> = { From: "+15125558888", To: to, Body: body, MessageSid: "SM1", AccountSid: AC }
+    const signed = URL_ + Object.keys(form).sort().map((k) => k + form[k]).join("")
+    const sig = createHmac("sha1", "platform-token-fixture").update(signed).digest("base64")
+    const RT = await load("app/api/providers/inbound/route.ts")
+    if (RT.__err) throw new Error("route load: " + RT.__err)
+    return RT.POST(new NextRequest(URL_, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "i-twilio-idempotency-token": "t1", ...(signature === null ? {} : { "x-twilio-signature": signature ?? sig }) }, body: new URLSearchParams(form).toString() }))
+  }
+  section("2c · a STOP never fans out platform-wide")
+  // FIXTURE MOVED (rounds 3-4): round 2 asserted an unresolved STOP on the cross-tenant list; that is now the refused behaviour.
+  // Control kept: a STOP to the platform's OWN number still lands on that list.
+  const B3 = "b3000000-0000-4000-8000-000000000003"
+  const stopSeed = (lines: Row[]) => tenantSeed({ tenant_phone_numbers: lines, platform_suppression_list: [], contact_suppression_list: [] })
+  const rows = (t: string) => (G.__LV.mem.tables[t] ?? []) as Row[]
+  stopSeed([line(B, false), line(B2, false)])
+  const stopRes = await settle<any>(() => deliver("STOP"))
+  const scoped = rows("contact_suppression_list")
+  check("FAILING CASE a STOP to a number in two tenants' history is an SMS opt-out in EACH, none platform-wide", stopRes.value?.status === 200 && scoped.map((r) => r.brokerage_id).sort().join() === [B, B2].join() && scoped.every((r) => r.channel === "sms") && rows("platform_suppression_list").length === 0, { status: stopRes.value?.status, threw: stopRes.threw, scoped, platform: rows("platform_suppression_list") })
+  const CSP = await load("lib/kernel/compliance/check-suppression.ts")
+  const sendable = async (brokerageId: string, channel: string) => (await CSP.checkSuppression({ brokerageId, phone: "+15125558888", email: "person@example.test", channel }, { client: G.__LV.mem }))
+  const [t1, t2, other] = [await sendable(B, "sms"), await sendable(B2, "sms"), await sendable(B3, "email")]
+  check("FAILING CASE (reviewer) texts from B1 and B2 are refused; B3's email goes out", t1.suppressed === true && t2.suppressed === true && other.suppressed === false, { t1, t2, other })
+  await deliver("STOP")
+  check("FAILING CASE a duplicate STOP adds no second row", rows("contact_suppression_list").length === 2, rows("contact_suppression_list").length)
+  stopSeed([line(B, true)])
+  const lost = await deliver("STOP")
+  check("FAILING CASE a STOP from a sender nobody can save is still recorded for the tenant it was texted to", lost.status === 200 && rows("contact_suppression_list").some((r) => r.brokerage_id === B && r.channel === "sms" && r.phone === "+15125558888"), { s: lost.status, rows: rows("contact_suppression_list") })
+  stopSeed([])
+  process.env.TWILIO_PHONE_NUMBER = X
+  check("POSITIVE CONTROL a STOP to the PLATFORM's own number goes on the platform list", (await deliver("STOP")).status === 200 && rows("platform_suppression_list")[0]?.phone_digits === "5125558888")
+  delete process.env.TWILIO_PHONE_NUMBER
+  stopSeed([])
+  check("ADVERSE a STOP to a number nobody holds is a 404 and suppresses nobody", (await deliver("STOP")).status === 404 && rows("platform_suppression_list").length === 0 && rows("contact_suppression_list").length === 0)
+
+  tenantSeed({ tenant_phone_numbers: [...Array.from({ length: 600 }, (_, i) => ({ id: `n${String(i).padStart(4, "0")}`, ...line(B, false) })), { id: "z", ...line(B2, false) }] })
+  check("FAILING CASE a long number history is paged, never cut off", ((await SI.tenantsForNumber?.(G.__LV.mem, X)) ?? []).sort().join() === [B, B2].join())
+
+  section("the OLD STOP webhook reaches only the number's tenants, and only texts")
+  const OLD_URL = "https://app.example.test/api/sms/inbound-optout"
+  const oldStop = async (body: string) => {
+    const form: Record<string, string> = { From: "+15125558888", To: X, Body: body, MessageSid: "SM9", AccountSid: AC }
+    const sig = createHmac("sha1", "platform-token-fixture").update(OLD_URL + Object.keys(form).sort().map((k) => k + form[k]).join("")).digest("base64")
+    const RT = await load("app/api/sms/inbound-optout/route.ts")
+    return RT.POST(new NextRequest(OLD_URL, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": sig }, body: new URLSearchParams(form).toString() }))
+  }
+  const C = ["c1000000-0000-4000-8000-000000000001", "c2000000-0000-4000-8000-000000000002", "c3000000-0000-4000-8000-000000000003"]
+  const person = (id: string, brokerage_id: string): Row => ({ id, brokerage_id, phone: "+15125558888", phone_digits: "5125558888", email: "person@example.test" })
+  const legacySeed = () => tenantSeed({ tenant_phone_numbers: [line(B, false)], contacts: [person(C[0], B), person(C[2], B3)], leads: [], contact_suppression_list: [], platform_suppression_list: [], phone_number_events: [], contact_consent_events: [] })
+  const flags = (id: string) => rows("contacts").find((r) => r.id === id)!
+  legacySeed()
+  const old = await oldStop("STOP")
+  check("FAILING CASE only the number's tenant is opted out, and only texts (B3 and email untouched)", old.status === 200 && flags(C[0]).sms_opt_out === true && !flags(C[0]).email_opt_out && !flags(C[0]).phone_opt_out && !flags(C[2]).sms_opt_out && !flags(C[2]).email_opt_out && !rows("contact_suppression_list").some((r) => r.brokerage_id === B3), { s: old.status, c: rows("contacts"), l: rows("contact_suppression_list") })
+  legacySeed()
+  await oldStop("stop calling me")
+  check("POSITIVE CONTROL asking to stop calls also stops the phone channel", flags(C[0]).phone_opt_out === true && !flags(C[0]).email_opt_out, flags(C[0]))
+
+  section("P2-4 / P2-5 · the signature lookup: refused registry is 503, unsigned looks up nothing, once per request")
+  G.__LV.mem = memSupabase({ tenant_phone_numbers: [] }, { refuse: { tenant_phone_numbers: "down" } })
+  const refusedRes = await settle<any>(() => deliver("hello", X, "AAAA"))
+  check("FAILING CASE a refused registry read answers 503, never 401, for a subaccount-signed number", refusedRes.value?.status === 503, { s: refusedRes.value?.status, threw: refusedRes.threw })
+  const counted = () => { let n = 0; const mem = G.__LV.mem, from = mem.from.bind(mem); mem.from = (t: string) => { if (t === "tenant_phone_numbers") n++; return from(t) }; return () => n }
+  tenantSeed({ tenant_phone_numbers: [line(B, true)] })
+  let n = counted(); await deliver("hello", X, null)
+  check("ADVERSE an unsigned post reads no registry before it is refused", n() === 0, n())
+  tenantSeed({ tenant_phone_numbers: [line(B, true)] })
+  n = counted(); await deliver("hello", X)
+  check("POSITIVE CONTROL a signed post looks the number up exactly once", n() === 1, n())
+  tenantSeed({ platform_credentials: [connRow({ id: "old", owner_id: U.agent }, { from_number: "+15125550999", number_history: ["+15125550101"] })] })
+  // WORDING MOVED (round 4): the query is still filtered by containment; it now pages over the MATCHES so none is cut off.
+  check("the number history is asked by containment, not by reading every tenant", ((await SI.tenantsForNumber?.(G.__LV.mem, "+15125550101")) ?? []).join() === B && /contains\("config", \{ number_history: \[e164\] \}\)/.test(stripComments(readFileSync(join(ROOT, "lib/voice/sms-inbound.ts"), "utf8"))))
+
+  section("2a / 3a · a brokerage Connect number waits for proof; a revoke is not undone by reconnecting")
+  const brkConn = (cfg: Row = {}) => connRow({ id: "conn-brk", owner_type: "brokerage", owner_id: B, agent_user_id: null }, cfg)
+  tenantSeed({ platform_credentials: [brkConn()] })
+  const bk = await TT.resolveTelephoneSender(G.__LV.mem, { brokerageId: B, sender: { kind: "brokerage" }, purpose: "sms" })
+  check("FAILING CASE an unproven brokerage Connect number sends no text", bk.ok === false && bk.reason === "inbound_not_proven", bk)
+  for (const [label, appUrl, binder] of [["no public address", null, async () => ({ ok: true, error: null })], ["a failed bind", "https://app.example.test", async () => ({ ok: false, error: "refused" })]] as const) {
+    tenantSeed({ platform_credentials: [connRow({}, { from_number: null })] })
+    const r = await TT.chooseConnectionNumber(G.__LV.mem, { brokerageId: B, owner: { type: "agent", id: U.agent }, e164: "+15125550101" }, { reader: { findNumber: async () => ({ ok: true, status: 200, data: { sid: "PN1" }, error: null }) }, appUrl, binder })
+    check(`FAILING CASE ${label}: the number is not saved, and the reason is said`, r.ok === false && /not saved/.test(r.error) && !G.__LV.mem.tables.platform_credentials[0].config.from_number, r)
+  }
+  process.env.TWILIO_CONNECT_APP_SID = "CN" + "c".repeat(32)
+  const reconnect = async (accountSid: string) => {
+    const nonce = "n".repeat(24)
+    const state = TT.issueConnectState({ userId: U.agent, brokerageId: B, owner: { type: "agent", id: U.agent }, nonce })
+    return TT.completeTelephoneConnect(G.__LV.mem, { query: { AccountSid: accountSid, state }, session: { userId: U.agent, brokerageId: B, userType: "agent", isImpersonating: false }, cookieNonce: nonce }, {})
+  }
+  tenantSeed({ platform_credentials: [connRow({}, { account_sid_last4: "aaaa", approval: { status: "approved" }, inbound_route: { proven_number: "+15125550101" } })] })
+  session(U.broker)
+  await VT.revokeSeatPhoneConnectionAction({ credentialId: "conn-a" })
+  const back = await reconnect(AC)
+  const cfg = G.__LV.mem.tables.platform_credentials[0].config
+  check("FAILING CASE reconnecting the same account after a revoke starts unapproved, with no reply proof", back.outcome === "connected" && cfg.approval?.status === "pending" && !cfg.inbound_route && cfg.supervisor_revoked?.by === U.broker, { back, cfg })
+
+  section("3b · supervisors see and revoke seats' social accounts; a reconnect does not undo it")
+  const SP = { ...(await load("app/actions/social-publishing.ts")) }
+  SP.getSeatSocialAccountsAction ??= async () => ({ ok: false }); SP.approveSeatSocialAccountAction ??= async () => ({ ok: false })
+  const S1 = "51000000-0000-4000-8000-000000000001", S2 = "52000000-0000-4000-8000-000000000002", S3 = "53000000-0000-4000-8000-000000000003"
+  const social = () => tenantSeed({ social_media_accounts: [{ id: S1, brokerage_id: B, user_id: U.agent, agent_id: "ag-a", platform: "facebook", account_id: "page-1", is_active: true }, { id: S2, brokerage_id: B2, user_id: U.foreign, platform: "facebook", is_active: true }, { id: S3, brokerage_id: B, user_id: U.lead, platform: "linkedin", is_active: true }] })
+  const acctRow = (id: string) => G.__LV.mem.tables.social_media_accounts.find((x: Row) => x.id === id)
+  social(); session(U.co)
+  const seen = await SP.getSeatSocialAccountsAction()
+  check("compliance sees this tenant's seat accounts only", seen.ok && seen.accounts.map((x: any) => x.accountId).sort().join() === [S1, S3].join(), seen)
+  check("FAILING CASE each account names who owns it (agent / team)", seen.ok && /^Agent: /.test(seen.accounts.find((x: any) => x.accountId === S1).owner) && /^Team: North Team/.test(seen.accounts.find((x: any) => x.accountId === S3).owner), seen)
+  const post = () => CP.postingAccountVerdict(G.__LV.mem, { brokerageId: B, account: acctRow(S1), posterUserId: U.agent })
+  check("POSITIVE CONTROL before any revoke the owner posts", (await post()).ok === true)
+  G.__LV.ledger = []
+  const rvk = await settle(() => SP.disconnectSocialAccount(S1))
+  check("FAILING CASE compliance revokes through the ONE disconnect door: off, recorded who/when, ledgered", !rvk.threw && acctRow(S1).is_active === false && G.__LV.mem.tables.brokerage_settings[0]?.settings?.social_supervision?.[`${U.agent}:facebook`]?.revoked_by === U.co && G.__LV.ledger[0]?.action === "social.account.disconnect", { rvk, s: G.__LV.mem.tables.brokerage_settings, l: G.__LV.ledger })
+  check("ADVERSE another tenant's account is refused and left on", !!(await settle(() => SP.disconnectSocialAccount(S2))).threw && acctRow(S2).is_active === true)
+  acctRow(S1).is_active = true // the OAuth callback's upsert
+  const afterReconnect = await post()
+  check("FAILING CASE after the reconnect the posting check refuses it", afterReconnect.ok === false && /revoked/.test(afterReconnect.why), afterReconnect)
+  const m6 = await mutated("lib/social/coordinated-posting.ts", `if (isSocialHeld(held.holds[socialHoldKey(a.user_id, a.platform)])) return { ok: false, why: HELD_WHY }`, "")
+  check("MUTATION without the hold test the reconnect posts again (the case is live)", m6.applied && (await m6.mod.postingAccountVerdict(G.__LV.mem, { brokerageId: B, account: acctRow(S1), posterUserId: U.agent })).ok === true)
+  session(U.agent)
+  check("ADVERSE the owner cannot approve their own revoked account, nor list", (await SP.approveSeatSocialAccountAction({ accountId: S1 })).ok === false && (await SP.getSeatSocialAccountsAction()).ok === false && (await post()).ok === false)
+  check("ADVERSE an agent cannot revoke another seat's account", !!(await settle(() => SP.disconnectSocialAccount(S3))).threw && acctRow(S3).is_active === true)
+  session(U.broker)
+  const okd = await SP.approveSeatSocialAccountAction({ accountId: S1 })
+  check("POSITIVE CONTROL a supervisor approves it again and it posts", okd.ok === true && (await post()).ok === true, okd)
+  check("the audit names a supervisor's revoke apart from an owner's disconnect", G.__LV.ledger.some((l: any) => l.detail?.kind === "supervisor_revoke" && l.detail.by === U.co))
+  const S4 = "54000000-0000-4000-8000-000000000004", S5 = "55000000-0000-4000-8000-000000000005"
+  G.__LV.mem.tables.social_media_accounts.push({ id: S4, brokerage_id: B, user_id: U.co, platform: "linkedin", is_active: true }, { id: S5, brokerage_id: B, user_id: U.broker, platform: "linkedin", is_active: true })
+  session(U.broker); await SP.disconnectSocialAccount(S4)
+  session(U.co)
+  const self = await SP.approveSeatSocialAccountAction({ accountId: S4 })
+  check("FAILING CASE a supervisor cannot approve their own revoked account", self.ok === false && /your own/.test(self.error ?? ""), self)
+  session(U.co); await settle(() => SP.disconnectSocialAccount(S5))
+  session(U.badmin)
+  const peer = await SP.approveSeatSocialAccountAction({ accountId: S5 })
+  check("ADVERSE a supervisor who does not rank above the holder cannot approve", peer.ok === false && /ranks above/.test(peer.error ?? ""), peer)
+  session(U.broker)
+  check("POSITIVE CONTROL a supervisor ranking above the holder approves", (await SP.approveSeatSocialAccountAction({ accountId: S4 })).ok === true)
+  session(U.broker); G.__LV.ledger = []; await SP.disconnectSocialAccount(S5)
+  check("POSITIVE CONTROL the owner's own disconnect is named as such", G.__LV.ledger[0]?.detail?.kind === "owner_disconnect", G.__LV.ledger)
+  tenantSeed({ brokerage_settings: [{ brokerage_id: B, settings: { social_supervision: { [`${U.agent}:facebook`]: { revoked_by: U.co, revoked_at: "2026-12-29T00:00:00Z" } } } }] })
+  check("FAILING CASE a held account sends no DM; another account does", /revoked/.test((await CP.socialHoldRefusal?.(G.__LV.mem, B, { user_id: U.agent, platform: "facebook" })) ?? "") && (await CP.socialHoldRefusal?.(G.__LV.mem, B, { user_id: U.lead, platform: "facebook" })) === null)
+  check("both DM reply lanes ask the hold before sending", stripComments(readFileSync(join(ROOT, "app/actions/social-dm.ts"), "utf8")).match(/socialHoldRefusal\(svc as never, brokerageId, (account|waAccount) as never\)\s*\n\s*if \(held\) return/g)?.length === 2)
+  const cardSrc = readFileSync(join(ROOT, "app/dashboard/admin/phone-settings/twilio-byo-card.tsx"), "utf8")
+  check("the card says a reconnect stays off until approved", cardSrc.includes("They can reconnect it; it stays off until you approve it again."))
+  check("no second disconnect door in the telephone module", !/revokeSeatSocialAccountAction|social_media_accounts/.test(stripComments(readFileSync(join(ROOT, "app/actions/voice-tenancy.ts"), "utf8"))))
+
+  section("3b · Telnyx / Bandwidth: saving again does not undo a revoke")
+  tenantSeed(); session(U.agent)
+  const save = () => PC.connectPhoneAction({ platform: "telnyx", accountSid: "KEY", authToken: "tok", fromNumber: "+15550002222" })
+  await save()
+  const credId = rowOf().id ?? (rowOf().id = "tx-r")
+  session(U.broker)
+  const tr = await VT.revokeSeatPhoneConnectionAction({ credentialId: credId })
+  session(U.agent)
+  await save()
+  check("FAILING CASE the re-saved account keeps the revoke and waits for approval", tr.ok && rowOf().config.supervisor_revoked?.by === U.broker && rowOf().config.approval?.status === "pending", { tr, cfg: rowOf().config })
+
+  section("4b · no post leaves without the brokerage's name")
+  const asm = (mem: MemClient) => settle<any>(() => AD.assembleSocialDisclosures(mem, { brokerageId: B, userId: U.agent }))
+  check("FAILING CASE a refused brokerage read HOLDS the post" /* WORDING MOVED: "Held: " keeps the cause in the first clause (test:error-message-honesty) */, /^Held: /.test((await asm(memSupabase({ brokerages: [], agents: [] }, { refuse: { brokerages: "down" } }))).threw ?? ""))
+  check("FAILING CASE an unnamed brokerage HOLDS the post", /^Held: /.test((await asm(memSupabase({ brokerages: [{ id: B, name: " " }], agents: [] }))).threw ?? ""))
+  check("POSITIVE CONTROL a named brokerage is added", /Harbor/.test((await asm(memSupabase({ brokerages: [{ id: B, name: "Harbor" }], agents: [] }))).value ?? ""))
+  check("the name match is word-bounded and a bare '#' is no licence marker", AD.appendDisclosures("A compassionate sale #9001. Equal Housing", "Compass · Lic# 9001 (TX) · Equal Housing Opportunity").includes("Compass · Lic# 9001"))
+  check("Florida: the firm name sits on the contact line", /555-1234 · Harbor/.test(AD.appendDisclosures("Call 512-555-1234\nJust listed", "Harbor · Lic# 1 (FL) · Equal Housing Opportunity")))
+  const flPlace: { florida?: boolean } = {}, txPlace: { florida?: boolean } = {}
+  const flBlock = (await settle<any>(() => AD.assembleSocialDisclosures(memSupabase({ brokerages: [{ id: B, name: "Harbor", state: "FL" }], agents: [] }), { brokerageId: B, userId: U.agent, placement: flPlace }))).value ?? ""
+  check("FAILING CASE a Florida tenant with NO licence number still gets the firm name beside the contacts", /555-1234 · Harbor/.test(AD.appendDisclosures("Call 512-555-1234\nJust listed", flBlock, flPlace)), flBlock)
+  const txBlock = (await asm(memSupabase({ brokerages: [{ id: B, name: "Bluebonnet", state: "TX" }], agents: [] }))).value ?? ""
+  check("POSITIVE CONTROL a Texas tenant's contact line is left alone", !/555-1234 · /.test(AD.appendDisclosures("Call 512-555-1234\nJust listed", txBlock)), txBlock)
+  const twin = (await settle<any>(() => AD.assembleSocialDisclosures(memSupabase({ brokerages: [{ id: B2, name: "Harbor", state: "TX" }], agents: [] }), { brokerageId: B2, userId: U.agent, placement: txPlace }))).value ?? ""
+  check("FAILING CASE a Texas tenant with the SAME firm line as a Florida one is not placed the Florida way", twin === flBlock && !/555-1234 · /.test(AD.appendDisclosures("Call 512-555-1234\nJust listed", twin, txPlace)), { twin, flBlock })
+  const pageSrc = stripComments(readFileSync(join(ROOT, "app/v/[slug]/page.tsx"), "utf8"))
+  check("the reel page answers not-found (never a 500, never without disclosure) when the disclosure cannot be built", pageSrc.match(/\}\)\.catch\(\(e: unknown\)[^\n]*return null \}\)/g)?.length === 2 && pageSrc.match(/if \(disclosures === null\) return null/g)?.length === 2 && existsSync(join(ROOT, "app/v/[slug]/not-found.tsx")))
+  const src = (p: string) => stripComments(readFileSync(join(ROOT, p), "utf8"))
+  check("createTeam takes the state field by field", /o\?\.license_state \|\| o\?\.state \|\| b\?\.license_state \|\| b\?\.state/.test(src("app/actions/multi-persona.ts")))
+  check("the cron returns a held post to scheduled", /startsWith\("Held: "\)[\s\S]{0,200}status: "scheduled"/.test(cron))
+  check("an automatic owner team never takes a brokerage-like name", TN.ownerTeamName("Smith Realty") === "Owner Team" && TN.ownerTeamName("The Smith Group", "TX") === "The Smith Group")
+
+  // ═══ G12 ═══
+  section("G12 · a reel never prints a placeholder brokerage name")
+  const RB = await load("lib/video/reel-brand.ts")
+  const brandAs = (name: string | null) => { tenantSeed(); G.__LV.brand = name === null ? null : { brokerageName: name, visual: {} }; return settle<any>(() => RB.resolveReelBrand(G.__LV.mem, B)) }
+  check("FAILING CASE an unreadable brand refuses (it printed 'Your Brokerage')", !!(await brandAs(null)).threw)
+  check("ADVERSE the cascade's 'Brokerage <id>' stand-in refuses too", !!(await brandAs("Brokerage b1000000")).threw)
+  check("POSITIVE CONTROL a named brokerage renders", (await brandAs("Harbor Realty")).value?.brokerageName === "Harbor Realty")
+
+  console.log(`\nwave160-lv-comms-guard: ${passed} passed, ${failed} failed · evidence SIMULATED (in-memory database, no provider)`)
+  process.exit(failed ? 1 : 0)
+}
+void main()
