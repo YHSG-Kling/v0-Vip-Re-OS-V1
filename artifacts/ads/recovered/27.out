@@ -1,0 +1,39 @@
+888:  check(plan, text) {
+889-    const c = plan.channel as unknown as GoogleSearchChannel
+890-    if (c.keywords.some((k) => k.text === cleanKeyword(text))) return "That search is already on the list."
+891-    if (c.keywords.filter((k) => k.group === "added").length >= GROUP_MAX) return `You can add up to ${GROUP_MAX} searches of your own. Remove one first.`
+892-    return googleKeywordRefusal(text, { negatives: c.negatives, address: c.address, facts: c.exact })
+893-  },
+894:  add(plan, text) {
+895-    const c = plan.channel as unknown as GoogleSearchChannel
+896-    const k = cleanKeyword(text)
+897-    return { ...c, removed: c.removed.filter((r) => r !== k), keywords: [...c.keywords, { text: k, match: "PHRASE", group: "added", reason: GROUP_REASON.added }] }
+898-  },
+899-  remove(plan, id) {
+900-    const c = plan.channel as unknown as GoogleSearchChannel
+901-    return { ...c, keywords: c.keywords.filter((k) => k.text !== id), removed: Array.from(new Set([...c.removed, id])) }
+902-  },
+903-
+904-  /** A person rewords (`next`) or removes (null) one ad line; the new words pass the same scan before they are kept. */
+905-  checkCopy(plan, kind, text) {
+906-    return copyRefusal(text, kind, (plan.channel as unknown as GoogleSearchChannel).exact)
+907-  },
+908-  editCopy(plan, kind, line, next) {
+  .sort((a, b) => b.length - a.length).reduce((out, name) => out.split(norm(name)).join(" "), norm(text))
+/** Feature fields only: the listing's recorded features and its remarks, never its address, street, city or subdivision. */
+const onRecord = (f: AdPlanFacts) => ` ${[...f.features.map(norm), withoutNames(f.remarks ?? "", f)].join(" ")} `
+/** The first claimed feature the records do not show. "bayou view" is shown when the records name the bayou. */
+function unrecordedFeature(text: string, f: AdPlanFacts): string | null {
+  const known = onRecord(f), said = withoutNames(text, f)
+  const absent = FEATURE_CLAIMS.find(([, stem]) => stem.test(said) && !stem.test(known))
+  if (absent) return absent[0]
+  const words = said.trim().split(" ")
+  const at = words.findIndex((w) => w === "view" || w === "views")
+  return at >= 0 && !/\bviews?\b/.test(known) && !(at > 0 && known.includes(` ${words[at - 1]} `)) ? "view" : null
+}
+
+/** Why an ad line may not run, or null. Google takes no "!" in a headline; fair housing as for a search. */
+function copyRefusal(text: string, kind: "headlines" | "descriptions", facts?: readonly string[]): string | null {
+  const t = text.trim()
+  if (!t) return "Write the line first."
+  const chars = kind === "headlines" ? RSA_LIMITS.headlineChars : RSA_LIMITS.descriptionChars
