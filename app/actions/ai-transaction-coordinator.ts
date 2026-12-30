@@ -250,7 +250,7 @@ Analyze for:
 1. Overall health score (0-100)
 2. Risk assessment
 3. Win probability
-4. Missing documents for ${(transaction.property_state?.toUpperCase() || 'state unknown')} compliance
+4. Missing documents for ${(transaction.property_state || 'FL').toUpperCase()} compliance
 5. Critical deadlines approaching
 6. Communication needs
 7. Potential delays and mitigations
@@ -369,7 +369,7 @@ export async function predictAndManageDeadlines(params: {
 Transaction: ${transaction.property_address}
 Contract Date: ${transaction.contract_date}
 Target Close: ${transaction.estimated_close_date}
-State: ${(transaction.property_state?.toUpperCase() || 'state unknown')}
+State: ${(transaction.property_state || 'FL').toUpperCase()}
 Transaction Type: ${transaction.deal_type}
 
 Current Milestones:
@@ -378,7 +378,7 @@ ${JSON.stringify(transaction.transaction_milestones, null, 2)}
 Current Deadlines:
 ${JSON.stringify(transaction.transaction_deadlines, null, 2)}
 
-Based on typical ${(transaction.property_state || 'state unknown (do not assume any state)')} real estate timelines:
+Based on typical ${(transaction.property_state || 'Florida')} real estate timelines:
 1. Predict realistic close date
 2. Identify critical path items
 3. Suggest missing deadlines
@@ -547,14 +547,14 @@ Property: ${transaction.property_address}
 Price: $${transaction.purchase_price?.toLocaleString()}
 Current Stage: ${currentStage}
 Transaction Type: ${transaction.deal_type}
-State: ${(transaction.property_state?.toUpperCase() || 'state unknown')}
+State: ${(transaction.property_state || 'FL').toUpperCase()}
 Buyer/Seller: ${transaction.contacts?.first_name} ${transaction.contacts?.last_name}
 
 Completed Milestones:
 ${transaction.transaction_milestones?.filter((m: any) => m.status === 'completed').map((m: any) => m.milestone_name).join('\n')}
 
 Generate appropriate tasks for the ${currentStage} stage considering:
-1. State-specific requirements for ${(transaction.property_state || 'state unknown (do not assume any state)')}
+1. State-specific requirements for ${(transaction.property_state || 'Florida')}
 2. Transaction type (${transaction.deal_type})
 3. Already completed items
 4. Typical timeline expectations

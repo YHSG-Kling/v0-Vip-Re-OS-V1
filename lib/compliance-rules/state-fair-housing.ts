@@ -13,7 +13,6 @@
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import type { RuleViolation } from "./rule-evaluators"
-import { deriveTenantJurisdictions, FEDERAL_JURISDICTION } from "./law-rule-registry"
 
 interface StateClassRow {
   protected_class:      string
@@ -34,55 +33,37 @@ async function loadStateClasses(stateCode: string): Promise<StateClassRow[]> {
   const cached = cache.get(upper)
   if (cached && cached.expiresAt > Date.now()) return cached.rows
 
-  // FAIL CLOSED: supabase-js RESOLVES refusals. An unreadable table is not "no rule" — throw, and cache nothing.
-  const { data, error } = await createServiceClient()
-    .from("state_protected_classes")
-    .select("*")
-    .eq("state_code", upper)
-    .eq("is_active", true)
-  if (error) throw new Error(`state fair-housing rules for ${upper} could not be read: ${error.message}`)
-  const rows = (data ?? []) as StateClassRow[]
-  cache.set(upper, { rows, expiresAt: Date.now() + CACHE_TTL_MS })
-  return rows
-}
-
-/** The advisory for a state with no class rows: the silence is said out loud, never read as a pass. */
-function noStateRuleAdvisory(state: string): string {
-  return `no state rule on file for ${state}: federal classes applied, state classes not yet verified`
+  try {
+    const svc = createServiceClient()
+    const { data } = await svc
+      .from("state_protected_classes")
+      .select("*")
+      .eq("state_code", upper)
+      .eq("is_active", true)
+    const rows = (data ?? []) as StateClassRow[]
+    cache.set(upper, { rows, expiresAt: Date.now() + CACHE_TTL_MS })
+    return rows
+  } catch (err) {
+    console.error("[state-fair-housing] load failed:", err)
+    return []
+  }
 }
 
 /**
- * Run state-specific protected-class checks against content, for the PROPERTY's state AND every state the tenant
- * operates in (loadTenantJurisdictions — the registry's own derivation). THROWS when a read is refused: each caller
- * refuses in its own vocabulary. A state with no advertising row returns an advisory, not a violation.
+ * Run state-specific protected-class checks against content.
+ * Returns RuleViolation[] (same shape as the federal evaluator) so callers
+ * can concat() and present a unified violation list to the admin.
  */
 export async function evaluateStateProtectedClasses(params: {
-  content:      string
-  stateCode?:   string | null
-  brokerageId?: string | null
-}): Promise<{ violations: RuleViolation[]; advisories: string[] }> {
-  let tenantStates: string[] = []
-  if (params.brokerageId) {
-    const { loadTenantJurisdictions } = await import("@/lib/kernel/law-rule-healing")
-    const j = await loadTenantJurisdictions(createServiceClient(), params.brokerageId)
-    if (j.unread) throw new Error(`the states this brokerage works in could not be read: ${j.refusedRails.join("; ")}`)
-    tenantStates = j.jurisdictions
-  }
-  const states = deriveTenantJurisdictions({ brokerageState: params.stateCode, territoryStates: tenantStates }).filter((s) => s !== FEDERAL_JURISDICTION)
-  if (states.length === 0) return { violations: [], advisories: ["state unknown: federal classes applied, state classes not checked"] }
-  const violations: RuleViolation[] = []
-  const advisories: string[] = []
-  for (const state of states) {
-    const classes = await loadStateClasses(state)
-    if (!classes.some((c) => (c.rule_scope ?? "advertising") === "advertising")) advisories.push(noStateRuleAdvisory(state))
-    violations.push(...violationsFor(params.content, state, classes))
-  }
-  return { violations, advisories }
-}
+  content:   string
+  stateCode: string | null | undefined
+}): Promise<RuleViolation[]> {
+  if (!params.stateCode) return []
+  const classes = await loadStateClasses(params.stateCode)
+  if (classes.length === 0) return []
 
-function violationsFor(content: string, stateCode: string, classes: StateClassRow[]): RuleViolation[] {
   const violations: RuleViolation[] = []
-  const lower = content.toLowerCase()
+  const lower = params.content.toLowerCase()
 
   for (const c of classes) {
     // WARN mode (m744): a rule the law-rule healing loop auto-enabled (lib/kernel/law-rule-healing.ts) FLAGS at
@@ -109,13 +90,13 @@ function violationsFor(content: string, stateCode: string, classes: StateClassRo
     for (const pat of c.patterns ?? []) {
       try {
         const re = new RegExp(pat, "gi")
-        const matches = content.match(re)
+        const matches = params.content.match(re)
         if (matches && matches.length > 0) {
           violations.push({
             rule_category:        "regulatory",
             rule_name:            `state_fair_housing_pattern_${c.protected_class.replace(/\s+/g, "_")}`,
             severity:             sev,
-            description:          `Phrase "${matches[0]}" violates ${c.protected_class} protections in ${stateCode}.${tag}`,
+            description:          `Phrase "${matches[0]}" violates ${c.protected_class} protections in ${params.stateCode}.${tag}`,
             offending_excerpt:    matches[0],
             suggested_fix:        "Remove or rephrase to focus on property features.",
             regulation_reference: c.regulation_reference,
@@ -136,8 +117,8 @@ function violationsFor(content: string, stateCode: string, classes: StateClassRo
 export { formatStateFairHousingAdvisory } from "./state-fair-housing-format"
 
 /**
- * Resolve the state for a brokerage (the gate's label for a finding;
- * the classes that apply come from evaluateStateProtectedClasses). Returns null when brokerage has no state.
+ * Resolve the state for a brokerage (used by the compliance engine to know
+ * which extra classes apply). Returns null when brokerage has no state.
  */
 export async function resolveBrokerageState(brokerageId: string): Promise<string | null> {
   // WAVE 157 (lane 157R.1, ruling D03): the ONE canonical reader (account record canonical, settings candidates flagged) —

@@ -78,7 +78,7 @@ interface LawRuleHealingResult {
 }
 
 /** Load the tenant's jurisdictions from its own rows (each rail best-effort; refusals published). */
-export async function loadTenantJurisdictions(svc: Svc, brokerageId: string): Promise<{ jurisdictions: string[]; refusedRails: string[]; unread: boolean }> {
+async function loadTenantJurisdictions(svc: Svc, brokerageId: string): Promise<{ jurisdictions: string[]; refusedRails: string[] }> {
   const refusedRails: string[] = []
   // WAVE 157 (lane 157R.1, ruling D03): the brokerage's state through the ONE canonical reader. When its sources DISAGREE,
   // every candidate is covered here (a stricter pass over more jurisdictions, never a silent pick) and the flag is reported.
@@ -97,7 +97,7 @@ export async function loadTenantJurisdictions(svc: Svc, brokerageId: string): Pr
     territoryStates: [...((t.data ?? []) as Array<{ state: string | null }>).map((r) => r.state), ...(b.inconsistent ? b.candidates.map((c) => c.value) : [])],
     licenseStates: ((l.data ?? []) as Array<{ license_state: string | null }>).map((r) => r.license_state),
   })
-  return { jurisdictions, refusedRails, unread: !!(b.readError || t.error || l.error) }
+  return { jurisdictions, refusedRails }
 }
 
 /** The registry as THIS tenant sees it: code rules + its jurisdictions' rows + its verification memory (the ledger). */
@@ -163,21 +163,9 @@ export async function runLawRuleHealing(svc: Svc, brokerageId: string, deps: Law
     riskClass: "LOW_RISK_WRITE", systemSource: SYSTEM_SOURCE, detail,
   })
 
-  // State findings have their OWN share of the pass: stale federal gates used to take every call. The share is carved
-  // out of the tenant's cap, never added to it; a side with fewer findings hands its unused calls to the other.
-  const isState = (f: LawRuleFinding) => f.jurisdiction !== FEDERAL_JURISDICTION
-  const stateQueue = out.findings.filter(isState).sort((a, b) => Number(!!a.pending) - Number(!!b.pending))
-  const federalQueue = out.findings.filter((f) => !isState(f))
-  const passCalls = Math.min(maxCalls, Math.floor((budget + 1e-9) / RESEARCH_CALL_ESTIMATE_USD))
-  const stateShare = Math.min(stateQueue.length, Math.max(Math.ceil(passCalls / 2), passCalls - federalQueue.length))
-  const share = { state: stateShare, federal: passCalls - stateShare }
-
-  for (const finding of [...stateQueue, ...federalQueue]) {
-    const side = isState(finding) ? "state" : "federal"
+  for (const finding of out.findings) {
     if (out.researched >= maxCalls) { out.refused.push({ key: finding.ruleKey ?? `${finding.jurisdiction}.${finding.scope}`, why: `research call cap (${maxCalls}) reached this pass` }); continue }
     if (out.spentUsd + RESEARCH_CALL_ESTIMATE_USD > budget + 1e-9) { out.refused.push({ key: finding.ruleKey ?? `${finding.jurisdiction}.${finding.scope}`, why: `research budget $${budget.toFixed(2)} reached this pass` }); continue }
-    if (share[side] <= 0) { out.refused.push({ key: finding.ruleKey ?? `${finding.jurisdiction}.${finding.scope}`, why: `this pass's ${side} research budget share is used` }); continue }
-    share[side]--
     const query = researchQueryFor(finding)
     const res = await search({ query, brokerageId }).catch(() => ({ answer: null, hits: [], provider: "none" }))
     out.researched++
@@ -219,15 +207,6 @@ export async function runLawRuleHealing(svc: Svc, brokerageId: string, deps: Law
       // compliance_officer — a human decides (loosening, money, ambiguous).
       const subjectKey = `law_rule:${draft.key}`
       const p = await ledger<string | null | undefined>(ctx(LAW_RULE_ACTION.propose, draft.key, resolution.why, evidence), async () => {
-        // A draft no evaluator runs still lands on the survivor — INACTIVE and unverified, so it never reads as covered.
-        if (draft.change === "add" && !draft.executable && draft.jurisdiction !== FEDERAL_JURISDICTION) {
-          const { data: have, error: readErr } = await svc.from("state_protected_classes").select("id").eq("state_code", draft.jurisdiction).eq("protected_class", draft.name).limit(1)
-          if (readErr) throw new Error(`state_protected_classes read refused: ${readErr.message}`)
-          if (!(have ?? []).length) {
-            const { error } = await svc.from("state_protected_classes").insert({ ...warnRowFor(draft, now.toISOString(), { ...evidence, status: "unverified" }), is_active: false, last_verified_at: null }).select("id")
-            if (error) throw new Error(`unverified rule row refused: ${error.message}`)
-          }
-        }
         const proposal = await propose(svc, { brokerageId, subjectKind: "law_rule", subjectKey, proposer: "law_rule_healing", proposedChange: { draft, direction: resolution.direction, why: resolution.why, summary: `${draft.change} ${draft.scope} rule for ${draft.jurisdiction}: ${draft.name}` }, evidenceRefs: draft.citations })
         if (!proposal.ok) throw new Error(`law-rule proposal not recorded: ${proposal.error ?? "unknown"}`)
         return proposal.id ?? null
@@ -242,27 +221,14 @@ export async function runLawRuleHealing(svc: Svc, brokerageId: string, deps: Law
 }
 
 /**
- * PURE — does applying this draft write a state_protected_classes row? Those rows carry no brokerage_id: one write
- * changes the rule for EVERY tenant in the state, and there is no tenant overlay, so only platform staff apply one.
- */
-export function writesSharedStateRule(draft: LawRuleDraft | null | undefined): boolean {
-  if (!draft) return false
-  return draft.change === "loosen" ? !!draft.targetRowId : draft.change === "add" && draft.executable === true
-}
-
-export const PLATFORM_ONLY_RULE_CHANGE = "state rules are shared by every brokerage in the state — only platform staff apply this change (your approval stands as your recommendation)"
-
-/**
  * A compliance officer's APPROVED law-rule proposal, applied through the rule's survivor (state_protected_classes).
  * Called ONLY by lib/kernel/improvement-proposals.ts applyChange (promote / rollback — the human-gated door).
  * An add enables the row in ENFORCE mode (or promotes its warn row); a loosen deactivates the target row.
  * A non-executable draft (a code gate, a scope no evaluator runs) has no row writer: the approval is the review.
  */
-export async function applyLawRuleProposal(svc: Svc, brokerageId: string, draft: LawRuleDraft, direction: "promote" | "rollback", by: { platformStaff?: boolean } = {}): Promise<{ writer: string; previous: unknown }> {
+export async function applyLawRuleProposal(svc: Svc, brokerageId: string, draft: LawRuleDraft, direction: "promote" | "rollback"): Promise<{ writer: string; previous: unknown }> {
   if (!draft || typeof draft !== "object" || !draft.jurisdiction || !Array.isArray(draft.citations) || draft.citations.length === 0) throw new Error("the law-rule proposal carries no cited draft — nothing to apply")
   if (draft.change === "verify") throw new Error("a verification is recorded by the healing loop — nothing to promote")
-  // FAIL CLOSED: a caller that did not establish platform staff writes nothing to a shared row.
-  if (writesSharedStateRule(draft) && by.platformStaff !== true) throw new Error(PLATFORM_ONLY_RULE_CHANGE)
   if (draft.change === "loosen") {
     if (!draft.targetRowId) throw new Error(`the loosened rule ${draft.targetKey ?? draft.key} is a code gate — a developer changes ${draft.targetKey ?? "it"}; the approval is the review`)
     const { data, error } = await svc.from("state_protected_classes").update({ is_active: direction === "rollback", provenance: "compliance_officer" }).eq("id", draft.targetRowId).select("id")

@@ -76,11 +76,8 @@ YOU COMPOSE WITH EXISTING KERNEL PIECES (do not duplicate):
      Just Sold, and Price Update promos. Avatar talking heads belong on
      intros + anniversaries, NOT on property promos.
    - Brand voice + compliance gates: evaluateOutbound chains Brand voice
-     → Fair Housing (the FEDERAL classes) → Them-First. State classes are
-     covered ONLY where the law-rule registry holds active rows for the
-     property's state (the state check says "no state rule on file for XX"
-     where it holds none) — never assume any state is covered, and say when
-     it is not verified. Run it on every script BEFORE queuing
+     → Fair Housing (state-specific via state_protected_classes —
+     Florida etc.) → Them-First. Run it on every script BEFORE queuing
      the render so D-ID + Remotion compute dollars are never wasted on
      a non-compliant draft.
    - Newsletter section taxonomy (lib/kernel/newsletter/section-types):

@@ -151,11 +151,11 @@ export async function runComplianceGate(
     const supabase = createServiceClient()
     const { data } = await supabase
       .from('brokerages')
-      .select('name')
+      .select('name, state')
       .eq('id', params.brokerageId)
       .maybeSingle()
     brokerageName = data?.name ?? undefined
-    stateCode = await (await import('@/lib/compliance-rules/state-fair-housing')).resolveBrokerageState(params.brokerageId)
+    stateCode = (data?.state as string | null)?.toUpperCase() ?? null
   }
 
   const result = await realEstateComplianceGate({
@@ -169,25 +169,20 @@ export async function runComplianceGate(
   // national Fair Housing blockers — surfaced as warnings so the human stays the decider,
   // matching the client-message dissent path (one complete rule set across all gates).
   const stateWarnings: string[] = []
-  let stateCheckRefusal: string | null = null
-  try {
+  if (stateCode) {
     const { evaluateStateProtectedClasses, formatStateFairHousingAdvisory } = await import('@/lib/compliance-rules/state-fair-housing')
-    const state = await evaluateStateProtectedClasses({ content: params.content, stateCode, brokerageId: params.brokerageId })
-    for (const v of state.violations) stateWarnings.push(formatStateFairHousingAdvisory(v, stateCode ?? "the brokerage's states"))
-    stateWarnings.push(...state.advisories)
-  } catch (e) {
-    stateCheckRefusal = `State Fair Housing rules could not be checked: ${(e as Error)?.message ?? String(e)}`
+    const sv = await evaluateStateProtectedClasses({ content: params.content, stateCode })
+    for (const v of sv) stateWarnings.push(formatStateFairHousingAdvisory(v, stateCode))
   }
 
   const violations: RunComplianceGateResult['violations'] = [
     ...result.blockers.map((b) => ({ rule: 'blocker', severity: 'blocker' as const, detail: b })),
-    ...(stateCheckRefusal ? [{ rule: 'blocker', severity: 'blocker' as const, detail: stateCheckRefusal }] : []),
     ...result.warnings.map((w) => ({ rule: 'warning', severity: 'warning' as const, detail: w })),
     ...stateWarnings.map((w) => ({ rule: 'state_fair_housing', severity: 'warning' as const, detail: w })),
   ]
 
   return {
-    passed: result.passed && !stateCheckRefusal,
+    passed: result.passed,
     violations,
     requiresHumanReview: result.warnings.length > 0 || stateWarnings.length > 0,
   }

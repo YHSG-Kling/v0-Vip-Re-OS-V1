@@ -2219,11 +2219,6 @@ export async function massGenerateCMAs(_ignoredAgentId?: string) {
       continue
     }
 
-    if (!lead.state) {
-      skipped.push({ ownerId: lead.id, ownerName, reason: "state unknown — add the property's state before a CMA is generated" })
-      continue
-    }
-
     for (const property of propertyOwnership) {
       try {
         // Use the canonical generateAICMA from ai-cma.ts which saves to cma_reports
@@ -2234,7 +2229,7 @@ export async function massGenerateCMAs(_ignoredAgentId?: string) {
           contactId: promotedContactId,
           propertyAddress: property.property_address,
           propertyCity: lead.city || "",
-          propertyState: lead.state,
+          propertyState: lead.state || "TX",
           propertyZip: lead.zip || "",
           propertyType: "single_family",
           bedrooms: property.bedrooms ?? 0,

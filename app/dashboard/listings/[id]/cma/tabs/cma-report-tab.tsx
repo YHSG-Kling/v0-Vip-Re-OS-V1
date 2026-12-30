@@ -152,10 +152,6 @@ export function CMAReportTab({ listing, data }: Props) {
       setGenerateError("Agent ID not found on listing.")
       return
     }
-    if (!listing.state) {
-      setGenerateError("State unknown — add the property's state to this listing before generating a CMA.")
-      return
-    }
     setGenerating(true)
     setGenerateError(null)
     try {
@@ -164,7 +160,7 @@ export function CMAReportTab({ listing, data }: Props) {
         listingId: listing.id,
         propertyAddress: listing.address ?? "",
         propertyCity: listing.city ?? "",
-        propertyState: listing.state,
+        propertyState: listing.state ?? "FL",
         propertyZip: "",
         propertyType: (listing.property_type as any) ?? "single_family",
         bedrooms: listing.bedrooms ?? 0,

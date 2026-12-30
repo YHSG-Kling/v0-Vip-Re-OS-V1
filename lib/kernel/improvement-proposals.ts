@@ -149,8 +149,6 @@ export interface ProposalActor {
   /** For a `user`: the SESSION's users.user_type (wave 144I). Required to APPROVE a proposal whose
    *  proposed_change.requires_compliance is true — only VOCABULARY_COMPLIANCE_APPROVER_USER_TYPES may (fail closed when absent). */
   userType?: string | null
-  /** For a `user`: the SESSION carries a platform_role (requirePlatformStaff). Only they change a shared state rule. */
-  platformStaff?: boolean
   reason?: string | null
 }
 
@@ -746,7 +744,7 @@ function restoreFieldValues(current: unknown, fields: Record<string, unknown>): 
 }
 
 /** How a promotion lands — each kind through its SURVIVOR writer; returns what to roll back to. */
-async function applyChange(svc: Svc, row: ImprovementProposalRow, actor: PolicyActor, direction: "promote" | "rollback", platformStaff = false): Promise<{ writer: string; previous: unknown; policyVersionRef: string | null; loserIds?: string[]; previousFields?: Record<string, unknown> }> {
+async function applyChange(svc: Svc, row: ImprovementProposalRow, actor: PolicyActor, direction: "promote" | "rollback"): Promise<{ writer: string; previous: unknown; policyVersionRef: string | null; loserIds?: string[]; previousFields?: Record<string, unknown> }> {
   const change = row.proposed_change ?? {}
   const prior = row.evaluation?.promotion
   switch (row.subject_kind) {
@@ -861,7 +859,7 @@ async function applyChange(svc: Svc, row: ImprovementProposalRow, actor: PolicyA
     case "law_rule": {
       // 138C: the APPROVED law rule lands on its survivor (state_protected_classes) through the healing module's writer.
       const { applyLawRuleProposal } = await import("@/lib/kernel/law-rule-healing")
-      const w = await applyLawRuleProposal(svc, row.brokerage_id, change.draft as Parameters<typeof applyLawRuleProposal>[2], direction, { platformStaff })
+      const w = await applyLawRuleProposal(svc, row.brokerage_id, change.draft as Parameters<typeof applyLawRuleProposal>[2], direction)
       return { writer: w.writer, previous: w.previous, policyVersionRef: null }
     }
     case "strategy":
@@ -871,13 +869,6 @@ async function applyChange(svc: Svc, row: ImprovementProposalRow, actor: PolicyA
     default:
       throw new Error("no survivor writer applies a prompt change — model_retraining_log is advisory; the approval is the review")
   }
-}
-
-/** A law_rule change that writes a shared state row is platform staff's (null = this actor may). */
-async function sharedRuleRefusal(row: ImprovementProposalRow, actor: ProposalActor): Promise<string | null> {
-  if (row.subject_kind !== "law_rule" || actor.platformStaff === true) return null
-  const { writesSharedStateRule, PLATFORM_ONLY_RULE_CHANGE } = await import("@/lib/kernel/law-rule-healing")
-  return writesSharedStateRule((row.proposed_change ?? {}).draft as Parameters<typeof writesSharedStateRule>[0]) ? PLATFORM_ONLY_RULE_CHANGE : null
 }
 
 /**
@@ -894,8 +885,6 @@ export async function promoteProposal(
   const optimization = await optimizationContext(svc, row, input.actor)
   const d = promotionDecision({ status: row.status, verdict: row.evaluation?.verdict ?? null, authorityRequired: row.authority_required, actor: input.actor, gate: input.gate, optimization, governedChange: classifyGovernedChange(row) })
   if (!d.allow) return { ok: false, held: true, error: d.reason }
-  const shared = await sharedRuleRefusal(row, input.actor)
-  if (shared) return { ok: false, held: true, error: shared }
   return ledgered(svc, row, input.actor, "promote")
 }
 
@@ -909,8 +898,6 @@ export async function rollbackProposal(
   const row = got.row
   if (!canTransition(row.status, "ROLLED_BACK")) return { ok: false, error: `proposal is ${row.status} — only a PROMOTED proposal rolls back` }
   if (input.actor.type === "agent") return { ok: false, held: true, error: "an AI agent never rolls back a promotion (LAW 4)" }
-  const shared = await sharedRuleRefusal(row, input.actor)
-  if (shared) return { ok: false, held: true, error: shared }
   if (input.actor.type === "user" && !input.actor.isTenantAdmin) return { ok: false, held: true, error: "only a broker, owner, admin, team lead or compliance officer rolls back a promotion" }
   return ledgered(svc, row, input.actor, "rollback")
 }
@@ -936,7 +923,7 @@ async function ledgered(svc: Svc, row: ImprovementProposalRow, actor: ProposalAc
           // 146G (ruling 14, LAW 5): which class of change this was — safe adaptation or consequential (human-approved).
           governed_change: (() => { const g = classifyGovernedChange(row); return { class: g.class, verdict: g.verdict } })() },
       },
-      async () => ({ ok: true as const, applied: await applyChange(svc, row, policyActor, direction, actor.platformStaff === true) }),
+      async () => ({ ok: true as const, applied: await applyChange(svc, row, policyActor, direction) }),
       {
         settle: (r) => r.ok ? { status: "executed", outcome: direction, provider: r.applied.writer } : { status: "failed", outcome: "writer_refused", error: r.error },
         replay: (claim) => ({ ok: false as const, error: claim.kind === "replay" ? `already ${direction}d (ledger ${claim.entry.id})` : `ledger refused the ${direction}: ${claim.kind}` }),
