@@ -249,7 +249,7 @@ async function m() {
   check("source: the render route feeds the composition from that record and stops on a refused read", /videoMarketFigures\(camp\.content\)/.test(route) && /if \(campaignError\) throw/.test(route) && /figures: marketFigures/.test(route))
   check("source: an issue with no dated figures renders no market video, and its QR opens the home-value page", /if \(!marketFigures\) throw/.test(route) && /kind:\s+"cma"/.test(route))
   const comp = stripComments(readFileSync(join(ROOT, "remotion/NewsletterDigestVideo.tsx"), "utf8"))
-  check("source: the composition prints the producer's string, never a counted or typed number", /value=\{b\.value\}/.test(comp) && /\{lead\.value\}/.test(comp) && !/shortValue|medianPrice/.test(comp))
+  check("source: the composition holds the producer's string after its count-up, never a typed number", /if \(t >= 1 \|\|/.test(comp) && /value=\{b\.value\}/.test(comp) && /\{lead\.value\}/.test(comp) && !/shortValue|medianPrice/.test(comp))
 }
 
 async function p() {
@@ -269,7 +269,7 @@ async function p() {
   check("a saved focus point frames its photo; a missing or impossible one is centred and said", !!framed && framed.photoFocus.a?.x === 0.2 && !framed.photoFocus.b && !framed.photoFocus.c && /2 of 3/.test(framed.note), framed)
   const src = (f: string) => stripComments(readFileSync(join(ROOT, f), "utf8"))
   check("source: the render route reads listings.photos and stages the focus points", /created_at, photos"\)/.test(src("app/api/internal/remotion/render-just-listed/route.ts")) && /photoFocus:\s+args\.facts\.photoFocus/.test(src("app/api/internal/remotion/render-just-listed/route.ts")))
-  check("source: a figure with no prior-period measure says so", /No prior period on file/.test(src("remotion/NewsletterDigestVideo.tsx")))
+  check("source: with no prior period there is no comparison chip and no placeholder words", !/No prior period/.test(src("remotion/NewsletterDigestVideo.tsx")) && /median_sale_price" && change \?/.test(src("remotion/NewsletterDigestVideo.tsx")))
   const { qrDestinationForKind } = await import("../lib/video/video-qr")
   // The market and listing CTAs. (open_house, lead_intro, explainer and testimonial still point at /rsvp and /book, which have
   // no page; test:video-qr pins those URLs, so they are reported, not changed here.)
@@ -282,7 +282,7 @@ async function p() {
   check("a non-demo listing with an AI photo source is refused", refuses([{ url: "a", source: "ai_generated_demo" }]) && refuses([{ url: "a" }], { mediaSources: ["ai_generated_demo"] }))
   check("control: a demo render and a real owner upload are accepted", !refuses([{ url: "a", source: "ai_generated_demo" }], { demo: true }) && !refuses([{ url: "a", source: "owner_upload" }]))
   const fit = ((await import("../lib/video/cinema-finish")) as any).photoFit
-  check("a landscape photo on 9:16 is layered and never enlarged past 1.6x; square and wide stay full bleed", !!fit && fit(1248, 832, 1080, 1920).layered && fit(1248, 832, 1080, 1920).to <= 1.6 && !fit(1248, 832, 1080, 1080).layered && !fit(1248, 832, 1920, 1080).layered && fit(1248, 832, 1920, 1080).to <= 1.6)
+  check("every photo fills the frame on all three shapes, and an enlargement past 1.6x is reported", !!fit && [[1080, 1920], [1080, 1080], [1920, 1080]].every(([w, h]) => 1248 * fit(1248, 832, w, h).from >= w - 0.5 && 832 * fit(1248, 832, w, h).from >= h - 0.5) && fit(1248, 832, 1080, 1920).soft && !fit(2752, 1536, 1080, 1920).soft)
   check("source: both compositions carry the demo label on every frame", ["remotion/JustListedReel.tsx", "remotion/NewsletterDigestVideo.tsx"].every((f) => /<DemoLabel /.test(src(f))))
   // The bed: two synthesized beds 20 dB apart must both land 18-20 dB under the voice.
   const { mixBackgroundMusic } = await import("../lib/remotion/music-mixer")
@@ -332,7 +332,7 @@ async function s() {
   const outside = (b: { top: number; bottom: number }) => b.top < 0.14 - 0.002 || b.bottom > 0.65 + 0.002
   check("control: a box in the bottom 35% is called outside", outside({ top: 0.7, bottom: 0.72 }) && !outside({ top: 0.5, bottom: 0.52 }))
   for (const id of ["JustListedReel", "NewsletterDigestVideo"]) {
-    const boxes = lines.filter((l) => l.id === id).flatMap((l) => l.boxes.map((b) => ({ ...b, frame: l.frame })))
+    const boxes = lines.filter((l) => l.id === id && !(l as any).wide).flatMap((l) => l.boxes.map((b) => ({ ...b, frame: l.frame })))
     check(`${id}: the probe found the brokerage name and the text of its frames`, boxes.length > 15 && boxes.some((b) => /Harborline/.test(b.text)), { n: boxes.length, err: (run.stderr ?? "").slice(-400) })
     const first = Math.min(...boxes.map((b) => b.frame)), last = Math.max(...boxes.map((b) => b.frame))
     check(`${id}: the logo is on the cover frame and the end card`, [first, last].every((f) => boxes.some((b) => b.frame === f && b.text === "LOGO")))
@@ -342,10 +342,15 @@ async function s() {
     const bad = boxes.filter(outside)
     check(`${id}: no text box enters the top 14% or bottom 35%`, boxes.length > 0 && bad.length === 0, bad.slice(0, 4))
   }
+  // Wide frames: the header line must be clear of everything on every measured frame.
+  const wideLines = lines.filter((l) => (l as any).wide)
+  const over = wideLines.flatMap((l) => l.boxes.filter((d) => d.demo).flatMap((d) => l.boxes.filter((b) => !b.demo && b.left < d.right && b.right > d.left && b.top < d.bottom && b.bottom > d.top).map((b) => ({ frame: l.frame, over: b.text }))))
+  check("16:9: nothing sits on the demo header line (the section highlights included)", wideLines.length >= 10 && over.length === 0, over.slice(0, 4))
 }
 
 const SECTIONS: Record<string, () => Promise<void>> = { l, m, n, o, p, s, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["s", "remotion/NewsletterDigestVideo.tsx", "paddingTop: safe.top + Math.round(height * 0.08), paddingBottom: safe.bottom + Math.round(height * 0.08), justifyContent", "paddingTop: 0, paddingBottom: \"40%\", justifyContent"],
   ["p", "lib/video/reel-brand.ts", "if (!opts.demo && sources.some", "if (opts.demo && sources.some"],
   ["v", "lib/video/promo-approval-loop.ts", "if (!reelBrand.logoUrl) return", "if (reelBrand.logoUrl === undefined) return"],
   ["n", "lib/video/caption-plan.ts", "if (natural) return clausesOf(words).flatMap((c) => splitClause(c, maxWords))", "if (natural) return clausesOf(words).flatMap((c) => [c.slice(0, maxWords), c.slice(maxWords)].filter((x) => x.length))"],

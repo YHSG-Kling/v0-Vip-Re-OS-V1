@@ -1,6 +1,5 @@
 /**
- * One listing photo in the frame, framed on its saved focus point (lib/video/cinema-finish.ts photoFit): a full-bleed
- * push-in where the pixels allow, else a wide band panned sideways over a blurred extension of the same photo.
+ * One listing photo filling the frame, cropped on its saved focus point with a slow push (lib/video/cinema-finish.ts photoFit).
  */
 import { useEffect, useState } from "react"
 import { AbsoluteFill, continueRender, delayRender, useVideoConfig } from "remotion"
@@ -32,16 +31,13 @@ export const PhotoStage: React.FC<{ src: string; focus?: { x: number; y: number 
   const p = clamp(progress, 0, 1)
   const scale = fit.from + (fit.to - fit.from) * p
   const w = size.w * scale, h = size.h * scale
-  // The pan travels across the focus point, never past an edge of the photo.
-  const drift = (p - 0.5) * direction * (w > width * 1.3 ? Math.min(0.22, (w - width) / w) : 0.02)
+  // A slow push with a slight travel across the focus point, never past an edge of the photo.
+  const drift = (p - 0.5) * direction * (w > width * 1.3 ? 0.05 : 0.015)
   const left = clamp(width / 2 - (f.x + drift) * w, width - w, 0)
-  const top = fit.layered ? Math.round(height * 0.44 - h / 2) : clamp(height / 2 - f.y * h, height - h, 0)
+  const top = clamp(height / 2 - f.y * h, height - h, 0)
   return (
     <AbsoluteFill style={{ clipPath: clip, overflow: "hidden" }}>
-      {fit.layered && (
-        <SafeImg src={src} style={{ position: "absolute", width: "100%", height: "100%", objectFit: "cover", objectPosition: `${f.x * 100}% ${f.y * 100}%`, scale: 1.25, translate: `${Math.round((0.5 - p) * direction * width * 0.05)}px 0`, filter: "blur(36px) brightness(0.62) saturate(1.1)" }} />
-      )}
-      <SafeImg src={src} style={{ position: "absolute", width: w, height: h, maxWidth: "none", left, top, filter, boxShadow: fit.layered ? "0 24px 70px rgba(0,0,0,0.45)" : undefined }} />
+      <SafeImg src={src} style={{ position: "absolute", width: w, height: h, maxWidth: "none", left, top, filter }} />
     </AbsoluteFill>
   )
 }

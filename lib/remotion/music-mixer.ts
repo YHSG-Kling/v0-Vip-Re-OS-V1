@@ -47,7 +47,7 @@ import { spawn } from "node:child_process"
 import { promises as fs } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import {
+import { MASTER_LOUDNESS, MASTER_TRIM_TOLERANCE_LU,
   buildMusicMixFilterGraph, buildMusicDuckFilterGraph, withMasterLoudness, buildMasterLoudnessStage,
   buildLoudnessMeasureStage, parseLoudnessMeasurement, masterTrimGainDb,
 } from "./music-filter-graph"
@@ -369,9 +369,15 @@ async function trimToMasterTarget(videoBuffer: Buffer): Promise<{ buffer: Buffer
     await fs.writeFile(inPath, videoBuffer)
     const measured = parseLoudnessMeasurement(await run(["-hide_banner", "-i", inPath, "-vn", "-af", buildLoudnessMeasureStage(), "-f", "null", "-"]))
     if (!measured) return { buffer: videoBuffer, gainDb: null }
-    const gainDb = masterTrimGainDb(measured)
+    const capped = masterTrimGainDb(measured)
+    // A programme whose peaks stop the linear gain short of the target (a music-led stretch inside a narrated film)
+    // is lifted the whole way behind a limiter held under the true-peak ceiling.
+    const wanted = Number((MASTER_LOUDNESS.integratedLufs - measured.integratedLufs).toFixed(1))
+    const limited = measured.integratedLufs > -60 && wanted - capped > MASTER_TRIM_TOLERANCE_LU
+    const gainDb = limited ? wanted : capped
     if (gainDb === 0) return { buffer: videoBuffer, gainDb: 0 }
-    await run(["-y", "-i", inPath, "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-af", `volume=${gainDb}dB`, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", outPath])
+    const filter = limited ? `volume=${gainDb}dB,alimiter=limit=0.84:level=false` : `volume=${gainDb}dB`
+    await run(["-y", "-i", inPath, "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-af", filter, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", outPath])
     return { buffer: await fs.readFile(outPath), gainDb }
   } catch (e) {
     console.warn("[music-mixer] loudness trim skipped:", (e as Error).message)
