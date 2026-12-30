@@ -132,6 +132,45 @@ export const googleConnector: AdConnector = {
     }
   },
 
+  // Search terms report, last 7 days (https://developers.google.com/google-ads/api/fields/latest/search_term_view). SIMULATED only.
+  async searchTerms(args: ProviderStatusQuery) {
+    const cred = args.cred
+    if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token || !/^\d+$/.test(args.campaignExternalId)) return { ok: false as const, reason: "google credential not connected" }
+    try {
+      const res = await adsPost(cred, `/customers/${String(cred.accountId).replace(/-/g, "")}/googleAds:searchStream`, { query: `SELECT search_term_view.search_term, metrics.clicks, metrics.cost_micros, metrics.conversions FROM search_term_view WHERE campaign.id = ${args.campaignExternalId} AND segments.date DURING LAST_7_DAYS` })
+      const json: any = await res.json().catch(() => null)
+      if (!res.ok) return { ok: false as const, reason: json?.error?.message ?? `search terms read failed (${res.status})` }
+      const rows: any[] = (Array.isArray(json) ? json : [json]).flatMap((b) => b?.results ?? [])
+      return { ok: true as const, rows: rows.map((r) => ({ term: String(r?.searchTermView?.searchTerm ?? ""), clicks: Number(r?.metrics?.clicks ?? 0), cost: Number(r?.metrics?.costMicros ?? 0) / 1_000_000, conversions: Number(r?.metrics?.conversions ?? 0) })) }
+    } catch (e) {
+      return { ok: false as const, reason: (e as Error).message }
+    }
+  },
+
+  // Approved keyword changes: campaign negatives, and new exact keywords in the campaign's first ad group. One atomic mutate.
+  async changeKeywords(args: ProviderStatusQuery & { negatives: string[]; add: string[] }) {
+    const cred = args.cred
+    if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token || !/^\d+$/.test(args.campaignExternalId)) return { ok: false as const, reason: "google credential not connected" }
+    const customer = `customers/${String(cred.accountId).replace(/-/g, "")}`
+    try {
+      let adGroup: string | null = null
+      if (args.add.length) {
+        const found = await adsPost(cred, `/${customer}/googleAds:searchStream`, { query: `SELECT ad_group.resource_name FROM ad_group WHERE campaign.id = ${args.campaignExternalId} AND ad_group.status != 'REMOVED'` })
+        const json: any = await found.json().catch(() => null)
+        adGroup = (Array.isArray(json) ? json : [json]).flatMap((b) => b?.results ?? [])[0]?.adGroup?.resourceName ?? null
+        if (!found.ok || !adGroup) return { ok: false as const, reason: "the ad group could not be read" }
+      }
+      const res = await adsPost(cred, `/${customer}/googleAds:mutate`, { mutateOperations: [
+        ...args.negatives.map((text) => ({ campaignCriterionOperation: { create: { campaign: `${customer}/campaigns/${args.campaignExternalId}`, negative: true, keyword: { text, matchType: "EXACT" } } } })),
+        ...args.add.map((text) => ({ adGroupCriterionOperation: { create: { adGroup, status: "ENABLED", keyword: { text, matchType: "EXACT" } } } })),
+      ] })
+      const json: any = await res.json().catch(() => null)
+      return res.ok ? { ok: true as const } : { ok: false as const, reason: json?.error?.message ?? `keyword change failed (${res.status})` }
+    } catch (e) {
+      return { ok: false as const, reason: (e as Error).message }
+    }
+  },
+
   async pushCustomAudience(args: AudiencePushArgs): Promise<AudienceSyncResult> {
     const cred = args.cred
     if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token) {
@@ -221,7 +260,8 @@ export const googleConnector: AdConnector = {
       const on = rows.filter((r) => r?.campaign?.status === "ENABLED" && r?.adGroup?.status === "ENABLED" && r?.adGroupAd?.status === "ENABLED")
       const approval = (r: any) => String(r?.adGroupAd?.policySummary?.approvalStatus ?? "")
       const approved = on.some((r) => ["APPROVED", "APPROVED_LIMITED", "AREA_OF_INTEREST_ONLY"].includes(approval(r)))
-      const review = on.length ? approval(on[0]).toLowerCase() || null : null
+      // the review is reported for a paused ad too, so a fixed disapproval can be seen (the watch loop)
+      const review = approval(on[0] ?? rows[0]).toLowerCase() || null
       return { ok: true, state: approved ? "enabled" : on.length ? (review === "disapproved" ? "disapproved" : "in_review") : "paused", review }
     } catch (e) {
       return { ok: false, reason: (e as Error).message }
