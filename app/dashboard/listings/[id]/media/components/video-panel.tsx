@@ -20,6 +20,7 @@ import { deleteVideoProject } from "@/app/actions/listing-media"
 import { createVideoProject } from "@/app/actions/video/create-video-project"
 import { createClient } from "@/lib/supabase/client"
 import { manuallyTriggerListingPromo } from "@/app/actions/listing-promo-manual-trigger"
+import { NarrationRecordingUpload } from "@/app/components/video/narration-recording-upload"
 import {
   PlusIcon,
   VideoIcon,
@@ -98,6 +99,8 @@ export function VideoPanel({ listingId, brokerageId, videos, templates, onVideos
   const [selectedTemplate, setSelectedTemplate] = useState<VideoTemplate | null>(null)
   const [promoEvent, setPromoEvent] = useState<string>("just_listed")
   const [promoPending, startPromoTransition] = useTransition()
+  // The promo just created, so its own recording can be attached before it renders.
+  const [promoId, setPromoId] = useState<string | null>(null)
   const [form, setForm] = useState({
     title:           "",
     scriptContent:   "",
@@ -182,6 +185,7 @@ export function VideoPanel({ listingId, brokerageId, videos, templates, onVideos
           | "just_sold",
       })
       const label = PROMO_EVENTS.find(e => e.value === promoEvent)?.label ?? promoEvent
+      setPromoId(result.ledgerId ?? null)
       if (result.status === "awaiting_approval") {
         toast({ title: `${label} script ready to approve`, description: result.reason })
         return
@@ -260,6 +264,7 @@ export function VideoPanel({ listingId, brokerageId, videos, templates, onVideos
               {promoPending ? "Generating..." : "Generate Promo"}
             </Button>
           </div>
+          {promoId && <NarrationRecordingUpload target="listing_promo" targetId={promoId} />}
         </CardContent>
       </Card>
 
