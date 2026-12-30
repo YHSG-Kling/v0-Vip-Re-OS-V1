@@ -68,11 +68,11 @@ export function spokenCallbackNumber(phone: string | null | undefined): string |
   return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : null
 }
 
-/** PURE: the identification and opt-out every AI call opens with — the business first, then how to stop, then the number
- *  (wave 160 LP1; 47 CFR 64.1200(b)). The recording and AI notices follow (withAiCallDisclosures), then the greeting. */
+/** PURE: the identification and opt-out every AI call opens with — the business, that the voice is AI, the number, then how
+ *  to stop (wave 160 LP1; 47 CFR 64.1200(b)). The recording and AI notices follow (withAiCallDisclosures), then the greeting. */
 export function composeCallNotice(brokerageName: string | null | undefined, callbackNumber: string | null | undefined): string {
   const num = spokenCallbackNumber(callbackNumber)
-  return `This is ${brokerageName?.trim() || "your real estate office"}. To stop these calls, say "stop calling" or press ${OPT_OUT_KEY}.${num ? ` Our number is ${num}.` : ""} `
+  return `This is ${brokerageName?.trim() || "your real estate office"}, using an AI-generated voice.${num ? ` Our number is ${num}.` : ""} To stop these calls, say "stop calling" or press ${OPT_OUT_KEY}. `
 }
 
 /** The platform's own line records no tenant opt-out, so a claim of removal is replaced by this (wave 160 LP1). */
@@ -88,7 +88,13 @@ export const VOICEMAIL_WORDING_HELD = "held: the voicemail wording awaits approv
 
 /** PURE: the caller objects to the recording (wave 160 LP1). */
 export function objectsToRecording(words: string): boolean {
-  return /\b(?:(?:stop|turn off|quit) (?:the )?record(?:ing)?|(?:do ?n[o']t|do not) record|(?:i )?(?:do ?n[o']t|do not) (?:want (?:to be|this) |consent to (?:being |this |the )?)record|no recording|i object to (?:the |this |being )?record)/i.test(words.replace(/\u2019/g, "'"))
+  const t = words.replace(/\u2019/g, "'")
+  return /\b(?:(?:stop|turn off|quit) (?:the )?record(?:ing)?|(?:do ?n[o']t|do not) record|(?:i )?(?:do ?n[o']t|do not) (?:want (?:to be|this) |consent to (?:being |this |the )?)record|no recording|i object to (?:the |this |being )?record)/i.test(t)
+    || /\b(?:(?:i am|i'm) not (?:comfortable|ok|okay|happy|fine) (?:with )?(?:being |this (?:call )?being |the |this )?record|(?:i would|i'd) rather not be recorded)/i.test(t)
+}
+/** PURE: a reply of the model's that says recording has stopped. Only honorRecordingObjection may say that. */
+export function claimsRecordingStopped(reply: string | null | undefined): boolean {
+  return /\b(?:i(?:'ve| have|'ll| will)? (?:stop(?:ped)?|turn(?:ed)? off|pause(?:d)?) (?:the )?record|recording (?:is|has been) (?:now )?(?:stopped|off|paused|turned off)|(?:this|the) call is (?:no longer|not) (?:being )?recorded)/i.test(String(reply ?? "").replace(/\u2019/g, "'"))
 }
 export const RECORDING_STOPPED_LINE = "Okay, I've stopped the recording."
 export const RECORDING_STOP_FAILED_LINE = "I couldn't stop the recording just now. You're welcome to hang up, and I've flagged this for a person."
