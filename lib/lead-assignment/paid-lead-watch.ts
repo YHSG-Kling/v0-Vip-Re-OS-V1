@@ -33,7 +33,7 @@ export interface PaidWatchResult { scanned: number; rerouted: number; escalated:
 interface WatchState { stage: number; since: string; from?: string; parked?: boolean; closed?: string }
 
 /** PURE — minutes of `zone` local time inside [startHour, endHour) between two instants, counted no further than `cap`. */
-export function workingMinutes(fromMs: number, toMs: number, zone: string, window: { startHour: number; endHour: number }, cap: number): number {
+function workingMinutes(fromMs: number, toMs: number, zone: string, window: { startHour: number; endHour: number }, cap: number): number {
   const hour = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", hourCycle: "h23" })
   let n = 0
   for (let t = Math.max(fromMs, toMs - WATCH_DAYS * DAY) + 60_000; t <= toMs && n < cap; t += 60_000) {
