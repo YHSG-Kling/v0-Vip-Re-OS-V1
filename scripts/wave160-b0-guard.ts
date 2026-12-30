@@ -6,8 +6,8 @@
  *
  *   A  home value — the no-comps fallback is ONE flat $200/sqft; every sentence a homeowner reads (result card badge, portal
  *      card, report email, stored narrative) says "flat … not a rate from sales in your area", never "regional average"
- *   B  X (Twitter) — a post with photos or video is REFUSED before any byte leaves (it went out as text alone and returned
- *      success); a text-only post is unchanged (control)
+ *   B  X (Twitter) — a post whose photos or video cannot be attached is not a success and no text-only tweet goes out (it
+ *      went out as text alone and returned success); a text-only post is unchanged (control)
  *   C  Google Ads — budget, campaign, ad group and ad go in ONE atomic mutate linked by temporary resource names, and ok needs
  *      all three results back; a missing ad group/ad, a display build, or a provider refusal is not ok (it sent budget +
  *      campaign only and returned ok)
@@ -97,15 +97,19 @@ async function main() {
     check("[control] a comparable-sales range keeps its own sentence and never borrows the flat-rate one", /comparable sales/i.test(cmaText) && !/flat \$200/.test(cmaText))
   }
 
-  section("B  X (Twitter): a post with media is refused before anything is sent; text alone is unchanged")
+  section("B  X (Twitter): media that cannot be attached is never dropped; text alone is unchanged")
   const pub = await load("lib/social/publisher.ts")
   if (pub.__err || typeof pub.publishToSocialPlatform !== "function") check("publisher loads", false, pub.__err ?? "no publishToSocialPlatform")
   else {
-    G.__B0.calls = []; G.__B0.reply = { ok: true, data: { data: { id: "1800000000000000001" } } }
+    // CAPABILITY MOVED (wave 160, lane PUB brief item 1): X media upload is now connected, so a post with photos is no longer
+    // refused outright. The rule this section holds is unchanged — when the media cannot be attached, nothing is sent as a
+    // success and no text-only tweet goes out. scripts/wave160-pub-guard.ts §1 holds the attached-media journey.
+    G.__B0.calls = []; G.__B0.reply = { ok: false, error: "403 forbidden" }
     const withMedia = await pub.publishToSocialPlatform("twitter", { content: "Just listed: 12 Harbor Lane", mediaUrls: ["https://cdn.example.test/front.jpg"], accessToken: "tok", accountId: "acct" })
-    check("a post WITH photos is not reported as published", withMedia?.success === false, withMedia)
-    check("…and nothing was sent to X (0 gateway calls)", G.__B0.calls.length === 0, G.__B0.calls)
-    check("…and the refusal says why (media upload is not connected; text alone would be a different post)", /media upload is not connected/i.test(String(withMedia?.error ?? "")) && /different post/i.test(String(withMedia?.error ?? "")))
+    check("a post WITH photos whose media cannot be sent is not reported as published", withMedia?.success === false, withMedia)
+    check("…and no tweet was created (no text-only substitute)", !G.__B0.calls.some((c: Call) => c.path === "2/tweets"), G.__B0.calls)
+    check("…and the refusal says nothing was posted", /Nothing was posted/.test(String(withMedia?.error ?? "")), withMedia)
+    G.__B0.reply = { ok: true, data: { data: { id: "1800000000000000001" } } }
     G.__B0.calls = []
     const textOnly = await pub.publishToSocialPlatform("twitter", { content: "Open house Saturday 1–3", accessToken: "tok", accountId: "acct" })
     check("[control] a text-only post still publishes once, with its X id", textOnly?.success === true && textOnly?.externalPostId === "1800000000000000001" && G.__B0.calls.length === 1 && G.__B0.calls[0].path === "2/tweets" && G.__B0.calls[0].body?.text === "Open house Saturday 1–3", { textOnly, calls: G.__B0.calls })
