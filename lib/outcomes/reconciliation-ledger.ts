@@ -22,6 +22,7 @@
 
 import "server-only"
 import { ADDRESS_WAIT_LABEL, DEFERRED_MAIL_MAX_ATTEMPTS, nextDeferredRetryAt, retriesItself } from "@/lib/direct-mail/address-wait"
+import { mailStillWanted, retryPreconditionOf } from "@/lib/direct-mail/retry-precondition"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { publishManagerSignal } from "@/lib/kernel/manager-signals"
@@ -693,29 +694,54 @@ async function retryDeferredMail(svc: RecoverySvc, brokerageId: string, now: Dat
   for (const row of (data ?? []) as RecoveryLedgerRow[]) {
     const replay = intentOf(row)?.replay
     const key = row.idempotency_key
-    if (!replay || !key || retriesItself((replay.params as Record<string, unknown>).systemSource)) continue
+    const params = replay?.params as Record<string, unknown> | undefined
+    const precondition = retryPreconditionOf(params?.metadata)
+    if (!replay || !key || retriesItself(params?.systemSource) || precondition?.kind === "caller_retries") continue
     const attempts = (row as unknown as { attempts?: number }).attempts ?? 1
-    if (attempts >= DEFERRED_MAIL_MAX_ATTEMPTS || now.getTime() - Date.parse(row.created_at) > 72 * 3_600_000) {
+    const updatedAt = (row as unknown as { updated_at: string }).updated_at
+    /** Close the held send for good (one winner) and hand it to a person with why. */
+    const giveUp = async (outcome: string, why: string) => {
       const { data: closed, error: closeErr } = await svc.from("agent_action_ledger")
-        .update({ outcome: "address_check_exhausted", updated_at: now.toISOString() })
-        .eq("id", row.id).eq("brokerage_id", brokerageId).eq("status", "skipped").eq("updated_at", (row as unknown as { updated_at: string }).updated_at)
+        .update({ outcome, updated_at: now.toISOString() })
+        .eq("id", row.id).eq("brokerage_id", brokerageId).eq("status", "skipped").eq("updated_at", updatedAt)
         .select("id")
-      if (closeErr) out.errors.push(`held mail close ${row.id} refused: ${closeErr.message}`)
-      else if (Array.isArray(closed) && closed.length === 1) {
-        out.exceptions++
-        const why = `${ADDRESS_WAIT_LABEL}: no verdict after ${attempts} tries — nothing was mailed. Next step: check the mailing address and the mail provider key, then send it again.`
-        await (deps.escalate ?? liveRecoveryEscalation)(svc, brokerageId, row, why, "lob_direct_mail")
-        await tellClientMessage(svc, brokerageId, replay, out, { send_error: why })
-      }
+      if (closeErr) { out.errors.push(`held mail close ${row.id} refused: ${closeErr.message}`); return }
+      if (!Array.isArray(closed) || closed.length !== 1) return
+      out.exceptions++
+      await (deps.escalate ?? escalateHeldMail)(svc, brokerageId, row, why, "lob_direct_mail")
+      await tellClientMessage(svc, brokerageId, replay, out, { send_error: why })
+    }
+    if (!precondition) {
+      await giveUp("address_check_held", `${ADDRESS_WAIT_LABEL}: nothing was mailed and it is not re-sent automatically. Next step: send it again from where it was made.`)
       continue
     }
-    if (nextDeferredRetryAt((row as unknown as { updated_at: string }).updated_at, attempts).getTime() > now.getTime()) continue
+    if (attempts >= DEFERRED_MAIL_MAX_ATTEMPTS || now.getTime() - Date.parse(row.created_at) > 72 * 3_600_000) {
+      await giveUp("address_check_exhausted", `${ADDRESS_WAIT_LABEL}: no verdict after ${attempts} tries — nothing was mailed. Next step: check the mailing address and the mail provider key, then send it again.`)
+      continue
+    }
+    if (nextDeferredRetryAt(updatedAt, attempts).getTime() > now.getTime()) continue
+    // What the original caller required, asked again BEFORE any paid check.
+    const wanted = await mailStillWanted(svc, brokerageId, precondition)
+    if (!wanted.ok) {
+      if ("unread" in wanted) out.errors.push(`held mail ${row.id}: preconditions unread (${wanted.unread}) — not re-sent`)
+      else await giveUp("address_check_cancelled", `Not mailed: ${wanted.why}. Nothing was mailed; no further tries.`)
+      continue
+    }
     const redispatch = deps.redispatch ?? (async (r, k) => (await import("@/lib/providers/dispatch")).redispatchSendIntent(r as never, k))
     const r = await redispatch(replay, key)
     out.retried++
     if (r.success) await tellClientMessage(svc, brokerageId, replay, out, { sent: r.messageId ?? null, at: now })
     else if (!r.deferred && r.providerKey !== "action_ledger_gate") await tellClientMessage(svc, brokerageId, replay, out, { send_error: `Not sent after address check: ${r.error ?? r.providerKey}. Next step: correct it, then send it again.` })
   }
+}
+
+/** A held piece in the Exception Center (which reads the data_flow domain). */
+async function escalateHeldMail(svc: RecoverySvc, brokerageId: string, row: RecoveryLedgerRow, why: string): Promise<void> {
+  const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+  await recordSelfHeal(svc, {
+    brokerageId, domain: "data_flow", subject: `mail_held:${row.id}`, action: "none", outcome: "escalated",
+    detail: { flow: "egress_rejected", connector: "lob", ledger_id: row.id, subject_type: row.subject_type, subject_id: row.subject_id, reason: why },
+  })
 }
 
 /** The agent's own message row for that piece (never a second one): a re-send that went reads sent, with when; one that
