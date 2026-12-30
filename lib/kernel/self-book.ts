@@ -105,6 +105,11 @@ export async function loadBookableSlots(
   if (!listing) return { ok: false, enabled: false, slots: [], reason: "Listing not found" }
   const l = listing as any
 
+  // A home under contract offers no slot (owner, 2026-12-29 — lib/transactions/contingency-deadlines.ts readShowingHold).
+  const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+  const held = await readShowingHold(svc, listingId, tenantId)
+  if (held) return { ok: false, enabled: false, slots: [], reason: held }
+
   const { data: bs } = await svc.from("brokerage_settings")
     .select("settings").eq("brokerage_id", l.brokerage_id).maybeSingle()
   if (!selfBookingEnabled((bs as any)?.settings)) {

@@ -335,7 +335,7 @@ export function buildFixtures(): Db {
       // inspection is this week — the thread below), deadline in two days → "Active Under Contract". Tidewater: inspection and
       // financing both removed before their deadlines, no appraisal contingency in the contract → "Pending". The LENDER's
       // appraisal for the loan is still unordered there (the open finding and task below) — that is the loan's, not a contingency.
-      ...(i === 0 ? { financing_type: "conventional", inspection_period_days: 32, inspection_deadline: day(2), inspection_contingency_removed_at: null } : {}),
+      ...(i === 0 ? { financing_type: "conventional", inspection_period_days: 32, inspection_deadline: day(2), inspection_contingency_removed_at: null, financing_contingency_days: 45, financing_deadline: day(6), financing_contingency_removed_at: null } : {}),
       ...(i === 1 ? { financing_type: "conventional", inspection_period_days: 15, inspection_deadline: day(-12), inspection_contingency_removed_at: iso(-13), financing_contingency_days: 25, financing_deadline: day(-2), financing_contingency_removed_at: iso(-3) } : {}),
     })
     if (!closed) return
@@ -405,6 +405,23 @@ export function buildFixtures(): Db {
     earnest_money: 10000, down_payment_percent: 10, financing_type: "conventional", inspection_period_days: 10, financing_contingency_days: 21, closing_date: day(34), response_deadline: iso(1, 17),
     seller_net_estimate: SELLER_PRIVATE.sellerNetEstimate, seller_presentation_note: SELLER_PRIVATE.sellerPresentationNote, submitted_at: iso(-1), created_at: iso(-2), updated_at: iso(-1),
   })
+
+  // ── a countered contract on 120 Marsh Hawk Lane, and an executed backup behind it (wave 160, pilot A) ───────────────
+  const marsh = (db.listings ?? []).find((l) => l.id === fx("f1", 1))!
+  const chainIds = [fx("f9", 10), fx("f9", 11), fx("f9", 12)]
+  const chainRow = (n: number, extra: Record<string, unknown>) => put("offers", {
+    id: chainIds[n], brokerage_id: TENANT, agent_id: buyerAgent.agentId, contact_id: buyerId, listing_id: marsh.id, property_address: marsh.address,
+    parent_offer_id: n ? chainIds[n - 1] : null, offer_type: n ? "counter" : "standard", current_round: n + 1, has_counter: n < 2,
+    financing_type: "conventional", earnest_money: 10000, closing_date: day(9), submitted_at: iso(-34 + n), created_at: iso(-34 + n), updated_at: iso(-31), ...extra,
+  })
+  chainRow(0, { offer_price: 372000, status: "countered", buyer_signed_at: iso(-34), metadata: {} })
+  chainRow(1, { offer_price: 392000, status: "countered", seller_signed_at: iso(-33), metadata: { outside_loop: { issued_by: "seller_side" } } })
+  chainRow(2, { offer_price: 384000, status: "accepted", buyer_signed_at: iso(-32), seller_signed_at: iso(-31), transaction_id: fx("f2", 1), compliance_passed_at: iso(-31), metadata: { outside_loop: { issued_by: "buyer" } } })
+  const firstDeal = (db.transactions ?? []).find((t) => t.id === fx("f2", 1))
+  // the offer bridge books the deal to the offer's agent, so that agent can open it
+  if (firstDeal) Object.assign(firstDeal, { offer_id: chainIds[2], agent_id: buyerAgent.agentId })
+  put("offers", { id: fx("f9", 13), brokerage_id: TENANT, agent_id: buyerAgent.agentId, contact_id: buyerId, listing_id: marsh.id, property_address: marsh.address, offer_price: 388500, offer_type: "backup", current_round: 1, status: "accepted", buyer_signed_at: iso(-6), seller_signed_at: iso(-5), compliance_passed_at: iso(-5), financing_type: "cash", earnest_money: 12000, closing_date: day(45), metadata: { backup: { position: 2, recorded_at: iso(-5) } }, submitted_at: iso(-7), created_at: iso(-7), updated_at: iso(-5) })
+  marsh.metadata = { backup_offers: { accepting: true, set_by: PERSONAS.agent.userId, set_at: iso(-8) } }
 
   // ── buyer offer requests + an outside-listing offer in a counter round (wave 159 round QZ, lane FR-C) ─────────────────
   // /dashboard/offers showed two empty states for a tenant with buyers, so nobody could judge the page. Aisha Morgan (Jordan's

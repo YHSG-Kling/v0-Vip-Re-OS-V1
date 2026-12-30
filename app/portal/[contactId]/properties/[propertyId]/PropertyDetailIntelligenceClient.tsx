@@ -55,6 +55,7 @@ interface PropertyDetailIntelligenceClientProps {
   propertyId: string
   propertyAddress: string
   propertyData: Record<string, any>
+  showingHold?: string | null
   initialIsSaved: boolean
   initialInsights: SmartInsights | null
   showings: ShowingRequest[]
@@ -112,6 +113,7 @@ export function PropertyDetailIntelligenceClient({
   propertyId,
   propertyAddress,
   propertyData,
+  showingHold = null,
   initialIsSaved,
   initialInsights,
   showings,
@@ -318,6 +320,9 @@ export function PropertyDetailIntelligenceClient({
           />
           {isSaved ? "Saved" : "Save Property"}
         </Button>
+        {showingHold ? (
+          <p className="w-full text-sm text-amber-900" data-showing-hold="">{showingHold.replace(" Use the question form on its page to ask about it.", " Message your agent to ask about it.")}</p>
+        ) : (
         <Button
           size="sm"
           className="gap-2"
@@ -326,6 +331,7 @@ export function PropertyDetailIntelligenceClient({
           <Calendar className="h-4 w-4" />
           {SHOWING_REQUEST_VERB}
         </Button>
+        )}
       </div>
 
       {/* ── AI Intelligence Card ─────────────────────────────────────────── */}

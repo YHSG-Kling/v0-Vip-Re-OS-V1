@@ -1329,7 +1329,7 @@ export async function sendListingAgreementForSignatureAction(params: {
  * `listings.metadata.backup_offers` — who and when. Default no. Invited publicly only per
  * lib/transactions/contingency-deadlines.ts invitesBackupOffers.
  */
-export async function setListingBackupOffersAction(input: { listingId: string; accepting: boolean }): Promise<{ success: boolean; error?: string; accepting?: boolean }> {
+export async function setListingBackupOffersAction(input: { listingId: string; accepting: boolean; showings?: boolean }): Promise<{ success: boolean; error?: string; accepting?: boolean }> {
   const ctx = await resolveCallerContext()
   if ("error" in ctx) return { success: false, error: ctx.error }
   const { createServiceClient } = await import("@/lib/supabase/service")
@@ -1344,11 +1344,13 @@ export async function setListingBackupOffersAction(input: { listingId: string; a
   const reach = await assertOverseesAgentWork(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: seat.actor.userType }, { agentId: (listing.agent_id as string | null) ?? null }, "listing", { act: "deal" })
   if (!reach.ok) return { success: false, error: reach.error }
   const accepting = input.accepting === true
+  // Showings for backups (owner, 2026-12-29): a second, explicit choice. Never without the seller's yes; a new answer closes it.
+  const showings = accepting && input.showings === true
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction<{ success: boolean; error?: string; accepting?: boolean }>(
-    { brokerageId: ctx.brokerageId, action: "listing.backup_offers.set", actor: { type: "user", userId: ctx.userId }, reasonCode: "HUMAN_REQUESTED", subject: { type: "listing", id: input.listingId }, riskClass: "LEGAL", detail: { accepting } },
+    { brokerageId: ctx.brokerageId, action: "listing.backup_offers.set", actor: { type: "user", userId: ctx.userId }, reasonCode: "HUMAN_REQUESTED", subject: { type: "listing", id: input.listingId }, riskClass: "LEGAL", detail: { accepting, showings } },
     async () => {
-      const { data: saved, error: saveError } = await svc.from("listings").update({ metadata: { ...((listing.metadata as Record<string, unknown> | null) ?? {}), backup_offers: { accepting, set_by: ctx.userId, set_at: new Date().toISOString() } } }).eq("id", input.listingId).eq("brokerage_id", ctx.brokerageId).select("id")
+      const { data: saved, error: saveError } = await svc.from("listings").update({ metadata: { ...((listing.metadata as Record<string, unknown> | null) ?? {}), backup_offers: { accepting, showings, set_by: ctx.userId, set_at: new Date().toISOString() } } }).eq("id", input.listingId).eq("brokerage_id", ctx.brokerageId).select("id")
       if (saveError || (saved ?? []).length === 0) return { success: false, error: `Not saved: ${saveError?.message ?? "the listing was not updated"}` }
       return { success: true, accepting }
     },
