@@ -804,7 +804,9 @@ async function main() {
       { liveLine, pausedLine } )
     const ingestSrc = stripComments(raw("lib/ads/ad-performance-ingest.ts"))
     check("ST9 CONTROL — the statuses the stale line calls synced are the ingest's own: `.in(\"status\", [\"live\", \"launching\"])` in lib/ads/ad-performance-ingest.ts (stripped source)",
-      /\.in\(\s*"status"\s*,\s*\[\s*"live"\s*,\s*"launching"\s*\]\s*\)/.test(ingestSrc) && /AD_STATUSES_SYNCED[^\n]*new Set\(\["live", "launching"\]\)/.test(stripComments(raw("lib/ads/ad-creator-types.ts"))))
+      // WORDING MOVED (wave 160 F5): the ingest also reads 'paused' rows, but ONLY those awaiting switch-on at the platform (they
+      // have no results), so the statuses whose results sync are unchanged. Both halves are asserted.
+      /\.in\(\s*"status"\s*,\s*\[\s*"live"\s*,\s*"launching"\s*,\s*"paused"\s*\]\s*\)/.test(ingestSrc) && /c\.status !== "paused" \|\| c\.targeting_config\?\.provider_activation === "awaiting"/.test(ingestSrc) && /AD_STATUSES_SYNCED[^\n]*new Set\(\["live", "launching"\]\)/.test(stripComments(raw("lib/ads/ad-creator-types.ts"))))
     const kpis = fn(ADS, "presentAdsKpis")
     const allStale = kpis ? kpis({ totalSpend: 0, totalImpressions: 0, totalClicks: 0, totalLeads: 0, avgCtr: 0, avgCpl: 0, campaignsCounted: 0, campaignsLeftOut: 2 }, 2) : null
     const someFresh = kpis ? kpis({ totalSpend: 500, totalImpressions: 15000, totalClicks: 250, totalLeads: 10, avgCtr: 1.67, avgCpl: 50, campaignsCounted: 1, campaignsLeftOut: 1 }, 2) : null
