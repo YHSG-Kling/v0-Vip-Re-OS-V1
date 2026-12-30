@@ -222,6 +222,47 @@ async function main() {
     const r: any = await quiet(() => C.launchAdCampaign("", "c1", ""))
     check(`${who} cannot release spend`, !r.success && why.test(r.error ?? "") && row(svc).status === "approved", { r, status: row(svc).status })
   }
+
+  console.log("\n[u] levels: the account's owner releases; brokerage pays unless a team or agent chose to")
+  const acct = (id: string, owner_type: string, owner_id: string) => ({ id, brokerage_id: "brk1", platform: "facebook", owner_type, owner_id, account_id: id, access_token: "tok", config: {}, is_active: true, test_status: "pass" })
+  const lw = (tc: Row, tier = "brokerage") => {
+    const w = world("facebook", { status: "approved", agent_user_id: "ag-seat", team_id: "t1", targeting_config: tc })
+    w.tables.platform_credentials = [acct("house", "brokerage", "brk1"), acct("teamacct", "team", "t1"), acct("own", "agent", "ag-seat")]
+    w.tables.teams = [{ id: "t1", brokerage_id: "brk1", team_lead_id: "lead1" }, { id: "t2", brokerage_id: "brk1", team_lead_id: "lead2" }]
+    w.tables.brokerages[0].plan_tier = tier
+    w.tables.users.push({ id: "lead1", brokerage_id: "brk1", user_type: "team_lead" }, { id: "lead2", brokerage_id: "brk1", user_type: "team_lead" })
+    return w
+  }
+  for (const [label, tc, tier, account, releasers] of [
+    ["agent on a team, nothing chosen", {}, "brokerage", "house", ["u1"]],
+    ["team chose to pay", { pay_from_team: "t1" }, "brokerage", "teamacct", ["lead1"]],
+    ["agent chose own account", { pay_from_own: "ag-seat" }, "brokerage", "own", ["ag-seat"]],
+    ["solo tenant typed agent", {}, "solo_agent", "own", ["ag-seat"]],
+  ] as const) {
+    const got: string[] = []
+    let paid = ""
+    for (const who of ["ag-seat", "lead1", "lead2", "u1"]) {
+      const w = lw({ ...tc }, tier)
+      const a: any = await quiet(() => M.adSpendAuthority?.(w, "brk1", who, w.tables.ad_campaigns[0]) ?? Promise.resolve({}))
+      if (a.mayRelease) got.push(who)
+      paid = w.tables.platform_credentials.find((r: Row) => r.owner_type === a.account?.owner_type)?.id ?? ""
+    }
+    check(`${label} → pays ${account}, released by ${releasers.join(",")}`, paid === account && got.join() === releasers.join(), { paid, got })
+  }
+  {
+    const w = lw({ pay_from_own: "ag-seat" })
+    await quiet(() => M.requestAdLaunchApproval?.("brk1", "c1", "u1", w, "the agent") ?? Promise.resolve(null))
+    const open = () => w.tables.ad_manager_actions.filter((r: Row) => r.status === "proposed")
+    check("request is addressed to the one payer", open().length === 1 && open()[0].action_input.release_user_id === "ag-seat", w.tables.ad_manager_actions)
+    delete w.tables.ad_campaigns[0].targeting_config.pay_from_own
+    await quiet(() => M.settleAdLaunchRequests?.(w, "brk1", "c1") ?? Promise.resolve())
+    check("payer changed → closed and filed again, not stuck", open().length === 1 && !open()[0].action_input.release_user_id && w.tables.ad_manager_actions.length === 2, w.tables.ad_manager_actions)
+  }
+  {
+    const w = lw({}, "solo_agent"); w.tables.platform_credentials = []; w.tables.notifications = []
+    await quiet(() => M.requestAdAccountConnection?.(w, "brk1", w.tables.ad_campaigns[0]) ?? Promise.resolve(null))
+    check("solo tenant typed agent: the connect task has a recipient", w.tables.notifications.some((r: Row) => r.user_id === "ag-seat"), w.tables.notifications)
+  }
   console.log(`\nwave160-f5: ${passed} passed, ${failed} failed`)
   process.exit(failed ? 1 : 0)
 }
