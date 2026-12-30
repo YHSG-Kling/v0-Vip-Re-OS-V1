@@ -5,7 +5,7 @@
 
 ## 1. Totals (numerator / denominator)
 
-Rows: **3238** — working **3112** · partial **0** · missing **58** · owner-held **68**. Consequential rows: 2867.
+Rows: **3239** — working **3113** · partial **0** · missing **58** · owner-held **68**. Consequential rows: 2868.
 
 | population | rows / scanned |
 |---|---|
@@ -18,7 +18,7 @@ Rows: **3238** — working **3112** · partial **0** · missing **58** · owner-
 | provider_egress | 7 |
 | http | 126 |
 | webhook | 29 |
-| server_action | 2079 |
+| server_action | 2080 |
 | server_action (read-only, not rows) | 1214 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
@@ -34,7 +34,7 @@ Rows: **3238** — working **3112** · partial **0** · missing **58** · owner-
 | manager_signal | 339 | 339 | 0 | 0 |
 | orchestrator_event | 8 | 8 | 0 | 0 |
 | provider_egress | 7 | 7 | 0 | 0 |
-| server_action | 2079 | 2050 | 0 | 0 |
+| server_action | 2080 | 2051 | 0 | 0 |
 | webhook | 29 | 29 | 0 | 0 |
 
 Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
@@ -65,9 +65,9 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 | P7 listings · shopping agent · MLS / IDX | 554 | 550 | 0 | 2 |
 | P8 offers · transactions · documents · closing | 1005 | 996 | 0 | 1 |
 | P9 commission · settlement · brokerage finance | 528 | 519 | 0 | 6 |
-| P10 recruiting · gamification · support · ops | 1053 | 1025 | 0 | 7 |
+| P10 recruiting · gamification · support · ops | 1054 | 1026 | 0 | 7 |
 
-Unclassified rows (no plane matcher): 232.
+Unclassified rows (no plane matcher): 233.
 
 ## 4. The A7.1 surfaces
 
@@ -94,7 +94,7 @@ Unclassified rows (no plane matcher): 232.
 | Content-topic pool | 107 | 107 | 0 | 0 | `server_action:app/actions/content-intel/sources.ts#createContentSource` @ app/actions/content-intel/sources.ts:70 |
 | Brand / asset studio | 326 | 324 | 0 | 0 | `http:/api/did/agents/session/heartbeat` @ app/api/did/agents/session/heartbeat/route.ts:24 |
 | Paid advertising | 170 | 168 | 0 | 2 | `capability:app:ad_campaign_launch` @ lib/agentic-os/app-capability-registry.ts:222 |
-| Outbound channels | 1193 | 1169 | 0 | 3 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
+| Outbound channels | 1194 | 1170 | 0 | 3 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
 | Campaign bundles / Refurbish / Omnipresence | 75 | 75 | 0 | 0 | `server_action:app/actions/ai-lead-nurturing.ts#aiGenerateDripCampaign` @ app/actions/ai-lead-nurturing.ts:123 |
 | Events and community intelligence | 67 | 65 | 0 | 1 | `server_action:app/actions/open-house-automation.ts#monitorCompetingEvents` @ app/actions/open-house-automation.ts:1644 |
 | Circle learning and top producers | 10 | 10 | 0 | 0 | `server_action:app/actions/events-and-circles.ts#revokeCircleTacticAction` @ app/actions/events-and-circles.ts:153 |
@@ -111,7 +111,7 @@ Unclassified rows (no plane matcher): 232.
 | Recruitment / onboarding | 87 | 84 | 0 | 0 | `capability:app:recruit_outreach` @ lib/agentic-os/app-capability-registry.ts:216 |
 | Sphere / lifetime / reviews | 136 | 132 | 0 | 0 | `kernel_event:anniversary_triggered` @ lib/kernel/event-fanout.ts:661 |
 | Support / education | 25 | 23 | 0 | 0 | `server_action:app/actions/knowledge/search.ts#backfillAllEmbeddings` @ app/actions/knowledge/search.ts:824 |
-| Operations and incidents | 671 | 663 | 0 | 3 | `http:/api/blog/track-share` @ app/api/blog/track-share/route.ts:26 |
+| Operations and incidents | 672 | 664 | 0 | 3 | `http:/api/blog/track-share` @ app/api/blog/track-share/route.ts:26 |
 | Audit / security / production | 26 | 25 | 0 | 0 | `server_action:app/actions/campaign-readiness.ts#batchEvaluateContentReadiness` @ app/actions/campaign-readiness.ts:134 |
 
 ## 5. Human-versus-autonomy decision matrix (driven through the real deciders, SIMULATED inputs)
@@ -153,7 +153,7 @@ Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 
 
 Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:759 → `checkSuppression` @ lib/providers/dispatch.ts:949 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:979 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1114 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1554 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2418.
 
-Per row: 956 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 84 rows hold for a human approver on the path; 2144 rows are decided by the signed-in person.
+Per row: 956 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 84 rows hold for a human approver on the path; 2145 rows are decided by the signed-in person.
 
 ## 6. Gap list (ranked by consequence; top 60 — the full set is the JSON)
 
