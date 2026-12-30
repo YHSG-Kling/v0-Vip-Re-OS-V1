@@ -8,7 +8,7 @@ import { setStripeOnboardingByAccount } from "@/lib/connections/vendor-stripe"
 import { buildSubscriptionPatch, otherLiveSubscription, upsertBrokerageSubscription, type NormalizedStripeSub } from "@/lib/billing/subscription-activation"
 import { deriveSubscriptionSeatState, itemFactsOf, normalizeStripeSubscription, type TierSeatLink } from "@/lib/billing/seat-packages"
 import { TENANT_BILLING_WEBHOOK_EVENTS } from "@/lib/billing/stripe-account-scope"
-import { emitSubscriptionTransition, reminderCycle, sendSubscriptionReminder, resolveStripeEventTenant, withStripeEventLedger } from "@/lib/billing/stripe-subscription-ops"
+import { emitSubscriptionTransition, reminderCycle, sendSubscriptionReminder, sendSubscriptionConfirmation, resolveStripeEventTenant, withStripeEventLedger } from "@/lib/billing/stripe-subscription-ops"
 // The tenant-admin roster, DERIVED (CLAUDE.md §4: spread the Set, never retype
 // `["broker", "admin", …]`) — lane 140O replaced the inline owner lookup below.
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
@@ -129,6 +129,16 @@ async function normalizeSub(svc: ReturnType<typeof createServiceClient>, s: Stri
 // tenant-signed event here would let any tenant with a Stripe account move any
 // other tenant's subscription row by putting their id in metadata — the IDOR
 // shape, cryptographically closed instead of argued about.
+/** The subscription confirmation (wave 160 LP2): sent once Stripe's row is linked; the daily sweep is the retry. */
+async function confirmByEmail(svc: any, brokerageId: string, stripeSubscriptionId: string | null | undefined): Promise<void> {
+  if (!stripeSubscriptionId) return
+  const { data: row, error } = await svc.from("subscriptions").select("id, brokerage_id, stripe_subscription_id, created_at")
+    .eq("brokerage_id", brokerageId).eq("stripe_subscription_id", stripeSubscriptionId).maybeSingle()
+  if (error || !row) { if (error) console.error("[Billing Webhook] confirmation row not read:", error.message); return }
+  const r = await sendSubscriptionConfirmation(svc, row)
+  if (r.error || r.held) console.error("[Billing Webhook] confirmation not sent:", r.error ?? r.held)
+}
+
 export async function POST(request: NextRequest) {
   const body = await request.text()
   const signature = request.headers.get("stripe-signature")
@@ -219,6 +229,7 @@ export async function POST(request: NextRequest) {
           }
           const patch = buildSubscriptionPatch(await normalizeSub(supabase, sub))
           await emitWebhookTransition(brokerageId, await upsertBrokerageSubscription(supabase, brokerageId, patch), patch)
+          await confirmByEmail(supabase, brokerageId, patch.stripe_subscription_id)
           if ((await syncBrokeragePlanTier(brokerageId)) === null) refused.push("brokerages.plan_tier")
           // THE TRIAL → CONVERTED MOMENT (wave 78A). The prospect row was
           // stamped 'trial' when the tenant was created (a free trial or a paid
@@ -410,6 +421,7 @@ export async function POST(request: NextRequest) {
         const current = await stripe.subscriptions.retrieve(subscription.id)
         const patch = buildSubscriptionPatch(await normalizeSub(supabase, current))
         await emitWebhookTransition(brokerageId, await upsertBrokerageSubscription(supabase, brokerageId, patch), patch)
+        await confirmByEmail(supabase, brokerageId, patch.stripe_subscription_id)
 
         // Keep brokerages.plan_tier in sync with the active subscription so
         // cap-enforcement reflects upgrades/downgrades immediately. Failure

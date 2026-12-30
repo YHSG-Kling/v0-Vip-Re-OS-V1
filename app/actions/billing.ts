@@ -496,20 +496,19 @@ export async function cancelSubscription(subscriptionId: string) {
   // role + verify the subscription belongs to caller's brokerage.
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId) throw new Error("Unauthorized")
-  const supabase = await createClient()
-  const { data: u } = await supabase
-    .from("users").select("user_type").eq("id", ctx.userId).maybeSingle()
-  if (!BILLING_ADMIN_ROLES.has(u?.user_type ?? ctx.userType)) {
-    throw new Error("Forbidden: billing admin only")
-  }
-  // OC-2: cancelling the tenant's subscription is the tenant's payment authority — never an office broker's.
-  const reach = await tenantBillingReach({ userId: ctx.userId as string, brokerageId: ctx.brokerageId, userType: u?.user_type ?? ctx.userType }, "change_payment")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  // The seat type is read from the row, the tenant from the session.
+  const { data: u, error: uErr } = await svc.from("users").select("user_type").eq("id", ctx.userId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (uErr) throw new Error("Your seat could not be read, so nothing was changed. Please try again.")
+  // OC-2 + wave 160 LP2: the owner of record, or the tenant-wide payment authority — never an office broker.
+  const { assertSubscriptionCancelReach } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertSubscriptionCancelReach(svc, { userId: ctx.userId as string, brokerageId: ctx.brokerageId, userType: u?.user_type ?? ctx.userType })
   if (!reach.ok) throw new Error(reach.error)
 
-  // Get the subscription — scoped to caller's brokerage
-  const { data: subscription, error } = await supabase
+  const { data: subscription, error } = await svc
     .from("subscriptions")
-    .select("stripe_subscription_id, brokerage_id")
+    .select("stripe_subscription_id, brokerage_id, current_period_end")
     .eq("id", subscriptionId)
     .eq("brokerage_id", ctx.brokerageId)
     .single()
@@ -518,23 +517,27 @@ export async function cancelSubscription(subscriptionId: string) {
     throw new Error("Subscription not found")
   }
 
-  // Cancel at period end in Stripe
-  const { stripe } = await import("@/lib/stripe")
-  await stripe.subscriptions.update(subscription.stripe_subscription_id, {
-    cancel_at_period_end: true,
-  })
+  // Cancel at period end in Stripe, ledgered. The local cancel_at is the date the service ENDS (Stripe's), never "now".
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const stripeAnswer = await ledgerSessionAction(
+    { brokerageId: ctx.brokerageId, action: "billing.subscription.cancel_at_period_end", actor: { type: "user", userId: ctx.userId as string }, subject: { type: "subscription", id: subscriptionId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { basis: reach.basis } },
+    async () => {
+      const { stripe } = await import("@/lib/stripe")
+      const r = await stripe.subscriptions.update(subscription.stripe_subscription_id as string, { cancel_at_period_end: true })
+      return { ok: true as const, cancelAt: (r as { cancel_at?: number | null } | null)?.cancel_at ?? null }
+    },
+  )
+  const cancelAt = (stripeAnswer as { cancelAt?: number | null } | null)?.cancelAt
+  const endsAt = cancelAt ? new Date(cancelAt * 1000).toISOString() : (subscription.current_period_end as string | null)
 
-  // Update local record — scoped
-  const { error: updateError } = await supabase
+  const { data: written, error: updateError } = await svc
     .from("subscriptions")
-    .update({
-      cancel_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
+    .update({ cancel_at: endsAt, updated_at: new Date().toISOString() })
     .eq("id", subscriptionId)
     .eq("brokerage_id", ctx.brokerageId)
+    .select("id")
 
-  if (updateError) throw updateError
+  if (updateError || (written ?? []).length === 0) throw new Error("Your cancellation reached the payment provider, but our record was not updated. Contact support; you will not be charged again.")
 
   // BUILT (orphan doctrine §1.2 — no duplicate existed, the capability is wanted).
   // `KernelEvent` was imported at the top of this file and read by NOTHING — a dead
