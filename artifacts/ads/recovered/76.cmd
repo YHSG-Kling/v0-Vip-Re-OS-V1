@@ -1,0 +1,1 @@
+cd /tmp/claude-0/s/693151051605/scratchpad/lanes/ads; grep -n "publishLaunchingCampaigns" -A130 lib/ads/launch-assembler.ts | sed -n '1,200p'; sed -n '/publishCampaign/,/fetchPerformance\|pushCustomAudience/p' lib/ads/connectors/meta.ts
