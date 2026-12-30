@@ -82,6 +82,10 @@ export const DELIVERY_RENDER_OPTIONS = {
   codec: "h264",
   pixelFormat: "yuv420p",
   colorSpace: "bt709",
+  // The host refuses a video over 50 MB (lib/storage/file-limits.ts); uncapped, a 36 s 16:9 photo tour reached 60 MB
+  // (wave 160 pilot B). 8 Mbit/s is 45 MB at the 45 s listing ceiling.
+  encodingMaxRate: "8M",
+  encodingBufferSize: "16M",
   enforceAudioTrack: true,
   audioCodec: "aac",
   audioBitrate: "192k",
