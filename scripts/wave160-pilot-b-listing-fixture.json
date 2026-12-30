@@ -1,0 +1,12 @@
+{
+  "_label": "FICTIONAL demo listing (wave160-pilot). Every address, price, room and feature here is invented.",
+  "facts": { "address": "48 Harbor View Drive", "city_state": "Sampleton, ST", "price": "$849,000", "bedrooms": "4", "bathrooms": "3", "sqft": "2,600" },
+  "shots": [
+    { "photo": "10", "label": "setting from above", "detail": "takes in a pool and dock" },
+    { "photo": "02", "label": "entry", "detail": "has wide-plank white oak" },
+    { "photo": "04", "label": "great room", "detail": "has vaulted glass to the bay" },
+    { "photo": "05", "label": "kitchen", "detail": "has sage cabinets and quartz" },
+    { "photo": "07", "label": "primary bedroom", "detail": "has a sloped ceiling" },
+    { "photo": "08", "label": "primary bath", "detail": "has a freestanding tub" }
+  ]
+}
