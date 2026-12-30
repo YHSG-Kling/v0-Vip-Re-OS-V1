@@ -118,7 +118,7 @@ const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}",
   "next/headers": "export async function headers(){ return { get(k){ return k === 'x-forwarded-for' ? 'ip-' + Math.random() : null } } }; export async function cookies(){ return { get(){}, getAll(){ return [] } } }",
-  "@/lib/providers/calendar/personal-calendar": `export async function getBusyViaPersonal(){ const c = ${S}.cal; if (c === "throw") throw new Error("credential read refused"); return c === undefined ? { success: true, busy: [] } : c }; export async function hasPersonalCalendar(){ return true }`,
+  "@/lib/providers/calendar/personal-calendar": `export async function getBusyViaPersonal(){ const c = ${S}.cal; if (c === "throw") throw new Error("credential read refused"); return c === undefined ? { success: true, busy: [] } : c }; export async function hasPersonalCalendar(){ return true }; export async function graphShowAsFor(){ return null }; export async function createEventViaPersonal(){ return null }; export async function getAvailabilityViaPersonal(){ return null }; export async function updateEventViaPersonal(){ return null }; export async function deleteEventViaPersonal(){ return null }`,
   "@/lib/agentic-os/connector-gateway": `export async function callConnector(a){ (${S}.connector ??= []).push({ method: a.method, path: a.path }); return { ok: true, status: 200, data: { sid: "BUX", status: "compliant", results: [] } } }; export async function loadProviderHealth(){ return null }`,
   "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.db }`,
   "@/lib/providers/dispatch": `export async function dispatchEmail(a){ ${S}.sent.push(a); return { success: true, providerKey: "stub" } }; export async function dispatchSms(a){ ${S}.sent.push(a); return { success: true } }`,
@@ -351,6 +351,7 @@ async function sectionI() {
   console.log("\n[i] a booking nobody confirms: remind, escalate, release, tell")
   const P = await load("lib/kernel/appointment-noshow-autopilot.ts")
   const L = await load("lib/ai-isa/listing-appointment.ts")
+  if (L.__err) check("the booking module loads", false, L.__err)
   if (!P.runUnconfirmedBookingLoop) { check("the unconfirmed-booking loop exists", false, P.__err ?? "no export"); return }
   const start = Date.now() + 8 * 24 * HOUR
   const world = (brk: string, halted = false) => use({
@@ -365,7 +366,7 @@ async function sectionI() {
   const run = (db: any, now: number, answer: keyof typeof answers = "sent") => quiet(() => P.runUnconfirmedBookingLoop(db, { now: new Date(now), findTimes: async () => ["Mon 10:00"], send: async (m: any) => { sends.push(m); return answers[answer] } })) as Promise<any>
   const rows = (db: any, t: string) => (db.t[t] ?? []) as Row[]
   const told = (db: any, user: string) => rows(db, "notifications").filter((n) => n.user_id === user).length
-  const acts = (db: any) => rows(db, "agent_action_ledger").map((r) => `${r.action.split(".").pop()}:${r.status}`)
+  const acts = (db: any) => rows(db, "agent_action_ledger").filter((r) => r.action.startsWith("appointment.confirmation.")).map((r) => `${r.action.split(".").pop()}:${r.status}`)
 
   const db = world("lb1")
   const r1 = await run(db, Date.now()); await run(db, Date.now())
@@ -446,7 +447,7 @@ async function sectionK() {
   const plain = world(); const rp = await create(plain, "generic_form", false, [{ name: "email", type: "email", label: "Email" }])
   check("[control] a form with no address needs no calendar", rp.success === true, rp)
   const f = code("lib/lead-magnets/magnet-funnel.ts"), pb = code("app/actions/creative-playbooks.ts"), d = code("lib/lead-magnets/ai-draft.ts")
-  check("funnel, playbook and AI draft ask the gate before they spend", f.indexOf("calendarRefusal()") > 0 && f.indexOf("calendarRefusal()") < f.indexOf("// 2 · CONTEXT") + 4000 && pb.indexOf("homeValueCalendarGate(") > 0 && pb.indexOf("homeValueCalendarGate(") < pb.indexOf("await author(\"lead_magnet\"") && d.indexOf("homeValueCalendarGate(") > 0 && d.indexOf("homeValueCalendarGate(") < d.indexOf("await gate({"))
+  check("funnel, playbook and AI draft ask the gate before they spend", f.indexOf("calendarRefusal()") > 0 && f.indexOf("calendarRefusal()") < f.indexOf("await readFunnelContext(") && pb.indexOf("homeValueCalendarGate(") > 0 && pb.indexOf("homeValueCalendarGate(") < pb.indexOf("await author(\"lead_magnet\"") && d.indexOf("homeValueCalendarGate(") > 0 && d.indexOf("homeValueCalendarGate(") < d.indexOf("await gate({"))
   const m = existsSync(join(ROOT, "supabase/migrations/m1603-one-live-listing-appointment-per-entity-and-start.sql")) ? readFileSync(join(ROOT, "supabase/migrations/m1603-one-live-listing-appointment-per-entity-and-start.sql"), "utf8") : ""
   check("m1603 is written: one live listing appointment per entity and start", /create unique index[\s\S]*\(entity_id, start_at\)[\s\S]*status <> 'cancelled'/.test(m))
 }
