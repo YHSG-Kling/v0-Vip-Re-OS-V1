@@ -1,0 +1,67 @@
+# Wave 160 integration tracker (rebuilt 2026-12-30 after the container change)
+
+**Integration head:** `7bdd21065`. That is the certified 8d8b12aed, plus m1596 (f2995deec), plus the owner award-scale rule.
+
+**Backup:** `keep/` and every lane are snapshotted to `wip/wave159-UNVERIFIED-backup` by `backup.sh`, every 20 minutes and after each lane reports. The log is `logs/backup.log`.
+
+| Lane | Worktree / branch | Builder (resumed) | Rebuild of | Then finishes | State |
+|---|---|---|---|---|---|
+| ads | lanes/ads, w160-ads | a814afd1a886de3ab | F5 partial + levels + loop partial (392c9bdb4..cf3484966; f5 32/0) | r7 sent: Google/Meta ads half of F5, KW in full, search-terms proposals, r5, r6A, solo-release proof (social publishing moved to lane pub) | building |
+| f6 | lanes/f6, w160-f6 | ae1296226cd578721 | rebuilt fb821a74d; review NOT YET (f6r-LANE-REVIEW.md): P1 seller truth sqft×200, annual report stale value, 10DLC double filing, m1603 needed now and rekey to the agent slot, unconfirmed-booking silent expire; P2 funnel gate order, refused creds, booking door any agent, UTC notice, limits, labels, mutations | r5 sent | building |
+| pa | lanes/pa, w160-pa | ac84ef15097cb8875 | loops 7be407ebb, r4 80f42c7c7, r5 9eb72a855..de7327942 (pilot 35/0, hold 22/0); r1–r3 mostly lost; self-graded 20/19/15 | r6 sent: real filled PDFs read back, DocuSign contract tests + SHA pin, countered chain + gate once with adverse cases, restore narrowed check, ledger items, screens to 24 | building |
+| pb | lanes/pb, w160-pb | a0ea7ba9f111f10e8 | r1–r4 (partial) | r5 partial a4c6014a3..90006ac2a (pilot-b 32/0; self-graded 17 and 15 of 25); narration made (keep/artifacts/pb/narration, Lola v4, TEST); r6 sent: audio sync, real market producer, one coherent property, AI-off fail closed, render never dead-ends, one approval path, lost proofs, award art direction |
+| lp1 | lanes/lp1, w160-lp1 | aa165e5a54715c2e4 | rebuilt 83dff11c5 | reviewed NOT YET (lp1r-LANE-REVIEW.md): detector precision/recall, model removal claims, 2nd STOP vocab at text door, FL-only branch, any key hangs up, unknown answer hung up, draft voicemail wording, f3 red; r5 sent | building |
+| lp2 (+LG) | lanes/lp2, w160-lp2 | a0ff0f94cd390f345 | rebuilt 7e4da741b | reviewed NOT YET (lp2r-LANE-REVIEW.md): held renewal has no release, unreadable record silent, AI triage on deletion with AI off, late-notice floor not told to counsel; r8 sent | building |
+| lvc | lanes/lvc, w160-lvc | a576054ae4e7548c8 | rebuilt 55179c47f..3f87a1dc2 (lv-comms 153/0, base 34/119); lost: state-based team-name check; open: unassigned lines surfaced only, no staff screen to lift holds | review running | reviewing |
+| lvl | lanes/lvl, w160-lvl | a6ec612af8d48cf68 | rebuilt 6fc7e8225 | reviewed NOT YET (lvlr-LANE-REVIEW.md): agent payer in brokerage tenant (owner-held), malformed/inactive payer silent, consume-mode override, Meta Page collision, logged calls not touches, newest leads unwatched; r4 sent | building |
+| nat | lanes/nat, w160-nat | ae73645e147591710 | r2 88d536bb4 (healing 99/0, with r1 code 75/21); milestone-service imports the LP1 zone table | re-review running | reviewing |
+| pub | lanes/pub, w160-pub | a9a1aaccf2307f206 | built ae49e4c95, b3ff49c51, 6883aea26 (wave160-pub 51/0, base 8/43); open: register test:wave160-pub, 2 moved assertions, X reconnect for media, admin-connected Pages shared (judge), superadmin double-post, weekly podcast cron | review running | reviewing |
+| f7 | lanes/f7, w160-f7 | new builder (2026-12-30) | — | REDEFINED (keep/notes/LANE-BRIEF-F7.md): sender fallback, CDA email PDF, cap-rate store, first-time-buyer forms, coaching receipts, external_activity sync, usable persons, AI usage one rail, maturity rows | building |
+
+## After each builder reports
+An independent `vipos-outcome-reviewer` reviews the lane against `RULINGS.md`, `AUTONOMY-LOOP-RULES.md` and the review questions in `RECOVERED-PROMPTS.md`. The reviewer checks first the items the builder could not rebuild faithfully.
+
+## Later lanes
+- AP, on the ads spine, after the ads review.
+- COMMS-X, after LP1. `COMMS-PLAN.md` must be rewritten from the summary; it was lost.
+- NAT-2: seed 42 states plus DC, and add per-state advertising, auto-renewal and telemarketer registration rows.
+- The provider-comparison verdict table (task #99). The assessor outputs were lost.
+
+## Integration
+1. Squash each lane with the trailer.
+2. Resolve conflicts in the registry and dispatch files.
+3. Apply m1603 with a BEFORE/AFTER readback.
+4. Register the new guards in the chain and in the shards.
+5. Add the MAINTENANCE_DOMAINS rows and the open-loop ledger items. Widening the ledger guard and autonomous-budgeting-guard needs a positive control.
+6. Regenerate the docs.
+7. Add the OI-W160-1..11 rows.
+8. Set row 37 to NOT MET.
+9. Run the focused guards, then the full chain alone (GUARD_EXIT=0).
+10. Back up and push to PR #52.
+11. Check CI and the build.
+12. Make the sheet-only CODE GREEN commit.
+
+## Live database leftovers
+Fictional `wave160-pilot` rows written by the lost lanes may still exist. Count them and clean them up before the end-state recapture.
+
+- Integrator ruling 2026-12-30 (§6): "no state rule on file" is an ADVISORY shown on the draft and to the approver; it never holds a post by itself. Federal classes still apply; a real state-class hit escalates; an unreadable read refuses.
+- Integrator ruling 2026-12-30: in a two-zone state with no county zone on file, a deadline uses the zone where it arrives earliest, labelled; never late.
+
+- Integrator ruling 2026-12-30 (LP2): a renewal notice delivered late moves the charge so the subscriber always gets the full lead time (annual 30 days, monthly 7) from first delivery; service continues during the hold; counsel question 17 states this.
+- Integrator ruling 2026-12-30 (LP1): stop detection stops on any clear revocation (FCC "any reasonable means"), never on a third-party instruction, a channel swap or a time preference; truly ambiguous phrasing stops automated texts and calls and files a person-confirm item. The model never asserts a removal; the fixed template does, after the saved write.
+
+## Cross-lane file overlap (2026-12-30) — resolve at integration
+- **STOP vocabulary (OI-W160-10):** LP1 OWNS opt-out-utils.ts, opt-out-writer.ts, check-suppression.ts, inbound-record.ts and inbound-optout/route.ts. LVC owns channel attribution on providers/inbound/route.ts, the platform-number STOP record, previous-holder handling and rank checks. LP1 was told to fold in LVC's compatible STOP edits.
+- **Law-rule registry and healing:** lp1 + nat. LP1 owns the calling rows; NAT owns the scopes and the healing runner.
+- **Contingency deadlines:** f6 + pa. **Lead magnets:** f6 + lvl. **voice-tenancy / twilio-tenancy / BYO card:** lvc + f6. **providers/dispatch.ts:** lvc + f7. **external-activity.ts:** f6 + f7.
+- **listing-landing:** lvl + pa. **seller-open-house:** lp2 + pa. **approval-push cron:** lvc + lp1 + pb. **reel-brand:** lvc + pb. **coordinated-posting:** lvc + nat.
+- **manager-registry.ts** (9 lanes), **package.json** (8 lanes), **self-heal-ledger.ts**, the maturity generator and the arbitration and open-loop docs: expected; the integrator resolves these, and the generated docs are regenerated.
+
+## Owner-recovered history (2026-12-30)
+- Verbatim: keep/notes/OWNER-PASTE-HISTORY-2026-12-30.md. Per-lane checklists: keep/notes/RECOVERED-LANE-CHECKLISTS.md. Pilot B r4 baseline sheets: keep/artifacts/pb/history/.
+- Sent: F7 its original scope plus the sender correction (unreadable = stop); the LVC reviewer the lost TX/FL team-name check; LP2, LP1, ADS, LVL, PA and PB their checklists (REBUILT or MISSING per item).
+- Pub overlaps: lvc (publish-social-posts cron, coordinated-posting); nat (coordinated-posting).
+- Queued: a counsel-wording pre-clearance pass, run by me with the legal skills once LP1 and LP2 freeze their wording (LP2 drafts 01–11 are lost and must be rebuilt first). It does not change LEGAL READY, which stays NOT MET until counsel signs. COMMS-X follows LP1 and carries the Twilio doc facts in its brief.
+
+## OI-W160-12 (owner, 2026-12-30): an agent may pay
+This REVERSES the interim hold: the ADS addendum and LVL review finding P1 'agent payer accepted in a brokerage tenant'. ADS and LVL were told. At integration, add OI-W160-12 to WAVE159-OWNER-ITEMS.md with OI-W160-1..11.
