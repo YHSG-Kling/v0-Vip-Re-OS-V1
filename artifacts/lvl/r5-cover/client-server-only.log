@@ -1,0 +1,21 @@
+
+> vip-smart-real-estate-os@0.0.0 test:client-server-only
+> tsx scripts/client-server-only-guard.ts
+
+══════════════════════════════════════════════════════════════════════
+ "use client" must never reach `server-only`
+══════════════════════════════════════════════════════════════════════
+
+  1314 client modules scanned of 5569 source files
+
+  ✗ 1 client module(s) import a server-only module:
+
+     app/dashboard/campaigns/ads/ads-dashboard-client.tsx
+         → lib/kernel/ads.ts
+
+  This breaks `next build` (tsc cannot see it) and would put service-role
+  logic in a browser bundle. The fix is never a dynamic import — it is to
+  call a server action, or to compute the value on the server and pass it
+  down as a prop. `import type` is fine and is already ignored here.
+
+ ❌ CLIENT_SERVER_ONLY_FAIL
