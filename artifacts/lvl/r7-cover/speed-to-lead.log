@@ -1,0 +1,125 @@
+
+> vip-smart-real-estate-os@0.0.0 test:speed-to-lead
+> tsx scripts/speed-to-lead-simulator.ts
+
+══════════════════════════════════════════════════
+ Speed-to-Lead + Micro-Personalization Simulator
+══════════════════════════════════════════════════
+  ✓ DEFAULT_AGENT_GRACE_MINUTES is 5
+
+[Layer 1a · firstTouchDecision — LEAD branches]
+  ✓ lead: email_verified → email
+  ✓ lead: email_opt_out + mailing_verified → direct_mail
+  ✓ lead: neither verified → skip
+  ✓ lead: NEVER phone even with tcpa_consent → skip (no permitted channel)
+  ✓ lead: already_first_touched → idempotent skip
+
+[Layer 1b · firstTouchDecision — CONTACT branches]
+  ✓ contact: within grace → wait
+  ✓ contact: grace elapsed, phone consented → phone
+  ✓ contact: the consent FLAG alone (no consent record) → never phone or sms; planned on email (fail closed)
+  ✓ contact: phone+sms blocked → cascades to email
+  ✓ contact: dnc_status → phone/sms blocked, falls to email
+  ✓ contact: agent_already_contacted → skip
+  ✓ contact: already_first_touched → idempotent skip
+
+[Layer 1c · buildPersonalizationFacts — only present facts]
+  ✓ empty input → 0 facts
+  ✓ first_name present → 1 fact
+  ✓ null fields → not included
+  ✓ rich input → first_name present
+  ✓ rich input → city present
+  ✓ rich input → motivation present
+  ✓ rich input → budget present
+  ✓ rich input → timeline present
+  ✓ rich input → occupation present
+  ✓ rich input → household_income present
+  ✓ rich input → home_owner_status present
+  ✓ rich input → a life event shapes only the TONE (148F): a tone fact, never a 'life_event' copy fact
+  ✓ rich input → marital_status is NEVER a copy fact, and 'married' appears in no shown fact
+
+[Layer 1d · Two different records → different prompts (non-hardcoded proof)]
+  ✓ prompt A ≠ prompt B (non-hardcoded)
+  ✓ prompt A includes Alice
+  ✓ prompt A includes Austin
+  ✓ prompt A never names the life event (new baby) — the tone carries it instead
+  ✓ prompt B includes Bob
+  ✓ prompt B includes Dallas
+  ✓ prompt B never names the life event (retirement) — the tone carries it instead
+  ✓ deterministic fallback A ≠ B (non-hardcoded)
+  ✓ fallback A body references Alice or Austin or baby/child
+  ✓ fallback B body references Bob or Dallas or retire
+  ✓ SMS fallback includes STOP (opt-out law)
+  ✓ SMS fallback ≤ 320 chars
+  ✓ voicemail fallback ≤ 100 words (~25s)
+
+[Layer 1e · buildOutreachPrompt — enrichment facts in prompt]
+  ✓ enrichment fact appears in prompt user message
+  ✓ prompt system message requires Fair Housing
+
+[Layer 1f · first-touch latency summary]
+  ✓ latency: touchedCount counts valid rows
+  ✓ latency: median of 60/120/600 = 120s
+  ✓ latency: 2/3 within 5-min SLA
+  ✓ latency: channel breakdown tallies
+  ✓ latency: empty → honest nulls
+  ✓ latency: negative (clock-skew) latency excluded
+  ✓ latency per channel: email median of 60/600 = 330s with 1/2 within SLA; sms 120s with 1/1
+  ✓ latency per channel: a skewed row is excluded from its channel too (no bucket for it)
+
+[Layer 1g · ISA proof numbers — response rate / connect rate / days of follow-up]
+  ✓ response rate: 2 of 3 people reached wrote back (a person counts once; replied_at OR status='replied')
+  ✓ response rate per channel: email 1/2, sms 1/2 (A's reply was on email; C's on sms)
+  ✓ connect rate: 1 of 4 finished outbound dials reached a person (in_progress / blocked / inbound excluded)
+  ✓ days of follow-up: A spans 20d, B spans 5d → median 13 (12.5 rounded half-up), max 20, 2 persons; C's single send does not count
+  ✓ days of follow-up carries the ladder's own horizon, READ from reengagement-policy (never retyped)
+  ✓ no rows → honest nulls, never a fabricated 0%
+  ✓ connect-rate statuses ⊆ live voice_calls.status CHECK (completed/no_answer/voicemail/failed)
+  ✓ POSITIVE CONTROL: the same subset test REJECTS a status the CHECK does not carry
+  ✓ connected ⊂ dialed-terminal (a call cannot connect without finishing)
+
+[Layer 1h · one reader, three surfaces — ISA console, ISA analytics, Brokerage Intelligence]
+  ✓ getSpeedToLeadMetrics reads isa_outreach_log AND voice_calls and feeds summarizeIsaProofNumbers (code, not comment)
+  ✓ getSpeedToLeadMetrics READS every ledger's error into `refused` (CLAUDE.md §3 — a refused read is never a clean zero)
+  ✓ the panel exports IsaProofNumbersStrip and renders responseRate / connectRate / followUp + the refused notice
+  ✓ the panel renders the per-channel SLA meter (recent.perChannel)
+  ✓ ISA console calls getSpeedToLeadMetrics( and mounts the strip (SpeedToLeadPanel or IsaProofNumbersStrip)
+  ✓ ISA analytics calls getSpeedToLeadMetrics( and mounts the strip (SpeedToLeadPanel or IsaProofNumbersStrip)
+  ✓ Brokerage Intelligence calls getSpeedToLeadMetrics( and mounts the strip (SpeedToLeadPanel or IsaProofNumbersStrip)
+  ✓ ISA analytics no longer reads fields the outcomes reader never returned (totalContacted/totalQualified/byOutcome — the blind meter)
+  ✓ POSITIVE CONTROL: the blind-meter scan DOES flag a fixture that still reads outcomes.totalContacted
+
+[Layer W153 · wave 153 (153F) — measured speed-to-lead: real timestamps, actual latency, the stated-channel fast path, the latency budget]
+  ✓ MEASURED BEATS INFERRED: a row with a recorded timeline is timed received → DISPATCHED (9 min), not claim − created (5 s); the other row stays inferred and is COUNTED as inferred
+  ✓ …so the SLA meter tells the truth: the claim-based reading said 2 of 2 inside 5 min, the measured one says 1 of 2
+  ✓ POSITIVE CONTROL: a timeline with no dispatch (failed / handed to a person) never stands in as a measured response
+  ✓ FAST PATH: a new lead who told us how to reach them (mail) is answered there at once — NO planning call; the arbiter's own decision (path fast), ledgerable as any other
+  ✓ POSITIVE CONTROL: nothing stated and a real choice → the arbiter's judgment is asked (once), inside the speed-to-lead budget
+  ✓ MODEL TIMEOUT: a hung model never holds the first touch — the default channel answers inside ARBITER_LATENCY_BUDGET_MS.speed_to_lead
+[completion-tracking] durable check not scheduled for 8419b18c-28e0-4aed-97a2-87a6d5df8ea8 (the decision is recorded in the same call) — the cron net reconciles it
+[completion-tracking] durable check not scheduled for ed4b82b1-1791-401b-aab6-a904d666eb93 (the decision is recorded in the same call) — the cron net reconciles it
+  ✓ THE SWEEP touched the first lead on the channel it stated (the arbiter's fast path inside the real sweep — no model was reachable here)
+  ✓ REAL TIMESTAMPS on the decision's completion: received = the un-parked DISTRIBUTION time (not a 3-day-old created_at), claimed, dispatched off the wall clock, the provider's reference, the decision path
+  ✓ ACTUAL RESPONSE LATENCY = dispatched − received (95 s here) — the claim-based inference would have read three days
+  ✓ FAILURE IS A TIMESTAMP TOO: the refused first touch records failed_at, no dispatch, no latency — and the claim is released so the next sweep tries again
+  ✓ THE READER'S MATH on the sweep's own record: the dashboard row is timed 95 s, measured
+  ✓ WIRED: getSpeedToLeadMetrics reads the measured first responses (manager_completions, speed_to_lead:*) and prefers them (preferMeasuredFirstTouch), a refusal named in `refused`
+  ✓ WIRED: the ISA panel says how much of its number is measured vs estimated (recent.measuredCount)
+
+[Layer W153T · arbitration responsiveness — the responder's evidence, a refused read is never zeros]
+  ✓ W153T.1 the reader folds THIS tenant's decisions + settlements in the window through the ONE formula (other tenants, other actions, older rows excluded)
+  ✓ W153T.1 the action vocabulary is the responder's two ledger actions
+  ✓ W153T.2 ADVERSE · a REFUSED ledger read is { ok: false } with the reason — never a metrics object of zeros
+  ✓ W153T.2 ADVERSE · no tenant → refused (never 'all tenants')
+  ✓ W153T.2 POSITIVE CONTROL · a READABLE empty window is ok with honest zeros (distinct from a refusal)
+  ✓ W153T.3 WIRED: getSpeedToLeadMetrics reads it with its OWN session client (never the service client — the action takes a brokerageId) and returns it as `arbitration`
+  ✓ W153T.4 WIRED: the panel renders the strip, and a refused read renders 'could not be loaded … unknown, not zero' BEFORE any number
+  ✓ W153T.4 POSITIVE CONTROL · the refused-copy probe misses a strip that renders zeros on refusal
+
+[Layer 2 · live runSpeedToLead]
+  ⏭  Skipped — SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set (pure layer ran).
+
+──────────────────────────────────────────────────
+ RESULT: 88 passed, 0 failed
+ ✅ Speed-to-lead + micro-personalization verified.
+ SPEED_TO_LEAD_PASS
