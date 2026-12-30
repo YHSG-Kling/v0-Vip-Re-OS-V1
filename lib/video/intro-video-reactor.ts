@@ -657,8 +657,8 @@ async function runReactor(input: ReactorInput): Promise<ReactorResult> {
   //    Per-channel opt-outs + TCPA still get checked at send time by
   //    dispatchEmail / dispatchVideo, so nothing slips through there.
   //    The four broadcast-relevant gates still run: Brand voice (brokerage
-  //    prohibited words + tone), Fair Housing (state-specific via
-  //    state_protected_classes, only where the registry holds rows for the state), Them-First, and the
+  //    prohibited words + tone), Fair Housing (federal patterns, plus the state classes of every state the brokerage
+  //    works in via evaluateStateProtectedClasses; a state with no rule on file is an advisory), Them-First, and the
   //    brand-voice corrections layer.
   //
   // Wave 22 — assignment intro is the ONE moment we set context for the
