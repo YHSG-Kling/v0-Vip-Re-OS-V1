@@ -33,6 +33,11 @@ function matches(row: Row, key: string, expr: string): boolean {
   if (op === "ilike" || op === "like") return like(raw)
   if (op === "in") return raw.slice(1, -1).split(",").map((x) => x.replace(/^"|"$/g, "")).includes(String(v))
   if (op === "not") return !matches(row, key, raw)
+  const t = (x: unknown) => { const n = Number(x); return Number.isNaN(n) ? Date.parse(String(x)) : n }
+  if (op === "gte") return t(v) >= t(raw)
+  if (op === "gt") return t(v) > t(raw)
+  if (op === "lte") return t(v) <= t(raw)
+  if (op === "lt") return t(v) < t(raw)
   return true
 }
 function filtered(table: string, params: URLSearchParams): Row[] {
@@ -151,8 +156,8 @@ async function item2() {
   const { stripComments } = await import("./strip-comments")
   const { readFileSync } = await import("node:fs")
   const code = stripComments(readFileSync("app/actions/cda-portal.ts", "utf8"))
-  const gate = code.match(/if \(!cdaLink \|\| !\(await cdaObjectReadable\([\s\S]{0,800}?return \{ success: false/)?.[0] ?? ""
-  ok("the send refuses on it, and files the exception before refusing", /recordSelfHeal\(/.test(gate) && /outcome: "escalated"/.test(gate))
+  const gate = code.match(/const holdCda = [\s\S]{0,800}?return \{ success: false/)?.[0] ?? ""
+  ok("the send refuses on it, and files the exception before refusing", /recordSelfHeal\(/.test(gate) && /outcome: "escalated"/.test(gate) && /if \(!\(await cdaObjectReadable\([^\n]*\)\)\) return holdCda\(/.test(code))
   ok("...ahead of the dispatch", code.indexOf("cdaObjectReadable(createServiceClient()") >= 0 && code.indexOf("cdaObjectReadable(createServiceClient()") < code.indexOf("const sendResult = await dispatchEmail("))
 }
 
@@ -194,8 +199,52 @@ async function item5() {
     /withCoachingViewReceipt\(/.test(src("app/dashboard/coaching/page.tsx")) && /if \(coveredByCoachingView\([^\n]*\)\) return load\(\)/.test(src("app/actions/buyer-coaching.ts")))
 }
 
+async function item6() {
+  console.log("\n═══ 6. IDX behaviour is synced on the one schedule ═══")
+  const m: any = await import("../lib/intent/external-activity")
+  const svc = (await import("../lib/supabase/service")).createServiceClient()
+  db.contacts = [{ id: "c1", brokerage_id: A, email: "c1@buyer-mail.net", deleted_at: null, opted_out_at: null }, { id: "c2", brokerage_id: A, email: "c2@buyer-mail.net", deleted_at: null, opted_out_at: null }]
+  db.self_heal_events = []; db.agent_action_ledger = []; db.signal_reactivations = []
+  let fetched = 0
+  const down = { idxFor: async () => ({ fetchLeadActivity: async () => { fetched++; return { status: "unavailable" as const, error: "timeout" } } }) }
+  const off = await m.sweepConnectedIdxActivity?.(svc, [A], { ...down, integrationStatus: async () => ({ status: "not_connected" }) })
+  ok("no connected account → 'not connected', nothing fetched, nothing filed", off?.notConnected === 1 && fetched === 0 && db.self_heal_events.length === 0, off)
+  const on = { integrationStatus: async () => ({ status: (await import("../lib/connections/connection-truth")).CREDENTIAL_FOUND, ownerType: "brokerage" }) }
+  const out = await m.sweepConnectedIdxActivity?.(svc, [A], { ...down, ...on })
+  ok("provider unreachable → one exception, the tenant's run stops", out?.escalated === 1 && fetched === 1 && db.self_heal_events.length === 1 && db.self_heal_events[0].outcome === "escalated", { out, fetched })
+  const { readFileSync } = await import("node:fs")
+  const { stripComments } = await import("./strip-comments")
+  ok("scheduled through cron-dispatch, handled by the existing job",
+    /intent-campaign\?phase=idx-activity/.test(stripComments(readFileSync("lib/kernel/cron-dispatch.ts", "utf8"))) && /sweepConnectedIdxActivity\(/.test(stripComments(readFileSync("app/api/cron/intent-campaign/route.ts", "utf8"))))
+}
+
+async function item8() {
+  console.log("\n═══ 8. AI usage: one derivation for meter and invoice ═══")
+  const { getAIOverageStatus } = await import("../lib/billing/ai-overage")
+  const { runUsageMeteringRollup } = await import("../lib/finance/usage-metering")
+  const svc = (await import("../lib/supabase/service")).createServiceClient()
+  const now = new Date("2026-12-15T12:00:00Z")
+  const row = (id: string, tokens: number, at: string, brokerage = A) => ({ id, brokerage_id: brokerage, agent_id: null, team_id: null, tokens_used: tokens, cost_cents: 1, created_at: at })
+  // The duplicate event: the same call booked twice is two ledger rows; both sides must say the same about it.
+  const usage = [row("1", 700, "2026-12-02T00:00:00Z"), row("2", 500, "2026-12-03T00:00:00Z"), row("3", 500, "2026-12-03T00:00:00Z"), row("4", 999, "2026-11-30T23:59:59Z"), row("5", 123, "2026-12-04T00:00:00Z", B), row("6", 40, "2026-12-31T23:59:59.500Z")]
+  Object.assign(db, {
+    brokerages: [{ id: A, name: "Harbour Realty", plan_tier: "agent" }], ai_tool_usage: usage, usage_events: [], usage_logs: [], meter_readings: [], cost_allocation: [], ai_quota_overrides: [], tenant_policies: [],
+    plan_limits: [{ plan_tier: "agent", metric: "ai_tokens_monthly", limit_value: 1000, overage_allowed: true, overage_rate_cents_per_1k: 10, updated_at: null }],
+    // The second rail, one concurrent increment short.
+    usage_counters: [{ id: "u", brokerage_id: A, metric: "ai_tokens_monthly", period_start: "2026-12-01T00:00:00.000Z", value: 1240 }],
+  })
+  const meter = () => (db.meter_readings ?? []).filter((r) => r.brokerage_id === A && r.meter_type === "ai_tokens")
+  await runUsageMeteringRollup(svc, now)
+  const status: any = await getAIOverageStatus(A, now, "ai_tokens_monthly", svc)
+  ok("usage in = metered out = billed usage (one tenant, one period, a duplicate event)", Number(meter()[0]?.total_units) === 1740 && status.usedTokens === 1740, { meter: meter()[0]?.total_units, billed: status.usedTokens })
+  const id = meter()[0]?.id
+  calls.length = 0
+  await runUsageMeteringRollup(svc, now)
+  ok("a second run rewrites the same row (one meter, never deleted mid-rebuild)", meter().length === 1 && meter()[0].id === id && !!id && !calls.some((c) => c.table === "meter_readings" && c.method === "DELETE"), { rows: meter().length, calls: calls.filter((c) => c.table === "meter_readings") })
+}
+
 async function main() {
-  for (const step of [item1, item2, item4, item5]) {
+  for (const step of [item1, item2, item4, item5, item6, item8]) {
     try { await step() } catch (e) { fail++; console.log(`  ✗ ${step.name} threw — ${e instanceof Error ? e.message : e}`) }
   }
   console.log(`\nWAVE160 F7 — ${pass} passed, ${fail} failed`)
