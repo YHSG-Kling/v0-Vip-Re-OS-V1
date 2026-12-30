@@ -3,6 +3,9 @@
 import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
+import { Button } from "@/components/ui/button"
+import { setListingBackupOffersAction } from "@/app/actions/listings-kernel"
+import { promoteBackupOffer } from "@/app/actions/buyer-offer/submit-to-compliance"
 import { OfferAgentActions, type OfferAgentActionsState } from "@/app/components/offer/offer-agent-actions"
 
 /**
@@ -52,4 +55,45 @@ export function OfferActionsBar(props: {
 function extractTxId(msg: string): string | null {
   const m = msg.match(/Transaction created:\s*([0-9a-f-]{36})/i)
   return m ? m[1] : null
+}
+
+/** Backup offers on a listing under contract: the seller's yes or no, and the one action that makes a backup the deal. */
+export function BackupOffersPanel(props: {
+  listingId: string; offerId: string; accepting: boolean; setBy: string | null; setAt: string | null
+  position: number | null; listingUnderContract: boolean
+}) {
+  const router = useRouter()
+  const [busy, setBusy] = useState(false)
+  async function run(work: () => Promise<{ success: boolean; error?: string }>, done: string) {
+    setBusy(true)
+    const r = await work()
+    setBusy(false)
+    if (r.success) { toast.success(done); router.refresh() }
+    else toast.error(r.error ?? "That did not work")
+  }
+  return (
+    <section aria-label="Backup offers" data-backup-panel="" className="rounded-lg border border-border p-3 sm:p-4 space-y-3">
+      {props.position && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-base font-semibold text-foreground">Backup offer, position {props.position}</p>
+            <p className="text-sm text-muted-foreground">Fully signed and held. It becomes the deal only if the first contract ends.</p>
+          </div>
+          <Button size="sm" disabled={busy} onClick={() => { if (window.confirm("Has the seller agreed to make this backup offer the contract? Your yes is recorded with your name.")) run(() => promoteBackupOffer({ offerId: props.offerId, sellerAgreed: true }), "Promoted. This backup is now the deal.") }}>Seller agreed: make this the contract</Button>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-sm font-semibold text-foreground">Accepting backup offers: {props.accepting ? "yes" : "no"}</p>
+          <p className="text-sm text-muted-foreground">
+            {props.setAt ? `Set by ${props.setBy ?? "a team member"} on ${new Date(props.setAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}.` : "Not set. The default is no."}
+            {" "}The seller decides. {props.listingUnderContract ? "A yes shows on the public page only while contingencies are open." : ""}
+          </p>
+        </div>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => run(() => setListingBackupOffersAction({ listingId: props.listingId, accepting: !props.accepting }), "Saved")}>
+          {props.accepting ? "Seller says no backups" : "Seller accepts backups"}
+        </Button>
+      </div>
+    </section>
+  )
 }

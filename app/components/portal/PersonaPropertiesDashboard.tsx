@@ -1052,7 +1052,7 @@ export default function PersonaPropertiesDashboard({
     // (lib/portal/saved-homes.ts savedHomeMarketState — the listing's own status, or under contract when a deal is in escrow on
     // it). 157 Tidewater Drive read "Request a showing" with nothing saying otherwise while the title and lender portals showed it
     // under contract. Anything but "still listed" is now said on the card, and an under-contract home leads with asking the agent.
-    const market = property.market as { status: string; words: string; underContract: boolean } | null | undefined
+    const market = property.market as { status: string; words: string; underContract: boolean; takesBackups?: boolean } | null | undefined
     const marketBadge = market && market.status !== "active" && market.words !== "status not reported" ? (
       <Badge className={market.underContract ? "border-amber-200 bg-amber-100 text-amber-900" : "border-slate-200 bg-slate-100 text-slate-700"} data-market-status={market.status}>
         {market.words.charAt(0).toUpperCase() + market.words.slice(1)}
@@ -1111,7 +1111,7 @@ export default function PersonaPropertiesDashboard({
               similar homes (the saved-home watch's own under-contract notice, lib/property-alerts/saved-home-watch.ts). */}
           {market?.underContract && (
             <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-under-contract-note="">
-              A buyer&apos;s offer on this home was accepted. Ask {agentName} whether a backup offer makes sense, or for similar homes.
+              A buyer&apos;s offer on this home was accepted. Ask {agentName} {market.takesBackups ? "about making a backup offer, or about similar homes." : "about similar homes."}
             </p>
           )}
           {/* What rules the home out, named ("Over your budget by $118k", "$13.5k over “Port Wren 3-bed under $560k”"). */}

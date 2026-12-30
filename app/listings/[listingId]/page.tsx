@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation"
 import { createServiceClient } from "@/lib/supabase/service"
 import { publiclyVisibleListingStatuses } from "@/lib/listings/listing-status-sync"
-import { readListingContractFacts, underContractLabel } from "@/lib/transactions/contingency-deadlines"
+import { invitesBackupOffers, readListingContractFacts, underContractLabel } from "@/lib/transactions/contingency-deadlines"
 import type { Metadata } from "next"
 import Image from "next/image"
 import { Card, CardContent } from "@/components/ui/card"
@@ -214,7 +214,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
   const { data: listing, error: listingError } = await service
     .from("listings")
     .select(
-      "id, address, city, state, zip, list_price, bedrooms, bathrooms, sqft, description:public_remarks, property_type, year_built, mls_number, status, agent_id, brokerage_id, created_at, go_live_date, lot_size, lot_size_unit, hoa_dues, has_pool, has_septic, has_solar"
+      "id, address, city, state, zip, list_price, bedrooms, bathrooms, sqft, description:public_remarks, property_type, year_built, mls_number, status, agent_id, brokerage_id, created_at, go_live_date, lot_size, lot_size_unit, hoa_dues, has_pool, has_septic, has_solar, metadata"
     )
     .eq("id", listingId)
     .in("status", PUBLIC_LISTING_STATUSES)
@@ -394,6 +394,8 @@ export default async function PublicListingPage({ params, searchParams }: Listin
   const contract = underContract ? await readListingContractFacts(service, listing.brokerage_id, [listing.id]) : null
   if (contract?.error) console.warn("[listing] the deal's contingencies were not read — the label reads \"Under Contract\":", contract.error)
   const contractLabel = underContractLabel(contract?.byListing[listing.id] ?? null)
+  // Backup offers are invited only on the seller's recorded yes, while the home is Active Under Contract (the ONE rule).
+  const takesBackups = invitesBackupOffers(listing as { status?: string | null; metadata?: unknown }, contractLabel)
 
   const statusLabel =
     listing.status === "active"
@@ -743,7 +745,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
               QZ, lane SE). Each request keeps its own door and its own consent wording (showing_request / listing_inquiry). */}
           <Card className="gap-0 border border-gray-200 border-t-[3px] border-t-[var(--tenant)] bg-gray-50 py-0 overflow-hidden scroll-mt-20" id="schedule">
             <CardContent className="p-5">
-              <ListingContactCard listingId={listingId} sessionToken={sessionToken} agentName={agentName} underContract={underContract} sold={sold} />
+              <ListingContactCard listingId={listingId} sessionToken={sessionToken} agentName={agentName} underContract={underContract} takesBackups={takesBackups} sold={sold} />
             </CardContent>
           </Card>
 
