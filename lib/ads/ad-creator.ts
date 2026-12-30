@@ -565,7 +565,7 @@ export async function approveCreativeVariation(
   // ── 1. Verify variation exists and is not already approved ──────────────────
   const { data: existing, error: fetchError } = await supabase
     .from("ad_creative_variations")
-    .select("id, ad_campaign_id, approval_status, headline, primary_text, description")
+    .select("id, ad_campaign_id, approval_status, headline, primary_text, description, media_asset_url")
     .eq("id", variationId)
     .eq("brokerage_id", brokerageId)
     .maybeSingle()
@@ -601,7 +601,16 @@ export async function approveCreativeVariation(
     if (campErr) return { success: false, error: "The campaign for this ad could not be read, so nothing was approved." }
     if (camp && ["facebook", "instagram", "chatgpt"].includes(camp.platform)) {
       const { adLogoFor, ADD_LOGO_FIRST } = await import("./launch-assembler")
-      if (!(await adLogoFor(svc, brokerageId, camp))) return { success: false, error: ADD_LOGO_FIRST }
+      const logo = await adLogoFor(svc, brokerageId, camp)
+      if (!logo) return { success: false, error: ADD_LOGO_FIRST }
+      // a ChatGPT card is sent as this URL, so the logo goes on the picture now (Meta composites at publish)
+      if (camp.platform === "chatgpt" && existing.media_asset_url) {
+        const { brandChatgptImage } = await import("./chatgpt-campaign")
+        const branded = await brandChatgptImage(brokerageId, existing.media_asset_url, logo)
+        if (!branded) return { success: false, error: "The logo could not be added to the picture, so nothing was approved." }
+        const { data: put, error: putErr } = await svc.from("ad_creative_variations").update({ media_asset_url: branded }).eq("id", variationId).eq("brokerage_id", brokerageId).select("id")
+        if (putErr || !put?.length) return { success: false, error: "The branded picture could not be saved, so nothing was approved." }
+      }
     }
   }
 

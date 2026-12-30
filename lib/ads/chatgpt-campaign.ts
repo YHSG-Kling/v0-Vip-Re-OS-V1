@@ -222,6 +222,25 @@ export interface StageChatgptCampaignResult { success: boolean; error?: string; 
  * (listing, kind). Refuses on a HARD Fair-Housing flag or a restricted-category
  * hint — compliance-first, in the writing, not a post-hoc scan (§5).
  */
+/** The chat card carries the photo WITH the logo plate Meta uses (OI-W160-13). null = it could not be made; never the bare photo. */
+export async function brandChatgptImage(brokerageId: string, photoUrl: string, logoUrl: string): Promise<string | null> {
+  if (photoUrl.includes("/ad-branded/")) return photoUrl
+  try {
+    const { approvedImageBytes, withLogo } = await import("./connectors/meta")
+    const [photo, logo] = [await approvedImageBytes(photoUrl), await approvedImageBytes(logoUrl)]
+    if (!photo.ok || !logo.ok) return null
+    const buffer = Buffer.from(await withLogo(photo.base64, logo.base64), "base64")
+    const png = buffer[0] === 0x89
+    const { uploadBufferToBucket } = await import("@/lib/storage/buckets")
+    const { createHash } = await import("node:crypto")
+    const up = await uploadBufferToBucket({ bucket: "listing-media", path: `ad-branded/${brokerageId}/${createHash("sha256").update(buffer).digest("hex").slice(0, 24)}.${png ? "png" : "jpg"}`, buffer, contentType: png ? "image/png" : "image/jpeg", upsert: true })
+    return up.ok ? up.url : null
+  } catch (e) {
+    console.error("[chatgpt-campaign] the logo could not be added:", (e as Error).message)
+    return null
+  }
+}
+
 export async function stageChatgptCampaign(input: StageChatgptCampaignInput): Promise<StageChatgptCampaignResult> {
   const svc = input.client ?? createServiceClient()
   const kind: ListingAdKind = input.kind ?? "just_listed"
@@ -273,10 +292,15 @@ export async function stageChatgptCampaign(input: StageChatgptCampaignInput): Pr
   // the Ads Manager's rule; dimensions are not recorded here, so it is a
   // warning to verify at upload, never a silent pass.
   const photos = Array.isArray(listing.photos) ? (listing.photos as unknown[]).map((p) => typeof p === "string" ? p : (p as { url?: string })?.url).filter((u): u is string => !!u) : []
-  const imageUrl = listing.primary_photo_url ?? photos[0] ?? null
+  let imageUrl = listing.primary_photo_url ?? photos[0] ?? null
   const warnings = [...copy.warnings]
   const { adLogoFor, ADD_LOGO_FIRST } = await import("./launch-assembler")
-  if (!(await adLogoFor(svc, input.brokerageId, { team_id: teamId, agent_user_id: input.agentUserId }))) warnings.push(ADD_LOGO_FIRST)
+  const logo = await adLogoFor(svc, input.brokerageId, { team_id: teamId, agent_user_id: input.agentUserId })
+  if (!logo) warnings.push(ADD_LOGO_FIRST)
+  else if (imageUrl) {
+    imageUrl = await brandChatgptImage(input.brokerageId, imageUrl, logo)
+    if (!imageUrl) warnings.push("The logo could not be added to the photo, so the ad carries no image yet. Check the photo and logo files.")
+  }
   if (!imageUrl) warnings.push("No listing photo on file — the Ads Manager requires a square PNG/JPG ≥256×256; add one before upload.")
   else warnings.push(`Verify the image is square and ≥${CHATGPT_IMAGE_MIN_PX}×${CHATGPT_IMAGE_MIN_PX} at upload (dimensions are not recorded here).`)
 
