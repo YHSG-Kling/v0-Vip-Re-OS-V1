@@ -536,12 +536,12 @@ export async function publishPodcastEpisode(
     const scheduledTimestamp = scheduledAt ? new Date(scheduledAt) : null
     const isScheduled = scheduledTimestamp != null && scheduledTimestamp.getTime() > Date.now()
 
-    // Update episode status and channels
+    // Update episode status and channels. 'published' is written only AFTER the host confirms (below) — it used to be written
+    // first, so a refused syndication still read as published.
     const { error } = await supabase
       .from("podcast_episodes")
       .update({
-        status: isScheduled ? "scheduled" : "published",
-        published_at: isScheduled ? null : new Date().toISOString(),
+        ...(isScheduled ? { status: "scheduled", published_at: null } : {}),
         scheduled_at: isScheduled ? scheduledTimestamp!.toISOString() : null,
         publish_channels: channels,
       })
@@ -590,7 +590,7 @@ export async function publishPodcastEpisode(
         title: episode.title ?? "Episode",
         summary: episode.description ?? episode.summary ?? "",
         audioUrl: episode.audio_url ?? "",
-      })
+      }, { brokerageId, episodeId })
     }
 
     // One log row per requested channel, all reflecting the single real syndication result.
@@ -638,6 +638,15 @@ export async function publishPodcastEpisode(
       entityType: "podcast_episode",
       entityId: episodeId,
     }).catch((err) => console.error("[podcast] kernel distribution event failed:", err))
+
+    if (!syndication.ok) return { success: false, error: syndication.error ?? "The distributor did not publish this episode.", distributionResults }
+
+    const { error: publishedErr } = await supabase
+      .from("podcast_episodes")
+      .update({ status: "published", published_at: new Date().toISOString() })
+      .eq("id", episodeId)
+      .eq("brokerage_id", brokerageId)
+    if (publishedErr) console.error(`[podcast] episode ${episodeId} is live at the host but was not marked published: ${publishedErr.message}`)
 
     return { success: true, distributionResults }
   } catch (error: any) {
