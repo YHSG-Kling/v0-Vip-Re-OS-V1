@@ -76,11 +76,13 @@ import {
   promoNarrationBudget,
   promoEventLabel,
 } from "@/lib/video/promo-composition"
+import { FAIR_HOUSING_WRITING_FLOOR } from "@/lib/contact-promotion/welcome-situation"
 import { spokenSecondsProps } from "@/lib/video/duration-model"
 import { stageBodyVisualPlan } from "@/lib/video/body-visual-model"
 import { directorBrollDecision } from "@/lib/video/video-director"
 import {
   narrationLengthDirective,
+  listingShotLines,
   narrationMaxTokens,
   narrationOverrunRedraftDirective,
   fitNarrationToBudget,
@@ -133,6 +135,7 @@ interface ListingFacts {
   property_type: string
   images:        string[]
   photoFocus?:   Record<string, { x: number; y: number }>
+  photoLabels?:  Record<string, string>
   /** USD-formatted sold price (listings.sold_price) — "" when not sold/known.
    *  Drives the JustSoldReelSquare price strip for just_sold promos. */
   soldPrice:     string
@@ -470,11 +473,11 @@ export async function POST(req: NextRequest) {
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-async function framedPhotos(listingPhotos: unknown, media: Array<{ file_url: string; photo_source?: string | null }>): Promise<{ images: string[]; photoFocus: Record<string, { x: number; y: number }> }> {
+async function framedPhotos(listingPhotos: unknown, media: Array<{ file_url: string; photo_source?: string | null }>): Promise<{ images: string[]; photoFocus: Record<string, { x: number; y: number }>; photoLabels: Record<string, string> }> {
   const { listingPhotoFrames } = await import("@/lib/video/reel-brand")
   const f = listingPhotoFrames(listingPhotos, media.map((m) => m.file_url).filter(Boolean), { mediaSources: media.map((m) => m.photo_source ?? null) })
   if (f.note) console.warn(`[render-just-listed] ${f.note}`)
-  return { images: f.imageUrls, photoFocus: f.photoFocus }
+  return { images: f.imageUrls, photoFocus: f.photoFocus, photoLabels: f.photoLabels }
 }
 
 async function loadListingFacts(svc: ReturnType<typeof createServiceClient>, listingId: string): Promise<ListingFacts> {
@@ -630,6 +633,8 @@ Use ONLY these facts — do not invent:
 Style: first-person, energetic but professional. Lead with the hook (the strongest fact, never a greeting), hit the strongest 1-2 facts, close with "DM me to tour." — that ONE soft ask is the whole close: no urgency ("act now", "won't last"), no pitch, no guarantees.
 Banned: protected-class refs (race, religion, family status, national origin, gender, sexual orientation, disability, source of income); phrases like "perfect for families" or "ideal starter home"; rate/valuation/appreciation guarantees; exclamation marks.
 ${narrationLengthDirective(budget)}
+${FAIR_HOUSING_WRITING_FLOOR.join("\n")}
+${tourLabels(args.facts).length ? `Photos after the cover, in order: ${tourLabels(args.facts).join("; ")}. Write one short sentence for each, saying "the <name>". Name no other room or feature.` : ""}
 Return ONLY the script text the avatar will speak — no scene directions.`) + violationLine
     // ── THE OVERRUN IS READ, NOT WARNED ABOUT (§1) ─────────────────────────
     // VERIFY, don't trust — a word ceiling in a prompt is a request, not a
@@ -714,20 +719,14 @@ Return ONLY the script text the avatar will speak — no scene directions.`) + v
  */
 function deterministicPromoNarration(facts: ListingFacts, eventType: string): string {
   const sold = eventType === "just_sold" || eventType === "under_contract"
-  const out: string[] = []
-  out.push(
-    `${eventLabel(eventType)}${facts.address ? ` at ${facts.address}` : ""}${facts.city_state ? ` in ${facts.city_state}` : ""}.`,
-  )
-  const specs = [
-    facts.bedrooms ? `${facts.bedrooms} bedrooms` : "",
-    facts.bathrooms ? `${facts.bathrooms} baths` : "",
-    facts.sqft ? `${facts.sqft} square feet` : "",
-  ].filter(Boolean)
-  if (specs.length > 0) out.push(`${specs.join(", ")}.`)
-  const money = sold ? facts.soldPrice : facts.price
-  if (money) out.push(`${sold ? "Sold at" : "Offered at"} ${money}.`)
-  out.push(sold ? "DM me about yours." : "DM me to tour.")
-  return out.join(" ")
+  // The authored lines live in the one budget module (lib/video/script-structure.ts listingShotLines), one per shot.
+  return listingShotLines({ ...facts, price: sold ? facts.soldPrice : facts.price }, eventLabel(eventType), tourLabels(facts),
+    sold ? "DM me about yours." : "DM me to tour.", sold ? "Sold at" : "Offered at").join(" ")
+}
+
+/** The toured photos' labels, in shot order (the first photo is the cover). */
+function tourLabels(facts: ListingFacts): string[] {
+  return (facts.images ?? []).slice(1).map((u) => facts.photoLabels?.[u] ?? "").filter(Boolean)
 }
 
 async function renderVoiceover(args: {
@@ -840,6 +839,7 @@ async function renderRemotionReel(args: {
       property_type: args.facts.property_type,
       images:        args.facts.images,
       photoFocus:    args.facts.photoFocus,
+      photoLabels:   args.facts.photoLabels,
       soldPrice:     args.facts.soldPrice,
       daysOnMarket:  args.facts.daysOnMarket,
       openHouseDate: args.facts.openHouseDate,
