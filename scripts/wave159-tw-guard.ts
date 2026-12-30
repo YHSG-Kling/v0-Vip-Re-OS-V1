@@ -415,12 +415,16 @@ async function main() {
   }
 
   // ═══ TR-01 / TR-S1 / TR-S2 · THE SENDER ══════════════════════════════════════════════════════════════════════════════
+  // FIXTURE MOVED (wave 160 lane LV-COMMS): choosing a number now points its texts at the inbound route, and texts wait for one
+  // delivered reply. The simulated carrier answers the binding and the reply is recorded; the sender rules judged are unchanged.
+  const inboundDeps = { appUrl: "https://app.example.test", binder: async () => ({ ok: true, error: null }) }
   const connectA = async (mem: MemClient, registration: string) => {
     await connectVia(mem, ACTOR.A, { type: "agent", id: U.A }, AC_A)
     const reader = { findNumber: async (creds: any, e164: string) => ({ ok: true, status: 200, data: creds.accountSid === AC_A && e164 === NUM.A_OWN_CONN ? { sid: "PN" + "a".repeat(32) } : null, error: null }) }
-    const chosen = await TC.chooseConnectionNumber(mem, { brokerageId: B1, owner: { type: "agent", id: U.A }, e164: NUM.A_OWN_CONN }, { reader, platformToken: PLATFORM_TOKEN })
+    const chosen = await TC.chooseConnectionNumber(mem, { brokerageId: B1, owner: { type: "agent", id: U.A }, e164: NUM.A_OWN_CONN }, { reader, platformToken: PLATFORM_TOKEN, ...inboundDeps })
     const row = byoRows(mem).find((r) => r.owner_id === U.A)
     if (row) row.config = { ...row.config, registration: { status: registration, checked_at: null } }
+    if (row && chosen?.ok) await TC.markConnectionInboundProven(mem, { connectionId: row.id, brokerageId: B1, toNumber: NUM.A_OWN_CONN })
     return chosen
   }
   section("TR-01 · an agent with a connected account sends on ITS AccountSid; a teammate without one uses the brokerage's managed path")
@@ -576,8 +580,11 @@ async function main() {
   /** The brokerage admin connects the brokerage's own account; optionally chooses its number (verified IN that account). */
   const connectBrokerage = async (mem: MemClient, opts: { chooseNumber?: boolean; registration?: string; delegate?: boolean } = {}) => {
     const connected = await connectVia(mem, ACTOR.ADMIN, BRK, AC_BRK)
-    const chosen = opts.chooseNumber === false ? null : await TC.chooseConnectionNumber(mem, { brokerageId: B1, owner: BRK, e164: NUM.BRK_CONN }, { reader: brkReader, platformToken: PLATFORM_TOKEN })
+    const chosen = opts.chooseNumber === false ? null : await TC.chooseConnectionNumber(mem, { brokerageId: B1, owner: BRK, e164: NUM.BRK_CONN }, { reader: brkReader, platformToken: PLATFORM_TOKEN, ...inboundDeps })
     const row = byoRows(mem).find((r) => r.owner_type === "brokerage" && r.owner_id === B1)
+    if (row && chosen?.ok) await TC.markConnectionInboundProven(mem, { connectionId: row.id, brokerageId: B1, toNumber: NUM.BRK_CONN })
+    const proven = byoRows(mem).find((r) => r.id === row?.id)
+    if (row && proven) row.config = proven.config
     if (row) row.config = { ...row.config, registration: { status: opts.registration ?? "approved", checked_at: null }, ...(opts.delegate === false ? { delegate_to_members: false } : {}) }
     return { connected, chosen, row }
   }
