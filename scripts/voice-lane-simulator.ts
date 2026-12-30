@@ -85,7 +85,7 @@ console.log("\n── PURE: transcript is the serverless session ──")
 console.log("\n── PURE: TwiML well-formed + XML-safe ──")
 {
   const g = twimlGatherTurn('Say "hi" & <smile>', "https://app.example/api/voice/twilio/turn")
-  check("gather: Response+Gather+Say, speech input, action url", g.includes("<Response>") && g.includes('<Gather input="speech"') && g.includes("/api/voice/twilio/turn"))
+  check("gather: Response+Gather+Say, speech input, action url", g.includes("<Response>") && /* ASSERTION MOVED (wave 160 LP1): the turn also takes the opt-out key. */ g.includes('<Gather input="speech dtmf"') && g.includes("/api/voice/twilio/turn"))
   check("gather escapes XML-special chars (no injection)", g.includes("&quot;hi&quot;") && g.includes("&amp;") && g.includes("&lt;smile&gt;") && !g.includes("<smile>"))
   check("transfer dials the human", twimlTransfer("One moment.", "+15551234567").includes("<Dial>+15551234567</Dial>"))
   check("hangup ends the call", twimlHangup("Bye!").includes("<Hangup/>"))
