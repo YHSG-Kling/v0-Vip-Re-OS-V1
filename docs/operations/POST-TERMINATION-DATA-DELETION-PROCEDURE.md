@@ -13,6 +13,8 @@ One EXCEPTION to "deletion runs only when the account holder asks": a biometric 
 purpose for collecting it has ended or after a long inactivity — the likely source is 740 ILCS 14/15(a) (not re-read; counsel to
 confirm). Until counsel answers, a person checks this by hand.
 
+How many days after an account ends its data is deleted is **the owner's decision and is not made**. Nothing here sets a number.
+
 **Keep no clock.** No record is deleted because a retention period ran out. There is no timer and no scheduled job. No deletion job
 exists.
 
@@ -38,7 +40,9 @@ Two platform staff: one runs, one checks. The brokerage's staff do not run it.
    records the result on the ticket.
 6. Only then remove or anonymise database rows. A users row that an acceptance receipt names (packet m1604, when applied) is
    anonymised, not removed. Read the foreign keys first (`pg_constraint.confdeltype`): several are
-   ON DELETE SET NULL, so removing a parent can leave a row with no tenant. `contact_suppression_list` and the platform
+   ON DELETE SET NULL, so removing a parent can leave a row with no tenant. **Never delete a `contacts` row**:
+   `contact_consent_events.contact_id` is ON DELETE CASCADE (migration 063), so deleting the contact destroys the consent and
+   opt-out evidence section 4 keeps. Anonymise the contact's fields and leave the row. `contact_suppression_list` and the platform
    suppression list are kept: an opt-out survives the account.
 
 ## 4. What is kept and what goes
