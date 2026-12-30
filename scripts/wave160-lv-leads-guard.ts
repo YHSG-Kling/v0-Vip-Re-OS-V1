@@ -61,8 +61,10 @@ const NAMES: Record<string, string> = { [HOUSE]: "house agent (brokerage rules)"
 
 const agent = (id: string, user_id: string, created: string, extra: Record<string, unknown> = {}) => ({ id, user_id, brokerage_id: A, is_active: true, status: "active", team_id: null, created_at: created, ...extra })
 const campaign = (n: number, payer: { owner_type: string; owner_id: string } | null, extra: Record<string, unknown> = {}) => ({
-  id: U(100 + n), brokerage_id: A, platform: "facebook", status: "live", marketing_campaign_id: U(200 + n), lifetime_budget: 30,
-  targeting_config: { external_campaign_id: `meta-${n}`, ...(payer ? { payer: { ...payer, credential_id: "pc-x" } } : {}) }, ...extra,
+  id: U(100 + n), brokerage_id: A, platform: "facebook", status: "live",
+  // OI-W160-12: an agent-paid ad is one the agent made, billed to the agent's own account (pc-<their user id>).
+  ...(payer?.owner_type === "agent" ? { agent_user_id: payer.owner_id, created_by: payer.owner_id } : {}), marketing_campaign_id: U(200 + n), lifetime_budget: 30,
+  targeting_config: { external_campaign_id: `meta-${n}`, ...(payer ? { payer: { ...payer, credential_id: `pc-${payer.owner_id}` } } : {}) }, ...extra,
 })
 const CAMPAIGNS = () => [
   campaign(1, { owner_type: "agent", owner_id: PAYER_U }),
@@ -72,6 +74,7 @@ const CAMPAIGNS = () => [
   campaign(5, { owner_type: "agent", owner_id: AI_U }),
   campaign(6, { owner_type: "agent", owner_id: PAYER_U }, { brokerage_id: B }),
 ]
+const OWN_ACCOUNTS = () => [PAYER_U, GONE_U, AI_U].map((u) => ({ id: `pc-${u}`, platform: "facebook", account_id: `own-${u}`, config: {}, owner_type: "agent", owner_id: u, brokerage_id: A, access_token: "tok" }))
 function db(over: Record<string, any[]> = {}, opts: Record<string, unknown> = {}, plan = "brokerage"): MemClient {
   const svc = memSupabase({
     brokerages: [{ id: A, name: "Alpha Realty", plan_tier: plan, default_assignment_method: "round_robin" }],
@@ -84,6 +87,7 @@ function db(over: Record<string, any[]> = {}, opts: Record<string, unknown> = {}
     self_heal_events: [], contact_notes: [], showings: [], sequence_enrollments: [], lead_enrichment_queue: [], manager_signals: [], agent_action_ledger: [], lifecycle_events: [], person_identities: [],
     person_identity_evidence: [], lead_score_history: [], assignment_rules: [], notifications: [], transactions: [], agent_book_transfers: [],
     assignment_log: [], ad_lead_form_legal_content: [], brokerage_settings: [], raw_scraped_leads: [], ...over,
+    ...{ platform_credentials: [...(over.platform_credentials ?? [{ id: "pc-1", platform: "facebook", account_id: "999111", config: { [`page_${PAGE}`]: "1" }, owner_type: "brokerage", brokerage_id: A, access_token: "tok-plain" }]), ...OWN_ACCOUNTS()] },
   }, { uuidIds: true, unique: { agent_action_ledger: [["brokerage_id", "idempotency_key"]] }, ...opts })
   ;(svc as any).rpc = async () => ({ data: null, error: null })
   G.__LVL.svc = svc
@@ -118,8 +122,8 @@ async function main() {
     table.push(`  | ${label} | ${NAMES[contact?.agent_id] ?? contact?.agent_id ?? r.stage} | ${captured?.method ?? "?"} | team_id=${contact?.team_id ? "payer team" : "none"} | campaign=${contact?.campaign_attribution_id ? "stamped" : "none"} |`)
     return { svc, r, contact, captured }
   }
-  // RULING MOVED (integrator 2026-12-30): an agent payer is honoured only where the tenant pays for itself, so solo-agent plan.
-  const j1 = await journey("agent-paid (solo tenant)", 1, "ana", "solo_agent")
+  // RULE MOVED BY THE OWNER (OI-W160-12): "Agent may pay" — inside a brokerage tenant too.
+  const j1 = await journey("agent-paid (brokerage tenant)", 1, "ana")
   check("agent-paid → the paying agent, at once, reason recorded", j1.contact?.agent_id === PAYER && j1.captured?.method === "paid_source" && /this agent paid for/.test(j1.captured?.reason ?? ""), { c: j1.contact, a: j1.captured })
   check("…campaign_attribution_id = the marketing campaign; metadata.ad_campaign_id = the ad campaign; payer kept",
     j1.contact?.campaign_attribution_id === U(201) && j1.contact?.metadata?.ad_campaign_id === U(101) && j1.contact?.metadata?.paid_source?.owner_id === PAYER_U, j1.contact)
@@ -128,7 +132,7 @@ async function main() {
   check("team-paid → the team's own routing picks a member; contacts.team_id = the payer team; reason recorded", j2.contact?.agent_id === TEAMMATE && j2.contact?.team_id === TEAM && /team paid/.test(j2.captured?.reason ?? ""), { c: j2.contact, a: j2.captured })
   const j3 = await journey("brokerage-paid", 3, "cy")
   check("brokerage-paid → the brokerage's own rules, as before", j3.contact?.agent_id === HOUSE && j3.captured?.method !== "paid_source" && !!j3.contact?.campaign_attribution_id, j3.contact)
-  const j4 = await journey("inactive paying agent (solo tenant)", 4, "di", "solo_agent")
+  const j4 = await journey("inactive paying agent", 4, "di")
   check("inactive paying agent → falls through to the rules, never the inactive agent", j4.contact?.agent_id === HOUSE && j4.captured?.method !== "paid_source", j4.contact)
   check("…and the record says why", /paid by agent .*inactive — routed by the brokerage's own rules; assigned: agent/.test(j4.captured?.reason ?? ""), j4.captured)
   const j5 = await journey("unattributed", null, "ed")
@@ -187,8 +191,11 @@ async function main() {
     check("inactive paying agent → rules, and the skip is said", gone.to === HOUSE && /paid-source owner rule skipped/.test(gone.out.reason), gone.out)
     const book = await solo(1, { agent_book_transfers: [{ id: "bt", brokerage_id: A, from_agent_id: PAYER, to_agent_id: COVER, status: "active", created_at: "2026-06-01" }] })
     check("paying agent's book on an open transfer → the covering agent", book.to === COVER, book.out)
+    // RULE MOVED BY THE OWNER (OI-W160-12): an agent-paid lead goes to that agent, never the team rotation.
     const off = await lead(1, {}, {}, "team")
-    check("team tier: a paying agent off the team's board is passed over", off.to === TEAMMATE && /not on the routing team/.test(off.out.reason), off.out)
+    check("team tier: a paying agent off the team's board still gets their own lead", off.to === PAYER, off.out)
+    const offUnpaid = await lead(null, {}, {}, "team")
+    check("…CONTROL: an unpaid lead there goes to the team", offUnpaid.to === TEAMMATE, offUnpaid.out)
     const organic = await lead(null, {}, { campaign_attribution_id: U(201) })
     check("a marketing campaign id with no ad tag is NOT paid on the lead path", organic.to === HOUSE && !/paid-source/.test(organic.out.reason), organic.out)
   }
@@ -230,6 +237,9 @@ async function main() {
     check("untagged: only the brokerage-paid budget is pooled", pooled.campaignCostShare === 30, pooled)
     const fromAgentAd = await resolveLeadAcquisitionCost(two, { leadId: U(500), brokerageId: A, costPerRecord: null, campaignAttributionId: U(201), adCampaignId: U(109) })
     check("a lead from the agent's ad carries none of the brokerage's budget", fromAgentAd.campaignCostShare === null && fromAgentAd.acquisitionCost === null, fromAgentAd)
+    const inBrokerage = db({ ad_campaigns: [campaign(9, { owner_type: "agent", owner_id: PAYER_U }, { marketing_campaign_id: U(201), lifetime_budget: 50 })], leads: [{ id: U(500), brokerage_id: A, campaign_attribution_id: U(201) }], vendor_usage_tracking: [] })
+    const bc = await resolveLeadAcquisitionCost(inBrokerage, { leadId: U(500), brokerageId: A, costPerRecord: null, campaignAttributionId: U(201) })
+    check("W12: the brokerage's lead cost leaves the agent's budget out", bc.campaignCostShare === null, bc)
 
     const { captureAttributionFields } = await import("../lib/lead-magnets/attribution")
     const { captureContact } = await import("../lib/contact-pipeline/contact-capture")
@@ -238,7 +248,7 @@ async function main() {
       return rows(s, "contacts").find((x) => x.id === c.contactId)
     }
     const tag = `?ad_campaign_id=${U(101)}&utm_source=facebook&utm_medium=paid_social`
-    const listingAd = () => [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { targeting_config: { listing_id: U(701), payer: { owner_type: "agent", owner_id: PAYER_U } } })]
+    const listingAd = () => [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { targeting_config: { listing_id: U(701), payer: { owner_type: "agent", owner_id: PAYER_U, credential_id: `pc-${PAYER_U}` } } })]
     const site = await web(db({}, {}, "solo_agent"), tag, { kind: "site" })
     check("POSITIVE CONTROL: a live site ad's tag on the website → payer, attribution + utm", site?.agent_id === PAYER && site?.campaign_attribution_id === U(201) && site?.utm_source === "facebook", site)
     const same = await web(db({ ad_campaigns: listingAd() }, {}, "solo_agent"), tag, { kind: "listing", id: U(701) })
@@ -450,26 +460,38 @@ async function main() {
   console.log("\n§8 — r4: the independent review's cases")
   const excs = (svc: MemClient) => rows(svc, "self_heal_events").filter((x) => x.outcome === "escalated")
   {
-    // A. PAYER RESOLUTION
+    // A. PAYER RESOLUTION — RULE MOVED BY THE OWNER (OI-W160-12)
     const inBrk = await metaLead(db(), 1, "uma")
-    check("A: agent payer inside a BROKERAGE → brokerage rules, an exception", inBrk.contact?.agent_id === HOUSE && excs(G.__LVL.svc).some((x) => x.detail?.flow === "paid_payer_unhonoured"), { c: inBrk.contact?.agent_id, e: excs(G.__LVL.svc) })
-    await metaLead(G.__LVL.svc, 1, "vic")
-    check("A: …one open exception per campaign, not one per lead", excs(G.__LVL.svc).length === 1, excs(G.__LVL.svc).length)
+    check("A/W12: an agent-paid lead in a BROKERAGE reaches that agent, no exception", inBrk.contact?.agent_id === PAYER && excs(G.__LVL.svc).length === 0, { c: inBrk.contact?.agent_id, e: excs(G.__LVL.svc) })
+    const brkPaid = await metaLead(db(), 3, "umb")
+    check("A/W12: CONTROL: a brokerage-paid lead still uses brokerage routing", brkPaid.contact?.agent_id === HOUSE && excs(G.__LVL.svc).length === 0, brkPaid.contact)
+    for (const [name, over, camp] of [
+      ["an ad the agent did not create", {}, { created_by: HOUSE_U }],
+      ["an account that is not the agent's own", {}, { targeting_config: { external_campaign_id: "meta-1", payer: { owner_type: "agent", owner_id: PAYER_U, credential_id: "pc-1" } } }],
+      ["an automatic campaign", {}, { targeting_config: { external_campaign_id: "meta-1", auto_kind: "boost", payer: { owner_type: "agent", owner_id: PAYER_U, credential_id: `pc-${PAYER_U}` } } }],
+    ] as const) {
+      const svc = db({ ...(over as object), ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, camp as never)] })
+      const r = await metaLead(svc, 1, "vic")
+      check(`A/W12: ${name} → refused as payer, exception`, r.contact?.agent_id === HOUSE && excs(svc).some((x) => x.detail?.flow === "paid_payer_unhonoured"), { c: r.contact?.agent_id, e: excs(svc) })
+      await metaLead(svc, 1, "vid")
+      check(`A/W12: …one open exception per campaign (${name})`, excs(svc).length === 1, excs(svc).length)
+    }
     for (const [name, payer] of [["'Agent'", { owner_type: "Agent", owner_id: PAYER_U }], ["'Team'", { owner_type: "Team", owner_id: TEAM }], ["no owner_id", { owner_type: "agent" }]] as const) {
       const svc = db({ ad_campaigns: [campaign(1, payer as never)] })
       const r = await metaLead(svc, 1, "wes")
       const why = rows(svc, "lifecycle_events").find((e) => e.metadata?.assignment)?.metadata.assignment.reason ?? ""
       check(`A: malformed payer (${name}) → exception, said, never silently the brokerage`, excs(svc).length === 1 && /cannot be read/.test(why), { why, c: r.contact?.agent_id })
+      check(`A/W12: …(${name}) not re-labelled: no payer stamped, marked unreadable`, !r.contact?.metadata?.paid_source && r.contact?.metadata?.paid_payer_unreadable === true, r.contact?.metadata)
     }
-    for (const [name, no, over] of [["inactive agent", 4, {}], ["another tenant's team", 2, { teams: [{ id: TEAM, brokerage_id: B, team_lead_id: null, deleted_at: null }] }]] as const) {
-      const svc = db(over as never, {}, no === 4 ? "solo_agent" : "brokerage")
+    for (const [name, no, over] of [["inactive agent", 4, {}], ["another tenant's agent account", 1, { agents: [agent(HOUSE, HOUSE_U, "2026-01-01")] }], ["another tenant's team", 2, { teams: [{ id: TEAM, brokerage_id: B, team_lead_id: null, deleted_at: null }] }]] as const) {
+      const svc = db(over as never)
       const r = await metaLead(svc, no, "xan")
       const why = rows(svc, "lifecycle_events").find((e) => e.metadata?.assignment)?.metadata.assignment.reason ?? ""
       check(`A: ${name} → exception; the record names the actual assignee`, excs(svc).length === 1 && why.includes(`assigned: agent ${r.contact?.agent_id}`) && !/→ brokerage lead desk/.test(why), { why })
     }
     const offBoard = db({}, {}, "team")
     const ob = await metaLead(offBoard, 1, "yan")
-    check("A: a team tenant's payer off the routing team (contact path) → exception, not them", ob.contact?.agent_id !== PAYER && excs(offBoard).length === 1, { a: ob.contact?.agent_id, e: excs(offBoard) })
+    check("A/W12: a team tenant's agent payer off the routing team (contact path) still gets their lead", ob.contact?.agent_id === PAYER && excs(offBoard).length === 0, { a: ob.contact?.agent_id, e: excs(offBoard) })
     const own = await metaLead(db({}, {}, "solo_agent"), 1, "zed")
     check("A: POSITIVE CONTROL: a solo tenant's agent payer is honoured, no exception", own.contact?.agent_id === PAYER && excs(G.__LVL.svc).length === 0, own.contact)
   }
@@ -632,6 +654,14 @@ async function main() {
     const crowdCred = [...Array.from({ length: 25 }, (_, i) => ({ id: `c${i}`, platform: "facebook", account_id: `${i}`, config: { [`page_${PAGE}`]: "1" }, brokerage_id: A, access_token: "tok" })), { id: "cb", platform: "facebook", account_id: "b", config: { [`page_${PAGE}`]: "1" }, brokerage_id: B, access_token: "tok" }]
     const crowded = await metaLead(db({ platform_credentials: crowdCred }), 3, "cal")
     check("§9.7: …the 26th row is still seen", crowded.r.stage === "ambiguous_page", crowded.r)
+  }
+
+  {
+    // W12 — the watch and the brokerage totals
+    const { resolvePaidReroute } = await import("../lib/lead-assignment/contact-assignment") as any
+    const back = await resolvePaidReroute({ brokerageId: A, client: db() as never, payer: { owner_type: "agent", owner_id: PAYER_U, credential_id: `pc-${PAYER_U}` }, adCampaignId: U(101), excludeAgentIds: [HOUSE], source: "ad_lead_form:meta" })
+    check("W12: a re-route of an agent-paid person goes back to who paid, never the rotation", back.agentId === PAYER, back)
+    check("W12: the ROI totals are filtered by who paid", /brokerageTotal && \\(v\\.kind|!brokerageTotal/.test(src("lib/intelligence/roi-ledger.ts")))
   }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail === 0 ? " ✅ WAVE160_LV_LEADS_PASS" : ""}`)

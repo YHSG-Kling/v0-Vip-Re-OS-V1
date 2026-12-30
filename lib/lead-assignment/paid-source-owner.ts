@@ -184,8 +184,18 @@ export async function resolvePayerOwner(db: Db, brokerageId: string, payer: AdPa
     }
   }
 
-  // COST PASS-THROUGH IS HELD FOR THE OWNER: only a team or solo-agent tenant pays for itself.
-  if (tier !== "team" && tier !== "solo_agent") return skip(`paid by agent ${payer.owner_id}, but inside a brokerage an agent does not pay for ads (treated as brokerage-paid)`)
+  // AGENT MAY PAY (owner, 2026-12-30, OI-W160-12): only for a campaign that agent made, billed to the agent's own connected ad
+  // account. Anything else is an unreadable payer: said and raised, never re-labelled as the brokerage's or the agent's.
+  const made = await db.from("ad_campaigns").select("agent_user_id, created_by, targeting_config").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (made.error) return refused("the paid campaign", made.error.message)
+  const m = made.data as { agent_user_id?: string | null; created_by?: string | null; targeting_config?: { auto_kind?: unknown; play?: unknown } | null } | null
+  if (!m || m.agent_user_id !== payer.owner_id || m.created_by !== payer.owner_id || m.targeting_config?.auto_kind || m.targeting_config?.play) {
+    return skip(`paid by agent ${payer.owner_id}, who did not create this ad themselves`)
+  }
+  const account = await db.from("platform_credentials").select("owner_type, owner_id").eq("id", payer.credential_id ?? "00000000-0000-0000-0000-000000000000").eq("brokerage_id", brokerageId).maybeSingle()
+  if (account.error) return refused("the paying agent's ad account", account.error.message)
+  const acct = account.data as { owner_type?: string; owner_id?: string } | null
+  if (acct?.owner_type !== "agent" || acct.owner_id !== payer.owner_id) return skip(`paid by agent ${payer.owner_id}, but the ad account is not that agent's own`)
   const own = await db.from("agents").select("id, is_active").eq("user_id", payer.owner_id).eq("brokerage_id", brokerageId).limit(1)
   if (own.error) return refused("the paying agent", own.error.message)
   const agent = ((own.data ?? []) as Array<{ id: string; is_active: boolean | null }>)[0]
@@ -201,26 +211,12 @@ export async function resolvePayerOwner(db: Db, brokerageId: string, payer: AdPa
     if (agent.is_active === false) return skip(`paid by agent ${agent.id}, inactive`)
     const { redirectForCoverage } = await import("@/lib/agents/coverage-mode")
     const redirected = await redirectForCoverage(db as never, agent.id)
-    if (!redirected || redirected === agent.id) return onBoard(agent.id, why)
+    if (!redirected || redirected === agent.id) return { kind: "agent", agentId: agent.id, reason: why }
     cover = redirected
   }
   const covering = await db.from("agents").select("id, is_active").eq("id", cover).eq("brokerage_id", brokerageId).maybeSingle()
   // Nobody could check the cover: hold, never guess.
   if (covering.error) return refused("the covering agent", covering.error.message)
   if (!(covering.data as { is_active?: boolean | null } | null)?.is_active) return skip(`paid by agent ${agent.id}, whose cover ${cover} cannot take it`)
-  return onBoard(cover, `${why}; they are covered, so the covering agent ${cover} takes it`)
-
-  /** A team tenant's lead stays on the routing team's board (its oldest team, or that team's lead). */
-  async function onBoard(agentId: string, reason: string): Promise<PaidSourceDecision> {
-    if (tier !== "team") return { kind: "agent", agentId, reason }
-    const team = await db.from("teams").select("id, team_lead_id").eq("brokerage_id", brokerageId).is("deleted_at", null).order("created_at", { ascending: true }).limit(1)
-    if (team.error) return refused("the routing team", team.error.message)
-    const t = ((team.data ?? []) as Array<{ id: string; team_lead_id: string | null }>)[0]
-    if (!t) return { kind: "agent", agentId, reason }
-    const a = await db.from("agents").select("team_id, user_id").eq("id", agentId).eq("brokerage_id", brokerageId).maybeSingle()
-    if (a.error) return refused("the paying agent's team", a.error.message)
-    const row = a.data as { team_id?: string | null; user_id?: string | null } | null
-    if (row?.team_id === t.id || (!!t.team_lead_id && row?.user_id === t.team_lead_id)) return { kind: "agent", agentId, reason }
-    return skip("the paying agent is not on the routing team's board")
-  }
+  return { kind: "agent", agentId: cover, reason: `${why}; they are covered, so the covering agent ${cover} takes it` }
 }
