@@ -895,17 +895,30 @@ async function writeLikenessTask(svc: Svc, brokerageId: string, title: string, d
 
 /**
  * DELETION AT A PROVIDER ACCOUNT IS PLATFORM STAFF'S (wave 160 LP2): the tenant cannot open the platform's ElevenLabs, D-ID or
- * Simli account, so the work goes to the people who can, through the one staff bell. Where no platform staff can be reached the
- * brokerage still gets a task, worded as "ask support" — work is never dropped. `told` with no id = the bell carried it.
+ * Simli account, so the people who can get the staff bell. A bell is not a record (r8): every such deletion ALSO writes a task row
+ * in the tenant's own words and a ledger entry, so it stays on a board until someone closes it. A task that cannot be written is
+ * said, whether or not the bell rang.
  */
 async function platformProviderTask(svc: Svc, brokerageId: string, staffText: string, tenantTitle: string, tenantDetail: string = tenantTitle): Promise<{ told: boolean; id: string | null; error: string | null }> {
-  let told = 0
-  try {
-    const { notifyPlatformStaff } = await import("@/lib/notifications/platform-staff")
-    told = await notifyPlatformStaff(svc, { type: "compliance_alert", title: "Delete at a provider: platform account", body: `Account ${brokerageId}. ${staffText}`, priority: "high", entityType: "brokerage", entityId: brokerageId })
-  } catch (e) { console.error("[voice-consent] platform staff could not be told:", (e as Error)?.message) }
-  if (told > 0) return { told: true, id: null, error: null }
-  return { told: false, ...(await writeLikenessTask(svc, brokerageId, tenantTitle, tenantDetail)) }
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const { createHash } = await import("node:crypto")
+  return withActionLedger<{ told: boolean; id: string | null; error: string | null }>(
+    { brokerageId, action: "voice.provider_deletion.task", actor: { type: "system" }, subject: { type: "brokerage", id: brokerageId }, riskClass: "LEGAL", reasonCode: "COMPLIANCE_NOTICE",
+      reasonDetail: staffText.slice(0, 500), idempotencyKey: `voice_provider_deletion:${brokerageId}:${createHash("sha256").update(staffText).digest("hex").slice(0, 20)}`, detail: { staff: staffText } },
+    async () => {
+      let told = 0
+      try {
+        const { notifyPlatformStaff } = await import("@/lib/notifications/platform-staff")
+        told = await notifyPlatformStaff(svc, { type: "compliance_alert", title: "Delete at a provider: platform account", body: `Account ${brokerageId}. ${staffText}`, priority: "high", entityType: "brokerage", entityId: brokerageId })
+      } catch (e) { console.error("[voice-consent] platform staff could not be told:", (e as Error)?.message) }
+      return { told: told > 0, ...(await writeLikenessTask(svc, brokerageId, tenantTitle, tenantDetail)) }
+    },
+    {
+      settle: (r) => ({ status: r.id ? "executed" : "failed", outcome: r.id ? (r.told ? "task_and_staff_told" : "task_only") : "task_not_written", error: r.error }),
+      replay: (claim) => ({ told: false, id: null, error: claim.kind === "refused" ? claim.error : null }),
+    },
+    { client: svc },
+  )
 }
 
 const HELD_BY_PLATFORM = "Platform staff hold the provider account: ask VIPAgents.ai support to do this."
@@ -992,7 +1005,7 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
     const staff = forPlatform.get(title)
     const t = staff ? await platformProviderTask(svc, a.brokerageId, staff, title) : { told: false, ...(await writeLikenessTask(svc, a.brokerageId, title, title)) }
     if (t.id) reach.humanTaskIds.push(t.id)
-    else if (!t.told) reach.errors.push(`human task not written: ${t.error}`)
+    else if (t.error) reach.errors.push(`human task not written: ${t.error}`)
   }
   if (w.ids?.length) {
     const stamp = await svc.from("agent_voice_consents").update({ revocation_reach: reach })
@@ -1034,7 +1047,7 @@ export async function revokeTwinLikenessEverywhere(svc: Svc, a: { brokerageId: s
     const why = "its owner withdrew the grant. Until then it cannot appear here: every route asks the grant ledger."
     const t = await platformProviderTask(svc, a.brokerageId, `Delete the twin's face ${a.likenessId} at its provider (D-ID / Simli): ${why}`, `Ask VIPAgents.ai support to delete the twin's face ${a.likenessId} at its provider (D-ID / Simli): ${why} ${HELD_BY_PLATFORM}`)
     if (t.id) humanTaskIds.push(t.id)
-    else if (!t.told) errors.push(`human task not written: ${t.error}`)
+    else if (t.error) errors.push(`human task not written: ${t.error}`)
   }
   // Z16 (lane MD): a face withdrawn here leaves every open session NOW (its voices were reached by the voice door above).
   // RETRYABLE (lane MD2, P2-2): a face whose every grant row in this tenant was ALREADY withdrawn (a second click after a
@@ -1210,7 +1223,7 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
     out.humanTasks.push(detail)
     const t = staff ? await platformProviderTask(svc, a.brokerageId, staff, title, detail) : { told: false, ...(await writeLikenessTask(svc, a.brokerageId, title, detail)) }
     if (t.id) out.humanTaskIds.push(t.id)
-    else if (!t.told) out.errors.push(`human task not written: ${t.error}`)
+    else if (t.error) out.errors.push(`human task not written: ${t.error}`)
   }
   return out
 }
