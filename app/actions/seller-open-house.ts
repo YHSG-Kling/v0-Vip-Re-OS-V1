@@ -145,7 +145,7 @@ export async function getOpenHouseDashboard(listingId: string) {
   //      still links to the packet panel rather than gating on the URL.
   const { data: packetJobs, error: packetJobsError } = await supabase
     .from("listing_packet_jobs")
-    .select("id, job_type, status, output_url, completed_at")
+    .select("id, job_type, status, output_url, completed_at, config")
     .eq("listing_id", listingId)
     .eq("status", "completed")
     .order("created_at", { ascending: false })
@@ -161,7 +161,7 @@ export async function getOpenHouseDashboard(listingId: string) {
     socialPosts: posts ?? [],
     invitations: realInvitations ?? [],
     rsvpTracking: rsvpTrackingRows ?? [],
-    packetJob: packetJobs?.[0] ?? null,
+    packetJob: packetJobs?.[0] ? (await import("@/lib/documents/listing-packet-pdf")).withholdModelAppraiserSection(packetJobs[0]) : null,
   }
 }
 

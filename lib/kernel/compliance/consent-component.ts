@@ -619,7 +619,7 @@ export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
     purposes: ['site_operation'], channels: [], jurisdiction: 'US', locale: 'en-US',
     template: 'Functional: {brand} remembers which partner link brought you here, keeps one chat conversation together, and remembers that this browser already sent its form details so they are not sent twice.',
     evidence: ['lane 159L draft 05 §1 and §3.1 (v2026-12-04-draft) — the referral cookie, the chat visitor identifier and the identify marker'],
-    counselQuestions: ['Draft 05 §3.1 says Functional can be turned off; the product has no switch for these three today (they are on). Must one be built, or may the draft call them always on?'],
+    counselQuestions: ['Functional has a switch on this site (on until the visitor turns it off; off in an opt-in region until chosen). The sent-once form marker lives in a tenant\'s own website storage, which this switch does not reach: must the text say so?'],
   },
   {
     key: 'cookie_category_analytics', version: 'cookie-analytics-2026-12-07.draft', status: 'draft_requires_approval', consentKind: 'site_privacy',
@@ -839,12 +839,13 @@ export const RECRUITING_PRIVACY_NOTICE_HREF = '/privacy/request?notice=recruitin
 //   · no choice, a browser in an opt-in region (a European time zone — a coarse, IP-free heuristic): everything off until chosen;
 //   · no choice otherwise: notice-and-choice — on, with the banner shown until the visitor acknowledges or chooses.
 
-export const SITE_TRACKING_CATEGORIES = ['necessary', 'analytics', 'marketing'] as const
+export const SITE_TRACKING_CATEGORIES = ['necessary', 'functional', 'analytics', 'marketing'] as const
 export type SiteTrackingCategory = (typeof SITE_TRACKING_CATEGORIES)[number]
 
 /** The store key of each category's short text (the banner renders it; the store holds it once). */
 export const SITE_TRACKING_CATEGORY_WORDING: Readonly<Record<SiteTrackingCategory, string>> = {
   necessary: 'cookie_category_necessary',
+  functional: 'cookie_category_functional',
   analytics: 'cookie_category_analytics',
   marketing: 'cookie_category_marketing',
 }
@@ -852,12 +853,12 @@ export const SITE_TRACKING_CATEGORY_WORDING: Readonly<Record<SiteTrackingCategor
 /**
  * WAVE 159 RESUME (159E1, gate G159-14, OC-23): the categories the banner SHOWS, in the order and under the names of lane 159L's
  * draft 05 §3.1 — each text begins with its category name. `switchId` is the stored switch it turns (null = stated, no switch:
- * Strictly necessary is always on; Functional has no switch in the product yet — the draft says it can be turned off, an open
- * counsel question on cookie_category_functional).
+ * Strictly necessary is always on and carries no switch). Wave 160 LP2: Functional has its switch — off means the partner-link
+ * cookie is not set or used and the chat keeps no identifier in this browser.
  */
 export const SITE_NOTICE_CATEGORIES: ReadonlyArray<{ wording: string; switchId: SiteTrackingCategory | null }> = [
   { wording: SITE_TRACKING_CATEGORY_WORDING.necessary, switchId: null },
-  { wording: 'cookie_category_functional', switchId: null },
+  { wording: SITE_TRACKING_CATEGORY_WORDING.functional, switchId: 'functional' },
   { wording: SITE_TRACKING_CATEGORY_WORDING.analytics, switchId: 'analytics' },
   { wording: SITE_TRACKING_CATEGORY_WORDING.marketing, switchId: 'marketing' },
 ]
@@ -902,6 +903,8 @@ export interface StoredSiteChoices {
   ackVersion: string
   analytics: boolean
   marketing: boolean
+  /** Absent on a choice stored before the switch existed (and read as on). */
+  functional?: boolean
   /** True when the choice was made while the browser sent Global Privacy Control (the person saw the signal-honored notice). */
   gpcSeen: boolean
   chosenAtMs: number
@@ -909,7 +912,7 @@ export interface StoredSiteChoices {
 
 /** PURE — the cookie value for a choice (URL-safe; nothing personal in it). */
 export function serializeSiteChoices(c: StoredSiteChoices): string {
-  return encodeURIComponent(['v1', c.ackVersion, c.analytics ? 'a1' : 'a0', c.marketing ? 'm1' : 'm0', c.gpcSeen ? 'g1' : 'g0', String(Math.floor(c.chosenAtMs / 1000))].join('|'))
+  return encodeURIComponent(['v1', c.ackVersion, c.analytics ? 'a1' : 'a0', c.marketing ? 'm1' : 'm0', c.gpcSeen ? 'g1' : 'g0', String(Math.floor(c.chosenAtMs / 1000)), c.functional === false ? 'f0' : 'f1'].join('|'))
 }
 
 /** PURE — strict parse. Anything that is not exactly the shape is NULL (no choice), never a guessed "yes". */
@@ -918,9 +921,11 @@ function parseSiteChoices(raw: string | null | undefined): StoredSiteChoices | n
   let text: string
   try { text = decodeURIComponent(raw) } catch { return null }
   const p = text.split('|')
-  if (p.length !== 6 || p[0] !== 'v1' || !/^[a-z0-9.-]{1,80}$/.test(p[1])) return null
+  if ((p.length !== 6 && p.length !== 7) || p[0] !== 'v1' || !/^[a-z0-9.-]{1,80}$/.test(p[1])) return null
   if (!/^a[01]$/.test(p[2]) || !/^m[01]$/.test(p[3]) || !/^g[01]$/.test(p[4]) || !/^\d{9,11}$/.test(p[5])) return null
-  return { ackVersion: p[1], analytics: p[2] === 'a1', marketing: p[3] === 'm1', gpcSeen: p[4] === 'g1', chosenAtMs: Number(p[5]) * 1000 }
+  if (p.length === 7 && !/^f[01]$/.test(p[6])) return null
+  // A choice stored before Functional had its own switch carries no f flag. Necessary-only then (a0, m0) stays off (r8).
+  return { ackVersion: p[1], functional: p[6] ? p[6] !== 'f0' : p[2] === 'a1' || p[3] === 'm1', analytics: p[2] === 'a1', marketing: p[3] === 'm1', gpcSeen: p[4] === 'g1', chosenAtMs: Number(p[5]) * 1000 }
 }
 
 /** PURE — this cookie's value out of a `Cookie` header / `document.cookie` string (null when absent). */
@@ -933,6 +938,15 @@ export function siteChoicesFromCookieHeader(cookieHeader: string | null | undefi
   return null
 }
 
+/** The EU / EEA, the United Kingdom, Switzerland and their territories, as ISO 3166-1 alpha-2. */
+const OPT_IN_COUNTRIES = new Set('AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB UK CH AX GF GP MQ RE YT MF GI GG JE IM'.split(' '))
+/** PURE — the same question at a server door, from the hosting platform's country header (x-vercel-ip-country; no address is
+ *  read or kept). An unknown region counts as opt-in: Functional stays off until the visitor chooses (wave 160 LP2 r8). */
+export function isOptInRegionCountry(country: string | null | undefined): boolean {
+  const c = String(country ?? '').trim().toUpperCase()
+  return !/^[A-Z]{2}$/.test(c) || c === 'XX' || OPT_IN_COUNTRIES.has(c)
+}
+
 /** PURE — a coarse, IP-free opt-in-region heuristic from the browser's own time zone (Europe / UK / EU Atlantic islands). */
 export function isOptInRegionTimeZone(timeZone: string | null | undefined): boolean {
   const tz = String(timeZone ?? '')
@@ -943,6 +957,7 @@ export type SiteChoiceBasis = 'chosen' | 'chosen_over_gpc' | 'gpc' | 'opt_in_reg
 
 export interface SiteTrackingChoices {
   necessary: true
+  functional: boolean
   analytics: boolean
   marketing: boolean
   basis: SiteChoiceBasis
@@ -960,13 +975,13 @@ export function siteTrackingChoices(input: { cookieValue?: string | null; gpc: b
   if (stored) {
     const current = stored.ackVersion === siteAcknowledgmentVersion()
     if (gpc && !stored.gpcSeen) {
-      return { necessary: true, analytics: false, marketing: false, basis: 'gpc', gpc, needsAcknowledgment: !current || stored.analytics || stored.marketing, stored }
+      return { necessary: true, functional: stored.functional !== false, analytics: false, marketing: false, basis: 'gpc', gpc, needsAcknowledgment: !current || stored.analytics || stored.marketing, stored }
     }
-    return { necessary: true, analytics: stored.analytics, marketing: stored.marketing, basis: gpc ? 'chosen_over_gpc' : 'chosen', gpc, needsAcknowledgment: !current, stored }
+    return { necessary: true, functional: stored.functional !== false, analytics: stored.analytics, marketing: stored.marketing, basis: gpc ? 'chosen_over_gpc' : 'chosen', gpc, needsAcknowledgment: !current, stored }
   }
-  if (gpc) return { necessary: true, analytics: false, marketing: false, basis: 'gpc', gpc, needsAcknowledgment: true, stored: null }
-  if (input.optInRegion === true) return { necessary: true, analytics: false, marketing: false, basis: 'opt_in_region_default', gpc, needsAcknowledgment: true, stored: null }
-  return { necessary: true, analytics: true, marketing: true, basis: 'notice_default', gpc, needsAcknowledgment: true, stored: null }
+  if (gpc) return { necessary: true, functional: true, analytics: false, marketing: false, basis: 'gpc', gpc, needsAcknowledgment: true, stored: null }
+  if (input.optInRegion === true) return { necessary: true, functional: false, analytics: false, marketing: false, basis: 'opt_in_region_default', gpc, needsAcknowledgment: true, stored: null }
+  return { necessary: true, functional: true, analytics: true, marketing: true, basis: 'notice_default', gpc, needsAcknowledgment: true, stored: null }
 }
 
 /**

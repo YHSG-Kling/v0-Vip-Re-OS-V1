@@ -19,7 +19,7 @@
  *     routing row; MAINTENANCE_DOMAINS + package.json membership (not position)
  *  C. THE TRIAGE, in memory (scripts/in-memory-supabase.ts) — pure classifier + apply rule + tenant-facing gate +
  *     help ranking (positive controls); the model path (applied, answered, evidenced, routed, ledgered); a dark
- *     model → heuristic, still routed; a refused tenant lane → NO model call; the platform lane → platformPaid, no
+ *     model → heuristic, still routed; a refused tenant lane → NO model call; the platform lane → platformPaid, behind the same
  *     tenant gate; an operation-shaped ticket → the SAFE-REPAIR route (operation.failed + the owner's inbox); an
  *     answer that is unsafe / ungrounded is WITHHELD with the reason; a late model → heuristic; a second triage of
  *     the same ticket REPLAYS (ledger idempotency); the consumer's four verdicts; the bus end to end; the door;
@@ -249,7 +249,10 @@ console.log("\n━━━ C · the triage ━━━")
   const t4 = ticket(svc, { lane: "tenant_to_platform", subject: "Our office cannot see the compliance queue", submitted_by_user_id: ADMIN })
   let affordCalled = false
   const r4 = await triageSupportTicket(svc, input(t4, { actor: { userType: "broker" } }), { afford: async () => { affordCalled = true; return { allowed: true, reason: "x" } }, model: async (p) => { calls.push({ platformPaid: p.platformPaid, brokerageId: p.brokerageId }); return verdict({ category: "technical", priority: "medium", answer: null, groundedIn: [], needsHuman: true }) } })
-  ok(!affordCalled && calls[calls.length - 1].platformPaid === true && r4.model === "routed" && r4.needsHuman, "the platform lane rides the platform's own ledger (platformPaid) with no tenant budget gate")
+  // RULE MOVED BY THE OWNER (OI-W160-14, owner-delegated ruling, 2026-12-30): a platform-lane ticket consults the tenant's AI gate (CONTROL: C4's platformPaid).
+  // The platform lane still books on the platform (platformPaid) but now consults
+  // the tenant's AI gate too — a tenant with AI off has its ticket read by no model (was: "no tenant budget gate").
+  ok(affordCalled && calls[calls.length - 1].platformPaid === true && r4.model === "routed" && r4.needsHuman, "the platform lane consults the tenant's AI gate and rides the platform's own ledger (platformPaid)")
 
   // C5 — an operation-shaped ticket → the SAFE-REPAIR route
   const t5 = ticket(svc, { subject: "Invitation email never arrived for our new agent", description: "sent twice, nothing in spam", category: "onboarding" })

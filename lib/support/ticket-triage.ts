@@ -52,6 +52,7 @@ import {
 } from "@/lib/support/ticket-constants"
 // THE ONE tenant-copy rule list (wave 152, lane 152A) — tenantFacingGate below delegates to it.
 import { tenantCopyVerdict } from "@/lib/errors"
+import { DELETION_ACKNOWLEDGEMENT, DELETION_CATEGORY, DELETION_NOTIFICATION } from "@/lib/support/support-sla"
 
 type Svc = any
 
@@ -363,12 +364,15 @@ export async function triageSupportTicket(svc: Svc, input: TriageInput, deps: Tr
     },
     async () => {
       // 1. The help base, then the model (tenant lane gated; platform lane on the platform's own ledger).
+      // An account-deletion request is never read by a model and never answered by one (r8): no help base, fixed wording.
+      const deletion = input.category === DELETION_CATEGORY
       const text = `${input.subject} ${input.description ?? ""}`
-      const candidates = await findHelpCandidates(svc, input.brokerageId, text)
+      const candidates = deletion ? [] : await findHelpCandidates(svc, input.brokerageId, text)
       out.helpCandidateIds = candidates.map((c) => c.id)
       let verdict: TriageModelOutput | null = null
-      let gateNote: string | null = null
-      if (!platformLane) {
+      let gateNote: string | null = deletion ? "account deletion request: fixed wording, a person handles it" : null
+      if (!gateNote) {
+        // BOTH lanes consult the tenant's AI gate (r8): whoever pays, a tenant with AI off has its words read by no model.
         try {
           const g = await (deps.afford ?? defaultAfford)({ brokerageId: input.brokerageId, actor: input.actor ?? null })
           if (!g.allowed) gateNote = `tenant AI lane refused: ${g.reason}`
@@ -393,8 +397,10 @@ export async function triageSupportTicket(svc: Svc, input: TriageInput, deps: Tr
       }
       out.owner = TRIAGE_OWNER_BY_CATEGORY[out.category] ?? "data_steward"
 
+      if (deletion) { out.category = "general"; out.priority = "high"; out.operation = null; out.needsHuman = true; out.summary = "Account deletion request: a person handles it" }
+
       // 3. Apply the SAFE half (counted — a zero-row update is a refusal, not a success; CLAUDE.md §3).
-      out.applied = applyTriageRule({ category: input.category, priority: input.priority }, { category: out.category, priority: out.priority })
+      out.applied = deletion ? { category: null, priority: null } : applyTriageRule({ category: input.category, priority: input.priority }, { category: out.category, priority: out.priority })
       if (out.applied.category || out.applied.priority) {
         const patch: Record<string, unknown> = { updated_at: (deps.now ?? new Date()).toISOString() }
         if (out.applied.category) patch.category = out.applied.category
@@ -406,7 +412,14 @@ export async function triageSupportTicket(svc: Svc, input: TriageInput, deps: Tr
 
       // 4. The ANSWER — grounded in the help base, tenant-safe, or withheld with the reason recorded.
       const answer = verdict?.answer?.trim() || null
-      if (!answer) out.answerWithheldReason = verdict ? "the model found nothing in the help base that answers it" : "no model verdict"
+      if (deletion) {
+        out.answerWithheldReason = "account deletion request: only the fixed wording is sent"
+        if (input.submitterUserId) {
+          const told = await notifyTicketRequester(svc, { brokerageId: input.brokerageId, userId: input.submitterUserId, ticketId: input.ticketId, type: DELETION_NOTIFICATION, title: "Your account deletion request", body: DELETION_ACKNOWLEDGEMENT })
+          if (!told.ok) out.error = `the acknowledgement was not delivered: ${told.error}`
+        }
+      }
+      else if (!answer) out.answerWithheldReason = verdict ? "the model found nothing in the help base that answers it" : "no model verdict"
       else if (candidates.length === 0 || !verdict!.groundedIn.some((id) => out.helpCandidateIds.includes(id))) out.answerWithheldReason = "answer not grounded in an offered help candidate"
       else {
         const gate = tenantFacingGate(answer)
@@ -501,15 +514,15 @@ export async function handleSupportTicketTriaged(
   const ticketId = signal.entityId
   if (!ticketId) return `no ticket on the signal — nothing to verify (watch closed)`
   const { data, error } = await svc.from("support_tickets")
-    .select("id, status, first_response_at, resolved_at, created_at, priority, brokerage_id")
+    .select("id, status, first_response_at, resolved_at, created_at, priority, category, brokerage_id")
     .eq("id", ticketId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
   if (error) { console.error("[ticket-triage] verification read refused:", error.message); return null }
-  const t = data as { id: string; status: string | null; first_response_at: string | null; resolved_at: string | null; created_at: string; priority: string | null } | null
+  const t = data as { id: string; status: string | null; first_response_at: string | null; resolved_at: string | null; created_at: string; priority: string | null; category?: string | null } | null
   if (!t) return `ticket ${ticketId} is not on this tenant — nothing to verify (watch closed)`
   if (t.status === "resolved" || t.status === "closed") return `verified: ticket is ${t.status}${t.resolved_at ? ` (${t.resolved_at})` : ""} — AI triage watch closed`
   if (t.first_response_at) return `verified: a person on the answering side replied at ${t.first_response_at} — AI triage watch closed`
   const { evaluateTicketSla } = await import("@/lib/support/support-sla")
-  const sla = evaluateTicketSla({ created_at: t.created_at, priority: t.priority, status: t.status, first_response_at: t.first_response_at, resolved_at: t.resolved_at }, deps.now ?? new Date())
+  const sla = evaluateTicketSla({ created_at: t.created_at, category: t.category, priority: t.priority, status: t.status, first_response_at: t.first_response_at, resolved_at: t.resolved_at }, deps.now ?? new Date())
   if (sla.breaches.length > 0) return `SLA breached (${sla.breaches.join(", ")}) with no reply — the support SLA sweep owns that escalation; AI triage watch closed`
   return null
 }
@@ -608,6 +621,39 @@ export async function notifyTicketAnsweringSide(svc: Svc, p: { lane: TicketLane;
     }
   } catch (e) { console.error("[ticket-triage] answering-side alert failed:", e instanceof Error ? e.message : String(e)) }
   return 0
+}
+
+/**
+ * TELL THE PERSON WHO ASKED, by bell AND by email (wave 160 LP2 r8) — the requester-side half of the one notifier above. The
+ * address is the users row's, pinned to the tenant; the email rides the platform sender through dispatchEmail as an account
+ * notice (billing_lifecycle, so it reaches a lapsed tenant), once per (ticket, person, wording) on the action ledger. Either half
+ * failing is said: the caller must not report success.
+ */
+export async function notifyTicketRequester(svc: Svc, p: { brokerageId: string; userId: string; ticketId: string; type: string; title: string; body: string }): Promise<{ ok: boolean; error: string | null }> {
+  const problems: string[] = []
+  const { data: prior, error: priorErr } = await svc.from("notifications").select("id").eq("brokerage_id", p.brokerageId).eq("user_id", p.userId).eq("type", p.type).eq("entity_id", p.ticketId).eq("body", p.body).limit(1)
+  if (priorErr || !((prior ?? []) as unknown[]).length) {
+    const { error } = await svc.from("notifications").insert({ user_id: p.userId, brokerage_id: p.brokerageId, type: p.type, title: p.title, body: p.body, entity_type: "support_ticket", entity_id: p.ticketId, priority: "high", is_read: false })
+    if (error) problems.push(`in-app notice: ${error.message}`)
+  }
+  try {
+    const { data: who, error: whoErr } = await svc.from("users").select("email").eq("id", p.userId).eq("brokerage_id", p.brokerageId).maybeSingle()
+    const to = (who as { email?: string | null } | null)?.email
+    if (whoErr || !to) problems.push(`email: ${whoErr?.message ?? "no email address on the account"}`)
+    else {
+      const { createHash } = await import("node:crypto")
+      const { resolveOutboundSender } = await import("@/lib/providers/outbound-sender")
+      const { dispatchEmail } = await import("@/lib/providers/dispatch")
+      const esc = (t: string) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      const sent = await dispatchEmail({
+        brokerageId: p.brokerageId, from: (await resolveOutboundSender(svc, null))?.email, to, subject: p.title, html: `<p>${esc(p.body)}</p>`, text: p.body,
+        systemSource: "billing_lifecycle", channelPurpose: "transactional",
+        ledger: { subject: { type: "support_ticket", id: p.ticketId }, reasonCode: "COMPLIANCE_NOTICE", reasonDetail: p.title, cycle: `${p.type}:${p.userId}:${createHash("sha256").update(p.body).digest("hex").slice(0, 12)}` },
+      })
+      if (!sent.success) problems.push(`email: ${sent.error ?? "not accepted"}`)
+    }
+  } catch (e) { problems.push(`email: ${e instanceof Error ? e.message : String(e)}`) }
+  return { ok: problems.length === 0, error: problems.join("; ") || null }
 }
 
 // ── 10. INTAKE FROM EVERY CHANNEL — an inbound email / SMS becomes a ticket (wave 147, lane 147H; ruling 15) ─────

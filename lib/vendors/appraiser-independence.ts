@@ -96,6 +96,15 @@ function labelNamesAppraisal(label: string | null | undefined): boolean {
   return /\bapprais(al|als|er|ers|e|ed|ing)\b/i.test(label)
 }
 
+// ─── Comparable provenance ───────────────────────────────────────────────────
+
+/** PURE — ONE rule at both appraiser doors (wave 160 LP2 r8; the appraiser packet and the reconsideration package): a comparable
+ *  is handed to an appraiser only when a data provider or the MLS feed is on record as its source. No record (NULL, "none") is
+ *  unknown, and unknown is excluded. An AI web search ("perplexity") is never proven. */
+export function compProvenanceProven(source: string | null | undefined): boolean {
+  return source === "idxbroker" || source === "rentcast" || source === "batchdata"
+}
+
 // ─── The verdict ─────────────────────────────────────────────────────────────
 
 export type AppraiserReachRefusal =
@@ -214,6 +223,20 @@ export const APPRAISER_REACH_ROUTES: readonly AppraiserReachRoute[] = [
     authorship: "model_authored",
     finding:
       "THE ONE VIOLATION FOUND. The prompt carries the listing address and the deal's services, and the model is asked for per-vendor messages — a model nudging an appraiser about a specific property is precisely what appraiser-independence rules forbid. GATED: the action now calls modelAuthoredToVendorVerdict BEFORE the model call and refuses, so no such text is ever produced (and no model spend is incurred producing it).",
+  },
+  {
+    file: "app/actions/ai-listing-packet.ts",
+    what: "fetchAppraiserSiteReport — the packet's appraiser section and the printed binder",
+    reachesVendor: true,
+    authorship: "deterministic",
+    finding: "FIXED wave 160 LP2: a model wrote this section. It now prints recorded listing facts (lib/documents/listing-packet-pdf.ts appraiserPropertyFacts); older model-written sections and their binders are withheld on read.",
+  },
+  {
+    file: "app/actions/appraisal-defense.ts",
+    what: "buildAppraisalDefensePackage — the one-pager handed to the appraiser",
+    reachesVendor: true,
+    authorship: "deterministic",
+    finding: "FIXED wave 160 LP2: AI-web-search comparables, model price recommendations and model rationales are left out; the contract price is only what the agent entered.",
   },
   {
     // wave 155 (155B2 retired the uncalled duplicate in app/actions/vendor-marketplace.ts; survivor: lib/kernel/vendors.ts COMMAND 5,

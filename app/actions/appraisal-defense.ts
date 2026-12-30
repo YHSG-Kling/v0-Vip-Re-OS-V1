@@ -34,6 +34,7 @@
 
 import { createClient } from "@/lib/supabase/server"
 import { requireAuth } from "@/lib/kernel/api-auth"
+import { compProvenanceProven } from "@/lib/vendors/appraiser-independence"
 
 export interface AppraisalDefensePackage {
   generatedAt: string
@@ -148,7 +149,7 @@ export async function buildAppraisalDefensePackage(
     supabase
       .from("cma_comparables")
       .select(
-        `id, address, sale_price, sale_date, square_feet, bedrooms, bathrooms, distance_miles, adjusted_price`,
+        `id, address, sale_price, sale_date, square_feet, bedrooms, bathrooms, distance_miles, adjusted_price, source_provider`,
       )
       .eq("cma_id", report.id)
       .order("sale_date", { ascending: false }),
@@ -165,14 +166,20 @@ export async function buildAppraisalDefensePackage(
     return { success: false, error: "no_comparables" }
   }
 
+  // Wave 160 LP2 (CLAUDE.md §5): this package reaches a licensed appraiser. A comparable an AI web search located and a model's
+  // price recommendation (with its rationale) do not go in it; the other adjustments are the deterministic state rates.
+  const recorded = comps.filter((c) => compProvenanceProven(c.source_provider))
+  if (recorded.length === 0) return { success: false, error: "no_comparables" }
+  const factual = (adjustments ?? []).filter((a: any) => a.adjustment_type !== "price_recommendation")
+
   const adjByComp = new Map<string, any[]>()
-  for (const a of adjustments ?? []) {
+  for (const a of factual) {
     const k = a.comparable_property_id as string
     if (!adjByComp.has(k)) adjByComp.set(k, [])
     adjByComp.get(k)!.push(a)
   }
 
-  const builtComps = comps.map((c) => {
+  const builtComps = recorded.map((c) => {
     const adjs = adjByComp.get(c.id as string) ?? []
     // adjustment_amount is signed (negative subtracts, positive adds);
     // direction is encoded in the sign rather than a separate column.
@@ -214,7 +221,7 @@ export async function buildAppraisalDefensePackage(
   // this report, before the top-3 trim below, so "unattached" means "matches no
   // comp on file" and never "did not make the cut".
   const compIds = new Set((comps ?? []).map((c) => c.id as string))
-  const unattachedAdjustments = (adjustments ?? [])
+  const unattachedAdjustments = factual
     .filter((a) => {
       const id = a.comparable_property_id as string | null
       return !id || !compIds.has(id)
@@ -240,7 +247,8 @@ export async function buildAppraisalDefensePackage(
   const indicatedRangeHigh = Math.max(...adjusted)
   const indicatedMidpoint = adjusted.reduce((s, n) => s + n, 0) / adjusted.length
 
-  const contractPrice = input.contractPrice ?? report.recommended_price ?? null
+  // The contract price is what the agent entered — never our own recommendation dressed as a contract.
+  const contractPrice = input.contractPrice ?? null
   const contractWithinRange =
     contractPrice != null && contractPrice >= indicatedRangeLow && contractPrice <= indicatedRangeHigh
   const spread = indicatedRangeHigh - indicatedRangeLow
@@ -253,7 +261,7 @@ export async function buildAppraisalDefensePackage(
 
   const argumentBullets: string[] = []
   argumentBullets.push(
-    `Three closed comparables within ${Math.max(...top.map((c) => c.distanceMi ?? 0)).toFixed(1)} miles support an adjusted value range of $${Math.round(indicatedRangeLow).toLocaleString()}–$${Math.round(indicatedRangeHigh).toLocaleString()}.`,
+    `${top.length === 1 ? "One closed comparable" : `${top.length} closed comparables`} within ${Math.max(...top.map((c) => c.distanceMi ?? 0)).toFixed(1)} miles support an adjusted value range of $${Math.round(indicatedRangeLow).toLocaleString()}–$${Math.round(indicatedRangeHigh).toLocaleString()}.`,
   )
   if (contractPrice != null) {
     argumentBullets.push(
@@ -323,7 +331,7 @@ export async function buildAppraisalDefensePackage(
       generatedAt: new Date().toISOString(),
       subjectProperty: {
         address: report.property_address as string,
-        listPrice: (report.recommended_price as number | null) ?? null,
+        listPrice: null,
         contractPrice,
         sqft: (report.square_feet as number | null) ?? null,
         bedrooms: (report.bedrooms as number | null) ?? null,

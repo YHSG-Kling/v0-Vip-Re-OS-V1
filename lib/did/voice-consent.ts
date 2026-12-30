@@ -893,6 +893,38 @@ async function writeLikenessTask(svc: Svc, brokerageId: string, title: string, d
   return { id, error: id ? null : "no row returned" }
 }
 
+/**
+ * DELETION AT A PROVIDER ACCOUNT IS PLATFORM STAFF'S (wave 160 LP2): the tenant cannot open the platform's ElevenLabs, D-ID or
+ * Simli account, so the people who can get the staff bell. A bell is not a record (r8): every such deletion ALSO writes a task row
+ * in the tenant's own words and a ledger entry, so it stays on a board until someone closes it. A task that cannot be written is
+ * said, whether or not the bell rang.
+ */
+async function platformProviderTask(svc: Svc, brokerageId: string, withdrawal: string[], staffText: string, tenantTitle: string, tenantDetail: string = tenantTitle): Promise<{ told: boolean; id: string | null; error: string | null }> {
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  const { createHash } = await import("node:crypto")
+  return withActionLedger<{ told: boolean; id: string | null; error: string | null }>(
+    { brokerageId, action: "voice.provider_deletion.task", actor: { type: "system" }, subject: { type: "brokerage", id: brokerageId }, riskClass: "LEGAL", reasonCode: "COMPLIANCE_NOTICE",
+      reasonDetail: staffText.slice(0, 500),
+      // Keyed on the WITHDRAWAL (the grant rows it withdrew): the same event is one task; withdrawing a new grant of the same face is a new one.
+      idempotencyKey: `voice_provider_deletion:${brokerageId}:${createHash("sha256").update(`${[...withdrawal].sort().join(",")}|${staffText}`).digest("hex").slice(0, 20)}`, detail: { staff: staffText, withdrawal } },
+    async () => {
+      let told = 0
+      try {
+        const { notifyPlatformStaff } = await import("@/lib/notifications/platform-staff")
+        told = await notifyPlatformStaff(svc, { type: "compliance_alert", title: "Delete at a provider: platform account", body: `Account ${brokerageId}. ${staffText}`, priority: "high", entityType: "brokerage", entityId: brokerageId })
+      } catch (e) { console.error("[voice-consent] platform staff could not be told:", (e as Error)?.message) }
+      return { told: told > 0, ...(await writeLikenessTask(svc, brokerageId, tenantTitle, tenantDetail)) }
+    },
+    {
+      settle: (r) => ({ status: r.id ? "executed" : "failed", outcome: r.id ? (r.told ? "task_and_staff_told" : "task_only") : "task_not_written", error: r.error }),
+      replay: (claim) => ({ told: false, id: null, error: claim.kind === "refused" ? claim.error : null }),
+    },
+    { client: svc },
+  )
+}
+
+const HELD_BY_PLATFORM = "Platform staff hold the provider account: ask VIPAgents.ai support to do this."
+
 export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
   brokerageId: string
   voiceId: string
@@ -932,6 +964,9 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
     }
     return { ok: true, reach }
   }
+  // Work only platform staff can do (the provider account is the platform's). The tenant words say so; staff get the detail.
+  const forPlatform = new Map<string, string>()
+  const platformOnly = (tenantWords: string, staffWords: string) => { reach.humanTasks.push(tenantWords); forPlatform.set(tenantWords, staffWords) }
   const purge = await svc.from("narration_cache").delete().eq("brokerage_id", a.brokerageId).eq("voice_id", a.voiceId).select("id")
   if (purge.error) {
     reach.errors.push(`narration cache not purged: ${purge.error.message}`)
@@ -942,21 +977,21 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
       const r = await a.deleteProviderVoice(a.voiceId)
       const deleted = r.httpStatus !== null && r.httpStatus >= 200 && r.httpStatus < 300
       reach.providerVoice = { attempted: true, httpStatus: r.httpStatus, deleted, body: r.body }
-      if (!deleted) reach.humanTasks.push(`The provider did not confirm deleting voice ${a.voiceId} (HTTP ${r.httpStatus ?? "none"}). Delete it in the provider account by hand.`)
+      if (!deleted) platformOnly(`The provider did not confirm deleting voice ${a.voiceId}. ${HELD_BY_PLATFORM}`, `The provider did not confirm deleting voice ${a.voiceId} (HTTP ${r.httpStatus ?? "none"}). Delete it in the platform's provider account by hand.`)
     } catch (e) {
       reach.providerVoice = { attempted: true, httpStatus: null, deleted: false, body: String((e as Error)?.message ?? e) }
-      reach.humanTasks.push(`Deleting voice ${a.voiceId} at the provider failed before an answer came back. Check the provider account and delete it by hand.`)
+      platformOnly(`Deleting voice ${a.voiceId} at the provider failed before an answer came back. ${HELD_BY_PLATFORM}`, `Deleting voice ${a.voiceId} failed before an answer came back. Check the platform's provider account and delete it by hand.`)
     }
   } else {
     reach.providerVoice = { attempted: false, reason: "no verified provider deletion call is wired" }
-    reach.humanTasks.push(`Delete voice ${a.voiceId} from the platform's ElevenLabs account (its owner withdrew consent). Until then it cannot speak here: every route asks the consent gate.`)
+    platformOnly(`Ask VIPAgents.ai support to delete voice ${a.voiceId} (its owner withdrew consent). Until then it cannot speak here: every route asks the consent gate. ${HELD_BY_PLATFORM}`, `Delete voice ${a.voiceId} from the platform's ElevenLabs account (its owner withdrew consent).`)
   }
   // Wave 159 (Y8, DG-02): the FACES the withdrawn grant covered leave with it — the gate refuses them at once (the row is
   // withdrawn), and the provider-side deletion is a workflow record a person completes (no verified D-ID deletion call).
   const faces = await readTwinGrantTerms(svc, { ids: w.ids ?? [] })
   if (faces.ledger === "unreadable") reach.errors.push(`the faces this grant covered could not be read: ${faces.error}`)
   else for (const f of new Set(faces.rows.flatMap((r) => r.likenessIds))) {
-    reach.humanTasks.push(`Delete the twin's face ${f} at its provider (D-ID / Simli) — its owner withdrew the grant. Until then it cannot appear here: every route asks the grant ledger.`)
+    platformOnly(`Ask VIPAgents.ai support to delete the twin's face ${f} (voice clone ${a.voiceId}) at its provider (D-ID / Simli) — its owner withdrew the grant. Until then it cannot appear here: every route asks the grant ledger. ${HELD_BY_PLATFORM}`, `Delete the twin's face ${f} at its provider (D-ID / Simli): its owner withdrew the grant.`)
   }
   // Z16 (lane MD): the sessions open on screen NOW, and the renders queued, end with the grant.
   reach.liveReach = await endOpenUsesOfLikeness(svc, {
@@ -969,9 +1004,10 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
   }
   // Each human task is a REAL task row a person sees on the brokerage's task board — never only a string in a JSON column.
   for (const title of reach.humanTasks) {
-    const t = await writeLikenessTask(svc, a.brokerageId, title, title)
+    const staff = forPlatform.get(title)
+    const t = staff ? await platformProviderTask(svc, a.brokerageId, w.ids ?? [], staff, title) : { told: false, ...(await writeLikenessTask(svc, a.brokerageId, title, title)) }
     if (t.id) reach.humanTaskIds.push(t.id)
-    else reach.errors.push(`human task not written: ${t.error}`)
+    else if (t.error) reach.errors.push(`human task not written: ${t.error}`)
   }
   if (w.ids?.length) {
     const stamp = await svc.from("agent_voice_consents").update({ revocation_reach: reach })
@@ -1010,10 +1046,10 @@ export async function revokeTwinLikenessEverywhere(svc: Svc, a: { brokerageId: s
   if (!w.ok) return w
   withdrawn += w.ids.length
   if (w.ids.length) {
-    const title = `Delete the twin's face ${a.likenessId} at its provider (D-ID / Simli) — its owner withdrew the grant. Until then it cannot appear here: every route asks the grant ledger.`
-    const t = await writeLikenessTask(svc, a.brokerageId, title, title)
+    const why = "its owner withdrew the grant. Until then it cannot appear here: every route asks the grant ledger."
+    const t = await platformProviderTask(svc, a.brokerageId, w.ids, `Delete the twin's face ${a.likenessId} at its provider (D-ID / Simli): ${why}`, `Ask VIPAgents.ai support to delete the twin's face ${a.likenessId} at its provider (D-ID / Simli): ${why} ${HELD_BY_PLATFORM}`)
     if (t.id) humanTaskIds.push(t.id)
-    else errors.push(`human task not written: ${t.error}`)
+    else if (t.error) errors.push(`human task not written: ${t.error}`)
   }
   // Z16 (lane MD): a face withdrawn here leaves every open session NOW (its voices were reached by the voice door above).
   // RETRYABLE (lane MD2, P2-2): a face whose every grant row in this tenant was ALREADY withdrawn (a second click after a
@@ -1087,8 +1123,8 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
   const out: AgentLikenessRevocation = { voices: [], simliFaces: [], didAssets: [], humanTasks: [], humanTaskIds: [], errors: [] }
   // Each task's TITLE is plain English with no provider id (it is what the task board shows); the DESCRIPTION carries the ids
   // a person needs to act in the provider's own console.
-  const ownTasks: Array<{ title: string; detail: string }> = []
-  const task = (title: string, detail: string = title) => ownTasks.push({ title, detail })
+  const ownTasks: Array<{ title: string; detail: string; staff?: string }> = []
+  const task = (title: string, detail: string = title, staff?: string) => ownTasks.push({ title, detail, staff })
 
   // ── Cloned voices: live consents for this agent, in this tenant ────────────────────────────────────────────────────────
   const voiceIds = new Set<string>()
@@ -1118,6 +1154,7 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
   }
 
   // ── Wave 159 (Y8, DG-02): grants that cover only a FACE (no voice) — withdrawn too, so the ledger refuses them at once ──────
+  const withdrawnFaceGrants: string[] = []
   const faceGrants = await readTwinGrantTerms(svc, { brokerageId: a.brokerageId, agentId: a.agentId })
   if (faceGrants.ledger === "unreadable") {
     out.errors.push(`face grants could not be listed: ${faceGrants.error}`)
@@ -1127,6 +1164,7 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
     const w = await withdrawRowsById(svc, { brokerageId: a.brokerageId, ids, revokedByUserId: a.revokedByUserId })
     if (!w.ok) { out.errors.push(`face grants not withdrawn: ${w.error}`); task("Withdraw the departed agent's face grants by hand — the automatic withdrawal was refused.") }
     else if (w.ids.length !== ids.length) out.errors.push(`face grants: ${ids.length} standing, ${w.ids.length} withdrawn`)
+    if (w.ok) withdrawnFaceGrants.push(...w.ids)
   }
 
   // ── Faces: the agent's twins in this tenant ────────────────────────────────────────────────────────────────────────────
@@ -1149,7 +1187,8 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
           }
         }
         if (!(provider.attempted && provider.deleted)) {
-          task("Delete the departed agent's live face from the platform's Simli account.",
+          task("Ask VIPAgents.ai support to delete the departed agent's live face (Simli).",
+            `Simli face ${faceId} has to be deleted (its agent left the brokerage). ${HELD_BY_PLATFORM}`,
             `Delete Simli face ${faceId} from the platform's Simli account (its agent left the brokerage)${provider.attempted ? ` — Simli did not confirm the deletion (HTTP ${provider.httpStatus ?? "none"})` : ""}.`)
         }
         // §3: an UPDATE matching nothing also resolves — count it. Pinned to the face it read, so a concurrent rebuild survives.
@@ -1161,8 +1200,10 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
       }
       if (row.did_avatar_id || row.did_agent_id) {
         out.didAssets.push({ assetId: row.id, didAvatarId: row.did_avatar_id, didAgentId: row.did_agent_id })
-        task("Delete the departed agent's video twin from the platform's D-ID account.",
-          `Delete the departed agent's D-ID ${[row.did_avatar_id ? `avatar ${row.did_avatar_id}` : null, row.did_agent_id ? `agent ${row.did_agent_id}` : null].filter(Boolean).join(" and ")} in the platform's D-ID account — no verified D-ID deletion call is wired here.`)
+        const ids = [row.did_avatar_id ? `avatar ${row.did_avatar_id}` : null, row.did_agent_id ? `agent ${row.did_agent_id}` : null].filter(Boolean).join(" and ")
+        task("Ask VIPAgents.ai support to delete the departed agent's video twin (D-ID).",
+          `The departed agent's D-ID ${ids} has to be deleted. ${HELD_BY_PLATFORM}`,
+          `Delete the departed agent's D-ID ${ids} in the platform's D-ID account — no verified D-ID deletion call is wired here.`)
       }
     }
   }
@@ -1182,11 +1223,11 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
 
   // The voice door wrote its own human tasks; these are the ones this door owes. Each is a REAL task row (same table, same shape).
   for (const v of out.voices) if (v.reach) { out.humanTasks.push(...v.reach.humanTasks); out.humanTaskIds.push(...v.reach.humanTaskIds); out.errors.push(...v.reach.errors.map((e) => `voice ${v.voiceId}: ${e}`)) }
-  for (const { title, detail } of ownTasks) {
+  for (const { title, detail, staff } of ownTasks) {
     out.humanTasks.push(detail)
-    const t = await writeLikenessTask(svc, a.brokerageId, title, detail)
+    const t = staff ? await platformProviderTask(svc, a.brokerageId, [...voiceIds, ...withdrawnFaceGrants], staff, title, detail) : { told: false, ...(await writeLikenessTask(svc, a.brokerageId, title, detail)) }
     if (t.id) out.humanTaskIds.push(t.id)
-    else out.errors.push(`human task not written: ${t.error}`)
+    else if (t.error) out.errors.push(`human task not written: ${t.error}`)
   }
   return out
 }

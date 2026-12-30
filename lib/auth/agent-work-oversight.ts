@@ -1066,6 +1066,26 @@ export async function assertOfficeBillingReach(
   return { ok: false, error: "This office's billing belongs to an office outside your assignment." }
 }
 
+/**
+ * WHO MAY CANCEL THE TENANT'S SUBSCRIPTION ONLINE (wave 160 LP2): the tenant's OWNER OF RECORD whatever their seat type (a solo
+ * agent who bought the plan is not on the finance roster), else exactly who assertOfficeBillingReach lets change a payment. The
+ * cancel door and the billing emails ask this ONE question, so an email never sends a person to a button that refuses them.
+ */
+export async function assertSubscriptionCancelReach(
+  svc: Svc,
+  viewer: { userId: string; brokerageId: string; userType: string | null | undefined },
+): Promise<{ ok: true; basis: string } | { ok: false; error: string; unreadable?: true }> {
+  if (!viewer.userId || !viewer.brokerageId) return { ok: false, error: "Your seat could not be confirmed." }
+  const { resolveOwnerOfRecordSeat } = await import("@/lib/kernel/resolve-user-office")
+  const { data: b, error } = await svc.from("brokerages").select("plan_tier, billing_metadata").eq("id", viewer.brokerageId).maybeSingle()
+  if (error) return { ok: false, error: "The tenant record could not be read — billing is held until it can.", unreadable: true }
+  const owner = await resolveOwnerOfRecordSeat(svc, viewer.brokerageId, { roster: ["agent", ...TENANT_ADMIN_USER_TYPES], billingMetadata: (b as { billing_metadata?: unknown } | null)?.billing_metadata ?? null })
+  if (!owner.ok) return { ok: false, error: "The owner of record could not be read — billing is held until it can.", unreadable: true }
+  if (owner.seat?.id === viewer.userId && (owner.basis === "owner_of_record" || (b as { plan_tier?: string | null } | null)?.plan_tier === "solo_agent")) return { ok: true, basis: "owner of record" }
+  const r = await assertOfficeBillingReach(svc, viewer, { locationId: null, act: "change_payment" })
+  return r.ok ? { ok: true, basis: r.basis } : { ok: false, error: r.error, ...(r.unreadable ? { unreadable: true as const } : {}) }
+}
+
 // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
 // THE BROKERAGE'S MONEY POLICY (wave 159, lane 159F1 — review finding R2A-03; owner, verbatim: "owners should be tenant wide and
 // brokers should be per location"; tenant-wide money POLICY is the tenant owner of record's / the tenant finance tier's). A fee

@@ -1,5 +1,6 @@
 'use client'
 
+import { browserAllowsFunctional } from '@/app/components/forms/ConsentBoxes'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useChat } from '@ai-sdk/react'
 import { DefaultChatTransport } from 'ai'
@@ -96,7 +97,8 @@ export function WidgetChatClient({
         try {
           let visitorId: string | null = null
           try {
-            visitorId = window.localStorage.getItem('vip_visitor_id')
+            // Functional off: an id for this page view only, nothing kept in the browser (wave 160 LP2).
+            visitorId = browserAllowsFunctional() ? window.localStorage.getItem('vip_visitor_id') : crypto.randomUUID()
             if (!visitorId) {
               visitorId = crypto.randomUUID()
               window.localStorage.setItem('vip_visitor_id', visitorId)

@@ -202,7 +202,7 @@ export async function setTicketStatusAction(params: { ticketId: string; status: 
   if (!lane.ok) return lane
   // C23 (wave 148, lane 148I — owner ruling 13): platform staff give the reason too — the SAME decision as the office desk
   // (lib/kernel/status-override.ts decideStatusOverride), read against the ticket's current status.
-  const { data: cur, error: curErr } = await svc.from("support_tickets").select("status").eq("id", params.ticketId).maybeSingle()
+  const { data: cur, error: curErr } = await svc.from("support_tickets").select("status, category, brokerage_id, submitted_by_user_id").eq("id", params.ticketId).maybeSingle()
   if (curErr) return { ok: false, error: curErr.message }
   const { decideStatusOverride } = await import("@/lib/kernel/status-override")
   const decision = decideStatusOverride({ entity: "support_ticket", from: (cur as { status?: string | null } | null)?.status ?? null, to: params.status, reason: params.reason ?? null, actor: { userId: auth.userId } })
@@ -214,6 +214,25 @@ export async function setTicketStatusAction(params: { ticketId: string; status: 
   if (error) return { ok: false, error: error.message }
   if ((rows?.length ?? 0) === 0) return { ok: false, error: "Ticket not found" }
   await audit(auth.userId, "support_ticket.status_changed", params.ticketId, { status: params.status, from: decision.from, reason: decision.reason, contract: "C23" })
+  // A deletion request's loop ENDS here: completed or refused, with the reason on the ledger and told to the person who asked.
+  const d = cur as { category?: string | null; brokerage_id?: string | null; submitted_by_user_id?: string | null } | null
+  if (d?.category === "account_deletion" && d.brokerage_id && (params.status === "resolved" || params.status === "closed")) {
+    const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+    let telling: string | null = d.submitted_by_user_id ? "the request was not recorded in the ledger, so nobody was told" : null
+    await ledgerSessionAction({ brokerageId: d.brokerage_id, action: "account.deletion.closed", actor: { type: "user", userId: auth.userId }, subject: { type: "support_ticket", id: params.ticketId }, riskClass: "LEGAL", reasonCode: "HUMAN_REQUESTED", detail: { status: params.status, reason: decision.reason } }, async () => {
+      if (!d.submitted_by_user_id) return { ok: true }
+      const { notifyTicketRequester } = await import("@/lib/support/ticket-triage")
+      const told = await notifyTicketRequester(svc, { brokerageId: d.brokerage_id!, userId: d.submitted_by_user_id, ticketId: params.ticketId, type: "account_deletion_outcome", title: "Your account deletion request has been answered", body: decision.reason.slice(0, 900) })
+      telling = told.error
+      if (told.error) console.error("[support-console] deletion outcome not delivered:", told.error)
+      return { ok: told.ok }
+    })
+    // The status is saved; the person who asked has not been told, so this action does not report success.
+    if (telling) {
+      revalidatePath(`/dashboard/superadmin/support/${params.ticketId}`)
+      return { ok: false, error: `The ticket is ${params.status}, but the person who asked was NOT told (${telling}). Reopen it and close it again to retry, or write to them yourself.` }
+    }
+  }
   revalidatePath(`/dashboard/superadmin/support/${params.ticketId}`)
   revalidatePath("/dashboard/superadmin/support")
   return { ok: true }

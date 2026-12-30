@@ -27,6 +27,7 @@ import { loadUsageOverview } from "@/app/actions/usage-overview"
 // its own "Upgrade Plan" button, so importing it here as well was a second
 // reference to a component this page never mounts.
 import { CurrentPlanCard } from "./current-plan-card"
+import { OwnerCancelCard } from "./owner-cancel-card"
 // The payment portal button moved here from Billing & Tiering's header (wave 159 round QZ, lane SD): this is the tenant's
 // billing page (plan, invoices and now the payment card), and that page links to it once instead of offering two routes.
 import { ManageBillingButton } from "@/app/dashboard/admin/billing/manage-billing-button"
@@ -64,6 +65,18 @@ export default async function BillingSettingsPage() {
   // hand-typed ["broker","admin"] that silently excluded superadmin / broker_admin
   // / broker_owner and bounced the actual owner off their own billing page.
   if (!profile?.brokerage_id || !isBrokerageFinanceAdmin(profile)) {
+    // The owner of record who is not on the finance roster (a solo agent) still needs the cancel door the billing emails name.
+    if (profile?.brokerage_id) {
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      const { assertSubscriptionCancelReach } = await import("@/lib/auth/agent-work-oversight")
+      const svc = createServiceClient()
+      const reach = await assertSubscriptionCancelReach(svc, { userId: user.id, brokerageId: profile.brokerage_id, userType: profile.user_type })
+      if (reach.ok) {
+        const { data: s, error } = await svc.from("subscriptions").select("id, cancel_at, current_period_end").eq("brokerage_id", profile.brokerage_id)
+          .not("stripe_subscription_id", "is", null).in("status", ["active", "trialing", "past_due"]).order("created_at", { ascending: false }).limit(1).maybeSingle()
+        return <OwnerCancelCard subscription={s ?? null} readFailed={!!error} />
+      }
+    }
     // WAVE 159 round QZ (lane FJ): the notice names WHO keeps the plan and seats, so the person knows whom to ask. Read with
     // the person's own session (their brokerage only); a refused or empty read keeps the role words rather than guessing.
     const owner = profile?.brokerage_id ? await brokerOwnerName(supabase, profile.brokerage_id) : null
