@@ -1,0 +1,63 @@
+    const { data: user, error: userErr } = await svc.from("users").select("email").eq("id", userId).eq("brokerage_id", brokerageId).maybeSingle()
+    const to = (user as { email?: string | null } | null)?.email
+    const email = deps.email ?? (async (a) => (await import("@/lib/providers/dispatch")).dispatchEmail({ brokerageId: a.brokerageId, to: a.to, subject: a.subject, text: a.text, html: a.text.split("\n"
+    const mailed = userErr || !to ? { success: false, error: "no email address" } : await email({ brokerageId, to, subject, text }).catch((e) => ({ success: false, error: (e as Error).message }))
+    await adLoopLedger(svc, brokerageId, "ads.summary.weekly", campaigns[0].id, { user_id: userId, campaigns: campaigns.length, emailed: mailed.success, error: mailed.success ? null : mailed.error })
+1095-const memStill = new Set(memFound.map(memKey))
+1096-const memFixed = memBaseline.filter((b) => !memStill.has(b))
+1097-
+1098:check(`no NEW in-memory comparison against a value the column can never hold (${memFound.length} total, ${memBaseline.length} baselined${memQueued.length ? `, ${memQueued.length} queued by a WRITTEN-NOT-APPLIED migration: ${[...new Set(memQueued.map((v) => `${v.column}=${v.value}`))].join(", ")}` : ""})`,
+309-  params: Record<string, unknown>
+310:  ledger: Omit<NonNullable<DispatchActorContext["ledger"]>, "idempotencyKey">
+311-}
+312-export interface SendIntentRecord {
+313-  v: number
+314-  action: string
+--
+352-  void _dropped
+353:  const replay: SendIntentReplay = { kind, params: rest as Record<string, unknown>, ledger: ledgerRest }
+354-  let replayJson = ""
+355-  try { replayJson = JSON.stringify(replay) } catch { replayJson = "" }
+356-  const fits = replayJson.length > 0 && replayJson.length <= SEND_INTENT_REPLAY_MAX_BYTES
+357-  const intent: SendIntentRecord = {
+--
+2736-function heldSendEnvelope(params: DispatchActorContext, channel: "email" | "sms"): { kind: "email" | "sms"; params: Record<string, unknown> } | null {
+2737:  const { origin: _o, ledger: _l, ...rest } = params as unknown as Record<string, unknown>
+2738-  void _o; void _l
+2739-  try {
+2740-    const json = JSON.stringify(rest)
+2741-    return json.length <= SEND_INTENT_REPLAY_MAX_BYTES ? { kind: channel, params: JSON.parse(json) as Record<string, unknown> } : null
+--
+2931-  const out = env.kind === "sms"
+2932:    ? await dispatchSms({ ...(params as unknown as DispatchSmsParams), ledger: { reasonCode: "HUMAN_REQUESTED", reasonDetail: `released by send approval ${a.approvalId}` } })
+2933:    : await dispatchEmail({ ...(params as unknown as DispatchEmailParams), ledger: { reasonCode: "HUMAN_REQUESTED", reasonDetail: `released by send approval ${a.approvalId}` } })
+2934-  // Round 3: an approval the sink found SUPERSEDED (the thread moved on) or EXPIRED can never send — the hold is CLOSED (a terminal
+2935-  // decision row), so it leaves the approval queue instead of sitting there forever.
+2936-  const stale = out.providerKey === "sink_rule_gate" ? /\[decision_superseded\]/.test(out.error ?? "") ? "superseded" : /\[decision_expired\]/.test(out.error ?? "") ? "expired" : null : null
+2937-  if (stale) await declineHeldSend(svc, { brokerageId: a.brokerageId, holdId, deciderUserId: approver, reason: stale })
+541-    }
+542-    // A FORWARDER (`dispatchEmail(p)`, `dispatchEmail(params as never)`) passes its caller's object
+543-    // through; the WHY is the caller's, which the stripe / stall / door proofs pin. Counted, published.
+544-    const isForwarder = (arg: string) => /^\s*[A-Za-z_$][\w$]*(\s+as\s+[\w<>[\]]+)?\s*$/.test(arg)
+545-    let forwarders = 0
+546-    const sites: Array<{ at: string; names: boolean }> = []
+547-    for (const rel of [...walkTs("lib"), ...walkTs("app")]) {
+548-      const raw = read(rel)
+549-      if (!callRe.test(raw)) { callRe.lastIndex = 0; continue }
+550-      callRe.lastIndex = 0
+551-      const masked = blankStrings(raw)
+552-      const bare = blankComments(raw)
+553-      let m: RegExpExecArray | null
+554-      while ((m = callRe.exec(masked))) {
+555-        if (/(function|async|export)\s+$/.test(masked.slice(Math.max(0, m.index - 20), m.index))) continue
+556-        let i = m.index + m[0].length, depth = 1
+557-        while (i < masked.length && depth > 0) { const c = masked[i]; if (c === "(") depth++; else if (c === ")") depth--; i++ }
+558-        const arg = bare.slice(m.index + m[0].length, i - 1)
+559-        if (isForwarder(arg)) { forwarders++; continue }
+560-        sites.push({ at: `${rel}:${masked.slice(0, m.index).split("\n").length}`, names: namesWhy(arg) })
+561-      }
+562-    }
+563-    const silent = sites.filter((s) => !s.names)
+564-    console.log(`  · census: ${sites.length} chokepoint call sites (dispatchEmail / dispatchSms / dispatchDirectMail / placeOutboundAiCall / insertPortalMessage) under lib/ + app/, ${forwarders} 
+565-    check("the census ran over a non-trivial tree (denominator > 0)", sites.length >= 50, `sites=${sites.length}`)
+566:    check("EVERY chokepoint call site names a canonical WHY (UNSPECIFIED trends to 0)", silent.length === 0, silent.map((s) => s.at).join(" · "))
