@@ -276,6 +276,12 @@ async function p() {
     const page = path.replace(/\/L1$/, "/[listingId]").replace(/^\//, "")
     check(`QR ${kind}${refs.listingId ? " (listing)" : ""} opens a page that exists (${path})`, existsSync(join(ROOT, "app", page, "page.tsx")))
   }
+  const refuses = (photos: unknown, o?: unknown) => { try { brand.listingPhotoFrames(photos, [], o); return false } catch (e) { return /AI-generated/.test(String(e)) } }
+  check("a non-demo listing with an AI photo source is refused", refuses([{ url: "a", source: "ai_generated_demo" }]) && refuses([{ url: "a" }], { mediaSources: ["ai_generated_demo"] }))
+  check("control: a demo render and a real owner upload are accepted", !refuses([{ url: "a", source: "ai_generated_demo" }], { demo: true }) && !refuses([{ url: "a", source: "owner_upload" }]))
+  const fit = ((await import("../lib/video/cinema-finish")) as any).photoFit
+  check("a landscape photo on 9:16 is layered and never enlarged past 1.6x; square and wide stay full bleed", !!fit && fit(1248, 832, 1080, 1920).layered && fit(1248, 832, 1080, 1920).to <= 1.6 && !fit(1248, 832, 1080, 1080).layered && !fit(1248, 832, 1920, 1080).layered && fit(1248, 832, 1920, 1080).to <= 1.6)
+  check("source: both compositions carry the demo label on every frame", ["remotion/JustListedReel.tsx", "remotion/NewsletterDigestVideo.tsx"].every((f) => /<DemoLabel /.test(src(f))))
   // The bed: two synthesized beds 20 dB apart must both land 18-20 dB under the voice.
   const { mixBackgroundMusic } = await import("../lib/remotion/music-mixer")
   const dir = mkdtempSync(join(tmpdir(), "w160-bed-"))
@@ -335,6 +341,7 @@ async function s() {
 
 const SECTIONS: Record<string, () => Promise<void>> = { l, m, n, o, p, s, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["p", "lib/video/reel-brand.ts", "if (!opts.demo && sources.some", "if (opts.demo && sources.some"],
   ["v", "lib/video/promo-approval-loop.ts", "if (!reelBrand.logoUrl) return", "if (reelBrand.logoUrl === undefined) return"],
   ["n", "lib/video/caption-plan.ts", "if (natural) return clausesOf(words).flatMap((c) => splitClause(c, maxWords))", "if (natural) return clausesOf(words).flatMap((c) => [c.slice(0, maxWords), c.slice(maxWords)].filter((x) => x.length))"],
   ["p", "lib/video/cinema-finish.ts", 'if (own === "newsreader") return', 'if (own === "newsreader-off") return'],

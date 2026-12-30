@@ -22,6 +22,8 @@
  * pure-data — no DB access; the render endpoint resolves data and
  * passes it in via inputProps.
  */
+import { DemoLabel } from "./components/DemoLabel"
+import { PhotoStage } from "./components/PhotoStage"
 import { LogoPlate } from "./components/LogoPlate"
 import { SafeProbe } from "./components/SafeProbe"
 import { useTenantFonts } from "./components/tenant-font"
@@ -55,6 +57,8 @@ export interface JustListedReelProps {
   sqft: string
   /** Property images in display order. 1-8 images supported. */
   imageUrls: string[]
+  /** "ai_generated_demo" on a demo render only: every frame then says so. Real listings never carry AI images. */
+  photoSource?: string | null
   /** Brokerage + agent branding. */
   brand: {
     primaryColor: string
@@ -114,10 +118,6 @@ const COVER = BOOKENDS.introFrames
 // b-roll beat lands on the fact cards.
 const CTA   = BOOKENDS.outroFrames
 const PHOTO_GRADE = "url(#w160-warm) saturate(1.08)"
-const focusOf = (focus: JustListedReelProps["photoFocus"], url: string) => {
-  const f = focus?.[url]
-  return f ? `${Math.round(f.x * 100)}% ${Math.round(f.y * 100)}%` : "50% 50%"
-}
 
 export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
   const { durationInFrames } = useVideoConfig()
@@ -179,6 +179,7 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
         <CTAFrame {...props} />
       </Sequence>
 
+      <DemoLabel photoSource={props.photoSource} />
       <SafeProbe on={(props as { measureSafeArea?: boolean }).measureSafeArea} />
       <AdPlacementChrome
         instant
@@ -214,10 +215,9 @@ const CoverFrame: React.FC<JustListedReelProps> = ({ hook, address, cityState, p
   const { safe, type } = cinemaFrame(width, height)
   const cover = imageUrls[0]
   // The first frame is complete (it is the poster): only the photo moves.
-  const scale = interpolate(frame, [0, COVER], [1.0, 1.05], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   return (
     <AbsoluteFill style={{ backgroundColor: brand.primaryColor }}>
-      {cover && <SafeImg src={cover} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: focusOf(photoFocus, cover), scale, filter: PHOTO_GRADE }} />}
+      {cover && <PhotoStage src={cover} focus={photoFocus?.[cover]} progress={frame / COVER} filter={PHOTO_GRADE} />}
       <AbsoluteFill style={{ background: "linear-gradient(to top, rgba(8,12,20,0.88) 8%, rgba(8,12,20,0.55) 34%, transparent 60%)" }} />
       <div style={{ position: "absolute", left: safe.left + 16, right: safe.right + 16, bottom: safe.bottom, color: "#fff" }}>
         {/* The MLS cut stays unbranded; every other cover carries the logo. */}
@@ -252,8 +252,6 @@ const PropertyImages: React.FC<{ images: string[]; spans: Array<{ from: number; 
   const activeSlot = spans[idx] ?? { from: 0, durationInFrames: 1, photoIndex: 0 }
   const slideFrames = activeSlot.durationInFrames
   const localFrame = frame - activeSlot.from
-  // Ken-burns: subtle scale + drift over each slide
-  const scale = interpolate(localFrame, [0, slideFrames], [1.0, 1.08], { extrapolateLeft: "clamp", extrapolateRight: "clamp", output: "perceptual-scale" })
   // The next photo wipes in over the one before it, so no frame is dim or empty.
   const fade = slideFadeRange(slideFrames, 8)
   const wipe = fade && idx > 0 ? interpolate(localFrame, [0, fade[1] - fade[0]], [100, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) : 0
@@ -279,19 +277,8 @@ const PropertyImages: React.FC<{ images: string[]; spans: Array<{ from: number; 
   }
   return (
     <AbsoluteFill>
-      {before && wipe > 0 && <SafeImg src={before} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: focusOf(focus, before), scale: 1.08, filter: PHOTO_GRADE, position: "absolute" }} />}
-      <SafeImg
-        src={url}
-        style={{
-          width: "100%",
-          height: "100%",
-          objectFit: "cover",
-          objectPosition: focusOf(focus, url),
-          scale,
-          filter: PHOTO_GRADE,
-          clipPath: `inset(0 0 0 ${wipe}%)`,
-        }}
-      />
+      {before && wipe > 0 && <PhotoStage src={before} focus={focus?.[before]} progress={1} direction={(idx - 1) % 2 ? -1 : 1} filter={PHOTO_GRADE} />}
+      <PhotoStage src={url} focus={focus?.[url]} progress={localFrame / Math.max(1, slideFrames)} direction={idx % 2 ? -1 : 1} filter={PHOTO_GRADE} wipe={wipe} />
       <AbsoluteFill style={{ background: "linear-gradient(to top, rgba(0,0,0,0.45), transparent 32%)" }} />
     </AbsoluteFill>
   )
@@ -312,7 +299,7 @@ const FactCards: React.FC<JustListedReelProps> = ({ price, bedrooms, bathrooms, 
   const back = imageUrls[5]
   return (
     <AbsoluteFill style={{ backgroundColor: brand.primaryColor, color: "#fff", justifyContent: "center", alignItems: "center" }}>
-      {back && <SafeImg src={back} style={{ position: "absolute", width: "100%", height: "100%", objectFit: "cover", objectPosition: focusOf(photoFocus, back), filter: PHOTO_GRADE }} />}
+      {back && <PhotoStage src={back} focus={photoFocus?.[back]} progress={0.5} filter={PHOTO_GRADE} />}
       <AbsoluteFill style={{ backgroundColor: brand.primaryColor, opacity: 0.84 }} />
       <div style={{ position: "relative", textAlign: "center", marginBottom: height > width ? Math.round(height * 0.16) : 0 }}>
         {price && <div style={{ fontFamily: "var(--display)", fontSize: type.display * 1.5, fontWeight: 800, translate: `0 ${rise(0)}px` }}>{price}</div>}
