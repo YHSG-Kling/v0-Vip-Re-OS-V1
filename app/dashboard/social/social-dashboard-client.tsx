@@ -772,6 +772,9 @@ export function SocialDashboardClient({
 
                           {/* Content */}
                           <p className="text-sm text-foreground line-clamp-3 mb-2">{post.content}</p>
+                          {Array.isArray((post.post_brief as { state_advisories?: unknown } | null)?.state_advisories) && (
+                            <p className="text-xs text-amber-700 mb-2">{(post.post_brief as { state_advisories: string[] }).state_advisories.join("; ")}</p>
+                          )}
                           {/* Turn the post into a video — merged from the legacy Social Planner (lane 85E). */}
                           {post.content && (
                             <VideoGenerationButtons script={post.content} title={`Social Post - ${post.platform}`} size="sm" className="mb-2" />
