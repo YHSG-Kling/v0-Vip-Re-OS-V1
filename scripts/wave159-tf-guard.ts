@@ -193,7 +193,7 @@ async function main() {
     const TB = await load("app/dashboard/admin/phone-settings/twilio-byo-card.tsx")
     const Card = TB.TelephoneConnectCard
     const view = (extra: any = {}) => ({ owner: "agent", ownerLabel: "Your own account", teamId: null, connected: false, method: null, accountSidLast4: null, revokedAt: null,
-      payer: "The brokerage's platform-managed bill", access: "Only you", fromNumber: null, numbers: [], registration: null, usage: "No calls or texts yet", canManage: true, ...extra })
+      payer: "The brokerage's platform-managed bill", access: "Only you", fromNumber: null, numbers: [], lines: [] /* FIXTURE MOVED (wave 160 F6): the view carries per-line registration */, registration: null, usage: "No calls or texts yet", canManage: true, ...extra })
     const msg = typeof TT.TWILIO_CONNECT_NOT_SET_UP === "string" ? TT.TWILIO_CONNECT_NOT_SET_UP : "The platform still has to finish connecting Twilio."
     const bareHtml = Card ? render(h(Card, { views: [view()], connectConfigured: false, notSetUpMessage: msg, outcome: null, bare: true })) : ""
     check("T3 NEGATIVE (red at base: the column held the card's box, an amber box inside it and a box per account) — on Settings the card draws no box of its own, the not-set-up notice is a ruled line, and the account's billing rows open on demand",

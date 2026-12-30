@@ -12,6 +12,7 @@
 // (parsed body, no header access) can express — so it stays on raw fetch, documented inline.
 
 import { callConnector, type GatewayAuth } from "@/lib/agentic-os/connector-gateway"
+import { INSTAGRAM_CAROUSEL_MAX } from "@/lib/video/media-variant-contract"
 import { graphPost } from "@/lib/providers/meta/client"
 import { withActionLedger, isTimeoutLike, type ActionReasonCode, type LedgerClient } from "@/lib/kernel/action-ledger"
 import { resolveMediaInfo, type MediaInfo, type MediaKind } from "@/lib/social/media-kind"
@@ -68,9 +69,8 @@ export interface PublishResult {
   warning?: string
 }
 
-/** https://developers.facebook.com/documentation/instagram-platform/content-publishing — a carousel holds up to 20 images,
- *  videos or both, all cropped to the FIRST item's aspect ratio. (Read 2026-12-30.) */
-export const INSTAGRAM_CAROUSEL_MAX = 20
+// TOMBSTONE (wave 160 integration): INSTAGRAM_CAROUSEL_MAX moved beside the other carousel bounds,
+// lib/video/media-variant-contract.ts SOCIAL_CAROUSEL_SLIDES; this publisher imports it.
 /** Same page: each account may publish 50 posts in a rolling 24 hours; a carousel counts as one. */
 const INSTAGRAM_DAILY_POSTS = 50
 
@@ -752,7 +752,7 @@ async function publishToGoogleBusiness(params: PublishParams): Promise<PublishRe
  * WHAT ONE POST MAY CARRY — the one table. photos / videos = how many; mix = both together. A post over a cap is refused before
  * any upload; nothing is split (no brief allows it).
  *   facebook  https://developers.facebook.com/docs/pages-api/posts/ · /docs/graph-api/reference/page/photos/ — no cap stated
- *   instagram INSTAGRAM_CAROUSEL_MAX above (20, cited there)
+ *   instagram INSTAGRAM_CAROUSEL_MAX, lib/video/media-variant-contract.ts (20, cited there)
  *   linkedin  https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/multiimage-post-api — 2..20 images
  *   twitter   https://docs.x.com/x-api/posts/create-post — up to 4 photos, OR 1 GIF, OR 1 video (read 2026-12-30)
  *   tiktok    https://developers.tiktok.com/doc/content-posting-api-reference-direct-post — one video

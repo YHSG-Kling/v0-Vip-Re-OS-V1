@@ -406,7 +406,7 @@ function AdPayerControl({ campaignId, status }: { campaignId: string; status: st
     <div className="flex flex-wrap gap-2">
       {may.own && <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(chooseAdPayerAction(campaignId, true), "Paid from your own ad account")}>Pay from my own ad account</Button>}
       {may.team && <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(chooseAdPayerAction(campaignId, true, "team"), "Paid from the team's ad account")}>Put on the team&apos;s account</Button>}
-      {(may.own || may.team) && <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(chooseAdPayerAction(campaignId, false), "Paid by the brokerage")}>Use the default account</Button>}
+      {(may.own || may.team) && <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(chooseAdPayerAction(campaignId, false), "Paid by the default account")}>Use the default account</Button>}
       {status === "approved" && <Button size="sm" variant="link" className="min-h-11 px-0" onClick={() => run(remindAdSpendApproverAction(campaignId), "Reminder sent")}>Remind the approver</Button>}
     </div>
   )

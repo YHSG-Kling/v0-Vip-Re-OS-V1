@@ -715,7 +715,7 @@ const CAPS: Cap[] = [
     src: SRC_160, keys: ["md:contingency_deadline_tracking"], covers: [],
     chain: "ensureContingencyDeadlines (lib/transactions/contingency-deadlines.ts)",
     status: "PARTIAL", before: "M2", intended: "M2", target: "M2", verify: "source inspection", lane: "—", owner: "none",
-    ev: [["lib/transactions/contingency-deadlines.ts", 91, "ensureContingencyDeadlines", "d"], ["lib/transactions/offer-bridge.ts", 603, "ensureContingencyDeadlines", "c"]],
+    ev: [["lib/transactions/contingency-deadlines.ts", 91, "ensureContingencyDeadlines", "d"], ["lib/transactions/offer-bridge.ts", 602, "ensureContingencyDeadlines", "c"]],
     note: "Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Financed and cash deals are not driven side by side." },
   { id: "closing_compliance_review", wave: 160, band: "160", req: "Closing compliance: the deal file is checked against the governing terms before close.",
     src: SRC_160, keys: ["md:closing_compliance"], covers: [],
