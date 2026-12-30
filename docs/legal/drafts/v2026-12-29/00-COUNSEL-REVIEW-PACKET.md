@@ -11,7 +11,7 @@ was re-read for this rebuild.
 
 | Row | What is true in the product | Status |
 |---|---|---|
-| MP-3 | Reply words that stop messages are the list in `lib/comms/opt-out-utils.ts`; counsel reads that list, not a summary of it | Built |
+| MP-3 | Reply words that stop messages are the list in `lib/ai-isa/opt-out-utils.ts`; counsel reads that list, not a summary of it | Built |
 | MP-4 | Holds today: m1408 is applied (ledger `20261216041812`, 2026-12-16), so acceptance receipts are append-only | Built |
 | PL-09-08 | Calling hours: the earlier packet said 8 p.m. only for Florida and unverified states, 9 p.m. otherwise. The owner has since ruled national scope — a federal 8 a.m.–9 p.m. floor plus a row per state, and an area code never establishes the state. Counsel reads the state rows | Partial |
 
