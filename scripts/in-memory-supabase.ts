@@ -46,6 +46,11 @@ export interface MemOptions {
    * already resolve on their conflict columns). Off by default — existing proofs see exactly what they saw.
    */
   unique?: Record<string, string[][]>
+  /**
+   * Wave 160 (lane LV-COMMS): a column's live TYPE, where the refusal matters. `text`: a `col->>key` filter is refused
+   * 42883. `jsonb`: LIKE / ILIKE on the column is refused 42883 and `.eq` takes JSON text (22P02 otherwise), as PostgREST does.
+   */
+  columnTypes?: Record<string, Record<string, "text" | "jsonb">>
 }
 
 type Filter = (row: Row) => boolean
@@ -93,7 +98,14 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
     let orderBy: { col: string; asc: boolean } | null = null
     let selectAfterWrite = false
 
+    /** A refusal the column's declared type forces (opts.columnTypes). */
+    let typeError: { message: string; code: string } | null = null
+    const typed = opts.columnTypes?.[table] ?? {}
+    const likeOnJsonb = (col: string) => { if (typed[col] === "jsonb") typeError = { message: "operator does not exist: jsonb ~~* unknown", code: "42883" } }
     const fail = (): { data: null; error: { message: string; code: string } } | null => {
+      const arrow = filterCols.find((c) => c.includes("->") && typed[c.split("->")[0]] === "text")
+      if (arrow) return { data: null, error: { message: "operator does not exist: text ->> unknown", code: "42883" } }
+      if (typeError) return { data: null, error: typeError }
       if (opts.missingTables?.includes(table)) return { data: null, error: { message: `relation "public.${table}" does not exist`, code: "42P01" } }
       if (opts.refuse?.[table]) return { data: null, error: { message: opts.refuse[table], code: "42501" } }
       const missing = opts.missingColumns?.[table] ?? []
@@ -180,7 +192,15 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
       upsert(rowOrRows: Row | Row[], o?: { onConflict?: string }) { op = "upsert"; inserted = Array.isArray(rowOrRows) ? rowOrRows : [rowOrRows]; conflictCols = (o?.onConflict ?? "id").split(",").map((s) => s.trim()).filter(Boolean); return b },
       update(p: Row) { op = "update"; patch = p; return b },
       delete() { op = "delete"; return b },
-      eq(col: string, v: unknown) { filterCols.push(col); filters.push((r) => val(r, col) === v); return b },
+      eq(col: string, v: unknown) {
+        filterCols.push(col)
+        if (typed[col] === "jsonb") {
+          try { const want = JSON.stringify(JSON.parse(String(v))); filters.push((r) => JSON.stringify(r[col]) === want) }
+          catch { typeError = { message: "invalid input syntax for type json", code: "22P02" } }
+          return b
+        }
+        filters.push((r) => val(r, col) === v); return b
+      },
       neq(col: string, v: unknown) { filterCols.push(col); filters.push((r) => val(r, col) !== v); return b },
       // Wave 103 (103D): `.ilike(col, pattern)` — PostgREST's case-insensitive LIKE (`%` / `_`
       // wildcards, `\` escapes). The consented email capture and the vendor-seat contact link match
@@ -188,14 +208,14 @@ export function memSupabase(seed: Record<string, Row[]>, opts: MemOptions = {}):
       // 2026-12-21: ONE backslash escapes `%` / `_`, as Postgres ILIKE reads it (proved live: `jane\_doe@…` matches the
       // underscore literally and not `janeXdoe@…`). This used to want TWO, so an escaped address could never match here.
       ilike(col: string, pattern: string) {
-        filterCols.push(col)
+        filterCols.push(col); likeOnJsonb(col)
         const re = new RegExp(`^${pattern.replace(/[.*+?^${}()|[\]]/g, "\\$&").replace(/\\([%_])/g, (_m, c) => (c === "%" ? "\\x25" : "\\x5f")).replace(/%/g, ".*").replace(/_/g, ".")}$`, "i")
         filters.push((r) => typeof val(r, col) === "string" && re.test(val(r, col)))
         return b
       },
       // Wave 159 (OI-Y11-2): `.like(col, pattern)` — the case-SENSITIVE sibling of `.ilike()`, same grammar.
       like(col: string, pattern: string) {
-        filterCols.push(col)
+        filterCols.push(col); likeOnJsonb(col)
         const re = new RegExp(`^${pattern.replace(/[.*+?^${}()|[\]]/g, "\\$&").replace(/\\([%_])/g, (_m, c) => (c === "%" ? "\\x25" : "\\x5f")).replace(/%/g, ".*").replace(/_/g, ".")}$`)
         filters.push((r) => typeof val(r, col) === "string" && re.test(val(r, col)))
         return b
