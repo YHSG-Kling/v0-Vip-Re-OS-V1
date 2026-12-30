@@ -52,7 +52,7 @@ import { KernelEvent } from "@/lib/kernel/events"
 // in normalizeInbound, so it calls the lib writer — never the "use server" action,
 // which now refuses inbound provenance from an unauthenticated caller.
 import { processOptOutFromVerifiedInbound } from "@/lib/ai-isa/opt-out-writer"
-import { detectOptOutIntent } from "@/lib/ai-isa/opt-out-utils"
+import { detectOptOutIntent, stopRequestChannels } from "@/lib/ai-isa/opt-out-utils"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 // Wave 159 Dec 23 (lane ID): the sender verdict is resolveSenderIdentity (loaded lazily below); only its TYPE is imported here.
@@ -90,6 +90,16 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const inbound = result.message
 
+  // A STOP keyed only by the number: texts and calls (THE ONE STOP RULE, opt-out-utils stopRequestChannels). False = not recorded.
+  const numberKeyedStop = async (brokerageId: string): Promise<boolean> => {
+    const { addSuppression } = await import("@/lib/kernel/compliance/check-suppression")
+    for (const channel of stopRequestChannels(inbound.text).filter((c): c is "sms" | "phone" => c === "sms" || c === "phone")) {
+      const r = await addSuppression({ brokerageId, phone: inbound.fromPhone as string, channel, reason: "Replied STOP", source: "sms_stop" }, { client: supabase as never, idempotent: true })
+      if (!r.suppressed) return false
+    }
+    return true
+  }
+
   // ── Step 1b: Twilio per-number tenancy — the CALLED number IS the tenant ────
   // (no brokerage_id query param needed on per-number webhooks; the same
   // registry the voice lane binds). Also remembers the number's agent so an
@@ -108,17 +118,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           const tenants = await tenantsForNumber(supabase, inbound.toPhone)
           const { addSuppression } = await import("@/lib/kernel/compliance/check-suppression")
           for (const brokerageId of tenants) {
-            const r = await addSuppression({ brokerageId, phone: inbound.fromPhone as string, channel: "sms", reason: "Replied STOP", source: "sms_stop" }, { client: supabase as never, idempotent: true })
-            if (!r.suppressed) return NextResponse.json({ error: "Could not record the opt-out" }, { status: 503 })
+            if (!(await numberKeyedStop(brokerageId))) return NextResponse.json({ error: "Could not record the opt-out" }, { status: 503 })
           }
           if (tenants.length) return NextResponse.json({ linked: false, opt_out_recorded: true, tenants: tenants.length })
-          const platform = (process.env.TWILIO_PHONE_NUMBER ?? "").replace(/\D/g, "")
-          if (platform && platform === String(inbound.toPhone ?? "").replace(/\D/g, "")) {
-            const { addToSuppressionList } = await import("@/lib/platform/suppression-list")
-            const added = await addToSuppressionList({ phone: inbound.fromPhone, reason: "explicit_opt_out", notes: "STOP texted to the platform's own number" })
-            if (!added.added) return NextResponse.json({ error: added.reason }, { status: 503 })
-            return NextResponse.json({ linked: false, opt_out_recorded: true })
-          }
+          const { recordPlatformStop } = await import("@/lib/voice/sms-inbound")
+          const added = await recordPlatformStop(inbound.toPhone, inbound.fromPhone)
+          if (added && !added.added) return NextResponse.json({ error: added.reason }, { status: 503 })
+          if (added) return NextResponse.json({ linked: false, opt_out_recorded: true })
         }
         return NextResponse.json({ error: "This number isn't registered to a tenant" }, { status: 404 })
       }
@@ -135,9 +141,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // A STOP from a sender nobody can be matched or saved as is still recorded for the tenant it was texted to.
   const unlinked = async (body: Record<string, unknown>): Promise<NextResponse> => {
     if (isStop && inbound.brokerageId) {
-      const { addSuppression } = await import("@/lib/kernel/compliance/check-suppression")
-      const r = await addSuppression({ brokerageId: inbound.brokerageId, phone: inbound.fromPhone as string, channel: "sms", reason: "Replied STOP", source: "sms_stop" }, { client: supabase as never, idempotent: true })
-      if (!r.suppressed) return NextResponse.json({ error: "Could not record the opt-out" }, { status: 503 })
+      if (!(await numberKeyedStop(inbound.brokerageId))) return NextResponse.json({ error: "Could not record the opt-out" }, { status: 503 })
       return NextResponse.json({ ...body, opt_out_recorded: true })
     }
     return NextResponse.json(body)
@@ -563,6 +567,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         // door was recorded with inbound_EMAIL provenance. A Twilio message (SMS or WhatsApp) is inbound_sms.
         source: inbound.providerType === "twilio" ? "inbound_sms" : "inbound_email",
         rawMessage: messageText,
+        messageRef: inbound.messageId ?? null,
         brokerageId: inbound.brokerageId,
       }).catch((err) => ({ success: false as const, error: err instanceof Error ? err.message : String(err) }))
       if (!written.success) {
