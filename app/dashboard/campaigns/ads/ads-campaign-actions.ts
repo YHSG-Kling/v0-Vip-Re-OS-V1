@@ -165,7 +165,7 @@ export async function approveAdPlanAction(campaignId: string, version: number): 
   return launched.success ? { success: true, message: "Approved. It is being sent to Google and shows Live once Google reports it running." } : { success: true, message: `Approved. ${launched.error ?? ""}` }
 }
 
-/** Which payer choices this session's tenant and seat have. Inside a brokerage tenant an agent payer is not offered. */
+/** Which payer choices this session's seat has. Agent may pay (OI-W160-12): the agent, on a campaign they made. */
 export async function adPayerOptionsAction(campaignId: string): Promise<{ own: boolean; team: boolean }> {
   const session = await getStaffAgentContext()
   if (!session.isAuthenticated || !session.brokerageId) return { own: false, team: false }
@@ -180,7 +180,7 @@ export async function adLoopItemsAction(campaignId: string): Promise<Array<{ id:
   if (!session.isAuthenticated || !session.brokerageId) return []
   const { createServiceClient } = await import("@/lib/supabase/service")
   const { adLoopItems } = await import("@/lib/ads/ad-manager")
-  return adLoopItems(createServiceClient(), session.brokerageId, String(campaignId))
+  return adLoopItems(createServiceClient(), session.brokerageId, session.userId, String(campaignId))
 }
 
 export async function approveAdLoopItemAction(campaignId: string, actionId: string): Promise<{ success: boolean; error?: string }> {
