@@ -5,7 +5,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 import { resolveInboundContext, planReceptionTurn, planTurnWithPrompt, bookShowingFromCall, validateTwilioSignature, rsvpOpenHouseFromCall, proposeSellerLeadFromCall, createCallbackTaskFromCall } from "@/lib/voice/twilio-voice"
 import { appendTranscript, buildOutboundPrompt } from "@/lib/voice/reception-brain"
 import { parseRelayPlanRequest, composePacingRule, relayCallUrl, type RelayPlanResponse } from "@/lib/voice/conversation-relay"
-import { PLATFORM_REMOVAL_LINE, OPT_OUT_KEY, objectsToRecording } from "@/lib/communication/call-disclosures"
+import { PLATFORM_REMOVAL_LINE, OPT_OUT_KEY, objectsToRecording, claimsRecordingStopped } from "@/lib/communication/call-disclosures"
 import { claimsRemoval, detectOptOutIntent } from "@/lib/ai-isa/opt-out-utils"
 import { isPlatformNumber, resolvePlatformReceptionContext, capturePhoneProspect } from "@/lib/voice/platform-reception"
 import { decodeOutboundBrief } from "@/lib/voice/twilio-outbound"
@@ -152,6 +152,11 @@ export async function POST(request: NextRequest) {
         // agentId = voice_calls.agent_id (agents.id) — never ctx.agentUserId (users.id). Lane 76A.
         voiceToolCtx: call ? { callId: (call as any).id, contactId: (call as any).contact_id ?? null, leadId: (call as any).lead_id ?? null, agentId: (call as any).agent_id ?? null } : undefined,
       })
+  // The model never says recording stopped: only the real stop does (wave 160 LP1).
+  if (claimsRecordingStopped(plan.say)) {
+    const { honorRecordingObjection } = await import("@/lib/ai-isa/opt-out-writer")
+    plan.say = await honorRecordingObjection(svc, { brokerageId: ctx.brokerageId, callSid: req.callSid, callId: (call as any).id, agentUserId: ctx.agentUserId ?? null })
+  }
   const claimed = claimsRemoval(plan.say)
   if (plan.action.kind === "opt_out" || claimed) return honorStop(claimed && /e ?-?mail/i.test(plan.say) && !/\b(?:call|text)/i.test(plan.say) ? "email" : "telephone")
   const newTranscript = appendTranscript(transcript, req.utterance, plan.say)

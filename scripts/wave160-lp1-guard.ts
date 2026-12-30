@@ -83,8 +83,8 @@ const STUBS: Record<string, string> = {
   "@/lib/ai-isa/property-lookup-rail": "export const resolveBatchDataAccess = async () => ({ allowed: true })",
   "@/lib/voice/twilio-voice": "export const resolveInboundContext = async () => globalThis.__W160.ctx; export const validateTwilioSignature = () => true; export const planReceptionTurn = async () => globalThis.__W160.plan, planTurnWithPrompt = async () => globalThis.__W160.plan; const no = async () => ({ ok: false }); export const bookShowingFromCall = no, rsvpOpenHouseFromCall = no, proposeSellerLeadFromCall = no, createCallbackTaskFromCall = no",
   "@/lib/voice/platform-reception": "export const isPlatformNumber = () => !!globalThis.__W160.platform; export const resolvePlatformReceptionContext = async () => ({}); export const capturePhoneProspect = async () => null",
-  "@/lib/voice/twilio-tenancy": "export const resolveTenantTwilioCreds = async () => ({ accountSid: 'AC-simulated', authToken: 't' }); export const resolveTelephoneSender = async () => ({ ok: true, creds: {}, fromNumber: '+13055550100' })",
-  "@/lib/providers/twilio/client": "export const placeCall = async () => { globalThis.__W160.legs++; return { ok: true, status: 201, data: { sid: 'CA-sim' } } }; export const stopCallRecording = async () => globalThis.__W160.recordingStop; export const hangupCall = async () => ({ ok: true })",
+  "@/lib/voice/twilio-tenancy": "export const resolveTenantTwilioCreds = async () => ({ accountSid: 'AC-simulated', authToken: 't' }); export const resolveTelephoneSender = async () => ({ ok: true, creds: {}, fromNumber: globalThis.__W160.from ?? '+13055550100' })",
+  "@/lib/providers/twilio/client": "export const placeCall = async () => { globalThis.__W160.legs++; globalThis.__W160.onDial?.(); return { ok: true, status: 201, data: { sid: 'CA-sim' } } }; export const stopCallRecording = async () => globalThis.__W160.recordingStop; export const hangupCall = async () => ({ ok: true })",
   "@/lib/auth/agent-work-oversight": "export const assertWorksAgentRecord = async () => ({ ok: true })",
   // The drop rail's gates are stand-ins: this guard judges only the hold that follows them.
   "@/lib/communication/tcpa-gate:drop": "export const enforceTCPACompliance = async () => ({ allowed: true }); export const leadStageRefusal = async () => null",
@@ -262,11 +262,13 @@ async function main() {
   await control("the platform line files nothing", relayRoute, 'await raiseStopToConfirm(svc, { brokerageId: null', 'void ({ brokerageId: null', (m) => platform(m, "ok", "stop calling me"))
   console.log("\nB. notice, voicemail words, campaign hold")
   const identity = { aiName: "Riley", brokerageName: "Sunrise Realty", callbackNumber: "+13055550111", answerMode: "always", businessHours: null, prohibitedLanguage: [] }
-  await check("the opener names the business, then how to stop, then our number, then the recording notice", async () => {
-    const m = await load(BR); const msg = m.buildReceptionPrompt(identity, {}).firstMessage as string
-    const at = ["Sunrise Realty", 'say "stop calling" or press 9', "305-555-0111", "recorded"].map((s) => msg.indexOf(s))
-    return (at.every((i) => i >= 0) && at.join() === [...at].sort((a, b) => a - b).join()) || msg
-  })
+  // WORDING MOVED (recovered checklist LP1.1): business, AI voice, number, how to stop, recording.
+  const ordered = (msg: string) => { const at = ["Sunrise Realty", "AI-generated voice", "305-555-0111", 'say "stop calling" or press 9', "recorded"].map((s) => msg.indexOf(s)); return (at.every((i) => i >= 0) && at.join() === [...at].sort((a, b) => a - b).join()) || msg }
+  await check("the opener names the business, the AI voice, our number, how to stop, then the recording notice", async () => ordered((await load(BR)).buildReceptionPrompt(identity, {}).firstMessage))
+  await check("the platform line opens with the same notice", async () => { const was = process.env.TWILIO_PHONE_NUMBER; process.env.TWILIO_PHONE_NUMBER = "+13055550111"; try { const m = await load("lib/voice/platform-reception.ts"); return ordered(m.buildPlatformReceptionPrompt({ brandName: "Sunrise Realty", tagline: "t", tierLines: [], hasTransfer: false }).firstMessage) } finally { process.env.TWILIO_PHONE_NUMBER = was } })
+  await check("'I'm not comfortable being recorded' and 'I object to being recorded' object; an ordinary sentence does not", async () => { const m = await load("lib/communication/call-disclosures.ts"); return ["I'm not comfortable being recorded", "I object to being recorded", "I'd rather not be recorded"].every((t) => m.objectsToRecording(t)) && !m.objectsToRecording("I'm not comfortable with that price") })
+  await check("relay: a model saying recording stopped is replaced by what really happened", async () => { reset(seed()); G.__W160.recordingStop = { ok: false, status: 404, error: "not found" }; G.__W160.plan = { say: "I've stopped recording.", action: { kind: "say" } }; const r = await relay(R, { utterance: "are you a person" }); G.__W160.recordingStop = { ok: true }; return /couldn't stop/.test(r.say) || r })
+  await check("'I've removed your email' from the model is a claim", () => utils.claimsRemoval("Sure, I've removed your email."))
   const VM = "lib/voice/twilio-outbound.ts"
   const brief = { engine: "twilio", objective: "Discuss your home on 12 Oak St", contactName: "Ann" }
   const vmFixed = (m: any) => { const v = m.composeVoicemailMessage(brief, "Sunrise Realty", { recorded: false, callbackNumber: "+13055550111" }); return (!v.includes("Ann") && !v.includes("12 Oak") && v.includes("AI") && v.includes("Sunrise Realty") && v.includes("stop calling") && v.includes("305-555-0111")) || v }
@@ -286,19 +288,33 @@ async function main() {
   const liveUnknown = async (m: any) => { const x = await answer(m, "unknown", false); const c = rows("voice_calls")[0]; return (x.includes("<Gather") && x.includes("Sunrise Realty") && x.includes("press 9") && c.outcome !== "voicemail" && c.status === "in_progress") || { x: x.slice(0, 200), c: c.outcome } }
   await check("a telemarketing call answered 'unknown' hears who is calling and how to stop, and is not a voicemail", async () => liveUnknown(await load(OUT)))
   await control("unknown is held like a machine", OUT, 'answeredBy === "fax"', 'answeredBy === "fax" || answeredBy === "unknown"', liveUnknown)
+  await check("a fax on a transactional call gets no greeting", async () => { const x = await answer(await load(OUT), "fax", true, true); return (!x.includes("<Say") && !x.includes("<Gather") && /fax/.test(rows("voice_calls")[0].transcription)) || x.slice(0, 200) })
   await check("CONTROL a machine or fax on a campaign call is still held, and it says why", async () => { const m = await load(OUT); for (const by of ["machine_end_beep", "fax"]) { const x = await answer(m, by, false); if (x.includes("<Say") || !/no message left/.test(rows("voice_calls")[0].transcription)) return { by, x } } return true })
   const draftHeld = async (m: any) => { const x = await answer(m, "machine_end_beep", true); await m.POST(new Request("https://app.test/api/voice/twilio/outbound", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ From: "+13055550100", CallSid: "CA1", AnsweredBy: "machine_end_beep" }) })); const items = rows("self_heal_events").filter((e) => e.action === "voicemail_held_wording"); return (!x.includes("<Say") && !x.includes("<Play") && /awaits approval/.test(rows("voice_calls")[0].transcription) && items.length === 1) || { x: x.slice(0, 200), n: items.length } }
   await check("draft wording is never spoken in a voicemail: none is left, one item is filed", async () => draftHeld(await load(OUT)))
   await control("the approval is not asked", OUT, 'if (wording.state !== "active")', "if (false)", draftHeld)
   await check("CONTROL once that exact version AND its voicemail words are approved, the voicemail is left", async () => { const x = await answer(await load(OUT), "machine_end_beep", true, true); return (x.includes("<Say") && x.includes("stop calling")) || x.slice(0, 200) })
   await check("an approval of the opener alone does not approve the voicemail words", () => { const e = consent.consentWordingEntry("ai_voice_call_disclosure"); const sha = (t: string) => createHash("sha256").update(t).digest("hex"); const r = consent.consentWordingActivation(e, [{ ...approvalRow(), content_sha256: sha(e.template) }], sha); return r.state === "held" })
+  await check("CONTROL the call is on the action ledger before the dial leaves", async () => {
+    reset(seed()); let seen = -1; G.__W160.onDial = () => { seen = rows("agent_action_ledger").filter((r) => r.action === "comms.voice.call").length }
+    try { const m = await load(VM); await m.ledgerVoiceDial({ toNumber: "+13055550123", contactId: "c1", brokerageId: B, objective: "o" }, async () => { G.__W160.onDial(); return { ok: true, callSid: "CA-l", voiceCallId: null, fromNumber: "" } }, { client: G.__W160.db }); return seen === 1 || seen } finally { G.__W160.onDial = null }
+  })
+  await check("CONTROL after a spoken stop no refusal says the contact texted", async () => {
+    reset(seed()); await relay(R, { utterance: "stop calling me" }); const tg = await load("lib/communication/tcpa-gate.ts")
+    const r = await tg.enforceTCPACompliance({ channel: "sms", phone: "+13055550123", contactId: "c1", brokerageId: B }); return (r.allowed === false && !/texted STOP/i.test(r.message ?? "")) || r
+  })
   const orch = "lib/voicedrop/orchestrate-voicedrop-send.ts"
-  const dropSeed = (): Record<string, Row[]> => ({ voicedrop_presets: [{ id: "p1", brokerage_id: B, name: "Spring", tts_script: "Hi {first_name}", audio_url: null, voice_id_override: null, is_active: true, created_by: "u1" }], contacts: [person({ tcpa_consent: true })] })
+  const dropSeed = (): Record<string, Row[]> => ({ voicedrop_presets: [{ id: "p1", brokerage_id: B, name: "Spring", tts_script: "Hi {first_name}", audio_url: null, voice_id_override: null, is_active: true, created_by: "u1" }], contacts: [person({ tcpa_consent: true })], users: [{ id: "u1", brokerage_id: B, user_type: "agent" }] })  // FIXTURE MOVED: the releaser is a seat of this brokerage
   const held = async (m: any) => {
     reset(dropSeed()); process.env.VOICEDROP_API_KEY ||= "simulated"
     const r = await m.orchestrateVoicedropSend({ brokerageId: B, presetId: "p1", contactId: "c1", toPhone: "+13055550123", agentUserId: "u1" })
     return (r.success === false && /toll-free/.test(r.error) && G.__W160.synth.length === 0) || r
   }
+  await check("a call with no callback number to say is refused before anything is dialled", async () => {
+    reset(seed()); G.__W160.from = "12345"
+    try { const m = await load(VM); const r = await m.placeOutboundAiCall(G.__W160.db, { toNumber: "+13055550123", contactId: null, brokerageId: B, objective: "o" }); return (r.ok === false && /callback number/.test(r.error) && G.__W160.legs === 0) || r } finally { G.__W160.from = null }
+  })
+  await check("a bare number gets no campaign drop even with the opt-out line live", async () => { reset(dropSeed()); const r = await (await load(orch)).orchestrateVoicedropSend({ brokerageId: B, presetId: "p1", toPhone: "+13055550123", agentUserId: "u1" }, { tollFreeOptOut: "+18005550100" }); return (r.success === false && /written_consent/.test(r.error) && G.__W160.synth.length === 0) || r })
   await check("a campaign drop is held before anything is synthesized", async () => held(await load(orch)))
   await check("the held drop opens one item and tells the releaser why", async () => { await held(await load(orch)); return (rows("self_heal_events").length === 1 && rows("notifications").some((n) => n.user_id === "u1" && n.type === "voice_drop_held")) || { e: rows("self_heal_events"), n: rows("notifications") } })
   await control("the hold is removed", orch, "if (CAMPAIGN_DROP_HOLD_IN_FORCE && !deps.tollFreeOptOut)", "if (false)", held)
