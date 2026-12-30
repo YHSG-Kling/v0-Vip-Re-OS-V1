@@ -16,6 +16,8 @@
  */
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import Module from "node:module"
+import { stripComments } from "./strip-comments"
 import { createClient } from "@supabase/supabase-js"
 
 let pass = 0, fail = 0
@@ -46,6 +48,98 @@ function sourceLayer() {
   const reg = src("lib/kernel/manager-registry.ts")
   check("burn domain owned by asset_manager (media & brand) with a runnable proof", /brand_cascade:\s*\{\s*manager:\s*"asset_manager",\s*proof:\s*"test:brand-cascade"/.test(reg))
   check("package.json wires the proof", /"test:brand-cascade":\s*"tsx scripts\/brand-cascade-simulator\.ts"/.test(src("package.json")))
+}
+
+// ── OI-W160-13 (owner): the brokerage or team logo goes on all marketing — the census of every marketing output path ──
+// `renders` = the path puts the logo on the piece and takes it from the one cascade (or the reel adapter over it).
+// A row with `owner` is another lane's path: REPORTED with its state, never failed here.
+type LogoPath = { piece: string; file: string; owner?: "Pilot B (video)" | "ADS (ad creative)" | "PUB (social publisher)"; note?: string }
+const LOGO_PATHS: LogoPath[] = [
+  { piece: "postcard", file: "lib/direct-mail/render-postcard.ts" },
+  { piece: "postcard preset", file: "lib/direct-mail/orchestrate-preset-send.ts" },
+  { piece: "letter mailer", file: "lib/direct-mail/render-letter.ts" },
+  { piece: "email header", file: "lib/kernel/communications/assemble-email.ts" },
+  { piece: "home value email", file: "lib/marketing/annual-home-value-report.ts" },
+  { piece: "social image", file: "lib/marketing/social-media-pairing.ts" },
+  { piece: "book / presell chapter", file: "lib/lead-magnets/book-publishing-produce.ts" },
+  { piece: "presentation", file: "lib/listing-presentation/section-render.ts" },
+  { piece: "open house flyer / page", file: "lib/open-house/event-marketing.ts" },
+  { piece: "website landing form", file: "lib/tenant-site/landing-page.ts" },
+  { piece: "website home", file: "app/site/[slug]/page.tsx" },
+  { piece: "website event page", file: "app/site/[slug]/events/[eventId]/page.tsx" },
+  { piece: "team page", file: "app/team/[slug]/page.tsx" },
+  { piece: "agent page", file: "app/p/[agentSlug]/page.tsx" },
+  { piece: "listing page", file: "app/listings/[listingId]/page.tsx" },
+  { piece: "form page", file: "app/forms/[slug]/page.tsx" },
+  { piece: "recruiting page", file: "app/recruiting/[brokerageSlug]/page.tsx" },
+  { piece: "blog page", file: "app/blog/[slug]/page.tsx" },
+  { piece: "carousel", file: "lib/marketing/social-carousel.ts" },
+  { piece: "newsletter layout", file: "lib/kernel/newsletter/assemble.ts", owner: "Pilot B (video)" },
+  { piece: "reel / video brand", file: "lib/video/reel-brand.ts", owner: "Pilot B (video)" },
+  { piece: "avatar explainer video", file: "lib/video/avatar-explainer.ts", owner: "Pilot B (video)" },
+  { piece: "ad creative", file: "lib/ads/ad-creator.ts", owner: "ADS (ad creative)" },
+  { piece: "coordinated social post", file: "lib/social/coordinated-posting.ts", owner: "PUB (social publisher)", note: "calls the gate without mediaUrls or platforms: a visual post is not held for its logo there" },
+]
+const LOGO_USE = /\blogo_?[uU]rl\b|\blogoUrl\b|\bbrandLogo\b/
+const LOGO_CASCADE = /\bresolveBrandContext\b|\bresolveBrandLogo\b|\bresolveReelBrand\b|\bresolveEventBrand\b/
+const rendersLogo = (source: string) => { const code = stripComments(source); return LOGO_USE.test(code) && LOGO_CASCADE.test(code) }
+
+function logoCensus() {
+  console.log("\n[OI-W160-13 · logo census over marketing output paths]")
+  for (const p of LOGO_PATHS) {
+    const ok = rendersLogo(src(p.file))
+    if (p.owner) console.log(`  • REPORTED to ${p.owner}: ${p.piece} (${p.file}) — ${ok ? "renders through the cascade" : "DOES NOT render the logo through the cascade"}${p.note ? `; ${p.note}` : ""}`)
+    else check(`${p.piece} carries the logo from the one cascade (${p.file})`, ok)
+  }
+  check("CONTROL — a planted path that reads brokerages.logo_url itself is caught", !rendersLogo('const { data: b } = await svc.from("brokerages").select("logo_url"); return `<img src="${b.logo_url}"/>` // resolveBrandContext'))
+  check("CONTROL — a planted path that resolves the brand but shows only the name is caught", !rendersLogo('const b = await resolveBrandContext({ brokerageId }); return `<h1>${b.brokerageName}</h1>`'))
+  const gate = stripComments(src("lib/kernel/marketing/real-estate-compliance-gate.ts"))
+  check("the gate holds a visual piece with no logo, judged by validateBrandCompliance over resolveBrandContext", /validateBrandCompliance\(/.test(gate) && /resolveBrandContext/.test(gate) && /rule: 'logo_missing'/.test(gate))
+  check("both mailer senders hold before sending a bare piece", ["lib/direct-mail/orchestrate-send.ts", "lib/direct-mail/orchestrate-preset-send.ts"].every((f) => /Not mailed — add your logo/.test(stripComments(src(f)))))
+}
+
+/** Behaviour, through the real gate and resolver over an in-memory tenant. */
+async function logoBehaviour() {
+  console.log("\n[OI-W160-13 · the gate's behaviour (SIMULATED, fictional tenant)]")
+  let tables: Record<string, Array<Record<string, unknown>>> = {}
+  const client = { from: (t: string) => { const f: Array<(r: Record<string, unknown>) => boolean> = []
+    const rows = () => (tables[t] ?? []).filter((r) => f.every((x) => x(r)))
+    const q: any = new Proxy({}, { get: (_o, k: string) => k === "then" ? (res: (v: unknown) => void) => res({ data: rows(), error: null }) : k === "maybeSingle" || k === "single" ? async () => ({ data: rows()[0] ?? null, error: null }) : (col: string, val: unknown) => { if (k === "eq") f.push((r) => r[col] === val); return q } })
+    return q } }
+  const M = Module as unknown as { _load: (r: string, ...a: unknown[]) => unknown; registerHooks: (h: unknown) => void }
+  // the gate reaches the service client through import(), which Module._load does not see.
+  ;(globalThis as any).__logoDb = client
+  const HOOKED: Record<string, string> = { "server-only": "export {}", "@/lib/supabase/service": "export const createServiceClient = () => globalThis.__logoDb" }
+  M.registerHooks({ resolve(spec: string, ctx: unknown, next: (s: string, c: unknown) => unknown) { return HOOKED[spec] !== undefined ? { url: `data:text/javascript,${encodeURIComponent(HOOKED[spec])}`, shortCircuit: true } : next(spec, ctx) } })
+  const load = M._load
+  M._load = function (this: unknown, request: string, ...rest: unknown[]) {
+    if (request === "server-only") return {}
+    if (/lib\/supabase\/service(\.ts)?$/.test(request)) return { createServiceClient: () => client }
+    return load.call(this, request, ...rest)
+  }
+  const req = Module.createRequire(join(process.cwd(), "scripts", "brand-cascade-simulator.ts"))
+  const GATE = req("../lib/kernel/marketing/real-estate-compliance-gate") as typeof import("../lib/kernel/marketing/real-estate-compliance-gate")
+  const { resolveBrandContext } = req("../lib/branding/resolve-brand-context") as typeof import("../lib/branding/resolve-brand-context")
+  const tenant = (brokerageLogo: string | null, teamLogo: string | null) => ({
+    brokerages: [{ id: "b1", name: "Fictional Realty", logo_url: brokerageLogo, state: "WV" }],
+    teams: [{ id: "t1", brokerage_id: "b1", name: "Fictional Team", logo_url: teamLogo }],
+    agents: [{ id: "a1", brokerage_id: "b1", user_id: "u1", team_id: "t1" }],
+  })
+  const run = (contentType: "social_post" | "ad" | "newsletter", mediaUrls?: string[]) => GATE.runComplianceGate({ content: "Fictional Realty: see the new listing.", brokerageId: "b1", authorUserId: "u1", contentType, mediaUrls })
+  const held = (r: { passed: boolean; violations: Array<{ rule: string; detail: string }> }) => !r.passed && r.violations.some((v) => v.rule === "logo_missing" && /^Add your logo/.test(v.detail))
+  tables = tenant(null, null)
+  check("no logo on file: an image post, an ad and a newsletter header are each held with 'add your logo'", held(await run("social_post", ["https://example.test/p.jpg"])) && held(await run("ad")) && held(await run("newsletter")))
+  const text = await run("social_post")
+  check("no logo on file: a text-only post is not held for a logo", text.passed && !text.violations.some((v) => v.rule === "logo_missing"), )
+  tables = tenant("https://example.test/office.png", null)
+  const fallback = await resolveBrandContext({ brokerageId: "b1", agentUserId: "u1" })
+  check("a team with no logo falls back to the brokerage logo, and the piece passes", fallback.visual.logoUrl === "https://example.test/office.png" && (await run("ad")).passed)
+  tables = tenant("https://example.test/office.png", "https://example.test/team.png")
+  const member = await resolveBrandContext({ brokerageId: "b1", agentUserId: "u1" })
+  check("an agent on a team carries the team logo even when the caller names no team", member.visual.logoUrl === "https://example.test/team.png" && member.source.logo === "team")
+  tables = tenant(null, "https://example.test/team.png")
+  check("a team logo alone satisfies the team member's visual piece", (await run("ad")).passed)
+  M._load = load
 }
 
 async function liveLayer() {
@@ -87,6 +181,8 @@ async function liveLayer() {
 
 async function main() {
   sourceLayer()
+  logoCensus()
+  await logoBehaviour()
   await liveLayer()
   console.log("\n──────────────────────────────────────────────────")
   if (fails.length) { console.log("FAILURES:"); fails.forEach((f) => console.log("  - " + f)) }

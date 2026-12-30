@@ -53,6 +53,7 @@ export async function createSocialPostDraft(
     listingId: params.linkedListingId ?? null,
     contentType: (params.contentType as never) ?? ("social_post" as never),
     platforms: params.platforms,
+    mediaUrls: params.mediaUrls ?? null,
   })
 
   const row = {
