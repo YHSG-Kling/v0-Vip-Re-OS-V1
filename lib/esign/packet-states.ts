@@ -210,3 +210,10 @@ export const PACKET_HOP_NOTICE: Readonly<Record<EsignPacketState, { title: strin
 export const DEAL_LIFECYCLE_STAGES = [
   "listing", "offer", "signatures", "compliance", "fully_executed_contract", "transaction", "closing",
 ] as const
+
+/** PURE. An offer or counter whose response deadline has passed is no longer open. An unreadable deadline counts as passed. */
+export function responseDeadlinePassed(deadline: string | null | undefined, now: Date = new Date()): boolean {
+  if (!deadline) return false
+  const t = Date.parse(deadline)
+  return !Number.isFinite(t) || t < now.getTime()
+}

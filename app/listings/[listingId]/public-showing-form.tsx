@@ -40,7 +40,7 @@ type ContactRequest = "showing" | "question" | "backup" | "similar"
  * `showing_request`, this file) or the question (door `listing_inquiry`, ./public-info-form.tsx). Each form is unchanged —
  * its fields, its server door, its consent wording and what it records — only one is on the page at a time.
  */
-export function ListingContactCard({ listingId, sessionToken, agentName, underContract = false, sold = false }: Props & { sessionToken: string; agentName?: string | null; underContract?: boolean; sold?: boolean }) {
+export function ListingContactCard({ listingId, sessionToken, agentName, underContract = false, takesBackups = false, sold = false }: Props & { sessionToken: string; agentName?: string | null; underContract?: boolean; takesBackups?: boolean; sold?: boolean }) {
   // UNDER CONTRACT (wave 159 QZ, lane YD — owner, OI-P10-1): a home under contract is never offered as if open — no showing
   // request. The card offers the two questions instead, both through the inquiry door (`listing_inquiry`, ./public-info-form.tsx)
   // with its own consent wording, unchanged: about the home, or about a backup offer.
@@ -50,7 +50,7 @@ export function ListingContactCard({ listingId, sessionToken, agentName, underCo
   const options: Array<{ key: ContactRequest; label: string }> = sold
     ? [{ key: "similar", label: "Ask about homes like this" }]
     : underContract
-    ? [{ key: "question", label: "Ask about this home" }, { key: "backup", label: "Ask about backup offers" }]
+    ? [{ key: "question" as const, label: "Ask about this home" }, ...(takesBackups ? [{ key: "backup" as const, label: "Ask about backup offers" }] : [])]
     : [{ key: "showing", label: "Request a showing" }, { key: "question", label: "Ask a question" }]
   const agent = agentName ? agentName : "the listing agent"
   return (
@@ -61,7 +61,7 @@ export function ListingContactCard({ listingId, sessionToken, agentName, underCo
           {sold
             ? `It is no longer for sale. Ask ${agent} about homes like this one.`
             : underContract
-            ? `It is not open for showings. Ask ${agent} where it stands, or about making a backup offer.`
+            ? `It is not open for showings. Ask ${agent} where it stands${takesBackups ? ", or about making a backup offer" : ""}.`
             : `Book a private tour, or ask ${agent} anything about it.`}
         </p>
       </div>

@@ -328,3 +328,13 @@ export async function recordContingencyRemoval(
     return { ok: false, error: `threw: ${e instanceof Error ? e.message : String(e)}` }
   }
 }
+
+/**
+ * PURE — MAY THIS HOME INVITE BACKUP OFFERS? (owner, 2026-12-29, typed into the Pilot A lane, verbatim "active under contract does not mean that the property is still being shown or accepting back up offers. it means that there are contigecies that need to be cleared first"). It is the SELLER's choice, recorded by the listing agent on
+ * `listings.metadata.backup_offers` ({ accepting, set_by, set_at }); the default is no. Only while the home is under contract
+ * with a contingency OPEN ("Active Under Contract"). Pending, any other status, and a deal that could not be read invite none.
+ */
+export function invitesBackupOffers(listing: { status?: string | null; metadata?: unknown }, label: UnderContractLabel): boolean {
+  const flag = (listing.metadata as { backup_offers?: { accepting?: unknown } } | null | undefined)?.backup_offers
+  return listing.status === "pending" && label === "Active Under Contract" && flag?.accepting === true
+}
