@@ -1,0 +1,1 @@
+S=/tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad; sleep 420; until grep -q ALLDONE $S/h_all.log; do sleep 15; done; cat $S/h_all.log
