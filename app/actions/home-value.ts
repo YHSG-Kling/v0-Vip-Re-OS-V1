@@ -378,7 +378,7 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       ownerAgentId: resolvedAgentId,
       creatorUserId: resolvedAgentUserId,
       source: CONTACT_SOURCE_HOME_VALUE,
-      ...captureAttributionFields(String(formData.pageQuery ?? "").slice(0, 2000), { kind: "site" }),
+      ...captureAttributionFields(String(formData.pageQuery ?? "").slice(0, 2000)),
       first_name: firstName,
       last_name: lastName,
       email: email?.trim().toLowerCase() || null,
