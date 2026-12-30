@@ -1,0 +1,187 @@
+}
+
+const PORTALS = ["zillow", "redfin", "realtor.com", "trulia", "homes.com"] as const
+const PORTAL_WORDS: readonly string[] = ["zillow", "redfin", "trulia"]
+const ALWAYS_NEGATIVE = ["jobs", "career", "salary", "hiring", "license", "exam", "course", "real estate school", "school of real estate", "free"]
+const RENTAL_NEGATIVE = ["rent", "rental", "for rent", "lease", "apartment"]
+
+const norm = (s: string) => ` ${String(s ?? "").toLowerCase().replace(/[^a-z0-9.]+/g, " ").replace(/\.(?!com)/g, " ").replace(/\s+/g, " ").trim()} `
+const has = (text: string, phrase: string) => norm(text).includes(norm(phrase))
+const cleanKeyword = (s: string) => String(s ?? "").toLowerCase().replace(/[,#]/g, " ").replace(/\s+/g, " ").trim()
+
+/** Fair housing for one search or ad line: the word rules read it with the records' own names blanked (White Plains, Church
+ *  Street, an agent named Young); the steering phrases read it whole. */
+function fairHousingRefusal(text: string, facts?: readonly string[]): string | null {
+  const bare = blankRecordFacts(text, facts).text
+  const fair = protectedClassReasonFor(bare) ?? audienceProxyReasonFor(bare)
+  // The rule's first sentence: what was refused and why, without its note to engineers.
+  if (fair) return `Fair housing: ${fair.split(". ")[0]}.`
+  return hasFairHousingViolation(text) ? "Fair housing: this wording steers by who should live there." : null
+}
+
+/** PURE. Why this keyword may not be bid on, or null. The same answer for the rules core, the model, a person typing and launch. */
+export function googleKeywordRefusal(text: string, ctx: { negatives?: readonly string[]; address?: string | null; facts?: readonly string[] } = {}): string | null {
+  const k = cleanKeyword(text)
+  if (!k) return "Type a search first."
+  if (k.length > 80 || k.split(" ").length > 10) return "Google takes at most 80 characters and 10 words in one search."
+  if (/[^a-z0-9 .'&+-]/.test(k)) return "Google does not accept these characters in a search."
+  const fair = fairHousingRefusal(k, ctx.facts)
+  if (fair) return fair
+  // A ZIP code, read after the listing's own address (a house number is not a ZIP).
+  const rest = ctx.address ? norm(k).replace(norm(ctx.address), " ") : k
+  const zips = rest.match(/\b\d{5}\b/g) ?? []
+  const zipRule = housingTargetingViolations("google", { zips })
+  if (zipRule.length) return `Fair housing: ${zipRule[0]}`
+  // A portal is its distinctive word or its full domain: "realtor" and "homes" alone are ordinary words.
+  const portal = PORTALS.find((p) => has(k, p) || (PORTAL_WORDS.includes(p) && has(k, p.replace(".com", ""))))
+  if (portal) return `We never bid on another company's trademark (${portal}).`
+  const skipped = (ctx.negatives ?? []).find((n) => has(k, n))
+  if (skipped) return `This includes a search we skip ("${skipped}").`
+  return null
+}
+
+/** Title case, with every name from the records spelled the way the record spells it (McKinney, DeFuniak Springs, O'Fallon). */
+const titleCase = (s: string, facts: readonly string[] = []) => [...facts].sort((a, b) => a.length - b.length).reduce(
+  (out, name) => out.replace(new RegExp(`(?<![A-Za-z0-9])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9])`, "gi"), name),
+  s.replace(/(^|\s)[a-z]/g, (c) => c.toUpperCase()))
+const typeWord = (t: string | null) => ({ single_family: "house", condo: "condo", townhouse: "townhouse", multi_family: "multi family home", land: "land", commercial: "commercial property" } as Record<string, string>)[t ?? ""] ?? "home"
+
+/** The rules core: always available, AI or no AI. */
+function coreKeywords(f: AdPlanFacts): PlanKeyword[] {
+  const out: PlanKeyword[] = []
+  const add = (group: KeywordGroup, match: KeywordMatch, text: string | null) => { if (text) out.push({ group, match, text: cleanKeyword(text), reason: GROUP_REASON[group] }) }
+  const city = f.city?.trim() || null
+  if (f.listingId) {
+    if (f.address) {
+      add("this_home", "EXACT", f.address)
+      add("this_home", "EXACT", city ? `${f.address} ${city}` : null)
+      add("this_home", "EXACT", city && f.state ? `${f.address} ${city} ${f.state}` : null)
+      add("this_home", "EXACT", `${f.address} for sale`)
+      add("this_home", "EXACT", city ? `${f.address} ${city} for sale` : `${f.address} home for sale`)
+    }
+    if (city) {
+      const word = typeWord(f.propertyType)
+      add("area_type", "PHRASE", word === "land" ? `land for sale in ${city}` : `homes for sale in ${city}`)
+      add("area_type", "PHRASE", f.neighborhood ? `${f.neighborhood} homes for sale` : null)
+      add("area_type", "PHRASE", f.bedrooms && word !== "land" ? `${city} ${f.bedrooms} bedroom ${word} for sale` : null)
+      add("area_type", "PHRASE", `${word} for sale ${city}`)
+      add("area_type", "PHRASE", `${city} real estate for sale`)
+      for (const feature of f.features) {
+        add("features", "PHRASE", `${city} homes with ${feature}`)
+        add("features", "PHRASE", `${city} ${feature === "acreage" ? "homes with land" : `${feature} homes`}`)
+        add("features", "PHRASE", `${feature === "waterfront" ? "waterfront property" : `${feature} home for sale`} ${city}`)
+      }
+    }
+  } else {
+    // BRAND: only the campaign owner's own name — the agent's, the team's or the brokerage's, by the level that pays.
+    const brand = f.brandName ?? f.brokerageName
+    add("brand", "EXACT", brand)
+    add("brand", "EXACT", brand ? `${brand} realtor` : null)
+    add("brand", "EXACT", brand && f.brokerageName && norm(brand) !== norm(f.brokerageName) ? `${brand} ${f.brokerageName}` : brand ? `${brand} real estate` : null)
+    if (city) {
+      add("area_type", "PHRASE", `homes for sale in ${city}`)
+      add("area_type", "PHRASE", `real estate agent ${city}`)
+      add("area_type", "PHRASE", `houses for sale ${city}`)
+    }
+  }
+ * THE ONE HOUSING-GEOGRAPHY / DEMOGRAPHY RULE (wave 159, lane 159F5 — R2D-06). A housing ad never narrows by age, by gender or
+ * by ZIP code, on ANY channel: a ZIP list is the classic redlining / steering proxy, and age and gender are protected
+ * characteristics (FHA; the Meta settlement's HOUSING category; Google's housing personalized-advertising policy). Meta and Google
+ * each carried their own inline copy of these checks and the CTV builder (lib/ads/ctv-campaign.ts stageCtvCampaign) carried none,
+ * so a housing TV spot took a ZIP list the other two refused. One rule, three callers — validateAdReadiness's Meta and Google
+ * branches and stageCtvCampaign. Meta alone adds its 15-mile minimum radius (its settlement's own term). PURE.
+ */
+export type HousingAdChannel = "meta" | "google" | "ctv"
+export function housingTargetingViolations(
+  channel: HousingAdChannel,
+  t: { ageMin?: number | null; ageMax?: number | null; genders?: readonly string[] | null; zips?: readonly string[] | null; locations?: ReadonlyArray<{ zip?: string | null; radiusMiles?: number | null }> | null },
+): string[] {
+  const who = channel === "meta" ? "HOUSING ads" : channel === "google" ? "housing ads on Google" : "housing ads on connected TV"
+  const out: string[] = []
+  if (t.ageMin != null && t.ageMin > 18) out.push(`${who} cannot narrow by age (ageMin must be 18)`)
+  if (t.ageMax != null && t.ageMax < 65) out.push(`${who} cannot narrow by age (ageMax must be 65+)`)
+  if ((t.genders ?? []).length > 0) out.push(`${who} cannot target by gender`)
+  if (channel === "meta" && (t.locations ?? []).some((l) => (l.radiusMiles ?? 0) > 0 && (l.radiusMiles ?? 0) < 15)) out.push(`${who} cannot use a radius under 15 miles`)
+  if ((t.locations ?? []).some((l) => !!String(l.zip ?? "").trim()) || (t.zips ?? []).some((z) => !!String(z ?? "").trim())) {
+    out.push(channel === "meta" ? `${who} cannot target by ZIP code — use a city / region with a radius of 15 miles or more` : `${who} cannot target by ZIP code — use a city, DMA or region`)
+  }
+  return out
+}
+
+export interface MetaAdStructure { campaign: Record<string, unknown>; adSet: Record<string, unknown>; adCreative: Record<string, unknown>; ad: Record<string, unknown>; media: { url: string | null } }
+
+/** Pure: build the Meta Marketing API objects (campaign → ad set → creative → ad). */
+export function buildMetaAdStructure(input: AdBuildInput): MetaAdStructure {
+  const budgetCents = Math.round(input.dailyBudgetUsd * 100)
+  const cta = (input.creative.callToAction ?? "LEARN_MORE").toUpperCase()
+  // HOUSING: broad age 18-65+, no gender; geo allowed but not tight radius.
+59:export function partnershipReadiness(p: { mode?: string | null; partnerHandle?: string | null; permissionRecordedAt?: string | null } | null | undefined): { mode: "none" | "partnership" | "whitelisted"; ready: boolean; reason: string | null; partner_handle: string | null; permission_recorded_at: string | null; live_account_call: false } {
+62:  const at = String(p?.permissionRecordedAt ?? "").trim() || null
+508:  rivals?: string[]
+685:const onRecord = (f: AdPlanFacts) => ` ${[...f.features.map(norm), withoutNames(f.remarks ?? "", f)].join(" ")} `
+687:function unrecordedFeature(text: string, f: AdPlanFacts): string | null {
+688:  const known = onRecord(f), said = withoutNames(text, f)
+729:function planChecks(plan: { targeting: Record<string, unknown> }, c: GoogleSearchChannel, headlines: readonly string[], descriptions: readonly string[]) {
+735:  const others = [...PORTALS, ...(c.rivals ?? [])].filter((n) => n.trim() && [...searches, ...lines.map(([, t]) => t)].some((t) => has(t, n)))
+802:      const absent = unrecordedFeature(s.text, f)
+819:      channel: { keywords, negatives, removed, address: f.address, exact: f.recordFacts, rivals: f.competitorNames, requiredLine: f.brokerageName ? `Presented by ${f.brokerageName}.` : null, ...kept_ } satisfies GoogleSearchChannel,
+5: * agent approves it with one click. `ad_campaigns.targeting_config.ad_plan` is channel-neutral; a platform plugs in as an
+110:  view(plan: AdPlan, ctx?: { dailyBudgetUsd?: number | null; brokerageName?: string | null }): AdPlanView
+112:  checkCopy(plan: AdPlan, kind: "headlines" | "descriptions", text: string): string | null
+113:  check(plan: AdPlan, text: string): string | null
+116:  add(plan: AdPlan, text: string): object
+117:  remove(plan: AdPlan, id: string): object
+118:  editCopy(plan: AdPlan, kind: "headlines" | "descriptions", line: string, next: string | null): { ok: true; channel: object; copy: Record<string, unknown> } | { ok: false; error: string }
+139:  volumes?: (a: { brokerageId: string; platform: string; keywords: string[]; locations: AdPlanFacts["locations"] }) => Promise<Array<{ text: string; volume: number | null; competition: string | null; lowCpcUsd?: number | null; highCpcUsd?: number | null }> | null>
+162:    const res = await connector.keywordVolumes({ keywords: a.keywords, locations: a.locations, cred })
+315:const storedPlan = (c: AdPlanCampaign): AdPlan | null => (c.targeting_config?.ad_plan as AdPlan | undefined) ?? null
+318:export type AdPlanResult = { ok: true; plan: AdPlan; unchanged?: boolean } | { ok: false; error: string; plan?: AdPlan; stale?: boolean }
+341:    return seeds.length ? (deps.volumes ?? defaults.volumes)({ brokerageId: actor.brokerageId, platform: adapter.platform, keywords: seeds, locations: facts.locations }).catch(() => null) : null
+367:  if (prior && JSON.stringify([prior.channel, prior.copy, prior.targeting]) === JSON.stringify([next.channel, next.copy, next.targeting])) return { ok: true, plan: prior, unchanged: true }
+368:  const wrote = await writePlan(db, actor.brokerageId, campaignId, prior?.version ?? null, { ...withoutLaunchKeys(c.targeting_config ?? {}, adapter.launchKeys), ad_plan: next })
+370:  return { ok: true, plan: next }
+384:  if (prior.version !== version) return { ok: false, stale: true, error: adapter.words.changed, plan: prior }
+387:    if (why) return { ok: false, error: why, plan: prior }
+394:    if (why) return { ok: false, error: why, plan: prior }
+399:    if (!changed.ok) return { ok: false, error: changed.error, plan: prior }
+405:  const wrote = await writePlan(db, actor.brokerageId, campaignId, prior.version, { ...withoutLaunchKeys(c.targeting_config ?? {}, adapter.launchKeys), ad_plan: next })
+
+export interface GoogleAdStructure { brandKeywords: string[]; budget: Record<string, unknown>; campaign: Record<string, unknown>; adGroup: Record<string, unknown>; ad: Record<string, unknown>; keywords: string[]; keywordMatchTypes: Record<string, "EXACT" | "PHRASE">; negativeKeywords: string[]; locations: Array<{ city: string | null; state: string | null }> }
+
+/** Pure: build the Google Ads API objects (budget → campaign → ad group → responsive ad). */
+export function buildGoogleAdStructure(input: AdBuildInput): GoogleAdStructure {
+  const budgetMicros = Math.round(input.dailyBudgetUsd * 1_000_000)
+  return {
+    budget: { name: `${input.campaignName} — Budget`, amount_micros: budgetMicros, delivery_method: "STANDARD" },
+    campaign: {
+      name: input.campaignName, status: "PAUSED",
+      advertising_channel_type: input.objective === "leads" ? "SEARCH" : "DISPLAY",
+      maximize_conversions: {}, // bidding strategy
+      // Said explicitly (Google's default): people in the location or showing interest in it — relocating buyers search from away.
+      geo_target_type_setting: { positive_geo_target_type: "PRESENCE_OR_INTEREST" },
+      // Campaign.end_date_time (API v25 reference), account time zone.
+      ...(input.endDate ? { end_date_time: `${input.endDate.slice(0, 10)} 23:59:59` } : {}),
+    },
+    adGroup: { name: `${input.campaignName} — Ad Group`, status: "PAUSED", type: input.objective === "leads" ? "SEARCH_STANDARD" : "DISPLAY_STANDARD" },
+    ad: {
+      final_urls: [input.creative.destinationUrl],
+      responsive_search_ad: {
+        headlines: googleSearchCopy(input).headlines.map((t) => ({ text: t })),
+        // Pinned: Google rotates unpinned assets, and the brokerage name must show in every ad served.
+        descriptions: googleSearchCopy(input).descriptions.map((t, i) => (i === 0 && input.brokerageName?.trim() && namesBrokerage(t, input.brokerageName) ? { text: t, pinned_field: "DESCRIPTION_1" } : { text: t })),
+      },
+    },
+    keywords: googleKeywords(input),
+    brandKeywords: (input.targeting.brandKeywords ?? []).filter((k) => googleKeywords(input).includes(k)),
+    keywordMatchTypes: input.targeting.keywordMatchTypes ?? {},
+    negativeKeywords: Array.from(new Set((input.targeting.negativeKeywords ?? []).map((k) => k.trim()).filter(Boolean))),
+    locations: (input.targeting.locations ?? []).map((l) => ({ city: l.city?.trim() || null, state: l.state?.trim() || null })),
+  }
+}
+
+/**
+ * PURE. THE SWITCH-ON MONEY CHECK (wave 160 F5 round 3): every spend control on the campaign row NOW against what the assembled
+ * structure SENT to the platform. One sentence per difference, naming both sides; [] means the platform holds what the card shows.
+ */
+export function spendControlDifferences(
+  platform: string,
