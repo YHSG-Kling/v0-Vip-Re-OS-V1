@@ -140,8 +140,62 @@ async function item1() {
   ok("a sender id from another brokerage is refused and nothing is sent", s.r.success === false && /sender_refused/.test(s.r.error ?? "") && !s.from, s)
 }
 
+async function item2() {
+  console.log("\n═══ 2. The CDA goes to title only with a readable document ═══")
+  const m: any = await import("../lib/transactions/cda-title-link")
+  const store = (exists: boolean) => ({ storage: { from: () => ({ createSignedUrl: async () => exists ? { data: { signedUrl: "https://x" }, error: null } : { data: null, error: { message: "Object not found" } } }) } })
+  const at = { bucket: "documents", path: "a/cda.pdf" }
+  ok("a stored object reads (control)", (await m.cdaObjectReadable?.(store(true), at)) === true)
+  ok("a missing object does not", (await m.cdaObjectReadable?.(store(false), at)) === false)
+  ok("storage that cannot answer does not", (await m.cdaObjectReadable?.({ storage: { from: () => { throw new Error("down") } } }, at)) === false)
+  const { stripComments } = await import("./strip-comments")
+  const { readFileSync } = await import("node:fs")
+  const code = stripComments(readFileSync("app/actions/cda-portal.ts", "utf8"))
+  const gate = code.match(/if \(!cdaLink \|\| !\(await cdaObjectReadable\([\s\S]{0,800}?return \{ success: false/)?.[0] ?? ""
+  ok("the send refuses on it, and files the exception before refusing", /recordSelfHeal\(/.test(gate) && /outcome: "escalated"/.test(gate))
+  ok("...ahead of the dispatch", code.indexOf("cdaObjectReadable(createServiceClient()") >= 0 && code.indexOf("cdaObjectReadable(createServiceClient()") < code.indexOf("const sendResult = await dispatchEmail("))
+}
+
+async function item4() {
+  console.log("\n═══ 4. The buyer journey forms' answers reach what the portal reads ═══")
+  const m: any = await import("../lib/portal/persona-config")
+  const read = (t: string, f: Record<string, unknown>) => m.statedBuyerAnswersFromForm?.(t, f) ?? {}
+  const answers = { ...read("pre_approval", { loan_amount: "450000" }), ...read("budget_setup", { max_budget: "480000" }), ...read("criteria_setup", { preferred_areas: "Navarre" }) }
+  const widgetKeys = new Set(m.getPersonaConfig("first_time_buyer").widgets.map((w: any) => w.dataKey))
+  ok("three forms write keys the first-time buyer's widgets read", Object.keys(answers).length === 3 && Object.keys(answers).every((k) => widgetKeys.has(k)), answers)
+  ok("a blank or zero figure writes nothing", Object.keys(read("pre_approval", { loan_amount: "" })).length === 0 && Object.keys(read("budget_setup", { max_budget: "0" })).length === 0 && !!m.statedBuyerAnswersFromForm)
+  const { stripComments } = await import("./strip-comments")
+  const { readFileSync } = await import("node:fs")
+  const code = stripComments(readFileSync("app/actions/journey-tasks.ts", "utf8"))
+  ok("completeTask merges them through the counted contacts.metadata write", /statedBuyerAnswersFromForm\(data\.taskType/.test(code))
+  ok("must-haves and deal breakers go to the one preferences writer, and its refusal is read", /saveClientJourneyPreferences\(/.test(code) && /if \(!prefs\.success\) return/.test(code))
+}
+
+async function item5() {
+  console.log("\n═══ 5. One coaching receipt per page view ═══")
+  const m: any = await import("../lib/intelligence/coaching-view").catch(() => null)
+  const items = Array.from({ length: 10 }, (_, i) => `contact:c${i}`)
+  db.agent_action_ledger = []
+  let inside = false, otherUser = true, unnamed = true
+  const out = await m?.withCoachingViewReceipt({ brokerageId: A, userId: "u-jane" }, [...items, items[0]], async () => {
+    inside = m.coveredByCoachingView(A, "u-jane", "contact:c3")
+    otherUser = m.coveredByCoachingView(A, "u-other", "contact:c3")
+    unnamed = m.coveredByCoachingView(A, "u-jane", "contact:zz")
+    return "cards"
+  })
+  const rows = (db.agent_action_ledger ?? []).filter((r) => r.action === "coaching.page.view")
+  ok("ten cards, one receipt, each item named once", out?.ok === true && rows.length === 1 && rows[0].detail?.items?.length === 10, { out, rows: rows.length })
+  ok("inside the view the card's own receipt is skipped (control: not for another seat, an unnamed card, or outside)",
+    inside && !otherUser && !unnamed && !!m && !m.coveredByCoachingView(A, "u-jane", "contact:c3"))
+  const { stripComments } = await import("./strip-comments")
+  const { readFileSync } = await import("node:fs")
+  const src = (p: string) => stripComments(readFileSync(p, "utf8"))
+  ok("the page loads its cards inside the one receipt, and the door honours it",
+    /withCoachingViewReceipt\(/.test(src("app/dashboard/coaching/page.tsx")) && /if \(coveredByCoachingView\([^\n]*\)\) return load\(\)/.test(src("app/actions/buyer-coaching.ts")))
+}
+
 async function main() {
-  for (const step of [item1]) {
+  for (const step of [item1, item2, item4, item5]) {
     try { await step() } catch (e) { fail++; console.log(`  ✗ ${step.name} threw — ${e instanceof Error ? e.message : e}`) }
   }
   console.log(`\nWAVE160 F7 — ${pass} passed, ${fail} failed`)
