@@ -655,7 +655,7 @@ async function main() {
     const emitted: any[] = []
     const svcO = freshDb()
     await ow.writeOptOut(svcO as never, B, { entityType: "contact", entityId: C.base, channel: "sms", source: "inbound_sms", rawMessage: "STOP" } as never, { emit: (async (e: unknown) => { emitted.push(e) }) as never })
-    check("d: the single-channel opt-out event carries metadata.channels = the channels it suppressed", emitted.length === 1 && JSON.stringify(emitted[0]?.metadata?.channels) === JSON.stringify(["sms"]), JSON.stringify(emitted[0] ?? null))
+    check("d: the single-channel opt-out event carries metadata.channels = the channels it suppressed", emitted.length === 1 && /* RULE MOVED (integrator ruling under §6, 2026-12-30; owner may override): a texted STOP is texts and calls. */ JSON.stringify(emitted[0]?.metadata?.channels) === JSON.stringify(["sms", "phone"]), JSON.stringify(emitted[0] ?? null))
     const reactor = code("lib/kernel/event-reactor.ts")
     const br = reactor.slice(reactor.indexOf("const FOLLOW_ON_EVENTS"), reactor.indexOf("const FOLLOW_ON_EVENTS") + 3200)
     const usesMeta = (src: string) => /params\.metadata[\s\S]{0,200}channels[\s\S]{0,600}supersedeFollowOnsForPerson\([^)]*reason:\s*"opt_out_channel",\s*channel:\s*ch/.test(src) && src.indexOf("channels") < src.indexOf("lawfulChannelsForContact")
