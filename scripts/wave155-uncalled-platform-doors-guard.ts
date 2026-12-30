@@ -49,16 +49,16 @@ const RETIRED: Retired[] = [
   { file: "app/actions/showings.ts", name: "updateShowing", survivor: "app/actions/seller-showings.ts:589", survivorName: "suggestAlternativeTime", caller: "app/components/dashboard/listings/showings/showing-requests-panel.tsx" },
   { file: "app/actions/social-media-automation.ts", name: "connectSocialAccount", survivor: "app/api/social/oauth/[platform]/route.ts:122", survivorName: "GET", caller: "app/dashboard/profile/profile-settings-client.tsx", callerNeedle: "/api/social/oauth/" },
   { file: "app/actions/social-publishing.ts", name: "connectSocialAccount", survivor: "app/api/social/oauth/[platform]/route.ts:122", survivorName: "GET", caller: "app/dashboard/profile/profile-settings-client.tsx", callerNeedle: "/api/social/oauth/" },
-  { file: "app/actions/social-media-automation.ts", name: "disconnectSocialAccount", survivor: "app/actions/social-publishing.ts:156", survivorName: "disconnectSocialAccount", caller: "app/dashboard/profile/profile-settings-client.tsx" },
+  { file: "app/actions/social-media-automation.ts", name: "disconnectSocialAccount", survivor: "app/actions/social-publishing.ts:249", survivorName: "disconnectSocialAccount", caller: "app/dashboard/profile/profile-settings-client.tsx" },
   // PIN MOVED (wave 159 round QZ pass 11, lane YN): the two social survivors' export lines :1309 → :1319 and :1361 → :1371 (lane
   // YN's pending guard on approveSocialPost, above them); same files, names and tombstone — the twin's tombstone moved with them.
   // PIN MOVED again (round QZ, integration after lane YN): :1319 → :1339 and :1371 → :1391 — rejectSocialPost, above them, now asks
   // the approver authority and holds its write to a pending post. Same files, names and tombstone.
   // RETIRED (round QZ, integration after lane YN; OI-P7-3): listing-media.ts approveSocialPost, a twin that admitted any seat in
   // the tenant — its one caller, the listing media panel, now calls the social approval door.
-  { file: "app/actions/listing-media.ts", name: "approveSocialPost", survivor: "app/actions/social-media-automation.ts:415", survivorName: "approveSocialPost", caller: "app/dashboard/listings/[id]/media/components/social-panel.tsx" },
-  { file: "app/actions/social-publishing.ts", name: "deleteSocialPost", survivor: "app/actions/social-media-automation.ts:1339", survivorName: "deleteSocialPost", caller: "app/dashboard/social/social-dashboard-client.tsx" },
-  { file: "app/actions/social-publishing.ts", name: "updateSocialPost", survivor: "app/actions/social-media-automation.ts:1391", survivorName: "updateSocialPost", caller: "app/dashboard/social/components/post-composer-dialog.tsx" },
+  { file: "app/actions/listing-media.ts", name: "approveSocialPost", survivor: "app/actions/social-media-automation.ts:416", survivorName: "approveSocialPost", caller: "app/dashboard/listings/[id]/media/components/social-panel.tsx" },
+  { file: "app/actions/social-publishing.ts", name: "deleteSocialPost", survivor: "app/actions/social-media-automation.ts:1340", survivorName: "deleteSocialPost", caller: "app/dashboard/social/social-dashboard-client.tsx" },
+  { file: "app/actions/social-publishing.ts", name: "updateSocialPost", survivor: "app/actions/social-media-automation.ts:1392", survivorName: "updateSocialPost", caller: "app/dashboard/social/components/post-composer-dialog.tsx" },
   { file: "app/actions/open-house-automation.ts", name: "scheduleOpenHouse", survivor: "app/actions/open-house.ts:93", survivorName: "createOpenHouse", caller: "app/dashboard/open-houses/open-houses-client.tsx" },
   { file: "app/actions/crm.ts", name: "deleteContact", survivor: "app/actions/contacts.ts:602", survivorName: "archiveContact", caller: "app/crm/page.tsx" },
   { file: "app/actions/listings.ts", name: "createListing", survivor: "app/actions/listings-kernel.ts:139", survivorName: "createListingWithSellerContact", caller: "app/components/form-wizard/FormWizard.tsx" },
