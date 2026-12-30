@@ -248,6 +248,13 @@ export async function GET(
         return redirectWithResult(baseUrl, false, provider, "Invalid state format")
       }
 
+      // THE SESSION THAT COMES BACK must be the one the state was issued to: a cookie alone does not say who is signed in now.
+      const { data: signedIn, error: signedInError } = await supabase.auth.getUser()
+      if (signedInError || !signedIn?.user || signedIn.user.id !== stateData.userId) {
+        console.error("[OAuth] Callback session does not match the user the connection was started by")
+        return redirectWithResult(baseUrl, false, provider, "Sign in as the person who started this connection and try again")
+      }
+
       // Get client credentials
       const clientId = process.env[config.clientIdEnv]
       const clientSecret = process.env[config.clientSecretEnv]

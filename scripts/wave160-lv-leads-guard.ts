@@ -279,7 +279,8 @@ async function main() {
 
   console.log("\n§5 — the review's cases")
   {
-    const paused = () => db({ ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { status: "paused", updated_at: new Date(Date.now() - 3 * 86_400_000).toISOString() })] }, {}, "solo_agent")
+    // FIXTURE MOVED (integrator 2026-12-30): a pause is dated by its own ledger row, never ad_campaigns.updated_at.
+    const paused = () => db({ ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { status: "paused" })], agent_action_ledger: [{ id: U(962), brokerage_id: A, subject_type: "ad_campaign", subject_id: U(101), action: "marketing.ad_campaign.update_status", status: "executed", detail: { status: "paused" }, idempotency_key: "p5", created_at: new Date(Date.now() - 3 * 86_400_000).toISOString() }] }, {}, "solo_agent")
     const late = await metaLead(paused(), 1, "pia")
     check("Meta: submitted more than 24h after the pause → not paid, and said", late.contact?.agent_id === HOUSE && !late.contact?.metadata?.paid_source, late.contact)
     G.__LVL.createdTime = new Date(Date.now() - 2.5 * 86_400_000).toISOString()
@@ -569,6 +570,50 @@ async function main() {
     await runPaidLeadWatch(broke as never, A, { now: at(18) })
     const led = rows(broke, "agent_action_ledger").filter((x) => x.action === "lead_routing.paid_watch.unchecked")
     check("E: a refused read writes one 'could not check' ledger row and one exception", led.length === 1 && excs(broke).filter((x) => x.detail?.flow === "paid_watch_unchecked").length === 1, { led: led.length, e: excs(broke) })
+  }
+
+  {
+    // P2
+    const { runPaidLeadWatch } = await import("../lib/lead-assignment/paid-lead-watch")
+    const T0 = Date.parse("2026-06-10T15:00:00Z")
+    const at = (m: number) => new Date(T0 + m * 60_000)
+    const SECOND = U(16)
+    const world = async (second: string | null, extra: Record<string, any[]> = {}) => {
+      const svc = db({ agents: [agent(HOUSE, HOUSE_U, "2026-01-01"), agent(SECOND, second as string, "2026-06-01")], users: [{ id: U(40), brokerage_id: A, user_type: "broker" }], messages: [], global_settings: [{ id: "gs", brokerage_id: A, timezone: "America/New_York" }], ai_isa_settings: [], ...extra }, { stampCreatedAt: true })
+      const { contact } = await metaLead(svc, 3, "pip")
+      const c = contact as any; c.created_at = at(0).toISOString(); c.deleted_at = null
+      for (const t of ["notifications", "agent_action_ledger", "lifecycle_events", "activities"]) rows(svc, t).length = 0
+      return { svc, c, run: async (m: number) => { await runPaidLeadWatch(svc as never, A, { now: at(m) }); for (const x of rows(svc, "agent_action_ledger")) x.attempts = x.attempts ?? 1 } }
+    }
+    const b = await world(null)
+    const holders: string[] = []
+    for (const m of [16, 32, 34, 36, 38, 40]) { await b.run(m); holders.push(b.c.agent_id) }
+    check("P2: a re-route whose bell fails moves once and never bounces", holders.slice(1).every((h) => h === SECOND) && holders[0] === HOUSE && excs(b.svc).some((x) => x.detail?.flow === "paid_needs_person"), { holders })
+    const off = await world(U(26), { ai_isa_settings: [{ id: "isa", owner_type: "brokerage", brokerage_id: A, is_active: false }] })
+    await off.run(16)
+    check("P2: AI off → nobody moved, the lead desk has a 'needs a person' item", off.c.agent_id === HOUSE && excs(off.svc).some((x) => x.detail?.flow === "paid_needs_person") && rows(off.svc, "notifications").some((n) => /needs a person/.test(n.title)), { e: excs(off.svc), n: rows(off.svc, "notifications") })
+
+    // the pause clock: an unrelated edit after the pause re-stamps updated_at, and changes nothing
+    const DAY = 86_400_000
+    const paused = (led: any[], mgr: any[] = []) => db({ ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { status: "paused", updated_at: new Date().toISOString() })], agent_action_ledger: led, ad_manager_actions: mgr }, {}, "solo_agent")
+    const byHand = (ageDays: number) => [{ id: U(960), brokerage_id: A, subject_type: "ad_campaign", subject_id: U(101), action: "marketing.ad_campaign.update_status", status: "executed", detail: { status: "paused" }, idempotency_key: "p", created_at: new Date(Date.now() - ageDays * DAY).toISOString() }]
+    const old = await metaLead(paused(byHand(3)), 1, "qed")
+    check("P2: paused 3 days ago (edited just now) → not paid", old.contact?.agent_id === HOUSE && !old.contact?.metadata?.paid_source, old.contact)
+    const oldMgr = await metaLead(paused([], [{ id: U(961), brokerage_id: A, action_type: "pause_ad_campaign", status: "succeeded", action_input: { campaign_id: U(101) }, executed_at: new Date(Date.now() - 3 * DAY).toISOString() }]), 1, "rex")
+    check("P2: …the Ads Manager's own pause row dates it too", oldMgr.contact?.agent_id === HOUSE && !oldMgr.contact?.metadata?.paid_source, oldMgr.contact)
+    const fresh = await metaLead(paused(byHand(0.5)), 1, "sue")
+    check("P2: POSITIVE CONTROL: paused 12 hours ago → still paid", fresh.contact?.agent_id === PAYER, fresh.contact)
+
+    const oauth = src("app/api/integrations/oauth/[provider]/route.ts")
+    check("P2: the callback requires the signed-in user to be the one the state was issued to, before the exchange", /signedIn\.user\.id !== stateData\.userId/.test(oauth) && oauth.indexOf("signedIn.user.id !== stateData.userId") < oauth.indexOf("grant_type: \"authorization_code\""))
+
+    // the widget with nobody eligible
+    const empty = db({ agents: [], users: [{ id: U(40), brokerage_id: A, user_type: "broker" }], chat_sessions: [{ id: U(970), brokerage_id: A, agent_id: null, status: "active", widget_session_token: "tok-w" }] })
+    const { POST } = await import("../app/api/widget/intake/route")
+    const res = await POST(new Request("https://app.example.test/api/widget/intake", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session_token: "tok-w", first_name: "Wid", last_name: "Get", email: "wid@example.test", tcpa_consent: true }) }) as never)
+    const body = await res.json()
+    const parked = rows(empty, "contacts")[0]
+    check("P2: widget, nobody eligible → parked on the lead desk, a friendly answer, no id in an error", res.status === 200 && body.success === true && !!parked && parked.agent_id === null && rows(empty, "notifications").some((n) => n.type === "paid_contact_lead_desk" && n.user_id === U(40)) && !body.error, { status: res.status, body })
   }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail === 0 ? " ✅ WAVE160_LV_LEADS_PASS" : ""}`)

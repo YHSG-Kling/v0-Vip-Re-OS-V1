@@ -215,23 +215,34 @@ async function watchOne(
     if (to.agentId && to.agentId !== c.agent_id) {
       const toUser = await userOfAgent(svc, brokerageId, to.agentId)
       const fromUser = await userOfAgent(svc, brokerageId, c.agent_id)
+      const moved: WatchState = { ...next, asked: undefined }
       await once(svc, brokerageId, c.id, "reroute", "lead_routing.paid_watch.reroute", { from: c.agent_id, to: to.agentId, why: to.reason ?? to.method }, async () => {
-        const { data: moved, error } = await svc.from("contacts").update({ agent_id: to.agentId })
+        // ONE WRITE: the new holder and the stage land together, so no later failure can let the next tick move them back.
+        const fresh = read("the contact", await svc.from("contacts").select("metadata").eq("id", c.id).eq("brokerage_id", brokerageId).maybeSingle()) as { metadata?: Record<string, unknown> | null } | null
+        const { data: rows, error } = await svc.from("contacts").update({ agent_id: to.agentId, metadata: { ...(fresh?.metadata ?? {}), paid_watch: moved } })
           .eq("id", c.id).eq("brokerage_id", brokerageId).eq("agent_id", c.agent_id).select("id")
         if (error) throw new Error(`the re-route could not be written (${error.message})`)
-        if (!moved?.length) throw new Error("the re-route matched no row (the holder changed meanwhile)")
-        await tell(svc, brokerageId, [toUser], c.id, `${who} is yours now`, `They answered a paid ad and had no touch for ${t.minutes} working minutes. Reach out now.`)
-        await tell(svc, brokerageId, [fromUser], c.id, `${who} moved to another agent`, `No touch for ${t.minutes} working minutes on a paid-ad contact.`)
+        if (!rows?.length) throw new Error("the re-route matched no row (the holder changed meanwhile)")
+        // A bell that fails never undoes the move: it is said, and a person is asked to tell them.
+        for (const [user, title, body] of [
+          [toUser, `${who} is yours now`, `They answered a paid ad and had no touch for ${t.minutes} working minutes. Reach out now.`],
+          [fromUser, `${who} moved to another agent`, `No touch for ${t.minutes} working minutes on a paid-ad contact.`],
+        ] as const) {
+          try { await tell(svc, brokerageId, [user], c.id, title, body) } catch (e) {
+            await raisePaidException(svc, brokerageId, `contact:${c.id}`, "paid_needs_person", `the person was re-routed but "${title}" could not be delivered (${e instanceof Error ? e.message : String(e)})`)
+          }
+        }
       })
       out.rerouted++
-      return save(next)
+      return save(moved)
     }
     // Nobody else in the pool: straight to the supervisor.
     next.stage = 2
   } else if (state.stage === 0) {
     const sup = await supervisor()
+    await raisePaidException(svc, brokerageId, `contact:${c.id}`, "paid_needs_person", "a paid-ad contact is idle and the AI is off: nothing was moved, a person has to act")
     await once(svc, brokerageId, c.id, "would-reroute", "lead_routing.paid_watch.escalate", { to: sup.kind, ai_off: true }, () =>
-      tell(svc, brokerageId, sup.ids, c.id, `${who} has had no touch`, "A paid-ad contact is idle. The AI is off, so nothing was moved — re-assign or nudge the agent."))
+      tell(svc, brokerageId, sup.ids, c.id, `${who} needs a person`, "A paid-ad contact is idle. The AI is off, so nothing was moved — re-assign or nudge the agent."))
     out.escalated++
     return save(next)
   }

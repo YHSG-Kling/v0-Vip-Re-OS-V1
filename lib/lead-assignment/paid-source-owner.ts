@@ -10,10 +10,11 @@
 //   · web  — an ad_campaign_id tag, honoured only for a LIVE campaign of THIS tenant on the door the ad points at
 //            (its listing's page, its form, else the website);
 //   · Meta — the lead's own campaign_id, only when Graph says is_organic === false and it was created while the ad ran or
-//            within 24h after it was paused (updated_at) or ended (end_date).
+//            within 24h after it was paused (the pause's own ledger row) or ended (end_date).
 //
 // BLIND SPOTS, published: no tagged web door creates a `leads` row today (web doors capture contacts or refuse fragments), so
-// the lead-path tag input is UNRESOLVED; a pause is dated by ad_campaigns.updated_at.
+// the lead-path tag input is UNRESOLVED; a pause made outside the OS
+// (in Meta's own manager) has no ledger row, so a lead submitted around it is not counted as paid.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { readPlanTier } from "@/lib/billing/plan-tier"
@@ -55,12 +56,12 @@ export function paidSourceFromPageUrl(url: string | null | undefined): Extract<P
 
 interface CampaignRow {
   id: string; status: string | null; marketing_campaign_id: string | null; start_date: string | null; end_date: string | null
-  updated_at: string | null; targeting_config: Record<string, unknown> | null
+  targeting_config: Record<string, unknown> | null
 }
-const CAMPAIGN_COLUMNS = "id, status, marketing_campaign_id, start_date, end_date, updated_at, targeting_config"
+const CAMPAIGN_COLUMNS = "id, status, marketing_campaign_id, start_date, end_date, targeting_config"
 
 /** PURE. Why a Meta lead is NOT a paid click on this campaign; null = it is. */
-function metaNotPaidBecause(c: CampaignRow, ref: Extract<PaidSourceRef, { via: "meta" }>): string | null {
+function metaNotPaidBecause(c: CampaignRow, ref: Extract<PaidSourceRef, { via: "meta" }>, pausedAt: number): string | null {
   if (ref.isOrganic !== false) return "Meta does not mark this lead as a paid click (organic or not stated)"
   const made = Date.parse(ref.createdTime ?? "")
   if (!Number.isFinite(made)) return "Meta gave no submission time, so it cannot be placed inside the ad's run"
@@ -70,10 +71,28 @@ function metaNotPaidBecause(c: CampaignRow, ref: Extract<PaidSourceRef, { via: "
   if (Number.isFinite(end) && made > end + 2 * DAY) return "the lead was submitted more than 24h after the ad ended"
   if (c.status === "live" || (c.status === "ended" && Number.isFinite(end))) return null
   if (c.status === "paused" || c.status === "ended") {
-    const stopped = Date.parse(c.updated_at ?? "")
-    return Number.isFinite(stopped) && made <= stopped + DAY ? null : `the lead was submitted more than 24h after the ad was ${c.status}`
+    if (!Number.isFinite(pausedAt)) return `when the ad was ${c.status} is not recorded, so the lead cannot be placed inside its run`
+    return made <= pausedAt + DAY ? null : `the lead was submitted more than 24h after the ad was ${c.status}`
   }
   return `the campaign was never running (${c.status ?? "no status"})`
+}
+
+/**
+ * WHEN the ad was last paused (or ended by hand), from the pause's OWN record: the status action a person ran (action ledger) or
+ * the Ads Manager's executed pause. Never ad_campaigns.updated_at: any edit restamps that, and the pause itself does not.
+ */
+async function pauseClock(db: Db, brokerageId: string, campaignId: string): Promise<{ at: number; error?: string }> {
+  const byHand = await db.from("agent_action_ledger").select("detail, created_at").eq("brokerage_id", brokerageId)
+    .eq("subject_type", "ad_campaign").eq("subject_id", campaignId).eq("action", "marketing.ad_campaign.update_status").eq("status", "executed")
+  if (byHand.error) return { at: NaN, error: `the pause record could not be read (${byHand.error.message})` }
+  const byManager = await db.from("ad_manager_actions").select("action_input, executed_at").eq("brokerage_id", brokerageId)
+    .eq("action_type", "pause_ad_campaign").eq("status", "succeeded")
+  if (byManager.error) return { at: NaN, error: `the pause record could not be read (${byManager.error.message})` }
+  const times = [
+    ...((byHand.data ?? []) as Array<{ detail?: { status?: string } | null; created_at: string }>).filter((r) => r.detail?.status === "paused" || r.detail?.status === "ended").map((r) => Date.parse(r.created_at)),
+    ...((byManager.data ?? []) as Array<{ action_input?: { campaign_id?: string } | null; executed_at: string | null }>).filter((r) => r.action_input?.campaign_id === campaignId).map((r) => Date.parse(r.executed_at ?? "")),
+  ].filter(Number.isFinite)
+  return { at: times.length ? Math.max(...times) : NaN }
 }
 
 /** Does this door carry this ad? A tag alone is not a click on that ad. */
@@ -98,7 +117,9 @@ export async function loadPaidCampaign(db: Db, brokerageId: string, ref: PaidSou
   if (!c) return { note: "the click names no campaign of this brokerage" }
   const cfg = c.targeting_config ?? {}
   if (ref.via === "meta") {
-    const why = metaNotPaidBecause(c, ref)
+    const paused = c.status === "paused" || c.status === "ended" ? await pauseClock(db, brokerageId, c.id) : { at: NaN }
+    if (paused.error) return { error: paused.error }
+    const why = metaNotPaidBecause(c, ref, paused.at)
     if (why) return { note: `not counted as paid: ${why}` }
   } else {
     if (c.status !== "live") return { note: `ad tag ignored: the campaign is ${c.status ?? "not live"}` }
