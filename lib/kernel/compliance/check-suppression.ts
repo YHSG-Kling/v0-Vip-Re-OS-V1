@@ -672,10 +672,18 @@ export async function addSuppression(params: {
   /** Wave 148: false when the caller ALREADY wrote the contact's opt-out flags in the same act (lib/ai-isa/opt-out-writer.ts
    *  writeOptOut) — only the list row and the ledger row are written here. Default true (unchanged). */
   writeContactFlags?: boolean
+  /** LV-COMMS: a number-keyed STOP delivered again adds no second row (same brokerage, channel and number). */
+  idempotent?: boolean
 } = {}): Promise<AddSuppressionResult> {
   const supabase: any = opts.client ?? createServiceClient()
   const now = new Date().toISOString()
   const errors: string[] = []
+
+  if (opts.idempotent && params.phone && !params.contactId) {
+    const { data: had, error: hadError } = await supabase.from('contact_suppression_list').select('id')
+      .eq('brokerage_id', params.brokerageId).eq('channel', params.channel).eq('phone', params.phone).limit(1).maybeSingle()
+    if (!hadError && had?.id) return { suppressed: true, contactFlagsUpdated: null, errors: [] } as unknown as AddSuppressionResult
+  }
 
   // ── WRITE 1 — the suppression-list row. This is the one `checkSuppression`
   //    reads, so it is the one that decides whether the opt-out BINDS.
