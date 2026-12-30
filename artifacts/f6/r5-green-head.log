@@ -1,0 +1,161 @@
+WAVE 160 F6 — tree: /tmp/claude-0/s/693151051605/scratchpad/lanes/f6
+
+[a] a home's value is a stored estimate or nothing
+  ✓ no stored estimate → no email and no value on any touchpoint (was purchase price × 1.04^years)
+  ✓ a four-year-old flat-rate figure is never emailed
+  ✓ a fresh flat-rate figure is never emailed
+  ✓ a comparable-sales figure 45 days old is never emailed
+  ✓ an estimate for another address is never emailed
+  ✓ a fresh valuation through the chain is asked for and is the figure sent
+  ✓ the email calls it an automated model's estimate with its date, never "worth approximately"
+  ✓ [control] with a stored estimate the report carries exactly that figure
+
+[b] a visitor's words are not forwarded to the seller
+  ✓ the seller's feedback read carries no free text
+  ✓ [control] ratings and fixed verdicts still travel
+  ✓ the weekly seller pulse is handed no snippet
+
+[c] a contingency deadline is never assumed
+  ✓ no deadline row is invented
+  ✓ one task names the deadlines NOT SET, once across two runs
+  ✓ a refused offer read is `unread`, never "nothing to set"
+
+[d] listing appointments: one agent, their own calendar, no double booking
+  ✓ [control] a readable calendar offers the request's agent's times
+  ✓ …and nothing returned names an email, a phone or a user id
+  ✓ a brokerage id with no request of its own lists nobody
+  ✓ calendar not connected: no times, no booking, the homeowner is told who will reach out
+  ✓ calendar not connected: the agent is told once that day, not per click
+  ✓ calendar a failed read: no times, no booking, the homeowner is told who will reach out
+  ✓ calendar a failed read: the agent is told once that day, not per click
+[home-value] external calendar read threw: credential read refused
+[home-value] external calendar read threw: credential read refused
+[home-value] external calendar read threw: credential read refused
+  ✓ calendar a thrown read: no times, no booking, the homeowner is told who will reach out
+  ✓ calendar a thrown read: the agent is told once that day, not per click
+  ✓ [control] an offered time books once
+  ✓ the same hour and a half-hour across it are both refused
+  ✓ the record's name and address are stamped, not the posted words
+  ✓ an external busy hour is neither offered nor bookable
+  ✓ another active agent of the brokerage cannot be booked: only the request's assigned agent
+  ✓ the calendar notice names the homeowner who is waiting
+[NotificationEngine] Resolved 2 recipients
+[NotificationEngine] Created notification for user u1
+[NotificationEngine] Resolved 0 recipients
+[NotificationEngine] Resolved 2 recipients
+[NotificationEngine] Created notification for user u1
+[NotificationEngine] Resolved 2 recipients
+[NotificationEngine] Created notification for user u1
+  ✓ no provider answer: the request stands, no estimate row, no number anywhere (was 2000 sq ft x $200)
+  ✓ …the homeowner reads "Sam will prepare your value" and the reason is recorded
+[NotificationEngine] Resolved 2 recipients
+[NotificationEngine] Created notification for user u1
+[NotificationEngine] Resolved 0 recipients
+[NotificationEngine] Resolved 2 recipients
+[NotificationEngine] Created notification for user u1
+[NotificationEngine] Resolved 2 recipients
+[NotificationEngine] Created notification for user u1
+  ✓ [control] a provider answer is stored under the provider's own name and shown
+  ✓ an inactive agent: the lead desk is told once and the homeowner hears that
+
+[e] texting registration
+  ✓ eleven lines: all eleven join the sender pool (was ten)
+  ✓ 501 lines are read a page at a time and all join
+  ✓ a line outside the pool is "registered", not "approved"; [control] the pooled one is approved
+  ✓ an unpooled number is not test-ready and not "under carrier review"
+  ✓ a line with no Twilio record is told the true next step
+  ✓ mock on a fresh tenant: zero provider writes; [control] the real run writes
+  ✓ mock on a failed campaign: zero provider writes; [control] the real run writes
+  ✓ mock on an unpooled line: zero provider writes; [control] the real run writes
+  ✓ voice integrity mock: zero provider writes; [control] the real run writes
+  ✓ the hourly run never deletes or re-files a failed campaign
+  ✓ a person's resume removes it and files one campaign, also after a second press
+  ✓ a refused delete is named and nothing is re-filed
+[a2p] state NOT saved for brokerage brokerage-a: the record changed since it was read
+  ✓ two resumes at once file one campaign and the other is refused
+[a2p] state NOT saved for brokerage brokerage-a: another run holds the filing claim
+  ✓ a resume while another run holds the claim says so and writes nothing
+[a2p] state NOT saved for brokerage brokerage-a: disk full
+  ✓ a refused claim write is named and nothing is filed
+[a2p] state NOT saved for brokerage brokerage-a: the record changed since it was read
+  ✓ two toll-free runs file one verification
+  ✓ the fee-bearing resume is on the action ledger and its audit insert reads its error
+  ✓ a toll-free poll: the filing run keeps its claim and succeeds
+  ✓ a toll-free poll during the brand POST: still one brand POST and one messaging-service POST across two runs
+  ✓ a mock run: the filing run keeps its claim and succeeds
+  ✓ a mock run during the brand POST: still one brand POST and one messaging-service POST across two runs
+  ✓ the loop's phase note: the filing run keeps its claim and succeeds
+  ✓ the loop's phase note during the brand POST: still one brand POST and one messaging-service POST across two runs
+  ✓ a save lost after the brand POST is never ok: it is escalated with the id and the run stops
+  ✓ …and the brand is not filed again
+  ✓ the held-text message is plain words, never "registration is registered"
+
+[f] private listing terms are never voiced
+  ✓ refused: "We suggest a list price of $525,000."
+  ✓ refused: "Your home is worth $512,000 today."
+  ✓ refused: "Our commission is 2.75% on this listing."
+  ✓ refused: "You will net about $80,000."
+  ✓ refused: "Because of the divorce we should move fast."
+  ✓ [control] relationship and market narration passes
+  ✓ the narration door drops the script when a term is found
+
+[g] an inferred life event says it is unconfirmed
+  ✓ the signal label says unconfirmed and names its source
+  ✓ the contact panel heads them "Possible life changes (unconfirmed)"
+
+[h] only an IDX activity that says saved is recorded as a save
+  ✓ the sync derives the kind from the activity's own type and skips an unknown one
+  ✓ [control] the finder sees the hard-coded save
+
+[i] a booking nobody confirms: remind, escalate, release, tell
+  ✓ remind: the agent is reminded once, also across a duplicate tick
+  ✓ escalate 2 h before: the team lead is told once; the hold stands and the homeowner is not yet written
+  ✓ 1 h before: hold released, homeowner told once with a new time, confirm card dismissed, staff told
+  ✓ every step is on the ledger as executed
+  ✓ a late confirm after release is refused and says why
+  ✓ no standing grant: the message is HELD for a person and the staff are told the homeowner has not been told
+  ✓ no email grant: the portal carries the notice and the staff are told to contact them now
+  ✓ AI off: nothing is released or sent; the people are told and a draft is filed once
+  ✓ the homeowner reads the time in the market's zone, never UTC
+  ✓ a staff notice that fails after the release is tried again, and the homeowner is written once
+  ✓ …and when it keeps failing it becomes ONE exception item after 3 tries, never a silent failed row
+  ✓ a homeowner with no email becomes a "staff must reach them" item, once
+  ✓ unreadable bookings are "could not check", never nothing due
+  ✓ [control] a confirmed booking is left alone
+
+[j] a live home-value page whose calendar breaks
+  ✓ [control] a readable calendar raises nothing
+  ✓ broken: the agent gets one reconnect task, also across a duplicate tick; a page with no home value is ignored
+  ✓ before 24 h the supervisor is not told
+  ✓ after 24 h the supervisor is told once
+  ✓ reconnected mid-escalation: the loop closes once and the task is cleared
+  ✓ the default page (no magnet, a homeowner asked) is watched too
+  ✓ an unreadable ledger is "could not check" and alerts nothing
+  ✓ the REAL readiness read: a refused calendar counts as broken
+  ✓ a calendar that cannot be checked is said so: no reconnect alert, no escalation
+  ✓ a refused credential read is "could not check", not "not connected"
+  ✓ a home-value page past the first 500 forms is still watched
+  ✓ both loops run on the hourly appointment-noshow cron
+
+[k] no home-value page without a readable calendar
+  ✓ home value: refused without a calendar, nothing written
+  ✓ [control] home value: created once the calendar reads
+  ✓ a custom form asking for an address: refused without a calendar, nothing written
+  ✓ [control] a custom form asking for an address: created once the calendar reads
+  ✓ [control] a form with no address needs no calendar
+  ✓ funnel, playbook and AI draft ask the gate before they spend
+  ✓ funnel with no readable calendar and a brief the planner could make a valuation: 0 planner calls, then the refusal
+  ✓ two bookings at once: one success, one "no longer available" (under m1603's own columns)
+  ✓ an AI ISA hold (contact) and a seller-door booking (agent) collide on the agent's slot
+  ✓ m1603 says booking is not safe until it is applied
+
+[mutations] each key check goes red when its fix is removed
+  ✓ control k: lib/kernel/lead-magnets.ts without "return cal.ok ? null : cal.error" → section k goes red
+  ✓ control k: lib/lead-magnets/magnet-funnel.ts without "if (reads === \"home_valuation\" || reads " → section k goes red
+  ✓ control d: app/actions/home-value.ts without "const v = outcome.valuation\n" → section d goes red
+  ✓ control a: lib/marketing/annual-home-value-report.ts without "!!wanted && normalizeAddress(String(r.pr" → section a goes red
+  ✓ control e: lib/voice/a2p-registration.ts without "if (!ref.holdsClaim && claimIsLive(ref.r" → section e goes red
+  ✓ control e: lib/voice/a2p-registration.ts without "if (await saveA2pState(svc, brokerageId," → section e goes red
+  ✓ control k: supabase/migrations/m1603-one-live-listing-appointment-per-entity-and-start.sql without "on public.calendar_events (agent_user_id" → section k goes red
+
+113 passed, 0 failed · WAVE160_F6_PASS
