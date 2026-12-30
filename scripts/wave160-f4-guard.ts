@@ -88,7 +88,8 @@ const world = () => {
     listing_agreements: [], documents: [], signature_requests: [], activities: [], self_heal_events: [],
   }, { unique: { documents: [["id"]] }, uuidIds: true })
   db.objects = new Map<string, Uint8Array>()
-  db.storage = { from: () => ({ upload: async (p: string, b: Uint8Array) => { db.objects.set(p, b); return { data: { path: p }, error: null } }, createSignedUrl: async (p: string) => ({ data: { signedUrl: `https://signed.example/${p}` }, error: null }) }) }
+  // FIXTURE MOVED (wave 160, pilot A): retention reads the kept copy back to check its pinned SHA-256, so the fake bucket can be read.
+  db.storage = { from: () => ({ upload: async (p: string, b: Uint8Array) => { db.objects.set(p, b); return { data: { path: p }, error: null } }, download: async (p: string) => (db.objects.has(p) ? { data: new Blob([db.objects.get(p) as BlobPart]), error: null } : { data: null, error: { message: "not found" } }), createSignedUrl: async (p: string) => ({ data: { signedUrl: `https://signed.example/${p}` }, error: null }) }) }
   G.__F4.db = db
   return db
 }
