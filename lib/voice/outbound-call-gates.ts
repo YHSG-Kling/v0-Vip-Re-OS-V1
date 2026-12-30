@@ -102,6 +102,9 @@ export interface OutboundCallGateContext {
    *  and the over-touch counter, which governs AUTOMATED touches and is not a consumer-protection rule for a call a person
    *  chose to make. Unset (the default) = an AI voice; never set it for anything an AI speaks on. */
   liveHumanCall?: boolean
+  /** Wave 160 (LP1): so the daily cap does not count a call against itself — its voice_calls row, or its own ledger claim. */
+  excludeVoiceCallId?: string | null
+  selfClaimed?: boolean
 }
 
 export type OutboundCallGateKey =
@@ -206,14 +209,31 @@ async function runLeadChannelGate(ctx: OutboundCallGateContext): Promise<Outboun
 // attached is caught.
 async function runSuppressionGate(ctx: OutboundCallGateContext): Promise<OutboundCallRefusal | null> {
   const { checkSuppression } = await import("@/lib/kernel/compliance/check-suppression")
-  const suppression = await checkSuppression({
+  const ask = {
     brokerageId: ctx.brokerageId,
     contactId: ctx.contactId ?? null,
     email: null,
     phone: ctx.toNumber ?? null,
-    channel: "phone",
-  })
+    channel: "phone" as const,
+  }
+  const suppression = await checkSuppression(ask)
   if (!suppression.suppressed) return null
+  // THE OPEN-DEAL HAND DIAL (owner, 2026-12-30): a person dialling a party to an open transaction is not stopped by that
+  // party's own stop request — everything else still refuses (lib/kernel/compliance/active-representation.ts).
+  if (ctx.liveHumanCall === true && ctx.contactId) {
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const { openDealFor, readSpokenStop } = await import("@/lib/kernel/compliance/active-representation")
+    const svc = createServiceClient()
+    const who = { brokerageId: ctx.brokerageId, contactId: ctx.contactId }
+    const stop = await readSpokenStop(svc as never, who)
+    if (stop) {
+      const open = await openDealFor(svc as never, who)
+      if (!open.ok || !open.deal) {
+        return { ok: false, blocked: true, blockReason: "suppressed", error: `Outbound blocked: ${stop.name} asked not to be called and ${open.ok ? "has no open transaction with your brokerage" : "their transactions could not be read"}.` }
+      }
+      if (!(await checkSuppression(ask, { passSpokenStop: true })).suppressed) return null
+    }
+  }
   return {
     ok: false,
     error: `Outbound blocked: ${suppression.reason}`,
@@ -235,6 +255,8 @@ async function runTcpaGate(ctx: OutboundCallGateContext): Promise<OutboundCallRe
     leadId: ctx.leadId ?? null,
     brokerageId: ctx.brokerageId,
     initiatedBy: ctx.initiatedBy ?? null,
+    excludeVoiceCallId: ctx.excludeVoiceCallId ?? null,
+    selfClaimed: ctx.selfClaimed === true,
     // ISA IS A SYSTEM AI ISA (wave 101C): the TCPA log names the ISA's system user for an
     // unattended ISA dial, the agent on whose line it rode as on_behalf_of.
     systemSource: ctx.systemSource ?? null,
