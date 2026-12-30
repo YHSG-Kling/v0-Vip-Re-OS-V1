@@ -226,6 +226,13 @@ export async function POST(req: NextRequest) {
     }
 
     const inputProps = resolveInputProps(row.input_props)
+    // What a producer's row left out for size (audit_blobs) is read back; a video without it is never rendered quietly.
+    const blobPath = (row.input_props as { audit_blobs?: unknown } | null)?.audit_blobs
+    if (typeof blobPath === "string") {
+      const stored = await svc.storage.from("video-assets").download(blobPath)
+      if (stored.error) throw new Error(`the stored caption cues could not be read: ${stored.error.message}`)
+      Object.assign(inputProps as Record<string, unknown>, JSON.parse(await stored.data.text()))
+    }
     const isStill = isStillComposition(composition.duration_frames)
 
     // 2c. CACHE PROBE — before the bundle, before Chromium, before any spend.
