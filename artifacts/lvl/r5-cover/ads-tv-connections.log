@@ -1,0 +1,137 @@
+
+> vip-smart-real-estate-os@0.0.0 test:ads-tv-connections
+> tsx --conditions=react-server scripts/ads-tv-connections-guard.ts
+
+
+── A · capability declarations — documented truth, UNKNOWN kept, built claims real ──
+  ✓ groundtruth: all 14 ruling-8 capabilities declared, each with evidence; no unsupported/unknown claims built; every built path is a real function
+  ✓ groundtruth: the primary source is cited (api-docs.groundtruth.com) with the read date
+  ✓ groundtruth: TV formats and non-TV formats are disjoint and both stated (not every format is TV)
+  ✓ groundtruth: the credential is named, never a value
+  ✓ stackadapt: all 14 ruling-8 capabilities declared, each with evidence; no unsupported/unknown claims built; every built path is a real function
+  ✓ stackadapt: the primary source is cited (docs.stackadapt.com) with the read date
+  ✓ stackadapt: TV formats and non-TV formats are disjoint and both stated (not every format is TV)
+  ✓ stackadapt: the credential is named, never a value
+  ✓ GroundTruth: CTV is a TV format; app / web / audio / DOOH are not
+  ✓ GroundTruth: audience upload is UNKNOWN (no endpoint published) and webhooks unsupported — never upgraded by a guess
+  ✓ StackAdapt: CTV + PROGRAMMATIC_LINEAR_TV are TV; webhooks documented but NOT built (payload/signature unpublished)
+  ✓ neither provider claims lead or response readback (nothing fake reaches the C1 inbound record)
+  ✓ POSITIVE CONTROL: a planted built-claim naming a missing function AND an 'unknown' claimed as built are both flagged
+
+── B · fabric — registry, credentials, vocabularies, readiness rows, m881 ──
+  ✓ the ONE ad-connector registry maps groundtruth and stackadapt
+  ✓ …and keeps Meta / Google / Vibe / ChatGPT
+  ✓ loadConnectorCredential resolves both through the Connection OS resolvers and stamps the tenant
+  ✓ campaign vocabulary names both; the TV list is vibe_ctv + groundtruth + stackadapt
+  ✓ both are provider-connected (one class per platform, §6)
+  ✓ readiness: both are USER-CONNECTED vendors (tenant account, tenant spend)
+  ✓ readiness: both sit on the paid-acquisition shelf beside Vibe
+  ✓ adapter facts: both declared, tenant-account ledger, gateway egress
+  ✓ the tenant can enter both credentials (Settings → Connections slots: GroundTruth needs the key + user-id pair)
+  ✓ m881 exists, line 1 is the lane stamp OR the APPLIED LIVE stamp (the rule, not the waypoint)
+  ✓ m881 admits groundtruth + stackadapt on campaigns and credentials, stackadapt on audiences
+  ✓ every live value of the three CHECKs is carried by m881 OR by a LATER migration that re-declares the same CHECK (no value dropped)
+  ✓ POSITIVE CONTROL: the keep-check sees a value m881 does not carry
+  ✓ POSITIVE CONTROL: a value inside a DIFFERENT constraint's statement does not count as carried for this one; inside its own it does
+
+── C · adapters — documented chains, geography only, TV master only, honest refusals ──
+  ✓ GroundTruth: dispatched only after the activation answered, with every provider id
+  ✓ GroundTruth: the documented chain in order — users/current → account → campaign (PAUSED) → CTV ad group → VIDEO creative → activate
+  ✓ GroundTruth: the campaign is created PAUSED (status 2), DAILY budget at campaign level; activation sends status 1
+  ✓ GroundTruth: the ad group is CTV only, geography only — no genders / age_ranges / income_ranges / audiences
+  ✓ GroundTruth: the creative is the TV MASTER as a VIDEO
+  ✓ GroundTruth: every call carries X-GT-USER-ID + the X-GT-API-KEY auth header, the tenant, and GroundTruth's tenant_id where documented
+  ✓ GroundTruth refuses the social reel (not the TV master) BEFORE any provider call
+  ✓ GroundTruth refuses no geography BEFORE any provider call
+  ✓ GroundTruth refuses no CPM bid BEFORE any provider call
+  ✓ GroundTruth refuses a non-USD account (budget unit UNKNOWN beyond `number`) — no POST
+  ✓ GroundTruth: a refused ad group returns GroundTruth's own message and NEVER activates
+  ✓ GroundTruth not connected → the spot stays staged (WAITING_EXTERNAL credentials named)
+  ✓ GroundTruth refuses a row staged for another provider
+  ✓ GroundTruth totals: rows summed (impressions, clicks, spend, conversions, completions, TV impressions)
+  ✓ GroundTruth status readback maps the documented enum (2 = paused)
+  ✓ StackAdapt: submitted, reported in StackAdapt's own state (PENDING review), never as 'live'
+  ✓ StackAdapt: the documented chain in order — account → geo → campaign group → upload target → master bytes → presigned upload → creative → CTV campaign
+  ✓ StackAdapt: the CTV campaign is NOT a draft, carries the uploaded creative, a CPM flight and a documented subtype
+  ✓ StackAdapt: geography only — location ids + global ZIPs; no audience / demographic / interest segments
+  ✓ StackAdapt: every GraphQL call is a Bearer POST to /graphql through the gateway with the tenant
+  ✓ StackAdapt: a mutation's userErrors are READ and returned (never a fabricated ok)
+  ✓ StackAdapt: a transport-level GraphQL error is read; nothing after the account check runs
+  ✓ StackAdapt: a campaign StackAdapt kept as a DRAFT is not 'dispatched'
+  ✓ StackAdapt refuses the social reel BEFORE any call
+  ✓ StackAdapt delivery: an async Progress answer is PENDING (asked again next pass), never zeros
+  ✓ StackAdapt delivery: totals mapped from the documented BigInt metrics
+  ✓ StackAdapt CRM segment: SHA_256 hashed e-mails ONLY (no phone hash, never raw PII); a phone-only member is rejected, counted
+  ✓ both connectors refuse to publish when the credential names no tenant (the TV gate cannot run)
+  ✓ GroundTruth's connector REFUSES an audience upload (none published) rather than fake ok
+  ✓ lib/ads/connectors/groundtruth.ts: publish runs the ONE TV gate (ensureCtvBroadcastReady) BEFORE the provider launch; spells no vendor HTTP
+  ✓ lib/ads/connectors/stackadapt.ts: publish runs the ONE TV gate (ensureCtvBroadcastReady) BEFORE the provider launch; spells no vendor HTTP
+  ✓ lib/providers/groundtruth-ads.ts: no demographic / audience targeting key is sent (fair housing)
+  ✓ lib/providers/stackadapt-ads.ts: no demographic / audience targeting key is sent (fair housing)
+  ✓ POSITIVE CONTROL: the census sees a planted `genders: ["M"]`
+  ✓ ONE TV subsystem holds: neither adapter defines a dispatch…Ctv / …Tv function, nor names the Vibe dispatch or host
+
+── D · contract C5 — approverFor: the tenant approves its own; the brokerage only when required ──
+  ✓ an agent's own asset: the AGENT approves (primary); team lead + brokerage may approve as oversight; brokerage not required
+  ✓ a team's asset: the TEAM LEAD approves; the brokerage may as oversight; another agent may not
+  ✓ a brokerage asset: the broker / admin roster approves
+  ✓ a RECORDED legal requirement makes the brokerage the required approver — and the owner is then NOT permitted (positive control)
+  ✓ …the requirement is per asset kind: a policy for social posts does not take an agent's video away from them
+  ✓ an UNREADABLE policy fails closed — the brokerage approves until it can be read (stricter, said)
+  ✓ a refused read of the owner refuses the decision (never 'nobody needs to approve')
+  ✓ an owner from another tenant is refused (tenant-pinned reads)
+  ✓ a SOLO tenant with no roster: its one agent is the principal who approves
+  ✓ an unknown asset kind is refused (one vocabulary)
+  ✓ the door check: the post's owner may approve; ANOTHER agent of the same brokerage may not
+  ✓ an ad creative inherits its campaign's scope: the owner's team lead may approve, another agent may not
+  ✓ an asset table with no declared scope is refused, never guessed
+  ✓ C5 THE ONE FUNCTION (OI-P7-3) asks requirePublishApprover for an approval
+  ✓ C5 door app/actions/social-media-automation.ts (approveSocialPost): requirePublishApprover runs BEFORE the approval write
+  ✓ C5 door lib/ads/ad-creator.ts (approveCreativeVariation): the one function (decideCreativeHere → decideContentPieceApproval → requirePublishApprover) runs BEFORE the approval write
+  ✓ C5 door lib/kernel/approval-queue-aggregator.ts ("acv"): requirePublishApprover runs BEFORE the approval write
+  ✓ C5 door lib/kernel/approval-sources.ts (approveContentSource): the one function (decidePieceAtCard → decideContentPieceApproval → requirePublishApprover) runs BEFORE the approval write
+  ✓ C5 door lib/ads/facebook-audience-sync.ts (approveAudience): requirePublishApprover runs BEFORE the approval write
+  ✓ POSITIVE CONTROL: the order finder flags a door whose write precedes the gate
+  ✓ C5 request side: scheduleSocialPost asks approverFor BEFORE it inserts the post
+  ✓ …and the client flag can only TIGHTEN: self-approval needs the scheduler in permittedUserIds AND no review asked
+  ✓ …and no status / approval_status write reads the client flag directly
+  ✓ …and a self-approval is RECORDED (approved_by / approved_at)
+  ✓ …and the ask goes to the people approverFor names, not a hard-coded broker/admin list
+  ✓ POSITIVE CONTROL: the loosen-finder sees the old shape
+
+── E · contract C2 — requestAudienceReengagement (recommend, never upload; approve, then sync) ──
+  ✓ C2: admits only identity-matched, consented contacts (a converted lead resolves to its contact); every other party is refused WITH its reason
+  ✓ C2: the refusals name no-consent, withdrawn, lead-without-contact, platform prospect and foreign contact
+  ✓ C2: ONE draft audience (pending_review, reengagement_parties rule naming exactly the admitted ids) — nothing uploaded
+  ✓ C2: ONE pending approval request + the approver (the contacts' agent, C5) is told
+  ✓ C2: idempotent — the same basis + party set returns the OPEN request, never a second audience
+  ✓ upload door: PENDING request → refused
+  ✓ upload door: approved by someone who may NOT approve this audience → refused (C5)
+  ✓ upload door: approved by the owner → passes
+  ✓ upload door: a later rejection revokes it
+  ✓ C2: a basis outside the WHY vocabulary is refused (an audience is never chosen by a characteristic)
+  ✓ C2: no parties → refused ('never everyone')
+  ✓ C2: no permitted ad account → refused before anything is written
+  ✓ C2: not entitled → refused (fail closed)
+  ✓ C2: a platform with no audience upload (GroundTruth) is refused
+  ✓ POSITIVE CONTROL: the ONE fair-housing refusal the request runs still refuses a rule carrying a protected-class key
+  ✓ source rule reengagement_parties narrows to EXACTLY the named ids (id IN …)
+  ✓ …and REFUSES an empty or malformed list (positive control: 'no ids' is never 'everyone')
+  ✓ syncAudience runs the re-engagement approval gate BEFORE it resolves (reads) a single contact
+  ✓ the production path is LEDGERED (withActionLedger) and never calls an upload / launch itself
+
+── F · launch routing + two-way status — the ONE TV router, provider word before the flip ──
+  ✓ launchTvCampaign: Vibe keeps its own path; the other two publish through the registry BEFORE the row flips live (counted)
+  ✓ the ONE broadcast gate admits exactly the TV connections (not any platform)
+  ✓ CLAIM BEFORE DISPATCH — Vibe: claimTvLaunch precedes the broadcast gate and dispatchCtvCampaign, and every refusal after it releases the claim
+  ✓ CLAIM BEFORE DISPATCH — GroundTruth / StackAdapt: claimTvLaunch precedes publishCampaign, and a provider refusal releases it
+  ✓ two SIMULTANEOUS dispatches of one staged spot: exactly ONE claim wins, the row reads 'launching' (one provider campaign, never two)
+  ✓ POSITIVE CONTROL: another tenant can never claim the row (tenant-pinned), and the loser's reason says nothing was sent twice
+  ✓ Ads Manager: proposes staged GroundTruth / StackAdapt drafts (connected, TV master present) and executes them through launchTvCampaign under the spend cap
+  ✓ performance ingest asks a connector's own status (fetchStatus) and RECORDS it (provider_status), never maps it silently
+  ✓ the APPROVED VERSION publishes (Meta / Google): every approved creative passes checkDistributionPublication BEFORE the 'launching' flip
+  ✓ …and the version that went out is RECORDED after the provider accepted (recordDoorPublication after the live stamp)
+  ✓ the action door takes the TV connection + bid from its input and the tenant from the session only
+
+ RESULT: 118 passed, 0 failed
+ ✅ ADS_TV_CONNECTIONS_PASS — GroundTruth + StackAdapt are TV connections on the one ad fabric (declared from their docs, gated by the one TV gate, credentials WAITING_EXTERNAL); every publish door asks the C5 approver; 1:1 re-engagement (C2) recommends, a permitted person approves, the upload door re-checks
