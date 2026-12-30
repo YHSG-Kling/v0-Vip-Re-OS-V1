@@ -364,7 +364,7 @@ async function main() {
     const html = Form ? render(h(Form, { initialData: { id: "gs-1", primary_color: "#112233", secondary_color: "#445566", font_family: "Inter", app_logo_url: "https://cdn.example.test/logo.png" } })) : ""
     check("F2 NEGATIVE (RED AT BASE) — rendered: the form shows the SAVED logo (global_settings.app_logo_url) instead of an empty field",
       /src="https:\/\/cdn\.example\.test\/logo\.png"/.test(html) && /value="https:\/\/cdn\.example\.test\/logo\.png"/.test(html),
-      Form ? visible(html).slice(0, 300) : absent(`BrandingForm: ${BF.__err ?? "no export"}`))
+      /src="https:\/\/cdn\.example\.test\/logo\.png"/.test(html) && !/name="app_logo_url"|value="https:\/\/cdn\.example\.test\/logo\.png"/.test(html) /* RULE MOVED BY THE OWNER (OI-W160-13): logos are upload only, so the saved logo shows as the image and there is no typed field */,
     const CDL = await load("lib/platform/custom-domains.ts")
     const before = String(CDL.ROUTING_UNAVAILABLE_BEFORE_DOMAIN_NOTE ?? "")
     const wcard = code("app/components/settings/YourWebsiteCard.tsx")

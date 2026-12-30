@@ -45,6 +45,29 @@ async function requireBrandAdmin(): Promise<
   return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId, db: ctx.db, readOnly: ctx.readOnly, isImpersonating: ctx.isImpersonating }
 }
 
+/** Who may set ONE team's logo: that team's own lead, or a tenant admin whose list scope writes to that team. Tenant from the
+ *  session; the team must be in it. Writes go through the service client only after this passes. */
+async function requireTeamLogoSeat(teamId: string): ReturnType<typeof requireBrandAdmin> {
+  const ctx = await resolveActingContext()
+  if (!ctx.ok || !ctx.userId) return { ok: false, error: "Unauthorized" }
+  if (!ctx.brokerageId) return { ok: false, error: "Brokerage not found" }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: team, error } = await svc.from("teams").select("id, brokerage_id, team_lead_id, location_id, deleted_at").eq("id", teamId).maybeSingle()
+  if (error) return { ok: false, error: `Could not verify that team: ${error.message}` }
+  if (!team || team.brokerage_id !== ctx.brokerageId || team.deleted_at) return { ok: false, error: "That team does not exist in your brokerage." }
+  if (team.team_lead_id !== ctx.userId) {
+    const refused = { ok: false as const, error: "You can only set the logo of the team you lead." }
+    // A team_lead seat is for the team it leads, never another (it is on the admin roster, so it is named here).
+    if (ctx.userType === "team_lead" || !isAdminOrBroker({ user_type: ctx.userType })) return refused
+    const { resolveAgentWorkListScope, agentWorkInListScope } = await import("@/lib/auth/agent-work-oversight")
+    const listed = await resolveAgentWorkListScope(svc, { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? "" })
+    if (!listed.ok) return { ok: false, error: listed.error }
+    if (!listed.scope.canWrite || !agentWorkInListScope(listed.scope, { teamId: team.id, locationId: team.location_id ?? null })) return refused
+  }
+  return { ok: true, userId: ctx.userId, brokerageId: ctx.brokerageId, db: svc, readOnly: ctx.readOnly, isImpersonating: ctx.isImpersonating }
+}
+
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
 export interface BrandSetupStatus {
@@ -600,13 +623,16 @@ export async function uploadLogo(
   formData: FormData
 ): Promise<{ success: boolean; logoUrl?: string; error?: string }> {
   try {
-    const adminAuth = await requireBrandAdmin()
+    // ONE uploader, two scopes: the brokerage's logo, or (with `teamId`) one team's. The team id is only a REQUEST — the gate
+    // below proves the session may brand that team.
+    const teamId = String(formData.get("teamId") ?? "").trim()
+    const adminAuth = teamId ? await requireTeamLogoSeat(teamId) : await requireBrandAdmin()
     if (!adminAuth.ok) return { success: false, error: adminAuth.error }
     if (adminAuth.readOnly) return { success: false, error: READ_ONLY_ACTING_ERROR }
     const supabase = adminAuth.db
     const brokerageId = adminAuth.brokerageId
     const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
-    return ledgerSessionAction({ brokerageId: brokerageId, action: "brand.logo.upload", actor: { type: "user", userId: adminAuth.userId }, subject: { type: "brokerage", id: brokerageId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ success: boolean; logoUrl?: string; error?: string }> => {
+    return ledgerSessionAction({ brokerageId: brokerageId, action: "brand.logo.upload", actor: { type: "user", userId: adminAuth.userId }, subject: teamId ? { type: "team", id: teamId } : { type: "brokerage", id: brokerageId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ success: boolean; logoUrl?: string; error?: string }> => {
 
     const file = formData.get("file") as File
     if (!file) {
@@ -635,7 +661,7 @@ export async function uploadLogo(
     if (!(await decodesAsImage(Buffer.from(await file.arrayBuffer())))) return { success: false, error: LOGO_UNREADABLE }
 
     const fileExt = file.name.split(".").pop()
-    const fileName = `${brokerageId}/logo.${fileExt}`
+    const fileName = teamId ? `teams/${teamId}/logo.${fileExt}` : `${brokerageId}/logo.${fileExt}`
 
     // Upload to Supabase Storage
     const { error: uploadError } = await supabase.storage
@@ -657,6 +683,18 @@ export async function uploadLogo(
 
     // …and the address pieces will fetch must serve that image.
     if (!(await logoFileReadable(urlData.publicUrl))) return { success: false, error: LOGO_UNREADABLE }
+
+    if (teamId) {
+      // supabase-js resolves a refused or unmatched UPDATE: count the rows.
+      const { data: saved, error: teamSaveErr } = await supabase
+        .from("teams")
+        .update({ logo_url: urlData.publicUrl, updated_at: new Date().toISOString() })
+        .eq("id", teamId)
+        .eq("brokerage_id", brokerageId)
+        .select("id")
+      if (teamSaveErr || !saved?.length) return { success: false, error: `Logo uploaded, but it was not saved to the team: ${teamSaveErr?.message ?? "no team matched"}` }
+      return { success: true, logoUrl: urlData.publicUrl }
+    }
 
     // Update global_settings with logo URL
     const { error: logoSaveErr } = await supabase
