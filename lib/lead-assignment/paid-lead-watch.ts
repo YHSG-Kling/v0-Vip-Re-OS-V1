@@ -170,7 +170,7 @@ async function watchOne(
   }
 
   // The paying agent (or their cover) holds an agent-paid person: remind, never move.
-  if (payer?.owner_type === "agent" && (await holderIsPayer(svc, brokerageId, c.agent_id, payer))) {
+  if (payer?.owner_type === "agent" && (await holderIsPayer(svc, brokerageId, c.agent_id, payer, String(c.metadata?.ad_campaign_id)))) {
     const holder = await userOfAgent(svc, brokerageId, c.agent_id)
     await once(svc, brokerageId, c.id, `remind-${next.stage}`, "lead_routing.paid_watch.remind", { agent_id: c.agent_id }, () =>
       tell(svc, brokerageId, [holder], c.id, `${who} is waiting for you`, `You paid for this ad and they have had no touch for ${t.minutes} working minutes. Reminder ${next.stage} of 2.`))
@@ -270,9 +270,9 @@ async function userOfAgent(svc: Db, brokerageId: string, agentId: string): Promi
 }
 
 /** Is the holder the paying agent, or the agent covering them? */
-async function holderIsPayer(svc: Db, brokerageId: string, agentId: string, payer: AdPayer): Promise<boolean> {
+async function holderIsPayer(svc: Db, brokerageId: string, agentId: string, payer: AdPayer, campaignId: string): Promise<boolean> {
   const { resolvePayerOwner } = await import("./paid-source-owner")
-  const d = await resolvePayerOwner(svc, brokerageId, payer, "watch")
+  const d = await resolvePayerOwner(svc, brokerageId, payer, campaignId)
   if (d.kind === "error") throw new Error(d.error)
   if (d.kind !== "agent") return false
   if (d.agentId === agentId) return true

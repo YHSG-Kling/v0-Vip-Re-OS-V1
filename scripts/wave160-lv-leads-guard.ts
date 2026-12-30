@@ -25,6 +25,7 @@ const G = globalThis as any
 G.__LVL = { svc: null as MemClient | null, graph: [] as any[], posts: [] as any[], graphError: null as string | null, pages: null as any, campaign: null as string | null, assigned: [] as any[] }
 const STUB: Record<string, string> = {
   "server-only": "export{}",
+  "@/lib/kernel/resource-allocation": "export async function consultLeadAssignmentRecommendation(){ const p = globalThis.__LVL.consume; return p ? { mode: 'consume', consumeAgentId: p, recommendedAgentId: p, proposalId: null, note: 'consume' } : { mode: 'off', consumeAgentId: null, recommendedAgentId: null, proposalId: null, note: '' } }",
   "@/lib/supabase/service": "export const createServiceClient = () => globalThis.__LVL.svc",
   "@/lib/supabase/server": "export const createClient = async () => globalThis.__LVL.svc",
   "next/cache": "export const revalidatePath = () => {}; export const revalidateTag = () => {}",
@@ -79,7 +80,7 @@ function db(over: Record<string, any[]> = {}, opts: Record<string, unknown> = {}
     ad_campaigns: CAMPAIGNS(),
     platform_credentials: [{ id: "pc-1", platform: "facebook", account_id: "999111", config: { [`page_${PAGE}`]: "1" }, owner_type: "brokerage", brokerage_id: A, access_token: "tok-plain" }],
     contacts: [], leads: [], contact_consent_events: [], contact_suppression_list: [], platform_suppression_list: [], compliance_events: [], activities: [],
-    sequence_enrollments: [], lead_enrichment_queue: [], manager_signals: [], agent_action_ledger: [], lifecycle_events: [], person_identities: [],
+    self_heal_events: [], contact_notes: [], showings: [], sequence_enrollments: [], lead_enrichment_queue: [], manager_signals: [], agent_action_ledger: [], lifecycle_events: [], person_identities: [],
     person_identity_evidence: [], lead_score_history: [], assignment_rules: [], notifications: [], transactions: [], agent_book_transfers: [],
     assignment_log: [], ad_lead_form_legal_content: [], brokerage_settings: [], raw_scraped_leads: [], ...over,
   }, { uuidIds: true, unique: { agent_action_ledger: [["brokerage_id", "idempotency_key"]] }, ...opts })
@@ -109,14 +110,15 @@ async function main() {
 
   console.log("\n§1 — the five journeys (Meta lead form → contact)")
   const table: string[] = []
-  const journey = async (label: string, no: number | null, name: string) => {
-    const svc = db()
+  const journey = async (label: string, no: number | null, name: string, plan = "brokerage") => {
+    const svc = db({}, {}, plan)
     const { r, contact } = await metaLead(svc, no, name)
     const captured = rows(svc, "lifecycle_events").find((e) => e.metadata?.assignment)?.metadata.assignment
     table.push(`  | ${label} | ${NAMES[contact?.agent_id] ?? contact?.agent_id ?? r.stage} | ${captured?.method ?? "?"} | team_id=${contact?.team_id ? "payer team" : "none"} | campaign=${contact?.campaign_attribution_id ? "stamped" : "none"} |`)
     return { svc, r, contact, captured }
   }
-  const j1 = await journey("agent-paid", 1, "ana")
+  // RULING MOVED (integrator 2026-12-30): an agent payer is honoured only where the tenant pays for itself, so solo-agent plan.
+  const j1 = await journey("agent-paid (solo tenant)", 1, "ana", "solo_agent")
   check("agent-paid → the paying agent, at once, reason recorded", j1.contact?.agent_id === PAYER && j1.captured?.method === "paid_source" && /this agent paid for/.test(j1.captured?.reason ?? ""), { c: j1.contact, a: j1.captured })
   check("…campaign_attribution_id = the marketing campaign; metadata.ad_campaign_id = the ad campaign; payer kept",
     j1.contact?.campaign_attribution_id === U(201) && j1.contact?.metadata?.ad_campaign_id === U(101) && j1.contact?.metadata?.paid_source?.owner_id === PAYER_U, j1.contact)
@@ -125,16 +127,16 @@ async function main() {
   check("team-paid → the team's own routing picks a member; contacts.team_id = the payer team; reason recorded", j2.contact?.agent_id === TEAMMATE && j2.contact?.team_id === TEAM && /team paid/.test(j2.captured?.reason ?? ""), { c: j2.contact, a: j2.captured })
   const j3 = await journey("brokerage-paid", 3, "cy")
   check("brokerage-paid → the brokerage's own rules, as before", j3.contact?.agent_id === HOUSE && j3.captured?.method !== "paid_source" && !!j3.contact?.campaign_attribution_id, j3.contact)
-  const j4 = await journey("inactive paying agent", 4, "di")
+  const j4 = await journey("inactive paying agent (solo tenant)", 4, "di", "solo_agent")
   check("inactive paying agent → falls through to the rules, never the inactive agent", j4.contact?.agent_id === HOUSE && j4.captured?.method !== "paid_source", j4.contact)
-  check("…and the record says why", /paid by agent .*inactive → brokerage lead desk/.test(j4.captured?.reason ?? ""), j4.captured)
+  check("…and the record says why", /paid by agent .*inactive — routed by the brokerage's own rules; assigned: agent/.test(j4.captured?.reason ?? ""), j4.captured)
   const j5 = await journey("unattributed", null, "ed")
   check("unattributed → the brokerage's rules; nothing stamped", j5.contact?.agent_id === HOUSE && !j5.contact?.campaign_attribution_id && !j5.contact?.metadata?.ad_campaign_id, j5.contact)
   console.log(table.join("\n"))
 
   console.log("\n§2 — adverse")
   {
-    const svc = db()
+    const svc = db({}, {}, "solo_agent")
     const first = await metaLead(svc, 1, "fi", "lg-dup")
     await metaLead(svc, 1, "fi", "lg-dup")
     check("duplicate callback → one contact, same agent", rows(svc, "contacts").length === 1 && first.contact?.agent_id === PAYER, rows(svc, "contacts").length)
@@ -169,19 +171,20 @@ async function main() {
     const out: any = await autoAssignLead({ leadId: U(500), brokerageId: A, trigger: "ai_isa_qualified" })
     return { out, to: G.__LVL.assigned.at(-1)?.agentId as string | undefined }
   }
+  const solo = (n: number, over: Record<string, any[]> = {}) => lead(n, over, {}, "solo_agent")
   const roster = (...more: any[]) => ({ agents: [agent(HOUSE, HOUSE_U, "2026-01-01"), agent(PAYER, PAYER_U, "2026-02-01"), agent(TEAMMATE, TEAMMATE_U, "2026-04-01", { team_id: TEAM }), ...more] })
   {
     const unq = await lead(1, {}, { lead_stage: "new" })
     check("an UNQUALIFIED paid lead stays with the brokerage", !unq.out.assigned && !unq.to, unq.out)
-    const q = await lead(1)
+    const q = await solo(1)
     check("qualified agent-paid lead → the paying agent, reason in routing_reason", q.to === PAYER && /paid-source owner/.test(q.out.reason), q.out)
     const t = await lead(2)
     check("qualified team-paid lead → the team's board", t.to === TEAMMATE && /team paid/.test(t.out.reason), t.out)
     const br = await lead(3)
     check("qualified brokerage-paid lead → the brokerage's rules", br.to === HOUSE && !/paid-source/.test(br.out.reason), br.out)
-    const gone = await lead(4)
+    const gone = await solo(4)
     check("inactive paying agent → rules, and the skip is said", gone.to === HOUSE && /paid-source owner rule skipped/.test(gone.out.reason), gone.out)
-    const book = await lead(1, { agent_book_transfers: [{ id: "bt", brokerage_id: A, from_agent_id: PAYER, to_agent_id: COVER, status: "active", created_at: "2026-06-01" }] })
+    const book = await solo(1, { agent_book_transfers: [{ id: "bt", brokerage_id: A, from_agent_id: PAYER, to_agent_id: COVER, status: "active", created_at: "2026-06-01" }] })
     check("paying agent's book on an open transfer → the covering agent", book.to === COVER, book.out)
     const off = await lead(1, {}, {}, "team")
     check("team tier: a paying agent off the team's board is passed over", off.to === TEAMMATE && /not on the routing team/.test(off.out.reason), off.out)
@@ -220,7 +223,8 @@ async function main() {
     const one = db({ leads: [{ id: U(500), brokerage_id: A, campaign_attribution_id: U(203) }], vendor_usage_tracking: [] })
     const cost = await resolveLeadAcquisitionCost(one, { leadId: U(500), brokerageId: A, costPerRecord: null, campaignAttributionId: U(203) })
     check("P1-3: a paid lead's tenant cost is the ad budget, joined on ad_campaigns.marketing_campaign_id", cost.campaignCostShare === 30 && cost.acquisitionCost === 30, cost)
-    const two = db({ ad_campaigns: [campaign(1, { owner_type: "brokerage", owner_id: A }), campaign(9, { owner_type: "agent", owner_id: PAYER_U }, { marketing_campaign_id: U(201), lifetime_budget: 50 })], leads: [{ id: U(500), brokerage_id: A, campaign_attribution_id: U(201) }], vendor_usage_tracking: [] })
+    const two = db({}, {}, "solo_agent")
+    Object.assign(two.tables, { ad_campaigns: [campaign(1, { owner_type: "brokerage", owner_id: A }), campaign(9, { owner_type: "agent", owner_id: PAYER_U }, { marketing_campaign_id: U(201), lifetime_budget: 50 })], leads: [{ id: U(500), brokerage_id: A, campaign_attribution_id: U(201) }], vendor_usage_tracking: [] })
     const pooled = await resolveLeadAcquisitionCost(two, { leadId: U(500), brokerageId: A, costPerRecord: null, campaignAttributionId: U(201) })
     check("untagged: only the brokerage-paid budget is pooled", pooled.campaignCostShare === 30, pooled)
     const fromAgentAd = await resolveLeadAcquisitionCost(two, { leadId: U(500), brokerageId: A, costPerRecord: null, campaignAttributionId: U(201), adCampaignId: U(109) })
@@ -234,16 +238,16 @@ async function main() {
     }
     const tag = `?ad_campaign_id=${U(101)}&utm_source=facebook&utm_medium=paid_social`
     const listingAd = () => [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { targeting_config: { listing_id: U(701), payer: { owner_type: "agent", owner_id: PAYER_U } } })]
-    const site = await web(db(), tag, { kind: "site" })
+    const site = await web(db({}, {}, "solo_agent"), tag, { kind: "site" })
     check("POSITIVE CONTROL: a live site ad's tag on the website → payer, attribution + utm", site?.agent_id === PAYER && site?.campaign_attribution_id === U(201) && site?.utm_source === "facebook", site)
-    const same = await web(db({ ad_campaigns: listingAd() }), tag, { kind: "listing", id: U(701) })
+    const same = await web(db({ ad_campaigns: listingAd() }, {}, "solo_agent"), tag, { kind: "listing", id: U(701) })
     check("the ad for THIS listing, on this listing's door → payer", same?.agent_id === PAYER, same)
     for (const [name, over, door] of [
       ["another listing's door (listing agent keeps the lead)", { ad_campaigns: listingAd() }, { kind: "listing", id: U(702) }],
       ["a form the ad does not point at", {}, { kind: "form", id: U(800) }],
       ["a paused campaign", { ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { status: "paused" })] }, { kind: "site" }],
     ] as const) {
-      const r = await web(db(over as never), tag, door)
+      const r = await web(db(over as never, {}, "solo_agent"), tag, door)
       check(`ad tag ignored on ${name}: no payer, no paid stamp`, r?.agent_id === HOUSE && !r?.metadata?.paid_source && !r?.campaign_attribution_id, r)
     }
     const mc = await web(db(), `?campaign_id=${U(201)}&utm_source=newsletter&utm_medium=email`, { kind: "site" })
@@ -271,7 +275,7 @@ async function main() {
 
   console.log("\n§5 — the review's cases")
   {
-    const paused = () => db({ ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { status: "paused", updated_at: new Date(Date.now() - 3 * 86_400_000).toISOString() })] })
+    const paused = () => db({ ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { status: "paused", updated_at: new Date(Date.now() - 3 * 86_400_000).toISOString() })] }, {}, "solo_agent")
     const late = await metaLead(paused(), 1, "pia")
     check("Meta: submitted more than 24h after the pause → not paid, and said", late.contact?.agent_id === HOUSE && !late.contact?.metadata?.paid_source, late.contact)
     G.__LVL.createdTime = new Date(Date.now() - 2.5 * 86_400_000).toISOString()
@@ -282,11 +286,11 @@ async function main() {
     const org = await metaLead(db(), 1, "rae")
     check("Meta: an organic submission is not paid", org.contact?.agent_id === HOUSE && !org.contact?.metadata?.paid_source, org.contact)
     G.__LVL.isOrganic = undefined
-    const covered = db({ agents: [agent(HOUSE, HOUSE_U, "2026-01-01"), agent(PAYER, PAYER_U, "2026-02-01", { covering_agent_id: COVER, coverage_until: "2099-01-01" }), agent(COVER, COVER_U, "2026-05-01")] })
+    const covered = db({ agents: [agent(HOUSE, HOUSE_U, "2026-01-01"), agent(PAYER, PAYER_U, "2026-02-01", { covering_agent_id: COVER, coverage_until: "2099-01-01" }), agent(COVER, COVER_U, "2026-05-01")] }, {}, "solo_agent")
     const cov = await metaLead(covered, 1, "sol")
     const why = rows(covered, "lifecycle_events").find((e) => e.metadata?.assignment)?.metadata.assignment.reason ?? ""
     check("a covered paying agent: the cover takes it and is named", cov.contact?.agent_id === COVER && why.includes(COVER), { c: cov.contact, why })
-    const held = db({ agent_book_transfers: [{ id: "bt", brokerage_id: A, from_agent_id: PAYER, to_agent_id: COVER, status: "active", created_at: "2026-06-01" }] })
+    const held = db({ agent_book_transfers: [{ id: "bt", brokerage_id: A, from_agent_id: PAYER, to_agent_id: COVER, status: "active", created_at: "2026-06-01" }] }, {}, "solo_agent")
     const orig = (held as any).from.bind(held)
     let agentReads = 0
     ;(held as any).from = (t: string) => t === "agents" && ++agentReads === 2 ? refusedTable("cover refused") : orig(t)
@@ -311,8 +315,8 @@ async function main() {
     const BROKER_U = U(40), STAFF_U = U(41), SECOND = U(16), SECOND_U = U(26)
     const users = [{ id: BROKER_U, brokerage_id: A, user_type: "broker" }, { id: TEAMMATE_U, brokerage_id: A, user_type: "team_lead" }, { id: STAFF_U, brokerage_id: null, user_type: "admin", platform_role: "support" }]
     /** A paid contact as the real intake leaves it, then pinned to T0. */
-    const paid = async (no: number, over: Record<string, any[]> = {}, opts: Record<string, unknown> = {}) => {
-      const svc = db({ users: [...users], messages: [], global_settings: [{ id: "gs", brokerage_id: A, timezone: "America/New_York" }], ai_isa_settings: [], ...over }, { stampCreatedAt: true, ...opts })
+    const paid = async (no: number, over: Record<string, any[]> = {}, opts: Record<string, unknown> = {}, plan = "brokerage") => {
+      const svc = db({ users: [...users], messages: [], global_settings: [{ id: "gs", brokerage_id: A, timezone: "America/New_York" }], ai_isa_settings: [], ...over }, { stampCreatedAt: true, ...opts }, plan)
       const { contact } = await metaLead(svc, no, "pat")
       contact.created_at = at(0).toISOString(); contact.deleted_at = null
       for (const t of ["notifications", "agent_action_ledger", "lifecycle_events"]) rows(svc, t).length = 0
@@ -353,7 +357,7 @@ async function main() {
     await lone.run(16)
     check("nobody else in the paying team → the team lead, never an outsider", lone.c.agent_id === TEAMMATE && stages(lone.svc).join() === "escalate", { a: lone.c.agent_id, s: stages(lone.svc) })
 
-    const ag = await paid(1)
+    const ag = await paid(1, {}, {}, "solo_agent")
     const r5 = await ag.run(16)
     check("agent-paid: REMINDED, never re-routed", ag.c.agent_id === PAYER && r5.reminded === 1 && r5.rerouted === 0 && told(ag.svc, PAYER_U) === 1, { r5, a: ag.c.agent_id })
     await ag.run(32)
@@ -432,6 +436,44 @@ async function main() {
     const { runSpeedToLead } = await import("../lib/ai-isa/speed-to-lead")
     const sr = await runSpeedToLead(A, { now: at(16) }, { supabase: sweep.svc as never, contactEngagement: async (p: any) => { engaged.push(p); return { success: true, channel: "email" } } } as never)
     check("the sweep first-touches a PARKED paid person as the brokerage and runs the watch", engaged.some((p) => p.contactId === sweep.c.id && p.brokerageId === A) && sr.paidWatch?.escalated === 1, { engaged, sr })
+  }
+
+  console.log("\n§8 — r4: the independent review's cases")
+  const excs = (svc: MemClient) => rows(svc, "self_heal_events").filter((x) => x.outcome === "escalated")
+  {
+    // A. PAYER RESOLUTION
+    const inBrk = await metaLead(db(), 1, "uma")
+    check("A: agent payer inside a BROKERAGE → brokerage rules, an exception", inBrk.contact?.agent_id === HOUSE && excs(G.__LVL.svc).some((x) => x.detail?.flow === "paid_payer_unhonoured"), { c: inBrk.contact?.agent_id, e: excs(G.__LVL.svc) })
+    await metaLead(G.__LVL.svc, 1, "vic")
+    check("A: …one open exception per campaign, not one per lead", excs(G.__LVL.svc).length === 1, excs(G.__LVL.svc).length)
+    for (const [name, payer] of [["'Agent'", { owner_type: "Agent", owner_id: PAYER_U }], ["'Team'", { owner_type: "Team", owner_id: TEAM }], ["no owner_id", { owner_type: "agent" }]] as const) {
+      const svc = db({ ad_campaigns: [campaign(1, payer as never)] })
+      const r = await metaLead(svc, 1, "wes")
+      const why = rows(svc, "lifecycle_events").find((e) => e.metadata?.assignment)?.metadata.assignment.reason ?? ""
+      check(`A: malformed payer (${name}) → exception, said, never silently the brokerage`, excs(svc).length === 1 && /cannot be read/.test(why), { why, c: r.contact?.agent_id })
+    }
+    for (const [name, no, over] of [["inactive agent", 4, {}], ["another tenant's team", 2, { teams: [{ id: TEAM, brokerage_id: B, team_lead_id: null, deleted_at: null }] }]] as const) {
+      const svc = db(over as never, {}, no === 4 ? "solo_agent" : "brokerage")
+      const r = await metaLead(svc, no, "xan")
+      const why = rows(svc, "lifecycle_events").find((e) => e.metadata?.assignment)?.metadata.assignment.reason ?? ""
+      check(`A: ${name} → exception; the record names the actual assignee`, excs(svc).length === 1 && why.includes(`assigned: agent ${r.contact?.agent_id}`) && !/→ brokerage lead desk/.test(why), { why })
+    }
+    const offBoard = db({}, {}, "team")
+    const ob = await metaLead(offBoard, 1, "yan")
+    check("A: a team tenant's payer off the routing team (contact path) → exception, not them", ob.contact?.agent_id !== PAYER && excs(offBoard).length === 1, { a: ob.contact?.agent_id, e: excs(offBoard) })
+    const own = await metaLead(db({}, {}, "solo_agent"), 1, "zed")
+    check("A: POSITIVE CONTROL: a solo tenant's agent payer is honoured, no exception", own.contact?.agent_id === PAYER && excs(G.__LVL.svc).length === 0, own.contact)
+  }
+  {
+    // B. THE RECOMMENDER NEVER REPLACES A PAID PICK
+    G.__LVL.consume = TEAMMATE
+    const t = await lead(2, roster(agent(SECOND, SECOND_U, "2026-06-01", { team_id: TEAM })))
+    const s = await solo(1)
+    check("B: consume mode: the team payer's pick stands", !!t.to && t.out.method !== "ai_recommendation" && /payer's pick stands/.test(t.out.reason), t.out)
+    check("B: consume mode: the agent payer keeps the lead", s.to === PAYER, s.out)
+    const unpaid = await lead(null)
+    check("B: POSITIVE CONTROL: an unpaid lead is still consumed", unpaid.to === TEAMMATE && unpaid.out.method === "ai_recommendation", unpaid.out)
+    G.__LVL.consume = null
   }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail === 0 ? " ✅ WAVE160_LV_LEADS_PASS" : ""}`)

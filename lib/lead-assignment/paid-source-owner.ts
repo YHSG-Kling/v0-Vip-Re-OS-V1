@@ -16,7 +16,8 @@
 // the lead-path tag input is UNRESOLVED; a pause is dated by ad_campaigns.updated_at.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { resolvePlanTier } from "@/lib/billing/plan-tier"
+import { readPlanTier } from "@/lib/billing/plan-tier"
+import { recordSelfHeal } from "@/lib/kernel/self-heal-ledger"
 
 type Db = { from: (table: string) => any }
 
@@ -26,12 +27,12 @@ export type PaidSourceRef =
   | { via: "web"; adCampaignId: string; door: PaidDoor }
   | { via: "meta"; externalCampaignId: string; createdTime?: string | null; isOrganic?: boolean | null }
 
-export interface PaidCampaign { adCampaignId: string; marketingCampaignId: string | null; payer: AdPayer | null }
+export interface PaidCampaign { adCampaignId: string; marketingCampaignId: string | null; payer: AdPayer | null; payerProblem?: string }
 export interface LoadedPaidCampaign { campaign?: PaidCampaign; note?: string; error?: string }
 
 export interface PaidTeam { kind: "team"; teamId: string; teamLeadUserId: string | null; memberIds: string[]; reason: string }
 export type PaidSourceDecision =
-  | { kind: "none"; note: string }
+  | { kind: "none"; note: string; paid?: boolean }
   | { kind: "error"; error: string }
   | { kind: "agent"; agentId: string; reason: string }
   | PaidTeam
@@ -105,32 +106,54 @@ export async function loadPaidCampaign(db: Db, brokerageId: string, ref: PaidSou
     if (door.error) return { error: door.error }
     if (!door.ok) return { note: "ad tag ignored: this ad does not point at this page" }
   }
-  const p = cfg.payer as AdPayer | undefined
-  const payer = p && (p.owner_type === "agent" || p.owner_type === "team" || p.owner_type === "brokerage") && p.owner_id ? p : null
-  return { campaign: { adCampaignId: c.id, marketingCampaignId: c.marketing_campaign_id, payer } }
+  // No payer key = the brokerage paid. A payer key that cannot be read is NEVER quietly the brokerage.
+  const p = cfg.payer as AdPayer | null | undefined
+  const readable = !!p && typeof p === "object" && ["agent", "team", "brokerage"].includes(p.owner_type) && typeof p.owner_id === "string" && !!p.owner_id
+  const problem = p !== undefined && p !== null && !readable ? `the payer on ad campaign ${c.id} cannot be read (${JSON.stringify(p).slice(0, 160)})` : undefined
+  return { campaign: { adCampaignId: c.id, marketingCampaignId: c.marketing_campaign_id, payer: readable ? p! : null, ...(problem ? { payerProblem: problem } : {}) } }
 }
 
 export async function resolvePaidSourceOwner(db: Db, brokerageId: string, ref: PaidSourceRef): Promise<PaidSourceDecision> {
   const loaded = await loadPaidCampaign(db, brokerageId, ref)
   if (loaded.error) return { kind: "error", error: loaded.error }
-  const payer = loaded.campaign?.payer
-  if (!payer || payer.owner_type === "brokerage") return { kind: "none", note: loaded.note ?? "" }
-  return resolvePayerOwner(db, brokerageId, payer, loaded.campaign!.adCampaignId)
+  const c = loaded.campaign
+  if (!c) return { kind: "none", note: loaded.note ?? "" }
+  if (c.payerProblem) return unhonoured(db, brokerageId, c.adCampaignId, c.payerProblem)
+  if (!c.payer || c.payer.owner_type === "brokerage") return { kind: "none", note: "", paid: true }
+  return resolvePayerOwner(db, brokerageId, c.payer, c.adCampaignId)
+}
+
+/** One Exception Center item (self_heal_events) per open (subject, flow); a repeat adds nothing. Never throws. */
+export async function raisePaidException(db: Db, brokerageId: string, subject: string, flow: string, reason: string): Promise<void> {
+  const { data, error } = await db.from("self_heal_events").select("outcome, detail").eq("brokerage_id", brokerageId).eq("subject", subject)
+    .order("created_at", { ascending: false }).limit(20)
+  if (error) console.error(`[paid-source] open exceptions could not be read (${error.message}); raising anyway`)
+  const latest = ((data ?? []) as Array<{ outcome: string; detail?: { flow?: string } | null }>).find((r) => r.detail?.flow === flow)
+  if (latest?.outcome === "escalated") return
+  await recordSelfHeal(db, { brokerageId, domain: "data_flow", subject, action: "paid_lead_routing", outcome: "escalated", detail: { flow, reason: reason.slice(0, 500) } })
+}
+
+/** A payer the routing cannot honour: an exception, and the brokerage's own rules decide (the record says so). */
+async function unhonoured(db: Db, brokerageId: string, campaignId: string, why: string): Promise<PaidSourceDecision> {
+  await raisePaidException(db, brokerageId, `ad_campaign:${campaignId}`, "paid_payer_unhonoured", why)
+  return { kind: "none", paid: true, note: `paid-source owner rule skipped: ${why} — routed by the brokerage's own rules` }
 }
 
 /** The payer's own rules, apart from how the click was proven. */
 export async function resolvePayerOwner(db: Db, brokerageId: string, payer: AdPayer, campaignId: string): Promise<PaidSourceDecision> {
-  if (payer.owner_type === "brokerage") return { kind: "none", note: "" }
-  const tier = await resolvePlanTier(db as never, brokerageId)
-  const skip = (why: string): PaidSourceDecision => ({ kind: "none", note: `paid-source owner rule skipped: ${why} → brokerage lead desk` })
+  if (payer.owner_type === "brokerage") return { kind: "none", note: "", paid: true }
+  const plan = await readPlanTier(db as never, brokerageId)
+  if (!plan.ok) return { kind: "error", error: `the plan could not be read (${plan.reason})` }
+  const tier = plan.tier
+  const skip = (why: string) => unhonoured(db, brokerageId, campaignId, why)
   const refused = (what: string, message: string): PaidSourceDecision => ({ kind: "error", error: `${what} could not be read (${message})` })
 
   if (payer.owner_type === "team") {
-    // A team-tier tenant's team account IS the tenant's own: its normal routing already is the team's.
-    if (tier === "team") return { kind: "none", note: "" }
     const team = await db.from("teams").select("id, team_lead_id").eq("id", payer.owner_id).eq("brokerage_id", brokerageId).is("deleted_at", null).maybeSingle()
     if (team.error) return refused("the paying team", team.error.message)
-    if (!team.data) return skip(`paid by team ${payer.owner_id}, no such team`)
+    if (!team.data) return skip(`paid by team ${payer.owner_id}, no such team here`)
+    // A team-tier tenant's team account IS the tenant's own: its normal routing already is the team's.
+    if (tier === "team") return { kind: "none", note: "", paid: true }
     const members = await db.from("agents").select("id").eq("brokerage_id", brokerageId).eq("team_id", payer.owner_id).eq("is_active", true)
     if (members.error) return refused("the paying team's roster", members.error.message)
     return {
@@ -140,6 +163,8 @@ export async function resolvePayerOwner(db: Db, brokerageId: string, payer: AdPa
     }
   }
 
+  // COST PASS-THROUGH IS HELD FOR THE OWNER: only a team or solo-agent tenant pays for itself.
+  if (tier !== "team" && tier !== "solo_agent") return skip(`paid by agent ${payer.owner_id}, but inside a brokerage an agent does not pay for ads (treated as brokerage-paid)`)
   const own = await db.from("agents").select("id, is_active").eq("user_id", payer.owner_id).eq("brokerage_id", brokerageId).limit(1)
   if (own.error) return refused("the paying agent", own.error.message)
   const agent = ((own.data ?? []) as Array<{ id: string; is_active: boolean | null }>)[0]
@@ -155,12 +180,26 @@ export async function resolvePayerOwner(db: Db, brokerageId: string, payer: AdPa
     if (agent.is_active === false) return skip(`paid by agent ${agent.id}, inactive`)
     const { redirectForCoverage } = await import("@/lib/agents/coverage-mode")
     const redirected = await redirectForCoverage(db as never, agent.id)
-    if (!redirected || redirected === agent.id) return { kind: "agent", agentId: agent.id, reason: why }
+    if (!redirected || redirected === agent.id) return onBoard(agent.id, why)
     cover = redirected
   }
   const covering = await db.from("agents").select("id, is_active").eq("id", cover).eq("brokerage_id", brokerageId).maybeSingle()
   // Nobody could check the cover: hold, never guess.
   if (covering.error) return refused("the covering agent", covering.error.message)
   if (!(covering.data as { is_active?: boolean | null } | null)?.is_active) return skip(`paid by agent ${agent.id}, whose cover ${cover} cannot take it`)
-  return { kind: "agent", agentId: cover, reason: `${why}; they are covered, so the covering agent ${cover} takes it` }
+  return onBoard(cover, `${why}; they are covered, so the covering agent ${cover} takes it`)
+
+  /** A team tenant's lead stays on the routing team's board (its oldest team, or that team's lead). */
+  async function onBoard(agentId: string, reason: string): Promise<PaidSourceDecision> {
+    if (tier !== "team") return { kind: "agent", agentId, reason }
+    const team = await db.from("teams").select("id, team_lead_id").eq("brokerage_id", brokerageId).is("deleted_at", null).order("created_at", { ascending: true }).limit(1)
+    if (team.error) return refused("the routing team", team.error.message)
+    const t = ((team.data ?? []) as Array<{ id: string; team_lead_id: string | null }>)[0]
+    if (!t) return { kind: "agent", agentId, reason }
+    const a = await db.from("agents").select("team_id, user_id").eq("id", agentId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (a.error) return refused("the paying agent's team", a.error.message)
+    const row = a.data as { team_id?: string | null; user_id?: string | null } | null
+    if (row?.team_id === t.id || (!!t.team_lead_id && row?.user_id === t.team_lead_id)) return { kind: "agent", agentId, reason }
+    return skip("the paying agent is not on the routing team's board")
+  }
 }

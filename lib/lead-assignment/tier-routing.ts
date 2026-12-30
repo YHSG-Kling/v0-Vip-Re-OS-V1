@@ -183,6 +183,10 @@ interface TierRoutingDecision {
   error?: string
   /** A paying team's board — the coverage hop stays inside it. */
   within?: string[]
+  /** A paid click decided it (any payer): the recommender never replaces the pick. */
+  paid?: boolean
+  /** The paid rule was skipped: the record also names who was assigned. */
+  paidNote?: boolean
 }
 
 /** The one non-deleted team a team-tier tenant routes through. */
@@ -294,16 +298,11 @@ async function resolveTierRouting(
   const paid: PaidSourceDecision = ref ? await resolvePaidSourceOwner(supabase, brokerageId, ref) : { kind: "none", note: "" }
   const tier = await resolvePlanTier(supabase, brokerageId)
   if (paid.kind === "error") return { tier, agentId: null, method: "manual", ruleId: null, held: true, routingReason: `${paid.error} — held for a person rather than routed on a guess` }
-  let note = paid.kind === "none" ? paid.note : ""
-  if (paid.kind === "agent") {
-    const team = tier === "team" ? await resolveTenantTeam(supabase, brokerageId) : null
-    const board = team ? [...await activeTeamMembers(supabase, brokerageId, team.id), await resolveTeamLeadAgentId(supabase, brokerageId, team.teamLeadUserId)] : null
-    if (!board || board.includes(paid.agentId)) return { tier, agentId: paid.agentId, method: "rule_match", ruleId: null, held: false, routingReason: paid.reason }
-    note = "paid-source owner rule skipped: the paying agent is not on the routing team's board"
-  }
+  const note = paid.kind === "none" ? paid.note : ""
+  if (paid.kind === "agent") return { tier, agentId: paid.agentId, method: "rule_match", ruleId: null, held: false, routingReason: paid.reason, paid: true }
   const decision = await resolveByTier(supabase, brokerageId, lead, paid.kind === "team" ? paid : null)
-  if (paid.kind === "team") return { ...decision, within: paid.memberIds, routingReason: `${paid.reason}; ${decision.routingReason}` }
-  return note ? { ...decision, routingReason: `${decision.routingReason}; ${note}` } : decision
+  if (paid.kind === "team") return { ...decision, paid: true, within: paid.memberIds, routingReason: `${paid.reason}; ${decision.routingReason}` }
+  return { ...decision, paid: paid.paid, paidNote: !!note, routingReason: note ? `${decision.routingReason}; ${note}` : decision.routingReason }
 }
 
 async function resolveByTier(
@@ -672,7 +671,9 @@ export async function autoAssignLead(params: {
   // `consume` lets the recommendation replace the pick (method ai_recommendation, CHECK-legal). Solo
   // tier is skipped (one agent, nothing to rank). Best-effort: it never blocks or fails the handoff.
   let allocationNote = ""
-  if (decision.tier !== "solo_agent") {
+  // A PAID lead is never re-picked: whoever paid decides who gets the person (integrator ruling 2026-12-30).
+  if (decision.paid) allocationNote = "; paid lead — the payer's pick stands, the allocation recommender is not consulted"
+  else if (decision.tier !== "solo_agent") {
     try {
       const { consultLeadAssignmentRecommendation } = await import("@/lib/kernel/resource-allocation")
       const consult = await consultLeadAssignmentRecommendation(supabase as any, { brokerageId, leadId, rulesAgentId: decision.agentId, held: decision.held })
@@ -710,7 +711,8 @@ export async function autoAssignLead(params: {
   // WHICH ARM OF THE OR opened the gate is part of the attribution: a brokerage
   // auditing "why did this person reach an agent" must be able to tell an ISA
   // qualification apart from the lead's own positive reply.
-  const routingReason = `[${trigger}][gate:${eligibility.via}] ${decision.routingReason}${coverageNote}`
+  const assignee = decision.paidNote ? `; assigned: agent ${agentId}` : ""
+  const routingReason = `[${trigger}][gate:${eligibility.via}] ${decision.routingReason}${coverageNote}${assignee}`
 
   // Commits the whole handoff: leads.agent_id + handed_to_agent_at, lifecycle
   // advance, assignment_log row, SLA close, contact conversion, agent notify.
