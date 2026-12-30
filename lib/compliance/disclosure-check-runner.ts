@@ -35,7 +35,8 @@ export interface DisclosureCheckParams {
    *  number there is a wrong invoice). null for a fully autonomous run with no
    *  human actor in the loop. */
   userId?: string | null
-  state: string
+  /** null = the property's state is not on file — no state's rules are assumed. */
+  state: string | null
 }
 
 export interface DisclosureCheckResult {
@@ -81,7 +82,7 @@ export async function runDisclosureComplianceCheck(
     messages: [
       {
         role: "user",
-        content: `Check disclosure compliance for a real estate transaction in ${params.state}.
+        content: `Check disclosure compliance for a real estate transaction ${params.state ? `in ${params.state}` : "whose state is unknown: do not assume any state's rules, apply federal disclosures only, and say in stateNotes that state requirements were not checked"}.
 
 Documents present:
 ${JSON.stringify(docs ?? [])}

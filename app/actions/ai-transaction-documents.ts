@@ -436,7 +436,8 @@ export async function checkTransactionDisclosures(params: {
   transactionId: string
   brokerageId: string
   agentId: string
-  state: string
+  /** null = the property's state is not on file. */
+  state: string | null
 }): Promise<{
   success: boolean
   complianceScore?: number
