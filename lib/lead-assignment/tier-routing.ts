@@ -291,10 +291,11 @@ async function territoryRung(
 async function resolveTierRouting(
   supabase: Svc,
   brokerageId: string,
-  lead: LeadRoutingHints & { id: string; source_page_url?: string | null },
+  lead: LeadRoutingHints & { id: string; source_page_url?: string | null; created_at?: string | null },
 ): Promise<TierRoutingDecision> {
   // ROUTE TO WHO PAID (OI-W160-2) — asked first; a lead nobody paid for is routed exactly as before.
-  const ref = paidSourceFromPageUrl(lead.source_page_url)
+  const tagged = paidSourceFromPageUrl(lead.source_page_url)
+  const ref = tagged ? { ...tagged, capturedAt: lead.created_at ?? null } : null
   const paid: PaidSourceDecision = ref ? await resolvePaidSourceOwner(supabase, brokerageId, ref) : { kind: "none", note: "" }
   const tier = await resolvePlanTier(supabase, brokerageId)
   if (paid.kind === "error") return { tier, agentId: null, method: "manual", ruleId: null, held: true, routingReason: `${paid.error} — held for a person rather than routed on a guess` }
@@ -598,7 +599,7 @@ export async function autoAssignLead(params: {
     .from("leads")
     .select(
       "id, brokerage_id, status, lifecycle_state, lead_stage, lead_score, property_zip_code, " +
-        "source, urgency_level, agent_id, motivation_type, persona, timeline, property_type, lead_type, source_page_url, " +
+        "source, urgency_level, agent_id, motivation_type, persona, timeline, property_type, lead_type, source_page_url, created_at, " +
         LEAD_OPT_OUT_COLUMNS,
     )
     .eq("id", leadId)

@@ -773,10 +773,10 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
     // WHO PAID (OI-W160-12). The headline is the brokerage's money: what an agent or a team paid is not in it. A payer's
     // own figures are shown to that payer alone (`ownPaid`); another agent or a team lead gets no reading of them, and the
     // broker / compliance officer keeps supervisory sight of each campaign. Nothing extra is read when the brokerage paid.
-    const paidByOthers = (campaigns ?? []).filter((c: any) => { const p = c.targeting_config?.payer; return !!p && p.owner_type !== "brokerage" })
+    const { adSpendCounts } = await import("@/lib/lead-assignment/paid-source-owner")
+    const paidByOthers = (campaigns ?? []).filter((c: any) => !adSpendCounts(c.targeting_config, null))
     const excluded = new Set<string>(), hidden = new Set<string>(), own = new Set<string>()
     if (paidByOthers.length) {
-      const { adSpendCounts } = await import("@/lib/lead-assignment/paid-source-owner")
       const { resolvePlanTier } = await import("@/lib/billing/plan-tier")
       const planTier = await resolvePlanTier(supabase as never, ctx.brokerageId)
       const [me, led] = await Promise.all([
@@ -787,11 +787,15 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
       const role = String((me.data as { user_type?: string } | null)?.user_type ?? "")
       const supervises = role !== "team_lead" && TENANT_ADMIN_USER_TYPES.has(role)
       const mine = new Set<string>([ctx.userId, ...((led.data ?? []) as Array<{ id: string }>).map((t) => t.id)])
+      // The team lead of the paying agent's team sees that agent's ad too (the commission-visibility rule), and no other agent does.
+      const ledIds = ((led.data ?? []) as Array<{ id: string }>).map((t) => t.id)
+      const roster = ledIds.length ? await supabase.from("agents").select("user_id").eq("brokerage_id", ctx.brokerageId).in("team_id", ledIds) : { data: [] }
+      const myAgents = new Set(((roster.data ?? []) as Array<{ user_id: string | null }>).map((a) => a.user_id))
       for (const c of paidByOthers as any[]) {
         if (adSpendCounts(c.targeting_config, planTier)) continue
         excluded.add(String(c.id))
         if (adSpendCounts(c.targeting_config, planTier, mine)) own.add(String(c.id))
-        else if (!supervises) hidden.add(String(c.id))
+        else if (!supervises && !(c.targeting_config.payer.owner_type === "agent" && myAgents.has(c.targeting_config.payer.owner_id))) hidden.add(String(c.id))
       }
       performanceData = performanceData.filter((r) => !hidden.has(String(r.ad_campaign_id)))
     }

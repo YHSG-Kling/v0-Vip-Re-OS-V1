@@ -9,7 +9,7 @@ import { autoEnrollContact } from "@/lib/campaign-sequences/auto-enroll"
 import type { LandingContent } from "@/lib/marketing/lead-magnet-copy"
 // Wave 141 (lane 141E): the attribution contract is PURE and shared with the ad writer and the public
 // page (lib/lead-magnets/attribution.ts) — one spelling of the query string, sanitized here again.
-import { sanitizeLeadMagnetAttribution, sourceChannelFor, touchpointChannelFor, type LeadMagnetAttribution } from "@/lib/lead-magnets/attribution"
+import { sanitizeLeadMagnetAttribution, sourceChannelFor, touchpointChannelFor, webClickOf, type LeadMagnetAttribution } from "@/lib/lead-magnets/attribution"
 // Wave 142 (lane 142E): the ONE "who fills this form" roster (pure module shared with the builder / review surfaces).
 import { FORM_DECLARABLE_CONTACT_TYPES, declarableContactType } from "@/lib/lead-magnets/form-contact-types"
 // Wave 144 (lane 144H, owner ruling 15 — "ALWAYS a humanized review after the draft"): the pure rule the book publish reads.
@@ -1266,7 +1266,7 @@ export async function captureFormSubmission(
       source_channel: sourceChannelFor(attribution),
       campaign_attribution_id: verifiedCampaignId,
       // Route to who paid (OI-W160-2): verified by the capture — live campaign, this tenant, this form.
-      paidSource: attribution?.adCampaignId ? { via: "web" as const, adCampaignId: attribution.adCampaignId } : null,
+      paidSource: attribution?.adCampaignId ? { via: "web" as const, adCampaignId: attribution.adCampaignId, click: webClickOf(attribution) } : null,
       // 'lead' → 'new' (§6 merge, 2026-08-31): a lead-magnet capture is a NEW contact — leads are a different entity that
       // belongs to the brokerage (CLAUDE.md §5). Vocabulary: lib/contact-promotion/qualification.ts CONTACT_STATUSES.
       status: "new",
