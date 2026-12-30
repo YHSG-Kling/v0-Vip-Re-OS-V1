@@ -681,6 +681,9 @@ async function reconcileLedgerRow(svc: Svc, row: Record<string, any>, post: Reco
     try { verdict = await probe({ platform: a.platform.toLowerCase(), accountId: String(a.accountId ?? ""), accessToken: String(a.accessToken ?? ""), content: String(post.content ?? ""), since: String(row.created_at) }) }
     catch (e) { verdict = { kind: "indeterminate", why: e instanceof Error ? e.message : String(e) } }
   }
+  // WAVE 160 (lane PUB): the provider ACCEPTED this one (it gave a handle) and was still working on it. Not yet in the feed is
+  // not "never posted" — it is not released for a second send.
+  if (verdict.kind === "absent" && row.provider_ref) verdict = { kind: "indeterminate", why: "the provider accepted it and has not shown it yet" }
   const stamp = now.toISOString()
   // THE LEDGER IS SETTLED BY THE ONE SETTLER (lib/outcomes/reconciliation-ledger.ts settleUnknownActionFromEvidence) — never here.
   const { settleUnknownActionFromEvidence } = await import("@/lib/outcomes/reconciliation-ledger")
@@ -716,7 +719,7 @@ export async function reconcileCoordinatedUnknownPublishes(svc: Svc, deps: Recon
   const now = deps.now ?? new Date()
   const probe = deps.probe ?? liveProbe
   try {
-    const { data: rows, error } = await svc.from("agent_action_ledger").select("id, brokerage_id, status, outcome, subject_id, idempotency_key, created_at, updated_at")
+    const { data: rows, error } = await svc.from("agent_action_ledger").select("id, brokerage_id, status, outcome, subject_id, idempotency_key, provider_ref, created_at, updated_at")
       .eq("action", SOCIAL_PUBLISH_ACTION).or("status.eq.unknown,outcome.eq.reconcile_no_evidence").order("created_at", { ascending: true }).limit(opts.limit ?? 50)
     if (error) { if (!["42P01", "PGRST205"].includes(error.code ?? "")) out.errors.push(`unknown publishes read refused: ${error.message}`); return out }
     for (const row of ((rows ?? []) as Array<Record<string, any>>).filter(outcomeNotKnown)) {
@@ -725,6 +728,8 @@ export async function reconcileCoordinatedUnknownPublishes(svc: Svc, deps: Recon
       const p = post as Record<string, any>
       // A relabelled row whose post nobody is trying to send again is left alone (the retry door below reconciles it on demand).
       if (row.status !== "unknown" && p.status !== "scheduled") continue
+      // A "post to every platform" row names no one account to ask; its note lists each channel's result and is kept.
+      if (p.platform === "all") continue
       out.scanned++
       const r = await reconcileLedgerRow(svc, row, p, probe, now, out.errors)
       if (r.outcome === "found") out.found++
@@ -756,6 +761,12 @@ export async function reconcileBeforeResend(svc: Svc, brokerageId: string, postI
   }
   const list = (rows ?? []) as Array<Record<string, any>>
   const done = list.find((r) => r.status === "executed")
+  // WAVE 160 (lane PUB): a PARTLY published "all" post may be retried — each channel has its own ledger key, so the ones that
+  // posted (or are unknown) replay and only the failed ones are sent.
+  if (done) {
+    const { data: p, error: pErr } = await svc.from("social_posts").select("platform").eq("id", postId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (!pErr && (p as { platform?: string } | null)?.platform === "all") return { resend: true }
+  }
   if (done) return { resend: false, why: `This post already went out${done.provider_ref ? ` (provider id ${done.provider_ref})` : ""} — it was not sent again.`, providerRef: done.provider_ref ?? undefined }
   const open = list.find(outcomeNotKnown)
   if (!open) return { resend: true }
