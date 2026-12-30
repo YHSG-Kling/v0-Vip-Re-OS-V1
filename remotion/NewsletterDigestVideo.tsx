@@ -160,9 +160,9 @@ const Figure: React.FC<{ label: string; value: string; revealAt: number; source:
   const { width, height } = useVideoConfig()
   const { safe, type } = cinemaFrame(width, height)
   return (
-    <AbsoluteFill style={{ justifyContent: "center", alignItems: "flex-start", paddingLeft: safe.left + 24, paddingRight: safe.right + 24, paddingTop: height > width ? safe.top + Math.round(height * 0.05) : 0, paddingBottom: height > width ? safe.bottom + Math.round(height * 0.14) : 0, color: "#fff" }}>
-      <div style={{ fontSize: type.body, fontWeight: 700, letterSpacing: 5, textTransform: "uppercase" }}>{label}</div>
-      <div style={{ fontFamily: "var(--display)", fontSize: fitFigure(value, width - safe.left - safe.right - 48, type.display * 2.2), whiteSpace: "nowrap", fontWeight: 800, lineHeight: 1.05, fontVariantNumeric: "tabular-nums", translate: `0 ${rise}px` }}>{value}</div>
+    <AbsoluteFill style={{ justifyContent: "center", alignItems: "flex-start", paddingLeft: safe.left + 24, paddingRight: safe.right + 24, paddingTop: height > width ? safe.top + Math.round(height * 0.095) : 0, paddingBottom: height > width ? safe.bottom + Math.round(height * 0.145) : 0, color: "#fff" }}>
+      <div style={{ fontSize: Math.round(type.body * 0.82), fontWeight: 700, letterSpacing: 1, textTransform: "uppercase" }}>{label}</div>
+      <div style={{ fontFamily: "var(--display)", fontSize: fitFigure(value, width - safe.left - safe.right - 48, type.display * (height > width ? 1.65 : 2.2)), whiteSpace: "nowrap", fontWeight: 800, lineHeight: 1.05, fontVariantNumeric: "tabular-nums", translate: `0 ${rise}px` }}>{value}</div>
       <div style={{ width: Math.min(width - safe.left - safe.right - 48, 1100) }}>{children}</div>
       <div style={{ fontSize: Math.max(type.caption, Math.ceil(height * 0.017)), opacity: 0.8, marginTop: type.body }}>{source}</div>
     </AbsoluteFill>
@@ -217,7 +217,7 @@ const AgentCard: React.FC<{ brand: NewsletterDigestVideoProps["brand"]; hiddenFr
   if (height <= width || frame < INTRO || frame >= hiddenFromFrame || !brand.agentName) return null
   const { safe, type } = cinemaFrame(width, height)
   return (
-    <div style={{ position: "absolute", left: safe.left + 24, bottom: safe.bottom + Math.round(height * 0.07), display: "flex", alignItems: "center", gap: 20, color: "#fff" }}>
+    <div style={{ position: "absolute", left: safe.left + 24, bottom: safe.bottom + Math.round(height * 0.09), display: "flex", alignItems: "center", gap: 20, color: "#fff" }}>
       {brand.agentPhotoUrl && <SafeImg src={brand.agentPhotoUrl} style={{ width: 112, height: 112, borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%" }} />}
       <div style={{ fontSize: type.caption }}>
         <div style={{ fontWeight: 800, fontSize: type.body }}>{brand.agentName}</div>
@@ -291,9 +291,9 @@ const IntroFrame: React.FC<NewsletterDigestVideoProps> = ({ subject, brand, figu
   const lead = figures?.figures.find((f) => f.key === "median_sale_price")
   // The first frame is the poster: it is complete, and leads with the measured figure when there is one.
   return (
-    <AbsoluteFill style={{ paddingLeft: safe.left + 24, paddingRight: safe.right + 24, paddingTop: safe.top, paddingBottom: safe.bottom, justifyContent: "center", color: "#fff" }}>
+    <AbsoluteFill style={{ paddingLeft: safe.left + 24, paddingRight: safe.right + 24, paddingTop: safe.top + Math.round(Math.min(width, height) * 0.15), paddingBottom: safe.bottom + Math.round(height * 0.08), justifyContent: "center", color: "#fff" }}>
       <LogoPlate src={brand.logoUrl} marginBottom={32} />
-      {lead ? <div style={{ fontFamily: "var(--display)", fontSize: fitFigure(lead.value, width - safe.left - safe.right - 48, type.display * 2.2), whiteSpace: "nowrap", fontWeight: 800, lineHeight: 1 }}>{lead.value}</div> : null}
+      {lead ? <div style={{ fontFamily: "var(--display)", fontSize: fitFigure(lead.value, width - safe.left - safe.right - 48, type.display * 1.7), whiteSpace: "nowrap", fontWeight: 800, lineHeight: 1 }}>{lead.value}</div> : null}
       <div style={{ width: type.display * 1.2, height: 8, backgroundColor: brand.accentColor, margin: "24px 0" }} />
       <h1 style={{ fontFamily: "var(--display)", fontSize: type.display, margin: 0, fontWeight: 800, lineHeight: 1.08, textWrap: "balance" }}>{headline(subject)}</h1>
       <p style={{ fontSize: type.body, fontWeight: 600, marginTop: 16 }}>{brand.brokerageName}</p>
