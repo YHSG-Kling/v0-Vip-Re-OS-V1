@@ -202,6 +202,8 @@ export async function resolveSocialMedia(
       .select("name, dba, primary_color, logo_url, license_number, license_state")
       .eq("id", params.brokerageId).maybeSingle()
     const { generateImage } = await import("@/lib/ai/image-generation")
+    const { resolveBrandLogo } = await import("@/lib/branding/resolve-brand-context")
+    const logoUrl = (await resolveBrandLogo({ brokerageId: params.brokerageId, agentUserId: params.agentUserId ?? null })) ?? (b as any)?.logo_url ?? null
     const prompt = params.topicTitle
       ? `An editorial real-estate social image illustrating: ${params.topicTitle}. Architectural or lifestyle photography mood, no people.`
       : "A premium residential architecture photograph — warm light, inviting, editorial quality, no people."
@@ -214,7 +216,7 @@ export async function resolveSocialMedia(
         brokerageLicense: (b as any)?.license_number ?? null,
         brokerageLicenseState: (b as any)?.license_state ?? null,
         primaryColor: (b as any)?.primary_color ?? null,
-        logoUrl: (b as any)?.logo_url ?? null,
+        logoUrl,
       },
       spend: { brokerageId: params.brokerageId, userId: params.agentUserId ?? null, feature: "social_post_image", manager: "asset_manager" },
     })
