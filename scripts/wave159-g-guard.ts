@@ -136,7 +136,7 @@ const BY_SPEC: Record<string, string> = {
   "@/lib/content-intel/apify-scraper": "export const runApifyScrape = async (a) => { globalThis.__W159G.actorRuns.push({ actor: a.actor, input: a.input }); return { ok: true, called: true, error: null, items: globalThis.__W159G.actorItems ?? [] } }; export const apifySocialIdeas = async () => ({ ideas: [], excluded: 0, held: 0 })",
   // COUNTED single egress (the Reddit producer's transport): every request is recorded as sent — the guard judges its access
   // method (no login, no credential) — and answered from a fixture; nothing leaves the process.
-  "@/lib/agentic-os/connector-gateway": `export * from ${JSON.stringify(fileUrl("lib/agentic-os/connector-gateway.ts"))}; export async function callConnector(req){ const L = globalThis.__sandboxLogo?.(req); if (L) return L; globalThis.__W159G.connectorCalls.push(req); const f = globalThis.__W159G.connectorReply; return f ? f(req) : { ok: false, status: 0, error: "counting seam — no network" } }`,
+  "@/lib/agentic-os/connector-gateway": `export * from ${JSON.stringify(fileUrl("lib/agentic-os/connector-gateway.ts"))}; export async function callConnector(req){ globalThis.__W159G.connectorCalls.push(req); const f = globalThis.__W159G.connectorReply; return f ? f(req) : { ok: false, status: 0, error: "counting seam — no network" } }`,
   // COUNTED e-mail provider (SIMULATED): the real messaging module, its one e-mail entrypoint replaced by a counter. The dispatcher
   // above it (lib/providers/dispatch.ts dispatchEmail — every gate) is REAL; nothing is sent.
   // The text entrypoint likewise (§P): the dispatcher above it (dispatchSms — every gate) is REAL; nothing is sent.
