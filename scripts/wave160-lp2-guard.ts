@@ -101,7 +101,7 @@ const quiet = async <T>(fn: () => Promise<T>): Promise<T | { __threw: string }> 
   console.warn = () => {}; console.error = () => {}; console.log = () => {}
   try { return await fn() } catch (err) { return { __threw: (err as Error).message } } finally { console.warn = w; console.error = e; console.log = l }
 }
-function world(extra: Record<string, Row[]> = {}): MemClient {
+function world(extra: Record<string, Row[]> = {}, opts: { missingColumns?: Record<string, string[]> } = {}): MemClient {
   G.__LP2.seat = null; G.__LP2.ctx = null
   return (G.__LP2.mem = memSupabase({
     brokerages: [{ id: B1, name: "Alpha Realty", slug: "alpha", plan_tier: "brokerage" }, { id: B2, name: "Beta Realty", slug: "beta", plan_tier: "brokerage" }], global_settings: [], locations: [], teams: [],
@@ -109,7 +109,7 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
     contacts: [{ id: C_ANN, brokerage_id: B1, email: "ann@example.test", phone: "5551230000", contact_user_id: U_PORTAL, opt_out_channels: [] }],
     leads: [], lifecycle_events: [], self_heal_events: [], agent_action_ledger: [], support_tickets: [], billing_invoices: [], subscriptions: [], data_subject_requests: [], user_role_assignments: [], notifications: [],
     ...extra,
-  }, { uuidIds: true, unique: { support_tickets: [["id"]], agent_action_ledger: [["idempotency_key"]] } }))
+  }, { uuidIds: true, ...opts, unique: { support_tickets: [["id"]], agent_action_ledger: [["idempotency_key"]] } }))
 }
 
 // ═══ Stripe fixtures ═════════════════════════════════════════════════════════════════════════════════════════════════
@@ -222,12 +222,22 @@ async function main() {
   check("3g the signup door passes the same opt-in-region signal", /optInRegion: isOptInRegionCountry\(\(await headers\(\)\)\.get\("x-vercel-ip-country"\)\)/.test(signupSrc))
   check("3e both chat widgets and sign-up ask the choice before keeping or using an identifier", /browserAllowsFunctional\(\)/.test(code("app/widget/chat/widget-chat-client.tsx")) && /browserAllowsFunctional\(\)/.test(code("app/widget/[brokerageSlug]/widget-chat-client.tsx")) && /functional \? jar\.get\(AFFILIATE_REF_COOKIE\)/.test(code("app/actions/auth/signup-brokerage.ts")))
 
-  section("4 — acceptance receipts record the user id (source check)")
-  const tos = code("app/actions/public/tos-acceptance.ts")
-  const byUser = (s: string) => /actorUserId: actor\?\.userId \?\? null, actorEmail: "public:platform-tos-acceptance"/.test(s) && /user_id: actor\.userId/.test(s)
-  check("4a a signed-in signer's acceptance evidence names them", byUser(tos))
-  check("4b CONTROL the old anonymous actor is caught", !byUser(tos.replace("actorUserId: actor?.userId ?? null,", "actorUserId: null,")))
-
+  section("4 — a receipt names the signed-in person, from the session (driven)")
+  const TOS = "app/actions/public/tos-acceptance.ts"
+  const tosMod = await load(TOS)
+  const tw = (opts: Parameters<typeof world>[1] = {}) => world({ users: [{ id: U_SEAT, brokerage_id: B1, user_type: "broker_owner", email: "seat@example.test" }], platform_settings: [{ tos_version: "2026-07-01", product_brand: "VIPAgents.ai" }], platform_tos_acceptances: [], superadmin_audit_log: [] }, opts)
+  const accept = async (email: string, signedIn: boolean, m: any = tosMod, opts: Parameters<typeof world>[1] = {}) => {
+    const db: any = tw(opts); G.__LP2.seat = signedIn ? { id: U_SEAT, email: "seat@example.test" } : null
+    const res: any = await quiet(() => m.recordTosAcceptanceAction?.({ email, version: "2026-07-01" }))
+    return { res, rows: db.tables.platform_tos_acceptances as any[] }
+  }
+  const signed = await accept("seat@example.test", true), anon = await accept("new@example.test", false)
+  check("4a a signed-in signer's receipt carries their users.id; an anonymous sign-up's carries none", signed.res?.ok && signed.rows.length === 1 && signed.rows[0].actor_user_id === U_SEAT && anon.res?.ok && anon.rows.length === 1 && !anon.rows[0].actor_user_id, { signed, anon })
+  const mutated = await mutant(TOS, "const signed = actor ? { actor_user_id: actor.userId } : {}", "const signed = {}")
+  const lost = await accept("seat@example.test", true, mutated)
+  check("4b CONTROL without the write the receipt names nobody", !mutated.__noMutation && !mutated.__loadError && lost.rows.length === 1 && !lost.rows[0].actor_user_id, { e: mutated.__loadError, rows: lost.rows })
+  const before = await accept("seat@example.test", true, tosMod, { missingColumns: { platform_tos_acceptances: ["actor_user_id"] } })
+  check("4c before packet m1604 the receipt is still written, without the column", before.res?.ok && before.rows.length === 1 && !("actor_user_id" in before.rows[0]) && !!before.rows[0].content_sha256, before)
   section("5 — visit linking never crosses brokerages")
   const RES = "lib/lead-intelligence/visitor-identity-resolver.ts"
   const resolver = await load(RES)
