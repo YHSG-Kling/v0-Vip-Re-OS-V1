@@ -35,6 +35,8 @@ export interface QrOutroBadgeProps {
   mlsClean?: boolean
   /** Corner placement. Defaults to bottom-right. */
   corner?: "bottom-right" | "bottom-left"
+  /** True → the badge sits where the caller lays it out (inside an end card), not in the corner slot. */
+  inline?: boolean
 }
 
 /**
@@ -56,6 +58,7 @@ export const QrOutroBadge: React.FC<QrOutroBadgeProps> = ({
   accentColor = "#F59E0B",
   mlsClean = false,
   corner = "bottom-right",
+  inline = false,
 }) => {
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
@@ -84,6 +87,7 @@ export const QrOutroBadge: React.FC<QrOutroBadgeProps> = ({
         position: "absolute",
         bottom: slot.bottom,
         ...horizontal,
+        ...(inline ? { position: "relative" as const, bottom: undefined, left: undefined, right: undefined } : {}),
         opacity,
         display: "flex",
         flexDirection: "column",
