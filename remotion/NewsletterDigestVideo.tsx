@@ -21,6 +21,8 @@
  * Composition is pure-data; the render endpoint resolves brand + facts
  * and passes inputProps.
  */
+import { LogoPlate } from "./components/LogoPlate"
+import { SafeProbe } from "./components/SafeProbe"
 import { useTenantFonts } from "./components/tenant-font"
 import React from "react"
 import { Audio } from "@remotion/media"
@@ -157,7 +159,7 @@ const Figure: React.FC<{ label: string; value: string; revealAt: number; source:
   const { width, height } = useVideoConfig()
   const { safe, type } = cinemaFrame(width, height)
   return (
-    <AbsoluteFill style={{ justifyContent: "center", alignItems: "flex-start", paddingLeft: safe.left + 24, paddingRight: safe.right + 24, paddingBottom: height > width ? Math.round(height * 0.14) : 0, color: "#fff" }}>
+    <AbsoluteFill style={{ justifyContent: "center", alignItems: "flex-start", paddingLeft: safe.left + 24, paddingRight: safe.right + 24, paddingTop: height > width ? safe.top + Math.round(height * 0.05) : 0, paddingBottom: height > width ? safe.bottom + Math.round(height * 0.14) : 0, color: "#fff" }}>
       <div style={{ fontSize: type.body, fontWeight: 700, letterSpacing: 5, textTransform: "uppercase" }}>{label}</div>
       <div style={{ fontFamily: "var(--display)", fontSize: fitFigure(value, width - safe.left - safe.right - 48, type.display * 2.2), whiteSpace: "nowrap", fontWeight: 800, lineHeight: 1.05, fontVariantNumeric: "tabular-nums", translate: `0 ${rise}px` }}>{value}</div>
       <div style={{ width: Math.min(width - safe.left - safe.right - 48, 1100) }}>{children}</div>
@@ -194,7 +196,10 @@ const FigureBeats: React.FC<NewsletterDigestVideoProps & { windowFrames: number 
       {beats.map((b, i) => (
         <Sequence key={b.key} from={slots[i].from} durationInFrames={slots[i].durationInFrames}>
           <Figure label={`${f.area} · ${b.label}`} value={b.value} revealAt={0} source={`Source: ${f.source} · ${b.window}`}>
-            {b.key === "median_sale_price" && change ? <div style={{ fontSize: type.body, marginTop: type.body, color: brand.accentColor, fontWeight: 700 }}>{`${change.value} · ${change.window}`}</div> : null}
+            {/* The change against the prior period is the source's own measure or it is said to be absent. */}
+            <div style={{ fontSize: type.body, marginTop: type.body, color: brand.accentColor, fontWeight: 700 }}>
+              {b.key === "median_sale_price" && change ? `${change.value} vs a year earlier · ${change.window}` : "No prior period on file"}
+            </div>
             {b.key === "dom" ? <DayRuler days={b.raw} accent={brand.accentColor} size={type.body} /> : null}
             {b.key === "active" && fresh ? <CountBars rows={[b, fresh]} accent={brand.accentColor} size={type.body} /> : null}
           </Figure>
@@ -211,7 +216,7 @@ const AgentCard: React.FC<{ brand: NewsletterDigestVideoProps["brand"]; hiddenFr
   if (height <= width || frame < INTRO || frame >= hiddenFromFrame || !brand.agentName) return null
   const { safe, type } = cinemaFrame(width, height)
   return (
-    <div style={{ position: "absolute", left: safe.left + 24, bottom: safe.bottom + Math.round(height * 0.11), display: "flex", alignItems: "center", gap: 20, color: "#fff" }}>
+    <div style={{ position: "absolute", left: safe.left + 24, bottom: safe.bottom + Math.round(height * 0.07), display: "flex", alignItems: "center", gap: 20, color: "#fff" }}>
       {brand.agentPhotoUrl && <SafeImg src={brand.agentPhotoUrl} style={{ width: 112, height: 112, borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%" }} />}
       <div style={{ fontSize: type.caption }}>
         <div style={{ fontWeight: 800, fontSize: type.body }}>{brand.agentName}</div>
@@ -253,6 +258,7 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
       </Sequence>
 
       <AgentCard brand={props.brand} hiddenFromFrame={INTRO + BODY} />
+      <SafeProbe on={(props as { measureSafeArea?: boolean }).measureSafeArea} />
       <AdPlacementChrome
         instant
         placement={(props as { placement?: string }).placement}
@@ -283,8 +289,8 @@ const IntroFrame: React.FC<NewsletterDigestVideoProps> = ({ subject, brand, figu
   const lead = figures?.figures.find((f) => f.key === "median_sale_price")
   // The first frame is the poster: it is complete, and leads with the measured figure when there is one.
   return (
-    <AbsoluteFill style={{ paddingLeft: safe.left + 24, paddingRight: safe.right + 24, justifyContent: "center", color: "#fff" }}>
-      {brand.logoUrl && <SafeImg src={brand.logoUrl} style={{ width: 200, height: "auto", marginBottom: 32 }} />}
+    <AbsoluteFill style={{ paddingLeft: safe.left + 24, paddingRight: safe.right + 24, paddingTop: safe.top, paddingBottom: safe.bottom, justifyContent: "center", color: "#fff" }}>
+      <LogoPlate src={brand.logoUrl} marginBottom={32} />
       {lead ? <div style={{ fontFamily: "var(--display)", fontSize: fitFigure(lead.value, width - safe.left - safe.right - 48, type.display * 2.2), whiteSpace: "nowrap", fontWeight: 800, lineHeight: 1 }}>{lead.value}</div> : null}
       <div style={{ width: type.display * 1.2, height: 8, backgroundColor: brand.accentColor, margin: "24px 0" }} />
       <h1 style={{ fontFamily: "var(--display)", fontSize: type.display, margin: 0, fontWeight: 800, lineHeight: 1.08, textWrap: "balance" }}>{headline(subject)}</h1>
@@ -348,7 +354,7 @@ const SectionHighlights: React.FC<{ titles: string[]; brand: NewsletterDigestVid
   const opacity = fade ? interpolate(localFrame, fade, [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) : 1
   const t = titles[idx] ?? ""
   return (
-    <AbsoluteFill style={{ padding: 80, justifyContent: "center" }}>
+    <AbsoluteFill style={{ padding: 80, paddingBottom: "35%", justifyContent: "center" }}>
       <p style={{ color: brand.accentColor, fontSize: 36, fontWeight: 600, marginBottom: 16, opacity: 0.9 }}>
         {label || "Inside this week's digest"}
       </p>

@@ -22,6 +22,8 @@
  * pure-data — no DB access; the render endpoint resolves data and
  * passes it in via inputProps.
  */
+import { LogoPlate } from "./components/LogoPlate"
+import { SafeProbe } from "./components/SafeProbe"
 import { useTenantFonts } from "./components/tenant-font"
 import React from "react"
 import { Audio } from "@remotion/media"
@@ -129,7 +131,7 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
   const IMAGES = BODY - FACTS_FRAMES
   // WAVE 92 (lane 92E): footage only in the plan's narration gaps inside the image tour; the
   // photos tile the frames the footage leaves (photoSpansAround — no photo repeats).
-  const all = props.imageUrls.slice(0, 8)
+  const all = props.imageUrls.slice(0, 12)
   // The cover is the first photo; the tour never shows it again.
   const images = all.length > 1 ? all.slice(1) : all
   const footage = props.mlsClean && props.brollSource !== "own" ? [] : (props.brollClips ?? [])
@@ -177,6 +179,7 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
         <CTAFrame {...props} />
       </Sequence>
 
+      <SafeProbe on={(props as { measureSafeArea?: boolean }).measureSafeArea} />
       <AdPlacementChrome
         instant
         placement={(props as { placement?: string }).placement}
@@ -217,6 +220,8 @@ const CoverFrame: React.FC<JustListedReelProps> = ({ hook, address, cityState, p
       {cover && <SafeImg src={cover} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: focusOf(photoFocus, cover), scale, filter: PHOTO_GRADE }} />}
       <AbsoluteFill style={{ background: "linear-gradient(to top, rgba(8,12,20,0.88) 8%, rgba(8,12,20,0.55) 34%, transparent 60%)" }} />
       <div style={{ position: "absolute", left: safe.left + 16, right: safe.right + 16, bottom: safe.bottom, color: "#fff" }}>
+        {/* The MLS cut stays unbranded; every other cover carries the logo. */}
+        {!mlsClean && <LogoPlate src={brand.logoUrl} />}
         <div style={{ width: type.display * 1.2, height: 8, backgroundColor: brand.accentColor, marginBottom: 24 }} />
         {!mlsClean && <div style={{ fontSize: type.body, fontWeight: 700, letterSpacing: 6, textTransform: "uppercase" }}>{hook}</div>}
         <h1 style={{ fontFamily: "var(--display)", fontSize: type.display, margin: "8px 0 0", fontWeight: 800, lineHeight: 1.04, textWrap: "balance" }}>
@@ -309,7 +314,7 @@ const FactCards: React.FC<JustListedReelProps> = ({ price, bedrooms, bathrooms, 
     <AbsoluteFill style={{ backgroundColor: brand.primaryColor, color: "#fff", justifyContent: "center", alignItems: "center" }}>
       {back && <SafeImg src={back} style={{ position: "absolute", width: "100%", height: "100%", objectFit: "cover", objectPosition: focusOf(photoFocus, back), filter: PHOTO_GRADE }} />}
       <AbsoluteFill style={{ backgroundColor: brand.primaryColor, opacity: 0.84 }} />
-      <div style={{ position: "relative", textAlign: "center" }}>
+      <div style={{ position: "relative", textAlign: "center", marginBottom: height > width ? Math.round(height * 0.16) : 0 }}>
         {price && <div style={{ fontFamily: "var(--display)", fontSize: type.display * 1.5, fontWeight: 800, translate: `0 ${rise(0)}px` }}>{price}</div>}
         <div style={{ width: type.display * 1.2, height: 8, backgroundColor: brand.accentColor, margin: `${type.body}px auto` }} />
         <div style={{ display: "flex", justifyContent: "center", gap: type.body * 1.8 }}>
@@ -353,12 +358,12 @@ const CTAFrame: React.FC<JustListedReelProps> = (props) => {
   const face = Math.round(Math.min(width, height) * (wide ? 0.22 : 0.26))
   return (
     <AbsoluteFill style={{ backgroundColor: "#0B101C", color: "#fff", justifyContent: "center", alignItems: "center", opacity }}>
-      <div style={{ display: "flex", flexDirection: wide ? "row" : "column", alignItems: "center", gap: type.body, textAlign: wide ? "left" : "center", marginBottom: Math.round(height * 0.04) }}>
+      <div style={{ display: "flex", flexDirection: wide ? "row" : "column", alignItems: "center", gap: type.body, textAlign: wide ? "left" : "center", marginBottom: Math.round(height * (height > width ? 0.2 : 0.04)) }}>
         {brand.agentPhotoUrl && (
           <SafeImg src={brand.agentPhotoUrl} style={{ width: face, height: face, borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%", border: `6px solid ${brand.accentColor}` }} />
         )}
         <div>
-          {brand.logoUrl && <SafeImg src={brand.logoUrl} style={{ width: 140, height: "auto", marginBottom: 16 }} />}
+          <LogoPlate src={brand.logoUrl} center={!wide} />
           <h1 style={{ fontFamily: "var(--display)", fontSize: type.title, margin: 0, fontWeight: 800 }}>DM me to tour.</h1>
           {brand.agentName && <p style={{ color: brand.accentColor, fontSize: type.body * 1.2, margin: "16px 0 0", fontWeight: 700 }}>{brand.agentName}</p>}
           {brand.agentPhone && brand.brokerageName && <p style={{ fontSize: type.body, margin: "6px 0 0", fontWeight: 700 }}>{brand.brokerageName}</p>}

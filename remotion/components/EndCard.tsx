@@ -27,11 +27,12 @@
  * they render as a static frame); movement uses `translate`, never a
  * `transform` string (Studio-editable, remotion-setup §5).
  */
+import { LogoPlate } from "./LogoPlate"
 import React from "react"
 import { AbsoluteFill, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
 import { SafeImg } from "./SafeImg"
 import { QrOutroBadge } from "./QrOutroBadge"
-import { cinemaDisclosureStyle } from "../../lib/video/cinema-finish"
+import { cinemaFrame, cinemaDisclosureStyle } from "../../lib/video/cinema-finish"
 
 export interface EndCardBrand {
   primaryColor: string
@@ -92,6 +93,9 @@ export const EndCard: React.FC<EndCardProps> = ({
       <AbsoluteFill
         style={{
           padding: 80,
+          // The words stay inside the safe zone, above the disclosure line on the bottom inset.
+          paddingTop: cinemaFrame(width, height).safe.top,
+          paddingBottom: cinemaFrame(width, height).safe.bottom + Math.round(cinemaFrame(width, height).type.caption * 2),
           justifyContent: "center",
           alignItems: centered ? "center" : "flex-start",
           textAlign: centered ? "center" : "left",
@@ -102,9 +106,7 @@ export const EndCard: React.FC<EndCardProps> = ({
           {brand.agentPhotoUrl && (
             <SafeImg src={brand.agentPhotoUrl} style={{ width: Math.min(220, height * 0.115), height: Math.min(220, height * 0.115), borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%", marginBottom: 28, display: "block", marginLeft: centered ? "auto" : 0, marginRight: centered ? "auto" : 0 }} />
           )}
-          {brand.logoUrl && (
-            <SafeImg src={brand.logoUrl} style={{ height: logoHeight, objectFit: "contain", marginBottom: 32, display: "block", marginLeft: centered ? "auto" : 0, marginRight: centered ? "auto" : 0 }} />
-          )}
+          <LogoPlate src={brand.logoUrl} center={centered} marginBottom={Math.round(logoHeight / 2)} />
           <div style={{ fontSize: 76, fontWeight: 800, lineHeight: 1.05, textShadow: centered ? "0 10px 44px rgba(0,0,0,0.35)" : undefined }}>
             {headline}
           </div>

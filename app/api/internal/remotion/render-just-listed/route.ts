@@ -132,6 +132,7 @@ interface ListingFacts {
   sqft:          string
   property_type: string
   images:        string[]
+  photoFocus?:   Record<string, { x: number; y: number }>
   /** USD-formatted sold price (listings.sold_price) — "" when not sold/known.
    *  Drives the JustSoldReelSquare price strip for just_sold promos. */
   soldPrice:     string
@@ -243,6 +244,13 @@ export async function POST(req: NextRequest) {
     // 2. Gather facts + brand context.
     const facts = await loadListingFacts(svc, promo.listing_id)
     const brand = await loadBrandContext(svc, promo.brokerage_id, promoAgentUserId)
+    // Held before anything is drafted, voiced or rendered; the promo stays queued and the loop says who can release it.
+    if (!brand.logoUrl) {
+      const { LOGO_HOLD } = await import("@/lib/video/reel-brand")
+      const held = await svc.from("listing_promo_videos").update({ status: "queued", error_message: LOGO_HOLD }).eq("id", promo.id).eq("status", "rendering").select("id")
+      if (held.error || !held.data?.length) console.error(`[render-just-listed] the logo hold was not written for ${promo.id}: ${held.error?.message ?? "no row"}`)
+      return NextResponse.json({ ok: false, held: true, error: LOGO_HOLD }, { status: 200 })
+    }
 
     // 3. REUSE the reactor's gated script (one draft per promo, §5); draft
     //    fresh only when no staged script exists or it no longer clears the
@@ -462,19 +470,26 @@ export async function POST(req: NextRequest) {
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
+async function framedPhotos(listingPhotos: unknown, mediaUrls: string[]): Promise<{ images: string[]; photoFocus: Record<string, { x: number; y: number }> }> {
+  const { listingPhotoFrames } = await import("@/lib/video/reel-brand")
+  const f = listingPhotoFrames(listingPhotos, mediaUrls)
+  if (f.note) console.warn(`[render-just-listed] ${f.note}`)
+  return { images: f.imageUrls, photoFocus: f.photoFocus }
+}
+
 async function loadListingFacts(svc: ReturnType<typeof createServiceClient>, listingId: string): Promise<ListingFacts> {
   const { data: l } = await svc.from("listings")
-    .select("id, brokerage_id, address, city, state, list_price, bedrooms, bathrooms, sqft, property_type, sold_price, sold_date, created_at")
+    .select("id, brokerage_id, address, city, state, list_price, bedrooms, bathrooms, sqft, property_type, sold_price, sold_date, created_at, photos")
     .eq("id", listingId)
     .maybeSingle()
   if (!l) throw new Error("listing not found")
-  const lr = l as { id: string; brokerage_id: string; address: string | null; city: string | null; state: string | null; list_price: number | null; bedrooms: number | null; bathrooms: number | null; sqft: number | null; property_type: string | null; sold_price: number | null; sold_date: string | null; created_at: string | null }
+  const lr = l as { photos?: unknown; id: string; brokerage_id: string; address: string | null; city: string | null; state: string | null; list_price: number | null; bedrooms: number | null; bathrooms: number | null; sqft: number | null; property_type: string | null; sold_price: number | null; sold_date: string | null; created_at: string | null }
   const { data: media } = await svc.from("listing_media")
     .select("file_url, sort_order, is_primary, media_type")
     .eq("listing_id", listingId)
     .eq("media_type", "photo")  // listing_media says 'photo'; 'image' matched nothing, so the just-listed video had no stills
     .order("sort_order", { ascending: true })
-    .limit(8)
+    .limit(12)
   // TOMBSTONE (§1.1, 2026-09-08): local `usd` lived here; survivor lib/format/money.ts:usdOrEmpty
   const usd = usdOrEmpty
   return {
@@ -487,7 +502,7 @@ async function loadListingFacts(svc: ReturnType<typeof createServiceClient>, lis
     bathrooms:     lr.bathrooms != null ? String(lr.bathrooms) : "",
     sqft:          lr.sqft != null ? lr.sqft.toLocaleString("en-US") : "",
     property_type: lr.property_type ?? "",
-    images:        (media ?? []).map((m: { file_url: string }) => m.file_url).filter(Boolean),
+    ...await framedPhotos(lr.photos, (media ?? []).map((m: { file_url: string }) => m.file_url).filter(Boolean)),
     soldPrice:     usd(lr.sold_price),
     daysOnMarket:  daysOnMarketAtSale(lr.created_at, lr.sold_date),
     // The render path has no open-house schedule source (eventContext is not
@@ -824,6 +839,7 @@ async function renderRemotionReel(args: {
       sqft:          args.facts.sqft,
       property_type: args.facts.property_type,
       images:        args.facts.images,
+      photoFocus:    args.facts.photoFocus,
       soldPrice:     args.facts.soldPrice,
       daysOnMarket:  args.facts.daysOnMarket,
       openHouseDate: args.facts.openHouseDate,
