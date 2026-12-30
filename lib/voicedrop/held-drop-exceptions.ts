@@ -8,10 +8,13 @@
 import { CAMPAIGN_DROP_HOLD_IN_FORCE } from "@/lib/communication/call-disclosures"
 import { recordSelfHeal } from "@/lib/kernel/self-heal-ledger"
 import { withActionLedger } from "@/lib/kernel/action-ledger"
+import { BROKERAGE_FINANCE_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 
 export const HELD_DROP_FLOW = "voice_drop_campaign_held"
 export const HELD_DROP_ACTION = "hold_voice_drop_campaign"
 export const HELD_DROP_ESCALATE_HOURS = 72
+/** A hold nobody releases closes with its reason; it is never released by silence. */
+export const HELD_DROP_EXPIRE_DAYS = 30
 export const HELD_DROP_WORDS = "Held: federal rules need a toll-free opt-out number on recorded marketing voicemails. The owner approved a shared toll-free opt-out line; campaign drops release once that line is live and the campaign passes the consent rules. Nothing has been sent."
 
 type Svc = any
@@ -64,19 +67,34 @@ async function openItems(svc: Svc, only?: { brokerageId: string; presetId: strin
   return { items: [...open.values()], error: null }
 }
 
-/** Called where a campaign drop is held. One open item per campaign; never throws into the send path. */
+/** Who owns the item: the releaser when they sit in this brokerage, else its admin (never another tenant's seat). */
+async function ownerOf(svc: Svc, brokerageId: string, releaserUserId: string | null): Promise<string | null> {
+  const { data, error } = await svc.from("users").select("id, user_type").eq("brokerage_id", brokerageId).limit(500)
+  if (error) { console.error(`[held-drop] the brokerage's seats could not be read: ${error.message}`); return null }
+  const seats = (data ?? []) as Array<{ id: string; user_type: string | null }>
+  if (releaserUserId && seats.some((u) => u.id === releaserUserId)) return releaserUserId
+  return seats.find((u) => BROKERAGE_FINANCE_ADMIN_USER_TYPES.has(String(u.user_type)))?.id ?? null
+}
+
+/** Called where a campaign drop is held. One open item per campaign; never throws into the send path. The item is claimed on
+ *  the action ledger per hold cycle, so a list that cannot be read never opens a second one. */
 export async function openHeldDropItem(svc: Svc, p: { brokerageId: string; presetId: string; presetName: string; releaserUserId: string | null }): Promise<void> {
   try {
     const existing = await openItems(svc, p)
     if (!existing.error && existing.items.length) return
+    const { data: closed, error: closedError } = await svc.from("agent_action_ledger").select("id").eq("brokerage_id", p.brokerageId).eq("action", "comms.voice_drop.held_closed").eq("subject_id", p.presetId).limit(1000)
+    if (closedError) { console.error(`[held-drop] the held campaign ${p.presetId} was not opened, its history could not be read: ${closedError.message}`); return }
+    const cycle = `${p.presetId}:${(closed ?? []).length}`
+    const claimed = await step(svc, p.brokerageId, p.presetId, "item", cycle, async () => null)
+    if (existing.error && claimed !== true) return
+    const owner = await ownerOf(svc, p.brokerageId, p.releaserUserId)
     await recordSelfHeal(svc, {
       brokerageId: p.brokerageId, domain: "data_flow", subject: p.presetId, action: HELD_DROP_ACTION, outcome: "escalated",
-      detail: { flow: HELD_DROP_FLOW, reason: `"${p.presetName}": ${HELD_DROP_WORDS}`, preset_name: p.presetName, releaser_user_id: p.releaserUserId },
+      detail: { flow: HELD_DROP_FLOW, reason: `"${p.presetName}": ${HELD_DROP_WORDS}`, preset_name: p.presetName, releaser_user_id: owner },
     })
-    if (!p.releaserUserId) return
-    const day = new Date().toISOString().slice(0, 10)
-    await step(svc, p.brokerageId, p.presetId, "opened", `${p.presetId}:${day}`, () => notify(svc, {
-      userId: p.releaserUserId!, brokerageId: p.brokerageId, type: "voice_drop_held", presetId: p.presetId,
+    if (!owner) return
+    await step(svc, p.brokerageId, p.presetId, "opened", cycle, () => notify(svc, {
+      userId: owner, brokerageId: p.brokerageId, type: "voice_drop_held", presetId: p.presetId,
       title: `Voicemail campaign "${p.presetName}" is held`, body: HELD_DROP_WORDS,
     }))
   } catch (e) {
@@ -95,7 +113,9 @@ export async function tickHeldDrops(svc: Svc, opts: { now?: Date; holdInForce?: 
     try {
       const { data: preset, error } = await svc.from("voicedrop_presets").select("id, is_active").eq("id", item.presetId).eq("brokerage_id", item.brokerageId).maybeSingle()
       if (error) out.errors.push(`campaign ${item.presetId} could not be read: ${error.message}`)
-      const why = !inForce ? "the hold was lifted" : !error && (!preset || preset.is_active === false) ? "the campaign was cancelled" : null
+      const expired = now.getTime() - Date.parse(item.openedAt) >= HELD_DROP_EXPIRE_DAYS * 86_400_000
+      const why = !inForce ? "the hold was lifted" : !error && (!preset || preset.is_active === false) ? "the campaign was cancelled"
+        : expired ? `nobody released it in ${HELD_DROP_EXPIRE_DAYS} days` : null
       if (why) {
         const done = await step(svc, item.brokerageId, item.presetId, "closed", item.openedEventId, async () => {
           await recordSelfHeal(svc, { brokerageId: item.brokerageId, domain: "data_flow", subject: item.presetId, action: HELD_DROP_ACTION, outcome: "healed", detail: { flow: HELD_DROP_FLOW, reason: why } })
