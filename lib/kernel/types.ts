@@ -309,6 +309,8 @@ export interface ComplianceResult {
    *  callers stamp the audit id on dependent rows (e.g. preset.compliance_event_id)
    *  without a follow-up race-prone re-query. */
   complianceEventId?: string
+  /** Shown, never blocking: states with no rule on file, and warn-mode (not yet promoted) state findings. */
+  advisories?: string[]
 }
 
 /** Feature access check result */
