@@ -79,14 +79,14 @@ export function BackupOffersPanel(props: {
             <p className="text-base font-semibold text-foreground">Backup offer, position {props.position}</p>
             <p className="text-sm text-muted-foreground">Fully signed and held. It becomes the deal only if the first contract ends.</p>
           </div>
-          <Button size="sm" disabled={busy} onClick={() => { if (window.confirm("Has the seller agreed to make this backup offer the contract? Your yes is recorded with your name.")) run(() => promoteBackupOffer({ offerId: props.offerId, sellerAgreed: true }), "Promoted. This backup is now the deal.") }}>Seller agreed: make this the contract</Button>
+          <Button size="sm" disabled={busy} onClick={() => { if (window.confirm("You are attesting that the seller agreed to make this backup the contract. It is recorded under your name as your statement, not as the seller's signature.")) run(() => promoteBackupOffer({ offerId: props.offerId, sellerAgreed: true }), "Promoted. This backup is now the deal.") }}>I attest the seller agreed: make this the contract</Button>
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-sm font-semibold text-foreground">Accepting backup offers: {props.accepting ? "yes" : "no"}</p>
+          <p className="text-sm font-semibold text-foreground">Accepting backup offers: {props.accepting ? "yes" : "no"}{props.setAt ? " (agent attestation)" : ""}</p>
           <p className="text-sm text-muted-foreground">
-            {props.setAt ? `Set by ${props.setBy ?? "a team member"} on ${new Date(props.setAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}.` : "Not set. The default is no."}
+            {props.setAt ? `Recorded by ${props.setBy ?? "a team member"} on ${new Date(props.setAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })} as the seller's answer. The seller has not signed it.` : "Not set. The default is no."}
             {" "}The seller decides. {props.listingUnderContract ? "A yes shows on the public page only while contingencies are open." : ""}
           </p>
         </div>

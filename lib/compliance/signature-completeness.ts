@@ -84,5 +84,12 @@ export function evaluateExecution(
     }
   }
 
+  // EVERY NAMED PARTY, NOT ONE OF THEM (wave 160, pilot A): a signature block the reading found blank — a co-buyer's, a second
+  // seller's — is a signature still owed, although another person of the same side signed.
+  for (const s of signatures) {
+    const role = roleOf(s).replace(/^co[_ -]?/, "")
+    if (parties.includes(role) && s?.signed === false && !missing.includes(`${role} signature`)) missing.push(`${String(s.signer_name ?? "").trim() || `a second ${role}`}'s ${role} signature`)
+  }
+
   return { executed: missing.length === 0, missing }
 }

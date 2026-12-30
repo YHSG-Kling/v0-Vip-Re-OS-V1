@@ -34,7 +34,7 @@ function ordinal(n: string): number {
 
 /** PURE: which party a field names, or null.
  */
-function partyForField(fieldName: string, mode: "offer" | "listing"): { party: "buyer" | "seller" | "agent"; index: number } | null {
+export function partyForField(fieldName: string, mode: "offer" | "listing"): { party: "buyer" | "seller" | "agent"; index: number } | null {
   const n = norm(fieldName)
   if (!/\bname\b|\bnames\b|\bprinted\b|\bprint\b/.test(n)) return null
   if (NEVER.test(n.replace(/\bname(s)?\b/g, ""))) return null

@@ -317,22 +317,38 @@ async function escalateContingencies(svc: Db, brokerageId: string, now: Date): P
   const { data, error } = await svc.from("transactions").select("id, agent_id, property_address, inspection_deadline, appraisal_deadline, financing_deadline, inspection_contingency_removed_at, appraisal_contingency_removed_at, financing_contingency_removed_at, deleted_at")
     .eq("brokerage_id", brokerageId).eq("status", "under_contract")
   if (error) throw new Error(`contingency deadlines: ${error.message}`)
+  const deals = ((data ?? []) as Array<Record<string, any>>).filter((t) => !t.deleted_at)
+  // The non-standard ones (home sale, HOA, title, survey …) live as transaction_deadlines rows
+  // (lib/transactions/contingency-deadlines.ts ensureContingencyDeadlines) and escalate the same way.
+  const { data: extra, error: extraError } = deals.length
+    ? await svc.from("transaction_deadlines").select("transaction_id, deadline_type, deadline_date, extension_date, completed_at, status").eq("brokerage_id", brokerageId).in("transaction_id", deals.map((t) => t.id)).is("completed_at", null)
+    : { data: [], error: null }
+  if (extraError) throw new Error(`contingency deadlines: ${extraError.message}`)
   let sent = 0
-  for (const t of (data ?? []) as Array<Record<string, any>>) {
-    if (t.deleted_at) continue
+  for (const t of deals) {
+    const open: Array<{ kind: string; label: string; deadline: string }> = []
     for (const kind of CONTINGENCIES) {
       const deadline = t[`${kind}_deadline`] as string | null
-      if (!deadline || t[`${kind}_contingency_removed_at`]) continue
+      if (deadline && !t[`${kind}_contingency_removed_at`]) open.push({ kind, label: kind, deadline })
+    }
+    for (const r of (extra ?? []) as Array<Record<string, any>>) {
+      const type = String(r.deadline_type ?? "")
+      if (r.transaction_id !== t.id || !type.startsWith("contingency_") || ["completed", "waived", "cancelled"].includes(String(r.status))) continue
+      const kind = type.slice("contingency_".length)
+      const deadline = (r.extension_date ?? r.deadline_date) as string | null
+      if (deadline) open.push({ kind, label: kind.replace(/_/g, " "), deadline })
+    }
+    for (const { kind, label, deadline } of open) {
       // a date-only deadline runs to the end of that day
       const due = Date.parse(deadline.length <= 10 ? `${deadline}T23:59:59Z` : deadline)
-      if (!Number.isFinite(due)) throw new Error(`contingency deadlines: transaction ${t.id} holds an unreadable ${kind} deadline "${deadline}"`)
+      if (!Number.isFinite(due)) throw new Error(`contingency deadlines: transaction ${t.id} holds an unreadable ${label} deadline "${deadline}"`)
       if (now.getTime() <= due) continue
       const agent = await userOfAgent(svc, t.agent_id)
       const base = { brokerageId, entityType: "transaction" as const, entityId: t.id as string, priority: "critical" as const }
       const where = t.property_address ?? "a deal"
-      sent += await ring(svc, { ...base, type: `contingency_${kind}_passed:${deadline}`, title: `${kind} deadline passed on ${where}`, body: `The ${kind} contingency is still open past ${deadline}. Record the removal, or file the extension or notice.`, userIds: [agent] })
+      sent += await ring(svc, { ...base, type: `contingency_${kind}_passed:${deadline}`, title: `${label} deadline passed on ${where}`, body: `The ${label} contingency is still open past ${deadline}. Record the removal, or file the extension or notice.`, userIds: [agent] })
       if (now.getTime() > due + CONTINGENCY_ESCALATE_AFTER_HOURS * HOUR) {
-        sent += await ring(svc, { ...base, type: `contingency_${kind}_escalated:${deadline}`, title: `No action on a passed ${kind} deadline: ${where}`, body: `The ${kind} deadline was ${deadline} and nothing has been recorded ${CONTINGENCY_ESCALATE_AFTER_HOURS} hours later.`, userIds: await seatsAbove(svc, brokerageId, agent) })
+        sent += await ring(svc, { ...base, type: `contingency_${kind}_escalated:${deadline}`, title: `No action on a passed ${label} deadline: ${where}`, body: `The ${label} deadline was ${deadline} and nothing has been recorded ${CONTINGENCY_ESCALATE_AFTER_HOURS} hours later.`, userIds: await seatsAbove(svc, brokerageId, agent) })
       }
     }
   }

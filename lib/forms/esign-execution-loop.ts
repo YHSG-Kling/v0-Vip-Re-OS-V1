@@ -449,7 +449,8 @@ async function applyReadyWrites(
         : Promise.resolve({ data: null } as any)
   const { data: matchedOffer } = await offerLookup
 
-  if (matchedOffer && !isAtOrPastAllSigned((matchedOffer as any).esign_status)) {
+  if (matchedOffer && !isAtOrPastAllSigned((matchedOffer as any).esign_status)
+    && !(await (await import("@/lib/esign-webhooks/finalize-packet")).heldLateSignature(supabase as any, (matchedOffer as any).id, ctx.providerSource, ctx.envelopeId ?? null))) {
     wroteSomething = true
     const { error: offerStampError } = await supabase
       .from("offers")

@@ -130,7 +130,7 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
   // provider — the webhook matches on that column.
   const { data: offer, error: offerError } = await supabase
     .from("offers")
-    .select("id, contact_id, listing_id, brokerage_id, esign_provider, provider_envelope_id, property_address, buyer_commission_acknowledged_at, disclosed_commission_payer, metadata")
+    .select("id, contact_id, listing_id, brokerage_id, esign_provider, provider_envelope_id, property_address, buyer_commission_acknowledged_at, disclosed_commission_payer, metadata, response_deadline")
     .eq("id", offerId)
     .single()
 
@@ -143,6 +143,10 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
   if (offer.brokerage_id !== actor.brokerageId) {
     return { success: false, error: "Forbidden" }
   }
+
+  // NO SIGNING AFTER THE DEADLINE (wave 160, pilot A): a passed response deadline is never sent out to be signed.
+  const { responseDeadlinePassed } = await import("@/lib/esign/packet-states")
+  if (responseDeadlinePassed((offer as { response_deadline?: string | null }).response_deadline)) return { success: false, error: "This offer's response deadline has passed, so it cannot be sent for signature. Set a new deadline with a new counter." }
 
   // AUTO-PULL the buyer signer from the offer's CRM contact when the caller didn't pass signers —
   // the e-sign provider should get the buyer's name + email automatically (no manual re-typing). A

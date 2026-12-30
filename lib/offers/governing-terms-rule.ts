@@ -653,7 +653,7 @@ export interface AcceptedOfferSequence {
   transactionIds: string[]
 }
 
-export type AcceptedSequenceRefusal = "unknown_offer" | "not_executed" | "later_execution" | "competing_execution" | "broken_chain"
+export type AcceptedSequenceRefusal = "unknown_offer" | "not_executed" | "later_execution" | "competing_execution" | "broken_chain" | "superseded"
 
 /** PURE: the path from the chain root down to `offerId` (root first), or null when a parent link leaves the rows given. */
 function chainPathTo(rows: OfferRowForTerms[], offerId: string): string[] | null {
@@ -712,6 +712,11 @@ export function acceptedOfferSequence(
   if (laterExecuted.length) return { ok: false, code: "later_execution", reason: `a later instrument in this chain executed after it (${laterExecuted.join(", ")}) — that one is the contract as it stands`, offerIds: laterExecuted }
   const competing = rows.filter((r) => !onPath.has(r.id) && !below.has(r.id) && isExecutedOfferRow(r)).map((r) => r.id)
   if (competing.length) return { ok: false, code: "competing_execution", reason: `another branch of this chain also reads as executed (${competing.join(", ")}) — a person must say which counter was actually accepted`, offerIds: competing }
+  // A SIGNED BUT SUPERSEDED COUNTER IS NEVER A CONTRACT (wave 160, pilot A): a live counter written under this one before it was
+  // executed replaced it, however many signatures it collects afterwards.
+  const at = executedAtOf(head) ?? ""
+  const newer = [...below].filter((id) => { const r = byId.get(id)!; return !isVoidOfferRow(r) && r.status !== "draft" && typeof r.created_at === "string" && Date.parse(r.created_at) < Date.parse(at) })
+  if (newer.length) return { ok: false, code: "superseded", reason: `a newer counter (${newer.join(", ")}) replaced this one before it was fully signed — only the newest counter can be accepted; withdraw it first if this one is the deal`, offerIds: newer }
   const sequence = sequenceThrough(rows, offerId) ?? [offerId]
   const inSequence = new Set(sequence)
   const excluded = rows.filter((r) => !inSequence.has(r.id)).map((r) => ({
