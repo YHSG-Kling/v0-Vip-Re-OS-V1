@@ -7,6 +7,8 @@
  *   b  a visitor's words are not forwarded to the seller
  *   c  a contingency deadline is never assumed
  *   d  listing appointments: one agent, their own calendar, no double booking
+ *   e  texting registration: one filing at a time, no stale save, a failed campaign re-filed only by a person, every number
+ *      pooled or said to be waiting, a mock that writes nothing (and a real run that does)
  *   f  private listing terms are never voiced
  *   g  an inferred life event says it is unconfirmed
  *   h  only an IDX activity that says "saved" is recorded as a save
@@ -114,6 +116,7 @@ const BY_SPEC: Record<string, string> = {
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}",
   "next/headers": "export async function headers(){ return { get(k){ return k === 'x-forwarded-for' ? 'ip-' + Math.random() : null } } }; export async function cookies(){ return { get(){}, getAll(){ return [] } } }",
   "@/lib/providers/calendar/personal-calendar": `export async function getBusyViaPersonal(){ const c = ${S}.cal; if (c === "throw") throw new Error("credential read refused"); return c === undefined ? { success: true, busy: [] } : c }; export async function hasPersonalCalendar(){ return true }`,
+  "@/lib/agentic-os/connector-gateway": `export async function callConnector(a){ (${S}.connector ??= []).push({ method: a.method, path: a.path }); return { ok: true, status: 200, data: { sid: "BUX", status: "compliant", results: [] } } }; export async function loadProviderHealth(){ return null }`,
   "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.db }`,
   "@/lib/providers/dispatch": `export async function dispatchEmail(a){ ${S}.sent.push(a); return { success: true, providerKey: "stub" } }; export async function dispatchSms(a){ ${S}.sent.push(a); return { success: true } }`,
 }
@@ -222,6 +225,92 @@ async function sectionD() {
   check("an inactive agent: the lead desk is told once and the homeowner hears that", /brokerage has been asked/.test(told.error ?? "") && notices(dbi).filter((n) => n.type === "home_value_needs_agent").length === 1, { told, n: notices(dbi) })
 }
 
+async function sectionE() {
+  console.log("\n[e] texting registration")
+  process.env.NEXT_PUBLIC_APP_URL = "https://example.test"
+  process.env.TWILIO_ACCOUNT_SID = "AC0"; process.env.TWILIO_AUTH_TOKEN = "t"
+  const A = await load("lib/voice/a2p-registration.ts")
+  const L = await load("lib/voice/carrier-registration-loop.ts")
+  if (A.__err || L.__err) { check("the registration modules load", false, A.__err ?? L.__err); return }
+  const approved = { customer_profile_sid: "BU1", trust_product_sid: "BU2", brand_sid: "BN1", brand_status: "APPROVED", messaging_service_sid: "MG1", number_attached: true, campaign_sid: "QE1", campaign_status: "VERIFIED" }
+  const numbers = (n: number) => Array.from({ length: n }, (_, i) => ({ brokerage_id: B, is_active: true, phone_number: `+1555201${String(i).padStart(4, "0")}`, twilio_number_sid: `PN${String(i).padStart(4, "0")}` }))
+  const seed = (config: Row, n = 1) => use({
+    platform_credentials: [{ id: "cred1", brokerage_id: B, platform: "twilio_a2p", is_active: true, config }],
+    tenant_phone_numbers: numbers(n),
+    brokerages: [{ id: B, name: "Kling Realty Group LLC", address: "100 Congress Ave", city: "Austin", state: "TX", zip: "78701", phone: "+15125550100", email: "office@kling.example", website: "https://kling.example", slug: "kling" }],
+    users: [{ id: "u-owner", brokerage_id: B, user_type: "broker_owner", first_name: "Dana", last_name: "Kling", email: "dana@kling.example", phone: "+15125550111", deleted_at: null }],
+    brokerage_settings: [{ id: "bs1", brokerage_id: B, settings: { business_registration: { ein: "123456789", businessType: "Limited Liability Corporation", privacyPolicyUrl: "https://kling.example/privacy", termsUrl: "https://kling.example/terms" } } }],
+  })
+  const calls: Array<{ method: string; path: string }> = []
+  const writes = () => calls.filter((c) => c.method !== "GET")
+  const answer: Record<string, any> = {}
+  const deps = {
+    transport: async (r: any) => { calls.push({ method: r.method, path: r.path }); return answer[r.method + " " + r.path] ?? { ok: true, status: 200, data: { sid: "XX1", status: "compliant", campaign_status: "PENDING" } } },
+    master: { accountSid: "AC0", authToken: "t" }, tenantCreds: async () => ({ accountSid: "AC1", authToken: "t", tier: "subaccount" }),
+  }
+  const state = (db: any) => db.t.platform_credentials[0].config as Row
+  const reset = () => { calls.length = 0 }
+  const run = (db: any, o: Row = {}) => A.runA2pRegistration(db, B, { deps, ...o })
+  const filed = () => calls.filter((c) => c.method === "POST" && /Usa2p$/.test(c.path)).length
+
+  let db = seed({ ...approved }, 11); reset()
+  const r11 = await run(db)
+  check("eleven lines: all eleven join the sender pool (was ten)", (state(db).attached_number_sids ?? []).length === 11, { r: r11.error, n: state(db).attached_number_sids?.length })
+  db = seed({ ...approved }, 501); reset(); await run(db)
+  check("501 lines are read a page at a time and all join", (state(db).attached_number_sids ?? []).length === 501, state(db).attached_number_sids?.length)
+  const st = { ...approved, attached_number_sids: ["PN0000"] }
+  check("a line outside the pool is \"registered\", not \"approved\"; [control] the pooled one is approved", A.registrationOfNumber(st, "+15552010001", "PN0001") === "registered" && A.registrationOfNumber(st, "+15552010000", "PN0000") === "approved")
+  const ready = A.assessPhoneTestReadiness(st, numbers(2))
+  const view = L.carrierRegistrationPhase(st, numbers(2), [])
+  check("an unpooled number is not test-ready and not \"under carrier review\"", ready.ready === false && /Waiting to be added/.test(ready.reason ?? "") && view.phase === "filing", { ready, view })
+  check("a line with no Twilio record is told the true next step", /contact support/.test(A.assessPhoneTestReadiness(st, [{ phone_number: "+15552010009", twilio_number_sid: null }]).reason ?? ""))
+
+  for (const [label, cfg] of [["a fresh tenant", {}], ["a failed campaign", { ...approved, campaign_status: "FAILED" }], ["an unpooled line", { ...approved }]] as const) {
+    db = seed({ ...cfg }); reset()
+    await run(db, { mock: true, resume: true })
+    const mocked = writes().length
+    db = seed({ ...cfg }); reset()
+    await run(db, { resume: true })
+    check(`mock on ${label}: zero provider writes; [control] the real run writes`, mocked === 0 && writes().length > 0, { mocked, real: writes().length })
+  }
+  G.__F6.connector = []
+  const vdb = seed({ ...approved }); G.__F6.connector = []
+  await A.runVoiceIntegrityRegistration(vdb, B, { mock: true })
+  const vm = G.__F6.connector.filter((c: any) => c.method !== "GET").length
+  const vdb2 = seed({ ...approved }); G.__F6.connector = []
+  const vr = await A.runVoiceIntegrityRegistration(vdb2, B)
+  check("voice integrity mock: zero provider writes; [control] the real run writes", vm === 0 && G.__F6.connector.filter((c: any) => c.method !== "GET").length > 0, { vm, real: G.__F6.connector.length, e: vr.error })
+
+  const failedCfg = { ...approved, campaign_status: "FAILED", attached_number_sids: ["PN0000"] }
+  db = seed({ ...failedCfg }); reset(); await run(db)
+  check("the hourly run never deletes or re-files a failed campaign", writes().length === 0, writes())
+  db = seed({ ...failedCfg }); reset()
+  await run(db, { resume: true }); await run(db, { resume: true })
+  check("a person's resume removes it and files one campaign, also after a second press", calls.filter((c) => c.method === "DELETE").length === 1 && filed() === 1, calls)
+  db = seed({ ...failedCfg }); reset()
+  answer["DELETE /v1/Services/MG1/Compliance/Usa2p/QE1"] = { ok: false, status: 403, error: "forbidden" }
+  const no = await run(db, { resume: true })
+  check("a refused delete is named and nothing is re-filed", /Could not remove the failed campaign \(forbidden\)/.test(no.error ?? "") && !calls.some((c) => c.method === "POST"), no.error)
+  delete answer["DELETE /v1/Services/MG1/Compliance/Usa2p/QE1"]
+
+  db = seed({ ...failedCfg }); reset()
+  const both = await Promise.all([run(db, { resume: true }), run(db, { resume: true })])
+  check("two resumes at once file one campaign and the other is refused", filed() === 1 && both.filter((r: any) => r.refused).length === 1 && state(db).campaign_sid === "XX1" && !state(db).campaign_claimed_at, { both: both.map((r: any) => r.error), s: state(db) })
+  db = seed({ ...failedCfg, campaign_claimed_at: new Date().toISOString() }); reset()
+  const synced = await L.syncA2pStatus(db, B, { resume: true, deps: { carrier: deps, port: { creds: null } } })
+  check("a resume while another run holds the claim says so and writes nothing", synced.refused === true && /Another run is filing/.test(synced.reason) && writes().length === 0, synced.reason)
+  db = seed({ ...failedCfg }); reset(); db.fail["platform_credentials:update"] = "disk full"
+  const unsaved = await run(db, { resume: true })
+  check("a refused claim write is named and nothing is filed", /could not be claimed \(disk full\)/.test(unsaved.error ?? "") && writes().length === 0, unsaved.error)
+
+  const tf = () => { const d = seed({}); d.t.tenant_phone_numbers = [{ brokerage_id: B, is_active: true, phone_number: "+18005550100", twilio_number_sid: "PNTF" }]; return d }
+  db = tf(); reset()
+  await Promise.all([A.runTollfreeVerification(db, B, { deps }), A.runTollfreeVerification(db, B, { deps })])
+  check("two toll-free runs file one verification", calls.filter((c) => c.method === "POST").length === 1, calls)
+  const action = code("app/actions/a2p-registration.ts")
+  check("the fee-bearing resume is on the action ledger and its audit insert reads its error", /platform\.business_registration\.resume/.test(action) && /withActionLedger/.test(action) && /error: auditError/.test(action))
+}
+
 async function sectionF() {
   console.log("\n[f] private listing terms are never voiced")
   const mod = await load("lib/cma/customer-facing-guard.ts")
@@ -251,7 +340,7 @@ async function sectionH() {
   check("[control] the finder sees the hard-coded save", /activity: \{ kind: "listing_saved"/.test(`activity: { kind: "listing_saved",`) && !/activity: \{ kind: "listing_saved", propertyAddress: act/.test(body))
 }
 
-const SECTIONS: Array<[string, () => Promise<void>]> = [["a", sectionA], ["b", sectionB], ["c", sectionC], ["d", sectionD], ["f", sectionF], ["g", sectionG], ["h", sectionH]]
+const SECTIONS: Array<[string, () => Promise<void>]> = [["a", sectionA], ["b", sectionB], ["c", sectionC], ["d", sectionD], ["e", sectionE], ["f", sectionF], ["g", sectionG], ["h", sectionH]]
 async function main() {
   console.log(`WAVE 160 F6 — tree: ${ROOT}${ROOT === process.cwd() ? "" : " (BASE)"}`)
   for (const [name, run] of SECTIONS) {
