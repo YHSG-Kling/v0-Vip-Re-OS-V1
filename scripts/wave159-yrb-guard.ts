@@ -119,6 +119,8 @@ Object.assign(BY_SPEC, {
     export async function resolveActingContext(){ const a = globalThis.__Y10.write; return a ? { ok: true, readOnly: false, ...a } : { ok: false, error: 'Not authenticated', userId: '', agentId: null, brokerageId: null, userType: '', isImpersonating: false, impersonatorUserId: null, actorUserId: '', readOnly: true } }`,
   "@/lib/providers/elevenlabs/client": `${realOr("lib/providers/elevenlabs/client.ts")} export function elevenLabsVoiceDeleter(){ return null }`,
 })
+// FIXTURE MOVED (wave 160 F7): the sending account has authenticated the tenant's domain (the provider's domain list, faked).
+BY_SPEC["@/lib/kernel/email-deliverability"] = `${realOr("lib/kernel/email-deliverability.ts")} export async function listAuthenticatedSenderDomains(){ return new Set(["harbor-fixture.test"]) }`
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
@@ -375,7 +377,7 @@ async function main() {
       status: "scheduled", send_date: PAST, approval_status: null, audience_segment_id: SEG, audience_filter: null, campaign_format: "one_off", updated_at: "2026-11-29T00:00:00.000Z", ...o })
     const world = (campaigns: Row[]): MemClient => {
       const mem = memSupabase({
-        brokerages: [{ id: B, name: "Harbor Fixture Realty", dba: null, address: "100 Harbor Blvd", address_line2: "Suite 2", city: "Destin", state: "FL", zip: "32541", license_number: "CQ1001234", license_state: "fl", status: "active", plan_tier: null }],
+        brokerages: [{ id: B, name: "Harbor Fixture Realty", email: "office@harbor-fixture.test" /* FIXTURE MOVED (wave 160 F7): the sender domain is on the tenant's record */, dba: null, address: "100 Harbor Blvd", address_line2: "Suite 2", city: "Destin", state: "FL", zip: "32541", license_number: "CQ1001234", license_state: "fl", status: "active", plan_tier: null }],
         users: people(), agents: roster(),
         teams: [], team_members: [], locations: [], brokerage_brand_settings: [], user_role_assignments: [], organization_members: [], brokerage_settings: [],
         platform_credentials: [{ id: id(), brokerage_id: B, platform: "sendgrid", is_active: true, config: { from_email: "news@harbor-fixture.test", from_name: "Harbor Fixture Realty" } }],
