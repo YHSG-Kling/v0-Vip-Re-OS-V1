@@ -195,7 +195,9 @@ async function loadPage(slug: string): Promise<PageData | null> {
   const disclosures = await assembleSocialDisclosures(svc as never, {
     brokerageId: render.brokerage_id,
     userId:      render.agent_user_id,
-  })
+  }).catch((e: unknown) => { console.error(`[v/reel] disclosures unavailable: ${(e as Error).message}`); return null })
+  // A reel is never shown without the brokerage's name and disclosures (LV-COMMS).
+  if (disclosures === null) return null
 
   return { render, composition, title, description, agentName, agentPhoto, brokerageName, listing, disclosures, projectId: null, youtubeUrl: null }
 }
@@ -273,7 +275,9 @@ async function loadProjectPage(
   const disclosures = await assembleSocialDisclosures(svc as never, {
     brokerageId: proj.brokerage_id,
     userId:      projAgentUserId,
-  })
+  }).catch((e: unknown) => { console.error(`[v/reel] disclosures unavailable: ${(e as Error).message}`); return null })
+  // A reel is never shown without the brokerage's name and disclosures (LV-COMMS).
+  if (disclosures === null) return null
 
   // Shape a synthetic composition so the shared body + JSON-LD builders work.
   const durFrames = proj.duration_seconds && proj.duration_seconds > 0 ? Math.round(proj.duration_seconds * 30) : 0

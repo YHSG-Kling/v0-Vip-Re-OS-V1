@@ -925,6 +925,8 @@ export async function createTeam(data: {
 
   const name = typeof data.teamName === "string" ? data.teamName.trim() : ""
   if (!name) throw new Error("Team name is required.")
+  const { isBrokerageLikeName } = await import("@/lib/kernel/tenant-provisioning-spec")
+  if (isBrokerageLikeName(name)) throw new Error("A team name cannot read like a brokerage (for example Realty, Real Estate, Brokerage, Company or Associates). Choose another name.")
   if (!data.teamLeaderId) throw new Error("Select a team leader.")
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return await ledgerSessionAction({ brokerageId: admin.brokerageId, action: "team.record.create", actor: { type: "user", userId: user.id }, subject: { type: "users", id: data.teamLeaderId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {

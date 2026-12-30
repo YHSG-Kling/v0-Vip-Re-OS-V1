@@ -36,3 +36,14 @@ export function requiresOnboardingRow(userType: string, tier?: string | null): b
 export function ownerNeedsTeamRow(tier: string): boolean {
   return tier === "team"
 }
+
+/** The name of an AUTOMATIC owner team (LV-COMMS G11). A team is not a brokerage, and state advertising rules keep a team name
+ *  from reading like one: a brokerage-like name is replaced, and any other name says it is a team or group. One national rule —
+ *  no state is branched on; per-state team-name rows belong to the law-rule registry. */
+const BROKERAGE_LIKE = /\b(realty|realtors?|real estate|brokerage|brokers?|company|corporation|corp|inc|llc|llp|associates|agency|propert(y|ies))\b/i
+export const isBrokerageLikeName = (name: string): boolean => BROKERAGE_LIKE.test(name)
+export function ownerTeamName(tenantName: string | null | undefined): string {
+  const name = (tenantName ?? "").trim()
+  if (!name || BROKERAGE_LIKE.test(name)) return "Owner Team"
+  return /\b(team|group)\b/i.test(name) ? name : `${name} Team`
+}

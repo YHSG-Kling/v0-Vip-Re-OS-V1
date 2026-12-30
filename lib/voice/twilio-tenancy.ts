@@ -629,7 +629,7 @@ export function phoneConnectionIntro(input: { statusOk: boolean; scope?: "agent"
   const none = input.numbers === 0 ? " The brokerage has no number yet, so nothing is dialed or texted until it has one." : ""
   const base = `${ladder}${none}`
   if (!input.statusOk) return base
-  const own = input.connectReady ? " You can connect a Twilio account of your own below; it is used for your calls and texts only." : ""
+  const own = input.connectReady ? " You can connect a Twilio account of your own below. It carries only your own calls and texts, and texts go out on it only after its number is registered for business texting and a reply has reached us." : ""
   const texts = input.scope === "agent" ? "" : " Texts for the whole brokerage can also go out on a Telnyx or Bandwidth account, under Other text providers."
   return `${base}${own}${texts}`
 }
