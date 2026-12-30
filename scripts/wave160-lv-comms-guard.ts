@@ -59,7 +59,10 @@ function check(name: string, cond: unknown, detail?: unknown) {
   if (cond) { passed++; console.log(`  ok   ${name}`) } else { failed++; console.log(`  FAIL ${name}${detail === undefined ? "" : ` — ${JSON.stringify(detail)?.slice(0, 400)}`}`) }
 }
 const section = (s: string) => console.log(`\n── ${s}`)
-const load = async (p: string): Promise<any> => { try { return await import(realUrl(p)) } catch (e) { return { __err: String((e as Error)?.message ?? e).slice(0, 300) } } }
+// RED PROOF (LV_AT_BASE=1, a checkout without this lane): an export the base does not have answers { ok: false } instead of
+// ending the run, so every case is judged. Never set for a normal run, where a missing export must still throw.
+const atBase = (m: any) => process.env.LV_AT_BASE !== "1" ? m : new Proxy({ ...m }, { get: (t: any, k) => k === "then" ? undefined : k in t ? t[k] : async () => ({ ok: false }) })
+const load = async (p: string): Promise<any> => { try { return atBase(await import(realUrl(p))) } catch (e) { return atBase({ __err: String((e as Error)?.message ?? e).slice(0, 300) }) } }
 const settle = async <T,>(f: () => Promise<T>): Promise<{ value?: T; threw?: string; name?: string; reason?: string }> => { try { return { value: await f() } } catch (e: any) { return { threw: String(e?.message ?? e).slice(0, 300), name: e?.name, reason: e?.reason } } }
 
 /** MUTATION CONTROL: a copy of one module with `from` replaced — the copy sits beside the original so its imports resolve. */
