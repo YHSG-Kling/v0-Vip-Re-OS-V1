@@ -72,6 +72,8 @@ async function stopNotSaved(svc: ReturnType<typeof createServiceClient>, tenants
   return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response><Message>${STOP_UNSAVED_REPLY}</Message></Response>`, { status: 200, headers: { 'Content-Type': 'text/xml' } })
 }
 
+const PERSON_WILL_CONFIRM_REPLY = 'We received your request. A team member will confirm it.'
+
 const STOP_REPLY =
   'You have been successfully unsubscribed. You will receive no more messages from this number. Reply START to re-subscribe.'
 
@@ -144,7 +146,8 @@ export async function POST(req: NextRequest) {
     }
     if (tenants.length === 0) {
       // The platform's own number: recorded on the platform list. Anything else is nobody's, and no success is claimed.
-      const added = await recordPlatformStop(to, from)
+      const added = await recordPlatformStop(to, from, msgBody)
+      if (added?.forPerson) return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response><Message>${PERSON_WILL_CONFIRM_REPLY}</Message></Response>`, { status: 200, headers: { 'Content-Type': 'text/xml' } })
       if (added?.added) return new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response><Message>${STOP_REPLY}</Message></Response>`, { status: 200, headers: { 'Content-Type': 'text/xml' } })
       if (added) return NextResponse.json({ error: 'Could not record opt-out' }, { status: 503 })
       console.warn(`[sms-optout] STOP from ${from} to unattributable number ${to} — not suppressed`)

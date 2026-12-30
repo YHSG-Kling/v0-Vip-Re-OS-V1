@@ -48,9 +48,18 @@ export async function stopTenantsFor(svc: any, phone: string | null | undefined)
 }
 
 /** A STOP texted to the PLATFORM's own number goes on the platform list. null = the number is not the platform's. */
-export async function recordPlatformStop(to: string | null | undefined, from: string): Promise<{ added: boolean; reason?: string } | null> {
+export async function recordPlatformStop(to: string | null | undefined, from: string, words?: string): Promise<{ added: boolean; reason?: string; forPerson?: boolean } | null> {
   const platform = (process.env.TWILIO_PHONE_NUMBER ?? "").replace(/\D/g, "")
   if (!platform || platform !== String(to ?? "").replace(/\D/g, "")) return null
+  // An e-mail or mail ask never writes the phone row (it would refuse every tenant's calls and texts): a person handles it.
+  const { detectOptOutIntent } = await import("@/lib/ai-isa/opt-out-utils")
+  const read = detectOptOutIntent(words ?? "")
+  if (read.channel === "email" || read.channel === "direct_mail") {
+    const { raiseStopToConfirm } = await import("@/lib/ai-isa/opt-out-writer")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const filed = await raiseStopToConfirm(createServiceClient(), { brokerageId: null, subject: `number:${from}:address`, words: words ?? "", why: "not_written" })
+    return filed ? { added: false, forPerson: true } : { added: false, reason: "the request could not be filed" }
+  }
   const { addToSuppressionList } = await import("@/lib/platform/suppression-list")
   return addToSuppressionList({ phone: from, reason: "explicit_opt_out", notes: "STOP texted to the platform's own number" })
 }

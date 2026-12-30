@@ -27,7 +27,7 @@ import { sentinelWrite, recordBestEffortLoss } from "@/lib/kernel/write-sentinel
 import { KernelEvent } from "@/lib/kernel/events"
 // From its own module, not the lib/kernel barrel (the barrel would drag every kernel module into each importer's graph).
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
-import { stopRequestChannels, type OptOutChannel } from "@/lib/ai-isa/opt-out-utils"
+import { namesEverything, stopRequestChannels, type OptOutChannel } from "@/lib/ai-isa/opt-out-utils"
 
 /**
  * Inbound provenance — the doors that verified a provider signature before calling.
@@ -142,16 +142,18 @@ export async function recordStopEverywhere(
 /** One open Exception Center item per person (`subject`), for a person to confirm a stop request. Never throws.
  *  "unclear": calls and texts ARE stopped and the words need reading. "not_written": nothing was saved (the platform line, or
  *  a number no tenant owns) and a person records it. */
-export async function raiseStopToConfirm(svc: Svc, p: { brokerageId: string | null; subject: string; words: string; why: "unclear" | "not_written" }): Promise<void> {
+export async function raiseStopToConfirm(svc: Svc, p: { brokerageId: string | null; subject: string; words: string; why: "unclear" | "not_written" }): Promise<boolean> {
   try {
     const { data: open, error } = await svc.from("self_heal_events").select("id").eq("subject", p.subject).eq("action", "stop_request_confirm").eq("outcome", "escalated").limit(1)
-    if (!error && open?.length) return
+    if (!error && open?.length) return true
     const reason = p.why === "unclear"
       ? "Automated calls and texts were stopped on an unclear request. A person confirms what was meant."
       : "A person asked to stop and nothing was saved. A person records it."
     await recordSelfHeal(svc, { brokerageId: p.brokerageId, domain: "data_flow", subject: p.subject, action: "stop_request_confirm", outcome: "escalated", detail: { flow: "stop_request_confirm", reason: `${reason} Their words: "${p.words.slice(0, 200)}"` } })
+    return true
   } catch (e) {
     console.error(`[opt-out] the stop request for ${p.subject} was not filed for confirmation: ${e instanceof Error ? e.message : String(e)}`)
+    return false
   }
 }
 
@@ -332,11 +334,9 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
   const stop = (source === "inbound_sms" || source === "inbound_call" || params.texting) && (channel === "all" || channel === "sms" || channel === "phone" || channel === "telephone")
     ? stopRequestChannels(words) : channel === "telephone" ? (["sms", "phone"] as const).slice() : null
 
-  // Determine scope of suppression
-  const isGlobal = stop ? stop.length === 4 : (
-    channel === "all" ||
-    (rawMessage != null &&
-      /\b(stop all|do not contact|dnc|remove me from everything|unsubscribe all)\b/i.test(rawMessage)))
+  // Determine scope of suppression. TOMBSTONE (§1.1): this writer's own "everything" list; SURVIVOR
+  // lib/ai-isa/opt-out-utils.ts namesEverything.
+  const isGlobal = stop ? stop.length === 4 : channel === "all" || namesEverything(rawMessage)
 
   // IDEMPOTENT PER (person, brokerage, channel): a second stop from someone already stopped adds no list or consent row.
   const listName: Record<string, string> = { email: "email", sms: "sms", phone: "phone", direct_mail: "mail" }
@@ -390,6 +390,8 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
     }
     const col = channelColumn[channel as OptOutChannel]
     if (col) {
+      // An e-mail or mail stop is that channel only: opted_out_at would stop the telephone too.
+      if (channel === "email" || channel === "direct_mail") delete updates.opted_out_at
       updates[col] = true
       channelsSuppressed.push(channel)
       // Append channel to opt_out_channels array via fetch-and-update
