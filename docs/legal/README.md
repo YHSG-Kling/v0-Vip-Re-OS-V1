@@ -47,7 +47,7 @@ A second set of drafts fills what the six packets leave out: consumer-facing ter
 ## Counsel review packet (`drafts/v2026-12-29/`) — HELD for licensed counsel
 
 `drafts/v2026-12-29/00-COUNSEL-REVIEW-PACKET.md` — points, corrections still owed to the 2026-12-07 drafts, and questions.
-Rebuilt in part on 2026-12-30; it changes no served text.
+Rebuilt in part on 2026-12-30; it changes no served text. Revised drafts beside it: `drafts/v2026-12-29/02-SUBSCRIPTION-AGREEMENT-AND-AUTO-RENEWAL-TERMS.md`, `drafts/v2026-12-29/03-PLATFORM-PRIVACY-NOTICE.md`, `drafts/v2026-12-29/05-COOKIE-NOTICE.md`, `drafts/v2026-12-29/07-AI-VOICE-CLONE-AND-LIKENESS-RULES.md`, `drafts/v2026-12-29/09-CALLING-AND-TEXTING-CONSENT-TERMS.md`. Drafts 01, 04, 06, 08, 10 and 11 were not rebuilt.
 
 ## Subscriber legal document set (`drafts/v2026-12-07/`) — HELD for licensed counsel
 
