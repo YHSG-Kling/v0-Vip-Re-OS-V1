@@ -224,13 +224,14 @@ const TENANT_HALT_TTL_MS = 20_000
 
 /** Read the per-tenant staff halt. FAILS OPEN (not halted) on any infra error — a halt is a
  *  deliberate staff switch, never a side-effect of a transient DB hiccup. Short-TTL cached. */
-export async function loadTenantAutonomyHalt(brokerageId: string, client?: Svc): Promise<TenantAutonomyHalt> {
-  const hit = tenantHaltCache.get(brokerageId)
+export async function loadTenantAutonomyHalt(brokerageId: string, client?: Svc, opts: { strict?: boolean } = {}): Promise<TenantAutonomyHalt> {
+  // strict (a consequential spend): no cache and no fail-open; a refused read throws so the caller refuses.
+  const hit = opts.strict ? undefined : tenantHaltCache.get(brokerageId)
   if (hit && hit.expiresAt > Date.now()) return hit.value
   let value: TenantAutonomyHalt = NOT_HALTED
   try {
     const svc = client ?? createServiceClient()
-    const { data } = await svc
+    const { data, error } = await svc
       .from("feature_access_overrides")
       .select("override_type, disabled_reason, created_at")
       .eq("brokerage_id", brokerageId)
@@ -240,6 +241,7 @@ export async function loadTenantAutonomyHalt(brokerageId: string, client?: Svc):
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle()
+    if (error && opts.strict) throw new Error(`tenant AI switch could not be read: ${error.message}`)
     if (data && (data as any).override_type === "disable") {
       value = {
         halted: true,
@@ -247,7 +249,7 @@ export async function loadTenantAutonomyHalt(brokerageId: string, client?: Svc):
         haltedAt: (data as any).created_at ?? null,
       }
     }
-  } catch { /* fail open */ }
+  } catch (e) { if (opts.strict) throw e /* else fail open */ }
   tenantHaltCache.set(brokerageId, { value, expiresAt: Date.now() + TENANT_HALT_TTL_MS })
   return value
 }
