@@ -155,7 +155,7 @@ async function sectionA() {
   const world = (estimates: Row[]) => ({
     transactions: [{ id: "tx1", brokerage_id: B, agent_id: null, close_date: closed.toISOString().slice(0, 10) + "T12:00:00Z", status: "closed", buyer_contact_id: "c1", property_address: "12 Harbor Lane", purchase_price: 400000 }],
     contacts: [{ id: "c1", brokerage_id: B, first_name: "Dana", last_name: "Reyes", email: "dana@example.test", agent_id: null }],
-    brokerages: [{ id: B, name: "Harbour & Co." }], home_value_estimates: estimates,
+    brokerages: [{ id: B, name: "Harbour & Co.", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13): the report is held without a logo; control below */ }], home_value_estimates: estimates,
   })
   const none = use(world([]))
   await mod.generateAnnualHomeValueReportsCronTick()
@@ -171,6 +171,10 @@ async function sectionA() {
   const mail = `${G.__F6.sent[0]?.subject} ${G.__F6.sent[0]?.html}`
   check("a fresh valuation through the chain is asked for and is the figure sent", G.__F6.avm?.[0]?.systemSource === "annual_home_value_report" && fresh.t.lifetime_customer_touchpoints?.[0]?.engagement_data?.currentEstimatedValue === 512000, { avm: G.__F6.avm, t: fresh.t.lifetime_customer_touchpoints })
   check("the email calls it an automated model's estimate with its date, never \"worth approximately\"", /automated model estimates your home at \$512,000/i.test(mail) && /Estimate dated [A-Z][a-z]+ \d{1,2}, \d{4}/.test(mail) && !/worth approximately|home is worth/i.test(mail) && !/Based on 0 comparable/.test(mail), mail.slice(0, 200))
+  // FIXTURE MOVED (OI-W160-13) control: the same fresh figure with no logo on file is held, and nothing is sent.
+  const bare = world([stored({ methodology: "sqft_regional_average" })]); delete (bare.brokerages[0] as Row).logo_url; use(bare)
+  await mod.generateAnnualHomeValueReportsCronTick()
+  check("[control] with no logo on file the report is held, not sent", G.__F6.sent.length === 0, G.__F6.sent)
   const some = use(world([stored()]))
   await mod.generateAnnualHomeValueReportsCronTick()
   check("[control] with a stored estimate the report carries exactly that figure", (some.t.lifetime_customer_touchpoints ?? [])[0]?.engagement_data?.currentEstimatedValue === 470000 && G.__F6.sent.length === 1, some.t.lifetime_customer_touchpoints)

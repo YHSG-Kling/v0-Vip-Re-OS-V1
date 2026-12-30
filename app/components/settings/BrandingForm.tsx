@@ -221,18 +221,6 @@ export function BrandingForm({ initialData, site = null }: BrandingFormProps) {
                 <span className="ml-2 text-xs text-gray-500">PNG, SVG or JPEG</span>
               </div>
               {uploading && <p className="text-xs text-gray-500">Uploading…</p>}
-              <label className="block text-xs text-gray-600" htmlFor="brand-logo-url">
-                Or paste a link to your logo
-                <input
-                  id="brand-logo-url"
-                  type="url"
-                  name="app_logo_url"
-                  value={formData.app_logo_url}
-                  onChange={handleChange}
-                  placeholder="https://example.com/logo.png"
-                  className="mt-1 w-full max-w-xl px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                />
-              </label>
             </div>
           </div>
         </div>

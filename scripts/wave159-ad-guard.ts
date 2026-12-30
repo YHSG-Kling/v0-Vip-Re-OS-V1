@@ -1,3 +1,4 @@
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * scripts/wave159-ad-guard.ts — wave 159 round QZ pass 12, lane AD: onboarding, a listing's showings page, and three small
  * public-page items (from scorers' readings of the capture at 8db4dd7a3).
@@ -150,9 +151,12 @@ async function main() {
   check("C2 POSITIVE CONTROL — the finder flags the 44 px box that left a blank line above the number", gappy('<a class="inline-flex min-h-11 items-center">'))
   check("C2 NEGATIVE — the host's number sits one even line under the name, its 44 px target an invisible overlay", !!tel && !gappy(tel) && /after:-inset-y-3/.test(tel), tel)
   const FP = await load("app/forms/[slug]/page.tsx")
-  G.__AD.db = fakeDb({ lead_capture_forms: [{ id: "f1", name: "Ask us about a home", slug: "s", fields: [{ key: "email", label: "Email", type: "email", required: true }], brokerage_id: "b1", agent_id: null }], brokerages: [{ name: "Larkhaven Realty", phone: null, email: null }] })
+  G.__AD.db = fakeDb({ lead_capture_forms: [{ id: "f1", name: "Ask us about a home", slug: "s", fields: [{ key: "email", label: "Email", type: "email", required: true }], brokerage_id: "b1", agent_id: null }], brokerages: [{ name: "Larkhaven Realty", phone: null, email: null, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */ }] })
   let lead = ""
   try { lead = render(await FP.default({ params: Promise.resolve({ slug: "s" }) })) } catch (e) { lead = `THREW ${(e as Error).message} ${FP.__err ?? ""}` }
+  G.__AD.db = fakeDb({ lead_capture_forms: [{ id: "f1", name: "Ask us about a home", slug: "s", fields: [], brokerage_id: "b1", agent_id: null }], brokerages: [{ name: "Larkhaven Realty", logo_url: null }] })
+  const bareForm = render(await FP.default({ params: Promise.resolve({ slug: "s" }) }))
+  check("OI-W160-13 control — the same form with no logo on file is held", /This page is on hold/.test(bareForm) && !bareForm.includes("Ask us about a home"))
   const footer = /<footer\b[\s\S]*?<\/footer>/.exec(lead)?.[0] ?? ""
   check("C3 POSITIVE CONTROL: the lead form renders its field", lead.includes('id="email"'), lead.slice(0, 200))
   check("C3 NEGATIVE — the lead form ends with the brokerage and Equal Housing line", /Equal Housing Opportunity\. Real estate services provided by Larkhaven Realty\./.test(text(footer)), text(footer))

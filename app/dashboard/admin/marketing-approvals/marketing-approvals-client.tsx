@@ -140,6 +140,9 @@ export function MarketingApprovalsClient({ initialRows }: Props) {
                     </p>
                   </div>
                 )}
+                {r.state_advisories && r.state_advisories.length > 0 && (
+                  <p className="text-xs text-amber-700 whitespace-pre-wrap">{r.state_advisories.join("\n")}</p>
+                )}
                 {r.summary && <p className="text-sm text-muted-foreground">{r.summary}</p>}
                 {/* THE CASCADE'S CONTEXT (§1, wave 60E) — the brand voice this
                     video was ACTUALLY written with (loadBrandVoicePrompt via

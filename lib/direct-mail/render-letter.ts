@@ -18,6 +18,7 @@
  * AI-drafted body is compliance-gated upstream in lib/direct-mail/
  * draft-copy.ts:draftLetterCopy. This helper only does presentation.
  */
+import { logoFileReadable, LOGO_UNREADABLE } from "@/lib/branding/logo-readable"
 import "server-only"
 import { resolveBrandContext } from "@/lib/branding/resolve-brand-context"
 import { draftLetterCopy, type DirectMailCopyContext } from "@/lib/direct-mail/draft-copy"
@@ -96,6 +97,8 @@ export async function renderLetterHtml(
     teamId:      args.copyCtx.teamId ?? null,
     agentUserId: args.copyCtx.agentUserId ?? null,
   })
+  if (!brand.visual.logoUrl) return { ok: false, error: "Not mailed — add your logo under Settings, Branding; all marketing carries it." }
+  if (!(await logoFileReadable(brand.visual.logoUrl, args.brokerageId))) return { ok: false, error: LOGO_UNREADABLE }
 
   const copyResult = await (deps.draftCopy ?? draftLetterCopy)(args.copyCtx)
   if (!copyResult.ok) {
@@ -162,6 +165,7 @@ ${noteFontLink}
 <body>
   <div class="page">
     <div class="return">
+      ${brand.visual.logoUrl ? `<img src="${escape(brand.visual.logoUrl)}" alt="${escape(brand.displayName)}" style="max-height:0.6in;max-width:2.5in;display:block;margin-bottom:4pt;" />` : ""}
       <div class="name">${escape(brand.displayName)}</div>
       ${brand.displayName !== brand.brokerageName ? `<div style="font-size:8pt;color:#666;">brokered by ${escape(brand.brokerageName)}</div>` : ""}
       ${ra ? `<div>${escape(ra.line1)}${ra.line2 ? `, ${escape(ra.line2)}` : ""}</div><div>${escape(ra.city)}, ${escape(ra.state)} ${escape(ra.zip)}</div>` : ""}

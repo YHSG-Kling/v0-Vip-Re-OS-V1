@@ -264,7 +264,10 @@ export async function proposePrelistingDeliveryWhenReady(
   })
 
   const { policy, source: policySource } = await loadPresellPolicy(supabase, brokerageId)
-  if (policy.baseProgramme === "autonomous") {
+  // OI-W160-13: a plan with no logo is never released. It waits for a person, whose task says what to do first.
+  const { publicPageLogoHold } = await import("@/lib/kernel/marketing/real-estate-compliance-gate")
+  const noLogo = buyerDeck ? null : await publicPageLogoHold(brokerageId, "presell_chapter", pres.agent_user_id ?? null)
+  if (policy.baseProgramme === "autonomous" && !noLogo) {
     // RELEASED BY THE RECORDED MODE — the deterministic gates (consent, the price guard, fair housing) still run at the one send
     // door on every touch, and each likeness video still needs its own authority. The receipt names the policy, never a person.
     const { data: rel, error: relErr } = await supabase.from("listing_presentations")
@@ -339,8 +342,8 @@ export async function proposePrelistingDeliveryWhenReady(
   const task = await ensurePresellApprovalTask(supabase, {
     brokerageId, presentationId, contactId: pres.contact_id ?? null, agentId: (pres as { agent_id?: string | null }).agent_id ?? null, agentUserId: pres.agent_user_id ?? null,
     kind: "programme_release", ref: presentationId, deadlineIso, proposedAt: now.toISOString(), now,
-    title: `Release the pre-listing programme for ${pres.property_address ?? "your seller"}`,
-    detail: "The seller's pre-listing touches are waiting for your release in the Command Center. Nothing reaches the seller until it is released.",
+    title: `${noLogo ? "Add your logo, then release" : "Release"} the pre-listing programme for ${pres.property_address ?? "your seller"}`,
+    detail: (noLogo ? `${noLogo} ` : "") + "The seller's pre-listing touches are waiting for your release in the Command Center. Nothing reaches the seller until it is released.",
   })
   return { proposed: true, ready: readiness.ready, actionId: (action as { id: string }).id, taskId: task.taskId, escalation: task.escalation.level }
 }
