@@ -32,6 +32,8 @@ export interface InboundIdentity {
   prohibitedLanguage: string[] | null
   elevenlabsVoiceId: string | null
   forwardNumber: string | null
+  /** The office's own line, spoken in every AI call's notice (wave 160 LP1). */
+  callbackNumber?: string | null
   /** 'always' = the AI owns every call; 'after_hours' = office hours → offer an
    *  immediate transfer to the human, after hours → full reception. */
   answerMode?: "always" | "after_hours" | null
