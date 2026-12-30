@@ -292,7 +292,13 @@ export async function resolveBrandContext(args: ResolveBrandArgs): Promise<Brand
   // OI-W160-13: an agent on a team carries the TEAM's logo even where the caller named no team (the mark only — name,
   // colours and tagline keep their tiers). No team logo → the brokerage's.
   let memberTeamLogo: string | null = null
-  const memberTeamId = args.teamId ? null : (agentR.data as { team_id?: string | null } | null)?.team_id ?? null
+  let memberTeamId = args.teamId ? null : (agentR.data as { team_id?: string | null } | null)?.team_id ?? null
+  if (!args.teamId && !memberTeamId && args.agentUserId) {
+    // A lead need not carry their own team on their agent row: teams.team_lead_id is the record of which team they run.
+    const { data: led, error: ledErr } = await svc.from("teams").select("id").eq("team_lead_id", args.agentUserId).eq("brokerage_id", args.brokerageId).is("deleted_at", null).limit(1)
+    if (ledErr) { readErrors.push(`teams: ${ledErr.message}`); console.error(`[brand-context] ${args.brokerageId}: led team read refused: ${ledErr.message}`) }
+    memberTeamId = (led as Array<{ id: string }> | null)?.[0]?.id ?? null
+  }
   if (memberTeamId) {
     const { data: mt, error: mtErr } = await svc.from("teams").select("logo_url").eq("id", memberTeamId).eq("brokerage_id", args.brokerageId).maybeSingle()
     if (mtErr) { readErrors.push(`teams: ${mtErr.message}`); console.error(`[brand-context] ${args.brokerageId}: member team logo read refused: ${mtErr.message}`) }

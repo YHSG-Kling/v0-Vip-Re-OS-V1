@@ -801,13 +801,13 @@ async function approvalContentGates(assetId: string, brokerageId: string, userId
   const complianceResult = await checkBrandCompliance({ contentType: "listing_media", contentId: assetId, brokerageId })
   if (!complianceResult.passed) return { ok: false, error: `Brand compliance failed: ${complianceResult.violations.join(", ")}`, violations: complianceResult.violations }
   const supabase = await createClient()
-  const { data: asset } = await supabase.from("marketing_assets").select("asset_type, preview_text, asset_url").eq("id", assetId).eq("brokerage_id", brokerageId).maybeSingle()
+  const { data: asset } = await supabase.from("marketing_assets").select("asset_type, preview_text, asset_url, team_id, agent_user_id").eq("id", assetId).eq("brokerage_id", brokerageId).maybeSingle()
   // OI-W160-13: a visual asset is gated for its logo whether or not it has preview text.
   const pieces: Record<string, "ad_creative" | "video" | "image_post" | "mailer" | "email_header"> = { ad_creative: "ad_creative", video: "video", image: "image_post", graphic: "image_post", mailer: "mailer", newsletter: "email_header" }
   const piece = pieces[asset?.asset_type ?? ""] ?? (asset?.asset_type === "social_post" && asset.asset_url ? "image_post" : null)
   if (asset && (asset.preview_text || piece)) {
     const contentType = asset.asset_type === "ad_creative" ? "ad" : "social_post"
-    const reGate = await runComplianceGate({ content: asset.preview_text ?? "", brokerageId, authorUserId: userId, contentType, piece })
+    const reGate = await runComplianceGate({ content: asset.preview_text ?? "", brokerageId, authorUserId: userId, contentType, piece, teamId: asset.team_id ?? null, pieceAgentUserId: asset.agent_user_id ?? null })
     if (!reGate.passed) {
       const blockers = reGate.violations.filter((v) => v.severity === "blocker").map((v) => v.detail)
       return { ok: false, error: `Real-estate compliance failed: ${blockers.join("; ")}`, violations: blockers }
