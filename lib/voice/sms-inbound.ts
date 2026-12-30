@@ -52,6 +52,7 @@ export async function recordPlatformStop(to: string | null | undefined, from: st
   const platform = (process.env.TWILIO_PHONE_NUMBER ?? "").replace(/\D/g, "")
   if (!platform || platform !== String(to ?? "").replace(/\D/g, "")) return null
   const { addToSuppressionList } = await import("@/lib/platform/suppression-list")
+  // Fail-closed stand-in (blocks every channel) until m1602 is applied and `sms_stop` is in the vocabulary.
   return addToSuppressionList({ phone: from, reason: "explicit_opt_out", notes: "STOP texted to the platform's own number" })
 }
 
