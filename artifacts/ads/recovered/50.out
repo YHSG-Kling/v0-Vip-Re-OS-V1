@@ -1,0 +1,8 @@
+  ✓ any other refusal with an idempotency key FAILS CLOSED (no send)
+  ✗ EVERY chokepoint call site names a canonical WHY (UNSPECIFIED trends to 0) — lib/ads/ad-manager.ts:1401
+  ✓ app/api/cron/publish-social-posts/route.ts: SOCIAL_POST_FAILED is ONE emit — fans out, carries the row's metadata (retry_count), no separate processKernelEvent of it
+ RESULT: 258 passed, 1 failed
+  ✗ no NEW in-memory comparison against a value the column can never hold (23 total, 17 baselined) — lib/ads/ad-manager.ts: status [ad_manager_actions] compare "live"; lib/ads/ad-manager.ts: status [ad_manager_actions] compare "launching"; lib/ads/ad-manager.ts: status [ad_manager_actions] compare "paused"; lib/ads/ad-manager.ts: status [ad_manager_actions] compare "launching"
+ RESULT: 79 passed, 1 failed
+ ✗ Failures:
+ ❌ CHECK_VOCABULARY_FAIL — that value is not in the column's CHECK; the write is lost or the filter matches nothing
