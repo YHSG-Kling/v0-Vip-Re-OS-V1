@@ -1,0 +1,4 @@
+action-ledger exit 0 ::  RESULT: 259 passed, 0 failed
+check-vocabulary exit 1 ::  RESULT: 79 passed, 1 failed
+proof-ownership exit 0 :: 
+manager-ownership exit 0 ::  RESULT: 73 passed, 0 failed
