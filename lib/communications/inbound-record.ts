@@ -386,7 +386,7 @@ export interface InboundIntent {
 
 export interface InboundProcessDeps extends InboundRecordDeps {
   /** opt-out writer (default: lib/ai-isa/opt-out-writer.ts processOptOutFromVerifiedInbound — the verified doors' sessionless writer; wave 146 moved it out of the "use server" action). */
-  optOut?: (p: { entityType: "contact"; entityId: string; channel: "email" | "sms" | "phone" | "direct_mail" | "all"; source: "inbound_sms" | "inbound_email" | "inbound_social"; rawMessage: string; brokerageId: string }) => Promise<{ success: boolean; error?: string }>
+  optOut?: (p: { entityType: "contact"; entityId: string; channel: "email" | "sms" | "phone" | "telephone" | "direct_mail" | "all"; source: "inbound_sms" | "inbound_email" | "inbound_social"; rawMessage: string; brokerageId: string; messageRef?: string | null }) => Promise<{ success: boolean; error?: string }>
   /** response-driven stop (default: lib/campaign-sequences/enrollment-engine.ts stopSequencesOnResponse). */
   stopSequences?: (p: { brokerageId: string; contactId: string }) => Promise<{ unenrolled: number }>
   /** kernel emit (default: lib/kernel/emit.ts emitKernelEvent). */
@@ -545,7 +545,7 @@ export async function processInboundCommunication(
         // vocabulary lacked when lane 146B landed (its social STOPs were written as inbound_sms). A portal-channel
         // inbound has no door feeding this record; it keeps the SMS label as before.
         const source = input.channel === "email" ? "inbound_email" : input.channel === "social_dm" || input.channel === "whatsapp" ? "inbound_social" : "inbound_sms"
-        const r = await write({ entityType: "contact", entityId: contactId, channel: d.channel, source, rawMessage: body.slice(0, 500), brokerageId, needsConfirmation: d.ambiguous })
+        const r = await write({ entityType: "contact", entityId: contactId, channel: d.channel, source, rawMessage: body.slice(0, 500), brokerageId, needsConfirmation: d.ambiguous, messageRef: record.providerRef })
         optOut = { detected: true, applied: !!r.success, ...(r.error ? { error: r.error } : {}) }
       } catch (e) {
         optOut = { detected: true, applied: false, error: e instanceof Error ? e.message : String(e) }
