@@ -139,7 +139,7 @@ async function section3() {
     ],
   })
   G.__150U.svc = svc
-  // RULE MOVED (integrator ruling under §6, 2026-12-30; owner may override): a texted STOP is texts and calls; email, mail and the
+  // RULE MOVED BY THE OWNER (OI-W160-10): a texted STOP is texts and calls; email, mail and the
   // journeys are stopped by words that name everything. Plain STOP is its own case; the all-channel cases use "do not contact me".
   const plain = seed({ contacts: [{ id: CON, brokerage_id: A, email: "sam@example.test", phone: "(813) 555-0147", opt_out_channels: [] }], sequence_enrollments: [{ id: "se-p", brokerage_id: A, contact_id: CON, status: "active" }] })
   const pw = await W.processOptOutFromVerifiedInbound({ entityType: "contact", entityId: CON, channel: U.detectOptOutIntent("STOP").channel, source: "inbound_sms", rawMessage: "STOP" }, { client: plain as never, emit: (async () => {}) as never })
