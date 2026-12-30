@@ -197,6 +197,10 @@ export async function getShowingStats(
   return { thisWeek, total, avgRating, unavailable: false, ratingUnavailable }
 }
 
+/** THE FREE TEXT A SELLER IS NOT SHOWN (wave 160 F6): a visitor's own words and the notes about them are unreviewed and can
+ *  carry a buyer's private circumstances or protected-class remarks. Ratings and the fixed-vocabulary verdicts still travel. */
+const WITHHELD_FEEDBACK_TEXT = { buyer_favorite_features: null, specific_concerns: null, additional_notes: null, ai_summary: null } as const
+
 /**
  * Gets recent showing feedback for a listing, and whether either read was REFUSED (`error`) — never an empty list for a refusal.
  * Uses scheduled_at column and Supabase showing_feedback columns.
@@ -209,7 +213,7 @@ export async function readRecentFeedback(
   // First get showings for this listing - use scheduled_at column
   const { data: showings, error: showingsError } = await supabase
     .from("showings")
-    .select("id, scheduled_at, contact:contacts(first_name)")
+    .select("id, scheduled_at")
     .eq("listing_id", listingId)
     .order("scheduled_at", { ascending: false })
 
@@ -241,12 +245,8 @@ export async function readRecentFeedback(
       const showing = showings.find((s) => s.id === f.showing_id)
       return {
         ...f,
-        showing: showing
-          ? {
-              scheduled_at: showing.scheduled_at,
-              contact: showing.contact as any,
-            }
-          : undefined,
+        ...WITHHELD_FEEDBACK_TEXT,
+        showing: showing ? { scheduled_at: showing.scheduled_at } : undefined,
       }
     }),
   }
