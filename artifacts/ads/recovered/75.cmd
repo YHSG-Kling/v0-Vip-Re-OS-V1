@@ -1,0 +1,1 @@
+cd /tmp/claude-0/s/693151051605/scratchpad/lanes/ads; cat lib/ads/connectors/google.ts lib/ads/connectors/meta.ts | sed -n '1,260p'; sed -n 85,160p lib/ads/connectors/types.ts

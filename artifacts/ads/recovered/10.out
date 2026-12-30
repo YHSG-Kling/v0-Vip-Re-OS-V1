@@ -1,0 +1,260 @@
+      const paid = planTier === "solo_agent" || planTier === "team" ? { owner_type: "brokerage" as const, owner_id: brokerageId } : { owner_type: out.account.owner_type, owner_id: out.account.owner_id }
+      // owner_id is users.id for an agent (NEVER agents.id — disjoint, CLAUDE.md §3), teams.id for a team, brokerages.id for the
+      // brokerage; and it must be an active one of THIS tenant before it is written.
+      const wrong = await payerOwnerProblem(svc, brokerageId, paid)
+      if (wrong) return no(wrong)
+      out.payer = { ...paid, credential_id: found.row.id ?? null, plan_tier: planTier }
+    }
+  }
+  const type = out.account?.owner_type, owner = out.account?.owner_id ?? null
+  if (type === "agent" && owner) {
+    // AUTHORITY FOLLOWS THE MONEY (OI-W160-1): only the account's owner releases their own money. A broker or team lead
+    // keeps pause and creative review, never release.
+    out.level = "agent"
+    out.waitsFor = "the agent"
+    if (userId === owner) return { ...out, mayRelease: true, mayRequest: true }
+    return no("this campaign is paid from another agent's own ad account — only that agent can release the spend. You can still pause it and review the ad.")
+  }
+  if (type === "team" && owner) {
+    const { data: team, error } = await svc.from("teams").select("team_lead_id").eq("id", owner).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) return no(`the team that owns this ad account could not be read (${error.message})`)
+    if (!team) return no("the team that owns this ad account is not a team of this brokerage")
+    // The same rule for a team's money (OI-W160-1): only THAT team's lead releases it. The broker may still ask, and pause.
+    out.level = "team"
+    out.waitsFor = "your team lead"
+    return { ...out, mayRelease: (team as { team_lead_id?: string | null }).team_lead_id === userId, mayRequest: true }
+  }
+  return { ...out, mayRelease: approver, mayRequest: true }
+}
+
+/** A launch request nobody answered in this long is closed, so nothing waits forever. */
+const AD_REQUEST_EXPIRY_DAYS = 14
+
+/** THE ONE PERSON a launch request is addressed to (OI-W160-1): the agent or the team lead whose own account pays. `userId` null =
+ *  the brokerage pays, so the approver seats' queue. Not ok = it cannot be decided, and nothing is addressed. */
+async function soleReleaser(
+  svc: ReturnType<typeof createServiceClient>, brokerageId: string,
+  campaign: { platform: string; agent_user_id?: string | null; team_id?: string | null; targeting_config?: unknown },
+): Promise<{ ok: false } | { ok: true; userId: string | null; waitsFor: "the agent" | "your team lead" | null }> {
+  if (!["facebook", "instagram", "google"].includes(campaign.platform)) return { ok: true, userId: null, waitsFor: null }
+  const { adCredentialPlatform, resolveAdAccount, adAccountOwnerOf, adOwnerOfCampaign } = await import("./connection-status")
+  const found = await resolveAdAccount(svc, brokerageId, adCredentialPlatform(campaign.platform), adOwnerOfCampaign(campaign))
+  if (!found.ok) return { ok: false }
+  const at = found.row ? adAccountOwnerOf(found.row, brokerageId) : null
+  if (at?.owner_type === "agent") return { ok: true, userId: at.owner_id, waitsFor: "the agent" }
+  if (at?.owner_type !== "team") return { ok: true, userId: null, waitsFor: null }
+  const { data, error } = await svc.from("teams").select("team_lead_id").eq("id", at.owner_id).eq("brokerage_id", brokerageId).maybeSingle()
+  const lead = (data as { team_lead_id?: string | null } | null)?.team_lead_id ?? null
+  return error || !lead ? { ok: false } : { ok: true, userId: lead, waitsFor: "your team lead" }
+}
+
+/**
+ * AN OPEN REQUEST FOLLOWS THE MONEY: when who pays changes it is closed and filed again under the new releaser; one older than
+ * AD_REQUEST_EXPIRY_DAYS is closed ('skipped', stamped expired_at) and the asker is told. The sweep never re-files an expired
+ * one by itself; a person's press files a new one.
+ */
+export async function settleAdLaunchRequests(
+  svc: ReturnType<typeof createServiceClient>, brokerageId: string, campaignId?: string, now: Date = new Date(),
+): Promise<void> {
+  let q = svc.from("ad_manager_actions").select("id, action_input, proposed_at, rationale").eq("brokerage_id", brokerageId).eq("action_type", "launch_ad_campaign").eq("status", "proposed")
+  if (campaignId) q = q.contains("action_input", { campaign_id: campaignId })
+  const { data, error } = await q.limit(200)
+  if (error) { console.error("[ad-manager] open ad requests could not be read:", error.message); return }
+  for (const r of (data ?? []) as Array<{ id: string; action_input: Record<string, unknown> | null; proposed_at: string | null }>) {
+    const input = r.action_input ?? {}
+    const { data: c, error: cErr } = await svc.from("ad_campaigns").select("id, campaign_name, platform, agent_user_id, team_id, targeting_config").eq("id", String(input.campaign_id ?? "")).eq("brokerage_id", brokerageId).maybeSingle()
+    if (cErr || !c) continue
+    if (r.proposed_at && now.getTime() - Date.parse(r.proposed_at) > AD_REQUEST_EXPIRY_DAYS * 86_400_000) {
+      const reason = `expired: nobody approved it in ${AD_REQUEST_EXPIRY_DAYS} days`
+      const { error: upErr } = await svc.from("ad_manager_actions").update({ status: "skipped", result: { reason }, action_input: { ...input, expired_at: now.toISOString() } }).eq("id", r.id).eq("brokerage_id", brokerageId).eq("status", "proposed")
+      const asker = (input.requested_by as string | undefined) ?? c.agent_user_id
+      if (!upErr && asker) await tellInApp(svc, brokerageId, [asker], c.id, "ad_spend_approval_reminder", "Your ad request expired", `"${c.campaign_name ?? "A campaign"}" was not approved in ${AD_REQUEST_EXPIRY_DAYS} days, so the request was closed. Nothing was spent. Open Ad campaigns to ask again.`)
+      continue
+    }
+    const to = await soleReleaser(svc, brokerageId, c)
+    if (!to.ok || (to.userId ?? undefined) === input.release_user_id) continue
+    const { release_user_id: _was, waits_for: _waited, ...rest } = input
+    // closed and filed again: a press on the old request can then never spend under the old address
+    const { data: closed, error: closeErr } = await svc.from("ad_manager_actions").update({ status: "skipped", result: { reason: "who pays changed: a new request was filed" } }).eq("id", r.id).eq("brokerage_id", brokerageId).eq("status", "proposed").select("id")
+    if (closeErr || !closed?.length) continue
+    const { error: fileErr } = await svc.from("ad_manager_actions").insert({ brokerage_id: brokerageId, action_type: "launch_ad_campaign", action_input: { ...rest, ...(to.userId ? { release_user_id: to.userId, waits_for: to.waitsFor } : { waits_for: "your broker" }) }, rationale: `Who pays for "${c.campaign_name ?? "a campaign"}" changed. Approving releases the spend.`, status: "proposed", proposed_at: now.toISOString() })
+    if (fileErr) console.error("[ad-manager] an ad request could not be filed again:", fileErr.message)
+    else if (to.userId) await tellInApp(svc, brokerageId, [to.userId], c.id, "ad_spend_approval_reminder", "Ad spend is waiting for your approval", `Who pays for "${c.campaign_name ?? "a campaign"}" changed, and only you can approve it now. Open Ad campaigns.`)
+  }
+}
+
+/**
+ * THE ONE LAUNCH DOOR'S REQUEST HALF (wave 160 F5 round 3). A seat that may not release ad spend files its launch in the SAME
+ * queue the Command Center reads (ad_manager_actions 'proposed'); whoever owns the money releases it (the brokerage bar there or
+ * on the card, a team lead on the card). One open request per campaign.
+ * The caller has already resolved the tenant and the seat from the session.
+ */
+export async function requestAdLaunchApproval(
+  brokerageId: string, campaignId: string, requestedByUserId: string, client?: ReturnType<typeof createServiceClient>,
+  waitsFor: AdSpendAuthority["waitsFor"] = "your broker",
+): Promise<{ ok: true; alreadyWaiting: boolean } | { ok: false; error: string }> {
+  const svc = client ?? createServiceClient()
+  const { data: c, error } = await svc.from("ad_campaigns").select("campaign_name, platform, daily_budget, status, targeting_config")
+    .eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `The campaign could not be read: ${error.message}` }
+  if (!c) return { ok: false, error: "Campaign not found" }
+  if (c.status !== "approved" && !(c.status === "paused" && isRetryableActivation(c.targeting_config))) return { ok: false, error: `Cannot launch campaign. Current status is '${c.status}', must be 'approved'` }
+  await settleAdLaunchRequests(svc, brokerageId, campaignId)
+  const { data: open, error: openErr } = await svc.from("ad_manager_actions").select("id")
+    .eq("brokerage_id", brokerageId).eq("action_type", "launch_ad_campaign").contains("action_input", { campaign_id: campaignId })
+    .in("status", ["proposed", "approved", "executing"]).limit(1)
+  if (openErr) return { ok: false, error: `The approval queue could not be read: ${openErr.message}` }
+  if (open?.length) return { ok: true, alreadyWaiting: true }
+  const { data: full, error: fullErr } = await svc.from("ad_campaigns").select("platform, agent_user_id, team_id, targeting_config").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (fullErr || !full) return { ok: false, error: `The request was not filed: the campaign could not be read` }
+  const to = await soleReleaser(svc, brokerageId, full)
+  if (!to.ok) return { ok: false, error: "The request was not filed: who can release this spend could not be decided (check the team lead on record)." }
+  const { error: insErr } = await svc.from("ad_manager_actions").insert({
+    brokerage_id: brokerageId, action_type: "launch_ad_campaign",
+    action_input: { campaign_id: campaignId, platform: c.platform, source: "card_request", requested_by: requestedByUserId, waits_for: waitsFor, ...(to.userId ? { release_user_id: to.userId } : {}) },
+    rationale: `A request to launch "${c.campaign_name ?? campaignId}" at $${Number(c.daily_budget ?? 0).toFixed(0)}/day, for ${waitsFor.replace("your ", "the ")} to release. Approving releases the spend.`,
+    status: "proposed", proposed_at: new Date().toISOString(),
+  })
+  if (!insErr && to.userId && to.userId !== requestedByUserId) await tellInApp(svc, brokerageId, [to.userId], campaignId, "ad_spend_approval_reminder", "Ad spend is waiting for your approval", `"${c.campaign_name ?? "A campaign"}" is waiting for you, and only you can approve it. Open Ad campaigns.`)
+  return insErr ? { ok: false, error: `The request was not filed: ${insErr.message}` } : { ok: true, alreadyWaiting: false }
+}
+
+/** WHO CAN RELEASE a waiting spend. `named` only when the records name exactly one person — never a guess between two. */
+export async function adSpendReleasers(
+  svc: ReturnType<typeof createServiceClient>, brokerageId: string,
+  campaign: { team_id?: string | null }, spend: AdSpendAuthority,
+): Promise<{ userIds: string[]; named: { name: string; role: "broker" | "team lead" | "agent" } | null }> {
+  const none = { userIds: [], named: null }
+  const role = spend.waitsFor === "the agent" ? "agent" as const : spend.waitsFor === "your team lead" ? "team lead" as const : "broker" as const
+  let userIds: string[] = role === "agent" && spend.account?.owner_id ? [spend.account.owner_id] : []
+  if (role === "agent" && !userIds.length) return none
+  const teamId = spend.level === "team" ? spend.account?.owner_id : campaign.team_id
+  if (role === "team lead" && teamId) {
+    const { data, error } = await svc.from("teams").select("team_lead_id").eq("id", teamId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) return none
+    const lead = (data as { team_lead_id?: string | null } | null)?.team_lead_id
+    if (lead) userIds = [lead]
+  }
+  // nobody else can release a team account's money, so nobody else is offered when its team has no lead on record
+  if (spend.level === "team" && !userIds.length) return none
+  if (!userIds.length) {
+    const { resolveOrgRecipients } = await import("@/lib/kernel/org-recipients")
+    for (const roles of [...(role === "team lead" ? [["team_lead"]] : []), ["broker", "broker_owner"], ["broker_admin", "admin"]]) {
+      userIds = await resolveOrgRecipients(svc as never, brokerageId, { roles, soloFallback: false })
+      if (userIds.length) break
+    }
+  }
+  if (userIds.length !== 1) return { userIds, named: null }
+  const { data: u, error } = await svc.from("users").select("first_name, last_name").eq("id", userIds[0]).eq("brokerage_id", brokerageId).maybeSingle()
+  const name = error || !u ? "" : [u.first_name, u.last_name].filter(Boolean).join(" ")
+  return { userIds, named: name ? { name, role } : null }
+}
+
+/**
+ * THE REMINDER for a filed spend request: the same in-app notifications feed, to the people who can release it, at most once a
+ * day per campaign (the action ledger's unique key). Only the person who asked, or the campaign's own agent, may send it.
+ * `told` is absent when today's reminder had already gone. The caller resolved the tenant and the seat from the session.
+ */
+export async function remindAdSpendApprover(
+  svc: ReturnType<typeof createServiceClient>, who: { brokerageId: string; userId: string }, campaignId: string, now: Date = new Date(),
+): Promise<{ success: boolean; error?: string; told?: number }> {
+  const { data: c, error } = await svc.from("ad_campaigns").select("campaign_name, platform, daily_budget, agent_user_id, team_id, targeting_config")
+    .eq("id", campaignId).eq("brokerage_id", who.brokerageId).maybeSingle()
+  if (error || !c) return { success: false, error: error ? `The campaign could not be read: ${error.message}` : "Campaign not found" }
+  const { data: open, error: openErr } = await svc.from("ad_manager_actions").select("action_input")
+    .eq("brokerage_id", who.brokerageId).eq("action_type", "launch_ad_campaign").contains("action_input", { campaign_id: campaignId })
+    .eq("status", "proposed").limit(1)
+  if (openErr) return { success: false, error: `The approval queue could not be read: ${openErr.message}` }
+  if (!open?.length) return { success: false, error: "Nothing is waiting for approval on this campaign." }
+  const asked = (open[0] as { action_input?: { requested_by?: string } | null }).action_input?.requested_by
+  if (who.userId !== asked && who.userId !== c.agent_user_id) return { success: false, error: "Only the person who asked, or the campaign's agent, can send a reminder." }
+  const spend = await adSpendAuthority(svc, who.brokerageId, who.userId, c)
+  const { userIds } = await adSpendReleasers(svc, who.brokerageId, c, spend)
+  if (!userIds.length) return { success: false, error: "Nobody who can approve this spend could be found." }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction<{ success: boolean; error?: string; told?: number }>({ brokerageId: who.brokerageId, action: "ads.spend.remind", actor: { type: "user", userId: who.userId }, subject: { type: "ad_campaign", id: campaignId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", idempotencyKey: `ads.spend.remind:${who.brokerageId}:${campaignId}:${now.toISOString().slice(0, 10)}` }, async () => {
+    const failed = await tellInApp(svc, who.brokerageId, userIds, campaignId, "ad_spend_approval_reminder", "Ad spend is waiting for your approval", `"${c.campaign_name ?? "A campaign"}" at $${Number(c.daily_budget ?? 0).toFixed(0)}/day is waiting for you. Open Ad campaigns to approve it.`)
+    return failed ? { success: false, error: `The reminder was not sent: ${failed}` } : { success: true, told: userIds.length }
+  }, { client: svc as never })
+}
+
+/** The in-app feed row for an ad campaign. Returns why it was not written, or null. */
+async function tellInApp(svc: ReturnType<typeof createServiceClient>, brokerageId: string, userIds: readonly string[], campaignId: string, type: string, title: string, body: string): Promise<string | null> {
+  const { error } = await svc.from("notifications").insert(userIds.map((id) => ({
+    user_id: id, brokerage_id: brokerageId, type, title: title.slice(0, 200), body: body.slice(0, 480),
+    entity_type: "ad_campaign", entity_id: campaignId, priority: "medium", channel: "in_app", is_read: false,
+  })))
+  if (error) console.error(`[ad-manager] ${type} notice NOT written:`, error.message)
+  return error?.message ?? null
+}
+
+/** NO ACCOUNT FOR THE DECIDED PAYER (OI-W160-3): ask that payer to connect one — once, while unread. Never another card. */
+export async function requestAdAccountConnection(
+  svc: ReturnType<typeof createServiceClient>, brokerageId: string,
+  campaign: { id: string; platform: string; campaign_name?: string | null; agent_user_id?: string | null; team_id?: string | null; targeting_config?: unknown },
+): Promise<{ told: number }> {
+  if (!["facebook", "instagram", "google"].includes(campaign.platform)) return { told: 0 }
+  const { data: prior, error: priorErr } = await svc.from("notifications").select("id").eq("brokerage_id", brokerageId)
+    .eq("type", "ad_account_connect_needed").eq("entity_id", campaign.id).eq("is_read", false).limit(1)
+  if (priorErr || prior?.length) return { told: 0 }
+  const { adOwnerOfCampaign } = await import("./connection-status")
+  const paying = adOwnerOfCampaign(campaign)
+  const { data: tenant, error: tierErr } = await svc.from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle()
+  if (tierErr) return { told: 0 }
+  const tier = (tenant as { plan_tier?: string | null } | null)?.plan_tier ?? null
+  // In a solo tenant the payer IS the agent: the task is theirs, whatever seat type they are typed as.
+  const own = paying.ownPayBy ?? (tier === "solo_agent" ? campaign.agent_user_id ?? null : null)
+  const teamPays = !own && paying.teamPays
+  const lead = tier === "team" || teamPays
+  let userIds = own ? [own] : (await adSpendReleasers(svc, brokerageId, campaign, { level: teamPays ? "team" : "brokerage", account: teamPays ? { owner_type: "team", owner_id: paying.teamId as string, account_id: null } : null, payer: null, mayRelease: false, mayRequest: false, waitsFor: lead ? "your team lead" : "your broker", reason: null })).userIds
+  if (!userIds.length && tier === "solo_agent") {
+    const { resolveOrgRecipients } = await import("@/lib/kernel/org-recipients")
+33:const TV_CONNECTION_PLATFORMS: ReadonlySet<string> = new Set(TV_AD_CAMPAIGN_PLATFORMS.filter((p) => p !== "vibe_ctv"))
+36:const AD_MISSING_WORDS: Record<string, string> = {
+41:export const MAX_AD_DAILY_BUDGET_USD = 500     // an action may never set a daily budget above this
+42:export const MAX_SCALE_MULTIPLE      = 2        // a single scale action may at most double the budget
+45:export const SCALE_MIN_LEADS   = 3              // a "winner" needs real lead volume…
+46:export const SCALE_MAX_CPL_USD = 50            // …at or below this cost-per-lead
+47:export const PAUSE_MIN_SPEND_USD = 100         // only judge a "loser" after meaningful spend…
+48:export const PAUSE_BAD_CPL_USD   = 200         // …and either no leads or CPL at/above this
+50:export interface CampaignPerf {
+59:export type AdVerdict = "scale" | "pause" | "hold"
+60:export interface AdDecision { campaignId: string; verdict: AdVerdict; reason: string; suggestedDailyBudget?: number }
+68:export function evaluateAdPerformance(rows: CampaignPerf[]): AdDecision[] {
+85:export function clampDailyBudget(proposed: number, currentDaily: number): number {
+98:export const SPEND_WINDOW_DAYS = 30
+100:export const OVERSPEND_TOLERANCE = 0.1
+102:export interface BudgetOverrun { campaignId: string; name: string | null; spend: number; budget: number; ratio: number }
+106:export function detectBudgetOverrun(c: { campaignId: string; name: string | null; dailyBudget: number; spend: number }, windowDays = SPEND_WINDOW_DAYS): BudgetOverrun | null {
+117:export async function loadCampaignOverruns(
+158:export interface ProposeAdsResult {
+170:export async function proposeAdOptimizations(
+242:export interface ProposeLaunchesResult { candidates: number; proposed: number }
+258:export async function proposeAdLaunches(
+351:    if (onlyFor) await tellInApp(supabase, brokerageId, [onlyFor], c.id, "ad_spend_approval_reminder", "Your ad is waiting for you to approve the spend", `${why} It is paid from ${to.waitsFor === "your team lead" ? "your team's" : "your own"} ad account, so only you can approve it. Open Ad campaigns.`)
+358:export interface AdActionResult { status: "succeeded" | "failed" | "skipped"; result: Record<string, unknown> }
+373:export async function executeAdManagerAction(actionId: string, approverUserId: string): Promise<AdActionResult> {
+408:async function payerOwnerProblem(svc: ReturnType<typeof createServiceClient>, brokerageId: string, payer: { owner_type: string; owner_id: string }): Promise<string | null> {
+433:export interface AdSpendAuthority {
+445:export async function adSpendAuthority(
+510:const AD_REQUEST_EXPIRY_DAYS = 14
+514:async function soleReleaser(
+535:export async function settleAdLaunchRequests(
+550:      if (!upErr && asker) await tellInApp(svc, brokerageId, [asker], c.id, "ad_spend_approval_reminder", "Your ad request expired", `"${c.campaign_name ?? "A campaign"}" was not approved in ${AD_REQUEST_EXPIRY_DAYS} days, so the request was closed. Nothing was spent. Open Ad campaigns to ask again.`)
+561:    else if (to.userId) await tellInApp(svc, brokerageId, [to.userId], c.id, "ad_spend_approval_reminder", "Ad spend is waiting for your approval", `Who pays for "${c.campaign_name ?? "a campaign"}" changed, and only you can approve it now. Open Ad campaigns.`)
+571:export async function requestAdLaunchApproval(
+597:  if (!insErr && to.userId && to.userId !== requestedByUserId) await tellInApp(svc, brokerageId, [to.userId], campaignId, "ad_spend_approval_reminder", "Ad spend is waiting for your approval", `"${c.campaign_name ?? "A campaign"}" is waiting for you, and only you can approve it. Open Ad campaigns.`)
+602:export async function adSpendReleasers(
+637:export async function remindAdSpendApprover(
+655:    const failed = await tellInApp(svc, who.brokerageId, userIds, campaignId, "ad_spend_approval_reminder", "Ad spend is waiting for your approval", `"${c.campaign_name ?? "A campaign"}" at $${Number(c.daily_budget ?? 0).toFixed(0)}/day is waiting for you. Open Ad campaigns to approve it.`)
+661:async function tellInApp(svc: ReturnType<typeof createServiceClient>, brokerageId: string, userIds: readonly string[], campaignId: string, type: string, title: string, body: string): Promise<string | null> {
+671:export async function requestAdAccountConnection(
+695:  const failed = await tellInApp(svc, brokerageId, userIds, campaign.id, "ad_account_connect_needed", `Connect ${account}`, `"${campaign.campaign_name ?? "A campaign"}" cannot run until ${account} is connected. It will not be charged to anyone else.`)
+700:export async function setAdPayerChoice(
+721:const isRetryableActivation = (targetingConfig: unknown) => {
+732:export async function pauseAdCampaignAtProvider(
+778:export async function launchCampaignAsApprover(
+784:async function runAdHandler(
+969:export interface AutonomousShiftResult { ok: boolean; shiftedDailyUsd: number; from: { id: string; before: number; after: number } | null; to: { id: string; before: number; after: number } | null; error?: string }
+974:export function planBudgetShift(fromDaily: number, toDaily: number, shift: number): { shift: number; fromAfter: number; toAfter: number } {
+986:export async function executeAutonomousBudgetShift(
