@@ -71,19 +71,20 @@ async function main() {
   const ORIGIN = "https://app.example.com"
   const refs = { listingId: "L-1", contactId: "C-1", campaignId: "K-1" }
 
+  // FIXTURE MOVED (wave 160 pilot B r8): /rsvp, /book, /tour, /portal/equity and /n had no page under app/.
   const expected: Record<VideoQrKind, { dt: string; urlPart: string }> = {
     just_listed:          { dt: "listing_detail",    urlPart: "/listings/L-1" },
     just_sold:            { dt: "listing_detail",    urlPart: "/listings/L-1" },
-    open_house:           { dt: "book_meeting",      urlPart: "/listings/L-1/rsvp" },
-    presentation_chapter: { dt: "video_avatar_tour", urlPart: "/tour/L-1" },
-    anniversary:          { dt: "anniversary_video", urlPart: "/portal/equity/C-1" },
-    newsletter:           { dt: "landing_page",      urlPart: "/n/K-1" },
-    lead_intro:           { dt: "book_meeting",      urlPart: "/book" },
+    open_house:           { dt: "book_meeting",      urlPart: "/listings/L-1" },
+    presentation_chapter: { dt: "video_avatar_tour", urlPart: "/listings/L-1" },
+    anniversary:          { dt: "anniversary_video", urlPart: "/portal" },
+    newsletter:           { dt: "landing_page",      urlPart: "" },
+    lead_intro:           { dt: "book_meeting",      urlPart: "/home-value" },
     coming_soon:          { dt: "listing_detail",    urlPart: "/listings/L-1" },
     market_update:        { dt: "landing_page",      urlPart: "" },
     cma:                  { dt: "book_meeting",      urlPart: "/home-value" },
-    explainer:            { dt: "book_meeting",      urlPart: "/book" },
-    testimonial:          { dt: "book_meeting",      urlPart: "/book" },
+    explainer:            { dt: "book_meeting",      urlPart: "/home-value" },
+    testimonial:          { dt: "book_meeting",      urlPart: "/home-value" },
     neighborhood:         { dt: "landing_page",      urlPart: "" },
   }
   for (const kind of Object.keys(expected) as VideoQrKind[]) {
@@ -94,6 +95,20 @@ async function main() {
     check(`qrDestinationForKind('${kind}') target URL contains '${expected[kind].urlPart}'`,
       url.startsWith(ORIGIN) && url.includes(expected[kind].urlPart), `got ${url}`)
   }
+
+  // A QR code must never lead to a missing page.
+  const { existsSync } = await import("node:fs")
+  const { join } = await import("node:path")
+  const app = join(process.cwd(), "app")
+  const hasPage = (path: string) => {
+    const route = path.replace(/^\/(listings)\/[^/]+/, "/$1/[listingId]").replace(/^\/open-house\/[^/]+/, "/open-house/[eventId]")
+    return existsSync(join(app, route, "page.tsx"))
+  }
+  for (const kind of Object.keys(expected) as VideoQrKind[]) for (const r of [refs, {}, { eventId: "E-1" }]) {
+    const path = new URL(qrDestinationForKind(kind).buildTargetUrl(ORIGIN, r)).pathname
+    check(`'${kind}' opens an existing page (${path})`, hasPage(path))
+  }
+  check("control: a route with no page fails", !hasPage("/book") && !hasPage("/listings/L-1/rsvp"))
 
   // Every emitted destination_type must be a member of the m148 enum.
   const M148_ENUM = new Set([
