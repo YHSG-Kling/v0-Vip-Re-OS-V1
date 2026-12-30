@@ -9,9 +9,9 @@ Grades follow DIRECTIVE §11.2: **M0** absent/duplicate · **M1** static/manual/
 ## 1. Denominators
 
 - Capabilities annotated: **71**, covering **73** owner requirements (every one covered — §9 below). Registry ids cited: 236. Sampled call sites re-read: 305 (+ 9 plane sites).
-- Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1712**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
+- Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1714**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
 - Acceptance map: **295** rows (W159 75 · OC 60 · G159 160). Open-loop inventory: 1453 items (143: 340 · 144: 275 · 145: 263 · 146: 319 · 147: 256).
-- OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3238 — working 3112 · partial 0 · missing 58 · owner-held 68. Consequential rows: 2867.
+- OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3242 — working 3116 · partial 0 · missing 58 · owner-held 68. Consequential rows: 2871.
 - Proof ownership baseline: 0 unowned proofs.
 - Before grades: M0 0 · M1 1 · M2 67 · M3 3 · M4 0. Status: COMPLETE WITH PROOF 25 · PARTIAL 26 · OPEN ENGINEERING 13 · OWNER HELD 7. On the punch list (before ≤ M2 where M3–M4 is intended): **26**.
 
@@ -156,7 +156,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE146 final report: unavailable (not in tree or git history) — traced from open-loop inventory excerpts (146R-*) and current source.
 - Registry ids: `md:two_way_channels`, `md:sms_unified_inbox`, `md:inbox_social_email_status`. Proofs (derived): `test:two-way-channels`, `test:voice-lane`, `test:doc-kernel`.
 - Chain: provider webhook (SMS / WhatsApp / Meta DM / voice) → processInboundCommunication / recordInboundMessage → conversation thread → getMessageThread (folds call transcripts) → /dashboard/communications/inbox.
-- Evidence (re-read every run): `lib/communications/inbound-record.ts:449` defines `processInboundCommunication`; `app/api/webhooks/whatsapp/route.ts:280` calls `processInboundCommunication`; `lib/voice/sms-inbound.ts:54` defines `recordInboundMessage`; `app/api/providers/inbound/route.ts:342` calls `recordInboundMessage`; `app/dashboard/communications/inbox/InboxClient.tsx:228` calls `getMessageThread`.
+- Evidence (re-read every run): `lib/communications/inbound-record.ts:449` defines `processInboundCommunication`; `app/api/webhooks/whatsapp/route.ts:280` calls `processInboundCommunication`; `lib/voice/sms-inbound.ts:122` defines `recordInboundMessage`; `app/api/providers/inbound/route.ts:393` calls `recordInboundMessage`; `app/dashboard/communications/inbox/InboxClient.tsx:228` calls `getMessageThread`.
 - Verdict: **BASIC** (M2 today, M4 intended). The channels converge on one thread store and one screen; the arbiter answers inbound SMS. §11.2 M4 asks for the one inbox to show the verified outcome and the manager's explanation per thread — the Command Center rail (ZC) is where that lands.
 
 **`first_party_intent_watcher`** — A first-party intent watcher turns the tenant's own visitor and contact behaviour into intent signals.
