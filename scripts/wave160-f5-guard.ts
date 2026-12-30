@@ -238,7 +238,9 @@ async function main() {
   for (const [label, tc, tier, account, releasers] of [
     ["agent on a team, nothing chosen", {}, "brokerage", "house", ["u1"]],
     ["team chose to pay", { pay_from_team: "t1" }, "brokerage", "teamacct", ["lead1"]],
-    ["agent chose own account", { pay_from_own: "ag-seat" }, "brokerage", "own", ["ag-seat"]],
+    // RULE MOVED BY THE OWNER (OI-W160-12): an agent's own choice inside a brokerage charges the agent. Control: "agent on a team, nothing chosen".
+    ["agent payer inside a brokerage", { pay_from_own: "ag-seat" }, "brokerage", "own", ["ag-seat"]],
+    ["team tenant: agent's own account", { pay_from_own: "ag-seat" }, "team", "own", ["ag-seat"]],
     ["solo tenant typed agent", {}, "solo_agent", "own", ["ag-seat"]],
   ] as const) {
     const got: string[] = []
@@ -252,7 +254,8 @@ async function main() {
     check(`${label} → pays ${account}, released by ${releasers.join(",")}`, paid === account && got.join() === releasers.join(), { paid, got })
   }
   {
-    const w = lw({ pay_from_own: "ag-seat" })
+    // an agent payer exists only outside a brokerage tenant (owner hold); no team on the campaign, so the change lands on the house account
+    const w = lw({ pay_from_own: "ag-seat" }, "team"); w.tables.ad_campaigns[0].team_id = null
     await quiet(() => M.requestAdLaunchApproval?.("brk1", "c1", "u1", w, "the agent") ?? Promise.resolve(null))
     const open = () => w.tables.ad_manager_actions.filter((r: Row) => r.status === "proposed")
     check("request is addressed to the one payer", open().length === 1 && open()[0].action_input.release_user_id === "ag-seat", w.tables.ad_manager_actions)
@@ -320,6 +323,158 @@ async function main() {
     const r: any = await quiet(() => metaConnector.publishCampaign({ structure, cred: { accessToken: "t", accountId: "9", config: {}, brokerageId: "brk1" } }))
     const posts = calls().slice(before).filter((c) => c.via === "graphPost")
     check(`meta ${label}`, r.ok === ok && (ok ? posts.some((c) => c.body?.object_story_spec?.link_data?.image_hash) : !posts.some((c) => /campaigns/.test(String(c.path ?? c.url ?? "")))), { r, posts: posts.length })
+  }
+
+  console.log("\n[y] agent may pay (RULE MOVED BY THE OWNER, OI-W160-12)")
+  for (const tier of ["brokerage", "multi_location", "team", "solo_agent"] as const) {
+    const w = lw({}, tier); w.tables.ad_campaigns[0].created_by = "ag-seat"
+    const who = { brokerageId: "brk1", userId: "ag-seat" }
+    const o: any = await quiet(() => M.adPayerOptions?.(w, who, "c1") ?? Promise.resolve({}))
+    const b: any = await quiet(() => M.adPayerOptions?.(w, { brokerageId: "brk1", userId: "u1" }, "c1") ?? Promise.resolve({}))
+    const r: any = await quiet(() => M.setAdPayerChoice?.(w, who, "c1", true) ?? Promise.resolve({}))
+    check(`${tier}: offered to the agent only, and accepted`, o.own === true && b.own === false && r.success === true && w.tables.ad_campaigns[0].targeting_config.pay_from_own === "ag-seat", { o, b, r })
+  }
+  {
+    const w = lw({ auto_kind: "new_listing" }); w.tables.ad_campaigns[0].created_by = "ag-seat"
+    const who = { brokerageId: "brk1", userId: "ag-seat" }
+    const o: any = await quiet(() => M.adPayerOptions?.(w, who, "c1") ?? Promise.resolve({}))
+    const r: any = await quiet(() => M.setAdPayerChoice?.(w, who, "c1", true) ?? Promise.resolve({}))
+    const a: any = await quiet(() => M.adSpendAuthority?.(w, "brk1", "u1", w.tables.ad_campaigns[0]) ?? Promise.resolve({}))
+    check("an automatic campaign is not offered, refuses the choice and charges the brokerage", o.own === false && r.success === false && a.account?.owner_type === "brokerage" && a.mayRelease === true, { o, r, a })
+    w.tables.ad_campaigns[0].targeting_config.pay_from_own = "ag-seat"
+    const bad: any = await quiet(() => M.adSpendAuthority?.(w, "brk1", "u1", w.tables.ad_campaigns[0]) ?? Promise.resolve({}))
+    check("a payer mark that does not fit refuses; it is not re-labelled", !bad.mayRelease && !bad.account && /does not match/.test(bad.reason ?? ""), bad)
+  }
+  {
+    const w = lw({ pay_from_own: "ag-seat" }); w.tables.platform_credentials = w.tables.platform_credentials.filter((r: Row) => r.id !== "own")
+    const a: any = await quiet(() => M.adSpendAuthority?.(w, "brk1", "ag-seat", w.tables.ad_campaigns[0]) ?? Promise.resolve({}))
+    const b: any = await quiet(() => M.adSpendAuthority?.(w, "brk1", "u1", w.tables.ad_campaigns[0]) ?? Promise.resolve({}))
+    check("no connected account: the agent is asked to connect; no other card, no broker release", !a.account && /Connect your own/.test(a.reason ?? "") && b.mayRelease === false, { a, b })
+  }
+  {
+    const w = world("facebook", { status: "approved", agent_user_id: "ag-seat", created_by: "ag-seat", campaign_name: "12 Harbor Lane", objective: "traffic", targeting_config: { pay_from_own: "ag-seat", locations: [{ city: "Destin", state: "FL" }], page_id: "p1", lead_form_id: "f1" } })
+    w.tables.platform_credentials = [acct("house", "brokerage", "brk1"), acct("own", "agent", "ag-seat")]
+    w.tables.ad_creative_variations = [{ id: "v1", brokerage_id: "brk1", ad_campaign_id: "c1", approval_status: "approved", headline: "12 Harbor Lane", primary_text: "Presented by Fixture Realty. For sale: 12 Harbor Lane, Destin.", destination_url: "https://example.test/listing/12-harbor-lane", media_asset_url: "https://example.test/home.png" }]
+    G.__F5.client = w
+    const broker: any = await quiet(() => M.launchCampaignAsApprover?.("brk1", "c1", "u1") ?? Promise.resolve({}))
+    const refused = w.tables.ad_campaigns[0].status === "approved"
+    const mine: any = await quiet(() => M.launchCampaignAsApprover?.("brk1", "c1", "ag-seat") ?? Promise.resolve({}))
+    const c = w.tables.ad_campaigns[0]
+    check("agent-paid in a brokerage: the broker cannot release it; the agent launches it on the agent's account",
+      refused && broker.status !== "succeeded" && mine.status === "succeeded" && c.targeting_config.payer?.owner_type === "agent" && c.targeting_config.payer?.credential_id === "own", { broker, mine, payer: c.targeting_config.payer, s: c.status })
+    const C3 = await load("lib/ads/connection-status.ts")
+    const reach: any = await quiet(() => C3.adCampaignReach(w, "brk1", "u1"))
+    await publish(w)
+    const paused: any = await quiet(() => M.pauseAdCampaignAtProvider?.("brk1", "c1") ?? Promise.resolve({}))
+    check("the broker reaches it and pauses it", reach(c) === true && paused.status === "succeeded", paused)
+  }
+  console.log("\n[z] weekly search terms: proposed, approved in one press by the payer, expiring")
+  {
+    const w = await publish(world("google"))
+    const c = () => w.tables.ad_campaigns[0]
+    c().targeting_config = { ...c().targeting_config, listing_id: "l1", launched_at: new Date().toISOString(), provider_status: { state: "enabled", review: "approved", read_at: new Date().toISOString() }, ad_plan: { version: 1, channel: { groups: [{ tier: "homes_like_it", keywords: [{ text: "homes for sale in destin" }] }], negatives: ["rent", "jobs"] }, copy: { headlines: [], descriptions: [] } } }
+    w.tables.listings = [{ id: "l1", brokerage_id: "brk1", status: "active", address: "12 Harbor Lane", city: "Destin", state: "FL", public_remarks: "" }]
+    w.tables.ad_performance = [{ id: "p1", ad_campaign_id: "c1", brokerage_id: "brk1", spend: 5, leads: 0, captured_at: new Date().toISOString() }]
+    w.tables.notifications = []
+    const realGateway = G.__F5.gateway
+    G.__F5.gateway = async (call: any) => call.body?.query?.includes("search_term_view")
+      ? { ok: true, status: 200, data: [{ results: [["destin condo for rent", 2, 3, 0], ["harbor lane destin house", 3, 9, 1], ["christian homes destin", 9, 40, 0], ["homes for sale in destin", 30, 60, 2]].map(([t, clicks, cost, conv]) => ({ searchTermView: { searchTerm: t }, metrics: { clicks, costMicros: Number(cost) * 1e6, conversions: conv } })) }] }
+      : call.body?.query?.includes("FROM ad_group WHERE") ? { ok: true, status: 200, data: [{ results: [{ adGroup: { resourceName: "customers/1/adGroups/3" } }] }] } : realGateway(call)
+    const tick = () => quiet(() => M.watchLiveAdCampaigns?.(w, "brk1", new Date(), { checkUrl: async () => ({ ok: true }) }) ?? Promise.resolve(null))
+    await tick(); await tick()
+    const req = () => w.tables.ad_manager_actions.filter((a: Row) => a.action_input?.kind === "keywords")
+    const q = req()[0]?.action_input ?? {}
+    check("one proposal a week: the rental search is a negative, the converting one a keyword, the fair-housing one neither", req().length === 1 && q.negatives?.join() === "destin condo for rent" && q.add?.join() === "harbor lane destin house", req())
+    const before = calls().length
+    const changed = () => calls().slice(before).filter((x) => x.body?.mutateOperations?.some((o: Row) => o.campaignCriterionOperation || o.adGroupCriterionOperation)).length
+    check("nothing changes before the press", changed() === 0)
+    G.__F5.client = w
+    await quiet(() => M.executeAdManagerAction?.(req()[0]?.id, "ag-seat") ?? Promise.resolve(null))
+    check("a seat that does not pay cannot approve it, and it stays waiting", changed() === 0 && req()[0]?.status === "proposed", req()[0])
+    await quiet(() => M.executeAdManagerAction?.(req()[0]?.id, "u1") ?? Promise.resolve(null))
+    check("the payer's one press sends it", changed() === 1 && req()[0]?.status === "succeeded", req()[0])
+    w.tables.ad_manager_actions.push({ id: "old", brokerage_id: "brk1", action_type: "scale_ad_creative", status: "proposed", proposed_at: new Date(Date.now() - 20 * 86_400_000).toISOString(), action_input: { campaign_id: "c1", kind: "keywords" } })
+    await quiet(() => M.settleAdLaunchRequests?.(w, "brk1") ?? Promise.resolve())
+    check("an unanswered proposal expires", w.tables.ad_manager_actions.find((a: Row) => a.id === "old").status === "skipped")
+    G.__F5.gateway = realGateway
+  }
+  console.log("\n[meta] a paused ad's disapproval clears or closes; it never sits")
+  {
+    const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString()
+    const paused = async (days: number) => {
+      const w = await publish(world("facebook"))
+      const c = w.tables.ad_campaigns[0]
+      c.status = "paused"; c.targeting_config = { ...c.targeting_config, provider_activation: null, auto_pause: { kind: "disapproved", why: "the ad platform disapproved the ad", at: at(days) } }
+      w.tables.notifications = []; w.tables.ad_performance = []
+      return w
+    }
+    const { metaConnector } = await load("lib/ads/connectors/meta.ts")
+    Object.assign(meta, { campaign: "PAUSED", ad: "DISAPPROVED" })
+    const st: any = await quiet(() => metaConnector.fetchStatus({ campaignExternalId: "1", cred: { accessToken: "t", accountId: "9", config: {}, brokerageId: "brk1" } }))
+    check("a paused campaign's disapproved ad is still reported", st.ok && st.review === "disapproved", st)
+    let w = await paused(1); Object.assign(meta, { ad: "DISAPPROVED" })
+    await quiet(() => M.watchLiveAdCampaigns?.(w, "brk1", new Date()) ?? Promise.resolve(null))
+    check("still disapproved: no resume offered", !w.tables.ad_manager_actions.some((a: Row) => a.action_input?.kind === "resume") && w.tables.ad_campaigns[0].status === "paused", { a: w.tables.ad_manager_actions, s: w.tables.ad_campaigns[0].status, p: w.tables.ad_campaigns[0].targeting_config.provider_status })
+    w = await paused(20); Object.assign(meta, { ad: "PENDING_REVIEW" })
+    await quiet(() => M.watchLiveAdCampaigns?.(w, "brk1", new Date()) ?? Promise.resolve(null))
+    check("never approved in 14 days: closed and told, not left paused", w.tables.ad_campaigns[0].status === "ended" && w.tables.notifications.length > 0, w.tables.ad_campaigns[0])
+    w = await paused(1)
+    await quiet(() => M.watchLiveAdCampaigns?.(w, "brk1", new Date()) ?? Promise.resolve(null))
+    check("positive: approved again → resume offered once", w.tables.ad_manager_actions.filter((a: Row) => a.action_input?.kind === "resume").length === 1, w.tables.ad_manager_actions)
+  }
+
+  console.log("\n[probe-money] tenant tier x payer choice: which account pays, and which seats may release (18)")
+  const releasersOf = async (tc: Row, tier: string, only?: string) => {
+    const got: string[] = []
+    let paid = ""
+    for (const who of ["ag-seat", "lead1", "lead2", "u1"]) {
+      const w = lw({ ...tc }, tier)
+      if (only) w.tables.platform_credentials = w.tables.platform_credentials.filter((r: Row) => r.id === only)
+      const a: any = await quiet(() => M.adSpendAuthority?.(w, "brk1", who, w.tables.ad_campaigns[0]) ?? Promise.resolve({}))
+      if (a.mayRelease) got.push(who)
+      paid = w.tables.platform_credentials.find((r: Row) => r.owner_type === a.account?.owner_type)?.id ?? paid
+    }
+    return { paid, got: got.join() }
+  }
+  const choices: Record<string, Row> = { nothing: {}, team: { pay_from_team: "t1" }, own: { pay_from_own: "ag-seat" } }
+  for (const [tier, choice, account, releasers] of [
+    ["brokerage", "nothing", "house", "u1"], ["brokerage", "team", "teamacct", "lead1"], ["brokerage", "own", "own", "ag-seat"], // RULE MOVED BY THE OWNER (OI-W160-12)
+   
+    ["team", "nothing", "teamacct", "lead1"], ["team", "team", "teamacct", "lead1"], ["team", "own", "own", "ag-seat"],
+    ["solo_agent", "nothing", "own", "ag-seat"], ["solo_agent", "team", "own", "ag-seat"], ["solo_agent", "own", "own", "ag-seat"],
+  ] as const) {
+    const r = await releasersOf(choices[choice], tier)
+    check(`probe-money ${tier}/${choice}: pays ${account}`, r.paid === account, r)
+    check(`probe-money ${tier}/${choice}: released by ${releasers} only`, r.got === releasers, r)
+  }
+  console.log("\n[OI-W160-3] a solo tenant's agent releases that tenant's own account; never inside a brokerage tenant")
+  check("solo-agent tenant, house account: its agent may release", (await releasersOf({}, "solo_agent", "house")).got.split(",").includes("ag-seat"))
+  check("brokerage tenant, house account: an agent may not release (the broker does)", (await releasersOf({}, "brokerage", "house")).got === "u1")
+
+  console.log("\n[recovered r3-r6] payer never falls through; reach; approval panel; daily reminder; listing page")
+  const C2 = await load("lib/ads/connection-status.ts")
+  {
+    const two = lw({}, "solo_agent"); two.tables.platform_credentials = [acct("a1", "agent", "someone"), acct("a2", "agent", "other")]
+    const r: any = await quiet(() => M.adSpendAuthority?.(two, "brk1", "ag-seat", two.tables.ad_campaigns[0]))
+    check("[1] two other people's cards: neither is charged, a connection is asked for", !r.account, r.account)
+    const w = lw({}, "brokerage")
+    const reach: any = async (who: string) => { const f = await quiet(() => C2.adCampaignReach?.(w, "brk1", who) ?? Promise.resolve(() => true)).catch(() => () => false); return [{ agent_user_id: "ag-seat", team_id: "t1" }, { agent_user_id: "x", team_id: "t2" }].map(f as any).join() }
+    check("[9] agent sees own; the team's lead sees the team's; the other lead and a stranger do not; the broker sees all",
+      (await reach("ag-seat")) === "true,false" && (await reach("lead1")) === "true,false" && (await reach("lead2")) === "false,true" && (await reach("u1")) === "true,true" && (await reach("elsewhere")) === "false,false")
+    w.tables.platform_credentials[0].account_name = "Fixture Realty Ads"
+    const mine: any = await quiet(() => M.adDecisionBrief?.(w, { brokerageId: "brk1", userId: "ag-seat" }, "c1") ?? Promise.resolve(null))
+    const other: any = await quiet(() => M.adDecisionBrief?.(w, { brokerageId: "brk1", userId: "lead2" }, "c1") ?? Promise.resolve(null))
+    check("[10] panel facts: account by name, not yours to approve, checks computed (and can fail)", mine?.accountName === "Fixture Realty Ads" && mine?.mayApprove === false && mine?.checks?.some((c: Row) => !c.ok) && other === null, { mine, other })
+    await quiet(() => M.requestAdLaunchApproval?.("brk1", "c1", "ag-seat", w, "your broker") ?? Promise.resolve(null))
+    const q = w.tables.ad_manager_actions.find((a: Row) => a.status === "proposed"); w.tables.notifications = []
+    if (q) q.proposed_at = new Date(Date.now() - 2 * 86_400_000).toISOString()
+    for (let i = 0; i < 2; i++) await quiet(() => M.settleAdLaunchRequests?.(w, "brk1") ?? Promise.resolve())
+    check("[10] the person it waits for is reminded once a day", w.tables.notifications.filter((n: Row) => n.title === "Still waiting for your approval" && n.user_id === "u1").length === 1, w.tables.notifications)
+    process.env.NEXT_PUBLIC_APP_URL = "https://example.test"
+    const AD = await load("lib/ads/ad-destination.ts")
+    w.tables.listings = [{ id: "l1", brokerage_id: "brk1", status: "active", slug: "12-harbor-lane", deleted_at: null }]; w.tables.listing_landing_pages = []
+    const url: any = await quiet(() => AD.resolveAdDestination(w, { brokerageId: "brk1", listingId: "l1", attribution: { utmSource: "google", adCampaignId: "c1" } }))
+    check("[8] no landing page: the listing's own page, tag kept", String(url).startsWith("https://example.test/listing/12-harbor-lane?") && String(url).includes("utm_source=google"), url)
   }
   console.log(`\nwave160-f5: ${passed} passed, ${failed} failed`)
   process.exit(failed ? 1 : 0)
