@@ -31,6 +31,17 @@ export interface SocialOAuthConfig {
   additionalParams?: Record<string, string>
 }
 
+/** The X scope that uploads photos and video. Set on review 2026-12-30; the docs page read that day
+ *  (https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code) lists `media` and calls `media.write` its
+ *  deprecated alias. VERIFY against the docs.x.com scopes table before live. */
+export const X_MEDIA_SCOPE = "media.write"
+
+/** May this recorded grant upload media to X? Not recorded → unknown, so X is the check. Either spelling counts. */
+export function xGrantCanUploadMedia(granted: string | null | undefined): boolean {
+  const list = String(granted ?? "").split(/[\s,]+/).filter(Boolean)
+  return list.length === 0 || list.includes(X_MEDIA_SCOPE) || list.includes("media")
+}
+
 export const SOCIAL_OAUTH_CONFIGS: Record<SocialOAuthProvider, SocialOAuthConfig> = {
   meta: {
     displayName: "Meta (Facebook & Instagram)",
@@ -60,8 +71,8 @@ export const SOCIAL_OAUTH_CONFIGS: Record<SocialOAuthProvider, SocialOAuthConfig
     clientSecretEnv: "TWITTER_CLIENT_SECRET",
     authUrl: "https://twitter.com/i/oauth2/authorize",
     tokenUrl: "https://api.twitter.com/2/oauth2/token",
-    // `media` uploads photos and video (lib/social/publisher.ts); a connection made without it reconnects to post media.
-    scopes: ["tweet.read", "tweet.write", "users.read", "offline.access", "media"],
+    // X_MEDIA_SCOPE uploads photos and video (lib/social/publisher.ts); a connection made without it reconnects to post media.
+    scopes: ["tweet.read", "tweet.write", "users.read", "offline.access", X_MEDIA_SCOPE],
     usePKCE: true,
   },
   tiktok: {

@@ -15,6 +15,7 @@ import { callConnector, type GatewayAuth } from "@/lib/agentic-os/connector-gate
 import { graphPost } from "@/lib/providers/meta/client"
 import { withActionLedger, isTimeoutLike, type ActionReasonCode, type LedgerClient } from "@/lib/kernel/action-ledger"
 import { classifyMediaUrl } from "@/lib/video/media-variant-contract"
+import { xGrantCanUploadMedia } from "@/lib/social/oauth-config"
 
 /** One social POST through the gateway. Returns the gateway result; callers map the provider shape. */
 function socialPost(connector: string, baseUrl: string, path: string, body: unknown, auth: GatewayAuth, headers?: Record<string, string>) {
@@ -40,6 +41,12 @@ export interface PublishParams {
   privacyStatus?: "public" | "unlisted" | "private"
   /** How long to wait on a provider that processes media after accepting it. Proofs pass intervalMs 0. */
   poll?: { intervalMs: number; attempts: number }
+  /** Epoch ms: the caller's run ends soon after this. All waiting on a provider, across every step, stops here. */
+  deadline?: number
+  /** social_media_accounts.scope — the grant recorded at connect; null = not recorded. */
+  grantedScope?: string | null
+  /** Set by the door: what each mediaUrls entry IS (extension, else the server's content type). */
+  kinds?: MediaType[]
 }
 
 export interface PublishResult {
@@ -49,6 +56,8 @@ export interface PublishResult {
   platform: string
   /** The provider may hold the post and did not say; externalPostId then carries the handle it accepted (if any). */
   outcomeUnknown?: boolean
+  /** Nothing was posted only because the run was out of time (or the provider still processing): safe to try again. */
+  deferred?: boolean
 }
 
 /**
@@ -127,7 +136,7 @@ export function ledgerSocialPublish(
       : { status: r.outcomeUnknown || isTimeoutLike(r.error) ? "unknown" : "failed", outcome: "publish_failed", provider: platform, providerRef: r.outcomeUnknown ? r.externalPostId ?? null : null, error: r.error ?? null },
     replay: (claim) => claim.kind === "replay"
       ? { success: true, externalPostId: claim.entry.provider_ref ?? undefined, platform }
-      : { success: false, platform, error: claim.kind === "refused" ? claim.error : `publish ${claim.kind === "unknown" ? "outcome unknown — not re-posted; reconcile it first" : "already in flight"}` },
+      : { success: false, platform, outcomeUnknown: claim.kind !== "refused", error: claim.kind === "refused" ? claim.error : `publish ${claim.kind === "unknown" ? "outcome unknown — not re-posted; reconcile it first" : "already in flight"}` },
   }, opts)
 }
 
@@ -153,9 +162,15 @@ async function publishToSocialPlatformUnledgered(
     // adding it to the limits table degrades to today's behaviour (published,
     // unchecked) instead of a false "unknown platform" on a platform that IS
     // supported.
-    const preflight = validateContentForPlatform(platform, composeText(platform, params), params.mediaUrls)
-    if (!preflight.valid && !preflight.error?.startsWith("Unknown platform")) {
-      return { success: false, error: preflight.error, platform }
+    // Count first, so an over-cap post costs no request at all; then learn what each file is and judge the mix.
+    const text = composeText(platform, params)
+    params = { ...params, deadline: params.deadline ?? Date.now() + PUBLISH_WAIT_MS }
+    for (const kinds of [undefined, "resolve"] as const) {
+      if (kinds) params = { ...params, kinds: await mediaKinds(params.mediaUrls ?? []) }
+      const preflight = validateContentForPlatform(platform, text, params.mediaUrls, params.kinds)
+      if (!preflight.valid && !preflight.error?.startsWith("Unknown platform")) {
+        return { success: false, error: preflight.error, platform }
+      }
     }
 
     switch (platform.toLowerCase()) {
@@ -186,6 +201,7 @@ async function publishToSocialPlatformUnledgered(
     console.error(`[social/publisher] Failed to publish to ${platform}:`, error)
     return {
       success: false,
+      ...(error instanceof OutOfTime ? { deferred: true } : {}),
       error: error.message || `Failed to publish to ${platform}`,
       platform,
     }
@@ -221,23 +237,44 @@ function createdPost(platform: string, res: { ok: boolean; error?: string | null
   return { success: true, externalPostId: String(id), platform }
 }
 
-/** Ask until `step` answers or the budget is spent (null). */
+class OutOfTime extends Error {}
+/** Longest one publish waits on a provider when the caller names no deadline (well inside a 300 s route). */
+const PUBLISH_WAIT_MS = 100_000
+
+/** Ask until `step` answers, the attempts are spent, or the deadline passes (null). */
 async function pollFor<T>(params: PublishParams, step: () => Promise<T | null>): Promise<T | null> {
-  const { intervalMs, attempts } = params.poll ?? { intervalMs: 10_000, attempts: 18 }
+  const { intervalMs, attempts } = params.poll ?? { intervalMs: 5_000, attempts: 40 }
   for (let i = 0; i < attempts; i++) {
+    if (Date.now() >= (params.deadline ?? Infinity)) return null
     const v = await step()
     if (v !== null) return v
     if (intervalMs > 0 && i < attempts - 1) await new Promise((r) => setTimeout(r, intervalMs))
   }
   return null
 }
+/** Before the post exists: still processing / out of time is a later retry, never a failure of the post. */
+function notReady(step: string, why: string): Error {
+  return new OutOfTime(`${step}: ${why}. Nothing was posted; it can be tried again.`)
+}
+
+type MediaType = "image" | "video"
+/** What each file IS: its extension, else the server's content type (one byte is asked for). Unknown is refused, never guessed. */
+async function mediaKinds(urls: string[]): Promise<MediaType[]> {
+  const out: MediaType[] = []
+  for (const url of urls) {
+    const byName = classifyMediaUrl(url)
+    if (byName !== "unknown") { out.push(byName); continue }
+    out.push((await downloadMedia(url, { Range: "bytes=0-0" })).kind === "video" ? "video" : "image")
+  }
+  return out
+}
 
 interface Media { bytes: Buffer; type: string; kind: "image" | "gif" | "video" }
 const MIME: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm" }
 
 /** The source file's bytes, for the providers that take an upload. Public hosts only: media URLs arrive from request bodies. */
-async function downloadMedia(url: string): Promise<Media> {
-  const res = await callConnector<Buffer>({ connector: "asset-download", baseUrl: "", path: "", url, method: "GET", auth: { style: "none" }, responseType: "arraybuffer", timeoutMs: 60_000, publicHostOnly: true })
+async function downloadMedia(url: string, headers?: Record<string, string>): Promise<Media> {
+  const res = await callConnector<Buffer>({ connector: "asset-download", baseUrl: "", path: "", url, method: "GET", headers, auth: { style: "none" }, responseType: "arraybuffer", timeoutMs: 60_000, publicHostOnly: true })
   if (!res.ok || !res.data?.byteLength) throw notSent("The media file could not be fetched", res.error)
   const header = String(res.headers?.["content-type"] ?? "").split(";")[0].trim().toLowerCase()
   const ext = url.split(/[?#]/)[0].split(".").pop()?.toLowerCase() ?? ""
@@ -248,8 +285,8 @@ async function downloadMedia(url: string): Promise<Media> {
 
 /** A multipart/binary upload through the gateway. */
 async function upload(connector: string, step: string, url: string, token: string, body: unknown, bodyType: "binary" | "multipart", headers?: Record<string, string>, method: "POST" | "PUT" = "POST") {
-  const res = await callConnector<any>({ connector, baseUrl: "", path: "", url, method, auth: { style: "bearer", token }, headers, body, bodyType, timeoutMs: 120_000 })
-  if (!res.ok) throw notSent(step, res.error)
+  const res = await callConnector<any>({ connector, baseUrl: "", path: "", url, method, auth: { style: "bearer", token }, headers, body, bodyType, timeoutMs: 60_000 })
+  if (!res.ok) throw notSent(step, connector === "twitter" && res.status === 403 ? `${X_RECONNECT} (${res.error})` : res.error)
   return res
 }
 
@@ -270,9 +307,13 @@ async function publishToFacebook(params: PublishParams): Promise<PublishResult> 
     const res = await graphPost<any>(params.accessToken, [params.accountId, edge], body)
     return createdPost("facebook", res, res.data?.id)
   }
+  const feed = async (body: Record<string, unknown>) => {
+    const res = await graphPost<any>(params.accessToken, [params.accountId, "feed"], body)
+    return createdPost("facebook", res, res.data?.id)
+  }
   // https://developers.facebook.com/docs/pages-api/posts/
-  if (media.length === 0) return post("feed", { message: content })
-  if (media.length === 1 && classifyMediaUrl(media[0]) === "video") {
+  if (media.length === 0) return feed({ message: content })
+  if (media.length === 1 && params.kinds?.[0] === "video") {
     // https://developers.facebook.com/docs/graph-api/reference/page/videos/ (file_url); processing is read back from video.status
     const created = await post("videos", { file_url: media[0], description: content })
     if (!created.success) return created
@@ -292,7 +333,7 @@ async function publishToFacebook(params: PublishParams): Promise<PublishResult> 
   // Multi-photo post (same page, "Uploading an unpublished photo" then /feed attached_media): all photos or no post.
   const ids: string[] = []
   for (const url of media) ids.push(await graphStep(params.accessToken, [params.accountId, "photos"], { url, published: false }, `Facebook photo ${ids.length + 1} of ${media.length}`))
-  return post("feed", { message: content, attached_media: ids.map((id) => ({ media_fbid: id })) })
+  return feed({ message: content, attached_media: ids.map((id) => ({ media_fbid: id })) })
 }
 
 /** https://developers.facebook.com/docs/instagram-platform/content-publishing/ — GET /<container>?fields=status_code */
@@ -303,25 +344,30 @@ async function instagramContainerReady(params: PublishParams, id: string, what: 
     const s = res.data?.status_code
     return s === "FINISHED" || s === "ERROR" || s === "EXPIRED" ? (s as string) : null
   })
-  if (state !== "FINISHED") throw notSent(what, state ? `Instagram reported ${state}` : "Instagram did not finish processing it in time")
+  if (!state) throw notReady(what, "Instagram had not finished processing it")
+  if (state !== "FINISHED") throw notSent(what, `Instagram reported ${state}`)
 }
 
 async function publishToInstagram(params: PublishParams): Promise<PublishResult> {
   const media = params.mediaUrls ?? []
   if (media.length === 0) throw new Error("Instagram requires media")
   const caption = composeText("instagram", params)
-  const container = (body: Record<string, unknown>, step: string) => graphStep(params.accessToken, [params.accountId, "media"], body, step)
+  const container = async (body: Record<string, unknown>, step: string) => {
+    const res = await graphPost<any>(params.accessToken, [params.accountId, "media"], body)
+    if (!res.ok || !res.data?.id) throw notSent(step, res.error)
+    return String(res.data.id)
+  }
 
   // https://developers.facebook.com/docs/instagram-platform/content-publishing/ — single image, reel, or carousel containers
   let creationId: string
   if (media.length === 1) {
-    const video = classifyMediaUrl(media[0]) === "video"
+    const video = params.kinds?.[0] === "video"
     creationId = await container(video ? { media_type: "REELS", video_url: media[0], caption, share_to_feed: true } : { image_url: media[0], caption }, "Instagram media container")
     if (video) await instagramContainerReady(params, creationId, "Instagram reel")
   } else {
     const children: string[] = []
     for (const url of media) {
-      const video = classifyMediaUrl(url) === "video"
+      const video = params.kinds?.[children.length] === "video"
       const what = `Instagram carousel item ${children.length + 1} of ${media.length}`
       const id = await container(video ? { media_type: "VIDEO", video_url: url, is_carousel_item: true } : { image_url: url, is_carousel_item: true }, what)
       if (video) await instagramContainerReady(params, id, what)
@@ -395,7 +441,8 @@ async function publishToLinkedIn(params: PublishParams): Promise<PublishResult> 
         const s = res.data?.recipes?.[0]?.status
         return s === "AVAILABLE" || s === "CLIENT_ERROR" || s === "INCOMPLETE" ? (s as string) : null
       })
-      if (state !== "AVAILABLE") throw notSent("LinkedIn video processing", state ? `LinkedIn reported ${state}` : "LinkedIn did not finish processing it in time")
+      if (!state) throw notReady("LinkedIn video processing", "LinkedIn had not finished processing it")
+      if (state !== "AVAILABLE") throw notSent("LinkedIn video processing", `LinkedIn reported ${state}`)
     }
   }
 
@@ -429,7 +476,7 @@ async function uploadToX(params: PublishParams, f: Media, what: string): Promise
     fd.append("media", new Blob([new Uint8Array(bytes)], { type: f.type }), "media")
     return fd
   }
-  // A connection made before the `media` scope was requested is refused here: reconnect X.
+  // A connection made before the upload scope was requested is refused by X here (403).
   if (f.kind === "image") {
     // https://docs.x.com/x-api/media/upload-media
     const res = await upload("twitter", what, `${X_API}/2/media/upload`, params.accessToken, form({ media_category: "tweet_image" }, f.bytes), "multipart")
@@ -438,7 +485,7 @@ async function uploadToX(params: PublishParams, f: Media, what: string): Promise
   }
   const init = await socialPost("twitter", X_API, "2/media/upload/initialize", { media_type: f.type, total_bytes: f.bytes.byteLength, media_category: f.kind === "gif" ? "tweet_gif" : "tweet_video" }, auth)
   const id = init.data?.data?.id
-  if (!init.ok || !id) throw notSent(what, init.error)
+  if (!init.ok || !id) throw notSent(what, init.status === 403 ? `${X_RECONNECT} (${init.error})` : init.error)
   for (let at = 0, i = 0; at < f.bytes.byteLength; at += X_CHUNK, i++) {
     await upload("twitter", what, `${X_API}/2/media/upload/${id}/append`, params.accessToken, form({ segment_index: String(i) }, f.bytes.subarray(at, at + X_CHUNK)), "multipart")
   }
@@ -451,12 +498,16 @@ async function uploadToX(params: PublishParams, f: Media, what: string): Promise
       info = res.data?.data?.processing_info
       return info?.state === "succeeded" || info?.state === "failed" ? (info.state as string) : null
     })
-    if (state !== "succeeded") throw notSent(what, state ? `X could not process it (${info?.error?.message ?? "failed"})` : "X did not finish processing it in time")
+    if (!state) throw notReady(what, "X had not finished processing it")
+    if (state !== "succeeded") throw notSent(what, `X could not process it (${info?.error?.message ?? "failed"})`)
   }
   return String(id)
 }
 
+const X_RECONNECT = "reconnect X to post media"
 async function publishToTwitter(params: PublishParams): Promise<PublishResult> {
+  // A grant recorded without the upload scope is refused before anything is fetched; text posts are unaffected.
+  if (params.mediaUrls?.length && !xGrantCanUploadMedia(params.grantedScope)) throw new Error(`This X connection was made without permission to upload — ${X_RECONNECT}. Nothing was posted.`)
   const files: Media[] = []
   for (const url of params.mediaUrls ?? []) files.push(await downloadMedia(url))
   if (files.length > 1 && files.some((f) => f.kind !== "image")) throw new Error("X takes several photos, or one video, or one animated GIF in a post — not a mix. Nothing was posted.")
@@ -618,30 +669,42 @@ async function publishToGoogleBusiness(params: PublishParams): Promise<PublishRe
 /**
  * Validate platform-specific content requirements
  */
+/**
+ * WHAT ONE POST MAY CARRY — the one table. photos / videos = how many; mix = both together. A post over a cap is refused before
+ * any upload; nothing is split (no brief allows it).
+ *   facebook  https://developers.facebook.com/docs/pages-api/posts/ · /docs/graph-api/reference/page/photos/ — no cap stated
+ *   instagram https://developers.facebook.com/docs/instagram-platform/content-publishing/ — 10 set on review 2026-12-30; the page
+ *             read that day says 20. VERIFY before live.
+ *   linkedin  https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/multiimage-post-api — 2..20 images
+ *   twitter   https://docs.x.com/x-api/posts/create-post — 4 set on review 2026-12-30; the page read that day says 20 photos,
+ *             1 GIF or 1 video. VERIFY before live.
+ *   tiktok    https://developers.tiktok.com/doc/content-posting-api-reference-direct-post — one video
+ *   youtube   https://developers.google.com/youtube/v3/docs/videos/insert — one video
+ *   pinterest https://developers.pinterest.com/docs/api/v5/pins-create/ — one image here (description 800, title 100)
+ *   google    https://developers.google.com/my-business/reference/rest/v4/accounts.locations.localPosts — one photo here
+ */
+const PLATFORM_LIMITS: Record<string, { maxLength: number; requiresMedia: boolean; photos: number; videos: number; mix?: boolean }> = {
+  facebook: { maxLength: 63206, requiresMedia: false, photos: Infinity, videos: 1 },
+  instagram: { maxLength: 2200, requiresMedia: true, photos: 10, videos: 10, mix: true },
+  linkedin: { maxLength: 3000, requiresMedia: false, photos: 20, videos: 1 },
+  twitter: { maxLength: 280, requiresMedia: false, photos: 4, videos: 1 },
+  tiktok: { maxLength: 2200, requiresMedia: true, photos: 0, videos: 1 },
+  youtube: { maxLength: 5000, requiresMedia: true, photos: 0, videos: 1 },
+  pinterest: { maxLength: 800, requiresMedia: true, photos: 1, videos: 0 },
+  google_business: { maxLength: 1500, requiresMedia: false, photos: 1, videos: 0 },
+}
+
 // Module-private since 2026-09-08 — no importer outside this file; outside mentions are prose (category B tranche 2).
 /** `text` is the composed post (composeText). Media of an unreadable kind counts as a photo; the provider is the final check. */
 function validateContentForPlatform(
   platform: string,
   text: string,
-  mediaUrls?: string[]
+  mediaUrls?: string[],
+  /** Absent on the first (count-only) pass. */
+  kinds?: MediaType[]
 ): { valid: boolean; error?: string } {
-  /** photos / videos = how many one post carries; mix = photos and videos together (carousel). */
-  const platformRequirements: Record<
-    string,
-    { maxLength: number; requiresMedia: boolean; photos: number; videos: number; mix?: boolean }
-  > = {
-    facebook: { maxLength: 63206, requiresMedia: false, photos: Infinity, videos: 1 },
-    instagram: { maxLength: 2200, requiresMedia: true, photos: 20, videos: 20, mix: true },
-    linkedin: { maxLength: 3000, requiresMedia: false, photos: 20, videos: 1 },
-    twitter: { maxLength: 280, requiresMedia: false, photos: 20, videos: 1 },
-    tiktok: { maxLength: 2200, requiresMedia: true, photos: 0, videos: 1 },
-    youtube: { maxLength: 5000, requiresMedia: true, photos: 0, videos: 1 },
-    pinterest: { maxLength: 800, requiresMedia: true, photos: 1, videos: 0 },
-    google_business: { maxLength: 1500, requiresMedia: false, photos: 1, videos: 0 },
-  }
-
   const key = platform.toLowerCase()
-  const req = platformRequirements[key]
+  const req = PLATFORM_LIMITS[key]
   if (!req) {
     return { valid: false, error: `Unknown platform: ${platform}` }
   }
@@ -659,14 +722,15 @@ function validateContentForPlatform(
   if (req.requiresMedia && media.length === 0) {
     return { valid: false, error: `${platform} requires media` }
   }
-  const videos = media.filter((u) => classifyMediaUrl(u) === "video").length
-  // TikTok / YouTube take one file and it is a video: an unreadable kind is left to the provider.
-  const photos = req.photos === 0 ? media.filter((u) => classifyMediaUrl(u) === "image").length : media.length - videos
+  const most = Math.max(req.photos, req.videos)
+  const overCap = () => ({ valid: false, error: `${platform} cannot carry ${media.length} media files in one post (at most ${req.photos} photos or ${req.videos} video) — not sent, rather than posting only some` })
+  if (media.length > most) return overCap()
+  if (!kinds) return { valid: true }
+  const videos = kinds.filter((k) => k === "video").length
+  const photos = media.length - videos
   if (videos > 0 && req.videos === 0) return { valid: false, error: `${platform} posts here cannot carry video — not sent` }
   if (photos > 0 && req.photos === 0) return { valid: false, error: `${platform} posts here cannot carry photos — not sent` }
-  if (req.photos === 0 ? media.length > 1 : photos > req.photos || videos > req.videos) {
-    return { valid: false, error: `${platform} cannot carry ${media.length} media files in one post (at most ${req.photos} photos or ${req.videos} video) — not sent, rather than posting only some` }
-  }
+  if (photos > req.photos || videos > req.videos) return overCap()
   if (!req.mix && videos > 0 && photos > 0) return { valid: false, error: `${platform} cannot mix photos and video in one post — not sent, rather than posting only some` }
 
   return { valid: true }
