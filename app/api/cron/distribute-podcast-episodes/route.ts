@@ -94,6 +94,8 @@ export async function GET(request: NextRequest) {
       .in("status", ["completed", "scheduled"])
       .eq("approval_status", "approved")
       .is("published_at", null)
+      // Due only, IN THE QUERY: filtered after .limit(10), ten future episodes starved every tenant.
+      .or(`status.eq.completed,scheduled_at.lte.${new Date().toISOString()}`)
       .not("publish_channels", "eq", "{}")
       .order("created_at", { ascending: true })
       .limit(10)
@@ -116,7 +118,6 @@ export async function GET(request: NextRequest) {
     // ══════════════════════════════════════════════════════════════════════════
     syndicationByEpisode.clear() // a warm instance replayed last tick's answer
     for (const episode of episodes) {
-      if (episode.status === "scheduled" && !(Date.parse(String(episode.scheduled_at ?? "")) <= Date.now())) continue
       results.processed++
 
       try {
@@ -171,6 +172,7 @@ export async function GET(request: NextRequest) {
         // ══════════════════════════════════════════════════════════════════════
         let allSucceeded = true
         let anySucceeded = false
+        let pending = false // a channel still queued for a later tick
 
         for (const channelName of remainingChannels) {
           const channelConfig = enabledChannelMap.get(channelName)
@@ -195,6 +197,7 @@ export async function GET(request: NextRequest) {
           // A transient failure re-queued by the retry policy waits for its next_attempt_at (bounded backoff).
           if (existingLog && !podcastRetryDue(existingLog.provider_response, new Date())) {
             allSucceeded = false
+            pending = true
             continue
           }
 
@@ -276,6 +279,7 @@ export async function GET(request: NextRequest) {
               .eq("id", logId), { table: "podcast_distribution_log", flow: "podcast_distribution_log_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
 
             allSucceeded = false
+            if (verdict.retry) pending = true
             results.failed++
             results.errors.push(
               `Episode ${episode.id} → ${channelName}: ${distError.message}${verdict.retry ? ` (transient — retry ${verdict.state.attempts} at ${verdict.state.next_attempt_at})` : ` (${verdict.state.terminal_reason})`}`
@@ -304,6 +308,15 @@ export async function GET(request: NextRequest) {
               published_at: new Date().toISOString(),
             })
             .eq("id", episode.id), { table: "podcast_episodes", flow: "podcast_episodes_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
+        }
+
+        // Nothing left to try and not every channel got it: the episode closes as 'failed'. Left 'completed' it would hold one of
+        // the ten slots on every tick.
+        if (!allSucceeded && !pending) {
+          const { error: closeErr } = await supabase.from("podcast_episodes")
+            .update({ status: "failed", error_message: `Not published on every channel: ${results.errors.filter((e) => e.startsWith(`Episode ${episode.id}`)).join("; ") || "an earlier attempt failed"}`.slice(0, 1000) })
+            .eq("id", episode.id)
+          if (closeErr) console.error(`[distribute-podcast] episode ${episode.id} not closed: ${closeErr.message}`)
         }
 
         // THE VERSION THAT WENT OUT (owner ruling 20 — wave 145, lane 145Z; lane 145G Outside-lane 4): the episode's script (what

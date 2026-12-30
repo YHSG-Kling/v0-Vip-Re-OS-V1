@@ -81,6 +81,7 @@ export async function transitionProductDraftAction(input: { id: string; to: stri
   }
   const patch: Record<string, unknown> = { status: input.to, updated_at: new Date().toISOString() }
   if (input.to === "posted") patch.permalink = (input.permalink ?? "").trim()
+  else patch.permalink = null // releases a publish claim (platform-social.ts publishProductDraftAction) when a person re-works the draft
   const { error } = await svc.from("platform_social_drafts").update(patch).eq("id", input.id)
   if (error) return { ok: false, error: error.message }
   await audit(auth.userId, auth.email, `platform_content.${input.to}`, input.id, { permalink: input.permalink ?? null })
