@@ -125,17 +125,22 @@ const rendersLogo = (source: string): boolean => {
     (ts.isTemplateSpan(n) && carries(n.expression)) ||
     (ts.isCallExpression(n) && !/^console\./.test(n.expression.getText(sf)) && !SOURCES.has(n.expression.getText(sf)) && n.arguments.some((x) => ts.isIdentifier(x) && carries(x))))
 }
-const LOGO_HOLD = /publicPageLogoHold\(|Not mailed — add your logo|runComplianceGate\([\s\S]{0,400}?(mediaUrls|piece\b|contentType: "ad")/
+// A HOLD is a refusal on the empty-logo branch: the gate's own hold, a mail refusal, or `if (!…logo…)` that returns, throws or
+// names it missing. Taking the logo from the cascade is NOT enough — with none on file that path would publish bare.
+const LOGO_HOLD = /publicPageLogoHold\(|Not mailed — add your logo|runComplianceGate\([\s\S]{0,400}?(mediaUrls|piece\b|contentType: "ad")|if \(!\(?(?:await )?(?:resolveBrandLogo\(|[\w.?]*[lL]ogo\w*\))[\s\S]{0,300}?(?:\breturn\b|\bthrow\b|missing\.push)/
 const holdsLogo = (source: string) => LOGO_HOLD.test(stripComments(source))
 /** A module that runs the outbound gate for a VISUAL channel is a marketing output path too. */
 const visualOutbound = (source: string) => /evaluateOutbound\([\s\S]{0,900}?messageType:\s*"(social|direct_mail|ad)"/.test(stripComments(source))
 const walk = (d: string): string[] => readdirSync(join(process.cwd(), d), { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(`${d}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${d}/${e.name}`] : [])
 const callsOf = (source: string) => [...new Set([...stripComments(source).matchAll(OUTPUT_CALL)].map((m) => m[1]))]
+/** Hand-off modules whose hold sits one step up: each named holder is itself checked to hold. */
+const HELD_BY: Record<string, string[]> = {}
 const covered = (source: string): boolean => {
-  if (rendersLogo(source) || holdsLogo(source)) return true
+  if (holdsLogo(source)) return true
   const calls = callsOf(source)
-  return calls.length > 0 && calls.every((c) => CARRIER[c] !== undefined)
+  return !rendersLogo(source) && calls.length > 0 && calls.every((c) => CARRIER[c] !== undefined)
 }
+const coveredFile = (f: string): boolean => covered(src(f)) || (!!HELD_BY[f] && rendersLogo(src(f)) && HELD_BY[f].every((h) => holdsLogo(src(h))))
 
 function logoCensus() {
   console.log("\n[OI-W160-13 · logo census, derived from the calls in lib/ and app/]")
@@ -144,14 +149,14 @@ function logoCensus() {
   const excluded = population.filter((f) => EXCLUDED[f])
   const others = population.filter((f) => !EXCLUDED[f] && OTHER_LANE.some(([re]) => re.test(f)))
   const own = population.filter((f) => !EXCLUDED[f] && !others.includes(f))
-  const bare = own.filter((f) => !covered(src(f)))
-  const laneBare = others.filter((f) => !covered(src(f)))
+  const bare = own.filter((f) => !coveredFile(f))
+  const laneBare = others.filter((f) => !coveredFile(f))
   console.log(`  denominator: ${population.length} modules = ${own.length} judged + ${others.length} other lanes + ${excluded.length} excluded (from ${all.length} files scanned)`)
   for (const f of excluded) console.log(`  • EXCLUDED ${f}: ${EXCLUDED[f]}`)
-  for (const f of others) console.log(`  • ${OTHER_LANE.find(([re]) => re.test(f))![1]}: ${f} — ${covered(src(f)) ? "covered" : "DOES NOT carry or hold the logo"}`)
+  for (const f of others) console.log(`  • ${OTHER_LANE.find(([re]) => re.test(f))![1]}: ${f} — ${coveredFile(f) ? "covered" : "DOES NOT carry or hold the logo"}`)
   console.log(`  judged: ${own.length - bare.length}/${own.length} covered; other lanes: ${others.length - laneBare.length}/${others.length}`)
   check(`every judged marketing output path carries the logo or holds (${bare.join(", ") || "none bare"})`, own.length > 0 && bare.length === 0)
-  check("every carrier module carries or holds the logo itself", [...new Set(Object.values(CARRIER))].every((f) => rendersLogo(src(f)) || holdsLogo(src(f))))
+  check("every carrier module carries or holds the logo itself", [...new Set(Object.values(CARRIER))].every((f) => coveredFile(f) || OTHER_LANE.some(([re]) => re.test(f))))
   check("no exclusion is stale (each names a module still in the population)", Object.keys(EXCLUDED).every((f) => population.includes(f)), )
   for (const f of Object.keys(EXCLUDED).filter((f) => !population.includes(f))) console.log(`  STALE ${f}`)
   // The reviewer's two misuses (natr5), rebuilt as planted files: both name the cascade and a logo, neither puts its logo on the piece.
@@ -159,7 +164,10 @@ function logoCensus() {
   const readAndDrop = 'const brand = await resolveBrandContext({ brokerageId }); console.log(brand.visual.logoUrl); await renderStill({ name: brand.displayName })'
   check("CONTROL — PLANTED MISUSE 1 (the brand is resolved, the piece takes the logo column) is caught", !covered(otherSource))
   check("CONTROL — PLANTED MISUSE 2 (the logo is read and dropped) is caught", !covered(readAndDrop))
-  check("CONTROL — the same two, with the cascade's logo on the piece, pass", covered(otherSource.replace("logoUrl: row.logo_url", "logoUrl: brand.visual.logoUrl")) && covered(readAndDrop.replace("name: brand.displayName }", "name: brand.displayName, logoUrl: brand.visual.logoUrl }")))
+  const bareNull = 'const logoUrl = await resolveBrandLogo({ brokerageId }); await renderStill({ logo: logoUrl })'
+  check("CONTROL — PLANTED MISUSE 3 (natr5 r6 plant 2: the cascade's logo, published bare when none is on file) is caught", rendersLogo(bareNull) && !covered(bareNull))
+  check("CONTROL — the same with a refusal on the empty-logo branch passes", covered(bareNull.replace("await renderStill", 'if (!logoUrl) return { error: "add your logo" }; await renderStill')))
+  check("CONTROL — the same two, with the cascade's logo on the piece and a hold, pass", covered('if (!logoUrl) return; ' + otherSource.replace("logoUrl: row.logo_url", "logoUrl: brand.visual.logoUrl")) && covered('if (!logoUrl) return; ' + readAndDrop.replace("name: brand.displayName }", "name: brand.displayName, logoUrl: brand.visual.logoUrl }")))
   console.log("  BLIND SPOTS: flow is followed by NAME inside one file (no scopes, no cross-file, a fallback chain counts if any arm is the cascade's); a HOLD is recognised by its call text, not proven to block; CARRIER modules are trusted to be the one the call reaches; artwork made without the listed calls or a social/direct_mail outbound check (lib/ads/ad-creator.ts is seen ONLY through the latter) is not seen; public pages only in the listed route folders.")
   check("CONTROL — a planted caller that reads brokerages.logo_url itself is caught", callsOf('await generateImage({})').length === 1 && !covered('const { data: b } = await svc.from("brokerages").select("logo_url"); await generateImage({ brand: { logoUrl: b.logo_url } }) // resolveBrandContext'))
   check("CONTROL — a planted path that resolves the brand but shows only the name is caught", !covered('const b = await resolveBrandContext({ brokerageId }); await renderStill({ name: b.brokerageName })'))
