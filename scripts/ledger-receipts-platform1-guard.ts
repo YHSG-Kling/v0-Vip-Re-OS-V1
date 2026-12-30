@@ -210,6 +210,8 @@ const COMMON: Record<string, Record<string, unknown>> = {
   "@/lib/kernel/portal-auth": { requireVendorActor: async (v: string) => ({ userId: U, vendorId: v, brokerageId: B }) },
   "@/lib/auth/resolve-user-role": { isAdminOrBroker: () => true, isTenantCommerceAdmin: () => true, isBrokerageFinanceAdmin: () => true, resolveTenantAdmin: async () => ({ ok: true, isTenantAdmin: true }), isPlatformStaffIdentity: () => false },
   "@/lib/errors": { handleError: (e: any) => ({ success: false, error: e instanceof Error ? e.message : String(e?.message ?? e) }) },
+  // Mirrors lib/branding/logo-authority.ts for a seat that is not a team lead (the tier arm is driven in test:brand-cascade).
+  "@/lib/branding/logo-authority": { brokerageLogoRefusal: async (_db: unknown, _b: string, userType?: string) => (userType === "team_lead" ? "refused" : null) },
   "@/lib/db/best-effort": { bestEffort: async (p: any) => { try { return await p } catch { return null } } },
   "@/lib/validations": { isValidUUID: (s: string) => /^[0-9a-f-]{36}$/i.test(s) },
   "@/lib/security/secret-crypto": { encryptSecret: (s: string) => `enc:${s.length}`, isEncryptionConfigured: () => true },
