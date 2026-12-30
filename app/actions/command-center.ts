@@ -589,6 +589,19 @@ export async function approveAgentAction(params: { queue: Queue; actionId: strin
   if (params?.queue === "client_message") return clientMessageDecision("approve", params.actionId, params.editedBody, params.revision)
   // OI-P7-3 (lane YF): a marketing piece is decided by THE ONE function, for every seat it admits — never by this card's roster.
   if (CONTENT_PIECE_QUEUES.has(params?.queue as ContentQueue)) return contentPieceDecision("approve", params.queue as ContentQueue, params.actionId)
+  // An ad somebody else pays for is decided by the PAYER, whatever their seat, and by no broker (approval-authority adPayerVerdict).
+  if (params?.queue === "ads") {
+    const seat = await requireSessionSeat()
+    if ("error" in seat) return { ok: false, error: seat.error }
+    const { adPayerVerdict } = await import("@/lib/kernel/approval-authority")
+    const verdict = await adPayerVerdict(createServiceClient(), { actionId: params.actionId, userId: seat.userId, brokerageId: seat.brokerageId })
+    if (verdict && !verdict.ok) return { ok: false, error: verdict.reason }
+    if (verdict) {
+      const run = await executeAdManagerAction(params.actionId, seat.userId)
+      revalidatePath("/dashboard/admin/command-center")
+      return { ok: run.status === "succeeded", status: run.status, result: run.result }
+    }
+  }
   const actor = await requireApprover()
   if ("error" in actor) return { ok: false, error: actor.error }
 
@@ -631,6 +644,21 @@ export async function approveAgentAction(params: { queue: Queue; actionId: strin
 export async function rejectAgentAction(params: { queue: Queue; actionId: string; revision?: string }) {
   if (params?.queue === "client_message") return clientMessageDecision("reject", params.actionId, undefined, params.revision)
   if (CONTENT_PIECE_QUEUES.has(params?.queue as ContentQueue)) return contentPieceDecision("reject", params.queue as ContentQueue, params.actionId)
+  // The payer closes a proposal on their own ad whatever their seat; nobody else does (approval-authority adPayerVerdict).
+  if (params?.queue === "ads") {
+    const seat = await requireSessionSeat()
+    if ("error" in seat) return { ok: false, error: seat.error }
+    const { adPayerVerdict } = await import("@/lib/kernel/approval-authority")
+    const verdict = await adPayerVerdict(createServiceClient(), { actionId: params.actionId, userId: seat.userId, brokerageId: seat.brokerageId })
+    if (verdict && !verdict.ok) return { ok: false, error: verdict.reason }
+    if (verdict) {
+      const { data, error } = await createServiceClient().from("ad_manager_actions").update({ status: "skipped", approved_by: seat.userId, approved_at: new Date().toISOString() })
+        .eq("id", params.actionId).eq("brokerage_id", seat.brokerageId).eq("status", "proposed").select("id")
+      if (error || !data?.length) return { ok: false, error: error?.message ?? "This proposal is no longer waiting." }
+      revalidatePath("/dashboard/admin/command-center")
+      return { ok: true, status: "skipped" as const }
+    }
+  }
   const actor = await requireApprover()
   if ("error" in actor) return { ok: false, error: actor.error }
 

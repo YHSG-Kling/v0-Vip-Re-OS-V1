@@ -178,3 +178,44 @@ export async function adCampaignReach(db: { from: (t: string) => any }, brokerag
   const mine = new Set([userId, ...((agents ?? []) as Array<{ user_id: string }>).map((a) => a.user_id)])
   return (c) => (!!c.agent_user_id && mine.has(c.agent_user_id)) || (!!c.team_id && led.has(c.team_id))
 }
+
+/**
+ * WHO SEES AD SPEND (integrator ruling under CLAUDE.md §5, 2026-12-30): whoever paid it, and no other seat. The brokerage's own
+ * spend and totals go to the finance-admin seats and compliance_officer (read only, m467), who also keep sight of each campaign.
+ * A solo tenant's agent, and a team tenant's lead, ARE the payer of the tenant's own money. Reach (above) says which campaigns a
+ * seat sees; this says whether it sees the money. Throws when the seat or the plan cannot be read.
+ */
+export async function adSpendSight(db: { from: (t: string) => any }, brokerageId: string, userId: string) {
+  const [me, brk, teams] = await Promise.all([
+    db.from("users").select("user_type").eq("id", userId).eq("brokerage_id", brokerageId).maybeSingle(),
+    db.from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle(),
+    db.from("teams").select("id").eq("team_lead_id", userId).eq("brokerage_id", brokerageId),
+  ])
+  const unread = me.error ?? brk.error ?? teams.error
+  if (unread || !me.data) throw new Error(`your seat could not be read (${unread?.message ?? "not a member of this brokerage"})`)
+  const role = String((me.data as { user_type?: string | null }).user_type ?? "")
+  const plan = (brk.data as { plan_tier?: string | null } | null)?.plan_tier ?? null
+  const led = new Set(((teams.data ?? []) as Array<{ id: string }>).map((t) => t.id))
+  const { BROKERAGE_FINANCE_ADMIN_USER_TYPES } = await import("@/lib/auth/resolve-user-role")
+  const books = BROKERAGE_FINANCE_ADMIN_USER_TYPES.has(role) || role === "compliance_officer"
+  const principal = (plan === "solo_agent" && (role === "agent" || role === "team_lead")) || (plan === "team" && role === "team_lead")
+  type Marks = { payer?: { owner_type?: string; owner_id?: string } | null; pay_from_own?: string; pay_from_team?: string } | null
+  const marks = (c: { targeting_config?: unknown }) => (c.targeting_config ?? {}) as NonNullable<Marks>
+  const paidByViewer = (c: { targeting_config?: unknown }): boolean => {
+    const t = marks(c)
+    if (t.payer) return (t.payer.owner_type === "agent" && t.payer.owner_id === userId) || (t.payer.owner_type === "team" && led.has(String(t.payer.owner_id)))
+    if (t.pay_from_own) return t.pay_from_own === userId
+    return !!t.pay_from_team && led.has(t.pay_from_team)
+  }
+  /** The tenant's own money (the default when no payer is recorded and nobody chose to pay). */
+  const paidByTenant = (c: { targeting_config?: unknown }): boolean => {
+    const t = marks(c)
+    if (plan === "solo_agent") return true
+    if (t.payer) return t.payer.owner_type === "brokerage" || (plan === "team" && t.payer.owner_type === "team")
+    return !t.pay_from_own && (!t.pay_from_team || plan === "team")
+  }
+  return {
+    role, plan, seesBrokerageSpend: books || principal, paidByViewer, paidByTenant,
+    seesSpend: (c: { targeting_config?: unknown }): boolean => books || paidByViewer(c) || (principal && paidByTenant(c)),
+  }
+}

@@ -232,6 +232,14 @@ async function proposeBudgetRebalance(svc: any, brokerageId: string, now: Date):
   const decision = decideBudgetRebalance(rows)
   if (!decision) return { proposed: false, staleLeftOut }
 
+  // An agent's or a team's own money is never compared into the brokerage's envelope or its approval queue (OI-W160-12).
+  const { holdShiftForPayer } = await import("@/lib/ads/ad-manager")
+  const daily = (id: string) => Number(rows.find((r) => r.campaignId === id)?.dailyBudget ?? 0)
+  const step = Math.floor(daily(decision.fromCampaignId) * AUTONOMOUS_SHIFT_SHARE)
+  try {
+    if (await holdShiftForPayer(svc, brokerageId, [{ id: decision.fromCampaignId, daily: daily(decision.fromCampaignId) - step }, { id: decision.toCampaignId, daily: daily(decision.toCampaignId) + step }], decision.reason)) return { proposed: false, staleLeftOut }
+  } catch (e) { console.error("[ad-outcome-loop]", (e as Error).message); return { proposed: false, staleLeftOut } }
+
   // Wave 108F — CONTROLLED AUTONOMOUS BUDGETING: a PROVEN rebalance inside the tenant's ads_budget_shift envelope
   // (≤ pct of the live monthly budget, consumed atomically through the ONE enforcement function) moves without a
   // human; anything unproven, over the envelope, or refused falls through to the gated proposal below — unchanged.

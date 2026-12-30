@@ -96,7 +96,7 @@ import {
 } from "@/lib/ads/audience-exclusion"
 import { CtvLane, type CtvEligibleVideo, type CtvCampaignRow } from "./ctv-lane"
 import { ChatgptLane, type ChatgptEligibleListing, type ChatgptCampaignRow } from "./chatgpt-lane"
-import type { AdsKpiKey, AdsKpiTile } from "@/lib/kernel/ads"
+import type { AdsKpiKey, AdsKpiTile, AdsWorkspaceData } from "@/lib/kernel/ads"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -108,6 +108,8 @@ interface AdCampaign {
   status: string
   daily_budget: number | null
   lifetime_budget: number | null
+  /** Set when this seat may not see the money (who sees ad spend, ruling 2026-12-30): the words printed instead. */
+  amount_withheld?: string
   start_date: string | null
   end_date: string | null
   targeting_config: TargetingConfig | null
@@ -187,6 +189,8 @@ interface AdsDashboardClientProps {
   readingCurrency?: { asOf: string; staleAfterHours: number; staleCampaigns: Array<{ campaignId: string; capturedAt: string | null }> } | null
   /** The KPI tiles, worded on the server from the kernel's ONE summary (lib/kernel/ads.ts presentAdsKpis) — printed, never recomputed. */
   kpis?: { tiles: AdsKpiTile[]; note: string | null } | null
+  /** Who paid (OI-W160-12) — lib/kernel/ads.ts loadAdsWorkspace `paidBy`; the viewer's own figures are only ever the viewer's. */
+  paidBy?: AdsWorkspaceData["paidBy"] | null
   /** The "tell me the ad you want" prompt, rendered under the page title (the title comes first). */
   assistant?: ReactNode
   audiences: Audience[]
@@ -427,6 +431,7 @@ export function AdsDashboardClient({
   openaiAdsConnected = false,
   organicLift = [],
   kpis: kpisProp = null,
+  paidBy = null,
   assistant = null,
 }: AdsDashboardClientProps) {
   const router = useRouter()
@@ -958,7 +963,7 @@ export function AdsDashboardClient({
 
   // Status tabs — one per badge a card can show, each campaign counted once, so they always sum to All (an Ended campaign had
   // no tab, and "Live" counted campaigns whose cards said "Account disconnected"). Empty tabs are left out. Wave 159 QZ, lane TF.
-  const resultsScope = adResultsScopeLine({ campaigns, rows: performanceData, accountTruth: campaignAccountTruth, staleness: readingCurrency })
+  const resultsScope = adResultsScopeLine({ campaigns, rows: performanceData.filter((p) => !paidBy?.excludedCampaignIds.includes(p.ad_campaign_id)), accountTruth: campaignAccountTruth, staleness: readingCurrency })
 
   const statusTabs = adCampaignStatusTabs(
     campaigns.map((c) => ({ status: c.status, platform: c.platform, accountTruth: campaignAccountTruth[c.id] })),
@@ -1022,6 +1027,17 @@ export function AdsDashboardClient({
             })}
           </div>
           {kpis.note && <p className="mt-2 text-xs text-muted-foreground">{kpis.note}</p>}
+          {paidBy && !paidBy.seesBrokerageSpend && (
+            <p className="mt-2 text-xs text-muted-foreground" data-ads-own-only>These totals cover only ads you paid for.</p>
+          )}
+          {!!paidBy?.seesBrokerageSpend && !!paidBy.excludedCampaignIds.length && (
+            <p className="mt-2 text-xs text-muted-foreground" data-ads-paid-excluded>{paidBy.excludedCampaignIds.length === 1 ? "1 campaign" : `${paidBy.excludedCampaignIds.length} campaigns`} paid by an agent or a team {paidBy.excludedCampaignIds.length === 1 ? "is" : "are"} not in these totals.</p>
+          )}
+          {paidBy?.own && (
+            <p className="mt-2 rounded-md border px-3 py-2 text-sm text-foreground" data-ads-own-paid>
+              Ads you paid for (your own or your team&apos;s): ${paidBy.own.spend.toFixed(2)} spent, {paidBy.own.leads} lead{paidBy.own.leads === 1 ? "" : "s"}, {paidBy.own.cpl === null ? "cost per lead not measured yet" : `$${paidBy.own.cpl.toFixed(2)} per lead`}.
+            </p>
+          )}
         </section>
 
         {/* Main Tabs */}
@@ -1134,6 +1150,7 @@ export function AdsDashboardClient({
                     })
                     const objectiveLabel = adObjectiveLabel(campaign.objective)
                     const staleNotice = staleNoticeOf(campaign)
+                    const resultsPrivate = paidBy?.privateCampaignIds.includes(campaign.id) ?? false
 
                     return (
                       <Card
@@ -1166,11 +1183,11 @@ export function AdsDashboardClient({
                                 </Badge>
                               </div>
                               <CardDescription>
-                                {objectiveLabel && <>{objectiveLabel} · </>}Budget: $
-                                {(campaign.daily_budget || campaign.lifetime_budget || 0).toLocaleString()}
-                                {campaign.daily_budget ? "/day" : " lifetime"}
+                                {objectiveLabel && <>{objectiveLabel} · </>}
+                                {campaign.amount_withheld ?? `Budget: $${(campaign.daily_budget || campaign.lifetime_budget || 0).toLocaleString()}${campaign.daily_budget ? "/day" : " lifetime"}`}
                               </CardDescription>
                               {accountNotice && <p className="mt-1 text-xs text-amber-800">{accountNotice.detail}</p>}
+                              {resultsPrivate && <p className="mt-1 text-xs text-muted-foreground" data-ads-results-private>Someone else paid for this ad, so its results are shown only to them and the broker.</p>}
                               {/* The notice says "reconnect the account"; the control is right here (lane XD) — the same OAuth start
                                   route the Ad accounts card links to (adAccountConnectHref), for the provider the notice names. */}
                               {accountNotice && (() => {
@@ -1264,7 +1281,7 @@ export function AdsDashboardClient({
                             <AdPayerControl campaignId={campaign.id} status={campaign.status} />
                           )}
                           {["facebook", "instagram", "google"].includes(campaign.platform) && ["live", "paused"].includes(campaign.status) && <AdLoopItems campaignId={campaign.id} />}
-                          {campaign.platform === "google" && (
+                          {campaign.platform === "google" && !campaign.amount_withheld && (
                             <AdPlanPanel campaignId={campaign.id} stored={(campaign.targeting_config as { ad_plan?: AdPlan } | null)?.ad_plan ?? null} status={campaign.status} dailyBudget={campaign.daily_budget}
                               sent={["launching", "live", "ended"].includes(campaign.status) || !!(campaign.targeting_config as { external_campaign_id?: string } | null)?.external_campaign_id} />
                           )}
@@ -1272,10 +1289,11 @@ export function AdsDashboardClient({
                           {reading && (
                             <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground" data-ad-reading-window>
                               {readingWindow && <span className="font-medium text-foreground">{readingWindow}:</span>}
-                              <span>{adSpendLabel(campaignSpend)} spent</span>
+                              <span>{campaign.amount_withheld ?? `${adSpendLabel(campaignSpend)} spent`}</span>
                               <span>{campaignImpressions.toLocaleString()} impressions</span>
                               <span>{campaignClicks.toLocaleString()} clicks</span>
                               <span>{campaignCtr.toFixed(2)}% CTR</span>
+                              {campaign.amount_withheld && <span>{(reading.leads || 0).toLocaleString()} reported leads</span>}
                             </div>
                           )}
                           {staleNotice && <p className="-mt-2 mb-4 text-xs text-amber-800" data-ad-reading-stale>{staleNotice}</p>}
@@ -1878,14 +1896,14 @@ export function AdsDashboardClient({
                               {readingWindow && <div className="text-xs text-muted-foreground" data-ad-reading-window>{readingWindow}</div>}
                               {staleNoticeOf(campaign) && <div className="text-xs text-amber-800" data-ad-reading-stale>{staleNoticeOf(campaign)}</div>}
                             </TableCell>
-                            <TableCell className="text-right">{adSpendLabel(spend)}</TableCell>
+                            <TableCell className="text-right">{campaign.amount_withheld ?? adSpendLabel(spend)}</TableCell>
                             <TableCell className="text-right">{impressions.toLocaleString()}</TableCell>
                             <TableCell className="text-right">{clicks.toLocaleString()}</TableCell>
                             <TableCell className="text-right">{ctr.toFixed(2)}%</TableCell>
                             <TableCell className="text-right">{leads.toLocaleString()}</TableCell>
                             <TableCell className="text-right">{conversions.toLocaleString()}</TableCell>
-                            <TableCell className="text-right">{leads > 0 ? adSpendLabel(cpl) : "—"}</TableCell>
-                            <TableCell className="text-right">${revenue.toLocaleString()}</TableCell>
+                            <TableCell className="text-right">{leads > 0 && !campaign.amount_withheld ? adSpendLabel(cpl) : "—"}</TableCell>
+                            <TableCell className="text-right">{campaign.amount_withheld ? "—" : `$${revenue.toLocaleString()}`}</TableCell>
                           </TableRow>
                         )
                       })}

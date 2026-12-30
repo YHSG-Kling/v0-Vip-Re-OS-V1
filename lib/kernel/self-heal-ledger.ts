@@ -109,6 +109,12 @@ export const FLOW_CONTRACTS: Record<string, FlowContract> = {
   },
 
   // ── PROBATION: deterministic, but heals report until autonomy is EARNED ──
+  // Wave 160 (LV-LEADS): route-to-who-paid exceptions — a person decides; no repair is attempted.
+  paid_payer_unhonoured: { tier: "escalate", action: null, reason: "Who paid for an ad cannot be honoured; only a person can correct the campaign's payer.", describes: "a paid ad whose payer is unreadable, inactive, outside the tenant or the team, or an agent inside a brokerage" },
+  paid_pause_unrecorded: { tier: "escalate", action: null, reason: "An ad somebody other than the brokerage paid for was paused with no time recorded; only a person can say whose lead it is.", describes: "a lead around a pause the OS has no record of, on an agent-paid or team-paid ad" },
+  paid_page_collision: { tier: "escalate", action: null, reason: "Two tenants map one Facebook Page; choosing between them by row order would hand one tenant the other's lead.", describes: "a lead form on a Facebook Page that two accounts claim — the lead is parked until one disconnects" },
+  paid_watch_unchecked: { tier: "escalate", action: null, reason: "The idle paid-lead watch could not check; that is never the same as nothing due.", describes: "a paid lead the idle watch could not check" },
+  paid_needs_person: { tier: "escalate", action: null, reason: "The tenant's AI autonomy is off, so nothing is moved; a person has to act.", describes: "an idle paid lead that needs a person" },
   meta_lead_orphan: {
     tier: "probation",
     action: "replay_meta_lead",

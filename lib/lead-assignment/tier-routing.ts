@@ -90,6 +90,7 @@ import { handleLeadAssigned } from "@/lib/kernel/lead-acquisition-handlers"
 import { decideMailboxOwnerPreference, loadMailboxOwnerFacts } from "./mailbox-owner-preference"
 import { decideTerritoryAssignment, territoryZip } from "./rule-matcher"
 import { loadTerritoryClaimFacts } from "./routing-profiles"
+import { resolvePaidSourceOwner, paidSourceFromPageUrl, type PaidSourceDecision } from "./paid-source-owner"
 
 type Svc = ReturnType<typeof createServiceClient>
 
@@ -180,6 +181,12 @@ interface TierRoutingDecision {
   /** A policy deliberately assigned nobody. NOT a routing failure. */
   held: boolean
   error?: string
+  /** A paying team's board — the coverage hop stays inside it. */
+  within?: string[]
+  /** A paid click decided it (any payer): the recommender never replaces the pick. */
+  paid?: boolean
+  /** The paid rule was skipped: the record also names who was assigned. */
+  paidNote?: boolean
 }
 
 /** The one non-deleted team a team-tier tenant routes through. */
@@ -284,7 +291,26 @@ async function territoryRung(
 async function resolveTierRouting(
   supabase: Svc,
   brokerageId: string,
+  lead: LeadRoutingHints & { id: string; source_page_url?: string | null; created_at?: string | null },
+): Promise<TierRoutingDecision> {
+  // ROUTE TO WHO PAID (OI-W160-2) — asked first; a lead nobody paid for is routed exactly as before.
+  const tagged = paidSourceFromPageUrl(lead.source_page_url)
+  const ref = tagged ? { ...tagged, capturedAt: lead.created_at ?? null } : null
+  const paid: PaidSourceDecision = ref ? await resolvePaidSourceOwner(supabase, brokerageId, ref) : { kind: "none", note: "" }
+  const tier = await resolvePlanTier(supabase, brokerageId)
+  if (paid.kind === "error") return { tier, agentId: null, method: "manual", ruleId: null, held: true, routingReason: `${paid.error} — held for a person rather than routed on a guess` }
+  const note = paid.kind === "none" ? paid.note : ""
+  if (paid.kind === "agent") return { tier, agentId: paid.agentId, method: "rule_match", ruleId: null, held: false, routingReason: paid.reason, paid: true }
+  const decision = await resolveByTier(supabase, brokerageId, lead, paid.kind === "team" ? paid : null)
+  if (paid.kind === "team") return { ...decision, paid: true, within: paid.memberIds, routingReason: `${paid.reason}; ${decision.routingReason}` }
+  return { ...decision, paid: paid.paid, paidNote: !!note, routingReason: note ? `${decision.routingReason}; ${note}` : decision.routingReason }
+}
+
+async function resolveByTier(
+  supabase: Svc,
+  brokerageId: string,
   lead: LeadRoutingHints & { id: string },
+  paidTeam: Extract<PaidSourceDecision, { kind: "team" }> | null,
 ): Promise<TierRoutingDecision> {
   const tier = await resolvePlanTier(supabase, brokerageId)
 
@@ -296,7 +322,7 @@ async function resolveTierRouting(
   // "if solo agent, all leads get autoassigned to them." No settings consulted:
   // there is nobody else, and brokerages.default_assignment_method='manual'
   // would otherwise hold the founder's own leads for the founder to place.
-  if (tier === "solo_agent") {
+  if (tier === "solo_agent" && !paidTeam) {
     // Wave 150 (150PU): the owner read now THROWS on a refusal — said here as a refusal, never as "no agents row yet".
     let owner: string | null
     try { owner = await resolveSoloAgentOwner(supabase, brokerageId) } catch (e) {
@@ -323,10 +349,10 @@ async function resolveTierRouting(
   // what the tier changes is the POOL — the team's own board, never the whole
   // agents table. A team-tier tenant that somehow has extra agents rows outside
   // the team must not receive its leads.
-  if (tier === "team") {
-    const team = await resolveTenantTeam(supabase, brokerageId)
+  if (tier === "team" || paidTeam) {
+    const team = paidTeam ? { id: paidTeam.teamId, teamLeadUserId: paidTeam.teamLeadUserId, multiple: false } : await resolveTenantTeam(supabase, brokerageId)
     if (team) {
-      const pool = await activeTeamMembers(supabase, brokerageId, team.id)
+      const pool = paidTeam ? paidTeam.memberIds : await activeTeamMembers(supabase, brokerageId, team.id)
       const scopeNote = team.multiple
         ? ` (tenant carries more than one team; the oldest, ${team.id}, is the routing team)`
         : ""
@@ -355,7 +381,7 @@ async function resolveTierRouting(
       const tNote = territory.note
 
       // Rules first — a team lead's explicit rule outranks their default policy.
-      const ruled = await resolveAgentByRules(supabase, brokerageId, lead as never)
+      const ruled = await resolveAgentByRules(supabase, brokerageId, lead as never, paidTeam)
       if (ruled.error) {
         return { ...none("load_balance", `team tier — rule pass failed: ${ruled.error}`), error: ruled.error }
       }
@@ -573,7 +599,7 @@ export async function autoAssignLead(params: {
     .from("leads")
     .select(
       "id, brokerage_id, status, lifecycle_state, lead_stage, lead_score, property_zip_code, " +
-        "source, urgency_level, agent_id, motivation_type, persona, timeline, property_type, lead_type, " +
+        "source, urgency_level, agent_id, motivation_type, persona, timeline, property_type, lead_type, source_page_url, created_at, " +
         LEAD_OPT_OUT_COLUMNS,
     )
     .eq("id", leadId)
@@ -646,7 +672,9 @@ export async function autoAssignLead(params: {
   // `consume` lets the recommendation replace the pick (method ai_recommendation, CHECK-legal). Solo
   // tier is skipped (one agent, nothing to rank). Best-effort: it never blocks or fails the handoff.
   let allocationNote = ""
-  if (decision.tier !== "solo_agent") {
+  // A PAID lead is never re-picked: whoever paid decides who gets the person (integrator ruling 2026-12-30).
+  if (decision.paid) allocationNote = "; paid lead — the payer's pick stands, the allocation recommender is not consulted"
+  else if (decision.tier !== "solo_agent") {
     try {
       const { consultLeadAssignmentRecommendation } = await import("@/lib/kernel/resource-allocation")
       const consult = await consultLeadAssignmentRecommendation(supabase as any, { brokerageId, leadId, rulesAgentId: decision.agentId, held: decision.held })
@@ -675,16 +703,17 @@ export async function autoAssignLead(params: {
   {
     const { redirectForCoverage } = await import("@/lib/agents/coverage-mode")
     const redirected = await redirectForCoverage(supabase, agentId)
-    if (redirected && redirected !== agentId) {
+    if (redirected && redirected !== agentId && (!decision.within || decision.within.includes(redirected))) {
       agentId = redirected
-      coverageNote += "; redirected to a covering agent (coverage mode)"
+      coverageNote += `; redirected to a covering agent (coverage mode): ${redirected}`
     }
   }
 
   // WHICH ARM OF THE OR opened the gate is part of the attribution: a brokerage
   // auditing "why did this person reach an agent" must be able to tell an ISA
   // qualification apart from the lead's own positive reply.
-  const routingReason = `[${trigger}][gate:${eligibility.via}] ${decision.routingReason}${coverageNote}`
+  const assignee = decision.paidNote ? `; assigned: agent ${agentId}` : ""
+  const routingReason = `[${trigger}][gate:${eligibility.via}] ${decision.routingReason}${coverageNote}${assignee}`
 
   // Commits the whole handoff: leads.agent_id + handed_to_agent_at, lifecycle
   // advance, assignment_log row, SLA close, contact conversion, agent notify.

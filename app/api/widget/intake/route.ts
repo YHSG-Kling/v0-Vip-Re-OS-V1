@@ -128,9 +128,13 @@ export async function POST(req: NextRequest) {
           { family: 'email' as const, given: tcpa_consent === true && !!email, text: WIDGET_INTAKE_CONSENT_TEXT, textVersion: WIDGET_INTAKE_CONSENT_VERSION },
         ]
     const consentGiven = intakeConsents.some((g) => g.given)
+    const { paidSourceFromPageUrl } = await import('@/lib/lead-assignment/paid-source-owner')
+    const paidSource = paidSourceFromPageUrl(source_page_url)
     const intake = await captureConsentedContact({
       brokerageId: brokerage_id,
+      ...(paidSource ? { paidSource, utm_source: utm_source ?? null, utm_medium: utm_medium ?? null, utm_campaign: utm_campaign ?? null } : {}),
       ownerAgentId: agent_id,
+      parkWhenUnassignable: true,
       source: source || 'website_widget',
       first_name: first_name ?? null,
       last_name: last_name ?? null,
@@ -148,7 +152,13 @@ export async function POST(req: NextRequest) {
     })
     if (!intake.ok || !intake.contactId) {
       // A fragment (no name, or no email / phone) is not a contact — it keeps the raw-lead gates (said, never silently created).
-      return NextResponse.json({ error: intake.reason ?? 'Failed to capture contact' }, { status: intake.refused === 'not_identifiable' ? 400 : intake.refused === 'cross_tenant_form' ? 403 : 500 })
+      // The visitor never reads an internal reason (it can name ids); the log keeps it.
+      console.error(`[widget/intake] not captured: ${intake.reason ?? intake.refused}`)
+      return intake.refused === 'not_identifiable'
+        ? NextResponse.json({ error: 'Please give your name and an email address or phone number.' }, { status: 400 })
+        : intake.refused === 'cross_tenant_form'
+          ? NextResponse.json({ error: 'This form cannot be used here.' }, { status: 403 })
+          : NextResponse.json({ error: 'We could not save your details just now. Please try again in a few minutes.' }, { status: 503 })
     }
     const contactId: string = intake.contactId
     const isNewContact = intake.action === 'created' && !intake.replay
