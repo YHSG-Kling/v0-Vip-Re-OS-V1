@@ -41,7 +41,7 @@ import { brollMountWindows, fitBodyVisualPlan, photoSpansAround, type BodyVisual
 import { PlannedBrollLayer, type BrollClip } from "./_BrollLayer"
 import { bodyTailFrames, compositionBookends } from "../lib/video/duration-model"
 import { mlsNeutralTitle } from "../lib/video/render-cut"
-import { cutOr, stressedWordFrame, clipCaptionCuesBeforeFrame, clipCaptionCuesFromFrame, type CaptionCue } from "../lib/video/caption-plan"
+import { shotCutFrames, cutOr, stressedWordFrame, clipCaptionCuesBeforeFrame, clipCaptionCuesFromFrame, type CaptionCue } from "../lib/video/caption-plan"
 import { cinemaDisclosureStyle, cinemaFrame, slideDisclosureText } from "../lib/video/cinema-finish"
 
 export interface JustListedReelProps {
@@ -77,6 +77,8 @@ export interface JustListedReelProps {
   }
   /** Where each photo is looked at, 0-1 per axis, keyed by URL. Absent → centre. */
   photoFocus?: Record<string, { x: number; y: number }> | null
+  /** What each photo shows, keyed by URL: the tour cuts to the narration naming it. */
+  photoLabels?: Record<string, string> | null
   /** Voiceover MP3 URL (our Supabase storage). Optional — composition
    *  works silent if the TTS step failed. */
   voiceoverUrl?: string
@@ -156,7 +158,12 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
     if (marks[at + 1] - marks[at] < 60) break
     marks.splice(at + 1, 0, Math.round((marks[at] + marks[at + 1]) / 2))
   }
-  const spans = cuts.length > 0 && brollWins.length === 0
+  // When the narration names every shot after the first, each shot cuts on the words that name it.
+  const named = shotCutFrames(props.captionsCues, tour.slice(1).map((u) => props.photoLabels?.[u] ?? ""))?.map((f) => f - COVER)
+  const onWords = named && brollWins.length === 0 && named.every((f, i) => f >= (i ? named[i - 1] : 0) + 15 && f <= IMAGES - 15) ? [0, ...named, IMAGES] : null
+  const spans = onWords
+    ? onWords.slice(0, -1).map((from, i) => ({ from, durationInFrames: onWords[i + 1] - from, photoIndex: i }))
+    : cuts.length > 0 && brollWins.length === 0
     ? marks.slice(0, -1).map((from, i) => ({ from, durationInFrames: marks[i + 1] - from, photoIndex: i }))
     : even
   return (

@@ -619,3 +619,21 @@ export function stressedWordFrame(cues: readonly CaptionCue[] | null | undefined
   }
   return null
 }
+
+/** PURE — the frame each named shot is first spoken on, in order. null when any name is not in the narration: the
+ *  caller keeps its own cut rhythm rather than cutting some shots to words and others to chance. */
+export function shotCutFrames(cues: Array<{ text: string; fromFrame: number }> | null | undefined, names: string[]): number[] | null {
+  const plain = (t: string) => t.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim()
+  let text = ""
+  const starts: Array<{ at: number; frame: number }> = []
+  for (const c of cues ?? []) { starts.push({ at: text.length, frame: c.fromFrame }); text += `${plain(c.text)} ` }
+  let from = 0
+  const out: number[] = []
+  for (const name of names) {
+    const at = name ? text.indexOf(`the ${plain(name)} `, from) : -1
+    if (at < 0) return null
+    out.push([...starts].reverse().find((s) => s.at <= at)!.frame)
+    from = at + name.length
+  }
+  return out
+}

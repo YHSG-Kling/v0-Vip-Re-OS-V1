@@ -189,7 +189,7 @@ export async function deliverCompletedReels(
 
 /** PURE — the render's photos and their SAVED focus points. A focus lives on the listings.photos element itself
  *  (`{ url, focus: { x, y } }`, 0..1); a photo without one is centred and counted in the note. */
-export function listingPhotoFrames(listingPhotos: unknown, mediaUrls: string[], opts: { demo?: boolean; mediaSources?: Array<string | null> } = {}): { imageUrls: string[]; photoFocus: Record<string, { x: number; y: number }>; note: string | null } {
+export function listingPhotoFrames(listingPhotos: unknown, mediaUrls: string[], opts: { demo?: boolean; mediaSources?: Array<string | null> } = {}): { imageUrls: string[]; photoFocus: Record<string, { x: number; y: number }>; photoLabels: Record<string, string>; note: string | null } {
   const entries = (Array.isArray(listingPhotos) ? listingPhotos : []).map((p) => (typeof p === "string" ? { url: p, focus: null } : (p as { url?: unknown; focus?: any })))
   const imageUrls = (mediaUrls.length ? mediaUrls : entries.map((e) => String(e?.url ?? "")).filter(Boolean)).slice(0, 12)
   const photoFocus: Record<string, { x: number; y: number }> = {}
@@ -198,6 +198,15 @@ export function listingPhotoFrames(listingPhotos: unknown, mediaUrls: string[], 
   if (!opts.demo && sources.some((v) => /^ai(_|$)/i.test(String(v ?? "")))) throw new Error("this listing's photos include AI-generated images, which a real listing may never show: no video is rendered")
   const unit = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 1
   for (const e of entries) if (e?.focus && unit(e.focus.x) && unit(e.focus.y) && imageUrls.includes(String(e.url))) photoFocus[String(e.url)] = { x: e.focus.x, y: e.focus.y }
+  // What a photo shows, when the listing says so (`{ url, label: "kitchen" }`): the narration names only these.
+  const photoLabels: Record<string, string> = {}
+  for (const e of entries) { const l = String((e as { label?: unknown })?.label ?? "").trim().toLowerCase(); if (/^[a-z][a-z ]{1,39}$/.test(l) && imageUrls.includes(String(e.url))) photoLabels[String(e.url)] = l }
   const missing = imageUrls.filter((u) => !photoFocus[u]).length
-  return { imageUrls, photoFocus, note: missing ? `${missing} of ${imageUrls.length} photos have no saved focus point; they are centred` : null }
+  return { imageUrls, photoFocus, photoLabels, note: missing ? `${missing} of ${imageUrls.length} photos have no saved focus point; they are centred` : null }
+}
+
+/** PURE — which listing photo stands behind each market figure. */
+export function marketBackdrops(imageUrls: string[]): Record<string, string> | null {
+  if (!imageUrls.length) return null
+  return { median_sale_price: imageUrls[1] ?? imageUrls[0], dom: imageUrls[0], active: imageUrls[3] ?? imageUrls[0] }
 }

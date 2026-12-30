@@ -353,7 +353,7 @@ export async function masterAudioLoudness(input: { videoBuffer: Buffer }): Promi
  * video stream copied untouched. Never throws: a measurement or a gain pass that
  * fails returns the file it was handed (gainDb null = not measured).
  */
-async function trimToMasterTarget(videoBuffer: Buffer): Promise<{ buffer: Buffer; gainDb: number | null }> {
+export async function trimToMasterTarget(videoBuffer: Buffer): Promise<{ buffer: Buffer; gainDb: number | null }> {
   if (!FFMPEG_BIN || videoBuffer.length === 0) return { buffer: videoBuffer, gainDb: null }
   const dir = await fs.mkdtemp(join(tmpdir(), "remotion-trim-"))
   const inPath = join(dir, "in.mp4")
