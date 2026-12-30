@@ -96,7 +96,7 @@ import {
 } from "@/lib/ads/audience-exclusion"
 import { CtvLane, type CtvEligibleVideo, type CtvCampaignRow } from "./ctv-lane"
 import { ChatgptLane, type ChatgptEligibleListing, type ChatgptCampaignRow } from "./chatgpt-lane"
-import type { AdsKpiKey, AdsKpiTile } from "@/lib/kernel/ads"
+import type { AdsKpiKey, AdsKpiTile, AdsWorkspaceData } from "@/lib/kernel/ads"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -187,6 +187,8 @@ interface AdsDashboardClientProps {
   readingCurrency?: { asOf: string; staleAfterHours: number; staleCampaigns: Array<{ campaignId: string; capturedAt: string | null }> } | null
   /** The KPI tiles, worded on the server from the kernel's ONE summary (lib/kernel/ads.ts presentAdsKpis) — printed, never recomputed. */
   kpis?: { tiles: AdsKpiTile[]; note: string | null } | null
+  /** Who paid (OI-W160-12) — lib/kernel/ads.ts loadAdsWorkspace `paidBy`; the viewer's own figures are only ever the viewer's. */
+  paidBy?: AdsWorkspaceData["paidBy"] | null
   /** The "tell me the ad you want" prompt, rendered under the page title (the title comes first). */
   assistant?: ReactNode
   audiences: Audience[]
@@ -427,6 +429,7 @@ export function AdsDashboardClient({
   openaiAdsConnected = false,
   organicLift = [],
   kpis: kpisProp = null,
+  paidBy = null,
   assistant = null,
 }: AdsDashboardClientProps) {
   const router = useRouter()
@@ -958,7 +961,7 @@ export function AdsDashboardClient({
 
   // Status tabs — one per badge a card can show, each campaign counted once, so they always sum to All (an Ended campaign had
   // no tab, and "Live" counted campaigns whose cards said "Account disconnected"). Empty tabs are left out. Wave 159 QZ, lane TF.
-  const resultsScope = adResultsScopeLine({ campaigns, rows: performanceData, accountTruth: campaignAccountTruth, staleness: readingCurrency })
+  const resultsScope = adResultsScopeLine({ campaigns, rows: performanceData.filter((p) => !paidBy?.excludedCampaignIds.includes(p.ad_campaign_id)), accountTruth: campaignAccountTruth, staleness: readingCurrency })
 
   const statusTabs = adCampaignStatusTabs(
     campaigns.map((c) => ({ status: c.status, platform: c.platform, accountTruth: campaignAccountTruth[c.id] })),
@@ -1022,6 +1025,14 @@ export function AdsDashboardClient({
             })}
           </div>
           {kpis.note && <p className="mt-2 text-xs text-muted-foreground">{kpis.note}</p>}
+          {!!paidBy?.excludedCampaignIds.length && (
+            <p className="mt-2 text-xs text-muted-foreground" data-ads-paid-excluded>{paidBy.excludedCampaignIds.length === 1 ? "1 campaign" : `${paidBy.excludedCampaignIds.length} campaigns`} paid by an agent or a team {paidBy.excludedCampaignIds.length === 1 ? "is" : "are"} not in these totals.</p>
+          )}
+          {paidBy?.own && (
+            <p className="mt-2 rounded-md border px-3 py-2 text-sm text-foreground" data-ads-own-paid>
+              Ads you paid for (your own or your team&apos;s): ${paidBy.own.spend.toFixed(2)} spent, {paidBy.own.leads} lead{paidBy.own.leads === 1 ? "" : "s"}, {paidBy.own.cpl === null ? "cost per lead not measured yet" : `$${paidBy.own.cpl.toFixed(2)} per lead`}.
+            </p>
+          )}
         </section>
 
         {/* Main Tabs */}
@@ -1134,6 +1145,7 @@ export function AdsDashboardClient({
                     })
                     const objectiveLabel = adObjectiveLabel(campaign.objective)
                     const staleNotice = staleNoticeOf(campaign)
+                    const resultsPrivate = paidBy?.privateCampaignIds.includes(campaign.id) ?? false
 
                     return (
                       <Card
@@ -1171,6 +1183,7 @@ export function AdsDashboardClient({
                                 {campaign.daily_budget ? "/day" : " lifetime"}
                               </CardDescription>
                               {accountNotice && <p className="mt-1 text-xs text-amber-800">{accountNotice.detail}</p>}
+                              {resultsPrivate && <p className="mt-1 text-xs text-muted-foreground" data-ads-results-private>Someone else paid for this ad, so its results are shown only to them and the broker.</p>}
                               {/* The notice says "reconnect the account"; the control is right here (lane XD) — the same OAuth start
                                   route the Ad accounts card links to (adAccountConnectHref), for the provider the notice names. */}
                               {accountNotice && (() => {

@@ -24,6 +24,7 @@
 //       signals, scoring, sourcing and buyer property search are EXEMPT by owner
 //       ruling and nothing here reaches them.
 
+import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 // THE canonical ad-audience fair-housing refusal (CLAUDE.md §6 — one vocabulary
@@ -305,6 +306,8 @@ export interface AdsWorkspaceData {
    * did, every campaign the bound left without its newest reading was read on its own (newest first), so the figures stay each
    * campaign's newest reading; `note` says so in words the screen prints.
    */
+  /** Who paid (OI-W160-12): headline exclusions, readings withheld from this viewer, and this viewer's own paid figures. */
+  paidBy: { totalsReadingCount: number; excludedCampaignIds: string[]; privateCampaignIds: string[]; own: { campaigns: number; spend: number; leads: number; cpl: number | null } | null }
   performanceReadCut: { limit: number; rowsRead: number; campaignsReadAlone: number; note: string } | null
   accountConnections: Array<{
     platform: string
@@ -783,13 +786,47 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
       performanceData = newestAdReadingPerCampaign(read).readings
     }
 
+    // WHO PAID (OI-W160-12). The headline is the brokerage's money: what an agent or a team paid is not in it. A payer's
+    // own figures are shown to that payer alone (`ownPaid`); another agent or a team lead gets no reading of them, and the
+    // broker / compliance officer keeps supervisory sight of each campaign. Nothing extra is read when the brokerage paid.
+    const { adSpendCounts } = await import("@/lib/lead-assignment/paid-source-owner")
+    const paidByOthers = visible.filter((c: any) => !adSpendCounts(c.targeting_config, null))
+    const excluded = new Set<string>(), hidden = new Set<string>(), own = new Set<string>()
+    if (paidByOthers.length) {
+      const { resolvePlanTier } = await import("@/lib/billing/plan-tier")
+      const planTier = await resolvePlanTier(supabase as never, ctx.brokerageId)
+      const [me, led] = await Promise.all([
+        supabase.from("users").select("user_type").eq("id", ctx.userId).eq("brokerage_id", ctx.brokerageId).maybeSingle(),
+        supabase.from("teams").select("id").eq("team_lead_id", ctx.userId).eq("brokerage_id", ctx.brokerageId),
+      ])
+      // Unreadable role or teams = supervises and leads nothing: fail closed.
+      const role = String((me.data as { user_type?: string } | null)?.user_type ?? "")
+      const supervises = role !== "team_lead" && TENANT_ADMIN_USER_TYPES.has(role)
+      const mine = new Set<string>([ctx.userId, ...((led.data ?? []) as Array<{ id: string }>).map((t) => t.id)])
+      // The team lead of the paying agent's team sees that agent's ad too (the commission-visibility rule), and no other agent does.
+      const ledIds = ((led.data ?? []) as Array<{ id: string }>).map((t) => t.id)
+      const roster = ledIds.length ? await supabase.from("agents").select("user_id").eq("brokerage_id", ctx.brokerageId).in("team_id", ledIds) : { data: [] }
+      const myAgents = new Set(((roster.data ?? []) as Array<{ user_id: string | null }>).map((a) => a.user_id))
+      for (const c of paidByOthers as any[]) {
+        if (adSpendCounts(c.targeting_config, planTier)) continue
+        excluded.add(String(c.id))
+        if (adSpendCounts(c.targeting_config, planTier, mine)) own.add(String(c.id))
+        else if (!supervises && !(c.targeting_config.payer.owner_type === "agent" && myAgents.has(c.targeting_config.payer.owner_id))) hidden.add(String(c.id))
+      }
+      performanceData = performanceData.filter((r) => !hidden.has(String(r.ad_campaign_id)))
+    }
+    // An agent's own choice to pay (pay_from_own) is out of everybody else's headline even before the launch records a payer.
+    for (const c of visible as any[]) if (c.targeting_config?.pay_from_own && c.targeting_config.pay_from_own !== ctx.userId) excluded.add(String(c.id))
+    const counted = performanceData.filter((r) => !excluded.has(String(r.ad_campaign_id)))
+
     // A CURRENT total (OI-P10-7): a campaign whose newest reading is older than AD_READING_STALE_AFTER_MS at the caller's `now`
     // is left out of the headline figures and listed in readingCurrency — `performanceData` keeps its reading for display.
     const currency: AdReadingCurrency = { now: nowMs, staleAfterMs: AD_READING_STALE_AFTER_MS }
-    // OI-W160-12: the brokerage's totals leave agent-paid ads out (the payer's own view keeps theirs)
-    const othersPay = new Set(visible.filter((c: any) => c.targeting_config?.pay_from_own && c.targeting_config.pay_from_own !== ctx.userId).map((c: any) => String(c.id)))
-    const totals = totalNewestAdReadings(performanceData.filter((p: any) => !othersPay.has(String(p.ad_campaign_id))), undefined, currency)
-    const staleIds = new Set(totals.staleReadings.map((r) => String(r.ad_campaign_id)))
+    const totals = totalNewestAdReadings(counted, undefined, currency)
+    // Every reading still shown keeps its own staleness notice, counted in the headline or not.
+    const staleShown = totalNewestAdReadings(performanceData, undefined, currency).staleReadings
+    const staleIds = new Set(staleShown.map((r) => String(r.ad_campaign_id)))
+    const ownTotals = totalNewestAdReadings(performanceData.filter((r) => own.has(String(r.ad_campaign_id))), undefined, currency)
     const totalSpend = totals.spend
     const totalImpressions = totals.impressions
     const totalClicks = totals.clicks
@@ -834,7 +871,7 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
       (campaigns || []).map((c): [string, string] => [c.id as string, c.platform as string]),
     )
     const paidByPlatform = new Map<string, { impressions: number; clicks: number }>()
-    for (const row of performanceData) {
+    for (const row of counted) {
       // A stale reading is not today's paid click-through: it stays out of the comparison as it stays out of the totals.
       if (staleIds.has(String(row.ad_campaign_id))) continue
       const platform = platformByCampaign.get(row.ad_campaign_id)
@@ -888,6 +925,12 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
       campaigns: visible,
       audiences: audiences || [],
       performance: performanceData,
+      paidBy: {
+        totalsReadingCount: counted.length,
+        excludedCampaignIds: [...excluded],
+        privateCampaignIds: [...hidden],
+        own: own.size ? { campaigns: ownTotals.campaigns, spend: ownTotals.spend, leads: ownTotals.leads, cpl: ownTotals.leads > 0 ? ownTotals.spend / ownTotals.leads : null } : null,
+      },
       performanceSummary: {
         totalSpend,
         totalImpressions,
@@ -901,7 +944,7 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
       readingCurrency: {
         asOf: new Date(nowMs).toISOString(),
         staleAfterHours: AD_READING_STALE_AFTER_MS / 3_600_000,
-        staleCampaigns: totals.staleReadings.map((r) => ({ campaignId: String(r.ad_campaign_id), capturedAt: r.captured_at ? String(r.captured_at) : null })),
+        staleCampaigns: staleShown.map((r) => ({ campaignId: String(r.ad_campaign_id), capturedAt: r.captured_at ? String(r.captured_at) : null })),
       },
       performanceReadCut,
       accountConnections: accountConnections || [],

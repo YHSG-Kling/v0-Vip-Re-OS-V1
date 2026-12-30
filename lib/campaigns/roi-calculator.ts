@@ -245,7 +245,9 @@ export async function recalculateCampaignROI(
         }
 
         const { totalNewestAdReadings } = await import("@/lib/kernel/ads")
-        const ads = totalNewestAdReadings(adPerf ?? [])
+        // BROKERAGE MONEY ONLY (OI-W160-12): this is the brokerage's campaign ledger (lib/lead-assignment/paid-source-owner.ts).
+        const { brokerageAdReadings } = await import("@/lib/lead-assignment/paid-source-owner")
+        const ads = totalNewestAdReadings((await brokerageAdReadings(supabase, brokerageId, adPerf ?? [])).rows)
         totalLeads += ads.leads
         totalConversions += ads.conversions
         derivedSpend = ads.spend
@@ -807,7 +809,8 @@ export async function recalculateChannelPerformance(
           return { success: false, error: `ad_performance read refused: ${adPerfError.message}` }
         }
         const { totalNewestAdReadings } = await import("@/lib/kernel/ads")
-        const ads = totalNewestAdReadings(adPerf ?? [])
+        const { brokerageAdReadings } = await import("@/lib/lead-assignment/paid-source-owner")
+        const ads = totalNewestAdReadings((await brokerageAdReadings(supabase, brokerageId, adPerf ?? [])).rows)
         const unpriced = ads.unpriced
         spend += ads.spend
         leads += ads.leads

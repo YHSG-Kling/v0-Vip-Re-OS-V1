@@ -480,7 +480,10 @@ const loadAdsManagerFacts: FactLoader = async (svc, ctx) => {
   // as of its sync (lib/kernel/ads.ts newestAdReadingPerCampaign), so adding the window's rows argued from up to 120× the real
   // spend. A refused read is said, never argued as a campaign with no spend.
   const { newestAdReadingPerCampaign, AD_READING_TIE_WINDOW, AD_READING_STALE_AFTER_MS } = await import("@/lib/kernel/ads")
-  for (const c of (campaigns ?? []) as any[]) {
+  // BROKERAGE MONEY ONLY (OI-W160-12): a manager argues the brokerage's budget, never an agent's or a team's own ad.
+  const { brokerageAdReadings } = await import("@/lib/lead-assignment/paid-source-owner")
+  const house = await brokerageAdReadings(svc, ctx.brokerageId, ((campaigns ?? []) as any[]).map((c) => ({ ...c, ad_campaign_id: c.id as string })))
+  for (const c of house.rows) {
     const { data: perf, error: perfErr } = await svc.from("ad_performance")
       .select("id, ad_campaign_id, captured_at, spend, leads").eq("ad_campaign_id", c.id).eq("brokerage_id", ctx.brokerageId)
       .gte("captured_at", since).order("captured_at", { ascending: false }).limit(AD_READING_TIE_WINDOW)

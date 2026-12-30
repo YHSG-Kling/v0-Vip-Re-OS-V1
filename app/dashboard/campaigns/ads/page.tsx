@@ -22,6 +22,9 @@ import type { ChatgptEligibleListing } from "./chatgpt-lane"
 import { ensureAgentContextInPlace } from "@/lib/identity/ensure-agent-context"
 import { VIDEO_FINISHED_STATUSES } from "@/lib/video/video-pipeline-reaper-policy"
 import { loadAdsWorkspace, presentAdsKpis } from "@/lib/kernel/ads"
+import { adProposalsWaitingFor } from "@/lib/kernel/approval-authority"
+import { createServiceClient } from "@/lib/supabase/service"
+import { PayerProposals } from "./payer-proposals"
 
 export const dynamic = "force-dynamic"
 
@@ -143,6 +146,10 @@ export default async function AdsCampaignsPage() {
     redirect("/dashboard/onboarding")
   }
 
+  // The payer's own waiting changes, read ABOVE the feature gate: they pay, so they can decide even without the ads feature
+  // (session ids only; the bell's ad_campaign notification lands here).
+  const waiting = await adProposalsWaitingFor(createServiceClient(), profile.brokerage_id, user.id)
+
   // ── Canonical workspace read (kernel) ────────────────────────────────────
   // Entitlement-gated, error-checked, brokerage-scoped. Returns campaigns (with
   // their marketing campaign + creative variations), audiences (with sync runs),
@@ -167,7 +174,10 @@ export default async function AdsCampaignsPage() {
   // dashboard, and the two refusal kinds do not share a message.
   if (!workspaceResult.success || !workspaceResult.workspace) {
     return (
-      <AdsWorkspaceUnavailable kind={workspaceResult.errorKind} reason={workspaceResult.error} />
+      <>
+        <div className="container mx-auto max-w-3xl px-4 pt-6"><PayerProposals {...waiting} /></div>
+        <AdsWorkspaceUnavailable kind={workspaceResult.errorKind} reason={workspaceResult.error} />
+      </>
     )
   }
 
@@ -183,6 +193,11 @@ export default async function AdsCampaignsPage() {
   // account_name} over the connectable-platform vocabulary. Two consumers, two
   // shapes — deliberately not collapsed.
   const adConnections = await getAdConnections(profile.brokerage_id)
+  // What the Meta connect could NOT set up for lead forms (written by the OAuth callback): said here until a reconnect clears it.
+  const { data: metaCred, error: metaCredError } = await supabase
+    .from("platform_credentials").select("config").eq("brokerage_id", profile.brokerage_id).eq("platform", "facebook")
+  if (metaCredError) console.error(`[ads] lead-form connection state could not be read: ${metaCredError.message}`)
+  const leadFormProblem = ((metaCred ?? []) as Array<{ config?: { metaLeadProblem?: string } | null }>).map((r) => r.config?.metaLeadProblem).find(Boolean) ?? null
   // Wave 159 round QZ (lane SF): the account each campaign RUNS on, through the one lookup the launch precheck reads, so
   // a live campaign on a disconnected account says its status and results are as of the last sync instead of reading
   // "Live" beside "Not connected". A platform this card does not judge (streaming TV, ChatGPT) gets no entry.
@@ -235,7 +250,15 @@ export default async function AdsCampaignsPage() {
     // C17 (wave 148D): say or type the ad you want — "create an ad for my new listing". Rendered by the client UNDER the
     // page title (wave 159 round QZ, lane R4: the title came third, below this prompt and the ad accounts).
     <AdsDashboardClient
-      assistant={<IntentAffordance screen="ads" title="Tell me the ad you want" />}
+      assistant={<>
+        <PayerProposals {...waiting} />
+        {leadFormProblem && (
+          <p role="alert" className="mb-3 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            Facebook lead forms need a reconnect: {leadFormProblem}
+          </p>
+        )}
+        <IntentAffordance screen="ads" title="Tell me the ad you want" />
+      </>}
       userId={user.id}
       brokerageId={profile.brokerage_id}
       userRole={profile.user_type || "agent"}
@@ -244,7 +267,8 @@ export default async function AdsCampaignsPage() {
       performanceData={workspace.performance}
       performanceReadCut={workspace.performanceReadCut}
       readingCurrency={workspace.readingCurrency}
-      kpis={presentAdsKpis(workspace.performanceSummary, workspace.performance.length)}
+      kpis={presentAdsKpis(workspace.performanceSummary, workspace.paidBy.totalsReadingCount)}
+      paidBy={workspace.paidBy}
       audiences={workspace.audiences}
       adConnections={adConnections}
       campaignAccountTruth={campaignAccountTruth}
