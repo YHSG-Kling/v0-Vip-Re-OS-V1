@@ -123,7 +123,7 @@ const use = (seed: Record<string, Row[]> = {}) => { const db = fakeDb(seed); G._
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 const S = "globalThis.__F6"
 const BY_SPEC: Record<string, string> = {
-  "@/lib/avm/provider-chain": `export async function requestPropertyValuation(r){ (${S}.avm ??= []).push(r); const v = ${S}.valuation ?? null; return { valuation: v, rentcastMiss: v ? null : "no key", overBudget: false, providersTried: [], skipped: v ? [] : [{ provider: "rentcast", reason: "no sandbox key" }], costUsd: 0 } }`,
+  "@/lib/avm/provider-chain": `export function computeEquityRatio(){ return null }; export function parseLengthOfResidence(){ return null }; export async function requestPropertyValuation(r){ (${S}.avm ??= []).push(r); const v = ${S}.valuation ?? null; return { valuation: v, rentcastMiss: v ? null : "no key", overBudget: false, providersTried: [], skipped: v ? [] : [{ provider: "rentcast", reason: "no sandbox key" }], costUsd: 0 } }`,
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}",
   "next/headers": "export async function headers(){ return { get(k){ return k === 'x-forwarded-for' ? 'ip-' + Math.random() : null } } }; export async function cookies(){ return { get(){}, getAll(){ return [] } } }",
@@ -374,6 +374,7 @@ async function sectionE2() {
   for (const [label, other] of [["a toll-free poll", (db: any) => A.runTollfreeVerification(db, B, { deps })], ["a mock run", (db: any) => A.runA2pRegistration(db, B, { deps, mock: true })], ["the loop's phase note", (db: any) => A.recordLoopPhase(db, B, "filing")]] as const) {
     const db = seed({ ...base, tollfree_verification_sid: "HH1", tollfree_status: "PENDING_REVIEW" }); posts = []; during = () => other(db)
     const r1 = await quiet(() => A.runA2pRegistration(db, B, { deps })) as any
+    check(`${label}: the filing run keeps its claim and succeeds`, r1.ok === true && (db.t.self_heal_events ?? []).length === 0, { r1: r1.error, e: db.t.self_heal_events })
     age(db)
     await quiet(() => A.runA2pRegistration(db, B, { deps }))
     check(`${label} during the brand POST: still one brand POST and one messaging-service POST across two runs`, count(/BrandRegistrations$/) === 1 && count(/\/v1\/Services$/) === 1 && db.t.platform_credentials[0].config.brand_sid === "BN1", { posts, r: r1.error })

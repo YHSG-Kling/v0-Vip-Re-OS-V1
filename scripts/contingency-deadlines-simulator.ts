@@ -81,7 +81,7 @@ async function liveLayer() {
 
     const { ensureContingencyDeadlines } = await import("../lib/transactions/contingency-deadlines")
     const r1 = await ensureContingencyDeadlines(svc as any, { transactionId, brokerageId })
-    // RULE MOVED (wave 160 F6 review, integrator ruling: a contingency period is never assumed). This asserted two
+    // FIXTURE MOVED (wave 160 F6 review, integrator ruling: a contingency period is never assumed). This asserted two
     // default-dated rows; the control is that the two are still SEEN — one task names them — and no dated row exists.
     check("live: the 2 non-standard contingencies are seen and no deadline date is assumed", r1.planned === 2 && r1.inserted === 0 && r1.taskRaised)
     const { data: tasks } = await svc.from("tasks").select("id, title").eq("transaction_id", transactionId).eq("source", "contingency_deadline_not_set")
