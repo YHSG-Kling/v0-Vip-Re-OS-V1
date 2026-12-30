@@ -1247,11 +1247,11 @@ export async function loadRoiOutcomeLedger(
     const qrCodes = mine((qrR as any).rows as Array<{ id: string; brokerage_id: string; marketing_campaign_id: string; mint_context?: { placement?: string | null } | null }>)
     const mailCampaigns = mine((dmR as any).rows as Array<{ id: string; brokerage_id: string; marketing_campaign_id: string; per_piece_cost: number | null; pieces_mailed: number | null; mailing_date: string | null }>)
     // WHO PAID (OI-W160-12): a brokerage's totals leave out what an agent or a team paid for; the payer's own view keeps it.
-    // The viewer's OWN money and their led teams' — never a team member's own (the agent's figures are the agent's).
+    // The viewer's own money and their led teams'; a team lead also their team's agents' (the commission-visibility rule).
     const { resolvePlanTier } = await import("@/lib/billing/plan-tier")
     const { adSpendCounts } = await import("@/lib/lead-assignment/paid-source-owner")
     const planTier = await resolvePlanTier(svc as never, brokerageId)
-    const payerIds = v.kind === "tenant" ? null : new Set([v.userId, ...v.teamIds])
+    const payerIds = v.kind === "tenant" ? null : new Set([...(v.kind === "teams" ? v.userIds ?? [] : []), v.userId, ...v.teamIds])
     const allAdCampaigns = mine((adR as any).rows as Array<{ id: string; brokerage_id: string; marketing_campaign_id: string; targeting_config?: { payer?: { owner_type?: string } } | null }>)
     const adCampaigns = allAdCampaigns.filter((a) => adSpendCounts(a.targeting_config, planTier, payerIds))
     const [scanR, respR, perfR] = await Promise.all([

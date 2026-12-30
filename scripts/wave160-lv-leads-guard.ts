@@ -171,7 +171,8 @@ async function main() {
   const { autoAssignLead } = await import("../lib/lead-assignment/tier-routing")
   const lead = async (n: number | null, over: Record<string, any[]> = {}, extra: Record<string, unknown> = {}, plan = "brokerage") => {
     const svc = db({ ...over, leads: [{ id: U(500), brokerage_id: A, status: "new", lead_stage: "qualified", lead_type: "buyer", source: "facebook_ads", agent_id: null,
-      source_page_url: n === null ? null : `https://app.example.test/?ad_campaign_id=${U(100 + n)}`, ...extra }] }, {}, plan)
+      // RULE MOVED BY THE OWNER (r7): the captured page URL carries the click id, or the tag does not count.
+      source_page_url: n === null ? null : `https://app.example.test/?ad_campaign_id=${U(100 + n)}&fbclid=IwAR-test`, ...extra }] }, {}, plan)
     G.__LVL.assigned.length = 0
     const out: any = await autoAssignLead({ leadId: U(500), brokerageId: A, trigger: "ai_isa_qualified" })
     return { out, to: G.__LVL.assigned.at(-1)?.agentId as string | undefined }
@@ -183,6 +184,10 @@ async function main() {
     check("an UNQUALIFIED paid lead stays with the brokerage", !unq.out.assigned && !unq.to, unq.out)
     const q = await solo(1)
     check("qualified agent-paid lead → the paying agent, reason in routing_reason", q.to === PAYER && /paid-source owner/.test(q.out.reason), q.out)
+    // A stored lead is judged at ITS capture time, not the day it is routed.
+    const old = await lead(1, { ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { end_date: new Date(Date.now() - 20 * 86_400_000).toISOString().slice(0, 10) })] }, { created_at: new Date(Date.now() - 22 * 86_400_000).toISOString() }, "solo_agent")
+    check("r7 P1: a lead captured inside the run and routed after it still reaches the payer", old.to === PAYER, old.out)
+
     const t = await lead(2)
     check("qualified team-paid lead → the team's board", t.to === TEAMMATE && /team paid/.test(t.out.reason), t.out)
     const br = await lead(3)
@@ -249,7 +254,8 @@ async function main() {
       const c = await captureContact({ brokerageId: A, source: "website", first_name: "Mo", last_name: "Web", email: "mo@example.test", tcpa_consent: false, ownerAgentId: HOUSE, ...fields(q, _landing) } as never, { client: s as never })
       return rows(s, "contacts").find((x) => x.id === c.contactId)
     }
-    const tag = `?ad_campaign_id=${U(101)}&utm_source=facebook&utm_medium=paid_social`
+    // RULE MOVED BY THE OWNER ("Route to who paid", r7): a web tag counts for an agent or a team only with the ad platform's click id.
+    const tag = `?ad_campaign_id=${U(101)}&utm_source=facebook&utm_medium=paid_social&fbclid=IwAR-test`
     const listingAd = () => [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { targeting_config: { listing_id: U(701), payer: { owner_type: "agent", owner_id: PAYER_U, credential_id: `pc-${PAYER_U}` } } })]
     const site = await web(db({}, {}, "solo_agent"), tag, { kind: "site" })
     check("POSITIVE CONTROL: a live site ad's tag on the website → payer, attribution + utm", site?.agent_id === PAYER && site?.campaign_attribution_id === U(201) && site?.utm_source === "facebook", site)
@@ -264,6 +270,30 @@ async function main() {
       const r = await web(db(over as never, {}, "brokerage"), tag, door)
       check(`r6: agent-paid tag landing on ${name} → the agent who paid`, r?.agent_id === PAYER && !!r?.metadata?.paid_source, r)
     }
+    // Restored from r5, in the new rule's form.
+    const ownPage = () => db({ ad_campaigns: listingAd(), listings: [{ id: U(701), brokerage_id: A, slug: "12-oak" }] })
+    const ownHit = await web(ownPage(), tag, undefined)
+    check("r7: an agent-paid ad's click (the listing's own page) routes to that agent", ownHit?.agent_id === PAYER, ownHit?.agent_id)
+    // RULE MOVED BY THE OWNER ("Route to who paid"): another listing's page no longer unpays the click (case above, "another listing's page").
+    const elsewhere = await web(db({ ad_campaigns: listingAd() }), "?utm_source=facebook", undefined)
+    check("r7: CONTROL: the same page with no ad tag → the page's agent", elsewhere?.agent_id === HOUSE && !elsewhere?.metadata?.paid_source, elsewhere?.agent_id)
+    // The reviewer's 3a / 3b and the copied link: not a click on the ad → the page's rules, and a person is told why.
+    const iso = (d: number) => new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10)
+    const dated = (over: Record<string, unknown>) => ({ ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, over)] })
+    for (const [name, over, q, why] of [
+      ["3a past end_date", { end_date: iso(-30) }, tag, /after the ad ended/],
+      ["3b not yet started", { start_date: iso(30) }, tag, /before the ad started/],
+      ["no click id (a copied link)", {}, `?ad_campaign_id=${U(101)}&utm_source=facebook`, /no ad click id/],
+      ["a ChatGPT parameter on a Meta ad", {}, `?ad_campaign_id=${U(101)}&utm_source=chatgpt&utm_medium=paid_ai`, /no ad click id/],
+    ] as const) {
+      const s = db(dated(over))
+      const r = await web(s, q, undefined)
+      check(`r7 P1: ${name} → the page's agent, exception names why`, r?.agent_id === HOUSE && !r?.metadata?.paid_source && rows(s, "self_heal_events").some((x) => why.test(x.detail?.reason ?? "")), { a: r?.agent_id, e: rows(s, "self_heal_events") })
+    }
+    const inside = await web(db(dated({ start_date: iso(-5), end_date: iso(5) })), tag, undefined)
+    check("r7 P1: CONTROL: a click id inside the ad's dates → the agent who paid", inside?.agent_id === PAYER, inside?.agent_id)
+    const gpt = await web(db(dated({ platform: "chatgpt" })), `?ad_campaign_id=${U(101)}&utm_source=chatgpt&utm_medium=paid_ai`, undefined)
+    check("r7 P1: CONTROL: ChatGPT has no click id; its own destination parameter counts", gpt?.agent_id === PAYER, gpt?.agent_id)
     const houseAd = `?ad_campaign_id=${U(103)}`
     const onAgentPage = await captureContact({ brokerageId: A, source: "website", first_name: "Bo", last_name: "Web", email: "bo@example.test", tcpa_consent: false, ownerAgentId: COVER, ...fields(houseAd) } as never, { client: db() as never })
     const bo = rows(G.__LVL.svc, "contacts").find((x) => x.id === onAgentPage.contactId)
@@ -287,6 +317,8 @@ async function main() {
     const { paidSourceFromPageUrl, loadPaidCampaign } = await import("../lib/lead-assignment/paid-source-owner")
     const ref = paidSourceFromPageUrl(`https://app.example.test/listing/oak?ad_campaign_id=${U(101)}`)
     const lp = db({ ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { targeting_config: { listing_id: U(701) } })], listing_landing_pages: [{ id: "lp", brokerage_id: A, listing_id: U(701), slug: "oak", status: "published" }] })
+    // RULE MOVED BY THE OWNER ("Route to who paid"): the slug no longer has to be a door of the ad; the tag alone names the campaign.
+    check("r7: CONTROL: /listing/<slug> with no tag names no campaign", paidSourceFromPageUrl("https://app.example.test/listing/oak") === null)
     check("a tagged page URL resolves to its campaign", (await loadPaidCampaign(lp, A, ref)).campaign?.adCampaignId === U(101), ref)
     check("the listing inquiry door, its form and the widget door carry the tag", /captureAttributionFields\(/.test(src("app/actions/listing-landing.ts")) && /pageQuery: window\.location\.search/.test(src("app/listings/[listingId]/public-info-form.tsx")) && /paidSourceFromPageUrl\(source_page_url\)/.test(src("app/api/widget/intake/route.ts")) && /paidSource: attribution\?\.adCampaignId/.test(src("lib/kernel/lead-magnets.ts")))
 
@@ -689,7 +721,7 @@ async function main() {
     const at = new Date()
     const excs = (svc: MemClient) => rows(svc, "self_heal_events").filter((x) => x.outcome === "escalated")
     const BROKER_U = U(40), OTHER_U = U(41), LEAD_U = TEAMMATE_U
-    const reading = (n: number, spend: number, leads: number) => ({ id: U(900 + n), brokerage_id: A, ad_campaign_id: U(100 + n), spend, leads, conversions: 0, impressions: 100, clicks: 10, captured_at: new Date(at.getTime() - 3600_000).toISOString() })
+    const reading = (n: number, spend: number, leads: number) => ({ id: U(900 + n), brokerage_id: A, ad_campaign_id: U(100 + n), spend, leads, conversions: 0, impressions: 100, clicks: 10, captured_at: new Date(at.getTime() - 3600_000).toISOString(), cost_per_lead: leads ? spend / leads : null })
     const users = [{ id: BROKER_U, brokerage_id: A, user_type: "broker" }, { id: PAYER_U, brokerage_id: A, user_type: "agent" }, { id: OTHER_U, brokerage_id: A, user_type: "agent" }, { id: LEAD_U, brokerage_id: A, user_type: "team_lead" }]
     // Campaign 1 the agent paid ($70, 7 leads), 2 the team ($50, 5), 3 the brokerage ($20, 2).
     const world = (over: Record<string, any[]> = {}) => db({ users, ad_performance: [reading(1, 70, 7), reading(2, 50, 5), reading(3, 20, 2)], facebook_custom_audiences: [], social_post_baselines_28d: [], ...over })
@@ -741,6 +773,46 @@ async function main() {
     const running = [1, 2, 3].map((n) => ({ ...CAMPAIGNS()[n - 1], campaign_name: `ad-${n}` }))
     const argued: any = await MANAGER_FACT_LOADERS.ads_manager!(world({ ad_campaigns: running }) as never, { brokerageId: A, now: at } as never)
     check("r6: deliberation argues the brokerage's ad alone", argued.facts.length === 1 && /ad-3.*\$20/.test(argued.facts[0]), argued.facts)
+
+    // r7: team-plan privacy, autonomous money, proposals, cross-referral.
+    const teamWorld = (over: Record<string, any[]> = {}) => db({ users, ad_performance: [reading(1, 70, 7), reading(3, 20, 2)], facebook_custom_audiences: [], social_post_baselines_28d: [], agents: [agent(PAYER, PAYER_U, "2026-02-01", { team_id: TEAM }), agent(HOUSE, OTHER_U, "2026-01-01")], ...over }, {}, "team")
+    teamWorld()
+    const peer = await see(OTHER_U), tl = await see(LEAD_U), mine = await see(PAYER_U)
+    const sees = (w: any) => w.performance.some((p: any) => p.ad_campaign_id === U(101))
+    check("r7 P1: team plan: a teammate does not see an agent's own ad spend", !sees(peer) && peer.performanceSummary.totalSpend === 20 && adSpendCounts({ payer: { owner_type: "agent", owner_id: PAYER_U } }, "team") === false, peer.paidBy)
+    check("r7 P1: CONTROL: the payer and their team's lead do; the team's ad still counts for the team", sees(mine) && sees(tl) && adSpendCounts({ payer: { owner_type: "team", owner_id: TEAM } }, "team") === true, [mine.paidBy, tl.paidBy])
+
+    const am = await import("../lib/ads/ad-manager")
+    const loopMod = await import("../lib/ads/ad-outcome-loop")
+    const live = (ns: number[]) => ns.map((n) => ({ ...(n === 1 ? campaign(1, { owner_type: "agent", owner_id: PAYER_U }) : campaign(n, { owner_type: "brokerage", owner_id: A })), campaign_name: `ad-${n}`, daily_budget: 20 }))
+    const money = (ns: number[], readings: any[]) => db({ users, ad_campaigns: live(ns), ad_performance: readings, ad_manager_actions: [], manager_signals: [] })
+    const addressed = (s: MemClient) => rows(s, "ad_manager_actions").filter((a) => a.action_input?.release_user_id === PAYER_U)
+    const s1 = money([3, 1], [])
+    const moved: any = await am.executeAutonomousBudgetShift(s1 as never, { brokerageId: A, fromCampaignId: U(103), toCampaignId: U(101), dailyShiftUsd: 5, policyRef: "p", reason: "r" })
+    check("r7 P1: no autonomous shift into an agent-paid campaign; the payer gets a proposal", !moved.ok && /only they can move/.test(moved.error) && rows(s1, "ad_campaigns").every((c) => c.daily_budget === 20) && addressed(s1).length === 1 && addressed(s1)[0].status === "proposed", { moved, a: rows(s1, "ad_manager_actions") })
+    const s2 = money([3, 4], [])
+    const houseShift: any = await am.executeAutonomousBudgetShift(s2 as never, { brokerageId: A, fromCampaignId: U(103), toCampaignId: U(104), dailyShiftUsd: 5, policyRef: "p", reason: "r" })
+    check("r7 P1: CONTROL: between brokerage campaigns the shift is not held", !/only they can move/.test(houseShift.error ?? "") && rows(s2, "ad_manager_actions").some((a) => a.status !== "proposed"), { houseShift, a: rows(s2, "ad_manager_actions") })
+    const s3 = money([1, 3], [reading(1, 60, 30), reading(3, 200, 1)])
+    await loopMod.runAdOutcomeLoop(s3 as never, at)
+    check("r7 P1: the outcome loop sends no brokerage rebalance over an agent's money, only the payer's proposal", rows(s3, "manager_signals").length === 0 && addressed(s3).length === 1, { s: rows(s3, "manager_signals"), a: rows(s3, "ad_manager_actions") })
+    const s4 = money([4, 3], [reading(4, 60, 30), reading(3, 200, 1)])
+    await loopMod.runAdOutcomeLoop(s4 as never, at)
+    check("r7 P1: CONTROL: two brokerage campaigns still rebalance", rows(s4, "manager_signals").length + rows(s4, "ad_manager_actions").length > 0, rows(s4, "manager_signals"))
+    const s5 = money([1, 3], [reading(1, 60, 30), reading(3, 60, 30)])
+    await am.proposeAdOptimizations(A, s5 as never, at)
+    const scale = (n: number) => rows(s5, "ad_manager_actions").find((a) => a.action_type === "scale_ad_creative" && a.action_input.campaign_id === U(100 + n))
+    check("r7 P2: an agent-paid scale proposal is addressed to the payer (CONTROL: the brokerage's is not)", scale(1)?.action_input.release_user_id === PAYER_U && !!scale(3) && !scale(3).action_input.release_user_id, rows(s5, "ad_manager_actions"))
+
+    const { runReferralSweeps } = await import("../lib/managers/cross-referral")
+    const referral = async (houseLeads: number) => {
+      const s = db({ ad_campaigns: live([1, 3]), ad_performance: [reading(1, 70, 7), reading(3, 20, houseLeads)], ai_isa_qualifications: [], manager_signals: [] })
+      await runReferralSweeps(s as never)
+      return rows(s, "manager_signals").map((x) => String(x.message)).filter((x) => /Paid campaigns spent/.test(x))
+    }
+    const small = await referral(2), big = await referral(6)
+    check("r7 P2: the brokerage's cost per lead leaves agent money out (CONTROL: its own 6 leads at $20 argue)", small.length === 0 && big.length === 1 && /\$20 for 6 reported leads/.test(big[0]), { small, big })
+    check("r7 P2: the workspace uses the one filter", !/owner_type !== "brokerage"/.test(src("lib/kernel/ads.ts")))
 
     // Pause with no record of when.
     const { resolvePaidSourceOwner } = await import("../lib/lead-assignment/paid-source-owner")

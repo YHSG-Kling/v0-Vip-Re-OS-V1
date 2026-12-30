@@ -18,13 +18,15 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { readPlanTier } from "@/lib/billing/plan-tier"
+import { parseLeadMagnetAttribution, webClickOf, type WebClick } from "@/lib/lead-magnets/attribution"
 import { recordSelfHeal } from "@/lib/kernel/self-heal-ledger"
 
 type Db = { from: (table: string) => any }
 
 export type AdPayer = { owner_type: "brokerage" | "team" | "agent"; owner_id: string; credential_id?: string | null }
 export type PaidSourceRef =
-  | { via: "web"; adCampaignId: string }
+  /** `capturedAt`: when a STORED capture happened (the lead path, routed later); absent = now. */
+  | { via: "web"; adCampaignId: string; click?: WebClick; capturedAt?: string | null }
   | { via: "meta"; externalCampaignId: string; createdTime?: string | null; isOrganic?: boolean | null }
 
 export interface PaidCampaign { adCampaignId: string; marketingCampaignId: string | null; payer: AdPayer | null; payerProblem?: string }
@@ -47,18 +49,18 @@ export function paidSourceFromPageUrl(url: string | null | undefined): Extract<P
   try { u = new URL(url, "https://relative.invalid") } catch { return null }
   const id = (u.searchParams.get("ad_campaign_id") ?? "").trim().toLowerCase()
   if (!UUID_RE.test(id)) return null
-  return { via: "web", adCampaignId: id }
+  return { via: "web", adCampaignId: id, click: webClickOf(parseLeadMagnetAttribution(u.searchParams)) }
 }
 
 interface CampaignRow {
-  id: string; status: string | null; marketing_campaign_id: string | null; start_date: string | null; end_date: string | null
+  id: string; platform?: string | null; status: string | null; marketing_campaign_id: string | null; start_date: string | null; end_date: string | null
   targeting_config: Record<string, unknown> | null
 }
-const CAMPAIGN_COLUMNS = "id, status, marketing_campaign_id, start_date, end_date, targeting_config"
+const CAMPAIGN_COLUMNS = "id, platform, status, marketing_campaign_id, start_date, end_date, targeting_config"
 
 /**
  * THE ONE PAYER FILTER (OI-W160-12 item 4; CLAUDE.md §6). Does this ad's money belong in the figure being shown? `payerIds`
- * null = the brokerage's own total: brokerage-paid only (a solo or team tenant IS its payer, so everything). Otherwise a
+ * null = the tenant's own total: brokerage-paid only (a solo tenant is its payer; a team tenant also its team's). Otherwise a
  * personal view: brokerage-paid plus what those ids (the viewer, the teams they lead) paid. An unreadable payer is never
  * counted as the brokerage's.
  */
@@ -66,7 +68,8 @@ export function adSpendCounts(targetingConfig: unknown, planTier: string | null,
   const p = (targetingConfig as { payer?: { owner_type?: string; owner_id?: string } | null } | null)?.payer
   if (!p || p.owner_type === "brokerage") return true
   if (payerIds) return payerIds.has(String(p.owner_id))
-  return planTier === "solo_agent" || planTier === "team"
+  // A solo tenant IS its payer; a team tenant is its team, never one of its agents (an agent's spend is the agent's own).
+  return planTier === "solo_agent" || (planTier === "team" && p.owner_type === "team")
 }
 
 /** ad_performance readings that belong in the BROKERAGE's totals. Throws when who paid cannot be read — never counts blind. */
@@ -86,6 +89,16 @@ export async function brokerageAdReadings<T extends { ad_campaign_id: string | n
 }
 
 const PAUSE_UNRECORDED = "is not recorded"
+
+/** PURE. Why a tagged web capture is NOT a click on this agent- or team-paid campaign; null = it is. */
+function webNotPaidBecause(c: CampaignRow, ref: Extract<PaidSourceRef, { via: "web" }>, at: number): string | null {
+  // Channels that append no click id are proven by the parameter the OS builds into that channel's own destination.
+  if (!(ref.click?.clickId || (c.platform === "chatgpt" && ref.click?.paidAi) || (c.platform === "vibe_ctv" && ref.click?.qr))) return "the link carries no ad click id"
+  const start = Date.parse(c.start_date ?? ""), end = Date.parse(c.end_date ?? "")
+  if (Number.isFinite(start) && at < start - DAY) return "the lead came in before the ad started"
+  if (Number.isFinite(end) && at > end + DAY) return "the lead came in after the ad ended"
+  return null
+}
 
 /** PURE. Why a Meta lead is NOT a paid click on this campaign; null = it is. */
 function metaNotPaidBecause(c: CampaignRow, ref: Extract<PaidSourceRef, { via: "meta" }>, pausedAt: number): string | null {
@@ -158,6 +171,15 @@ export async function loadPaidCampaign(db: Db, brokerageId: string, ref: PaidSou
   const p = cfg.payer as AdPayer | null | undefined
   const readable = !!p && typeof p === "object" && ["agent", "team", "brokerage"].includes(p.owner_type) && typeof p.owner_id === "string" && !!p.owner_id
   const problem = p !== undefined && p !== null && !readable ? `the payer on ad campaign ${c.id} cannot be read (${JSON.stringify(p).slice(0, 160)})` : undefined
+  // A LINK IS NOT A CLICK: anyone can copy a tagged URL. An agent's or a team's ad takes a web lead only when the link carries
+  // the platform's click proof AND it arrives inside the ad's dates; otherwise the page's own rules decide, and a person is told.
+  if (ref.via === "web" && readable && p!.owner_type !== "brokerage") {
+    const why = webNotPaidBecause(c, ref, Date.parse(ref.capturedAt ?? "") || Date.now())
+    if (why) {
+      await raisePaidException(db, brokerageId, `ad_campaign:${c.id}`, "paid_payer_unhonoured", `${why}, so it was not counted as a click on this ad and the page's own rules decided`)
+      return { note: `ad tag ignored: ${why}` }
+    }
+  }
   return { campaign: { adCampaignId: c.id, marketingCampaignId: c.marketing_campaign_id, payer: readable ? p! : null, ...(problem ? { payerProblem: problem } : {}) } }
 }
 
