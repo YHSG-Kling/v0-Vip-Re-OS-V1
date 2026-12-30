@@ -856,14 +856,11 @@ export function resolveBrandFonts(family?: string | null): { body: string; displ
 export const PHOTO_MAX_UPSCALE = 1.6
 
 /**
- * PURE — how a photo sits in a frame. Full bleed when covering the frame needs no more than PHOTO_MAX_UPSCALE (with what
- * room is left used for a push-in). Otherwise LAYERED: the photo stands as a wide band, no taller than 70% of the frame,
- * over a blurred extension of itself, and is panned sideways on its focus point. Listing photos are landscape, so a 9:16
- * frame is the layered case.
+ * PURE — how a photo sits in a frame: it always fills the whole frame (owner ruling, r8), cropped on its saved focus,
+ * with a slow push of 8%. A landscape source smaller than the frame's long side is enlarged past PHOTO_MAX_UPSCALE to do
+ * so; `soft` says when, so a render can be judged and the photo replaced by a larger one.
  */
-export function photoFit(naturalW: number, naturalH: number, width: number, height: number): { layered: boolean; from: number; to: number } {
+export function photoFit(naturalW: number, naturalH: number, width: number, height: number): { from: number; to: number; soft: boolean } {
   const cover = Math.max(width / naturalW, height / naturalH)
-  if (cover <= PHOTO_MAX_UPSCALE) return { layered: false, from: cover, to: Math.min(PHOTO_MAX_UPSCALE, cover * 1.08) }
-  const band = Math.min(PHOTO_MAX_UPSCALE, (height * 0.66) / naturalH, (width * 1.7) / naturalW)
-  return { layered: true, from: band, to: Math.min(PHOTO_MAX_UPSCALE, band * 1.04) }
+  return { from: cover, to: cover * 1.08, soft: cover > PHOTO_MAX_UPSCALE }
 }

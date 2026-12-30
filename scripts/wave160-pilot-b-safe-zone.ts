@@ -24,16 +24,16 @@ async function main() {
     { id: "JustListedReel", script: "Just listed at 48 Harbor View Drive in Sampleton. Four bedrooms, three baths, and two thousand six hundred square feet. Offered at eight hundred forty-nine thousand dollars.", props: { hook: "Just listed", address: "48 Harbor View Drive", cityState: "Sampleton, ST", price: "$849,000", bedrooms: "4", bathrooms: "3", sqft: "2,600", imageUrls: [photo, photo, photo], brand, qrCodeDataUrl: qr, qrCaption: "Scan to tour" } },
     { id: "NewsletterDigestVideo", script: "Here is what Sampleton homes did last month. The median price was five hundred twelve thousand dollars. A typical home took twenty-four days on the market. There are one hundred thirty-six homes listed right now.", props: { subject: "Sampleton homes last month", marketBeat: "Median price $512K", sectionTitles: ["Market Update", "New Listings"], brand, qrCodeDataUrl: qr, qrCaption: "Scan to read", figures: { area: "Sampleton", source: "recorded market data", asOf: "Dec 30, 2026", figures: [{ key: "median_sale_price", label: "Median sale price", value: "$512,000", raw: 512000, window: "period ending Dec 30, 2026" }, { key: "dom", label: "Average days on market", value: "24", raw: 24, window: "reported for Dec 30, 2026" }, { key: "active", label: "Active listings", value: "136", raw: 136, window: "snapshot on Dec 30, 2026" }] } } },
   ]
-  for (const j of jobs) {
-    const inputProps: Record<string, unknown> = { ...j.props, placement: "vertical_9x16", measureSafeArea: true, photoSource: "ai_generated_demo" }
+  for (const [j, placement] of jobs.flatMap((job) => [[job, "vertical_9x16"], [job, "landscape_16x9"]] as const)) {
+    const inputProps: Record<string, unknown> = { ...j.props, placement, measureSafeArea: true, photoSource: "ai_generated_demo" }
     const base = await selectComposition({ serveUrl, id: j.id, inputProps, browserExecutable })
     inputProps.captionsCues = buildCaptionPlan(j.script, base.durationInFrames, base.fps, { maxWordsPerCue: 6, phrases: true }).cues
     const composition = await selectComposition({ serveUrl, id: j.id, inputProps, browserExecutable })
     const n = composition.durationInFrames
-    for (const at of [0, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.8, 0.999]) {
+    for (const at of [0, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.77, 0.8, 0.999]) {
       await renderStill({
         serveUrl, composition, inputProps, frame: Math.floor((n - 1) * at), output: join(out, "f.png"), browserExecutable, chromiumOptions: { gl: "swangle" },
-        onBrowserLog: (l) => { if (l.text.startsWith("SAFEBOX ")) process.stdout.write(`SAFEBOX ${JSON.stringify({ id: j.id, ...JSON.parse(l.text.slice(8)) })}\n`) },
+        onBrowserLog: (l) => { if (l.text.startsWith("SAFEBOX ")) process.stdout.write(`SAFEBOX ${JSON.stringify({ id: j.id, wide: placement === "landscape_16x9", ...JSON.parse(l.text.slice(8)) })}\n`) },
       })
     }
   }

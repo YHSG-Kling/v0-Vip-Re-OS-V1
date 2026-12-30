@@ -136,8 +136,8 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
   // The cover is the first photo; the tour never shows it again. A large set also keeps its last photo back to stand
   // behind the price, so no photo is seen twice.
   const images = all.length > 1 ? all.slice(1) : all
-  const back = images.length >= 5 ? images[images.length - 1] : undefined
-  const tour = back ? images.slice(0, -1) : images
+  // Every photo of the set is toured, in order; the price card stands on the brand colour, so none is seen twice.
+  const tour = images
   const footage = props.mlsClean && props.brollSource !== "own" ? [] : (props.brollClips ?? [])
   const brollWins = footage.length > 0 ? brollMountWindows(fitBodyVisualPlan(props.bodyVisualPlan, "JustListedReel", durationInFrames), { within: { from: COVER, durationInFrames: IMAGES } }) : []
   const even = photoSpansAround(IMAGES, brollWins.map((w) => ({ from: w.from - COVER, durationInFrames: w.durationInFrames })), tour.length)
@@ -184,15 +184,17 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
       </Sequence>
 
       <Sequence from={COVER + IMAGES} durationInFrames={FACTS_FRAMES}>
-        <FactCards {...props} back={back} />
+        <FactCards {...props} />
       </Sequence>
 
       <Sequence from={COVER + BODY} durationInFrames={CTA}>
         <CTAFrame {...props} />
       </Sequence>
 
-      <DemoLabel photoSource={props.photoSource} />
+      <DemoLabel photoSource={props.photoSource} brokerageName={props.brand.brokerageName} />
       <SafeProbe on={(props as { measureSafeArea?: boolean }).measureSafeArea} />
+      {/* A demo render carries the brokerage name in its one header line instead. */}
+      {props.photoSource !== "ai_generated_demo" && (
       <AdPlacementChrome
         instant
         placement={(props as { placement?: string }).placement}
@@ -201,6 +203,7 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
         accentColor={props.brand.accentColor}
         hiddenFromFrame={props.mlsClean ? 0 : COVER + BODY}
       />
+      )}
       {/* A placed (ad-framed) cut carries the line in the chrome and on the end card instead of the corner badge. */}
       {props.brand.showEhoMark && !(props as { placement?: string }).placement && <EqualHousingMark variant="badge" />}
 
@@ -291,12 +294,13 @@ const PropertyImages: React.FC<{ images: string[]; spans: Array<{ from: number; 
     <AbsoluteFill>
       {before && wipe > 0 && <PhotoStage src={before} focus={focus?.[before]} progress={1} direction={(idx - 1) % 2 ? -1 : 1} filter={PHOTO_GRADE} />}
       <PhotoStage src={url} focus={focus?.[url]} progress={localFrame / Math.max(1, slideFrames)} direction={idx % 2 ? -1 : 1} filter={PHOTO_GRADE} wipe={wipe} />
-      <AbsoluteFill style={{ background: "linear-gradient(to top, rgba(0,0,0,0.45), transparent 32%)" }} />
+      {/* A soft shade behind the captions only. */}
+      <AbsoluteFill style={{ background: "linear-gradient(to bottom, transparent 46%, rgba(0,0,0,0.34) 60%, transparent 74%)" }} />
     </AbsoluteFill>
   )
 }
 
-const FactCards: React.FC<JustListedReelProps & { back?: string }> = ({ price, bedrooms, bathrooms, sqft, brand, back, photoFocus }) => {
+const FactCards: React.FC<JustListedReelProps> = ({ price, bedrooms, bathrooms, sqft, brand }) => {
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
   const { type } = cinemaFrame(width, height)
@@ -307,11 +311,8 @@ const FactCards: React.FC<JustListedReelProps & { back?: string }> = ({ price, b
     { label: "Baths", value: bathrooms },
     { label: "Sq ft", value: sqft },
   ].filter((c) => c.value)
-  // Behind the price: only a photo the viewer has not been shown, else the plain brand colour.
   return (
     <AbsoluteFill style={{ backgroundColor: brand.primaryColor, color: "#fff", justifyContent: "center", alignItems: "center" }}>
-      {back && <PhotoStage src={back} focus={photoFocus?.[back]} progress={0.5} filter={PHOTO_GRADE} />}
-      <AbsoluteFill style={{ backgroundColor: brand.primaryColor, opacity: 0.84 }} />
       <div style={{ position: "relative", textAlign: "center", marginBottom: height > width ? Math.round(height * 0.16) : 0 }}>
         {price && <div style={{ fontFamily: "var(--display)", fontSize: type.display * 1.5, fontWeight: 800, translate: `0 ${rise(0)}px` }}>{price}</div>}
         <div style={{ width: type.display * 1.2, height: 8, backgroundColor: brand.accentColor, margin: `${type.body}px auto` }} />
