@@ -89,7 +89,7 @@ export async function orchestratePodcastPresetPublish(
     brokerage_id:        args.brokerageId,
     podcast_episode_id:  ep.id,
     channel_name:        channel,
-    distribution_status: "pending",
+    distribution_status: "queued", // the live CHECK has no 'pending', and the distributor picks up only 'queued' 
     created_at:          new Date().toISOString(),
   }))
 
