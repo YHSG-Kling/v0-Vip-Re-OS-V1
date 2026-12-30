@@ -416,6 +416,15 @@ Return ONLY the spoken text.`) + fix
       console.warn("[render-newsletter-video] no photo stands behind the figures:", (e as Error).message)
     }
 
+    // The end card names the agent and their phone, from the campaign's own agent.
+    let agentCard: { name?: string; phone?: string } = {}
+    if (ledgerAgentUserId) {
+      const { data: u, error: uError } = await svc.from("users").select("first_name, last_name, phone").eq("id", ledgerAgentUserId).maybeSingle()
+      if (uError) console.warn("[render-newsletter-video] the agent's name could not be read:", uError.message)
+      const ur = u as { first_name: string | null; last_name: string | null; phone: string | null } | null
+      agentCard = { name: [ur?.first_name, ur?.last_name].filter(Boolean).join(" ") || undefined, phone: ur?.phone ?? undefined }
+    }
+
     const inputProps = {
       backdrops,
       ...(demo ? { photoSource: "ai_generated_demo" } : {}),
@@ -430,6 +439,9 @@ Return ONLY the spoken text.`) + fix
         brokerageName: reelBrand.brokerageName,
         showEhoMark:   reelBrand.showEhoMark,
         fontFamily:    reelBrand.fontFamily,
+        licenseLine:   reelBrand.licenseLine ?? undefined,
+        agentName:     agentCard.name,
+        agentPhone:    agentCard.phone,
       },
       voiceoverUrl: voiceoverUrlStored,
       // THE VIDEO IS AS LONG AS THE DIGEST (wave 78): the measured narration
