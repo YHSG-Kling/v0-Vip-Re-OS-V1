@@ -130,6 +130,18 @@ import { assertOverseesAgentWork, resolveAgentWorkListScope } from "@/lib/auth/a
  * own. Fail-closed: a session with no agents row sees nothing rather than the
  * unfiltered brokerage.
  */
+/** A live home-value page whose agent's calendar cannot be read offers no times: the list says so (one read per agent). */
+async function markBrokenCalendars<T extends Awaited<ReturnType<typeof listLeadMagnets>>>(brokerageId: string, result: T): Promise<T> {
+  if (!result.success || !result.magnets?.length) return result
+  const { homeValueCalendarGate } = await import("@/lib/home-value/calendar-gate")
+  const svc = createServiceClient()
+  const live = (m: { magnetType: string; isActive: boolean | null; lifecycleState: string }) => m.magnetType === "home_valuation" && !!m.isActive && m.lifecycleState === "published"
+  const agentIds = [...new Set(result.magnets.filter(live).map((m) => m.agentId).filter(Boolean))] as string[]
+  const broken = new Set<string>()
+  await Promise.all(agentIds.map(async (agentId) => { if (!(await homeValueCalendarGate(svc, { brokerageId, agentId })).ok) broken.add(agentId) }))
+  return { ...result, magnets: result.magnets.map((m) => ({ ...m, calendarReconnect: live(m) && !!m.agentId && broken.has(m.agentId) })) }
+}
+
 export async function listLeadMagnetsAction(options?: { scope?: "mine" | "brokerage" }) {
   try {
     const ctx = await getAgentContext()
@@ -143,18 +155,18 @@ export async function listLeadMagnetsAction(options?: { scope?: "mine" | "broker
     if (options?.scope !== "mine" && isAdminOrBroker({ user_type: ctx.role })) {
       const listScope = await resolveAgentWorkListScope(createServiceClient() as never, { userId: ctx.userId, brokerageId: bId, userType: ctx.userType })
       if (!listScope.ok) return { success: false as const, error: listScope.error }
-      if (listScope.scope.kind === "tenant") return listLeadMagnets({ brokerageId: bId })
+      if (listScope.scope.kind === "tenant") return markBrokenCalendars(bId, await listLeadMagnets({ brokerageId: bId }))
       const all = await listLeadMagnets({ brokerageId: bId })
       if (!all.success) return all
       const reach = new Set(listScope.scope.agentIds)
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the row shape is listLeadMagnets' own; only agent_id is read
       const magnets = (((all as { magnets?: any[] }).magnets ?? []) as any[]).filter((m) => !!m?.agent_id && reach.has(String(m.agent_id)))
-      return { ...all, magnets, count: magnets.length }
+      return markBrokenCalendars(bId, { ...all, magnets, count: magnets.length } as Awaited<ReturnType<typeof listLeadMagnets>>)
     }
     if (!ctx.agentId) {
       return { success: false as const, error: "No agent profile for this user — complete onboarding to use lead magnets." }
     }
-    return listLeadMagnets({ brokerageId: bId, agentId: ctx.agentId })
+    return markBrokenCalendars(bId, await listLeadMagnets({ brokerageId: bId, agentId: ctx.agentId }))
   } catch (err: any) {
     return { success: false as const, error: err?.message ?? "Failed to list magnets" }
   }
@@ -783,13 +795,19 @@ export async function updateMagnetSettingsAction(magnetId: string, settings: Rec
     // a never-published draft goes live only through the publish door (fair-housing scan, version check, C5 approver, ledger) —
     // this action used to activate a draft past all of them — and a resumed page must still have its delivery asset READY.
     if (updatePayload.is_active === true) {
-      const { data: cur, error: curErr } = await supabase.from("lead_capture_forms").select("id, name, slug, agent_id, magnet_type, settings").eq("id", magnetId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      const { data: cur, error: curErr } = await supabase.from("lead_capture_forms").select("id, name, slug, agent_id, magnet_type, settings, fields").eq("id", magnetId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
       if (curErr) return { success: false as const, error: `lead magnet unreadable: ${curErr.message}` }
       if (!cur) return { success: false as const, error: "Lead magnet not found in this brokerage" }
       const row = cur as { name: string | null; slug: string; agent_id: string | null; magnet_type: string | null; settings: Record<string, unknown> | null }
       const state = ((row.settings ?? {}) as { lifecycle?: { state?: string } }).lifecycle?.state
       if (state !== "published") return { success: false as const, error: "This page has never been published — publish it (the review and approval door) instead of switching it on." }
-      const { ensureDeliverableForPublish } = await import("@/lib/lead-magnets/deliverable-asset")
+      const { ensureDeliverableForPublish, deliverableSpecFor } = await import("@/lib/lead-magnets/deliverable-asset")
+      // The owner's calendar rule (OI-W160-5): a home-value page is not resumed without the agent's readable calendar.
+      const { homeValueCalendarGate, asksForAnAddress } = await import("@/lib/home-value/calendar-gate")
+      if (row.magnet_type === "home_valuation" || (row.magnet_type === "generic_form" && asksForAnAddress((cur as { fields?: unknown }).fields)) || deliverableSpecFor((row.magnet_type ?? "generic_form") as Parameters<typeof deliverableSpecFor>[0], row.settings)?.kind === "valuation") {
+        const cal = await homeValueCalendarGate(createServiceClient(), { brokerageId: ctx.brokerageId, agentId: row.agent_id })
+        if (!cal.ok) return { success: false as const, error: cal.error }
+      }
       const gate = await ensureDeliverableForPublish(supabase as never, { brokerageId: ctx.brokerageId, formId: magnetId, magnetType: row.magnet_type ?? "generic_form", title: row.name ?? row.slug, agentId: row.agent_id, settings: row.settings, actorUserId: ctx.userId ?? null })
       if (!gate.ok) return { success: false as const, error: `Not resumed — the asset this page promises is not ready: ${gate.error}` }
     }

@@ -12,6 +12,9 @@
  *   f  private listing terms are never voiced
  *   g  an inferred life event says it is unconfirmed
  *   h  only an IDX activity that says "saved" is recorded as a save
+ *   i  an unconfirmed booking is reminded, escalated, released and told
+ *   j  a broken calendar behind a home-value page is pushed, escalated and closed
+ *   k  no home-value page without a readable calendar; the m1603 index
  *
  * Run:          NODE_OPTIONS=--max-old-space-size=6144 npx tsx scripts/wave160-f6-guard.ts
  * Red at base:  F6_ROOT=<a 7bdd21065 tree> npx tsx scripts/wave160-f6-guard.ts   (every section has checks that fail there)
@@ -340,7 +343,115 @@ async function sectionH() {
   check("[control] the finder sees the hard-coded save", /activity: \{ kind: "listing_saved"/.test(`activity: { kind: "listing_saved",`) && !/activity: \{ kind: "listing_saved", propertyAddress: act/.test(body))
 }
 
-const SECTIONS: Array<[string, () => Promise<void>]> = [["a", sectionA], ["b", sectionB], ["c", sectionC], ["d", sectionD], ["e", sectionE], ["f", sectionF], ["g", sectionG], ["h", sectionH]]
+// ── i, j, k ─ the two loops and the calendar gate: SIMULATED journeys on the in-memory database ──────────────────────────
+const HOUR = 3_600_000
+const quiet = async <T,>(fn: () => Promise<T>): Promise<T> => { const e = console.error, w = console.warn; console.error = () => {}; console.warn = () => {}; try { return await fn() } finally { console.error = e; console.warn = w } }
+
+async function sectionI() {
+  console.log("\n[i] a booking nobody confirms: remind, escalate, release, tell")
+  const P = await load("lib/kernel/appointment-noshow-autopilot.ts")
+  const L = await load("lib/ai-isa/listing-appointment.ts")
+  if (!P.runUnconfirmedBookingLoop) { check("the unconfirmed-booking loop exists", false, P.__err ?? "no export"); return }
+  const start = Date.now() + 8 * 24 * HOUR
+  const world = (brk: string, halted = false) => use({
+    calendar_events: [{ id: "ev1", brokerage_id: brk, entity_type: "contact", entity_id: "c1", agent_user_id: "u1", event_type: "listing_appointment", status: "pending_agent_confirmation", start_at: new Date(start).toISOString(), created_at: new Date(Date.now() - 6 * HOUR).toISOString(), location: "1 A St", metadata: {} }],
+    agents: [{ id: "ag1", user_id: "u1", brokerage_id: brk, team_id: "t1", is_active: true }], teams: [{ id: "t1", brokerage_id: brk, team_lead_id: "lead1" }],
+    contacts: [{ id: "c1", brokerage_id: brk, first_name: "Dana", email: "dana@example.test" }], users: [],
+    portal_event_stream: [{ id: "card1", brokerage_id: brk, event_type: "listing_appointment_confirmation_needed", metadata: { calendar_event_id: "ev1" }, agent_action_status: "open" }],
+    feature_access_overrides: halted ? [{ brokerage_id: brk, feature_key: "autonomy", override_type: "disable", user_id: null, team_id: null }] : [],
+  })
+  const sends: any[] = []
+  const answers = { sent: { success: true, providerKey: "test" }, held: { success: false, providerKey: "autonomy_gate", error: "Outbound held: no standing grant" }, noGrant: { success: false, providerKey: "compliance_gate", error: "no email consent on file" } }
+  const run = (db: any, now: number, answer: keyof typeof answers = "sent") => quiet(() => P.runUnconfirmedBookingLoop(db, { now: new Date(now), findTimes: async () => ["Mon 10:00"], send: async (m: any) => { sends.push(m); return answers[answer] } })) as Promise<any>
+  const rows = (db: any, t: string) => (db.t[t] ?? []) as Row[]
+  const told = (db: any, user: string) => rows(db, "notifications").filter((n) => n.user_id === user).length
+  const acts = (db: any) => rows(db, "agent_action_ledger").map((r) => `${r.action.split(".").pop()}:${r.status}`)
+
+  const db = world("lb1")
+  const r1 = await run(db, Date.now()); await run(db, Date.now())
+  check("remind: the agent is reminded once, also across a duplicate tick", r1.reminded === 1 && told(db, "u1") === 1 && told(db, "lead1") === 0, { r1, n: db.t.notifications })
+  const r2 = await run(db, start - 2 * HOUR); await run(db, start - 2 * HOUR)
+  check("escalate 2 h before: the team lead is told once; the hold stands and the homeowner is not yet written", r2.escalated === 1 && told(db, "lead1") === 1 && told(db, "u1") === 2 && db.t.calendar_events[0]!.status === "pending_agent_confirmation" && sends.length === 0, { r2, acts: acts(db) })
+  const r3 = await run(db, start - HOUR); await run(db, start - HOUR)
+  const card = rows(db, "portal_event_stream").find((c) => c.event_type === "listing_appointment_unconfirmed")
+  check("1 h before: hold released, homeowner told once with a new time, confirm card dismissed, staff told", r3.expired === 1 && db.t.calendar_events[0]!.status === "cancelled" && sends.length === 1 && /could not confirm/.test(sends[0].html) && /Mon 10:00/.test(sends[0].html) && !!card && db.t.portal_event_stream[0]!.agent_action_status === "dismissed" && told(db, "lead1") === 2, { r3, sends, acts: acts(db) })
+  check("every step is on the ledger as executed", JSON.stringify(acts(db).sort()) === JSON.stringify(["escalate:executed", "expire:executed", "remind:executed"]), acts(db))
+  const late = await quiet(() => L.confirmListingAppointment({ brokerageId: "lb1", calendarEventId: "ev1", confirmedByUserId: "u1" })) as any
+  check("a late confirm after release is refused and says why", !late.success && /not confirmed in time/.test(late.error), late)
+
+  const held = world("lb2"); sends.length = 0
+  await run(held, start - HOUR, "held")
+  check("no standing grant: the message is HELD for a person and the staff are told the homeowner has not been told", rows(held, "agent_client_messages").length === 1 && rows(held, "notifications").some((n) => /not told yet/.test(n.body)), { m: held.t.agent_client_messages, n: held.t.notifications })
+  const dry = world("lb6"); sends.length = 0
+  await run(dry, start - HOUR, "noGrant")
+  check("no email grant: the portal carries the notice and the staff are told to contact them now", rows(dry, "portal_event_stream").some((c) => c.event_type === "listing_appointment_unconfirmed" && /could not confirm/.test(c.customer_copy)) && rows(dry, "notifications").some((n) => /not told: no email consent/.test(n.body) && /Contact them now/.test(n.body)), { n: dry.t.notifications })
+  const off = world("lb3", true); sends.length = 0
+  await run(off, start - HOUR); await run(off, start - HOUR)
+  check("AI off: nothing is released or sent; the people are told and a draft is filed once", off.t.calendar_events[0]!.status === "pending_agent_confirmation" && sends.length === 0 && rows(off, "agent_client_messages").length === 1 && rows(off, "notifications").some((n) => /tell the homeowner now/.test(n.title)), { n: off.t.notifications, m: off.t.agent_client_messages })
+  const blind = world("lb4"); blind.fail["calendar_events:select"] = "boom"
+  const rb = await run(blind, start - HOUR)
+  check("unreadable bookings are \"could not check\", never nothing due", rb.errors.some((e: string) => /could not check/.test(e)) && rows(blind, "notifications").length === 0, rb)
+  const done = world("lb5"); done.t.calendar_events[0]!.status = "scheduled"
+  const rd = await run(done, start - HOUR)
+  check("[control] a confirmed booking is left alone", rd.scanned === 0 && rows(done, "notifications").length === 0 && done.t.calendar_events[0]!.status === "scheduled", rd)
+}
+
+async function sectionJ() {
+  console.log("\n[j] a live home-value page whose calendar breaks")
+  const C = await load("lib/home-value/calendar-gate.ts")
+  if (!C.runCalendarBrokenLoop) { check("the calendar loop exists", false, C.__err ?? "no export"); return }
+  const world = (extra: Record<string, Row[]> = {}) => use({
+    lead_capture_forms: [{ id: "f1", brokerage_id: "cb1", agent_id: "ag1", magnet_type: "home_valuation", is_active: true, settings: {}, fields: [] }, { id: "f2", brokerage_id: "cb1", agent_id: "ag2", magnet_type: "buyer_guide", is_active: true, settings: {}, fields: [] }],
+    agents: [{ id: "ag1", user_id: "u1", brokerage_id: "cb1", team_id: "t1", is_active: true }, { id: "ag2", user_id: "u2", brokerage_id: "cb1", team_id: null, is_active: true }, { id: "ag3", user_id: "u3", brokerage_id: "cb1", team_id: null, is_active: true }],
+    teams: [{ id: "t1", brokerage_id: "cb1", team_lead_id: "lead1" }], users: [], ...extra,
+  })
+  const run = (db: any, readable: boolean, hours = 0) => quiet(() => C.runCalendarBrokenLoop(db, { now: new Date(Date.now() + hours * HOUR), readable: async () => readable })) as Promise<any>
+  const rows = (db: any, t: string) => (db.t[t] ?? []) as Row[]
+  const told = (db: any, user: string) => rows(db, "notifications").filter((n) => n.user_id === user).length
+  const fine = world(); const rf = await run(fine, true)
+  check("[control] a readable calendar raises nothing", rf.checked === 1 && rows(fine, "notifications").length === 0 && rows(fine, "agent_action_ledger").length === 0, rf)
+  const db = world()
+  const a1 = await run(db, false); await run(db, false)
+  check("broken: the agent gets one reconnect task, also across a duplicate tick; a page with no home value is ignored", a1.alerted === 1 && told(db, "u1") === 1 && told(db, "u2") === 0 && told(db, "u3") === 0 && told(db, "lead1") === 0, { a1, n: db.t.notifications })
+  await run(db, false, 23)
+  check("before 24 h the supervisor is not told", told(db, "lead1") === 0)
+  const e1 = await run(db, false, 25); await run(db, false, 26)
+  check("after 24 h the supervisor is told once", e1.escalated === 1 && told(db, "lead1") === 1, { e1, n: db.t.notifications })
+  const c1 = await run(db, true, 27); await run(db, true, 28)
+  check("reconnected mid-escalation: the loop closes once and the task is cleared", c1.closed === 1 && rows(db, "notifications").filter((n) => n.type === "calendar_reconnected").length === 1 && rows(db, "notifications").filter((n) => n.type === "calendar_reconnect_required" && n.user_id === "u1").every((n) => n.is_read === true), { c1, n: db.t.notifications })
+  const dflt = world({ valuation_requests: [{ id: "v1", brokerage_id: "cb1", agent_id: "ag3", submitted_at: new Date().toISOString() }] }); await run(dflt, false)
+  check("the default page (no magnet, a homeowner asked) is watched too", told(dflt, "u3") === 1, dflt.t.notifications)
+  const blind = world(); blind.fail["agent_action_ledger:select"] = "boom"
+  const rb = await run(blind, false)
+  check("an unreadable ledger is \"could not check\" and alerts nothing", rb.errors.some((e: string) => /could not check/.test(e)) && rows(blind, "notifications").length === 0, rb)
+  const rv = world(); G.__F6.cal = { success: false, error: "token revoked" }
+  const ru = await quiet(() => C.runCalendarBrokenLoop(rv)) as any
+  check("the REAL readiness read: a refused calendar counts as broken", ru.alerted === 1, ru)
+  check("both loops run on the hourly appointment-noshow cron", /runUnconfirmedBookingLoop\(supabase\)[\s\S]*runCalendarBrokenLoop\(supabase\)/.test(code("app/api/cron/appointment-noshow/route.ts")))
+}
+
+async function sectionK() {
+  console.log("\n[k] no home-value page without a readable calendar")
+  const C = await load("lib/home-value/calendar-gate.ts")
+  const K = await load("lib/kernel/lead-magnets.ts")
+  if (C.__err || K.__err) { check("the gate and the magnet kernel load", false, C.__err ?? K.__err); return }
+  const world = () => use({ agents: [{ id: "ag1", user_id: "u1", brokerage_id: B, is_active: true }], lead_capture_forms: [] })
+  const create = (db: any, magnetType: string, readable: boolean, fields?: any[]) => quiet(() => K.createLeadMagnet({ title: "Value", description: "", magnetType, brokerageId: B, agentId: "ag1", createdBy: "u1", publishState: "draft", fields }, { client: db, calendarReadable: async () => readable })) as Promise<any>
+  for (const [label, type, fields] of [["home value", "home_valuation", undefined], ["a custom form asking for an address", "generic_form", [{ name: "property_address", type: "text", label: "Address" }]]] as const) {
+    const no = world(); const r = await create(no, type, false, fields as any)
+    check(`${label}: refused without a calendar, nothing written`, !r.success && /Connect your Google or Microsoft calendar/.test(r.error ?? "") && (no.t.lead_capture_forms ?? []).length === 0 && no.writes.length === 0, r)
+    const yes = world(); const r2 = await create(yes, type, true, fields as any)
+    check(`[control] ${label}: created once the calendar reads`, r2.success === true && yes.t.lead_capture_forms.length === 1, r2)
+  }
+  const plain = world(); const rp = await create(plain, "generic_form", false, [{ name: "email", type: "email", label: "Email" }])
+  check("[control] a form with no address needs no calendar", rp.success === true, rp)
+  const f = code("lib/lead-magnets/magnet-funnel.ts"), pb = code("app/actions/creative-playbooks.ts"), d = code("lib/lead-magnets/ai-draft.ts")
+  check("funnel, playbook and AI draft ask the gate before they spend", f.indexOf("calendarRefusal()") > 0 && f.indexOf("calendarRefusal()") < f.indexOf("// 2 · CONTEXT") + 4000 && pb.indexOf("homeValueCalendarGate(") > 0 && pb.indexOf("homeValueCalendarGate(") < pb.indexOf("await author(\"lead_magnet\"") && d.indexOf("homeValueCalendarGate(") > 0 && d.indexOf("homeValueCalendarGate(") < d.indexOf("await gate({"))
+  const m = existsSync(join(ROOT, "supabase/migrations/m1603-one-live-listing-appointment-per-entity-and-start.sql")) ? readFileSync(join(ROOT, "supabase/migrations/m1603-one-live-listing-appointment-per-entity-and-start.sql"), "utf8") : ""
+  check("m1603 is written: one live listing appointment per entity and start", /create unique index[\s\S]*\(entity_id, start_at\)[\s\S]*status <> 'cancelled'/.test(m))
+}
+
+const SECTIONS: Array<[string, () => Promise<void>]> = [["a", sectionA], ["b", sectionB], ["c", sectionC], ["d", sectionD], ["e", sectionE], ["f", sectionF], ["g", sectionG], ["h", sectionH], ["i", sectionI], ["j", sectionJ], ["k", sectionK]]
 async function main() {
   console.log(`WAVE 160 F6 — tree: ${ROOT}${ROOT === process.cwd() ? "" : " (BASE)"}`)
   for (const [name, run] of SECTIONS) {

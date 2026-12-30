@@ -834,6 +834,7 @@ async function confirmAppointmentCore(params: ConfirmCoreParams): Promise<Confir
   const r = row as AppointmentRow
 
   if (r.status === LISTING_APPOINTMENT_STATUS.CANCELLED) {
+    if (r.metadata?.expired_unconfirmed_at) return { success: false, error: `This ${spec.label.toLowerCase()} was not confirmed in time and was released. Arrange a new time with them.` }
     return { success: false, error: `This ${spec.label.toLowerCase()} was superseded by a reschedule and can no longer be confirmed.` }
   }
   const alreadyConfirmed = r.status === LISTING_APPOINTMENT_STATUS.CONFIRMED
