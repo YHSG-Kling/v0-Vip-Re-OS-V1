@@ -18,6 +18,7 @@ Rules:
   - no double charge;
   - recovery from duplicate or out-of-order callbacks, provider failure and expired credentials.
 - For creative output, grade readability and accuracy, art direction and branding, usability and editability, technical quality, and completeness (1–5 each). The bar is at least 22/25 with none below 4.
+- Score on the owner's scale (2026-12-29): 3 = market standard, 4 = beats the market, 5 = award-level. The owner said: "there is nothing \"standard\" about this os that has no comparison in the market today so a video rating shouldn't be \"standard\" as an end goal." A market-standard result is a 3, never a 4. The pass is 22/25 with none below 4; the target is 24/25. For every 4, name what would make it a 5.
 - For documents, money and legal permissions, list the deterministic must-pass checks and whether each holds.
 - For every finding give the failing case, the expected result, how to check it (a command, an input or a file:line), and a severity of P0, P1 or P2. Mark each OBSERVED or INFERENCE.
 - Do not restate the builder's claims. Say what you checked yourself and what you could not check.
