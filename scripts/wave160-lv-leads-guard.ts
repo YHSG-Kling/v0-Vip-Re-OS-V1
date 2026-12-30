@@ -808,6 +808,31 @@ async function main() {
     check("r8: the payer is told of the held shift, by campaign and change (CONTROL: a brokerage shift tells nobody)", bell(s1).length === 1 && bell(s1)[0].user_id === PAYER_U && /ad-1/.test(bell(s1)[0].title) && /daily budget \$25/.test(bell(s1)[0].body) && bell(s2).length === 0, { a: bell(s1), b: bell(s2) })
     check("r8: …and of a scale proposal on their ad (CONTROL: one bell, none for the brokerage's ad)", bell(s5).length === 1 && bell(s5)[0].user_id === PAYER_U && /ad-1/.test(bell(s5)[0].title) && /daily budget \$/.test(bell(s5)[0].body), bell(s5))
 
+    // r9: the approval door. A payer-paid budget change is the payer's alone; a broker may only pause.
+    const { approveAgentAction } = await import("../app/actions/command-center")
+    const BROKER = U(40)
+    const queued = (type: string, n: number, over: Record<string, unknown> = {}) => ({ id: U(950), brokerage_id: A, action_type: type, action_input: { campaign_id: U(100 + n), new_daily_budget: 25 }, status: "proposed", ...over })
+    const door = async (seat: string, action: Record<string, unknown>, ns = [1, 3], opts: Record<string, unknown> = {}) => {
+      const s = db({ users, ad_campaigns: live(ns), ad_manager_actions: [action], lifecycle_events: [] }, opts)
+      ;(s as any).auth = { getUser: async () => ({ data: { user: { id: seat } } }) }
+      const r: any = await approveAgentAction({ queue: "ads", actionId: U(950) })
+      return { r, daily: (n: number) => rows(s, "ad_campaigns").find((c) => c.id === U(100 + n))?.daily_budget, status: rows(s, "ad_campaigns").map((c) => c.status), a: rows(s, "ad_manager_actions")[0] }
+    }
+    const paidOk = await door(PAYER_U, queued("shift_ad_budget", 1))
+    check("r9: the payer approves their own ad's budget → written", paidOk.r.ok === true && paidOk.daily(1) === 25 && paidOk.a.approved_by === PAYER_U, { r: paidOk.r, d: paidOk.daily(1) })
+    const brokerNo = await door(BROKER, queued("scale_ad_creative", 1))
+    check("r9: a broker approves → refused with the reason, budget unchanged, proposal still waits", brokerNo.r.ok === false && /only the agent who pays/.test(brokerNo.r.error) && brokerNo.daily(1) === 20 && brokerNo.a.status === "proposed", { r: brokerNo.r, d: brokerNo.daily(1) })
+    const pause = await door(BROKER, queued("pause_ad_campaign", 1))
+    check("r9: a broker may pause an agent-paid ad", pause.r.ok === true && pause.status[0] === "paused", pause.r)
+    const blind = await door(PAYER_U, queued("shift_ad_budget", 1), [3])
+    check("r9: an unreadable payer → refused", blind.r.ok === false && /could not be read/.test(blind.r.error) && blind.a.status === "proposed", blind.r)
+    const houseOk = await door(BROKER, queued("shift_ad_budget", 3))
+    check("r9: CONTROL: a brokerage-paid proposal is still approved by a finance admin", houseOk.r.ok === true && houseOk.daily(3) === 25, { r: houseOk.r, d: houseOk.daily(3) })
+    const direct = money([1, 3], [])
+    rows(direct, "ad_manager_actions").push(queued("shift_ad_budget", 1))
+    const sneak = await am.executeAdManagerAction(U(950), BROKER)
+    check("r9: …and the executor itself refuses a broker, called without the door", sneak.status === "skipped" && rows(direct, "ad_campaigns").every((c) => c.daily_budget === 20), sneak)
+
     const { runReferralSweeps } = await import("../lib/managers/cross-referral")
     const referral = async (houseLeads: number) => {
       const s = db({ ad_campaigns: live([1, 3]), ad_performance: [reading(1, 70, 7), reading(3, 20, houseLeads)], ai_isa_qualifications: [], manager_signals: [] })

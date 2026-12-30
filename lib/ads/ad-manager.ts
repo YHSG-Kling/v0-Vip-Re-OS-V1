@@ -358,6 +358,10 @@ export interface AdActionResult { status: "succeeded" | "failed" | "skipped"; re
  *  between claim and completion. */
 export async function executeAdManagerAction(actionId: string, approverUserId: string): Promise<AdActionResult> {
   const svc = createServiceClient()
+  // Another payer's spend: only they release it (asked BEFORE the claim, so a refusal leaves their proposal waiting).
+  const { adPayerVerdict } = await import("@/lib/kernel/approval-authority")
+  const verdict = await adPayerVerdict(svc, { actionId, userId: approverUserId })
+  if (verdict && !verdict.ok) return { status: "skipped", result: { reason: verdict.reason } }
   const { data: claimed, error: actionClaimErr } = await svc.from("ad_manager_actions")
     .update({ status: "executing", approved_at: new Date().toISOString(), approved_by: approverUserId })
     .eq("id", actionId)
@@ -370,7 +374,7 @@ export async function executeAdManagerAction(actionId: string, approverUserId: s
 
   let outcome: AdActionResult
   try {
-    outcome = await runAdHandler(row.action_type, row.brokerage_id, row.action_input, svc)
+    outcome = await runAdHandler(row.action_type, row.brokerage_id, row.action_input, svc, approverUserId)
   } catch (e) {
     outcome = { status: "failed", result: { error: (e as Error).message } }
   }
@@ -380,7 +384,7 @@ export async function executeAdManagerAction(actionId: string, approverUserId: s
 }
 
 async function runAdHandler(
-  action: string, brokerageId: string, input: Record<string, unknown>, svc: ReturnType<typeof createServiceClient>,
+  action: string, brokerageId: string, input: Record<string, unknown>, svc: ReturnType<typeof createServiceClient>, approverUserId?: string,
 ): Promise<AdActionResult> {
   let campaignId = String(input.campaign_id ?? "")
   // A `video_ready` proposal (lib/kernel/manager-signals.ts ads_manager:video_ready)
@@ -526,6 +530,12 @@ async function runAdHandler(
       // HARD CAP enforced at execution — clamp to the ceiling + scale limit even if
       // the proposal (or an edited approval) asked for more.
       const applied = clampDailyBudget(requested, currentDaily)
+      // RE-CHECKED AT THE WRITE, fail closed: no budget moves on another payer's ad without that payer.
+      const { adSpendReleaser } = await import("@/lib/kernel/approval-authority")
+      try {
+        const payer = await adSpendReleaser(svc, brokerageId, campaignId)
+        if (payer && (!approverUserId || payer.releaseUserId !== approverUserId)) return { status: "failed", result: { error: `only ${payer.waitsFor} can change this ad's budget` } }
+      } catch (e) { return { status: "failed", result: { error: (e as Error).message } } }
       const { error: budgetErr } = await svc.from("ad_campaigns").update({ daily_budget: applied }).eq("id", campaignId)
       if (budgetErr) return { status: "failed", result: { error: `ad budget change refused: ${budgetErr.message}` } }
       return { status: "succeeded", result: { campaign_id: campaignId, requested_daily_budget: requested, applied_daily_budget: applied, capped: applied < requested } }
@@ -543,26 +553,14 @@ export interface AutonomousShiftResult { ok: boolean; shiftedDailyUsd: number; f
 /**
  * WHO ALONE RELEASES (OI-W160-12): the campaigns somebody other than the tenant pays for, each with that person (the paying
  * agent; a paying team's lead). THE ONE payer filter (lib/lead-assignment/paid-source-owner.ts adSpendCounts). Throws when who
- * paid cannot be read — no money moves on a guess.
+ * paid cannot be read — no money moves on a guess. The rule itself is lib/kernel/approval-authority.ts adSpendReleaser.
  */
 async function payerHeldCampaigns(svc: any, brokerageId: string, campaignIds: string[]): Promise<Map<string, { release_user_id?: string; waits_for: string; campaign_name?: string }>> {
-  const { adSpendCounts } = await import("@/lib/lead-assignment/paid-source-owner")
-  const { data, error } = await svc.from("ad_campaigns").select("id, campaign_name, targeting_config").eq("brokerage_id", brokerageId).in("id", campaignIds)
-  if (error) throw new Error(`who paid for the ads could not be read (${error.message})`)
-  const others = ((data ?? []) as Array<{ id: string; campaign_name?: string | null; targeting_config: any }>).filter((c) => !adSpendCounts(c.targeting_config, null))
+  const { adSpendReleaser } = await import("@/lib/kernel/approval-authority")
   const held = new Map<string, { release_user_id?: string; waits_for: string; campaign_name?: string }>()
-  if (!others.length) return held
-  const { resolvePlanTier } = await import("@/lib/billing/plan-tier")
-  const tier = await resolvePlanTier(svc as never, brokerageId)
-  for (const c of others) {
-    if (adSpendCounts(c.targeting_config, tier)) continue
-    const payer = c.targeting_config.payer
-    let user: string | undefined = payer?.owner_type === "agent" ? payer.owner_id : undefined
-    if (payer?.owner_type === "team") {
-      const team = await svc.from("teams").select("team_lead_id").eq("brokerage_id", brokerageId).eq("id", payer.owner_id).maybeSingle()
-      user = (team.data as { team_lead_id?: string | null } | null)?.team_lead_id ?? undefined
-    }
-    held.set(c.id, { campaign_name: c.campaign_name ?? undefined, waits_for: payer?.owner_type === "team" ? "your team lead" : "the agent who pays", ...(user ? { release_user_id: user } : {}) })
+  for (const id of campaignIds) {
+    const who = await adSpendReleaser(svc, brokerageId, id)
+    if (who) held.set(id, { campaign_name: who.campaignName, waits_for: who.waitsFor, ...(who.releaseUserId ? { release_user_id: who.releaseUserId } : {}) })
   }
   return held
 }
@@ -578,7 +576,8 @@ async function tellPayer(svc: any, brokerageId: string, userId: string, campaign
 
 /**
  * A budget shift touching a payer-paid campaign moves NOTHING: each such leg becomes a proposal addressed to its payer
- * (release_user_id — the release door admits that person alone). Returns whether the shift was held.
+ * (release_user_id). executeAdManagerAction and the budget writer in runAdHandler refuse anybody else (approval-authority
+ * adPayerVerdict / adSpendReleaser). Returns whether the shift was held.
  */
 export async function holdShiftForPayer(svc: any, brokerageId: string, legs: Array<{ id: string; daily: number }>, reason: string): Promise<boolean> {
   const held = await payerHeldCampaigns(svc, brokerageId, legs.map((l) => l.id))
