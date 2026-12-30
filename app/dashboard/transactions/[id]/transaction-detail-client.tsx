@@ -1363,11 +1363,11 @@ export function TransactionDetailClient({
         transactionId: transaction.id,
         brokerageId,
         agentId: transaction.agent_id,
-        state: transaction.property_state ?? "CA",
+        state: transaction.property_state ?? null,
       })
       if (result.success) {
         setDisclosureResult(result)
-        toast.success("Disclosure check complete")
+        toast.success(transaction.property_state ? "Disclosure check complete" : "Disclosure check complete — state unknown: state requirements were not checked")
       } else {
         toast.error(result.error ?? "Disclosure check failed")
       }
