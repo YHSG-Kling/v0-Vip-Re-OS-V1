@@ -57,7 +57,7 @@ function world(extra: Record<string, Row[]> = {}) {
   }, { uuidIds: true, stampCreatedAt: true, unique: UNIQUE })
 }
 
-type Calls = { decide: Array<{ system: string; prompt: string }>; classify: string[]; sent: Array<{ text: string; recordId: string }>; coach: number; notify: string[]; optOut: Array<{ source: string }>; respond: number; schedule: Array<{ completionId: string; checkAt: string }> }
+type Calls = { decide: Array<{ system: string; prompt: string }>; classify: string[]; sent: Array<{ text: string; recordId: string }>; coach: number; notify: string[]; optOut: Array<{ source: string; messageRef?: string | null }>; respond: number; schedule: Array<{ completionId: string; checkAt: string }> }
 
 async function main() {
   const sms = await import("../lib/voice/sms-inbound")
@@ -91,7 +91,7 @@ async function main() {
       emit: async () => ({}),
       stopSequences: async () => ({ unenrolled: 0 }),
       promise: async () => ({ action: "nothing_owed", reason: "nothing promised" }),
-      optOut: async (p: { source: string }) => { calls.optOut.push({ source: p.source }); return { success: true } },
+      optOut: async (p: { source: string; messageRef?: string | null }) => { calls.optOut.push({ source: p.source, messageRef: p.messageRef }); return { success: true } },
       respond: async (p: Parameters<typeof responder.respondToInboundCommunication>[1]) => {
         calls.respond++
         if (o.respondThrowsOnce && o.respondThrowsOnce.n-- > 0) throw new Error("function timed out mid-decision")
@@ -114,7 +114,11 @@ async function main() {
     const firstWrite = Math.min(...["recordInboundMessage(", "captureTextingContact(", ".insert(", "processOptOutFromVerifiedInbound("].map((t) => route.indexOf(t)).filter((i) => i > 0))
     check("the Twilio signature is verified FIRST (normalizeInbound with the per-tenant token resolver) and a refusal returns before any write",
       verify > 0 && verify < firstWrite && /twilioTokenResolver/.test(route) && /if \(!result\.ok\)\s*\{\s*return NextResponse\.json/.test(route))
-    check("the tenant is the CALLED number's (resolveTenantByOwnNumber) — an unregistered number is a 404, never a guess", /resolveTenantByOwnNumber\(supabase, inbound\.toPhone\)/.test(route) && /isn't registered to a tenant/.test(route))
+    // WORDING MOVED (wave 160 lane LV-COMMS): the number is looked up once per request (memoized lookUp) for both the signature
+    // tokens and tenancy. Same rule: the CALLED number, through the one resolver.
+    const soleResolver = (src: string) => /m\.resolveTenantByOwnNumber\(svc, phone\)/.test(src) && /lookUp\(supabase, inbound\.toPhone\)/.test(src)
+    check("CONTROL: tenancy taken from anything but the called number is caught", !soleResolver(route.replace("lookUp(supabase, inbound.toPhone)", "lookUp(supabase, inbound.fromPhone)")))
+    check("the tenant is the CALLED number's (resolveTenantByOwnNumber) — an unregistered number is a 404, never a guess", soleResolver(route) && /isn't registered to a tenant/.test(route))
     check("POSITIVE CONTROL: the write finder sees the SMS door's record call", route.indexOf("recordInboundMessage(") > verify)
   }
 
@@ -239,7 +243,7 @@ async function main() {
     const ro = await text(dbO, o.chain, "STOP", "SM-in-12")
     const co = completionOf(dbO)
     check("STOP: the verified-inbound opt-out writer runs with inbound_sms provenance; the responder never runs; nothing is sent",
-      o.calls.optOut.length === 1 && o.calls.optOut[0].source === "inbound_sms" && o.calls.respond === 0 && o.calls.sent.length === 0 && ro.chain?.response?.action === "no_response")
+      o.calls.optOut.length === 1 && o.calls.optOut[0].source === "inbound_sms" && o.calls.optOut[0].messageRef === "SM-in-12" && o.calls.respond === 0 && o.calls.sent.length === 0 && ro.chain?.response?.action === "no_response")
     check("(C14) the opt-out IS the response: the completion closes on the no-response decision", co.status === "closed" && co.closed_by === "decision" && co.evidence[0]?.outcome === "no_response")
     check("the route no longer writes the same suppression twice (Step 7b skips a STOP the chain applied) and labels a Twilio STOP inbound_sms (defect fixed: it read inbound_email)",
       /!smsChainOptOut/.test(route) && /inbound\.providerType === "twilio" \? "inbound_sms" : "inbound_email"/.test(route) && !/inbound\.providerType === "sms" \? "inbound_sms"/.test(route))
