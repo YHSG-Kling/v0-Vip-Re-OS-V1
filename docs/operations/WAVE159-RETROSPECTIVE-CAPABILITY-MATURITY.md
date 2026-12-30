@@ -9,9 +9,9 @@ Grades follow DIRECTIVE §11.2: **M0** absent/duplicate · **M1** static/manual/
 ## 1. Denominators
 
 - Capabilities annotated: **71**, covering **73** owner requirements (every one covered — §9 below). Registry ids cited: 236. Sampled call sites re-read: 305 (+ 9 plane sites).
-- Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1712**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
+- Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1714**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
 - Acceptance map: **295** rows (W159 75 · OC 60 · G159 160). Open-loop inventory: 1453 items (143: 340 · 144: 275 · 145: 263 · 146: 319 · 147: 256).
-- OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3238 — working 3112 · partial 0 · missing 58 · owner-held 68. Consequential rows: 2867.
+- OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3239 — working 3113 · partial 0 · missing 58 · owner-held 68. Consequential rows: 2868.
 - Proof ownership baseline: 0 unowned proofs.
 - Before grades: M0 0 · M1 1 · M2 67 · M3 3 · M4 0. Status: COMPLETE WITH PROOF 25 · PARTIAL 26 · OPEN ENGINEERING 13 · OWNER HELD 7. On the punch list (before ≤ M2 where M3–M4 is intended): **26**.
 
@@ -177,7 +177,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: WAVE146 final report: unavailable (not in tree or git history) — traced from open-loop inventory excerpts (146R-*) and current source.
 - Registry ids: `md:lead_magnet_promises`, `md:lead_magnet_funnel`, `md:lead_magnet_package`, `md:lead_magnet_deliverables`. Proofs (derived): `test:lead-magnet-promise`, `test:magnet-funnel`, `test:lead-magnet-package`, `test:lead-magnet-asset-invariant`.
 - Chain: capture → recordPromisedDeliverable → deliverPromised → magnet funnel (createMagnetFunnel) → asset recovery (recoverMagnetFunnelAssets) → nurture.
-- Evidence (re-read every run): `lib/lead-magnets/promised-deliverables.ts:447` defines `deliverPromised`; `app/actions/lead-magnets-actions.ts:1000` calls `deliverPromised`; `lib/lead-magnets/magnet-funnel.ts:1058` defines `createMagnetFunnel`; `lib/lead-magnets/lead-magnet-package.ts:342` calls `createMagnetFunnel`.
+- Evidence (re-read every run): `lib/lead-magnets/promised-deliverables.ts:447` defines `deliverPromised`; `app/actions/lead-magnets-actions.ts:1017` calls `deliverPromised`; `lib/lead-magnets/magnet-funnel.ts:1060` defines `createMagnetFunnel`; `lib/lead-magnets/lead-magnet-package.ts:342` calls `createMagnetFunnel`.
 - Verdict: **INTENDED** (M2 today, M2 intended). The promise-keeping is deterministic and should stay so. The magnet's CONTENT quality is graded under marketing rows.
 
 **`creative_approval`** — Creative approval: nothing public goes out without the authorized approver; approvers are resolved, not hard-coded.
@@ -507,7 +507,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE157-FINAL-REPORT.md + owner sheet + DIRECTIVE §11.1 row 157 (157H).
 - Registry ids: `md:external_activity_governed_entry`, `md:visitor_identity_first_party`. Proofs (derived): `test:wave157-h`, `test:wave157-i`.
 - Chain: connected IDX → syncConnectedIdxActivity → external activity rows → intent.
-- Evidence (re-read every run): `lib/intent/external-activity.ts:578` defines `syncConnectedIdxActivity`; `app/actions/lead-intelligence.ts:1510` calls `syncConnectedIdxActivity`.
+- Evidence (re-read every run): `lib/intent/external-activity.ts:583` defines `syncConnectedIdxActivity`; `app/actions/lead-intelligence.ts:1510` calls `syncConnectedIdxActivity`.
 - Verdict: **INTENDED** (M2 today, M2 intended). Governed entry; deterministic.
 
 **`scoped_access`** — Scoped access and current security fixes: every seat reaches only what its roster allows; tenant from the session.
