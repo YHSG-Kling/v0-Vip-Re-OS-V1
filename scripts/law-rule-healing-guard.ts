@@ -67,19 +67,19 @@ function mem(tables: Record<string, Row[]>, refuse: Set<string> = new Set()) {
   function from(table: string) {
     const rows = (tables[table] ??= [])
     const filters: Array<(r: Row) => boolean> = []
-    let op: "select" | "insert" | "update" = "select", payload: any = null, lim = Infinity
+    let op: "select" | "insert" | "update" = "select", payload: any = null, lim = Infinity, skip = 0
     const exec = async (): Promise<{ data: any; error: any }> => {
       if (refuse.has(table)) return { data: null, error: { message: `refused ${table}` } }
       if (op === "insert") {
-        const list = (Array.isArray(payload) ? payload : [payload]).map((p: Row) => ({ id: `row-${++seq}`, ...p }))
+        const list = (Array.isArray(payload) ? payload : [payload]).map((p: Row) => ({ id: `row-${++seq}`, created_at: new Date().toISOString(), ...p }))
         rows.push(...list); writes.push({ table, op, payload }); return { data: list, error: null }
       }
       const hit = rows.filter((r) => filters.every((f) => f(r)))
       if (op === "update") { for (const r of hit) Object.assign(r, payload); writes.push({ table, op, payload }); return { data: hit.map((r) => ({ id: r.id })), error: null } }
-      return { data: hit.slice(0, lim), error: null }
+      return { data: hit.slice(skip, skip + lim), error: null }
     }
     const api: any = {
-      select: () => api, order: () => api, limit: (n: number) => { lim = n; return api },
+      select: () => api, order: () => api, limit: (n: number) => { lim = n; return api }, range: (a: number, b: number) => { skip = a; lim = b - a + 1; return api },
       eq: (c: string, v: unknown) => { filters.push((r) => r[c] === v); return api },
       in: (c: string, vs: unknown[]) => { filters.push((r) => vs.includes(r[c])); return api },
       is: (c: string, v: unknown) => { filters.push((r) => (r[c] ?? null) === v); return api },
@@ -369,7 +369,7 @@ async function national() {
   const tx = await fh.evaluateStateProtectedClasses({ content: input.raw_content, brokerageId: BROKERAGE })
   check("L12 a Texas tenant is told 'no state rule on file for TX', not silence", tx.violations?.length === 0 && !!tx.advisories?.includes("no state rule on file for TX: federal classes applied, state classes not yet verified"), JSON.stringify(tx))
   const vTx = await engine.evaluateContentCompliance(input)
-  check("L13 the verdict states it and the advisory alone does not fail it", !!vTx.advisories?.length && vTx.required_actions?.includes("state_rules_not_verified") && !vTx.violations?.some((v) => /state_fair/.test(v.rule_name)))
+  check("L13 the verdict states it and the advisory alone does not fail it", !!vTx.advisories?.length && vTx.required_actions?.includes("state_rules_not_verified") && !vTx.violations?.some((v) => /state_fair/.test(v.rule_name)) && vTx.compliance_status !== "fail", `${vTx.compliance_status}`)
   db = mem({ brokerages: [{ id: "b-fl", state: FL }], farm_territories: [], agent_licenses: [], state_protected_classes: [{ id: "f1", state_code: FL, protected_class: "source of income", regulation_reference: "fixture", severity_default: "high", patterns: ["no vouchers"], is_active: true }] })
   const fl = await fh.evaluateStateProtectedClasses({ content: input.raw_content, brokerageId: "b-fl" })
   check("L14 CONTROL — a Florida tenant with a row is flagged as before and has no advisory", fl.violations?.length === 1 && fl.advisories?.length === 0, JSON.stringify(fl))
@@ -457,8 +457,89 @@ async function national() {
   check("L17 no missing state becomes FL / TX in the four named files", bad.length === 0 && DEFAULTED.test(`x.state || "FL"`) && DEFAULTED.test("s ?? 'TX'"), bad.join(", "))
   const ms = stripComments(src("lib/transactions/milestone-service.ts"))
   check("L18 the deadline zone is the property state's, from the one table", /STATE_TO_IANA_TIMEZONE\[/.test(ms) && /property_state/.test(ms) && !/America\/New_York/.test(ms))
-  const prompt = src("lib/agents/marketing-agent.ts")
-  check("L19 the marketing prompt claims no state coverage the registry may not hold", !/Florida etc/.test(prompt) && /ONLY where the law-rule registry holds active rows/.test(prompt))
+  // L19 (the RULE, not a phrase): what the writing prompt says about state coverage is derived from the registry's rows.
+  db = mem({ brokerages: [{ id: BROKERAGE, state: "CA" }], brokerage_settings: [], farm_territories: [], agent_licenses: [{ brokerage_id: BROKERAGE, license_state: J1 }], state_protected_classes: [caClass] })
+  const line = await (fh as any).stateCoverageLine?.(BROKERAGE)
+  const agent = stripComments(src("lib/agents/marketing-agent.ts"))
+  check("L19 the coverage line names the states with rows and the states without", /checked for: CA\./.test(line ?? "") && new RegExp(`No state rule on file for: ${J1}`).test(line ?? ""), String(line))
+  check("L19b the marketing kickoff carries that line, and no prompt text types a state list of its own", /STATE COVERAGE: \$\{stateCoverage\}/.test(agent) && /await stateCoverageLine\(/.test(agent) && !/Florida etc|Fair Housing \([A-Z]{2}[,)]/.test(agent))
+
+  // L23-L28 — the platform item: one survivor (the exception center), the authority rule, the bounded wait.
+  const HEAL = req("../lib/kernel/law-rule-healing") as any
+  const PROPS = req("../lib/kernel/improvement-proposals") as typeof import("../lib/kernel/improvement-proposals")
+  const EXC = req("../lib/kernel/exception-center") as typeof import("../lib/kernel/exception-center")
+  const AUTH = req("../lib/kernel/approval-authority") as any
+  const EXCA = req("../app/actions/exception-center") as typeof import("../app/actions/exception-center")
+  const officerActor = { type: "user" as const, userId: "u-co", isTenantAdmin: true, userType: "compliance_officer" }
+  const add: LawRuleDraft = { ...loosen, key: "tx.advertising.veteran", name: "veteran status", change: "add", targetRowId: undefined, patterns: [] }
+  const code: LawRuleDraft = { ...add, key: "tx.communications.hours", scope: "communications", name: "Hours (communications)", executable: false }
+  const prop = (id: string, draft: LawRuleDraft, status = "EVALUATED") => ({ ...proposalRow, id, status, proposed_change: { draft, summary: `Fictional change ${id}` } })
+  const world23 = (rows: Row[]) => mem({ brokerages: [{ id: BROKERAGE, state: TX }], users: [{ id: "u-br", brokerage_id: BROKERAGE, user_type: "broker" }], improvement_proposals: rows, state_protected_classes: [], agent_action_ledger: [], self_heal_events: [], notifications: [] })
+  const open = (w: ReturnType<typeof mem>) => EXC.composeExceptionCenter((w.tables.self_heal_events ?? []).map((r) => ({ id: r.id, subject: r.subject, action: r.action, outcome: r.outcome, detail: r.detail, createdAt: r.created_at })), { maxOpen: 500 }).open
+  const ledgerRows = (w: ReturnType<typeof mem>) => (w.tables.agent_action_ledger ?? []).length
+
+  db = world23([prop("p-add", add), prop("p-code", code)])
+  const okA = await PROPS.decideProposal(db, { brokerageId: BROKERAGE, id: "p-add", decision: "approve", actor: officerActor })
+  const held23 = await PROPS.promoteProposal(db, { brokerageId: BROKERAGE, id: "p-add", actor: officerActor })
+  check("L23 the officer's approval is ONE open exception item; the refused apply adds no second one and no ledger row", okA.ok && !held23.ok && open(db).length === 1 && open(db)[0].flow === "shared_state_rule" && ledgerRows(db) === 0, JSON.stringify({ okA, held23, items: open(db) }))
+  const hr = AUTH.DECISION_DOMAINS.high_risk
+  check("L24 the authority rule is in DECISION_DOMAINS.high_risk and no tenant seat holds it", hr.protectedActs.includes("shared_state_rule") && hr.protectedSeats.size === 0)
+
+  sessionFactory = () => ({ from: db.from, auth: { getUser: async () => ({ data: { user: { id: "u-br" } }, error: null }) } })
+  const dismiss = await EXCA.dismissException(open(db)[0]?.eventId ?? "")
+  check("L25 the tenant cannot dismiss the platform's item", !dismiss.success && /Platform staff decide/.test(dismiss.error ?? "") && open(db).length === 1, JSON.stringify(dismiss))
+
+  await PROPS.decideProposal(db, { brokerageId: BROKERAGE, id: "p-code", decision: "approve", actor: officerActor })
+  const clicks = [] as string[]
+  for (let i = 0; i < 2; i++) { const r = await PROPS.promoteProposal(db, { brokerageId: BROKERAGE, id: "p-code", actor: { ...officerActor, platformStaff: true } }); clicks.push(r.ok ? "ok" : r.error) }
+  const codeItem = (db.tables.self_heal_events ?? []).find((r) => r.subject === "p-code")
+  check("L26 a proposal nothing can apply says it needs an engineering change, offers no apply, and writes no ledger row per click", clicks.every((c) => /needs an engineering change/.test(c)) && codeItem?.detail?.applicable === false && ledgerRows(db) === 0, JSON.stringify({ clicks, codeItem }))
+
+  const applied = await PROPS.promoteProposal(db, { brokerageId: BROKERAGE, id: "p-add", actor: { ...officerActor, userType: "admin", platformStaff: true } })
+  check("L27 CONTROL — platform staff apply it and the item closes", applied.ok && !open(db).some((e) => e.subject === "p-add") && db.tables.state_protected_classes.length === 1, JSON.stringify(applied))
+
+  // Expiry and escalation (autonomy loop rules 5 and 6), dated from the approval.
+  const at = (days: number) => new Date(Date.parse("2026-10-01T00:00:00Z") + days * 86_400_000)
+  db = world23([{ ...prop("p-old", add, "APPROVED"), decided_at: at(0).toISOString(), decided_by: "u-co" }])
+  const d1 = await HEAL.sweepSharedRuleItems?.(db, BROKERAGE, at(1))
+  const d8 = await HEAL.sweepSharedRuleItems?.(db, BROKERAGE, at(8))
+  const d9 = await HEAL.sweepSharedRuleItems?.(db, BROKERAGE, at(9))
+  check("L28 an unraised approval is raised, escalated ONCE when overdue, and not again", d1?.raised === 1 && d1.escalated === 0 && d8?.escalated === 1 && d9?.escalated === 0 && d9.raised === 0 && open(db).length === 1 && /Waiting 8 days/.test(open(db)[0].reason), JSON.stringify({ d1, d8, d9 }))
+  const d31 = await HEAL.sweepSharedRuleItems?.(db, BROKERAGE, at(31))
+  const told = (db.tables.notifications ?? []).filter((n) => n.user_id === "u-co" && n.type === "law_rule.expired")
+  check("L29 nobody decides → the proposal is rejected, the item closed, and the asker told", d31?.expired === 1 && db.tables.improvement_proposals[0].status === "REJECTED" && open(db).length === 0 && told.length === 1 && db.tables.state_protected_classes.length === 0, JSON.stringify({ d31, told: told.length }))
+  const sentinel = stripComments(src("app/dashboard/superadmin/sentinel/page.tsx")), board = stripComments(src("app/dashboard/superadmin/continuity/page.tsx"))
+  check("L30 one list: the Sentinel page has none; the continuity board folds the exception items, counted, with no cap", !/SharedStateRules|StateRuleDecision|improvement_proposals/.test(sentinel) && /composeExceptionCenter/.test(board) && /\{waitingRules\.length\}/.test(board) && !/waitingRules\.slice/.test(board) && /applicable === true/.test(board))
+
+  // G — a video script (the reactor's gate is evaluateOutbound) is held to the state classes too.
+  const OUT = req("../lib/kernel/compliance") as typeof import("../lib/kernel/compliance")
+  const outbound = async (state: string, content: string, rows: Row[], refuse = new Set<string>()) => {
+    db = mem({ brokerages: [{ id: BROKERAGE, state }], brokerage_settings: [], farm_territories: [], agent_licenses: [], state_protected_classes: rows, compliance_events: [] }, refuse)
+    return OUT.evaluateOutbound({ actorContext: { brokerageId: BROKERAGE, userId: "u1", role: "system" }, journeyType: "buyer", persona: "move_up" as any, messageType: "email", content }, { client: db as any })
+  }
+  const vids = (r: { violations: string[] }) => r.violations.filter((v) => v.startsWith("FairHousing"))
+  const g1 = await outbound("CA", "Your new home: no Section 8 for this one.", [caClass])
+  check("G-1 a state-class phrase in a script is refused with its state", !g1.allowed && vids(g1).some((v) => /State Fair Housing \(CA, /.test(v)), JSON.stringify(g1.violations))
+  const g2 = await outbound("CA", "Your new home has updated floors.", [caClass])
+  const g3 = await outbound("CA", "Your new home: no Section 8 for this one.", [{ ...caClass, enforcement_mode: "warn" }])
+  check("G-2 CONTROL — a clean script has no fair-housing finding, and a warn-mode row is shown without blocking", vids(g2).length === 0 && vids(g3).length === 0 && !!(g3 as any).advisories?.some((a: string) => /State Fair Housing \(CA/.test(a)), JSON.stringify({ g2: g2.violations, g3 }))
+  const g4 = await outbound("CA", "Your new home has updated floors.", [caClass], new Set(["agent_licenses"]))
+  check("G-3 state rules that cannot be read refuse the script", !g4.allowed && vids(g4).some((v) => /could not be checked/.test(v)), JSON.stringify(g4.violations))
+
+  // H — research order.
+  const researched: Row[] = []
+  const persist = (w: ReturnType<typeof mem>, deps: any, now: Date) => ({ ...deps, now, ledger: async (c: any, run: () => Promise<any>, hooks: any) => { const r = await run(); await w.from("agent_action_ledger").insert({ brokerage_id: c.brokerageId, action: c.action, subject_ref: c.subject.ref, status: hooks.settle(r).status, created_at: now.toISOString() }); return r } })
+  const pass = async (w: ReturnType<typeof mem>, now: Date, maxCalls: number) => { const q: string[] = []; await runLawRuleHealing(w, BROKERAGE, persist(w, seams({ maxCalls, budgetUsd: 1, hits: (x) => { q.push(x); return [] } }).deps, now) as any); return q }
+  const one = world([], [])
+  const w1 = await pass(one, at(0), 1), w2 = await pass(one, at(7), 1)
+  const sides = [...w1, ...w2].map((q) => q.startsWith("state ") ? "state" : "federal").sort().join(",")
+  check("H-1 with one research call a pass, federal and state take turns", w1.length === 1 && w2.length === 1 && sides === "federal,state", JSON.stringify([w1, w2]))
+  const wait = world([])
+  const first = await pass(wait, at(0), 20), second = await pass(wait, at(7), 20), later = await pass(wait, at(370), 40)
+  const stateAsked = (q: string[]) => q.filter((x) => x.startsWith(`state ${TX}`)).length
+  check("H-2 a state finding researched with nothing new waits out the staleness window instead of repeating weekly", stateAsked(first) === 7 && stateAsked(second) === 0 && stateAsked(later) === 7, JSON.stringify([stateAsked(first), stateAsked(second), stateAsked(later)]))
+  check("H-3 CONTROL — the federal gates keep their own cadence (verified gates are asked again only when stale)", second.filter((x) => x.startsWith("United States federal")).length === 0 && later.filter((x) => x.startsWith("United States federal")).length > 0)
+
 }
 
 main().catch((e) => { console.error(e); process.exit(1) })

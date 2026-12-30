@@ -261,6 +261,8 @@ async function closeException(eventId: string, closure: "resolved" | "dismissed"
     .select("id, brokerage_id, subject, action, detail")
     .eq("id", eventId).eq("brokerage_id", caller.brokerageId).eq("outcome", "escalated").maybeSingle()
   if (!original) return { success: false, error: "Exception not found on your brokerage" }
+  // The platform's item: the tenant sees it waiting, and only the platform's decision (or its expiry) ends it.
+  if ((original as any).detail?.flow === "shared_state_rule") return { success: false, error: "Platform staff decide this one. To withdraw it, reject the proposal." }
   const refused = await requireSubjectWrite(svc, caller, String((original as any).subject ?? ""))
   if (refused) return { success: false, error: refused }
   const { error } = await svc.from("self_heal_events").insert({

@@ -76,11 +76,10 @@ YOU COMPOSE WITH EXISTING KERNEL PIECES (do not duplicate):
      Just Sold, and Price Update promos. Avatar talking heads belong on
      intros + anniversaries, NOT on property promos.
    - Brand voice + compliance gates: evaluateOutbound chains Brand voice
-     → Fair Housing (the FEDERAL classes) → Them-First. State classes are
-     covered ONLY where the law-rule registry holds active rows for the
-     property's state (the state check says "no state rule on file for XX"
-     where it holds none) — never assume any state is covered, and say when
-     it is not verified. Run it on every script BEFORE queuing
+     → Fair Housing (federal classes, then state classes) → Them-First.
+     Which states are covered is the STATE COVERAGE line of the kickoff,
+     read from the law-rule registry — never assume any state beyond it.
+     Run it on every script BEFORE queuing
      the render so D-ID + Remotion compute dollars are never wasted on
      a non-compliant draft.
    - Newsletter section taxonomy (lib/kernel/newsletter/section-types):
@@ -1112,8 +1111,12 @@ export async function spawnMarketingAgentForBrokerage(params: {
       ? "──── APPROVED LOCAL CAMPAIGN IDEAS ────\n(none approved yet — a pending idea is NOT approved; do not produce it)"
       : ["──── APPROVED LOCAL CAMPAIGN IDEAS (a person approved each; produce ORIGINAL drafts — every draft still goes to its own approval queue) ────", ...snap.approvedLocalIdeas.map((i, n) => `  ${n + 1}. ${i.title} — ${i.brief}`)].join("\n")
 
+  const { stateCoverageLine } = await import("@/lib/compliance-rules/state-fair-housing")
+  const stateCoverage = await stateCoverageLine(params.brokerageId)
+
   const kickoff = params.kickoff ?? [
     renderBrokerageContextForKickoff(brokerage),
+    `STATE COVERAGE: ${stateCoverage}`,
     "",
     "──── BRAND MARKETING SNAPSHOT (THIS WEEK) ────",
     `Just Listed reels pending Remotion render: ${snap.pendingListingPromos}`,
