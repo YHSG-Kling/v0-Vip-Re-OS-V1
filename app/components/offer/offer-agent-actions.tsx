@@ -314,5 +314,5 @@ export function OfferAgentActions({ offerId, agentUserId, state, onResult }: Off
 
 // ── Helper: map an `offers` row → OfferAgentActionsState ──────────────────
 
-// TOMBSTONE (§1): offerRowToActionsState moved to ./offer-actions-state.ts — a server component cannot call a function
+// TOMBSTONE (§1): offerRowToActionsState moved to lib/transactions/transaction-creation-gate.ts — a server component cannot call a function
 // exported from a "use client" module.
