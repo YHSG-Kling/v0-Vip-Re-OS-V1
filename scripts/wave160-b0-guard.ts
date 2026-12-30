@@ -101,7 +101,7 @@ async function main() {
   const pub = await load("lib/social/publisher.ts")
   if (pub.__err || typeof pub.publishToSocialPlatform !== "function") check("publisher loads", false, pub.__err ?? "no publishToSocialPlatform")
   else {
-    // CAPABILITY MOVED (wave 160, lane PUB brief item 1): X media upload is now connected, so a post with photos is no longer
+    // FIXTURE MOVED (wave 160, lane PUB brief item 1): X media upload is now connected, so a post with photos is no longer
     // refused outright. The rule this section holds is unchanged — when the media cannot be attached, nothing is sent as a
     // success and no text-only tweet goes out. scripts/wave160-pub-guard.ts §1 holds the attached-media journey.
     G.__B0.calls = []; G.__B0.reply = { ok: false, error: "403 forbidden" }
