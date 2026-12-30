@@ -180,6 +180,8 @@ export default function WidgetChatClient({
             // session row this token identifies.
             session_token: sessionToken,
             source: "website_widget",
+            // The page that carries the paid tag, when either does (a cross-origin embed's referrer drops the query).
+            source_page_url: [window.location.href, document.referrer].find((u) => u.includes("ad_campaign_id=")) || document.referrer || window.location.href,
             // C15 (wave 148): the ONE consent component's boxes. TOMBSTONE: a hardcoded `tcpa_consent: true` + wording stood
             // here — a consent sent for every visitor whether or not they gave it.
             consent: intakeConsent.submission,

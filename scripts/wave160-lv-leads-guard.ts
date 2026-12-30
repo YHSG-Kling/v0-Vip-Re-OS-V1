@@ -36,7 +36,7 @@ const STUB: Record<string, string> = {
   "@/lib/portal/portal-invite-core": "export async function createSystemPortalInvite(){ return { granted: true } }",
   "@/lib/contact-promotion/welcome-avatar-video": "export async function ensureWelcomeAvatarVideo(){ return { warnings: [] } }",
   "@/lib/kernel/lead-acquisition-handlers": "export async function handleLeadAssigned(p){ globalThis.__LVL.assigned.push(p) }; export async function handleISAQualificationStarted(){ }",
-  "@/lib/providers/meta/client": "export async function graphGet(t, path, params){ globalThis.__LVL.graph.push({ path, params }); const L = globalThis.__LVL; if (path[0] === 'me') return { ok: true, status: 200, error: null, data: L.pages[params.after ? 1 : 0] }; if (L.graphError) return { ok: false, status: 400, error: L.graphError, data: null }; return { ok: true, status: 200, error: null, data: { field_data: globalThis.__LVL.fields, ad_id: 'ad-9', adset_id: 'set-9', campaign_id: globalThis.__LVL.campaign, created_time: L.createdTime ?? new Date().toISOString(), is_organic: L.isOrganic ?? false } } }; export async function graphPost(token, path, body){ globalThis.__LVL.posts.push({ token, path, body }); return path[0] === 'pg-bad' ? { ok: false, status: 403, error: '(#200) Requires pages_manage_metadata', data: null } : { ok: true, status: 200, error: null, data: { success: true } } }",
+  "@/lib/providers/meta/client": "export async function graphGet(t, path, params){ globalThis.__LVL.graph.push({ path, params }); const L = globalThis.__LVL; if (path[1] === 'permissions') return { ok: true, status: 200, error: null, data: { data: (L.permissions ?? ['pages_show_list','pages_read_engagement','leads_retrieval','pages_manage_metadata']).map((p) => ({ permission: p, status: 'granted' })) } }; if (path[0] === 'me') return { ok: true, status: 200, error: null, data: L.pages[params.after ? 1 : 0] }; if (L.graphError) return { ok: false, status: 400, error: L.graphError, data: null }; return { ok: true, status: 200, error: null, data: { field_data: globalThis.__LVL.fields, ad_id: 'ad-9', adset_id: 'set-9', campaign_id: globalThis.__LVL.campaign, created_time: L.createdTime ?? new Date().toISOString(), is_organic: L.isOrganic ?? false } } }; export async function graphPost(token, path, body){ globalThis.__LVL.posts.push({ token, path, body }); return path[0] === 'pg-bad' ? { ok: false, status: 403, error: '(#200) Requires pages_manage_metadata', data: null } : { ok: true, status: 200, error: null, data: { success: true } } }",
 }
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
@@ -614,6 +614,24 @@ async function main() {
     const body = await res.json()
     const parked = rows(empty, "contacts")[0]
     check("P2: widget, nobody eligible → parked on the lead desk, a friendly answer, no id in an error", res.status === 200 && body.success === true && !!parked && parked.agent_id === null && rows(empty, "notifications").some((n) => n.type === "paid_contact_lead_desk" && n.user_id === U(40)) && !body.error, { status: res.status, body })
+  }
+
+  {
+    // §9 — rounds 2–3 items, re-checked from the recovered checklist
+    const { connectMetaLeadPages } = await import("../lib/ads/ad-lead-intake") as any
+    G.__LVL.pages = [{ data: [{ id: PAGE, name: "Alpha", access_token: "page-tok" }] }]
+    G.__LVL.permissions = ["pages_show_list", "pages_read_engagement"]
+    const short: any = await connectMetaLeadPages("tok", A, db() as never)
+    check("§9.3: a missing lead permission is named as needs reconnect", /needs reconnect: permission not granted \(leads_retrieval, pages_manage_metadata\)/.test(short.problem ?? ""), short.problem)
+    G.__LVL.permissions = undefined
+    check("§9.3: POSITIVE CONTROL: all granted → no problem", (await connectMetaLeadPages("tok", A, db({ platform_credentials: [] }) as never) as any).problem === null)
+    check("§9.3: …and the ads screen says it", /metaLeadProblem[\s\S]*need a reconnect/.test(src("app/dashboard/campaigns/ads/page.tsx")))
+    check("§9.2: the home-value page carries the tag", /pageQuery: window\.location\.search/.test(src("app/components/home-value/AddressSearchForm.tsx")) && /captureAttributionFields\(String\(formData\.pageQuery/.test(src("app/actions/home-value.ts")))
+    check("§9.2: the chat widget sends the page that carries the tag", /source_page_url: \[window\.location\.href, document\.referrer\]/.test(src("app/widget/chat/widget-chat-client.tsx")))
+    check("§9.7: no row cap hides a second tenant's claim on a Page", !/\.limit\(20\)/.test(src("lib/ads/ad-lead-intake.ts")))
+    const crowdCred = [...Array.from({ length: 25 }, (_, i) => ({ id: `c${i}`, platform: "facebook", account_id: `${i}`, config: { [`page_${PAGE}`]: "1" }, brokerage_id: A, access_token: "tok" })), { id: "cb", platform: "facebook", account_id: "b", config: { [`page_${PAGE}`]: "1" }, brokerage_id: B, access_token: "tok" }]
+    const crowded = await metaLead(db({ platform_credentials: crowdCred }), 3, "cal")
+    check("§9.7: …the 26th row is still seen", crowded.r.stage === "ambiguous_page", crowded.r)
   }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail === 0 ? " ✅ WAVE160_LV_LEADS_PASS" : ""}`)

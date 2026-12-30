@@ -8,6 +8,7 @@ import { KernelEvent } from "@/lib/kernel/events"
 // Wave 148 (lane 148B): THE one intake door (C8) + the one consent component's server contract (C15). The separate portal
 // invite import (createPortalInviteForContact) is gone — the invite is captureContact's.
 import { captureContact, captureConsentedContact, consentGrantsFromComponent, legacyBoxPhoneConsent, resolveConsentBrand } from "@/lib/contact-pipeline/contact-capture"
+import { captureAttributionFields } from "@/lib/lead-magnets/attribution"
 import { CONTACT_SOURCE_HOME_VALUE } from "@/lib/campaigns/contact-sources"
 import { autoEnrollContact } from "@/lib/campaign-sequences/auto-enroll"
 import { pushPortalValueCard } from "@/lib/kernel/portal-value"
@@ -73,6 +74,8 @@ interface HomeValueFormData {
   phone: string
   agentSlug?: string
   utmSource?: string
+  /** The page's own query string: carries the one paid tag (`ad_campaign_id`), verified at capture. */
+  pageQuery?: string
   /**
    * THE ONE CONSENT COMPONENT's submission (C15 — wave 148, lane 148B). The service-delivery box ("contact me about my home
    * value estimate") is required; marketing boxes are optional and per channel. The wording is re-rendered on the server.
@@ -375,6 +378,7 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       ownerAgentId: resolvedAgentId,
       creatorUserId: resolvedAgentUserId,
       source: CONTACT_SOURCE_HOME_VALUE,
+      ...captureAttributionFields(String(formData.pageQuery ?? "").slice(0, 2000), { kind: "site" }),
       first_name: firstName,
       last_name: lastName,
       email: email?.trim().toLowerCase() || null,
