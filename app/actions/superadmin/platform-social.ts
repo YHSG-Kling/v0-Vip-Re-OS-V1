@@ -231,6 +231,15 @@ export async function publishProductDraftAction(input: { id: string; imageUrl?: 
   const hashtags = String((draft as any).hashtags ?? "")
     .split(/\s+/).map((t) => t.replace(/^#/, "")).filter(Boolean)
 
+  // THE CLAIM, BEFORE THE PROVIDER (wave 160, lane PUB): a second click or a second staff member matches nothing. The status
+  // CHECK has no 'publishing', so the claim rides the permalink an approved draft does not have yet.
+  const { data: claimed, error: claimError } = await svc.from("platform_social_drafts")
+    .update({ permalink: `publishing:${new Date().toISOString()}`, updated_at: new Date().toISOString() })
+    .eq("id", input.id).eq("status", "approved").is("permalink", null)
+    .select("id")
+  if (claimError) return { ok: false, error: `Not published — the draft could not be claimed: ${claimError.message}` }
+  if (!claimed?.length) return { ok: false, error: "Not published — this draft is already being published, or an earlier attempt was not confirmed. Check the channel; if it is there, mark it posted with its link, otherwise move it back to draft and approve it again." }
+
   const result = await publishToSocialPlatform(support.publisherPlatform, {
     content: (draft as any).content,
     accessToken: cred.accessToken,
@@ -243,6 +252,11 @@ export async function publishProductDraftAction(input: { id: string; imageUrl?: 
     ...(support.requiresVideo ? { mediaUrls: [draftVideoUrl], privacyStatus: "public" as const } : {}),
   })
   if (!result.success) {
+    // Released only when nothing can be live; an unknown outcome keeps the claim.
+    if (!result.outcomeUnknown) {
+      const { error: releaseError } = await svc.from("platform_social_drafts").update({ permalink: null }).eq("id", input.id).eq("status", "approved")
+      if (releaseError) console.error(`[platform-social] draft ${input.id} claim not released: ${releaseError.message}`)
+    }
     return { ok: false, error: result.error ?? `Publish to ${CHANNEL_LABELS[channel]} failed` }
   }
 

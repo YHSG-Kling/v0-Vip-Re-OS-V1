@@ -27,7 +27,7 @@ const section = (s: string) => console.log(`\n═══ ${s} ═══`)
 
 // ── seams ───────────────────────────────────────────────────────────────────
 type Call = { connector: string; path: string; method: string; body: any; headers: any; url?: string }
-type Reply = { ok: boolean; data?: any; error?: string | null; headers?: Record<string, string> }
+type Reply = { ok: boolean; status?: number; data?: any; error?: string | null; headers?: Record<string, string> }
 const G = globalThis as any
 G.__PUB = { calls: [] as Call[], route: (() => undefined) as (c: Call) => Reply | undefined, db: null as MemClient | null }
 const S = "globalThis.__PUB"
@@ -36,7 +36,7 @@ const record = (connector: string, path: string, method: string, body: string) =
   `const c = { connector: ${connector}, path: ${path}, method: ${method}, body: ${body}, headers: a && a.headers, url: a && a.url }; ${S}.calls.push(c)`
 const STUBS: Record<string, string> = {
   "server-only": "export {}",
-  "@/lib/agentic-os/connector-gateway": `export async function callConnector(a){ ${record("a.connector", "a.path || ''", "a.method || 'POST'", "a.body")}; const r = ${S}.route(c) || { ok: false, error: 'unscripted call ' + c.method + ' ' + (c.url || c.path) }; return { ok: r.ok, status: r.ok ? 200 : 400, data: r.data ?? null, headers: r.headers || {}, error: r.error ?? null } }`,
+  "@/lib/agentic-os/connector-gateway": `export async function callConnector(a){ ${record("a.connector", "a.path || ''", "a.method || 'POST'", "a.body")}; const r = ${S}.route(c) || { ok: false, error: 'unscripted call ' + c.method + ' ' + (c.url || c.path) }; return { ok: r.ok, status: r.status ?? (r.ok ? 200 : 400), data: r.data ?? null, headers: r.headers || {}, error: r.error ?? null } }`,
   "@/lib/providers/meta/client": `async function graph(method, p, body){ const a = null; ${record("'meta'", "p.join('/')", "method", "body")}; const r = ${S}.route(c) || { ok: false, error: 'unscripted graph ' + c.path }; return { ok: r.ok, data: r.data ?? null, error: r.error ?? null } }
     export const graphPost = (t, p, body) => graph('POST', p, body); export const graphGet = (t, p, q) => graph('GET', p, q)`,
   "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.db }`,
@@ -50,6 +50,11 @@ const STUBS: Record<string, string> = {
   "@/lib/agents/asset-manager-actions": "export async function runApprovedTopicMediaJobs(){ return { commissioned: 0, alreadyStaged: 0, held: [], errors: [] } }",
   "@/lib/marketing/humanize-final": "export async function recordDoorPublication(){ return { ok: true } }",
   "@/lib/kernel/emit": "export async function emitKernelEvent(){ return { lifecycleEventId: 'e', error: null } } export function asWriteResult(){ return { data: { id: 'e' }, error: null } }",
+  "next/headers": "export async function headers(){ return new Map() }",
+  "next/cache": "export function revalidatePath(){}",
+  "@/lib/auth/platform-guard": "export async function requirePlatformCapability(){ return { ok: true, userId: 'staff-1' } }",
+  "@/lib/platform/platform-social": "export const CHANNEL_LABELS = { facebook: 'Facebook' }; export const isPlatformSocialChannel = (c) => c === 'facebook'; export const channelDispatchSupport = () => ({ supported: true, publisherPlatform: 'facebook' }); export async function getChannelPublishCredential(){ return { ok: true, accessToken: 'tok', accountId: 'page' } } export async function fetchMetaPostPermalink(){ return 'https://facebook.example.test/p/1' } export async function fetchChannelProfile(){ return { ok: false } } export async function getPlatformSocialAccounts(){ return [] } export async function startPlatformSocialConnect(){} export async function disconnectPlatformChannel(){} export async function verifyPlatformChannel(){} export async function completePlatformFacebookPageSelection(){}",
+  "@/lib/kernel/notification-engine": "export async function processKernelEvent(){}",
   "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_s, p){ return await p } export async function recordBestEffortLoss(){}",
 }
 function alias(rel: string): string | null {
@@ -204,7 +209,8 @@ async function main() {
   const row = db.tables.agent_action_ledger[0]
   check("unconfirmed is settled 'unknown' with the accepted handle, and the retry never re-sends", row?.status === "unknown" && row?.provider_ref === "pub-9" && sends === 1 && again.success === false, { status: row?.status, sends })
   const { SOCIAL_OAUTH_CONFIGS } = await load("lib/social/oauth-config.ts")
-  check("X connect asks for the media scope the upload needs", SOCIAL_OAUTH_CONFIGS.twitter.scopes.includes("media"))
+  // WORDING MOVED (wave 160 r2): the scope is `media.write`, from the one constant. Control: the list still posts text.
+  check("X connect asks for the media scope the upload needs", SOCIAL_OAUTH_CONFIGS.twitter.scopes.includes("media.write") && SOCIAL_OAUTH_CONFIGS.twitter.scopes.includes("tweet.write"))
   const { mediaEgressVerdict } = await load("lib/video/media-variant-contract.ts")
   check("the egress gate lets a reel through to Instagram", mediaEgressVerdict("instagram", mp4).ok === true)
   check("[control] the egress gate still holds a text-only Instagram post and a photo on TikTok", !mediaEgressVerdict("instagram", []).ok && !mediaEgressVerdict("tiktok", img(1)).ok)
@@ -284,6 +290,105 @@ async function main() {
   const dist = src("app/api/cron/distribute-podcast-episodes/route.ts")
   check("a due scheduled episode is picked up", /\.in\("status", \["completed", "scheduled"\]\)/.test(dist))
   check("a skipped or earlier-failed channel keeps the episode from reading 'published'", (dist.match(/allSucceeded = false/g) ?? []).length >= 4)
+
+  section("10  r2: podcast queue, caps, X scope, video by content type")
+  const podcast = await load("app/api/cron/distribute-podcast-episodes/route.ts")
+  const ep2 = (id: string, extra: Record<string, unknown>) => ({ id, brokerage_id: B, title: id, script: "s", audio_url: `${CDN}/e.mp3`, approval_status: "approved", published_at: null, publish_channels: ["spotify"], created_at: "2026-01-01T00:00:00Z", ...extra })
+  const pod = memSupabase({ podcast_episodes: [...Array.from({ length: 10 }, (_, i) => ep2(`future-${i}`, { status: "scheduled", scheduled_at: "2099-01-01T00:00:00Z" })), ep2("due-1", { status: "completed", scheduled_at: null, created_at: "2026-02-01T00:00:00Z" })], podcast_distribution_log: [], podcast_distribution_channels: [], api_response_logs: [] }, { uuidIds: true })
+  G.__PUB.db = pod; G.__PUB.calls = []; G.__PUB.route = happy
+  const podRes = await (await podcast.GET(new Request("https://app.example.test/api/cron/distribute-podcast-episodes"))).json()
+  check("ten future episodes do not starve the one that is due: processed = 1", podRes.results?.processed === 1, podRes.results)
+  check("[control] the future ones are untouched", pod.tables.podcast_episodes.filter((e: any) => e.status === "scheduled").length === 10)
+
+  x = await run("twitter", { mediaUrls: img(5) })
+  check("X: a fifth photo is refused before anything is uploaded", x.r.success === false && x.calls.length === 0, { r: x.r, calls: x.calls.length })
+  x = await run("twitter", { mediaUrls: img(4) })
+  check("[control] X: four photos post", x.r.success === true && x.to("2/media/upload").length === 4, x.r)
+  ig = await run("instagram", { mediaUrls: img(11) })
+  check("Instagram: an eleventh item is refused before any container", ig.r.success === false && ig.calls.length === 0, { r: ig.r, calls: ig.calls.length })
+  ig = await run("instagram", { mediaUrls: img(10) })
+  check("[control] Instagram: a ten-item carousel posts", ig.r.success === true && ig.to("media_publish").length === 1, ig.r)
+  const lin = await run("linkedin", { mediaUrls: img(21) })
+  check("LinkedIn: a twenty-first image is refused before any upload", lin.r.success === false && lin.calls.length === 0, lin.r)
+
+  const oauth = await load("lib/social/oauth-config.ts")
+  const OLD = "tweet.read tweet.write users.read offline.access"
+  x = await run("twitter", { mediaUrls: img(1), grantedScope: OLD })
+  check("a connection without the upload scope says 'reconnect X to post media', nothing sent", x.r.success === false && /reconnect X to post media/.test(x.r.error) && x.calls.length === 0, x.r)
+  x = await run("twitter", { grantedScope: OLD })
+  check("[control] …and its text-only post still goes", x.r.success === true && x.calls.length === 1, x.r)
+  x = await run("twitter", { mediaUrls: img(1), grantedScope: `${OLD} ${oauth.X_MEDIA_SCOPE ?? "media.write"}` })
+  check("[control] a connection with media.write posts the photo", x.r.success === true && oauth.X_MEDIA_SCOPE === "media.write", x.r)
+  x = await run("twitter", { mediaUrls: img(1) }, at("2/media/upload", { ok: false, status: 403, error: "HTTP 403 forbidden" }))
+  check("X refuses the upload as forbidden: the reason says reconnect", x.r.success === false && /reconnect X to post media/.test(x.r.error), x.r)
+
+  const typed = (type: string) => (c: Call): Reply | undefined => (c.connector === "asset-download" ? { ok: true, data: Buffer.from("v"), headers: { "content-type": type } } : undefined)
+  let fbx = await run("facebook", { mediaUrls: [`${CDN}/asset/9f2c`] }, typed("video/mp4"))
+  check("an extension-less video goes to the video endpoint, not /photos", fbx.r.success === true && fbx.to("acct/videos").length === 1 && fbx.to("acct/photos").length === 0, fbx.calls.map((c) => c.path || c.url))
+  fbx = await run("facebook", { mediaUrls: [`${CDN}/asset/9f2c`] }, typed("application/octet-stream"))
+  check("ADVERSE: a file of unknown kind is refused, never guessed", fbx.r.success === false && fbx.calls.filter((c) => c.connector === "meta").length === 0, fbx.r)
+  fbx = await run("facebook", { mediaUrls: [`${CDN}/asset/9f2c`] }, typed("image/jpeg"))
+  check("[control] an extension-less photo still goes to /photos", fbx.r.success === true && fbx.to("acct/photos").length === 1, fbx.r)
+
+  section("11  r2: polling budget, unknown channels, one receipt, held rows")
+  const t0 = Date.now()
+  ig = await run("instagram", { mediaUrls: mp4, poll: { intervalMs: 5, attempts: 100000 }, deadline: t0 + 60 }, (c) => (c.method === "GET" ? { ok: true, data: { status_code: "IN_PROGRESS" } } : undefined))
+  check("polling stops at the run's deadline: not published, safe to try again", ig.r.success === false && ig.r.deferred === true && ig.to("media_publish").length === 0 && Date.now() - t0 < 5000, { r: ig.r, ms: Date.now() - t0 })
+
+  const realNow = Date.now
+  w = world([post("p-slow", { platform: "instagram", social_account_id: "acct-ig", media_urls: mp4 })])
+  w.tables.social_media_accounts.push(acct("acct-ig", "instagram", ME) as never)
+  let skew = 0
+  Date.now = () => realNow() + skew
+  try { await tick(w, (c) => { if (c.connector === "meta" && c.method === "GET") { skew = 600_000; return { ok: true, data: { status_code: "IN_PROGRESS" } } } return undefined }) } finally { Date.now = realNow }
+  check("the cron leaves a still-processing post scheduled for later, not failed and not stuck 'publishing'", rowOf(w).status === "scheduled" && Date.parse(rowOf(w).scheduled_for) > realNow(), { status: rowOf(w).status, at: rowOf(w).scheduled_for, msg: rowOf(w).error_message })
+
+  const lost = () => { const wx = world([post("p-un", { platform: "all" })]); return wx }
+  w = lost()
+  await tick(w, (c) => (c.path === "2/tweets" ? { ok: false, error: "The operation was aborted due to timeout" } : undefined))
+  const msg = String(rowOf(w).error_message)
+  check("an unknown channel is 'outcome unknown, checking', never under 'Not posted:'", rowOf(w).status === "publishing" && /Outcome unknown, checking: twitter/.test(msg) && !/Not posted:[^.]*twitter/.test(msg), { status: rowOf(w).status, msg })
+  const solved = await coord.reconcileCoordinatedUnknownPublishes(w, { probe: async () => ({ kind: "found", providerRef: "tw-found" }) })
+  check("the reconciler resolves that channel of an 'all' post", solved.found === 1 && rowOf(w).status === "published" && w.tables.social_publish_log.filter((l: any) => l.platform === "twitter" && l.publish_status === "published").length === 1, { solved, status: rowOf(w).status })
+  w = lost()
+  await tick(w, (c) => (c.path === "2/tweets" ? { ok: false, error: "The operation was aborted due to timeout" } : undefined))
+  await coord.reconcileCoordinatedUnknownPublishes(w, { probe: async () => ({ kind: "indeterminate", why: "cannot ask" }) })
+  check("[control] a provider that cannot say leaves it held, not published", rowOf(w).status === "publishing", rowOf(w).status)
+
+  w = world([post("p-dup", { platform: "facebook", social_account_id: "acct-fb" })])
+  await tick(w)
+  rowOf(w).status = "scheduled" // the status flip was lost
+  await tick(w)
+  const dup = w.tables.social_publish_log.filter((l: any) => l.publish_status === "published").length
+  check("a replay after a lost status flip writes no second receipt and no second post", dup === 1 && sent("/feed") === 0 && rowOf(w).status === "published", { dup, status: rowOf(w).status })
+
+  const heldWorld = () => {
+    const posts = [post("p-h", { platform: "facebook", social_account_id: "acct-fb" })]
+    return memSupabase({ social_posts: posts as never[], social_publish_log: [], notifications: [], agent_action_ledger: [], api_response_logs: [], marketing_assets: [], ai_video_projects: [] }, { uuidIds: true, missingTables: ["users"] })
+  }
+  w = heldWorld()
+  await tick(w)
+  check("an unverifiable seat leaves the head of the queue, unposted, and its author is told", sent("/feed") === 0 && rowOf(w).status === "scheduled" && Date.parse(rowOf(w).scheduled_for) > Date.now() && w.tables.notifications.length === 1, { at: rowOf(w).scheduled_for, told: w.tables.notifications.length })
+  out = await tick(w)
+  check("…and the next tick does not pick it up again", out.results === undefined || out.results.length === 0, out.results)
+  for (let i = 0; i < 8; i++) { rowOf(w).scheduled_for = "2020-01-01T00:00:00Z"; await tick(w) }
+  check("…and it expires: closed as failed after eight tries, author told once more", rowOf(w).status === "failed" && rowOf(w).error_count === 8 && w.tables.notifications.length === 2, { status: rowOf(w).status, n: rowOf(w).error_count, told: w.tables.notifications.length })
+
+  section("12  r2: the company-channel publish claims the draft first")
+  const staff = await load("app/actions/superadmin/platform-social.ts")
+  const drafts = () => memSupabase({ users: [{ id: "staff-1", email: "s@example.test" }], platform_social_drafts: [{ id: "d1", channel: "facebook", angle: "a", content: "News", hashtags: "", status: "approved", media_type: "text", video_url: null, permalink: null }], superadmin_audit_log: [], api_response_logs: [] }, { uuidIds: true })
+  const publish = async (wx: MemClient, over?: (c: Call) => Reply | undefined) => { G.__PUB.db = wx; G.__PUB.route = (c: Call) => over?.(c) ?? happy(c); return staff.publishProductDraftAction({ id: "d1" }) }
+  let dw = drafts(); G.__PUB.calls = []
+  const both = await Promise.all([publish(dw), publish(dw)])
+  check("two clicks at once: one provider post", sent("feed") === 1 && both.filter((b) => b.ok).length === 1 && dw.tables.platform_social_drafts[0].status === "posted", { sends: sent("feed"), both })
+  dw = drafts(); G.__PUB.calls = []
+  await publish(dw, at("feed", { ok: false, error: "The operation was aborted due to timeout" }))
+  await publish(dw)
+  check("an unanswered publish keeps the claim: the next click sends nothing", sent("feed") === 1 && dw.tables.platform_social_drafts[0].status === "approved", sent("feed"))
+  dw = drafts(); G.__PUB.calls = []
+  await publish(dw, at("feed", no))
+  const retried = await publish(dw)
+  check("[control] a plain refusal releases the claim and the retry publishes", retried.ok === true && sent("feed") === 2, retried)
 
   console.log(`\nwave160-pub-guard: ${passed} passed, ${failed} failed — SIMULATED (no provider, no network, no database)`)
   process.exit(failed ? 1 : 0)
