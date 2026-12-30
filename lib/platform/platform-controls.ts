@@ -46,14 +46,15 @@ export function resolvePlatformHalt(c: Pick<PlatformControls, "aiEnabled" | "eme
 type Svc = ReturnType<typeof createServiceClient>
 
 /** Read the platform_settings SINGLETON (oldest row). Returns safe defaults when the row is absent. */
-export async function getPlatformControls(client?: Svc): Promise<PlatformControls> {
+export async function getPlatformControls(client?: Svc, opts: { strict?: boolean } = {}): Promise<PlatformControls> {
   const svc = client ?? createServiceClient()
-  const { data } = await svc
+  const { data, error } = await svc
     .from("platform_settings")
     .select("ai_enabled, emergency_mode, global_rate_limit_per_minute, show_brokerage_budget_warning")
     .order("created_at", { ascending: true })
     .limit(1)
     .maybeSingle()
+  if (error && opts.strict) throw new Error(`platform AI switch could not be read: ${error.message}`)
   if (!data) return { ...DEFAULTS }
   const d = data as Record<string, unknown>
   return {
@@ -71,7 +72,9 @@ const HALT_TTL_MS = 20_000
 
 /** The circuit-breaker read the autonomy gate consults. FAILS OPEN (not halted) on any infra error —
  *  an emergency freeze is a deliberate switch, never a side-effect of a transient DB hiccup. */
-export async function loadPlatformHalt(client?: Svc): Promise<PlatformHalt> {
+export async function loadPlatformHalt(client?: Svc, opts: { strict?: boolean } = {}): Promise<PlatformHalt> {
+  // strict (a consequential spend): read the switch now, and let a refused read throw so the caller refuses.
+  if (opts.strict) return resolvePlatformHalt(await getPlatformControls(client, opts))
   if (haltCache && haltCache.expiresAt > Date.now()) return haltCache.value
   let value: PlatformHalt = { halted: false, reason: null }
   try {
