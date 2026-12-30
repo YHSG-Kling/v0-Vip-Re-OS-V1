@@ -228,8 +228,7 @@ export async function runManagerDissent(
   // folded into the Compliance Officer's advisories — closing the gap where client messages
   // only got the national check while marketing content already got national + state.
   // Dynamic import keeps this module (deliberately not server-only) simulator-importable.
-  const { resolveBrokerageState, evaluateStateProtectedClasses } = await import("@/lib/compliance-rules/state-fair-housing")
-  const stateCode = await resolveBrokerageState(brokerageId)
+  const { evaluateStateProtectedClasses } = await import("@/lib/compliance-rules/state-fair-housing")
 
   let reviewed = 0, passed = 0, dissents = 0, vetoes = 0
 
@@ -281,13 +280,18 @@ export async function runManagerDissent(
     const result = reviewProposal(proposal, ctx)
     const coordination = result.objections.filter((o) => !compliance.advisories.includes(o))
 
-    // State protected-class advisories (DB-backed, brokerage's state). Same advisory weight
-    // as the national Fair Housing findings — annotated, the human stays the decider.
+    // State protected-class advisories (DB-backed, the tenant's operating states). Same advisory weight as the
+    // national Fair Housing findings. A check that could not run dissents; a state with no rule on file is noted.
     let stateAdvisories: string[] = []
-    if (stateCode) {
-      const violations = await evaluateStateProtectedClasses({ content: `${p.subject ?? ""} ${p.body}`, stateCode })
-      stateAdvisories = violations.map((v) => formatStateFairHousingAdvisory(v, stateCode))
+    let stateGaps: string[] = []
+    try {
+      const state = await evaluateStateProtectedClasses({ content: `${p.subject ?? ""} ${p.body}`, brokerageId })
+      stateAdvisories = state.violations.map((v) => formatStateFairHousingAdvisory(v, "the brokerage's states"))
+      stateGaps = state.advisories
+    } catch (e) {
+      stateAdvisories = [`state Fair Housing could not be checked: ${(e as Error)?.message ?? String(e)}`]
     }
+    const gapNote = stateGaps.length ? `\nNote: ${stateGaps.join("; ")}.` : ""
     const complianceAdvisories = [...compliance.advisories, ...stateAdvisories]
     reviewed += 1
 
@@ -308,14 +312,14 @@ export async function runManagerDissent(
         ...complianceAdvisories.map((o) => `- [${complianceLabel}] ${o}`),
         ...coordination.map((o) => `- [${reviewerLabel}] ${o}`),
       ]
-      const annotation = `\n\n${REVIEW_MARK} PEER REVIEW — ${who} DISSENTS:\n${lines.join("\n")}`
+      const annotation = `\n\n${REVIEW_MARK} PEER REVIEW — ${who} DISSENTS:\n${lines.join("\n")}${gapNote}`
       const { data: done, error: dissentErr } = await supabase.from("agent_client_messages")
         .update({ rationale: `${p.rationale ?? ""}${annotation}` })
         .eq("id", p.id).eq("status", "proposed").select("id").maybeSingle()
       if (dissentErr) console.error(`[manager-dissent] dissent annotation NOT recorded: ${dissentErr.message}`)
       if (done) dissents += 1
     } else {
-      const annotation = `\n\n${REVIEW_MARK} Peer-reviewed by ${reviewerLabel} — no objections.`
+      const annotation = `\n\n${REVIEW_MARK} Peer-reviewed by ${reviewerLabel} — no objections.${gapNote}`
       const { data: done, error: passErr } = await supabase.from("agent_client_messages")
         .update({ rationale: `${p.rationale ?? ""}${annotation}` })
         .eq("id", p.id).eq("status", "proposed").select("id").maybeSingle()

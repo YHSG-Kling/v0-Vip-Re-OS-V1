@@ -78,7 +78,7 @@ interface LawRuleHealingResult {
 }
 
 /** Load the tenant's jurisdictions from its own rows (each rail best-effort; refusals published). */
-async function loadTenantJurisdictions(svc: Svc, brokerageId: string): Promise<{ jurisdictions: string[]; refusedRails: string[] }> {
+export async function loadTenantJurisdictions(svc: Svc, brokerageId: string): Promise<{ jurisdictions: string[]; refusedRails: string[]; unread: boolean }> {
   const refusedRails: string[] = []
   // WAVE 157 (lane 157R.1, ruling D03): the brokerage's state through the ONE canonical reader. When its sources DISAGREE,
   // every candidate is covered here (a stricter pass over more jurisdictions, never a silent pick) and the flag is reported.
@@ -97,7 +97,7 @@ async function loadTenantJurisdictions(svc: Svc, brokerageId: string): Promise<{
     territoryStates: [...((t.data ?? []) as Array<{ state: string | null }>).map((r) => r.state), ...(b.inconsistent ? b.candidates.map((c) => c.value) : [])],
     licenseStates: ((l.data ?? []) as Array<{ license_state: string | null }>).map((r) => r.license_state),
   })
-  return { jurisdictions, refusedRails }
+  return { jurisdictions, refusedRails, unread: !!(b.readError || t.error || l.error) }
 }
 
 /** The registry as THIS tenant sees it: code rules + its jurisdictions' rows + its verification memory (the ledger). */
