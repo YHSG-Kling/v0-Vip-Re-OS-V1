@@ -199,6 +199,7 @@ async function logoBehaviour() {
   const load = M._load
   M._load = function (this: unknown, request: string, ...rest: unknown[]) {
     if (request === "server-only") return {}
+    if (/lib\/platform\/acting-context(\.ts)?$/.test(request)) return { resolveActingContext: async () => (globalThis as any).__actor, READ_ONLY_ACTING_ERROR: "read only" }
     if (/lib\/supabase\/server(\.ts)?$/.test(request)) return { createClient: async () => client, createServerClient: async () => client }
     if (request === "@/components/branding/logo-held") return load.call(this, join(process.cwd(), "components/branding/logo-held.tsx"), ...rest)
     if (/lib\/supabase\/service(\.ts)?$/.test(request)) return { createServiceClient: () => client }
@@ -290,6 +291,32 @@ async function logoBehaviour() {
   check("an unreadable logo file holds the gate with 're-upload it'", /can't be read/.test((await GATE.publicPageLogoHold("b1", "landing_page")) ?? ""))
   tables = tenant("https://example.test/office.png", null)
   check("CONTROL — a readable logo file does not", (await GATE.publicPageLogoHold("b1", "landing_page")) === null)
+  // TEAM SCOPE of the ONE uploader (the real action over an in-memory tenant).
+  {
+    const { uploadLogo } = req("../app/actions/onboarding/brand") as typeof import("../app/actions/onboarding/brand")
+    const stored: string[] = []
+    ;(client as any).storage = { from: () => ({ upload: async (p: string) => { stored.push(p); return { error: null } }, getPublicUrl: (p: string) => ({ data: { publicUrl: `https://example.test/${p}` } }), download: async () => ({ data: null, error: { message: "unused" } }) }) }
+    const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpRqwAAAABJRU5ErkJggg==", "base64")
+    const world = () => { const w: any = tenant("https://example.test/office.png", null); w.users = [{ id: "u1", brokerage_id: "b1", user_type: "broker_owner" }]; w.teams = [{ id: "t1", brokerage_id: "b1", name: "Fictional Team", logo_url: null, team_lead_id: "u1", deleted_at: null }, { id: "t2", brokerage_id: "b1", name: "Other Team", logo_url: null, team_lead_id: "u2", deleted_at: null }, { id: "t9", brokerage_id: "b2", name: "Elsewhere", logo_url: null, team_lead_id: "u1", deleted_at: null }]; return w }
+    const send = async (teamId: string, bytes: Buffer = PNG, userType = "team_lead") => {
+      tables = world(); stored.length = 0
+      ;(globalThis as any).__actor = { ok: true, userId: "u1", brokerageId: "b1", userType, db: client, readOnly: false, isImpersonating: false }
+      const fd = new FormData(); fd.append("file", new File([new Uint8Array(bytes)], "logo.png", { type: "image/png" })); fd.append("teamId", teamId)
+      return uploadLogo(fd)
+    }
+    const logoOf = (id: string) => tables.teams.find((t) => t.id === id)?.logo_url
+    const mine = await send("t1")
+    const after = await resolveBrandContext({ brokerageId: "b1", teamId: "t1" })
+    check("the team lead uploads their own team's logo: saved under teams/<id>/, and the cascade uses it", mine.success && stored[0] === "teams/t1/logo.png" && after.source.logo === "team" && after.visual.logoUrl === logoOf("t1"), mine.error)
+    const other = await send("t2")
+    check("a team lead uploading ANOTHER team's logo is refused, nothing stored", !other.success && /team you lead/.test(String(other.error)) && stored.length === 0 && logoOf("t2") === null)
+    const foreign = await send("t9")
+    check("another tenant's team is refused, nothing stored", !foreign.success && /does not exist in your brokerage/.test(String(foreign.error)) && stored.length === 0 && logoOf("t9") === null)
+    const admin = await send("t2", PNG, "broker_owner")
+    check("CONTROL — the brokerage's owner uploads any team's logo in the tenant", admin.success && !!logoOf("t2"), admin.error)
+    const junk = await send("t1", Buffer.from("not an image"))
+    check("a non-image file is refused, nothing stored", !junk.success && /re-upload/i.test(String(junk.error)) && stored.length === 0 && logoOf("t1") === null)
+  }
   // THE FILE IS OURS OR IT IS HELD: the real reader over an in-memory bucket, with the network watched.
   {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://sb.example.test"
