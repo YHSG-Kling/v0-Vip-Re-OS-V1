@@ -13,7 +13,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 // admitted on the read path. See the §5 note on requireBrokerageAdmin below.
 import { resolveActingContext, resolveWriteContext } from "@/lib/platform/acting-context"
 import { loadVoiceUsage, telephoneOwnerOfRow, telephoneConnectionOfRow, last4, type VoiceUsage, type TelephoneOwner } from "@/lib/voice/twilio-tenancy"
-import { authorizeTelephoneOwner } from "@/lib/auth/authorize-for-user"
+import { authorizeTelephoneOwner, authorizeTelephoneSupervisor } from "@/lib/auth/authorize-for-user"
 import { encryptSecret } from "@/lib/security/secret-crypto"
 
 // TENANT ADMIN GATE (kept inline, telecom tenancy — deliberately no team_lead):
@@ -331,5 +331,119 @@ export async function checkTelephoneRegistrationAction(input: TelephoneScopeInpu
   return ledgerSessionAction({ brokerageId: sess.s.brokerageId, action: "platform.telephone_connection.sync_registration", actor: { type: "user", userId: sess.s.userId }, subject: { type: "provider_credential", ref: `phone:twilio_connect:${owner.type}` }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async (): Promise<{ ok: boolean; error?: string; registration?: string }> => {
     const res = await syncConnectionRegistration(svc, { brokerageId: sess.s.brokerageId, owner })
     return res.ok ? { ok: true, registration: res.registration } : { ok: false, error: res.error }
+  }).then((r) => ("ok" in r ? r : { ok: false as const, error: r.error ?? "Not run" }))
+}
+
+// ══ SUPERVISION OF SEAT-OWNED PHONE ACCOUNTS (wave 160 LV-COMMS P1-5) ════════════════════════════════════════════════════
+// The brokerage sees every agent's and team's connected account, revokes one, and (when its policy asks) approves it.
+const SEAT_PHONE_PLATFORMS = ["twilio_byo", "telnyx", "bandwidth", "twilio"]
+
+export interface SeatPhoneConnection { id: string; platform: string; ownerType: "agent" | "team"; owner: string; accountSidLast4: string | null; fromNumber: string | null; approval: "pending" | "approved" | null; active: boolean }
+
+/** `brokerageId` is honoured for PLATFORM STAFF only (their lift screen); everyone else reads the session's own tenant. */
+export async function getSeatPhoneConnectionsAction(input?: { brokerageId?: string }): Promise<{ ok: true; connections: SeatPhoneConnection[]; approvalRequired: boolean } | { ok: false; error: string }> {
+  const svc = createServiceClient()
+  let sess: { s: { brokerageId: string } }
+  if (input?.brokerageId) {
+    const staff = await (await import("@/lib/auth/platform-guard")).requirePlatformStaff()
+    if (!staff.ok) return { ok: false, error: "Only platform staff read another business's accounts." }
+    sess = { s: { brokerageId: String(input.brokerageId) } }
+  } else {
+    const signed = await telephoneSession()
+    if (!signed.ok) return signed
+    const allowed = await authorizeTelephoneSupervisor(svc, signed.s, "read")
+    if (!allowed.ok) return allowed
+    sess = signed
+  }
+  const [creds, users, teams] = await Promise.all([
+    svc.from("platform_credentials").select("id, platform, account_id, owner_type, owner_id, agent_user_id, config, is_active").eq("brokerage_id", sess.s.brokerageId).in("platform", SEAT_PHONE_PLATFORMS).eq("is_active", true),
+    svc.from("users").select("id, email, first_name, last_name").eq("brokerage_id", sess.s.brokerageId),
+    svc.from("teams").select("id, name").eq("brokerage_id", sess.s.brokerageId),
+  ])
+  const refused = creds.error ?? users.error ?? teams.error
+  if (refused) return { ok: false, error: refused.message }
+  const person = (id: string) => { const u = ((users.data ?? []) as any[]).find((x) => x.id === id); return u ? [u.first_name, u.last_name].filter(Boolean).join(" ") || u.email : "Unknown seat" }
+  const connections = ((creds.data ?? []) as any[]).filter((r) => r.owner_type === "agent" || r.owner_type === "team" || (!r.owner_type && r.agent_user_id)).map((r): SeatPhoneConnection => {
+    const cfg = r.config ?? {}
+    const team = r.owner_type === "team"
+    return {
+      id: r.id, platform: r.platform, ownerType: team ? "team" : "agent",
+      owner: team ? `Team: ${((teams.data ?? []) as any[]).find((t) => t.id === r.owner_id)?.name ?? "Unknown team"}` : `Agent: ${person(r.owner_id ?? r.agent_user_id)}`,
+      accountSidLast4: r.platform === "twilio_byo" ? last4(r.account_id) : null,
+      fromNumber: typeof cfg.from_number === "string" ? cfg.from_number : null,
+      approval: cfg.approval?.status ?? null, active: r.is_active !== false,
+    }
+  })
+  const { readSeatConnectionApprovalPolicy } = await import("@/lib/voice/twilio-tenancy")
+  return { ok: true, connections, approvalRequired: await readSeatConnectionApprovalPolicy(svc, sess.s.brokerageId) }
+}
+
+async function superviseSeatConnection(credentialId: string, act: "revoke" | "approve"): Promise<{ ok: boolean; error?: string }> {
+  const svc = createServiceClient()
+  // Platform staff are the ledgered backstop for an approval, in whichever tenant holds the connection.
+  const staff = act === "approve" ? await (await import("@/lib/auth/platform-guard")).requirePlatformStaff() : null
+  let sess: { ok: true; s: { userId: string; brokerageId: string; userType: string } }
+  if (staff?.ok) {
+    const at = await svc.from("platform_credentials").select("brokerage_id").eq("id", credentialId).maybeSingle()
+    if (at.error || !at.data?.brokerage_id) return { ok: false, error: at.error?.message ?? "There is no such connection." }
+    sess = { ok: true, s: { userId: staff.userId, brokerageId: at.data.brokerage_id as string, userType: "platform_staff" } }
+  } else {
+    const signed = await telephoneSession()
+    if (!signed.ok) return signed
+    const allowed = await authorizeTelephoneSupervisor(svc, signed.s, "write")
+    if (!allowed.ok) return allowed
+    sess = signed
+  }
+  const { data: row, error } = await svc.from("platform_credentials").select("id, platform, owner_type, owner_id, agent_user_id, brokerage_id, config, is_active")
+    .eq("id", credentialId).eq("brokerage_id", sess.s.brokerageId).in("platform", SEAT_PHONE_PLATFORMS).maybeSingle()
+  if (error) return { ok: false, error: `${error.message} — nothing was changed` }
+  const seatOwned = row && (row.owner_type === "agent" || row.owner_type === "team" || (!row.owner_type && !!row.agent_user_id))
+  if (!row || !seatOwned || row.is_active === false) return { ok: false, error: "There is no connected seat or team account here. Nothing was changed." }
+  // Never your own, and only from above the holder (the one rank rule). A team's account is held by its lead.
+  let holder = (row.owner_type === "team" ? null : row.owner_id ?? row.agent_user_id) as string | null
+  if (row.owner_type === "team") {
+    const team = await svc.from("teams").select("team_lead_id").eq("id", row.owner_id).eq("brokerage_id", sess.s.brokerageId).maybeSingle()
+    if (team.error) return { ok: false, error: `${team.error.message} — nothing was changed` }
+    holder = (team.data?.team_lead_id as string | null) ?? null
+  }
+  if (staff?.ok) {
+    if (holder === staff.userId) return { ok: false, error: "Nothing was changed: you cannot approve your own account." }
+  } else if (holder) {
+    const { seatSupervisionRefusal } = await import("@/lib/auth/role-grants")
+    const refusal = await seatSupervisionRefusal(svc, { brokerageId: sess.s.brokerageId, callerUserId: sess.s.userId, callerUserType: sess.s.userType, targetUserId: holder })
+    if (refusal) return { ok: false, error: refusal }
+  }
+  const cfg = (row.config && typeof row.config === "object") ? row.config as Record<string, unknown> : {}
+  const { inbound_route: _proof, approval: _approval, ...kept } = cfg
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction({ brokerageId: sess.s.brokerageId, action: "platform.telephone_connection.supervise", actor: { type: "user", userId: sess.s.userId }, subject: { type: "provider_credential", ref: `phone:${row.platform}:${row.id}` }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { decision: act, owner_type: row.owner_type ?? "agent" } }, async (): Promise<{ ok: boolean; error?: string }> => {
+    const now = new Date().toISOString()
+    const { data, error: uErr } = act === "revoke"
+      ? await svc.from("platform_credentials").update({ is_active: false, config: { ...kept, revoked_at: now, revoked_by: sess.s.userId, supervisor_revoked: { by: sess.s.userId, at: now } } }).eq("id", row.id).eq("brokerage_id", sess.s.brokerageId).eq("is_active", true).select("id")
+      : await svc.from("platform_credentials").update({ config: { ...cfg, approval: { status: "approved", by: sess.s.userId, at: now } } }).eq("id", row.id).eq("brokerage_id", sess.s.brokerageId).eq("is_active", true).select("id")
+    if (uErr) return { ok: false, error: uErr.message }
+    return Array.isArray(data) && data.length === 1 ? { ok: true } : { ok: false, error: "Nothing was changed (no account matched)." }
+  }).then((r) => ("ok" in r ? r : { ok: false as const, error: r.error ?? "Not run" }))
+}
+
+export async function revokeSeatPhoneConnectionAction(input: { credentialId: string }): Promise<{ ok: boolean; error?: string }> {
+  return superviseSeatConnection(String(input?.credentialId ?? ""), "revoke")
+}
+
+export async function approveSeatPhoneConnectionAction(input: { credentialId: string }): Promise<{ ok: boolean; error?: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves
+  return superviseSeatConnection(String(input?.credentialId ?? ""), "approve")
+}
+
+/** The policy itself is the brokerage's admins' (not the compliance officer's). */
+export async function setSeatConnectionApprovalPolicyAction(input: { required: boolean }): Promise<{ ok: boolean; error?: string }> {
+  const auth = await requireBrokerageAdmin("write")
+  if (!auth.ok) return auth
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction({ brokerageId: auth.brokerageId, action: "platform.telephone_connection.approval_policy", actor: { type: "user", userId: auth.actorUserId }, subject: { type: "brokerage", id: auth.brokerageId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED", detail: { required: input?.required === true } }, async (): Promise<{ ok: boolean; error?: string }> => {
+    const { SEAT_PHONE_APPROVAL_KEY } = await import("@/lib/voice/twilio-tenancy")
+    const { mergeBrokerageSettings } = await import("@/lib/settings/brokerage-settings-merge")
+    const merged = await mergeBrokerageSettings(createServiceClient(), auth.brokerageId, () => ({ [SEAT_PHONE_APPROVAL_KEY]: input?.required === true }))
+    return merged.ok ? { ok: true } : { ok: false, error: merged.error }
   }).then((r) => ("ok" in r ? r : { ok: false as const, error: r.error ?? "Not run" }))
 }

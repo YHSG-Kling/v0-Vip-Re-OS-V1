@@ -138,6 +138,13 @@ export async function resolveSMSProviderForActor(
     const conn = await resolveScopedConnection(provider, scopeCtx)
     // The platform's own account is not a tenant's: a tenant's text never rides it (lane TR).
     if (conn && tenantScoped && conn.ownerType === "platform") continue
+    // LV-COMMS P1-1: a STORED Telnyx / Bandwidth / legacy Twilio account carries no carrier-checked texting registration (a
+    // flag in its config is typed text), so it never sends a tenant's text. A SELECTED one refuses by name; otherwise the
+    // tenant's own telephone ladder below decides.
+    if (conn && tenantScoped) {
+      if (preferredProvider) throw tenantSendRefused("not_registered", `The selected ${provider} account has no verified business texting registration, so no text was sent.`)
+      continue
+    }
     if (conn && isSupportedSMSProvider(conn.provider)) {
       return {
         providerName:  conn.provider as SupportedSMSProvider,
@@ -149,7 +156,7 @@ export async function resolveSMSProviderForActor(
     }
   }
 
-  if (preferredProvider) {
+  if (preferredProvider && !tenantScoped) {
     throw new Error(
       `Selected '${preferredProvider}' as SMS provider but no active credentials are configured. Add credentials in Settings → Integrations.`
     )

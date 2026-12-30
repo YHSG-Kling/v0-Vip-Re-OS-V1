@@ -255,7 +255,7 @@ export async function readRepresentationStatus(
 // open transaction with this brokerage, behind a warning naming the request date. Everyone else stays refused.
 
 /** contacts.opt_out_source / contact_suppression_list.source values that mean the person ASKED (texted or spoken). */
-export const STOP_REQUEST_SOURCES: ReadonlySet<string> = new Set(["inbound_call", "inbound_sms", "sms_stop", "inbound_social"])
+export const STOP_REQUEST_SOURCES: ReadonlySet<string> = new Set(["inbound_call", "inbound_sms", "sms_stop", "whatsapp_stop", "rcs_stop", "inbound_social"])
 
 export interface OpenDeal { id: string; address: string | null }
 

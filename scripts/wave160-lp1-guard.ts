@@ -461,16 +461,19 @@ async function main() {
     return got.join() === "true,true,false" || got
   }
   await check("`sms_stop` on the platform list binds texts and calls, not e-mail", async () => platformReason(await load(CS)))
-  await control("`sms_stop` binds everything", CS, " || reason === 'sms_stop'", "", platformReason)
+  // FIXTURE MOVED (wave 160 integration): the rule is now read from the ONE reason-to-channels map, so the mutant moved with it.
+  await control("`sms_stop` binds everything", CS, "return blockedChannels(reason).includes(channel)", 'return reason === "sms_stop" || blockedChannels(reason).includes(channel)', platformReason)
   await check("until m1602 is applied a refused `sms_stop` is recorded under the broader reason, never lost", async () => {
     const was = G.__W160.db; const got: string[] = []
     G.__W160.db = { from: () => ({ insert: (row: Row) => ({ select: () => ({ single: async () => { got.push(row.reason); return { error: row.reason === "sms_stop" ? { code: "23514", message: "check" } : null } } }) }) }) }
     try { const r = await (await load("lib/platform/suppression-list.ts")).addToSuppressionList({ phone: "+13055550123", reason: "sms_stop" }); return (r.added === true && got.join() === "sms_stop,explicit_opt_out") || { r, got } } finally { G.__W160.db = was }
   })
   const SL = "lib/platform/suppression-list.ts"
-  const broader = async (m: any) => { reset({ platform_suppression_list: [{ id: "p1", phone_digits: "3055550123", reason: "sms_stop" }] }); const r = await m.addToSuppressionList({ phone: "+13055550123", reason: "explicit_opt_out" }); return (r.added === true && rows("platform_suppression_list").length === 1 && rows("platform_suppression_list")[0].reason === "sms_stop") || { r, rows: rows("platform_suppression_list") } }
-  await check("a broader request after a texting-only row neither rewrites the reason nor adds a second row (m1347)", async () => broader(await load(SL)))
-  await control("the widening update is brought back (the live trigger refuses it)", SL, "    // A unique violation means", '    if (suppressErr) { const { error: w } = await supabase.from("platform_suppression_list").update({ reason: params.reason }).eq("phone_digits", row.phone_digits as string); if (w) return { added: false, reason: w.message } }\n    // A unique violation means', broader)
+  // stricter assertion (wave 160 integration, canary C4 / m1608): a full opt-out after a texted STOP widens the row. Where the
+  // live trigger still refuses (m1347, m1608 unapplied) the refusal is SAID, never reported as suppressed; still one row.
+  const broader = async (m: any) => { reset({ platform_suppression_list: [{ id: "p1", phone_digits: "3055550123", reason: "sms_stop" }] }); const r = await m.addToSuppressionList({ phone: "+13055550123", reason: "explicit_opt_out" }); return (r.added === false && /could not be widened/.test(r.reason) && rows("platform_suppression_list").length === 1 && rows("platform_suppression_list")[0].reason === "sms_stop") || { r, rows: rows("platform_suppression_list") } }
+  await check("a broader request the trigger refuses to widen is said as refused and adds no second row (m1347)", async () => broader(await load(SL)))
+  await control("the refused widening is swallowed", SL, "if (why) failures.push(why)", "void why", broader)
   const doubled = (src: string) => /^([ \t]*return [^\n]+)\n\1$/m.test(src)
   await check("the text-door route has no unreachable second return (finder proven on a specimen)", () => !doubled(stripComments(readFileSync(join(ROOT, "app/api/sms/inbound-optout/route.ts"), "utf8"))) && doubled("  return a\n  return a\n"))
 

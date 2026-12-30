@@ -18,6 +18,7 @@
  * writes a fake "sent" row; the composer shows the honest reason.
  */
 
+import { socialHoldRefusal } from "@/lib/social/coordinated-posting"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -98,12 +99,14 @@ export async function sendSocialDmReply(params: {
       recipientId = String(ctx.sender_id)
       const { data: account } = await svc
         .from("social_media_accounts")
-        .select("account_id, access_token")
+        .select("account_id, access_token, user_id, platform")
         .eq("brokerage_id", brokerageId)
         .eq("account_id", String(ctx.page_id))
         .eq("is_active", true)
         .limit(1)
         .maybeSingle()
+      const held = await socialHoldRefusal(svc as never, brokerageId, account as never)
+      if (held) return { success: false, error: held }
       accountId = (account?.account_id as string | undefined) ?? null
       accessToken = decryptSecret((account?.access_token as string | undefined) ?? null)
       if (!accountId || !accessToken) {
@@ -129,12 +132,14 @@ export async function sendSocialDmReply(params: {
         }
         const { data: waAccount } = await svc
           .from("social_media_accounts")
-          .select("account_id, access_token")
+          .select("account_id, access_token, user_id, platform")
           .eq("brokerage_id", brokerageId)
           .eq("platform", "whatsapp")
           .eq("is_active", true)
           .limit(1)
           .maybeSingle()
+        const held = await socialHoldRefusal(svc as never, brokerageId, waAccount as never)
+        if (held) return { success: false, error: held }
         accountId = (waAccount?.account_id as string | undefined) ?? null
         accessToken = decryptSecret((waAccount?.access_token as string | undefined) ?? null)
         if (!accountId || !accessToken) {

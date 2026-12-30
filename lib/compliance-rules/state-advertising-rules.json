@@ -1,0 +1,14 @@
+[
+  { "jurisdiction": "FL", "name": "team_name", "title": "Team or group names may not read like a separate brokerage or company", "effectiveDate": "2021-11-01", "lastVerifiedAt": "2026-12-30", "verification": "text read on the LII copy of the Florida Administrative Code",
+    "citations": [{ "title": "Fla. Admin. Code R. 61J2-10.026(4)", "url": "https://www.law.cornell.edu/regulations/florida/Fla-Admin-Code-Ann-R-61J2-10-026" }],
+    "requirement": { "bannedTeamNameWords": ["agency", "associates", "brokerage", "brokers", "company", "corporation", "corp", "inc", "llc", "lp", "llp", "partnership", "properties", "property", "real estate", "realty"] } },
+  { "jurisdiction": "TX", "name": "team_name", "title": "Team names end with team or group and may not imply brokerage services independent of the sponsoring broker", "effectiveDate": "2020-03-04", "lastVerifiedAt": "2026-12-30", "verification": "text read on the LII copy of the Texas Administrative Code; brokerage, company and associates are named in the rule; realty, brokers and real estate are our reading of 'any terms that could mislead' (counsel to confirm)",
+    "citations": [
+      { "title": "22 Tex. Admin. Code § 535.154(c)", "url": "https://www.law.cornell.edu/regulations/texas/22-Tex-Admin-Code-SS-535-154" },
+      { "title": "22 Tex. Admin. Code § 535.155(d)(5)", "url": "https://www.law.cornell.edu/regulations/texas/22-Tex-Admin-Code-SS-535-155" }
+    ],
+    "requirement": { "bannedTeamNameWords": ["brokerage", "company", "associates", "brokers", "realty", "real estate"], "teamNameEndsWith": ["team", "group"] } },
+  { "jurisdiction": "FL", "name": "brokerage_name_beside_contact", "title": "On the internet the brokerage firm name sits beside the point of contact information", "effectiveDate": "2007-02-05", "lastVerifiedAt": "2026-12-30", "verification": "text read on the LII copy of the Florida Administrative Code",
+    "citations": [{ "title": "Fla. Admin. Code R. 61J2-10.025(3)(a)", "url": "https://www.law.cornell.edu/regulations/florida/Fla-Admin-Code-Ann-R-61J2-10-025" }],
+    "requirement": { "brokerageNameBesideContact": true } }
+]

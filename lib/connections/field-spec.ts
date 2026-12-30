@@ -281,7 +281,7 @@ export function connectionScopeForUserType(
   if (EXTERNAL_PARTNER_ROLES.has(t)) return { scope: "vendor", isBrokerageManager: false }
   if (t === "contact") return { scope: "contact", isBrokerageManager: false }
   if (t === "system" || isPlatformSuperadminIdentity(t, platformRole)) return { scope: "platform", isBrokerageManager: false }
-  if (["broker", "broker_owner", "admin"].includes(t)) return { scope: "brokerage", isBrokerageManager: true }
+  if (["broker", "broker_owner", "broker_admin", "admin"].includes(t)) return { scope: "brokerage", isBrokerageManager: true }
   if (["team_lead", "team_leader"].includes(t)) return { scope: "team", isBrokerageManager: false }
   return { scope: "agent", isBrokerageManager: false } // staff + agents own at agent scope
 }

@@ -410,7 +410,7 @@ export async function getSocialAccounts(brokerageId: string) {
 //
 // TOMBSTONE — approveSocialPost RETIRED (wave 159 round QZ, integration after lane
 // YN; OI-P7-3 "one approver list at every door"). Survivor:
-// app/actions/social-media-automation.ts:415 approveSocialPost. This twin asked only
+// app/actions/social-media-automation.ts:416 approveSocialPost. This twin asked only
 // for a seat in the caller's brokerage, so any seat could approve any agent's post
 // from a listing's media panel; it re-approved a decided post and wrote by id alone.
 // The survivor asks the authority hierarchy (requirePublishApprover), refuses a
