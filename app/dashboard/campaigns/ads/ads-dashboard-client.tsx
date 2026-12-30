@@ -85,6 +85,8 @@ import {
 } from "@/lib/ads/facebook-audience-sync"
 import type { AudienceResolutionPreview } from "@/lib/kernel/ads"
 import { updateAdCampaignAction, chooseAdPayerAction, remindAdSpendApproverAction } from "./ads-campaign-actions"
+import { AdPlanPanel } from "./ad-plan-panel"
+import type { AdPlan } from "@/lib/ads/ad-plan"
 import type { AudienceType, SourceRule } from "@/lib/ads/facebook-audience-sync-types"
 import { templateAudienceUse, type AudienceTemplate } from "@/lib/ads/fb-audience-templates"
 import {
@@ -1232,6 +1234,10 @@ export function AdsDashboardClient({
                           )}
                         </CardHeader>
                         <CardContent>
+                          {campaign.platform === "google" && (
+                            <AdPlanPanel campaignId={campaign.id} stored={(campaign.targeting_config as { ad_plan?: AdPlan } | null)?.ad_plan ?? null} status={campaign.status} dailyBudget={campaign.daily_budget}
+                              sent={["launching", "live", "ended"].includes(campaign.status) || !!(campaign.targeting_config as { external_campaign_id?: string } | null)?.external_campaign_id} />
+                          )}
                           {/* Performance Summary */}
                           {reading && (
                             <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground" data-ad-reading-window>
