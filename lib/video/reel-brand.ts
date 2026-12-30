@@ -183,3 +183,15 @@ export async function deliverCompletedReels(
   }
   return out
 }
+
+/** PURE — the render's photos and their SAVED focus points. A focus lives on the listings.photos element itself
+ *  (`{ url, focus: { x, y } }`, 0..1); a photo without one is centred and counted in the note. */
+export function listingPhotoFrames(listingPhotos: unknown, mediaUrls: string[]): { imageUrls: string[]; photoFocus: Record<string, { x: number; y: number }>; note: string | null } {
+  const entries = (Array.isArray(listingPhotos) ? listingPhotos : []).map((p) => (typeof p === "string" ? { url: p, focus: null } : (p as { url?: unknown; focus?: any })))
+  const imageUrls = (mediaUrls.length ? mediaUrls : entries.map((e) => String(e?.url ?? "")).filter(Boolean)).slice(0, 12)
+  const photoFocus: Record<string, { x: number; y: number }> = {}
+  const unit = (n: unknown): n is number => typeof n === "number" && n >= 0 && n <= 1
+  for (const e of entries) if (e?.focus && unit(e.focus.x) && unit(e.focus.y) && imageUrls.includes(String(e.url))) photoFocus[String(e.url)] = { x: e.focus.x, y: e.focus.y }
+  const missing = imageUrls.filter((u) => !photoFocus[u]).length
+  return { imageUrls, photoFocus, note: missing ? `${missing} of ${imageUrls.length} photos have no saved focus point; they are centred` : null }
+}
