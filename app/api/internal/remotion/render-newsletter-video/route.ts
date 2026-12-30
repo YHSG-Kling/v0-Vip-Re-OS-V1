@@ -41,6 +41,7 @@ import { resolveUserIdForAgentRecord } from "@/lib/kernel/agent-identity"
 // budget-gated, cached, alignment-returning).
 import { buildCaptionPlan } from "@/lib/video/caption-plan"
 import { evaluateTenantOutbound } from "@/lib/kernel/tenant-config-reads"
+import { FAIR_HOUSING_WRITING_FLOOR } from "@/lib/contact-promotion/welcome-situation"
 import { runWithComplianceRedraft } from "@/lib/kernel/compliance-redraft"
 import { generateTextRouted } from "@/lib/ai/models"
 import { pickTopics, renderTopicsForPrompt } from "@/lib/content-intel/topic-bank"
@@ -62,6 +63,7 @@ import { scanForAiTells, withSpokenScriptStandards } from "@/lib/video/realism-p
 import {
   narrationBudget,
   narrationLengthDirective,
+  marketShotLines,
   narrationMaxTokens,
   narrationOverrunRedraftDirective,
   fitNarrationToBudget,
@@ -134,7 +136,7 @@ export async function POST(req: NextRequest) {
     // The figures on screen are the ones the email prints (one stored market record); an unreadable record stops the render.
     const { videoMarketFigures } = await import("@/lib/kernel/newsletter/assemble")
     const marketFigures = videoMarketFigures(camp.content)
-    if (!marketFigures) throw new Error("this issue carries no dated market figures, so no market video is rendered")
+    if (marketFigures === undefined) throw new Error("this issue carries no dated market figures, so no market video is rendered")
 
     // THE ONE BRAND CASCADE (lane 76D, §1/§6) — was a private brokerages read
     // that typed `brand_accent_color` without selecting it (accent always the
@@ -252,6 +254,8 @@ export async function POST(req: NextRequest) {
      * missing half the overrun reader needs to fall back to.
      */
     const deterministicNewsletterNarration = (): string => {
+      // With measured figures, one line per shot; the subject-line form stays for an issue with none.
+      if (marketFigures.figures.length) return marketShotLines(marketFigures).join(" ")
       const subject = (camp.subject_line ?? camp.campaign_name ?? "this week's market digest").trim()
       const beat = marketBeat.replace(/\s+/g, " ").trim().replace(/[.\s]+$/, "")
       const head = (camp.subject_line ?? camp.campaign_name) ? `Open the email for the full breakdown on ${subject}.` : "Open the email for the full breakdown."
@@ -287,6 +291,8 @@ phrases like "perfect for families"; rate / valuation / appreciation
 guarantees; exclamation marks.
 The only market figures you may say, exactly as measured: ${marketFigures.figures.map((f) => `${f.label} ${f.value} (${f.window})`).join("; ")}. Say no other numbers.
 ${narrationLengthDirective(narrationCap)}
+${FAIR_HOUSING_WRITING_FLOOR.join("\n")}
+State a price change only if one is listed above.
 Return ONLY the spoken text.`) + fix
       // ── VERIFY, DON'T TRUST — AND NOW SOMETHING READS THE VERDICT (§1) ────
       // A word ceiling in a prompt is a request; fitNarrationToBudget is the
@@ -393,7 +399,19 @@ Return ONLY the spoken text.`) + fix
     const entryPoint = path.join(process.cwd(), "remotion", "index.ts")
     const bundleLoc = await getBundle(entryPoint)
 
+    // The brokerage's own listing photos stand behind the figures. AI-generated photos are refused (no backdrop then).
+    let backdrops: Record<string, string> | null = null
+    try {
+      const { data: shots, error: shotsError } = await svc.from("listings").select("photos").eq("brokerage_id", camp.brokerage_id).eq("status", "active").limit(1)
+      if (shotsError) throw new Error(shotsError.message)
+      const { listingPhotoFrames, marketBackdrops } = await import("@/lib/video/reel-brand")
+      backdrops = marketBackdrops(listingPhotoFrames((shots?.[0] as { photos?: unknown } | undefined)?.photos, []).imageUrls)
+    } catch (e) {
+      console.warn("[render-newsletter-video] no photo stands behind the figures:", (e as Error).message)
+    }
+
     const inputProps = {
+      backdrops,
       subject:        camp.subject_line ?? camp.campaign_name ?? "This week's digest",
       marketBeat,
       figures: marketFigures,

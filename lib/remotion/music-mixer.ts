@@ -47,9 +47,9 @@ import { spawn } from "node:child_process"
 import { promises as fs } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { MASTER_LOUDNESS, MASTER_TRIM_TOLERANCE_LU,
+import {
   buildMusicMixFilterGraph, buildMusicDuckFilterGraph, withMasterLoudness, buildMasterLoudnessStage,
-  buildLoudnessMeasureStage, parseLoudnessMeasurement, masterTrimGainDb,
+  buildLoudnessMeasureStage, parseLoudnessMeasurement, masterTrimFilter,
 } from "./music-filter-graph"
 import { MUSIC_SIDECHAIN_DUCK_SETTINGS } from "@/lib/video/realism-profile"
 // The two file meters at the end of this file (measurePodcastAudio, measureTvSpotFile) read the probe with these pure parsers.
@@ -369,14 +369,8 @@ async function trimToMasterTarget(videoBuffer: Buffer): Promise<{ buffer: Buffer
     await fs.writeFile(inPath, videoBuffer)
     const measured = parseLoudnessMeasurement(await run(["-hide_banner", "-i", inPath, "-vn", "-af", buildLoudnessMeasureStage(), "-f", "null", "-"]))
     if (!measured) return { buffer: videoBuffer, gainDb: null }
-    const capped = masterTrimGainDb(measured)
-    // A programme whose peaks stop the linear gain short of the target (a music-led stretch inside a narrated film)
-    // is lifted the whole way behind a limiter held under the true-peak ceiling.
-    const wanted = Number((MASTER_LOUDNESS.integratedLufs - measured.integratedLufs).toFixed(1))
-    const limited = measured.integratedLufs > -60 && wanted - capped > MASTER_TRIM_TOLERANCE_LU
-    const gainDb = limited ? wanted : capped
-    if (gainDb === 0) return { buffer: videoBuffer, gainDb: 0 }
-    const filter = limited ? `volume=${gainDb}dB,alimiter=limit=0.84:level=false` : `volume=${gainDb}dB`
+    const { gainDb, filter } = masterTrimFilter(measured)
+    if (!filter) return { buffer: videoBuffer, gainDb: 0 }
     await run(["-y", "-i", inPath, "-map", "0:v", "-map", "0:a", "-c:v", "copy", "-af", filter, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", outPath])
     return { buffer: await fs.readFile(outPath), gainDb }
   } catch (e) {

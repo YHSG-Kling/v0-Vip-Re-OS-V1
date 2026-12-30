@@ -41,7 +41,7 @@ import { brollMountWindows, fitBodyVisualPlan, photoSpansAround, type BodyVisual
 import { PlannedBrollLayer, type BrollClip } from "./_BrollLayer"
 import { bodyTailFrames, compositionBookends } from "../lib/video/duration-model"
 import { mlsNeutralTitle } from "../lib/video/render-cut"
-import { cutOr, stressedWordFrame, clipCaptionCuesBeforeFrame, clipCaptionCuesFromFrame, type CaptionCue } from "../lib/video/caption-plan"
+import { shotCutFrames, cutOr, stressedWordFrame, clipCaptionCuesBeforeFrame, clipCaptionCuesFromFrame, type CaptionCue } from "../lib/video/caption-plan"
 import { cinemaDisclosureStyle, cinemaFrame, slideDisclosureText } from "../lib/video/cinema-finish"
 
 export interface JustListedReelProps {
@@ -77,6 +77,8 @@ export interface JustListedReelProps {
   }
   /** Where each photo is looked at, 0-1 per axis, keyed by URL. Absent → centre. */
   photoFocus?: Record<string, { x: number; y: number }> | null
+  /** What each photo shows, keyed by URL: the tour cuts to the narration naming it. */
+  photoLabels?: Record<string, string> | null
   /** Voiceover MP3 URL (our Supabase storage). Optional — composition
    *  works silent if the TTS step failed. */
   voiceoverUrl?: string
@@ -137,26 +139,30 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
   // behind the price, so no photo is seen twice.
   const images = all.length > 1 ? all.slice(1) : all
   // Every photo of the set is toured, in order; the price card stands on the brand colour, so none is seen twice.
-  const tour = images
   const footage = props.mlsClean && props.brollSource !== "own" ? [] : (props.brollClips ?? [])
   const brollWins = footage.length > 0 ? brollMountWindows(fitBodyVisualPlan(props.bodyVisualPlan, "JustListedReel", durationInFrames), { within: { from: COVER, durationInFrames: IMAGES } }) : []
-  const even = photoSpansAround(IMAGES, brollWins.map((w) => ({ from: w.from - COVER, durationInFrames: w.durationInFrames })), tour.length)
+  const even = photoSpansAround(IMAGES, brollWins.map((w) => ({ from: w.from - COVER, durationInFrames: w.durationInFrames })), images.length)
   // Shots change on the stressed words (bedrooms, square feet, pool) when the narration is timed and no footage is planned.
   const cuts = [/^bedrooms?$/i, /^square$/i, /^pool$/i]
     .map((k) => stressedWordFrame(props.captionsCues, k, { after: COVER }))
     .filter((f): f is number => f !== null)
     .map((f) => f - COVER)
     .filter((f, i, all) => f >= 30 && f <= IMAGES - 30 && (i === 0 || f - all[i - 1] >= 30))
-    .slice(0, Math.max(0, tour.length - 1))
+    .slice(0, Math.max(0, images.length - 1))
   // Every photo of the set is shown: the longest stretch between stressed words is halved until there is a shot each.
   const marks = [0, ...cuts, IMAGES]
-  while (marks.length - 1 < tour.length) {
+  while (marks.length - 1 < images.length) {
     let at = 0
     for (let i = 1; i < marks.length - 1; i++) if (marks[i + 1] - marks[i] > marks[at + 1] - marks[at]) at = i
     if (marks[at + 1] - marks[at] < 60) break
     marks.splice(at + 1, 0, Math.round((marks[at] + marks[at + 1]) / 2))
   }
-  const spans = cuts.length > 0 && brollWins.length === 0
+  // When the narration names every shot after the first, each shot cuts on the words that name it.
+  const named = shotCutFrames(props.captionsCues, images.slice(1).map((u) => props.photoLabels?.[u] ?? ""))?.map((f) => f - COVER)
+  const onWords = named && brollWins.length === 0 && named.every((f, i) => f >= (i ? named[i - 1] : 0) + 15 && f <= IMAGES - 15) ? [0, ...named, IMAGES] : null
+  const spans = onWords
+    ? onWords.slice(0, -1).map((from, i) => ({ from, durationInFrames: onWords[i + 1] - from, photoIndex: i }))
+    : cuts.length > 0 && brollWins.length === 0
     ? marks.slice(0, -1).map((from, i) => ({ from, durationInFrames: marks[i + 1] - from, photoIndex: i }))
     : even
   return (
@@ -178,7 +184,7 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
       </Sequence>
 
       <Sequence from={COVER} durationInFrames={IMAGES}>
-        <PropertyImages images={tour} spans={spans} focus={props.photoFocus} />
+        <PropertyImages images={images} spans={spans} focus={props.photoFocus} />
         <PlannedBrollLayer clips={footage} windows={brollWins} offset={COVER}
           overlayColor={`${props.brand.primaryColor}59`} clipCaptions={false} filmGrain />
       </Sequence>

@@ -156,26 +156,18 @@ const CountBars: React.FC<{ rows: Array<{ label: string; value: string; raw: num
   )
 }
 
-/** The count-up: whole steps toward the measured figure; from frame 18 on, the producer's own string, exactly. */
-const counted = (value: string, raw: number, t: number) => {
-  if (t >= 1 || !/^\$?[\d,]+$/.test(value)) return value
-  const n = Math.round(raw * (0.6 + 0.4 * t))
-  return value.startsWith("$") ? `$${n.toLocaleString("en-US")}` : n.toLocaleString("en-US")
-}
-
-const Figure: React.FC<{ label: string; value: string; raw: number; revealAt: number; source: string; backdrop?: string | null; children?: React.ReactNode }> = ({ label, value, raw, revealAt, source, backdrop, children }) => {
+const Figure: React.FC<{ label: string; value: string; revealAt: number; source: string; backdrop?: string | null; children?: React.ReactNode }> = ({ label, value, revealAt, source, backdrop, children }) => {
   const frame = useCurrentFrame()
-  // The figure counts up into place and then holds exactly what the email prints.
+  // The figure is revealed (rise and fade): only the measured value is ever on screen.
   const rise = interpolate(frame, [revealAt, revealAt + 12], [40, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   const { width, height } = useVideoConfig()
   const { safe, type } = cinemaFrame(width, height)
-  const t = interpolate(frame, [revealAt, revealAt + 18], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   return (
     <>
     {backdrop && <PhotoStage src={backdrop} progress={frame / 180} filter="brightness(0.34) saturate(0.9)" />}
     <AbsoluteFill style={{ justifyContent: "center", alignItems: "flex-start", paddingLeft: safe.left + 24, paddingRight: safe.right + 24, paddingTop: height > width ? safe.top + Math.round(height * 0.095) : 0, paddingBottom: height > width ? safe.bottom + Math.round(height * 0.145) : 0, color: "#fff" }}>
       <div style={{ fontSize: Math.round(type.body * 0.82), fontWeight: 700, letterSpacing: 1, textTransform: "uppercase" }}>{label}</div>
-      <div style={{ fontFamily: "var(--display)", fontSize: fitFigure(value, width - safe.left - safe.right - 48, type.display * (height > width ? 1.65 : 2.2)), whiteSpace: "nowrap", fontWeight: 800, lineHeight: 1.05, fontVariantNumeric: "tabular-nums", translate: `0 ${rise}px` }}>{counted(value, raw, t)}</div>
+      <div style={{ fontFamily: "var(--display)", fontSize: fitFigure(value, width - safe.left - safe.right - 48, type.display * (height > width ? 1.65 : 2.2)), whiteSpace: "nowrap", fontWeight: 800, lineHeight: 1.05, fontVariantNumeric: "tabular-nums", translate: `0 ${rise}px` }}>{value}</div>
       <div style={{ width: Math.min(width - safe.left - safe.right - 48, 1100) }}>{children}</div>
       <div style={{ fontSize: Math.max(type.caption, Math.ceil(height * 0.017)), opacity: 0.8, marginTop: Math.round(type.body * 0.3) }}>{source}</div>
     </AbsoluteFill>
@@ -210,7 +202,7 @@ const FigureBeats: React.FC<NewsletterDigestVideoProps & { windowFrames: number 
     <>
       {beats.map((b, i) => (
         <Sequence key={b.key} from={slots[i].from} durationInFrames={slots[i].durationInFrames}>
-          <Figure label={`${f.area} · ${b.label}`} value={b.value} raw={b.raw} backdrop={backdrops?.[b.key]} revealAt={0} source={`Source: ${f.source} · ${b.window}`}>
+          <Figure label={`${f.area} · ${b.label}`} value={b.value} backdrop={backdrops?.[b.key]} revealAt={0} source={`Source: ${f.source} · ${b.window}`}>
             {/* A change is shown only when the source measured a prior period; otherwise there is no chip. */}
             {b.key === "median_sale_price" && change ? <div style={{ fontSize: type.body, marginTop: Math.round(type.body * 0.4), color: brand.accentColor, fontWeight: 700 }}>{`${change.value} vs a year earlier · ${change.window}`}</div> : null}
             {b.key === "dom" ? <DayRuler days={b.raw} accent={brand.accentColor} size={type.body} /> : null}
@@ -229,11 +221,11 @@ const AgentCard: React.FC<{ brand: NewsletterDigestVideoProps["brand"]; hiddenFr
   if (height <= width || frame < INTRO || frame >= hiddenFromFrame || !brand.agentName) return null
   const { safe, type } = cinemaFrame(width, height)
   return (
-    <div style={{ position: "absolute", left: safe.left + 24, bottom: safe.bottom + Math.round(height * 0.08), display: "flex", alignItems: "center", gap: 20, color: "#fff" }}>
+    <div style={{ position: "absolute", left: safe.left, right: safe.right, bottom: safe.bottom + Math.round(height * 0.07), display: "flex", alignItems: "center", gap: 20, color: "#fff", padding: "16px 24px", background: "rgba(8,14,28,0.82)", borderLeft: `10px solid ${brand.accentColor}` }}>
       {brand.agentPhotoUrl && <SafeImg src={brand.agentPhotoUrl} style={{ width: 112, height: 112, borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%" }} />}
       <div style={{ fontSize: type.caption }}>
         <div style={{ fontWeight: 800, fontSize: type.body }}>{brand.agentName}</div>
-        <div>{brand.agentPhone || brand.brokerageName}</div>
+        <div>{[brand.brokerageName, brand.agentPhone].filter(Boolean).join(" · ")}</div>
       </div>
     </div>
   )
@@ -263,7 +255,7 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
       </Sequence>
 
       <Sequence from={INTRO + MARKET} durationInFrames={SECTIONS}>
-        <SectionHighlights titles={props.sectionTitles.slice(0, 3)} brand={props.brand} windowFrames={SECTIONS} label={props.sectionsLabel} />
+        <SectionHighlights titles={props.sectionTitles.slice(0, 3)} brand={props.brand} windowFrames={SECTIONS} label={props.sectionsLabel} figures={props.figures} backdrop={props.backdrops?.median_sale_price} />
       </Sequence>
 
       <Sequence from={INTRO + BODY} durationInFrames={OUTRO}>
@@ -343,7 +335,7 @@ const MarketBeat: React.FC<NewsletterDigestVideoProps> = ({ marketBeat, brand, b
   )
 }
 
-const SectionHighlights: React.FC<{ titles: string[]; brand: NewsletterDigestVideoProps["brand"]; windowFrames: number; label?: string | null }> = ({ titles, brand, windowFrames, label }) => {
+const SectionHighlights: React.FC<{ titles: string[]; brand: NewsletterDigestVideoProps["brand"]; windowFrames: number; label?: string | null; figures?: NewsletterDigestVideoProps["figures"]; backdrop?: string | null }> = ({ titles, brand, windowFrames, label, figures, backdrop }) => {
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
   const { safe } = cinemaFrame(width, height)
@@ -371,16 +363,29 @@ const SectionHighlights: React.FC<{ titles: string[]; brand: NewsletterDigestVid
   // section slot under 21 frames and failed the whole render.
   const fade = slideFadeRange(slideFrames, 10)
   const opacity = fade ? interpolate(localFrame, fade, [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) : 1
-  const t = titles[idx] ?? ""
+  const recap = (figures?.figures ?? []).filter((f) => ["median_sale_price", "dom", "active"].includes(f.key))
   return (
-    <AbsoluteFill style={{ paddingLeft: 80, paddingRight: 80, paddingTop: safe.top + Math.round(height * 0.08), paddingBottom: safe.bottom + Math.round(height * 0.08), justifyContent: "center" }}>
-      <p style={{ color: brand.accentColor, fontSize: 36, fontWeight: 600, marginBottom: 16, opacity: 0.9 }}>
+    <>
+    {backdrop && <PhotoStage src={backdrop} progress={frame / Math.max(1, windowFrames)} filter="brightness(0.3) saturate(0.9)" />}
+    <AbsoluteFill style={{ paddingLeft: 80, paddingRight: 80, paddingTop: safe.top + Math.round(height * 0.08), paddingBottom: safe.bottom + Math.round(height * 0.08), justifyContent: "center", color: "#fff" }}>
+      <p style={{ color: brand.accentColor, fontSize: 36, fontWeight: 600, margin: "0 0 20px" }}>
         {label || "Inside this week's digest"}
       </p>
-      <h1 style={{ color: "white", fontSize: 104, fontWeight: 800, lineHeight: 1.05, margin: 0, translate: `0 ${Math.round((1 - opacity) * 40)}px` }}>
-        {t}
-      </h1>
+      {titles.map((t, i) => (
+        <div key={t} style={{ fontSize: i === idx ? 76 : 52, fontWeight: 800, lineHeight: 1.25, opacity: i === idx ? 0.4 + 0.6 * opacity : 0.45, borderLeft: `8px solid ${i === idx ? brand.accentColor : "transparent"}`, paddingLeft: 24 }}>{t}</div>
+      ))}
+      {recap.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 40, marginTop: 36 }}>
+          {recap.map((f) => (
+            <div key={f.key}>
+              <div style={{ fontSize: 48, fontWeight: 800 }}>{f.value}</div>
+              <div style={{ fontSize: 26, opacity: 0.8 }}>{f.label}</div>
+            </div>
+          ))}
+        </div>
+      )}
     </AbsoluteFill>
+    </>
   )
 }
 
