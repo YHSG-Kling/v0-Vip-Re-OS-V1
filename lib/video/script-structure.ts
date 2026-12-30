@@ -1110,13 +1110,16 @@ export function videoAdWritingDirective(args: { format: VideoAdFormat; durationS
 
 export interface ShotFacts { address: string; city_state: string; price: string; bedrooms: string; bathrooms: string; sqft: string }
 
-/** PURE — `labels` are the toured photos' labels, in shot order (the cover is the first line). */
-export function listingShotLines(f: ShotFacts, opening: string, labels: string[], close: string, priceVerb = "Offered at"): string[] {
+/** PURE — `shots` are the toured photos in order (the cover is the first line): a label, plus the listing's own fact about it. */
+export function listingShotLines(f: ShotFacts, opening: string, shots: Array<string | { label: string; detail?: string }>, close: string, priceVerb = "Offered at"): string[] {
   const lines = [`${opening}${f.address ? ` at ${f.address}` : ""}${f.city_state ? ` in ${f.city_state}` : ""}.`]
   const spec = { beds: f.bedrooms ? `${f.bedrooms} bedrooms` : "", baths: f.bathrooms ? `${f.bathrooms} baths` : "", sqft: f.sqft ? `${f.sqft} square feet` : "" }
   const said = new Set<string>()
   const take = (k: keyof typeof spec) => (spec[k] && !said.has(k) ? (said.add(k), spec[k]) : "")
-  for (const label of labels.filter(Boolean)) {
+  for (const shot of shots) {
+    const { label, detail } = typeof shot === "string" ? { label: shot, detail: "" } : shot
+    if (!label) continue
+    if (detail) { lines.push(`The ${label} ${detail}.`); continue }
     const fact = /bedroom/.test(label) ? take("beds") : /bath/.test(label) ? take("baths") : /great room|living/.test(label) ? take("sqft") : ""
     lines.push(fact ? `The ${label}. ${fact} in all.` : `The ${label}.`)
   }
