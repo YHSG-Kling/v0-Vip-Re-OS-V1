@@ -1,0 +1,192 @@
+
+> vip-smart-real-estate-os@0.0.0 test:wave160-lv-leads
+> tsx scripts/wave160-lv-leads-guard.ts
+
+━━ LV-LEADS — ROUTE TO WHO PAID (wave 160, SIMULATED) ━━
+
+§1 — the five journeys (Meta lead form → contact)
+  ✓ agent-paid → the paying agent, at once, reason recorded
+  ✓ …campaign_attribution_id = the marketing campaign; metadata.ad_campaign_id = the ad campaign; payer kept
+  ✓ …and Graph was asked for campaign_id, ad_id, adset_id
+  ✓ team-paid → the team's own routing picks a member; contacts.team_id = the payer team; reason recorded
+  ✓ brokerage-paid → the brokerage's own rules, as before
+  ✓ inactive paying agent → falls through to the rules, never the inactive agent
+  ✓ …and the record says why
+  ✓ unattributed → the brokerage's rules; nothing stamped
+  | agent-paid (brokerage tenant) | paying agent | paid_source | team_id=none | campaign=stamped |
+  | team-paid | team member | team_load_balance | team_id=payer team | campaign=stamped |
+  | brokerage-paid | house agent (brokerage rules) | load_balance | team_id=none | campaign=stamped |
+  | inactive paying agent | house agent (brokerage rules) | load_balance | team_id=none | campaign=stamped |
+  | unattributed | house agent (brokerage rules) | load_balance | team_id=none | campaign=none |
+
+§2 — adverse
+  ✓ duplicate callback → one contact, same agent
+  ✓ wrong tenant: another brokerage's campaign id is never ours → unattributed
+  ✓ a payer with no agent seat (an AI / staff seat) takes no person
+  ✓ an existing agent keeps the person (no reassignment by buying an ad)
+[ad-lead-intake] lead lg-jo not captured (will be retried): captureContact: the ad campaign could not be read (ad_campaigns refused) (nothing written)
+  ✓ a refused campaign read PARKS the lead (retryable), nothing written
+  ✓ MUTATION CONTROL: the same campaign with the payer key removed no longer reaches the payer
+  ✓ MUTATION CONTROL (Page map): account_id is the AD ACCOUNT, so without the recorded Page the lead is parked
+[ad-lead-intake] lead lg-c not captured (will be retried): this exact submission is being recorded right now — not captured twice
+  ✓ CONCURRENT duplicate webhooks → one contact
+
+§3 — the lead path (autoAssignLead)
+  ✓ an UNQUALIFIED paid lead stays with the brokerage
+  ✓ qualified agent-paid lead → the paying agent, reason in routing_reason
+  ✓ qualified team-paid lead → the team's board
+  ✓ qualified brokerage-paid lead → the brokerage's rules
+  ✓ inactive paying agent → rules, and the skip is said
+  ✓ paying agent's book on an open transfer → the covering agent
+  ✓ team tier: a paying agent off the team's board still gets their own lead
+  ✓ …CONTROL: an unpaid lead there goes to the team
+  ✓ a marketing campaign id with no ad tag is NOT paid on the lead path
+
+§3b — a paying team's own routing, never widened
+  ✓ the team lead's RULE decides, not the default method
+  ✓ a brokerage rule naming an outsider cannot take it or hide the team's rule
+  ✓ …nor on the contact path
+  ✓ a brokerage rule naming nobody is never widened into the team
+  ✓ the coverage hop never leaves the team (lead path)
+  ✓ …nor on the contact path (cover)
+  ✓ TEAM-TIER tenant: the team's account is the tenant's own → normal tenant routing, no paid rung
+  ✓ team-paid under a Manual default → PARKED with the brokerage (contact, no agent, team kept), never rejected
+  ✓ …and the lead desk is told once
+
+§4 — cost, doors, the Page map
+  ✓ P1-3: a paid lead's tenant cost is the ad budget, joined on ad_campaigns.marketing_campaign_id
+  ✓ untagged: only the brokerage-paid budget is pooled
+  ✓ a lead from the agent's ad carries none of the brokerage's budget
+  ✓ W12: the brokerage's lead cost leaves the agent's budget out
+  ✓ POSITIVE CONTROL: a live site ad's tag on the website → payer, attribution + utm
+  ✓ the ad for THIS listing, on this listing's door → payer
+  ✓ ad tag ignored on another listing's door (listing agent keeps the lead): no payer, no paid stamp
+  ✓ ad tag ignored on a form the ad does not point at: no payer, no paid stamp
+  ✓ ad tag ignored on a paused campaign: no payer, no paid stamp
+  ✓ an email link with only a marketing campaign id is not paid
+  ✓ the second spelling is gone: ?vipc is not a tag
+  ✓ /listing/<slug> resolves to that listing's door
+  ✓ the listing inquiry door, its form and the widget door carry the tag
+  ✓ the OAuth callback exchanges for the long-lived token BEFORE storing or listing Pages
+  ✓ …and asks for the lead-form permissions
+  ✓ C: nothing is subscribed before the save
+  ✓ the Page token is kept, encrypted
+  ✓ every Page (both result pages) is subscribed to leadgen; a refusal is named
+
+§5 — the review's cases
+  ✓ Meta: submitted more than 24h after the pause → not paid, and said
+  ✓ POSITIVE CONTROL: within 24h of the pause → still paid
+  ✓ Meta: an organic submission is not paid
+  ✓ a covered paying agent: the cover takes it and is named
+[ad-lead-intake] lead lg-tia not captured (will be retried): resolveAgentForContact: the covering agent could not be read (cover refused) (no agent picked on a guess)
+  ✓ a refused cover read HOLDS (retryable), nobody routed on a guess
+[ad-lead-intake] lead lg-rk not captured (will be retried): Failed to create contact: contacts insert refused
+  ✓ a save that fails is retryable, never a terminal rejection
+  ✓ …and the retry then lands the person
+
+§7 — the idle paid-lead loop (owner 2026-12-30), a pass of the speed-to-lead sweep; 15 working minutes
+  ✓ inside the window nothing moves
+  ✓ first miss: the holder is ASKED, nothing moves
+  ✓ no response and no activity in the grace window → re-routed to another agent, both told, ledgered
+  ✓ a duplicate tick does nothing again
+  ✓ second miss → the BROKER (brokerage-paid), not another re-route
+  ✓ …once
+  ✓ a person's touch closes the loop
+  ✓ …and it stays closed
+  ✓ team-paid: re-routed INSIDE the team only
+  ✓ …second miss → the TEAM LEAD, not the broker
+  ✓ nobody else in the paying team → the team lead, never an outsider
+  ✓ agent-paid: REMINDED, never re-routed
+  ✓ …two reminders, then closed; still theirs
+  ✓ they replied → not re-routed; holder and broker told once; closed
+  ✓ opted out → closed, nobody moved, nobody belled
+  ✓ outside working hours it waits
+  ✓ POSITIVE CONTROL: 16 working minutes into the morning it is asked, then moves
+  ✓ due, but it is after hours → it waits for the morning
+  ✓ AI off: observed and told, nothing moved
+  ✓ an unreadable read escalates 'could not check' once, moves nobody
+  ✓ roster unreadable → could not check, nobody moved
+  ✓ parked: escalated at each bound
+  ✓ …then to platform staff only after a working day
+  ✓ …the next day: broker again and platform staff
+  ✓ claimed → ledgered and the clock restarts for the holder
+  ✓ seven days: expired, the supervisor told, closed
+[completion-tracking] durable check not scheduled for 815c59ed-767f-421c-a47d-1914abf36fab (the decision is recorded in the same call) — the cron net reconciles it
+  ✓ the sweep first-touches a PARKED paid person as the brokerage and runs the watch
+
+§8 — r4: the independent review's cases
+  ✓ A/W12: an agent-paid lead in a BROKERAGE reaches that agent, no exception
+  ✓ A/W12: CONTROL: a brokerage-paid lead still uses brokerage routing
+  ✓ A/W12: an ad the agent did not create → refused as payer, exception
+  ✓ A/W12: …one open exception per campaign (an ad the agent did not create)
+  ✓ A/W12: an account that is not the agent's own → refused as payer, exception
+  ✓ A/W12: …one open exception per campaign (an account that is not the agent's own)
+  ✓ A/W12: an automatic campaign → refused as payer, exception
+  ✓ A/W12: …one open exception per campaign (an automatic campaign)
+  ✓ A: malformed payer ('Agent') → exception, said, never silently the brokerage
+  ✓ A/W12: …('Agent') not re-labelled: no payer stamped, marked unreadable
+  ✓ A: malformed payer ('Team') → exception, said, never silently the brokerage
+  ✓ A/W12: …('Team') not re-labelled: no payer stamped, marked unreadable
+  ✓ A: malformed payer (no owner_id) → exception, said, never silently the brokerage
+  ✓ A/W12: …(no owner_id) not re-labelled: no payer stamped, marked unreadable
+  ✓ A: inactive agent → exception; the record names the actual assignee
+  ✓ A: another tenant's agent account → exception; the record names the actual assignee
+  ✓ A: another tenant's team → exception; the record names the actual assignee
+  ✓ A/W12: a team tenant's agent payer off the routing team (contact path) still gets their lead
+  ✓ A: POSITIVE CONTROL: a solo tenant's agent payer is honoured, no exception
+  ✓ B: consume mode: the team payer's pick stands
+  ✓ B: consume mode: the agent payer keeps the lead
+  ✓ B: POSITIVE CONTROL: an unpaid lead is still consumed
+[ad-lead-intake] Page page-lvl is mapped by 2 tenants — lead parked
+  ✓ C: two tenants map one Page (A first) → parked, nobody gets it, an exception each
+[ad-lead-intake] Page page-lvl is mapped by 2 tenants — lead parked
+  ✓ C: two tenants map one Page (B first) → parked, nobody gets it, an exception each
+  ✓ C: POSITIVE CONTROL: two connections of ONE tenant still land
+  ✓ C: connecting a Page another tenant holds is refused and said
+  ✓ C: the callback subscribes only after the credential is saved
+  ✓ D: a CRM-logged call (names no agent) → never moved
+  ✓ D: a contact note → never moved
+  ✓ D: a showing → never moved
+  ✓ D: POSITIVE CONTROL: the client's own intake row is not agent activity
+  ✓ D: the one tap is the holder's only
+  ✓ D: after "I'm working it" the grace window ends with no move
+  ✓ D: the bell offers the tap on the ask
+  ✓ E: 200 closed rows do not crowd out the newest
+  ✓ E: 450 open people are all looked at (paged)
+[org-recipients] contact 00000000-0000-4000-8000-000000000001 unreadable — only tenant-wide seats are told: contacts refused
+  ✓ E: a refused read writes one 'could not check' ledger row and one exception
+  ✓ P2: a re-route whose bell fails moves once and never bounces
+  ✓ P2: AI off → nobody moved, the lead desk has a 'needs a person' item
+  ✓ P2: paused 3 days ago (edited just now) → not paid
+  ✓ P2: …the Ads Manager's own pause row dates it too
+  ✓ P2: POSITIVE CONTROL: paused 12 hours ago → still paid
+  ✓ P2: the callback requires the signed-in user to be the one the state was issued to, before the exchange
+  ✓ P2: widget, nobody eligible → parked on the lead desk, a friendly answer, no id in an error
+  ✓ §9.3: a missing lead permission is named as needs reconnect
+  ✓ §9.3: POSITIVE CONTROL: all granted → no problem
+  ✓ §9.3: …and the ads screen says it
+  ✓ §9.2: the home-value page carries the tag
+  ✓ §9.2: the chat widget sends the page that carries the tag
+  ✓ §9.7: no row cap hides a second tenant's claim on a Page
+[ad-lead-intake] Page page-lvl is mapped by 2 tenants — lead parked
+  ✓ §9.7: …the 26th row is still seen
+  ✓ W12: a re-route of an agent-paid person goes back to who paid, never the rotation
+  ✓ W12: the ROI totals use the one payer filter
+  ✓ §10 P1: the twin's ads_manager spend and leads are the brokerage's alone (CONTROL: its $20 is counted)
+  ✓ §10 P1: …the shared filter keeps only the brokerage-paid reading
+  ✓ §10 P1: …a solo or team tenant keeps its own; an unreadable payer is never the brokerage's
+  ✓ §10 P1: who paid unreadable → no figure, never a blind total
+  ✓ §10 P1: broker objectives sum through the same filter
+  ✓ §10 P2: the agent sees their own cost per lead
+  ✓ §10 P2: …another agent gets neither that figure nor the reading
+  ✓ §10 P2: …the team lead sees the team's spend only
+  ✓ §10 P2: …the broker keeps sight of each campaign, outside the totals
+  ✓ §10 P2: CONTROL: every seat's headline is the brokerage's $20
+  ✓ §10 P2: an agent-paid-only campaign says who paid, not 'no spend source'
+  ✓ §10 P2: CONTROL: the brokerage-paid campaign still carries its $20
+  ✓ §10: an agent-paid ad to the listing's own page routes to that agent
+  ✓ §10: CONTROL: another listing's page is not that ad
+  ✓ §10 P2: an unrecorded pause on an agent-paid ad raises an exception naming why
+  ✓ §10 P2: CONTROL: brokerage-paid → nothing to raise
+
+RESULT: 155 passed, 0 failed ✅ WAVE160_LV_LEADS_PASS
