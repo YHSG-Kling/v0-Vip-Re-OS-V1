@@ -381,7 +381,7 @@ const SectionHighlights: React.FC<{ titles: string[]; brand: NewsletterDigestVid
   return (
     <>
     {backdrop && <PhotoStage src={backdrop} progress={frame / Math.max(1, windowFrames)} filter="brightness(0.3) saturate(0.9)" />}
-    <AbsoluteFill style={{ paddingLeft: 80, paddingRight: 80, paddingTop: safe.top + Math.round(height * 0.08), paddingBottom: safe.bottom + Math.round(height * 0.08), justifyContent: "center", color: "#fff" }}>
+    <AbsoluteFill style={{ paddingLeft: 80, paddingRight: 80, paddingTop: 0, paddingBottom: "40%", justifyContent: "center", color: "#fff" }}>
       <p style={{ color: brand.accentColor, fontSize: 36, fontWeight: 600, margin: "0 0 20px" }}>
         {label || "Inside this week's digest"}
       </p>
@@ -416,7 +416,7 @@ const OutroCta: React.FC<NewsletterDigestVideoProps & { photoSource?: string | n
     align="start"
     logoHeight={64}
     qrCodeDataUrl={qrCodeDataUrl}
-    qrCaption={qrCaption ?? "Scan to read"}
+    qrCaption={qrCaption ?? "Scan for your value"}
     photoSource={photoSource}
     fadeInFrames={0}
   />
