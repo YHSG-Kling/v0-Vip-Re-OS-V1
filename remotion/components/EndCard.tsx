@@ -31,6 +31,7 @@ import { LogoPlate } from "./LogoPlate"
 import React from "react"
 import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
 import { PhotoStage } from "./PhotoStage"
+import { cinemaDisclosureStyle } from "../../lib/video/cinema-finish"
 import { SafeImg } from "./SafeImg"
 import { QrOutroBadge } from "./QrOutroBadge"
 
@@ -138,11 +139,14 @@ export const EndCard: React.FC<EndCardProps> = ({
   const who = subline && subline !== brand.brokerageName ? subline : null
   const face = brand.agentPhotoUrl && brand.agentPhotoConsent ? brand.agentPhotoUrl : null
   const badge = showQr && !detail && qrCodeDataUrl && !mlsClean
+  // The band is the frame's disclosure footer: on the safe bottom inset, with room for four lines kept above it.
+  const foot = cinemaDisclosureStyle(width, height)
+  const banded = footer !== null && (eho || !!band || !!ai)
 
   return (
     <AbsoluteFill data-bg={colors.background} style={{ backgroundColor: colors.background, fontFamily: font, color: "#fff" }}>
       {background}
-      <div style={{ position: "absolute", left: zone.left, right: zone.right, top: zone.top, bottom: zone.bottom, display: "flex", flexDirection: "column", justifyContent: mlsClean ? "center" : "space-between", alignItems: "flex-start", textAlign: "left" }}>
+      <div style={{ position: "absolute", left: zone.left, right: zone.right, top: zone.top, bottom: banded && !mlsClean ? foot.bottom + Math.ceil(small * 1.3 * 4) + 32 : zone.bottom, display: "flex", flexDirection: "column", justifyContent: mlsClean ? "center" : "space-between", alignItems: "flex-start", textAlign: "left" }}>
         {mlsClean ? (
           <div data-el="cta" style={{ fontSize: lead, fontWeight: 800, lineHeight: 1.15 }}>{headline}</div>
         ) : (
@@ -166,8 +170,9 @@ export const EndCard: React.FC<EndCardProps> = ({
             </div>
           </div>
         )}
-        {footer !== null && (eho || band || ai) && (
-          <div data-el="compliance" style={{ ...enter(mlsClean ? 0 : 18), display: "flex", alignItems: "flex-start", gap: 16, fontSize: small, lineHeight: 1.3, marginTop: mlsClean ? 48 : 0 }}>
+      </div>
+      {banded && (
+          <div data-el="compliance" style={{ ...cinemaDisclosureStyle(width, height), ...enter(mlsClean ? 0 : 18), position: "absolute", left: zone.left, right: zone.right, textAlign: "left", letterSpacing: 0, opacity: mlsClean ? 1 : enter(18).opacity, display: "flex", alignItems: "flex-start", gap: 16, fontSize: Math.max(foot.fontSize, small), lineHeight: 1.3 }}>
             {eho && <EhoMark size={small * 2} />}
             <div>
               {eho && <div>Equal Housing Opportunity</div>}
@@ -176,7 +181,6 @@ export const EndCard: React.FC<EndCardProps> = ({
             </div>
           </div>
         )}
-      </div>
     </AbsoluteFill>
   )
 }
@@ -198,7 +202,7 @@ export const OfferStatCard: React.FC<{ photo?: string | null; focus?: { x: numbe
           {action && <div data-el="cta" style={{ fontSize: contact, fontWeight: 700 }}>{action}</div>}
         </div>
         {qrCodeDataUrl && action && (
-          <div data-el="qr"><QrOutroBadge inline qrCodeDataUrl={qrCodeDataUrl} caption={qrCaption ?? "Scan to book"} primaryColor={primaryColor} accentColor={accentColor} /></div>
+          <div data-el="qr"><QrOutroBadge inline codeSize={Math.round(Math.min(width, height) * 0.18)} qrCodeDataUrl={qrCodeDataUrl} caption={qrCaption ?? "Scan to book"} primaryColor={primaryColor} accentColor={accentColor} /></div>
         )}
       </div>
     </AbsoluteFill>

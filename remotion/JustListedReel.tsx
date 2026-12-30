@@ -214,7 +214,7 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
       />
       )}
       {/* A placed (ad-framed) cut carries the line in the chrome and on the end card instead of the corner badge. */}
-      {props.brand.showEhoMark && !(props as { placement?: string }).placement && frame < COVER + BODY && (
+      {props.brand.showEhoMark && !(props as { placement?: string }).placement && frame < COVER + IMAGES && (
         <EqualHousingMark variant="badge" />
       )}
 
