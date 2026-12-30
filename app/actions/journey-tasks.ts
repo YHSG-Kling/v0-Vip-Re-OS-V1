@@ -6,7 +6,7 @@ import { revalidatePath } from "next/cache"
 // The journey's task / stage / whole-journey events (lane 86F2): decided and
 // emitted through the service core with the tenant requireContactAccess verified.
 import { emitJourneyCompletionEvents } from "@/lib/portal/journey-milestone-events"
-import { statedInvestorCriteriaFromForm, INVESTOR_STRATEGY_OPTIONS } from "@/lib/portal/persona-config"
+import { statedInvestorCriteriaFromForm, statedBuyerAnswersFromForm, INVESTOR_STRATEGY_OPTIONS } from "@/lib/portal/persona-config"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // THE CLIENT-PORTAL JOURNEY TASK RAIL.
@@ -157,14 +157,36 @@ export async function completeTask(data: {
   // reached the reader and the portal kept asking (before this wave it showed an invented 7%). Only values that pass the
   // reader's own rule are merged (statedInvestorCriteriaFromForm); the tenant comes from requireContactAccess, the write is
   // tenant-pinned and COUNTED (a write that matched nothing is not success, CLAUDE.md §3).
-  if (data.taskType === "investment_criteria" && data.formData) {
-    const stated = statedInvestorCriteriaFromForm(data.formData)
+  if (data.taskType && data.formData) {
+    // F7 (wave 160): the same door for the buyer forms (statedBuyerAnswersFromForm) — they had the same defect.
+    const stated = data.taskType === "investment_criteria"
+      ? statedInvestorCriteriaFromForm(data.formData)
+      : statedBuyerAnswersFromForm(data.taskType, data.formData)
     if (Object.keys(stated).length > 0) {
       const { data: row, error: readErr } = await svc.from("contacts").select("metadata").eq("id", data.contactId).eq("brokerage_id", anchor.brokerageId).maybeSingle()
       if (readErr || !row) return { success: false, error: `Task recorded, but your criteria were not saved: ${readErr?.message ?? "contact not found"}` }
       const prior = row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata) ? (row.metadata as Record<string, unknown>) : {}
       const { data: saved, error: saveErr } = await svc.from("contacts").update({ metadata: { ...prior, ...stated } }).eq("id", data.contactId).eq("brokerage_id", anchor.brokerageId).select("id")
       if (saveErr || !saved || saved.length === 0) return { success: false, error: `Task recorded, but your criteria were not saved: ${saveErr?.message ?? "no row matched"}` }
+    }
+  }
+
+  // The stated must-haves and deal breakers go to the ONE preferences writer (property_interests), which the journey page
+  // shows back. ADDED to what is on file: a form left short never erases a list the client or agent already keeps.
+  if (data.taskType === "criteria_setup") {
+    const list = (v: unknown) => String(v ?? "").split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean)
+    const mustHaves = list(data.formData?.must_haves)
+    const dealBreakers = list(data.formData?.deal_breakers)
+    if (mustHaves.length > 0 || dealBreakers.length > 0) {
+      const { data: onFile, error: onFileErr } = await svc.from("property_interests").select("must_have_features, keywords").eq("contact_id", data.contactId).eq("brokerage_id", anchor.brokerageId).maybeSingle()
+      if (onFileErr) return { success: false, error: `Task recorded, but your must-haves were not saved: ${onFileErr.message}` }
+      const { saveClientJourneyPreferences } = await import("@/app/actions/multi-persona")
+      const prefs = await saveClientJourneyPreferences({
+        contactId: data.contactId,
+        mustHaveFeatures: [...((onFile?.must_have_features as string[] | null) ?? []), ...mustHaves],
+        dealBreakers: [...list(onFile?.keywords), ...dealBreakers],
+      })
+      if (!prefs.success) return { success: false, error: `Task recorded, but your must-haves were not saved: ${prefs.error}` }
     }
   }
 
