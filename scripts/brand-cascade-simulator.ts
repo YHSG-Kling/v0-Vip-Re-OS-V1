@@ -290,6 +290,28 @@ async function logoBehaviour() {
   check("an unreadable logo file holds the gate with 're-upload it'", /can't be read/.test((await GATE.publicPageLogoHold("b1", "landing_page")) ?? ""))
   tables = tenant("https://example.test/office.png", null)
   check("CONTROL — a readable logo file does not", (await GATE.publicPageLogoHold("b1", "landing_page")) === null)
+  // THE FILE IS OURS OR IT IS HELD: the real reader over an in-memory bucket, with the network watched.
+  {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://sb.example.test"
+    const { logoFileReadable } = req("../lib/branding/logo-readable") as typeof import("../lib/branding/logo-readable")
+    const own = (name: string) => `https://sb.example.test/storage/v1/object/public/brokerage-assets/b1/${name}`
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpRqwAAAABJRU5ErkJggg==", "base64")
+    const asked: string[] = []
+    ;(client as any).storage = { from: (bucket: string) => ({ download: async (path: string) => { asked.push(`${bucket}/${path}`)
+      return path.endsWith("refused.png") ? { data: null, error: { message: "read refused" } } : { data: new Blob([path.endsWith("text.png") ? "not an image" : png]), error: null } } }) }
+    const real = globalThis.fetch
+    let fetched = 0
+    globalThis.fetch = (async () => { fetched++; return new Response(png) }) as typeof fetch
+    try {
+      check("an image object in our bucket passes", await logoFileReadable(own("logo.png")) && asked.includes("brokerage-assets/b1/logo.png"))
+      check("a non-image object in our bucket is held", !(await logoFileReadable(own("text.png"))))
+      check("a refused storage read holds", !(await logoFileReadable(own("refused.png"))))
+      const before = asked.length
+      const outside = ["https://cdn.example.com/logo.png", "http://169.254.169.254/latest", "https://evil.example.com/storage/v1/object/public/brokerage-assets/b1/logo.png"]
+      const passed = await Promise.all(outside.map((u) => logoFileReadable(u)))
+      check("an external address is held: never fetched, storage never asked", passed.every((x) => !x) && fetched === 0 && asked.length === before)
+    } finally { globalThis.fetch = real }
+  }
   // EMAIL: the dispatcher's assembly names a missing or unreadable logo (dispatch refuses commercial mail with a missing part).
   const { assembleEmail } = req("../lib/kernel/communications/assemble-email") as typeof import("../lib/kernel/communications/assemble-email")
   const mail = async (logo: string | null) => { tables = tenant(logo, null); return (await assembleEmail({ brokerageId: "b1", userId: "u1", bodyHtml: "<p>Hi</p>", bodyText: "Hi", commercial: true } as never)).footer.missing.join("; ") }
