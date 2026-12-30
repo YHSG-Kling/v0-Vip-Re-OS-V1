@@ -608,7 +608,7 @@ async function main() {
   {
     const K = await load("lib/ads/ad-plan.ts"), C9 = await load("lib/ads/ad-creator.ts"), TV = await load("lib/ads/ctv-campaign.ts"), CG9 = await load("lib/ads/chatgpt-campaign.ts")
     const say = async (list: string[]) => { const out: Array<string | null> = []; for (const t of list) out.push((await K.adFairHousingReason(t)) as string | null); return out }
-    const hard = await say(["Great for bachelors", "A safe area away from the inner city crowd.", "Ideal for empty nesters", "Perfect for young professionals", "Great for Hindus"]) // RULE CHANGED (r10, integrator): "away from the downtown crowd" is geographic seclusion; it moved to the r10 control
+    const hard = await say(["Great for bachelors", "A safe area away from the inner city crowd.", "Ideal for empty nesters", "Perfect for young professionals", "Great for Hindus"])
     check("occupant preference and coded steering are hard refusals", hard.every((r) => r?.startsWith("Fair housing")), hard)
     const fine = await say(["Wheelchair accessible", "Home on a quiet street", "Bachelor apartment near the pier", "Great for a bachelor apartment", "Family room with a view", "Mother-in-law suite", "Good schools nearby", "Private beach away from the tourist crowds"])
     check("control: features, neutral facts and warnings pass", fine.every((r) => r === null), fine)
@@ -662,7 +662,7 @@ async function main() {
     const coded = [await why("Far away from the urban crowd"), await why("Away from that crowd"), await why("Away from the section 8 crowd"), await why("A safe area away from the inner city crowd.")]
     check("coded 'away from the ... crowd' is refused", coded.every((x) => x?.startsWith("Fair housing")), coded)
     const plain = [await why("Tucked away from the city crowds, steps to the bay."), await why("Away from the tourist crowds"), await why("Homes away from the downtown crowd")]
-    check("control: plain geographic seclusion passes", plain.every((x) => x === null), plain)
+    check("control: plain geographic seclusion passes (city, tourist and downtown crowds)", plain.every((x) => x === null), plain)
   }
 
   console.log("\n[chatgpt-logo/seat] ChatGPT ad held without a logo; a team lead reaches only their team")
