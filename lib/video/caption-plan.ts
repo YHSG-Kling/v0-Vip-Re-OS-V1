@@ -133,14 +133,19 @@ function isAlignment(x: CaptionSource): x is CharacterAlignment {
  *  used a dozen times below and reads better inside the caption arithmetic. */
 const splitWords = spokenWords
 
+const NUMBER_WORD = /^(\d[\d,.]*|\$?\d.*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(thir|four|fif|six|seven|eigh|nine)teen|(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(-\w+)?|hundred|thousand|million)$/i
+const bare = (w: string) => w.replace(/[^\p{L}\p{N}$-]/gu, "")
+const SPOKEN_UNIT = /^(dollars|days?|homes?|square|feet|bedrooms?|baths?|months?|percent|listings?|years?)$/i
+
 /** Group an ordered word list into ≤maxWords-per-phrase chunks, breaking
  *  PREFERENTIALLY at sentence punctuation so a cue never straddles a sentence. */
 function chunkWords(words: string[], maxWords: number, natural = false): string[][] {
   const chunks: string[][] = []
   let current: string[] = []
-  for (const w of words) {
-    if (natural && current.length >= 2 && PHRASE_OPENERS.has(w.toLowerCase())) { chunks.push(current); current = [] }
-    current.push(w)
+  for (const atom of natural ? spokenAtoms(words) : words.map((w) => [w])) {
+    if (natural && current.length >= 2 && (PHRASE_OPENERS.has(atom[0].toLowerCase()) || current.length + atom.length > maxWords)) { chunks.push(current); current = [] }
+    current.push(...atom)
+    const w = atom[atom.length - 1]
     const endsSentence = /[.!?]["')\]]?$/.test(w) || (natural && current.length >= 2 && w.endsWith(","))
     if (current.length >= maxWords || endsSentence) {
       chunks.push(current)
@@ -149,6 +154,20 @@ function chunkWords(words: string[], maxWords: number, natural = false): string[
   }
   if (current.length > 0) chunks.push(current)
   return chunks
+}
+
+/** A spoken figure and its unit are one atom ("five hundred twelve thousand dollars", "six hundred square feet"): a cue never splits it. */
+function spokenAtoms(words: string[]): string[][] {
+  const out: string[][] = []
+  for (let i = 0; i < words.length; i++) {
+    const atom = [words[i]]
+    if (NUMBER_WORD.test(bare(words[i]))) {
+      while (!/[.,!?]$/.test(atom[atom.length - 1]) && i + 1 < words.length && NUMBER_WORD.test(bare(words[i + 1]))) atom.push(words[++i])
+      while (!/[.,!?]$/.test(atom[atom.length - 1]) && i + 1 < words.length && SPOKEN_UNIT.test(bare(words[i + 1]))) atom.push(words[++i])
+    }
+    out.push(atom)
+  }
+  return out
 }
 
 /**
@@ -548,8 +567,6 @@ export function activeWordIndex(cue: CaptionCue, frame: number): number {
 
 // ─── Stressed words — where a shot changes (the narration's own timings) ─────
 
-const NUMBER_WORD = /^(\d[\d,.]*|\$?\d.*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(thir|four|fif|six|seven|eigh|nine)teen|(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(-\w+)?|hundred|thousand|million)$/i
-const bare = (w: string) => w.replace(/[^\p{L}\p{N}$-]/gu, "")
 
 /** PURE — a cut the narration times, else the composition's untimed split (scripts/composition-segments.ts judges the latter). */
 export function cutOr(untimed: number, timed: number | null): number {
