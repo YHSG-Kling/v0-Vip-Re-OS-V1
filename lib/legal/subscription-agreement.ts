@@ -28,7 +28,7 @@
  * `DRAFT — OWNER AND QUALIFIED LEGAL COUNSEL REVIEW — NOT APPROVED FOR USE`; this module reads a document's `Version:` /
  * `Status:` header and the banner, and a template whose body carries the banner or whose approval_status is not
  * 'approved' cannot be activated (code here; the m959 CHECK `platform_contract_templates_active_is_approved` at the DB).
- * Approval is a RECORD of the owner's / counsel's decision (who, when, the reference) — never an inference by this code.
+ * Approval is a RECORD of the owner's decision (who, when, the reference) — never an inference by this code.
  *
  * SEPARATION (owner): the tenant SaaS contract (this) ≠ a Contact's marketing consent (lib/compliance consent rails) ≠
  * a listing / purchase / referral agreement (lib/kernel/document-compliance-audit.ts family). Nothing here reads those.
@@ -142,7 +142,7 @@ export interface AgreementTemplateFacts {
   content_sha256?: string | null
 }
 
-/** Why this template cannot be recorded as APPROVED — null when it can. Approval is an owner/counsel act this only admits. */
+/** Why this template cannot be recorded as APPROVED — null when it can. Approval is the owner's act; this only admits it. */
 function templateApprovalRefusal(t: AgreementTemplateFacts): string | null {
   if (!t.body_text?.trim() && !t.body_storage_path) return "This agreement has no body — there is nothing to approve."
   if (isDraftMarked(t.body_text)) return `This text still carries the draft banner ("${DRAFT_BANNER}") — a draft cannot be recorded as approved. Remove the banner only when the owner has approved the text.`
@@ -470,10 +470,10 @@ export async function reviseSubscriptionTemplate(svc: Client, input: ReviseTempl
   return { ok: true, id: (data as { id: string }).id, version: 1, created: true, supersededId: null, plan: "new", bodyChanged: true, draftMarked, contentSha256, versionLabel }
 }
 
-/** Record the owner's / counsel's approval on a version that carries no draft banner. The note names who approved and when. */
+/** Record the owner's approval on a version that carries no draft banner. The note names who approved and when. */
 export async function approveSubscriptionTemplate(svc: Client, input: { templateId: string; actorUserId: string; note: string }): Promise<{ ok: true } | { ok: false; error: string }> {
   const note = (input.note ?? "").trim()
-  if (!note) return { ok: false, error: "Name the approval: who approved this text (owner, counsel) and the date or reference" }
+  if (!note) return { ok: false, error: "Name the approval: who approved this text (the owner) and the date or reference" }
   const { data: t, error } = await svc.from("platform_contract_templates").select("id, contract_type, version_label, body_text, body_storage_path, content_sha256, approval_status").eq("id", input.templateId).maybeSingle()
   if (error) return { ok: false, error: error.message }
   if (!t) return { ok: false, error: "Template not found" }

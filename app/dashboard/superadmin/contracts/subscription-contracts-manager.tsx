@@ -123,7 +123,7 @@ export function SubscriptionContractsManager({
       if (!res.ok) { setError(res.error); return }
       setNotice(res.supersededId
         ? `Saved as a NEW version (v${res.version}) — the earlier version stays exactly as tenants accepted it.${res.draftMarked ? " The text still carries the draft banner." : ""}`
-        : `Saved v${res.version}${res.versionLabel ? ` (${res.versionLabel})` : ""} as a draft.${res.draftMarked ? " It carries the draft banner and cannot be approved until the owner and counsel approve the text." : ""}`)
+        : `Saved v${res.version}${res.versionLabel ? ` (${res.versionLabel})` : ""} as a draft.${res.draftMarked ? " It carries the draft banner and cannot be approved: remove the banner only once the owner has approved the text." : ""}`)
       await refresh()
       setEditing(null)
     })
@@ -175,7 +175,7 @@ export function SubscriptionContractsManager({
         </div>
         <p className="text-xs text-muted-foreground max-w-3xl">
           A new text is a <span className="font-medium">draft</span> and inactive. A text carrying the banner
-          &ldquo;{draftBanner}&rdquo; cannot be approved or made active. Approval is a record of the owner&apos;s and counsel&apos;s
+          &ldquo;{draftBanner}&rdquo; cannot be approved or made active. Approval is a record of the owner&apos;s
           decision (name who, and when). Only an approved version can be made active; editing an active, approved or accepted
           text creates a new version and leaves the accepted text untouched.
         </p>
@@ -218,7 +218,7 @@ export function SubscriptionContractsManager({
                     {uploadingId === t.id ? "Uploading…" : t.body_storage_path ? "Replace PDF" : "Upload PDF"}
                   </Button>
                   {t.approval_status !== "approved" && (
-                    <Button size="sm" variant="outline" onClick={() => setApproving({ id: t.id, note: "" })} disabled={isPending || t.draft_marked} title={t.draft_marked ? "Remove the draft banner only once the owner and counsel have approved the text" : undefined}>
+                    <Button size="sm" variant="outline" onClick={() => setApproving({ id: t.id, note: "" })} disabled={isPending || t.draft_marked} title={t.draft_marked ? "Remove the draft banner only once the owner has approved the text" : undefined}>
                       Record approval
                     </Button>
                   )}
@@ -250,11 +250,11 @@ export function SubscriptionContractsManager({
             )}
             {approving?.id === t.id && (
               <div className="rounded border p-3 space-y-2">
-                <label className="text-sm font-medium" htmlFor={`approval-note-${t.id}`}>Who approved this text, and when (owner / counsel, date or reference)</label>
+                <label className="text-sm font-medium" htmlFor={`approval-note-${t.id}`}>Who approved this text, and when (the owner, and the date or a reference)</label>
                 <input
                   id={`approval-note-${t.id}`}
                   className="w-full border rounded px-3 py-2 text-sm"
-                  placeholder="e.g. Approved by the owner and outside counsel, 2026-11-20, engagement ref …"
+                  placeholder="e.g. Approved by the owner, 2026-12-30, reference …"
                   value={approving.note}
                   onChange={(e) => setApproving({ id: t.id, note: e.target.value })}
                 />
