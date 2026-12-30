@@ -38,6 +38,8 @@ export interface EndCardBrand {
   accentColor: string
   logoUrl?: string | null
   brokerageName?: string
+  /** The agent's headshot over the headline. */
+  agentPhotoUrl?: string | null
   /** Equal Housing Opportunity mark on the footer line. Defaults true. */
   showEhoMark?: boolean
 }
@@ -96,6 +98,9 @@ export const EndCard: React.FC<EndCardProps> = ({
         }}
       >
         <div style={{ translate: `0 ${rise}px`, maxWidth: centered ? 1400 : undefined }}>
+          {brand.agentPhotoUrl && (
+            <SafeImg src={brand.agentPhotoUrl} style={{ width: Math.min(220, height * 0.115), height: Math.min(220, height * 0.115), borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%", marginBottom: 28, display: "block", marginLeft: centered ? "auto" : 0, marginRight: centered ? "auto" : 0 }} />
+          )}
           {brand.logoUrl && (
             <SafeImg src={brand.logoUrl} style={{ height: logoHeight, objectFit: "contain", marginBottom: 32, display: "block", marginLeft: centered ? "auto" : 0, marginRight: centered ? "auto" : 0 }} />
           )}
