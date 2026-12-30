@@ -98,7 +98,7 @@ export async function renderLetterHtml(
     agentUserId: args.copyCtx.agentUserId ?? null,
   })
   if (!brand.visual.logoUrl) return { ok: false, error: "Not mailed — add your logo under Settings, Branding; all marketing carries it." }
-  if (!(await logoFileReadable(brand.visual.logoUrl))) return { ok: false, error: LOGO_UNREADABLE }
+  if (!(await logoFileReadable(brand.visual.logoUrl, args.brokerageId))) return { ok: false, error: LOGO_UNREADABLE }
 
   const copyResult = await (deps.draftCopy ?? draftLetterCopy)(args.copyCtx)
   if (!copyResult.ok) {

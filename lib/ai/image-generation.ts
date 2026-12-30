@@ -68,6 +68,8 @@ export interface BrandHints {
   brandVoiceTone?: string | null
   /** Brokerage or team logo URL — composited onto the finished image via Sharp */
   logoUrl?: string | null
+  /** The tenant whose storage folders the logo must sit in (defaults to spend.brokerageId; neither = held) */
+  brokerageId?: string | null
   /** When true, skip logo overlay and use brokerageName text in the prompt instead */
   noLogo?: boolean
   /**
@@ -618,7 +620,7 @@ export async function generateImage(input: GenerateImageInput): Promise<Generate
     const held = { success: false as const, errorCode: "unknown" as const, error: "Not generated — add your logo under Settings, Branding; all marketing carries it." }
     if (input.brand.noLogo) return held
     if (!input.brand.logoUrl) return held
-    if (!(await logoFileReadable(input.brand.logoUrl))) return { success: false, errorCode: "unknown", error: LOGO_UNREADABLE }
+    if (!(await logoFileReadable(input.brand.logoUrl, input.brand.brokerageId ?? input.spend?.brokerageId ?? null))) return { success: false, errorCode: "unknown", error: LOGO_UNREADABLE }
   }
   const { runPaidEgress } = await import("@/lib/vendor-governance/paid-egress")
   const size = input.size ?? DEFAULT_SIZES[input.purpose]

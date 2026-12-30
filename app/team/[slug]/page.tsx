@@ -75,7 +75,7 @@ export default async function TeamSitePage({ params }: PageProps) {
   // No team logo → the brokerage's (the one cascade).
   const logoUrl = (await resolveBrandLogo({ brokerageId: t.brokerage_id, teamId: t.id })) ?? t.logo_url
   if (!logoUrl) return <LogoHeld />
-  if (!(await logoFileReadable(logoUrl))) return <LogoHeld unreadable />
+  if (!(await logoFileReadable(logoUrl, t.brokerage_id))) return <LogoHeld unreadable />
   const orgJsonLd = {
     "@context": "https://schema.org",
     "@type": "RealEstateAgent",

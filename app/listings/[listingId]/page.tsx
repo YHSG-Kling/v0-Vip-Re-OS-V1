@@ -378,7 +378,7 @@ export default async function PublicListingPage({ params, searchParams }: Listin
   const mark = tenantMarkFrom(brokerageName ? { displayName: brokerageName, visual: { logoUrl: brandLogo ?? brokerageRow?.logo_url ?? null, primaryColor: brokerageRow?.primary_color ?? null } } : null)
   const logo = brandLogo ?? brokerageRow?.logo_url ?? null
   if (listing.brokerage_id) if (!logo) return <LogoHeld />
-  if (listing.brokerage_id) if (!(await logoFileReadable(logo))) return <LogoHeld unreadable />
+  if (listing.brokerage_id) if (!(await logoFileReadable(logo, listing.brokerage_id))) return <LogoHeld unreadable />
   const coverColor = safeBrandColor(brokerageRow?.primary_color)
   // THE WAY TO THE BROKERAGE'S SITE (lane WJ) — the agent page's rule: no slug, archived or deleted → no link (it serves no site).
   const siteRow = (brokerageResult as { data?: { slug?: string | null; status?: string | null; deleted_at?: string | null } | null })?.data ?? null
