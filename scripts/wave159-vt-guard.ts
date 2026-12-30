@@ -107,7 +107,8 @@ const BY_SPEC: Record<string, string> = {
   // the phone actions' seams
   "@/lib/identity": "export async function getAgentContext() { return { isAuthenticated: true, brokerageId: 'brk-1', userId: 'u-agent-1', userType: 'agent' } }",
   "@/lib/connections/scope": "export function writeScopeFor(a) { return { ownerType: a.agentUserId ? 'agent' : 'brokerage', ownerId: a.agentUserId || a.brokerageId } }",
-  "@/lib/security/secret-crypto": "export function encryptSecret() { return 'enc:v1:sealed' }; export function decryptSecret(s) { return s }; export function isEncrypted(s) { return String(s).startsWith('enc:v1:') }; export function decryptSecretFields(r) { return r }; export function signPurposeToken() { return null }; export function verifyPurposeToken() { return null }",
+  // FIXTURE MOVED (wave 160 lane LV-COMMS): the phone door's imports now reach a module that names this export.
+  "@/lib/security/secret-crypto": "export const SPONSOR_OFFER_LINK_PURPOSE = 'sponsor_offer'; export function encryptSecret() { return 'enc:v1:sealed' }; export function decryptSecret(s) { return s }; export function isEncrypted(s) { return String(s).startsWith('enc:v1:') }; export function decryptSecretFields(r) { return r }; export function signPurposeToken() { return null }; export function verifyPurposeToken() { return null }",
   "@/lib/kernel/action-ledger": "export async function ledgerSessionAction(_spec, fn) { return await fn() }",
   "@/lib/platform/acting-context": "export async function resolveActingContext() { return { ok: true, brokerageId: 'brk-1', userType: 'broker_owner', actorUserId: 'u-owner-1' } }; export const resolveWriteContext = resolveActingContext",
   // The REAL module (its pure telephone-owner helpers answer getTwilioByoStatusAction's row pick, wave 159 QZ lane TW), with its
@@ -339,7 +340,8 @@ async function main() {
   {
     const PC = await load("app/actions/phone-connect.ts")
     const connect = fn(PC, "connectPhoneAction")
-    G.__VT.tables = {}; G.__VT.writes = []
+    // FIXTURE MOVED (wave 160 lane LV-COMMS): the phone door reads the signed-in seat, so the roster holds it.
+    G.__VT.tables = { users: [{ id: "u-agent-1", brokerage_id: "brk-1", user_type: "agent", status: "active", deleted_at: null }] }; G.__VT.writes = []
     const tw = connect ? await settle(() => connect({ platform: "twilio", accountSid: "AC" + "1".repeat(32), authToken: "t".repeat(32), fromNumber: "+15550001111" })) : { threw: absent("connectPhoneAction") }
     const twWrites = G.__VT.writes.filter((x: any) => x.table === "platform_credentials").length
     check("VT3 NEGATIVE (RED AT BASE) — connectPhoneAction REFUSES Twilio, names where Twilio connects, and writes nothing",
