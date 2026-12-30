@@ -37,6 +37,7 @@
 // being reused.
 
 import type { CharacterAlignment } from "@/lib/video/caption-plan"
+import { toSpokenText } from "@/lib/voice/spoken-values"
 import { computeNarrationKey } from "@/lib/remotion/composition-cache"
 import { DEFAULT_LANGUAGE } from "@/lib/video/multilingual-reel"
 import { VOICEOVER_MAX_SCRIPT_CHARS } from "@/lib/video/duration-model"
@@ -139,7 +140,8 @@ export async function prepareReelVoiceover(
     return null
   }
 
-  const script = text.slice(0, MAX_SCRIPT_CHARS)
+  // The spoken-text step: what reaches the voice says numbers, prices and "DM" as a person would.
+  const script = (p.languageCode && p.languageCode !== DEFAULT_LANGUAGE ? text : toSpokenText(text)).slice(0, MAX_SCRIPT_CHARS)
   // WAVE 57: the model is now resolved ONCE, up front — elevenLabsModelForLane
   // (lib/video/realism-profile.ts) returns eleven_v3 for every narration
   // (English included — the old English default was elevenlabs-tts.ts's own
@@ -509,4 +511,45 @@ export async function stagedLikenessRefusal(
   } catch (e) {
     return held((e as Error).message)
   }
+}
+
+// ── A PERSON'S OWN NARRATION (wave 160 pilot B) ──────────────────────────────
+// An uploaded recording plus its script and word timings, filed beside each other under the tenant's own folder
+// (written by app/actions/twin-studio-upload.ts uploadNarrationRecording). The render speaks it instead of a synthesis.
+
+export const SUPPLIED_NARRATION_BUCKET = "twin-voice-samples"
+export const suppliedNarrationPath = (brokerageId: string, targetId: string, ext: string) => `${brokerageId}/narration/${targetId}.${ext}`
+
+export interface TimedWord { text: string; start: number; end: number }
+
+/** PURE — do the timed words say this script? Compared on letters and digits, with the spoken form accepted. */
+export function wordsSayScript(words: TimedWord[], script: string): boolean {
+  const plain = (t: string) => t.replace(/\[[^\]]*\]/g, " ").toLowerCase().replace(/[^a-z0-9]+/g, "")
+  const said = plain(words.map((w) => w.text).join(" "))
+  return said.length > 0 && (said === plain(script) || said === plain(toSpokenText(script)))
+}
+
+/** PURE — word timings as the character alignment the caption planner takes. */
+export function alignmentFromWords(words: TimedWord[]): CharacterAlignment {
+  const characters: string[] = [], starts: number[] = [], ends: number[] = []
+  words.forEach((w, i) => {
+    if (i) { characters.push(" "); starts.push(words[i - 1].end); ends.push(w.start) }
+    for (const c of w.text) { characters.push(c); starts.push(w.start); ends.push(w.end) }
+  })
+  return { characters, character_start_times_seconds: starts, character_end_times_seconds: ends }
+}
+
+/** The supplied narration for one render target, or null when none was uploaded. A read that fails for any other
+ *  reason, or a recording whose words do not say its script, throws: nothing is rendered on a guess. */
+export async function loadSuppliedNarration(svc: { storage: { from: (b: string) => any } }, brokerageId: string, targetId: string): Promise<(ReelVoiceover & { script: string }) | null> {
+  const bucket = svc.storage.from(SUPPLIED_NARRATION_BUCKET)
+  const { data, error } = await bucket.download(suppliedNarrationPath(brokerageId, targetId, "json"))
+  if (error) {
+    if (/not.?found|does not exist|404/i.test(`${error.message} ${(error as { statusCode?: unknown }).statusCode ?? ""}`)) return null
+    throw new Error(`the supplied narration could not be read: ${error.message}`)
+  }
+  const m = JSON.parse(await (data as Blob).text()) as { script?: string; words?: TimedWord[]; audio?: string }
+  if (!m.script || !m.audio || !m.words?.length || !wordsSayScript(m.words, m.script)) throw new Error("the supplied narration's words do not say its script: no video is rendered")
+  const alignment = alignmentFromWords(m.words)
+  return { url: bucket.getPublicUrl(m.audio).data.publicUrl, alignment, reused: true, durationSeconds: narrationDurationSeconds(alignment), script: m.script }
 }

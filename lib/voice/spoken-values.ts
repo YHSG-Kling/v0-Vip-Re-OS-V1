@@ -125,3 +125,38 @@ export function resolveSpokenTime(raw: string | null | undefined): string | null
   }
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`
 }
+
+// ── THE SPOKEN-TEXT STEP (wave 160 pilot B): the script as a voice should say it ──
+// The inverse of the parsers above. Narration only: what is written on screen and approved is unchanged.
+
+const ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+const STATE_CODES = "AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|ST"
+
+function words(n: number): string {
+  if (n < 20) return ONES[n]
+  if (n < 100) return TENS[Math.floor(n / 10)] + (n % 10 ? `-${ONES[n % 10]}` : "")
+  if (n < 1000) return `${ONES[Math.floor(n / 100)]} hundred` + (n % 100 ? ` ${words(n % 100)}` : "")
+  for (const [size, name] of [[1e9, "billion"], [1e6, "million"], [1e3, "thousand"]] as const) {
+    if (n >= size) return `${words(Math.floor(n / size))} ${name}` + (n % size ? ` ${words(n % size)}` : "")
+  }
+  return String(n)
+}
+
+function say(number: string): string {
+  const [whole, part] = number.replace(/,/g, "").split(".")
+  return words(Number(whole)) + (part ? ` point ${part.split("").map((d) => ONES[Number(d)]).join(" ")}` : "")
+}
+
+/** PURE — prices, figures, percentages, state codes, square feet and "DM" as they are spoken (English). */
+export function toSpokenText(script: string): string {
+  return script
+    .replace(new RegExp(`,\\s*(?:${STATE_CODES})\\b(?=\\s*(?:[.,;!?]|$))`, "g"), "")
+    .replace(/\bsq\.?\s?ft\b\.?/gi, "square feet")
+    .replace(/\bDM me\b/g, "message me")
+    .replace(/\$\s?(\d[\d,]*(?:\.\d+)?)([KM]\b)?/g, (_m, n: string, unit?: string) => `${say(unit ? String(Math.round(Number(n.replace(/,/g, "")) * (unit === "K" ? 1e3 : 1e6))) : n)} dollars`)
+    .replace(/(\d+(?:\.\d+)?)%/g, (_m, n: string) => `${say(n)} percent`)
+    // Phone numbers, times and four-digit years are left to the voice.
+    .replace(/(?<![\d\-(/:.])\b(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\b(?![\-)/:]|\d)/g, (m) => (/^(19|20)\d\d$/.test(m) ? m : say(m)))
+    .replace(/(^|[.!?]\s+)([a-z])/g, (_m, lead: string, c: string) => lead + c.toUpperCase())
+}

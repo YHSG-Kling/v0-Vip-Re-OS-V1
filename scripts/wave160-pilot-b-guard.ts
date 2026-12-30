@@ -410,8 +410,32 @@ async function sectionD() {
   check("listing: every shot's line names its room and carries the listing's fact, 60-70 words", fx.shots.every((s: any, i: number) => lines[i + 1] === `The ${s.label} ${s.detail}.`) && words >= 60 && words <= 70, { words, lines })
 }
 
-const SECTIONS: Record<string, () => Promise<void>> = { d: sectionD, r: sectionR, l, m, n, o, p, s, v, w }
+// The spoken-text step and a person's own narration.
+async function sectionT() {
+  const src = (f: string) => stripComments(readFileSync(join(ROOT, f), "utf8"))
+  const { toSpokenText } = await import("../lib/voice/spoken-values")
+  const spoken = toSpokenText("Just listed in Sampleton, ST. 2,600 sq ft, 3 baths. Offered at $849,000. Up 4.2% since 2024. Call (555) 010-0148. DM me to tour.")
+  check("spoken: state code dropped, figures and prices said in words, phone and year left alone", spoken === "Just listed in Sampleton. Two thousand six hundred square feet, three baths. Offered at eight hundred forty-nine thousand dollars. Up four point two percent since 2024. Call (555) 010-0148. Message me to tour.", spoken)
+  check("source: every synthesis goes through the spoken step", /toSpokenText\(text\)/.test(src("lib/video/reel-voiceover.ts")))
+  const v = await import("../lib/video/reel-voiceover")
+  const words = spoken.split(" ").map((text, i) => ({ text, start: i, end: i + 0.5 }))
+  const script = "Just listed in Sampleton, ST. 2,600 sq ft, 3 baths. Offered at $849,000. Up 4.2% since 2024. Call (555) 010-0148. DM me to tour."
+  const store = (files: Record<string, string>, failure?: string) => ({ storage: { from: () => ({ download: async (p: string) => failure ? { data: null, error: { message: failure } } : files[p] ? { data: new Blob([files[p]]), error: null } : { data: null, error: { message: "Object not found" } }, getPublicUrl: (p: string) => ({ data: { publicUrl: `https://example.test/${p}` } }) }) } })
+  const manifest = (w: unknown) => ({ [v.suppliedNarrationPath("b1", "t1", "json")]: JSON.stringify({ script, words: w, audio: "b1/narration/t1.mp3" }) })
+  const got = await v.loadSuppliedNarration(store(manifest(words)), "b1", "t1")
+  check("supplied: the tenant's recording is spoken with its timings", !!got && got.url.endsWith("b1/narration/t1.mp3") && (got.durationSeconds ?? 0) > 1)
+  check("supplied: another tenant finds nothing", (await v.loadSuppliedNarration(store(manifest(words)), "b2", "t1")) === null)
+  const refuses = async (s: ReturnType<typeof store>) => v.loadSuppliedNarration(s, "b1", "t1").then(() => false, () => true)
+  check("supplied: words that say something else are refused", await refuses(store(manifest([{ text: "Hello", start: 0, end: 1 }]))))
+  check("supplied: a failed read is refused, not treated as absent", await refuses(store({}, "permission denied")))
+  const upload = src("app/actions/twin-studio-upload.ts")
+  check("source: the upload takes the tenant from the session, gates the file and checks the target's owner", /uploadNarrationRecording[\s\S]*resolveWriteContextForTenant\(\)[\s\S]*gateBase64Upload\(VOICE_BUCKET[\s\S]*\.eq\("brokerage_id", ctx\.brokerageId\)[\s\S]*isAdminOrBroker/.test(upload))
+  check("source: both routes speak it", ["render-just-listed", "render-newsletter-video"].every((r) => /supplied \?\? await/.test(src(`app/api/internal/remotion/${r}/route.ts`))))
+}
+
+const SECTIONS: Record<string, () => Promise<void>> = { d: sectionD, t: sectionT, r: sectionR, l, m, n, o, p, s, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["t", "lib/voice/spoken-values.ts", ".replace(/\\bDM me\\b/g, \"message me\")", ""],
   ["d", "lib/social/publisher.ts", "return { success: false, platform, error: DEMO_PUBLISH_REFUSAL }", "void DEMO_PUBLISH_REFUSAL"],
   ["r", "lib/remotion/music-filter-graph.ts", "const gainDb = limited ? wanted : capped", "const gainDb = capped"],
   ["r", "lib/video/caption-plan.ts", "out.push([...starts].reverse().find((s) => s.at <= at)!.frame)", "out.push(0)"],
