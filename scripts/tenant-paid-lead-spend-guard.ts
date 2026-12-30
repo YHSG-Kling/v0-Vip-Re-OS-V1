@@ -95,7 +95,7 @@ async function main() {
     leads: [{ id: LEAD, brokerage_id: BRK, raw_record_id: RAW, source_raw_ids: [], campaign_attribution_id: CAMPAIGN }],
     raw_scraped_leads: [{ id: RAW, lead_id: LEAD, brokerage_id: BRK }],
     vendor_usage_tracking: ledger(),
-    ad_campaigns: [{ id: CAMPAIGN, brokerage_id: BRK, lifetime_budget: 40, daily_budget: null }],
+    ad_campaigns: [{ id: CAMPAIGN, marketing_campaign_id: CAMPAIGN, brokerage_id: BRK, lifetime_budget: 40, daily_budget: null }], // FIXTURE MOVED (wave 160): joined on marketing_campaign_id
   })
   const acq = await resolveLeadAcquisitionCost(svcB, { leadId: LEAD, brokerageId: BRK, costPerRecord: 0.5, campaignAttributionId: CAMPAIGN })
   ok("acquisitionCost (→ leads/contacts.acquisition_cost) = the tenant's campaign share only ($40)", acq.acquisitionCost === 40, `got ${acq.acquisitionCost}`)

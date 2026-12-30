@@ -250,6 +250,14 @@ export interface CaptureContactParams {
   preferred_contact_time?: string | null
   /** Merged into contacts.metadata key by key, fill-if-empty (an earlier capture's keys are never overwritten). */
   metadata?: Record<string, unknown> | null
+  /** ROUTE TO WHO PAID (OI-W160-2): the paid click this person came from. Verified here; the payer then outranks the door's owner
+   *  hint. Stamps campaign_attribution_id and metadata.ad_campaign_id / paid_source only for a click that proves out. */
+  paidSource?: import('@/lib/lead-assignment/paid-source-owner').PaidSourceRef | null
+  /** A public door: nobody eligible parks the person with the brokerage's lead desk instead of refusing them. */
+  parkWhenUnassignable?: boolean
+  utm_source?: string | null
+  utm_medium?: string | null
+  utm_campaign?: string | null
   /** The open-house origin the welcome mentions (lib/kernel/client-welcome.ts EnsureClientWelcomeOptions.origin). */
   welcomeOrigin?: import('@/lib/kernel/client-welcome').EnsureClientWelcomeOptions['origin']
   /**
@@ -456,6 +464,7 @@ function captureColumns(params: CaptureContactParams): { firstTouch: Record<stri
     firstTouch: strip({
       source_agent_id: params.creatorUserId, source_channel: params.source_channel, campaign_attribution_id: params.campaign_attribution_id,
       embed_widget_id: params.embed_widget_id, contact_persona: params.contact_persona, team_id: params.teamId,
+      utm_source: params.utm_source, utm_medium: params.utm_medium, utm_campaign: params.utm_campaign,
     }),
     situation: strip({
       timeline: params.timeline, budget_min: params.budget_min, budget_max: params.budget_max, property_type: params.property_type,
@@ -463,6 +472,26 @@ function captureColumns(params: CaptureContactParams): { firstTouch: Record<stri
     }),
     createOnly: strip({ status: params.status, source_family: params.source_family, source_subtype: params.source_subtype, ai_isa_enabled: params.ai_isa_enabled }),
   }
+}
+
+/** A PAID person nobody could take sits with the brokerage: the lead desk is told once (an unread bell is the dedupe). */
+async function bellLeadDeskForParkedPaid(supabase: CaptureClient, brokerageId: string, contactId: string, firstName: string | null, why: string): Promise<void> {
+  await bestEffortEffect('parked paid contact bell', async () => {
+    const { leadDeskRecipientUserIds } = await import('@/lib/auth/lead-visibility')
+    const ids = await leadDeskRecipientUserIds(supabase as never, brokerageId, { limit: 10 })
+    if (ids.length === 0) throw new Error(`nobody on the lead desk could be told about parked paid contact ${contactId}`)
+    const seen = await supabase.from('notifications').select('user_id').eq('brokerage_id', brokerageId).eq('type', 'paid_contact_lead_desk').eq('entity_id', contactId).eq('is_read', false)
+    if (seen.error) throw new Error(seen.error.message)
+    const told = new Set(((seen.data ?? []) as Array<{ user_id: string }>).map((r) => r.user_id))
+    const rows = ids.filter((id) => !told.has(id)).map((user_id) => ({
+      user_id, brokerage_id: brokerageId, contact_id: contactId, type: 'paid_contact_lead_desk', entity_type: 'contact', entity_id: contactId,
+      title: `${firstName?.trim() || 'A new contact'} needs an agent`, body: `They reached out and nobody could take them (${why}). Place them with an agent.`.slice(0, 480),
+      priority: 'high', channel: 'in_app', is_read: false,
+    }))
+    if (rows.length === 0) return
+    const { error } = await supabase.from('notifications').insert(rows)
+    if (error) throw new Error(error.message)
+  })
 }
 
 /** Best-effort side effect: logged by name, never thrown (the contact already exists; "nobody checked" is said, not hidden). */
@@ -619,6 +648,28 @@ export async function captureContact(
     if (agentRowError) console.warn(`[captureContact] owner hint lookup refused (assignment falls back to the rules): ${agentRowError.message}`)
     ownerAgentHint = agentRow?.id ?? null
   }
+  // ── ROUTE TO WHO PAID: the one tenant-verified read of the click. A refused read throws (retryable): nobody is routed, or
+  // recorded as unpaid, on a guess.
+  let paidStamp = false
+  let paidSkipNote: string | null = null
+  if (params.paidSource) {
+    const { loadPaidCampaign } = await import('@/lib/lead-assignment/paid-source-owner')
+    const loaded = await loadPaidCampaign(supabase, params.brokerageId, params.paidSource)
+    if (loaded.error) throw new Error(`captureContact: ${loaded.error} (nothing written)`)
+    if (loaded.campaign) {
+      paidStamp = true
+      // WHO PAID decides: the page the lead landed on (its agent) does not take a lead somebody else's money bought.
+      if (!params.skipAutoAssign) ownerAgentHint = null
+      params = {
+        ...params,
+        campaign_attribution_id: loaded.campaign.marketingCampaignId ?? params.campaign_attribution_id ?? null,
+        metadata: { ...(params.metadata ?? {}), ad_campaign_id: loaded.campaign.adCampaignId, ...(loaded.campaign.payer ? { paid_source: loaded.campaign.payer } : {}), ...(loaded.campaign.payerProblem ? { paid_payer_unreadable: true } : {}) },
+      }
+    } else {
+      paidSkipNote = loaded.note ?? null
+      params = { ...params, paidSource: null }
+    }
+  }
   const columns = captureColumns(params)
   const teamHint = params.teamId ?? null
 
@@ -696,6 +747,7 @@ export async function captureContact(
       // Wave 159 ZL — the client's own needs reach the assignment (ZIP → territory, then the them-first pick). Never a locale.
       propertyZipCode: params.zip_code ?? null, timeline: params.timeline ?? null,
       contactType: params.contact_type ?? null, propertyType: params.property_type ?? null,
+      paidSource: params.paidSource ?? null,
       client: supabase,
     })
     if (!assignment.agentId) {
@@ -806,9 +858,11 @@ export async function captureContact(
         // Wave 159 ZL — the client's own needs reach the assignment (ZIP → territory, then the them-first pick). Never a locale.
         propertyZipCode: params.zip_code ?? null, timeline: params.timeline ?? null,
         contactType: params.contact_type ?? null, propertyType: params.property_type ?? null,
+        paidSource: params.paidSource ?? null,
         client: supabase,
       })
       mergeAgentId = assignment.agentId
+      if (!assignment.agentId && (paidStamp || params.parkWhenUnassignable)) await bellLeadDeskForParkedPaid(supabase, params.brokerageId, String(bestId), params.first_name ?? null, assignment.reason ?? assignment.method)
     }
 
     // Read-merge-write enrichment_profile so a landing-page disclosure (Article 16) is
@@ -981,7 +1035,9 @@ export async function captureContact(
   // so the assignment-policy outcomes rail can grade rule-routed form/import
   // contacts too. Recording starts here; nothing earlier is retro-attributed.
   // Wave 148: the creating user rides the same attribution (assignment provenance).
-  let createAttribution: { method: string; rule_id: string | null; creator_user_id: string | null } | null = null
+  let createAttribution: { method: string; rule_id: string | null; creator_user_id: string | null; reason?: string | null } | null = null
+  let createPaidTeamId: string | null = null
+  let parkedPaidNote: string | null = null
   if (params.skipAutoAssign) {
     createAgentId = ownerAgentHint ?? null
   } else {
@@ -993,15 +1049,20 @@ export async function captureContact(
       // Wave 159 ZL — the client's own needs reach the assignment (ZIP → territory, then the them-first pick). Never a locale.
       propertyZipCode: params.zip_code ?? null, timeline: params.timeline ?? null,
       contactType: params.contact_type ?? null, propertyType: params.property_type ?? null,
+      paidSource: params.paidSource ?? null,
       client: supabase,
     })
-    if (!createAssignment.agentId) {
+    createPaidTeamId = createAssignment.paidTeamId ?? null
+    // A PAID person is never thrown away for want of an agent: they are parked with the brokerage and the lead desk is told.
+    if (!createAssignment.agentId && (paidStamp || params.parkWhenUnassignable)) parkedPaidNote = createAssignment.reason ?? createAssignment.method
+    else if (!createAssignment.agentId) {
       throw new Error(
         `captureContact: no eligible agent in brokerage ${params.brokerageId}`,
       )
     }
     createAgentId = createAssignment.agentId
-    createAttribution = { method: createAssignment.method, rule_id: createAssignment.ruleId ?? null, creator_user_id: params.creatorUserId ?? null }
+    const why = [createAssignment.reason ?? null, paidSkipNote].filter(Boolean).join('; ') || null
+    createAttribution = { method: createAssignment.method, rule_id: createAssignment.ruleId ?? null, creator_user_id: params.creatorUserId ?? null, ...(why ? { reason: why } : {}) }
   }
 
   const { data: created, error: createError } = await supabase
@@ -1028,6 +1089,7 @@ export async function captureContact(
       ...(params.lead_temperature ? { lead_temperature: params.lead_temperature } : {}),
       ...(params.lender_status ? { lender_status: params.lender_status } : {}),
       ...columns.firstTouch, ...columns.situation, ...columns.createOnly,
+      ...(createPaidTeamId ? { team_id: createPaidTeamId } : {}),
       // Wave 159 (lane AL): STATED only — never a default from consent; readers that need a channel derive it at read time.
       preferred_channel: params.preferred_channel ?? null,
       source: params.source,
@@ -1053,6 +1115,7 @@ export async function captureContact(
   }
 
   const contactId = created.id
+  if (parkedPaidNote) await bellLeadDeskForParkedPaid(supabase, params.brokerageId, contactId, params.first_name ?? null, parkedPaidNote)
 
   await sentinelWrite(supabase as never, supabase.from('lifecycle_events').insert({
     brokerage_id: params.brokerageId,

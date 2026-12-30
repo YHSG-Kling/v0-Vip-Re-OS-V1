@@ -84,6 +84,8 @@ export interface SpeedToLeadResult {
   leadsTouched:    number
   contactsTouched: number
   skipped:         number
+  /** The idle paid-lead loop's own counts (lib/lead-assignment/paid-lead-watch.ts). */
+  paidWatch?:      import("@/lib/lead-assignment/paid-lead-watch").PaidWatchResult
 }
 
 export interface SpeedToLeadDeps {
@@ -349,8 +351,22 @@ export async function runSpeedToLead(
     await logError(supabase, brokerageId, "speed_to_lead_contacts_query", contactsError.message)
   }
 
+  // A PAID person parked with no agent still gets the first touch, sent as the brokerage (engageContact carries no agent).
+  const { data: parked, error: parkedError } = await supabase
+    .from("contacts")
+    .select("id, brokerage_id, created_at, first_touched_at, last_contacted_at, agent_id, tcpa_consent, dnc_status, phone_opt_out, sms_opt_out, email_opt_out, preferred_channel, mailing_address")
+    .eq("brokerage_id", brokerageId)
+    .is("agent_id", null)
+    .not("metadata->>ad_campaign_id", "is", null)
+    .is("first_touched_at", null)
+    .is("last_contacted_at", null)
+    .gte("created_at", leadCutoff)
+    .lt("created_at", graceCutoff)
+    .limit(50)
+  if (parkedError) await logError(supabase, brokerageId, "speed_to_lead_parked_paid_query", parkedError.message)
+
   let claimedContactAt: string | null = null
-  for (const contact of contacts ?? []) {
+  for (const contact of [...(contacts ?? []), ...(parked ?? [])]) {
     try {
       const consent: FirstTouchConsentInput = {
         tcpa_consent:      !!(contact.tcpa_consent),
@@ -455,7 +471,16 @@ export async function runSpeedToLead(
     }
   }
 
-  return { leadsTouched, contactsTouched, skipped }
+  // ── Sweep 3: IDLE PAID LEADS ──────────────────────────────────────────────
+  let paidWatch: SpeedToLeadResult["paidWatch"]
+  try {
+    const { runPaidLeadWatch } = await import("@/lib/lead-assignment/paid-lead-watch")
+    paidWatch = await runPaidLeadWatch(supabase as never, brokerageId, { now })
+  } catch (err) {
+    await logError(supabase, brokerageId, "speed_to_lead_paid_watch", err instanceof Error ? err.message : String(err))
+  }
+
+  return { leadsTouched, contactsTouched, skipped, paidWatch }
 }
 
 // ── Internal helpers ───────────────────────────────────────────────────────

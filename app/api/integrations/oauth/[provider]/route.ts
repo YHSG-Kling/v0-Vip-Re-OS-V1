@@ -114,7 +114,8 @@ const OAUTH_CONFIGS: Record<OAuthProvider, OAuthConfig> = {
     clientSecretEnv: "FACEBOOK_APP_SECRET",
     authUrl: "https://www.facebook.com/v19.0/dialog/oauth",
     tokenUrl: "https://graph.facebook.com/v19.0/oauth/access_token",
-    scopes: ["business_management", "ads_management", "ads_read"],
+    // The last four receive lead-form submissions (Meta App Review is the owner's step).
+    scopes: ["business_management", "ads_management", "ads_read", "pages_show_list", "pages_read_engagement", "leads_retrieval", "pages_manage_metadata"],
   },
   // Google ADS — Customer Match + reporting. Needs GOOGLE_ADS_DEVELOPER_TOKEN (env,
   // injected into config below). Stored under platform='google_ads' (wave 145, lane 145D; m862).
@@ -247,6 +248,13 @@ export async function GET(
         return redirectWithResult(baseUrl, false, provider, "Invalid state format")
       }
 
+      // THE SESSION THAT COMES BACK must be the one the state was issued to: a cookie alone does not say who is signed in now.
+      const { data: signedIn, error: signedInError } = await supabase.auth.getUser()
+      if (signedInError || !signedIn?.user || signedIn.user.id !== stateData.userId) {
+        console.error("[OAuth] Callback session does not match the user the connection was started by")
+        return redirectWithResult(baseUrl, false, provider, "Sign in as the person who started this connection and try again")
+      }
+
       // Get client credentials
       const clientId = process.env[config.clientIdEnv]
       const clientSecret = process.env[config.clientSecretEnv]
@@ -302,6 +310,14 @@ export async function GET(
       const tokens = tokenResponse.data as any
 
       // Calculate token expiry
+      // META: THE LONG-LIVED TOKEN FIRST (the short one dies within hours) — what is stored, dated, and what lists the Pages.
+      let longProblem: string | null = null
+      if (oauthProvider === "meta_ads") {
+        const { exchangeMetaLongLivedToken } = await import("@/lib/platform/platform-social")
+        const long = await exchangeMetaLongLivedToken(tokens.access_token)
+        if (long.ok) { tokens.access_token = long.token; tokens.expires_in = long.expiresInSeconds ?? undefined }
+        else longProblem = "the sign-in could not be extended and will expire within hours"
+      }
       const expiresAt = tokens.expires_in
         ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
         : null
@@ -335,7 +351,14 @@ export async function GET(
       // Ads developer token so loadConnectorCredential returns a usable credential.
       let adAccountId: string | null = null
       let adConfigExtra: Record<string, unknown> = {}
+      let leadPages: import("@/lib/ads/ad-lead-intake").MetaLeadPage[] = []
       if (oauthProvider === "meta_ads") {
+        const { connectMetaLeadPages } = await import("@/lib/ads/ad-lead-intake")
+        const { createServiceClient } = await import("@/lib/supabase/service")
+        const pages = await connectMetaLeadPages(tokens.access_token, stateData.brokerageId, createServiceClient())
+        leadPages = pages.pages
+        const problem = [longProblem, pages.problem].filter(Boolean).join("; ")
+        adConfigExtra = { ...pages.config, ...(problem ? { metaLeadProblem: problem } : {}) }
         try {
           // Wave 71A: routes through the official `facebook-nodejs-business-sdk`
           // adapter instead of the connector gateway.
@@ -449,6 +472,18 @@ export async function GET(
       if (credError) {
         console.error("[OAuth] Failed to store credentials:", credError)
         return redirectWithResult(baseUrl, false, provider, "Failed to store credentials")
+      }
+
+      // THE PAGES ARE SUBSCRIBED ONLY NOW THAT THE CONNECTION IS SAVED: a failed save subscribes nothing.
+      if (leadPages.length) {
+        const { subscribeMetaLeadPages } = await import("@/lib/ads/ad-lead-intake")
+        const notSubscribed = await subscribeMetaLeadPages(leadPages)
+        if (notSubscribed) {
+          const { error: noteErr } = await supabase.from("platform_credentials")
+            .update({ config: { ...credRow.config, metaLeadProblem: [(credRow.config as { metaLeadProblem?: string }).metaLeadProblem, notSubscribed].filter(Boolean).join("; ") } })
+            .eq("owner_type", ownerType).eq("owner_id", ownerId).eq("platform", storedPlatform)
+          if (noteErr) console.error(`[OAuth] the lead-form subscription problem could not be recorded: ${noteErr.message} — ${notSubscribed}`)
+        }
       }
 
       // For an AGENT connecting Google/Microsoft, ALSO mirror to agent_api_credentials so the

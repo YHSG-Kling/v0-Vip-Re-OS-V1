@@ -212,6 +212,9 @@ export async function proposeAdOptimizations(
 
   const decisions = evaluateAdPerformance(perfs)
   let proposed = 0
+  // SCALING is releasing spend, so a payer-paid campaign's scale goes to its payer; a pause stays open to the broker.
+  const held = await payerHeldCampaigns(supabase, brokerageId, decisions.filter((d) => d.verdict === "scale").map((d) => d.campaignId))
+    .catch((e: Error) => { console.error("[ad-manager]", e.message); return null })
   for (const d of decisions) {
     if (d.verdict === "hold") continue
     const actionType = d.verdict === "scale" ? "scale_ad_creative" : "pause_ad_campaign"
@@ -229,13 +232,16 @@ export async function proposeAdOptimizations(
     const { data: lapsed, error: lapsedErr } = await supabase.from("ad_manager_actions").select("action_input")
       .eq("brokerage_id", brokerageId).eq("action_type", actionType).contains("action_input", { campaign_id: d.campaignId }).eq("status", "skipped").limit(50)
     if (lapsedErr || (lapsed ?? []).some((r) => now.getTime() - Date.parse((r as { action_input?: { expired_at?: string } }).action_input?.expired_at ?? "") < AD_REQUEST_EXPIRY_DAYS * 86_400_000)) continue
-    const input: Record<string, unknown> = { campaign_id: d.campaignId }
+    if (d.verdict === "scale" && (!held || (held.has(d.campaignId) && !held.get(d.campaignId)!.release_user_id))) continue
+    const input: Record<string, unknown> = { campaign_id: d.campaignId, ...(d.verdict === "scale" ? held!.get(d.campaignId) : {}) }
     if (d.verdict === "scale" && d.suggestedDailyBudget) input.new_daily_budget = d.suggestedDailyBudget
     const { error } = await supabase.from("ad_manager_actions").insert({
       brokerage_id: brokerageId, action_type: actionType, action_input: input,
       rationale: d.reason, status: "proposed", proposed_at: now.toISOString(),
     })
     if (!error) proposed++
+    const payer = d.verdict === "scale" ? held!.get(d.campaignId) : undefined
+    if (!error && payer?.release_user_id) await tellPayer(supabase, brokerageId, payer.release_user_id, d.campaignId, payer.campaign_name, d.suggestedDailyBudget ? `daily budget $${d.suggestedDailyBudget}` : "a higher budget")
   }
   return { scanned: perfs.length, proposed, staleSkipped }
 }
@@ -378,6 +384,10 @@ export async function executeAdManagerAction(actionId: string, approverUserId: s
     const authority = await adSpendAuthority(svc, q.brokerage_id, approverUserId, c)
     if (!authority.mayRelease) return { status: "skipped", result: { reason: authority.reason ?? `only ${authority.waitsFor} can approve this` } }
   }
+  // Another payer's spend: only they release it (asked BEFORE the claim, so a refusal leaves their proposal waiting).
+  const { adPayerVerdict } = await import("@/lib/kernel/approval-authority")
+  const verdict = await adPayerVerdict(svc, { actionId, userId: approverUserId })
+  if (verdict && !verdict.ok) return { status: "skipped", result: { reason: verdict.reason } }
   const { data: claimed, error: actionClaimErr } = await svc.from("ad_manager_actions")
     .update({ status: "executing", approved_at: new Date().toISOString(), approved_by: approverUserId })
     .eq("id", actionId)
@@ -917,6 +927,12 @@ async function runAdHandler(
       // HARD CAP enforced at execution — clamp to the ceiling + scale limit even if
       // the proposal (or an edited approval) asked for more.
       const applied = clampDailyBudget(requested, currentDaily)
+      // RE-CHECKED AT THE WRITE, fail closed: no budget moves on another payer's ad without that payer.
+      const { adSpendReleaser } = await import("@/lib/kernel/approval-authority")
+      try {
+        const payer = await adSpendReleaser(svc, brokerageId, campaignId)
+        if (payer && (!approverUserId || payer.releaseUserId !== approverUserId)) return { status: "failed", result: { error: `only ${payer.waitsFor} can change this ad's budget` } }
+      } catch (e) { return { status: "failed", result: { error: (e as Error).message } } }
       const { error: budgetErr } = await svc.from("ad_campaigns").update({ daily_budget: applied }).eq("id", campaignId)
       if (budgetErr) return { status: "failed", result: { error: `ad budget change refused: ${budgetErr.message}` } }
       return { status: "succeeded", result: { campaign_id: campaignId, requested_daily_budget: requested, applied_daily_budget: applied, capped: applied < requested } }
@@ -980,6 +996,53 @@ export async function pauseAdCampaignAtProvider(
 
 export interface AutonomousShiftResult { ok: boolean; shiftedDailyUsd: number; from: { id: string; before: number; after: number } | null; to: { id: string; before: number; after: number } | null; error?: string }
 
+/**
+ * WHO ALONE RELEASES (OI-W160-12): the campaigns somebody other than the tenant pays for, each with that person (the paying
+ * agent; a paying team's lead). THE ONE payer filter (lib/lead-assignment/paid-source-owner.ts adSpendCounts). Throws when who
+ * paid cannot be read — no money moves on a guess. The rule itself is lib/kernel/approval-authority.ts adSpendReleaser.
+ */
+async function payerHeldCampaigns(svc: any, brokerageId: string, campaignIds: string[]): Promise<Map<string, { release_user_id?: string; waits_for: string; campaign_name?: string }>> {
+  const { adSpendReleaser } = await import("@/lib/kernel/approval-authority")
+  const held = new Map<string, { release_user_id?: string; waits_for: string; campaign_name?: string }>()
+  for (const id of campaignIds) {
+    const who = await adSpendReleaser(svc, brokerageId, id)
+    if (who) held.set(id, { campaign_name: who.campaignName, waits_for: who.waitsFor, ...(who.releaseUserId ? { release_user_id: who.releaseUserId } : {}) })
+  }
+  return held
+}
+
+/** A proposal nobody sees is a dead loop: the payer is told in the bell (the `notifications` rail), by campaign and change. */
+async function tellPayer(svc: any, brokerageId: string, userId: string, campaignId: string, name: string | undefined, change: string): Promise<void> {
+  const { error } = await svc.from("notifications").insert({
+    user_id: userId, brokerage_id: brokerageId, type: "ad_payer_proposal", title: `Your ad "${name ?? "campaign"}": a budget change waits for you`.slice(0, 200),
+    body: `Proposed: ${change}. Nothing changes until you approve it.`.slice(0, 480), entity_type: "ad_campaign", entity_id: campaignId, priority: "high", channel: "in_app", is_read: false,
+  })
+  if (error) console.error(`[ad-manager] the payer was NOT told of their proposal: ${error.message}`)
+}
+
+/**
+ * A budget shift touching a payer-paid campaign moves NOTHING: each such leg becomes a proposal addressed to its payer
+ * (release_user_id). executeAdManagerAction and the budget writer in runAdHandler refuse anybody else (approval-authority
+ * adPayerVerdict / adSpendReleaser). Returns whether the shift was held.
+ */
+export async function holdShiftForPayer(svc: any, brokerageId: string, legs: Array<{ id: string; daily: number }>, reason: string): Promise<boolean> {
+  const held = await payerHeldCampaigns(svc, brokerageId, legs.map((l) => l.id))
+  for (const leg of legs) {
+    const who = held.get(leg.id)
+    if (!who?.release_user_id) continue
+    const open = await svc.from("ad_manager_actions").select("id").eq("brokerage_id", brokerageId).eq("action_type", "shift_ad_budget")
+      .contains("action_input", { campaign_id: leg.id }).in("status", ["proposed", "approved", "executing"]).limit(1)
+    if (open.error || (open.data ?? []).length) continue
+    const { error } = await svc.from("ad_manager_actions").insert({
+      brokerage_id: brokerageId, action_type: "shift_ad_budget", action_input: { campaign_id: leg.id, new_daily_budget: leg.daily, ...who },
+      rationale: `Your money, your call: ${reason}`.slice(0, 1000), status: "proposed", proposed_at: new Date().toISOString(),
+    })
+    if (error) console.error(`[ad-manager] payer proposal NOT recorded: ${error.message}`)
+    else await tellPayer(svc, brokerageId, who.release_user_id, leg.id, who.campaign_name, `daily budget $${leg.daily}`)
+  }
+  return held.size > 0
+}
+
 /** PURE — the daily amounts after moving `shift` from one campaign to another under the hard caps (the receiving
  *  side is clamped by clampDailyBudget; the shift shrinks to what it can absorb; a campaign never drops below $1/day).
  * @proofSeam scripts/autonomous-budgeting-guard.ts asserts the reallocation under the caps directly. */
@@ -1007,12 +1070,16 @@ export async function executeAutonomousBudgetShift(
   if (!from || !to) return fail("both campaigns must belong to this brokerage")
   if (from.status !== "live" || to.status !== "live") return fail("both campaigns must be live")
   const payerKey = (c: typeof from) => `${c.targeting_config?.payer?.owner_type ?? "brokerage"}:${c.targeting_config?.payer?.owner_id ?? input.brokerageId}`
-  if (payerKey(from) !== payerKey(to)) return fail("money never moves between payers: these campaigns are paid from different ad accounts")
   const plan = planBudgetShift(Number(from.daily_budget ?? 0), Number(to.daily_budget ?? 0), input.dailyShiftUsd)
   if (!(plan.shift > 0)) return fail("nothing to shift under the hard caps")
   const now = new Date().toISOString()
   const rationale = `AUTONOMOUS (${input.policyRef}): ${input.reason}`.slice(0, 1000)
   const legs: Array<{ id: string; daily: number }> = [{ id: from.id, daily: plan.fromAfter }, { id: to.id, daily: plan.toAfter }]
+  try {
+    if (await holdShiftForPayer(svc, input.brokerageId, legs, input.reason)) return fail("one of these campaigns is paid by an agent or a team; only they can move its budget")
+  } catch (e) { return fail((e as Error).message) }
+  // Nothing above moved money. Whatever the payer hold did not catch still never moves between two ad accounts.
+  if (payerKey(from) !== payerKey(to)) return fail("money never moves between payers: these campaigns are paid from different ad accounts")
   for (const leg of legs) {
     const { data: act, error: actErr } = await svc.from("ad_manager_actions").insert({
       brokerage_id: input.brokerageId, action_type: "shift_ad_budget", action_input: { campaign_id: leg.id, new_daily_budget: leg.daily, autonomous: true, policy_ref: input.policyRef },

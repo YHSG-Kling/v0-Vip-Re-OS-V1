@@ -52,7 +52,7 @@ export function PublicInfoForm({ listingId, backupOffer = false, similarHomes = 
     const message = String(fd.get("message") ?? "").trim()
 
     try {
-      const result = await submitListingInquiry({ listingId, name, email, phone: phone || null, message: message || null, consent: consent.submission })
+      const result = await submitListingInquiry({ listingId, name, email, phone: phone || null, message: message || null, consent: consent.submission, pageQuery: window.location.search })
       if (!result.success) {
         setErrorMsg(result.error ?? "Something went wrong. Please try again or contact us directly.")
         setStatus("error")
