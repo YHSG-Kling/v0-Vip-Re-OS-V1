@@ -57,6 +57,8 @@ const RETIRED: Retired[] = [
   // the approver authority and holds its write to a pending post. Same files, names and tombstone.
   // RETIRED (round QZ, integration after lane YN; OI-P7-3): listing-media.ts approveSocialPost, a twin that admitted any seat in
   // the tenant — its one caller, the listing media panel, now calls the social approval door.
+  // FIXTURE MOVED (wave 160 lane LV-COMMS): the three social survivors' export lines 415 → 416, 1339 → 1340 and 1391 → 1392
+  // (the fail-closed compliance refusal added above them in social-media-automation.ts); same files, names and tombstones.
   { file: "app/actions/listing-media.ts", name: "approveSocialPost", survivor: "app/actions/social-media-automation.ts:416", survivorName: "approveSocialPost", caller: "app/dashboard/listings/[id]/media/components/social-panel.tsx" },
   { file: "app/actions/social-publishing.ts", name: "deleteSocialPost", survivor: "app/actions/social-media-automation.ts:1340", survivorName: "deleteSocialPost", caller: "app/dashboard/social/social-dashboard-client.tsx" },
   { file: "app/actions/social-publishing.ts", name: "updateSocialPost", survivor: "app/actions/social-media-automation.ts:1392", survivorName: "updateSocialPost", caller: "app/dashboard/social/components/post-composer-dialog.tsx" },
