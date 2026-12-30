@@ -8,7 +8,8 @@
  *
  * Evidence: SIMULATED. The connector gateway and the Meta client are scripted fakes (no network); the database is
  * scripts/in-memory-supabase.ts. BLIND SPOTS: no provider was called, so request shapes rest on the provider docs cited beside
- * each call in lib/social/publisher.ts; real upload sizes, processing times and error bodies are unproven.
+ * each call in lib/social/publisher.ts; real upload sizes, processing times and error bodies are unproven. §9's cron, manual-action
+ * and preset checks read stripped source; the Transistor claim is driven.
  */
 import { registerHooks } from "node:module"
 import { existsSync, statSync } from "node:fs"
@@ -39,6 +40,16 @@ const STUBS: Record<string, string> = {
   "@/lib/providers/meta/client": `async function graph(method, p, body){ const a = null; ${record("'meta'", "p.join('/')", "method", "body")}; const r = ${S}.route(c) || { ok: false, error: 'unscripted graph ' + c.path }; return { ok: r.ok, data: r.data ?? null, error: r.error ?? null } }
     export const graphPost = (t, p, body) => graph('POST', p, body); export const graphGet = (t, p, q) => graph('GET', p, q)`,
   "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.db }`,
+  "next/server": "export const NextResponse = { json: (b, i) => ({ status: (i && i.status) || 200, json: async () => b }) }",
+  "@/app/actions/cron-kernel": "export async function createCronRunContextAction(){ return { success: true, data: { context_id: 'sim' } } } export async function recordCronStartAction(){ return { success: true } } export async function recordCronSuccessAction(){ return { success: true } } export async function recordCronFailureAction(){ return { success: true } }",
+  "@/lib/cron-auth": "export const verifyCronAuth = () => null",
+  "@/lib/kernel/brand-compliance": "export async function checkBrandCompliance(){ return { passed: true, violations: [] } }",
+  "@/lib/social/assemble-disclosures": "export async function assembleSocialDisclosures(){ return { lines: [] } } export function appendDisclosures(c){ return c }",
+  "@/lib/security/secret-crypto": "export function decryptSecret(v){ return v } export function decryptSecretFields(o){ return o } export function encryptSecret(v){ return v }",
+  "@/lib/video/youtube-publish": "export async function sweepYouTubeBackfill(){ return { queued: 0, tenants: 0, notes: [] } } export async function resolveYouTubePrivacy(){ return { ok: true, privacyStatus: 'private', detail: '' } } export async function recordYouTubePublishOnAsset(){ return { ok: true } }",
+  "@/lib/agents/asset-manager-actions": "export async function runApprovedTopicMediaJobs(){ return { commissioned: 0, alreadyStaged: 0, held: [], errors: [] } }",
+  "@/lib/marketing/humanize-final": "export async function recordDoorPublication(){ return { ok: true } }",
+  "@/lib/kernel/emit": "export async function emitKernelEvent(){ return { lifecycleEventId: 'e', error: null } } export function asWriteResult(){ return { data: { id: 'e' }, error: null } }",
   "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_s, p){ return await p } export async function recordBestEffortLoss(){}",
 }
 function alias(rel: string): string | null {
@@ -197,6 +208,81 @@ async function main() {
   const { mediaEgressVerdict } = await load("lib/video/media-variant-contract.ts")
   check("the egress gate lets a reel through to Instagram", mediaEgressVerdict("instagram", mp4).ok === true)
   check("[control] the egress gate still holds a text-only Instagram post and a photo on TikTok", !mediaEgressVerdict("instagram", []).ok && !mediaEgressVerdict("tiktok", img(1)).ok)
+
+  section("8  the publish cron: one claim, per-channel results, no borrowed seats")
+  const route = await load("app/api/cron/publish-social-posts/route.ts")
+  const B = "brk-1", ME = "user-me", PEER = "user-peer"
+  const acct = (id: string, platform: string, user: string) => ({ id, brokerage_id: B, user_id: user, platform, account_id: `${platform}-page`, access_token: `tok-${user}`, is_active: true })
+  const post = (id: string, extra: Record<string, unknown>) => ({ id, brokerage_id: B, user_id: ME, content: "Just listed", media_urls: [], hashtags: [], status: "scheduled", approval_status: "approved", scheduled_for: "2020-01-01T00:00:00Z", error_count: 0, post_brief: null, ...extra })
+  const world = (posts: unknown[]) => memSupabase({
+    brokerages: [{ id: B, plan_tier: "brokerage", status: "active" }],
+    users: [{ id: ME, brokerage_id: B, user_type: "agent", status: "active", deleted_at: null }, { id: PEER, brokerage_id: B, user_type: "agent", status: "active", deleted_at: null }],
+    agents: [{ id: "ag-me", user_id: ME, brokerage_id: B }],
+    social_media_accounts: [acct("acct-fb", "facebook", ME), acct("acct-tw", "twitter", ME), acct("acct-peer", "facebook", PEER)],
+    social_posts: posts as never[], social_publish_log: [], social_engagement_tracking: [], agent_action_ledger: [], api_response_logs: [], marketing_assets: [], ai_video_projects: [],
+  }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
+  const tick = async (w: MemClient, over?: (c: Call) => Reply | undefined) => {
+    G.__PUB.db = w; G.__PUB.calls = []; G.__PUB.route = (c: Call) => over?.(c) ?? happy(c)
+    const res = await route.GET(new Request("https://app.example.test/api/cron/publish-social-posts"))
+    return (await res.json()) as { results: any[] }
+  }
+  const sent = (frag: string) => (G.__PUB.calls as Call[]).filter((c) => c.path.includes(frag)).length
+  const rowOf = (w: MemClient) => w.tables.social_posts[0] as Record<string, any>
+
+  let w = world([post("p-all", { platform: "all" })])
+  let out = await tick(w, (c) => (c.path === "2/tweets" ? { ok: false, error: "HTTP 403 duplicate content" } : undefined))
+  check("one channel of two refused: the post is NOT 'published', and says which went out and which did not", rowOf(w).status === "failed" && /posted to facebook/.test(rowOf(w).error_message) && /Not posted: twitter/.test(rowOf(w).error_message) && out.results[0]?.channels?.length === 2, { row: rowOf(w).status, msg: rowOf(w).error_message, out: out.results })
+  rowOf(w).status = "scheduled"
+  out = await tick(w)
+  const receipts = w.tables.social_publish_log.filter((r: any) => r.platform === "facebook" && r.publish_status === "published").length
+  check("retry: only the failed channel is sent (Facebook replays), one receipt, now published", sent("/feed") === 0 && sent("2/tweets") === 1 && receipts === 1 && rowOf(w).status === "published", { feed: sent("/feed"), tweets: sent("2/tweets"), receipts, status: rowOf(w).status })
+
+  w = world([post("p-one", { platform: "facebook", social_account_id: "acct-fb" })])
+  G.__PUB.db = w; G.__PUB.calls = []; G.__PUB.route = happy
+  const req = () => route.GET(new Request("https://app.example.test/api/cron/publish-social-posts"))
+  await Promise.all([req(), req()])
+  check("two overlapping ticks: one provider post, and the row reads published", sent("/feed") === 1 && rowOf(w).status === "published", { feed: sent("/feed"), status: rowOf(w).status, msg: rowOf(w).error_message })
+
+  w = world([post("p-peer", { platform: "facebook", social_account_id: "acct-peer" })])
+  await tick(w)
+  check("a post naming a COLLEAGUE's personal connection is refused, their token unused", (G.__PUB.calls as Call[]).filter((c) => c.connector === "meta").length === 0 && rowOf(w).status === "failed" && /belongs to someone else/.test(rowOf(w).error_message), { status: rowOf(w).status, msg: rowOf(w).error_message })
+  w = world([post("p-own", { platform: "facebook", social_account_id: "acct-fb" })])
+  await tick(w)
+  check("[control] the author's own connection publishes", sent("/feed") === 1 && rowOf(w).status === "published", rowOf(w).error_message)
+
+  const coord = await load("lib/social/coordinated-posting.ts")
+  const held = world([post("p-fbv", { platform: "facebook", social_account_id: "acct-fb", status: "publishing" })])
+  held.tables.agent_action_ledger.push({ id: "L1", brokerage_id: B, action: "marketing.social.publish", status: "unknown", outcome: "publish_failed", subject_id: "p-fbv", idempotency_key: "k", provider_ref: "video-55", created_at: "2026-01-01T00:00:00Z" })
+  const rc = await coord.reconcileCoordinatedUnknownPublishes(held, { probe: async () => ({ kind: "absent" }) })
+  check("an accepted-but-still-processing post is NOT released for a second send", rc.released === 0 && held.tables.social_posts[0].status === "publishing", rc)
+
+  section("9  podcast: one episode at the host, and no success the host did not confirm")
+  const tr = await load("lib/podcast/transistor-client.ts")
+  const retry = await load("lib/podcast/distribution-retry.ts")
+  const pdb = memSupabase({ agent_action_ledger: [], api_response_logs: [] }, { uuidIds: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
+  const ep = { apiKey: "k", showId: "1", title: "Market update", summary: "Notes", audioUrl: `${CDN}/e.mp3` }
+  const host = (publish: Reply) => (c: Call): Reply => (c.method === "PATCH" ? publish : { ok: true, data: { data: { id: "ep-9" } } })
+  const syn = async (id: string, publish: Reply) => { G.__PUB.db = pdb; G.__PUB.calls = []; G.__PUB.route = host(publish); return tr.syndicateEpisode(ep, { brokerageId: "b1", episodeId: id, client: pdb }) }
+  const creates = () => (G.__PUB.calls as Call[]).filter((c) => c.path === "/v1/episodes").length
+  let r = await syn("e1", { ok: false, error: "HTTP 503" })
+  check("created but not published: reported as unknown, not success", r.ok === false && r.outcomeUnknown === true, r)
+  check("…and the retry policy does not retry it", retry.classifyPodcastDistributionFailure(r.error) === "terminal")
+  r = await syn("e1", { ok: true, data: {} })
+  check("a second attempt creates NO second episode at the host", creates() === 0 && r.ok === false, { creates: creates(), r })
+  r = await syn("e2", { ok: true, data: { data: { attributes: { status: "published" } } } })
+  const first = creates()
+  const replayed = await syn("e2", { ok: true, data: {} })
+  check("[control] a confirmed episode succeeds once and a repeat replays it", r.ok === true && first === 1 && replayed.ok === true && replayed.episodeId === "ep-9" && creates() === 0, { r, replayed })
+  const { stripComments } = await import("./strip-comments")
+  const { readFileSync } = await import("node:fs")
+  const src = (p: string) => stripComments(readFileSync(join(ROOT, p), "utf8"))
+  const manual = src("app/actions/podcast-generation.ts")
+  check("manual publish returns a failure when the host did not publish, and marks 'published' only after", /if \(!syndication\.ok\) return \{ success: false/.test(manual) && !/status: isScheduled \? "scheduled" : "published"/.test(manual))
+  const preset = src("lib/podcast/orchestrate-podcast-preset-publish.ts")
+  check("a preset stages rows the distributor reads ('queued', not 'pending')", /distribution_status: "queued"/.test(preset) && !/"pending"/.test(preset))
+  const dist = src("app/api/cron/distribute-podcast-episodes/route.ts")
+  check("a due scheduled episode is picked up", /\.in\("status", \["completed", "scheduled"\]\)/.test(dist))
+  check("a skipped or earlier-failed channel keeps the episode from reading 'published'", (dist.match(/allSucceeded = false/g) ?? []).length >= 4)
 
   console.log(`\nwave160-pub-guard: ${passed} passed, ${failed} failed — SIMULATED (no provider, no network, no database)`)
   process.exit(failed ? 1 : 0)
