@@ -571,6 +571,8 @@ async function main() {
   loopSeed()
   await CP.holdScheduledPost(G.__LV.mem, post1(), "Held: the check could not run", "check")
   check("POSITIVE CONTROL a first failed check stays scheduled, counted", post1().status === "scheduled" && post1().error_count === 1 && notes().length === 0, post1())
+  const deferred = Date.parse(post1().scheduled_for) - Date.now()
+  check("FAILING CASE (PUB r2) a held post leaves the head of the due queue: moved one tick later", deferred > 14 * 60_000 && deferred <= 15 * 60_000, post1().scheduled_for)
   post1().error_count = CP.HELD_POST_MAX_HOLDS - 1
   await CP.holdScheduledPost(G.__LV.mem, post1(), "Held: the check could not run", "check")
   check("FAILING CASE at the cap the post is parked with its reason and the author and supervisors are told", post1().status === "draft" && /^Held — parked \(check\)/.test(post1().error_message) && notes("social_post_held").some((n) => n.user_id === U.agent) && notes("social_post_held").length > 1, { p: post1(), n: notes().length })
@@ -688,6 +690,8 @@ async function main() {
   const fresh = await release()
   check("POSITIVE CONTROL a post due four hours ago goes back on its approval", fresh.requeued === 1 && post1().status === "scheduled" && post1().approval_status === "approved", { fresh, p: post1() })
   check("FAILING CASE the release is on the action ledger", rows("agent_action_ledger").some((l) => l.action === "social.post.hold_requeue"), rows("agent_action_ledger"))
+  parkedSeed("2026-12-21T20:00:00Z"); post1().error_count = 96
+  check("ADVERSE a post deferred all day is judged by when it was first due, not by its last deferral", (await release()).reapprove === 1 && post1().approval_status === "pending", post1())
   parkedSeed("2026-12-18T00:00:00Z")
   const stale = await release()
   check("FAILING CASE a post due four days ago returns to a draft that needs a new approval", stale.requeued === 0 && stale.reapprove === 1 && post1().status === "draft" && post1().approval_status === "pending", { stale, p: post1() })

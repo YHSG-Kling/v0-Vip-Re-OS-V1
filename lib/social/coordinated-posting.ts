@@ -971,14 +971,16 @@ export async function socialHoldRefusal(svc: Svc, brokerageId: string, account: 
 /** One publish tick is 15 minutes: 96 re-schedules is one day, then the post is parked for a person. */
 export const HELD_POST_MAX_HOLDS = 96
 const PARKED = "Held — parked"
-/** "account": a supervisor's hold — parked at once (only a lift frees it). "check": a check that may pass later — re-scheduled
- *  up to HELD_POST_MAX_HOLDS times, then parked. Parked = draft, with the reason; the author and the supervisors are told once. */
+/** A re-scheduled hold leaves the head of the due queue for one publish tick, so it starves nothing behind it. */
+const HELD_POST_DEFER_MINUTES = 15
+/** THE ONE hold-and-defer. "account": a supervisor's hold — parked at once (only a lift frees it). "check": a check that may pass
+ *  later — moved HELD_POST_DEFER_MINUTES later, up to HELD_POST_MAX_HOLDS times, then parked. Parked = draft, with the reason; the author and the supervisors are told once. */
 export async function holdScheduledPost(svc: any, post: { id: string; brokerage_id: string; user_id?: string | null; error_count?: number | null }, why: string, kind: "account" | "check"): Promise<{ parked: boolean; error?: string }> {
   const n = (post.error_count ?? 0) + 1
   const parked = kind === "account" || n >= HELD_POST_MAX_HOLDS
   const at = new Date().toISOString()
   const { data, error } = await svc.from("social_posts")
-    .update(parked ? { status: "draft", error_message: `${PARKED} (${kind}): ${why}`, error_count: n, updated_at: at } : { status: "scheduled", error_message: why, error_count: n, updated_at: at })
+    .update(parked ? { status: "draft", error_message: `${PARKED} (${kind}): ${why}`, error_count: n, updated_at: at } : { status: "scheduled", scheduled_for: new Date(Date.parse(at) + HELD_POST_DEFER_MINUTES * 60_000).toISOString(), error_message: why, error_count: n, updated_at: at })
     .eq("id", post.id).eq("brokerage_id", post.brokerage_id).in("status", ["scheduled", "publishing"]).select("id")
   if (error) return { parked: false, error: error.message }
   if (!parked || !data?.length) return { parked: false }
@@ -1003,15 +1005,16 @@ export async function requeueHeldPosts(svc: any, brokerageId: string, seat: { us
   if (acct.error) return { requeued: 0, error: acct.error.message }
   const ids = ((acct.data ?? []) as Array<{ id: string; platform: string }>).filter((a) => String(a.platform).toLowerCase() === seat.platform.toLowerCase()).map((a) => a.id)
   if (!ids.length) return { requeued: 0 }
-  const parked = await svc.from("social_posts").select("id, scheduled_for").eq("brokerage_id", brokerageId).eq("status", "draft").in("social_account_id", ids).like("error_message", `${PARKED} (account)%`)
+  const parked = await svc.from("social_posts").select("id, scheduled_for, error_count").eq("brokerage_id", brokerageId).eq("status", "draft").in("social_account_id", ids).like("error_message", `${PARKED} (account)%`)
   if (parked.error) return { requeued: 0, error: parked.error.message }
-  const rows = (parked.data ?? []) as Array<{ id: string; scheduled_for: string | null }>
+  const rows = (parked.data ?? []) as Array<{ id: string; scheduled_for: string | null; error_count?: number | null }>
   if (!rows.length) return { requeued: 0 }
   const [{ resolveManagerAutonomy }, { withActionLedger }] = await Promise.all([import("@/lib/managers/autonomy-gate"), import("@/lib/kernel/action-ledger")])
   const waits = (await resolveManagerAutonomy(brokerageId, "campaign_orchestrator", svc)) === "approval_required"
   const now = opts.now ?? new Date()
-  // No readable due date counts as old.
-  const fresh = rows.filter((r) => !waits && now.getTime() - Date.parse(String(r.scheduled_for ?? "")) <= HELD_REQUEUE_STALE_HOURS * 3_600_000).map((r) => r.id)
+  // No readable due date counts as old. Each earlier deferral moved the date on, so it is counted back.
+  const due = (r: { scheduled_for: string | null; error_count?: number | null }) => Date.parse(String(r.scheduled_for ?? "")) - Math.max(0, (r.error_count ?? 0) - 1) * HELD_POST_DEFER_MINUTES * 60_000
+  const fresh = rows.filter((r) => !waits && now.getTime() - due(r) <= HELD_REQUEUE_STALE_HOURS * 3_600_000).map((r) => r.id)
   const again = rows.map((r) => r.id).filter((id) => !fresh.includes(id))
   const why = waits ? "AI actions wait for approval in this brokerage" : "it was due more than a day ago"
   return withActionLedger({ brokerageId, action: "social.post.hold_requeue", actor: { type: "system" }, subject: { type: "users", id: seat.userId }, riskClass: "LOW_RISK_WRITE", detail: { platform: seat.platform, requeued: fresh.length, reapprove: again.length } }, async (): Promise<{ requeued: number; reapprove?: number; error?: string }> => {
