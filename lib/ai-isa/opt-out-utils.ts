@@ -53,7 +53,11 @@ export function detectOptOutIntent(text: string): DetectOptOutResult {
     return { isOptOut: true, channel: "all", confidence: "high" }
   }
 
-  // Channel-specific patterns
+  // Channel-specific patterns. A request that names calls or texts AS WELL AS email is a call/text stop that also names email
+  // (stopRequestChannels below adds the named channels), so it is read first.
+  if (/\b(stop|quit|no more)\b[^.;!?,]{0,12}\b(calling|calls)\b/i.test(lower)) {
+    return { isOptOut: true, channel: "phone", confidence: "high" }
+  }
   if (/stop.*email|no.*email|unsubscribe.*email|email.*stop/i.test(lower)) {
     return { isOptOut: true, channel: "email", confidence: "medium" }
   }
@@ -68,4 +72,21 @@ export function detectOptOutIntent(text: string): DetectOptOutResult {
   }
 
   return { isOptOut: false, channel: "all", confidence: "high" }
+}
+
+/**
+ * THE ONE STOP RULE (lane LV-COMMS r5; integrator ruling under §6, consistent with the owner's 2026-12-30 hand-dial answer; the
+ * owner may override). PURE. A stop request that was TEXTED or SPOKEN blocks automated texts AND automated calls for that
+ * brokerage; email and mail are untouched unless the words name them (or name everything: "do not contact me").
+ * Its one writer is lib/ai-isa/opt-out-writer.ts writeOptOut (every verified text and call door goes through it).
+ */
+export function stopRequestChannels(words: string | null | undefined): Array<"sms" | "phone" | "email" | "direct_mail"> {
+  const t = String(words ?? "").toLowerCase().replace(/’/g, "'")
+  if (/\b(do not contact|don't contact|stop contacting|not (want )?to be contacted|from everything|unsubscribe (me )?(from )?all|dnc)\b/.test(t)) return ["sms", "phone", "email", "direct_mail"]
+  const out: Array<"sms" | "phone" | "email" | "direct_mail"> = ["sms", "phone"]
+  const named = (noun: string) => new RegExp(`\\b(stop|no|no more|unsubscribe|remove|don't|do not|quit)\\b[^.;!?]{0,30}${noun}`).test(t) || new RegExp(`${noun}\\w*[^.;!?]{0,15}\\bstop\\b`).test(t)
+  // "email me instead" asks FOR email, it does not stop it.
+  if (named("\\be-?mail") && !/e-?mail (me )?instead|just e-?mail|(you )?can (still )?e-?mail|e-?mail (is|works) (fine|better|ok)/.test(t)) out.push("email")
+  if (named("(?<![-a-z])(mail|mailing|mailers?|postcards?|letters?)\\b")) out.push("direct_mail")
+  return out
 }

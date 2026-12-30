@@ -362,16 +362,40 @@ export async function getSeatPhoneConnectionsAction(): Promise<{ ok: true; conne
 }
 
 async function superviseSeatConnection(credentialId: string, act: "revoke" | "approve"): Promise<{ ok: boolean; error?: string }> {
-  const sess = await telephoneSession()
-  if (!sess.ok) return sess
   const svc = createServiceClient()
-  const allowed = await authorizeTelephoneSupervisor(svc, sess.s, "write")
-  if (!allowed.ok) return allowed
-  const { data: row, error } = await svc.from("platform_credentials").select("id, platform, owner_type, agent_user_id, brokerage_id, config, is_active")
+  // Platform staff are the ledgered backstop for an approval, in whichever tenant holds the connection.
+  const staff = act === "approve" ? await (await import("@/lib/auth/platform-guard")).requirePlatformStaff() : null
+  let sess: { ok: true; s: { userId: string; brokerageId: string; userType: string } }
+  if (staff?.ok) {
+    const at = await svc.from("platform_credentials").select("brokerage_id").eq("id", credentialId).maybeSingle()
+    if (at.error || !at.data?.brokerage_id) return { ok: false, error: at.error?.message ?? "There is no such connection." }
+    sess = { ok: true, s: { userId: staff.userId, brokerageId: at.data.brokerage_id as string, userType: "platform_staff" } }
+  } else {
+    const signed = await telephoneSession()
+    if (!signed.ok) return signed
+    const allowed = await authorizeTelephoneSupervisor(svc, signed.s, "write")
+    if (!allowed.ok) return allowed
+    sess = signed
+  }
+  const { data: row, error } = await svc.from("platform_credentials").select("id, platform, owner_type, owner_id, agent_user_id, brokerage_id, config, is_active")
     .eq("id", credentialId).eq("brokerage_id", sess.s.brokerageId).in("platform", SEAT_PHONE_PLATFORMS).maybeSingle()
   if (error) return { ok: false, error: `${error.message} — nothing was changed` }
   const seatOwned = row && (row.owner_type === "agent" || row.owner_type === "team" || (!row.owner_type && !!row.agent_user_id))
   if (!row || !seatOwned || row.is_active === false) return { ok: false, error: "There is no connected seat or team account here. Nothing was changed." }
+  // Never your own, and only from above the holder (the one rank rule). A team's account is held by its lead.
+  let holder = (row.owner_type === "team" ? null : row.owner_id ?? row.agent_user_id) as string | null
+  if (row.owner_type === "team") {
+    const team = await svc.from("teams").select("team_lead_id").eq("id", row.owner_id).eq("brokerage_id", sess.s.brokerageId).maybeSingle()
+    if (team.error) return { ok: false, error: `${team.error.message} — nothing was changed` }
+    holder = (team.data?.team_lead_id as string | null) ?? null
+  }
+  if (staff?.ok) {
+    if (holder === staff.userId) return { ok: false, error: "Nothing was changed: you cannot approve your own account." }
+  } else if (holder) {
+    const { seatSupervisionRefusal } = await import("@/lib/auth/role-grants")
+    const refusal = await seatSupervisionRefusal(svc, { brokerageId: sess.s.brokerageId, callerUserId: sess.s.userId, callerUserType: sess.s.userType, targetUserId: holder })
+    if (refusal) return { ok: false, error: refusal }
+  }
   const cfg = (row.config && typeof row.config === "object") ? row.config as Record<string, unknown> : {}
   const { inbound_route: _proof, approval: _approval, ...kept } = cfg
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
