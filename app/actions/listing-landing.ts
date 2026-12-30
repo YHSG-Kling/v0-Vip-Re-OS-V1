@@ -652,7 +652,7 @@ export async function submitListingInquiry(input: { listingId: string; name: str
     brokerageId: listing.brokerage_id,
     ownerAgentId: listing.agent_id ?? null,
     source: "listing_landing_page",
-    ...captureAttributionFields(String(input.pageQuery ?? "").slice(0, 2000), { kind: "listing", id: input.listingId }),
+    ...captureAttributionFields(String(input.pageQuery ?? "").slice(0, 2000)),
     first_name: first,
     last_name: rest.join(" ") || null,
     email,

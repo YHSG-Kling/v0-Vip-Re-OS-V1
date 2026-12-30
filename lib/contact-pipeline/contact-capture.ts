@@ -658,6 +658,8 @@ export async function captureContact(
     if (loaded.error) throw new Error(`captureContact: ${loaded.error} (nothing written)`)
     if (loaded.campaign) {
       paidStamp = true
+      // WHO PAID decides: the page the lead landed on (its agent) does not take a lead somebody else's money bought.
+      if (!params.skipAutoAssign) ownerAgentHint = null
       params = {
         ...params,
         campaign_attribution_id: loaded.campaign.marketingCampaignId ?? params.campaign_attribution_id ?? null,

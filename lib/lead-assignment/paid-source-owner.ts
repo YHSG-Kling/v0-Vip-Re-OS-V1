@@ -7,8 +7,8 @@
 // team owner_id = teams.id). No payer key = the brokerage paid, so the brokerage's own rules decide.
 //
 // WHAT PROVES THE CLICK:
-//   · web  — an ad_campaign_id tag, honoured only for a LIVE campaign of THIS tenant on the door the ad points at
-//            (its listing's page, its form, else the website);
+//   · web  — an ad_campaign_id tag, honoured for a LIVE campaign of THIS tenant on whatever page the lead lands;
+//            a tag that cannot be honoured is raised, never dropped quietly;
 //   · Meta — the lead's own campaign_id, only when Graph says is_organic === false and it was created while the ad ran or
 //            within 24h after it was paused (the pause's own ledger row) or ended (end_date).
 //
@@ -23,9 +23,8 @@ import { recordSelfHeal } from "@/lib/kernel/self-heal-ledger"
 type Db = { from: (table: string) => any }
 
 export type AdPayer = { owner_type: "brokerage" | "team" | "agent"; owner_id: string; credential_id?: string | null }
-export type PaidDoor = { kind: "site" } | { kind: "form"; id: string } | { kind: "listing"; id?: string; slug?: string }
 export type PaidSourceRef =
-  | { via: "web"; adCampaignId: string; door: PaidDoor }
+  | { via: "web"; adCampaignId: string }
   | { via: "meta"; externalCampaignId: string; createdTime?: string | null; isOrganic?: boolean | null }
 
 export interface PaidCampaign { adCampaignId: string; marketingCampaignId: string | null; payer: AdPayer | null; payerProblem?: string }
@@ -41,17 +40,14 @@ export type PaidSourceDecision =
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DAY = 86_400_000
 
-/** PURE. The paid tag a page URL carries, with the door the URL names. Null when it carries none. */
+/** PURE. The paid tag a page URL carries, Null when it carries none. */
 export function paidSourceFromPageUrl(url: string | null | undefined): Extract<PaidSourceRef, { via: "web" }> | null {
   if (!url) return null
   let u: URL
   try { u = new URL(url, "https://relative.invalid") } catch { return null }
   const id = (u.searchParams.get("ad_campaign_id") ?? "").trim().toLowerCase()
   if (!UUID_RE.test(id)) return null
-  const bySlug = /^\/listing\/([^/]+)\/?$/.exec(u.pathname)
-  const byId = /^\/listings\/([0-9a-f-]{36})\/?$/i.exec(u.pathname)
-  const door: PaidDoor = bySlug ? { kind: "listing", slug: decodeURIComponent(bySlug[1]) } : byId ? { kind: "listing", id: byId[1].toLowerCase() } : { kind: "site" }
-  return { via: "web", adCampaignId: id, door }
+  return { via: "web", adCampaignId: id }
 }
 
 interface CampaignRow {
@@ -126,32 +122,19 @@ async function pauseClock(db: Db, brokerageId: string, campaignId: string): Prom
   return { at: times.length ? Math.max(...times) : NaN }
 }
 
-/** Does this door carry this ad? A tag alone is not a click on that ad. */
-async function doorMatches(db: Db, brokerageId: string, cfg: Record<string, unknown>, door: PaidDoor): Promise<{ ok: boolean; error?: string }> {
-  const listingId = typeof cfg.listing_id === "string" ? cfg.listing_id : null
-  const formId = typeof cfg.lead_magnet_id === "string" ? cfg.lead_magnet_id : null
-  if (formId) return { ok: door.kind === "form" && door.id === formId }
-  if (!listingId) return { ok: door.kind === "site" }
-  if (door.kind !== "listing") return { ok: false }
-  if (door.id) return { ok: door.id === listingId }
-  const { data, error } = await db.from("listing_landing_pages").select("listing_id").eq("brokerage_id", brokerageId).eq("slug", door.slug ?? "").limit(1)
-  if (error) return { ok: false, error: `the landing page could not be read (${error.message})` }
-  const landing = (data as Array<{ listing_id: string | null }> | null)?.[0]
-  if (landing) return { ok: landing.listing_id === listingId }
-  // No landing page under that slug: it is the listing's OWN public page, /listing/{listings.slug or id} (ad-destination.ts).
-  const own = await db.from("listings").select("id, slug").eq("brokerage_id", brokerageId).eq("id", listingId).limit(1)
-  if (own.error) return { ok: false, error: `the listing could not be read (${own.error.message})` }
-  const row = (own.data as Array<{ id: string; slug: string | null }> | null)?.[0]
-  return { ok: !!row && (door.slug === row.slug || door.slug === row.id) }
-}
+// TOMBSTONE (LV-LEADS r6): `doorMatches` honoured a tag only on the page the ad pointed at, so a paid lead that landed
+// anywhere else (a brand-site fallback) silently went to the brokerage. ROUTE TO WHO PAID: the tagged campaign names the payer
+// whatever page the lead lands on — survivor: loadPaidCampaign below.
 
 /** The ONE tenant-verified read of the campaign a click names. A refused read is `error` (the caller holds), never "unpaid". */
 export async function loadPaidCampaign(db: Db, brokerageId: string, ref: PaidSourceRef): Promise<LoadedPaidCampaign> {
   const q = db.from("ad_campaigns").select(CAMPAIGN_COLUMNS).eq("brokerage_id", brokerageId)
   const { data, error } = await (ref.via === "web" ? q.eq("id", ref.adCampaignId) : q.eq("targeting_config->>external_campaign_id", ref.externalCampaignId)).limit(1)
-  if (error) return { error: `the ad campaign could not be read (${error.message})` }
+  // A tag the routing cannot read is SAID (one open item per brokerage: a visitor can type any id into a URL).
+  const tagUnread = (why: string) => ref.via === "web" ? raisePaidException(db, brokerageId, `brokerage:${brokerageId}:ad_tag`, "paid_payer_unhonoured", `${why} (ad_campaign_id=${ref.adCampaignId})`) : undefined
+  if (error) { await tagUnread(`the ad campaign a lead's link names could not be read (${error.message})`); return { error: `the ad campaign could not be read (${error.message})` } }
   const c = ((data ?? []) as CampaignRow[])[0]
-  if (!c) return { note: "the click names no campaign of this brokerage" }
+  if (!c) { await tagUnread("a lead's link names an ad campaign this brokerage does not have, so who paid is unknown"); return { note: "the click names no campaign of this brokerage" } }
   const cfg = c.targeting_config ?? {}
   if (ref.via === "meta") {
     const paused = c.status === "paused" || c.status === "ended" ? await pauseClock(db, brokerageId, c.id) : { at: NaN }
@@ -166,11 +149,10 @@ export async function loadPaidCampaign(db: Db, brokerageId: string, ref: PaidSou
       }
       return { note: `not counted as paid: ${why}` }
     }
-  } else {
-    if (c.status !== "live") return { note: `ad tag ignored: the campaign is ${c.status ?? "not live"}` }
-    const door = await doorMatches(db, brokerageId, cfg, ref.door)
-    if (door.error) return { error: door.error }
-    if (!door.ok) return { note: "ad tag ignored: this ad does not point at this page" }
+  } else if (c.status !== "live") {
+    const owner = (cfg.payer as { owner_type?: string } | null | undefined)?.owner_type
+    if (cfg.payer && owner !== "brokerage") await raisePaidException(db, brokerageId, `ad_campaign:${c.id}`, "paid_payer_unhonoured", `a lead came in on this ad's link while the campaign is ${c.status ?? "not live"}; the brokerage did not pay for it, so check who the lead belongs to`)
+    return { note: `ad tag ignored: the campaign is ${c.status ?? "not live"}` }
   }
   // No payer key = the brokerage paid. A payer key that cannot be read is NEVER quietly the brokerage.
   const p = cfg.payer as AdPayer | null | undefined

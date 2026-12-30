@@ -243,8 +243,10 @@ async function main() {
 
     const { captureAttributionFields } = await import("../lib/lead-magnets/attribution")
     const { captureContact } = await import("../lib/contact-pipeline/contact-capture")
-    const web = async (s: MemClient, q: string, door: any) => {
-      const c = await captureContact({ brokerageId: A, source: "website", first_name: "Mo", last_name: "Web", email: "mo@example.test", tcpa_consent: false, ownerAgentId: HOUSE, ...captureAttributionFields(q, door) } as never, { client: s as never })
+    // The landing page is passed only so this runs at base too, where the page still gated the tag.
+    const fields = (q: string, landing: unknown = { kind: "site" }) => (captureAttributionFields as any)(q, landing)
+    const web = async (s: MemClient, q: string, _landing?: unknown) => {
+      const c = await captureContact({ brokerageId: A, source: "website", first_name: "Mo", last_name: "Web", email: "mo@example.test", tcpa_consent: false, ownerAgentId: HOUSE, ...fields(q, _landing) } as never, { client: s as never })
       return rows(s, "contacts").find((x) => x.id === c.contactId)
     }
     const tag = `?ad_campaign_id=${U(101)}&utm_source=facebook&utm_medium=paid_social`
@@ -253,9 +255,27 @@ async function main() {
     check("POSITIVE CONTROL: a live site ad's tag on the website → payer, attribution + utm", site?.agent_id === PAYER && site?.campaign_attribution_id === U(201) && site?.utm_source === "facebook", site)
     const same = await web(db({ ad_campaigns: listingAd() }, {}, "solo_agent"), tag, { kind: "listing", id: U(701) })
     check("the ad for THIS listing, on this listing's door → payer", same?.agent_id === PAYER, same)
+    // RULE MOVED BY THE OWNER ("Route to who paid", integrator's reading, r6): the tag names the payer on any page.
     for (const [name, over, door] of [
-      ["another listing's door (listing agent keeps the lead)", { ad_campaigns: listingAd() }, { kind: "listing", id: U(702) }],
+      ["another listing's page", { ad_campaigns: listingAd() }, { kind: "listing", id: U(702) }],
       ["a form the ad does not point at", {}, { kind: "form", id: U(800) }],
+      ["the brand site, for a listing ad", { ad_campaigns: listingAd() }, { kind: "site" }],
+    ] as const) {
+      const r = await web(db(over as never, {}, "brokerage"), tag, door)
+      check(`r6: agent-paid tag landing on ${name} → the agent who paid`, r?.agent_id === PAYER && !!r?.metadata?.paid_source, r)
+    }
+    const houseAd = `?ad_campaign_id=${U(103)}`
+    const onAgentPage = await captureContact({ brokerageId: A, source: "website", first_name: "Bo", last_name: "Web", email: "bo@example.test", tcpa_consent: false, ownerAgentId: COVER, ...fields(houseAd) } as never, { client: db() as never })
+    const bo = rows(G.__LVL.svc, "contacts").find((x) => x.id === onAgentPage.contactId)
+    check("r6: brokerage-paid tag on an agent's page → the brokerage's rules, not that agent", bo?.agent_id === HOUSE, bo?.agent_id)
+    const plain = await captureContact({ brokerageId: A, source: "website", first_name: "Cy", last_name: "Web", email: "cyw@example.test", tcpa_consent: false, ownerAgentId: COVER } as never, { client: db() as never })
+    check("r6: CONTROL: no tag → the page's agent, as before", rows(G.__LVL.svc, "contacts").find((x) => x.id === plain.contactId)?.agent_id === COVER)
+    for (const [name, q, over] of [["another tenant's campaign", `?ad_campaign_id=${U(106)}`, {}], ["a paused agent-paid campaign", tag, { ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { status: "paused" })] }]] as const) {
+      const s = db(over as never)
+      await captureContact({ brokerageId: A, source: "website", first_name: "Di", last_name: "Web", email: "di@example.test", tcpa_consent: false, ...fields(q) } as never, { client: s as never })
+      check(`r6: a tag naming ${name} raises an exception naming why`, rows(s, "self_heal_events").some((x) => x.detail?.flow === "paid_payer_unhonoured" && /ad/.test(x.detail?.reason ?? "")), rows(s, "self_heal_events"))
+    }
+    for (const [name, over, door] of [
       ["a paused campaign", { ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { status: "paused" })] }, { kind: "site" }],
     ] as const) {
       const r = await web(db(over as never, {}, "solo_agent"), tag, door)
@@ -267,7 +287,7 @@ async function main() {
     const { paidSourceFromPageUrl, loadPaidCampaign } = await import("../lib/lead-assignment/paid-source-owner")
     const ref = paidSourceFromPageUrl(`https://app.example.test/listing/oak?ad_campaign_id=${U(101)}`)
     const lp = db({ ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { targeting_config: { listing_id: U(701) } })], listing_landing_pages: [{ id: "lp", brokerage_id: A, listing_id: U(701), slug: "oak", status: "published" }] })
-    check("/listing/<slug> resolves to that listing's door", ref?.door?.kind === "listing" && (await loadPaidCampaign(lp, A, ref)).campaign?.adCampaignId === U(101), ref)
+    check("a tagged page URL resolves to its campaign", (await loadPaidCampaign(lp, A, ref)).campaign?.adCampaignId === U(101), ref)
     check("the listing inquiry door, its form and the widget door carry the tag", /captureAttributionFields\(/.test(src("app/actions/listing-landing.ts")) && /pageQuery: window\.location\.search/.test(src("app/listings/[listingId]/public-info-form.tsx")) && /paidSourceFromPageUrl\(source_page_url\)/.test(src("app/api/widget/intake/route.ts")) && /paidSource: attribution\?\.adCampaignId/.test(src("lib/kernel/lead-magnets.ts")))
 
     process.env.FACEBOOK_APP_ID ||= "app"; process.env.FACEBOOK_APP_SECRET ||= "secret"; process.env.SECRETS_ENCRYPTION_KEY ||= "0".repeat(64)
@@ -707,16 +727,23 @@ async function main() {
     check("§10 P2: an agent-paid-only campaign says who paid, not 'no spend source'", /paid by an agent; that amount is excluded from brokerage totals/.test(row(1)?.cost?.note ?? "") && !/no spend source/.test(row(1)?.cost?.note ?? ""), roi.ok ? row(1)?.cost : roi.error)
     check("§10 P2: CONTROL: the brokerage-paid campaign still carries its $20", row(3)?.cost?.cents === 2000, row(3)?.cost)
 
-    // The ads side's own-page destination for a listing with no landing page (/listing/{listings.slug}).
-    const { paidSourceFromPageUrl, resolvePaidSourceOwner } = await import("../lib/lead-assignment/paid-source-owner")
-    const LST = U(60)
-    const own = () => db({ ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { targeting_config: { listing_id: LST, payer: { owner_type: "agent", owner_id: PAYER_U, credential_id: `pc-${PAYER_U}` } } })], listings: [{ id: LST, brokerage_id: A, slug: "12-oak" }], listing_landing_pages: [] })
-    const click = async (slug: string): Promise<any> => resolvePaidSourceOwner(own() as never, A, paidSourceFromPageUrl(`https://app.example.test/listing/${slug}?ad_campaign_id=${U(101)}&utm_source=facebook`)!)
-    const hit = await click("12-oak")
-    check("§10: an agent-paid ad to the listing's own page routes to that agent", hit.kind === "agent" && hit.agentId === PAYER, hit)
-    check("§10: CONTROL: another listing's page is not that ad", (await click("99-elm")).kind === "none")
+    // r6: the other spend reads go through the same filter.
+    const cal = await import("../lib/campaigns/roi-calculator")
+    const mkt = [1, 3].map((n) => ({ ...mk(n), campaign_type: "ad" }))
+    const calc = world({ marketing_campaigns: mkt, campaign_roi: [], channel_performance: [] })
+    const agentOnly: any = await cal.recalculateCampaignROI(U(201), A, true)
+    const paidByHouse: any = await cal.recalculateCampaignROI(U(203), A, true)
+    check("r6: roi-calculator campaign: the agent's $70 is not the brokerage's spend (CONTROL: $20 counts)", agentOnly.roi?.derived_channel_spend === 0 && paidByHouse.roi?.derived_channel_spend === 20, [agentOnly.roi?.derived_channel_spend ?? agentOnly.error, paidByHouse.roi?.derived_channel_spend ?? paidByHouse.error])
+    const channels: any = await cal.recalculateChannelPerformance(A, since, new Date(at.getTime() + 86_400_000).toISOString().slice(0, 10), true, world({ marketing_campaigns: mkt, channel_performance: [] }) as never)
+    const adRow = channels.channels?.find((c: any) => c.channel_type === "ad")
+    check("r6: roi-calculator channel rollup: ad spend is the brokerage's $20", adRow?.spend === 20, adRow ?? channels.error)
+    const { MANAGER_FACT_LOADERS } = await import("../lib/managers/deliberation")
+    const running = [1, 2, 3].map((n) => ({ ...CAMPAIGNS()[n - 1], campaign_name: `ad-${n}` }))
+    const argued: any = await MANAGER_FACT_LOADERS.ads_manager!(world({ ad_campaigns: running }) as never, { brokerageId: A, now: at } as never)
+    check("r6: deliberation argues the brokerage's ad alone", argued.facts.length === 1 && /ad-3.*\$20/.test(argued.facts[0]), argued.facts)
 
     // Pause with no record of when.
+    const { resolvePaidSourceOwner } = await import("../lib/lead-assignment/paid-source-owner")
     const ref = { via: "meta" as const, externalCampaignId: "meta-1", createdTime: at.toISOString(), isOrganic: false }
     const paused = db({ ad_campaigns: [campaign(1, { owner_type: "agent", owner_id: PAYER_U }, { status: "paused" })] })
     await resolvePaidSourceOwner(paused as never, A, ref)
