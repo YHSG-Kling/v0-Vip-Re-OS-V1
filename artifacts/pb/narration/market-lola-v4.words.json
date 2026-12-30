@@ -1,0 +1,219 @@
+{
+ "evidence": "SANDBOX (ElevenLabs TEST account, owner: test only)",
+ "voice": "Lola (MQCqYs9QBU817XwwHCTz)",
+ "model": "eleven_v4",
+ "provider_duration_secs": 15.28,
+ "file": "market-lola-v4.mp3",
+ "words": [
+  {
+   "text": "Here",
+   "start": 0.0,
+   "end": 0.24
+  },
+  {
+   "text": "is",
+   "start": 0.32,
+   "end": 0.4
+  },
+  {
+   "text": "what",
+   "start": 0.48,
+   "end": 0.56
+  },
+  {
+   "text": "Sampleton",
+   "start": 0.64,
+   "end": 1.12
+  },
+  {
+   "text": "homes",
+   "start": 1.2,
+   "end": 1.52
+  },
+  {
+   "text": "did",
+   "start": 1.6,
+   "end": 1.68
+  },
+  {
+   "text": "last",
+   "start": 1.76,
+   "end": 2.0
+  },
+  {
+   "text": "month.",
+   "start": 2.08,
+   "end": 2.72
+  },
+  {
+   "text": "The",
+   "start": 2.96,
+   "end": 3.04
+  },
+  {
+   "text": "median",
+   "start": 3.2,
+   "end": 3.36
+  },
+  {
+   "text": "price",
+   "start": 3.44,
+   "end": 3.84
+  },
+  {
+   "text": "was",
+   "start": 3.96,
+   "end": 4.08
+  },
+  {
+   "text": "five",
+   "start": 4.16,
+   "end": 4.4
+  },
+  {
+   "text": "hundred",
+   "start": 4.48,
+   "end": 4.64
+  },
+  {
+   "text": "twelve",
+   "start": 4.8,
+   "end": 5.04
+  },
+  {
+   "text": "thousand",
+   "start": 5.2,
+   "end": 5.52
+  },
+  {
+   "text": "dollars.",
+   "start": 5.6,
+   "end": 6.36
+  },
+  {
+   "text": "A",
+   "start": 6.56,
+   "end": 6.64
+  },
+  {
+   "text": "typical",
+   "start": 6.72,
+   "end": 7.04
+  },
+  {
+   "text": "home",
+   "start": 7.12,
+   "end": 7.44
+  },
+  {
+   "text": "took",
+   "start": 7.56,
+   "end": 7.68
+  },
+  {
+   "text": "twenty-four",
+   "start": 7.76,
+   "end": 8.32
+  },
+  {
+   "text": "days",
+   "start": 8.4,
+   "end": 8.72
+  },
+  {
+   "text": "on",
+   "start": 8.76,
+   "end": 8.8
+  },
+  {
+   "text": "the",
+   "start": 8.84,
+   "end": 8.88
+  },
+  {
+   "text": "market.",
+   "start": 8.96,
+   "end": 9.68
+  },
+  {
+   "text": "There",
+   "start": 9.92,
+   "end": 10.08
+  },
+  {
+   "text": "are",
+   "start": 10.2,
+   "end": 10.32
+  },
+  {
+   "text": "one",
+   "start": 10.4,
+   "end": 10.48
+  },
+  {
+   "text": "hundred",
+   "start": 10.56,
+   "end": 10.72
+  },
+  {
+   "text": "thirty-six",
+   "start": 10.96,
+   "end": 11.44
+  },
+  {
+   "text": "homes",
+   "start": 11.52,
+   "end": 11.84
+  },
+  {
+   "text": "listed",
+   "start": 11.92,
+   "end": 12.24
+  },
+  {
+   "text": "right",
+   "start": 12.32,
+   "end": 12.48
+  },
+  {
+   "text": "now.",
+   "start": 12.64,
+   "end": 13.04
+  },
+  {
+   "text": "Open",
+   "start": 13.28,
+   "end": 13.52
+  },
+  {
+   "text": "the",
+   "start": 13.56,
+   "end": 13.6
+  },
+  {
+   "text": "email",
+   "start": 13.68,
+   "end": 14.0
+  },
+  {
+   "text": "for",
+   "start": 14.08,
+   "end": 14.16
+  },
+  {
+   "text": "the",
+   "start": 14.24,
+   "end": 14.32
+  },
+  {
+   "text": "full",
+   "start": 14.4,
+   "end": 14.56
+  },
+  {
+   "text": "picture.",
+   "start": 14.64,
+   "end": 15.36
+  }
+ ]
+}
