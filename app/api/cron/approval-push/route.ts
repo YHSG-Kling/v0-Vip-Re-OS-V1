@@ -61,6 +61,17 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    // Video scripts, finished videos and draft posts (wave 160, pilot B): remind, escalate once at 24 h, expire at 72 h.
+    try {
+      const { sweepPromoApprovals } = await import("@/lib/video/promo-approval-loop")
+      const v = await sweepPromoApprovals(supabase)
+      agentAlerts += v.reminded
+      managerEscalations += v.escalated
+      errors.push(...v.errors)
+    } catch (e: any) {
+      errors.push(`video approval sweep: ${e?.message ?? String(e)}`)
+    }
+
     // WAVE 157 (157R.2, D08 / W157-32): HELD SENDS PAST THEIR REVIEW WINDOW EXPIRE DURABLY — one terminal row each (who: the
     // deterministic rule; when; why: the tenant's window and the hold's age), never a send. The expired hold stays in the approval
     // queue until a person re-drafts or dismisses it (lib/providers/dispatch.ts expireAgedHeldSends). Tenants are those with a hold

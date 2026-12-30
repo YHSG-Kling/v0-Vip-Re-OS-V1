@@ -182,6 +182,10 @@ export function VideoPanel({ listingId, brokerageId, videos, templates, onVideos
           | "just_sold",
       })
       const label = PROMO_EVENTS.find(e => e.value === promoEvent)?.label ?? promoEvent
+      if (result.status === "awaiting_approval") {
+        toast({ title: `${label} script ready to approve`, description: result.reason })
+        return
+      }
       if (result.status === "remotion_pending") {
         toast({
           title: `${label} promo queued`,

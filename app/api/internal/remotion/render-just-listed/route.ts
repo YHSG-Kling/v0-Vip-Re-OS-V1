@@ -215,14 +215,27 @@ export async function POST(req: NextRequest) {
   // narration on script_content. Found via video_metadata.promo_ledger_id —
   // the ledger carries no script column live. Absent → older row or a refused
   // staging insert → the draft fallback below runs (pre-fix behavior).
-  let stagedProject: { id: string; script_content: string | null } | null = null
+  let stagedProject: { id: string; script_content: string | null; video_metadata?: Record<string, unknown> | null } | null = null
   {
     const { data: stagedRows } = await svc.from("ai_video_projects")
-      .select("id, script_content")
+      .select("id, script_content, video_metadata")
       .contains("video_metadata", { promo_ledger_id: promo.id, narration_precleared: true })
       .order("created_at", { ascending: false })
       .limit(1)
-    stagedProject = (stagedRows?.[0] as { id: string; script_content: string | null } | undefined) ?? null
+    stagedProject = (stagedRows?.[0] as { id: string; script_content: string | null; video_metadata?: Record<string, unknown> | null } | undefined) ?? null
+  }
+
+  // NO RENDER WITHOUT AN APPROVED SCRIPT (wave 160, pilot B): the release records who approved; without it the row goes back.
+  const scriptApproval = stagedProject?.video_metadata?.script_approval as { by?: string } | undefined
+  if (!scriptApproval?.by) {
+    // A row staged before this rule is put on the approvals queue; one with no stored script cannot be approved and fails.
+    if (stagedProject) {
+      await sentinelWrite(svc, svc.from("ai_video_projects")
+        .update({ status: "script_ready", approval_status: "pending_review", video_metadata: { ...(stagedProject.video_metadata ?? {}), shot_plan: { held: "script not approved" } } })
+        .eq("id", stagedProject.id), { table: "ai_video_projects", flow: "listing_promo_fail", reason: "puts the stored script on the approvals queue; the refusal is returned to the caller" })
+    }
+    const back = await svc.from("listing_promo_videos").update(stagedProject ? { status: "queued" } : { status: "failed", error_message: "no stored script to approve" }).eq("id", promo.id).eq("status", "rendering")
+    return NextResponse.json({ ok: false, error: back.error ? `script not approved; the row could not be returned: ${back.error.message}` : "script not approved" }, { status: 409 })
   }
 
   try {
@@ -298,6 +311,8 @@ export async function POST(req: NextRequest) {
       title:           `${promoEventLabel(promo.event_type)} — ${facts.address}`,
       script_content:  script,
       video_type:      "listing_promo",
+      // The script was approved; the finished cut is a second decision.
+      approval_status: "pending_review",
       status:          hybrid ? "generating" : "completed",
       usage_intent:    "public_marketing",
       audience_type:   "customer_facing",
@@ -307,6 +322,8 @@ export async function POST(req: NextRequest) {
       compliance_evaluated_at: new Date().toISOString(),
       video_metadata: {
         promo_event_type: promo.event_type,
+        script_approval:  scriptApproval,
+        rendered_at:      new Date().toISOString(),
         promo_ledger_id:  promo.id,
         listing_id:       promo.listing_id,
         voiceover_url:    voiceoverUrl,
@@ -398,6 +415,8 @@ export async function POST(req: NextRequest) {
         video_metadata: {
           promo_event_type: promo.event_type,
           promo_ledger_id:  promo.id,
+          script_approval:  scriptApproval,
+          rendered_at:      new Date().toISOString(),
           listing_id:       promo.listing_id,
           voiceover_url:    voiceoverUrl,
           remotion_only:    false,

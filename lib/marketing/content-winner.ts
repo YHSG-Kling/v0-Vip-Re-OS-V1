@@ -28,7 +28,7 @@
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import { listSocialBaselines } from "./social-baselines"
-import { judgeContentWinner, WINNER_WINDOW_DAYS } from "./content-winner-verdict"
+import { judgeContentWinner, judgeContentLoser, WINNER_WINDOW_DAYS } from "./content-winner-verdict"
 import { publishManagerSignal } from "@/lib/kernel/manager-signals"
 
 type Svc = ReturnType<typeof createServiceClient>
@@ -40,15 +40,15 @@ interface DetectResult { judged: number; winners: number; signalled: number; ski
  * organic baseline and publish `content_winner` for each winner. A refused
  * read is reported, not read as "no posts".
  */
-async function detectContentWinners(brokerageId: string, client?: Svc, now: Date = new Date()): Promise<DetectResult> {
+export async function detectContentWinners(brokerageId: string, client?: Svc, now: Date = new Date(), known?: Awaited<ReturnType<typeof listSocialBaselines>>): Promise<DetectResult> {
   const svc = client ?? createServiceClient()
-  const baselines = await listSocialBaselines(brokerageId)
+  const baselines = known ?? await listSocialBaselines(brokerageId)
   if (baselines.length === 0) return { judged: 0, winners: 0, signalled: 0 }
 
   const sinceIso = new Date(now.getTime() - WINNER_WINDOW_DAYS * 86_400_000).toISOString()
   const { data: posts, error: postsError } = await svc
     .from("social_posts")
-    .select("id, platform, post_type, listing_id, content, published_at")
+    .select("id, platform, post_type, listing_id, agent_id, content, published_at")
     .eq("brokerage_id", brokerageId)
     .eq("status", "published")
     .gte("published_at", sinceIso)
@@ -58,7 +58,7 @@ async function detectContentWinners(brokerageId: string, client?: Svc, now: Date
     console.error("[content-winner] social_posts read refused:", postsError.message)
     return { judged: 0, winners: 0, signalled: 0, skippedRefusal: postsError.message }
   }
-  const rows = (posts ?? []) as Array<{ id: string; platform: string; post_type: string | null; listing_id: string | null; content: string | null; published_at: string | null }>
+  const rows = (posts ?? []) as Array<{ id: string; platform: string; post_type: string | null; listing_id: string | null; agent_id: string | null; content: string | null; published_at: string | null }>
   if (rows.length === 0) return { judged: 0, winners: 0, signalled: 0 }
 
   // Latest measurement per post (the sync appends a row per measurement).
@@ -83,7 +83,14 @@ async function detectContentWinners(brokerageId: string, client?: Svc, now: Date
     if (!m) continue
     judged++
     const verdict = judgeContentWinner({ postId: p.id, platform: p.platform, postType: p.post_type ?? "post", impressions: m.impressions, engagements: m.engagements }, baselines)
-    if (!verdict) continue
+    if (!verdict) {
+      const loser = judgeContentLoser({ postId: p.id, platform: p.platform, postType: p.post_type ?? "post", impressions: m.impressions, engagements: m.engagements }, baselines)
+      if (loser) {
+        const { proposeNextPiece } = await import("@/lib/video/promo-approval-loop")
+        await proposeNextPiece(svc, { brokerageId, post: p, verdict: loser })
+      }
+      continue
+    }
     winners++
     const excerpt = (p.content ?? "").replace(/\s+/g, " ").trim().slice(0, 140)
     const r = await publishManagerSignal({
