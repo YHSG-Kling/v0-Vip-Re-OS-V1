@@ -95,6 +95,7 @@ function violationsFor(content: string, stateCode: string, classes: StateClassRo
     const className = c.protected_class.toLowerCase()
     if ((c.rule_scope ?? "advertising") === "advertising" && lower.includes(className)) {
       violations.push({
+        state_code:           stateCode,
         rule_category:        "regulatory",
         rule_name:            `state_fair_housing_${c.protected_class.replace(/\s+/g, "_")}`,
         severity:             sev,
@@ -112,6 +113,7 @@ function violationsFor(content: string, stateCode: string, classes: StateClassRo
         const matches = content.match(re)
         if (matches && matches.length > 0) {
           violations.push({
+            state_code:           stateCode,
             rule_category:        "regulatory",
             rule_name:            `state_fair_housing_pattern_${c.protected_class.replace(/\s+/g, "_")}`,
             severity:             sev,

@@ -475,12 +475,13 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
     let copy: "sender_variant" | "same_text" = ownVoice.get(owner) ? "sender_variant" : "same_text"
     let variantVersion: string | null = null
     let why = ""
+    let advisories = gate.advisories
     if (copy === "sender_variant" && input.launch) {
       const v = await draft(svc, { brokerageId: actor.brokerageId, senderUserId: owner, platform: String(a.platform).toLowerCase(), approvedText: content })
       if (v.ok) {
         // THE EXISTING FAIR-HOUSING GATE on the exact words this sender will publish.
         const vg = await complianceGate({ content: v.text, brokerageId: actor.brokerageId, authorUserId: owner })
-        if (vg.passed) { content = v.text; variantVersion = v.voiceVersion }
+        if (vg.passed) { content = v.text; variantVersion = v.voiceVersion; advisories = vg.advisories }
         else { copy = "same_text"; why = " Their drafted variant was held by the fair-housing gate, so the approved text is used." }
       } else { copy = "same_text"; why = ` ${v.reason} — the approved text is used.` }
     }
@@ -515,6 +516,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
         // Lineage FLAT on post_brief (PostgREST `post_brief->>key` reads one level). Set by THIS code only — a model's output is
         // the `content` string and nothing else: it can never set the tenant, the account, the owner or the approval.
         post_brief: {
+          ...(advisories?.length ? { state_advisories: advisories } : {}),
           source: COORDINATED_POST_SOURCE,
           coordinated_source_post_id: source.id,
           coordinated_digest: digest,

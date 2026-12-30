@@ -286,7 +286,7 @@ export async function runManagerDissent(
     let stateGaps: string[] = []
     try {
       const state = await evaluateStateProtectedClasses({ content: `${p.subject ?? ""} ${p.body}`, brokerageId })
-      stateAdvisories = state.violations.map((v) => formatStateFairHousingAdvisory(v, "the brokerage's states"))
+      stateAdvisories = state.violations.map((v) => formatStateFairHousingAdvisory(v))
       stateGaps = state.advisories
     } catch (e) {
       stateAdvisories = [`state Fair Housing could not be checked: ${(e as Error)?.message ?? String(e)}`]
