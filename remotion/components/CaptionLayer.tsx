@@ -95,6 +95,10 @@ export interface CaptionLayerProps {
    * on the safe inset exactly as before (cinemaCaptionStyle.bandBottom).
    */
   bandBottom?: number
+  /** True → a cue appears whole on its first frame (no cross-fade, so two lines never ghost over each other). */
+  cut?: boolean
+  /** Type size as a share of the cinema caption step. Absent → 1. */
+  scale?: number
   /**
    * WAVE 90 (lane 90E — the AFTER renders): the band's RIGHT inset, px from the
    * frame's right edge, when a presenter ring stands in the bottom-right corner
@@ -196,7 +200,7 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = (props) => {
           flexDirection: "column",
           alignItems: "center",
           padding: `0 ${cs.sidePad}px`,
-          opacity,
+          opacity: props.cut ? 1 : opacity,
           scale: enterScale,
         }}
       >
@@ -212,7 +216,7 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = (props) => {
           <span
             style={{
               color: "#FFFFFF",
-              fontSize: cs.fontSize,
+              fontSize: cs.fontSize * (props.scale ?? 1),
               lineHeight: cs.lineHeight,
               fontWeight: 800,
               letterSpacing: -0.5,

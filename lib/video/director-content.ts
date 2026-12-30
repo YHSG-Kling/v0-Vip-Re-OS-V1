@@ -57,6 +57,9 @@ export function brandBlock(id: DirectorIdentity): Record<string, unknown> {
     accentColor: id.accentColor,
     brokerageName: id.brokerageName,
     showEhoMark: true,
+    ...(id.agentName ? { agentName: id.agentName } : {}),
+    ...(id.agentPhone ? { agentPhone: id.agentPhone } : {}),
+    ...(id.agentPhotoUrl ? { agentPhotoUrl: id.agentPhotoUrl } : {}),
     ...(id.logoUrl ? { logoUrl: id.logoUrl } : {}),
   }
 }
