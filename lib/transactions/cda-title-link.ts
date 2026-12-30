@@ -10,7 +10,7 @@ import type { SupabaseClient } from "@supabase/supabase-js"
 export async function signedCdaLink(
   db: SupabaseClient<any, any, any>,
   cda: { id: string; transaction_id: string; brokerage_id: string; generated_pdf_url?: string | null; field_values?: unknown },
-): Promise<{ url: string; signedCopy: boolean } | null> {
+): Promise<{ url: string; signedCopy: boolean; bucket: string; path: string } | null> {
   const esign = (cda.field_values as { broker_esign?: { mode?: string; document_id?: string | null } } | null)?.broker_esign
   let row: { id: string; ref: string | null | undefined } = { id: cda.id, ref: cda.generated_pdf_url }
   if (esign?.mode === "external_signed") {
@@ -28,5 +28,16 @@ export async function signedCdaLink(
   if (!grant.ok) return null
   const { siteUrl } = await import("@/lib/platform/site-url")
   const url = documentShareUrl(ref, grant.grant, siteUrl())
-  return url?.startsWith("http") ? { url, signedCopy: esign?.mode === "external_signed" } : null
+  return url?.startsWith("http") ? { url, signedCopy: esign?.mode === "external_signed", bucket: parsed.bucket, path: parsed.path } : null
+}
+
+/** F7 (wave 160): a link to a file that is gone is a CDA sent without its document. True only when storage can sign the
+ *  object right now (a missing object is refused there); any failure is false — nobody checked is not readable. */
+export async function cdaObjectReadable(svc: { storage: { from: (b: string) => any } }, at: { bucket: string; path: string }): Promise<boolean> {
+  try {
+    const { data, error } = await svc.storage.from(at.bucket).createSignedUrl(at.path, 60)
+    return !error && !!data?.signedUrl
+  } catch {
+    return false
+  }
 }
