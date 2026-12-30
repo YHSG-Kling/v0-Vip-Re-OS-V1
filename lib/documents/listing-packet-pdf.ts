@@ -65,7 +65,7 @@ const PACKET_DISCLAIMER =
 
 /** Keys the walker never renders as body content. `disclaimer` is lifted to the
  *  spec-level disclaimer block; `qr` is a base64 data URL, not prose. */
-const WALKER_SKIP_KEYS = new Set(["disclaimer", "qr"])
+const WALKER_SKIP_KEYS = new Set(["disclaimer", "qr", "authorship"])
 
 /** "avgMonthlyCost" / "flood_zone_status" → "Avg Monthly Cost" / "Flood Zone Status". */
 // Module-private since 2026-09-08 — no importer outside this file (category B tranche).
@@ -222,6 +222,41 @@ function genericDocSections(doc: PacketDocumentLike): ClientPdfSection[] {
 const money = (n: number | null | undefined) =>
   n == null ? null : `$${Math.round(n).toLocaleString("en-US")}`
 
+/** The mark on an appraiser section built from recorded facts alone (wave 160 LP2; CLAUDE.md §5). */
+export const RECORDED_FACTS_AUTHORSHIP = "recorded-facts-v1"
+
+/** PURE — the appraiser section: what the listing record holds, verbatim, and nothing a model wrote. No value opinion, no
+ *  market commentary, no comparables. A blank field is left out. */
+export function appraiserPropertyFacts(l: Record<string, any>): Record<string, unknown> {
+  const sqft = l.sqft ?? l.square_feet
+  const lot = l.lot_size != null && l.lot_size !== "" ? `${l.lot_size}${l.lot_size_unit === "acres" ? " acres" : l.lot_size_unit ? ` ${l.lot_size_unit}` : ""}` : null
+  return {
+    address: [l.address, l.city, l.state, l.zip].filter(Boolean).join(", "),
+    propertyType: l.property_type ?? null,
+    bedrooms: l.bedrooms ?? null,
+    bathrooms: l.bathrooms ?? null,
+    squareFeet: sqft ?? null,
+    yearBuilt: l.year_built ?? null,
+    lotSize: lot,
+    reportType: "Property Information Summary",
+    authorship: RECORDED_FACTS_AUTHORSHIP,
+    disclaimer: "Facts from the listing record. This is not an appraisal and contains no opinion of value.",
+  }
+}
+
+/** PURE — a packet job holding an OLDER, model-written appraiser section serves neither that section nor the binder printed
+ *  with it. Every other section, and a recorded-facts job, is left exactly as it was (the same object). */
+export function withholdModelAppraiserSection<T extends Record<string, any>>(job: T): T {
+  const docs: any[] | undefined = job?.config?.content
+  const modelWritten = (d: any) => d?.type === "appraiser_report" && !!d.content && d.content.authorship !== RECORDED_FACTS_AUTHORSHIP
+  if (!Array.isArray(docs) || !docs.some(modelWritten)) return job
+  return {
+    ...job,
+    output_url: null,
+    config: { ...job.config, content: docs.map((d) => (modelWritten(d) ? { type: d.type, name: d.name, status: "withheld" } : d)) },
+  }
+}
+
 /**
  * PURE spec builder: PacketDocument[] (config.content) + listing facts + brand
  * + the packet-level QR → the printable binder spec renderClientPdf consumes.
@@ -236,7 +271,8 @@ export function listingPacketSpec(
   const sections: ClientPdfSection[] = []
   const disclaimers: string[] = [PACKET_DISCLAIMER]
 
-  for (const doc of documents ?? []) {
+  const kept = withholdModelAppraiserSection({ config: { content: documents ?? [] } }).config.content as PacketDocumentLike[]
+  for (const doc of kept) {
     switch (doc?.type) {
       case "listing_flyer":
         sections.push(...flyerSections(doc, qr))

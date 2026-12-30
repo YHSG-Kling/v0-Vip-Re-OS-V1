@@ -216,6 +216,20 @@ export const APPRAISER_REACH_ROUTES: readonly AppraiserReachRoute[] = [
       "THE ONE VIOLATION FOUND. The prompt carries the listing address and the deal's services, and the model is asked for per-vendor messages — a model nudging an appraiser about a specific property is precisely what appraiser-independence rules forbid. GATED: the action now calls modelAuthoredToVendorVerdict BEFORE the model call and refuses, so no such text is ever produced (and no model spend is incurred producing it).",
   },
   {
+    file: "app/actions/ai-listing-packet.ts",
+    what: "fetchAppraiserSiteReport — the packet's appraiser section and the printed binder",
+    reachesVendor: true,
+    authorship: "deterministic",
+    finding: "FIXED wave 160 LP2: a model wrote this section. It now prints recorded listing facts (lib/documents/listing-packet-pdf.ts appraiserPropertyFacts); older model-written sections and their binders are withheld on read.",
+  },
+  {
+    file: "app/actions/appraisal-defense.ts",
+    what: "buildAppraisalDefensePackage — the one-pager handed to the appraiser",
+    reachesVendor: true,
+    authorship: "deterministic",
+    finding: "FIXED wave 160 LP2: AI-web-search comparables, model price recommendations and model rationales are left out; the contract price is only what the agent entered.",
+  },
+  {
     // wave 155 (155B2 retired the uncalled duplicate in app/actions/vendor-marketplace.ts; survivor: lib/kernel/vendors.ts COMMAND 5,
     // reached through app/actions/vendors-kernel.ts) — repointed by lane 155K at the integrator's request.
     file: "lib/kernel/vendors.ts",

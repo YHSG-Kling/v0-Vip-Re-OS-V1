@@ -230,7 +230,7 @@ export async function generateListingPacket(config: ListingPacketConfig) {
         listingId: config.listingId,
         documentType: "listing_packet",
         spec,
-        metadata: { packetId: packet.id, sections: documents.map(d => d.type) },
+        metadata: { packetId: packet.id, sections: documents.map(d => d.type), appraiser_section: "recorded-facts-v1" },
       })
       if (produced.ok && produced.pdfUrl) printedPdfUrl = produced.pdfUrl
       else printError = produced.error ?? "PDF production failed"
@@ -647,63 +647,16 @@ async function fetchAppraiserSiteReport(listing: any) {
   const auth = await requireCaller()
   if (!auth.ok) return { type: "appraiser_report", name: "Appraiser Property Report", status: "error" as const }
 
-  try {
-    const { text: appraiserContent } = await generateText({
-      brokerageId: auth.brokerageId,
-      userId: auth.userId,
-      model: "openai/gpt-4o",
-      prompt: `Generate an appraiser-style property report for:
-Address: ${listing.address}, ${listing.city}, ${listing.state} ${listing.zip}
-Property Type: ${listing.property_type}
-Bedrooms: ${listing.bedrooms}
-Bathrooms: ${listing.bathrooms}
-Square Feet: ${listing.square_feet}
-Year Built: ${listing.year_built}
-Lot Size: ${listing.lot_size}
-List Price: $${listing.list_price}
-
-Generate report sections:
-1. Property identification and legal description format
-2. Site analysis (topography, utilities, access)
-3. Improvements description
-4. Comparable properties consideration
-5. Market conditions summary
-6. Value indicators
-7. Special considerations
-
-Return as JSON with exactly this shape (professional appraiser-report tone):
-{
-  "propertyIdentification": "...",
-  "siteAnalysis": "...",
-  "improvementsDescription": "...",
-  "comparableConsiderations": "...",
-  "marketConditions": "...",
-  "valueIndicators": ["...", "..."],
-  "specialConsiderations": "..."
-}`,
-    })
-
-    const appraiserData = JSON.parse(appraiserContent)
-
-    return {
-      type: "appraiser_report",
-      name: `Appraiser Site Report - ${listing.address}`,
-      content: {
-        ...appraiserData,
-        disclaimer:
-          "This is not an official appraisal. For lending purposes, a licensed appraiser must be engaged.",
-        reportType: "Property Information Summary",
-      },
-      status: "generated" as const,
-      generatedAt: new Date().toISOString(),
-    }
-  } catch (error) {
-    console.error("Fetch appraiser report error:", error)
-    return {
-      type: "appraiser_report",
-      name: `Appraiser Site Report`,
-      status: "error" as const,
-    }
+  // Wave 160 LP2 (CLAUDE.md §5): anything reaching a licensed appraiser is not model-authored. This section prints the
+  // listing's recorded facts; the model call that wrote "value indicators" and market commentary here is gone.
+  // TOMBSTONE: survivor lib/documents/listing-packet-pdf.ts appraiserPropertyFacts.
+  const { appraiserPropertyFacts } = await import("@/lib/documents/listing-packet-pdf")
+  return {
+    type: "appraiser_report",
+    name: `Appraiser Property Facts - ${listing.address}`,
+    content: appraiserPropertyFacts(listing),
+    status: "generated" as const,
+    generatedAt: new Date().toISOString(),
   }
 }
 
@@ -740,7 +693,8 @@ export async function getListingPacketStatus(listingId: string) {
 
     if (error) throw error
 
-    return { success: true, packets }
+    const { withholdModelAppraiserSection } = await import("@/lib/documents/listing-packet-pdf")
+    return { success: true, packets: (packets ?? []).map((p: any) => withholdModelAppraiserSection(p)) }
   } catch (error) {
     console.error("Get packet status error:", error)
     return handleError(error, "getListingPacketStatus")
@@ -934,7 +888,7 @@ export async function regeneratePacketDocument(params: {
         listingId: packet.listing_id ?? null,
         documentType: "listing_packet",
         spec,
-        metadata: { packetId: params.packetId, sections: updatedDocs.map((d: PacketDocument) => d.type), regenerated: params.documentType },
+        metadata: { packetId: params.packetId, sections: updatedDocs.map((d: PacketDocument) => d.type), regenerated: params.documentType, appraiser_section: "recorded-facts-v1" },
       })
       if (produced.ok && produced.pdfUrl) printedPdfUrl = produced.pdfUrl
       else printError = produced.error ?? "PDF production failed"

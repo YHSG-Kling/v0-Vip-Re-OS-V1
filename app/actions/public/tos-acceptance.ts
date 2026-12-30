@@ -104,9 +104,11 @@ export async function recordTosAcceptanceAction(input: { email: string; version:
   if (terms.error) return { ok: false, error: terms.error.message }
   const { recordPlatformEvidence } = await import("@/lib/platform/staff-action-gate")
   const recorded = await recordPlatformEvidence({
-    actorUserId: null, actorEmail: "public:platform-tos-acceptance", action: "platform_tos.accepted", targetType: "platform_tos_acceptance",
+    // Wave 160 LP2: a signed-in signer is recorded by user id; an anonymous one has none.
+    actorUserId: actor?.userId ?? null, actorEmail: "public:platform-tos-acceptance", action: "platform_tos.accepted", targetType: "platform_tos_acceptance",
     targetId: terms.stored[0]?.id ?? null,
     details: {
+      ...(actor ? { user_id: actor.userId, brokerage_id: actor.tenantId } : {}),
       tos_version: served.version, content_sha256: served.sha256, hash_on_row: terms.hashStored, door: door.basis, ...(legal?.ok ? { legal_documents: legal.evidence } : {}),
       acceptance_event: acceptanceEvent({
         tenantId: actor?.tenantId ?? null, actorUserId: actor?.userId ?? null, source: "public_signup", version: served.version, sha256: served.sha256,
