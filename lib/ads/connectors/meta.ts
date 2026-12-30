@@ -258,12 +258,15 @@ export const metaConnector: AdConnector = {
       let state = String(res.json?.effective_status ?? res.json?.configured_status ?? "").toLowerCase()
       // WAVE 160 (lane F5): a campaign's effective_status ignores its ad sets and ads; an AD's carries its parents'
       // (https://developers.facebook.com/docs/marketing-api/reference/adgroup/). "active" means an ad can actually serve.
-      if (state === "active") {
-        const ads = await graph(`${args.campaignExternalId}/ads?fields=effective_status&limit=100`, { method: "GET", token: args.cred.accessToken })
-        if (!ads.ok) return { ok: false, reason: ads.json?.error?.message ?? `ad read failed (${ads.status})` }
-        if (!((ads.json?.data ?? []) as Array<{ effective_status?: string }>).some((a) => a.effective_status === "ACTIVE")) state = "no_active_ad"
-      }
-      return state ? { ok: true, state, review: null } : { ok: false, reason: "Meta returned no campaign status" }
+      // The ads are read on EVERY status, paused too: a campaign-level PAUSED hides a disapproved ad (the watch loop needs it).
+      const ads = await graph(`${args.campaignExternalId}/ads?fields=effective_status,ad_review_feedback&limit=100`, { method: "GET", token: args.cred.accessToken })
+      if (!ads.ok) return { ok: false, reason: ads.json?.error?.message ?? `ad read failed (${ads.status})` }
+      const rows = (ads.json?.data ?? []) as Array<{ effective_status?: string; ad_review_feedback?: unknown }>
+      if (state === "active" && !rows.some((r) => r.effective_status === "ACTIVE")) state = "no_active_ad"
+      // "approved" only when every ad positively shows it; anything else (in review, unknown) is not an answer.
+      const review = rows.some((r) => r.effective_status === "DISAPPROVED" || r.ad_review_feedback) ? "disapproved"
+        : rows.length && rows.every((r) => ["ACTIVE", "PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED"].includes(String(r.effective_status))) ? "approved" : null
+      return state ? { ok: true, state, review } : { ok: false, reason: "Meta returned no campaign status" }
     } catch (e) {
       return { ok: false, reason: (e as Error).message }
     }
