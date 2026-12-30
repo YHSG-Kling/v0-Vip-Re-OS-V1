@@ -256,7 +256,8 @@ export default async function AdsCampaignsPage() {
       performanceData={workspace.performance}
       performanceReadCut={workspace.performanceReadCut}
       readingCurrency={workspace.readingCurrency}
-      kpis={presentAdsKpis(workspace.performanceSummary, workspace.performance.length)}
+      kpis={presentAdsKpis(workspace.performanceSummary, workspace.paidBy.totalsReadingCount)}
+      paidBy={workspace.paidBy}
       audiences={workspace.audiences}
       adConnections={adConnections}
       campaignAccountTruth={campaignAccountTruth}
