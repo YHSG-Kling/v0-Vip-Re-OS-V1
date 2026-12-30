@@ -72,6 +72,10 @@ export const CRON_REGISTRY: CronEntry[] = [
   // construction, and a refused remove is rarely transient enough to be worth
   // hammering hourly.
   { path: "/api/cron/storage-orphan-sweep",           schedule: "48 4 * * *" },
+  // Likeness retention (clearance memo string B-31) — withdraws voice and face releases past their schedule (expired, or 3 years
+  // less the 30-day destruction window since the person's last interaction) and escalates unconfirmed provider deletions once.
+  // Daily, off-peak, a minute of its own.
+  { path: "/api/cron/likeness-retention",             schedule: "33 4 * * *" },
   // Identity orphan sweep — the batch half of public.reconcile_orphaned_users()
   // (m266); the per-request path only catches a collision at invite time
   // (hidden-wire census (d), wave 57). Daily, off-peak, distinct minute from

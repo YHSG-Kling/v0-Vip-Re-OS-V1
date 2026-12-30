@@ -1231,3 +1231,224 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
   }
   return out
 }
+
+// ── THE LIKENESS RETENTION SCHEDULE (clearance memo string B-31; 03 §4, 07 §6) ─────────────────────────────────────────────────
+//
+// The owner's "Keep no clock" (OI-W160-6) governs every record EXCEPT a biometric identifier: a voice model, a face model and the
+// voice samples behind them are destroyed when the purpose for collecting them ends, and in any case within 3 years of the
+// person's last interaction (740 ILCS 14/15(a) — from earlier reading, unverified 2026-12-30; Tex. Bus. & Com. Code § 503.001(c)(3),
+// not re-read). This is the one scheduled destruction in the product, and it runs through the doors above — nothing here is a
+// second revocation path:
+//   · the purpose ends when the release is withdrawn (withdrawMyVoiceConsent → revokeClonedVoiceEverywhere), when the seat ends
+//     (agent-deactivation → revokeAgentLikenessEverywhere), or when the release EXPIRES — the expired release is withdrawn here;
+//   · 3 years: a release whose person has not interacted for LIKENESS_RETENTION_TRIGGER_DAYS (3 years less the 30-day destruction
+//     window, so the window closes on time) is withdrawn here. "Interaction" is the latest of: the release, the provider check,
+//     the owner's last visit to the dashboard, and the last use of narration in that voice. Other uses (a face render, a live
+//     session) are NOT counted — so a release can be withdrawn EARLIER than the law requires, never later (the safe direction);
+//   · within 30 days: a withdrawal whose provider deletion is not confirmed and whose deletion tasks are not completed is escalated
+//     ONCE to platform staff LIKENESS_DESTRUCTION_ESCALATE_DAYS after it (the existing provider-deletion task and ledger row).
+// Protective only (withdrawing and escalating spend nothing and send nothing to a consumer), idempotent per row and stage (the
+// ledger key), fail closed (an unreadable read refuses the tick and says so — it is never "nothing due").
+
+export const LIKENESS_RETENTION_LIMIT_DAYS = 3 * 365
+export const LIKENESS_DESTRUCTION_WINDOW_DAYS = 30
+export const LIKENESS_RETENTION_TRIGGER_DAYS = LIKENESS_RETENTION_LIMIT_DAYS - LIKENESS_DESTRUCTION_WINDOW_DAYS
+export const LIKENESS_DESTRUCTION_ESCALATE_DAYS = 20
+const DAY_MS = 86_400_000
+
+export interface LikenessRetentionRow {
+  id: string
+  brokerage_id: string | null
+  agent_id?: string | null
+  elevenlabs_voice_id?: string | null
+  voice_owner_user_id?: string | null
+  consented_by_user_id?: string | null
+  consented_at?: string | null
+  created_at?: string | null
+  provider_verified_at?: string | null
+  expires_at?: string | null
+  likeness_ids?: string[] | null
+}
+
+/** PURE: the latest interaction among the given times (unparseable times ignored); null when none parses. */
+export function latestInteraction(times: ReadonlyArray<string | null | undefined>): string | null {
+  let best = -Infinity
+  for (const t of times) { const ms = Date.parse(String(t ?? "")); if (Number.isFinite(ms) && ms > best) best = ms }
+  return Number.isFinite(best) ? new Date(best).toISOString() : null
+}
+
+/** PURE — IS THIS LIVE RELEASE DUE FOR DESTRUCTION? `expired` when its release has ended; `inactive` when the person's last
+ *  interaction is LIKENESS_RETENTION_TRIGGER_DAYS old or more; null when it is not due. A row with no readable interaction time
+ *  at all is due (fail closed: a biometric identifier nobody can date is not kept on an open clock).
+ *
+ *  @proofSeam scripts/wave159-l-guard.ts drives expired, inactive, recent and undated rows; the production caller is runLikenessRetentionSweep below. */
+export function likenessRetentionDue(row: Pick<LikenessRetentionRow, "expires_at">, lastInteractionIso: string | null, now: Date): "expired" | "inactive" | null {
+  const exp = Date.parse(String(row.expires_at ?? ""))
+  if (Number.isFinite(exp) && exp <= now.getTime()) return "expired"
+  const last = Date.parse(String(lastInteractionIso ?? ""))
+  if (!Number.isFinite(last)) return "inactive"
+  return now.getTime() - last >= LIKENESS_RETENTION_TRIGGER_DAYS * DAY_MS ? "inactive" : null
+}
+
+/** PURE — IS THIS WITHDRAWAL'S DESTRUCTION OVERDUE? True when it was withdrawn LIKENESS_DESTRUCTION_ESCALATE_DAYS ago or more
+ *  (and less than a year ago — older rows were escalated in their time), its provider deletion was not confirmed, and not every
+ *  deletion task it wrote is completed. */
+export function likenessDestructionOverdue(revokedAt: string | null | undefined, reach: { providerVoice?: { deleted?: boolean } | null; humanTaskIds?: string[] | null } | null | undefined, taskStatus: ReadonlyMap<string, string>, now: Date): boolean {
+  const at = Date.parse(String(revokedAt ?? ""))
+  if (!Number.isFinite(at)) return false
+  const age = now.getTime() - at
+  if (age < LIKENESS_DESTRUCTION_ESCALATE_DAYS * DAY_MS || age > 365 * DAY_MS) return false
+  // Finished = every deletion task it wrote is completed, or (no task was needed) the provider confirmed the deletion itself.
+  const ids = reach?.humanTaskIds ?? []
+  const tasksDone = ids.length > 0 && ids.every((id) => ["completed", "done"].includes(String(taskStatus.get(id) ?? "")))
+  const finished = tasksDone || (ids.length === 0 && reach?.providerVoice?.deleted === true)
+  return !finished
+}
+
+export interface LikenessRetentionResult {
+  ok: boolean
+  error?: string
+  examined: number
+  withdrawn: Array<{ rowId: string; brokerageId: string; reason: "expired" | "inactive"; samplesDeleted: number | null }>
+  escalated: string[]
+  errors: string[]
+}
+
+/** Delete the voice samples behind a withdrawn voice (bucket twin-voice-samples, `<tenant>/<agent or "isa">/`), only when no other
+ *  live release of the same person in the same tenant still uses that folder; otherwise, or on any refusal, a task says so. */
+async function deleteVoiceSamples(svc: Svc, row: LikenessRetentionRow): Promise<{ deleted: number | null; error: string | null }> {
+  const brokerageId = String(row.brokerage_id ?? "")
+  const scope = row.agent_id ? String(row.agent_id) : "isa"
+  const base = svc.from("agent_voice_consents").select("id").eq("brokerage_id", brokerageId).is("revoked_at", null).neq("id", row.id)
+  const others = await (row.agent_id ? base.eq("agent_id", row.agent_id) : base.is("agent_id", null)).limit(1)
+  if (others.error) return { deleted: null, error: `other releases could not be read: ${others.error.message}` }
+  if ((others.data ?? []).length) return { deleted: null, error: "another live release still uses this voice-sample folder" }
+  try {
+    const bucket = (svc as any).storage.from("twin-voice-samples")
+    const listed = await bucket.list(`${brokerageId}/${scope}`, { limit: 1000 })
+    if (listed.error) return { deleted: null, error: `the voice samples could not be listed: ${listed.error.message}` }
+    const paths = ((listed.data ?? []) as Array<{ name: string }>).map((f) => `${brokerageId}/${scope}/${f.name}`)
+    if (!paths.length) return { deleted: 0, error: null }
+    const removed = await bucket.remove(paths)
+    if (removed.error) return { deleted: null, error: `the voice samples could not be deleted: ${removed.error.message}` }
+    return { deleted: ((removed.data ?? []) as unknown[]).length, error: null }
+  } catch (e) {
+    return { deleted: null, error: `the voice samples could not be reached: ${String((e as Error)?.message ?? e).slice(0, 160)}` }
+  }
+}
+
+/**
+ * THE RETENTION SWEEP (B-31). One tick: withdraw every live release that is due (expired, or 3 years less the destruction window
+ * since the person's last interaction) through the existing withdrawal doors, delete its voice samples, and escalate once every
+ * withdrawal whose provider deletion is still not done LIKENESS_DESTRUCTION_ESCALATE_DAYS after it. Called by the cron route
+ * app/api/cron/likeness-retention (lib/kernel/cron-dispatch.ts). `seams` are the provider deleters the cron binds; without them
+ * the doors write the platform-staff deletion task instead of claiming a deletion.
+ */
+export async function runLikenessRetentionSweep(svc: Svc, now: Date = new Date(), seams: LikenessDeletionSeams = {}): Promise<LikenessRetentionResult> {
+  const out: LikenessRetentionResult = { ok: true, examined: 0, withdrawn: [], escalated: [], errors: [] }
+  const refuse = (error: string): LikenessRetentionResult => ({ ...out, ok: false, error })
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+
+  // ── 1. live releases (and staff-recorded evidence awaiting confirmation: it holds biometric data too) ────────────────────
+  const live = await svc.from("agent_voice_consents")
+    .select("id, brokerage_id, agent_id, elevenlabs_voice_id, voice_owner_user_id, consented_by_user_id, consented_at, created_at, provider_verified_at, expires_at, likeness_ids")
+    .is("revoked_at", null).limit(5000)
+  if (live.error) return refuse(`the releases could not be read, so nothing was checked: ${live.error.message}`)
+  const rows = (live.data ?? []) as LikenessRetentionRow[]
+  out.examined = rows.length
+  const owners = [...new Set(rows.map((r) => r.voice_owner_user_id).filter((x): x is string => !!x))]
+  const voices = [...new Set(rows.map((r) => r.elevenlabs_voice_id).filter((x): x is string => !!x))]
+  const visit = new Map<string, string | null>(), lastUse = new Map<string, string>()
+  if (owners.length) {
+    const u = await svc.from("users").select("id, last_dashboard_visit_at").in("id", owners)
+    if (u.error) return refuse(`the owners' last visits could not be read, so nothing was checked: ${u.error.message}`)
+    for (const r of (u.data ?? []) as Array<{ id: string; last_dashboard_visit_at: string | null }>) visit.set(r.id, r.last_dashboard_visit_at)
+  }
+  if (voices.length) {
+    const n = await svc.from("narration_cache").select("voice_id, last_used_at, brokerage_id").in("voice_id", voices)
+    if (n.error) return refuse(`the narration use could not be read, so nothing was checked: ${n.error.message}`)
+    for (const r of (n.data ?? []) as Array<{ voice_id: string; last_used_at: string | null; brokerage_id: string | null }>) {
+      const k = `${r.brokerage_id}|${r.voice_id}`, t = latestInteraction([lastUse.get(k), r.last_used_at])
+      if (t) lastUse.set(k, t)
+    }
+  }
+  const doneVoices = new Set<string>()
+  for (const row of rows) {
+    const brokerageId = String(row.brokerage_id ?? "")
+    if (!brokerageId) { out.errors.push(`release ${row.id} names no account; a person must review it`); continue }
+    const last = latestInteraction([row.consented_at, row.created_at, row.provider_verified_at, row.voice_owner_user_id ? visit.get(row.voice_owner_user_id) : null,
+      row.elevenlabs_voice_id ? lastUse.get(`${brokerageId}|${row.elevenlabs_voice_id}`) : null])
+    const reason = likenessRetentionDue(row, last, now)
+    if (!reason) continue
+    const voiceKey = row.elevenlabs_voice_id ? `${brokerageId}|${row.elevenlabs_voice_id}` : null
+    if (voiceKey && doneVoices.has(voiceKey)) continue // the voice door withdrew every row of this voice already
+    // The stamp names the person whose release it was (the CHECK needs one); the ledger row says the schedule withdrew it.
+    const by = row.voice_owner_user_id ?? row.consented_by_user_id ?? null
+    if (!by) {
+      const t = await platformProviderTask(svc, brokerageId, [row.id], `Retention schedule: release ${row.id} is due for destruction (${reason}) but names no person to stamp the withdrawal. Withdraw it and delete its voice and face models by hand.`,
+        "A voice or face release is due for destruction under the retention schedule and needs VIPAgents.ai support to withdraw it.")
+      if (t.id) out.escalated.push(row.id); else if (t.error) out.errors.push(`release ${row.id}: task not written: ${t.error}`)
+      continue
+    }
+    const r = await withActionLedger<{ ok: boolean; samplesDeleted: number | null; error: string | null }>(
+      { brokerageId, action: "voice.retention.withdraw", actor: { type: "system" }, subject: { type: "voice_consent", id: row.id }, riskClass: "LEGAL", reasonCode: "COMPLIANCE_NOTICE",
+        reasonDetail: reason === "expired" ? "the release expired: its purpose ended" : `no interaction since ${last ?? "an unknown time"}: the 3-year retention limit (740 ILCS 14/15(a))`,
+        idempotencyKey: `likeness_retention:${row.id}`, detail: { reason, last_interaction: last, voice_id: row.elevenlabs_voice_id ?? null, likeness_ids: row.likeness_ids ?? [] } },
+      async () => {
+        if (row.elevenlabs_voice_id) {
+          const v = await revokeClonedVoiceEverywhere(svc, { brokerageId, voiceId: row.elevenlabs_voice_id, revokedByUserId: by, deleteProviderVoice: seams.deleteProviderVoice ?? null, closeProviderSession: seams.closeProviderSession ?? null })
+          if (!v.ok) return { ok: false, samplesDeleted: null, error: v.error }
+          const s = await deleteVoiceSamples(svc, row)
+          if (s.error) {
+            const t = await writeLikenessTask(svc, brokerageId, "Delete the voice samples of a withdrawn voice by hand (retention schedule).", `Voice ${row.elevenlabs_voice_id}: ${s.error}. Delete its samples in the twin-voice-samples storage folder.`)
+            if (!t.id) return { ok: true, samplesDeleted: null, error: `samples: ${s.error}; task not written: ${t.error}` }
+          }
+          return { ok: true, samplesDeleted: s.deleted, error: null }
+        }
+        const faces = row.likeness_ids ?? []
+        for (const f of faces) {
+          const fr = await revokeTwinLikenessEverywhere(svc, { brokerageId, likenessId: f, revokedByUserId: by, deleteProviderVoice: seams.deleteProviderVoice ?? null, closeProviderSession: seams.closeProviderSession ?? null })
+          if (!fr.ok) return { ok: false, samplesDeleted: null, error: fr.error }
+        }
+        if (!faces.length) {
+          const w = await withdrawRowsById(svc, { brokerageId, ids: [row.id], revokedByUserId: by })
+          if (!w.ok) return { ok: false, samplesDeleted: null, error: w.error }
+        }
+        return { ok: true, samplesDeleted: null, error: null }
+      },
+      {
+        settle: (x) => ({ status: x.ok ? "executed" : "failed", outcome: x.ok ? "withdrawn_for_retention" : "withdrawal_refused", error: x.error }),
+        // A replay means an earlier tick already settled this release and it is STILL live (a withdrawal that matched nothing):
+        // never reported as withdrawn — a person reviews it.
+        replay: (claim) => ({ ok: false, samplesDeleted: null, error: claim.kind === "refused" ? claim.error : "an earlier tick already acted on this release and it is still live; a person must review it" }),
+      },
+      { client: svc },
+    )
+    if (voiceKey) doneVoices.add(voiceKey)
+    if (r.ok) out.withdrawn.push({ rowId: row.id, brokerageId, reason, samplesDeleted: r.samplesDeleted })
+    if (r.error) out.errors.push(`release ${row.id}: ${r.error}`)
+  }
+
+  // ── 2. withdrawals whose destruction is not yet confirmed: escalate ONCE, LIKENESS_DESTRUCTION_ESCALATE_DAYS after ──────────
+  const since = new Date(now.getTime() - 365 * DAY_MS).toISOString(), until = new Date(now.getTime() - LIKENESS_DESTRUCTION_ESCALATE_DAYS * DAY_MS).toISOString()
+  const gone = await svc.from("agent_voice_consents").select("id, brokerage_id, elevenlabs_voice_id, likeness_ids, revoked_at, revocation_reach")
+    .not("revoked_at", "is", null).gte("revoked_at", since).lte("revoked_at", until).limit(5000)
+  if (gone.error) return refuse(`the withdrawn releases could not be read, so no overdue destruction was checked: ${gone.error.message}`)
+  const goneRows = (gone.data ?? []) as Array<{ id: string; brokerage_id: string | null; elevenlabs_voice_id: string | null; likeness_ids: string[] | null; revoked_at: string; revocation_reach: { providerVoice?: { deleted?: boolean }; humanTaskIds?: string[] } | null }>
+  const taskIds = [...new Set(goneRows.flatMap((r) => r.revocation_reach?.humanTaskIds ?? []))]
+  const status = new Map<string, string>()
+  if (taskIds.length) {
+    const t = await svc.from("tasks").select("id, status").in("id", taskIds)
+    if (t.error) return refuse(`the deletion tasks could not be read, so no overdue destruction was checked: ${t.error.message}`)
+    for (const x of (t.data ?? []) as Array<{ id: string; status: string | null }>) status.set(x.id, String(x.status ?? ""))
+  }
+  for (const g of goneRows) {
+    if (!g.brokerage_id || !likenessDestructionOverdue(g.revoked_at, g.revocation_reach, status, now)) continue
+    const what = [g.elevenlabs_voice_id ? `voice ${g.elevenlabs_voice_id}` : null, ...(g.likeness_ids ?? []).map((f) => `face ${f}`)].filter(Boolean).join(", ") || `release ${g.id}`
+    const t = await platformProviderTask(svc, g.brokerage_id, [g.id],
+      `OVERDUE destruction (withdrawn ${g.revoked_at.slice(0, 10)}): ${what} must be deleted at its provider within 30 days of the withdrawal, and no deletion is confirmed yet. Delete it now and close the task.`,
+      "A withdrawn voice or face model is close to its 30-day destruction deadline: VIPAgents.ai support must confirm its deletion at the provider.")
+    if (t.id) out.escalated.push(g.id); else if (t.error) out.errors.push(`release ${g.id}: escalation not written: ${t.error}`)
+  }
+  return out
+}

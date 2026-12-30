@@ -91,6 +91,19 @@ export async function POST(request: NextRequest) {
   const recordingPolicy = await resolveCallRecordingPolicy(svc, ctx.brokerageId)
 
   if (answeredBy.startsWith("machine")) {
+    // THE TOLL-FREE OPT-OUT HOLD (09 A7; 47 C.F.R. § 64.1200(b)(3); OI-W160-7): an artificial-voice voicemail on a marketing call is a
+    // telemarketing voice message, so it must give a toll-free number reaching an automated opt-out. Until the shared platform line
+    // is live, a marketing call that reaches a machine leaves NO message (nothing rendered, nothing spoken) and closes as held. A
+    // transaction call, or a call back the person asked for, is not held. A brief with no purpose is read as marketing.
+    const { marketingVoiceMessageHold } = await import("@/lib/communication/call-disclosures")
+    const vmHold = marketingVoiceMessageHold(brief.messagePurpose ?? "marketing", process.env.PLATFORM_TOLL_FREE_OPT_OUT_NUMBER ?? null)
+    if (vmHold) {
+      await sentinelWrite(svc, svc.from("voice_calls").update({
+        status: "completed", outcome: "voicemail", ended_at: new Date().toISOString(),
+        ai_notes: (() => { try { return JSON.stringify({ ...JSON.parse((call as any).ai_notes ?? "{}"), voicemail_held: vmHold }) } catch { return (call as any).ai_notes ?? null } })(),
+      }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_voicemail_held", reason: "a held voicemail is still closed; a lost status stamp is ledgered" })
+      return xml(`<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>`)
+    }
     const vm = composeVoicemailMessage(brief, ctx.identity.brokerageName, { recorded: recordingPolicy.enabled })
 
     // WAVE 58 — the AMD voice-drop <Play>. Same honest, disclosure-compliant

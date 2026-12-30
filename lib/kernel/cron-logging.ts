@@ -250,6 +250,7 @@ export const CRON_RUN_CLASS: Readonly<Record<string, readonly [CronRunClass, str
   "lead-scraping": [A, "spend: paid lead scraping"],
   "letter-audio-renderer": [A, "spend: renders letter audio"],
   "lifetime-customer-touchpoints": [A, "outreach: lifetime customer touches"],
+  "likeness-retention": [O, "retention: destroys voice and face models past their schedule (B-31)"],
   "lifetime-npv-forecast-rollup": [A, "scoring: NPV and income forecasts"],
   "listing-appointment-reminders": [A, "outreach: listing appointment reminders"],
   "listing-health-scan": [A, "scoring that acts: listing health and interventions"],

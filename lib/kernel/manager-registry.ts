@@ -3551,6 +3551,9 @@ export const CRON_MANAGER: Record<string, ManagerKey> = {
   // integrity (CLAUDE.md §4) alongside the per-request repoint in
   // lib/kernel/users.ts::mergeOrphan.
   "/api/cron/identity-orphan-sweep": "data_steward",
+  // The biometric retention schedule (clearance memo string B-31): voice and face releases past their schedule are withdrawn and
+  // their provider deletions escalated. A legal obligation (740 ILCS 14/15(a)), so the compliance officer owns it.
+  "/api/cron/likeness-retention": "compliance_officer",
   // The buyer twin of listing-presentation-prep: stages BuyerConsultationSlide
   // decks off booked buyer_consultation appointments. Buyer journey ⇒
   // shopping_agent (the same ruling that gave it tours and the offer lane).
