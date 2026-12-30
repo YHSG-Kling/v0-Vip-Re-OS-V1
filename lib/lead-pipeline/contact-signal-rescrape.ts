@@ -21,6 +21,7 @@ export type ContactSignal =
   | "address_changed"                // re-verify mailing address (Lob) + re-pull PDL with new address
   | "email_changed"                  // tier-3 PDL email/validate on the new address
   | "phone_changed"                  // re-pull PDL to confirm new phone is reachable
+  | "address_undeliverable"        // Lob ruled the held address out / a piece came back: the PDL re-pull ONLY, through the one queue
 
 export interface SignalRescrapeResult {
   contactId:   string
@@ -46,6 +47,15 @@ export async function triggerSignalRescrape(params: {
   }
   const addr  = [contact.mailing_address, contact.mailing_city, contact.mailing_state, contact.mailing_zip].filter(Boolean).join(", ")
   const fullName = [contact.first_name, contact.last_name].filter(Boolean).join(" ")
+
+  // No second Lob check for an address just ruled out, and no direct provider call: the one queue and its repurchase guard.
+  if (params.signal === "address_undeliverable") {
+    const { queueContactEnrichment } = await import("@/lib/enrichment/contact-enrichment-core")
+    const { MAIL_ADDRESS_ENRICHMENT_TRIGGER } = await import("@/lib/enrichment/identifier-guard")
+    const q = await queueContactEnrichment({ contactId: contact.id as string, brokerageId: contact.brokerage_id as string, triggerType: MAIL_ADDRESS_ENRICHMENT_TRIGGER, supabase: svc })
+    out.tasks.push({ name: "enrichment_queue", ok: q.queued || q.reason === "already_queued", via: q.reason ?? "queued", error: q.error })
+    return out
+  }
 
   // Per-signal task plan — additive (more than one task may fire for a single signal).
   const wantPdl     = ["tcpa_consent_granted", "address_changed", "email_changed", "phone_changed"].includes(params.signal)

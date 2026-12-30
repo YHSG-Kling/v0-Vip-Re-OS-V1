@@ -40,6 +40,12 @@ export function unverifyChangedMailing<T extends object>(prior: object | null | 
   const next = patch as Record<string, unknown>
   const norm = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase()
   const changed = MAILING_FIELDS.some((k) => next[k] !== undefined && (!was || norm(next[k]) !== norm(was[k])))
+  // The SAME address written again (a re-pull that found nothing new) never clears a standing Lob "no" or a returned piece.
+  if (!changed && was?.mailing_address_verified === false && (was.mailing_address_source === CASS_SOURCE || was.mailing_address_source === RETURNED_MAIL_SOURCE)) {
+    const kept = { ...next }
+    for (const k of ["mailing_address_verified", "mailing_address_verified_at", "mailing_address_source"]) delete kept[k]
+    return kept as T
+  }
   if (!changed || typeof next.mailing_address_verified === "boolean") return patch
   return { ...patch, mailing_address_verified: false, mailing_address_verified_at: null, mailing_address_source: next.mailing_address_source ?? null }
 }
@@ -90,10 +96,13 @@ export function interpretLobForGate(lob: LobVerificationResult | null): GateDeci
   if (!lob) {
     return { action: "defer", patch: {}, reason: "lob_unavailable_or_transient" }
   }
-  if (lob.verified) {
+  // VACANT is not mailable (wave 160 TZC). Lob documents the flag under deliverability_analysis; components is read too.
+  const vacant = (lob.components as { dpv_vacant?: string } | undefined)?.dpv_vacant === "Y"
+    || (lob.raw as { deliverability_analysis?: { dpv_vacant?: string } } | null)?.deliverability_analysis?.dpv_vacant === "Y"
+  if (lob.verified && !vacant) {
     const s = lob.standardized ?? {}
     const patch: Record<string, unknown> = { mailing_address_source: CASS_SOURCE, mailing_address_verified: true }
-    if (s.primary_line) patch.mailing_address = s.primary_line
+    if (s.primary_line) patch.mailing_address = [s.primary_line, s.secondary_line].filter(Boolean).join(" ")
     if (s.city) patch.mailing_city = s.city
     if (s.state) patch.mailing_state = s.state
     if (s.zip_code) patch.mailing_zip = s.zip_code
@@ -102,7 +111,7 @@ export function interpretLobForGate(lob: LobVerificationResult | null): GateDeci
   return {
     action: "block",
     patch: { mailing_address_verified: false, mailing_address_source: CASS_SOURCE },
-    reason: `undeliverable:${lob.deliverability ?? "undeliverable"}`,
+    reason: `undeliverable:${vacant ? "vacant" : lob.deliverability ?? "undeliverable"}`,
   }
 }
 

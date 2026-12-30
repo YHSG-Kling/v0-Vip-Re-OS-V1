@@ -223,12 +223,21 @@ export async function getMailCampaigns(brokerageId: string) {
     const waits = new Map<string, { next_retry_at: string | null }>()
     if (open.length) {
       const { data: events, error: eventsError } = await createServiceClient().from("self_heal_events")
-        .select("subject, detail, created_at")
+        .select("subject, outcome, detail, created_at")
         .eq("brokerage_id", brokerageId)
         .in("subject", open.map((c) => `mail_address_check:${c.id}`))
         .order("created_at", { ascending: true })
       if (eventsError) console.error(`[getMailCampaigns] address-check waits not read: ${eventsError.message}`)
       for (const e of events ?? []) waits.set(String(e.subject).split(":")[1], { next_retry_at: (e.detail as { next_retry_at?: string | null } | null)?.next_retry_at ?? null })
+      // An address handed to a person (Lob's "no", nothing new found) shows on the campaign that holds it.
+      const records = (data ?? []).flatMap((c) => (c.status === "planning" || c.status === "approved") && (c.contact_id || c.lead_id) ? [`mail_address:${c.contact_id ?? c.lead_id}`] : [])
+      if (records.length > 0) {
+        const { data: handed, error: handedError } = await createServiceClient().from("self_heal_events").select("subject, detail").eq("brokerage_id", brokerageId).in("subject", records)
+        if (handedError) console.error(`[direct-mail] address items unread: ${handedError.message}`)
+        for (const e of handed ?? []) {
+          for (const c of data ?? []) if (String(e.subject) === `mail_address:${c.contact_id ?? c.lead_id}`) waits.set(c.id, { next_retry_at: null, why: (e.detail as { reason?: string } | null)?.reason })
+        }
+      }
     }
 
     return { success: true, campaigns: (data || []).map((c) => (waits.has(c.id) ? { ...c, address_wait: waits.get(c.id) } : c)) }

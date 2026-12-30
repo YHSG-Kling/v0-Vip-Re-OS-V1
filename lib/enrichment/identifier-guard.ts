@@ -112,6 +112,9 @@ export const ENRICHMENT_REPURCHASE_WINDOW_DAYS = 180
 
 /** The one trigger a person may use to re-buy — and only with a named requester. */
 const MANUAL_ENRICHMENT_TRIGGER = "manual_request"
+/** Wave 160 TZC: the ONE automatic trigger that may re-buy inside the window — only when Lob (or a returned piece) has
+ *  ruled out the address the subject currently HOLDS, and once per subject per window. */
+export const MAIL_ADDRESS_ENRICHMENT_TRIGGER = "mail_address_undeliverable"
 
 interface EnrichmentHistoryRow {
   id: string
@@ -124,7 +127,7 @@ interface EnrichmentHistoryRow {
 
 type EnrichmentHistory =
   | { kind: "unreadable"; error: string }
-  | { kind: "read"; live: boolean; bought: Array<{ id: string }>; lastBoughtAt: number | null }
+  | { kind: "read"; live: boolean; bought: Array<{ id: string }>; lastBoughtAt: number | null; mailRepairAt?: number | null }
 
 /** PURE. Did this queue row buy something? Money spent, or an enrichment completed. */
 function enrichmentRowWasBought(row: Pick<EnrichmentHistoryRow, "status" | "enrichment_cost">): boolean {
@@ -140,12 +143,14 @@ export async function readEnrichmentPurchaseHistory(
   try {
     const { data, error } = await client
       .from("lead_enrichment_queue")
-      .select("id, status, enrichment_cost, enrichment_type, queued_at, completed_at")
+      .select("id, status, enrichment_cost, enrichment_type, trigger_type, queued_at, completed_at")
       .eq("brokerage_id", p.brokerageId)
       .eq(p.column, p.subjectId)
     if (error) return { kind: "unreadable", error: error.message ?? String(error) }
     if (!Array.isArray(data)) return { kind: "unreadable", error: "history read returned no rows array" }
     const rows = data as EnrichmentHistoryRow[]
+    const repairs = rows.filter((r) => (r as { trigger_type?: string }).trigger_type === MAIL_ADDRESS_ENRICHMENT_TRIGGER).map((r) => Date.parse((r.queued_at ?? "") as string) || Date.now())
+    const mailRepairAt = repairs.length > 0 ? Math.max(...repairs) : null
     const live = rows.some((r) => r.status === "pending" || r.status === "processing")
     // A queue row's cost is evidence whether it was SETTLED by the drain or is a RESERVATION the drain wrote before calling a
     // paid leg and never settled (a throw): either way `enrichment_cost > 0`, and either way it counts (R-06 round 2).
@@ -178,7 +183,7 @@ export async function readEnrichmentPurchaseHistory(
     const readable = stamps.filter((t) => !Number.isNaN(t))
     // Evidence with no readable timestamp counts as bought NOW — the window cannot be shown to have passed.
     const lastBoughtAt = bought.length === 0 ? null : readable.length < bought.length ? Date.now() : Math.max(...readable)
-    return { kind: "read", live, bought, lastBoughtAt }
+    return { kind: "read", live, bought, lastBoughtAt, mailRepairAt }
   } catch (err) {
     return { kind: "unreadable", error: String(err) }
   }
@@ -187,10 +192,15 @@ export async function readEnrichmentPurchaseHistory(
 /** PURE. The verdict both queue writers apply. `null` = may queue. */
 export function enrichmentRepurchaseRefusal(
   history: EnrichmentHistory,
-  p: { triggerType: string; requestedByUserId?: string | null; now?: number },
+  p: { triggerType: string; requestedByUserId?: string | null; now?: number; lobRuledAddressHeld?: boolean },
 ): null | { reason: "error" | "already_queued" | "already_enriched"; error?: string } {
   if (history.kind === "unreadable") return { reason: "error", error: `purchase-history check: ${history.error}` }
   if (history.live) return { reason: "already_queued" }
+  if (p.triggerType === MAIL_ADDRESS_ENRICHMENT_TRIGGER) {
+    if (!p.lobRuledAddressHeld) return { reason: "error", error: "no Lob verdict against the address held — nothing to re-buy" }
+    const since = history.mailRepairAt
+    return since != null && (p.now ?? Date.now()) - since < ENRICHMENT_REPURCHASE_WINDOW_DAYS * 86_400_000 ? { reason: "already_enriched" } : null
+  }
   if (history.bought.length === 0 || history.lastBoughtAt === null) return null
   const namedManual = p.triggerType === MANUAL_ENRICHMENT_TRIGGER && !!p.requestedByUserId?.trim()
   if (namedManual) return null
@@ -198,4 +208,10 @@ export function enrichmentRepurchaseRefusal(
   const windowMs = ENRICHMENT_REPURCHASE_WINDOW_DAYS * 24 * 60 * 60 * 1000
   if ((p.now ?? Date.now()) - history.lastBoughtAt < windowMs) return { reason: "already_enriched" }
   return null
+}
+
+/** PURE — does this row hold an address Lob (or a returned piece) has ruled out? The evidence the mail trigger needs. */
+export function holdsRuledOutAddress(row: unknown): boolean {
+  const r = row as { mailing_address?: string | null; mailing_address_verified?: boolean | null; mailing_address_source?: string | null } | null
+  return !!r?.mailing_address?.trim() && r.mailing_address_verified === false && (r.mailing_address_source === "lob_cass" || r.mailing_address_source === "lob_returned_to_sender")
 }
