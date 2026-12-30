@@ -92,6 +92,10 @@ export async function recordProposedActions(args: {
 export async function executeAction(actionId: string, approverUserId: string): Promise<ActionHandlerResult> {
   const svc = createServiceClient()
 
+  // OI-W160-13: a listing plan with no logo cannot be approved. Checked BEFORE the claim, so the item stays waiting.
+  const held = await listingPlanLogoHold(svc, actionId)
+  if (held) return { status: "failed", result: { error: held } }
+
   // Claim the row — flip proposed/approved → executing atomically so
   // concurrent approve clicks don't double-fire.
   const { data: claimed, error: actionClaimErr } = await svc.from("marketing_agent_actions")
@@ -122,6 +126,16 @@ export async function executeAction(actionId: string, approverUserId: string): P
     .eq("id", actionId)
   if (actionOutcomeErr) console.error(`[marketing-agent] action outcome NOT recorded: ${actionOutcomeErr.message}`)
   return outcome
+}
+
+/** The "add your logo" step for a waiting listing-plan release, or null (any other action, or a logo is on file). */
+async function listingPlanLogoHold(svc: ReturnType<typeof createServiceClient>, actionId: string): Promise<string | null> {
+  const { data } = await svc.from("marketing_agent_actions").select("brokerage_id, action_type, action_input, status").eq("id", actionId).maybeSingle()
+  const a = data as { brokerage_id: string; action_type: string; action_input: { presentation_id?: string; audience?: string } | null; status: string } | null
+  if (!a || a.action_type !== "approve_prelisting_delivery" || a.action_input?.audience === "buyer" || !["proposed", "approved"].includes(a.status)) return null
+  const { data: pres } = await svc.from("listing_presentations").select("agent_user_id").eq("id", String(a.action_input?.presentation_id ?? "")).eq("brokerage_id", a.brokerage_id).maybeSingle()
+  const { publicPageLogoHold } = await import("@/lib/kernel/marketing/real-estate-compliance-gate")
+  return publicPageLogoHold(a.brokerage_id, "presell_chapter", (pres as { agent_user_id?: string | null } | null)?.agent_user_id ?? null)
 }
 
 async function runHandler(

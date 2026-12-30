@@ -113,7 +113,7 @@ export async function stateCoverageLine(brokerageId: string): Promise<string> {
 }
 
 // 55-and-older housing is lawful under HOPA (42 U.S.C. § 3607(b)(2)) only where the community qualifies: said, never held.
-const OLDER_PERSONS_HOUSING = /(?<![\p{L}\p{N}])55\s*(?:\+|(?:and|&)\s*(?:older|over|better))/iu
+const OLDER_PERSONS_HOUSING = /(?<![\p{L}\p{N}])(?:55\s*(?:\+|(?:and|&)\s*(?:older|over|better))|active\s+adult)/iu
 
 /** Notes that never hold a piece: a patternless row's class named as a whole phrase, and 55-and-older wording. */
 function mentionsFor(content: string, stateCode: string, classes: StateClassRow[]): string[] {

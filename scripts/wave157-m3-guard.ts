@@ -189,7 +189,7 @@ const deliverAll = async () => ({ optionId: "deliver", channel: "email", format:
 function world(): MemClient {
   const pres = (id: string, b: string, c: string, ev: string | null, apptH: number, over: Row = {}): Row => ({ id, brokerage_id: b, contact_id: c, agent_id: b === B1 ? A1 : null, agent_user_id: U_AGENT, property_address: "742 Evergreen Ter, Austin TX", presentation_type: "listing", appointment_at: iso(apptH), appointment_id: ev, delivery_approved_at: null, delivery_approved_by: null, cma_low_value: 500000, cma_mid_value: 525000, cma_high_value: 550000, cma_narrative: "Low inventory and steady demand.", slide_deck: { slides: [] }, state: "TX", status: "ready", ...over })
   return memSupabase({
-    brokerages: [{ id: B1, name: "Harbour & Co." }, { id: B2, name: "Second Realty" }, { id: B3, name: "Third Realty" }, { id: B4, name: "Fourth Realty" }],
+    brokerages: [{ id: B1, name: "Harbour & Co.", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */ }, { id: B2, name: "Second Realty", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */ }, { id: B3, name: "Third Realty", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */ }, { id: B4, name: "Fourth Realty", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */ }],
     brokerage_settings: [
       { brokerage_id: B2, settings: { prelisting_presell: { base_programme: "autonomous" } } },
       { brokerage_id: B3, settings: { prelisting_presell: { unapproved_artifact: "hold_touch" } } },
@@ -269,6 +269,15 @@ async function main() {
   G.__M3.clock = NOW
   const held0 = await drive(() => drip.deliverDueSections({ probeFetch: SIMULATED_PLAYBACK, now: at(APPT_H + 8), decide: deliverAll }, svc()))
   check("F3 (negative) — before any release NOTHING reaches the seller, even with every touch due", G.__M3.sends.length === 0 && held0.r?.delivered === 0, held0.r ?? held0.threw)
+  // FIXTURE MOVED (OI-W160-13) control: the same world with no logo on file — the agent's task says so first, nothing is released.
+  const logoWorld = G.__M3.mem
+  G.__M3.mem = world()
+  T("brokerages").forEach((b) => { b.logo_url = null })
+  await drive(() => drip.materializePresentationSections(P1, svc()))
+  await drive(() => rel.proposePrelistingDeliveryWhenReady(P1, svc(), { now: NOW }))
+  check("OI-W160-13 control — with no logo on file the release task reads 'Add your logo, then release …' and nothing is released",
+    T("tasks").some((t) => /^Add your logo, then release/.test(String(t.title))) && !T("listing_presentations").find((p) => p.id === P1)?.delivery_approved_at, T("tasks"))
+  G.__M3.mem = logoWorld
   const prop = await drive(() => rel.proposePrelistingDeliveryWhenReady(P1, svc(), { now: NOW }))
   check("W157-52 (positive; negative red at base) — a render still RENDERING does not block the base programme: the release is proposed now", prop.r?.proposed === true, prop.r ?? prop.threw)
   const act = T("marketing_agent_actions").find((a) => a.action_input?.presentation_id === P1)

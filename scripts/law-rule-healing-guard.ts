@@ -547,6 +547,7 @@ async function national() {
   check("R1c CONTROL — 'adults only, no kids' and 'no Section 8' still block where the row applies", ctl.every((n) => n >= 1), JSON.stringify(ctl))
 
   // R4 — only a row's patterns block; m1606 (written, not applied) gives the 37 patternless rows their phrases.
+  const evalFed = (req("../lib/compliance-rules/rule-evaluators") as typeof import("../lib/compliance-rules/rule-evaluators")).evaluateRegulatoryCompliance
   const sql = src("supabase/migrations/m1606-phrase-patterns-for-the-patternless-state-fair-housing-rows.sql")
   const targets = [...sql.matchAll(/\('([A-Z]{2})','([^']+)'\)/g)].map((m) => ({ state: m[1], cls: m[2] }))
   const phrases = new Map([...sql.matchAll(/\('([^']+)', ARRAY\[(.+)\]::text\[\]\)/g)].map((m) => [m[1], [...m[2].matchAll(/'((?:[^']|'')*)'/g)].map((p) => p[1].replace(/''/g, "'"))]))
@@ -566,7 +567,7 @@ async function national() {
     "creed": ["Christian tenants preferred.", "No atheists.", "Must share our faith."],
     "source of income": ["No vouchers.", "No Section 8.", "Section 8 need not apply.", "Employed applicants only.", "Must be employed to apply."],
   }
-  const ordinaryCopy = ["The age of the roof is three years.", "A great source of income property.", "Married to the water views.", "Minutes to the military base, no military base noise.", "A 55 and older community with a pool.", "Single-family home, no single-family rentals nearby.", "Adults and children love the park.", "Young trees line the Christian Street block.", "Transom windows, no trans fats in the cafe.", "Ask about gender identity, marital status, creed, ancestry, military status and genetic information policies."]
+  const ordinaryCopy = ["The age of the roof is three years.", "A great source of income property.", "Married to the water views.", "Minutes to the military base, no military base noise.", "A 55 and older community with a pool.", "Single-family home, no single-family rentals nearby.", "Adults and children love the park.", "No veterans day closures at the pool.", "Young trees line the Christian Street block.", "Transom windows, no trans fats in the cafe.", "Ask about gender identity, marital status, creed, ancestry, military status and genetic information policies."]
   const on = async (state: string, patterned: boolean, content: string) => { db = mem({ brokerages: [] }); return fh.evaluateStateProtectedClasses({ content, stateCode: state, client: mem({ state_protected_classes: classRows(state, patterned) }) }) }
   check("R4 the packet names 37 rows, and every class it names has at least two phrase patterns, each more than one word", targets.length === 37 && classes.every((c) => (phrases.get(c)?.length ?? 0) >= 2) && [...phrases.values()].flat().every((p) => /\\s|\[- \]/.test(p)), JSON.stringify({ n: targets.length, classes: classes.length, p: phrases.size }))
   const unused = [...phrases.entries()].flatMap(([cls, ps]) => ps.filter((p) => !(sayBlock[cls] ?? []).some((s) => new RegExp(p, "i").test(s))).map((p) => `${cls}: ${p}`))
@@ -579,6 +580,11 @@ async function national() {
   check("R4d ordinary listing copy is never a violation, before the packet or after it", heldR4.length === 0, heldR4.join(" | "))
   const saidR4 = await on("SD", false, "The age of the roof. A source of income property."), older = await on("ND", true, "A 55 and older community.")
   check("R4e a bare class name and 55-and-older wording are advisories, not 'rules not verified'", saidR4.advisories.filter((a) => /mentions a protected class — review/.test(a)).length === 2 && older.advisories.some((a) => /Older Persons Act/.test(a)) && saidR4.unverified.length === 0 && older.unverified.length === 0, JSON.stringify({ said: saidR4.advisories, older: older.advisories }))
+  const active = await on("ND", true, "An active adult community with a clubhouse.")
+  check("R4g 'veterans day' is no military block and 'active adult community' is an advisory; the real phrases still block", (await on("ND", true, "No veterans day closures.")).violations.length === 0 && (await on("ND", true, "No veterans.")).violations.length > 0 && active.violations.length === 0 && active.advisories.some((a) => /Older Persons Act/.test(a)) && (await on("ND", true, "Adults only community.")).violations.length > 0)
+  const fedR4 = (raw: string) => evalFed({ raw_content: raw, content_type: "listing_description" } as any).map((v) => v.offending_excerpt)
+  check("R4h the equal-housing statement and 'active adult community' do not block federally", fedR4("We do not discriminate on the basis of familial status.").length === 0 && fedR4("An active adult community.").length === 0, JSON.stringify([fedR4("We do not discriminate on the basis of familial status."), fedR4("An active adult community.")]))
+  check("R4h CONTROL — the discriminatory phrasing still blocks", fedR4("No children.").length > 0 && fedR4("Adults only.").length > 0 && fedR4("An adult community.").length > 0)
   const azRow = { ...ageRow, id: "az1", state_code: "AZ", protected_class: "source of income" }
   db = mem({ brokerages: [{ id: BROKERAGE, state: "AZ", name: "Fictional Realty", logo_url: "https://example.test/logo.png" }], brokerage_settings: [], farm_territories: [], agent_licenses: [], state_protected_classes: [azRow] })
   const mention = await GATE.runComplianceGate({ content: "Fictional Realty: a great source of income property.", brokerageId: BROKERAGE, authorUserId: "u1", contentType: "newsletter" })

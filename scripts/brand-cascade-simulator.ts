@@ -17,6 +17,7 @@
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import Module from "node:module"
+import ts from "typescript"
 import { stripComments } from "./strip-comments"
 import { createClient } from "@supabase/supabase-js"
 
@@ -70,6 +71,15 @@ const OTHER_LANE: Array<[RegExp, string]> = [
 ]
 const EXCLUDED: Record<string, string> = {
   "lib/kernel/assistant-starter.ts": "an assistant's avatar headshot, not a marketing piece",
+  "app/actions/ai-content-generation.tsx": "drafts words only; posts are gated by create-social-post-draft",
+  "lib/kernel/manager-registry.ts": "a registry of descriptions; the call names appear in its text",
+  "app/actions/creative-playbooks.ts": "drafts words only; a piece made from them is held at its own render or approval gate",
+  "app/actions/direct-mail-presets.ts": "saves locked mail copy; the preset SEND (orchestrate-preset-send) holds",
+  "app/actions/social-media-automation.ts": "drafts words only; the post is gated by create-social-post-draft",
+  "app/actions/social/generate-social-post.ts": "drafts words only; the post is gated by create-social-post-draft",
+  "lib/direct-mail/draft-copy.ts": "writes mail copy; render-letter / render-postcard put the mark on and the senders hold",
+  "lib/podcast/auto-producer.ts": "audio script; no visual piece is made here",
+  "lib/marketing/video-content-kit.ts": "writes a video script and captions; the render is Pilot B's",
   "app/actions/direct-mail-preview.ts": "a preview for the author; the send paths hold",
   "app/listings/new/page.tsx": "a redirect into the signed-in dashboard",
   "app/listings/page.tsx": "a redirect into the signed-in dashboard",
@@ -78,11 +88,47 @@ const EXCLUDED: Record<string, string> = {
   "app/open-house/[eventId]/rsvp/[invitationId]/page.tsx": "a reply form for one invitee",
   "app/open-house/feedback/[attendeeId]/page.tsx": "a feedback form for one attendee",
 }
-const LOGO_USE = /\blogo_?[uU]rl\b|\bbrandLogo\b/
-const LOGO_CASCADE = /\bresolveBrandContext\b|\bresolveBrandLogo\b|\bresolveReelBrand\b|\bresolveEventBrand\b/
+// A logo COUNTS only when its value FLOWS: from a cascade call (resolveBrandContext and its adapters), through variables, to a
+// place that puts it on a piece (a logo/mark property, a JSX attribute, a template or a call that is not a log). Reading a
+// cascade and a logo column in the same file is not flow. Followed by name inside ONE file (see BLIND SPOTS).
+const SOURCES = new Set(["resolveBrandContext", "resolveBrandLogo", "resolveReelBrand", "resolveEventBrand"])
+const rendersLogo = (source: string): boolean => {
+  const sf = ts.createSourceFile("m.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const nodes: ts.Node[] = []
+  const visit = (n: ts.Node) => { nodes.push(n); ts.forEachChild(n, visit) }
+  visit(sf)
+  const tainted = new Set<string>(SOURCES)
+  const mentions = (n: ts.Node): boolean => (ts.isIdentifier(n) && tainted.has(n.text)) || !!ts.forEachChild(n, (c) => mentions(c) || undefined)
+  const bound = (n: ts.BindingName): string[] => ts.isIdentifier(n) ? [n.text] : n.elements.flatMap((e) => ts.isBindingElement(e) ? bound(e.name) : [])
+  for (let grew = true; grew;) {
+    grew = false
+    for (const n of nodes) {
+      const [names, from] = ts.isVariableDeclaration(n) && n.initializer ? [bound(n.name), n.initializer]
+        : ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) ? [[n.left.text], n.right]
+        : [[], null]
+      if (from && mentions(from)) for (const x of names) if (!tainted.has(x)) { tainted.add(x); grew = true }
+    }
+  }
+  const LOGO = /logo/i
+  /** The expression carries a logo VALUE that came from the cascade. */
+  const carries = (n: ts.Node): boolean => {
+    if (ts.isPropertyAccessExpression(n) && LOGO.test(n.name.text) && mentions(n.expression)) return true
+    if (ts.isIdentifier(n) && LOGO.test(n.text) && tainted.has(n.text) && !SOURCES.has(n.text)) return true
+    if (ts.isCallExpression(n) && /resolveBrandLogo/.test(n.expression.getText(sf))) return true
+    if (ts.isPropertyAssignment(n)) return carries(n.initializer)
+    return !!ts.forEachChild(n, (c) => carries(c) || undefined)
+  }
+  return nodes.some((n) =>
+    (ts.isPropertyAssignment(n) && /logo|mark/i.test(n.name.getText(sf)) && carries(n.initializer)) ||
+    (ts.isShorthandPropertyAssignment(n) && LOGO.test(n.name.text) && tainted.has(n.name.text)) ||
+    (ts.isJsxAttribute(n) && !!n.initializer && carries(n.initializer)) ||
+    (ts.isTemplateSpan(n) && carries(n.expression)) ||
+    (ts.isCallExpression(n) && !/^console\./.test(n.expression.getText(sf)) && !SOURCES.has(n.expression.getText(sf)) && n.arguments.some((x) => ts.isIdentifier(x) && carries(x))))
+}
 const LOGO_HOLD = /publicPageLogoHold\(|Not mailed — add your logo|runComplianceGate\([\s\S]{0,400}?(mediaUrls|piece\b|contentType: "ad")/
-const rendersLogo = (source: string) => { const code = stripComments(source); return LOGO_USE.test(code) && LOGO_CASCADE.test(code) }
 const holdsLogo = (source: string) => LOGO_HOLD.test(stripComments(source))
+/** A module that runs the outbound gate for a VISUAL channel is a marketing output path too. */
+const visualOutbound = (source: string) => /evaluateOutbound\([\s\S]{0,900}?messageType:\s*"(social|direct_mail|ad)"/.test(stripComments(source))
 const walk = (d: string): string[] => readdirSync(join(process.cwd(), d), { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(`${d}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${d}/${e.name}`] : [])
 const callsOf = (source: string) => [...new Set([...stripComments(source).matchAll(OUTPUT_CALL)].map((m) => m[1]))]
 const covered = (source: string): boolean => {
@@ -94,7 +140,7 @@ const covered = (source: string): boolean => {
 function logoCensus() {
   console.log("\n[OI-W160-13 · logo census, derived from the calls in lib/ and app/]")
   const all = [...walk("lib"), ...walk("app")]
-  const population = all.filter((f) => PUBLIC_PAGE.test(f) || callsOf(src(f)).length > 0)
+  const population = all.filter((f) => PUBLIC_PAGE.test(f) || callsOf(src(f)).length > 0 || visualOutbound(src(f)))
   const excluded = population.filter((f) => EXCLUDED[f])
   const others = population.filter((f) => !EXCLUDED[f] && OTHER_LANE.some(([re]) => re.test(f)))
   const own = population.filter((f) => !EXCLUDED[f] && !others.includes(f))
@@ -106,7 +152,15 @@ function logoCensus() {
   console.log(`  judged: ${own.length - bare.length}/${own.length} covered; other lanes: ${others.length - laneBare.length}/${others.length}`)
   check(`every judged marketing output path carries the logo or holds (${bare.join(", ") || "none bare"})`, own.length > 0 && bare.length === 0)
   check("every carrier module carries or holds the logo itself", [...new Set(Object.values(CARRIER))].every((f) => rendersLogo(src(f)) || holdsLogo(src(f))))
-  check("no exclusion is stale (each names a module still in the population)", Object.keys(EXCLUDED).every((f) => population.includes(f)))
+  check("no exclusion is stale (each names a module still in the population)", Object.keys(EXCLUDED).every((f) => population.includes(f)), )
+  for (const f of Object.keys(EXCLUDED).filter((f) => !population.includes(f))) console.log(`  STALE ${f}`)
+  // The reviewer's two misuses (natr5), rebuilt as planted files: both name the cascade and a logo, neither puts its logo on the piece.
+  const otherSource = 'const brand = await resolveBrandContext({ brokerageId }); const { data: row } = await svc.from("brokerages").select("logo_url"); await renderStill({ name: brand.brokerageName, logoUrl: row.logo_url })'
+  const readAndDrop = 'const brand = await resolveBrandContext({ brokerageId }); console.log(brand.visual.logoUrl); await renderStill({ name: brand.displayName })'
+  check("CONTROL — PLANTED MISUSE 1 (the brand is resolved, the piece takes the logo column) is caught", !covered(otherSource))
+  check("CONTROL — PLANTED MISUSE 2 (the logo is read and dropped) is caught", !covered(readAndDrop))
+  check("CONTROL — the same two, with the cascade's logo on the piece, pass", covered(otherSource.replace("logoUrl: row.logo_url", "logoUrl: brand.visual.logoUrl")) && covered(readAndDrop.replace("name: brand.displayName }", "name: brand.displayName, logoUrl: brand.visual.logoUrl }")))
+  console.log("  BLIND SPOTS: flow is followed by NAME inside one file (no scopes, no cross-file, a fallback chain counts if any arm is the cascade's); a HOLD is recognised by its call text, not proven to block; CARRIER modules are trusted to be the one the call reaches; artwork made without the listed calls or a social/direct_mail outbound check (lib/ads/ad-creator.ts is seen ONLY through the latter) is not seen; public pages only in the listed route folders.")
   check("CONTROL — a planted caller that reads brokerages.logo_url itself is caught", callsOf('await generateImage({})').length === 1 && !covered('const { data: b } = await svc.from("brokerages").select("logo_url"); await generateImage({ brand: { logoUrl: b.logo_url } }) // resolveBrandContext'))
   check("CONTROL — a planted path that resolves the brand but shows only the name is caught", !covered('const b = await resolveBrandContext({ brokerageId }); await renderStill({ name: b.brokerageName })'))
   check("both mailer senders hold before sending a bare piece", ["lib/direct-mail/orchestrate-send.ts", "lib/direct-mail/orchestrate-preset-send.ts"].every((f) => /Not mailed — add your logo/.test(stripComments(src(f)))))
@@ -117,8 +171,9 @@ async function logoBehaviour() {
   console.log("\n[OI-W160-13 · the gate's behaviour (SIMULATED, fictional tenant)]")
   let tables: Record<string, Array<Record<string, unknown>>> = {}
   const client = { from: (t: string) => { const f: Array<(r: Record<string, unknown>) => boolean> = []
-    const rows = () => (tables[t] ?? []).filter((r) => f.every((x) => x(r)))
-    const q: any = new Proxy({}, { get: (_o, k: string) => k === "then" ? (res: (v: unknown) => void) => res({ data: rows(), error: null }) : k === "maybeSingle" || k === "single" ? async () => ({ data: rows()[0] ?? null, error: null }) : (col: string, val: unknown) => { if (k === "eq") f.push((r) => r[col] === val); return q } })
+    let write: Record<string, unknown> | null = null
+    const rows = () => { const hit = (tables[t] ?? []).filter((r) => f.every((x) => x(r))); if (write) for (const r of hit) Object.assign(r, write); return hit }
+    const q: any = new Proxy({}, { get: (_o, k: string) => k === "then" ? (res: (v: unknown) => void) => res({ data: rows(), error: null }) : k === "maybeSingle" || k === "single" ? async () => ({ data: rows()[0] ?? null, error: null }) : (col: any, val: unknown) => { if (k === "eq") f.push((r) => r[col] === val); if (k === "in") f.push((r) => (val as unknown[]).includes(r[col])); if (k === "is") f.push((r) => (r[col] ?? null) === val); if (k === "update") write = col; return q } })
     return q } }
   const M = Module as unknown as { _load: (r: string, ...a: unknown[]) => unknown; registerHooks: (h: unknown) => void }
   // the gate reaches the service client through import(), which Module._load does not see.
@@ -159,6 +214,15 @@ async function logoBehaviour() {
   check("no logo on file: a landing page and a presell chapter are held with 'add your logo'", /^Add your logo/.test(page ?? "") && /^Add your logo/.test(chapter ?? ""))
   tables = tenant("https://example.test/office.png", null)
   check("CONTROL — with a logo on file neither page is held", (await GATE.publicPageLogoHold("b1", "landing_page")) === null && (await GATE.publicPageLogoHold("b1", "presell_chapter", "u1")) === null)
+  // THE LISTING PLAN is held at the agent's APPROVAL (P1-b).
+  const { executeAction } = req("../lib/agents/marketing-agent-actions") as typeof import("../lib/agents/marketing-agent-actions")
+  const release = (logo: string | null) => ({ ...tenant(logo, null), listing_presentations: [{ id: "p1", brokerage_id: "b1", agent_user_id: "u1", delivery_approved_at: null }], marketing_agent_actions: [{ id: "act1", brokerage_id: "b1", action_type: "approve_prelisting_delivery", status: "proposed", action_input: { presentation_id: "p1" } }] })
+  tables = release(null)
+  const refused = await executeAction("act1", "u1")
+  check("approving a listing plan with no logo is held, the agent reads 'add your logo', and the item stays waiting", refused.status === "failed" && /^Add your logo/.test(String((refused.result as { error?: string }).error)) && tables.marketing_agent_actions[0].status === "proposed" && tables.listing_presentations[0].delivery_approved_at === null, )
+  tables = release("https://example.test/office.png")
+  const approved = await executeAction("act1", "u1")
+  check("CONTROL — with a logo on file the same plan is approved and released", approved.status === "succeeded" && tables.listing_presentations[0].delivery_approved_at !== null)
   // TEXT carries the brokerage NAME instead.
   const say = (content: string) => GATE.runComplianceGate({ content, brokerageId: "b1", authorUserId: "u1", contentType: "social_post" })
   const named = await say("Fictional Realty: see the new listing."), unnamed = await say("See the new listing.")

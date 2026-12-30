@@ -236,7 +236,7 @@ async function main() {
   section("TE3 · the tenant website: the address once per card, the assistant asked in words in the hero")
   const SITE = await load("app/site/[slug]/page.tsx")
   const L_BARE = uuid(6), L_PHOTO = uuid(7)
-  const brokerage = (more: Row = {}) => ({ id: "b1", name: "Larkhaven Realty", slug: "larkhaven", logo_url: null, primary_color: "#1d4ed8", about_text: null, bio_text: null, phone: "(850) 555-0142", email: "hello@larkhaven.example", website: null, license_number: null, license_state: null, city: "Port Wren", state: "FL", recruiting_pitch: null, widget_enabled: true, status: "active", deleted_at: null, ...more })
+  const brokerage = (more: Row = {}) => ({ id: "b1", name: "Larkhaven Realty", slug: "larkhaven", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1d4ed8", about_text: null, bio_text: null, phone: "(850) 555-0142", email: "hello@larkhaven.example", website: null, license_number: null, license_state: null, city: "Port Wren", state: "FL", recruiting_pitch: null, widget_enabled: true, status: "active", deleted_at: null, ...more })
   const siteListings = [
     { id: L_BARE, brokerage_id: "b1", mls_number: "PW-1042", address: "214 Heron Bay Drive", city: "Port Wren", state: "FL", list_price: 425000, bedrooms: 3, bathrooms: 2, sqft: 1850, primary_photo_url: null, status: "active", deleted_at: null },
     { id: L_PHOTO, brokerage_id: "b1", mls_number: "PW-1043", address: "9 Osprey Lane", city: "Port Wren", state: "FL", list_price: 389000, bedrooms: 2, bathrooms: 2, sqft: 1320, primary_photo_url: "https://cdn.example.test/osprey.jpg", status: "active", deleted_at: null },
@@ -248,6 +248,7 @@ async function main() {
     return { html, text: visible(html) }
   }
   const site = await sitePage(), siteNoChat = await sitePage({ widget_enabled: false })
+  check("OI-W160-13 control — the same site with no logo on file is held, no homes rendered", /This page is on hold/.test((await sitePage({ logo_url: null })).text))
   const bareCard = visible(cardFor(site.html, L_BARE)), photoCard = visible(cardFor(site.html, L_PHOTO))
   check("TE3 POSITIVE CONTROL: the real site page renders both seeded homes as cards (a titled cover and a photo)",
     bareCard.includes("214 Heron Bay Drive") && photoCard.includes("$389,000") && /data-home-cover="photo"/.test(cardFor(site.html, L_PHOTO)), { bareCard, photoCard })
@@ -266,7 +267,7 @@ async function main() {
     G.__TE.db = fakeDb({
       agents: [{ id: "a1", public_slug: "jordan-reyes", user_id: "u1", brokerage_id: "b1", license_number: "SL3401", license_state: "FL", photo_url: null, bio: null, specializations: null, years_experience: 4, phone_mobile: null, phone_office: null, total_sales_lifetime: null, listings_active: null, ...agentMore }],
       users: [{ id: "u1", first_name: "Jordan", last_name: "Reyes", email: "jordan@larkhaven.example", phone: userPhone }],
-      brokerages: [{ id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", logo_url: null, primary_color: "#1d4ed8", slug: "larkhaven", widget_enabled: true }],
+      brokerages: [{ id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1d4ed8", slug: "larkhaven", widget_enabled: true }],
       listings: [{ id: L_BARE, agent_id: "a1", address: "214 Heron Bay Drive", city: "Port Wren", state: "FL", list_price: 425000, bedrooms: 3, bathrooms: 2, sqft: 1850, status: "active", deleted_at: null, primary_photo_url: null }],
       agent_reviews: [],
     })
@@ -312,7 +313,7 @@ async function main() {
       listing_media: [],
       agents: [{ id: "a1", brokerage_id: "b1", user_id: "u1", profile_image_url: null, phone_office: null, phone_mobile: null, ...agentMore }],
       users: [{ id: "u1", first_name: "Darius", last_name: "Kemp", email: "darius.kemp@larkhaven.example", phone: userPhone }],
-      brokerages: [{ id: "b1", name: "Larkhaven Realty", logo_url: null, primary_color: "#1d4ed8", phone: "(850) 555-0142" }],
+      brokerages: [{ id: "b1", name: "Larkhaven Realty", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1d4ed8", phone: "(850) 555-0142" }],
     })
     const el = fn(LP, "default") ? await quiet(() => LP.default({ params: Promise.resolve({ listingId: LID }), searchParams: Promise.resolve({}) })) : null
     const html = el && !threw(el) ? render(el) : `NOT RENDERED ${LP?.__err ?? threw(el) ?? ""}`

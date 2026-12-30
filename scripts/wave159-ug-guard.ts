@@ -303,7 +303,7 @@ async function main() {
   }
 
   const SITE = await load("app/site/[slug]/page.tsx")
-  const brokerage = (more: Row = {}) => ({ id: "b1", name: "Larkhaven Realty", slug: "larkhaven", logo_url: null, primary_color: "#1d4ed8", about_text: null, bio_text: null, phone: "(850) 555-0142", email: "hello@larkhaven.example", website: null, license_number: null, license_state: null, city: "Port Wren", state: "FL", recruiting_pitch: null, widget_enabled: true, status: "active", deleted_at: null, ...more })
+  const brokerage = (more: Row = {}) => ({ id: "b1", name: "Larkhaven Realty", slug: "larkhaven", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1d4ed8", about_text: null, bio_text: null, phone: "(850) 555-0142", email: "hello@larkhaven.example", website: null, license_number: null, license_state: null, city: "Port Wren", state: "FL", recruiting_pitch: null, widget_enabled: true, status: "active", deleted_at: null, ...more })
   const L_BARE = uuid(6), L_PHOTO = uuid(7), L_DARIUS = uuid(5)
   const listing = (id: string, agent: string, more: Row = {}) => ({ id, brokerage_id: "b1", agent_id: agent, mls_number: `PW-${id.slice(0, 4)}`, address: "1 Somewhere Road", city: "Port Wren", state: "FL", list_price: 400000, bedrooms: 3, bathrooms: 2, sqft: 1700, primary_photo_url: null, status: "active", deleted_at: null, open_house_event_date: null, ...more })
   const baseListings = [
@@ -327,6 +327,7 @@ async function main() {
     const html = el && !threw(el) ? render(el) : `NOT RENDERED ${SITE?.__err ?? threw(el) ?? ""}`
     return { html, text: visible(html) }
   }
+  check("OI-W160-13 control — the same site with no logo on file is held", /This page is on hold/.test((await sitePage({ brokerages: [brokerage({ logo_url: null })], listings: baseListings, agents: roster, teams })).text))
   const site = await sitePage({ listings: baseListings, agents: roster, teams })
   const bare = typographic(anchorFor(site.html, `/listings/${L_BARE}`), "214 Heron Bay Drive", "$425,000", "Port Wren, FL · 3 bd · 2 ba · 1,850 sqft")
   const photoCard = anchorFor(site.html, `/listings/${L_PHOTO}`)
@@ -340,7 +341,7 @@ async function main() {
     G.__UG.db = fakeDb({
       agents: [{ id: "a1", public_slug: "jordan-reyes", user_id: "u1", brokerage_id: "b1", license_number: "SL3401", license_state: "FL", photo_url: null, bio: null, specializations: null, years_experience: 4, phone_mobile: "(850) 555-0188", phone_office: null, total_sales_lifetime: null, listings_active: null }],
       users: [{ id: "u1", first_name: "Jordan", last_name: "Reyes", email: "jordan@larkhaven.example", phone: null }],
-      brokerages: [{ id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", logo_url: null, primary_color: "#1d4ed8", slug: "larkhaven", widget_enabled: true }],
+      brokerages: [{ id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1d4ed8", slug: "larkhaven", widget_enabled: true }],
       listings: [listing(L_BARE, "a1", { address: "214 Heron Bay Drive", list_price: 425000, sqft: 1850 })],
       agent_reviews: [],
     })
@@ -364,7 +365,7 @@ async function main() {
     listing_media: [],
     agents: [{ id: "a1", brokerage_id: "b1", user_id: "u1", profile_image_url: null, phone_office: null, phone_mobile: null }],
     users: [{ id: "u1", first_name: "Darius", last_name: "Kemp", email: "darius.kemp@larkhaven.example", phone: null }],
-    brokerages: [{ id: "b1", name: "Larkhaven Realty", logo_url: null, primary_color: "#1d4ed8", phone: "(850) 555-0142" }],
+    brokerages: [{ id: "b1", name: "Larkhaven Realty", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1d4ed8", phone: "(850) 555-0142" }],
   })
   const lpEl = fn(LP, "default") ? await quiet(() => LP.default({ params: Promise.resolve({ listingId: LID }), searchParams: Promise.resolve({}) })) : null
   const lpHtml = lpEl && !threw(lpEl) ? render(lpEl) : `NOT RENDERED ${LP?.__err ?? threw(lpEl) ?? ""}`

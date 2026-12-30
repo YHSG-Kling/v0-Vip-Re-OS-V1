@@ -31,6 +31,7 @@ import { pickSiteHeroVideo } from "@/lib/video/public-video"
 import { tenantLandingPagePath, tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { resolveArchivedSiteSuccessor } from "@/lib/tenant-site/successor"
 import { resolveBrandLogo } from "@/lib/branding/resolve-brand-context"
+import { publicPageLogoHold } from "@/lib/kernel/marketing/real-estate-compliance-gate"
 import { listingPhotoUrl, siteBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata } from "@/lib/platform/product-brand"
 import { HomeCover } from "@/app/components/portal/HomeCover"
 import { formatCalendarDateLong, formatTimeRange12 } from "@/lib/format/dates"
@@ -193,6 +194,12 @@ export default async function TenantSitePage({ params, searchParams }: PageProps
   const primary = siteBrandColor(b.primary_color).color
   // The tenant's mark on a listing with no photo (the ONE sanitizer, lib/platform/product-brand.ts tenantMarkFrom).
   const logoUrl = (await resolveBrandLogo({ brokerageId: b.id })) ?? b.logo_url
+  // OI-W160-13: the website is not published without the brokerage's logo (the same hold as a landing page).
+  const noLogo = await publicPageLogoHold(b.id, "landing_page")
+  if (noLogo) {
+    console.warn(`[site] ${slug}: ${noLogo}`)
+    return <main className="mx-auto max-w-md px-6 py-24 text-center"><h1 className="text-lg font-semibold">This page is on hold</h1><p className="mt-2 text-sm">If this is your page: add your logo under Settings, Branding.</p></main>
+  }
   const mark = tenantMarkFrom({ displayName: b.name, visual: { logoUrl, primaryColor: primary } })
   const chatOn = b.widget_enabled !== false
   const place = [b.city, b.state].filter(Boolean).join(", ")

@@ -43,7 +43,9 @@ export const FAIR_HOUSING_PATTERNS: FairHousingPattern[] = [
     reference: "Fair Housing Act § 3604(c)",
   },
   {
-    pattern: /adult\s+(only\s+)?community/gi,
+    // "Active adult community" is the Housing for Older Persons Act's own marketing phrase: an advisory (the state
+    // evaluator says "review that the community qualifies"), not a block. "Adult community" / "adults only" still block.
+    pattern: /(?<!active\s+)adult\s+(only\s+)?community/gi,
     phrase: "adult community",
     severity: "high",
     fix: "Age-qualified community (if verified 55+)",

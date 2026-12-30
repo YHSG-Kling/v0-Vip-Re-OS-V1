@@ -316,7 +316,7 @@ async function main() {
     ],
     seller_intakes: [], property_upgrades: [], qr_codes: [], generated_documents: [],
     users: [{ id: U_AGENT, brokerage_id: B1, first_name: "Jordan", last_name: "Rivera", user_type: "agent" }],
-    brokerages: [{ id: B1, name: "Harbourview Homes", logo_url: "https://cdn.example.test/logo.png" }, { id: B2, name: "Other Tenant Realty" }],
+    brokerages: [{ id: B1, name: "Harbourview Homes", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */ }, { id: B2, name: "Other Tenant Realty" }],
   })
   G.__K3.mem = memSupabase(seedPlan())
   const mem = G.__K3.mem as MemClient

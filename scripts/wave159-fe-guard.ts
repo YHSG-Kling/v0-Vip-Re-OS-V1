@@ -493,7 +493,7 @@ async function main() {
     const SITE = await load("app/site/[slug]/page.tsx")
     const form = (slug: string, name: string, magnet_type: string) => ({ slug, name, magnet_type, brokerage_id: "b1", is_active: true })
     const siteWith = async (forms: Row[]) => {
-      G.__FE.db = fakeDb({ brokerages: [{ id: "b1", slug: "larkhaven", name: "Larkhaven Realty", status: "active" }], lead_capture_forms: forms })
+      G.__FE.db = fakeDb({ brokerages: [{ id: "b1", slug: "larkhaven", name: "Larkhaven Realty", status: "active", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */ }], lead_capture_forms: forms })
       try { return render(await SITE.default({ params: Promise.resolve({ slug: "larkhaven" }), searchParams: Promise.resolve({}) })) } catch (e) { return `THREW ${String((e as Error)?.message ?? e)}` }
     }
     const html = SITE.default ? await siteWith([form("ask", "Ask us about a home", "generic_form"), form("open", "Open house RSVP", "open_house"), form("value", "Home value report", "home_valuation"), form("buy", "First-home guide", "buyer_guide")]) : ""
@@ -502,6 +502,9 @@ async function main() {
     check("G1 NEGATIVE (red at base) — the contact form, the RSVP form and the valuation form are not listed as guides",
       !!list && !list.includes("Ask us about a home") && !list.includes("Open house RSVP") && !list.includes("Home value report"), visible(list))
     check("G2 POSITIVE — the valuation form still opens from its own button", /href="[^"]*value"[^>]*>\s*Get my home evaluation/.test(html))
+    G.__FE.db = fakeDb({ brokerages: [{ id: "b1", slug: "larkhaven", name: "Larkhaven Realty", status: "active" }], lead_capture_forms: [] }) // the same site, no logo
+    const bare = await SITE.default({ params: Promise.resolve({ slug: "larkhaven" }), searchParams: Promise.resolve({}) }).then(render, (e: unknown) => String(e))
+    check("OI-W160-13 control — the same site with no logo on file is held", /This page is on hold/.test(bare), bare.slice(0, 200))
     const none = SITE.default ? await siteWith([form("ask", "Ask us about a home", "generic_form")]) : ""
     check("G2 NEGATIVE (red at base) — with only a contact form there is no \"Free guides\" section", !!none && !none.startsWith("THREW") && !none.includes("Free guides"), none.slice(0, 200))
   }
@@ -510,7 +513,7 @@ async function main() {
   {
     const PG = await load("app/listings/[listingId]/page.tsx")
     const id = "44444444-4444-4444-8444-444444444444"
-    const tables = { listings: [{ id, brokerage_id: "b1", status: "active", address: "12 Marsh Hawk Lane", city: "Port Wren", state: "FL", zip: "32000", list_price: 389000, agent_id: null }], brokerages: [{ id: "b1", name: "Larkhaven Realty" }] }
+    const tables = { listings: [{ id, brokerage_id: "b1", status: "active", address: "12 Marsh Hawk Lane", city: "Port Wren", state: "FL", zip: "32000", list_price: 389000, agent_id: null }], brokerages: [{ id: "b1", name: "Larkhaven Realty", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */ }] }
     const open = async (refuse: string[] = [], at = id) => {
       G.__FE.db = fakeDb(tables, new Set(refuse))
       const quiet = console.error
@@ -549,7 +552,7 @@ async function main() {
         listing(SOON, { status: "coming_soon", zip: "99999", address: "1 Secret Street" })],
       listing_media: [media(ACT, "approved.jpg", true), media(ACT, "unapproved.jpg", false), media(SIM, "sim-unapproved.jpg", false), media(SIM, "sim-approved.jpg", true)],
       listing_landing_pages: [page(LP, ACT, "harbor-launch", "Sunrise on the water"), page(uid(8).replace(/^8/, "a"), DRAFT, "draft-launch", "Not yet public"), page(ALONE, null, "open-invite", "Come see what is next")],
-      brokerages: [{ id: "b1", name: "Larkhaven Realty" }],
+      brokerages: [{ id: "b1", name: "Larkhaven Realty", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */ }],
       lead_capture_forms: [{ slug: "ask", name: "Ask us", magnet_type: "generic_form", brokerage_id: "b1", is_active: true }, { slug: "buy", name: "First-home guide", magnet_type: "buyer_guide", brokerage_id: "b1", is_active: true }],
     }
     const quietly = async (f: () => any): Promise<any> => { const e = console.error, w = console.warn; console.error = () => {}; console.warn = () => {}; try { return await f() } finally { console.error = e; console.warn = w } }
