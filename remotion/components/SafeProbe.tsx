@@ -11,7 +11,7 @@ export const SafeProbe: React.FC<{ on?: boolean }> = ({ on }) => {
   useLayoutEffect(() => {
     if (!on) return
     void document.fonts.ready.then(() => new Promise((r) => setTimeout(r, 250))).then(() => {
-      const boxes: Array<{ text: string; top: number; bottom: number }> = []
+      const boxes: Array<{ text: string; top: number; bottom: number; left: number; right: number; demo: boolean }> = []
       const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
       for (let n = walk.nextNode(); n; n = walk.nextNode()) {
         const text = String(n.textContent ?? "").trim()
@@ -24,13 +24,13 @@ export const SafeProbe: React.FC<{ on?: boolean }> = ({ on }) => {
         const r = range.getBoundingClientRect()
         const root = el.closest("#remotion-canvas") ?? document.querySelector("#remotion-canvas")
         const base = root ? root.getBoundingClientRect() : { top: 0, height: window.innerHeight }
-        if (r.height > 0) boxes.push({ text, top: (r.top - base.top) / base.height, bottom: (r.bottom - base.top) / base.height })
+        if (r.height > 0) boxes.push({ text, top: (r.top - base.top) / base.height, bottom: (r.bottom - base.top) / base.height, left: r.left, right: r.right, demo: !!el.closest('[data-safe="demo"]') })
       }
       for (const el of Array.from(document.querySelectorAll('[data-safe="logo"]'))) {
         const root = document.querySelector("#remotion-canvas")
         const base = root ? root.getBoundingClientRect() : { top: 0, height: window.innerHeight }
         const r = el.getBoundingClientRect()
-        if (r.height > 0) boxes.push({ text: "LOGO", top: (r.top - base.top) / base.height, bottom: (r.bottom - base.top) / base.height })
+        if (r.height > 0) boxes.push({ text: "LOGO", top: (r.top - base.top) / base.height, bottom: (r.bottom - base.top) / base.height, left: r.left, right: r.right, demo: false })
       }
       console.log(`SAFEBOX ${JSON.stringify({ frame, boxes })}`)
       if (handle !== null) continueRender(handle)

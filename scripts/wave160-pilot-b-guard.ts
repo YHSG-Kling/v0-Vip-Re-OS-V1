@@ -328,7 +328,7 @@ async function s() {
   const browser = process.env.REMOTION_BROWSER ?? "/opt/pw-browsers/chromium"
   if (!existsSync(browser)) { process.stdout.write("  NOT MEASURED: no browser on this host (set REMOTION_BROWSER); the boxes were not checked\n"); return }
   const run = spawnSync(join(ROOT, "node_modules/.bin/tsx"), [join(ROOT, "scripts/wave160-pilot-b-safe-zone.ts")], { env: { ...process.env, NODE_OPTIONS: "--max-old-space-size=4096", REMOTION_BROWSER: browser }, encoding: "utf8", maxBuffer: 1e8 })
-  const lines = (run.stdout ?? "").split("\n").filter((l) => l.startsWith("SAFEBOX ")).map((l) => JSON.parse(l.slice(8)) as { id: string; frame: number; boxes: Array<{ text: string; top: number; bottom: number }> })
+  const lines = (run.stdout ?? "").split("\n").filter((l) => l.startsWith("SAFEBOX ")).map((l) => JSON.parse(l.slice(8)) as { id: string; frame: number; boxes: Array<{ text: string; top: number; bottom: number; left: number; right: number; demo: boolean }> })
   const outside = (b: { top: number; bottom: number }) => b.top < 0.14 - 0.002 || b.bottom > 0.65 + 0.002
   check("control: a box in the bottom 35% is called outside", outside({ top: 0.7, bottom: 0.72 }) && !outside({ top: 0.5, bottom: 0.52 }))
   for (const id of ["JustListedReel", "NewsletterDigestVideo"]) {
@@ -336,6 +336,9 @@ async function s() {
     check(`${id}: the probe found the brokerage name and the text of its frames`, boxes.length > 15 && boxes.some((b) => /Harborline/.test(b.text)), { n: boxes.length, err: (run.stderr ?? "").slice(-400) })
     const first = Math.min(...boxes.map((b) => b.frame)), last = Math.max(...boxes.map((b) => b.frame))
     check(`${id}: the logo is on the cover frame and the end card`, [first, last].every((f) => boxes.some((b) => b.frame === f && b.text === "LOGO")))
+    const frames = [...new Set(boxes.map((b) => b.frame))]
+    const clash = boxes.filter((d) => d.demo).flatMap((d) => boxes.filter((b) => !b.demo && b.frame === d.frame && b.left < d.right && b.right > d.left && b.top < d.bottom && b.bottom > d.top).map((b) => ({ frame: d.frame, over: b.text })))
+    check(`${id}: every measured frame carries the demo label, and nothing sits on it`, frames.length > 5 && frames.every((f) => boxes.some((b) => b.frame === f && b.demo)) && clash.length === 0, clash.slice(0, 4))
     const bad = boxes.filter(outside)
     check(`${id}: no text box enters the top 14% or bottom 35%`, boxes.length > 0 && bad.length === 0, bad.slice(0, 4))
   }
