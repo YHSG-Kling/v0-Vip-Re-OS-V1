@@ -1,0 +1,1 @@
+cd /tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad/wave159/successor/ads; grep -rn "ai_autonomy\|autonomyMode\|autonomy_mode\|recommend_only\|recommendation_only\|ai_mode\|isAiEnabledFor\|aiEnabled" lib --include=*.ts | grep -v "^lib/supabase\|schema" | head -20; grep -rn "export.*function.*[Aa]utonomy" lib --include=*.ts | head -20
