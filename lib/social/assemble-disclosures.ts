@@ -46,9 +46,10 @@ export async function assembleSocialDisclosures(
 
   const license = agent?.license_number ?? brokerage?.license_number ?? null
   const licenseState = agent?.license_state ?? brokerage?.license_state ?? null
-  // The one existing placement rule (Florida: the firm name sits beside the contact details), decided from THIS tenant's rows.
-  // Carried as it was for a later national law-rule registry — no other state is branched on here.
-  if (params.placement) params.placement.florida = [licenseState, brokerage?.state].some((x) => FLORIDA.test(String(x ?? "").trim()))
+  // Name placement is a state rule read from the law-rule registry, decided from THIS tenant's rows. A state with no row is
+  // recorded as such on the placement, never as "allowed". TOMBSTONE: the single-state branch lived here; survivor: the
+  // <state>.advertising.brokerage_name_beside_contact rows (lib/compliance-rules/state-advertising-rules.json).
+  if (params.placement) Object.assign(params.placement, placementFor([licenseState, brokerage?.state]))
 
   const parts: string[] = [name]
   if (license) parts.push(`Lic# ${license}${licenseState ? ` (${licenseState})` : ""}`)
@@ -58,7 +59,10 @@ export async function assembleSocialDisclosures(
 }
 
 const EHO = "Equal Housing Opportunity"
-const FLORIDA = /^(fl|florida)$/i
+function placementFor(states: ReadonlyArray<string | null | undefined>): DisclosurePlacement {
+  const { rules, advisory } = advertisingRulesFor(states, "brokerageNameBesideContact")
+  return { besideContact: rules.some((r) => r.requirement?.brokerageNameBesideContact), advisory }
+}
 const CONTACT_LINE = /\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b|[\w.+-]+@[\w-]+\.[\w.]+/
 const escaped = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const names = (text: string, name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${escaped(name)}(?![\\p{L}\\p{N}])`, "iu").test(text)
@@ -67,12 +71,13 @@ const names = (text: string, name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${e
  * Append disclosures to content. EACH part is checked on its own (G3): a caption that already says "Equal Housing" still gets
  * the brokerage's name and license. Idempotent — a part already there is not repeated.
  */
-export function appendDisclosures(content: string, disclosures: string, placement?: { florida?: boolean }): string {
+export function appendDisclosures(content: string, disclosures: string, placement?: DisclosurePlacement): string {
   if (!disclosures) return content
   const [name, ...rest] = disclosures.split(" · ")
   let body = content.trimEnd()
-  const florida = placement?.florida === true || /\((fl|florida)\)/i.test(disclosures)
-  if (florida) {
+  // A caller that passes no placement still honours the state printed beside the licence number.
+  const licensed = /\bLic# \S+ \(([^)]+)\)/.exec(disclosures)?.[1]
+  if (placement?.besideContact ?? placementFor([licensed]).besideContact) {
     const lines = body.split("\n")
     const i = lines.findIndex((l) => CONTACT_LINE.test(l))
     if (i >= 0 && !names(lines[i], name)) { lines[i] = `${lines[i].trimEnd()} · ${name}`; body = lines.join("\n") }

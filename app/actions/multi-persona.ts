@@ -925,8 +925,6 @@ export async function createTeam(data: {
 
   const name = typeof data.teamName === "string" ? data.teamName.trim() : ""
   if (!name) throw new Error("Team name is required.")
-  const { isBrokerageLikeName } = await import("@/lib/kernel/tenant-provisioning-spec")
-  if (isBrokerageLikeName(name)) throw new Error("A team name cannot read like a brokerage (for example Realty, Real Estate, Brokerage, Company or Associates). Choose another name.")
   if (!data.teamLeaderId) throw new Error("Select a team leader.")
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return await ledgerSessionAction({ brokerageId: admin.brokerageId, action: "team.record.create", actor: { type: "user", userId: user.id }, subject: { type: "users", id: data.teamLeaderId }, riskClass: "LOW_RISK_WRITE", reasonCode: "HUMAN_REQUESTED" }, async () => {
@@ -948,6 +946,19 @@ export async function createTeam(data: {
   // permission denial as "no such user" and blame the wrong thing.
   if (leadError) throw new Error(`Could not verify the team leader: ${leadError.message}`)
   if (!lead) throw new Error("That team leader is not a member of your brokerage.")
+
+  // The team-name rules of the states this brokerage and this lead are licensed in (the law-rule registry; a state with no row
+  // is an advisory, never a pass). TOMBSTONE: a nationwide brokerage-word test sat above; survivor: checkTeamName
+  // (lib/compliance-rules/law-rule-registry.ts).
+  const [placeRead, leadLicense] = await Promise.all([
+    supabase.from("brokerages").select("state, license_state").eq("id", admin.brokerageId).maybeSingle(),
+    supabase.from("agents").select("license_state").eq("user_id", lead.id).eq("brokerage_id", admin.brokerageId).maybeSingle(),
+  ])
+  const licenseReadError = placeRead.error ?? leadLicense.error
+  if (licenseReadError) throw new Error(`Could not check the team name: ${licenseReadError.message}`)
+  const { checkTeamName } = await import("@/lib/compliance-rules/law-rule-registry")
+  const nameCheck = checkTeamName(name, [placeRead.data?.license_state, placeRead.data?.state, leadLicense.data?.license_state])
+  if (nameCheck.problem) throw new Error(`Choose another team name: ${nameCheck.problem}.`)
 
   // agent_teams does not exist — use teams table
   // teams: id, name, brokerage_id, team_lead_id, created_at, updated_at, deleted_at,
@@ -977,7 +988,7 @@ export async function createTeam(data: {
   // /dashboard/teams is a redirect-only route; the team surface that lists these
   // rows is /dashboard/team.
   revalidatePath("/dashboard/team")
-  return inserted[0]
+  return { ...inserted[0], advisory: nameCheck.advisory }
   })
 }
 

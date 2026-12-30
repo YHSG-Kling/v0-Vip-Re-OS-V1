@@ -515,7 +515,7 @@ async function main() {
   check("POSITIVE CONTROL a named brokerage is added", /Harbor/.test((await asm(memSupabase({ brokerages: [{ id: B, name: "Harbor" }], agents: [] }))).value ?? ""))
   check("the name match is word-bounded and a bare '#' is no licence marker", AD.appendDisclosures("A compassionate sale #9001. Equal Housing", "Compass · Lic# 9001 (TX) · Equal Housing Opportunity").includes("Compass · Lic# 9001"))
   check("Florida: the firm name sits on the contact line", /555-1234 · Harbor/.test(AD.appendDisclosures("Call 512-555-1234\nJust listed", "Harbor · Lic# 1 (FL) · Equal Housing Opportunity")))
-  const flPlace: { florida?: boolean } = {}, txPlace: { florida?: boolean } = {}
+  const flPlace: { besideContact?: boolean; advisory?: string | null } = {}, txPlace: { besideContact?: boolean; advisory?: string | null } = {}
   const flBlock = (await settle<any>(() => AD.assembleSocialDisclosures(memSupabase({ brokerages: [{ id: B, name: "Harbor", state: "FL" }], agents: [] }), { brokerageId: B, userId: U.agent, placement: flPlace }))).value ?? ""
   check("FAILING CASE a Florida tenant with NO licence number still gets the firm name beside the contacts", /555-1234 · Harbor/.test(AD.appendDisclosures("Call 512-555-1234\nJust listed", flBlock, flPlace)), flBlock)
   const txBlock = (await asm(memSupabase({ brokerages: [{ id: B, name: "Bluebonnet", state: "TX" }], agents: [] }))).value ?? ""
@@ -525,10 +525,23 @@ async function main() {
   const pageSrc = stripComments(readFileSync(join(ROOT, "app/v/[slug]/page.tsx"), "utf8"))
   check("the reel page answers not-found (never a 500, never without disclosure) when the disclosure cannot be built", pageSrc.match(/\}\)\.catch\(\(e: unknown\)[^\n]*return null \}\)/g)?.length === 2 && pageSrc.match(/if \(disclosures === null\) return null/g)?.length === 2 && existsSync(join(ROOT, "app/v/[slug]/not-found.tsx")))
   const src = (p: string) => stripComments(readFileSync(join(ROOT, p), "utf8"))
-  check("a team name typed at creation is refused when it reads like a brokerage", /isBrokerageLikeName\(name\)\) throw/.test(src("app/actions/multi-persona.ts")) && TN.isBrokerageLikeName("Vale Realty") === true && TN.isBrokerageLikeName("The Vale Group") === false)
   // WORDING MOVED (r5): the cron asks the one bounded hold (holdScheduledPost); its behaviour is driven in the r5 loop section.
   check("the cron returns a held post through the bounded hold", /startsWith\("Held: "\)[\s\S]{0,300}holdScheduledPost\(supabase, post, postError\.message, "check"\)/.test(cron))
-  check("an automatic owner team never takes a brokerage-like name", TN.ownerTeamName("Smith Realty") === "Owner Team" && TN.ownerTeamName("The Smith Group", "TX") === "The Smith Group")
+  // FIXTURE MOVED (integrator ruling OI-W160-11, r6): the two team-name cases ran a nationwide word list; the same names are now
+  // judged by the rows of the tenant's state.
+  check("an automatic owner team takes no name its state's row forbids", TN.ownerTeamName("Smith Realty", ["FL"]) === "Owner Team" && TN.ownerTeamName("The Smith Group", ["TX"]) === "The Smith Group")
+  const LR = await load("lib/compliance-rules/law-rule-registry.ts")
+  const name = (n: string, st: string[]) => LR.checkTeamName(n, st)
+  check("FAILING CASE a Florida row refuses a team name with a forbidden word, citing the rule", /61J2-10\.026/.test(name("Vale Realty Team", ["FL"]).problem ?? "") && !!name("Vale L.L.C. Team", ["Florida"]).problem)
+  check("FAILING CASE a Texas row refuses a name that does not end with team or group", /535\.154/.test(name("Vale Collective", ["TX"]).problem ?? "") && !!name("Vale Company Group", ["TX"]).problem)
+  check("POSITIVE CONTROL a lawful name passes both states' rows with no advisory", name("The Vale Group", ["FL", "TX"]).problem === null && name("The Vale Group", ["FL", "TX"]).advisory === null)
+  const ohio = name("Vale Realty Team", ["OH"])
+  check("FAILING CASE a state with no row is an advisory, never a refusal and never a silent pass", ohio.problem === null && ohio.advisory === "no state rule on file for OH" && ohio.ruleKeys.length === 0, ohio)
+  check("ADVERSE no state on record says so", name("Vale Realty", []).advisory === "no state rule on file: no state is on record")
+  check("each row carries a citation, an effective date and a last-verified date", LR.STATE_ADVERTISING_RULES?.length >= 3 && LR.STATE_ADVERTISING_RULES.every((r: any) => r.citations[0]?.url && r.effectiveDate && r.lastVerifiedAt))
+  check("a narrow requirement row does not mark the state's advertising scope as researched", LR.detectLawRuleGaps(LR.buildLawRuleRegistry([]), ["FL"]).some((f: any) => f.kind === "missing" && f.scope === "advertising"))
+  check("no single-state branch or nationwide word list is left in the code", !/florida|BROKERAGE_LIKE|isBrokerageLikeName/i.test(src("lib/social/assemble-disclosures.ts") + src("lib/kernel/tenant-provisioning-spec.ts") + src("app/actions/multi-persona.ts")) && /checkTeamName\(name/.test(src("app/actions/multi-persona.ts")))
+  check("an ohio tenant's placement carries the advisory", (await (async () => { const p: { advisory?: string | null } = {}; await AD.assembleSocialDisclosures(memSupabase({ brokerages: [{ id: B, name: "Harbor", state: "OH" }], agents: [] }), { brokerageId: B, userId: U.agent, placement: p }); return p.advisory })()) === "no state rule on file for OH")
 
   section("r5 loop · held posts are bounded; a held account is reminded, escalated and closed; lines are surfaced")
   const Q = await load("lib/intelligence/mobile-approval-queue.ts")
