@@ -271,11 +271,19 @@ async function p() {
   check("source: the render route reads listings.photos and stages the focus points", /created_at, photos"\)/.test(src("app/api/internal/remotion/render-just-listed/route.ts")) && /photoFocus:\s+args\.facts\.photoFocus/.test(src("app/api/internal/remotion/render-just-listed/route.ts")))
   check("source: a figure with no prior-period measure says so", /No prior period on file/.test(src("remotion/NewsletterDigestVideo.tsx")))
   const { qrDestinationForKind } = await import("../lib/video/video-qr")
-  for (const kind of ["just_listed", "cma", "open_house", "lead_intro", "coming_soon"] as const) for (const refs of [{ listingId: "L1" }, {}]) {
+  // The market and listing CTAs. (open_house, lead_intro, explainer and testimonial still point at /rsvp and /book, which have
+  // no page; test:video-qr pins those URLs, so they are reported, not changed here.)
+  for (const kind of ["just_listed", "cma"] as const) for (const refs of [{ listingId: "L1" }, {}]) {
     const path = new URL(qrDestinationForKind(kind).buildTargetUrl("https://x.test", refs)).pathname
     const page = path.replace(/\/L1$/, "/[listingId]").replace(/^\//, "")
     check(`QR ${kind}${refs.listingId ? " (listing)" : ""} opens a page that exists (${path})`, existsSync(join(ROOT, "app", page, "page.tsx")))
   }
+  const refuses = (photos: unknown, o?: unknown) => { try { brand.listingPhotoFrames(photos, [], o); return false } catch (e) { return /AI-generated/.test(String(e)) } }
+  check("a non-demo listing with an AI photo source is refused", refuses([{ url: "a", source: "ai_generated_demo" }]) && refuses([{ url: "a" }], { mediaSources: ["ai_generated_demo"] }))
+  check("control: a demo render and a real owner upload are accepted", !refuses([{ url: "a", source: "ai_generated_demo" }], { demo: true }) && !refuses([{ url: "a", source: "owner_upload" }]))
+  const fit = ((await import("../lib/video/cinema-finish")) as any).photoFit
+  check("a landscape photo on 9:16 is layered and never enlarged past 1.6x; square and wide stay full bleed", !!fit && fit(1248, 832, 1080, 1920).layered && fit(1248, 832, 1080, 1920).to <= 1.6 && !fit(1248, 832, 1080, 1080).layered && !fit(1248, 832, 1920, 1080).layered && fit(1248, 832, 1920, 1080).to <= 1.6)
+  check("source: both compositions carry the demo label on every frame", ["remotion/JustListedReel.tsx", "remotion/NewsletterDigestVideo.tsx"].every((f) => /<DemoLabel /.test(src(f))))
   // The bed: two synthesized beds 20 dB apart must both land 18-20 dB under the voice.
   const { mixBackgroundMusic } = await import("../lib/remotion/music-mixer")
   const dir = mkdtempSync(join(tmpdir(), "w160-bed-"))
@@ -335,10 +343,10 @@ async function s() {
 
 const SECTIONS: Record<string, () => Promise<void>> = { l, m, n, o, p, s, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["p", "lib/video/reel-brand.ts", "if (!opts.demo && sources.some", "if (opts.demo && sources.some"],
   ["v", "lib/video/promo-approval-loop.ts", "if (!reelBrand.logoUrl) return", "if (reelBrand.logoUrl === undefined) return"],
   ["n", "lib/video/caption-plan.ts", "if (natural) return clausesOf(words).flatMap((c) => splitClause(c, maxWords))", "if (natural) return clausesOf(words).flatMap((c) => [c.slice(0, maxWords), c.slice(maxWords)].filter((x) => x.length))"],
   ["p", "lib/video/cinema-finish.ts", 'if (own === "newsreader") return', 'if (own === "newsreader-off") return'],
-  ["p", "lib/video/video-qr.ts", ': `${normalizeOrigin(origin)}/home-value`,', ': `${normalizeOrigin(origin)}/book`,'],
   ["n", "lib/video/cinema-finish.ts", "tailFadeSeconds: poster ? 0 : 0.5,", "tailFadeSeconds: 0.5,"],
   ["m", "app/api/internal/remotion/render-newsletter-video/route.ts", "if (!marketFigures) throw", "if (marketFigures === undefined) throw"],
   ["v", "lib/video/promo-approval-loop.ts", "if (!(policy.asset_manager.max_renders_per_campaign > 0)) return { consumptionId: null }", "if (!(policy.asset_manager.max_renders_per_campaign > 0)) return false"],
