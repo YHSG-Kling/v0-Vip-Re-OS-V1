@@ -1,0 +1,143 @@
+# Wave 160 integration tracker (rebuilt 2026-12-30 after the container change)
+
+**Integration head:** `7bdd21065`. That is the certified 8d8b12aed, plus m1596 (f2995deec), plus the owner award-scale rule.
+
+**Backup:** `keep/` and every lane are snapshotted to `wip/wave159-UNVERIFIED-backup` by `backup.sh`, every 20 minutes and after each lane reports. The log is `logs/backup.log`.
+
+| Lane | Worktree / branch | Builder (resumed) | Rebuild of | Then finishes | State |
+|---|---|---|---|---|---|
+| ads | lanes/ads, w160-ads | a814afd1a886de3ab | F5 partial + levels + loop partial (392c9bdb4..cf3484966; f5 32/0) | r7 sent: Google/Meta ads half of F5, KW in full, search-terms proposals, r5, r6A, solo-release proof (social publishing moved to lane pub) | building |
+| f6 | lanes/f6, w160-f6 | ae1296226cd578721 | rebuilt fb821a74d; review NOT YET (f6r-LANE-REVIEW.md): P1 seller truth sqft×200, annual report stale value, 10DLC double filing, m1603 needed now and rekey to the agent slot, unconfirmed-booking silent expire; P2 funnel gate order, refused creds, booking door any agent, UTC notice, limits, labels, mutations | r5 sent | building |
+| pa | lanes/pa, w160-pa | ac84ef15097cb8875 | loops 7be407ebb, r4 80f42c7c7, r5 9eb72a855..de7327942 (pilot 35/0, hold 22/0); r1–r3 mostly lost; self-graded 20/19/15 | r6 sent: real filled PDFs read back, DocuSign contract tests + SHA pin, countered chain + gate once with adverse cases, restore narrowed check, ledger items, screens to 24 | building |
+| pb | lanes/pb | a0ea7ba9f111f10e8 | r6 bd4be35b6: 6 renders RENDERED-OPENED (listing 16.87 s -14.7 LUFS, market 17.80 s -14.1 LUFS); self-grade 16/25 and 17/25; blockers: one-property photo set (owner), music (test ElevenLabs) | r7 sent | building |
+| lp1 | lanes/lp1 | aa165e5a54715c2e4 | r5 1adca2d48: prior items fixed; NOT YET: P1 email ask over-blocks, platform-number email ask poisons the platform list, widening refused by the live m1347 trigger (reason immutable, unique phone_digits) | r6 sent | building |
+| lp2 (+LG) | lanes/lp2, w160-lp2 | a0ff0f94cd390f345 | rebuilt 7e4da741b | reviewed NOT YET (lp2r-LANE-REVIEW.md): held renewal has no release, unreadable record silent, AI triage on deletion with AI off, late-notice floor not told to counsel; r8 sent | building |
+| lvc | lanes/lvc | a576054ae4e7548c8 | r6 544d27234 (lv-comms 196/0, prev head 166/28); TX/FL team-name rows back in the law registry; item 2 partial (inbound-record surface for WhatsApp/RCS) | r7 building: post_brief jsonb + logo wiring; ONE review after r7 | building |
+| lvl | lanes/lvl | a6ec612af8d48cf68 | r4 b7b94dd0b: 7/8 must-pass; NOT YET: P1 twin/objectives include agent+team spend; P2 false note, agent cost-per-lead view, pause record | r5 sent | building |
+| nat | lanes/nat | ae73645e147591710 | r3 86a61fac9 (healing 115/0, r2 code 100/15); open: 37 live enforce rows with no patterns (bare-name blocks, e.g. 'age of the roof', 'source of income') | r4 sent: patterns-only blocking + logo rule OI-W160-13 | building |
+| pub | lanes/pub | a9a1aaccf2307f206 | r2 ea1416e93 (pub 77/0, base 15/62); 4 r1-broken guards green again; guard registered in package.json + shards | re-review running | reviewing |
+| f7 | lanes/f7 | a9e699b8fd8ed1175 | 5df3c4572: review NOT YET: P1 usage screen/cap/report read usage_counters, not the ledger; P1 duplicate AI events billed twice; P1 partner key plaintext; dev token routed to ADS | r2 sent | building |
+
+## After each builder reports
+An independent `vipos-outcome-reviewer` reviews the lane against `RULINGS.md`, `AUTONOMY-LOOP-RULES.md` and the review questions in `RECOVERED-PROMPTS.md`. The reviewer checks first the items the builder could not rebuild faithfully.
+
+## Later lanes
+- AP, on the ads spine, after the ads review.
+- COMMS-X, after LP1. `COMMS-PLAN.md` must be rewritten from the summary; it was lost.
+- NAT-2: seed 42 states plus DC, and add per-state advertising, auto-renewal and telemarketer registration rows.
+- The provider-comparison verdict table (task #99). The assessor outputs were lost.
+
+## Integration
+1. Squash each lane with the trailer.
+2. Resolve conflicts in the registry and dispatch files.
+3. Apply m1603 with a BEFORE/AFTER readback.
+4. Register the new guards in the chain and in the shards.
+5. Add the MAINTENANCE_DOMAINS rows and the open-loop ledger items. Widening the ledger guard and autonomous-budgeting-guard needs a positive control.
+6. Regenerate the docs.
+7. Add the OI-W160-1..11 rows.
+8. Set row 37 to NOT MET.
+9. Run the focused guards, then the full chain alone (GUARD_EXIT=0).
+10. Back up and push to PR #52.
+11. Check CI and the build.
+12. Make the sheet-only CODE GREEN commit.
+
+## Live database leftovers
+Fictional `wave160-pilot` rows written by the lost lanes may still exist. Count them and clean them up before the end-state recapture.
+
+- Integrator ruling 2026-12-30 (§6): "no state rule on file" is an ADVISORY shown on the draft and to the approver; it never holds a post by itself. Federal classes still apply; a real state-class hit escalates; an unreadable read refuses.
+- Integrator ruling 2026-12-30: in a two-zone state with no county zone on file, a deadline uses the zone where it arrives earliest, labelled; never late.
+
+- Integrator ruling 2026-12-30 (LP2): a renewal notice delivered late moves the charge so the subscriber always gets the full lead time (annual 30 days, monthly 7) from first delivery; service continues during the hold; counsel question 17 states this.
+- Integrator ruling 2026-12-30 (LP1): stop detection stops on any clear revocation (FCC "any reasonable means"), never on a third-party instruction, a channel swap or a time preference; truly ambiguous phrasing stops automated texts and calls and files a person-confirm item. The model never asserts a removal; the fixed template does, after the saved write.
+
+## Cross-lane file overlap (2026-12-30) — resolve at integration
+- **STOP vocabulary (OI-W160-10):** LP1 OWNS opt-out-utils.ts, opt-out-writer.ts, check-suppression.ts, inbound-record.ts and inbound-optout/route.ts. LVC owns channel attribution on providers/inbound/route.ts, the platform-number STOP record, previous-holder handling and rank checks. LP1 was told to fold in LVC's compatible STOP edits.
+- **Law-rule registry and healing:** lp1 + nat. LP1 owns the calling rows; NAT owns the scopes and the healing runner.
+- **Contingency deadlines:** f6 + pa. **Lead magnets:** f6 + lvl. **voice-tenancy / twilio-tenancy / BYO card:** lvc + f6. **providers/dispatch.ts:** lvc + f7. **external-activity.ts:** f6 + f7.
+- **listing-landing:** lvl + pa. **seller-open-house:** lp2 + pa. **approval-push cron:** lvc + lp1 + pb. **reel-brand:** lvc + pb. **coordinated-posting:** lvc + nat.
+- **manager-registry.ts** (9 lanes), **package.json** (8 lanes), **self-heal-ledger.ts**, the maturity generator and the arbitration and open-loop docs: expected; the integrator resolves these, and the generated docs are regenerated.
+
+## Owner-recovered history (2026-12-30)
+- Verbatim: keep/notes/OWNER-PASTE-HISTORY-2026-12-30.md. Per-lane checklists: keep/notes/RECOVERED-LANE-CHECKLISTS.md. Pilot B r4 baseline sheets: keep/artifacts/pb/history/.
+- Sent: F7 its original scope plus the sender correction (unreadable = stop); the LVC reviewer the lost TX/FL team-name check; LP2, LP1, ADS, LVL, PA and PB their checklists (REBUILT or MISSING per item).
+- Pub overlaps: lvc (publish-social-posts cron, coordinated-posting); nat (coordinated-posting).
+- Queued: a counsel-wording pre-clearance pass, run by me with the legal skills once LP1 and LP2 freeze their wording (LP2 drafts 01–11 are lost and must be rebuilt first). It does not change LEGAL READY, which stays NOT MET until counsel signs. COMMS-X follows LP1 and carries the Twilio doc facts in its brief.
+
+## OI-W160-12 (owner, 2026-12-30): an agent may pay
+This REVERSES the interim hold: the ADS addendum and LVL review finding P1 'agent payer accepted in a brokerage tenant'. ADS and LVL were told. At integration, add OI-W160-12 to WAVE159-OWNER-ITEMS.md with OI-W160-1..11.
+
+## Queued for LVC (send with the LVC review's fixes)
+- From the PUB review: lvc's `postingAccountVerdict` is the ONE survivor for "may this seat publish to this account". Add:
+  - a brokerage-scope asset needs brokerage-level approval, and a team asset needs that team lead's approval (OI-W160-1);
+  - a null author fails closed;
+  - a colleague's personal account is refused.
+  The cases are PUB's probes P6, P7 and P9 (probes/pubr/).
+- Fan-out conflict: a held account must appear in `channels` as "not posted, held", never silently dropped. The select merges to `id, …, scope`.
+- At integration: delete PUB's `route.ts:451-461` block, with a tombstone naming lvc's verdict at file:line.
+
+- 2026-12-30: the queued LVC items were SENT with r6. LP1 got 5 STOP items (WhatsApp scope, known-contact dedupe, named-channel precision, a texting-scoped reason, the inbound-optout merge). At integration, take LP1's STOP files; merge `providers/inbound/route.ts` numberKeyedStop by hand.
+
+## Integration merge tasks (NAT and LP1)
+- Merge NAT's `split-state-zones.ts` onto LP1's `state-zones.json` + `zonesForState` (one table, §6). Fix the Michigan spelling and tombstone NAT's file.
+- `loadTenantJurisdictions`: LP1's two new reads must set NAT's `unread` flag (fail closed).
+
+- 2026-12-30: CONFIRMED gap: no lane writes `ad_campaign_id` into ad links, while LVL reads it (paid-source-owner.ts:49). Assigned to ADS: one destination builder in ad-destination.ts. Live check: contacts.agent_id is nullable; leads has source_page_url and utm_campaign, no metadata column.
+
+## Migration numbers (checked 2026-12-30)
+- m1602: LP1, sms_stop reason. Apply, then regenerate check-vocabularies.
+- m1603: F6, one live listing appointment (being rekeyed to the agent slot).
+- m1604: COLLISION between F6 (home-value provider model) and LP2 (acceptance receipt names the person). At squash, renumber LP2's to m1605 and update every reference to it.
+
+- PUB r2 provider facts: the builder's doc read says X allows 20 photos, Instagram 20 carousel items, and `media.write` is a deprecated alias of `media`. The code keeps the conservative 4, 10 and `media.write` (fail closed: it only refuses posts the provider might accept), each marked "verify before live". Add to the owner items next to the X scope line: verify the caps and scope in each provider's developer console before live.
+- PUB to LVC: the holdScheduledPost check path must defer scheduled_for (sent to LVC).
+
+- 2026-12-30 live check: listing_media has 0 rows, and no listing has >=6 entries in listings.photos, so no one-property photo set exists in the demo DB. Owner decision asked.
+
+- 2026-12-30 LIVE DEFECT (pre-existing on main): `social_posts.post_brief` is TEXT, so every PostgREST `post_brief->>key` filter is refused with 42883 "operator does not exist: text ->> unknown". Verified live. Readers: asset-manager-actions.ts:585, agent-delegated-work.ts:217/586/857, coordinated-posting.ts:417. Live table: 3 rows, 0 with a brief. Fix: a migration to jsonb, plus an audit of every reader and writer (string briefs become jsonb strings; check JSON.parse callers). Assign to LVC after r6 (it owns coordinated-posting).
+- OI-W160-13 logo rule: NAT r4 builds the gate rule and the census; PB, ADS and PUB consume resolveBrandContext.
+
+- LVC integration steps: add whatsapp_stop and rcs_stop to LP1 STOP_REQUEST_SOURCES (active-representation.ts). In the fan-out, keep PUB r2's channels array and push LVC's held entries into it. Replace PUB's inline 15-minute defer (route.ts:228-229) with holdScheduledPost. Switch sms-inbound.ts:55 to sms_stop after m1602.
+- LVC Texas rule source: Cornell LII copy, not the official site. The reading that bans 'realty', 'brokers' and 'real estate' needs counsel; add it to the counsel list.
+
+- Pilot B demo house (fictional, AI-generated on the ElevenLabs TEST account, flow gUAzJPHROig7cUh1UFnr): 3 images done (01 front twilight, 04 great room, 10 aerial) in keep/artifacts/pb/demo-house/raw/. The free plan's DAILY image limit is reached; the remaining 7 (rear pool, entry, kitchen, dining, primary bed, primary bath, office) need tomorrow's reset or a plan upgrade (owner). Music bed (listing) generating, 450 credits. Credits used today: 3 images x 291 + 450.
+- Process: write the review file BEFORE sending the fix list (two builders resumed before the file existed).
+
+- 14:45Z: every agent was stopped by the 5-hour usage limit at once (12 parallel). Lean mode is on, with at most 3 agents at a time. Wave 1 resumed: PB (render with 7, owner), F7 r2, LP1 r6 report. Parked, work saved in backup 502d7fe14: ADS, NAT (r4 A committed c2459c9b3, m1606 written), LVL, LVC, PA, and the reviews of F6 r5, LP2 r9 and PUB r2.
+- Migration numbers now: m1602 LP1, m1603 F6, m1604 F6, m1605 LP2 (renumber), m1606 NAT phrases.
+- LP1 r6 5affe9ef3: lp1 186/0 (1adca2d48: 165/21), suppression-everywhere 36/0. Open: the voice-drop refusal case, inbound opener 'your real estate office'. Focused re-review queued after the LP2 review.
+- F7 r2 54c57a798: f7 50/0 (base 2/48), a4 304/0, f2 77/0, outbound-sender 42/0. Open, for the F7 review to judge: only generateAIResponse writes request_id (other AI writers can still bill twice); the DB view v_brokerage_ai_quota still reads usage_counters; the usage screen, quota card and entitlements panel are source checks only; the F7 guard is not in the chain shards. F7 review queued next.
+- F6 r5 review: NOT YET. P1: m1603 misses blank-status rows (live: calendar_events.status nullable, no default; the seller page writes no status). r6 sent, lean.
+- LP2 r9 review: INTEGRATE with P2s. r10 sent, lean: retry a refused pause plus one corrected email; chunk the ids by 100; labels on 9p/9w/r4 PENDING OWNER RULING (rule: a renewal notice that can only arrive late pauses the renewal at once). Ask the owner before integrating.
+- F6 r6 497a5f502: INTEGRATE (f6 121/0; m1603 local Postgres probe refuses every second booking, control re-books after cancel). Migrations m1603 and m1604 to apply at integration.
+- LP2 r10 7a720200b: lp2 152/0. PENDING OWNER RULINGS: 9p (a notice that can only arrive late pauses at the first attempt), 9w (an undelivered MONTHLY notice holds the charge too), ai-by-your-side r4 (a platform-lane ticket consults the tenant's AI gate). Quick re-check running.
+- LP2 r10: INTEGRATE (re-check: lp2 152/0, probe 8/0). Waiting on the owner's rulings for 9p, 9w and ai-by-your-side r4, then relabel them RULE MOVED BY THE OWNER at integration.
+- F7 r2 54c57a798: INTEGRATE (f7 50/0, a4 304/0). Integration item: LIVE check shows v_platform_margin depends on v_brokerage_ai_quota, which still counts usage_counters, so the platform margin view is off the one rail. Write a view migration (after m1606) so v_brokerage_ai_quota reads the AI ledger, de-duplicated by request_id; check v_platform_margin's readers. P2: the fair-use check pages a month of ledger rows on every AI call (latency); a concurrent showing replay can ask the listing agent twice. The ADS dev-token seal is still open.
+- LP1 r6 5affe9ef3: INTEGRATE (lp1 186/0, suppression-everywhere 36/0). P2: the voice-drop refusal has no case; the inbound opener with no brokerage name. LVC owes the sms_stop writer (m1602 is a no-op until then); a platform STOP is still recorded as explicit_opt_out, which also blocks email.
+- OI-W160-14 decided (owner-delegated): 9p approved; 9w narrowed (hold a monthly charge only on a price/terms change or a trial/promo ending); ai-by-your-side r4 approved. LP2 r11 (9w narrowing plus relabels) runs in the NEXT free slot. Counsel list: the renewal-notice rules for B2B subscribers.
+- ADS r7 4747c9fd3: F5 97/0 (base 67/30), KW 17/0, probe-money 18/18. Open: TV has no QR tag, end-card logo or logo hold; video Meta ads don't publish; ctv-campaign.ts:1025 hard-codes passed:true (check fail-closed); screen ~21/25. Review queued next (LP2 r11 took this slot first).
+- NAT r5 dd6b82585: healing 121/0, gate 27/0, brand census 28/0 (census derived from calls: 54 modules; 37/37 judged covered; 8 excluded with reasons). FIXTURE MOVED with held controls: wave157-b, e2, qn, k3, y1a. Review r3-r5 queued.
+  - Logo-rule paths for other lanes. PB (next round): assistant-faces.ts, persona-variant-post-pass.ts, plan-asset-readiness.ts, render-composition/route.ts, app/v/[slug]/page.tsx. PUB: social-publishing.service.ts, coordinated-posting.ts. ADS: ad-creator.ts is invisible to the census (fix in the ADS review).
+  - Open: site, team, agent and listing pages publish without a logo (hold them, owner rule); token-based detection; no route tests for the lead-magnet and video holds; m1606 not applied.
+- LP2 r11 0c9a09152: lp2 156/0; OI-W160-14 applied; new renewal receipt on invoice.paid. OWNER ITEM: check Stripe's automatic customer-receipt setting so receipts are not doubled. Not handled: a change in written terms with no price change. Quick re-check running.
+- LP2 r11: INTEGRATE (re-check 156/0). P2: no double-delivery case for the receipt; a receipt with no matching row is skipped with no alert.
+- Ready to integrate: F6, F7, LP1, LP2. Reviews running: ADS r7, NAT r3-r5. PB rendering. Still parked: LVL r5, LVC r6/r7, PA, PUB review.
+- ADS r7 review: NOT YET. P1 fair-housing: the AI brief passed 'Great For Bachelors' and 'away from the inner city crowd'; the publish check scans only primary_text, and editAdPlan is unscanned. P1: the ChatGPT ad has no logo or hold. P2: the approval panel uses the raw brokerage logo; a team lead can edit another team's agent plan; adLoopItems is unscoped; f5:499 scans raw source; f5:529 checks only that the bytes changed. r8 sent.
+- NAT r5 review: NOT YET. P1-a: ad creatives are never held for a missing logo, and lib/ads is not in the census (routed to ADS r8 item 4 plus the NAT census). P1-b: the listing plan is held only when the seller opens it, so the agent never sees the hold. The census is token-based, which is a blind spot. P2: the military pattern flags 'veterans day'; the tenant site publishes without a logo; pre-existing: 'active adult community' blocks and a bare 'familial status' blocks outbound. NAT r6 sent.
+- NAT r6 re-check: NOT YET (za red from the lane's line moves; the census misses a bare publish with no hold; the read error at marketing-agent-actions.ts:133 is ignored). r7 sent.
+- ADS r8 c1eeb7b5e: f5 112/0, probe 19/0, but it blocked ALL medium hits; rejected (see RULINGS). r9 sent: revert, add hard patterns in the survivor list, ChatGPT logo composite, TV script scan, refusal cases. MERGE NOTE: ADS and NAT both edit the national fair-housing pattern list.
+- PB r7 renders (4a3866c14): listing 16.9s and market 17.8s, LUFS -14.5/-14.0, demo label on every frame. Integrator viewed them: kitchen and aerial missing; 9:16 has a dark band under the photo; header clutter; the market video is all text and shows 'No prior period on file'; overlap at frames 402-426; the /book and /rsvp QR targets have no page. Self-grade 20 and 17. r8 sent (render quality + QR routes); approval/edit proofs moved to r9.
+- ADS r9 re-check: fair housing PASS and all P2s fixed. P1: with no logo, the ChatGPT CSV keeps the bare photo (chatgpt-campaign.ts:299). P2: 'tucked away from the city crowds' is refused. r10 sent.
+- ADS 31f6f4100: INTEGRATE (f5 123/0, kw 17/0, persona 97/0; the ChatGPT no-logo image is null; crowd row narrowed; the invented label removed). P3: a no-logo ChatGPT ad with a photo still warns 'verify the image is square'. Counsel: the religious subdivision-name disclaimer path.
+- Integration TODO: wave160-f5-guard.ts:157 says 'RULE CHANGED (KW review P1-1)' but its own text says 'no assertion changed; fixtures carry an approved plan', so relabel it FIXTURE MOVED at squash. Before squashing ANY lane, grep each lane diff for labels outside the allowed set (RULE CHANGED, RULE MOVED without BY THE OWNER, and similar).
+- NAT r7 2160bd109 re-check: za, census and read-error PASS. P1: the noLogo switch publishes a public_marketing image with no logo. Labels on wb/wj/yb must be RULE MOVED BY THE OWNER (OI-W160-13). P2: a broken logo URL counts as a logo. r8 sent (noLogo allowed only for MLS-clean images).
+- LVL r5 5e6054ee3: 155/0 (base 140/13). r6 sent: route by ad_campaign_id whatever the landing page, raising instead of a silent brokerage fallback; filter roi-calculator/ad-manager/deliberation spend reads. Then ONE review.
+- LVL r6 89f800868: 161/0 (base 152/9). Routes by tag on any page; unreadable tags raise; roi-calculator and deliberation filtered; ad-manager left unfiltered on purpose. Open: copied-link abuse; four unreviewed reads. Review launched.
+- LVL r6 review: NOT YET. P1: a copied tag routes organic leads to an agent (no click id or date check). P1: the autonomous budget shift (ad-manager.ts:557) moves agent-paid budget with no human. P1: in a team-plan tenant, agent-paid spend is visible to other agents. P2: kernel/ads.ts:776 second filter; cross-referral CPL; ad-manager:190 scale proposals; three deleted checks without labels. r7 sent. MERGE NOTE: LVL edits ad-manager.ts:190/557, which ADS also edits.
+- NAT r8 a789de645: brand guard 63/0; noLogo allowed only for MLS-clean images; a broken logo fails closed. Red: os-coverage-ledger and wave156-m (checkContentCompliance lost its derived owner). r9: find the cause, no baseline.
+- LVL r7 a349a8182: 180/0. Copied tags need a click id and the campaign window; budget shift refused, with a proposal to the payer; privacy fixed. r8: notify the payer; exact label wording; open-loop item reconciling attributed leads against platform clicks (a typed fbclid is the residual). Re-check after.
+- LVL r8 2ca554b9a re-check: everything passes except P1: payer-paid budget proposals can only be approved by finance admins (command-center.ts:52), and a broker's approval raises spend on the agent's account. r9 sent (payer-only approval through approval-authority; a broker may only pause).
+- NAT r9 97d0aa8ac: ledger green, but the logo check became a plain server fetch of a tenant URL (an SSRF surface, no DNS check). r10: validate by our storage path only; external URLs are held and never fetched.
+- PB r9 part 1 bab3d32ca: 116/0; scripts written from the template (the model writer needs a key); splice removed (r8 listing renders invalid); test:video-assembly fixed. Part 2a sent: demo path in the product route (demo tenant only, label forced, unpublishable); richer no-AI template from listing facts (60-70 words). Then the integrator makes the TTS, then the route render.
+- NAT r10 58ae69f82: logo validated from the brokerage-assets bucket; external URLs held with no request (brand 67/0, ledger 189/0, 156-m 79/0). LIVE: 2 brokerages and 1 team, 0 logos, so no external logos are stranded. r11: team logo upload (reuse the brand uploader; team lead for own team, admin for the tenant). Then a final review of r8-r11.
+- LVL r10 4f6feb3c8: INTEGRATE (193/0). Tiny r11: render the payer's waiting changes above the ads feature gate (P2 dead end); the integrator checks the diff, no further review.
+- LVL 5bba44902: INTEGRATE (196/0); the integrator checked the r11 diff (payer proposals read above the gate with session ids only).

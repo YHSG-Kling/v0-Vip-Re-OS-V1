@@ -1,0 +1,2 @@
+  ✗ no NEW in-memory comparison against a value the column can never hold (23 total, 17 baselined) — lib/ads/ad-manager.ts: status [ad_manager_actions] compare "live"; lib/ads/ad-manager.ts: status [ad_manager_actions] compare "launching"; lib/ads/ad-manager.ts: status [ad_manager_actions] compare "paused"; lib/ads/ad-manager.ts: status [ad_manager_actions] compare "launching"
+ RESULT: 79 passed, 1 failed
