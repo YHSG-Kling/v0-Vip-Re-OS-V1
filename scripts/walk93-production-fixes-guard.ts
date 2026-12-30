@@ -219,7 +219,10 @@ check("its own insert writes '' into the NOT NULL name columns (never null)", /f
 // ── W8 ────────────────────────────────────────────────────────────────────────
 console.log("\n[W8 · metering and ledgers]")
 const disp = code("lib/providers/dispatch.ts")
-check("vendor usage is booked only on a successful email / SMS send", /if \(result\.success\) void logVendorUsage\(/.test(disp) && /if \(raw\.success\) void logVendorUsage\(/.test(disp))
+// WORDING MOVED (LV-COMMS): a send on the sender's own account books nothing, so the SMS condition also names it.
+const bookedOnlyOnSuccess = (src: string) => /if \(raw\.success(?: && !ownAccount)?\) void logVendorUsage\(/.test(src)
+check("[control] a booking with the success test dropped is not accepted", !bookedOnlyOnSuccess("if (!ownAccount) void logVendorUsage({"))
+check("vendor usage is booked only on a successful email / SMS send", /if \(result\.success\) void logVendorUsage\(/.test(disp) && bookedOnlyOnSuccess(disp))
 check("a tenant-less raw row skips the lifecycle echo (lifecycle_events.brokerage_id is NOT NULL)", /if \(!row\.brokerage_id\) return false/.test(code("lib/kernel/scraping.ts")))
 const pipe = code("lib/ai/pipeline.ts")
 check("sessionless AI books NULL ids, never the 'anonymous'/'platform' sentinels (22P02 on uuid columns)",

@@ -90,7 +90,7 @@ export function planContingencyDeadlines(
  */
 export async function ensureContingencyDeadlines(
   svc: Svc,
-  params: { transactionId: string; brokerageId: string },
+  params: { transactionId: string; brokerageId: string; assignee?: (preferred: string | null, title: string) => Promise<{ agentId: string | null; error: string | null }> },
 ): Promise<{ planned: number; inserted: number; taskRaised: boolean; unread?: string }> {
   const none = { planned: 0, inserted: 0, taskRaised: false }
   const { data: txn, error: txnError } = await svc
@@ -130,11 +130,16 @@ export async function ensureContingencyDeadlines(
   if ((raised?.length ?? 0) > 0) return { ...none, planned: keys.length }
 
   const names = notSet.map((k) => k.replace(/_/g, " ")).join(", ")
-  const agentId = (txn as { agent_id?: string | null }).agent_id ?? null
+  // tasks.assigned_to_agent_id is NOT NULL: no null is ever written. The server caller hands in the TR2c resolver
+  // (lib/notifications/brokerage-admins.ts taskAssignee) so a deal with no agent is held by the responsible person; it is not
+  // imported here because a client page imports this module.
+  const preferred = (txn as { agent_id?: string | null }).agent_id ?? null
+  const holder = params.assignee ? await params.assignee(preferred, `Contingency deadlines NOT SET: ${names}`) : { agentId: preferred, error: preferred ? null : "the deal has no agent to hold the task" }
+  if (!holder.agentId) return { ...none, planned: keys.length, unread: holder.error ?? "no assignee" }
   const { error } = await svc.from("tasks").insert({
     brokerage_id: params.brokerageId,
     transaction_id: params.transactionId,
-    assigned_to_agent_id: agentId,
+    assigned_to_agent_id: holder.agentId,
     assignee_type: "agent",
     title: `Contingency deadlines NOT SET: ${names}`,
     description: `The accepted offer has these contingencies and no deadline is on file for them. No date has been assumed. Enter each date from the signed contract on the deal's deadlines.`,

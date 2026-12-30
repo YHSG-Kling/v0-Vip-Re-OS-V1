@@ -823,9 +823,12 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
       id: r.id, brokerage_id: r.brokerage_id, ad_campaign_id: r.ad_campaign_id, creative_variation_id: r.creative_variation_id, captured_at: r.captured_at,
       impressions: r.impressions, clicks: r.clicks, link_clicks: r.link_clicks, leads: r.leads,
     })
+    // The tenant is named by what it is (lib/errors, the one payer wording): brokerage · team · account.
+    const { resolveTenantPayer, tenantPayerWords } = await import("@/lib/errors")
+    const paidByTenantWords = withheld.size ? `Paid by ${tenantPayerWords(await resolveTenantPayer(supabase, ctx.brokerageId)).payer.replace(/^your /, "the ")}` : ""
     const shown = (visible as any[]).map((c) => {
       if (!withheld.has(String(c.id))) return c
-      const paid = { ...c, amount_withheld: sight.paidByTenant(c) ? "Paid by the brokerage" : "Paid by someone else" }
+      const paid = { ...c, amount_withheld: sight.paidByTenant(c) ? paidByTenantWords : "Paid by someone else" }
       // A draft this seat wrote itself has spent nothing and carries the figure it typed.
       if (c.status === "draft" && c.created_by === ctx.userId && !c.targeting_config?.auto_kind && !c.targeting_config?.play && sight.paidByTenant(c)) return c
       const { bid: _bid, watch: _watch, ad_plan: _plan, ...targeting } = (c.targeting_config ?? {}) as Record<string, unknown>
