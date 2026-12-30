@@ -1,0 +1,31 @@
+
+> vip-smart-real-estate-os@0.0.0 test:command-center
+> tsx scripts/command-center-simulator.ts
+
+══════════════════════════════════════════════════
+ Agent Command Center simulator
+══════════════════════════════════════════════════
+
+[Layer 1 · evaluateApprovalSla]
+  ✓ fresh action → ok
+  ✓ past due window → due
+  ✓ past breach window → breached
+  ✓ age reported in hours
+  ✓ null proposedAt → ok (no false escalation)
+  ✓ custom breach window honored
+
+[Layer 1b · missions card + twin seams (104F)]
+  ✓ page: the Missions card lists through listMissionsAction, gated to the TENANT-ADMIN roster (isAdminOrBroker ⇔ TENANT_ADMIN_USER_TYPES) under the brokerage scope — agents and platform scope never get it
+  ✓ page: a refused listing renders as a refusal, never as an empty all-clear
+  ✓ card: decide (approve / reject) + block / unblock + create go through app/actions/missions.ts only (no service client, no kernel write in the client)
+  ✓ card: the owner-manager picker is the REGISTRY handed in by the server page (MANAGERS), the type picker MISSION_TYPES
+  ✓ the door stays a "use server" file with tenant from requireCallerTenant() and no claimed id
+  ✓ loader: economic-graph + missions are loaded (settled, degrading) BEFORE buildBrokerageTwin so their twin seams are registered; the built twin feeds syncMissionProgressFromTwin
+  ✓ POSITIVE CONTROL: a tombstone naming the action or the card is NOT read as a call site
+
+[Layer 2 · live round-trip]
+  ⏭  Skipped — SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set (pure SLA layer ran).
+
+──────────────────────────────────────────────────
+ RESULT: 13 passed, 0 failed
+ ✅ Command Center verified (SLA + load + reject)
