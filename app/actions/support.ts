@@ -626,8 +626,11 @@ export async function requestAccountDeletion(input: { scope: "tenant" | "seat"; 
       ;({ data, error } = await insert(id))
     }
     if (error || !data) return { ok: false, error: tenantSafeError("Your request could not be recorded", error?.message) }
-    const { notifyTicketAnsweringSide } = await import("@/lib/support/ticket-triage")
+    const { notifyTicketAnsweringSide, triageSupportTicket } = await import("@/lib/support/ticket-triage")
     await notifyTicketAnsweringSide(svc, { lane: "tenant_to_platform", brokerageId, ticketId: data.id as string, subject, description, priority: "high" })
+    // The request records its own triage (no model; the fixed wording), so the hourly sweep never re-triages it.
+    const triage = await triageSupportTicket(svc, { ticketId: data.id as string, brokerageId, lane: "tenant_to_platform", subject, description, category: DELETION_CATEGORY, priority: "high", submitterUserId: userId })
+    if (triage.error) console.error("[account-deletion] triage:", triage.error)
     return { ok: true, id: data.id as string, already: false }
   }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")

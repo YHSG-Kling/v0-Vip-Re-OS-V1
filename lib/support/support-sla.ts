@@ -11,6 +11,16 @@ import { TICKET_PRIORITIES, ticketAnsweredBy, type TicketPriority } from "./tick
 
 /** The category only the account-deletion door writes (app/actions/support.ts requestAccountDeletion): its own clock, not a priority's. */
 export const DELETION_CATEGORY = "account_deletion"
+/**
+ * THE ONLY WORDING A DELETION REQUEST IS ANSWERED WITH (wave 160 LP2 r8): fixed text, never model-written; a person handles the
+ * request. It states what goes and what is kept as section 4 of docs/operations/POST-TERMINATION-DATA-DELETION-PROCEDURE.md does.
+ * DRAFT: counsel has not approved it.
+ */
+export const DELETION_NOTIFICATION = "account_deletion_received"
+export const DELETION_ACKNOWLEDGEMENT =
+  "Your deletion request is recorded and nothing has been deleted yet. What goes: your profile and preferences, content no rule requires us to keep, and the voice and face models our providers hold for you. " +
+  "What the law or proof requires us to keep: transaction files, agreements and disclosures; lead-paint disclosures; anything under a suit; acceptance receipts; invoices and payment records; consent and opt-out records. " +
+  "A request for one person's account does not remove the brokerage's records. A person handles it: acknowledged within 2 business days, completed or explained within 30 days."
 type SlaLane = TicketPriority | typeof DELETION_CATEGORY
 
 /** Response/resolution targets in HOURS, by priority — and for a deletion request: acknowledge within 2 BUSINESS days

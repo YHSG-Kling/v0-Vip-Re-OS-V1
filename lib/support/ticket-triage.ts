@@ -52,6 +52,7 @@ import {
 } from "@/lib/support/ticket-constants"
 // THE ONE tenant-copy rule list (wave 152, lane 152A) — tenantFacingGate below delegates to it.
 import { tenantCopyVerdict } from "@/lib/errors"
+import { DELETION_ACKNOWLEDGEMENT, DELETION_CATEGORY, DELETION_NOTIFICATION } from "@/lib/support/support-sla"
 
 type Svc = any
 
@@ -363,12 +364,15 @@ export async function triageSupportTicket(svc: Svc, input: TriageInput, deps: Tr
     },
     async () => {
       // 1. The help base, then the model (tenant lane gated; platform lane on the platform's own ledger).
+      // An account-deletion request is never read by a model and never answered by one (r8): no help base, fixed wording.
+      const deletion = input.category === DELETION_CATEGORY
       const text = `${input.subject} ${input.description ?? ""}`
-      const candidates = await findHelpCandidates(svc, input.brokerageId, text)
+      const candidates = deletion ? [] : await findHelpCandidates(svc, input.brokerageId, text)
       out.helpCandidateIds = candidates.map((c) => c.id)
       let verdict: TriageModelOutput | null = null
-      let gateNote: string | null = null
-      if (!platformLane) {
+      let gateNote: string | null = deletion ? "account deletion request: fixed wording, a person handles it" : null
+      if (!gateNote) {
+        // BOTH lanes consult the tenant's AI gate (r8): whoever pays, a tenant with AI off has its words read by no model.
         try {
           const g = await (deps.afford ?? defaultAfford)({ brokerageId: input.brokerageId, actor: input.actor ?? null })
           if (!g.allowed) gateNote = `tenant AI lane refused: ${g.reason}`
@@ -393,8 +397,10 @@ export async function triageSupportTicket(svc: Svc, input: TriageInput, deps: Tr
       }
       out.owner = TRIAGE_OWNER_BY_CATEGORY[out.category] ?? "data_steward"
 
+      if (deletion) { out.category = "general"; out.priority = "high"; out.operation = null; out.needsHuman = true; out.summary = "Account deletion request: a person handles it" }
+
       // 3. Apply the SAFE half (counted — a zero-row update is a refusal, not a success; CLAUDE.md §3).
-      out.applied = applyTriageRule({ category: input.category, priority: input.priority }, { category: out.category, priority: out.priority })
+      out.applied = deletion ? { category: null, priority: null } : applyTriageRule({ category: input.category, priority: input.priority }, { category: out.category, priority: out.priority })
       if (out.applied.category || out.applied.priority) {
         const patch: Record<string, unknown> = { updated_at: (deps.now ?? new Date()).toISOString() }
         if (out.applied.category) patch.category = out.applied.category
@@ -406,7 +412,17 @@ export async function triageSupportTicket(svc: Svc, input: TriageInput, deps: Tr
 
       // 4. The ANSWER — grounded in the help base, tenant-safe, or withheld with the reason recorded.
       const answer = verdict?.answer?.trim() || null
-      if (!answer) out.answerWithheldReason = verdict ? "the model found nothing in the help base that answers it" : "no model verdict"
+      if (deletion) {
+        out.answerWithheldReason = "account deletion request: only the fixed wording is sent"
+        if (input.submitterUserId) {
+          const { error } = await svc.from("notifications").insert({
+            user_id: input.submitterUserId, brokerage_id: input.brokerageId, type: DELETION_NOTIFICATION, title: "Your account deletion request",
+            body: DELETION_ACKNOWLEDGEMENT, entity_type: "support_ticket", entity_id: input.ticketId, priority: "medium", is_read: false,
+          })
+          if (error) out.error = `the acknowledgement was not delivered: ${error.message}`
+        }
+      }
+      else if (!answer) out.answerWithheldReason = verdict ? "the model found nothing in the help base that answers it" : "no model verdict"
       else if (candidates.length === 0 || !verdict!.groundedIn.some((id) => out.helpCandidateIds.includes(id))) out.answerWithheldReason = "answer not grounded in an offered help candidate"
       else {
         const gate = tenantFacingGate(answer)

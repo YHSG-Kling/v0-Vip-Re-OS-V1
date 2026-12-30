@@ -47,8 +47,7 @@ const REPLACE: Record<string, string> = {
   "lib/errors/collect-error.ts": "export async function collectError(){ return null }",
   "lib/identity/get-agent-context.ts": "export async function getAgentContext(){ return globalThis.__LP2.ctx }",
   "lib/stripe.ts": "export const stripe = { subscriptions: { update: async (id, p) => { (globalThis.__LP2.stripeUpdates ||= []).push([id, p]); return { cancel_at: globalThis.__LP2.periodEnd } } } }; export async function getPlatformStripe(){ return stripe }",
-  "lib/kernel/emit.ts": "export async function emitKernelEvent(){ return {} }",
-  "lib/support/ticket-triage.ts": "export async function notifyTicketAnsweringSide(){}; export async function triageSupportTicket(){}; export async function openInboundSupportTicket(){ return {} }",
+  "lib/kernel/emit.ts": "export async function emitKernelEvent(e){ const L = globalThis.__LP2.mem?.tables?.lifecycle_events; if (!L || !e?.auditOnly) return {}; L.push({ id: 'ev' + L.length, event_type: e.event, entity_type: e.entityType, entity_id: e.entityId, metadata: e.metadata, created_at: new Date().toISOString() }); return { inserted: true, lifecycleEventId: 'ev' } }",
 }
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
@@ -108,7 +107,7 @@ function world(extra: Record<string, Row[]> = {}): MemClient {
     brokerages: [{ id: B1, name: "Alpha Realty", slug: "alpha", plan_tier: "brokerage" }, { id: B2, name: "Beta Realty", slug: "beta", plan_tier: "brokerage" }], global_settings: [], locations: [], teams: [],
     users: [{ id: U_SEAT, brokerage_id: B1, user_type: "broker_owner", email: "seat@example.test" }],
     contacts: [{ id: C_ANN, brokerage_id: B1, email: "ann@example.test", phone: "5551230000", contact_user_id: U_PORTAL, opt_out_channels: [] }],
-    leads: [], self_heal_events: [], agent_action_ledger: [], support_tickets: [], billing_invoices: [], subscriptions: [], data_subject_requests: [], user_role_assignments: [], notifications: [],
+    leads: [], lifecycle_events: [], self_heal_events: [], agent_action_ledger: [], support_tickets: [], billing_invoices: [], subscriptions: [], data_subject_requests: [], user_role_assignments: [], notifications: [],
     ...extra,
   }, { uuidIds: true, unique: { support_tickets: [["id"]], agent_action_ledger: [["idempotency_key"]] } }))
 }
@@ -237,6 +236,7 @@ async function main() {
   const proc = raw("docs/operations/POST-TERMINATION-DATA-DELETION-PROCEDURE.md")
   const keep = proc
   const support = await load("app/actions/support.ts")
+  const T_DEL = "d0000009-0000-4000-8000-000000000160"
   const as = (id: string, userType: string, email: string) => { G.__LP2.seat = { id, email }; G.__LP2.ctx = { isAuthenticated: true, userId: id, brokerageId: B1, userType, agentId: null } }
   const dw = (extra: Record<string, Row[]> = {}) => { G.__LP2.ledger = null; return world({ users: [{ id: U_SEAT, brokerage_id: B1, user_type: "broker_owner" }, { id: U_AGENT, brokerage_id: B1, user_type: "agent" }], brokerages: [{ id: B1, plan_tier: "brokerage", billing_metadata: { provisioning: { owner_user_id: U_SEAT } } }], ...extra }) }
   const req = async (scope: string, email: string, m = support) => quiet(() => m.requestAccountDeletion?.({ scope, confirmEmail: email })) as Promise<any>
@@ -263,6 +263,32 @@ async function main() {
   dr = dw({ support_tickets: [] }); as(U_SEAT, "broker_owner", "seat@example.test")
   const whole = await req("tenant", "seat@example.test")
   check("6f the owner may ask for the brokerage account, and nothing is deleted", whole?.ok && dr.tables.support_tickets[0]?.subject.includes("brokerage account") && !dr.writes.some((w: any) => w.op === "delete"), whole)
+  // ── r8 C: the request records its own triage; no model ever answers a deletion request; the tenant's AI gate binds both lanes ──
+  const triage = await load("lib/support/ticket-triage.ts"), slaC = await load("lib/support/support-sla.ts")
+  dr = dw(); as(U_AGENT, "agent", "agent@example.test")
+  const asked = await req("seat", "agent@example.test")
+  const told = dr.tables.notifications.filter((n: any) => n.user_id === U_AGENT)
+  const evidence = dr.tables.lifecycle_events.filter((e: any) => e.event_type === "support.ticket_triaged" && e.entity_id === asked?.id)
+  const retriaged: any[] = []
+  await quiet(() => slaC.runSupportLoopSweep?.(G.__LP2.svc(), { now: new Date(Date.now() + 40 * 60_000), triage: async (_s: any, i: any) => { retriaged.push(i); return { evented: true } } }))
+  check("6y the request records its own triage, so the hourly sweep never re-triages it", asked?.ok && evidence.length === 1 && retriaged.length === 0, { evidence: evidence.length, retriaged: retriaged.length })
+  check("6y-2 the requester is answered only with the fixed wording: what goes and what the law keeps, then a person", told.length === 1 && told[0].type === "account_deletion_received" && told[0].body === slaC.DELETION_ACKNOWLEDGEMENT && /What goes:/.test(told[0].body) && /the law or proof requires us to keep:/.test(told[0].body) && /A person handles it/.test(told[0].body) && told[0].body.length <= 900, told)
+  const drive = async (mod: any, over: Row, allowed: boolean) => {
+    const m: any = dw(); const calls = { gate: 0, model: 0 }
+    m.tables.support_tickets.push({ id: T_DEL, brokerage_id: B1, submitted_by_user_id: U_SEAT, lane: "tenant_to_platform", subject: "Account deletion request: the brokerage account", category: "account_deletion", priority: "high", status: "open" })
+    await quiet(() => mod.triageSupportTicket?.(G.__LP2.svc(), { ticketId: T_DEL, brokerageId: B1, lane: "tenant_to_platform", subject: "Account deletion request: the brokerage account", description: "x", category: "account_deletion", priority: "high", submitterUserId: U_SEAT, ...over }, {
+      afford: async () => { calls.gate++; return { allowed, reason: allowed ? "ok" : "AI is off for this tenant" } },
+      model: async () => { calls.model++; return { category: "general", priority: "high", operation: null, summary: "s", answer: "Deleting removes your data.", groundedIn: [], needsHuman: true, confidence: 0.9 } },
+    }))
+    return { ...calls, sent: m.tables.notifications.filter((n: any) => n.user_id === U_SEAT).map((n: any) => n.type) }
+  }
+  const d1 = await drive(triage, {}, false), d2 = await drive(triage, {}, true)
+  check("6z a deletion ticket: no model with the AI gate refusing or allowing, only the fixed wording", d1.model === 0 && d2.model === 0 && J9(d1.sent) === J9(["account_deletion_received"]) && J9(d2.sent) === J9(["account_deletion_received"]), { d1, d2 })
+  const p1 = await drive(triage, { category: "general", subject: "Invoices look wrong" }, false), p2 = await drive(triage, { category: "general", subject: "Invoices look wrong" }, true)
+  check("6z-2 a platform-lane ticket consults the tenant's AI gate: refused = no model (CONTRAST allowed = one call)", p1.gate === 1 && p1.model === 0 && p2.gate === 1 && p2.model === 1, { p1, p2 })
+  const unguarded = await mutant("lib/support/ticket-triage.ts", "const deletion = input.category === DELETION_CATEGORY", "const deletion = false")
+  const d3 = await drive(unguarded, {}, true)
+  check("6z-3 CONTROL without the deletion rule a model reads the request", !unguarded.__noMutation && !unguarded.__loadError && d3.model === 1, { e: unguarded.__loadError, d3 })
   check("6t acceptance receipts and invoices are kept", /\| Acceptance receipts \| KEEP/.test(keep) && /\| Invoices, subscription history, payment records \|/.test(keep))
   check("6u who runs it, how it is evidenced, and that no job exists", /## 2\. Who runs it/.test(proc) && /## 5\. How it is evidenced/.test(proc) && /No deletion job\s+exists/.test(proc))
   check("6v CONTROL a copy without the receipts row is caught", !/\| Acceptance receipts \| KEEP/.test(keep.replace(/\| Acceptance receipts[^\n]*/, "")))
