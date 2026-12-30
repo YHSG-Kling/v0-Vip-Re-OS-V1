@@ -653,6 +653,9 @@ export const NON_VIDEO_ARTIFACT_KINDS = ["image", "pdf", "carousel"] as const
 export type NonVideoArtifactKind = (typeof NON_VIDEO_ARTIFACT_KINDS)[number]
 /** The platforms' carousel bounds (Instagram and LinkedIn both take 2–10 cards of one ratio). */
 export const SOCIAL_CAROUSEL_SLIDES = { min: 2, max: 10 } as const
+/** https://developers.facebook.com/documentation/instagram-platform/content-publishing — a carousel holds up to 20 images,
+ *  videos or both, all cropped to the FIRST item's aspect ratio. (Read 2026-12-30.) */
+export const INSTAGRAM_CAROUSEL_MAX = 20
 /** The longest caption the strictest common platform takes (Instagram, 2,200 characters). */
 export const SOCIAL_CAPTION_MAX = 2200
 

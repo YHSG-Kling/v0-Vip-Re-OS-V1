@@ -19,6 +19,7 @@
 //
 // Tenant: the brokerageId the CRON resolved from its own brokerages read — never a body parameter.
 
+import { applyTenantScope, tenantScope, type TenantScope } from "@/lib/kernel/tenant-scope"
 import {
   LAW_RULE_STALE_DAYS,
   buildLawRuleRegistry, deriveTenantJurisdictions, detectLawRuleGaps, draftLawRule, researchQueryFor, resolveLawRuleDraft,
@@ -95,7 +96,7 @@ export async function loadTenantJurisdictions(svc: Svc, brokerageId: string): Pr
     svc.from("brokerages").select("license_state").eq("id", brokerageId).maybeSingle(),
   ])
   if (o.error) refusedRails.push(`locations: ${o.error.message}`)
-  if (own.error) refusedRails.push(`brokerage licence state: ${own.error.message}`)
+  if (own.error) refusedRails.push(`brokerage license state: ${own.error.message}`)
   const offices = (o.data ?? []) as Array<{ state: string | null; license_state: string | null }>
   if (b.readError) refusedRails.push(`brokerages: ${b.readError}`)
   else if (b.flag) refusedRails.push(`brokerage state: ${b.flag}`)
@@ -366,11 +367,11 @@ function openSharedItems(rows: SharedItemRow[]): SharedItemRow[] {
 }
 
 /** Every ledger row of this flow, paged to the end (a cap would hide waiting rules). THROWS on a refused read. */
-export async function loadSharedRuleRows(svc: Svc, scope: { brokerageId?: string; proposalId?: string } = {}): Promise<SharedItemRow[]> {
+export async function loadSharedRuleRows(svc: Svc, scope: { tenant: TenantScope; proposalId?: string }): Promise<SharedItemRow[]> {
   const out: SharedItemRow[] = []
   for (let from = 0; ; from += 1000) {
     let q = svc.from("self_heal_events").select("id, brokerage_id, subject, outcome, detail, created_at").eq("domain", "data_flow").eq("action", SHARED_RULE_FLOW)
-    if (scope.brokerageId) q = q.eq("brokerage_id", scope.brokerageId)
+    q = applyTenantScope(q, scope.tenant) // a missing tenant id can never read every tenant: the platform queue says platformScope
     if (scope.proposalId) q = q.eq("subject", scope.proposalId)
     const { data, error } = await q.order("created_at", { ascending: true }).range(from, from + 999)
     if (error) throw new Error(`waiting state rules could not be read: ${error.message}`)
@@ -387,7 +388,7 @@ async function appendSharedRow(svc: Svc, brokerageId: string, proposalId: string
 
 /** Raise the item (idempotent: an open item for the same direction is left alone). Returns true when a row was written. */
 export async function raiseSharedRuleItem(svc: Svc, input: { brokerageId: string; proposalId: string; draft: LawRuleDraft | null | undefined; direction: Direction; summary?: string | null; askerUserId?: string | null; since?: string | null }): Promise<boolean> {
-  const open = openSharedItems(await loadSharedRuleRows(svc, { brokerageId: input.brokerageId, proposalId: input.proposalId }))[0]
+  const open = openSharedItems(await loadSharedRuleRows(svc, { tenant: tenantScope(input.brokerageId, "law-rule-healing raise"), proposalId: input.proposalId }))[0]
   if (open && open.detail?.direction === input.direction) return false
   const applicable = writesSharedStateRule(input.draft)
   await appendSharedRow(svc, input.brokerageId, input.proposalId, "escalated", {
@@ -399,7 +400,7 @@ export async function raiseSharedRuleItem(svc: Svc, input: { brokerageId: string
 
 /** Append-only closure of the open item, if there is one. */
 export async function closeSharedRuleItem(svc: Svc, brokerageId: string, proposalId: string, closure: "resolved" | "dismissed"): Promise<void> {
-  const open = openSharedItems(await loadSharedRuleRows(svc, { brokerageId, proposalId }))[0]
+  const open = openSharedItems(await loadSharedRuleRows(svc, { tenant: tenantScope(brokerageId, "law-rule-healing close"), proposalId }))[0]
   if (open) await appendSharedRow(svc, brokerageId, proposalId, closure, { direction: open.detail?.direction ?? null })
 }
 
@@ -434,7 +435,7 @@ async function sweepSharedRuleItems(svc: Svc, brokerageId: string, now: Date): P
     const { data: approved, error } = await svc.from("improvement_proposals").select("id, proposed_change, decided_at, decided_by")
       .eq("brokerage_id", brokerageId).eq("subject_kind", "law_rule").eq("status", "APPROVED")
     if (error) throw new Error(`approved law-rule proposals could not be read: ${error.message}`)
-    const known = new Set((await loadSharedRuleRows(svc, { brokerageId })).map((r) => r.subject))
+    const known = new Set((await loadSharedRuleRows(svc, { tenant: tenantScope(brokerageId, "law-rule-healing sweep") })).map((r) => r.subject))
     for (const p of (approved ?? []) as Array<{ id: string; proposed_change: { draft?: LawRuleDraft; summary?: string } | null; decided_at: string | null; decided_by: string | null }>) {
       if (known.has(p.id)) continue
       if (await raiseSharedRuleItem(svc, { brokerageId, proposalId: p.id, draft: p.proposed_change?.draft, direction: "promote", summary: p.proposed_change?.summary, askerUserId: p.decided_by, since: p.decided_at ?? now.toISOString() })) out.raised++
@@ -443,13 +444,13 @@ async function sweepSharedRuleItems(svc: Svc, brokerageId: string, now: Date): P
     const { data: promoted, error: pErr } = await svc.from("improvement_proposals").select("id, proposed_change, evaluation")
       .eq("brokerage_id", brokerageId).eq("subject_kind", "law_rule").eq("status", "PROMOTED")
     if (pErr) throw new Error(`applied law-rule proposals could not be read: ${pErr.message}`)
-    const itemRows = await loadSharedRuleRows(svc, { brokerageId })
+    const itemRows = await loadSharedRuleRows(svc, { tenant: tenantScope(brokerageId, "law-rule-healing sweep") })
     for (const p of (promoted ?? []) as Array<{ id: string; proposed_change: { draft?: LawRuleDraft; summary?: string } | null; evaluation: { rollback_requested?: { by: string | null; at: string } } | null }>) {
       const asked = p.evaluation?.rollback_requested
       if (!asked || itemRows.some((r) => r.subject === p.id && r.detail?.direction === "rollback")) continue
       if (await raiseSharedRuleItem(svc, { brokerageId, proposalId: p.id, draft: p.proposed_change?.draft, direction: "rollback", summary: p.proposed_change?.summary, askerUserId: asked.by, since: asked.at })) out.raised++
     }
-    for (const item of openSharedItems(await loadSharedRuleRows(svc, { brokerageId }))) {
+    for (const item of openSharedItems(await loadSharedRuleRows(svc, { tenant: tenantScope(brokerageId, "law-rule-healing sweep") }))) {
       const d = item.detail ?? {}
       const days = (now.getTime() - new Date(String(d.since ?? item.created_at)).getTime()) / 86_400_000
       const summary = String(d.summary ?? "A state rule change")

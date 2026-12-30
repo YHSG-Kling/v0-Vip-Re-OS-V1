@@ -23,6 +23,7 @@
  * Measurement: code-token scans read STRIPPED source (scripts/strip-comments.ts — a tombstone is not a call site); every absence
  * assertion carries a positive control; no count or line number is pinned (the rule is asserted, the number derived).
  */
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (nothing fetched)
 import { readFileSync, existsSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -473,7 +474,7 @@ scenario({
     const platform = gate.decideSenderAddress("adr_platform000000" as never, { platformLobAddressId: "adr_platform000000" })
     const db = memSupabase({ qr_codes: [] }, { uuidIds: true })
     const codeA = await mintTrackedQr({ brokerageId: "tenant-a", label: "direct_mail_campaign:camp-a", purpose: "campaign", origin: ORIGIN } as never, db as never)
-    const brand = { displayName: "The Alder Team", brokerageName: "Alder Realty LLC", visual: { primaryColor: "#0F172A", accentColor: "#F59E0B" }, display: { websiteWordmark: "alderhomes.example", phone: "404-555-0100", licenseLine: "GA License # 123456" }, fairHousing: { longDisclosure: "Alder Realty LLC is committed to the Fair Housing Act." } }
+    const brand = { displayName: "The Alder Team", brokerageName: "Alder Realty LLC", visual: { logoUrl: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13): a mailer is never sent bare */, primaryColor: "#0F172A", accentColor: "#F59E0B" }, display: { websiteWordmark: "alderhomes.example", phone: "404-555-0100", licenseLine: "GA License # 123456" }, fairHousing: { longDisclosure: "Alder Realty LLC is committed to the Fair Housing Act." } }
     let draftAsked = 0
     const seams = { resolveBrand: (async () => brand) as never, draftCopy: (async () => { draftAsked++; return { ok: true, copy: { greeting: "Hi {{first_name}},", body: "Spring is a good time to look at what your home is worth.\n\nI ran the numbers for your street.", signoff: "Warmly," }, complianceEventId: null } }) as never }
     const args = (over: Record<string, unknown>) => ({ brokerageId: "tenant-a", copyCtx: { brokerageId: "tenant-a", teamId: null, agentUserId: null } as never, recipientFirstName: "Jordan", recipientLastName: "Lee", recipientStreet: "9 Elm St", recipientCityState: "Atlanta, GA", recipientZip: "30303", agentName: "Maya Chen", agentTitle: null, ...over })
