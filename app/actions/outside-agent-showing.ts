@@ -83,7 +83,9 @@ export async function submitOutsideAgentShowingRequest(
   // THE SERVER MATCHES THE PAGE (wave 159 round QZ, lane YI — owner ruling 2026-12-26): the listing page shows no outside-agent
   // form for a home under contract or sold, so a request posted straight here is refused too, before any row or notification
   // (lib/listings/listing-status-sync.ts publicShowingRefusal — the same words as the buyer's showing door).
-  const notOpen = publicShowingRefusal(listing.status)
+  // Owner, 2026-12-29: under contract answers from readShowingHold — the one exception is showings the agent opened for backups.
+  const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+  const notOpen = (listing.status === "pending" ? null : publicShowingRefusal(listing.status)) ?? await readShowingHold(supabase, input.listingId, listing.brokerage_id)
   if (notOpen) return { success: false, error: notOpen }
 
   // Compute a 30-min default end time if the form didn't supply one

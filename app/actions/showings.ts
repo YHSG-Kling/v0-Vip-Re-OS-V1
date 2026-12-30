@@ -167,6 +167,11 @@ caller?: { client: { from: (t: string) => any; auth?: unknown }; actorUserId?: s
       return { success: false, error: finGate.reason, errorCode: finGate.errorCode }
     }
 
+    // No showing on a home under contract (owner, 2026-12-29 — lib/transactions/contingency-deadlines.ts readShowingHold).
+    const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+    const held = await readShowingHold(supabase, data.listingId, brokerageId)
+    if (held) return { success: false, error: held }
+
     // WAVE 155 (lane 155R12): receipt — actor = the session user (or the sessionless lane's verified actor); tenant = the contact's,
     // read under that caller's client above. No actor → no receipt row (runs exactly as before).
     const { resultFamily } = await import("@/lib/kernel/action-ledger")
@@ -600,6 +605,11 @@ export async function createShowing(params: {
     if (finGate.blocked) {
       return { success: false, error: finGate.reason, errorCode: finGate.errorCode }
     }
+
+    // No showing on a home under contract (owner, 2026-12-29 — lib/transactions/contingency-deadlines.ts readShowingHold).
+    const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+    const held = await readShowingHold(supabase, params.propertyId, c?.brokerage_id ?? null)
+    if (held) return { success: false, error: held }
 
     return await withReceipt({ brokerageId: creator?.id ? (c?.brokerage_id ?? null) : null, userId: creator?.id ?? "", action: "buyer.showing.create", subject: { type: "contact", id: params.contactId }, riskClass: "LOW_RISK_WRITE", detail: { listing_id: params.propertyId, scheduled_date: params.scheduledDate } }, async (): Promise<{ success: boolean; showing?: any; error?: string }> => {
     const startTime = `${params.scheduledTime}:00`

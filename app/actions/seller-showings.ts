@@ -504,6 +504,11 @@ export async function approveShowingRequest(params: {
     return { success: false, error: "Your account has no agent profile — showings belong to an agent seat." }
   }
 
+  // No showing on a home under contract (owner, 2026-12-29 — lib/transactions/contingency-deadlines.ts readShowingHold).
+  const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+  const held = await readShowingHold(supabase, params.listingId, auth.brokerageId)
+  if (held) return { success: false, error: held }
+
   // INSERT showings — agent from session, not params
   //
   // brokerage_id from the LISTING record, resolved above at line 364 and proven

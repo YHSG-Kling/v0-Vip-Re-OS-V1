@@ -358,6 +358,13 @@ export async function createTourPlan(params: CreateTourParams) {
   if (!contact) return { success: false, error: 'Contact not found' }
   if (contact.brokerage_id !== brokerageId) return { success: false, error: 'Forbidden' }
 
+  // No tour stop on a home under contract (owner, 2026-12-29 — lib/transactions/contingency-deadlines.ts readShowingHold).
+  const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+  for (const stop of params.stops) {
+    const held = await readShowingHold(supabase, stop.listingId, brokerageId)
+    if (held) return { success: false, error: `${stop.propertyAddress ?? "A home on this tour"}: ${held}` }
+  }
+
   // ── Financial verification gate (System J3.1) — buyer must be verified
   //    before tours can be created. Previously this gate was UI-only.
   const { data: finProfile } = await supabase

@@ -40,28 +40,32 @@ type ContactRequest = "showing" | "question" | "backup" | "similar"
  * `showing_request`, this file) or the question (door `listing_inquiry`, ./public-info-form.tsx). Each form is unchanged —
  * its fields, its server door, its consent wording and what it records — only one is on the page at a time.
  */
-export function ListingContactCard({ listingId, sessionToken, agentName, underContract = false, takesBackups = false, sold = false }: Props & { sessionToken: string; agentName?: string | null; underContract?: boolean; takesBackups?: boolean; sold?: boolean }) {
+export function ListingContactCard({ listingId, sessionToken, agentName, underContract = false, takesBackups = false, backupShowings = false, holdLine = "This home is under contract", sold = false }: Props & { sessionToken: string; agentName?: string | null; underContract?: boolean; takesBackups?: boolean; backupShowings?: boolean; holdLine?: string; sold?: boolean }) {
   // UNDER CONTRACT (wave 159 QZ, lane YD — owner, OI-P10-1): a home under contract is never offered as if open — no showing
   // request. The card offers the two questions instead, both through the inquiry door (`listing_inquiry`, ./public-info-form.tsx)
   // with its own consent wording, unchanged: about the home, or about a backup offer.
   // SOLD (wave 159 QZ, lane YI — owner ruling 2026-12-26): a sold home is never offered for a showing. The card offers ONE
   // request, "Ask about homes like this", through the same inquiry door and consent wording.
+  // Showings stay closed under contract (owner, 2026-12-29) unless the agent opened them for backup offers.
+  const held = underContract && !backupShowings
   const [request, setRequest] = useState<ContactRequest>(sold ? "similar" : underContract ? "question" : "showing")
   const options: Array<{ key: ContactRequest; label: string }> = sold
     ? [{ key: "similar", label: "Ask about homes like this" }]
     : underContract
-    ? [{ key: "question" as const, label: "Ask about this home" }, ...(takesBackups ? [{ key: "backup" as const, label: "Ask about backup offers" }] : [])]
+    ? [{ key: "question" as const, label: "Ask about this home" }, ...(takesBackups ? [{ key: "backup" as const, label: "Ask about backup offers" }] : []), ...(backupShowings ? [{ key: "showing" as const, label: "Request a backup showing" }] : [])]
     : [{ key: "showing", label: "Request a showing" }, { key: "question", label: "Ask a question" }]
   const agent = agentName ? agentName : "the listing agent"
   return (
     <div className="space-y-4" data-listing-contact={request} data-listing-under-contract={underContract ? "" : undefined} data-listing-sold={sold ? "" : undefined}>
       <div>
-        <h2 className="text-base font-semibold text-gray-900">{sold ? "This home has sold" : underContract ? "This home is under contract" : "Interested in this home?"}</h2>
+        <h2 className="text-base font-semibold text-gray-900">{sold ? "This home has sold" : underContract ? holdLine : "Interested in this home?"}</h2>
         <p className="text-xs text-gray-700 mt-0.5">
           {sold
             ? `It is no longer for sale. Ask ${agent} about homes like this one.`
-            : underContract
+            : held
             ? `It is not open for showings. Ask ${agent} where it stands${takesBackups ? ", or about making a backup offer" : ""}.`
+            : underContract
+            ? `A contract is in place. ${agent} is showing it for backup offers only.`
             : `Book a private tour, or ask ${agent} anything about it.`}
         </p>
       </div>
@@ -79,7 +83,7 @@ export function ListingContactCard({ listingId, sessionToken, agentName, underCo
           </button>
         ))}
       </div>
-      {request === "showing" && !underContract && !sold ? (
+      {request === "showing" && !held && !sold ? (
         <PublicShowingForm listingId={listingId} sessionToken={sessionToken} />
       ) : (
         <PublicInfoForm key={request} listingId={listingId} backupOffer={request === "backup"} similarHomes={request === "similar"} />

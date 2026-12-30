@@ -397,7 +397,11 @@ export async function convertBuyerLeadOnIntent(
         })
         allowed = gate.allowed
       }
-      if (!allowed) {
+      const { readShowingHold } = await import("@/lib/transactions/contingency-deadlines")
+      const held = await readShowingHold(svc, ref.listingId, params.brokerageId) // owner, 2026-12-29: no showing under contract
+      if (held) {
+        routingSkippedReason = `showing_request not made — ${held} Converted, no showing scheduled.`
+      } else if (!allowed) {
         showingBlockedByBBA = true
         routingSkippedReason = "showing_request blocked by BBA gate — converted, no showing scheduled (NAR 2024)"
       } else {
