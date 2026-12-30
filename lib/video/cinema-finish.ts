@@ -143,14 +143,13 @@ function cutSecondsFor(purpose: VideoPurpose | null): number {
 
 export function cinemaFinishFor(compositionId: string, entityType?: string | null): CinemaFinishSpec {
   const finish = finishForVideo(compositionId, entityType)
-  const purpose = compositionPurposes(compositionId)[0] ?? null
+  const purpose = compositionPurposes(compositionId)[0] ?? null, poster = compositionId === "JustListedReel" || compositionId === "NewsletterDigestVideo" // open on a complete frame: no fade from black
   if (isStillFinish(finish)) {
     return {
       compositionId, enabled: false, reason: "a still deliverable (finish-spec STILL) — no grade, no fades",
       purpose, look: CINEMA_LOOKS.true_color, cutSeconds: 0, dipPeak: 0, dipPeakUnderVoice: 0, headFadeSeconds: 0, tailFadeSeconds: 0,
     }
   }
-  const poster = compositionId === "JustListedReel" || compositionId === "NewsletterDigestVideo"
   const look = purpose && TRUE_COLOR_PURPOSES.has(purpose) ? CINEMA_LOOKS.true_color
     : purpose && WARM_PURPOSES.has(purpose) ? CINEMA_LOOKS.warm
     : CINEMA_LOOKS.natural
@@ -159,7 +158,6 @@ export function cinemaFinishFor(compositionId: string, entityType?: string | nul
     reason: `moving video (${purpose ?? "no registered purpose"}) → ${look.id} look`,
     purpose, look,
     cutSeconds: cutSecondsFor(purpose),
-    // These two open on a complete frame, which is also the frame a paused player shows: no fade from black over it.
     dipPeak: 0.45,
     dipPeakUnderVoice: 0.22,
     headFadeSeconds: poster ? 0 : 0.35,

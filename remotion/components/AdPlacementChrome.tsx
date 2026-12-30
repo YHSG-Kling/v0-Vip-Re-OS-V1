@@ -39,9 +39,7 @@ export interface AdPlacementChromeProps {
    * drawn on every frame before the end card, on every ratio — WITH OR WITHOUT an ad placement — so the disclosure is in the
    * pixels a viewer sees, not only in the render's props.
    */
-  presenterDisclosure?: string | null
-  /** True → the line is on the first frame too (a composition whose first frame is its poster). */
-  instant?: boolean
+  presenterDisclosure?: string | null; instant?: boolean /* true → on the first frame too (the poster) */
 }
 
 export const AdPlacementChrome: React.FC<AdPlacementChromeProps> = ({
