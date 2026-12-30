@@ -11,6 +11,7 @@ export function offerRowToActionsState(o: {
   compliance_passed_at?: string | null
   transaction_id?: string | null
   buyer_commission_acknowledged_at?: string | null
+  metadata?: unknown
 }): OfferAgentActionsState {
   return {
     buyer_signed:                  !!o.buyer_signed_at,
@@ -19,5 +20,7 @@ export function offerRowToActionsState(o: {
     compliance_passed:             !!o.compliance_passed_at,
     transaction_id:                (o.transaction_id as string | null) ?? null,
     commission_acknowledged:       !!o.buyer_commission_acknowledged_at,
+    // a fully signed offer held in line behind a standing contract (recordBackupPosition)
+    held_backup:                   Number((o.metadata as { backup?: { position?: number } } | null | undefined)?.backup?.position ?? 0) > 1 && !o.transaction_id,
   }
 }

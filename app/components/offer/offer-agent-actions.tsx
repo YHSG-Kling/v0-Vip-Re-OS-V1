@@ -38,6 +38,7 @@ export interface OfferAgentActionsState {
   fully_signed_contract_on_file: boolean
   compliance_passed:             boolean
   transaction_id:                string | null
+  held_backup?:                  boolean
   /** NAR-2024 buyer commission disclosure recorded? submit-for-signature blocks until true. */
   commission_acknowledged:       boolean
 }
@@ -231,6 +232,8 @@ export function OfferAgentActions({ offerId, agentUserId, state, onResult }: Off
     } finally { setBusy(null) }
   }
 
+  // Signed either way: as the deal, or held in line as a backup. No contract action is left on it.
+  const signed     = !!state.transaction_id || !!state.held_backup
   const canFlag    = true
   const canScan    = !state.transaction_id
   const canUpload  = true
@@ -256,7 +259,7 @@ export function OfferAgentActions({ offerId, agentUserId, state, onResult }: Off
         </span>
       )}
       {/* A signed deal offers no contract action: they are gone, not greyed out. */}
-      {!state.transaction_id && (<>
+      {!signed && (<>
       <Button size="sm" variant="default" onClick={submit} disabled={!canSubmit || pending}>
         {busy === "submit" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Send className="h-3 w-3 mr-1" />}
         Submit to compliance
@@ -274,7 +277,7 @@ export function OfferAgentActions({ offerId, agentUserId, state, onResult }: Off
         {busy === "upload" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <Upload className="h-3 w-3 mr-1" />}
         Upload document
       </Button>
-      {!state.transaction_id && (<>
+      {!signed && (<>
       <Button size="sm" variant="outline" onClick={runScan} disabled={!canScan || pending}>
         {busy === "scan" ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : <RefreshCw className="h-3 w-3 mr-1" />}
         Run packet scan
@@ -290,7 +293,7 @@ export function OfferAgentActions({ offerId, agentUserId, state, onResult }: Off
           Signed and under contract
         </span>
       )}
-      {!canSubmit && !state.transaction_id && state.buyer_signed && (
+      {!canSubmit && !signed && state.buyer_signed && (
         <span className="text-xs text-muted-foreground inline-flex items-center gap-1">
           <AlertCircle className="h-3 w-3" />
           Submit unlocks once seller acceptance is recorded
