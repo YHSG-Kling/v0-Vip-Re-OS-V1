@@ -7,6 +7,7 @@
  * the real Meta/Google objects. Used by the launch handler so an ad can't reach a
  * provider missing a required param (or violating Fair Housing).
  */
+import { tagAdDestination } from "./ad-destination"
 import { createServiceClient } from "@/lib/supabase/service"
 import type { ActionContext } from "@/lib/kernel/action-ledger"
 import type { AdBuildInput, AdObjective, VideoAdPackageSpec } from "./connectors/ad-payload"
@@ -58,6 +59,21 @@ export interface AssembleResult { ok: boolean; input?: AdBuildInput; error?: str
  * objective. The connected ad-account/page come from targeting_config (set when the
  * campaign is created) + the platform connection.
  */
+/** OI-W160-13 (owner: "the brokerage or team logo needs to be on all marketing"): a picture ad carries the team's logo for a
+ *  team campaign or an agent on a team, else the brokerage's. With none on file the ad is held with this next step. */
+export const ADD_LOGO_FIRST = "Add your logo (Settings, then Brand) before this ad can run: every picture ad carries your team's or brokerage's logo."
+export async function adLogoFor(supabase: { from: (t: string) => any }, brokerageId: string, campaign: { team_id?: string | null; agent_user_id?: string | null }): Promise<string | null> {
+  let teamId = campaign.team_id ?? null
+  if (!teamId && campaign.agent_user_id) {
+    const { data, error } = await supabase.from("agents").select("team_id").eq("user_id", campaign.agent_user_id).eq("brokerage_id", brokerageId).maybeSingle()
+    // unread is not "no team": hold the ad rather than put the wrong logo on it
+    if (error) { console.error("[ad-logo] the agent's team could not be read:", error.message); return null }
+    teamId = (data as { team_id?: string | null } | null)?.team_id ?? null
+  }
+  const { resolveBrandContext } = await import("@/lib/branding/resolve-brand-context")
+  return (await resolveBrandContext({ brokerageId, teamId })).visual.logoUrl
+}
+
 export async function assembleAdFromCampaign(
   campaignId: string, client?: ReturnType<typeof createServiceClient>,
 ): Promise<AssembleResult> {
@@ -65,11 +81,11 @@ export async function assembleAdFromCampaign(
 
   const { data: c } = await supabase
     .from("ad_campaigns")
-    .select("id, brokerage_id, platform, objective, campaign_name, daily_budget, targeting_config, status")
+    .select("id, brokerage_id, platform, objective, campaign_name, daily_budget, targeting_config, status, team_id, agent_user_id")
     .eq("id", campaignId).maybeSingle()
   const campaign = c as {
     id: string; brokerage_id: string; platform: string; objective: string; campaign_name: string
-    daily_budget: number | null; targeting_config: Record<string, any> | null
+    daily_budget: number | null; targeting_config: Record<string, any> | null; team_id?: string | null; agent_user_id?: string | null
   } | null
   if (!campaign) return { ok: false, error: "campaign not found" }
 
@@ -117,6 +133,10 @@ export async function assembleAdFromCampaign(
       }
     }
   }
+
+  const picture = campaign.platform === "facebook" || campaign.platform === "instagram"
+  const logoUrl = picture ? await adLogoFor(supabase, campaign.brokerage_id, campaign) : null
+  if (picture && !logoUrl) return { ok: false, error: ADD_LOGO_FIRST }
 
   const tc = campaign.targeting_config ?? {}
   const locations = Array.isArray(tc.locations) ? tc.locations : []
@@ -246,7 +266,9 @@ export async function assembleAdFromCampaign(
       description:    creative.description,
       callToAction:   creative.call_to_action,
       mediaAssetUrl:  creative.media_asset_url,
-      destinationUrl: creative.destination_url,
+      logoUrl,
+      // tagged again at launch, so a stored or hand-typed link still routes the lead to whoever paid
+      destinationUrl: tagAdDestination(creative.destination_url, campaignId, { utmSource: campaign.platform, utmMedium: campaign.platform === "google" ? "paid_search" : "paid_social" }),
       videoAd,
       ...(plan ? { headlines: plan.copy.headlines as string[], descriptions: plan.copy.descriptions as string[] } : {}),
     },

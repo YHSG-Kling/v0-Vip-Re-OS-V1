@@ -21,6 +21,8 @@
 
 import { updateAdCampaign, type AdsActorContext, type TargetingConfig } from "@/lib/kernel/ads"
 import { revalidatePath } from "next/cache"
+import { approveAdPlan, editAdPlan, proposeAdPlan, type AdPlanActor, type AdPlanEdit, type AdPlanResult } from "@/lib/ads/ad-plan"
+import { approveCreativeVariation, launchAdCampaign } from "@/lib/ads/ad-creator"
 import { getStaffAgentContext } from "@/lib/auth/require-caller"
 
 // NOT exported — a "use server" module may only export async functions, and this
@@ -125,4 +127,80 @@ export async function remindAdSpendApproverAction(campaignId: string): Promise<{
   const { createServiceClient } = await import("@/lib/supabase/service")
   const { remindAdSpendApprover } = await import("@/lib/ads/ad-manager")
   return remindAdSpendApprover(createServiceClient(), { brokerageId: session.brokerageId, userId: session.userId }, campaignId)
+}
+
+// ── THE GOOGLE KEYWORD PLAN (lib/ads/ad-plan.ts). Tenant and seat from the session only. ─────────────────────────────
+
+async function planActor(): Promise<{ actor: AdPlanActor; svc: any } | { error: string }> {
+  const session = await getStaffAgentContext()
+  if (!session.isAuthenticated || !session.brokerageId) return { error: "Not authenticated" }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  return { actor: { brokerageId: session.brokerageId, userId: session.userId, userType: session.userType }, svc: createServiceClient() }
+}
+
+export async function proposeAdPlanAction(campaignId: string, refresh = false): Promise<AdPlanResult> {
+  const who = await planActor()
+  if ("error" in who) return { ok: false, error: who.error }
+  return proposeAdPlan(who.svc, who.actor, String(campaignId), { refresh: refresh === true })
+}
+
+export async function editAdPlanAction(campaignId: string, version: number, edit: AdPlanEdit): Promise<AdPlanResult> {
+  const who = await planActor()
+  if ("error" in who) return { ok: false, error: who.error }
+  return editAdPlan(who.svc, who.actor, String(campaignId), Number(version), edit ?? {})
+}
+
+/** "Approve and start": the plan and ad lines are approved, then the launch door releases the spend or files the request. */
+export async function approveAdPlanAction(campaignId: string, version: number): Promise<{ success: boolean; error?: string; message?: string }> {
+  const who = await planActor()
+  if ("error" in who) return { success: false, error: who.error }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  const approved = await ledgerSessionAction<{ success: boolean; error?: string }>({ brokerageId: who.actor.brokerageId, action: "ads.campaign.plan_approve", actor: { type: "user", userId: who.actor.userId }, subject: { type: "ad_campaign", id: String(campaignId) }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { version: Number(version) } }, async () => {
+    const r = await approveAdPlan(who.svc, who.actor, String(campaignId), Number(version), (id) => approveCreativeVariation(who.actor.userId, id, who.actor.brokerageId))
+    return r.ok ? { success: true } : { success: false, error: r.error }
+  })
+  if (!approved.success) return approved
+  const launched = await launchAdCampaign(who.actor.userId, String(campaignId), who.actor.brokerageId)
+  revalidatePath("/dashboard/campaigns/ads")
+  return launched.success ? { success: true, message: "Approved. It is being sent to Google and shows Live once Google reports it running." } : { success: true, message: `Approved. ${launched.error ?? ""}` }
+}
+
+/** Which payer choices this session's tenant and seat have. Inside a brokerage tenant an agent payer is not offered. */
+export async function adPayerOptionsAction(campaignId: string): Promise<{ own: boolean; team: boolean }> {
+  const session = await getStaffAgentContext()
+  if (!session.isAuthenticated || !session.brokerageId) return { own: false, team: false }
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { adPayerOptions } = await import("@/lib/ads/ad-manager")
+  return adPayerOptions(createServiceClient(), { brokerageId: session.brokerageId, userId: session.userId }, String(campaignId))
+}
+
+/** The one-press items the ad loop is waiting on, for one campaign of the session's brokerage. */
+export async function adLoopItemsAction(campaignId: string): Promise<Array<{ id: string; kind: string; text: string }>> {
+  const session = await getStaffAgentContext()
+  if (!session.isAuthenticated || !session.brokerageId) return []
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { adLoopItems } = await import("@/lib/ads/ad-manager")
+  return adLoopItems(createServiceClient(), session.brokerageId, String(campaignId))
+}
+
+export async function approveAdLoopItemAction(campaignId: string, actionId: string): Promise<{ success: boolean; error?: string }> {
+  const session = await getStaffAgentContext()
+  if (!session.isAuthenticated || !session.brokerageId) return { success: false, error: "Not authenticated" }
+  // the action must be one of this tenant's open items before the executor sees it
+  const items = await adLoopItemsAction(campaignId)
+  if (!items.some((i) => i.id === actionId)) return { success: false, error: "That request is no longer waiting." }
+  const { executeAdManagerAction } = await import("@/lib/ads/ad-manager")
+  const out = await executeAdManagerAction(String(actionId), session.userId)
+  const r = out.result as { reason?: string; error?: string }
+  revalidatePath("/dashboard/campaigns/ads")
+  return out.status === "succeeded" ? { success: true } : { success: false, error: r.reason ?? r.error ?? "Nothing changed." }
+}
+
+/** The approval panel's facts, for the session's own brokerage and reach. */
+export async function adDecisionBriefAction(campaignId: string) {
+  const session = await getStaffAgentContext()
+  if (!session.isAuthenticated || !session.brokerageId) return null
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const { adDecisionBrief } = await import("@/lib/ads/ad-manager")
+  return adDecisionBrief(createServiceClient(), { brokerageId: session.brokerageId, userId: session.userId }, String(campaignId))
 }

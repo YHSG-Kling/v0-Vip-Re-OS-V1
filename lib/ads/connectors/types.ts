@@ -120,6 +120,9 @@ export interface AdConnector {
   fetchStatus?(args: ProviderStatusQuery): Promise<ProviderStatusResult>
   /** Optional (wave 160 F5): switch ON the campaign this connector created paused (and the objects under it). Idempotent.
    *  Called only for a launch a person approved; "live" is still decided by the status readback, never by this answer. */
+  /** Optional (wave 160): the searches that triggered the ads (last 7 days), and an approved change to keywords. */
+  searchTerms?(args: ProviderStatusQuery): Promise<{ ok: true; rows: Array<{ term: string; clicks: number; cost: number; conversions: number }> } | { ok: false; reason: string }>
+  changeKeywords?(args: ProviderStatusQuery & { negatives: string[]; add: string[] }): Promise<{ ok: true } | { ok: false; reason: string }>
   activateCampaign?(args: ProviderStatusQuery): Promise<{ ok: true } | { ok: false; reason: string }>
   /** Optional (wave 160 F5): stop the campaign's spend. ok ONLY when the platform's own readback says the campaign is
    *  paused — an accepted write alone is not a pause. Idempotent. */
