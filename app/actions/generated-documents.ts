@@ -116,7 +116,7 @@ export async function getGeneratedDocumentLibrary(): Promise<{
     id: d.id,
     documentType: d.document_type ?? "other",
     // Wave 160 LP2: a binder printed before the appraiser section became recorded facts carries model-written text (§5).
-    title: (d.document_type === "listing_packet" && (d.metadata as any)?.sections?.includes("appraiser_report") && (d.metadata as any)?.appraiser_section !== "recorded-facts-v1"
+    title: (d.document_type === "listing_packet" && (d.metadata as any)?.sections?.includes("appraiser_report") && (d.metadata as any)?.appraiserSection !== "recorded-facts-v1"
       ? "Agent working copy, not for the appraiser: " : "") + ((d.metadata as any)?.title ?? d.file_name ?? "Untitled"),
     fileName: d.file_name ?? null,
     fileSizeBytes: typeof d.file_size === "number" ? d.file_size : null,

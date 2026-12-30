@@ -1,0 +1,42 @@
+# Counsel review packet — v2026-12-29
+
+> **DRAFT — NOT IN FORCE — requires review by licensed counsel** · **DRAFT — NOT COUNSEL-APPROVED**
+
+**Partial rebuild (2026-12-30).** The first version of this packet, and the revised drafts 01–11 it travelled with, were lost with
+the machine that held them. What follows is only what could be rebuilt. **The revised drafts were NOT rebuilt**: the served set is
+still `docs/legal/drafts/v2026-12-07`, unchanged, and the corrections listed in section 2 are still owed to it. No citation here
+was re-read for this rebuild.
+
+## 1. Points for counsel
+
+| Row | What is true in the product | Status |
+|---|---|---|
+| MP-3 | Reply words that stop messages are the list in `lib/comms/opt-out-utils.ts`; counsel reads that list, not a summary of it | Built |
+| MP-4 | Holds today: m1408 is applied (ledger `20261216041812`, 2026-12-16), so acceptance receipts are append-only | Built |
+| PL-09-08 | Calling hours: the earlier packet said 8 p.m. only for Florida and unverified states, 9 p.m. otherwise. The owner has since ruled national scope — a federal 8 a.m.–9 p.m. floor plus a row per state, and an area code never establishes the state. Counsel reads the state rows | Partial |
+
+## 2. Corrections still owed to the drafts
+
+1. 02: record m1408 as applied, with its date; no line may still treat it as pending.
+2. 07: cite Utah's AI disclosure law at Utah Code 13-75 (the draft cites 13-72; counsel confirms the recodification).
+3. 09: the calling-hours words must match the federal floor and the state rows.
+4. Each revised document carries its own Document ID ending `-R1`, and the fingerprint file's column names the normalized content
+   hash (`agreementContentHash`).
+
+## 3. Questions
+
+17. **Reach of the automatic-renewal law.** Which state automatic-renewal statutes reach a business subscriber, including a solo
+    licensed agent? The product sends a renewal notice 7 days before a monthly charge and 30 days before an annual one, and holds
+    an annual charge whose notice was not delivered. Is that lead enough, including for a trial's first annual charge 3 days after
+    sign-up?
+18. **Annual reminder.** Where a statute requires an annual reminder to a monthly subscriber (for example California AB 2863), none
+    is built. Is one required for this audience?
+19. **Records kept at the platform.** On what basis does the platform keep a departed brokerage's records, for how long, and who may
+    order their removal? The procedure is `docs/operations/POST-TERMINATION-DATA-DELETION-PROCEDURE.md`.
+20. **Voice and face models.** Must they be destroyed when the purpose ends or after a period without use, whichever occurs first
+    (not re-read; counsel to confirm 740 ILCS 14/15(a) and any state equivalent)? Today they are deleted by hand on withdrawal or on
+    an account deletion request.
+
+## 4. Citations named in this packet and the procedure (none re-read)
+
+22 TAC 535.2(h) · Fla. Stat. 475.5015 · Cal. B&P 10148 · 24 CFR 35.92(c) · 740 ILCS 14/15(a) · Utah Code 13-75 · Cal. AB 2863.

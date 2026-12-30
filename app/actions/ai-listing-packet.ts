@@ -230,7 +230,7 @@ export async function generateListingPacket(config: ListingPacketConfig) {
         listingId: config.listingId,
         documentType: "listing_packet",
         spec,
-        metadata: { packetId: packet.id, sections: documents.map(d => d.type), appraiser_section: "recorded-facts-v1" },
+        metadata: { packetId: packet.id, sections: documents.map(d => d.type), appraiserSection: "recorded-facts-v1" },
       })
       if (produced.ok && produced.pdfUrl) printedPdfUrl = produced.pdfUrl
       else printError = produced.error ?? "PDF production failed"
@@ -888,7 +888,7 @@ export async function regeneratePacketDocument(params: {
         listingId: packet.listing_id ?? null,
         documentType: "listing_packet",
         spec,
-        metadata: { packetId: params.packetId, sections: updatedDocs.map((d: PacketDocument) => d.type), regenerated: params.documentType, appraiser_section: "recorded-facts-v1" },
+        metadata: { packetId: params.packetId, sections: updatedDocs.map((d: PacketDocument) => d.type), regenerated: params.documentType, appraiserSection: "recorded-facts-v1" },
       })
       if (produced.ok && produced.pdfUrl) printedPdfUrl = produced.pdfUrl
       else printError = produced.error ?? "PDF production failed"
