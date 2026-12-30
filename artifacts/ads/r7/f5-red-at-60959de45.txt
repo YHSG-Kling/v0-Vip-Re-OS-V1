@@ -1,0 +1,25 @@
+wave160-f5-guard — tree: /tmp/claude-0/s/693151051605/scratchpad/base-r7 (BASE)
+
+[a/j] facebook
+  ✓ created paused with no person's approval → 'paused', never 'live', nothing switched on
+  ✓ positive: a person-approved launch is switched on and 'live' on the readback
+  ✓ a second sweep switches nothing on again
+  ✓ budget on the card differs from what was sent → held, not switched on
+  ✓ switched on but still in review → not 'live'
+  ✓ the platform reports it serving → 'live'
+[o] facebook pause
+  ✓ pause: paused at the platform and read back
+  ✓ adverse: the platform did not take the pause → not called paused
+
+[a/j] google
+  ✓ created paused with no person's approval → 'paused', never 'live', nothing switched on
+  ✓ positive: a person-approved launch is switched on and 'live' on the readback
+  ✓ a second sweep switches nothing on again
+  ✓ budget on the card differs from what was sent → held, not switched on
+  ✓ switched on but still in review → not 'live'
+  ✓ the platform reports it serving → 'live'
+[o] google pause
+  ✓ pause: paused at the platform and read back
+  ✓ adverse: the platform did not take the pause → not called paused
+
+[p/q] doors
