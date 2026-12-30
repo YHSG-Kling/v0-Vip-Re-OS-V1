@@ -135,6 +135,10 @@ export interface RunComplianceGateParams {
   mediaUrls?: string[] | null
   /** What the piece is, when the caller knows better than contentType + media. */
   piece?: MarketingPiece | null
+  /** The team the piece belongs to. Absent: the author agent's team (membership, else the one they lead). */
+  teamId?: string | null
+  /** Whose piece it is, when the caller (`authorUserId`) is only approving it — the logo is the author's. */
+  pieceAgentUserId?: string | null
 }
 
 /** OI-W160-13 (owner): every VISUAL piece carries the brokerage or team logo; text carries the brokerage's name. */
@@ -159,7 +163,7 @@ async function logoHold(params: RunComplianceGateParams): Promise<string | null>
   let unread = ''
   try {
     const { resolveBrandContext } = await import('@/lib/branding/resolve-brand-context')
-    const brand = await resolveBrandContext({ brokerageId: params.brokerageId, agentUserId: params.authorUserId || null })
+    const brand = await resolveBrandContext({ brokerageId: params.brokerageId, teamId: params.teamId ?? null, agentUserId: params.pieceAgentUserId || params.authorUserId || null })
     logoUrl = brand.visual.logoUrl
     unread = brand.readErrors?.join('; ') ?? ''
   } catch (e) {
