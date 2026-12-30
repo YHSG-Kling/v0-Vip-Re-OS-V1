@@ -456,7 +456,7 @@ Return ONLY the spoken text.`) + fix
       // private synthesizeSpeech call never had).
       captionScript: script,
       qrCodeDataUrl: qr?.qrCodeDataUrl ?? null,
-      qrCaption:     "Scan to read",
+      qrCaption:     "Scan for your value",
     }
     const composition = await selectComposition({ serveUrl: bundleLoc, id: NEWSLETTER_VIDEO_COMPOSITION, inputProps })
 
