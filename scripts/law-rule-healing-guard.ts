@@ -530,6 +530,21 @@ async function national() {
   const g4 = await outbound("CA", "Your new home has updated floors.", [caClass], new Set(["agent_licenses"]))
   check("G-3 state rules that cannot be read refuse the script", !g4.allowed && vids(g4).some((v) => /could not be checked/.test(v)), JSON.stringify(g4.violations))
 
+  // D — a deadline in a two-zone state is never late.
+  const MS = req("../lib/transactions/milestone-service") as typeof import("../lib/transactions/milestone-service")
+  const CAT = req("../lib/transactions/milestone-catalog") as typeof import("../lib/transactions/milestone-catalog")
+  const deadlines = async (state: string | null, day: string) => {
+    db = mem({ transactions: [{ id: "t1", brokerage_id: BROKERAGE, property_state: state }], transaction_milestones: [], transaction_deadlines: [], calendar_events: [] })
+    await MS.ensureRequiredMilestones("t1", BROKERAGE, Object.fromEntries(CAT.deadlineBearingMilestones().map((e) => [e.deadline.termKey, day])))
+    const rows = db.tables.calendar_events
+    return { at: [...new Set(rows.map((r) => r.start_at))].join(","), zone: rows[0]?.timezone_name, basis: rows[0]?.metadata?.time_zone_basis, n: rows.length }
+  }
+  const tn = await deadlines("TN", "2027-01-15") // Knoxville is Eastern: 17:00 there is 22:00Z
+  check("D-1 a Tennessee deadline with no county fires at 17:00 Eastern, never 18:00 in Knoxville, and says why", tn.n > 0 && tn.at === "2027-01-15T22:00:00.000Z" && tn.basis === "earliest zone in TN; county not on file", JSON.stringify(tn))
+  const tx5 = await deadlines("TX", "2027-01-15"), az = await deadlines("AZ", "2027-07-15"), ga = await deadlines("GA", "2027-01-15"), none = await deadlines(null, "2027-01-15")
+  check("D-2 the earliest zone is taken per date (TX Central; AZ in summer Mountain daylight)", tx5.at === "2027-01-15T23:00:00.000Z" && az.at === "2027-07-15T23:00:00.000Z", JSON.stringify({ tx5, az }))
+  check("D-3 CONTROL — a one-zone state is unlabelled, and an unknown state says so", ga.at === "2027-01-15T22:00:00.000Z" && ga.basis === undefined && none.basis === "state unknown", JSON.stringify({ ga, none }))
+
   // H — research order.
   const researched: Row[] = []
   const persist = (w: ReturnType<typeof mem>, deps: any, now: Date) => ({ ...deps, now, ledger: async (c: any, run: () => Promise<any>, hooks: any) => { const r = await run(); await w.from("agent_action_ledger").insert({ brokerage_id: c.brokerageId, action: c.action, subject_ref: c.subject.ref, status: hooks.settle(r).status, created_at: now.toISOString() }); return r } })
