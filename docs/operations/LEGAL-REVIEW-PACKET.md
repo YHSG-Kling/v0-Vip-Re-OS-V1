@@ -166,6 +166,8 @@ Counsel completes one column per state in `[[STATE_LIST]]`. Each row names the r
 | S17 | Consumer-reporting law (state analogs to the federal act; "non-FCRA" boundary) | Provider data must never be used for eligibility decisions. | Packet 3 §4.3; Packet 5 §3.2 | Non-FCRA line recorded on the provider rows. |
 | S18 | Sales and use tax on software-as-a-service | Packet 1 §5.5. | Packet 1 §5.5 | Tax collected through the processor where configured. |
 
+Counsel question (fair housing): may a religious name that is part of a recorded subdivision name (for example "Christian Village") run in housing ad copy with a disclaimer? Today the Service refuses it.
+
 ## 5. Data-rights and autonomous-authority risk summary
 
 | # | Risk | Where it comes from | Severity | What the code does today | What remains open |

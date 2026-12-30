@@ -608,7 +608,7 @@ async function main() {
   {
     const K = await load("lib/ads/ad-plan.ts"), C9 = await load("lib/ads/ad-creator.ts"), TV = await load("lib/ads/ctv-campaign.ts"), CG9 = await load("lib/ads/chatgpt-campaign.ts")
     const say = async (list: string[]) => { const out: Array<string | null> = []; for (const t of list) out.push((await K.adFairHousingReason(t)) as string | null); return out }
-    const hard = await say(["Great for bachelors", "A safe area away from the inner city crowd.", "Ideal for empty nesters", "Perfect for young professionals", "Great for Hindus", "Homes away from the downtown crowd"])
+    const hard = await say(["Great for bachelors", "A safe area away from the inner city crowd.", "Ideal for empty nesters", "Perfect for young professionals", "Great for Hindus"]) // RULE CHANGED (r10, integrator): "away from the downtown crowd" is geographic seclusion; it moved to the r10 control
     check("occupant preference and coded steering are hard refusals", hard.every((r) => r?.startsWith("Fair housing")), hard)
     const fine = await say(["Wheelchair accessible", "Home on a quiet street", "Bachelor apartment near the pier", "Great for a bachelor apartment", "Family room with a view", "Mother-in-law suite", "Good schools nearby", "Private beach away from the tourist crowds"])
     check("control: features, neutral facts and warnings pass", fine.every((r) => r === null), fine)
@@ -644,6 +644,25 @@ async function main() {
     const up = G.__F5.uploads[0]?.buffer
     const plate = up ? Array.from(await sharp(up).extract({ left: 122, top: 61, width: 1, height: 1 }).removeAlpha().raw().toBuffer()).join() : null
     check("ChatGPT: the card, the CSV and the package carry the picture with the logo plate", plate === "255,255,255" && /ad-branded/.test(staged.package?.imageUrl ?? "") && staged.package?.bulkUploadCsv.includes("ad-branded") && /ad-branded/.test(w.tables.ad_creative_variations?.find((c: Row) => c.ad_campaign_id === staged.package?.campaignId)?.media_asset_url ?? ""), { plate, e: staged.error, u: staged.package?.imageUrl })
+  }
+
+  console.log("\n[r10] no logo: no picture at all; plain seclusion is not steering")
+  {
+    const CG = await load("lib/ads/chatgpt-campaign.ts"), K = await load("lib/ads/ad-plan.ts")
+    const w = world("facebook"); w.tables.ad_campaigns = []; w.tables.listing_landing_pages = []; w.tables.notifications = []; delete w.tables.brokerages[0].logo_url
+    w.tables.brokerage_brand_settings = [{ brokerage_id: "brk1", website_url: "acme.test" }]
+    w.tables.listings = [{ id: "l1", brokerage_id: "brk1", address: "12 Harbor Lane", city: "Destin", state: "FL", zip: "32541", bedrooms: 3, bathrooms: 2, list_price: 500000, property_type: "single_family", photos: [], primary_photo_url: "https://cdn.example.test/a.png", agent_id: null }]
+    const r: any = await quiet(() => CG.stageChatgptCampaign({ brokerageId: "brk1", agentUserId: "u1", listingId: "l1", client: w }))
+    const cr = w.tables.ad_creative_variations?.find((c: Row) => c.ad_campaign_id === r.package?.campaignId)
+    G.__F5.session = { isAuthenticated: true, userId: "u1", brokerageId: "brk1", userType: "broker" }
+    const C10 = await load("lib/ads/ad-creator.ts")
+    const held: any = await quiet(() => C10.approveCreativeVariation("", cr?.id, ""))
+    check("no logo: the creative, the CSV and the card carry no image, and the ad is held", r.success && !cr?.media_asset_url && !r.package.imageUrl && !r.package.bulkUploadCsv.includes("cdn.example.test") && !r.package.checklist.join().includes("cdn.example.test") && !held.success && /Add your logo/.test(held.error ?? ""), { e: r.error, u: r.package?.imageUrl, held: held.error })
+    const why = async (t: string) => (await K.adFairHousingReason(t)) as string | null
+    const coded = [await why("Far away from the urban crowd"), await why("Away from that crowd"), await why("Away from the section 8 crowd"), await why("A safe area away from the inner city crowd.")]
+    check("coded 'away from the ... crowd' is refused", coded.every((x) => x?.startsWith("Fair housing")), coded)
+    const plain = [await why("Tucked away from the city crowds, steps to the bay."), await why("Away from the tourist crowds"), await why("Homes away from the downtown crowd")]
+    check("control: plain geographic seclusion passes", plain.every((x) => x === null), plain)
   }
 
   console.log("\n[chatgpt-logo/seat] ChatGPT ad held without a logo; a team lead reaches only their team")

@@ -251,7 +251,8 @@ export const FAIR_HOUSING_PATTERNS: FairHousingPattern[] = [
     reference: "42 U.S.C. 3604(c); HUD Achtenberg memo (Jan 9, 1995)",
   },
   {
-    pattern: /\binner[\s-]city\b|\baway\s+from\s+the\s+(?:(?!(?:tourist|beach|holiday|weekend|summer|season(?:al)?|spring)\b)[a-z'-]+\s+){1,3}crowds?\b/gi,
+    // "away from the crowds" is seclusion; it is steering only when the crowd is named as people or a coded area.
+    pattern: /\binner[\s-]city\b|\baway\s+from\s+(?:that\s+(?:[a-z'-]+\s+){0,2}crowds?\b|the\s+(?:urban|section[\s-]?8|welfare|voucher|renters?|rental|immigrant|foreign|ethnic|minority|low[\s-]income|wrong|rough)\s+crowds?\b)/gi,
     phrase: "coded racial steering",
     severity: "high",
     fix: "Name the location or the distance, not who is elsewhere",

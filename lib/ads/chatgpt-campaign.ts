@@ -296,12 +296,12 @@ export async function stageChatgptCampaign(input: StageChatgptCampaignInput): Pr
   const warnings = [...copy.warnings]
   const { adLogoFor, ADD_LOGO_FIRST } = await import("./launch-assembler")
   const logo = await adLogoFor(svc, input.brokerageId, { team_id: teamId, agent_user_id: input.agentUserId })
-  if (!logo) warnings.push(ADD_LOGO_FIRST)
+  if (!logo) { warnings.push(ADD_LOGO_FIRST); imageUrl = null } // never the bare photo, in the creative, the CSV or the card (OI-W160-13)
   else if (imageUrl) {
     imageUrl = await brandChatgptImage(input.brokerageId, imageUrl, logo)
     if (!imageUrl) warnings.push("The logo could not be added to the photo, so the ad carries no image yet. Check the photo and logo files.")
   }
-  if (!imageUrl) warnings.push("No listing photo on file — the Ads Manager requires a square PNG/JPG ≥256×256; add one before upload.")
+  if (!listing.primary_photo_url && !photos[0]) warnings.push("No listing photo on file — the Ads Manager requires a square PNG/JPG ≥256×256; add one before upload.")
   else warnings.push(`Verify the image is square and ≥${CHATGPT_IMAGE_MIN_PX}×${CHATGPT_IMAGE_MIN_PX} at upload (dimensions are not recorded here).`)
 
   const locations = [listing.zip ? `${listing.zip} (postal)` : null, listing.city ? `${listing.city}${listing.state ? `, ${listing.state}` : ""}` : null].filter((x): x is string => !!x)
