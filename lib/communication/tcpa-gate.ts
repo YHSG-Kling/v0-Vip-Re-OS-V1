@@ -15,6 +15,7 @@
  * makes "fail open" unacceptable.
  */
 
+import { deriveTenantJurisdictions, FEDERAL_JURISDICTION } from "@/lib/compliance-rules/law-rule-registry"
 import "server-only"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -92,6 +93,8 @@ export type TCPABlockReason =
   | "tcpa_litigator"
   /** Wave 91 (lane 91B): the recipient is a LEAD — no SMS, no calls (owner ruling). */
   | "lead_stage"
+  /** Wave 160 (LP1): the state calling rule's calls-per-24-hours cap. */
+  | "frequency_cap"
   | "other"
 
 export interface TCPAGateInput {
@@ -125,6 +128,9 @@ export interface TCPAGateInput {
    *  the contact's tenant, do-not-call (stored or freshly scrubbed), a withdrawal of consent, a global or channel opt-out, the
    *  privacy revocation, phone status and quiet hours in the CONSUMER's zone all still refuse. Never set it for an AI voice. */
   liveHumanCall?: boolean
+  /** Wave 160 (LP1): leave THIS call out of the daily count — its own voice_calls row, or the ledger claim it is running under. */
+  excludeVoiceCallId?: string | null
+  selfClaimed?: boolean
 }
 
 /**
@@ -153,20 +159,55 @@ async function tenantTerritoryStates(brokerageId: string | null): Promise<string
   if (!brokerageId) return []
   try {
     const svc = createServiceClient()
-    const [brk, offices] = await Promise.all([
+    const [brk, offices, farms, licenses] = await Promise.all([
       svc.from("brokerages").select("state, license_state").eq("id", brokerageId).maybeSingle(),
-      svc.from("locations").select("state").eq("brokerage_id", brokerageId).eq("status", "active"),
+      svc.from("locations").select("state, license_state").eq("brokerage_id", brokerageId).eq("status", "active"),
+      svc.from("farm_territories").select("state").eq("brokerage_id", brokerageId).eq("is_active", true).limit(500),
+      svc.from("agent_licenses").select("license_state").eq("brokerage_id", brokerageId).limit(1000),
     ])
-    if (brk.error || offices.error) return []
-    const out = new Set<string>()
-    for (const v of [(brk.data as any)?.state, (brk.data as any)?.license_state, ...((offices.data ?? []) as any[]).map((o) => o?.state)]) {
-      const st = String(v ?? "").trim().toUpperCase()
-      if (/^[A-Z]{2}$/.test(st)) out.add(st)
-    }
-    return [...out]
+    // ANY refused rail = the territory is UNKNOWN (every zone, every rule), never a partial list.
+    if (brk.error || offices.error || farms.error || licenses.error) return []
+    const b = brk.data as { state?: string | null; license_state?: string | null } | null
+    const rows = (offices.data ?? []) as Array<{ state?: string | null; license_state?: string | null }>
+    // THE ONE derivation (law-rule registry) — this file keeps no list of its own (wave 160 LP1).
+    return deriveTenantJurisdictions({
+      brokerageState: b?.state,
+      territoryStates: [...rows.map((o) => o.state), ...((farms.data ?? []) as Array<{ state: string | null }>).map((f) => f.state)],
+      licenseStates: [b?.license_state, ...rows.map((o) => o.license_state), ...((licenses.data ?? []) as Array<{ license_state: string | null }>).map((l) => l.license_state)],
+    }).filter((j) => j !== FEDERAL_JURISDICTION)
   } catch {
     return []
   }
+}
+
+/**
+ * Calls already placed to this person in the last 24 hours (wave 160 LP1, the state cap): outbound voice_calls rows by record
+ * or number, plus calls and drops the action ledger holds. null = could not be read (the caller refuses).
+ */
+async function countRecentCalls(input: TCPAGateInput, tenant: string): Promise<number | null> {
+  const svc = createServiceClient()
+  const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString()
+  const d = input.phone.replace(/\D/g, "").slice(-10)
+  const calls = () => svc.from("voice_calls").select("id, vendor_call_id, status").eq("brokerage_id", tenant).eq("direction", "outbound").gte("created_at", since).limit(200)
+  const actions = () => svc.from("agent_action_ledger").select("id, provider_ref, status").eq("brokerage_id", tenant)
+    .in("action", ["comms.voice.call", "comms.voice_drop.send"]).in("status", ["proposed", "executed", "unknown"]).gte("created_at", since).limit(200)
+  const reads: Array<PromiseLike<{ data: unknown; error: unknown }>> = [calls().ilike("phone_to", `%${d.slice(0, 3)}%${d.slice(3, 6)}%${d.slice(6)}%`)]
+  if (input.contactId) reads.push(calls().eq("contact_id", input.contactId), actions().eq("subject_id", input.contactId))
+  if (input.leadId) reads.push(calls().eq("lead_id", input.leadId), actions().eq("subject_id", input.leadId))
+  reads.push(actions().eq("subject_ref", input.phone))
+  const results = await Promise.all(reads)
+  if (results.some((r) => r.error)) return null
+  const rows = results.flatMap((r) => (r.data ?? []) as Array<{ id: string; vendor_call_id?: string | null; provider_ref?: string | null; status?: string | null }>)
+  const excluded = new Set(rows.filter((r) => r.id === input.excludeVoiceCallId).map((r) => r.vendor_call_id).filter(Boolean))
+  const seen = new Set<string>()
+  const inFlight = new Set<string>()
+  for (const r of rows) {
+    const ref = r.vendor_call_id ?? r.provider_ref ?? null
+    if (r.status === "blocked" || r.id === input.excludeVoiceCallId || (ref && excluded.has(ref))) continue
+    if (r.status === "proposed" && !ref) inFlight.add(r.id)
+    else seen.add(ref ?? r.id)
+  }
+  return seen.size + Math.max(0, inFlight.size - (input.selfClaimed ? 1 : 0))
 }
 
 /**
@@ -201,7 +242,7 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
 
   // Wave 159 lane TW: where the person is, as far as their record PROVES it (an explicit time zone, a verified address) —
   // read with the consent row below, never inferred from the area code.
-  type LocationRow = { time_zone?: string | null; mailing_state?: string | null; mailing_address_verified?: boolean | null }
+  type LocationRow = { time_zone?: string | null; mailing_state?: string | null; mailing_zip?: string | null; mailing_address_verified?: boolean | null }
   let locationRow: LocationRow | null = null
   let territoryTenant: string | null = input.brokerageId ?? null
 
@@ -222,7 +263,7 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
     // The caller supplied the id; a missing row is a data fault, not consent.
     const { data: contact, error: contactError } = await svc
       .from("contacts")
-      .select("brokerage_id, dnc_status, tcpa_consent, tcpa_consent_date, sms_opt_out, phone_status, phone_validated_at, email_opt_out, dnc_verified_at, time_zone, mailing_state, mailing_address_verified")
+      .select("brokerage_id, dnc_status, tcpa_consent, tcpa_consent_date, sms_opt_out, phone_status, phone_validated_at, email_opt_out, dnc_verified_at, time_zone, mailing_state, mailing_address_verified, mailing_zip, opt_out_source")
       .eq("id", input.contactId)
       .maybeSingle()
 
@@ -327,7 +368,11 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
       // SMS-specific opt-out from STOP keyword path
       if (input.channel === "sms" && contact.sms_opt_out === true) {
         const log = await writeLog(input, "blocked", "opted_out", { sms_opt_out: true })
-        return { allowed: false, blockReason: "opted_out", message: "Contact texted STOP — opted out", logEntryId: log }
+        // Name the source the record actually says (wave 160 LP1): a stop asked on a call was never "texted".
+        const source = (contact as { opt_out_source?: string | null }).opt_out_source
+        const message = source === "inbound_call" ? "Contact asked on a call for calls and texts to stop"
+          : source === "inbound_sms" || source === "sms_stop" ? "Contact texted STOP — opted out" : "Contact has opted out of texts"
+        return { allowed: false, blockReason: "opted_out", message, logEntryId: log }
       }
       // EWC required for non-transactional (marketing) outbound auto-dialer/SMS. A person dialling by hand is neither (wave 159).
       // WAVE 159 DEC 23 (lane ID, owner §5 — "a direct inquiry records INQUIRY-SCOPED permission, never blanket marketing consent;
@@ -358,7 +403,17 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
               phone: input.phone,
             })
           : null
-        if (!decision || !decision.allowed) {
+        // THE OPEN-DEAL HAND DIAL (owner, 2026-12-30): a person's own call to a party in an open transaction is not stopped by
+        // that party's stop request. Only the two "they said stop" bases are passed, and only when the request is the whole block.
+        let openDealHandDial = false
+        if (live && tenant && decision && !decision.allowed && (decision.basis === "channel_opt_out" || decision.basis === "withdrawn")) {
+          const { openDealFor, readSpokenStop } = await import("@/lib/kernel/compliance/active-representation")
+          const who = { brokerageId: tenant, contactId: input.contactId }
+          const stop = await readSpokenStop(svc as never, who)
+          const open = stop ? await openDealFor(svc as never, who) : null
+          openDealHandDial = !!(open?.ok && open.deal)
+        }
+        if (!decision || (!decision.allowed && !openDealHandDial)) {
           // Wave 159 (159E1, R2D-01): 'no_scope_recorded' (a legacy row that names no channel or purpose) and 'staff_attestation' (only
           // a staff member's statement is on file) are a missing consent, never an opt-out.
           const reason: TCPABlockReason = !decision || decision.basis === "unreadable" ? "other" : decision.basis === "purpose_not_covered" || decision.basis === "artificial_voice_not_consented" || decision.basis === "no_evidence" || decision.basis === "no_scope_recorded" || decision.basis === "staff_attestation" ? "no_consent" : "opted_out"
@@ -418,10 +473,12 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
   // 2. Quiet hours — judged where the person PROVABLY is (explicit time zone → verified address), else conservatively across
   //    every plausible zone: the tenant's territory (its own state and its active offices' states) and the area code's zone, or
   //    every continental zone when the territory is unknown. The area code never names the person's state (wave 159 lane TW).
-  const qh = checkQuietHours(input.phone, new Date(), recipientLocationEvidence(locationRow, await tenantTerritoryStates(territoryTenant)))
+  const qh = checkQuietHours(input.phone, new Date(), recipientLocationEvidence(locationRow, await tenantTerritoryStates(territoryTenant)), input.channel)
   // Kept as EVIDENCE beside the decision, labeled for what it is — the number's area code, not where the person is — so a
   // reviewer can see a (512) number judged on a verified Florida address, or held conservatively for want of one.
-  const quietHoursEvidence = { quiet_hours_basis: qh.basis, quiet_hours_zones: qh.zonesChecked, area_code_state: stateFromPhone(input.phone) }
+  const quietHoursEvidence = { quiet_hours_basis: qh.basis, quiet_hours_zones: qh.zonesChecked, area_code_state: stateFromPhone(input.phone),
+    ...(qh.limits ? { calling_rules: qh.limits.ruleKeys } : {}),
+    ...(qh.limits?.noStateRuleOnFile.length ? { state_rule: `no state rule on file: ${qh.limits.noStateRuleOnFile.join(", ")} (federal floor applied)` } : {}) }
   if (!qh.allowed) {
     const log = await writeLog(input, "blocked", "quiet_hours", {
       local_hour: qh.recipientLocalHour,
@@ -435,6 +492,17 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
       recipientState:     qh.recipientState,
       recipientLocalHour: qh.recipientLocalHour,
       logEntryId:         log,
+    }
+  }
+
+  // 2b. THE DAILY CAP of the applying state rows (wave 160 LP1). Fail closed: an unreadable count refuses.
+  const cap = input.channel === "call" ? qh.limits?.maxCallsPer24h ?? null : null
+  if (cap !== null && territoryTenant) {
+    const placed = await countRecentCalls(input, territoryTenant)
+    if (placed === null || placed >= cap) {
+      const message = placed === null ? "Not placed: the calls already made to this person today could not be read." : `Not placed: ${placed} calls to this person in the last 24 hours — the limit is ${cap}.`
+      const log = await writeLog(input, "blocked", "frequency_cap", { calls_last_24h: placed, limit: cap, ...quietHoursEvidence }, qh.recipientState, qh.recipientLocalHour)
+      return { allowed: false, blockReason: "frequency_cap", message, recipientState: qh.recipientState, recipientLocalHour: qh.recipientLocalHour, logEntryId: log }
     }
   }
 

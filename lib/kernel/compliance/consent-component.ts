@@ -476,6 +476,8 @@ export interface ConsentWordingEntry {
   locale: 'en-US'
   /** The exact text with `{brand}` (the seller of record — the brokerage or agent the person is agreeing to hear from). Null = pointer. */
   template: string | null
+  /** The recorded-voicemail words ({speaker}, {call_back}, {callback}) — neutral: no name, no subject (wave 160 LP1). */
+  voicemailTemplate?: string
   /** For a pointer: where the text lives (file and export). */
   source?: string
   /** PROVIDER-EVIDENCE.md labels this draft rests on. */
@@ -551,7 +553,8 @@ export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
     counselQuestions: ['Retention per category is not stated anywhere in the product — what is it?', 'Is any category sold or shared under the CCPA definitions? The product cannot answer this; the draft leaves it as a blank to be filled.', 'Is a California-only notice wanted, or one notice for every visitor?'],
   },
   {
-    key: 'ai_voice_call_disclosure', version: 'ai-voice-disclosure-2026-12-03.draft', status: 'draft_requires_approval', consentKind: 'marketing_call_tcpa',
+    key: 'ai_voice_call_disclosure', version: 'ai-voice-disclosure-2026-12-30e.draft', status: 'draft_requires_approval', consentKind: 'marketing_call_tcpa',
+    voicemailTemplate: 'This is an AI-generated voice for {speaker}. To stop our calls, call us and say "stop calling" or press 9. Please {call_back} at {callback}.',
     purposes: ['real_estate_services'], channels: ['voice'], jurisdiction: 'US', locale: 'en-US',
     template: 'Hi, this is an automated assistant for {brand}, calling with an AI-generated voice. You can ask for a person at any time, or say "stop calling" and we will not call this number again.',
     evidence: ['§6 FCC 24-17 Declaratory Ruling (Feb. 2024) — VERIFIED', '§6 ElevenLabs Prohibited Use Policy ("clearly disclose when people are interacting with AI") — VERIFIED', '§6 FCC 24-84 NPRM (AI disclosure proposals; no final order found) — NOT VERIFIED as absent'],

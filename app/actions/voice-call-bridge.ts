@@ -37,6 +37,8 @@ export async function initiateWhisperBridge(params: {
   /** ignored — the agent leg is always the SESSION user's own verified line */
   agentId?: string
   context: string // e.g., "viewing 123 Main St 3 times this week"
+  /** The agent confirmed the stop-request warning (blockReason "stop_warning_required"). */
+  acknowledgedStop?: boolean
 }): Promise<{ success: true; callSid: string } | { success: false; error: string; blocked?: boolean; blockReason?: string }> {
   const ctx = await getAgentContext()
   if (!ctx.isAuthenticated || !ctx.brokerageId || !ctx.userId) {
@@ -55,6 +57,7 @@ export async function initiateWhisperBridge(params: {
       viewer: { userId: ctx.userId, brokerageId: ctx.brokerageId, userType: ctx.userType ?? null, agentId: ctx.agentId ?? null },
       targetId: params.contactId,
       context: String(params.context ?? ""),
+      acknowledgedStop: params.acknowledgedStop === true,
     })
     if (!placed.ok) return { success: false, error: placed.error, ...(placed.blocked ? { blocked: true, blockReason: placed.blockReason } : {}) }
     return { success: true, callSid: placed.callSid }

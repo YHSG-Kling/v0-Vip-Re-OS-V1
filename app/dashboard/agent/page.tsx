@@ -732,7 +732,9 @@ export default function AgentDashboard() {
     setCallingId(contactId + 'whisper')
     try {
       // Wave 159 (159E1): the door's answer is shown in words — a refusal is never a silent no-op.
-      const res = await initiateWhisperBridge({ contactId, context })
+      let res = await initiateWhisperBridge({ contactId, context })
+      // Open-deal hand dial after a stop request: the warning is confirmed before anything is dialled.
+      if (res && !res.success && res.blockReason === "stop_warning_required" && window.confirm(res.error)) res = await initiateWhisperBridge({ contactId, context, acknowledgedStop: true })
       if (res?.success) toast.success("Calling you now — we'll connect the contact when you answer")
       else toast.error(res?.error ?? "The call was not placed")
     } catch (error: any) {
