@@ -833,6 +833,12 @@ export async function submitShowingRequest(input: ShowingRequestInput) {
     })
   }
 
+  // F7: a request on a listing nobody holds reaches the lead desk, not nobody.
+  if (listing?.brokerage_id && !listing.agent_id) {
+    const { notifyLeadDesk } = await import("@/lib/notifications/brokerage-admins")
+    await notifyLeadDesk(supabase as any, listing.brokerage_id, { type: "showing.request.listing", title: "Showing request on a listing with no agent", body: "A visitor asked to see a listing that has no agent assigned.", entityType: "listing", entityId: input.listingId })
+  }
+
   // 6. Get agent name for confirmation message
   let agentName = "The listing agent"
   if (listing?.agent_id) {

@@ -217,15 +217,20 @@ async function deliverCampaign(svc: Svc, campaign: CampaignRow, html: string, ap
   const { resolveOutboundSender, formatSender, isUsableSender, NO_SENDER_ERROR } =
     await import("@/lib/providers/outbound-sender")
   let fromEmail: string | null = isUsableSender(agentUser.email) ? agentUser.email : null
+  let unreadable: string | null = null
   if (!fromEmail) {
-    const sender = await resolveOutboundSender(svc, campaign.brokerage_id)
-    fromEmail = sender ? formatSender(sender) : null
+    try {
+      const sender = await resolveOutboundSender(svc, campaign.brokerage_id)
+      fromEmail = sender ? formatSender(sender) : null
+    } catch (err) {
+      unreadable = err instanceof Error ? err.message : "sender_unreadable: nothing was sent."
+    }
   }
   if (!fromEmail) {
     // Refuse before spending the tenant's quota to fail. The campaign returns
     // to its prior status so a human can configure a sender and re-run it.
     await sentinelWrite(svc, svc.from("email_campaigns").update({ status: campaign.status }).eq("id", campaignId), { table: "email_campaigns", flow: "email_campaign_status_restore", reason: "status restore on a refusal that is returned in the same step" })
-    return { ok: false, sent: 0, failed: 0, recipients: 0, error: NO_SENDER_ERROR }
+    return { ok: false, sent: 0, failed: 0, recipients: 0, error: unreadable ?? NO_SENDER_ERROR }
   }
 
   const { dispatchEmail } = await import("@/lib/providers/dispatch")
