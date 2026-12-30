@@ -9,6 +9,7 @@
  * (exception items of flow shared_state_rule), through app/actions/superadmin/state-rules.ts.
  */
 
+import { platformScope } from "@/lib/kernel/tenant-scope"
 import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import { loadFlowActionStats, composeRepairAutonomy, EARNED_AUTONOMY_HEALS } from "@/lib/kernel/self-heal-ledger"
@@ -58,7 +59,7 @@ export default async function PlatformContinuityPage() {
   ])
 
   // Waiting shared state rules: every open item (no age window, no cap), folded by the exception center's own rule.
-  const ruleRows = await loadSharedRuleRows(svc).catch((e: unknown) => (e as Error).message)
+  const ruleRows = await loadSharedRuleRows(svc, { tenant: platformScope("platform staff decide every tenant's waiting state rules (the page is superadmin-gated)") }).catch((e: unknown) => (e as Error).message)
   const byEvent = new Map(typeof ruleRows === "string" ? [] : ruleRows.map((r) => [r.id, r]))
   const waitingRules = typeof ruleRows === "string" ? [] : composeExceptionCenter(
     ruleRows.map((r) => ({ id: r.id, subject: r.subject, action: null, outcome: r.outcome, detail: r.detail, createdAt: r.created_at })),

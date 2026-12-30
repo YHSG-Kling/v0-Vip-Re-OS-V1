@@ -11,6 +11,7 @@
  * each call in lib/social/publisher.ts; real upload sizes, processing times and error bodies are unproven. §9's cron, manual-action
  * and preset checks read stripped source; the Transistor claim is driven.
  */
+import { readFileSync } from "node:fs"
 import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (nothing fetched)
 import { registerHooks } from "node:module"
 import { existsSync, statSync } from "node:fs"
@@ -313,7 +314,8 @@ async function main() {
   check("[control] X: four photos post", x.r.success === true && x.to("2/media/upload").length === 4, x.r)
   // STRICTER ASSERTION (wave 160 r3): the documented boundary from both sides, against the one constant that cites it (it pinned
   // 10, a review figure). 21 refused is the control.
-  const { INSTAGRAM_CAROUSEL_MAX } = pub
+  // WORDING MOVED (integration): the constant is module-private now; the same number is read from the publisher's source.
+  const INSTAGRAM_CAROUSEL_MAX = Number(/const INSTAGRAM_CAROUSEL_MAX = (\d+)/.exec(readFileSync("lib/social/publisher.ts", "utf8"))?.[1])
   ig = await run("instagram", { mediaUrls: img(INSTAGRAM_CAROUSEL_MAX) })
   check("Instagram: a carousel at the documented maximum (20) posts", INSTAGRAM_CAROUSEL_MAX === 20 && ig.r.success === true && ig.to("media_publish").length === 1, ig.r)
   ig = await run("instagram", { mediaUrls: img(21) })

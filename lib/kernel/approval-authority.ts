@@ -3235,10 +3235,9 @@ export async function adSpendReleaser(client: Db | undefined, brokerageId: strin
 }
 
 /** May this person run this queued ad action? null = not another payer's money (the ordinary approver seats decide). */
-export async function adPayerVerdict(client: Db | undefined, input: { actionId: string; userId: string; brokerageId?: string }): Promise<{ ok: true } | { ok: false; reason: string } | null> {
+export async function adPayerVerdict(client: Db | undefined, input: { actionId: string; userId: string; brokerageId: string }): Promise<{ ok: true } | { ok: false; reason: string } | null> {
   const svc = await db(client)
-  const q = svc.from("ad_manager_actions").select("brokerage_id, action_type, action_input").eq("id", input.actionId)
-  const { data, error } = await (input.brokerageId ? q.eq("brokerage_id", input.brokerageId) : q).maybeSingle()
+  const { data, error } = await svc.from("ad_manager_actions").select("brokerage_id, action_type, action_input").eq("id", input.actionId).eq("brokerage_id", input.brokerageId).maybeSingle()
   if (error) return { ok: false, reason: `the request could not be read (${error.message})` }
   const row = data as { brokerage_id: string; action_type: string; action_input?: { campaign_id?: string } | null } | null
   if (!row?.action_input?.campaign_id || row.action_type === "pause_ad_campaign") return null
