@@ -72,6 +72,14 @@ export class ForeignSenderRefused extends Error {
   }
 }
 
+/** A sender record that could not be READ is not "not configured": the send stops with this reason, never a fallback. */
+export class SenderUnreadable extends Error {
+  constructor(what: string) {
+    super(`sender_unreadable: the ${what} could not be read, so nothing was sent. Try again; if it persists, check Settings → Integrations.`)
+    this.name = "SenderUnreadable"
+  }
+}
+
 /**
  * Domains that can never receive mail, and must never be sent FROM.
  *
@@ -142,7 +150,7 @@ async function domainIsTenants(svc: AnyClient, brokerageId: string, domain: stri
     svc.from("teams").select("brokerage_id, website").ilike("website", `%${domain}%`),
     svc.from("tenant_custom_domains").select("brokerage_id, domain").eq("status", "verified").in("domain", [domain, `www.${domain}`]),
   ])
-  if (reads.some((r: { error?: unknown }) => r.error)) return false
+  if (reads.some((r: { error?: unknown }) => r.error)) throw new SenderUnreadable("record of which brokerage owns the sending domain")
   const owners = new Set<string>()
   for (const b of (reads[0].data ?? []) as any[]) if (hostOf(b.email) === domain || hostOf(b.website) === domain) owners.add(b.id)
   for (const t of (reads[1].data ?? []) as any[]) if (hostOf(t.website) === domain) owners.add(t.brokerage_id)
@@ -160,8 +168,9 @@ function platformEnvSenders(): string[] {
  *
  * agent (their SendGrid credential, their own address) → team credential → the caller's address → brokerage credential →
  * brokerage settings → the platform's SENDGRID_FROM_EMAIL / OUTBOUND_EMAIL_FROM. Every tenant level must pass
- * isUsableSender, be authenticated on the sending account, and be this tenant's domain. An unreadable check skips the
- * level (fail closed). The agent's connected Gmail/Outlook path sets its own From and never consults this.
+ * isUsableSender, be authenticated on the sending account, and be this tenant's domain. The next level is tried only after
+ * a SUCCESSFUL read shows no verified sender; an unreadable record throws SenderUnreadable (the send stops). The agent
+ * level applies only when the caller passes userId — an explicit ask, never a guess from who triggered the send. The agent's connected Gmail/Outlook path sets its own From and never consults this.
  */
 export async function resolveOutboundSender(
   svc: AnyClient,
@@ -180,27 +189,30 @@ export async function resolveOutboundSender(
     return env[0] ? { email: env[0], name: null, source: "platform_env", level: "platform" } : null
   }
 
-  const read = async (q: PromiseLike<{ data: any; error: any }>): Promise<any> => {
-    try { const { data, error } = await q; return error ? null : data } catch { return null }
+  const read = async (what: string, q: PromiseLike<{ data: any; error: any }>): Promise<any> => {
+    let res: { data: any; error: any }
+    try { res = await q } catch { throw new SenderUnreadable(what) }
+    if (res.error) throw new SenderUnreadable(what)
+    return res.data
   }
   const [person, firm, settings, creds] = await Promise.all([
-    opts.userId ? read(svc.from("users").select("brokerage_id, platform_role, team_id, first_name, last_name, email").eq("id", opts.userId).maybeSingle()) : null,
-    read(svc.from("brokerages").select("name, dba, email").eq("id", brokerageId).maybeSingle()),
-    read(svc.from("global_settings").select("from_email, from_name").eq("brokerage_id", brokerageId).maybeSingle()),
-    read(svc.from("platform_credentials").select("owner_type, owner_id, agent_user_id, config").eq("brokerage_id", brokerageId).eq("platform", "sendgrid").eq("is_active", true)),
+    opts.userId ? read("sender's own record", svc.from("users").select("brokerage_id, platform_role, team_id, first_name, last_name, email").eq("id", opts.userId).maybeSingle()) : null,
+    read("brokerage record", svc.from("brokerages").select("name, dba, email").eq("id", brokerageId).maybeSingle()),
+    read("brokerage sender settings", svc.from("global_settings").select("from_email, from_name").eq("brokerage_id", brokerageId).maybeSingle()),
+    read("brokerage sender credential", svc.from("platform_credentials").select("owner_type, owner_id, agent_user_id, config").eq("brokerage_id", brokerageId).eq("platform", "sendgrid").eq("is_active", true)),
   ])
   if (person?.brokerage_id && person.brokerage_id !== brokerageId && !person.platform_role) throw new ForeignSenderRefused("sender")
   const speaker = person && person.brokerage_id === brokerageId ? person : null
 
   const teamId = opts.teamId ?? speaker?.team_id ?? null
-  const team = teamId ? await read(svc.from("teams").select("brokerage_id, name").eq("id", teamId).maybeSingle()) : null
+  const team = teamId ? await read("team record", svc.from("teams").select("brokerage_id, name").eq("id", teamId).maybeSingle()) : null
   if (team && team.brokerage_id !== brokerageId) throw new ForeignSenderRefused("team")
 
   const rows = (Array.isArray(creds) ? creds : []) as Array<{ owner_type?: string | null; owner_id?: string | null; agent_user_id?: string | null; config?: Record<string, unknown> | null }>
   const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null)
   const agentCred = speaker ? rows.find((r) => r.owner_type === "agent" && (r.agent_user_id === opts.userId || r.owner_id === opts.userId))?.config : null
   const teamCred = team ? rows.find((r) => r.owner_type === "team" && r.owner_id === teamId)?.config : null
-  const firmCred = rows.find((r) => !r.owner_type || r.owner_type === "brokerage")?.config
+  const firmCred = rows.find((r) => (!r.owner_type && !r.agent_user_id) || r.owner_type === "brokerage")?.config // an agent's account is never the brokerage's sender
 
   const speakerName = speaker ? text([speaker.first_name, speaker.last_name].filter(Boolean).join(" ")) : null
   const firmName = text(firm?.dba) ?? text(firm?.name)
@@ -220,11 +232,15 @@ export async function resolveOutboundSender(
   for (const c of candidates) {
     const raw = text(c.email)
     if (!raw || !isUsableSender(raw)) continue
-    if (verified === undefined) verified = await domains()
+    // No sending key → no account to have verified anything on; a key whose list cannot be read is UNREADABLE.
+    if (verified === undefined) {
+      verified = await domains()
+      if (verified === null && (opts.apiKey ?? process.env.SENDGRID_API_KEY)) throw new SenderUnreadable("sending account's authenticated-domain list")
+    }
     const email = bareAddress(raw)
     const domain = domainOf(email)
     if (!verified?.has(domain)) continue
-    if (!(await domainIsTenants(svc, brokerageId, domain).catch(() => false))) continue
+    if (!(await domainIsTenants(svc, brokerageId, domain))) continue
     return { email, name: c.name, source: c.source, level: c.level, replyTo }
   }
 

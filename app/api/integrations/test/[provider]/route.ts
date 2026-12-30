@@ -22,6 +22,7 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
+import { decryptSecret } from "@/lib/security/secret-crypto"
 import { testIntegration, type ProviderName, PROVIDER_METADATA } from "@/lib/onboarding/integration-tester"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { KernelEvent } from "@/lib/kernel/events"
@@ -105,7 +106,8 @@ export async function POST(
       })
     }
 
-    const credentials = credential.config as Record<string, string>
+    // Stored secrets are sealed (F7): opened here; a legacy plaintext value comes back as it is.
+    const credentials = Object.fromEntries(Object.entries(credential.config as Record<string, string>).map(([k, v]) => [k, typeof v === "string" && v ? decryptSecret(v) ?? "" : v]))
 
     // Test the integration
     console.log(`[L11-IntegrationTest] Testing ${provider} for brokerage ${targetBrokerageId}`)

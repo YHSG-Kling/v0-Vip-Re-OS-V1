@@ -329,6 +329,11 @@ caller?: { client: { from: (t: string) => any; auth?: unknown }; actorUserId?: s
         .select("agent_id, first_name, last_name, brokerage_id")
         .eq("id", data.contactId)
         .maybeSingle()
+      if (contact && !contact.agent_id && brokerageId) {
+        const { notifyLeadDesk } = await import("@/lib/notifications/brokerage-admins")
+          const { createServiceClient } = await import("@/lib/supabase/service")
+        await notifyLeadDesk(createServiceClient(), brokerageId, { type: "showing.request", title: "Showing request with no agent", body: `${contact.first_name} ${contact.last_name} wants to see ${data.propertyAddress} and has no agent yet.`, entityType: "contact", entityId: data.contactId })
+      }
       if (contact?.agent_id) {
         const { data: agentRow } = await supabase
           .from("agents")
@@ -342,8 +347,8 @@ caller?: { client: { from: (t: string) => any; auth?: unknown }; actorUserId?: s
             type:         "showing.request",
             title:        "New showing request",
             body:         `${contact.first_name} ${contact.last_name} wants to see ${data.propertyAddress}. Confirm or reschedule.`,
-            entity_type:  "showing_request",
-            entity_id:    showing.id,
+            entity_type:  "contact",
+            entity_id:    data.contactId,
             priority:     "high",
             channel:      "in_app",
           }), "the showing request itself already succeeded; this is only the agent heads-up")
@@ -361,7 +366,14 @@ caller?: { client: { from: (t: string) => any; auth?: unknown }; actorUserId?: s
           .from("listings")
           .select("agent_id, seller_contact_id, address")
           .eq("id", data.listingId)
+          .eq("brokerage_id", brokerageId)
           .maybeSingle()
+
+        if (listing && !listing.agent_id && brokerageId) {
+          const { notifyLeadDesk } = await import("@/lib/notifications/brokerage-admins")
+          const { createServiceClient } = await import("@/lib/supabase/service")
+          await notifyLeadDesk(createServiceClient(), brokerageId, { type: "showing.request.listing", title: "Showing request on a listing with no agent", body: `${data.propertyAddress} — a buyer wants to see it and no listing agent is assigned.`, entityType: "listing", entityId: data.listingId })
+        }
 
         // 1. Listing agent in-app notification
         if (listing?.agent_id) {
@@ -377,8 +389,8 @@ caller?: { client: { from: (t: string) => any; auth?: unknown }; actorUserId?: s
               type:         "showing.request.listing",
               title:        "New showing request on your listing",
               body:         `${data.propertyAddress} — buyer wants to see it. Confirm a time or send alternatives.`,
-              entity_type:  "showing_request",
-              entity_id:    showing.id,
+              entity_type:  "listing",
+              entity_id:    data.listingId,
               priority:     "high",
               channel:      "in_app",
             }), "the showing request itself already succeeded; this is only the listing agent heads-up")
