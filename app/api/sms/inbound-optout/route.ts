@@ -4,6 +4,8 @@ import { addSuppression } from '@/lib/kernel/compliance/check-suppression'
 import { validateTwilioSignature } from '@/lib/voice/twilio-voice'
 import { resolveTenantByOwnNumber, twilioTokenCandidates } from '@/lib/voice/sms-inbound'
 import { detectOptOutIntent } from '@/lib/ai-isa/opt-out-utils'
+import { raiseStopToConfirm } from '@/lib/ai-isa/opt-out-writer'
+import { PLATFORM_REMOVAL_LINE } from '@/lib/communication/call-disclosures'
 import { processOptOutFromVerifiedInbound } from '@/lib/ai-isa/opt-out-writer'
 
 /**
@@ -63,6 +65,9 @@ import { processOptOutFromVerifiedInbound } from '@/lib/ai-isa/opt-out-writer'
 
 const STOP_REPLY =
   'You have been successfully unsubscribed. You will receive no more messages from this number. Reply START to re-subscribe.'
+
+const stopReply = (words: string) =>
+  new NextResponse(`<?xml version="1.0" encoding="UTF-8"?><Response><Message>${words}</Message></Response>`, { status: 200, headers: { 'Content-Type': 'text/xml' } })
 
 export async function POST(req: NextRequest) {
   try {
@@ -146,6 +151,7 @@ export async function POST(req: NextRequest) {
             entityId: l.id,
             brokerageId: l.brokerage_id,
             channel: optOut.channel,
+            needsConfirmation: optOut.ambiguous,
             source: 'inbound_sms',
             rawMessage: `STOP keyword received: "${msgBody.trim().slice(0, 200)}"`,
           })
@@ -166,6 +172,7 @@ export async function POST(req: NextRequest) {
             entityId: c.id,
             brokerageId: c.brokerage_id,
             channel: optOut.channel,
+            needsConfirmation: optOut.ambiguous,
             source: 'inbound_sms',
             rawMessage: `STOP keyword received: "${msgBody.trim().slice(0, 200)}"`,
           })
@@ -214,7 +221,7 @@ export async function POST(req: NextRequest) {
       if (providerConfig?.brokerage_id) {
         // A number with no contact yet: the list row IS the suppression (keyed by the number). A bare STOP revokes texts AND
         // calls for that number (the survivor reads it as "all"; email / mail have no address to key on here).
-        const channels: Array<'sms' | 'phone'> = optOut.channel === 'all' ? ['sms', 'phone'] : optOut.channel === 'phone' ? ['phone'] : ['sms']
+        const channels: Array<'sms' | 'phone'> = optOut.channel === 'all' || optOut.channel === 'telephone' ? ['sms', 'phone'] : []
         const appliedAll = await Promise.all(channels.map((channel) => addSuppression({
           brokerageId: providerConfig.brokerage_id as string,
           phone:       from,
@@ -230,17 +237,19 @@ export async function POST(req: NextRequest) {
           )
           return NextResponse.json({ error: 'Could not record opt-out' }, { status: 503 })
         }
+        if (optOut.ambiguous) await raiseStopToConfirm(supabase, { brokerageId: providerConfig.brokerage_id, subject: `number:${from}`, words: msgBody, why: 'unclear' })
+      }
+      // Nothing was saved (no tenant owns this number, or the words name e-mail / mail and we hold no address): the reply
+      // says a person will confirm, and it is filed.
+      if (!providerConfig?.brokerage_id || (optOut.channel !== 'all' && optOut.channel !== 'telephone')) {
+        await raiseStopToConfirm(supabase, { brokerageId: providerConfig?.brokerage_id ?? null, subject: `number:${from}`, words: msgBody, why: 'not_written' })
+        return stopReply(PLATFORM_REMOVAL_LINE)
       }
     }
 
-    // Return Twilio-compatible TwiML response
-    return new NextResponse(
-      `<?xml version="1.0" encoding="UTF-8"?><Response><Message>${STOP_REPLY}</Message></Response>`,
-      {
-        status: 200,
-        headers: { 'Content-Type': 'text/xml' },
-      }
-    )
+    // Return Twilio-compatible TwiML response. The words name only what was saved.
+    return stopReply(optOut.channel === 'email' ? 'We have recorded that. We will not email you again.'
+      : optOut.channel === 'direct_mail' ? 'We have recorded that. We will not mail you again.' : STOP_REPLY)
   } catch (err: any) {
     console.error('[v0] SMS opt-out handler error:', err)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
