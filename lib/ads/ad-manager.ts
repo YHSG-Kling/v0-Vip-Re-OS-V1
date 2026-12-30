@@ -691,7 +691,7 @@ export async function setAdPayerChoice(
   }, { client: svc as never })
 }
 
-async function tellInApp(svc: ReturnType<typeof createServiceClient>, brokerageId: string, userIds: readonly string[], campaignId: string, type: string, title: string, body: string): Promise<string | null> {
+async function tellInApp(svc: ReturnType<typeof createServiceClient>, brokerageId: string, userIds: readonly string[], campaignId: string | null, type: string, title: string, body: string): Promise<string | null> {
   const { error } = await svc.from("notifications").insert(userIds.map((id) => ({
     user_id: id, brokerage_id: brokerageId, type, title: title.slice(0, 200), body: body.slice(0, 480),
     entity_type: "ad_campaign", entity_id: campaignId, priority: "medium", channel: "in_app", is_read: false,
@@ -853,10 +853,23 @@ async function runAdHandler(
       // staging is re-audited for what no approval waives (fair housing, prohibited words, carried disclosures). A
       // refused read of the version ledger refuses the launch (fail closed).
       {
-        const { data: approvedCreatives, error: acErr } = await svc.from("ad_creative_variations").select("id, primary_text")
+        const { data: approvedCreatives, error: acErr } = await svc.from("ad_creative_variations").select("id, headline, primary_text, description")
           .eq("ad_campaign_id", campaignId).eq("brokerage_id", brokerageId).eq("approval_status", "approved")
         if (acErr) return { status: "skipped", result: { reason: `approved creatives could not be read: ${acErr.message}` } }
         const { checkDistributionPublication } = await import("@/lib/marketing/humanize-final")
+        // FAIR HOUSING on every text that will be published, not only the body: headlines, descriptions, the searches and the labels.
+        const { data: said, error: saidErr } = await svc.from("ad_campaigns").select("campaign_name, targeting_config").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+        if (saidErr) return { status: "skipped", result: { reason: `the campaign's words could not be read: ${saidErr.message}` } }
+        const plan = (said?.targeting_config as { ad_plan?: { channel?: { groups?: Array<{ name?: string; keywords: Array<{ text: string }> }> }; copy?: { headlines?: string[]; descriptions?: string[] } } } | null)?.ad_plan
+        const texts = [said?.campaign_name, ...((approvedCreatives ?? []) as Array<Record<string, string | null>>).flatMap((cr) => [cr.headline, cr.primary_text, cr.description]),
+          ...(plan?.channel?.groups ?? []).flatMap((g) => [g.name, ...g.keywords.map((k) => k.text)]), ...(plan?.copy?.headlines ?? []), ...(plan?.copy?.descriptions ?? [])]
+        const { adFairHousingReason } = await import("./ad-plan")
+        for (const text of texts) {
+          const why = text && !text.startsWith("Presented by ") ? await adFairHousingReason(text) : null
+          if (!why) continue
+          await escalateAd(svc, brokerageId, campaignId, "Fair housing: an ad was stopped before publishing", `"${String(text).slice(0, 120)}". ${why}`)
+          return { status: "skipped", result: { reason: why } }
+        }
         for (const cr of (approvedCreatives ?? []) as Array<{ id: string; primary_text: string | null }>) {
           if (!cr.primary_text?.trim()) continue
           const v = await checkDistributionPublication(svc as never, { brokerageId, assetKind: "ad_creative", assetTable: "ad_creative_variations", assetId: cr.id, content: cr.primary_text, approval: { approved: true, by: null, at: null } })
@@ -1033,7 +1046,7 @@ async function adLoopLedger(svc: AdSvc, brokerageId: string, action: string, cam
   await ledgerSessionAction<{ success: boolean }>({ brokerageId, action, actor: { type: "system" }, subject: { type: "ad_campaign", id: campaignId }, riskClass: "LOW_RISK_WRITE", reasonCode: "CAMPAIGN_STEP", systemSource: "ads_manager", detail, ...(key ? { idempotencyKey: key } : {}) }, async () => ({ success: true }), { client: svc as never })
 }
 
-async function escalateAd(svc: AdSvc, brokerageId: string, campaignId: string, title: string, body: string): Promise<void> {
+export async function escalateAd(svc: AdSvc, brokerageId: string, campaignId: string | null, title: string, body: string): Promise<void> {
   const { resolveOrgRecipients } = await import("@/lib/kernel/org-recipients")
   const to = await resolveOrgRecipients(svc as never, brokerageId, { roles: ["broker", "broker_owner", "broker_admin", "admin"], soloFallback: true })
   if (to.length) await tellInApp(svc, brokerageId, to, campaignId, "ad_spend_approval_reminder", title, body)
@@ -1367,7 +1380,10 @@ async function applyAdKeywords(svc: AdSvc, brokerageId: string, campaignId: stri
 }
 
 /** What waits on a person for one campaign (the card's one-press list). Tenant-pinned by the caller's session. */
-export async function adLoopItems(svc: AdSvc, brokerageId: string, campaignId: string): Promise<Array<{ id: string; kind: string; text: string }>> {
+export async function adLoopItems(svc: AdSvc, brokerageId: string, userId: string, campaignId: string): Promise<Array<{ id: string; kind: string; text: string }>> {
+  const { data: c, error: cErr } = await svc.from("ad_campaigns").select("agent_user_id, team_id").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+  const { adCampaignReach } = await import("./connection-status")
+  if (cErr || !c || !(await adCampaignReach(svc, brokerageId, userId).catch(() => null))?.(c)) return []
   const { data, error } = await svc.from("ad_manager_actions").select("id, action_input, rationale").eq("brokerage_id", brokerageId).eq("status", "proposed").contains("action_input", { campaign_id: campaignId }).limit(10)
   if (error) throw new Error(error.message)
   return ((data ?? []) as Array<{ id: string; action_input: { kind?: string } | null; rationale: string }>).filter((a) => a.action_input?.kind).map((a) => ({ id: a.id, kind: a.action_input!.kind as string, text: a.rationale }))
@@ -1385,7 +1401,7 @@ export async function adDecisionBrief(svc: AdSvc, who: { brokerageId: string; us
   const releasers = spend.account ? await adSpendReleasers(svc, who.brokerageId, c, spend) : null
   const [account, brk, listing, past, open] = await Promise.all([
     spend.payer?.credential_id ? svc.from("platform_credentials").select("account_name, account_id").eq("id", spend.payer.credential_id).eq("brokerage_id", who.brokerageId).maybeSingle() : Promise.resolve({ data: null }),
-    svc.from("brokerages").select("name, logo_url").eq("id", who.brokerageId).maybeSingle(),
+    svc.from("brokerages").select("name").eq("id", who.brokerageId).maybeSingle(),
     tc.listing_id ? svc.from("listings").select("address, city, primary_photo_url").eq("id", tc.listing_id).eq("brokerage_id", who.brokerageId).maybeSingle() : Promise.resolve({ data: null }),
     svc.from("ad_performance").select("spend, leads, ad_campaign_id, captured_at").eq("brokerage_id", who.brokerageId).order("captured_at", { ascending: false }).limit(200),
     svc.from("ad_manager_actions").select("proposed_at").eq("brokerage_id", who.brokerageId).eq("action_type", "launch_ad_campaign").eq("status", "proposed").contains("action_input", { campaign_id: campaignId }).limit(1),
@@ -1399,7 +1415,7 @@ export async function adDecisionBrief(svc: AdSvc, who: { brokerageId: string; us
   for (const p of ((past as { data: unknown }).data ?? []) as Array<{ ad_campaign_id: string; spend?: number; leads?: number }>) if (!others.has(p.ad_campaign_id) && !newest.has(p.ad_campaign_id)) newest.set(p.ad_campaign_id, p)
   const spent = [...newest.values()].reduce((n, p) => n + Number(p.spend ?? 0), 0), leads = [...newest.values()].reduce((n, p) => n + Number(p.leads ?? 0), 0)
   const a = (account as { data: unknown }).data as { account_name?: string | null; account_id?: string | null } | null
-  const b = (brk as { data: unknown }).data as { name?: string | null; logo_url?: string | null } | null
+  const b = (brk as { data: unknown }).data as { name?: string | null } | null
   const l = (listing as { data: unknown }).data as { address?: string | null; city?: string | null; primary_photo_url?: string | null } | null
   const lines: string[] = [...(tc.ad_plan?.copy?.descriptions ?? [])]
   const places = (tc.locations ?? []) as Array<{ zip?: string; city?: string; state?: string }>
@@ -1413,7 +1429,8 @@ export async function adDecisionBrief(svc: AdSvc, who: { brokerageId: string; us
       ? "Connect your own Google Ads account before this can start. It is billed to you, never to the brokerage."
       : "No ad account is connected for whoever pays. Connect Google Ads before this can start.",
     approvedBy: nameOf((approvedBy as { data: unknown }).data),
-    brokerageName: b?.name ?? null, logo: b?.logo_url ?? null,
+    brokerageName: b?.name ?? null, logo: await (await import("./launch-assembler")).adLogoFor(svc, who.brokerageId, c), // team over brokerage, as the ad will carry it
+   
     home: l ? { address: l.address ?? null, city: l.city ?? null, photo: l.primary_photo_url ?? null } : null,
     estimate: leads > 0 ? `Your past ads: about $${(spent / leads).toFixed(0)} for each lead.` : "No cost-per-lead estimate yet: we show one after your own ads have results.",
     checks: [

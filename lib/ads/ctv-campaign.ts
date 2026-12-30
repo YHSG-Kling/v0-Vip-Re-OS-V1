@@ -331,6 +331,16 @@ function summarizeCtvBudget(dailyBudgetCents: number): string {
  * ad_campaigns row (platform='vibe_ctv', status='draft'), and return the
  * launch package. The row is a REAL draft — nothing here talks to Vibe.
  */
+/** The TV spot's words (its name, typed or taken from the video title) through the one ad fair-housing screen; a hit goes to a person. */
+async function ctvNameRefusal(svc: unknown, brokerageId: string, name: string | null | undefined): Promise<string | null> {
+  const { adFairHousingReason } = await import("./ad-plan")
+  const why = name ? await adFairHousingReason(name) : null
+  if (!why) return null
+  const { escalateAd } = await import("./ad-manager")
+  await escalateAd(svc as never, brokerageId, null, "Fair housing: please review this ad", `A TV spot was not staged. "${String(name).slice(0, 120)}". ${why}`)
+  return why
+}
+
 export async function stageCtvCampaign(input: StageCtvCampaignInput): Promise<StageCtvCampaignResult> {
   const { brokerageId, agentUserId, listingId, dailyBudgetCents, targeting } = input
   if (input.assetId && input.videoProjectId && input.assetId !== input.videoProjectId) {
@@ -344,6 +354,8 @@ export async function stageCtvCampaign(input: StageCtvCampaignInput): Promise<St
   if (!Number.isFinite(dailyBudgetCents) || Math.round(dailyBudgetCents) <= 0) {
     return { success: false, error: "dailyBudgetCents must be a positive amount" }
   }
+  const typedRefusal = await ctvNameRefusal(input.client ?? createServiceClient(), brokerageId, input.campaignName)
+  if (typedRefusal) return { success: false, error: typedRefusal }
   const dmas = normalizeList(targeting.dmas)
   const cities = normalizeList(targeting.cities)
   const zips = normalizeList(targeting.zips)
@@ -427,6 +439,8 @@ export async function stageCtvCampaign(input: StageCtvCampaignInput): Promise<St
   const budgetSummary = summarizeCtvBudget(dailyBudgetCents)
   const campaignName =
     input.campaignName?.trim() || `Streaming TV — ${video.title?.trim() || "listing spot"}`
+  const nameRefusal = await ctvNameRefusal(supabase, brokerageId, campaignName)
+  if (nameRefusal) return { success: false, error: nameRefusal }
 
   // ── Stage the draft row ────────────────────────────────────────────────────
   const { data: campaign, error: insertError } = await supabase
@@ -1011,6 +1025,8 @@ export async function forkCtvCampaignToCompliantGeography(input: {
   for (const k of CTV_FORK_CARRIED_KEYS) if (k in cfg) carried[k] = cfg[k]
   const priorVersion = Number(cfg.version ?? 1)
   const version = (Number.isFinite(priorVersion) && priorVersion >= 1 ? Math.floor(priorVersion) : 1) + 1
+  const forkRefusal = await ctvNameRefusal(svc, input.brokerageId, input.campaignName)
+  if (forkRefusal) return { ok: false, reason: forkRefusal }
   const nowIso = (input.now ?? new Date()).toISOString()
   const newConfig: Record<string, unknown> = {
     ...carried,
