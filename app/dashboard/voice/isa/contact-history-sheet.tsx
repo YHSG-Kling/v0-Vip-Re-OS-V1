@@ -154,7 +154,9 @@ export function ContactHistorySheet({ contactId, open, onOpenChange }: ContactHi
 
     setCalling(true)
     try {
-      const res = await initiateWhisperBridge({ contactId: contact.id, context })
+      let res = await initiateWhisperBridge({ contactId: contact.id, context })
+      // Open-deal hand dial after a stop request: the warning is confirmed before anything is dialled.
+      if (res && !res.success && res.blockReason === "stop_warning_required" && window.confirm(res.error)) res = await initiateWhisperBridge({ contactId: contact.id, context, acknowledgedStop: true })
       if (!res?.success) {
         toast.error(res?.error ?? "The call was not placed")
         return
