@@ -1,0 +1,237 @@
+{
+  "tree": "after",
+  "app": "http://127.0.0.1:3111",
+  "label": "running app · fixture backend (not the live database)",
+  "scale": 1,
+  "generated": "2026-12-30T10:19:01.504Z",
+  "personas": {
+    "owner": "Broker owner",
+    "officeBroker": "Office broker (Harbor office)",
+    "teamLead": "Team lead (Coastline Collective)",
+    "agent": "Agent (Jordan Reyes)",
+    "agentCedar": "Agent (Cedar Hills office)",
+    "tc": "Transaction coordinator",
+    "compliance": "Compliance officer",
+    "platform": "Platform support staff",
+    "seller": "Seller (portal)",
+    "buyer": "Buyer (portal)",
+    "emptyOwner": "Broker owner, EMPTY tenant",
+    "platformAdmin": "Platform administrator (superadmin)",
+    "vendor": "Vendor — photographer (portal)",
+    "lender": "Lender (vendor seat, category lender)",
+    "titleAgent": "Title agent (vendor seat, category title)",
+    "emptyAgent": "Agent, EMPTY tenant"
+  },
+  "shots": [
+    {
+      "page": "offer-backup",
+      "title": "Offer — executed backup at position 2",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 360,
+      "file": "offer-backup@360.png",
+      "status": 200,
+      "finalUrl": "/crm/contacts/0000d101-0000-4000-8000-000000000002/offers/0000f901-0000-4000-8000-000000000013#main-content",
+      "redirected": true,
+      "ms": 16742,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 25,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "120 Marsh Hawk Lane",
+        "Offer Terms",
+        "Contingencies",
+        "Contingency Periods",
+        "Command Palette"
+      ],
+      "bodyTextSample": "Aisha Morgan/120 Marsh Hawk LaneRecord commission disclosureSubmit to complianceRecord seller acceptedRecord counterUpload documentRun packet scanFlag issueSubmit unlocks once seller acceptance is recordedBackup offer, position 2Fully signed and held. It becomes the deal only if the first contract ends.Seller agreed: make this the contractAccepting backup offers: yesSet by Jordan Reyes on Dec 22, 2026. The seller decides. A yes shows on the public page only while contingencies are open.Seller says no backupsShowings for backups: closed. A home under contract is not shown unless you open it.Ope",
+      "labelPx": 66,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [
+        {
+          "a": "a.mt-3.inline-flex",
+          "aText": "Help & Support",
+          "b": "p.text-sm.text-muted-foreground",
+          "bText": "Set by Jordan Reyes on Dec 22, 2026. The seller decides. A yes shows on the publ",
+          "w": 45,
+          "h": 15
+        },
+        {
+          "a": "a.underline.underline-offset-2",
+          "aText": "Copyright and licensing notice",
+          "b": "p.text-sm.text-muted-foreground",
+          "bText": "Showings for backups: closed. A home under contract is not shown unless you open",
+          "w": 153,
+          "h": 7
+        }
+      ],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 81,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 2,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 990,
+        "capturedPx": 990,
+        "truncatedAtPx": null
+      }
+    },
+    {
+      "page": "offer-backup",
+      "title": "Offer — executed backup at position 2",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 768,
+      "file": "offer-backup@768.png",
+      "status": 200,
+      "finalUrl": "/crm/contacts/0000d101-0000-4000-8000-000000000002/offers/0000f901-0000-4000-8000-000000000013#main-content",
+      "redirected": true,
+      "ms": 7720,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 25,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "120 Marsh Hawk Lane",
+        "Offer Terms",
+        "Contingencies",
+        "Contingency Periods",
+        "Command Palette"
+      ],
+      "bodyTextSample": "Aisha Morgan/120 Marsh Hawk LaneRecord commission disclosureSubmit to complianceRecord seller acceptedRecord counterUpload documentRun packet scanFlag issueSubmit unlocks once seller acceptance is recordedBackup offer, position 2Fully signed and held. It becomes the deal only if the first contract ends.Seller agreed: make this the contractAccepting backup offers: yesSet by Jordan Reyes on Dec 22, 2026. The seller decides. A yes shows on the public page only while contingencies are open.Seller says no backupsShowings for backups: closed. A home under contract is not shown unless you open it.Ope",
+      "labelPx": 30,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 84,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 0,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 966,
+        "capturedPx": 966,
+        "truncatedAtPx": null
+      }
+    },
+    {
+      "page": "offer-backup",
+      "title": "Offer — executed backup at position 2",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 1280,
+      "file": "offer-backup@1280.png",
+      "status": 200,
+      "finalUrl": "/crm/contacts/0000d101-0000-4000-8000-000000000002/offers/0000f901-0000-4000-8000-000000000013",
+      "redirected": false,
+      "ms": 16634,
+      "consoleErrors": [
+        "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+        "WebSocket connection to 'ws://127.0.0.1:3111/_next/webpack-hmr?id=IWoz1h_Vv3PTp89IzEAU7' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+        "[GlobalError] root layout failed: TypeError: Failed to fetch ⏎ at fetchServerAction (http://127.0.0.1:3111/_next/static/chunks/node_modules_next_dist_client_0r5nbpw._.js:11232:23)",
+        "WebSocket is already in CLOSING or CLOSED state."
+      ],
+      "pageErrors": [
+        "Failed to fetch"
+      ],
+      "failedRequests": [
+        "GET /api/dashboard/badge-counts — net::ERR_CONNECTION_REFUSED",
+        "GET /api/internal/user-wake-word — net::ERR_CONNECTION_REFUSED",
+        "POST /crm/contacts/0000d101-0000-4000-8000-000000000002/offers/0000f901-0000-4000-8000-000000000013 — net::ERR_CONNECTION_REFUSED",
+        "POST /api/errors/collect — net::ERR_CONNECTION_REFUSED",
+        "GET /__nextjs_font/geist-mono-latin.woff2 — net::ERR_CONNECTION_REFUSED"
+      ],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 0,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 0,
+        "trapped": false,
+        "skipUsed": false,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "Something went wrong"
+      ],
+      "bodyTextSample": "Something went wrongThe page could not load. Try again, and if it keeps happening, contact support.Try again",
+      "labelPx": 30,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 3,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 0,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 900,
+        "capturedPx": 900,
+        "truncatedAtPx": null
+      },
+      "serverLost": true
+    }
+  ]
+}
