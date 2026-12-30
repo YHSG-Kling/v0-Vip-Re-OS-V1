@@ -1025,6 +1025,7 @@
     "opposite-missing:list": "tsx scripts/opposite-missing-census.ts --list",
     "test:prelisting-seller-landing": "tsx scripts/prelisting-seller-landing-guard.ts",
     "test:orphan-exports": "tsx scripts/orphan-export-guard.ts",
+    "test:unwired-census": "tsx scripts/orphan-export-guard.ts --census",
     "test:type-check-coverage": "tsx scripts/type-check-coverage-guard.ts",
     "test:guard-chain-shards": "tsx scripts/guard-chain-shards-guard.ts",
     "orphan-exports:list": "tsx scripts/orphan-export-guard.ts --list",

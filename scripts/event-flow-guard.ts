@@ -123,6 +123,15 @@ export function chainTriggers(src: string): string[] {
   return [...src.matchAll(/triggerEvent:\s*"([^"]+)"/g)].map((x) => x[1])
 }
 
+/** PURE — handled events nothing else writes: not as a string, and not through their EVENT_TYPES key. */
+export function unemittedEvents(handled: string[], elsewhere: string, typesStripped: string): string[] {
+  return handled.filter((e) => {
+    if (elsewhere.includes(`"${e}"`) || elsewhere.includes(`'${e}'`)) return false
+    const key = new RegExp(`\\b([A-Z0-9_]+)\\s*:\\s*["']${e.replace(/\./g, "\\.")}["']`).exec(typesStripped)?.[1]
+    return !(key && new RegExp(`EVENT_TYPES\\.${key}\\b`).test(elsewhere))
+  }).sort()
+}
+
 // ── POSITIVE CONTROLS — a blind finder reports nothing, so it must first see the shape ──
 function control(name: string, ok: boolean): void {
   if (!ok) {
@@ -148,6 +157,9 @@ control("a case inside a comment is not a handler",
   switchCaseEvents(stripComments(`// case EVENT_TYPES.GHOST:\nswitch (t) {}`), `GHOST: "g.host"`).length === 0)
 control("a HANDLERS-map key is a handler",
   handlerMapKeys(`const H = { "lead.created": async () => {} }`).join() === "lead.created")
+
+control("an event nothing writes is unemitted; a literal or an EVENT_TYPES key acquits it",
+  unemittedEvents(["a.b", "c.d", "e.f"], `emit("a.b"); x(EVENT_TYPES.C_D)`, `C_D: "c.d"`).join() === "e.f")
 
 // ── REPO SCAN ──────────────────────────────────────────────────────────────────────────
 const dispatched = new Set<string>()
@@ -183,6 +195,14 @@ try { baseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8")) as string[] } c
 const baseSet = new Set(baseline)
 const newGaps = unhandled.filter((e) => !baseSet.has(e))
 const closed = baseline.filter((b) => !unhandled.includes(b)) // now-handled, audit-only, or no longer emitted
+
+// `--json` (read by the unwired census, scripts/orphan-export-census.ts): both directions, assertion-free.
+if (process.argv.includes("--json")) {
+  const elsewhere = all.filter((f) => f !== "lib/orchestrator/internal.ts" && f !== "lib/events/types.ts" && !f.startsWith("lib/workflow-orchestrator/chains/"))
+    .map((f) => stripComments(readFileSync(join(root, f), "utf8"))).join("\n")
+  process.stdout.write(JSON.stringify({ unhandled, unemitted: unemittedEvents([...handled], elsewhere, types) }))
+  process.exit(0)
+}
 
 console.log("\n[event-flow guard — every DISPATCHED event must be handled (or baselined)]")
 console.log(`  emitted (dispatched): ${dispatched.size} across ${dispatchedSites} helper sites + ${undecidedSites} undecided site(s) · handled: ${handled.size} · unhandled (debt): ${unhandled.length}`)
