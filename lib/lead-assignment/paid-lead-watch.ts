@@ -170,7 +170,7 @@ async function watchOne(
   }
 
   // The paying agent (or their cover) holds an agent-paid person: remind, never move.
-  if (payer?.owner_type === "agent" && (await holderIsPayer(svc, brokerageId, c.agent_id, payer))) {
+  if (payer?.owner_type === "none" && (await holderIsPayer(svc, brokerageId, c.agent_id, payer))) {
     const holder = await userOfAgent(svc, brokerageId, c.agent_id)
     await once(svc, brokerageId, c.id, `remind-${next.stage}`, "lead_routing.paid_watch.remind", { agent_id: c.agent_id }, () =>
       tell(svc, brokerageId, [holder], c.id, `${who} is waiting for you`, `You paid for this ad and they have had no touch for ${t.minutes} working minutes. Reminder ${next.stage} of 2.`))
