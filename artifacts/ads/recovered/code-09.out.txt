@@ -1,0 +1,176 @@
+      // back from a live account by this OS (WAITING_EXTERNAL: a connected Google Ads account with Customer Match).
+      const replacing = !!args.externalAudienceId
+      const add = await adsPost(cred, `/${jobResource}:addOperations`, { operations: replacing ? [{ removeAll: true }, ...operations] : operations, enablePartialFailure: true })
+      if (!add.ok) { const aj: any = await add.json().catch(() => null); return { ok: false, externalAudienceId: userListResource ?? undefined, recordsSynced: 0, recordsRejected: args.members.length, error: aj?.error?.message ?? `addOperations failed (${add.status})` } }
+      await adsPost(cred, `/${jobResource}:run`, {})
+      return { ok: true, externalAudienceId: userListResource ?? undefined, recordsSynced: args.members.length, recordsRejected: 0, mode: replacing ? "replace" : "create" }
+    } catch (e) {
+      return { ok: false, recordsSynced: 0, recordsRejected: args.members.length, error: (e as Error).message }
+    }
+  },
+
+  async createLookalike(args: LookalikeArgs): Promise<AudienceSyncResult> {
+    // Google auto-generates "Similar segments" from a Customer Match seed (no
+    // explicit create call); the seed list is targeted with optimized targeting.
+    if (!args.cred.accessToken) return { ok: false, recordsSynced: 0, recordsRejected: 0, error: "google credential not connected" }
+    return { ok: true, externalAudienceId: `similar:${args.seedExternalId}`, recordsSynced: 0, recordsRejected: 0 }
+  },
+
+  // WAVE 160 (lane F5): what Google says about the campaign, its ad group and its ad
+  // (https://developers.google.com/google-ads/api/fields/latest/ad_group_ad). "enabled" only when all three are ENABLED AND
+  // Google's policy review approved the ad: ENABLED alone is the switch WE flipped, read back (round 3).
+  async fetchStatus(args: ProviderStatusQuery): Promise<ProviderStatusResult> {
+    const cred = args.cred
+    if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token) return { ok: false, reason: "google credential not connected" }
+    if (!/^\d+$/.test(args.campaignExternalId)) return { ok: false, reason: "not a Google campaign id" }
+    try {
+      const res = await adsPost(cred, `/customers/${String(cred.accountId).replace(/-/g, "")}/googleAds:searchStream`, { query: `SELECT campaign.status, ad_group.status, ad_group_ad.status, ad_group_ad.policy_summary.approval_status FROM ad_group_ad WHERE campaign.id = ${args.campaignExternalId}` })
+      const json: any = await res.json().catch(() => null)
+      if (!res.ok) return { ok: false, reason: json?.error?.message ?? `campaign read failed (${res.status})` }
+      const rows: any[] = (Array.isArray(json) ? json : [json]).flatMap((b) => b?.results ?? [])
+      if (!rows.length) return { ok: false, reason: "Google returned no ad for this campaign" }
+      const on = rows.filter((r) => r?.campaign?.status === "ENABLED" && r?.adGroup?.status === "ENABLED" && r?.adGroupAd?.status === "ENABLED")
+      const approval = (r: any) => String(r?.adGroupAd?.policySummary?.approvalStatus ?? "")
+      const approved = on.some((r) => ["APPROVED", "APPROVED_LIMITED", "AREA_OF_INTEREST_ONLY"].includes(approval(r)))
+      const review = on.length ? approval(on[0]).toLowerCase() || null : null
+      return { ok: true, state: approved ? "enabled" : on.length ? (review === "disapproved" ? "disapproved" : "in_review") : "paused", review }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
+  // WAVE 160 (lane F5): switch on what publishCampaign created PAUSED — campaign, ad group and ad in ONE atomic mutate
+  // (https://developers.google.com/google-ads/api/docs/mutating/overview — update with updateMask "status"). Idempotent.
+  async activateCampaign(args: ProviderStatusQuery): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const cred = args.cred
+    if (!cred.accessToken || !cred.accountId || !cred.config?.developer_token) return { ok: false, reason: "google credential not connected" }
+    if (!/^\d+$/.test(args.campaignExternalId)) return { ok: false, reason: "not a Google campaign id" }
+    const customer = `/customers/${String(cred.accountId).replace(/-/g, "")}`
+    try {
+      const read = await adsPost(cred, `${customer}/googleAds:searchStream`, { query: `SELECT campaign.resource_name, ad_group.resource_name, ad_group_ad.resource_name FROM ad_group_ad WHERE campaign.id = ${args.campaignExternalId}` })
+      const json: any = await read.json().catch(() => null)
+      if (!read.ok) return { ok: false, reason: json?.error?.message ?? `campaign read failed (${read.status})` }
+      const rows: any[] = (Array.isArray(json) ? json : [json]).flatMap((b) => b?.results ?? [])
+      const names = (key: string) => [...new Set(rows.map((r) => r?.[key]?.resourceName).filter(Boolean) as string[])]
+      const ops = ([["campaignOperation", "campaign"], ["adGroupOperation", "adGroup"], ["adGroupAdOperation", "adGroupAd"]] as const)
+        .flatMap(([op, key]) => names(key).map((resourceName) => ({ [op]: { update: { resourceName, status: "ENABLED" }, updateMask: "status" } })))
+      if (ops.length < 3) return { ok: false, reason: "Google returned no ad for this campaign, so it was not switched on" }
+      const res = await adsPost(cred, `${customer}/googleAds:mutate`, { mutateOperations: ops })
+      const out: any = await res.json().catch(() => null)
+      if (!res.ok) return { ok: false, reason: out?.error?.message ?? `switching on failed (${res.status})` }
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
+/** Wave 150 (lane 150QTV, R4 — "the provider's acknowledgment … read back"): the platform's OWN view of an uploaded audience. */
+export interface AudienceStatusQuery { externalAudienceId: string; cred: ConnectorCredential }
+export type AudienceStatusResult =
+  | { ok: true; state: string; delivery: string | null; approxSize: { lower: number | null; upper: number | null } }
+  | { ok: false; reason: string }
+
+export interface AdConnector {
+  platform: string
+  /** Create the campaign on the platform (PAUSED) from an assembled structure. */
+  publishCampaign(args: PublishArgs): Promise<PublishResult>
+  /** Upload/replace a Customer-Match / Custom Audience from hashed CRM members. */
+  pushCustomAudience(args: AudiencePushArgs): Promise<AudienceSyncResult>
+  /** Create a lookalike/similar audience seeded from an existing custom audience. */
+  createLookalike(args: LookalikeArgs): Promise<AudienceSyncResult>
+  /** Pull campaign performance for ad_performance ingestion. A synchronous
+   *  provider returns the row (or null); an async one may return a pending
+   *  marker with the state to carry to the next pass. */
+  fetchPerformance(args: PerformanceQuery): Promise<PerformanceFetchResult>
+  /** Optional (wave 146): the provider's own campaign status / review state, polled by the performance ingest and
+   *  recorded on the campaign (targeting_config.provider_status). A connector that publishes none omits it. */
+  fetchStatus?(args: ProviderStatusQuery): Promise<ProviderStatusResult>
+  /** Optional (wave 160 F5): switch ON the campaign this connector created paused (and the objects under it). Idempotent.
+   *  Called only for a launch a person approved; "live" is still decided by the status readback, never by this answer. */
+  activateCampaign?(args: ProviderStatusQuery): Promise<{ ok: true } | { ok: false; reason: string }>
+  /** Optional (wave 160 F5 round 3): stop the campaign's spend. ok ONLY when the platform's own readback says the campaign is
+   *  paused — an accepted write alone is not a pause. Idempotent. */
+  pauseCampaign?(args: ProviderStatusQuery): Promise<{ ok: true } | { ok: false; reason: string }>
+  /** Optional (wave 150, R4): the platform's own acknowledgment of an uploaded audience — read back right after a sync and
+   *  recorded on audience_sync_runs.provider_response.provider_ack. */
+  fetchAudienceStatus?(args: AudienceStatusQuery): Promise<AudienceStatusResult>
+  /** Optional (wave 160 KW): monthly search volume and competition for keywords, from the tenant's connected account. A read. */
+  keywordVolumes?(args: { keywords: string[]; locations: Array<{ city?: string | null; state?: string | null }>; cred: ConnectorCredential }): Promise<{ ok: true; rows: Array<{ text: string; volume: number | null; competition: string | null; lowCpcUsd?: number | null; highCpcUsd?: number | null }> } | { ok: false; error: string }>
+}
+
+// ─── CAPABILITY DECLARATIONS (wave 146, lane 146E — owner ruling 8) ─────────────────────────────
+// What an ad provider's PUBLISHED documentation shows it can do, one row per capability the ruling
+// names (account access, campaign creation, creative association, budget/approval, status, performance
+// readback, attribution, CTV inventory) plus the two-way facts (leads, responses, audience updates,
+// webhooks). `documented` is the vendor's own answer — "unknown" when the docs we could read do not
+// say (UNKNOWN is an answer; it is never upgraded to "supported" by a guess). `built` is OURS: whether
+// this repo has a code path for it. A capability can be documented and not built (said, never faked).
+
+/** The capability keys ruling 8 names, in its order. */
+export type AdCapabilityKey =
+  | "account_access" | "campaign_creation" | "creative_association" | "budget" | "provider_review"
+  | "status_readback" | "performance_readback" | "conversion_readback" | "attribution" | "ctv_inventory"
+  | "lead_readback" | "response_readback" | "audience_sync" | "webhooks"
+
+lib/ads/connectors/types.ts:96:export function adProviderSaysServing(state: string | null | undefined): boolean {
+lib/ads/connectors/google.ts:230:      return { ok: true, state: approved ? "enabled" : on.length ? (review === "disapproved" ? "disapproved" : "in_review") : "paused", review }
+101:export type ActionReasonCode = (typeof ACTION_REASON_CODES)[number]
+102-
+103-const REASON_SET = new Set<string>(ACTION_REASON_CODES)
+104-function normalizeReasonCode(code: string | null | undefined): ActionReasonCode {
+105-  return code && REASON_SET.has(code) ? (code as ActionReasonCode) : "UNSPECIFIED"
+106-}
+107-
+--
+686:export async function withActionLedger<T>(
+687-  ctx: ActionContext,
+688-  run: () => Promise<T>,
+689-  hooks: { settle: (result: T) => Settlement; replay: (claim: NonActingClaim) => T },
+690-  opts?: { client?: LedgerClient; now?: Date },
+691-): Promise<T> {
+692-  const carried = carriedDecisionVerdict(ctx, opts?.now); if (carried) return hooks.replay({ kind: "refused", error: await refuseCarriedDecision(ctx, carried, opts) }); const claim = await claimAction(ctx, opts)
+--
+836:    riskClass: ctx.riskClass ?? null, trustClass: ctx.trustClass ?? null, verification: ctx.sink?.verification ?? null,
+837-    approvalBasis: ctx.approvalBasis ?? null, expiresAt: ctx.expiresAt ?? null, now: now ?? new Date(),
+838-    proposedTargetManager: ctx.sink?.proposedTargetManager ?? null, allowedManagers: ctx.sink?.allowedManagers ?? null,
+839-    modelClaims: ctx.sink?.modelClaims ?? null,
+840-    // WAVE 156 (156M): the typed decision the action carries, the action's own verified scope, the facts as the door read them NOW,
+841-    // and the sink class (derived from the door's channel / action — never from the model).
+842-    decision: ctx.sink?.decision ?? null, scope: { brokerageId: ctx.brokerageId, officeId: ctx.sink?.officeId ?? null },
+--
+918:          riskClass: risk,
+919-          systemSource: ctx.surface ?? null,
+920-          cycle: options?.toolCallId ?? null,
+921-          detail: { tool: name },
+922-          policyKey: ctx.policyKey ?? null,
+923-          trustClass: "model_output",
+924-          dependencies: [{ type: ctx.subject.type, id: ctx.subject.id ?? null, version: null }],
+--
+1236:function isConsequentialRisk(riskClass: string | null | undefined): boolean { return !NON_CONSEQUENTIAL_RISK.has(String(riskClass ?? "")) }
+1237-
+1238-/**
+1239- * PURE. Which contract facts a persisted `detail.governance` block is MISSING for its risk class (empty = contract-complete).
+1240- * The coverage ledger and the guards read this; it never fills a gap. Rules (derived, not pinned):
+1241- *   every decision    — decision verb, scope tenant, actor, subject, rationale;
+1242- *   consequential     — + trust class, dependency fingerprint, approval basis (an ALLOW resting on an untrusted origin + verification);
+--
+1246:function governanceContractGaps(governance: unknown, riskClass: string | null | undefined): string[] {
+1247-  if (!governance || typeof governance !== "object") return ["governance"]
+1248-  const g = governance as Record<string, any>
+1249-  const gaps: string[] = []
+1250-  const decision = typeof g.decision === "string" && (GOVERNANCE_DECISIONS as readonly string[]).includes(g.decision) ? g.decision as GovernanceDecision : null
+1251-  if (!decision) gaps.push("decision")
+1252-  if (!g.scope?.brokerage_id) gaps.push("scope")
+--
+1275:  riskClass: string | null
+1276-  /** Established by the BOUNDARY (the wrapper / the route), never by the model. */
+1277-  trustClass: string | null
+1278-  verification?: VerificationInput | null
+1279-  approvalBasis?: string | null
+1280-  expiresAt?: string | null
+1281-  now: Date
+--
+1479:      costUsd: a.cost_usd == null ? null : Number(a.cost_usd), riskClass: a.risk_class ?? null,
+1480-      source: a.system_source ?? null, subjectRef: a.subject_ref ?? null, detail: a.detail ?? null,
+1481-      policyRef: a.policy_ref ?? (typeof a.detail?.policy_ref === "string" ? (a.detail.policy_ref as string) : null),
+1482-      phase: actionPhase(a), decision: rowGovernanceDecision(a),
