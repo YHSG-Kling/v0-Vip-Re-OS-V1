@@ -1,3 +1,4 @@
+import { LOGO_UNREADABLE } from "@/lib/branding/logo-readable"
 import { LogoHeld } from "@/components/branding/logo-held"
 import { notFound } from "next/navigation"
 import { publicPageLogoHold } from "@/lib/kernel/marketing/real-estate-compliance-gate"
@@ -197,7 +198,7 @@ export default async function LeadMagnetLandingPage({ params, searchParams }: Pa
     const noLogo = await publicPageLogoHold(form.brokerage_id, "landing_page")
     if (noLogo) {
       console.warn(`[lm] ${slug}: ${noLogo}`)
-      return <LogoHeld />
+      return <LogoHeld unreadable={noLogo === LOGO_UNREADABLE} />
     }
   }
 
