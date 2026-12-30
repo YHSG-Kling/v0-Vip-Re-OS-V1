@@ -60,6 +60,37 @@ interface CampaignRow {
 }
 const CAMPAIGN_COLUMNS = "id, status, marketing_campaign_id, start_date, end_date, targeting_config"
 
+/**
+ * THE ONE PAYER FILTER (OI-W160-12 item 4; CLAUDE.md §6). Does this ad's money belong in the figure being shown? `payerIds`
+ * null = the brokerage's own total: brokerage-paid only (a solo or team tenant IS its payer, so everything). Otherwise a
+ * personal view: brokerage-paid plus what those ids (the viewer, the teams they lead) paid. An unreadable payer is never
+ * counted as the brokerage's.
+ */
+export function adSpendCounts(targetingConfig: unknown, planTier: string | null, payerIds: ReadonlySet<string> | null = null): boolean {
+  const p = (targetingConfig as { payer?: { owner_type?: string; owner_id?: string } | null } | null)?.payer
+  if (!p || p.owner_type === "brokerage") return true
+  if (payerIds) return payerIds.has(String(p.owner_id))
+  return planTier === "solo_agent" || planTier === "team"
+}
+
+/** ad_performance readings that belong in the BROKERAGE's totals. Throws when who paid cannot be read — never counts blind. */
+export async function brokerageAdReadings<T extends { ad_campaign_id: string | null }>(db: Db, brokerageId: string, readings: T[]): Promise<{ rows: T[]; leftOut: number }> {
+  const ids = [...new Set(readings.map((r) => r.ad_campaign_id).filter((x): x is string => !!x))]
+  if (!ids.length) return { rows: readings, leftOut: 0 }
+  const others: Array<{ id: string; targeting_config: unknown }> = []
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await db.from("ad_campaigns").select("id, targeting_config").eq("brokerage_id", brokerageId).in("id", ids.slice(i, i + 200))
+    if (error) throw new Error(`who paid for the ads could not be read (${error.message})`)
+    others.push(...((data ?? []) as typeof others).filter((c) => !adSpendCounts(c.targeting_config, null)))
+  }
+  // The plan is read only when somebody other than the brokerage paid: a solo or team tenant IS its payer.
+  const plan = others.length ? await readPlanTier(db as never, brokerageId) : null
+  const out = new Set(others.filter((c) => !adSpendCounts(c.targeting_config, plan?.ok ? plan.tier : null)).map((c) => c.id))
+  return { rows: readings.filter((r) => !out.has(String(r.ad_campaign_id))), leftOut: out.size }
+}
+
+const PAUSE_UNRECORDED = "is not recorded"
+
 /** PURE. Why a Meta lead is NOT a paid click on this campaign; null = it is. */
 function metaNotPaidBecause(c: CampaignRow, ref: Extract<PaidSourceRef, { via: "meta" }>, pausedAt: number): string | null {
   if (ref.isOrganic !== false) return "Meta does not mark this lead as a paid click (organic or not stated)"
@@ -71,7 +102,7 @@ function metaNotPaidBecause(c: CampaignRow, ref: Extract<PaidSourceRef, { via: "
   if (Number.isFinite(end) && made > end + 2 * DAY) return "the lead was submitted more than 24h after the ad ended"
   if (c.status === "live" || (c.status === "ended" && Number.isFinite(end))) return null
   if (c.status === "paused" || c.status === "ended") {
-    if (!Number.isFinite(pausedAt)) return `when the ad was ${c.status} is not recorded, so the lead cannot be placed inside its run`
+    if (!Number.isFinite(pausedAt)) return `when the ad was ${c.status} ${PAUSE_UNRECORDED}, so the lead cannot be placed inside its run`
     return made <= pausedAt + DAY ? null : `the lead was submitted more than 24h after the ad was ${c.status}`
   }
   return `the campaign was never running (${c.status ?? "no status"})`
@@ -120,7 +151,15 @@ export async function loadPaidCampaign(db: Db, brokerageId: string, ref: PaidSou
     const paused = c.status === "paused" || c.status === "ended" ? await pauseClock(db, brokerageId, c.id) : { at: NaN }
     if (paused.error) return { error: paused.error }
     const why = metaNotPaidBecause(c, ref, paused.at)
-    if (why) return { note: `not counted as paid: ${why}` }
+    if (why) {
+      // A pause made outside the OS leaves no time behind. When somebody other than the brokerage paid, this lead may be
+      // theirs: a person is told why, instead of the brokerage quietly keeping it.
+      const owner = (cfg.payer as { owner_type?: string } | null | undefined)?.owner_type
+      if (why.includes(PAUSE_UNRECORDED) && cfg.payer && owner !== "brokerage") {
+        await raisePaidException(db, brokerageId, `ad_campaign:${c.id}`, "paid_pause_unrecorded", `${why}. The brokerage did not pay for this ad, so check who the lead belongs to.`)
+      }
+      return { note: `not counted as paid: ${why}` }
+    }
   } else {
     if (c.status !== "live") return { note: `ad tag ignored: the campaign is ${c.status ?? "not live"}` }
     const door = await doorMatches(db, brokerageId, cfg, ref.door)

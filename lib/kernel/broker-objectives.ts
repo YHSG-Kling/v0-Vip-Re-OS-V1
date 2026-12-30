@@ -254,8 +254,11 @@ async function loadObjectiveEvidenceFacts(svc: Client, brokerageId: string, opts
     rows<{ close_date: string | null; commission_amount: number | null }>("transactions(closed)", svc.from("transactions").select("close_date, commission_amount").eq("brokerage_id", brokerageId).is("deleted_at", null).in("status", ["closed", "funded"]).gte("close_date", start.slice(0, 10)).lt("close_date", atIso.slice(0, 10)).limit(ROW_CAP)),
     rows<{ created_at: string }>("contacts(seller)", span(svc.from("contacts").select("created_at").eq("brokerage_id", brokerageId).is("deleted_at", null).in("contact_type", [...SELLER_SIDE_CONTACT_TYPES]), "created_at")),
   ])
+  // BROKERAGE MONEY ONLY (OI-W160-12). Who paid unreadable → no ad figure at all, and said.
+  const { brokerageAdReadings } = await import("@/lib/lead-assignment/paid-source-owner")
+  const brokerageAds = await brokerageAdReadings(svc as never, brokerageId, ads).then((r) => r.rows, (e: Error) => { blindSpots.push(`ad_performance: ${e.message} — no ad figure`); return [] as typeof ads })
   const a = split(appts, (r) => r.appointment_at), l = split(leads, (r) => r.created_at), rw = split(raw, (r) => r.created_at)
-  const ad = split(ads, (r) => r.captured_at), tp = split(touches, (r) => r.created_at), ex = split(execs, (r) => r.created_at)
+  const ad = split(brokerageAds, (r) => r.captured_at), tp = split(touches, (r) => r.created_at), ex = split(execs, (r) => r.created_at)
   const cv = split(conv, (r) => r.converted_at), cl = split(closed, (r) => (r.close_date ? `${r.close_date.slice(0, 10)}T00:00:00.000Z` : null))
   const isSeller = (r: { lead_type: string | null }) => r.lead_type === "seller" || r.lead_type === "both"
 
