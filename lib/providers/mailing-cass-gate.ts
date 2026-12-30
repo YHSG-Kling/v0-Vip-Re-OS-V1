@@ -27,6 +27,23 @@ import type { LobVerificationResult } from "@/lib/external/lob-address-verify"
 /** The CASS-verified marker written to leads.mailing_address_source once Lob has ruled. */
 export const CASS_SOURCE = "lob_cass" as const
 
+const MAILING_FIELDS = ["mailing_address", "mailing_city", "mailing_state", "mailing_zip"] as const
+
+/**
+ * PURE (wave 160 TZC): `mailing_address_verified` is a statement about ONE address. A write that changes the street, city, state
+ * or ZIP of a row unverifies it, unless the same write is this gate's Lob verdict on the new address (source lob_cass with its
+ * flag). The verified ZIP decides the calling window, so a stale flag would judge a person in the wrong time zone. `prior` null
+ * (unreadable) counts as changed.
+ */
+export function unverifyChangedMailing<T extends object>(prior: object | null | undefined, patch: T): T {
+  const was = prior as Record<string, unknown> | null | undefined
+  const next = patch as Record<string, unknown>
+  const norm = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase()
+  const changed = MAILING_FIELDS.some((k) => next[k] !== undefined && (!was || norm(next[k]) !== norm(was[k])))
+  if (!changed || (next.mailing_address_source === CASS_SOURCE && next.mailing_address_verified !== undefined)) return patch
+  return { ...patch, mailing_address_verified: false, mailing_address_verified_at: null }
+}
+
 export interface MailingGateLead {
   mailing_address_verified: boolean | null
   mailing_address_source: string | null

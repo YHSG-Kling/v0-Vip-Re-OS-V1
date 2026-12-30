@@ -20,8 +20,10 @@ let tables: Record<string, Row[]> = {}
 function from(table: string) {
   const filters: Array<(r: Row) => boolean> = []
   let payload: Row[] | null = null
+  let patch: Row | null = null
   const run = () => {
     const all = (tables[table] ??= [])
+    if (patch) { const hit = all.filter((r) => filters.every((f) => f(r))); hit.forEach((r) => Object.assign(r, patch)); return { data: hit, error: null } }
     if (payload) { all.push(...payload); return { data: payload, error: null } }
     return { data: all.filter((r) => filters.every((f) => f(r))), error: null }
   }
@@ -30,6 +32,7 @@ function from(table: string) {
       if (k === "then") return (ok: any, no: any) => Promise.resolve(run()).then(ok, no)
       if (k === "maybeSingle" || k === "single") return async () => { const r = run(); return { ...r, data: r.data[0] ?? null } }
       if (k === "insert" || k === "upsert") return (p: any) => { payload = (Array.isArray(p) ? p : [p]).map((r: Row, i: number) => ({ id: `${table}-${i}`, ...r })); return q }
+      if (k === "update") return (p: any) => { patch = p; return q }
       if (k === "eq") return (c: string, v: unknown) => { filters.push((r) => r[c] === v); return q }
       if (k === "in") return (c: string, v: unknown[]) => { filters.push((r) => v.includes(r[c])); return q }
       return () => q
@@ -39,7 +42,13 @@ function from(table: string) {
 }
 G.__TZC = { from, rpc: async () => ({ data: null, error: null }) }
 
-const STUBS: Record<string, string> = { "server-only": "export {}", "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__TZC }" }
+const STUBS: Record<string, string> = {
+  "server-only": "export {}",
+  "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__TZC }",
+  "@/lib/supabase/server": "export async function createClient(){ return globalThis.__TZC }",
+  "@/lib/kernel/emit": "export const emitKernelEvent = async () => ({ error: null }); export const asWriteResult = () => ({ error: null })",
+  "@/lib/external/batchdata-mcp": "export const checkDncStatus = async () => ({ ok: true, dnc: false }); export const checkTcpaStatus = async () => ({ ok: true, tcpaLitigator: false })",
+}
 const file = (base: string) => [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`].find((p) => existsSync(p) && !statSync(p).isDirectory())
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
@@ -121,16 +130,82 @@ async function main() {
   await control("Pensacola judged on Eastern", REG, 'return found ? answer([found.zone],', 'return found ? answer([primary],', (m) => m.zonesForState("FL", NY, "32501").join() === CH)
   await check("Arizona keeps standard time: Phoenix 08:05 MST in July is allowed, 07:55 refused", () => at(cc, "2027-07-14T15:05:00Z", "AZ", "85003").allowed === true && at(cc, "2027-07-14T14:55:00Z", "AZ", "85003").allowed === false)
   const says = (r: Row, words: string) => r.reason?.startsWith(words) || r.reason || false
-  await check("held words name the county", () => says(at(cc, "2026-12-30T13:30:00Z", "FL", "32501"), "Held until 8:00 a.m. Central: Escambia County, FL is on Central time (it is 7:30 a.m. Central now; calling window 8am-8pm)"))
+  await check("held words name the county", () => says(at(cc, "2026-12-30T13:30:00Z", "FL", "32501"), "Held until 8:00 a.m. Central: Escambia County, FL is on Central time (it is 7:30 a.m. Central now; calling window 8am-8pm Central)"))
   await check("held words say the county isn't verified", () => says(at(cc, "2026-12-30T13:30:00Z", "KY"), "Held until 8:00 a.m. Central: the county isn't verified, so the latest-opening zone in Kentucky applies"))
-  await check("an evening hold names the earliest-closing zone", () => says(at(cc, "2026-12-31T02:30:00Z", "KY"), "Held until 8:00 a.m. Central: the county isn't verified, so the earliest-closing zone in Kentucky applies"))
-  await check("a straddling ZIP is named", () => says(at(cc, "2026-12-30T14:30:00Z", "KS", "67735", {}, "sms"), "Held until 8:00 a.m. Mountain: ZIP 67735 reaches two time zones, so the latest-opening zone in Kansas applies (it is 7:30 a.m. Mountain now; texting window 8am-9pm)"))
+  // Stricter assertion (review P1): an evening hold names the zone that CLOSED, never one still open.
+  const kyEvening = (m: any) => says(at(m, "2026-12-31T02:30:00Z", "KY", undefined, {}, "sms"), "Held until 9:00 a.m. Eastern: the county isn't verified, so the earliest-closing zone in Kentucky applies (it is 9:30 p.m. Eastern now; texting window 8am-9pm Eastern)")
+  await check("Kentucky, no county, 8:30 p.m. Central: Eastern is named as closed", () => kyEvening(cc))
+  await control("the hold speaks in the zone that opens last", CC, "const zone = ended ?? [...closed]", "const zone = [...zones]", kyEvening)
+  await check("Pensacola with a stale Eastern zone on the record: Central decides and is named", () => says(at(cc, "2026-12-31T02:30:00Z", "FL", "32501", { explicitTimeZone: NY }), "Held until 8:00 a.m. Central: Escambia County, FL is on Central time (it is 8:30 p.m. Central now; calling window 8am-8pm Central)"))
+  await check("a Florida PO box at 7:30 p.m. Central: closed in Eastern", () => says(at(cc, "2026-12-31T01:30:00Z", "FL", "32591"), "Held until 9:00 a.m. Eastern: the county isn't verified, so the earliest-closing zone in Florida applies (it is 8:30 p.m. Eastern now; calling window 8am-8pm Eastern)"))
+  await check("every hold, every half hour of two days: the named zone is shut and its clock and window agree", () => {
+    const people: Array<[string | null, string, Row]> = [["KY", "", {}], ["FL", "32501", { explicitTimeZone: NY }], ["FL", "32591", {}], ["AZ", "86001", {}], [null, "", {}]]
+    const bad: string[] = []
+    for (const [st, zip, extra] of people) for (const channel of ["call", "sms"]) for (let i = 0; i < 96; i++) {
+      const iso = new Date(Date.parse("2026-12-30T00:00:00Z") + i * 30 * 60_000).toISOString()
+      const r = at(cc, iso, st, zip, extra, channel)
+      if (r.allowed) continue
+      const m = /\(it is (\d+):(\d\d) (a|p)\.m\. (\w+) now; \w+ window (\d+)(am|pm)-(\d+)(am|pm) (\w+)\)$/.exec(r.reason ?? "")
+      const h24 = (h: string, half: string) => (Number(h) % 12) + (half.startsWith("p") ? 12 : 0)
+      const now = m ? h24(m[1], m[3]) : NaN
+      if (!m || m[4] !== m[9] || (now >= h24(m[5], m[6]) && now < h24(m[7], m[8]))) bad.push(`${st} ${zip} ${channel} ${iso} ${r.reason}`)
+    }
+    return bad.length === 0 || bad.slice(0, 2)
+  })
+  await check("Adak's county has two zones; its ZIP is not called split", () => says(at(cc, "2026-12-30T16:00:00Z", "AK", "99546"), "Held until 8:00 a.m. Hawaii-Aleutian: Aleutians West Census Area, AK has two time zones and which one this address keeps isn't verified, so the latest-opening zone in Alaska applies"))
+  await check("Arizona's second clock is named as Navajo Nation daylight time", () => says(at(cc, "2027-07-14T14:30:00Z", "AZ", "86001"), "Held until 8:00 a.m. Arizona: parts of Coconino County, AZ may observe daylight time (Navajo Nation), so the latest-opening zone in Arizona applies"))
+  // Stricter assertion (review P1): the whole sentence, with the person's time and the window in the one zone named.
+  await check("a straddling ZIP is named", () => says(at(cc, "2026-12-30T14:30:00Z", "KS", "67735", {}, "sms"), "Held until 8:00 a.m. Mountain: ZIP 67735 reaches two time zones, so the latest-opening zone in Kansas applies (it is 7:30 a.m. Mountain now; texting window 8am-9pm Mountain)"))
   // With no tenant state known every state row applies (9 a.m. start), so the hold lifts at 9.
   await check("no verified address: said so", () => says(at(cc, "2026-12-30T13:30:00Z", null), "Held until 9:00 a.m. Pacific: this person's address isn't verified, so the latest-opening zone they could be in applies (it is 5:30 a.m. Pacific now"))
   await check("a time zone on the record: said so", () => says(at(cc, "2026-12-30T13:30:00Z", null, undefined, { explicitTimeZone: LA }), "Held until 9:00 a.m. Pacific: the time zone on their record is Pacific time"))
-  await control("the hold names no zone", CC, "return `Held until ${clockIn(at)} ${zoneName(binding)}: ${why}", "return `outside the window: ${why}", (m) => says(at(m, "2026-12-30T13:30:00Z", "FL", "32501"), "Held until 8:00 a.m. Central"))
+  await control("the hold names no zone", CC, "return `Held until ${clockIn(at)} ${zoneName(zone)}: ${why}", "return `outside the window: ${why}", (m) => says(at(m, "2026-12-30T13:30:00Z", "FL", "32501"), "Held until 8:00 a.m. Central"))
   const approval = blankComments(readFileSync(join(ROOT, "lib/kernel/approval-authority.ts"), "utf8"))
   await check("the routine-release hold reads the ZIP and repeats the words", () => /time_zone, mailing_state, mailing_zip, mailing_address_verified/.test(approval) && /quiet hours\. \$\{q\.reason\}/.test(approval))
+
+  for (const bad of ["42001xyz", "4200", "42001-12", "x42001"]) await check(`"${bad}" is unreadable, not 42001: all KY zones`, () => zones(reg, "KY", bad) === all("KY"))
+  await check("CONTROL a whole ZIP and a ZIP+4 are read", () => zones(reg, "KY", " 42001 ") === CH && zones(reg, "KY", "42001-1234") === CH && zones(reg, "KY", "420011234") === CH)
+  await control("the ZIP is cut to five characters again", REG, "/^\\d{5}(-?\\d{4})?$/.test(written) ?", "written.length >= 5 ?", (m) => zones(m, "KY", "42001xyz") === all("KY"))
+
+  console.log("\nD2. a changed address is no longer the verified one")
+  const person = (): Row => ({ id: "c1", brokerage_id: "b1", deleted_at: null, mailing_address: "1 River St", mailing_city: "Paducah", mailing_state: "KY", mailing_zip: "42001", mailing_address_verified: true })
+  const corrected = async (m: any, updates: Row) => {
+    tables = { contacts: [person()] }
+    const r = await m.updateContactRecord({ contactId: "c1", brokerageId: "b1", updates })
+    return { r, row: tables.contacts[0] }
+  }
+  const KC = "lib/kernel/crm.ts"
+  const moved = async (m: any) => {
+    const { r, row } = await corrected(m, { mailing_zip: "40202", mailing_city: "Louisville" })
+    const q = cc.checkQuietHours("+12705550100", new Date("2026-12-30T13:30:00Z"), cc.recipientLocationEvidence(row))
+    return (r.success && row.mailing_address_verified === false && q.basis === "conservative" && q.allowed === false) || { r, verified: row.mailing_address_verified, basis: q.basis }
+  }
+  const kernel = await load(KC)
+  await check("a verified 42001 contact corrected to 40202 is unverified and takes the strictest window", () => moved(kernel))
+  await control("the edit keeps the flag", KC, "Object.assign(updatePayload, unverifyChangedMailing(", "void (unverifyChangedMailing(", moved)
+  await check("CONTROL the same address written again, and a phone edit, stay verified", async () =>
+    (await corrected(kernel, { mailing_zip: "42001" })).row.mailing_address_verified === true && (await corrected(kernel, { phone: "+12705550101" })).row.mailing_address_verified === true)
+  const gate = await load("lib/providers/mailing-cass-gate.ts")
+  await check("the address verifier's own verdict on the new address is kept", () => gate.unverifyChangedMailing(person(), { mailing_zip: "40202", mailing_address_verified: true, mailing_address_source: "lob_cass" }).mailing_address_verified === true
+    && gate.unverifyChangedMailing(person(), { mailing_zip: "40202", mailing_address_verified: true, mailing_address_source: "enrichment" }).mailing_address_verified === false)
+  for (const [label, rel, call] of [["capture merge", "lib/contact-pipeline/contact-capture.ts", "update(unverifyChangedMailing(existing, {"], ["lead-to-contact link", "lib/contact-promotion/contact-creator.ts", "patch: unverifyChangedMailing(c, patch)"], ["contact enrichment", "lib/lead-pipeline/enrichment-orchestrator.ts", "unverifyChangedMailing(entity, guardedContact.patch)"]]) {
+    await check(`the ${label} writer goes through the same rule`, () => blankComments(readFileSync(join(ROOT, rel), "utf8")).includes(call))
+  }
+
+  console.log("\nD3. an allowed send keeps where its zone came from")
+  await check("the compliance log row of an allowed text names state, ZIP, county, zone and map digest", async () => {
+    const tcpa = await load("lib/communication/tcpa-gate.ts")
+    const Real = Date
+    const now = Real.parse("2026-12-30T18:00:00Z")
+    G.Date = class extends Real { constructor(...a: any[]) { if (a.length) super(a[0]); else super(now) } static now() { return now } }
+    try {
+      tables = { contacts: [{ ...person(), id: "c9", mailing_state: "FL", mailing_zip: "32501", tcpa_consent: true, tcpa_consent_date: "2026-12-01T00:00:00Z", dnc_status: false, dnc_verified_at: "2026-12-29T00:00:00Z", phone_status: "valid", sms_opt_out: false, contact_type: "buyer" }], brokerages: [{ id: "b1", state: "FL" }] }
+      const r = await tcpa.enforceTCPACompliance({ channel: "sms", phone: "+18505550100", contactId: "c9", brokerageId: "b1", transactional: true })
+      const place = tables.outbound_message_compliance_log?.[0]?.details?.quiet_hours_place
+      const digest = JSON.parse(readFileSync(join(ROOT, ZIPS), "utf8")).digest
+      return (r.allowed === true && JSON.stringify(place) === JSON.stringify({ state: "FL", zip: "32501", county: "Escambia County", zone: CH, zone_map_digest: digest })) || { r, place }
+    } finally { G.Date = Real }
+  })
 
   console.log("\nE. one table: transaction deadlines use the same reader")
   const MS = "lib/transactions/milestone-service.ts"
@@ -145,6 +220,18 @@ async function main() {
   await check("a Pensacola property's 5pm is Central, unlabelled", async () => { const d = await deadline(ms, "FL", "32501"); return d === "2027-01-15T23:00:00.000Z -" || d })
   await check("CONTROL with no ZIP it takes the earliest zone and says why", async () => { const d = await deadline(ms, "FL", null); return d === "2027-01-15T22:00:00.000Z earliest zone in FL; county not on file" || d })
   await check("the second table is gone and unimported", () => !existsSync(join(ROOT, "lib/transactions/split-state-zones.ts")) && !/SPLIT_STATE_ZONES|split-state-zones/.test(blankComments(readFileSync(join(ROOT, MS), "utf8"))))
+
+  const AH = "lib/fatigue/after-hours.ts"
+  const ah = await load(AH)
+  const cda = await load("lib/transactions/cda-closing-policy.ts")
+  const { US_STATES } = await load("lib/constants/us-states.ts")
+  await check("after-hours and the CDA tenant zone answer the calling table's zone for every state; PR keeps its own", () => {
+    const off = US_STATES.map((s: Row) => s.code).filter((c: string) => ah.timeZoneForState(c) !== (cc.STATE_TO_IANA_TIMEZONE[c] ?? (c === "PR" ? "America/Puerto_Rico" : null)) || (cc.STATE_TO_IANA_TIMEZONE[c] && cda.resolveTenantTimeZone({ state: c }).zone !== cc.STATE_TO_IANA_TIMEZONE[c]))
+    return (off.length === 0 && ah.timeZoneForState("PR") === "America/Puerto_Rico" && ah.timeZoneForState("ZZ") === null && cda.resolveTenantTimeZone({ state: "KY" }).zone === NY) || off
+  })
+  const literalZones = (src: string) => (blankComments(src).match(/\b[A-Z]{2}: "(America|Pacific)\//g) ?? []).length
+  await check("after-hours keeps no table of its own (PR only)", () => literalZones(readFileSync(join(ROOT, AH), "utf8")) === 1 || literalZones(readFileSync(join(ROOT, AH), "utf8")))
+  await check("CONTROL the table finder sees a table", () => literalZones('const T = { AL: "America/Chicago", AK: "America/Anchorage" }') === 2)
 
   console.log("\nF. the generated map refuses a hand edit")
   const gen = (path: string) => spawnSync(process.execPath, ["--import", "tsx", join(ROOT, GEN), "--check", "--file", path], { cwd: ROOT, encoding: "utf8" })
@@ -161,7 +248,7 @@ async function main() {
   })
 
   console.log(`\nWAVE160 TZC: ${passed} passed, ${failed} failed`)
-  console.log("BLIND SPOTS: the zone data is Census 2020 ZCTAs (PO-box and newer ZIPs are unknown, so strictest) and Part 71's text read by county; split counties are not narrowed; CI rechecks the map's digest, not the Census file; no live record carries a county.")
+  console.log("BLIND SPOTS: --check without --source proves only that the map and county table are unchanged since the digest was written (a recomputed digest passes), not that they came from the Census file; the zone data is Census 2020 ZCTAs (PO-box and newer ZIPs are unknown, so strictest) and Part 71's text read by county; split counties are not narrowed; no live record carries a county.")
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

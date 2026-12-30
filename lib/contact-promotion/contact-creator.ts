@@ -21,6 +21,7 @@
  * - ONE FIELD DICTIONARY: LEAD_CONTACT_FIELD_DICTIONARY (at the foot of this file) says what happens to every column of both tables.
  */
 
+import { unverifyChangedMailing } from "@/lib/providers/mailing-cass-gate"
 import { isLeadRejected, LEAD_REJECTED_REFUSAL } from "@/app/types/lead-management"
 import { peopleDataProfileToContactColumns, HOUSEHOLD_FINANCIAL_CONTACT_COLUMNS } from '@/lib/lead-pipeline/enrichment-column-map'
 import { mergeLifeEvents } from '@/lib/enrichment/life-event-vocabulary'
@@ -892,7 +893,12 @@ function planLinkToExisting(
   const priorNotes = String(c.notes ?? "")
   patch.notes = [priorNotes.trim() || null, line, leadNotes && !priorNotes.includes(leadNotes) ? `From the lead: ${leadNotes}` : null].filter(Boolean).join("\n")
   patch.updated_at = now
-  return { patch, filled, pending }
+  // The lead's verification describes the LEAD's address: it travels only when that is the address the contact ends up holding,
+  // and any other change to the contact's mailing address unverifies it (wave 160 TZC).
+  if (["mailing_address", "mailing_city", "mailing_state", "mailing_zip"].some((k) => String(cur(k) ?? "").trim().toLowerCase() !== String(incoming[k] ?? "").trim().toLowerCase())) {
+    for (const k of ["mailing_address_verified", "mailing_address_verified_at", "mailing_address_source"]) delete patch[k]
+  }
+  return { patch: unverifyChangedMailing(c, patch), filled, pending }
 }
 
 /** Link the lead to the contact its person already is: the link FIRST (the same compare-and-set as a new contact's — the commit

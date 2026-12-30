@@ -1183,7 +1183,8 @@ export async function processEnrichmentQueue(
           }
           const { error: enrichmentWriteError } = await supabase
             .from('contacts')
-            .update(guardedContact.patch)
+            // A provider's flag is not an address verification: a changed address is unverified (wave 160 TZC).
+            .update((await import('@/lib/providers/mailing-cass-gate')).unverifyChangedMailing(entity, guardedContact.patch))
             .eq('id', entityId)
           if (enrichmentWriteError) {
             entityWriteRefusal = `contacts write refused: ${enrichmentWriteError.message}`
