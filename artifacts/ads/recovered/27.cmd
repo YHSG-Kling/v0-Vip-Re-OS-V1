@@ -1,0 +1,1 @@
+cd /tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad/wave159/successor/ads; grep -n -A14 "^  check(plan\|^  check: \|^  check(\| check(plan, text)\|^  add(plan" lib/ads/connectors/ad-payload.ts | head -40; sed -n 683,700p lib/ads/connectors/ad-payload.ts
