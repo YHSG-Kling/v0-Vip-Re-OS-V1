@@ -1,0 +1,4 @@
+3:const WT = process.argv[2], OUT = process.cwd()
+built 480180
+360 [ 360, 44 ]
+1280 [ 1280, 44 ]
