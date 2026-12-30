@@ -8,12 +8,12 @@ Grades follow DIRECTIVE §11.2: **M0** absent/duplicate · **M1** static/manual/
 
 ## 1. Denominators
 
-- Capabilities annotated: **71**, covering **73** owner requirements (every one covered — §9 below). Registry ids cited: 236. Sampled call sites re-read: 305 (+ 9 plane sites).
+- Capabilities annotated: **114**, covering **73** owner requirements (every one covered — §9 below). Registry ids cited: 278. Sampled call sites re-read: 386 (+ 9 plane sites).
 - Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1712**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
 - Acceptance map: **295** rows (W159 75 · OC 60 · G159 160). Open-loop inventory: 1453 items (143: 340 · 144: 275 · 145: 263 · 146: 319 · 147: 256).
 - OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3238 — working 3112 · partial 0 · missing 58 · owner-held 68. Consequential rows: 2867.
 - Proof ownership baseline: 0 unowned proofs.
-- Before grades: M0 0 · M1 1 · M2 67 · M3 3 · M4 0. Status: COMPLETE WITH PROOF 25 · PARTIAL 26 · OPEN ENGINEERING 13 · OWNER HELD 7. On the punch list (before ≤ M2 where M3–M4 is intended): **26**.
+- Before grades: M0 0 · M1 1 · M2 110 · M3 3 · M4 0. Status: COMPLETE WITH PROOF 25 · PARTIAL 69 · OPEN ENGINEERING 13 · OWNER HELD 7. On the punch list (before ≤ M2 where M3–M4 is intended): **43**.
 
 ## 2. Source availability (DIRECTIVE §11.1 — unavailable sources are named, never invented)
 
@@ -241,7 +241,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Registry ids: `md:travel_time_capability`, `md:buyer_constraints_and_saved_home_origins`, `olk:147C-SO-05`. Proofs (derived): `test:buyer-explanation`, `test:buyer-constraints`.
 - Chain: criteria → search engine (savedHomeOrigin, acreage) → explanation (formatAcres / formatDistance).
 - Evidence (re-read every run): `lib/buyer-search/explanation-evidence.ts:168` defines `formatAcres`; `lib/buyer-search/explanation-generator.ts:700` calls `formatAcres`; `lib/buyer-search/search-engine.ts:857` defines `savedHomeOrigin`; `lib/portal/saved-homes.ts:41` calls `savedHomeOrigin`.
-- Verdict: **INTENDED IN CODE, OWNER-HELD PROOF** (M2 today, M2 intended). Lot size works; commute stays UNKNOWN (never invented) until a licensed source exists — the correct safe behaviour.
+- Verdict: **INTENDED IN CODE, OWNER-HELD PROOF** (M2 today, M2 intended). Lot size works; a commute ask with a saved origin renders a Mapbox-routed drive time with its traffic assumption (lib/buyer-search/location-evidence.ts), and stays UNKNOWN (never invented) without one. Walkability and licensed POI data remain owner-held.
 
 **`booking_events`** — Practical booking and event paths: appointments and events are produced once, scheduled within rules, and checked in.
 - Requirement source: WAVE148 final report: unavailable — DIRECTIVE §11.1 row 148 quoted; traced from MAINTENANCE_DOMAINS prose and current source.
@@ -515,7 +515,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Registry ids: `md:seat_gate_census_session_and_tenant_is_not_a_seat`, `md:people_doors_contact_lead_buyer_reach`, `acc:W159-07`, `acc:W159-09`, `acc:G159-02`. Proofs (derived): `test:seat-gate-census`, `test:wave159-a3`.
 - Chain: every door → session → assertCanActOnContact / authorizeContactEdit → service client only after the gate.
 - Evidence (re-read every run): `lib/auth/contact-access.ts:117` defines `assertCanActOnContact`; `lib/portal/require-contact-access.ts:210` calls `assertCanActOnContact`; `lib/auth/contact-access.ts:305` defines `authorizeContactEdit`; `app/actions/contacts.ts:485` calls `authorizeContactEdit`.
-- Verdict: **INTENDED IN CODE, OWNER-HELD PROOF** (M2 today, M2 intended). Code-side gates are driven; G159-02 / G159-R2 remain FAIL / owner-held until live readback. ZA2 (ZL CROSS-LANE 6): the team-lead branch of assertCanActOnContact now reads the agent's CURRENT team, so after a team transfer the old lead loses reach and the new lead has it, and an unreadable team holds access (test:wave159-za2 TEAM). ZA2 resume: the list (getContacts), the detail (getContactById), the search and the team queue apply the gate's ONE rule (teamContactInScope / teamContactOrFilter over the precedence roster), and a stale ACTIVE roster row left by a transfer keeps no reach (test:wave159-za2 TEAM-LIST, STALE); the row-security twin is OWNER SQL m1465, NOT APPLIED — until it is, a session read leaning on row security alone follows m963's stamp. Security is deterministic; M2 is the target.
+- Verdict: **INTENDED IN CODE, OWNER-HELD PROOF** (M2 today, M2 intended). Code-side gates are driven. Live readback has since run (WAVE159-ACCEPTANCE-GATE-LEDGER.md, N28 final2, 2026-12-16, two tenants and two offices, rolled back): 1,475 of 1,479 gating checks PASS, 0 allowed where refused, 4 INCONCLUSIVE; not re-run by wave 160. ZA2 (ZL CROSS-LANE 6): the team-lead branch of assertCanActOnContact now reads the agent's CURRENT team, so after a team transfer the old lead loses reach and the new lead has it, and an unreadable team holds access (test:wave159-za2 TEAM). ZA2 resume: the list (getContacts), the detail (getContactById), the search and the team queue apply the gate's ONE rule (teamContactInScope / teamContactOrFilter over the precedence roster), and a stale ACTIVE roster row left by a transfer keeps no reach (test:wave159-za2 TEAM-LIST, STALE); the row-security twin is OWNER SQL m1465, NOT APPLIED — until it is, a session read leaning on row security alone follows m963's stamp. Security is deterministic; M2 is the target.
 
 ### Waves 158–159
 
@@ -545,7 +545,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Registry ids: `md:closed_deal_commission_accounted_for`, `md:commission_leak_reaper`, `acc:G159-N08`, `acc:G159-N09`. Proofs (derived): `test:wave159-y3`, `test:commission-leak-reaper`.
 - Chain: close → reconcileClosedDealCommission → commissionExceptionHold → listOpenCommissionExceptions (finance screen) → attestZeroFeeClose / reconcile; sweep → reapCommissionLeaks (reaper net).
 - Evidence (re-read every run): `lib/finance/commission-leak-reaper.ts:437` defines `reconcileClosedDealCommission`; `lib/commission/reconcile-tracking.ts:97` calls `reconcileClosedDealCommission`; `lib/finance/commission-leak-reaper.ts:621` defines `listOpenCommissionExceptions`; `app/actions/financial-kernel.ts:644` calls `listOpenCommissionExceptions`.
-- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Most of the loop is real and driven (baseline B4 = test:wave159-y3, 70 checks: a durable exception at close, payout frozen, task re-opened, one escalation past the deadline, no amount in any alert). ZA2 closed two R6 items (test:wave159-za2 P6/Z20/RA12, SIMULATED): the finance panel now lists a raised, unresolved exception on the SAME request even with no open task (its task closed by hand, or its task write refused) — it reads the exception's own ledger record, so no reaper tick is needed, and an unreadable record refuses the whole queue; and the close result says it in words (listed in finance's payout review now; no commission amount was filled in), shown as the close toast. Still open: commission_settlement_payments is absent from the schema snapshot and the reconciler does not read it. Deterministic: M2 is complete once that closes.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Most of the loop is real and driven (baseline B4 = test:wave159-y3, 70 checks: a durable exception at close, payout frozen, task re-opened, one escalation past the deadline, no amount in any alert). ZA2 closed two R6 items (test:wave159-za2 P6/Z20/RA12, SIMULATED): the finance panel now lists a raised, unresolved exception on the SAME request even with no open task (its task closed by hand, or its task write refused) — it reads the exception's own ledger record, so no reaper tick is needed, and an unreadable record refuses the whole queue; and the close result says it in words (listed in finance's payout review now; no commission amount was filled in), shown as the close toast. Still open: the reconciler reads commission_settlement_payments (lib/finance/commission-leak-reaper.ts; stale note corrected, wave 160); that table is still absent from the schema snapshot. Deterministic: M2 is complete once that closes.
 
 **`design_studio`** — One working Design Studio: edit text, photo and placement, layers, brand kit, and export print-ready files carrying the latest edits.
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (S, K) + acceptance OC-C47 / OC-C48 / G159-11.
@@ -587,7 +587,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (K3) + acceptance OC-C15 / W159-72.
 - Registry ids: `md:contact_portal_by_kernel_persona_and_seller_plan_door`, `md:client_portal_capabilities`, `md:persona_widget_render`, `acc:OC-C15`, `acc:W159-72`. Proofs (derived): `test:wave159-k3`, `test:client-portal`, `test:persona-widget-render`.
 - Chain: portal route → resolvePortalExperience → getPersonaConfig (static PERSONA_CONFIGS) → widgets (getInvestorCriteria …).
-- Evidence (re-read every run): `lib/portal/persona-config.ts:2948` defines `resolvePortalExperience`; `app/portal/listing-plan/[id]/page.tsx:293` calls `resolvePortalExperience`; `lib/portal/persona-config.ts:2346` defines `getPersonaConfig`; `app/portal/[contactId]/properties/page.tsx:26` calls `getPersonaConfig`; `lib/portal/persona-config.ts:172` defines `getInvestorCriteria`.
+- Evidence (re-read every run): `lib/portal/persona-config.ts:2970` defines `resolvePortalExperience`; `app/portal/listing-plan/[id]/page.tsx:293` calls `resolvePortalExperience`; `lib/portal/persona-config.ts:2368` defines `getPersonaConfig`; `app/portal/[contactId]/properties/page.tsx:26` calls `getPersonaConfig`; `lib/portal/persona-config.ts:172` defines `getInvestorCriteria`.
 - Verdict: **BASIC** (M1 today, M3 intended). Static configuration per persona: the investor dashboard assumes a 7% target cap rate when the client never stated one (baseline B6) — an invented number shown as the client's goal. M1 for the business function.
 
 **`recovery_bindings`** — Recovery: the five remaining recovery bindings connected; failed reactions replayed without stale or duplicate side effects (RA13).
@@ -595,7 +595,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Registry ids: `md:kernel_reaction_replay`, `md:reaper_net`, `md:coverage_ledger_counts_owned_live_capabilities`, `acc:OC-C60`, `acc:G159-20`. Proofs (derived): `test:kernel-reaction-replay`, `test:reaper-net`, `test:wave159-y11`.
 - Chain: reaper net cron → runReaperNet → replayFailedKernelReactions → reactor re-run (non-acting claims skipped) → operator escalation.
 - Evidence (re-read every run): `lib/intelligence/reaper-net.ts:361` defines `runReaperNet`; `app/api/cron/proactive-intelligence/route.ts:149` calls `runReaperNet`; `lib/kernel/kernel-reaction-replay.ts:175` defines `replayFailedKernelReactions`; `lib/intelligence/reaper-net.ts:306` calls `replayFailedKernelReactions`.
-- Verdict: **BASIC** (M2 today, M3 intended). R6 (OI-Y11-2): the kernel reaction replay is built and unbound autonomous rows fell 203 → 5 (3 orchestrator_event, 2 webhook — published as residual); /api/errors/collect has no provable caller (unresolved). Still open (WAVE159-FINAL-REPORT.md:397): whether the reactor's downstream steps (kernel dispatch, sequence enrollment, portal cards) are safe to repeat, and whether they honour a person's pause or do-not-contact inside the 48-hour replay window. RA13's fault injection is not driven by this lane. Bounded recovery that re-plans (M3) follows once every row is bound.
+- Verdict: **BASIC** (M2 today, M3 intended). R6 (OI-Y11-2): the kernel reaction replay is built and unbound autonomous rows fell 203 → 5 (3 orchestrator_event, 2 webhook — published as residual); /api/errors/collect is called by the error boundary reporter (lib/errors/error-classifier.ts:269; stale note corrected, wave 160). Still open (WAVE159-FINAL-REPORT.md:397): whether the reactor's downstream steps (kernel dispatch, sequence enrollment, portal cards) are safe to repeat, and whether they honour a person's pause or do-not-contact inside the 48-hour replay window. RA13's fault injection is not driven by this lane. Bounded recovery that re-plans (M3) follows once every row is bound.
 
 **`net_sheet_provenance`** — Net-sheet provenance: every seller figure carries its source; county estimates cited; the private net sheet never leaks to seller-facing artifacts.
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (C, Y1A) + acceptance W159-20..W159-31, G159-N07.
@@ -615,7 +615,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE159-FINAL-REPORT.md R6/R7 + DIRECTIVE §11.1 row 159 (Y4) + acceptance G159-N10.
 - Registry ids: `md:coaching_moments_by_the_agents_grant`, `md:agent_coaching_loop`, `md:round_y_review_coaching_and_knowledge`, `acc:G159-N10`. Proofs (derived): `test:wave159-y4`, `test:agent-coaching`, `test:wave159-yrd`.
 - Chain: weekly cron → runAgentCoaching → composeCoachingBrief (fixed threshold sentences) → coaching moments → listMyCoachingMoments (/dashboard/coaching); call → routeTeachableMoment.
-- Evidence (re-read every run): `lib/kernel/agent-coaching.ts:434` defines `composeCoachingBrief`; `lib/kernel/agent-coaching.ts:896` calls `composeCoachingBrief`; `lib/kernel/agent-coaching.ts:1086` defines `runAgentCoaching`; `app/api/cron/agent-coaching/route.ts:48` calls `runAgentCoaching`; `lib/kernel/agent-coaching.ts:2326` defines `listMyCoachingMoments`; `app/dashboard/coaching/page.tsx:173` calls `listMyCoachingMoments`; `lib/kernel/agent-coaching.ts:2095` defines `routeTeachableMoment`; `lib/voice/call-coaching.ts:283` calls `routeTeachableMoment`.
+- Evidence (re-read every run): `lib/kernel/agent-coaching.ts:434` defines `composeCoachingBrief`; `lib/kernel/agent-coaching.ts:896` calls `composeCoachingBrief`; `lib/kernel/agent-coaching.ts:1086` defines `runAgentCoaching`; `app/api/cron/agent-coaching/route.ts:48` calls `runAgentCoaching`; `lib/kernel/agent-coaching.ts:2326` defines `listMyCoachingMoments`; `app/dashboard/coaching/page.tsx:174` calls `listMyCoachingMoments`; `lib/kernel/agent-coaching.ts:2095` defines `routeTeachableMoment`; `lib/voice/call-coaching.ts:283` calls `routeTeachableMoment`.
 - Verdict: **BASIC** (M2 today, M3 intended). Two halves. The WEEKLY BRIEF (composeCoachingBrief) is fixed threshold sentences: two very different agents (20 tours / 1 offer vs 10 tours / 0 offers) get the same three sentences and the same focus line (baseline B2); a week-one agent is correctly told there is not enough data. The TEACHABLE MOMENT (routeTeachableMoment, test:wave159-y4 N10) does name an authorized mentor, an entitled course with a pass mark and a proven template, with reasons, and enrols nobody until the agent accepts — chosen by fixed rules (rating ≥ 4, used ≥ 3). R6 Y4: outcome measured for tour-to-offer only; mentor client-grant has no revoke door. Same-name pair to check under §6: getBuyerCoaching (lib/intelligence/coaching-engine.ts:53 and app/actions/buyer-coaching.ts:36).
 
 **`knowledge_academy`** — Knowledge: an agent or team drafts an article, authorized reviewers publish, the Academy records it.
@@ -666,6 +666,355 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Chain: sidebar → groupNavigationByJourney; Command Center → commandCenterRoleShape → exceptions-first panel.
 - Evidence (re-read every run): `app/config/navigation-config.ts:1570` defines `groupNavigationByJourney`; `app/components/layout/sidebar.tsx:122` calls `groupNavigationByJourney`; `app/dashboard/admin/command-center/exceptions-first-panel.tsx:57` defines `commandCenterRoleShape`; `app/dashboard/admin/command-center/page.tsx:470` calls `commandCenterRoleShape`.
 - Verdict: **BASIC** (M2 today, M3 intended). Role shape and exceptions exist; the per-decision rationale (governance block) is not rendered as a decision rail.
+
+### Waves 160
+
+| Capability | Wave | Manager (derived) | Status | Before → target (intended) | Verification | Lane | Owner dependency |
+|---|---:|---|---|---|---|---|---|
+| `formwizard_esign` | 160 | deal_coordinator (+ compliance_officer, data_steward) | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `counteroffers` | 160 | deal_coordinator (+ compliance_officer, data_steward) | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `contingency_dates` | 160 | deal_coordinator | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `closing_compliance_review` | 160 | compliance_officer (+ data_steward, deal_coordinator) | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `cda_disbursement` | 160 | finance_manager | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `preliminary_cd` | 160 | deal_coordinator (+ compliance_officer, finance_manager) | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `title_portal` | 160 | deal_coordinator | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `lender_portal` | 160 | deal_coordinator | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `referral_fees_splits` | 160 | finance_manager (+ data_steward) | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `voice_inbound` | 160 | ai_isa | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `voice_outbound` | 160 | ai_isa | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `voice_warm_transfer` | 160 | ai_isa | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `call_recording` | 160 | ai_isa | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `voicemail_drop` | 160 | ai_isa | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `a2p_registration` | 160 | compliance_officer | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `twilio_byo` | 160 | asset_manager (+ compliance_officer, data_steward) | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `subscription_checkout` | 160 | data_steward | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `seat_accounting` | 160 | finance_manager | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `offices_and_teams` | 160 | data_steward | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `brokerage_migration` | 160 | recruiting_manager (+ data_steward, finance_manager) | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `invites` | 160 | ai_isa (+ data_steward) | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `tenant_import_export` | 160 | data_steward | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `tenant_credentials` | 160 | data_steward | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `stripe_dunning` | 160 | finance_manager | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `impersonation` | 160 | data_steward | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `support_desk` | 160 | data_steward (+ compliance_officer, finance_manager) | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `referral_router` | 160 | sphere_of_influence | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `household_graph` | 160 | data_steward | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `dnc_tcpa_scrub` | 160 | ai_isa | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `skip_trace` | 160 | data_steward (+ ai_isa, finance_manager) | PARTIAL | M2 → M2 (M2) | source inspection | — | none |
+| `social_publishing` | 160 | campaign_orchestrator | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `paid_ads` | 160 | ads_manager | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `tenant_websites` | 160 | finance_manager (+ compliance_officer, data_steward) | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `idx_listings` | 160 | data_steward | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `seo_geo` | 160 | campaign_orchestrator | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `presentations` | 160 | data_steward | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `podcast` | 160 | campaign_orchestrator | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `books` | 160 | campaign_orchestrator (+ asset_manager, compliance_officer) | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `ctv` | 160 | ads_manager (+ asset_manager, campaign_orchestrator, compliance_officer, finance_manager) | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `home_valuation` | 160 | listing_concierge | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `showings_feedback` | 160 | shopping_agent | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `listing_launch` | 160 | campaign_orchestrator | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+| `recruiting_pipeline` | 160 | recruiting_manager (+ finance_manager) | PARTIAL | M2 → M2 (M3) | source inspection | W160 | none |
+
+**`formwizard_esign`** — FormWizard and e-signature: a filled packet goes to the signer and the signed copy comes back.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:form_wizard_esign`. Proofs (derived): `test:form-wizard-esign`.
+- Chain: buildEsignAnchorPlanAction (app/actions/buyer-offer/esign-anchor-plan.ts).
+- Evidence (re-read every run): `app/actions/buyer-offer/esign-anchor-plan.ts:28` defines `buildEsignAnchorPlanAction`; `app/components/form-wizard/FormWizard.tsx:2292` calls `buildEsignAnchorPlanAction`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No DocuSign sandbox envelope has been submitted; no filled packet was opened by this row.
+
+**`counteroffers`** — Counteroffers: a counter is issued on the offer of record and the chain stays readable.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:listing_offer_lifecycle`. Proofs (derived): `test:listing-offer-lifecycle`.
+- Chain: issueCounterOffer (lib/kernel/offers.ts).
+- Evidence (re-read every run): `lib/kernel/offers.ts:327` defines `issueCounterOffer`; `app/actions/buyer-offer/outside-offer-loop.ts:237` calls `issueCounterOffer`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No counter rendered and read back end to end.
+
+**`contingency_dates`** — Transaction dates and contingencies: every deadline on a deal is derived once and watched.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:contingency_deadline_tracking`. Proofs (derived): `test:contingency-deadlines`.
+- Chain: ensureContingencyDeadlines (lib/transactions/contingency-deadlines.ts).
+- Evidence (re-read every run): `lib/transactions/contingency-deadlines.ts:89` defines `ensureContingencyDeadlines`; `lib/transactions/offer-bridge.ts:603` calls `ensureContingencyDeadlines`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Financed and cash deals are not driven side by side.
+
+**`closing_compliance_review`** — Closing compliance: the deal file is checked against the governing terms before close.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:closing_compliance`. Proofs (derived): `test:closing-compliance`.
+- Chain: runClosingCompliance (lib/transactions/closing-compliance.ts).
+- Evidence (re-read every run): `lib/transactions/closing-compliance.ts:1254` defines `runClosingCompliance`; `lib/documents/scan-uploaded-document.ts:528` calls `runClosingCompliance`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No end-to-end contract-to-paid journey proof.
+
+**`cda_disbursement`** — CDA: approved, broker-signed and delivered to title with the document.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:cda_delivery_to_title`. Proofs (derived): `test:cda-delivery`.
+- Chain: brokerSignCdaAction (app/actions/cda-portal.ts).
+- Evidence (re-read every run): `app/actions/cda-portal.ts:1137` defines `brokerSignCdaAction`; `app/dashboard/compliance/components/os/cda-review-panel.tsx:144` calls `brokerSignCdaAction`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: The email carries an expiring link, not an attachment; no receipt from a real title company.
+
+**`preliminary_cd`** — Preliminary CD / HUD: title returns the preliminary statement and the agent is told.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:closing_parties_settlement_agent`. Proofs (derived): `test:wave156-d-closing-parties`.
+- Chain: notifyAgentOfPreliminaryCdAction (app/actions/cda-portal.ts).
+- Evidence (re-read every run): `app/actions/cda-portal.ts:378` defines `notifyAgentOfPreliminaryCdAction`; `app/actions/title-portal.ts:321` calls `notifyAgentOfPreliminaryCdAction`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: A corrected CD is not driven.
+
+**`title_portal`** — Title portal: a title seat sees its deals only and returns documents and status.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:screen_fix_tg_vendor_lender_title_portals`. Proofs (derived): `test:wave159-tg`.
+- Chain: uploadTitleDocument (app/actions/title-portal.ts).
+- Evidence (re-read every run): `app/actions/title-portal.ts:256` defines `uploadTitleDocument`; `app/portal/title/[transactionId]/document-upload.tsx:128` calls `uploadTitleDocument`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Seat and tenant refusals are not driven by this row.
+
+**`lender_portal`** — Lender portal: a lender-category vendor seat updates loan status on its deals only.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:lender_in_transaction`. Proofs (derived): `test:lender-in-transaction`.
+- Chain: issueClearToClose (app/actions/lender-portal-actions.ts).
+- Evidence (re-read every run): `app/actions/lender-portal-actions.ts:153` defines `issueClearToClose`; `app/portal/lender/[transactionId]/lender-actions.tsx:63` calls `issueClearToClose`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No two-lender contrast driven.
+
+**`referral_fees_splits`** — Splits and referral fees: a payee is paid only under an executed agreement, once.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:referral_payout_posting`. Proofs (derived): `test:referral-payouts`.
+- Chain: postReferralPayout (lib/platform/referral-payouts.ts).
+- Evidence (re-read every run): `lib/platform/referral-payouts.ts:251` defines `postReferralPayout`; `app/actions/superadmin/subscriber-referrals.ts:254` calls `postReferralPayout`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Stripe test-mode payout not run.
+
+**`voice_inbound`** — AI ISA inbound calls: answered, disclosed, and written to the contact thread.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:twilio_voice_lane`. Proofs (derived): `test:voice-lane`.
+- Chain: POST (app/api/voice/twilio/inbound/route.ts).
+- Evidence (re-read every run): `app/api/voice/twilio/inbound/route.ts:56` carries `POST`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No sandbox call placed; the relay companion is not hosted here.
+
+**`voice_outbound`** — AI ISA outbound calls: placed only through consent, DNC and quiet-hours gates.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:twilio_outbound_lane`. Proofs (derived): `test:voice-lane`.
+- Chain: POST (app/api/voice/twilio/outbound/route.ts).
+- Evidence (re-read every run): `app/api/voice/twilio/outbound/route.ts:58` carries `POST`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No sandbox call placed.
+
+**`voice_warm_transfer`** — Warm transfer: the agent hears a briefing before the caller is joined.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:voice_isa`. Proofs (derived): `test:isa-qualification`.
+- Chain: composeWhisperBriefing (lib/voice/warm-transfer.ts).
+- Evidence (re-read every run): `lib/voice/warm-transfer.ts:24` defines `composeWhisperBriefing`; `app/api/voice/twilio/whisper/route.ts:50` calls `composeWhisperBriefing`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Transfer not exercised on a real call.
+
+**`call_recording`** — Call recording: recorded only under a disclosed policy and transcribed onto the contact.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:call_transcription_to_contact`. Proofs (derived): `test:transcription-source`.
+- Chain: startCallRecording (lib/voice/call-recording.ts).
+- Evidence (re-read every run): `lib/voice/call-recording.ts:283` defines `startCallRecording`; `app/api/voice/twilio/inbound/route.ts:312` calls `startCallRecording`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No recording played back from a real call.
+
+**`voicemail_drop`** — Voicemail drop: a situational message in an authorised voice, gated by consent.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:voice_drop_realism`. Proofs (derived): `test:voice-drop`.
+- Chain: renderVoiceDrop (lib/voice/render-voice-drop.ts).
+- Evidence (re-read every run): `lib/voice/render-voice-drop.ts:72` defines `renderVoiceDrop`; `app/api/voice/twilio/outbound/route.ts:109` calls `renderVoiceDrop`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No drop delivered.
+
+**`a2p_registration`** — A2P 10DLC registration: unapproved traffic is refused.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:a2p_auto_registration`. Proofs (derived): `test:voice-lane`.
+- Chain: haltVerdict (lib/voice/a2p-registration.ts).
+- Evidence (re-read every run): `lib/voice/a2p-registration.ts:373` defines `haltVerdict`; `lib/voice/carrier-registration-loop.ts:133` calls `haltVerdict`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Carrier approval is owner-held; no live registration.
+
+**`twilio_byo`** — Twilio BYO: a tenant account is used only by its own seats.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:twin_consent_stock_presenter_one_twilio_form_vt`. Proofs (derived): `test:wave159-vt`.
+- Chain: resolveTenantTwilioCreds (lib/voice/twilio-tenancy.ts).
+- Evidence (re-read every run): `lib/voice/twilio-tenancy.ts:90` defines `resolveTenantTwilioCreds`; `app/actions/voice-tenancy.ts:68` calls `resolveTenantTwilioCreds`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Cross-tenant use not driven by this row.
+
+**`subscription_checkout`** — Subscription: checkout, activation, change and cancel.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:subscription_activation`. Proofs (derived): `test:subscription-activation`.
+- Chain: createBrokerageBillingPortalAction (app/actions/billing.ts).
+- Evidence (re-read every run): `app/actions/billing.ts:49` defines `createBrokerageBillingPortalAction`; `app/dashboard/admin/billing/manage-billing-button.tsx:16` calls `createBrokerageBillingPortalAction`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Stripe test-mode journey not run.
+
+**`seat_accounting`** — Seats and tenant provisioning: paid seats are provisioned once and counted.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:tenant_seat_accounting`. Proofs (derived): `test:seat-display`.
+- Chain: provisioningStepsPending (lib/kernel/tenant-creation.ts).
+- Evidence (re-read every run): `lib/kernel/tenant-creation.ts:340` defines `provisioningStepsPending`; `lib/kernel/tenant-creation.ts:609` calls `provisioningStepsPending`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No sandbox subscribe-to-office journey.
+
+**`offices_and_teams`** — Offices and teams: membership, lead and office scope.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:team_membership`. Proofs (derived): `test:team-membership`.
+- Chain: addTeamMember (app/actions/admin/team-members.ts).
+- Evidence (re-read every run): `app/actions/admin/team-members.ts:88` defines `addTeamMember`; `app/dashboard/team/members/members-client.tsx:57` calls `addTeamMember`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Office and team creation not re-driven by this row.
+
+**`brokerage_migration`** — Brokerage migration: a member or team moves with consent; closed history stays.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:membership_transfer_and_closed_history_round_qz`. Proofs (derived): `test:wave159-qm2`.
+- Chain: requestBrokerageTransfer (lib/kernel/brokerage-transfer.ts).
+- Evidence (re-read every run): `lib/kernel/brokerage-transfer.ts:787` defines `requestBrokerageTransfer`; `app/actions/brokerage-transfer.ts:149` calls `requestBrokerageTransfer`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No full migration journey on a preview tenant.
+
+**`invites`** — Invitations: an invited person lands in the right seat once.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:a2p_and_invites`. Proofs (derived): `test:a2p-and-invites`.
+- Chain: acceptUserInvitationOnFirstLogin (lib/onboarding/state-machine.ts).
+- Evidence (re-read every run): `lib/onboarding/state-machine.ts:63` defines `acceptUserInvitationOnFirstLogin`; `app/auth/callback/route.ts:144` calls `acceptUserInvitationOnFirstLogin`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Invite and recovery email not opened.
+
+**`tenant_import_export`** — Tenant import and export: rows come in and go out without loss or cross-tenant reach.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:import_export_parity`. Proofs (derived): `test:import-export-parity`.
+- Chain: importTenantContactsAction (app/actions/superadmin/tenant-import.ts).
+- Evidence (re-read every run): `app/actions/superadmin/tenant-import.ts:43` defines `importTenantContactsAction`; `app/dashboard/superadmin/brokerages/[id]/tenant-import-panel.tsx:62` calls `importTenantContactsAction`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Round trip not driven.
+
+**`tenant_credentials`** — Tenant credentials: sealed, never echoed, rotation risks escalated.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:credential_authz`. Proofs (derived): `test:credential-authz`.
+- Chain: escalateRotationRisks (lib/security/credential-rotation.ts).
+- Evidence (re-read every run): `lib/security/credential-rotation.ts:123` defines `escalateRotationRisks`; `lib/platform/os-sentinel.ts:367` calls `escalateRotationRisks`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Provider-side rotation is owner work.
+
+**`stripe_dunning`** — Stripe dunning: a failed payment is chased in steps and access follows the policy.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:billing_dunning`. Proofs (derived): `test:platform-ops`.
+- Chain: runDunningSweep (lib/billing/dunning.ts).
+- Evidence (re-read every run): `lib/billing/dunning.ts:103` defines `runDunningSweep`; `app/api/cron/billing-dunning/route.ts:45` calls `runDunningSweep`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No test-clock run.
+
+**`impersonation`** — Impersonation: a support grant walks the account and never exceeds it.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:platform_impersonation`. Proofs (derived): `test:impersonation`.
+- Chain: startImpersonation (lib/platform/impersonation.ts).
+- Evidence (re-read every run): `lib/platform/impersonation.ts:136` defines `startImpersonation`; `app/actions/superadmin/impersonation.ts:143` calls `startImpersonation`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Driven refusals not re-run by this row.
+
+**`support_desk`** — Support desk: a ticket is raised, escalated once on breach and answered.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:support_ticket_loop`. Proofs (derived): `test:capability-closure`.
+- Chain: createSupportTicket (app/actions/support.ts).
+- Evidence (re-read every run): `app/actions/support.ts:211` defines `createSupportTicket`; `app/dashboard/help/help-client.tsx:321` calls `createSupportTicket`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Breach escalation not driven by this row.
+
+**`referral_router`** — Referral router: a referred person reaches the right partner and the fee follows the deal.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:referral_closing_loop`. Proofs (derived): `test:referral-closer`.
+- Chain: pickReferralForDeal (lib/commission/referral-payout.ts).
+- Evidence (re-read every run): `lib/commission/referral-payout.ts:254` defines `pickReferralForDeal`; `lib/commission/waterfall/03b-referral-deduction.ts:118` calls `pickReferralForDeal`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Direct-book partner referral not driven.
+
+**`household_graph`** — Household graph: members of a household are one picture, never one identity.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:household_identity_one_verdict_id`. Proofs (derived): `test:household-identity-pipeline`.
+- Chain: persistHouseholdFinancialCaptures (lib/enrichment/household-financials.ts).
+- Evidence (re-read every run): `lib/enrichment/household-financials.ts:169` defines `persistHouseholdFinancialCaptures`; `app/actions/lead-intelligence.ts:3023` calls `persistHouseholdFinancialCaptures`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Household-member adverse case not driven by this row.
+
+**`dnc_tcpa_scrub`** — DNC / TCPA scrub: no dial without a scrub; unavailable scrub refuses.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:outbound_call_gates`. Proofs (derived): `test:outbound-call-gates`.
+- Chain: scrubAndElectPhones (lib/compliance/phone-scrub-runner.ts).
+- Evidence (re-read every run): `lib/compliance/phone-scrub-runner.ts:48` defines `scrubAndElectPhones`; `lib/compliance/phone-scrub-runner.ts:80` calls `scrubAndElectPhones`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Scrub provider not exercised live.
+
+**`skip_trace`** — Skip trace: a bought record is matched, bought once and never invented.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:reverse_skip_trace`. Proofs (derived): `test:reverse-skip-trace`.
+- Chain: reverseSkipTracePerson (lib/enrichment/reverse-skip-trace.ts).
+- Evidence (re-read every run): `lib/enrichment/reverse-skip-trace.ts:121` defines `reverseSkipTracePerson`; `lib/lead-pipeline/enrichment-orchestrator.ts:747` calls `reverseSkipTracePerson`.
+- Verdict: **INTENDED GRADE, NOT FINISHED** (M2 today, M2 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No blinded match verification, so cost per usable person is unknown.
+
+**`social_publishing`** — Social publishing: each channel gets its own payload or an honest refusal.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:social_cadence`. Proofs (derived): `test:social-cadence`.
+- Chain: publishToSocialPlatform (lib/social/publisher.ts).
+- Evidence (re-read every run): `lib/social/publisher.ts:68` defines `publishToSocialPlatform`; `app/actions/superadmin/platform-social.ts:234` calls `publishToSocialPlatform`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Reported per-channel media defects (Wave 160 plan); app reviews are owner-held.
+
+**`paid_ads`** — Paid ads: governed spend; a launch never reports success for work not done.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:ads_manager_governed_spend`. Proofs (derived): `test:ads-manager`.
+- Chain: launchAdCampaign (lib/ads/ad-creator.ts).
+- Evidence (re-read every run): `lib/ads/ad-creator.ts:721` defines `launchAdCampaign`; `app/dashboard/campaigns/ads/ads-dashboard-client.tsx:676` calls `launchAdCampaign`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No live ad account; spend is owner-gated.
+
+**`tenant_websites`** — Websites: a tenant public site with its own facts and consented capture.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:tenant_websites_and_telephone_round_qz`. Proofs (derived): `test:wave159-qc2`.
+- Chain: export default (app/site/[slug]/page.tsx).
+- Evidence (re-read every run): `app/site/[slug]/page.tsx:181` carries `export default`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No rendered two-tenant contrast by this row.
+
+**`idx_listings`** — IDX: connected listings search and saved-listing behaviour on the tenant licence.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:idx_tenant_credential`. Proofs (derived): `test:idx-tenant-credential`.
+- Chain: sweepConnectedIdxActivity (lib/intent/external-activity.ts).
+- Evidence (re-read every run): `lib/intent/external-activity.ts:626` defines `sweepConnectedIdxActivity`; `app/api/cron/intent-campaign/route.ts:39` calls `sweepConnectedIdxActivity`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: IDX connection and licence are owner-held; SIMULATED sweep only (test lane F7).
+
+**`seo_geo`** — SEO / GEO: public pages are findable and accurate for their market.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:seo_geo_consolidation`. Proofs (derived): `test:seo-geo-consolidation`.
+- Chain: GET (app/api/cron/geo-citation-monitor/route.ts).
+- Evidence (re-read every run): `app/api/cron/geo-citation-monitor/route.ts:41` carries `GET`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No search or answer-engine measurement.
+
+**`presentations`** — Presentations: a listing or buyer deck from real facts, delivered and tracked.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:presentation_drip`. Proofs (derived): `test:presentation-drip`.
+- Chain: GET (app/api/cron/presentation-section-drip/route.ts).
+- Evidence (re-read every run): `app/api/cron/presentation-section-drip/route.ts:33` carries `GET`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Deck not opened by this row.
+
+**`podcast`** — Podcast: an episode is produced, checked and distributed once.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:podcast_channel_consolidation`. Proofs (derived): `test:podcast-channel-consolidation`.
+- Chain: assemblePodcastEpisode (lib/podcast/episode-audio.ts).
+- Evidence (re-read every run): `lib/podcast/episode-audio.ts:37` defines `assemblePodcastEpisode`; `app/actions/podcast-generation.ts:264` calls `assemblePodcastEpisode`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Distribution to a real directory not proven.
+
+**`books`** — Books: a print-ready package the owner approves before publishing.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:book_publishing`. Proofs (derived): `test:book-publishing`.
+- Chain: buildKdpPackage (lib/lead-magnets/book-publishing-produce.ts).
+- Evidence (re-read every run): `lib/lead-magnets/book-publishing-produce.ts:222` defines `buildKdpPackage`; `app/actions/lead-magnets-actions.ts:651` calls `buildKdpPackage`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Publishing is owner-held.
+
+**`ctv`** — CTV: a spot is staged and launched only under approval and budget.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:ads_ctv_chatgpt_autonomous_lane`. Proofs (derived): `test:ads-ctv-chatgpt-lane`.
+- Chain: stageCtvCampaign (lib/ads/ctv-campaign.ts).
+- Evidence (re-read every run): `lib/ads/ctv-campaign.ts:334` defines `stageCtvCampaign`; `app/actions/ctv-ads.ts:68` calls `stageCtvCampaign`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Vendor account and spend are owner-held.
+
+**`home_valuation`** — Valuation: no figure without local evidence.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:one_cma_engine`. Proofs (derived): `test:one-cma-engine`.
+- Chain: submitHomeValueRequest (app/actions/home-value.ts).
+- Evidence (re-read every run): `app/actions/home-value.ts:287` defines `submitHomeValueRequest`; `app/components/home-value/AddressSearchForm.tsx:158` calls `submitHomeValueRequest`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No-comps fallback held for Batch 6 (Wave 160 plan).
+
+**`showings_feedback`** — Showings and feedback: booked, confirmed, and the feedback changes the next step.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:showing_feedback_routing`. Proofs (derived): `test:showing-feedback-routing`.
+- Chain: dispatchViaShowingTime (lib/showings/dispatchers.ts).
+- Evidence (re-read every run): `lib/showings/dispatchers.ts:114` defines `dispatchViaShowingTime`; `app/actions/dispatch-showing.ts:151` calls `dispatchViaShowingTime`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Feedback-to-next-step not driven.
+
+**`listing_launch`** — Listing launch: every launch task and channel from one approved listing.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:launch_war_room`. Proofs (derived): `test:launch-war-room`.
+- Chain: runLaunchWarRoom (lib/kernel/launch-war-room.ts).
+- Evidence (re-read every run): `lib/kernel/launch-war-room.ts:126` defines `runLaunchWarRoom`; `app/api/cron/launch-war-room/route.ts:25` calls `runLaunchWarRoom`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No full launch journey proof.
+
+**`recruiting_pipeline`** — Recruiting pipeline: applicant to licensed, seated, coached agent.
+- Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
+- Registry ids: `md:recruiting_intake_and_funnel`. Proofs (derived): `test:wave156-k`.
+- Chain: getRecruitingNeeds (app/actions/recruiting-roi.ts).
+- Evidence (re-read every run): `app/actions/recruiting-roi.ts:76` defines `getRecruitingNeeds`; `app/dashboard/recruiting-roi/page.tsx:170` calls `getRecruitingNeeds`.
+- Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Applicant-to-seat journey not driven.
 
 ## 5. RA02 — the nine governance planes
 
@@ -718,11 +1067,11 @@ Derived: **13** keys in MANAGERS (and in the ManagerKey union). The header's sta
 | # | Capability | Before → intended | Lane | Owner dependency | Symptom / note |
 |---:|---|---|---|---|---|
 | 1 | `live_voice_avatar` | M2 → M2 | ZB | D-ID / ElevenLabs production keys; licensed stock voices (G159-N15) | R6: the per-turn check covers the VOICE only — a revoked LIKENESS keeps speaking until the session ends. A safety/consent defect, deterministic fix (ZB). |
-| 2 | `recovery_bindings` | M2 → M3 | ZB | none | R6 (OI-Y11-2): the kernel reaction replay is built and unbound autonomous rows fell 203 → 5 (3 orchestrator_event, 2 webhook — published as residual); /api/errors/collect has no provable caller (unresolved). Still open (WAVE159-FINAL-REPORT.md:397): whether the reactor's downstream steps (kernel dispatch, sequence enrollment, portal cards) are safe to repeat, and whether they honour a person's pause or do-not-contact inside the 48-hour replay window. RA13's fault injection is not driven by this lane. Bounded recovery that re-plans (M3) follows once every row is bound. |
+| 2 | `recovery_bindings` | M2 → M3 | ZB | none | R6 (OI-Y11-2): the kernel reaction replay is built and unbound autonomous rows fell 203 → 5 (3 orchestrator_event, 2 webhook — published as residual); /api/errors/collect is called by the error boundary reporter (lib/errors/error-classifier.ts:269; stale note corrected, wave 160). Still open (WAVE159-FINAL-REPORT.md:397): whether the reactor's downstream steps (kernel dispatch, sequence enrollment, portal cards) are safe to repeat, and whether they honour a person's pause or do-not-contact inside the 48-hour replay window. RA13's fault injection is not driven by this lane. Bounded recovery that re-plans (M3) follows once every row is bound. |
 | 4 | `consent_two_boxes` | M2 → M2 | ZD3 | counsel-signed texts (G159-R3); legacy tcpa_consent rows (OC-C56) | R6 Y9 found the consent reader (answerConsentQuestion) letting a later Box-A-only submission shadow an earlier Box B for marketing questions (failing closed, but withdrawing a consent nobody withdrew), and a phone-only submission setting legacy contacts.tcpa_consent true. ZA2 fixed both readers, without touching any consent text (test:wave159-za2 P4, SIMULATED): a box answers only its own question, so an unticked Box A no longer shadows Box B; an explicit Box B 'no' still withdraws; a door's single consent keeps 'newest decides' (147A); and the reply notice alone no longer stamps the legacy TCPA flag. Still open: counsel-signed texts (G159-R3, owner) and legacy tcpa_consent rows (OC-C56). |
 | 4 | `net_sheet_provenance` | M2 → M2 | ZD2 | none | R6: the net-sheet provenance block is still open. Money is deterministic: M2 complete once the block lands. |
 | 4 | `private_artifact_scan` | M2 → M2 | ZD2 | none | R6: the leak scan does not yet cover clip audio, subtitles, inserts or QR files. Privacy is deterministic; M2 once scanned. |
-| 5 | `missing_commission_close` | M2 → M2 | ZD3 | none | Most of the loop is real and driven (baseline B4 = test:wave159-y3, 70 checks: a durable exception at close, payout frozen, task re-opened, one escalation past the deadline, no amount in any alert). ZA2 closed two R6 items (test:wave159-za2 P6/Z20/RA12, SIMULATED): the finance panel now lists a raised, unresolved exception on the SAME request even with no open task (its task closed by hand, or its task write refused) — it reads the exception's own ledger record, so no reaper tick is needed, and an unreadable record refuses the whole queue; and the close result says it in words (listed in finance's payout review now; no commission amount was filled in), shown as the close toast. Still open: commission_settlement_payments is absent from the schema snapshot and the reconciler does not read it. Deterministic: M2 is complete once that closes. |
+| 5 | `missing_commission_close` | M2 → M2 | ZD3 | none | Most of the loop is real and driven (baseline B4 = test:wave159-y3, 70 checks: a durable exception at close, payout frozen, task re-opened, one escalation past the deadline, no amount in any alert). ZA2 closed two R6 items (test:wave159-za2 P6/Z20/RA12, SIMULATED): the finance panel now lists a raised, unresolved exception on the SAME request even with no open task (its task closed by hand, or its task write refused) — it reads the exception's own ledger record, so no reaper tick is needed, and an unreadable record refuses the whole queue; and the close result says it in words (listed in finance's payout review now; no commission amount was filled in), shown as the close toast. Still open: the reconciler reads commission_settlement_payments (lib/finance/commission-leak-reaper.ts; stale note corrected, wave 160); that table is still absent from the schema snapshot. Deterministic: M2 is complete once that closes. |
 | 7 | `unified_inbox` | M2 → M4 | ZC | Meta app review + field subscriptions (146R-RP-09) | The channels converge on one thread store and one screen; the arbiter answers inbound SMS. §11.2 M4 asks for the one inbox to show the verified outcome and the manager's explanation per thread — the Command Center rail (ZC) is where that lands. |
 | 8 | `design_studio` | M2 → M3 | ZS | none | A basic layer editor: no rotate, no gradient, crop only via fit/zoom (editor source census). Premium quality bar (DIRECTIVE §6) is ZS's. |
 | 8 | `design_to_print` | M2 → M2 | ZT | print vendor account (owner) | The workflow is real (template → pageSvg → renderPrintPiecePdf, live callers), so the grade is M2; the GEOMETRY is wrong: the tri-fold size has three EQUAL panels (folds at 264 / 528 of 792 pt — baseline B5, both first-party tri-folds, rendered and looked at), so the inside tuck panel is not narrower and a folded piece buckles. Panel order and content are sound (outside: tuck flap · back with contact and QR · front cover). Print geometry is deterministic: done is M2 with correct folds. |
@@ -749,6 +1098,23 @@ Derived: **13** keys in MANAGERS (and in the ManagerKey union). The header's sta
 | 17 | `acquisition_waterfall` | M2 → M3 | ZD1 | provider contracts and paid-pull caps (W159-60) | Wave 150 §7: provider behaviour proven with injected transports, never live. The design (early opportunity, relevance) is static per territory; adapting source choice to measured usable-record yield is the M3 gap. Round Z (ZD1): the topic source ladder chooses its alternate by measured yield (phase 1), and the paid contact-field waterfall now chooses its source order by measured yield per tenant (phase 2, above); the record-sourcing door is unchanged. |
 | 18 | `welcome_videos` | M2 → M3 | ZB | D-ID / ElevenLabs production keys (owner) | Delivery is governed and recoverable; the script is a template per persona. Real playable output is SIMULATED in tests (R6: clips simulated) — visual proof belongs to ZB/integrator. |
 | 20 | `platform_prospect_funnel` | M2 → M3 | ZD2 | platform sending identity / domain (owner) | Rule-based sweep with consent gates (test:wave159-i). The follow-up content is a fixed sequence per stage — no per-prospect plan; M3 is a Batch-2 option, not a release blocker. |
+| 40 | `voice_inbound` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No sandbox call placed; the relay companion is not hosted here. |
+| 41 | `voice_outbound` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No sandbox call placed. |
+| 44 | `voicemail_drop` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No drop delivered. |
+| 57 | `referral_router` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Direct-book partner referral not driven. |
+| 61 | `social_publishing` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Reported per-channel media defects (Wave 160 plan); app reviews are owner-held. |
+| 62 | `paid_ads` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No live ad account; spend is owner-gated. |
+| 63 | `tenant_websites` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No rendered two-tenant contrast by this row. |
+| 64 | `idx_listings` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: IDX connection and licence are owner-held; SIMULATED sweep only (test lane F7). |
+| 65 | `seo_geo` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No search or answer-engine measurement. |
+| 66 | `presentations` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Deck not opened by this row. |
+| 67 | `podcast` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Distribution to a real directory not proven. |
+| 68 | `books` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Publishing is owner-held. |
+| 69 | `ctv` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Vendor account and spend are owner-held. |
+| 70 | `home_valuation` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No-comps fallback held for Batch 6 (Wave 160 plan). |
+| 71 | `showings_feedback` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Feedback-to-next-step not driven. |
+| 72 | `listing_launch` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No full launch journey proof. |
+| 73 | `recruiting_pipeline` | M2 → M3 | W160 | none | Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: Applicant-to-seat journey not driven. |
 
 ## 8. RA15 baseline — what each representative journey produces today
 
@@ -861,10 +1227,10 @@ A grade that did not move is recorded as unchanged, with what the lane proved; t
 | Row | Lane · gate | Grade | Status | Verification · guard | Evidence | What changed, and what is still short |
 |---|---|---|---|---|---|---|
 | `live_voice_avatar` | ZB · Z16 · P1 | M2 → M2 (unchanged) | OPEN ENGINEERING → PARTIAL | driven test · `test:wave159-zb` | app/api/did/custom-llm/route.ts:629 `decideLiveAgentSpeech`<br>lib/did/speech-route.ts:622 `faceOfSessionTwin`<br>app/api/did/custom-llm/route.ts:632 `endLiveSessionOnRefusal`<br>app/api/did/custom-llm/route.ts:841 `endLiveSessionOnRefusal` | GRADE UNCHANGED (a fix, not intelligence: P1). Was: each live-agent turn asked the VOICE grant only, so a withdrawn face grant kept an open session portraying the person until the visitor left. Now every turn re-asks the face the session's door opened and the voice together (faceOfSessionTwin), and a refusal speaks nothing and ends the session (endLiveSessionOnRefusal); the Simli relay leg, refused 401 on every turn before, answers (M0 → M2 for that leg). Still short: the session's last frame can stay on screen idle until the vendor closes it (noted by ZM on Z16); no live D-ID, Simli or ElevenLabs session was opened — production keys and licensed stock voices are owner-held; every proof is SIMULATED. |
-| `recovery_bindings` | ZB · Z18 · RA13 · P2 | M2 → M2 (unchanged) | OPEN ENGINEERING → PARTIAL | driven test · `test:wave159-zb` | lib/kernel/kernel-reaction-replay.ts:328 `replayFailedOrchestratorReactions`<br>lib/intelligence/reaper-net.ts:308 `replayFailedOrchestratorReactions`<br>lib/kernel/ingress-reconciliation.ts:340 `runIngressReconciliation`<br>app/api/cron/deal-health-scan/route.ts:185 `runIngressReconciliation` | GRADE UNCHANGED (recovery is deterministic; M3 needs a re-plan, which nothing does). Was: five autonomous rows unbound (3 orchestrator_event, 2 webhook) and a failed orchestrator reaction was a log line plus a processed stamp. Now unbound rows are 5 → 0 (none deleted): a failed reaction leaves a receipt and is replayed on a bounded health lane that honours a pause or a do-not-contact set after the original failure; the whisper-bridge and Stripe vendor webhooks dead-letter, replay in order and escalate to a person past an abandon cap. Still short: `/api/errors/collect` has no provable caller (UNRESOLVED, an owner question); unknown-outcome reconciliation does no provider lookups (owner-held); every proof is SIMULATED. |
+| `recovery_bindings` | ZB · Z18 · RA13 · P2 | M2 → M2 (unchanged) | OPEN ENGINEERING → PARTIAL | driven test · `test:wave159-zb` | lib/kernel/kernel-reaction-replay.ts:328 `replayFailedOrchestratorReactions`<br>lib/intelligence/reaper-net.ts:308 `replayFailedOrchestratorReactions`<br>lib/kernel/ingress-reconciliation.ts:340 `runIngressReconciliation`<br>app/api/cron/deal-health-scan/route.ts:185 `runIngressReconciliation` | GRADE UNCHANGED (recovery is deterministic; M3 needs a re-plan, which nothing does). Was: five autonomous rows unbound (3 orchestrator_event, 2 webhook) and a failed orchestrator reaction was a log line plus a processed stamp. Now unbound rows are 5 → 0 (none deleted): a failed reaction leaves a receipt and is replayed on a bounded health lane that honours a pause or a do-not-contact set after the original failure; the whisper-bridge and Stripe vendor webhooks dead-letter, replay in order and escalate to a person past an abandon cap. Still short: unknown-outcome reconciliation does no provider lookups (owner-held); every proof is SIMULATED. |
 | `design_studio` | ZS · Z05 · Z06 · P9 | M2 → M2 (unchanged) | OPEN ENGINEERING → PARTIAL | rendered · `test:wave159-zs` | lib/design-studio/design-document.ts:2522 `rotateLayers`<br>app/dashboard/marketing/studio/components/design-studio-editor.tsx:890 `rotateLayers`<br>lib/design-studio/design-document.ts:2439 `groupLayers`<br>app/dashboard/marketing/studio/components/design-studio-editor.tsx:672 `groupLayers`<br>lib/design-studio/design-document.ts:2638 `toggleLayerFlag` | GRADE HELD AT M2 BY THE INTEGRATOR (the lane self-graded M3). Was: a basic layer editor — single select, four handles, up/down reorder, whole-layer text style, no rotate or gradient. Now: multi and marquee select, eight handles with aspect lock, rotation, smart guides and equal spacing; a layer tree with rename, drag reorder, hide/show, lock and groups; per-run rich text with a visible fit warning; masks, focal point, linear and radial brand gradients, opacity and blend; a brand panel where every field shows its source and an unverified field is held; the SVG and the PDF agree. That is a far stronger editor, but nothing in it plans from context — §11.2 M3 is agentic planning, and a feature-rich editor is not that. Still short: no context-aware layout or copy suggestion; the visual bar is judged on renders, not on a running app with real tenant data. |
 | `design_to_print` | ZT · Z03 · Z04 · P8 | M2 → M2 (unchanged) | OPEN ENGINEERING → PARTIAL | rendered · `test:wave159-zt` | lib/design-studio/template-copy.ts:349 `trifoldPanelWidthsPt`<br>lib/design-studio/design-document.ts:63 `trifoldPanelWidthsPt`<br>lib/design-studio/design-document.ts:93 `designFolds`<br>lib/design-studio/design-document.ts:1943 `designFolds`<br>lib/design-studio/design-document.ts:1929 `printQaFindings`<br>lib/design-studio/design-document.ts:2116 `printQaFindings` | GRADE UNCHANGED (print geometry is deterministic: M2 is complete once correct). Was: one page with equal-thirds creases at 264 / 528 of 792 pt and no narrower tuck panel. Now a two-sided letter tri-fold on the printer's roll fold (tuck panel narrower, panel order mirrored between sides), read per page by every rule; one print judge (crease, trim, bleed, quiet zone, legible size, ppi, imprint) refuses durably with a receipt at save, approval and export. ZT2 added an embedded display face and premium template families (27 of 30 self-scored ≥ 22/25; independent integrator scores sit lower — see the final report). Still short: the fold has not been printed and measured on paper (Z04, owner-held with the print vendor account); printer's marks are built but opt-in with no product caller. |
-| `command_center` | ZC · Z01 · Z02 · P19 | M2 → M2 (unchanged) | OPEN ENGINEERING → PARTIAL | driven test · `test:wave159-zc` | app/dashboard/admin/command-center/exceptions-first-panel.tsx:292 `decisionRailFor`<br>app/dashboard/admin/command-center/page.tsx:567 `decisionRailFor`<br>app/dashboard/admin/command-center/command-center-client.tsx:1777 `DecisionRail`<br>app/dashboard/admin/command-center/page.tsx:655 `DecisionRail`<br>app/dashboard/admin/command-center/command-center-client.tsx:2067 `decisionOutcomeOf` | GRADE UNCHANGED (the surface shows decisions; it does not make them). Was: the per-decision rationale was not rendered, and the loader's draft list reached every browser whatever the seat. Now a decision rail: every proposal card shows why (the manager's reasoning), freshness, confidence, next step, owner, deadline and compliance state; only the buttons the door accepts are offered (eight seats agree with the door); review seats and platform staff no longer receive drafts they cannot act on; a refused approve/reject shows the door's own words (review repair C3). This makes the §11.2 M4 'explanation visible' requirement true for the queue; it does not raise any manager's own grade. Still short: Z02 stays FAIL in the ledger because of the OPEN P1 R2E-04 underneath every view (row security lets an agent read every listing's private terms and a TC read tenant-wide; packet m1388 is drafted, NOT APPLIED, and its Part B waits for 54 session-client sites in 29 files to move); the rail's own reach is proven only SIMULATED. |
+| `command_center` | ZC · Z01 · Z02 · P19 | M2 → M2 (unchanged) | OPEN ENGINEERING → PARTIAL | driven test · `test:wave159-zc` | app/dashboard/admin/command-center/exceptions-first-panel.tsx:292 `decisionRailFor`<br>app/dashboard/admin/command-center/page.tsx:567 `decisionRailFor`<br>app/dashboard/admin/command-center/command-center-client.tsx:1777 `DecisionRail`<br>app/dashboard/admin/command-center/page.tsx:655 `DecisionRail`<br>app/dashboard/admin/command-center/command-center-client.tsx:2067 `decisionOutcomeOf` | GRADE UNCHANGED (the surface shows decisions; it does not make them). Was: the per-decision rationale was not rendered, and the loader's draft list reached every browser whatever the seat. Now a decision rail: every proposal card shows why (the manager's reasoning), freshness, confidence, next step, owner, deadline and compliance state; only the buttons the door accepts are offered (eight seats agree with the door); review seats and platform staff no longer receive drafts they cannot act on; a refused approve/reject shows the door's own words (review repair C3). This makes the §11.2 M4 'explanation visible' requirement true for the queue; it does not raise any manager's own grade. Still short: The ledger now grades it PARTIAL: the P1 R2E-04 that was underneath every view (row security let an agent read every listing's private terms and a TC read tenant-wide; since closed: the code half plus m1388 and m1472, applied live 2026-12-16 and read back, per WAVE159-ACCEPTANCE-GATE-LEDGER.md); the rail's own reach is proven only SIMULATED. |
 | `lead_contact_assignment` | ZL · Z10 · Z11 · RA04 | M2 → M2 (unchanged) | PARTIAL → PARTIAL | driven test · `test:wave159-zl` | lib/lead-assignment/rule-matcher.ts:507 `rankAgentsForClient`<br>lib/lead-assignment/capacity-pick.ts:142 `rankAgentsForClient` | GRADE AT THE ROW'S INTENDED M2 (the routing scorer itself is M3-shaped). Was: converting a lead never compared the lead's tenant (cross-tenant promotion possible); refused settings and roster reads read as empty; a coverage redirect accepted an inactive or foreign cover; manual overrides lost updates and carried no reason; concurrent distribution could double-assign. Now: the converter refuses a foreign lead before any write; every settings / roster / workload read fails closed; covers must be active and in the tenant; an outreach opt-out is checked before routing; overrides are reasoned and compare-and-set; claims are counted. Routing ranks by the client's needs before agent convenience (rankAgentsForClient: language, explicit constraints, ranked alternatives, the reason recorded). Still short: no outcome feedback into routing and no Command Center display (so not M4); the office column on leads is a schema decision (owner); every proof is SIMULATED. |
 | `readiness_dimensions` | ZD2 · RA03 · P18 | M2 → M3 | PARTIAL → PARTIAL | driven test · `test:wave159-zd2` | lib/intent/moving-moments.ts:645 `recommendReadinessPlay`<br>lib/intent/moving-moments.ts:617 `recommendReadinessPlay`<br>lib/intent/movement-signals.ts:1307 `recommended: plays?.recommended`<br>lib/ai-isa/followup-arbiter.ts:1507 `recOpt`<br>lib/intent/movement-signals.ts:1185 `readMeasuredPlayHistory`<br>lib/intent/movement-signals.ts:1333 `readMeasuredPlayHistory` | Was: one fixed play per dimension. Now the door chooses ONE play per person from every dimension together with their persona, their timeline bucket (1-3 / 3-6 / 6-12) and their consent — artifact, writer brief, cadence and a them-first why — persisted on the moment summary; the arbiter's writer prefers it when it rides the chosen mode. Driven: a downsizing seller (1-3) is invited to a conversation, a first-time buyer (6-12) is educated; an opt-out stays quiet, their own 'staying put' is watched, no evidence sends nothing; no dollar figure in any brief. Round Z, batch 2 addendum (RA03 learning): the choice now CONSULTS this person's measured outcomes of earlier plays — the movement ledger's own closed rows (movement_signals.outcome against the play each row's moment recommended, tenant- and contact-pinned, an unreadable ledger said and the play then labelled inferred): a play that went unanswered at least twice with them and never landed yields to an eligible play that did land with them, and every recommendation is labelled measured or inferred; nothing measured opens a gate (an opt-out stays quiet). Contrast pair driven: same person, same context, different measured history → a different play (red at base and before this addendum). Still short: the measured rule is a threshold over one person's rows, not learned across people; the movement-signals → arbiter → send leg is proven by stripped source, not driven end to end; the cadence is a per-bucket table. |
 | `movement_intelligence` | ZD2 · RA03 | M2 → M2 (unchanged) | PARTIAL → PARTIAL | driven test · `test:wave159-zd2` | lib/intent/moving-moments.ts:587 `readinessPlays`<br>lib/intent/movement-signals.ts:1647 `readinessPlays` | GRADE UNCHANGED. RA03's contrast pair is now driven at the door (same door, different context → a different play, artifact, brief and cadence; contradicting words → watch; an opt-out → quiet). It is still not driven end to end from a real signal through the arbiter to a send, which is what this row's baseline names as missing. |
@@ -877,8 +1243,8 @@ A grade that did not move is recorded as unchanged, with what the lane proved; t
 | `net_sheet_provenance` | ZD2 · P5 · RA09 private net sheet | M2 → M2 (unchanged) | OPEN ENGINEERING → PARTIAL | driven test · `test:wave159-zd2` | lib/offers/net-sheet-calc.ts:1787 `netSheetProvenance`<br>lib/documents/presentation-deck.ts:463 `netSheetProvenanceFor`<br>lib/documents/presentation-deck.ts:522 `netSheetProvenanceFor`<br>lib/documents/presentation-deck.ts:644 `netSheetProvenanceFor` | Was: no provenance block. Now the agent-only net sheet carries how its figures were made — version, assumptions, dates and the variable fees the agent confirms — on the staff appendix and as a slide in the agent's meeting deck; with no stored net sheet it says so instead of inventing figures. Driven over the in-memory database. Still short: the deck slide and the appendix are proven by stripped source, not a rendered page; the 'never leaks' half of this requirement is private_artifact_scan, itself PARTIAL. |
 | `video_pipeline` | ZD2 · Z14 · RA09 | M2 → M2 (unchanged) | PARTIAL → PARTIAL | rendered · `test:wave159-zd2` | lib/video/cinema-finish.ts:807 `deckPortraitFit`<br>remotion/ListingPresentationSlide.tsx:369 `deckPortraitFit` | GRADE UNCHANGED (the gap is evidence, not intelligence). Z14: the deck layout was landscape-only — on 9:16 the presenter column squeezed the content and the captions sat over the last bullet. Now a portrait frame gets a brand band with the circular presenter inside it, content full width ending above the caption band, type scaled rather than clipped (deckPortraitFit); landscape content also ends above the caption stack. Rendered and inspected as stills at 16:9 and 9:16 (market chapter and title card). Still short: no 9:16 ListingSectionReel is registered (a composition row is integrator / owner work); stills only, no motion or audio render; real avatar and Lambda output is owner-held. |
 | `live_voice_avatar` | ZD2 · Z15 | M2 → M2 (unchanged) | OPEN ENGINEERING → OPEN ENGINEERING | driven test · `test:wave159-zd2` | lib/did/speech-route.ts:957 `speechReceiptPlan`<br>lib/did/speech-route.ts:1003 `voiceSourceRows`<br>app/dashboard/settings/twin-studio/page.tsx:107 `voiceSourceRows` | GRADE AND STATUS UNCHANGED. Z15: the personal video, the slide-narrated chapter, the live agent and the backup face now have one receipt plan each — four distinct receipt sets, the voice billed once at most (bundled speech books no voice charge; a clone through our key is one charge, on the render) — and Twin Studio shows where the twin's voice comes from in vendor-neutral words. Still short: the plan is a statement the Settings page reads and that is checked against the router for one case; the booking doors (render, live-agent turn, backup-face session) are not driven against it. The per-turn face-and-voice re-check that this row's baseline names is ZB's (Batch 1, merged before this lane; built on, not redone) — the status change belongs to ZB's record, not this one. |
-| `coaching` | ZD3 · Z21 · RA11 · RA14 · P14 · CL | M2 → M3 | OPEN ENGINEERING → PARTIAL | driven test · `test:wave159-zd3` | lib/kernel/agent-coaching.ts:434 `composeCoachingBrief`<br>lib/kernel/agent-coaching.ts:401 `peerContextFor`<br>lib/kernel/agent-coaching.ts:863 `peerContextFor`<br>lib/kernel/agent-coaching.ts:896 `composeCoachingBrief`<br>lib/kernel/agent-coaching.ts:308 `learnedNextPlan`<br>lib/kernel/agent-coaching.ts:604 `learnedNextPlan`<br>lib/kernel/agent-coaching.ts:795 `coachingHistoryFor`<br>lib/kernel/agent-coaching.ts:862 `coachingHistoryFor`<br>app/dashboard/coaching/coaching-dashboard-client.tsx:751 `weeklyReport.next_plan.label`<br>app/dashboard/coaching/page.tsx:59 `getAgentWeeklyReport`<br>lib/kernel/agent-coaching.ts:1415 `coachingHelpLadder`<br>lib/kernel/agent-coaching.ts:1583 `coachingHelpLadder`<br>lib/kernel/agent-coaching.ts:2431 `revokeMentorClientContext`<br>app/actions/onboarding/mentor-session.ts:389 `revokeMentorClientContext`<br>app/dashboard/coaching/coaching-extras.tsx:56 `revokeClientShareAction`<br>app/dashboard/coaching/page.tsx:131 `getBuyerCoaching` | Was: one weekly brief from fixed thresholds — two agents with different numbers got the same advice, and a mentor's client share could only expire. Now the brief ranks THIS agent's leaks by how far past the flag point each sits, against her office's (else brokerage's) median — two agents with the B2 numbers get different focuses ('Cold book first' vs 'Tour to offer first'), each with its evidence and the runner-up it beat; last week's focus is re-measured from the stored brief, and one that moved gives way. Phase 2 (gate CL): when a focus STALLS, the next approach is picked from HER OWN measured record (coachingHistoryFor reads her stored briefs and moment outcomes): each approach available to her now (a mentor play only with an assigned mentor, a course play only with a course that teaches it and that she has not passed) is scored by what moved her metrics when she used it before. Two agents with the same stalled leak and different histories get different next approaches, each naming its evidence; with no usable history the standard step is used and LABELLED as such; a refused read says 'could not be read', never 'no record'; another tenant's rows are not her record. A teachable moment leads by the safe-failure ladder (assigned mentor → course with a quiz she has not passed → proven template → one question), never an invented resource, and its outcome is measured. The agent can end a mentor share early (revokeClientShareAction, receipted). Still short of M4: the approaches are a fixed catalogue per leak (chosen by her measured deltas, never generated); the competency model is stubbed in the proof; each coaching page view writes up to ten buyer-card receipts. |
-| `persona_portals` | ZD3 · P11 · RA14 · PF | M1 → M2 | OPEN ENGINEERING → PARTIAL | driven test · `test:wave159-zd3` | lib/portal/persona-config.ts:172 `getInvestorCriteria`<br>lib/portal/persona-config.ts:2486 `planPersonaRecommendations`<br>app/actions/ai-client-portal.ts:108 `planPersonaRecommendations`<br>lib/property/rent-estimate.ts:383 `capRateFromProviderRent`<br>app/actions/ai-client-portal.ts:181 `capRateFromProviderRent`<br>app/actions/ai-client-portal.ts:181 `estimateMonthlyRentFromComps`<br>app/components/portal/PersonaPropertiesDashboard.tsx:1329 `investorCriteriaAsks`<br>app/components/portal/PersonaPropertiesDashboard.tsx:1365 `renderPickedForYou`<br>lib/portal/persona-config.ts:188 `statedInvestorCriteriaFromForm`<br>app/actions/journey-tasks.ts:161 `statedInvestorCriteriaFromForm` | Was: an investor who stated nothing was shown a 7% target cap rate and 'Buy and Hold' as her own goal (baseline B6), and phase 1 still ranked her by price per square foot, a goal chosen for her. Now (gate PF) the list is ranked by what the client STATED: Buy and Hold and House Hacking on income (homes that clear her stated cap-rate target first, then sourced cap rate, HOA, price per square foot), Fix and Flip and BRRRR on buying below value (price per square foot, oldest construction, time on market), Wholesale on time on market — three strategies, three orders, each explained. No strategy, or one outside the list: newest first, said, and the strategy is asked first. A first-time buyer's STATED budget and minimum beds and baths partition the list; an inferred value never filters, and a missing budget is asked in Search. A cap rate comes only from the one rent reader (estimateMonthlyRentFromComps, provider-sourced comparable asking rents, eligibility checked before spend) less a standing 45% operating-cost assumption named in its basis; it is looked up only for an income strategy, at most three lookups per view, and otherwise HELD with the reason (dark lane, one comparable, not looked up). A rent is never invented. The investor's Deal Flow tab now renders the ranking (her layout had no Saved tab, so phase 1's ranking reached no screen). Still short of M3: the order is a fixed rule per stated strategy, not a plan that adapts to what she views, saves or tours; seller, relocation and other personas are unchanged; smart-insights keeps a second investor-goal store with its own defaults (targetCapRate \|\| 6), reported, not merged; the first-time buyer's budget and criteria journey forms still do not save (Search does); each income view can spend up to three provider rent requests (no rental cache). |
+| `coaching` | ZD3 · Z21 · RA11 · RA14 · P14 · CL | M2 → M3 | OPEN ENGINEERING → PARTIAL | driven test · `test:wave159-zd3` | lib/kernel/agent-coaching.ts:434 `composeCoachingBrief`<br>lib/kernel/agent-coaching.ts:401 `peerContextFor`<br>lib/kernel/agent-coaching.ts:863 `peerContextFor`<br>lib/kernel/agent-coaching.ts:896 `composeCoachingBrief`<br>lib/kernel/agent-coaching.ts:308 `learnedNextPlan`<br>lib/kernel/agent-coaching.ts:604 `learnedNextPlan`<br>lib/kernel/agent-coaching.ts:795 `coachingHistoryFor`<br>lib/kernel/agent-coaching.ts:862 `coachingHistoryFor`<br>app/dashboard/coaching/coaching-dashboard-client.tsx:751 `weeklyReport.next_plan.label`<br>app/dashboard/coaching/page.tsx:60 `getAgentWeeklyReport`<br>lib/kernel/agent-coaching.ts:1415 `coachingHelpLadder`<br>lib/kernel/agent-coaching.ts:1583 `coachingHelpLadder`<br>lib/kernel/agent-coaching.ts:2431 `revokeMentorClientContext`<br>app/actions/onboarding/mentor-session.ts:389 `revokeMentorClientContext`<br>app/dashboard/coaching/coaching-extras.tsx:56 `revokeClientShareAction`<br>app/dashboard/coaching/page.tsx:132 `getBuyerCoaching` | Was: one weekly brief from fixed thresholds — two agents with different numbers got the same advice, and a mentor's client share could only expire. Now the brief ranks THIS agent's leaks by how far past the flag point each sits, against her office's (else brokerage's) median — two agents with the B2 numbers get different focuses ('Cold book first' vs 'Tour to offer first'), each with its evidence and the runner-up it beat; last week's focus is re-measured from the stored brief, and one that moved gives way. Phase 2 (gate CL): when a focus STALLS, the next approach is picked from HER OWN measured record (coachingHistoryFor reads her stored briefs and moment outcomes): each approach available to her now (a mentor play only with an assigned mentor, a course play only with a course that teaches it and that she has not passed) is scored by what moved her metrics when she used it before. Two agents with the same stalled leak and different histories get different next approaches, each naming its evidence; with no usable history the standard step is used and LABELLED as such; a refused read says 'could not be read', never 'no record'; another tenant's rows are not her record. A teachable moment leads by the safe-failure ladder (assigned mentor → course with a quiz she has not passed → proven template → one question), never an invented resource, and its outcome is measured. The agent can end a mentor share early (revokeClientShareAction, receipted). Still short of M4: the approaches are a fixed catalogue per leak (chosen by her measured deltas, never generated); the competency model is stubbed in the proof; each coaching page view writes up to ten buyer-card receipts. |
+| `persona_portals` | ZD3 · P11 · RA14 · PF | M1 → M2 | OPEN ENGINEERING → PARTIAL | driven test · `test:wave159-zd3` | lib/portal/persona-config.ts:172 `getInvestorCriteria`<br>lib/portal/persona-config.ts:2508 `planPersonaRecommendations`<br>app/actions/ai-client-portal.ts:108 `planPersonaRecommendations`<br>lib/property/rent-estimate.ts:383 `capRateFromProviderRent`<br>app/actions/ai-client-portal.ts:181 `capRateFromProviderRent`<br>app/actions/ai-client-portal.ts:181 `estimateMonthlyRentFromComps`<br>app/components/portal/PersonaPropertiesDashboard.tsx:1329 `investorCriteriaAsks`<br>app/components/portal/PersonaPropertiesDashboard.tsx:1365 `renderPickedForYou`<br>lib/portal/persona-config.ts:188 `statedInvestorCriteriaFromForm`<br>app/actions/journey-tasks.ts:163 `statedInvestorCriteriaFromForm` | Was: an investor who stated nothing was shown a 7% target cap rate and 'Buy and Hold' as her own goal (baseline B6), and phase 1 still ranked her by price per square foot, a goal chosen for her. Now (gate PF) the list is ranked by what the client STATED: Buy and Hold and House Hacking on income (homes that clear her stated cap-rate target first, then sourced cap rate, HOA, price per square foot), Fix and Flip and BRRRR on buying below value (price per square foot, oldest construction, time on market), Wholesale on time on market — three strategies, three orders, each explained. No strategy, or one outside the list: newest first, said, and the strategy is asked first. A first-time buyer's STATED budget and minimum beds and baths partition the list; an inferred value never filters, and a missing budget is asked in Search. A cap rate comes only from the one rent reader (estimateMonthlyRentFromComps, provider-sourced comparable asking rents, eligibility checked before spend) less a standing 45% operating-cost assumption named in its basis; it is looked up only for an income strategy, at most three lookups per view, and otherwise HELD with the reason (dark lane, one comparable, not looked up). A rent is never invented. The investor's Deal Flow tab now renders the ranking (her layout had no Saved tab, so phase 1's ranking reached no screen). Still short of M3: the order is a fixed rule per stated strategy, not a plan that adapts to what she views, saves or tours; seller, relocation and other personas are unchanged; smart-insights keeps a second investor-goal store with its own defaults (targetCapRate \|\| 6), reported, not merged; the first-time buyer's budget and criteria journey forms still do not save (Search does); each income view can spend up to three provider rent requests (no rental cache). |
 | `unified_inbox` | ZD3 · P7 · LT | M2 → M3 | PARTIAL → PARTIAL | driven test · `test:wave159-zd3` | lib/kernel/completion-tracking.ts:981 `inboxThreadOutcome`<br>app/actions/ai-communication-hub.ts:358 `inboxThreadOutcome`<br>lib/communications/inbound-record.ts:957 `openLeadObligation`<br>lib/communications/inbound-record.ts:472 `openLeadObligation`<br>lib/kernel/communications.ts:1050 `attachLeadThreadOutcomes`<br>lib/kernel/communications.ts:722 `attachLeadThreadOutcomes`<br>lib/kernel/communications.ts:515 `leadThreadReach`<br>lib/ai-isa/followup-arbiter.ts:3677 `proposeLeadThreadNextAction`<br>lib/kernel/communications.ts:1057 `proposeLeadThreadNextAction`<br>app/dashboard/communications/inbox/components/ConversationList.tsx:260 `convo.outcome.explanation`<br>app/dashboard/communications/inbox/InboxClient.tsx:575 `selectedConvo.outcome.explanation`<br>app/dashboard/communications/inbox/InboxClient.tsx:582 `selectedConvo.proposal` | Was: the inbox listed threads with no word on whether anything was answered. Now, inside the one inbox (no second inbox), every conversation thread carries its outcome read from the obligation the inbound path opens (manager_completions inbound_response): answered and verified with the owning manager's decision reason and evidence, awaiting an answer, handed to a person, overdue (worst wins; stall named, attempts counted), withdrawn, not tracked, or — on a refused read — not checked. Phase 2 (gate LT): LEAD threads get the same outcome by the same rule (inboxThreadOutcome moved to the obligation module, one rule for contact and lead threads; the inbound lead path opens the obligation). They are scoped by the brokerage's lead visibility: a lead-desk seat sees its scope of the brokerage's lead threads, an agent sees only leads held by her own seat that the AI ISA qualified or that showed positive intent, a seat with neither sees none, and a visibility check that cannot run shows none and says so. For a lead thread the arbiter PROPOSES the next action (action, why, when, what it did not choose); the inbox sends nothing on its own. Plain words only; another tenant's obligation never marks a thread answered. Still short of M4: only the inbound-response obligation is read; the proposal is not acted on or measured; a nurtured lead's obligation stays open until a person answers; the lead door is stubbed in the proof. |
 | `portal_questions_learning` | ZD3 · Z21 · RA11 · P15 · FQ | M2 → M3 | OPEN ENGINEERING → PARTIAL | driven test · `test:wave159-zd3` | lib/customer-intelligence/website-question-topics.ts:476 `draftFaqArticle`<br>lib/customer-intelligence/website-question-topics.ts:642 `draftFaqArticle`<br>lib/customer-intelligence/website-question-topics.ts:224 `faqAnswerVerdict`<br>lib/customer-intelligence/website-question-topics.ts:266 `faqAnswerVerdict`<br>lib/customer-intelligence/website-question-topics.ts:278 `measureFaqAnswers`<br>lib/customer-intelligence/website-question-topics.ts:721 `measureFaqAnswers`<br>lib/customer-intelligence/website-question-topics.ts:609 `reviewFaqAnswerOnQuestion`<br>app/dashboard/campaigns/roi/roi-dashboard-client.tsx:1154 `metrics.faqAnswers`<br>app/api/widget/message/route.ts:190 `considerCustomerQuestion`<br>lib/education/client-tutor.ts:239 `considerCustomerQuestion` | Was: a recurring portal question became a content topic and stopped there. Phase 1: crossing the distinct-asker floor opens ONE FAQ draft per tenant and topic (status draft, customer audience, authored by nobody, the answer left blank for a person to write). Phase 2 (gate FQ): the loop MEASURES. After an answer is published, distinct askers on that topic in the window after publication are counted against the same window before it, and the answer is kept (repeats fell), sent to a person to revise (they did not fall by half), or sent to a person to retire (they rose by half or more), with the sample shown; below the baseline floor it makes NO CLAIM, and too soon after publication it waits. The ROI card shows each answer's verdict and sample; a new repeat question re-reviews its topic's answer and opens one task for a person. One person asking six times is one asker; another tenant's askers never count; an unpublished draft is never measured. Graded M3 on the round's precedent for an outcome-measured, rule-driven loop. Still short of M4: the thresholds are fixed, not learned; revise and retire go to a person and nothing rewrites the answer (by design: no model-authored answer); a question counts toward a topic only when the classifier files it under that topic. |
 | `knowledge_academy` | ZD3 · Z21 · RA11 · RA14 | M2 → M2 (unchanged) | PARTIAL → COMPLETE WITH PROOF | driven test · `test:wave159-zd3` | app/actions/learning-modules.ts:194 `updateLearningModuleAction`<br>app/dashboard/admin/learning-modules/learning-modules-client.tsx:189 `updateLearningModuleAction`<br>lib/academy/course-completion.ts:47 `recordCourseAttempt`<br>lib/academy/course-completion.ts:70 `gradeQuiz` | GRADE UNCHANGED (the gap was proof, not intelligence). Driven end to end over the FAQ draft: the tenant's owner of record publishes it with a quiz (receipted); an agent, a team lead and a per-office broker are refused; it is in the Academy; a wrong answer completes nothing, a passing graded attempt completes it once, the award lands once. Still short: the once-only award lock is the database function's (m968), shimmed in this proof. |
