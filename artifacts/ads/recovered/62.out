@@ -1,0 +1,53 @@
+  ✗ no NEW in-memory comparison against a value the column can never hold (23 total, 17 baselined) — lib/ads/ad-manager.ts: status [ad_manager_actions] compare "live"; lib/ads/ad-manager.ts: status [ad_manager_actions] compare "launching"; lib/ads/ad-manager.ts: status [ad_manager_actions] compare "paused"; lib/ads/ad-manager.ts: status [ad_manager_actions] compare "launching"
+ ✗ Failures:
+628:export function rowVariables(code: string): { rows: Map<string, Set<string>>; lists: Map<string, Set<string>> } {
+629-  const rows = new Map<string, Set<string>>()
+630-  const lists = new Map<string, Set<string>>()
+631-  const put = (into: Map<string, Set<string>>, name: string, tables: Iterable<string>) => {
+632-    let s = into.get(name)
+633-    if (!s) { s = new Set(); into.set(name, s) }
+634-    for (const t of tables) s.add(t)
+635-  }
+636-
+637-  // Seed: whatever a `.from("table")` chain was assigned to, TAGGED WITH THAT TABLE.
+638-  //
+639-  // The table has to travel with the variable. Without it, judging is forced to
+640-  // take the union of every table in the file that has a CHECK on that column
+641-  // name, and lib/portal/resolve-seller-context.ts is the case that proved it
+642-  // wrong: `offers.find((o) => o.status === "accepted")` was reported as a value
+643-  // `status` cannot hold, because the file elsewhere reads `listings.status` and
+644-  // `offers.status` carries no CHECK at all. `o` is an OFFERS row; the listings
+645-  // vocabulary has no authority over it. A false entry in a shrink-only ratchet
+646-  // can never be burned down.
+647-  //
+648-  // The quoted snake_case argument is what keeps `Array.from(x)` out.
+649-  const fromRe = /\.from\(\s*["']([a-z_][a-z0-9_]*)["']\s*\)/g
+650-  let m: RegExpExecArray | null
+651-  while ((m = fromRe.exec(code))) {
+652-    // An EMBEDDED table's rows arrive nested inside this chain's rows, so the
+653-    // variable legitimately carries both shapes. Attaching the embed here is what
+654-    // lets a comparison on an embedded column be judged at all — the receiver
+655-    // tracking cannot follow `s.feedback` into a nested property.
+656-    const tables = [m[1]]
+657-    for (const sel of selectArgs(code.slice(m.index, m.index + 1500))) {
+658-      for (const em of sel.matchAll(/(?:[A-Za-z_$][\w$]*\s*:\s*)?([a-z_][a-z0-9_]*)\s*\(/g)) tables.push(em[1])
+659-      break
+660-    }
+661-    const back = code.slice(Math.max(0, m.index - 300), m.index)
+662-    const named = /(?:const|let|var)\s*\{\s*data\s*:\s*([A-Za-z_$][\w$]*)[^}]*\}\s*=\s*[^=;]*$/.exec(back)
+663-    if (named) { put(lists, named[1], tables); put(rows, named[1], tables); continue }
+664-    if (/(?:const|let|var)\s*\{\s*data\b[^}]*\}\s*=\s*[^=;]*$/.test(back)) { put(lists, "data", tables); put(rows, "data", tables); continue }
+665-    const plain = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*[^=;]*$/.exec(back)
+666-    if (plain) { put(lists, plain[1], tables); put(rows, plain[1], tables) }
+667-  }
+668-
+669-  // Fixpoint — aliases and callback parameters, until nothing new appears.
+670-  const idsIn = (s: string) => [...s.matchAll(/[A-Za-z_$][\w$]*/g)].map((x) => x[0])
+671-  const size = () => [...rows.values()].reduce((n, s) => n + s.size, rows.size)
+672-    + [...lists.values()].reduce((n, s) => n + s.size, lists.size)
+673-  for (let pass = 0; pass < 5; pass++) {
+--
+712:  const { rows } = rowVariables(src)
+713-  if (rows.size === 0) return []
+714-  const out: MemVocabViolation[] = []
+715-
