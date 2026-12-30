@@ -526,16 +526,18 @@ export function TrialFunnelForm({ tiers = [], funnelSnapshots = {}, initialTier 
             const unavailable = g.documents.length === 0 || (g.group === "subscription" && !renewalTerms)
             return (
               <div key={g.group} className="space-y-1.5" data-acknowledgment={g.group}>
-                <label htmlFor={`gs-ack-${g.group}`} className={`flex items-start gap-2 text-sm ${unavailable ? "text-muted-foreground" : ""}`}>
-                  <input id={`gs-ack-${g.group}`} type="checkbox" required className="mt-0.5 h-4 w-4 shrink-0" checked={acks[g.group] === true} disabled={unavailable}
-                    onChange={(e) => setAcks((prev) => ({ ...prev, [g.group]: e.target.checked }))} aria-describedby={`gs-ack-${g.group}-docs`} />
-                  <span><span className="sr-only">Required. </span>{g.label}</span>
-                </label>
+                {/* Clearance memo string B-01: the automatic-renewal terms in bold, DIRECTLY ABOVE the box that agrees to them
+                    (Cal. Bus. & Prof. Code § 17602(a)(1): clear and conspicuous, in visual proximity to the request for consent). */}
                 {g.group === "subscription" && (
-                  <p className="ml-6 rounded-md bg-muted/40 p-2 text-xs" data-renewal-terms="shown">
+                  <p id={`gs-ack-${g.group}-terms`} className="rounded-md bg-muted/40 p-2 text-sm font-semibold" data-renewal-terms="shown">
                     {renewalTerms ?? "The plan's price could not be loaded, so the subscription cannot be accepted yet. Reload the page."}
                   </p>
                 )}
+                <label htmlFor={`gs-ack-${g.group}`} className={`flex items-start gap-2 text-sm ${unavailable ? "text-muted-foreground" : ""}`}>
+                  <input id={`gs-ack-${g.group}`} type="checkbox" required className="mt-0.5 h-4 w-4 shrink-0" checked={acks[g.group] === true} disabled={unavailable}
+                    onChange={(e) => setAcks((prev) => ({ ...prev, [g.group]: e.target.checked }))} aria-describedby={g.group === "subscription" ? `gs-ack-${g.group}-terms gs-ack-${g.group}-docs` : `gs-ack-${g.group}-docs`} />
+                  <span><span className="sr-only">Required. </span>{g.label}</span>
+                </label>
                 <ul id={`gs-ack-${g.group}-docs`} className="ml-6 space-y-0.5 text-xs text-muted-foreground">
                   {g.documents.map((d) => (
                     <li key={d.key}>

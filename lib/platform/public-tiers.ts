@@ -98,7 +98,9 @@ export function subscriptionRenewalTerms(o: SubscriptionOffer): string {
     return `Your ${o.trialDays}-day free trial starts with no card, and nothing is charged during it; the trial does not turn into a paid plan by itself. If you later subscribe to the ${name} plan, it renews automatically each month at ${formatTierPrice(o.tier.monthlyCents)} a month${annual} until you cancel${setup}. ${cancel}`
   }
   const period = o.billingCycle === "annual" ? "year" : "month"
-  return `You are subscribing to the ${name} plan now. It renews automatically each ${period} at ${formatTierPrice(cents)} a ${period} until you cancel${setup}. ${cancel} You keep access until the end of the ${period} you paid for.`
+  // Clearance memo string B-01 (02 §3, §4): the notices the lifecycle sweep sends (lib/billing/stripe-subscription-ops.ts) and the
+  // 30-day price-change lead (PRICE_CHANGE_NOTICE_DAYS) are stated here, where the person agrees.
+  return `You are subscribing to the ${name} plan now. It renews automatically each ${period} at ${formatTierPrice(cents)} a ${period} until you cancel${setup}. ${cancel} You keep access until the end of the ${period} you paid for. We email you before each renewal: 7 days ahead for a monthly plan, and at least 30 days ahead for a yearly plan. A price change takes effect only after 30 days' notice.`
 }
 
 /** The card's call to action: a quoted tier opens the sales door, never a trial/checkout. */

@@ -565,6 +565,15 @@ export async function cancelSubscription(subscriptionId: string) {
     console.warn("[cancelSubscription] SUBSCRIPTION_CANCELLED emit failed:", (err as any)?.message)
   }
 
+  // 02 §5: every cancellation is confirmed by email, on the billing rail (once per subscription and end date). Best-effort: the
+  // cancellation above already stands, and an email that does not go out tells platform billing.
+  try {
+    const { sendCancellationConfirmation } = await import("@/lib/billing/stripe-subscription-ops")
+    await sendCancellationConfirmation(svc, { id: subscriptionId, brokerage_id: ctx.brokerageId }, endsAt)
+  } catch (err) {
+    console.warn("[cancelSubscription] cancellation confirmation not sent:", (err as any)?.message)
+  }
+
   // Revalidate inside function to avoid module-level server dependency
   const { revalidatePath } = await import("next/cache")
   revalidatePath("/settings/billing")

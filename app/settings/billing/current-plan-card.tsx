@@ -383,7 +383,7 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan =
                   {saveOffer.headline}
                 </DialogTitle>
                 <DialogDescription>
-                  Accept the offer below and keep your AI team working — or continue to cancellation.
+                  Accept the offer below and keep your AI team working — or decline it and cancel now.
                 </DialogDescription>
               </DialogHeader>
               <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-4 space-y-1">
@@ -404,9 +404,14 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan =
                   {busy ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
                   Accept offer &amp; stay
                 </Button>
-                <Button variant="ghost" className="text-red-600" disabled={busy} onClick={() => setCancelStep("confirm")}>
-                  No thanks — continue to cancel
+                {/* Clearance memo string B-04 (02 §5): the button that FINISHES canceling stays beside the offer — one click
+                    declines the offer and cancels, with no further screen. */}
+                <Button variant="outline" className="border-red-300 text-red-700 hover:bg-red-50" disabled={busy} onClick={handleCancelSubscription}>
+                  {busy ? "Cancelling…" : "Decline the offer and cancel subscription"}
                 </Button>
+                <p className="text-xs text-muted-foreground">
+                  Canceling stops the next renewal. You keep access until {renewalDate}, and nothing is deleted.
+                </p>
               </div>
             </>
           )}
@@ -417,12 +422,12 @@ export function CurrentPlanCard({ subscription, tier, tiers, brokerageId, plan =
                 <DialogTitle>Cancel Subscription?</DialogTitle>
                 <DialogDescription asChild>
                   <div className="space-y-2">
-                    <p>Are you sure you want to cancel your subscription? This will:</p>
+                    <p>Canceling stops the next renewal. Nothing more is charged for this subscription.</p>
                     <ul className="list-disc list-inside space-y-1 text-sm">
-                      <li>Remove access to premium features at period end</li>
-                      <li>Limit your agent count to the free tier</li>
-                      <li>Disable AI-powered features</li>
-                      <li>Archive data beyond retention limits</li>
+                      <li>Your account keeps full access until the end of the period you paid for.</li>
+                      <li>After that, the Service stops for your account.</li>
+                      <li>Nothing is deleted: your records are kept, and you can ask for an export at any time.</li>
+                      <li>We confirm the cancellation by email.</li>
                     </ul>
                     <p className="font-medium pt-2">
                       Your subscription will remain active until {renewalDate}.
