@@ -74,7 +74,7 @@ export const CinemaFinish: React.FC<CinemaFinishProps> = ({ compositionId, input
   })
   // Strictly increasing even when the cap leaves a 1-frame tail on a very short
   // render ([d − 1, d − 1] threw inside interpolate — lane 85E).
-  const tail = interpolate(frame, [Math.min(durationInFrames - edges.tail, durationInFrames - 2), durationInFrames - 1], [0, 1], {
+  const tail = edges.tail === 0 ? 0 : interpolate(frame, [Math.min(durationInFrames - edges.tail, durationInFrames - 2), durationInFrames - 1], [0, 1], {
     extrapolateLeft: "clamp", extrapolateRight: "clamp", easing: Easing.bezier(...CINEMA_EASING.exit),
   })
   const filter = gradeFilter(spec.look)
