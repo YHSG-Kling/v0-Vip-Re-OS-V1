@@ -45,6 +45,7 @@ import { readFileSync, existsSync, writeFileSync } from "node:fs"
 import { walkTs } from "./runtime-roots"
 import { join, relative } from "node:path"
 import { stripComments, blankStrings } from "./strip-comments"
+import { runCensus } from "./orphan-export-census"
 
 const root = process.cwd()
 /**
@@ -506,16 +507,25 @@ if (!isFrameworkCalled({ file: "app/api/health/route.ts", name: "HEAD" }) || !is
   process.exit(1)
 }
 
+// Identifier index: the same rule as the per-name `\b…\b` scan over every file it replaces (a `$` name still takes the regex),
+// in seconds rather than ~7 minutes of CPU. Parity was checked against `--list-a` output taken before the change.
+const identIndex = new Map<string, string[]>()
+for (const f of files) {
+  for (const t of new Set(useCache.get(f)!.match(/[A-Za-z0-9_]+/g) ?? [])) {
+    const list = identIndex.get(t)
+    if (list) list.push(f); else identIndex.set(t, [f])
+  }
+}
+const usersOf = (name: string, from: string): string[] => {
+  if (!name.includes("$")) return (identIndex.get(name) ?? []).filter((f) => f !== from)
+  const re = new RegExp(`\\b${name.replace(/\$/g, "\\$")}\\b`)
+  return files.filter((f) => f !== from && re.test(useCache.get(f)!))
+}
+
 const orphans: ExportRef[] = []
 for (const e of exportsFound) {
   if (isFrameworkCalled(e)) continue
-  const re = new RegExp(`\\b${e.name.replace(/\$/g, "\\$")}\\b`)
-  let referenced = false
-  for (const f of files) {
-    if (f === e.file) continue
-    if (re.test(useCache.get(f)!)) { referenced = true; break }
-  }
-  if (!referenced) orphans.push(e)
+  if (usersOf(e.name, e.file).length === 0) orphans.push(e)
 }
 
 const proofRoot = join(root, "scripts")
@@ -531,10 +541,11 @@ if (existsSync(proofRoot)) {
 }
 
 /** Does any OTHER product file name this export? */
-const usedInProduct = (name: string, from: string) => {
-  const re = new RegExp(`\\b${name.replace(/\$/g, "\\$")}\\b`)
-  return files.some((f) => f !== from && re.test(useCache.get(f)!))
-}
+const usedInProduct = (name: string, from: string) => usersOf(name, from).length > 0
+
+const proofIdents = new Set<string>()
+for (const p of proofCorpus) for (const t of p.match(/[A-Za-z0-9_]+/g) ?? []) proofIdents.add(t)
+const inProof = (name: string, re: RegExp) => (name.includes("$") ? proofCorpus.some((p) => re.test(p)) : proofIdents.has(name))
 
 const reachedModule = new Map<string, boolean>()
 for (const o of orphans) {
@@ -594,12 +605,23 @@ for (const o of orphans) {
   const tag = adjudicationTag(o.file, o.name)
   if (tag) { cat.adjudicated++; adjudicatedExports.push({ file: o.file, name: o.name, tag }) }
   else if (reachedModule.get(o.file) && selfHits > 1) { cat.internal++; internalExports.push({ file: o.file, name: o.name }) }
-  else if (proofCorpus.some((p) => re.test(p))) { cat.proofOnly++; proofOnlyExports.push({ file: o.file, name: o.name }) }
+  else if (inProof(o.name, re)) { cat.proofOnly++; proofOnlyExports.push({ file: o.file, name: o.name }) }
   else {
     cat.trulyDead++
     deadByFile[o.file] = (deadByFile[o.file] ?? 0) + 1
     deadExports.push({ file: o.file, name: o.name })
   }
+}
+
+// `--census` (npm run test:unwired-census) — the unwired-capability ledger: this census's orphan set plus the branches no
+// caller fires. scripts/orphan-export-census.ts; writes only under UNWIRED_CENSUS_WRITE=1.
+if (process.argv.includes("--census")) {
+  const exportsByFile = new Map<string, string[]>()
+  for (const e of exportsFound) if (!isFrameworkCalled(e)) (exportsByFile.get(e.file) ?? exportsByFile.set(e.file, []).get(e.file)!).push(e.name)
+  process.exit(runCensus({
+    root, raw: corpus, exportsScanned: exportsFound.length, exportsByFile, exportUsers: usersOf,
+    unwired: [...proofOnlyExports.map((o) => ({ ...o, kind: "A" as const })), ...deadExports.map((o) => ({ ...o, kind: "C" as const }))],
+  }))
 }
 
 /**
