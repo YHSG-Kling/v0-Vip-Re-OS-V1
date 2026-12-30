@@ -11,7 +11,7 @@
  * a client component.
  */
 import { createServiceClient } from "@/lib/supabase/service"
-import { decryptSecretFields } from "@/lib/security/secret-crypto"
+import { decryptSecret, decryptSecretFields, encryptSecret } from "@/lib/security/secret-crypto"
 // NOTE: `queueContactEnrichment` is imported DYNAMICALLY at its call site below,
 // not statically at module scope. lib/enrichment/contact-enrichment-core.ts is
 // `server-only` (it holds the service client and the paid PeopleData/OSINT
@@ -45,9 +45,11 @@ export interface AdLeadInput {
   privacyPolicyUrl?: string | null
   /** Why the form's legal content could not be fetched (m978 fetch_error) — so an 'unknown' status names its cause. */
   legalContentFetchError?: string | null
+  /** ROUTE TO WHO PAID (OI-W160-2): the Meta campaign the lead itself names, and whether Meta says it was a paid click. */
+  paidSource?: import("@/lib/lead-assignment/paid-source-owner").PaidSourceRef | null
 }
 
-export interface AdLeadResult { ok: boolean; contactId?: string; created?: boolean; reason?: string }
+export interface AdLeadResult { ok: boolean; contactId?: string; created?: boolean; reason?: string; refused?: string }
 
 /**
  * Create or update a CONSENTED contact from an ad lead-form submission, and write
@@ -90,6 +92,7 @@ export async function ingestConsentedAdLead(
   const c8 = await captureConsentedContact({
     brokerageId: input.brokerageId,
     ownerAgentId: input.agentId ?? null,
+    paidSource: input.paidSource ?? null,
     source: `ad_lead_form:${input.platform ?? "meta"}`,
     // TOMBSTONE (wave 149, lane 149A — owner ruling 3, m935): `contact_type: "lead"` stood here. 'lead' is the acquisition
     // ladder's TABLE, not an intent; an ad-form submitter's intent is not yet known, so contact_type stays NULL (omitted).
@@ -110,7 +113,7 @@ export async function ingestConsentedAdLead(
     },
   }, { client: supabase })
   for (const w of c8.warnings) console.warn(`[ad-lead-intake] consented intake: ${w}`)
-  if (!c8.ok || !c8.contactId) return { ok: false, reason: c8.reason ?? c8.refused ?? "capture failed" }
+  if (!c8.ok || !c8.contactId) return { ok: false, reason: c8.reason ?? c8.refused ?? "capture failed", refused: c8.refused }
   return { ok: true, contactId: c8.contactId, created: c8.action === "created" && !c8.replay }
 }
 
@@ -127,7 +130,7 @@ export function pickMetaField(fields: MetaLeadField[], ...names: string[]): stri
   return null
 }
 
-export type MetaLeadStage = "no_credential" | "no_fields" | "graph_error" | "rejected" | "ingested"
+export type MetaLeadStage = "no_credential" | "no_fields" | "graph_error" | "capture_failed" | "rejected" | "ingested"
 
 /**
  * Resolve + ingest ONE Meta lead by reference. Used by the leadgen webhook
@@ -137,7 +140,8 @@ export type MetaLeadStage = "no_credential" | "no_fields" | "graph_error" | "rej
  *   no_credential — the page isn't mapped to a brokerage (yet)
  *   graph_error   — transient Graph API failure (retryable)
  *   no_fields     — the lead's field_data isn't available (yet)
- *   rejected      — fields resolved but unusable (no email/phone)
+ *   capture_failed — the lead was read but could not be saved this time (retryable)
+ *   rejected      — terminal: no email / phone, or not an identifiable person
  *   ingested      — the consented contact exists
  */
 export async function ingestMetaLeadByRef(
@@ -150,32 +154,41 @@ export async function ingestMetaLeadByRef(
     inlineFields?: MetaLeadField[] | null
   },
 ): Promise<{ ok: boolean; stage: MetaLeadStage; brokerageId?: string; contactId?: string }> {
-  const { data: cred, error: credError } = await svc.from("platform_credentials")
-    .select("brokerage_id, access_token")
-    .eq("platform", "facebook").eq("account_id", input.pageId).maybeSingle()
+  // THE PAGE MAP: `platform_credentials.account_id` is the AD ACCOUNT, so the Pages a connect listed are recorded in config
+  // (`page_<pageId>`, with the Page token encrypted beside it — connectMetaLeadPages). account_id stays as the legacy match.
+  const pageId = String(input.pageId ?? "").replace(/[^A-Za-z0-9_-]/g, "")
+  const credentialRows = () => svc.from("platform_credentials").select("brokerage_id, access_token, config").eq("platform", "facebook")
+  let found = await credentialRows().not(`config->>page_${pageId}`, "is", null).limit(1)
+  if (!found.error && !found.data?.length) found = await credentialRows().eq("account_id", input.pageId).limit(1)
   // Wave 150 (150U): a REFUSED credential read is a transient failure (retryable, parked), never "this page is not mapped".
-  if (credError) {
-    console.error(`[ad-lead-intake] page credential read refused for page ${input.pageId}: ${credError.message}`)
+  if (found.error) {
+    console.error(`[ad-lead-intake] page credential read refused for page ${input.pageId}: ${found.error.message}`)
     return { ok: false, stage: "graph_error" }
   }
-  const c = decryptSecretFields(cred as { brokerage_id?: string; access_token?: string } | null, ["access_token"])
+  const row = ((found.data ?? []) as Array<{ brokerage_id?: string; access_token?: string; config?: Record<string, string> | null }>)[0] ?? null
+  const c = decryptSecretFields(row, ["access_token"])
   if (!c?.brokerage_id) return { ok: false, stage: "no_credential" }
+  const pageToken = c.config?.[`page_token_${pageId}`]
+  const token = (pageToken ? decryptSecret(pageToken) : null) || c.access_token
 
   let fields: MetaLeadField[] = Array.isArray(input.inlineFields) ? input.inlineFields : []
-  if (fields.length === 0 && input.leadgenId && c.access_token) {
+  let paidSource: import("@/lib/lead-assignment/paid-source-owner").PaidSourceRef | null = null
+  if (fields.length === 0 && input.leadgenId && token) {
     // Wave 71A: routes through the official `facebook-nodejs-business-sdk`
     // adapter (lib/providers/meta/client.ts) instead of a raw `fetch`.
     const { graphGet } = await import("@/lib/providers/meta/client")
-    const res = await graphGet<{ field_data?: MetaLeadField[] }>(c.access_token, [input.leadgenId])
+    const res = await graphGet<{ field_data?: MetaLeadField[]; campaign_id?: string; created_time?: string; is_organic?: boolean }>(
+      token, [input.leadgenId], { fields: "field_data,ad_id,adset_id,campaign_id,created_time,is_organic" })
     if (!res.ok) return { ok: false, stage: "graph_error", brokerageId: c.brokerage_id }
     fields = res.data?.field_data ?? []
+    if (res.data?.campaign_id) paidSource = { via: "meta", externalCampaignId: res.data.campaign_id, createdTime: res.data.created_time ?? null, isOrganic: res.data.is_organic ?? null }
   }
   if (fields.length === 0) return { ok: false, stage: "no_fields", brokerageId: c.brokerage_id }
 
   // THE FORM'S OWN LEGAL CONTENT (wave 150, lane 150U): fetched once per (tenant, form), stored UNKNOWN until a person verifies
   // it against the live form; only verified wording becomes this lead's consent text.
   const legal = input.formId
-    ? await resolveAdFormLegalContent(svc, { brokerageId: c.brokerage_id, platform: "facebook", formId: input.formId, accessToken: c.access_token ?? null })
+    ? await resolveAdFormLegalContent(svc, { brokerageId: c.brokerage_id, platform: "facebook", formId: input.formId, accessToken: token ?? null })
     : { status: "unknown" as const, consentText: null, privacyPolicyUrl: null, fetchError: null }
 
   const res = await ingestConsentedAdLead({
@@ -191,9 +204,45 @@ export async function ingestMetaLeadByRef(
     legalContentStatus: legal.status,
     privacyPolicyUrl: legal.privacyPolicyUrl,
     legalContentFetchError: legal.fetchError,
+    paidSource,
   }, svc)
-  if (!res.ok) return { ok: false, stage: "rejected", brokerageId: c.brokerage_id }
+  if (!res.ok) {
+    // Terminal only when the person can never be saved; a refused read or write is retried (the reconciler replays it).
+    const terminal = res.reason === "need an email or phone" || res.refused === "not_identifiable"
+    if (!terminal) console.error(`[ad-lead-intake] lead ${input.leadgenId ?? "?"} not captured (will be retried): ${res.reason}`)
+    return { ok: false, stage: terminal ? "rejected" : "capture_failed", brokerageId: c.brokerage_id }
+  }
   return { ok: true, stage: "ingested", brokerageId: c.brokerage_id, contactId: res.contactId }
+}
+
+// ── The Pages a Meta connect can receive leads from ──────────────────────────────────────────────────────────────────
+
+/**
+ * At connect time: list every Page the person manages, subscribe each to `leadgen`, and return the credential config that maps a
+ * Page to this connection (`page_<id>`) with its Page token encrypted (`page_token_<id>`). `problem` names what is NOT connected.
+ */
+export async function connectMetaLeadPages(userToken: string): Promise<{ config: Record<string, string>; problem: string | null }> {
+  const { graphGet, graphPost } = await import("@/lib/providers/meta/client")
+  const config: Record<string, string> = {}
+  const problems: string[] = []
+  let after: string | undefined
+  for (let page = 0; page < 20; page++) {
+    const res = await graphGet<{ data?: Array<{ id: string; name?: string; access_token?: string }>; paging?: { cursors?: { after?: string }; next?: string } }>(
+      userToken, ["me", "accounts"], { fields: "id,name,access_token", limit: 100, ...(after ? { after } : {}) })
+    if (!res.ok) { problems.push(`the Pages could not be listed (${res.error})`); break }
+    for (const p of res.data?.data ?? []) {
+      if (!p.id || !p.access_token) { problems.push(`Page ${p.name ?? p.id ?? "?"} gave no Page token`); continue }
+      config[`page_${p.id}`] = p.name || p.id
+      const enc = encryptSecret(p.access_token)
+      if (enc) config[`page_token_${p.id}`] = enc
+      const sub = await graphPost(p.access_token, [p.id, "subscribed_apps"], { subscribed_fields: "leadgen" })
+      if (!sub.ok) problems.push(`Page ${p.name ?? p.id} is not subscribed to lead forms (${sub.error})`)
+    }
+    after = res.data?.paging?.next ? res.data.paging.cursors?.after : undefined
+    if (!after) break
+  }
+  if (Object.keys(config).length === 0 && problems.length === 0) problems.push("no Facebook Page was shared, so lead forms cannot be received")
+  return { config, problem: problems.length ? problems.join("; ").slice(0, 500) : null }
 }
 
 // ── The form's legal content: UNKNOWN until verified (wave 150, lane 150U; m978) ──────────────────────────────────────────
