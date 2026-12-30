@@ -1,0 +1,13 @@
+001b4079b15aebfdcd9292014f3c56fcea226bb5 2026-12-30T07:01:13+00:00
+WIP backup (UNVERIFIED): integration head 7bdd2106552ee08b700bba85bb506b18980803bc
+main=7bdd2106552ee08b700bba85bb506b18980803bc
+keep=20f3beec17f90e92225eafc066a65fd66c1d5bc4
+
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GdDuXsLVyoQdZMvF46GBZk
+
+10222
+  580 lib/ads/ad-manager.ts
+  328 lib/ads/connectors/ad-payload.ts
+  908 total
