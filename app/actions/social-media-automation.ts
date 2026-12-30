@@ -276,7 +276,8 @@ export async function scheduleSocialPost(params: {
       }
     } catch (complianceError) {
       console.warn("[social-media-automation] Compliance evaluation failed:", complianceError)
-      // Continue if compliance service is temporarily unavailable
+      // LV-COMMS G13: a check that could not run is not a pass.
+      return { success: false, error: "The fair-housing and compliance check could not run, so nothing was scheduled. Try again.", blocked: true }
     }
 
     // status and approval_status are two AXES, not one. status is the
