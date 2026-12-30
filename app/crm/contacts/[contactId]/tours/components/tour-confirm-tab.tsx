@@ -285,6 +285,8 @@ export function TourConfirmTab({ tours, contactId, brokerageId, agentUserId, onR
         toast({ title: res.error ?? "Dispatch failed", variant: "destructive" })
         return
       }
+      // Why nothing left (e.g. the sender record was unreadable) is said, not passed off as an ordinary draft.
+      if (!res.sent && res.reason) toast({ title: res.reason, variant: "destructive" })
       if (res.sent) {
         toast({
           title: `Sent via ${(res.via ?? channel).toUpperCase()}`,
