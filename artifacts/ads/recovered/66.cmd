@@ -1,0 +1,4 @@
+S=/tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad; cd $S/wave159/successor/ads; export NODE_OPTIONS=--max-old-space-size=6144
+sed -i 's/const read = () => svc.from("ad_manager_actions")/const readQueued = () => svc.from("ad_manager_actions")/; s/let { data: queued, error: queuedErr } = await read()/let { data: queued, error: queuedErr } = await readQueued()/; s/({ data: queued, error: queuedErr } = await read())/({ data: queued, error: queuedErr } = await readQueued())/' lib/ads/ad-manager.ts
+flock $S/wave159/roundQZ/TSX.lock timeout 500 npm run -s test:check-vocabulary 2>&1 | grep -E "✗ no|RESULT" | cut -c1-400
+grep -o "no longer carries.*" $S/g_mat.log | head -0; grep "upgrade citations" -A1 $S/g_mat.log | tail -1 | tr ';' '\n'

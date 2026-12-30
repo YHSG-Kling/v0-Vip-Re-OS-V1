@@ -1,0 +1,73 @@
+
+> vip-smart-real-estate-os@0.0.0 test:vendor-budget-tier-honesty
+> tsx scripts/vendor-budget-tier-honesty-simulator.ts
+
+VENDOR BUDGET — TIER-READ HONESTY, FAIL-OPEN PRESERVED
+
+ASSERTIONS
+  ✓ E0  the dropped-error spelling survives only in prose — structural checks run comment-stripped
+  ✓ E1  every supabase read inside checkVendorBudget destructures `error` (2 read site(s) enumerated)
+  ✓ E2  the tier read's own error identifier guards a branch that RETURNS a degraded result, before any default tier is computed
+  ✓ E3  every read-error branch AND the catch still return allowed:true — the gate did not become fail-closed (3 branch(es))
+  ✓ E4  the measured verdict carries a degradedTier derived from the tier read's own data — an ABSENT record yields a measured verdict against an ASSUMED ceiling, and says so
+  ✓ E5  the tier assumed on an unreadable record is the LOWEST ceiling in the table (solo_agent = $50, min $50)
+
+ASSERTIONS — WAVE 21, THE FLAGS REACH THE SURFACE
+  ✓ E6  redactBudgetForActor's parameter type carries the degradation, declared EXACTLY ONCE, and VendorBudgetResult extends it
+  ✓ E7  BOTH view shapes carry `confidence`, a degraded verdict does not read as measured, and all THREE states are distinguishable
+  ✓ E8  EXECUTED privacy contract: a brokerage view of a DEGRADED verdict contains no amount, no ceiling, no percentage, no vendor name — not one digit — and platform staff still see all of it
+  ✓ E9  every degradation flag the gate can raise (degraded, degradedTier, degradedSpend) is inspected by budgetConfidence, and each one ALONE moves the answer off "measured"
+  ✓ E10 both surfaces render the distinction — the support drill-down flags an assumed/unmeasured verdict, and the brokerage banner no longer renders silence for one (still behind the superadmin toggle)
+
+NEGATIVE CONTROLS
+    ↳ expected red under the control: E1  every supabase read inside checkVendorBudget destructures `error` (2 read site(s) enumerated) — reads=2 errorBlind=[brokerages]
+  ✓ NEGATIVE CONTROL the tier read drops its `error` again (E1) — went RED as required
+    ↳ expected red under the control: E0  the dropped-error spelling survives only in prose — structural checks run comment-stripped — quotedInProse=true presentInCode=true
+  ✓ NEGATIVE CONTROL the defective spelling present in CODE, not just prose (E0) — went RED as required
+    ↳ expected red under the control: E1  every supabase read inside checkVendorBudget destructures `error` (3 read site(s) enumerated) — reads=3 errorBlind=[brokerages]
+  ✓ NEGATIVE CONTROL a newly added read that destructures nothing at all (E1) — went RED as required
+    ↳ expected red under the control: E2  a refused tier read is reported as degraded — nothing guards on `tierError`
+  ✓ NEGATIVE CONTROL the tier error bound but never guarded — the default computed anyway (E2) — went RED as required
+    ↳ expected red under the control: E2  the tier read's own error identifier guards a branch that RETURNS a degraded result, before any default tier is computed — errorBinding=tierError guardBeforeDefault=true returns=true degraded=true degradedTier=false
+  ✓ NEGATIVE CONTROL the tier-refusal branch stops naming WHICH half degraded (E2) — went RED as required
+    ↳ expected red under the control: E3  every read-error branch AND the catch still return allowed:true — the gate did not become fail-closed (3 branch(es)) — failClosed=[brokerages:tierError]
+  ✓ NEGATIVE CONTROL the TIER-refusal branch made fail-CLOSED (E3) — went RED as required
+    ↳ expected red under the control: E3  every read-error branch AND the catch still return allowed:true — the gate did not become fail-closed (3 branch(es)) — failClosed=[vendor_usage_tracking:error]
+  ✓ NEGATIVE CONTROL the LEDGER-refusal branch made fail-CLOSED (E3) — went RED as required
+    ↳ expected red under the control: E3  every read-error branch AND the catch still return allowed:true — the gate did not become fail-closed (3 branch(es)) — failClosed=[catch]
+  ✓ NEGATIVE CONTROL the CATCH branch made fail-CLOSED (E3) — went RED as required
+    ↳ expected red under the control: E4  the measured verdict names an assumed ceiling — the measured return carries no degradedTier — an assumed ceiling would be indistinguishable from a read one
+  ✓ NEGATIVE CONTROL the measured verdict stops naming an assumed ceiling (E4) — went RED as required
+    ↳ expected red under the control: E4  the measured verdict carries a degradedTier derived from the tier read's own data — an ABSENT record yields a measured verdict against an ASSUMED ceiling, and says so — flag=tierAssumed tierData=brokerage derived=false
+  ✓ NEGATIVE CONTROL degradedTier pinned to a literal instead of the tier read's data (E4) — went RED as required
+    ↳ expected red under the control: E5  the tier assumed on an unreadable record is the LOWEST ceiling in the table (multi_location = $2500, min $50) — assumed=multi_location ceiling=2500 lowest=50
+  ✓ NEGATIVE CONTROL the assumed tier raised off the lowest ceiling (E5) — went RED as required
+
+NEGATIVE CONTROLS — WAVE 21
+    ↳ expected red under the control: E6  redactBudgetForActor's parameter type carries the degradation, declared EXACTLY ONCE, and VendorBudgetResult extends it — paramSeesDegradation=false declaredIn=[lib/vendor-governance/budget-eval.ts] resultExtends=true
+  ✓ NEGATIVE CONTROL redactBudgetForActor narrowed back to VendorBudgetEval (the flags discarded by the signature) (E6) — went RED as required
+    ↳ expected red under the control: E6  redactBudgetForActor's parameter type carries the degradation, declared EXACTLY ONCE, and VendorBudgetResult extends it — paramSeesDegradation=true declaredIn=[lib/vendor-governance/budget-eval.ts, lib/vendor-governance/budget-visibility.ts] resultExtends=true
+  ✓ NEGATIVE CONTROL the degradation flags declared a SECOND time on the view side (drift by construction) (E6) — went RED as required
+    ↳ expected red under the control: E7  BOTH view shapes carry `confidence`, a degraded verdict does not read as measured, and all THREE states are distinguishable — bothCarry=true staff=assumed_ceiling brokerage=assumed_ceiling assumed=assumed_ceiling measured=measured levelsStillOk=true
+  ✓ NEGATIVE CONTROL a degraded verdict rendering as `measured` on both views (E7) — went RED as required
+    ↳ expected red under the control: E7  BOTH view shapes carry `confidence`, a degraded verdict does not read as measured, and all THREE states are distinguishable — bothCarry=true staff=unmeasured brokerage=unmeasured assumed=measured measured=measured levelsStillOk=true
+  ✓ NEGATIVE CONTROL the assumed-ceiling state collapsed into `measured` (E7) — went RED as required
+    ↳ expected red under the control: E7  BOTH view shapes carry `confidence`, a degraded verdict does not read as measured, and all THREE states are distinguishable — bothCarry=true staff=unmeasured brokerage=measured assumed=measured measured=measured levelsStillOk=true
+  ✓ NEGATIVE CONTROL the brokerage view dropping `confidence` (a clean bill of health for an unmeasured verdict) (E7) — went RED as required
+    ↳ expected red under the control: E8  EXECUTED privacy contract: a brokerage view of a DEGRADED verdict contains no amount, no ceiling, no percentage, no vendor name — not one digit — and platform staff still see all of it — offenders=[input0/toggle=true: keys spent | input0/toggle=true: a DIGIT crossed the line — {"scope":"brokerage","level":"ok","spent":0,"showWarning":false,"confidence":"unmeasured","showConfidenceNote":true} | input0/toggle=false: keys spent | input0/toggle=false: a DIGIT crossed the line — {"scope":"brokerage","level":"ok","spent":0,"showWarning":false,"confidence":"unmeasured","showConfidenceNote":false} | input1/toggle=true: keys spent | input1/toggle=true: a DIGIT crossed the line — {"scope":"brokerage","level":"approaching","spent":45,"showWarning":true,"confidence":"assumed_ceiling","showConfidenceNote":true} | input1/toggle=false: keys spent | input1/toggle=false: a DIGIT crossed the line — {"scope":"brokerage","level":"approaching","spent":45,"showWarning":false,"confidence":"assumed_ceiling","showConfidenceNote":false} | input2/toggle=true: keys spent | input2/toggle=true: a DIGIT crossed the line — {"scope":"brokerage","level":"approaching","spent":45,"showWarning":true,"confidence":"measured","showConfidenceNote":false} | input2/toggle=false: keys spent | input2/toggle=false: a DIGIT crossed the line — {"scope":"brokerage","level":"approaching","spent":45,"showWarning":false,"confidence":"measured","showConfidenceNote":false}]
+  ✓ NEGATIVE CONTROL a brokerage shown the SPEND to 'explain' the degradation (E8) — went RED as required
+    ↳ expected red under the control: E8  EXECUTED privacy contract: a brokerage view of a DEGRADED verdict contains no amount, no ceiling, no percentage, no vendor name — not one digit — and platform staff still see all of it — offenders=[input0/toggle=true: keys budget | input0/toggle=true: a DIGIT crossed the line — {"scope":"brokerage","level":"ok","showWarning":false,"confidence":"unmeasured","budget":50,"showConfidenceNote":true} | input0/toggle=false: keys budget | input0/toggle=false: a DIGIT crossed the line — {"scope":"brokerage","level":"ok","showWarning":false,"confidence":"unmeasured","budget":50,"showConfidenceNote":false} | input1/toggle=true: keys budget | input1/toggle=true: a DIGIT crossed the line — {"scope":"brokerage","level":"approaching","showWarning":true,"confidence":"assumed_ceiling","budget":50,"showConfidenceNote":true} | input1/toggle=false: keys budget | input1/toggle=false: a DIGIT crossed the line — {"scope":"brokerage","level":"approaching","showWarning":false,"confidence":"assumed_ceiling","budget":50,"showConfidenceNote":false} | input2/toggle=true: keys budget | input2/toggle=true: a DIGIT crossed the line — {"scope":"brokerage","level":"approaching","showWarning":true,"confidence":"measured","budget":50,"showConfidenceNote":false} | input2/toggle=false: keys budget | input2/toggle=false: a DIGIT crossed the line — {"scope":"brokerage","level":"approaching","showWarning":false,"confidence":"measured","budget":50,"showConfidenceNote":false}]
+  ✓ NEGATIVE CONTROL a brokerage shown the assumed CEILING to 'explain' the degradation (E8) — went RED as required
+    ↳ expected red under the control: E8  EXECUTED privacy contract: a brokerage view of a DEGRADED verdict contains no amount, no ceiling, no percentage, no vendor name — not one digit — and platform staff still see all of it — offenders=[platform staff lost the detail they are entitled to]
+  ✓ NEGATIVE CONTROL platform staff over-redacted — the other half of the same contract (E8) — went RED as required
+    ↳ expected red under the control: E9  every degradation flag the gate can raise (degraded, degradedTier, degradedSpend) is inspected by budgetConfidence, and each one ALONE moves the answer off "measured" — raised=[degraded,degradedTier,degradedSpend] ignoredByDerivation=[degraded,degradedTier] alone={"degraded":"measured","degradedTier":"measured","degradedSpend":"unmeasured"} emptyIsMeasured=true
+  ✓ NEGATIVE CONTROL a gate flag ignored by the confidence derivation (E9) — went RED as required
+    ↳ expected red under the control: E10 both surfaces render the distinction — the support drill-down flags an assumed/unmeasured verdict, and the brokerage banner no longer renders silence for one (still behind the superadmin toggle) — supportReads=true supportRenders=false bannerReads=true bannerNotWarningOnly=true noteCarriesToggle=true
+  ✓ NEGATIVE CONTROL the support console no longer rendering an assumed/unmeasured verdict (E10) — went RED as required
+    ↳ expected red under the control: E10 both surfaces render the distinction — the support drill-down flags an assumed/unmeasured verdict, and the brokerage banner no longer renders silence for one (still behind the superadmin toggle) — supportReads=true supportRenders=true bannerReads=true bannerNotWarningOnly=false noteCarriesToggle=true
+  ✓ NEGATIVE CONTROL the brokerage banner gated on `showWarning` alone again (silence for an unmeasured verdict) (E10) — went RED as required
+    ↳ expected red under the control: E10 both surfaces render the distinction — the support drill-down flags an assumed/unmeasured verdict, and the brokerage banner no longer renders silence for one (still behind the superadmin toggle) — supportReads=true supportRenders=true bannerReads=true bannerNotWarningOnly=true noteCarriesToggle=false
+  ✓ NEGATIVE CONTROL the confidence note bypassing the superadmin visibility toggle (E10) — went RED as required
+
+PASS — the tier read reports its degradation, names which half, and the gate still fails open.
+
