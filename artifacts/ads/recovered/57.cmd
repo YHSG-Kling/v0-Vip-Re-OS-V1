@@ -1,0 +1,1 @@
+S=/tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad; sed -n '/NEW proof/,+8p' $S/g_proof-ownership.log; cd $S/wave159/successor/ads; grep -n '"test:wave160-f5"\|"test:wave160-kw"' package.json; git show 7f9cc733e:lib/kernel/manager-registry.ts | grep -c 'test:wave160'
