@@ -95,15 +95,15 @@ export async function POST(request: NextRequest) {
   // Only a MACHINE or FAX answer is ever held (wave 160 LP1). "unknown" may be a person: they hear who is calling and how to
   // stop at once (47 CFR 64.1200(a)(7)), and it is never recorded as a voicemail.
   const machine = answeredBy.startsWith("machine") || answeredBy === "fax"
-  const leaveNothing = async (why: string) => {
+  const leaveNothing = async (why: string, held = true) => {
     await sentinelWrite(svc, svc.from("voice_calls").update({
-      status: "completed", outcome: "voicemail", ended_at: new Date().toISOString(),
+      status: "completed", outcome: held ? "authority_blocked" : "no_answer", ended_at: new Date().toISOString(),
       transcription: appendTranscript(null, null, `(no message left — ${why})`),
     }).eq("id", (call as any).id), { table: "voice_calls", flow: "voice_voicemail_close", reason: "the call must be answered; a lost status stamp is ledgered" })
     return xml(`<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>`)
   }
   // A FAX is never greeted and never left a message.
-  if (answeredBy === "fax") return leaveNothing("a fax answered")
+  if (answeredBy === "fax") return leaveNothing("a fax answered", false)
   // CAMPAIGN VOICEMAIL HOLD: a telemarketing voicemail needs the toll-free opt-out line (lib/communication/call-disclosures.ts).
   if (machine && !brief.nonTelemarketing && CAMPAIGN_DROP_HOLD_IN_FORCE) return leaveNothing(CAMPAIGN_VOICEMAIL_HELD)
   // THE VOICEMAIL WORDS are consent wording: they are spoken only once this exact version is approved. Until then no message

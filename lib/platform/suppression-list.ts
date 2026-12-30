@@ -144,14 +144,8 @@ export async function addToSuppressionList(params: {
       row.reason = "explicit_opt_out"
       ;({ error: suppressErr } = await supabase.from("platform_suppression_list").insert(row).select().single())
     }
-    // A later, broader request is never held to the narrower texting stop already on file.
-    if ((suppressErr as { code?: string } | null)?.code === "23505" && params.reason !== "sms_stop") {
-      const column = row.phone_digits ? "phone_digits" : "email"
-      const { data: had, error: hadErr } = await supabase.from("platform_suppression_list").select("id, reason").eq(column, row[column] as string).limit(1).maybeSingle()
-      const narrow = (had as { id: string; reason: string } | null)?.reason === "sms_stop"
-      const { error: widenErr } = narrow ? await supabase.from("platform_suppression_list").update({ reason: params.reason }).eq("id", (had as { id: string }).id) : { error: hadErr }
-      if (widenErr) return { added: false, reason: widenErr.message }
-    }
+    // One row per phone and its reason is immutable (m1347): a broader request after a `sms_stop` row is NOT widened here.
+    // The stricter stop is recorded at the contact and tenant level only.
     // A unique violation means already on the list = success. Anything else is a
     // DNC that did NOT take — never report it as suppressed.
     if (suppressErr && (suppressErr as { code?: string }).code !== "23505") {

@@ -47,11 +47,15 @@ function from(table: string) {
       const added = (Array.isArray(payload) ? payload : [payload]).map((r: Row) => ({ id: `${table}-${++seq}`, created_at: new Date().toISOString(), ...r }))
       for (const row of added) {
         if (table === "agent_action_ledger" && row.idempotency_key && all.some((r) => r.idempotency_key === row.idempotency_key)) return { data: null, error: { code: "23505", message: "duplicate key value violates unique constraint" }, count: null }
+        // Mirrors the LIVE uq_suppression_phone index.
+        if (table === "platform_suppression_list" && row.phone_digits && all.some((r) => r.phone_digits === row.phone_digits)) return { data: null, error: { code: "23505", message: "uq_suppression_phone" }, count: null }
         all.push(row)
       }
       return { data: added, error: null, count: added.length }
     }
     const rows = all.filter((r) => filters.every((f) => f(r)))
+    // Mirrors the LIVE m1347 trigger: a suppression row's reason is never changed.
+    if (op === "update" && table === "platform_suppression_list" && rows.some((r) => "reason" in payload && payload.reason !== r.reason)) return { data: null, error: { code: "23514", message: "m1347: reason is immutable" }, count: null }
     if (op === "update") rows.forEach((r) => Object.assign(r, payload))
     return { data: rows, error: null, count: rows.length }
   }
@@ -463,13 +467,10 @@ async function main() {
     G.__W160.db = { from: () => ({ insert: (row: Row) => ({ select: () => ({ single: async () => { got.push(row.reason); return { error: row.reason === "sms_stop" ? { code: "23514", message: "check" } : null } } }) }) }) }
     try { const r = await (await load("lib/platform/suppression-list.ts")).addToSuppressionList({ phone: "+13055550123", reason: "sms_stop" }); return (r.added === true && got.join() === "sms_stop,explicit_opt_out") || { r, got } } finally { G.__W160.db = was }
   })
-  const widened = async (m: any) => {
-    const was = G.__W160.db; const row = { id: "p1", reason: "sms_stop" }
-    G.__W160.db = { from: () => ({ insert: () => ({ select: () => ({ single: async () => ({ error: { code: "23505", message: "dup" } }) }) }), select: () => ({ eq: () => ({ limit: () => ({ maybeSingle: async () => ({ data: row, error: null }) }) }) }), update: (p: Row) => ({ eq: async () => { Object.assign(row, p); return { error: null } } }) }) }
-    try { await m.addToSuppressionList({ phone: "+13055550123", reason: "explicit_opt_out" }); return row.reason === "explicit_opt_out" || row } finally { G.__W160.db = was }
-  }
-  await check("a later, broader request is not held to the texting-only stop on file", async () => widened(await load("lib/platform/suppression-list.ts")))
-  await control("the narrow row is left as it is", "lib/platform/suppression-list.ts", 'reason === "sms_stop"\n', "reason === null\n", widened)
+  const SL = "lib/platform/suppression-list.ts"
+  const broader = async (m: any) => { reset({ platform_suppression_list: [{ id: "p1", phone_digits: "3055550123", reason: "sms_stop" }] }); const r = await m.addToSuppressionList({ phone: "+13055550123", reason: "explicit_opt_out" }); return (r.added === true && rows("platform_suppression_list").length === 1 && rows("platform_suppression_list")[0].reason === "sms_stop") || { r, rows: rows("platform_suppression_list") } }
+  await check("a broader request after a texting-only row neither rewrites the reason nor adds a second row (m1347)", async () => broader(await load(SL)))
+  await control("the widening update is brought back (the live trigger refuses it)", SL, "    // A unique violation means", '    if (suppressErr) { const { error: w } = await supabase.from("platform_suppression_list").update({ reason: params.reason }).eq("phone_digits", row.phone_digits as string); if (w) return { added: false, reason: w.message } }\n    // A unique violation means', broader)
   const doubled = (src: string) => /^([ \t]*return [^\n]+)\n\1$/m.test(src)
   await check("the text-door route has no unreachable second return (finder proven on a specimen)", () => !doubled(stripComments(readFileSync(join(ROOT, "app/api/sms/inbound-optout/route.ts"), "utf8"))) && doubled("  return a\n  return a\n"))
 
@@ -539,7 +540,7 @@ async function main() {
   await control("the facts are not passed to the ledger", bridgeRel, "facts: () => handDial", "facts: () => null", ledgered)
   const noRecord = async (words: string) => { reset(seed({ contact: false })); return (await relay(R, { utterance: words })).say as string }
   await check("a caller with no record hears only what was saved", async () => { const a = await noRecord("do not contact me"); const b = await noRecord("please do not contact me. ann@example.test is the address to remove"); return (/won't call or text you\./.test(a) && /won't call, text or e-mail you\./.test(b) && rows("contact_suppression_list").some((r) => r.email === "ann@example.test")) || { a, b } })
-  await check("the copilot refusal says nothing was dialed", () => blankComments(readFileSync(join(ROOT, "app/actions/copilot.ts"), "utf8")).includes("`Not dialed: ${bridge.error"))
+  await check("the copilot refusal says nothing was dialed", () => blankComments(readFileSync(join(ROOT, "app/actions/copilot.ts"), "utf8")).includes("`Not dialed — ${bridge.error"))
   await check("the server action passes the agent's acknowledgement through and returns the warning", async () => {
     const m = await load("app/actions/voice-call-bridge.ts"); const id = "11111111-1111-4111-8111-111111111111"
     const a = await m.initiateWhisperBridge({ contactId: id, context: "x" }); const first = G.__W160.bridged?.acknowledgedStop
@@ -553,6 +554,51 @@ async function main() {
   const closedCall = async (m: any) => { reset(seed()); rows("voice_calls")[0].ended_at = "2026-12-30T17:00:00Z"; await turn(m, { SpeechResult: "stop calling me" }); return !rows("contacts")[0].call_stop_flag }
   await control("a closed call is written again", turnRoute, "ended_at) return xml(twimlHangup", "never_set) return xml(twimlHangup", closedCall)
   await check("CONTROL the synthesis counter counts a drop that is not held", async () => { await drop({ tollFreeOptOut: "+18005550100" }); return G.__W160.synth.length === 1 || G.__W160.synth })
+
+  console.log("\nH. round 6")
+  const EMAILS = ["unsubscribe me from your emails", "please unsubscribe me from your email list", "opt me out of your emails", "take me off your email list", "stop sending me emails", "do not email me", "do not contact me by email"]
+  const emailOnly = (m: any) => { const bad = EMAILS.flatMap((w) => [false, true].map((spoken) => [w, spoken, m.detectOptOutIntent(w, { spoken }).channel])).filter(([, , c]) => c !== "email"); return bad.length === 0 || bad }
+  await check("a request that names e-mail is an e-mail stop at both doors", () => emailOnly(utils))
+  await check("a request that names mail is a mail stop", () => ["unsubscribe me from your mailing list", "take me off your mailing list", "stop sending me letters"].every((w) => utils.detectOptOutIntent(w).channel === "direct_mail"))
+  await control("an e-mail sentence reaches the telephone rules", U, "if (namedChannels(sentence).length &&", "if (false &&", emailOnly)
+  const emailWrite = async (m: any) => { reset(seed()); await write(m, { channel: "email", rawMessage: "unsubscribe me from your emails" }); const c = rows("contacts")[0]; return (c.email_opt_out === true && !c.phone_opt_out && !c.sms_opt_out && !c.opted_out_at && listed() === "email") || { c, list: listed() } }
+  await check("a texted e-mail stop writes e-mail only and no opted_out_at", async () => emailWrite(await load(W)))
+  await control("opted_out_at is stamped on an e-mail stop", W, 'if (channel === "email" || channel === "direct_mail") delete updates.opted_out_at', "", emailWrite)
+  await check("relay: a spoken e-mail unsubscribe leaves calls and texts alone", async () => { reset(seed()); await relay(R, { utterance: "unsubscribe me from your emails" }); const c = rows("contacts")[0]; return (c.email_opt_out === true && !c.phone_opt_out && !c.call_stop_flag && !c.opted_out_at) || c })
+
+  const PLATFORM = "+13055550999"
+  const form = (url: string, body: Row) => Object.assign(new Request(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": "sig" }, body: new URLSearchParams(body as Record<string, string>) }), { nextUrl: new URL(url) })
+  const atPlatform = async (run: () => Promise<Response>) => {
+    const was = [process.env.TWILIO_PHONE_NUMBER, process.env.TWILIO_AUTH_TOKEN]; process.env.TWILIO_PHONE_NUMBER = PLATFORM; process.env.TWILIO_AUTH_TOKEN = "simulated"
+    try { reset(); const res = await run(); return { text: await res.text(), status: res.status } } finally { process.env.TWILIO_PHONE_NUMBER = was[0]; process.env.TWILIO_AUTH_TOKEN = was[1] }
+  }
+  const smsDoor = async (body: string) => atPlatform(async () => (await load("app/api/sms/inbound-optout/route.ts")).POST(form("https://app.test/api/sms/inbound-optout", { From: "+13055550123", To: PLATFORM, Body: body, MessageSid: "SM1" })))
+  const providerDoor = async (body: string) => atPlatform(async () => (await load("app/api/providers/inbound/route.ts")).POST(form("https://app.test/api/providers/inbound", { From: "+13055550123", To: PLATFORM, Body: body, MessageSid: "SM2", AccountSid: "AC-simulated" })))
+  for (const [door, run] of [["compat text door", smsDoor], ["provider door", providerDoor]] as const) {
+    await check(`${door}: an e-mail ask to the platform number writes no phone row, files an item and claims no removal`, async () => { const r = await run("unsubscribe me from your emails"); return (r.status === 200 && rows("platform_suppression_list").length === 0 && items().length === 1 && !/no more messages/.test(r.text)) || { r, list: rows("platform_suppression_list"), items: items().length } })
+    await check(`${door}: CONTROL a STOP to the platform number is still recorded`, async () => { const r = await run("STOP"); return rows("platform_suppression_list").length === 1 || r })
+  }
+  const platformEmail = async (m: any) => { const was = process.env.TWILIO_PHONE_NUMBER; process.env.TWILIO_PHONE_NUMBER = PLATFORM; try { reset(); await m.recordPlatformStop(PLATFORM, "+13055550123", "stop sending me emails"); return rows("platform_suppression_list").length === 0 } finally { process.env.TWILIO_PHONE_NUMBER = was } }
+  await control("the platform stop does not read the words", "lib/voice/sms-inbound.ts", 'if (read.channel === "email" || read.channel === "direct_mail") {', "if (false) {", platformEmail)
+
+  const everything = (m: any) => (["DNC", "stop texting me. DNC", "unsubscribe from everything"].every((w) => m.stopRequestChannels(w).length === 4) && m.detectOptOutIntent("DNC").channel === "all" && !m.namesEverything("do not contact me by email")) || m.stopRequestChannels("stop texting me. DNC")
+  await check("one list of words for 'everything', read by the detector and the channel rule", () => everything(utils))
+  await control("the list is emptied", U, "return EVERYTHING.test(", "return /(?!)/.test(", everything)
+  const tombstoned = () => { const src = readFileSync(join(ROOT, U), "utf8").split("\n"); return ([["lib/communication-spine/ingest-message-service.ts", "REVOCATION_KEYWORDS"], ["lib/kernel/ai-isa.ts", "REVOCATION_KEYWORDS"], ["app/api/webhooks/inbound-suppression/route.ts", "detectOptOutIntent"]] as const).every(([f, sym]) => { const n = /opt-out-utils\.ts:(\d+)/.exec(readFileSync(join(ROOT, f), "utf8"))?.[1]; return !!n && src[Number(n) - 1].includes(sym) }) }
+  await check("the three tombstones name the survivor's line", tombstoned)
+
+  const socialStop = (): Record<string, Row[]> => { const s = stopped({ opt_out_source: "inbound_social" }); s.contact_suppression_list.forEach((r) => { r.source = "inbound_social" }); return s }
+  const dialsAfterWhatsapp = async (m: any) => { reset(socialStop()); const r = await m.readSpokenStop(G.__W160.db, { brokerageId: B, contactId: "c1" }); return !!r && !r.error }
+  await check("after a WhatsApp STOP the open-deal hand dial still works", async () => { reset(socialStop()); const a = await gate("suppression", true); const b = await gate("tcpa", true); return (a === null && b === null) || { a, b } })
+  await control("WhatsApp is not a stop-request source", "lib/kernel/compliance/active-representation.ts", ', "inbound_social"])', "])", dialsAfterWhatsapp)
+
+  const heldOutcome = async (m: any) => { await answer(m, "machine_end_beep", false); const a = rows("voice_calls")[0].outcome; await answer(m, "machine_end_beep", true); const b = rows("voice_calls")[0].outcome; return (a === "authority_blocked" && b === "authority_blocked") || { a, b } }
+  await check("a held voicemail is not recorded as a voicemail", async () => heldOutcome(await load(OUT)))
+  await control("a held one reads as left", OUT, 'held ? "authority_blocked" : "no_answer"', '"voicemail"', heldOutcome)
+
+  const nameless = async (m: any) => { reset({ ...seed(), brokerages: [{ id: B, name: " " }] }); const r = await m.placeOutboundAiCall(G.__W160.db, { toNumber: "+13055550123", contactId: null, brokerageId: B, objective: "o" }); return (r.ok === false && /who is calling/.test(r.error) && G.__W160.legs === 0) || r }
+  await check("a call that cannot say who is calling is refused before dialling", async () => nameless(await load(VM)))
+  await control("the name is not asked for", VM, "if (callerError || !String(", "if (false && !String(", nameless)
 
   console.log(`\nwave160-lp1: ${passed} passed, ${failed} failed`)
   process.exit(failed ? 1 : 0)
