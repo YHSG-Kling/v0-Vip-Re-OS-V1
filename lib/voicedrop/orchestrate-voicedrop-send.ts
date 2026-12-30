@@ -336,6 +336,8 @@ export async function orchestrateVoicedropSend(
     agentUserId: args.agentUserId ?? null,
   })
 
+  if (!brand.brokerageName?.trim()) return { success: false, error: "brokerage_name_unresolved: the message could not say who it is from", presetName: preset.name }
+
   // Resolve audio: pre-uploaded URL wins; else synth the FIXED voicemail words. A preset's tts_script and a caller's
   // scriptOverride are not spoken (wave 160 LP1): a recorded drop says who it is for and how to stop, and nothing else.
   let audioUrl = preset.audio_url
