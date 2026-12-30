@@ -92,6 +92,7 @@ export const CRON_REGISTRY: CronEntry[] = [
   { path: "/api/cron/farm-play",                      schedule: "15 15 * * *" }, // (staggered r43)
   // Intent Campaign — Data Steward scrapes motivated sellers + hot buyers → multi-channel.
   { path: "/api/cron/intent-campaign",                schedule: "32 14 * * 2" }, // (staggered r43)
+  { path: "/api/cron/intent-campaign?phase=idx-activity", schedule: "23 11 * * *" }, // connected-IDX saved listings, daily (wave 160 F7)
   // Listing Launch War Room — the bench launches each new/coming-soon listing.
   { path: "/api/cron/launch-war-room",                schedule: "8 */4 * * *" }, // (staggered r43)
   // Lookalike from the closing table — first-party seed audience (weekly).
