@@ -1526,8 +1526,10 @@ export async function provisionTenantOwner(params: TenantOwnerParams): Promise<T
     if (existingTeam) {
       teamId = existingTeam.id
     } else {
+      const { data: place, error: placeErr } = await service.from("brokerages").select("state, license_state").eq("id", brokerageId).maybeSingle()
+      if (placeErr) console.warn(`[users] owner team state read refused (${placeErr.message}); no state team-name rule was applied`)
       const { data: newTeam, error: newTeamErr } = await service.from("teams")
-        .insert({ name: ownerTeamName(brokerageName), brokerage_id: brokerageId, team_lead_id: authUserId })
+        .insert({ name: ownerTeamName(brokerageName, [place?.license_state, place?.state]), brokerage_id: brokerageId, team_lead_id: authUserId })
         .select("id").maybeSingle()
       if (newTeamErr) {
         return { success: false, userId: authUserId, agentId: null, teamId: null, inviteSent, inviteError, error: `Team tier requires a team, and it was refused: ${newTeamErr.message}` }

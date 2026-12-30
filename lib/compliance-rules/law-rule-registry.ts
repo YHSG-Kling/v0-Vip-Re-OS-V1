@@ -21,6 +21,13 @@
 // farm territories and its agents' license states (lib/kernel/law-rule-healing.ts loads them). The
 // only literal is the FEDERAL marker.
 
+// STATE ADVERTISING REQUIREMENTS (wave 160 LV-COMMS): team-name and name-placement rules are SEED DATA
+// (./state-advertising-rules.json, each with its citation, effective date and last-verified date), so this module still names no
+// state. A caller asks advertisingRulesFor(states) and applies `requirement`; a state with no row is "no state rule on file",
+// never "allowed".
+import STATE_ADVERTISING_SEED from "./state-advertising-rules.json"
+import { US_STATES } from "../constants/us-states"
+
 export const LAW_RULE_SCOPES = ["advertising", "communications", "disclosures", "agency", "wire_fraud", "privacy", "licensing"] as const
 type LawRuleScope = (typeof LAW_RULE_SCOPES)[number]
 
@@ -37,6 +44,16 @@ const LAW_RULE_PROVENANCE = ["seed", "law_rule_healing", "compliance_officer"] a
 type LawRuleProvenance = (typeof LAW_RULE_PROVENANCE)[number]
 
 interface LawRuleCitation { title: string; url: string }
+
+/** What a seeded advertising row asks of the caller. */
+export interface AdvertisingRequirement {
+  /** Words or phrases a team or group name may not contain (whole words, any case). */
+  bannedTeamNameWords?: string[]
+  /** A team name must end with one of these words. */
+  teamNameEndsWith?: string[]
+  /** The brokerage firm name sits beside the point of contact information. */
+  brokerageNameBesideContact?: boolean
+}
 
 export interface LawRule {
   key: string
@@ -57,6 +74,9 @@ export interface LawRule {
   /** state_protected_classes.id for a row rule. */
   rowId?: string
   provenance: LawRuleProvenance
+  requirement?: AdvertisingRequirement
+  /** For a seeded row: how the primary text was checked. */
+  verification?: string
   /** The research evidence an auto-enabled / approved row carries (query, excerpt, resolution) — shown to the reviewer. */
   evidence?: Record<string, unknown> | null
 }
@@ -111,6 +131,48 @@ export const CODE_LAW_RULES: readonly LawRule[] = Object.freeze([
 
 function code(key: string, scope: LawRuleScope, title: string, strictness: LawRuleStrictness, file: string, effectiveDate: string | null, citations: LawRuleCitation[]): LawRule {
   return { key, jurisdiction: FEDERAL_JURISDICTION, scope, title, citations, effectiveDate, lastVerifiedAt: null, strictness, enforcement: "enforce", source: "code", file, active: true, provenance: "seed" }
+}
+
+/** The seeded state advertising rows, in the registry's one shape. */
+export const STATE_ADVERTISING_RULES: readonly LawRule[] = Object.freeze(STATE_ADVERTISING_SEED.map(({ name, ...r }): LawRule => ({
+  ...r, key: `${r.jurisdiction.toLowerCase()}.advertising.${name}`, scope: "advertising", strictness: "requires",
+  enforcement: "enforce", source: "code", file: "lib/compliance-rules/law-rule-registry.ts", active: true, provenance: "seed",
+})))
+
+export const NO_STATE_RULE_ON_FILE = "no state rule on file"
+
+/** PURE: "TX" for "TX", "tx" or "Texas"; null when it is not a state we know. */
+function stateCodeOf(value: string | null | undefined): string | null {
+  const v = String(value ?? "").trim().toLowerCase()
+  return US_STATES.find((s) => s.code.toLowerCase() === v || s.name.toLowerCase() === v)?.code ?? null
+}
+
+/** PURE: the advertising rows of the states asked about, and the states (or the lack of one) that no row covers. */
+export function advertisingRulesFor(states: ReadonlyArray<string | null | undefined>, kind: keyof AdvertisingRequirement): { rules: LawRule[]; advisory: string | null } {
+  const asked = [...new Set(states.map(stateCodeOf).filter((s): s is string => !!s))].sort()
+  const rules = buildLawRuleRegistry([]).filter((r) => r.active && r.requirement?.[kind] !== undefined && asked.includes(r.jurisdiction))
+  const uncovered = asked.filter((s) => !rules.some((r) => r.jurisdiction === s))
+  const advisory = asked.length === 0 ? `${NO_STATE_RULE_ON_FILE}: no state is on record` : uncovered.length ? `${NO_STATE_RULE_ON_FILE} for ${uncovered.join(", ")}` : null
+  return { rules, advisory }
+}
+
+const asWord = (w: string) => new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu")
+
+/** PURE: what the rows of `states` say about a team name. `problem` refuses it; `advisory` names what was not checked. */
+export function checkTeamName(name: string, states: ReadonlyArray<string | null | undefined>): { problem: string | null; advisory: string | null; ruleKeys: string[] } {
+  const { rules, advisory } = advertisingRulesFor(states, "bannedTeamNameWords")
+  // "L.L.C." and "Inc." read as the words they abbreviate.
+  const plain = name.replace(/\b(?:\p{L}\.){2,}/gu, (m) => m.replace(/\./g, ""))
+  const problems = rules.flatMap((r) => {
+    const word = r.requirement!.bannedTeamNameWords!.find((w) => asWord(w).test(plain))
+    const ends = r.requirement!.teamNameEndsWith
+    const where = `${r.citations[0].title}`
+    return [
+      ...(word ? [`a team name may not contain "${word}" (${where})`] : []),
+      ...(ends && !new RegExp(`\\b(?:${ends.join("|")})\\W*$`, "i").test(plain) ? [`a team name must end with ${ends.map((e) => `"${e}"`).join(" or ")} (${where})`] : []),
+    ]
+  })
+  return { problem: problems.length ? [...new Set(problems)].join("; ") : null, advisory, ruleKeys: rules.map((r) => r.key) }
 }
 
 /** A state_protected_classes row as read with select("*") — the m744 columns are optional until applied. */
@@ -175,7 +237,7 @@ function lawRuleKey(jurisdiction: string, scope: LawRuleScope, name: string): st
  */
 export function buildLawRuleRegistry(rows: readonly StateRuleRow[], verifiedAt: Readonly<Record<string, string>> = {}): LawRule[] {
   const later = (a: string | null, b: string | undefined) => (!b ? a : !a ? b : (Date.parse(b) > Date.parse(a) ? b : a))
-  return [...CODE_LAW_RULES.map((r) => ({ ...r })), ...rows.map(projectStateRuleRow)].map((r) => ({ ...r, lastVerifiedAt: later(r.lastVerifiedAt, verifiedAt[r.key]) }))
+  return [...CODE_LAW_RULES.map((r) => ({ ...r })), ...STATE_ADVERTISING_RULES.map((r) => ({ ...r })), ...rows.map(projectStateRuleRow)].map((r) => ({ ...r, lastVerifiedAt: later(r.lastVerifiedAt, verifiedAt[r.key]) }))
 }
 
 /**
@@ -208,7 +270,8 @@ export function detectLawRuleGaps(registry: readonly LawRule[], jurisdictions: r
     const mine = registry.filter((r) => r.jurisdiction === j && r.active)
     const expected = j === FEDERAL_JURISDICTION ? FEDERAL_EXPECTED_SCOPES : STATE_EXPECTED_SCOPES
     for (const scope of expected) {
-      if (!mine.some((r) => r.scope === scope)) out.push({ kind: "missing", jurisdiction: j, scope, why: `no active ${scope} rule for ${j}` })
+      // A narrow requirement row (a team name, a name placement) does not cover the scope: the healing research still runs.
+      if (!mine.some((r) => r.scope === scope && !r.requirement)) out.push({ kind: "missing", jurisdiction: j, scope, why: `no active ${scope} rule for ${j}` })
     }
     for (const r of mine) {
       const at = r.lastVerifiedAt ? Date.parse(r.lastVerifiedAt) : NaN

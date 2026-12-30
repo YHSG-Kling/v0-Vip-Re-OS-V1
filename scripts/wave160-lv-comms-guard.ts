@@ -42,8 +42,18 @@ function aliasPath(rel: string): string | null {
   for (const c of [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`, `${rel}/index.tsx`]) { const p = join(ROOT, c); if (existsSync(p) && !statSync(p).isDirectory()) return p }
   return null
 }
+// The publish cron alone is driven with a recording publisher and no other cron machinery.
+const CRON_SPEC: Record<string, string> = {
+  "@/lib/social/publisher": `export async function publishToSocialPlatform(platform){ ${S}.posted.push(platform); return { success: true, externalPostId: "x-" + platform } }`,
+  "@/app/actions/cron-kernel": "export async function createCronRunContextAction(){ return { success: true, data: { context_id: 'sim' } } } export async function recordCronStartAction(){ return { success: true } } export async function recordCronSuccessAction(){ return { success: true } } export async function recordCronFailureAction(){ return { success: true } }",
+  "@/lib/cron-auth": "export const verifyCronAuth = () => null",
+  "@/lib/kernel/brand-compliance": "export async function checkBrandCompliance(){ return { passed: true, violations: [] } }",
+  "@/lib/video/youtube-publish": "export async function sweepYouTubeBackfill(){ return { queued: 0, tenants: 0, notes: [] } } export async function resolveYouTubePrivacy(){ return { ok: true, privacyStatus: 'private' } } export async function recordYouTubePublishOnAsset(){ return { ok: true } }",
+  "@/lib/agents/asset-manager-actions": "export async function runApprovedTopicMediaJobs(){ return { commissioned: 0, alreadyStaged: 0, held: [], errors: [] } }",
+}
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
+    if (CRON_SPEC[spec] !== undefined && String(ctx?.parentURL ?? "").includes("/publish-social-posts/")) return { url: dataUrl(CRON_SPEC[spec]), shortCircuit: true }
     // dispatch.ts is driven for real in P2.6 (vendorBudgetPreflight) — everywhere else it is the recording stub.
     // The final-copy phase is stubbed for the campaign sender only (its own proofs hold it); every other importer gets the module.
     if (spec === "@/lib/marketing/humanize-final" && !/email-campaign-sender/.test(String(ctx?.parentURL ?? ""))) return next(realUrl("lib/marketing/humanize-final.ts"), ctx)
@@ -235,7 +245,9 @@ async function main() {
   const may = (over: Row = {}, seed: Record<string, Row[]> = {}, posterUserId: string | null = U.agent) => { tenantSeed(seed); return CP.postingAccountVerdict(G.__LV.mem, { brokerageId: B, account: { ...acct, ...over }, posterUserId, postId: "post-1" }) }
   check("FAILING CASE another person's account carries nothing", (await may()).ok === false)
   check("POSITIVE CONTROL the author's own account", (await may({ user_id: U.agent })).ok === true)
-  check("POSITIVE CONTROL the brokerage channel", (await may({ scope: "brokerage" })).ok === true)
+  // FIXTURE MOVED (integrator ruling OI-W160-1, r6): the brokerage channel needs a brokerage-level approver; the control gives it one.
+  tenantSeed()
+  check("POSITIVE CONTROL the brokerage channel, approved by a broker", (await CP.postingAccountVerdict(G.__LV.mem, { brokerageId: B, account: { ...acct, scope: "brokerage" }, posterUserId: U.agent, approverUserId: U.broker, postId: "post-1" })).ok === true)
   const page = (authority: string) => ({ brokerage_settings: [{ brokerage_id: B, settings: { coordinated_posting: { enabled: true, destinations: { "acct-x": { account_ref: "facebook:page-9", authority, owner_user_id: U.broker, granted_by: U.broker, accept_reach: [], auto_approve: false } } } } }] })
   check("POSITIVE CONTROL a brokerage page opted in", (await may({}, page("brokerage_controlled"))).ok === true)
   check("ADVERSE a person's own opt-in to coordinated posting does not open their account to this door", (await may({}, page("owner_opt_in"))).ok === false)
@@ -515,7 +527,7 @@ async function main() {
   check("POSITIVE CONTROL a named brokerage is added", /Harbor/.test((await asm(memSupabase({ brokerages: [{ id: B, name: "Harbor" }], agents: [] }))).value ?? ""))
   check("the name match is word-bounded and a bare '#' is no licence marker", AD.appendDisclosures("A compassionate sale #9001. Equal Housing", "Compass · Lic# 9001 (TX) · Equal Housing Opportunity").includes("Compass · Lic# 9001"))
   check("Florida: the firm name sits on the contact line", /555-1234 · Harbor/.test(AD.appendDisclosures("Call 512-555-1234\nJust listed", "Harbor · Lic# 1 (FL) · Equal Housing Opportunity")))
-  const flPlace: { florida?: boolean } = {}, txPlace: { florida?: boolean } = {}
+  const flPlace: { besideContact?: boolean; advisory?: string | null } = {}, txPlace: { besideContact?: boolean; advisory?: string | null } = {}
   const flBlock = (await settle<any>(() => AD.assembleSocialDisclosures(memSupabase({ brokerages: [{ id: B, name: "Harbor", state: "FL" }], agents: [] }), { brokerageId: B, userId: U.agent, placement: flPlace }))).value ?? ""
   check("FAILING CASE a Florida tenant with NO licence number still gets the firm name beside the contacts", /555-1234 · Harbor/.test(AD.appendDisclosures("Call 512-555-1234\nJust listed", flBlock, flPlace)), flBlock)
   const txBlock = (await asm(memSupabase({ brokerages: [{ id: B, name: "Bluebonnet", state: "TX" }], agents: [] }))).value ?? ""
@@ -525,10 +537,23 @@ async function main() {
   const pageSrc = stripComments(readFileSync(join(ROOT, "app/v/[slug]/page.tsx"), "utf8"))
   check("the reel page answers not-found (never a 500, never without disclosure) when the disclosure cannot be built", pageSrc.match(/\}\)\.catch\(\(e: unknown\)[^\n]*return null \}\)/g)?.length === 2 && pageSrc.match(/if \(disclosures === null\) return null/g)?.length === 2 && existsSync(join(ROOT, "app/v/[slug]/not-found.tsx")))
   const src = (p: string) => stripComments(readFileSync(join(ROOT, p), "utf8"))
-  check("a team name typed at creation is refused when it reads like a brokerage", /isBrokerageLikeName\(name\)\) throw/.test(src("app/actions/multi-persona.ts")) && TN.isBrokerageLikeName("Vale Realty") === true && TN.isBrokerageLikeName("The Vale Group") === false)
   // WORDING MOVED (r5): the cron asks the one bounded hold (holdScheduledPost); its behaviour is driven in the r5 loop section.
   check("the cron returns a held post through the bounded hold", /startsWith\("Held: "\)[\s\S]{0,300}holdScheduledPost\(supabase, post, postError\.message, "check"\)/.test(cron))
-  check("an automatic owner team never takes a brokerage-like name", TN.ownerTeamName("Smith Realty") === "Owner Team" && TN.ownerTeamName("The Smith Group", "TX") === "The Smith Group")
+  // FIXTURE MOVED (integrator ruling OI-W160-11, r6): the two team-name cases ran a nationwide word list; the same names are now
+  // judged by the rows of the tenant's state.
+  check("an automatic owner team takes no name its state's row forbids", TN.ownerTeamName("Smith Realty", ["FL"]) === "Owner Team" && TN.ownerTeamName("The Smith Group", ["TX"]) === "The Smith Group")
+  const LR = await load("lib/compliance-rules/law-rule-registry.ts")
+  const name = (n: string, st: string[]) => LR.checkTeamName(n, st)
+  check("FAILING CASE a Florida row refuses a team name with a forbidden word, citing the rule", /61J2-10\.026/.test(name("Vale Realty Team", ["FL"]).problem ?? "") && !!name("Vale L.L.C. Team", ["Florida"]).problem)
+  check("FAILING CASE a Texas row refuses a name that does not end with team or group", /535\.154/.test(name("Vale Collective", ["TX"]).problem ?? "") && !!name("Vale Company Group", ["TX"]).problem)
+  check("POSITIVE CONTROL a lawful name passes both states' rows with no advisory", name("The Vale Group", ["FL", "TX"]).problem === null && name("The Vale Group", ["FL", "TX"]).advisory === null)
+  const ohio = name("Vale Realty Team", ["OH"])
+  check("FAILING CASE a state with no row is an advisory, never a refusal and never a silent pass", ohio.problem === null && ohio.advisory === "no state rule on file for OH" && ohio.ruleKeys.length === 0, ohio)
+  check("ADVERSE no state on record says so", name("Vale Realty", []).advisory === "no state rule on file: no state is on record")
+  check("each row carries a citation, an effective date and a last-verified date", LR.STATE_ADVERTISING_RULES?.length >= 3 && LR.STATE_ADVERTISING_RULES.every((r: any) => r.citations[0]?.url && r.effectiveDate && r.lastVerifiedAt))
+  check("a narrow requirement row does not mark the state's advertising scope as researched", LR.detectLawRuleGaps(LR.buildLawRuleRegistry([]), ["FL"]).some((f: any) => f.kind === "missing" && f.scope === "advertising"))
+  check("no single-state branch or nationwide word list is left in the code", !/florida|BROKERAGE_LIKE|isBrokerageLikeName/i.test(src("lib/social/assemble-disclosures.ts") + src("lib/kernel/tenant-provisioning-spec.ts") + src("app/actions/multi-persona.ts")) && /checkTeamName\(name/.test(src("app/actions/multi-persona.ts")))
+  check("an ohio tenant's placement carries the advisory", (await (async () => { const p: { advisory?: string | null } = {}; await AD.assembleSocialDisclosures(memSupabase({ brokerages: [{ id: B, name: "Harbor", state: "OH" }], agents: [] }), { brokerageId: B, userId: U.agent, placement: p }); return p.advisory })()) === "no state rule on file for OH")
 
   section("r5 loop · held posts are bounded; a held account is reminded, escalated and closed; lines are surfaced")
   const Q = await load("lib/intelligence/mobile-approval-queue.ts")
@@ -538,7 +563,9 @@ async function main() {
   const at = (h: number) => ({ now: new Date(Date.parse(HELD.revoked_at) + h * 3_600_000) })
   const loopSeed = (hold: Row = HELD) => tenantSeed({ users: [...USERS, user(STAFF2, "admin", { brokerage_id: null, platform_role: "superadmin" })], brokerage_settings: [{ brokerage_id: B, settings: { social_supervision: { [`${U.agent}:facebook`]: { ...hold } } } }],
     social_media_accounts: [{ id: A1, brokerage_id: B, user_id: U.agent, platform: "facebook", is_active: true }], notifications: [], action_ledger: [], agent_action_ledger: [],
-    social_posts: [{ id: "p1", brokerage_id: B, user_id: U.agent, social_account_id: A1, status: "scheduled", error_count: 0, error_message: null }] })
+    // FIXTURE MOVED (integrator review r6 item 6): the lift below is judged at hour 120; the post now names when it was due (an hour
+    // before the lift), because content due more than a day earlier returns for approval instead of the queue (r6.6).
+    social_posts: [{ id: "p1", brokerage_id: B, user_id: U.agent, social_account_id: A1, status: "scheduled", scheduled_for: "2026-12-24T23:00:00Z", error_count: 0, error_message: null }] })
   const notes = (type?: string) => rows("notifications").filter((n) => !type || n.type === type)
   const post1 = () => rows("social_posts")[0]
   loopSeed()
@@ -584,6 +611,134 @@ async function main() {
   check("FAILING CASE an unreadable brand refuses (it printed 'Your Brokerage')", !!(await brandAs(null)).threw)
   check("ADVERSE the cascade's 'Brokerage <id>' stand-in refuses too", !!(await brandAs("Brokerage b1000000")).threw)
   check("POSITIVE CONTROL a named brokerage renders", (await brandAs("Harbor Realty")).value?.brokerageName === "Harbor Realty")
+
+  // ═══ r6 ═══ (the independent review of the rebuild)
+  section("r6.1 · the top seat's own connection never waits; policy off plus reconnect releases")
+  const OWNER = "u-owner"
+  const lockSeed = (policy: boolean, over: Record<string, Row[]> = {}) => tenantSeed({ users: [...USERS, user(OWNER, "broker_owner")], user_role_assignments: [], brokerage_settings: [{ brokerage_id: B, settings: { seat_phone_approval_required: policy } }], brokerages: [{ id: B, plan_tier: "multi_location", billing_metadata: { provisioning: { owner_user_id: OWNER } } }], ...over })
+  const connectAs = async (userId: string, userType: string) => {
+    const nonce = "n".repeat(24)
+    const state = TT.issueConnectState({ userId, brokerageId: B, owner: { type: "agent", id: userId }, nonce })
+    await TT.completeTelephoneConnect(G.__LV.mem, { query: { AccountSid: AC, state }, session: { userId, brokerageId: B, userType, isImpersonating: false }, cookieNonce: nonce }, {})
+    return (G.__LV.mem.tables.platform_credentials.find((r: Row) => r.owner_id === userId)?.config ?? {}) as Row
+  }
+  lockSeed(true)
+  const own1 = await connectAs(OWNER, "broker_owner")
+  check("FAILING CASE with the policy on, the owner of record's own account is not left waiting", !!own1.account_sid_last4 && !own1.approval, own1)
+  lockSeed(true)
+  check("POSITIVE CONTROL an agent's new account waits", (await connectAs(U.agent, "agent")).approval?.status === "pending")
+  G.__LV.mem.tables.brokerage_settings[0].settings.seat_phone_approval_required = false
+  const released = await connectAs(U.agent, "agent")
+  check("FAILING CASE turning the policy off and reconnecting clears the pending state", !!released.account_sid_last4 && !released.approval, released)
+  lockSeed(false, { platform_credentials: [connRow({}, { account_sid_last4: "aaaa", supervisor_revoked: { by: U.broker, at: "x" }, approval: { status: "pending" } })] })
+  check("ADVERSE a supervisor's revoke is still not undone by reconnecting with the policy off", (await connectAs(U.agent, "agent")).approval?.status === "pending")
+
+  section("r6.2 · the surface a STOP came in on is kept (sms / whatsapp / rcs)")
+  const RT6 = await load("lib/providers/inbound-router.ts")
+  const normal = async (prefix: string) => {
+    const form = new URLSearchParams({ From: `${prefix}+15125558888`, To: `${prefix}${X}`, Body: "hi", MessageSid: "SM1", AccountSid: AC }).toString()
+    const req = new Request("https://app.example.test/api/providers/inbound?brokerage_id=" + B, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": createHmac("sha1", "platform-token-fixture").update("https://app.example.test/api/providers/inbound?brokerage_id=" + B + [...new URLSearchParams(form)].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => k + v).join("")).digest("base64") }, body: form })
+    const r = await settle<any>(() => RT6.normalizeInbound(req))
+    return r.value?.ok ? `${r.value.message.channel} ${r.value.message.fromPhone}` : JSON.stringify(r)
+  }
+  check("FAILING CASE an RCS message is rcs, not sms, with the number stripped", (await normal("rcs:")) === "rcs +15125558888", await normal("rcs:"))
+  check("POSITIVE CONTROL whatsapp and sms keep their names", (await normal("whatsapp:")) === "whatsapp +15125558888" && (await normal("")) === "sms +15125558888")
+  const prefixedStop = async (prefix: string) => {
+    tenantSeed({ tenant_phone_numbers: [line(B, true)], platform_suppression_list: [], contact_suppression_list: [], contacts: [], leads: [], phone_number_events: [], contact_consent_events: [] })
+    const form: Record<string, string> = { From: `${prefix}+15125558888`, To: `${prefix}${X}`, Body: "STOP", MessageSid: "SM-" + prefix, AccountSid: AC }
+    const url = "https://app.example.test/api/providers/inbound"
+    const RT = await load("app/api/providers/inbound/route.ts")
+    await RT.POST(new NextRequest(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": createHmac("sha1", "platform-token-fixture").update(url + Object.keys(form).sort().map((k) => k + form[k]).join("")).digest("base64") }, body: new URLSearchParams(form).toString() }))
+    return [...new Set(rows("contact_suppression_list").map((r) => `${r.source}|${r.suppression_reason}`))].join()
+  }
+  const wa = await prefixedStop("whatsapp:"), rcs = await prefixedStop("rcs:"), sms = await prefixedStop("")
+  check("FAILING CASE a WhatsApp STOP to a number is recorded as WhatsApp", wa === "whatsapp_stop|Replied STOP (whatsapp)", wa)
+  check("FAILING CASE an RCS STOP is recorded as RCS", rcs === "rcs_stop|Replied STOP (rcs)", rcs)
+  check("POSITIVE CONTROL a texted STOP keeps sms_stop", sms === "sms_stop|Replied STOP", sms)
+  const inRoute = stripComments(readFileSync(join(ROOT, "app/api/providers/inbound/route.ts"), "utf8"))
+  check("a known contact's STOP carries the surface into the writer and the inbox record", /rawMessage: [^\n]*surface !== "sms" \? `\[\$\{surface\}\] /.test(inRoute) && /channel: surface,\s*\n\s*body: inbound\.text/.test(inRoute))
+
+  section("r6.3 · platform staff lift from the customer's screen")
+  const staffPage = stripComments(readFileSync(join(ROOT, "app/dashboard/superadmin/brokerages/[id]/page.tsx"), "utf8"))
+  check("FAILING CASE the superadmin customer screen carries the lift", /<SeatAccountSupervision brokerageId=\{brokerage\.id\} \/>/.test(staffPage))
+  const staffSeed = () => tenantSeed({ users: [...USERS, user("u-staff", "admin", { brokerage_id: null, platform_role: "superadmin" })], platform_credentials: [connRow({}, { approval: { status: "pending" } })], social_media_accounts: [{ id: S1, brokerage_id: B, user_id: U.agent, platform: "facebook", is_active: true }] })
+  const actAsStaff = () => { G.__LV.session = { isAuthenticated: true, userId: "u-staff", brokerageId: null, userType: "admin", isImpersonating: false } }
+  staffSeed(); actAsStaff()
+  const [sp, ss] = [await VT.getSeatPhoneConnectionsAction({ brokerageId: B }), await SP.getSeatSocialAccountsAction({ brokerageId: B })]
+  check("FAILING CASE staff read the named customer's seat accounts", sp.ok && sp.connections.map((c: any) => c.id).join() === "conn-a" && ss.ok && ss.accounts.length === 1, { sp, ss })
+  G.__LV.ledger = []
+  const liftPending = await VT.approveSeatPhoneConnectionAction({ credentialId: "conn-a" })
+  check("FAILING CASE staff lift a pending approval, ledgered", liftPending.ok && G.__LV.mem.tables.platform_credentials[0].config.approval.status === "approved" && G.__LV.ledger[0]?.action === "platform.telephone_connection.supervise", { liftPending, l: G.__LV.ledger })
+  staffSeed(); session(U.broker)
+  const [np, ns] = [await VT.getSeatPhoneConnectionsAction({ brokerageId: B2 }), await SP.getSeatSocialAccountsAction({ brokerageId: B2 })]
+  check("ADVERSE a tenant seat naming another business reads nothing", np.ok === false && ns.ok === false, { np, ns })
+
+  section("r6.5 · two ticks at once tell each person once")
+  const loopUnique = () => { loopSeed(); const t = G.__LV.mem.tables; G.__LV.mem = memSupabase(t, { uuidIds: true, unique: { agent_action_ledger: [["idempotency_key"]] } }) }
+  loopUnique()
+  const both = await Promise.all([Q.enqueueHeldAccountReminders(B, G.__LV.mem, at(1)), Q.enqueueHeldAccountReminders(B, G.__LV.mem, at(1))])
+  check("FAILING CASE concurrent ticks write two reminders, not four", notes("social_hold_reminder").length === 2 && both[0].sent + both[1].sent === 2, { n: notes("social_hold_reminder").length, both })
+  check("POSITIVE CONTROL each of the two people is told", new Set(notes("social_hold_reminder").map((n) => n.user_id)).size === 2)
+
+  section("r6.6 · a lifted hold never publishes stale content late")
+  const parkedSeed = (scheduledFor: string) => { loopSeed(); Object.assign(post1(), { status: "draft", approval_status: "approved", scheduled_for: scheduledFor, error_message: "Held — parked (account): x" }) }
+  const NOW = new Date("2026-12-22T00:00:00Z")
+  const release = () => CP.requeueHeldPosts(G.__LV.mem, B, { userId: U.agent, platform: "facebook" }, { now: NOW })
+  parkedSeed("2026-12-21T20:00:00Z")
+  const fresh = await release()
+  check("POSITIVE CONTROL a post due four hours ago goes back on its approval", fresh.requeued === 1 && post1().status === "scheduled" && post1().approval_status === "approved", { fresh, p: post1() })
+  check("FAILING CASE the release is on the action ledger", rows("agent_action_ledger").some((l) => l.action === "social.post.hold_requeue"), rows("agent_action_ledger"))
+  parkedSeed("2026-12-18T00:00:00Z")
+  const stale = await release()
+  check("FAILING CASE a post due four days ago returns to a draft that needs a new approval", stale.requeued === 0 && stale.reapprove === 1 && post1().status === "draft" && post1().approval_status === "pending", { stale, p: post1() })
+  parkedSeed("2026-12-21T20:00:00Z")
+  G.__LV.mem.tables.feature_access_overrides = [{ brokerage_id: "b6000000-0000-4000-8000-000000000006", feature_key: "autonomy", override_type: "disable" }]
+  const B6 = "b6000000-0000-4000-8000-000000000006"
+  for (const t of ["social_posts", "social_media_accounts"]) for (const r of rows(t)) r.brokerage_id = B6
+  const halted = await CP.requeueHeldPosts(G.__LV.mem, B6, { userId: U.agent, platform: "facebook" }, { now: NOW })
+  check("FAILING CASE with AI actions halted a fresh post waits for approval too", halted.requeued === 0 && halted.reapprove === 1 && post1().approval_status === "pending", { halted, p: post1() })
+
+  section("r6.PUB · whose approval a shared account needs; no author, no post")
+  const lead2page = { id: "acct-l", user_id: U.lead2, platform: "facebook", account_id: "lp", scope: "agent" }
+  const brkPage = { id: "acct-b", user_id: U.broker, platform: "facebook", account_id: "bp", scope: "brokerage" }
+  const ask = async (account: Row, posterUserId: string | null, approverUserId: string | null = posterUserId) => { tenantSeed(); return (await CP.postingAccountVerdict(G.__LV.mem, { brokerageId: B, account, posterUserId, approverUserId, postId: "p" })).ok }
+  check("FAILING CASE (P6) an agent's self-approved post does not reach the brokerage's page", (await ask(brkPage, U.agent)) === false)
+  check("POSITIVE CONTROL (P6) the same post approved by a broker admin does", (await ask(brkPage, U.agent, U.badmin)) === true)
+  check("ADVERSE (P6) a team lead's approval is not brokerage-level", (await ask(brkPage, U.agent, U.lead)) === false)
+  check("ADVERSE (P7) another team's page refuses a self-approval and the wrong lead's approval", (await ask(lead2page, U.agent)) === false && (await ask(lead2page, U.agent, U.lead)) === false)
+  check("FAILING CASE (P7) that team's lead approving releases it", (await ask(lead2page, U.agent, U.lead2)) === true)
+  check("ADVERSE a colleague's personal account is refused even when the colleague is named approver", (await ask({ ...lead2page, user_id: U.other }, U.agent, U.other)) === false)
+  check("FAILING CASE (P9) a post with no author reaches no account, the brokerage's included", (await ask({ ...lead2page, user_id: U.other }, null)) === false && (await ask({ ...brkPage, user_id: null }, null)) === false)
+
+  section("r6.8 · a solo-agent business: the one agent is the brokerage")
+  const SOLO = "u-solo"
+  const soloSeed = (policy = true) => tenantSeed({ users: [user(SOLO, "agent")], teams: [], user_role_assignments: [], agents: [{ id: "ag-s", brokerage_id: B, user_id: SOLO }], brokerage_settings: [{ brokerage_id: B, settings: { seat_phone_approval_required: policy } }], brokerages: [{ id: B, plan_tier: "solo_agent", billing_metadata: { provisioning: { owner_user_id: SOLO } } }] })
+  soloSeed()
+  check("FAILING CASE the solo agent posts to the business page on their own approval", (await CP.postingAccountVerdict(G.__LV.mem, { brokerageId: B, account: { ...brkPage, user_id: null }, posterUserId: SOLO, approverUserId: SOLO, postId: "p" })).ok === true)
+  soloSeed()
+  const soloConn = await connectAs(SOLO, "agent")
+  check("FAILING CASE the solo agent's own phone account never waits on an approver who does not exist", !!soloConn.account_sid_last4 && !soloConn.approval, soloConn)
+  soloSeed()
+  check("POSITIVE CONTROL the solo agent's own social account", (await CP.postingAccountVerdict(G.__LV.mem, { brokerageId: B, account: { ...brkPage, scope: "agent", user_id: SOLO }, posterUserId: SOLO, postId: "p" })).ok === true)
+
+  section("r6.PUB · fan-out: a held account is reported, never dropped")
+  const cronRun = async (held: string[]) => {
+    G.__LV.posted = []
+    const acctOf = (platform: string) => ({ id: "acct-" + platform, brokerage_id: B, user_id: U.agent, platform, account_id: platform + "-page", access_token: "tok", is_active: true, scope: "agent" })
+    tenantSeed({ brokerages: [{ id: B, name: "Harbor", plan_tier: "multi_location", status: "active", state: "OH" }], agents: [{ id: "ag-a", brokerage_id: B, user_id: U.agent }],
+      brokerage_settings: [{ brokerage_id: B, settings: { social_supervision: Object.fromEntries(held.map((p) => [`${U.agent}:${p}`, { revoked_by: U.broker, revoked_at: "2026-01-01T00:00:00Z" }])) } }],
+      social_media_accounts: [acctOf("facebook"), acctOf("twitter")], social_publish_log: [], agent_action_ledger: [], notifications: [],
+      social_posts: [{ id: "p-all", brokerage_id: B, user_id: U.agent, platform: "all", content: "Just listed", media_urls: [], hashtags: [], status: "scheduled", approval_status: "approved", approved_by: U.agent, scheduled_for: "2020-01-01T00:00:00Z", error_count: 0, post_brief: null }] })
+    const route = await load("app/api/cron/publish-social-posts/route.ts")
+    const res = await settle<any>(async () => (await route.GET(new Request("https://app.example.test/api/cron/publish-social-posts"))).json())
+    return { result: res.value?.results?.[0], post: rows("social_posts")[0], posted: [...G.__LV.posted], threw: res.threw, body: res.value }
+  }
+  const part = await cronRun(["facebook"])
+  check("FAILING CASE the held account is in channels as not posted, held; the other posts", part.posted.join() === "twitter" && part.result?.channels?.some((c: any) => c.platform === "facebook" && c.ok === false && /^not posted, held/.test(c.error)) && /facebook/.test(part.post.error_message ?? ""), part)
+  const none = await cronRun(["facebook", "twitter"])
+  check("FAILING CASE every account held: the post is parked, not failed as 'no connected accounts'", none.posted.length === 0 && none.post.status === "draft" && /^Held — parked \(account\)/.test(none.post.error_message ?? "") && none.result?.channels?.length === 2, none)
+  const clean = await cronRun([])
+  check("POSITIVE CONTROL with no hold both post and nothing is reported held", clean.posted.sort().join() === "facebook,twitter" && clean.post.status === "published" && !clean.post.error_message, clean)
 
   console.log(`\nwave160-lv-comms-guard: ${passed} passed, ${failed} failed · evidence SIMULATED (in-memory database, no provider)`)
   process.exit(failed ? 1 : 0)

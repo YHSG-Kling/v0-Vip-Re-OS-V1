@@ -10,6 +10,8 @@
 //   • brokerage / multi_location — the owner is a pure administrator (no agents row);
 //                    producing agents are invited later.
 
+import { checkTeamName } from "../compliance-rules/law-rule-registry"
+
 /** Roles that ALWAYS carry a book of business (contacts.agent_id → agents.id). */
 export const AGENT_ROLES = new Set<string>(["agent", "isa", "team_lead"])
 
@@ -37,13 +39,15 @@ export function ownerNeedsTeamRow(tier: string): boolean {
   return tier === "team"
 }
 
-/** The name of an AUTOMATIC owner team (LV-COMMS G11). A team is not a brokerage, and state advertising rules keep a team name
- *  from reading like one: a brokerage-like name is replaced, and any other name says it is a team or group. One national rule —
- *  no state is branched on; per-state team-name rows belong to the law-rule registry. */
-const BROKERAGE_LIKE = /\b(realty|realtors?|real estate|brokerage|brokers?|company|corporation|corp|inc|llc|llp|associates|agency|propert(y|ies))\b/i
-export const isBrokerageLikeName = (name: string): boolean => BROKERAGE_LIKE.test(name)
-export function ownerTeamName(tenantName: string | null | undefined): string {
+/** The name of an AUTOMATIC owner team (LV-COMMS G11). The rows of the tenant's own states decide
+ *  (lib/compliance-rules/law-rule-registry.ts checkTeamName); a state with no row is not checked and is never branched on here.
+ *  TOMBSTONE: the nationwide brokerage-word regex and isBrokerageLikeName lived here; survivor: the registry rows
+ *  <state>.advertising.team_name (lib/compliance-rules/state-advertising-rules.json). */
+export function ownerTeamName(tenantName: string | null | undefined, states: ReadonlyArray<string | null | undefined> = []): string {
   const name = (tenantName ?? "").trim()
-  if (!name || BROKERAGE_LIKE.test(name)) return "Owner Team"
-  return /\b(team|group)\b/i.test(name) ? name : `${name} Team`
+  if (!name) return "Owner Team"
+  for (const candidate of /\b(team|group)\b/i.test(name) ? [name, `${name} Team`] : [`${name} Team`]) {
+    if (!checkTeamName(candidate, states).problem) return candidate
+  }
+  return "Owner Team"
 }

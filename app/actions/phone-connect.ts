@@ -130,7 +130,7 @@ export async function connectPhoneAction(params: {
   // Saving again never undoes a supervisor's revoke, and the tenant's approval policy holds a new seat account (P1-5, 3b).
   if (scope !== "brokerage") {
     const { seatConnectionApproval } = await import("@/lib/voice/twilio-tenancy")
-    Object.assign(row.config, await seatConnectionApproval(svc, member.brokerageId, existing?.config, true))
+    Object.assign(row.config, await seatConnectionApproval(svc, member.brokerageId, existing?.config, true, { type: ownerType, id: ownerId }))
   }
   const { error } = existing
     ? await svc.from("platform_credentials").update(row).eq("id", existing.id)

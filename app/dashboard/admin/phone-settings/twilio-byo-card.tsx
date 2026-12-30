@@ -37,13 +37,14 @@ import { setTwilioByoCredsAction, startTelephoneConnectAction, disconnectTelepho
 
 /** SEATS' AND TEAMS' OWN ACCOUNTS (LV-COMMS): a supervisor sees each one, revokes it, and approves it again. Shown only when the
  *  server says this viewer supervises; every change is judged again by the action. */
-function SeatAccountSupervision() {
+/** `brokerageId` is the platform staff's view of one customer (app/dashboard/superadmin/brokerages/[id]): approve only. */
+export function SeatAccountSupervision({ brokerageId }: { brokerageId?: string } = {}) {
   const [phones, setPhones] = useState<Extract<Awaited<ReturnType<typeof getSeatPhoneConnectionsAction>>, { ok: true }> | null>(null)
   const [socials, setSocials] = useState<NonNullable<Awaited<ReturnType<typeof getSeatSocialAccountsAction>>["accounts"]>>([])
   const [msg, setMsg] = useState<string | null>(null)
   const [pending, start] = useTransition()
   const load = async () => {
-    const [p, so] = await Promise.all([getSeatPhoneConnectionsAction().catch(() => null), getSeatSocialAccountsAction().catch(() => null)])
+    const [p, so] = await Promise.all([getSeatPhoneConnectionsAction(brokerageId ? { brokerageId } : undefined).catch(() => null), getSeatSocialAccountsAction(brokerageId ? { brokerageId } : undefined).catch(() => null)])
     setPhones(p?.ok ? p : null)
     setSocials(so?.ok ? so.accounts ?? [] : [])
   }
@@ -56,12 +57,12 @@ function SeatAccountSupervision() {
     } catch (e) { setMsg((e as Error).message) }
     await load()
   })
-  if (!phones && !socials.length) return null
+  if (!phones && !socials.length) return brokerageId ? <p className="text-sm text-muted-foreground">No agent or team account is connected.</p> : null
   return (
     <div className="mt-6 space-y-2 border-t pt-4 text-sm">
-      <p className="font-medium">Accounts your agents and teams connected</p>
-      <p className="text-muted-foreground">Revoking switches the account off. They can reconnect it; it stays off until you approve it again.</p>
-      {phones && (
+      <p className="font-medium">{brokerageId ? "Accounts this customer's agents and teams connected" : "Accounts your agents and teams connected"}</p>
+      <p className="text-muted-foreground">{brokerageId ? "Approving lifts a hold or a pending approval, including on the workspace owner's account. It is recorded." : "Revoking switches the account off. They can reconnect it; it stays off until you approve it again."}</p>
+      {phones && !brokerageId && (
         <label className="flex items-center gap-2">
           <input type="checkbox" checked={phones.approvalRequired} disabled={pending} onChange={(e) => act(() => setSeatConnectionApprovalPolicyAction({ required: e.target.checked }))} />
           A phone account an agent or team connects waits for approval (brokerage admins change this)
@@ -72,7 +73,7 @@ function SeatAccountSupervision() {
           <span>{`Phone · ${c.owner}${c.accountSidLast4 ? ` · ${c.accountSidLast4}` : ""}${c.approval === "pending" ? " · waiting for approval" : ""}${c.active ? "" : " · off"}`}</span>
           <span className="flex gap-2">
             <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => act(() => approveSeatPhoneConnectionAction({ credentialId: c.id }))}>Approve</Button>
-            <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => act(() => revokeSeatPhoneConnectionAction({ credentialId: c.id }))}>Revoke</Button>
+            {!brokerageId && <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => act(() => revokeSeatPhoneConnectionAction({ credentialId: c.id }))}>Revoke</Button>}
           </span>
         </div>
       ))}
@@ -81,7 +82,7 @@ function SeatAccountSupervision() {
           <span>{`${a.platform} · ${a.owner}${a.held ? " · revoked" : ""}`}</span>
           {a.held
             ? <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => act(() => approveSeatSocialAccountAction({ accountId: a.accountId }))}>Approve</Button>
-            : <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => act(() => disconnectSocialAccount(a.accountId))}>Revoke</Button>}
+            : !brokerageId && <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => act(() => disconnectSocialAccount(a.accountId))}>Revoke</Button>}
         </div>
       ))}
       {msg && <p role="alert" className="text-destructive">{msg}</p>}
