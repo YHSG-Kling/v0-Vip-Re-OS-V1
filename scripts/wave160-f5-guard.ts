@@ -36,6 +36,7 @@ const S = "globalThis.__F5"
 const real = (rel: string) => JSON.stringify(pathToFileURL(join(ROOT, rel)).href)
 const STUBS: Record<string, string> = {
   "server-only": "export {}",
+  "@/lib/storage/buckets": "export async function uploadBufferToBucket(p){ (globalThis.__F5.uploads ||= []).push(p); return { ok: true, url: 'https://example.test/' + p.path } }",
   "@/lib/supabase/service": `export const createServiceClient = () => ${S}.svc`,
   "next/server": "export const NextResponse = { json: (b, i) => ({ status: (i && i.status) || 200, body: b }) }",
   "@/app/actions/cron-kernel": "export async function createCronRunContextAction(){ return { success: true, data: { context_id: 'c' } } }; export async function recordCronStartAction(){ return { success: true } }; export async function recordCronSuccessAction(){ return { success: true } }; export async function recordCronFailureAction(){ return { success: true } }",
@@ -601,6 +602,48 @@ async function main() {
       const fa = /^Fair housing/.test(a.error ?? ""), ft = /^Fair housing/.test(t.error ?? "")
       check(bad ? "ChatGPT and TV refuse the typed words and tell a person" : "control: lawful words are not refused for fair housing", bad ? fa && ft && w.tables.ad_campaigns.length === 0 && w.tables.notifications.length > 0 : !fa && !ft, { a: a.error, t: t.error })
     }
+  }
+
+  console.log("\n[r9] hard patterns, warnings pass; creative approval, TV script and fork; the ChatGPT picture carries the plate")
+  {
+    const K = await load("lib/ads/ad-plan.ts"), C9 = await load("lib/ads/ad-creator.ts"), TV = await load("lib/ads/ctv-campaign.ts"), CG9 = await load("lib/ads/chatgpt-campaign.ts")
+    const say = async (list: string[]) => { const out: Array<string | null> = []; for (const t of list) out.push((await K.adFairHousingReason(t)) as string | null); return out }
+    const hard = await say(["Great for bachelors", "A safe area away from the inner city crowd.", "Ideal for empty nesters", "Perfect for young professionals", "Great for Hindus", "Homes away from the downtown crowd"])
+    check("occupant preference and coded steering are hard refusals", hard.every((r) => r?.startsWith("Fair housing")), hard)
+    const fine = await say(["Wheelchair accessible", "Home on a quiet street", "Bachelor apartment near the pier", "Great for a bachelor apartment", "Family room with a view", "Mother-in-law suite", "Good schools nearby", "Private beach away from the tourist crowds"])
+    check("control: features, neutral facts and warnings pass", fine.every((r) => r === null), fine)
+    const { scanPublicCopy } = await load("lib/kernel/marketing/public-copy-rewrite.ts")
+    const gs = await scanPublicCopy("Good schools nearby", "ad")
+    check("'good schools' passes as a warning", gs.ok && gs.findings.some((f: Row) => f.severity === "medium"), gs)
+
+    G.__F5.session = { isAuthenticated: true, userId: "u1", brokerageId: "brk1", userType: "broker" }
+    for (const bad of [true, false]) {
+      const w = world("facebook", { status: "draft", targeting_config: {} }); w.tables.notifications = []
+      w.tables.ad_creative_variations = [{ id: "v1", brokerage_id: "brk1", ad_campaign_id: "c1", approval_status: "draft", headline: bad ? "Great For Bachelors" : "Harbor Lane Home", primary_text: "See the home.", description: null }]
+      const r: any = await quiet(() => C9.approveCreativeVariation("", "v1", ""))
+      const fair = /^Fair housing/.test(r.error ?? "")
+      check(bad ? "creative approval refuses a fair-housing line and tells a person" : "control: a lawful creative is not refused for fair housing",
+        bad ? fair && w.tables.ad_creative_variations[0].approval_status === "draft" && w.tables.notifications.length > 0 : !fair, r)
+    }
+    for (const bad of [true, false]) {
+      const script = bad ? "Great for bachelors. Come see it." : "Good schools nearby. Come see it."
+      const w = world("facebook"); w.tables.notifications = []
+      w.tables.ai_video_projects = [{ id: "vp1", brokerage_id: "brk1", title: "Harbor", status: "completed", video_url: "https://example.test/v.mp4", script_content: script }]
+      w.tables.ad_campaigns = [{ id: "tv1", brokerage_id: "brk1", platform: "vibe_ctv", status: "draft", campaign_name: "Harbor", targeting_config: { zips: ["32541"], video_project_id: "vp1" } }]
+      const s1: any = await quiet(() => TV.stageCtvCampaign({ brokerageId: "brk1", agentUserId: "u1", videoProjectId: "vp1", dailyBudgetCents: 5000, targeting: { cities: ["Destin"] }, client: w }))
+      const f: any = await quiet(() => TV.forkCtvCampaignToCompliantGeography({ campaignId: "tv1", brokerageId: "brk1", actorUserId: "u1", targeting: { cities: ["Destin"] }, client: w }))
+      const fs1 = /^Fair housing/.test(s1.error ?? ""), ff = /^Fair housing/.test(f.reason ?? "")
+      check(bad ? "TV: a spoken script with a hard flag is refused at staging and at the fork" : "control: a script with only a warning is not refused", bad ? fs1 && ff && w.tables.ad_campaigns.length === 1 : !fs1 && !ff, { s1: s1.error, f: f.reason })
+    }
+    const w = world("facebook"); w.tables.ad_campaigns = []; w.tables.listing_landing_pages = []; w.tables.notifications = []
+    w.tables.brokerage_brand_settings = [{ brokerage_id: "brk1", website_url: "acme.test" }]
+    w.tables.listings = [{ id: "l1", brokerage_id: "brk1", address: "12 Harbor Lane", city: "Destin", state: "FL", zip: "32541", bedrooms: 3, bathrooms: 2, list_price: 500000, property_type: "single_family", photos: [], primary_photo_url: "https://cdn.example.test/a.png", agent_id: null }]
+    G.__F5.uploads = []
+    const staged: any = await quiet(() => CG9.stageChatgptCampaign({ brokerageId: "brk1", agentUserId: "u1", listingId: "l1", client: w }))
+    const sharp = (await import("sharp")).default
+    const up = G.__F5.uploads[0]?.buffer
+    const plate = up ? Array.from(await sharp(up).extract({ left: 122, top: 61, width: 1, height: 1 }).removeAlpha().raw().toBuffer()).join() : null
+    check("ChatGPT: the card, the CSV and the package carry the picture with the logo plate", plate === "255,255,255" && /ad-branded/.test(staged.package?.imageUrl ?? "") && staged.package?.bulkUploadCsv.includes("ad-branded") && /ad-branded/.test(w.tables.ad_creative_variations?.find((c: Row) => c.ad_campaign_id === staged.package?.campaignId)?.media_asset_url ?? ""), { plate, e: staged.error, u: staged.package?.imageUrl })
   }
 
   console.log("\n[chatgpt-logo/seat] ChatGPT ad held without a logo; a team lead reaches only their team")

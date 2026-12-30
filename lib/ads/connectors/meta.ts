@@ -73,7 +73,7 @@ async function graph(path: string, init: RequestInit & { token: string }): Promi
 }
 
 /** OI-W160-13: the logo goes on the picture itself, bottom right on a white plate. The approved picture is otherwise unchanged. */
-async function withLogo(picture: string, logo: string): Promise<string> {
+export async function withLogo(picture: string, logo: string): Promise<string> {
   const sharp = (await import("sharp")).default
   const base = sharp(Buffer.from(picture, "base64"))
   const { width = 0, height = 0, format } = await base.metadata()
@@ -85,7 +85,7 @@ async function withLogo(picture: string, logo: string): Promise<string> {
 }
 
 /** The approved image's bytes: a public https JPEG or PNG, read before anything is created. */
-async function approvedImageBytes(url: string | null): Promise<{ ok: true; base64: string } | { ok: false; error: string }> {
+export async function approvedImageBytes(url: string | null): Promise<{ ok: true; base64: string } | { ok: false; error: string }> {
   if (!url) return { ok: false, error: "this ad has no approved image" }
   try {
     const u = new URL(url)

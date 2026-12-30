@@ -9,7 +9,6 @@
  * plan holds words and a city only. Stored at ad_campaigns.targeting_config.ad_plan (server-owned).
  */
 import { z } from "zod"
-import { evaluateContentSafety } from "@/lib/compliance/content-safety-checks"
 import { protectedClassReasonFor } from "@/lib/lead-governance/protected-class-signals"
 import { audienceProxyReasonFor } from "@/lib/compliance-rules/audience-compliance"
 import { hasFairHousingViolation } from "@/lib/compliance/client-text-guard"
@@ -63,19 +62,17 @@ function unrecordedFeature(text: string, f: AdPlanFacts): string | null {
   return CLAIMS.find(([, stem]) => stem.test(said) && !stem.test(known))?.[0] ?? null
 }
 
-/** THE ONE fair-housing answer for any ad text (a plan line, a keyword, a label, ChatGPT or creative copy): "Fair housing: …"
- *  or null. It asks the public-copy screen every outward piece uses (scanPublicCopy) and the screens this lane already had;
- *  it holds no phrase list of its own. A hard finding refuses; the compliance gate's warnings pass through. */
+/** THE ONE fair-housing answer for any ad text (copy, a keyword, a label, a script): "Fair housing: …" or null. It asks the
+ *  public-copy screen every outward piece uses and holds no phrase list. A hard finding refuses; warnings pass (CLAUDE.md §5).
+ *  Searches are TARGETING and get the audience screens on top (adWordsRefusal); copy does not ("wheelchair accessible" is lawful). */
 export async function adFairHousingReason(text: string): Promise<string | null> {
   const t = String(text ?? "").trim()
   if (!t) return null
   const { scanPublicCopy } = await import("@/lib/kernel/marketing/public-copy-rewrite")
   const hard = (await scanPublicCopy(t, "ad")).findings.find((x) => x.severity === "high" || x.severity === "blocker")
   if (hard) return `Fair housing: "${hard.phrase.replace(/^Fair Housing[^:]*:\s*/i, "")}" cannot run in a housing ad.`
-  // A PAID HOUSING AD is the strictest surface: any fair-housing hit of the publish content screen refuses, "safe area" included.
-  const unsafe = evaluateContentSafety(t).find((x) => x.category === "fair_housing")
-  const why = protectedClassReasonFor(t) ?? audienceProxyReasonFor(t)
-  if (unsafe || why || hasFairHousingViolation(t)) return `Fair housing: ${why ? why.split(". ")[0] : unsafe ? `"${unsafe.phrase}" steers by who should live there` : "this wording steers by who should live there"}.`
+  const why = protectedClassReasonFor(t)
+  if (why) return `Fair housing: ${why.split(". ")[0]}.`
   return null
 }
 
@@ -90,6 +87,11 @@ async function adWordsRefusal(text: string, kind: "keyword" | "headline" | "desc
   // Fair housing reads the WHOLE text: a subdivision or street name never hides a word from it. (Only feature claims skip names.)
   const fair = await adFairHousingReason(t)
   if (fair) return fair
+  // A search is targeting, so every audience screen applies. A copy line is refused only for a religion, race or origin word
+  // (a subdivision name cannot smuggle one in); "wheelchair accessible" and "bachelor apartment" describe the home.
+  const proxy = audienceProxyReasonFor(t)
+  if (proxy && (kind === "keyword" || /proxy for (religion|race|color|national origin)/i.test(proxy))) return `Fair housing: ${proxy.split(". ")[0]}.`
+  if (kind === "keyword" && hasFairHousingViolation(t)) return "Fair housing: this search selects who should live there."
   // A ZIP code, read after the address (a house number is not a ZIP).
   if (/\b\d{5}\b/.test(f.address ? norm(t).split(norm(f.address)).join(" ") : t)) return "Fair housing: housing ads never target a ZIP code."
   const rival = NEVER_BID.find((n) => norm(t).includes(norm(n)) || (n !== "homes.com" && n !== "realtor.com" && norm(t).includes(norm(n))))

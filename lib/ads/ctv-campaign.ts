@@ -261,12 +261,12 @@ function validateCtvCreative(facts: CreativeFacts): CtvCreativeCheck {
 // ─── THE BROADCAST CREATIVE (pure) — the judge's verdict, read, not re-spelled ─
 
 /** The ai_video_projects columns the broadcast verdict reads. */
-const BROADCAST_VIDEO_COLUMNS = "id, title, status, video_url, duration_seconds, format, listing_id, video_type, audience_type, usage_intent, contact_id, learning_module_id, approval_status, compliance_status, video_metadata"
+const BROADCAST_VIDEO_COLUMNS = "id, title, status, video_url, duration_seconds, format, listing_id, video_type, audience_type, usage_intent, contact_id, learning_module_id, approval_status, compliance_status, video_metadata, script_content"
 
 type BroadcastVideoRow = {
   id: string; title: string | null; status: string | null; video_url: string | null; duration_seconds: number | null; format: string | null; listing_id: string | null
   video_type?: string | null; audience_type?: string | null; usage_intent?: string | null; contact_id?: string | null; learning_module_id?: string | null
-  approval_status?: string | null; compliance_status?: string | null; video_metadata?: unknown
+  approval_status?: string | null; compliance_status?: string | null; video_metadata?: unknown; script_content?: string | null
 }
 
 type CtvBroadcastCreative =
@@ -331,7 +331,7 @@ function summarizeCtvBudget(dailyBudgetCents: number): string {
  * ad_campaigns row (platform='vibe_ctv', status='draft'), and return the
  * launch package. The row is a REAL draft — nothing here talks to Vibe.
  */
-/** The TV spot's words (its name, typed or taken from the video title) through the one ad fair-housing screen; a hit goes to a person. */
+/** The TV spot's words (its name, and the spoken script) through the one ad fair-housing screen; a hit goes to a person. */
 async function ctvNameRefusal(svc: unknown, brokerageId: string, name: string | null | undefined): Promise<string | null> {
   const { adFairHousingReason } = await import("./ad-plan")
   const why = name ? await adFairHousingReason(name) : null
@@ -415,6 +415,9 @@ export async function stageCtvCampaign(input: StageCtvCampaignInput): Promise<St
         : "No completed video with a rendered URL exists for this listing — produce one in the Marketing Studio first",
     }
   }
+
+  const scriptRefusal = await ctvNameRefusal(supabase, brokerageId, video.script_content)
+  if (scriptRefusal) return { success: false, error: scriptRefusal }
 
   // ── The broadcast gate + the TV judge's verdict (lib/video/tv-spot.ts) ─────
   const broadcast = ctvBroadcastCreative(video, { requireMaster: false })
@@ -1027,6 +1030,12 @@ export async function forkCtvCampaignToCompliantGeography(input: {
   const version = (Number.isFinite(priorVersion) && priorVersion >= 1 ? Math.floor(priorVersion) : 1) + 1
   const forkRefusal = await ctvNameRefusal(svc, input.brokerageId, input.campaignName)
   if (forkRefusal) return { ok: false, reason: forkRefusal }
+  if (typeof cfg.video_project_id === "string" && cfg.video_project_id) {
+    const { data: vp, error: vpErr } = await svc.from("ai_video_projects").select("script_content").eq("id", cfg.video_project_id).eq("brokerage_id", input.brokerageId).maybeSingle()
+    if (vpErr) return { ok: false, reason: `the spot's script could not be read (${vpErr.message}) — nothing was made` }
+    const spoken = await ctvNameRefusal(svc, input.brokerageId, (vp as { script_content: string | null } | null)?.script_content)
+    if (spoken) return { ok: false, reason: spoken }
+  }
   const nowIso = (input.now ?? new Date()).toISOString()
   const newConfig: Record<string, unknown> = {
     ...carried,
