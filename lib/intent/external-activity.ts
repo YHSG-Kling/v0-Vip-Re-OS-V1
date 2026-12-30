@@ -559,6 +559,11 @@ export interface IdxLeadActivityRow {
   sqft?: number | null; propType?: string | null; type?: string | null; timestamp?: string | null; metadata?: Record<string, unknown> | null
 }
 
+/** Only an activity the integration itself calls a save is a save (wave 160 F6); anything else is not guessed into one. */
+function idxActivityKind(type: string | null | undefined): ExternalActivityKind | null {
+  return String(type ?? "").trim().toLowerCase() === "saved" ? "listing_saved" : null
+}
+
 export interface ConnectedIdxSyncResult {
   synced: boolean
   reason?: string
@@ -595,9 +600,11 @@ export async function syncConnectedIdxActivity(
   const tally = { ...empty }
   let lastRefusal: string | null = null
   for (const act of poll.items) {
+    const kind = idxActivityKind(act.type)
+    if (!kind) { lastRefusal = `unrecognized_idx_activity: the IDX account reported "${String(act.type ?? "no type")}", which is not a saved listing — not recorded as one`; continue }
     const r = await trackExternalActivity(svc, {
       family: "connected_idx_event", provider: "idx_broker", sourceRecordId: act.id ?? null, observedAt: act.timestamp ?? null,
-      activity: { kind: "listing_saved", propertyAddress: act.address ?? null, mlsNumber: act.mlsID ?? null, details: { listPrice: act.listPrice ?? null, bedrooms: act.bedrooms ?? null, bathrooms: act.bathrooms ?? null, sqft: act.sqft ?? null, propType: act.propType ?? null } },
+      activity: { kind, propertyAddress: act.address ?? null, mlsNumber: act.mlsID ?? null, details: { listPrice: act.listPrice ?? null, bedrooms: act.bedrooms ?? null, bathrooms: act.bathrooms ?? null, sqft: act.sqft ?? null, propType: act.propType ?? null } },
       subject: { identity: "self_identified", email: a.email },
     }, { brokerageId: a.brokerageId, verifiedBy: "integration_poll", integration: { provider: "idxbroker" }, contactId: a.contactId }, memoDeps)
     if (r.status === "admitted") tally.admitted++
