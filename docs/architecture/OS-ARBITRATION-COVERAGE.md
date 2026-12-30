@@ -153,7 +153,7 @@ Approval SLA (lib/kernel/approval-sla.ts evaluateApprovalSla, default windows): 
 
 Deterministic outbound chain (never an LLM): `autonomyGate` @ lib/providers/dispatch.ts:470 → `deconflictGate` @ lib/providers/dispatch.ts:764 → `checkSuppression` @ lib/providers/dispatch.ts:956 → `evaluateOutboundCompliance` @ lib/providers/dispatch.ts:986 → `contentSafetyBackstop` @ lib/providers/dispatch.ts:1121 → `channelRefusalForRecipient` @ lib/providers/dispatch.ts:1566 → `requireConsentForVideoAvatarSource` @ lib/providers/dispatch.ts:2439.
 
-Per row: 957 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 87 rows hold for a human approver on the path; 2156 rows are decided by the signed-in person.
+Per row: 957 rows start without a person (cron / event / signal / webhook), of which 119 carry no decision gate on their path; 87 rows hold for a human approver on the path; 2157 rows are decided by the signed-in person.
 
 ## 6. Gap list (ranked by consequence; top 60 — the full set is the JSON)
 
