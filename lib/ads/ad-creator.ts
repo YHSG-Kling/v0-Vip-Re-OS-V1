@@ -755,6 +755,16 @@ export async function launchAdCampaign(
   // cap and no assembled payload, so the publisher skipped the row for ever. SURVIVOR: lib/ads/ad-manager.ts
   // launchCampaignAsApprover (runAdHandler "launch_ad_campaign"), which also emits ad_campaign_launched.
   const { launchCampaignAsApprover } = await import("@/lib/ads/ad-manager")
+  const { adSpendAuthority, requestAdLaunchApproval } = await import("@/lib/ads/ad-manager")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: full } = await svc.from("ad_campaigns").select("platform, agent_user_id, team_id, targeting_config").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+  // Not this person's money to release: file the request for the one who can (never a dead-end button).
+  const may = full ? await adSpendAuthority(svc, brokerageId, userId, full) : null
+  if (may && !may.mayRelease && may.mayRequest) {
+    const filed = await requestAdLaunchApproval(brokerageId, campaignId, userId, svc, may.waitsFor)
+    return { success: false, error: filed.ok ? `Sent for approval: ${may.waitsFor} releases this spend.` : filed.error }
+  }
   const out = await launchCampaignAsApprover(brokerageId, campaignId, userId)
   if (out.status !== "succeeded") {
     const r = out.result as { reason?: string; error?: string }
