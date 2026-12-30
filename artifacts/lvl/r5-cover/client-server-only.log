@@ -1,0 +1,4 @@
+
+> vip-smart-real-estate-os@0.0.0 test:client-server-only
+> tsx scripts/client-server-only-guard.ts
+
