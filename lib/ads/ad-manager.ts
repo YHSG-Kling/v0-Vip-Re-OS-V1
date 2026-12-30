@@ -646,6 +646,20 @@ export async function remindAdSpendApprover(
   }, { client: svc as never })
 }
 
+/** An agent pays for their own ads only in a solo-agent or team tenant (owner hold on brokerage tenants). */
+async function agentMayPay(svc: ReturnType<typeof createServiceClient>, brokerageId: string): Promise<boolean> {
+  const { data, error } = await svc.from("brokerages").select("plan_tier").eq("id", brokerageId).maybeSingle()
+  const tier = (data as { plan_tier?: string | null } | null)?.plan_tier
+  return !error && (tier === "solo_agent" || tier === "team")
+}
+
+export async function adPayerOptions(svc: ReturnType<typeof createServiceClient>, who: { brokerageId: string; userId: string }, campaignId: string): Promise<{ own: boolean; team: boolean }> {
+  const { data: c, error } = await svc.from("ad_campaigns").select("agent_user_id, team_id").eq("id", campaignId).eq("brokerage_id", who.brokerageId).maybeSingle()
+  if (error || !c) return { own: false, team: false }
+  const { data: team } = c.team_id ? await svc.from("teams").select("team_lead_id").eq("id", c.team_id).eq("brokerage_id", who.brokerageId).maybeSingle() : { data: null }
+  return { own: c.agent_user_id === who.userId && (await agentMayPay(svc, who.brokerageId)), team: (team as { team_lead_id?: string | null } | null)?.team_lead_id === who.userId }
+}
+
 /** "Pay with my own / the team's ad account" (OI-W160-3). */
 export async function setAdPayerChoice(
   svc: ReturnType<typeof createServiceClient>, who: { brokerageId: string; userId: string }, campaignId: string, own: boolean, as: "agent" | "team" = "agent",
@@ -653,6 +667,8 @@ export async function setAdPayerChoice(
   const { data: c, error } = await svc.from("ad_campaigns").select("status, agent_user_id, team_id, created_by, targeting_config").eq("id", campaignId).eq("brokerage_id", who.brokerageId).maybeSingle()
   if (error || !c) return { success: false, error: error ? `The campaign could not be read: ${error.message}` : "Campaign not found" }
   const tc = (c.targeting_config ?? {}) as Record<string, unknown>
+  // The tenant's plan is read here from the session's brokerage, never taken from the caller. Fail closed.
+  if (own && as === "agent" && !(await agentMayPay(svc, who.brokerageId))) return { success: false, error: "Your brokerage pays for ads. Paying from your own ad account is not available." }
   if (as === "team") {
     const { data: team, error: teamErr } = await svc.from("teams").select("team_lead_id").eq("id", c.team_id ?? "").eq("brokerage_id", who.brokerageId).maybeSingle()
     if (teamErr || (team as { team_lead_id?: string | null } | null)?.team_lead_id !== who.userId) return { success: false, error: "Only this campaign's team lead can put it on the team's ad account." }
@@ -694,7 +710,7 @@ async function requestAdAccountConnection(
   if (tierErr) return { told: 0 }
   const tier = (tenant as { plan_tier?: string | null } | null)?.plan_tier ?? null
   let ids: string[] = []
-  if (tier === "solo_agent" || paying.payFromOwn) ids = [paying.agentUserId ?? asking].filter((x): x is string => !!x)
+  if (tier === "solo_agent" || (tier === "team" && paying.payFromOwn)) ids = [paying.agentUserId ?? asking].filter((x): x is string => !!x)
   else if (paying.payFromTeam || (tier === "team" && paying.teamId)) {
     const { data } = await svc.from("teams").select("team_lead_id").eq("id", paying.teamId ?? "").eq("brokerage_id", brokerageId).maybeSingle()
     ids = [(data as { team_lead_id?: string | null } | null)?.team_lead_id].filter((x): x is string => !!x)
@@ -1096,6 +1112,10 @@ export async function watchLiveAdCampaigns(svc: AdSvc, brokerageId: string, now:
     if (!["facebook", "instagram", "google"].includes(c.platform) || !tc.external_campaign_id) continue
     const name = `"${c.campaign_name ?? "A campaign"}"`
     const people = await adLoopPeople(svc, brokerageId, c)
+    if ((tc.payer?.owner_type === "agent" || (tc.pay_from_own && tc.pay_from_own === c.agent_user_id)) && !tc.watch?.agent_payer_raised && !(await agentMayPay(svc, brokerageId))
+      && await patchAdConfig(svc, brokerageId, c.id, (t) => ({ watch: { ...(t.watch ?? {}), agent_payer_raised: now.toISOString() } }))) {
+      await escalateAd(svc, brokerageId, c.id, "An ad names an agent as payer", `${name} is recorded as paid by an agent. Inside a brokerage that is not allowed yet, so check who is being billed for it.`)
+    }
 
     // PAUSED BY US: offer Resume once the cause is cleared; say so again to the broker when it stays stuck.
     if (c.status === "paused" && tc.auto_pause) {
