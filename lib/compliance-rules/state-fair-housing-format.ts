@@ -5,6 +5,7 @@
  */
 import type { RuleViolation } from "./rule-evaluators"
 
-export function formatStateFairHousingAdvisory(v: RuleViolation, stateCode: string): string {
-  return `State Fair Housing (${stateCode}, ${v.severity}): "${v.offending_excerpt}" — ${v.suggested_fix} (${v.regulation_reference})`
+export function formatStateFairHousingAdvisory(v: RuleViolation, stateCode?: string): string {
+  // The finding's OWN state wins: a tenant works in several states, and a label from the caller named the wrong one.
+  return `State Fair Housing (${v.state_code ?? stateCode ?? "state unknown"}, ${v.severity}): "${v.offending_excerpt}" — ${v.suggested_fix} (${v.regulation_reference})`
 }

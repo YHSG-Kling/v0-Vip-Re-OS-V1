@@ -135,6 +135,8 @@ export interface RunComplianceGateResult {
   passed: boolean
   violations: Array<{ rule: string; severity: 'blocker' | 'warning'; detail: string }>
   requiresHumanReview: boolean
+  /** "No state rule on file" notes: shown on the draft and to the approver, never a reason to hold on their own. */
+  advisories?: string[]
 }
 
 /**
@@ -168,13 +170,17 @@ export async function runComplianceGate(
   // State-specific protected classes (source-of-income, marital status, …) extend the
   // national Fair Housing blockers — surfaced as warnings so the human stays the decider,
   // matching the client-message dissent path (one complete rule set across all gates).
+  // Two different things: a HIT is a state class the content trips (a person reviews it); an ADVISORY says no rule is
+  // on file for a state yet. The advisory is shown and never holds a post by itself — the same meaning it has in
+  // lib/compliance-rules/compliance-engine.ts (one meaning at both doors).
   const stateWarnings: string[] = []
+  const stateAdvisories: string[] = []
   let stateCheckRefusal: string | null = null
   try {
     const { evaluateStateProtectedClasses, formatStateFairHousingAdvisory } = await import('@/lib/compliance-rules/state-fair-housing')
     const state = await evaluateStateProtectedClasses({ content: params.content, stateCode, brokerageId: params.brokerageId })
-    for (const v of state.violations) stateWarnings.push(formatStateFairHousingAdvisory(v, stateCode ?? "the brokerage's states"))
-    stateWarnings.push(...state.advisories)
+    for (const v of state.violations) stateWarnings.push(formatStateFairHousingAdvisory(v))
+    stateAdvisories.push(...state.advisories)
   } catch (e) {
     stateCheckRefusal = `State Fair Housing rules could not be checked: ${(e as Error)?.message ?? String(e)}`
   }
@@ -184,11 +190,13 @@ export async function runComplianceGate(
     ...(stateCheckRefusal ? [{ rule: 'blocker', severity: 'blocker' as const, detail: stateCheckRefusal }] : []),
     ...result.warnings.map((w) => ({ rule: 'warning', severity: 'warning' as const, detail: w })),
     ...stateWarnings.map((w) => ({ rule: 'state_fair_housing', severity: 'warning' as const, detail: w })),
+    ...stateAdvisories.map((w) => ({ rule: 'state_rules_not_verified', severity: 'warning' as const, detail: w })),
   ]
 
   return {
     passed: result.passed && !stateCheckRefusal,
     violations,
+    advisories: stateAdvisories,
     requiresHumanReview: result.warnings.length > 0 || stateWarnings.length > 0,
   }
 }

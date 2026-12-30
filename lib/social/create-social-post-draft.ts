@@ -67,7 +67,8 @@ export async function createSocialPostDraft(
     listing_id: params.linkedListingId ?? null,
     social_account_id: params.socialAccountId ?? null,
     ai_generated: params.generatedByAi ?? false,
-    post_brief: params.aiPrompt ?? null,
+    // The "state rules not on file" advisory travels with the draft so the approver reads it (post_brief is jsonb).
+    post_brief: gate.advisories?.length ? { prompt: params.aiPrompt ?? null, state_advisories: gate.advisories } : params.aiPrompt ?? null,
   }
 
   if (!gate.passed) {

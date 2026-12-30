@@ -18,6 +18,8 @@ export interface RuleViolation {
   offending_excerpt?: string
   suggested_fix?: string
   regulation_reference?: string
+  /** The state whose rule this finding comes from (state fair-housing findings only). */
+  state_code?: string
 }
 
 /**
