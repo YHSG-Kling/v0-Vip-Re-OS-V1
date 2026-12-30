@@ -1,3 +1,4 @@
+import { LogoHeld } from "@/components/branding/logo-held"
 import { notFound } from "next/navigation"
 import Link from "next/link"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -261,6 +262,7 @@ export default async function AgentPublicProfilePage({
   const initials = tenantInitials(profile.fullName)
   const firstName = profile.fullName.split(" ")[0]
   // The brokerage's mark on a listing with no photo yet (the ONE sanitizer, lib/platform/product-brand.ts tenantMarkFrom).
+  if (profile.brokerageName) if (!profile.brokerageLogoUrl) return <LogoHeld />
   const mark: TenantMark | null = tenantMarkFrom(profile.brokerageName ? { displayName: profile.brokerageName, visual: { logoUrl: profile.brokerageLogoUrl, primaryColor: brand } } : null)
   // ONE FILLED ACTION IN THE HEADER (wave 159 round QZ, lane WB): Call, Email and the home-value link were three equal outlines,
   // so the header had no primary. The first way to reach the agent directly is filled in the brokerage's color — Call when a

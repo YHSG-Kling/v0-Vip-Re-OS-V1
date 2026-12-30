@@ -1,6 +1,7 @@
 // TRACK B: Public form page — server component fetches form by slug
 // Form fill = TCPA consent. No lead created.
 
+import { LogoHeld } from "@/components/branding/logo-held"
 import { createServiceClient } from '@/lib/supabase/service'
 import { notFound } from 'next/navigation'
 import FormRenderer from './FormRenderer'
@@ -64,6 +65,8 @@ export default async function FormPage({ params }: PageProps) {
   const brand = siteBrandColor(officeRow?.primary_color)
   const brandLogo = branded ? await resolveBrandLogo({ brokerageId: form.brokerage_id }) : null
   const mark = tenantMarkFrom(branded ? { displayName: consentBrandName, visual: { logoUrl: brandLogo ?? officeRow?.logo_url ?? null, primaryColor: officeRow?.primary_color ?? null } } : null)
+  const logo = brandLogo ?? officeRow?.logo_url ?? null
+  if (branded) if (!logo) return <LogoHeld />
   const siteHref = officeRow?.slug && !officeRow.deleted_at && officeRow.status !== 'archived' ? tenantWebsitePath(officeRow.slug) : null
 
   return (

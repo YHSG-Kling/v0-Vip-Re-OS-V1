@@ -1,3 +1,4 @@
+import { LogoHeld } from "@/components/branding/logo-held"
 import { notFound } from "next/navigation"
 import { createServiceClient } from "@/lib/supabase/service"
 import { publiclyVisibleListingStatuses } from "@/lib/listings/listing-status-sync"
@@ -374,6 +375,8 @@ export default async function PublicListingPage({ params, searchParams }: Listin
   const brokerageRow = (brokerageResult as { data?: { logo_url?: string | null; primary_color?: string | null } | null })?.data ?? null
   const brandLogo = listing.brokerage_id ? await resolveBrandLogo({ brokerageId: listing.brokerage_id }) : null
   const mark = tenantMarkFrom(brokerageName ? { displayName: brokerageName, visual: { logoUrl: brandLogo ?? brokerageRow?.logo_url ?? null, primaryColor: brokerageRow?.primary_color ?? null } } : null)
+  const logo = brandLogo ?? brokerageRow?.logo_url ?? null
+  if (listing.brokerage_id) if (!logo) return <LogoHeld />
   const coverColor = safeBrandColor(brokerageRow?.primary_color)
   // THE WAY TO THE BROKERAGE'S SITE (lane WJ) — the agent page's rule: no slug, archived or deleted → no link (it serves no site).
   const siteRow = (brokerageResult as { data?: { slug?: string | null; status?: string | null; deleted_at?: string | null } | null })?.data ?? null
