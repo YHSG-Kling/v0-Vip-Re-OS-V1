@@ -187,8 +187,12 @@ async function incompletePacketReason(svc: SupabaseClient, docs: DispatchDoc[]):
     if (!d.storagePath || !docLocator(d).endsWith(".pdf")) continue
     const { data, error } = await svc.storage.from(FORMS_BUCKET).download(d.storagePath)
     if (error || !data) return `could not read "${d.name}" to check it is complete: ${error?.message ?? "not found"}`
-    const { readPdfTextFields } = await import("@/lib/forms/pdf-form-fill")
-    inspected.push({ name: d.name, fields: await readPdfTextFields(new Uint8Array(await data.arrayBuffer())) })
+    const { readPdfTextFields, requiredEmptyFields } = await import("@/lib/forms/pdf-form-fill")
+    const bytes = new Uint8Array(await data.arrayBuffer())
+    // A field the form itself marks required and nobody filled is named, and the packet is not sent (wave 160, pilot A).
+    const empty = await requiredEmptyFields(bytes)
+    if (empty.length > 0) return `"${d.name}" is not complete. Fill ${empty.map((n) => `"${n}"`).join(", ")} before sending it for signature.`
+    inspected.push({ name: d.name, fields: await readPdfTextFields(bytes) })
   }
   const gate = legalDescriptionGate(inspected)
   return gate.complete ? null : gate.reason
