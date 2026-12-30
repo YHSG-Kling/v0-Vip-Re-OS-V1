@@ -39,6 +39,25 @@ async function requestingAgent(supabase: StepContext["supabase"], brokerageId: s
   return { name: [data?.first_name, data?.last_name].filter(Boolean).join(" ") || null, email: data?.email ?? null, phone: data?.phone ?? null }
 }
 
+async function listingZone(ctx: StepContext, state: string | null): Promise<string> {
+  const { data: firm, error } = await ctx.supabase.from("brokerages").select("state").eq("id", ctx.brokerageId).maybeSingle()
+  if (error) console.error(`[schedule-showing] brokerage state not read: ${error.message}`)
+  const { resolveListingAppointmentTimeZone } = await import("@/lib/home-value/listing-appointment")
+  return resolveListingAppointmentTimeZone({ propertyState: state, brokerageState: firm?.state ?? null }).zone
+}
+
+/** 10:00 in the listing's zone on the first weekday at least max(1, offset) days out — never "now plus N days" at cron time. */
+async function requestInstant(ctx: StepContext, state: string | null): Promise<string> {
+  const zone = await listingZone(ctx, state)
+  const { todayInTimeZone } = await import("@/lib/listings/compute-dom")
+  const { zonedWallTimeToInstant } = await import("@/lib/compliance/trid-disclosure-clock")
+  const day = new Date(`${todayInTimeZone(zone)}T00:00:00Z`)
+  day.setUTCDate(day.getUTCDate() + Math.max(1, ctx.step.tour_date_offset_days ?? 0))
+  while (day.getUTCDay() === 0 || day.getUTCDay() === 6) day.setUTCDate(day.getUTCDate() + 1)
+  const wall = `${day.toISOString().slice(0, 10)}T10:00`
+  return zonedWallTimeToInstant(wall, zone) ?? `${wall}:00Z`
+}
+
 /** The assigned agent's bell; and the lead desk when there is no agent, or no listing-agent email to ask. */
 async function alertShowing(ctx: StepContext, a: { listingId: string | null; address: string; noEmail: boolean }): Promise<void> {
   const { brokerageId, agentUserId, contact, supabase } = ctx
@@ -66,13 +85,11 @@ async function emailListingAgent(
   ctx: StepContext,
   a: { to: string; address: string; state: string | null; at: string; agent: Requester },
 ): Promise<string | null> {
-  const { brokerageId, contact, step, supabase } = ctx
-  const { data: firm, error: firmError } = await supabase.from("brokerages").select("state").eq("id", brokerageId).maybeSingle()
-  if (firmError) console.error(`[schedule-showing] brokerage state not read: ${firmError.message}`)
-  const { resolveListingAppointmentTimeZone } = await import("@/lib/home-value/listing-appointment")
-  const { zone } = resolveListingAppointmentTimeZone({ propertyState: a.state, brokerageState: firm?.state ?? null })
-  const when = new Intl.DateTimeFormat("en-US", { timeZone: zone, dateStyle: "full", timeStyle: undefined }).format(new Date(a.at))
-    + " at " + new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(a.at))
+  const { brokerageId, contact, step } = ctx
+  const zone = await listingZone(ctx, a.state)
+  const day = new Intl.DateTimeFormat("en-US", { timeZone: zone, dateStyle: "full" }).format(new Date(a.at))
+  const zoneName = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "short" }).formatToParts(new Date(a.at)).find((p) => p.type === "timeZoneName")?.value ?? zone
+  const when = `${day}, between 10:00 AM and 4:00 PM ${zoneName}`
   const { escapeHtmlMinimal: esc } = await import("@/lib/format/html")
   const buyer = `${contact?.first_name ?? ""} ${contact?.last_name ?? ""}`.trim() || "my buyer"
   const who = [a.agent.name, a.agent.email, a.agent.phone].filter(Boolean).join(", ")
@@ -108,10 +125,6 @@ export const scheduleShowingAdapter: ChannelAdapter = {
       return { status: "error", providerKey: "showings", error: "No property configured (need showing_property_id for in-house OR showing_external_source for external)" }
     }
 
-    const requestedDate = new Date(
-      Date.now() + (step.tour_date_offset_days ?? 0) * 86_400_000
-    ).toISOString()
-
     // ONE BOOKING PER (enrollment, step): the row's id is derived from them, so a re-run or a concurrent run hits the primary
     // key instead of booking again (no migration). The email's ledger key is (enrollment, step) too — one email.
     const showingId = stepShowingId(brokerageId, ctx.enrollmentId, String(step.id))
@@ -131,6 +144,8 @@ export const scheduleShowingAdapter: ChannelAdapter = {
         return { status: "error", providerKey: "showings", error: "In-house listing not found" }
       }
 
+      let requestedDate = await requestInstant(ctx, property.state)
+
       const { error: bookError } = await supabase.from("showings").insert({
         id:           showingId,
         brokerage_id: brokerageId,
@@ -146,6 +161,14 @@ export const scheduleShowingAdapter: ChannelAdapter = {
       })
       const replay = (bookError as { code?: string } | null)?.code === "23505"
       if (bookError && !replay) return { status: "error", providerKey: "showings", error: bookError.message }
+      // A replay speaks about the time already booked, and knows whether ShowingTime took it.
+      let takenByShowingTime = false
+      if (replay) {
+        const { data: booked, error: bookedError } = await supabase.from("showings").select("scheduled_at, sync_source").eq("id", showingId).eq("brokerage_id", brokerageId).maybeSingle()
+        if (bookedError || !booked) return { status: "error", providerKey: "showings", error: `The booked showing could not be read: ${bookedError?.message ?? "not found"}` }
+        requestedDate = booked.scheduled_at ?? requestedDate
+        takenByShowingTime = booked.sync_source === "showingtime"
+      }
 
       // Resolve the ShowingTime key through the unified ownership cascade (the same primary the
       // tour-stop dispatcher uses), falling back to the legacy brokerage_integrations metadata key.
@@ -166,9 +189,13 @@ export const scheduleShowingAdapter: ChannelAdapter = {
         integrationApiKey = (integration?.metadata as { api_key?: string } | null)?.api_key ?? null
       }
 
-      // A replay never asks ShowingTime again (that would be a second request).
-      if (integrationApiKey && replay) return { status: "sent", providerKey: "showings", messageId: showingId, output: { showing_id: showingId, already_booked: true } }
-      if (integrationApiKey) {
+      // ShowingTime already has it → done. Otherwise a replay never posts to ShowingTime again (a concurrent run may be doing
+      // so): it retries the email below, and with nobody to email it RAISES.
+      if (takenByShowingTime) return { status: "sent", providerKey: "showingtime", messageId: showingId, output: { showing_id: showingId, already_booked: true } }
+      if (replay && integrationApiKey && !property.listing_agent_email) {
+        return { status: "error", providerKey: "showings", error: "The showing is recorded but ShowingTime never took it and there is no listing-agent email: nobody has been asked." }
+      }
+      if (integrationApiKey && !replay) {
         const stRes = await callConnector<{ id?: string }>({
           connector: "showingtime",
           baseUrl: "https://api.showingtime.com",
@@ -275,6 +302,7 @@ export const scheduleShowingAdapter: ChannelAdapter = {
       } catch { /* continue */ }
     }
 
+    const requestedDate = await requestInstant(ctx, externalDetails.state ?? null)
     const { error: bookError } = await supabase.from("showings").insert({
       id:           showingId,
       brokerage_id: brokerageId,

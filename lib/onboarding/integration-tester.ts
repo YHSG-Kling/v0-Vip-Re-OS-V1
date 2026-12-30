@@ -521,7 +521,7 @@ export const PROVIDER_METADATA: Record<ProviderName, {
     providerType: "esign",
     credentialFields: [
       { key: "access_token", label: "Access Token", type: "password", required: true },
-      { key: "partner_key", label: "Partner Key", type: "text", required: false },
+      { key: "partner_key", label: "Partner Key", type: "password", required: false },
     ],
   },
   skyslope: {
@@ -589,7 +589,7 @@ export const PROVIDER_METADATA: Record<ProviderName, {
     providerType: "mls",
     credentialFields: [
       { key: "api_key", label: "API Key", type: "password", required: true },
-      { key: "partner_key", label: "Partner Key", type: "text", required: false },
+      { key: "partner_key", label: "Partner Key", type: "password", required: false },
       { key: "account_label", label: "Account Label", type: "text", required: false },
     ],
   },

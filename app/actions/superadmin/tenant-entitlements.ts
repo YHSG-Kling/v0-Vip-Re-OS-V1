@@ -100,13 +100,21 @@ export async function getTenantEntitlementsAction(brokerageId: string, grantId: 
   const tier = (brk as any)?.plan_tier ?? null
   const accessCol = TIER_ACCESS_COL[tier ?? ""] ?? "brokerage_access"
 
-  const [{ data: flags }, { data: overrides }, { data: quota }, { data: grants }] = await Promise.all([
+  const [{ data: flags }, { data: overrides }, { data: quotaRow }, { data: grants }] = await Promise.all([
     svc.from("feature_flags").select("feature_key, display_name, category, superadmin_only, solo_agent_access, team_access, brokerage_access, multi_location_access")
       .eq("enabled", true).eq("deprecated", false).order("category").order("display_name").limit(500),
     svc.from("feature_access_overrides").select("feature_key, override_type, trial_ends_at").eq("brokerage_id", brokerageId).is("user_id", null).is("team_id", null),
     svc.from("v_brokerage_ai_quota").select("tokens_used, token_limit, percent_used, quota_status").eq("brokerage_id", brokerageId).maybeSingle(),
     svc.from("ai_quota_overrides").select("id, extra_tokens, reason, effective_until, approved_at, approved_by, requested_by").eq("brokerage_id", brokerageId).eq("status", "approved").order("approved_at", { ascending: false }).limit(50),
   ])
+
+  // The view counts usage_counters; the used number is the cost ledger's (F7). Unreadable → no number.
+  const { readAITokensUsed } = await import("@/lib/billing/ai-overage")
+  const ai = await readAITokensUsed(svc, brokerageId)
+  const limit = Number((quotaRow as any)?.token_limit ?? -1)
+  const quota = quotaRow && ai.ok
+    ? { ...(quotaRow as any), tokens_used: ai.used, percent_used: limit > 0 ? Math.round((ai.used / limit) * 100) : 0, quota_status: limit < 0 ? "unlimited" : ai.used >= limit ? "blocked" : limit > 0 && ai.used / limit >= 0.8 ? "warning" : "ok" }
+    : null
 
   // Same seat resolver the invite gates and every display surface use. This was a
   // count over users.user_type, which cannot see a seat role held through

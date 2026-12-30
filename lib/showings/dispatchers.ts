@@ -96,6 +96,8 @@ export interface DispatchResult {
   /** Provider that actually sent (or would have): 'gmail' | 'outlook' |
    *  'sendgrid' | 'twilio' | 'showingtime' | null when only a draft. */
   via?: string | null
+  /** Why a draft came back instead of a send, when that is a failure to report. */
+  reason?: string
 }
 
 // ─── ShowingTime ─────────────────────────────────────────────────────────────
@@ -333,8 +335,10 @@ export async function dispatchViaEmail(
   // named for the agent, with replies still going to them. No verified sender → the mailto draft below.
   const { resolveOutboundSender } = await import("@/lib/providers/outbound-sender")
   const { createServiceClient } = await import("@/lib/supabase/service")
+  let reason: string | undefined // why nothing left, when the sender could not be resolved — shown, never swallowed
   const sender = sendgridApiKey && ctx.buyerAgent.email
-    ? await resolveOutboundSender(createServiceClient(), brokerageId, { userId: agentUserId, apiKey: sendgridApiKey }).catch(() => null)
+    ? await resolveOutboundSender(createServiceClient(), brokerageId, { userId: agentUserId, apiKey: sendgridApiKey })
+        .catch((err: unknown) => { reason = err instanceof Error ? err.message : String(err); return null })
     : null
   if (sendgridApiKey && sender) {
     const res = await callConnector({
@@ -363,7 +367,7 @@ export async function dispatchViaEmail(
   }
 
   // 3. mailto: deep link — agent uses their default mail client.
-  return { providerRef: null, draft, sent: false, deepLink, via: null }
+  return { providerRef: null, draft, sent: false, deepLink, via: null, ...(reason ? { reason } : {}) }
 }
 
 function bodyToHtml(text: string): string {
