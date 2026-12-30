@@ -22,7 +22,7 @@ Rows: **3238** — working **3112** · partial **0** · missing **58** · owner-
 | server_action (read-only, not rows) | 1214 |
 | capability (catalog-only, not callable — not rows) | 48 |
 | use-server modules scanned | 677 |
-| runtime files scanned | 5544 |
+| runtime files scanned | 5546 |
 
 | trigger kind | rows | working | partial | missing |
 |---|---|---|---|---|
@@ -44,8 +44,8 @@ Missing links across all rows: worker 82 · owner 27 · trigger 5 · evidence 2.
 | contract step (A1) | existing component (live code) |
 |---|---|
 | OBSERVE (triggers) | `dispatchDueCrons` @ lib/kernel/cron-dispatch.ts:429 · `emitKernelEvent` @ lib/kernel/emit.ts:155 · `publishManagerSignal` @ lib/kernel/manager-signals.ts:72 · `runIngressReconciliation` @ lib/kernel/ingress-reconciliation.ts:340 |
-| IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3807 · `authorityAllows` @ lib/voice/tool-registry.ts:948 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
-| BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3792 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
+| IDENTIFY ACTOR / TENANT | `resolveTableManager` @ lib/kernel/manager-registry.ts:3809 · `authorityAllows` @ lib/voice/tool-registry.ts:948 · `requireLenderVendorActor` @ lib/kernel/portal-auth.ts:64 |
+| BUILD TYPED ACTION · SELECT MANAGER | `resolveCronManager` @ lib/kernel/manager-registry.ts:3794 · `requestDelegation` @ lib/kernel/manager-delegation.ts:408 · `capabilityOwner` @ lib/agentic-os/capability-ownership.ts:117 |
 | CHECK AUTHORITY / POLICY / BUDGET | `isToolAllowedAtAuthority` @ lib/ai-isa/persona-tool-policy.ts:616 · `autonomyDecision` @ lib/managers/autonomy-gate.ts:108 · `approverFor` @ lib/kernel/approval-authority.ts:139 |
 | COORDINATE OR HOLD | `arbitratePlannedTouch` @ lib/ai-isa/followup-arbiter.ts:1908 · `evaluateApprovalSla` @ lib/kernel/approval-sla.ts:17 |
 | EXECUTE THROUGH ONE WRITER / EGRESS | `dispatchEmail` @ lib/providers/dispatch.ts:430 · `dispatchSms` @ lib/providers/dispatch.ts:431 · `callConnector` @ lib/agentic-os/connector-gateway.ts:312 |
@@ -94,7 +94,7 @@ Unclassified rows (no plane matcher): 232.
 | Content-topic pool | 107 | 107 | 0 | 0 | `server_action:app/actions/content-intel/sources.ts#createContentSource` @ app/actions/content-intel/sources.ts:70 |
 | Brand / asset studio | 326 | 324 | 0 | 0 | `http:/api/did/agents/session/heartbeat` @ app/api/did/agents/session/heartbeat/route.ts:24 |
 | Paid advertising | 170 | 168 | 0 | 2 | `capability:app:ad_campaign_launch` @ lib/agentic-os/app-capability-registry.ts:222 |
-| Outbound channels | 1191 | 1167 | 0 | 3 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
+| Outbound channels | 1193 | 1169 | 0 | 3 | `http:/api/admin/qr-codes` @ app/api/admin/qr-codes/route.ts:41 |
 | Campaign bundles / Refurbish / Omnipresence | 75 | 75 | 0 | 0 | `server_action:app/actions/ai-lead-nurturing.ts#aiGenerateDripCampaign` @ app/actions/ai-lead-nurturing.ts:123 |
 | Events and community intelligence | 67 | 65 | 0 | 1 | `server_action:app/actions/open-house-automation.ts#monitorCompetingEvents` @ app/actions/open-house-automation.ts:1644 |
 | Circle learning and top producers | 10 | 10 | 0 | 0 | `server_action:app/actions/events-and-circles.ts#revokeCircleTacticAction` @ app/actions/events-and-circles.ts:153 |
