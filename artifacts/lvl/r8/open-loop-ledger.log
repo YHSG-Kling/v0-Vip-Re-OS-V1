@@ -1,0 +1,70 @@
+
+> vip-smart-real-estate-os@0.0.0 test:open-loop-ledger
+> tsx scripts/open-loop-ledger-guard.ts
+
+
+A. inventory well formed
+  ✓ every inventory id is unique — 1453 ids
+  ✓ every item names a known section
+  ✓ every item carries a 12-hex digest and a source
+  ✓ waves are 142–147
+
+B. coverage against the lane notes
+  ◌ SKIPPED — OPEN_LOOP_NOTES_DIR is unset (the notes live in the integrator's scratchpad); the checked-in inventory is trusted as extracted
+
+C. every row has a status and a proof or a reason
+  ✓ every row validates (status · proof re-derived · reason · owner · kind)
+  ✓ the rows cover the inventory, the derived capability-surface items and the registered loops — 1492 rows
+  ✓ every row id appears exactly once
+  ✓ every closed row's evidence resolved this run — 340 closed
+
+D. no stale manual disposition
+  ✓ every manual disposition names a ledger id
+
+E. launch-critical first
+  ✓ no launch-critical row follows a non-launch-critical one
+
+F. the generated ledger is in sync
+  ✓ docs/operations/OPEN-LOOP-LEDGER.md equals the derivation — run `npx tsx scripts/open-loop-ledger.ts --write`
+
+G. ruling 18 by section
+  ✓ every blind spot is closed, carried with an owner, or (validated) recorded as none — 372 blind spots: 1 recorded none
+  ✓ every WAITING_EXTERNAL item is closed, carried with an owner, or recorded as none — 213 items
+
+H. positive controls
+  ✓ PC1 a closed row with no evidence is caught
+  ✓ PC2 evidence naming a missing file is caught
+  ✓ PC3 an anchor that exists only inside a comment (a tombstone) is caught
+  ✓ PC4 the same anchor in live code resolves (the finder can pass)
+  ✓ PC5a a carried row with no reason is caught
+  ✓ PC5b an owner outside the vocabulary is caught
+  ✓ PC5c a kind outside the vocabulary is caught
+  ✓ PC5d an unknown legend code is caught
+  ✓ PC6a an unapplied migration as closure evidence is caught
+  ✓ PC6b an applied migration resolves
+  ✓ PC7a a missing package key is caught
+  ✓ PC7b a key outside the guard chain is caught by chain:
+  ✓ PC7c chain: does not accept a prefix (test:a ≠ test:ab)
+  ✓ PC8a an absence proof with no survivor is caught
+  ✓ PC8b an absence proof whose token is still there is caught
+  ✓ PC8c an absence proof beside its survivor resolves
+  ✓ PC9 none-recorded on an item that records something is caught
+  ✓ PC10 an env reader as the only closure proof is caught
+  ✓ PC11 a status outside the vocabulary is caught
+  ✓ PC12 the extractor reads numbered, bulleted, paragraph and table items (header, separator, label skipped) — 147Q-SO-01,147Q-SO-02,147Q-OL-01,147Q-OL-02,147Q-OL-03,147Q-BS-01,147Q-BS-02
+  ✓ PC12b a continuation line folds into its item
+  ✓ PC13 a manual key the inventory does not hold is detected as stale
+  ✓ PC14 a hand edit of the ledger is detected as drift
+  ✓ PC15 vocabularies are non-empty and distinct
+
+SUMMARY: 1492 items · closed 340 · carried 1132 · none-recorded 20 · launch-critical 137 (carried 72)
+  carried by kind: missing-credentials 227 · licensing 32 · owner-decision 106 · inherent-limit 475 · owner-sql 31 · missing-wiring 36 · deferred 81 · handed-to-lane 69 · missing-code 75
+  by wave: 143 340 · 144 275 · 145 263 · 146 319 · 147 294 · 160 1
+
+BLIND SPOTS
+  · coverage against the notes: SKIPPED this run (OPEN_LOOP_NOTES_DIR unset); the inventory is otherwise the snapshot extracted by lane 148K.
+  · `unverified` means recorded open with no closure evidence FOUND — not proven open. The 148K spot-check of launch-critical unverified rows found several already closed by later waves; the class over-counts open work.
+  · auto:convergence-match closes a row when its wave's (or the next wave's) convergence record cites the same file AND identifier and the identifier is live in stripped source — a matching heuristic, labelled as such.
+  · a closure proves the cited code exists now; it does not re-run the behaviour (each cited survivor has its own proof).
+
+RESULT: 37 passed, 0 failed

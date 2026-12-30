@@ -1,0 +1,68 @@
+
+> vip-smart-real-estate-os@0.0.0 test:marketing-attribution
+> tsx --conditions=react-server scripts/marketing-attribution-guard.ts
+
+Marketing attribution guard — wave 155, lane 155J
+
+[1 · J1 — the delegated office markets its team's content; another office and another tenant are refused]  SIMULATED
+  ✓ POSITIVE: the team's delegated office APPROVES the team's piece
+  ✓ SCOPE-005: the same delegate is REFUSED on another team's piece
+  ✓ PRIV-002: another office whose grant sits on a LOCATION membership is REFUSED on the team's piece
+  ✓ another tenant's owner naming the piece is REFUSED
+
+[2 · PRIV-004 — the Lead link: traceable for the lead desk (brokerage + the owning team's lead), hidden from an agent]  SIMULATED
+  ✓ POSITIVE CONTROL: the brokerage lead desk sees the piece's TRACEABLE lead_id
+  ✓ TEAM-LEAD PATH (unproven at the base): the lead of the lead's agent's team sees the lead_id (team-scoped lead desk)
+  ✓ another team's lead gets NO lead identity for it (row hidden or link none)
+  ✓ PRIV-004: the ordinary agent sees the piece they own, with the Lead link RESTRICTED and no lead id anywhere in the row
+  ✓ PRIV-004: a by-Lead catalog query from the agent is REFUSED (no queue oracle)
+
+[3 · R9 — video is an artifact: one email touch, never a video channel; ROI has no video channel and invents no leads]  SIMULATED
+  ✓ a DELIVERED video records exactly ONE touch, on its delivering channel (email), stamped artifact=video
+  ✓ no touch row anywhere names 'video' as a channel
+  ✓ a video rendered for a Contact with NO email records NO touch (nobody was reached)
+  ✓ POSITIVE CONTROL: a plain email step still records its email touch (artifact null)
+[ROI Calculator] direct_mail channel spend 2026-12-30..2026-12-31: derived from 0 campaign(s); 0 in-window campaign(s) record no per_piece_cost/pieces_mailed (spend NOT RECORDED, excluded — not counted as $0), 1 campaign(s) carry no mailing_date and could not be placed in the window. roi_percentage below is therefore computed over PARTIAL spend and overstates ROI for this channel.
+  ✓ the channel rollup ran (positive control) and has NO 'video' channel
+  ✓ the video's measured leads are an ARTIFACT breakdown (3), spend unknown (null), never a channel row
+  ✓ REWARD-001 / J4: 500 newsletter recipients are NOT 10 invented leads — the channel's leads are UNMEASURED (null), stored null
+
+[4 · STALE APPROVAL AT THE DOOR — edited / regenerated / rejected refuses; intact passes; a refused read refuses]  SIMULATED
+  ✓ the rule: intact → holds; edited → re-opened; regenerated-to-pending → re-opened; rejected → refused; no stamp → not judged
+  ✓ 155R25 · a piece re-scoped to the brokerage voice after approval is RE-OPENED (scope differs, version identical)
+  ✓ 155R25 · a stamp under a non-inheriting authority (spend_publication) does not carry over
+  ✓ 155R25 · no nameable tenant → the approval is not shown to hold (fail closed); the door's tenant names it
+  ✓ POSITIVE CONTROL: the intact approved asset PASSES the door (another tenant's same-URL edited row is not read)
+  ✓ a design edited after approval is REFUSED at send
+  ✓ a design regenerated (writer reset to pending) is REFUSED at send
+  ✓ a design rejected is REFUSED at send
+  ✓ a URL that is no studio asset (a listing photo) is not this rule's to judge
+  ✓ FAIL CLOSED: a refused read refuses the door
+  ✓ DOOR: direct mail sendCampaign checks the printed design before any spend
+  ✓ DOOR: the social publisher's single door checks the media before the ledger claim
+  ✓ DOOR: the blog publish door checks the featured image
+  ✓ WRITER: an approved mail campaign's substantive edit re-opens approval, tenant-pinned from the session
+  ✓ WRITER: the screenshot regen resets a page capture to pending and is pinned to its own tenant (155D request 1)
+  ✓ ONE rule: the catalog reads marketingApprovalReopened (no second inline copy)
+
+[5 · J4 — a declined recommendation is recorded with why and not proposed again; a replay adds nothing]  SIMULATED
+  ✓ POSITIVE CONTROL: with nothing declined every recommendation is kept
+  ✓ the proposal kernel ACCEPTS the subject (allocation / human) — no new store
+  ✓ the decline is REJECTED with the person's reason
+  ✓ an ordinary agent cannot decide it (the kernel's own roster rule)
+  ✓ the SAME (kind, campaign) is not proposed again; the other campaign's and the other kind's stay
+  ✓ REWARD-005: a replayed decline adds nothing (one declined entry, same kept set)
+  ✓ the reader reads REJECTED allocation proposals under the tenant and applies them
+  ✓ the decline door: session tenant, the roster spread (never copied), the kernel, a 3-segment ledger action, idempotent per day
+
+[6 · J2 — QR lineage through the one minter's record; the refused-scan reader; the client-question result]  SIMULATED
+  ✓ POSITIVE CONTROL: the agent's blog post is in their catalog
+  ✓ the blog's QR placement is found through qr_codes.mint_context (no qr_code_id column) with its slot and placement
+  ✓ a code minted for ANOTHER table with the same id does NOT attach (lineage is table + id)
+  ✓ refused scans summarize by STATE only (counts + latest) — nothing about the scanner
+  ✓ the QR board's activity READS the qr_scan_refused events (the writer had no reader) — tenant-pinned, null when unread
+  ✓ the ROI page mounts the client-question reader (dynamic import, tenant view) and shows 'Not measured' for null
+  ✓ the ROI client copies no role roster (CLAUDE.md §4) — the page passes a boolean from TENANT_ADMIN_USER_TYPES
+
+RESULT: 47 passed, 0 failed
+MARKETING_ATTRIBUTION_PASS

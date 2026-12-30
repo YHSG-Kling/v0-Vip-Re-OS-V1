@@ -1,0 +1,102 @@
+
+> vip-smart-real-estate-os@0.0.0 test:autonomous-budgeting
+> tsx --conditions=react-server scripts/autonomous-budgeting-guard.ts
+
+
+autonomous-budgeting-guard — wave 108F
+
+E — envelopes
+  PASS E1 the policy key is registered as versioned tenant policy and DEFAULTS ALL ZERO (recommendation only)
+  PASS E2 malformed values are ZERO, never unlimited (pct clamped to 100, -5 / 'unlimited' / Infinity → 0) — no unlimited spend
+  PASS E3 ads: 10% of a $6,000 live monthly budget = a $600 period cap; no live budget = closed (positive control)
+  PASS E4 provider router: a standard opportunity is closed, high = $2/decision + $50/month, top = $5
+  PASS E5 renders per campaign (scope), recruiting / experiments / procurement monthly (period)
+  PASS E6 value tiers: score 90 = top, 72 = high, 40 = standard, none = standard (never promoted on silence); value 2× reference = top
+  PASS E7 every envelope names a REAL manager and a unit
+A — consumeAutonomyEnvelope
+  PASS A1 ATOMIC: 10 concurrent $30 draws on a $100 envelope → exactly 3 allowed, $90 consumed, 7 refused
+  PASS A2 POSITIVE CONTROL: the same draws WITHOUT the lock over-consume (the lock is what keeps it atomic)
+  PASS A3 every call leaves ONE FINANCIAL ledger row with the policy ref — allowed executed, refused skipped/envelope_refused
+  PASS A4 the amount rides detail.envelope, NOT cost_usd (the spend's own row books what it cost)
+  PASS A5 release is COUNTED: once ok, twice refused, another tenant's release matches nothing; the freed $30 is drawable again
+  PASS A6 DEFAULT (no policy) → refused 'recommendation only', nothing consumed, the refusal still ledgered
+  PASS A7 FAIL CLOSED: an unreadable policy refuses
+  PASS A8 before m731 the RPC is absent → refused, degraded and SAID (recommendation only)
+  PASS A9 PER-CAMPAIGN: 8 renders per campaign — 4 + 4 allowed, the third 4 refused; another campaign has its own 8
+  PASS A10 a per-scope envelope without a scope key is refused (never an unscoped draw)
+  PASS A11 provider router: standard refused; high $1.50 allowed; a further $1 on the SAME decision exceeds its $2 per-decision max
+  PASS A12 TENANT ISOLATION: another brokerage's exhausted envelope never counts against this one
+  PASS A13 the monthly envelope resets with the period (November draws a fresh $100)
+F — finance report + anomaly signal
+  PASS F1 NEGATIVE CONTROL: 20 % used, no burst, no refusals, flat AI → no anomaly
+  PASS F2 anomalies fire: ≥ 80 % used, one-day burst, refusal pressure, AI spike
+  PASS F3 OVER CAP and consumption under a now-CLOSED envelope are both escalated
+  PASS F4 the daily report goes to finance_manager, and the anomaly escalates to finance_manager (catalogued signals)
+  PASS F5 a tenant with no open envelope, no activity and no anomaly gets NO signal (no feed noise)
+C — every autonomous spender routes through the envelope (census)
+  PASS C· ads budget shift between proven campaigns → consumeAutonomyEnvelope("ads_budget_shift") in lib/ads/ad-outcome-loop.ts
+  PASS C· provider router enrichment above the per-decision cap → consumeAutonomyEnvelope("provider_high_value") in lib/ai-isa/property-lookup-rail.ts
+  PASS C· asset manager variant renders → consumeAutonomyEnvelope("asset_renders") in lib/kernel/media-intelligence.ts
+  PASS C· autonomous experiment budget → consumeAutonomyEnvelope("experiment_budget") in lib/kernel/experiment-pipeline.ts
+  PASS C· procurement auto-book → consumeAutonomyEnvelope("procurement_auto_book") in lib/kernel/procurement.ts
+  PASS C· recruiting prospect data: no spender exists yet — envelope ready (recruiting_prospect_data)
+  PASS C· base enrichment within the per-decision cap → ceiling resource_allocation.enrichment_max_usd_per_decision (shouldPurchaseEnrichment) + checkVendorBudget
+  PASS C· AI reasoning (expensive model upgrade) → ceiling mayUseAndAfford ai_tokens budget half + resource_allocation.ai_min_value_to_cost_ratio
+  PASS C1 no autonomous spend decider is called outside the census (5466 lib/app files scanned)
+  PASS C2 POSITIVE CONTROL: the finder flags an uncensused caller of a spend decider
+  PASS C3 A TOMBSTONE IS NOT A CALL SITE: a comment naming consumeAutonomyEnvelope( is stripped before the scan
+X — experiment lifecycle
+  PASS X0 the spec gate refuses a protected subject, a bad metric and a short window (each named)
+  PASS X0b the owner's example pair: busiest standard seller sequence (control) vs busiest video-first one (treatment)
+  PASS X1 propose → historical replay → policy/risk → EVALUATED (pass) with the replay evidence (cohort volume, baseline)
+  PASS X2 CLASS GATING (default none): not deployed — held for a human on the Manager Trust page
+  PASS X3 idempotent: a second run proposes nothing new
+  PASS X4 HISTORICAL REPLAY refuses an underpowered experiment (REJECTED, reason says why)
+  PASS X5 an AUTONOMOUS class deploys: APPROVED (= running) by the governed manager, never by a model
+  PASS X6 COHORT: seller contacts split deterministically; treatment enrolls into the video-first sequence; every assignment ledgered with detail.experiment
+  PASS X7 deterministic: the same person always lands in the same arm (replayable)
+  PASS X8 out-of-cohort (a buyer) is never assigned — the asked-for sequence stands
+  PASS X9 INTERIM: measured, recorded, NOT concluded (no peeking) — still running
+  PASS X10 STATISTICAL EVALUATION at the end: treatment wins at 95 % → PROMOTED; the winner ADOPTED through the versioned experiments policy
+  PASS X11 ADOPTION serves the cohort: a new seller now enrolls into the video-first sequence
+  PASS X12 control held → REJECTED with the measured reason (nothing adopted)
+  PASS X13 a HUMAN deploys a non-autonomous class; its measured win waits for a human promotion (APPROVED, awaiting)
+  PASS X14 BUDGET: $150 over the $100 experiment envelope → not deployed (held), nothing consumed
+  PASS X15 POSITIVE CONTROL: $80 inside the envelope deploys and consumes $80 atomically
+  PASS X16 the tenant kill switch refuses the experiment at the policy/risk step
+  PASS X17 a rejected experiment never deploys
+  PASS X18 intention-to-treat: first assignment wins, a pre-assignment outcome and another metric never count
+  PASS X19 conclusions: running before the end; a_better adopt; b_better control held; no_difference no lift; insufficient
+R — roi-ledger appointment kind includes listing appointments
+  PASS R1 a seller LISTING appointment (listing_presentations.appointment_at) is an `appointment` outcome beside the buyer showing
+  PASS R2 the booking on the listing row (listings.appointment_at) is the same kind; the presentation + booking of one contact on one day count ONCE; a cancelled presentation never counts
+  PASS R3 tenant isolation: another tenant's presentation never becomes this tenant's outcome
+  PASS R4 POSITIVE CONTROL: without listing rows only the showing counts (the finder is not counting everything)
+  PASS R5 ONE reader: experiment-pipeline's side read of listings.appointment_at is gone (merged onto loadLedgerAttribution); control — the scan sees a planted read
+V — envelope admin screen
+  PASS V1 every value the enforcement reads is editable on the screen (field paths = the resolver's leaves, derived)
+  PASS V2 every USD / percent-of-budget envelope is a MONEY field; the render cap and Finance alarms are not
+  PASS V3 a render-cap edit changes ONE non-money key and round-trips through resolveAutonomyBudgets
+  PASS V4 a USD envelope edit is reported as MONEY (the door refuses it for a non-commerce seat)
+  PASS V5 out-of-bounds values are ERRORS (never silently clamped, never unlimited)
+  PASS V6 POSITIVE CONTROL: unchanged input → no changed keys (the diff is not reporting everything)
+  PASS V7 the edit door: tenant-admin roster + SESSION tenant, money envelopes need isTenantCommerceAdmin, the write is a human `policy` proposal on autonomy_budgets (proposeEvaluatePromote) — never a direct settings write
+  PASS V8 POSITIVE CONTROL: the direct-write scan sees a planted mergeBrokerageSettings(
+  PASS V9 the read shows caps + consumption from autonomy_budget_consumptions through the Finance report's own read (buildAutonomyBudgetReport) and fails closed on an unreadable policy
+  PASS V10 the screen is wired from the existing Manager Trust page
+W — wiring, migration, registration
+  PASS W1 ads: a CPL gap the significance test PROVES is proven; the same gap on 20 clicks is not (positive control)
+  PASS W2 the shift is a REALLOCATION under the hard caps: the receiver is clamped to the ceiling, the giver loses only what moved
+  PASS W3 the ad outcome loop tries the envelope-bound shift BEFORE the gated proposal and releases on a failed shift
+  PASS W4 enrollContact routes a contact through running / adopted experiments (the cohort chokepoint)
+  PASS W5 the weekly learning cron proposes the owner's example and concludes running experiments
+  PASS W6 the nightly Finance P&L cron delivers the envelope report
+  PASS W7 improvement_proposals evaluates an experiment through the pipeline and adopts through mergeBrokerageSettings
+  PASS W8 the migration's consume is ATOMIC in shape: lock → sum → refuse over cap → insert, service_role only
+  PASS W9 the envelope CHECK mirrors AUTONOMY_ENVELOPES exactly (one vocabulary)
+  PASS W10 the LATEST migration defining each proposal CHECK holds exactly the code constants (superset rule; includes experiment / experimentation)
+  PASS W11 experiment classes never include an authority / financial / compliance class
+  PASS W12 package.json registers test:autonomous-budgeting and the guard chain runs it (membership, never a position)
+  PASS W13 MAINTENANCE_DOMAINS.autonomous_budgeting: finance_manager accountable, co-owners real and named in the prose
+
+RESULT: 85 passed, 0 failed
