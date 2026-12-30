@@ -160,6 +160,28 @@ async function main() {
     check("AI off: nothing executed (no deal, listing or offer changed)", state() === before, { before, after: state() })
     check("the loop asks no model (no AI import)", !/from ["']@\/lib\/ai\/|import\(["']@\/lib\/ai\/|generateText/.test(code("lib/kernel/calendar-deadline-watcher.ts")))
   })
+  await sec("2d  backups: the seller's yes, one standing contract per listing, the deadline", async () => {
+    await world()
+    const C = await load("lib/transactions/contingency-deadlines.ts")
+    const G1 = await load("lib/transactions/transaction-creation-gate.ts")
+    const bridge = await load("lib/transactions/offer-bridge.ts")
+    const states = await load("lib/esign/packet-states.ts")
+    const yes = { status: "pending", metadata: { backup_offers: { accepting: true } } }
+    check("backups invited only on the seller's recorded yes while Active Under Contract", C.invitesBackupOffers(yes, "Active Under Contract") === true && !C.invitesBackupOffers({ status: "pending", metadata: {} }, "Active Under Contract") && !C.invitesBackupOffers(yes, "Pending") && !C.invitesBackupOffers(yes, "Under Contract"))
+    F.db.tables.transactions.push({ id: u(810), brokerage_id: B, listing_id: L, offer_id: u(900), status: "under_contract", deleted_at: null })
+    F.db.tables.offers.push({ id: u(900), brokerage_id: B, listing_id: L, metadata: {} }, { id: u(901), brokerage_id: B, listing_id: L, metadata: {} })
+    const standing = await G1.standingDealsOnListing(F.db, { brokerageId: B, listingId: L, offerId: u(901) })
+    check("a second offer sees the standing contract", standing.ok && standing.dealIds.length === 1, standing)
+    check("[control] the deal's own offer does not stand in its own way", (await G1.standingDealsOnListing(F.db, { brokerageId: B, listingId: L, offerId: u(900) })).dealIds.length === 0)
+    const held = await bridge.recordBackupPosition(F.db, { brokerageId: B, offerId: u(901), listingId: L })
+    check("the second offer is held at position 2, kept on a second call, and no deal is made", held.position === 2 && (await bridge.recordBackupPosition(F.db, { brokerageId: B, offerId: u(901), listingId: L })).position === 2 && F.db.tables.transactions.length === 1, held)
+    check("[adverse] another tenant cannot take a position", (await bridge.recordBackupPosition(F.db, { brokerageId: u(999), offerId: u(901), listingId: L })).ok === false)
+    check("a signed contract with a missing signature is held whatever the side's checklist lists", G1.findUnexecutedContractInstruments([{ id: "d1", classification: "signed_contract", extracted_fields: null, ai_extraction_status: null }], { sequence: ["a"], addendumDocumentIds: [] }).length === 1)
+    check("a passed response deadline is passed; none is open; garbage is passed", states.responseDeadlinePassed("2026-01-01T00:00:00Z") && !states.responseDeadlinePassed(null) && states.responseDeadlinePassed("next week"))
+    check("accept is refused past the deadline (wired)", /responseDeadlinePassed\(/.test(code("app/actions/buyer-offer/respond-to-counter.ts")))
+    check("promotion needs the seller's recorded yes and is a person's act", /sellerAgreed !== true/.test(code("app/actions/buyer-offer/submit-to-compliance.ts")))
+  })
+
   console.log(`\n${failed === 0 ? "WAVE160_PILOT_A_PASS" : "WAVE160_PILOT_A_FAIL"} — ${passed} passed, ${failed} failed`)
   process.exit(failed === 0 ? 0 : 1)
 }

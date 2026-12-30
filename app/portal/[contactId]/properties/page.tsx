@@ -256,7 +256,17 @@ export default async function PropertiesPage({ params }: { params: Promise<{ con
   const escrow = showsBuyer
     ? await portalListingsInEscrow(supabase, contactId, [...(savedProperties ?? []).map((r: any) => r.listing_id), ...(comingSoonAlertResults ?? []).map((l: any) => l.id)])
     : { ids: new Set<string>(), unavailable: false }
-  const savedHomes = (savedProperties ?? []).map((row: any) => ({ ...row, market: savedHomeMarketState(row, escrow.ids) }))
+  // A backup offer is invited only on the seller's recorded yes while the home is Active Under Contract.
+  const { invitesBackupOffers, readListingContractFacts, underContractLabel } = await import("@/lib/transactions/contingency-deadlines")
+  const inEscrow = (savedProperties ?? []).map((row: any) => row.listing_id as string | null).filter((id): id is string => !!id && escrow.ids.has(id))
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const facts = await readListingContractFacts(createServiceClient(), contact.brokerage_id, inEscrow)
+  const { data: flagged, error: flaggedError } = inEscrow.length && contact.brokerage_id ? await createServiceClient().from("listings").select("id, metadata").eq("brokerage_id", contact.brokerage_id).in("id", inEscrow) : { data: [], error: null }
+  if (flaggedError) console.warn("[portal/properties] backup-offer settings unread — none is invited:", flaggedError.message)
+  const savedHomes = (savedProperties ?? []).map((row: any) => {
+    const market = savedHomeMarketState(row, escrow.ids)
+    return { ...row, market: market && { ...market, takesBackups: invitesBackupOffers({ status: market.status, metadata: (flagged ?? []).find((l) => l.id === row.listing_id)?.metadata }, underContractLabel(facts.byListing[row.listing_id] ?? null)) } }
+  })
   const comingSoonHomes = (comingSoonAlertResults ?? []).map((l: any) => ({ ...l, under_contract: escrow.ids.has(l.id) }))
 
   // THE TENANT'S MARK for a home with no photo (a titled cover — HomeCover.tsx): the one brand cascade, called with the
