@@ -1,0 +1,264 @@
+{
+  "tree": "after",
+  "app": "http://127.0.0.1:3111",
+  "label": "running app · fixture backend (not the live database)",
+  "scale": 1,
+  "generated": "2026-12-30T09:10:32.761Z",
+  "personas": {
+    "owner": "Broker owner",
+    "officeBroker": "Office broker (Harbor office)",
+    "teamLead": "Team lead (Coastline Collective)",
+    "agent": "Agent (Jordan Reyes)",
+    "agentCedar": "Agent (Cedar Hills office)",
+    "tc": "Transaction coordinator",
+    "compliance": "Compliance officer",
+    "platform": "Platform support staff",
+    "seller": "Seller (portal)",
+    "buyer": "Buyer (portal)",
+    "emptyOwner": "Broker owner, EMPTY tenant",
+    "platformAdmin": "Platform administrator (superadmin)",
+    "vendor": "Vendor — photographer (portal)",
+    "lender": "Lender (vendor seat, category lender)",
+    "titleAgent": "Title agent (vendor seat, category title)",
+    "emptyAgent": "Agent, EMPTY tenant"
+  },
+  "shots": [
+    {
+      "page": "offer-countered",
+      "title": "Offer — signed deal: next step, backup setting, counter timeline",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 360,
+      "file": "offer-countered@360.png",
+      "status": 200,
+      "finalUrl": "/crm/contacts/0000d101-0000-4000-8000-000000000002/offers/0000f901-0000-4000-8000-000000000012#main-content",
+      "redirected": true,
+      "ms": 35446,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 21,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "Next: clear the inspection contingency by Jan 1, 2027",
+        "Negotiation: offer and 2 counters",
+        "120 Marsh Hawk Lane",
+        "Offer Terms",
+        "Contingencies",
+        "Contingency Periods",
+        "Command Palette"
+      ],
+      "bodyTextSample": "Aisha Morgan/120 Marsh Hawk LaneExecuted: offer + counter 2 + acceptanceUpload documentFlag issueSigned and under contractNext: clear the inspection contingency by Jan 1, 20272 days left.InspectionDue Jan 1, 2027FinancingDue Jan 5, 2027ClosingJan 8, 2027Open the dealAccepting backup offers: yesSet by Jordan Reyes on Dec 22, 2026. The seller decides. A yes shows on the public page only while contingencies are open.Seller says no backupsShowings for backups: closed. A home under contract is not shown unless you open it.Open backup showingsNegotiation: offer and 2 counters$372,000 to $384,000Offe",
+      "labelPx": 66,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [
+        {
+          "a": "a.mt-3.inline-flex",
+          "aText": "Help & Support",
+          "b": "p.text-sm.text-muted-foreground",
+          "bText": "Set by Jordan Reyes on Dec 22, 2026. The seller decides. A yes shows on the publ",
+          "w": 45,
+          "h": 15
+        },
+        {
+          "a": "p.text-sm.text-muted-foreground",
+          "aText": "Showings for backups: closed. A home under contract is not shown unless you open",
+          "b": "a.underline.underline-offset-2",
+          "bText": "Copyright and licensing notice",
+          "w": 162,
+          "h": 7
+        }
+      ],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 108,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 2,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 1484,
+        "capturedPx": 1484,
+        "truncatedAtPx": null
+      }
+    },
+    {
+      "page": "offer-countered",
+      "title": "Offer — signed deal: next step, backup setting, counter timeline",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 768,
+      "file": "offer-countered@768.png",
+      "status": 200,
+      "finalUrl": "/crm/contacts/0000d101-0000-4000-8000-000000000002/offers/0000f901-0000-4000-8000-000000000012#main-content",
+      "redirected": true,
+      "ms": 7488,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 21,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "Next: clear the inspection contingency by Jan 1, 2027",
+        "Negotiation: offer and 2 counters",
+        "120 Marsh Hawk Lane",
+        "Offer Terms",
+        "Contingencies",
+        "Contingency Periods",
+        "Command Palette"
+      ],
+      "bodyTextSample": "Aisha Morgan/120 Marsh Hawk LaneExecuted: offer + counter 2 + acceptanceUpload documentFlag issueSigned and under contractNext: clear the inspection contingency by Jan 1, 20272 days left.InspectionDue Jan 1, 2027FinancingDue Jan 5, 2027ClosingJan 8, 2027Open the dealAccepting backup offers: yesSet by Jordan Reyes on Dec 22, 2026. The seller decides. A yes shows on the public page only while contingencies are open.Seller says no backupsShowings for backups: closed. A home under contract is not shown unless you open it.Open backup showingsNegotiation: offer and 2 counters$372,000 to $384,000Offe",
+      "labelPx": 48,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [
+        {
+          "a": "a.underline.underline-offset-2",
+          "aText": "Copyright and licensing notice",
+          "b": "p.text-sm.font-semibold",
+          "bText": "Offer from buyer",
+          "w": 113,
+          "h": 10
+        }
+      ],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 110,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 1,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 1190,
+        "capturedPx": 1190,
+        "truncatedAtPx": null
+      }
+    },
+    {
+      "page": "offer-countered",
+      "title": "Offer — signed deal: next step, backup setting, counter timeline",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 1280,
+      "file": "offer-countered@1280.png",
+      "status": 200,
+      "finalUrl": "/crm/contacts/0000d101-0000-4000-8000-000000000002/offers/0000f901-0000-4000-8000-000000000012#main-content",
+      "redirected": true,
+      "ms": 7528,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 17,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "Home",
+        "Acquisition & signals",
+        "Marketing content & channels",
+        "Seller & buyer experiences",
+        "Deal desk, compliance & finance",
+        "People, recruiting & learning",
+        "Your account",
+        "Next: clear the inspection contingency by Jan 1, 2027",
+        "Negotiation: offer and 2 counters",
+        "120 Marsh Hawk Lane",
+        "Offer Terms",
+        "Contingencies"
+      ],
+      "bodyTextSample": "Aisha Morgan/120 Marsh Hawk LaneExecuted: offer + counter 2 + acceptanceUpload documentFlag issueSigned and under contractNext: clear the inspection contingency by Jan 1, 20272 days left.InspectionDue Jan 1, 2027FinancingDue Jan 5, 2027ClosingJan 8, 2027Open the dealAccepting backup offers: yesSet by Jordan Reyes on Dec 22, 2026. The seller decides. A yes shows on the public page only while contingencies are open.Seller says no backupsShowings for backups: closed. A home under contract is not shown unless you open it.Open backup showingsNegotiation: offer and 2 counters$372,000 to $384,000Offe",
+      "labelPx": 30,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [
+        {
+          "a": "a.mt-3.inline-flex",
+          "aText": "Help & Support",
+          "b": "p.text-sm.text-muted-foreground",
+          "bText": "$372,000 to",
+          "w": 11,
+          "h": 17
+        },
+        {
+          "a": "a.mt-3.inline-flex",
+          "aText": "Help & Support",
+          "b": "span.font-semibold.text-foreground",
+          "bText": "$384,000",
+          "w": 72,
+          "h": 17
+        }
+      ],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 226,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 2,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 1021,
+        "capturedPx": 1021,
+        "truncatedAtPx": null
+      }
+    }
+  ]
+}
