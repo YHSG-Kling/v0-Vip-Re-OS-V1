@@ -1421,7 +1421,7 @@ export const MUSIC_DUCK_VOLUME_PCT = 12
 
 /** How far the ducked bed sits BENEATH the voice while it speaks (measured on the two streams, EBU R128), whatever the
  *  loudness of the bed file that was swapped in. The range asked for is 18-20 dB. */
-export const MUSIC_BED_UNDER_VOICE_DB = 19
+export const MUSIC_BED_UNDER_VOICE_DB = 12
 
 /** THE SIDECHAIN DUCK TUNING (wave 58 — see the MUSIC/DUCKING research note
  *  above for sourcing). Drives `buildMusicDuckFilterGraph`'s `sidechaincompress`
