@@ -17,7 +17,7 @@ export async function SignatureHold({ offerId, brokerageId, listingId }: { offer
   const people = [seller, buyer].flatMap((party, i) => {
     const side = i === 0 ? "Seller" : "Buyer"
     const owed = new Set(missingSigners(party.required, party.signed))
-    return party.required.map((name) => ({ name, side, signed: !owed.has(name) }))
+    return party.required.map((name) => ({ name, side: name === seller.joinder?.spouse ? "Spouse" : side, signed: !owed.has(name) }))
   })
   const owed = people.filter((p) => !p.signed)
   if (owed.length === 0 && !seller.hold) return null
