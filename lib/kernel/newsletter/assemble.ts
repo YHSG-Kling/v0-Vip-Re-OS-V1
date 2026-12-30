@@ -27,7 +27,7 @@ import {
   defaultOrderFor, normalizeSectionType, mastheadPalette, contrastRatio, type NewsletterSectionType, type IssueEditorialRecord,
   type NewsletterBrandFrame, editorialReviewInWords, newsletterHoldInWords,
 } from "./section-types"
-import { rungIndex } from "./section-planner"
+import { rungIndex, parseStoredIssue, editorialFromStoredIssue, editorialRecordMissing } from "./section-planner"
 import { escapeHtmlBasic as escapeHtml } from "@/lib/format/html"
 
 export interface NewsletterSection {
@@ -814,4 +814,20 @@ export function newsletterQrBlock(slot: NewsletterQrSlot | null | undefined): { 
 
 function stripHtml(s: string): string {
   return s.replace(/<\/?[^>]+>/g, "").replace(/\s+\n/g, "\n").trim()
+}
+
+// ── The market video's figures ARE the email's (wave 160, pilot B) ──────────────────────────────────────────────────────
+
+/**
+ * PURE — the market figures a digest VIDEO may show: the pulse stored on the issue the email is assembled from, the same
+ * value strings, area, source and windows, so the two can never disagree. Null = the issue measured nothing (the email
+ * prints no band, the video prints no figure). Throws when the issue says it carries a record that cannot be read — the
+ * render is refused rather than filled in.
+ */
+export function videoMarketFigures(content: unknown): { area: string; source: string; asOf: string; figures: Array<{ key: string; label: string; value: string; raw: number; window: string }> } | null {
+  const { sections } = parseStoredIssue(content)
+  if (editorialRecordMissing(sections)) throw new Error("the issue's market record cannot be read: the video is not rendered")
+  const p = editorialFromStoredIssue(sections)?.pulse
+  if (!p) return null
+  return { area: p.area, source: p.source, asOf: humanDates(p.asOf), figures: p.figures.map((f) => ({ key: f.key, label: f.label, value: f.value, raw: f.raw, window: humanDates(f.window) })) }
 }
