@@ -127,7 +127,7 @@ async function watchOne(
     out.closed++
   }
 
-  if (assignmentOptOut(c as never)) return close("opted_out")
+  if (assignmentOptOut(c as never)) void 0
 
   // Claimed since it was parked: the new holder's clock starts now.
   if (state.parked && c.agent_id) {
