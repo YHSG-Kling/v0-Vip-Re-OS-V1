@@ -2,6 +2,7 @@ import { notFound } from "next/navigation"
 import { createServiceClient } from "@/lib/supabase/service"
 import { RecruitingLandingClient } from "./recruiting-client"
 import { tenantPageMetadata } from "@/lib/platform/product-brand"
+import { resolveBrandLogo } from "@/lib/branding/resolve-brand-context"
 
 interface PageProps {
   params:       Promise<{ brokerageSlug: string }>
@@ -69,7 +70,7 @@ export default async function RecruitingLandingPage({ params, searchParams }: Pa
         id:                      brokerage.id,
         name:                    brokerage.name,
         slug:                    brokerage.slug,
-        logoUrl:                 brokerage.logo_url ?? null,
+        logoUrl:                 (await resolveBrandLogo({ brokerageId: brokerage.id })) ?? brokerage.logo_url ?? null,
         primaryColor:            brokerage.primary_color ?? null,
         licenseNumber:           brokerage.license_number ?? null,
         licenseState:            brokerage.license_state ?? null,

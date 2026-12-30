@@ -157,6 +157,15 @@ export interface ResolveBrandArgs {
 const OFFICE_BRAND_COLUMNS = "id, name, legal_name, dba, license_number, license_state, brand_overrides, status"
 const brandStr = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
 
+/** The ONE logo answer for a surface that only needs the mark (team > brokerage > the wizard's global_settings logo).
+ *  null = none on file or unreadable; never a placeholder. */
+export async function resolveBrandLogo(args: ResolveBrandArgs): Promise<string | null> {
+  try { return (await resolveBrandContext(args)).visual.logoUrl } catch (e) {
+    console.error(`[brand-context] ${args.brokerageId}: logo could not be read: ${(e as Error)?.message ?? String(e)}`)
+    return null
+  }
+}
+
 // TOMBSTONE (orphan doctrine §1.1, 2026-09-03, wave 26 lane L3):
 // `lib/branding/resolve-brokerage-brand.ts` — `resolveBrokerageBrandContext(brokerageId)`
 // and the re-exported type alias `BrokerageBrandContext` — is DELETED. It was a
@@ -195,7 +204,7 @@ export async function resolveBrandContext(args: ResolveBrandArgs): Promise<Brand
       : Promise.resolve({ data: null }),
     args.agentUserId
       ? svc.from("agents")
-          .select("id, phone_office, phone_mobile, photo_url, license_number, license_state, location_id, users(first_name, last_name, location_id, phone)")
+          .select("id, team_id, phone_office, phone_mobile, photo_url, license_number, license_state, location_id, users(first_name, last_name, location_id, phone)")
           .eq("user_id", args.agentUserId)
           .eq("brokerage_id", args.brokerageId)
           .maybeSingle()
@@ -280,8 +289,18 @@ export async function resolveBrandContext(args: ResolveBrandArgs): Promise<Brand
   const brokerageLogo    = b.logo_url?.trim() || gs.app_logo_url?.trim() || null
   const brokeragePrimary = b.primary_color?.trim() || gs.primary_color?.trim() || null
 
-  const logoUrl   = team?.logo_url?.trim() || brokerageLogo || null
-  const logoSrc   = (team?.logo_url ? "team" : (brokerageLogo ? "brokerage" : "default")) as BrandContext["source"]["logo"]
+  // OI-W160-13: an agent on a team carries the TEAM's logo even where the caller named no team (the mark only — name,
+  // colours and tagline keep their tiers). No team logo → the brokerage's.
+  let memberTeamLogo: string | null = null
+  const memberTeamId = args.teamId ? null : (agentR.data as { team_id?: string | null } | null)?.team_id ?? null
+  if (memberTeamId) {
+    const { data: mt, error: mtErr } = await svc.from("teams").select("logo_url").eq("id", memberTeamId).eq("brokerage_id", args.brokerageId).maybeSingle()
+    if (mtErr) { readErrors.push(`teams: ${mtErr.message}`); console.error(`[brand-context] ${args.brokerageId}: member team logo read refused: ${mtErr.message}`) }
+    memberTeamLogo = (mt as { logo_url?: string | null } | null)?.logo_url?.trim() || null
+  }
+  let logoUrl     = team?.logo_url?.trim() || brokerageLogo || null
+  if (memberTeamLogo) logoUrl = memberTeamLogo
+  const logoSrc   = (memberTeamLogo || team?.logo_url ? "team" : (brokerageLogo ? "brokerage" : "default")) as BrandContext["source"]["logo"]
 
   const officeOverrides = (office?.brand_overrides ?? {}) as Record<string, unknown>
   const officePrimary  = brandStr(officeOverrides.primary_color) ?? brandStr(officeOverrides.primaryColor)
