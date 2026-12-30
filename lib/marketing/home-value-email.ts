@@ -45,7 +45,7 @@ export function buildHomeValueEmailSubject(ctx: HomeValueEmailContext): string {
     const yr = report.yearsOwned
     return `Your ${report.propertyAddress.split(",")[0]} home — ${yr} year${yr === 1 ? "" : "s"} later`
   }
-  return `Your ${report.propertyAddress.split(",")[0]} home is worth ${dollars(report.currentEstimatedValue)}`
+  return `Your ${report.propertyAddress.split(",")[0]} home — an automated estimate of ${dollars(report.currentEstimatedValue)}`
 }
 
 export function buildHomeValueEmailHtml(ctx: HomeValueEmailContext): string {
@@ -90,9 +90,10 @@ export function buildHomeValueEmailHtml(ctx: HomeValueEmailContext): string {
         <tr><td style="padding:32px 24px 8px 24px">
           <p style="margin:0 0 8px 0;color:#6b7280;font-size:12px;text-transform:uppercase;letter-spacing:0.05em">${cadence === "anniversary" ? `${report.yearsOwned}-year homeowniversary` : "Quarterly home value check-in"}</p>
           <h1 style="margin:0;color:#111827;font-size:28px;line-height:1.2;font-weight:700">
-            Your home is worth approximately ${dollars(report.currentEstimatedValue)}
+            An automated model estimates your home at ${dollars(report.currentEstimatedValue)}
           </h1>
           <p style="margin:8px 0 0 0;color:#6b7280;font-size:14px">${escape(report.propertyAddress)}</p>
+          <p style="margin:4px 0 0 0;color:#6b7280;font-size:13px">Estimate dated ${new Date(report.estimateDate).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })}. It is not an appraisal.</p>
         </td></tr>
 
         <!-- Intro -->
@@ -105,11 +106,11 @@ export function buildHomeValueEmailHtml(ctx: HomeValueEmailContext): string {
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #e5e7eb;border-radius:8px;overflow:hidden">
             <tr><td style="padding:8px 16px;color:#374151;font-size:14px">Original purchase price</td>
                 <td style="padding:8px 16px;color:#1f2937;font-size:14px;text-align:right">${dollars(report.originalPurchasePrice)}</td></tr>
-            <tr><td style="padding:8px 16px;color:#374151;font-size:14px;background:#f9fafb">Estimated value today</td>
+            <tr><td style="padding:8px 16px;color:#374151;font-size:14px;background:#f9fafb">Automated estimate</td>
                 <td style="padding:8px 16px;color:#1f2937;font-size:14px;font-weight:600;text-align:right;background:#f9fafb">${dollars(report.currentEstimatedValue)}</td></tr>
             ${equityRow}
             ${apprRow}
-            <tr><td style="padding:8px 16px;color:#6b7280;font-size:12px" colspan="2">Based on ${report.comparablesUsed} comparable sale${report.comparablesUsed === 1 ? "" : "s"} in your area.</td></tr>
+            ${report.comparablesUsed > 0 ? `<tr><td style="padding:8px 16px;color:#6b7280;font-size:12px" colspan="2">Based on ${report.comparablesUsed} comparable sale${report.comparablesUsed === 1 ? "" : "s"} in your area.</td></tr>` : ""}
           </table>
         </td></tr>
 
@@ -140,7 +141,7 @@ export function buildHomeValueEmailHtml(ctx: HomeValueEmailContext): string {
 
         <!-- Legal footer (Equal Housing + unsubscribe placeholder) -->
         <tr><td style="padding:16px 24px 24px 24px;color:#9ca3af;font-size:11px;line-height:1.5">
-          <p style="margin:0 0 6px 0">⌂ Equal Housing Opportunity. This is an estimate based on automated valuation models and recent comparable sales — actual market value may vary.</p>
+          <p style="margin:0 0 6px 0">⌂ Equal Housing Opportunity. This is an automated model's estimate, not an appraisal — actual market value may vary.</p>
           <p style="margin:0">{{ unsubscribe_block }}</p>
         </td></tr>
 

@@ -7,10 +7,11 @@
 import type { createServiceClient } from "@/lib/supabase/service"
 
 const CALENDAR_CONNECT_HREF = "/settings/connections"
+const CALENDAR_UNCHECKED = "We could not read the calendar just now, so nothing was changed. Try again in a moment."
 const CALENDAR_REQUIRED = `Connect your Google or Microsoft calendar first so homeowners can book a time with you. The agent who receives this page's appointments does it in Settings → Connections (${CALENDAR_CONNECT_HREF}).`
 
 /** @proofSeam the shape of the linked-calendar read; production is linkedCalendarReadable. */
-export type CalendarReadable = (agentUserId: string | null, brokerageId: string) => Promise<boolean>
+export type CalendarReadable = (agentUserId: string | null, brokerageId: string) => Promise<boolean | "unchecked">
 
 const linkedCalendarReadable: CalendarReadable = async (agentUserId) => {
   if (!agentUserId) return false
@@ -18,10 +19,11 @@ const linkedCalendarReadable: CalendarReadable = async (agentUserId) => {
     const { getBusyViaPersonal } = await import("@/lib/providers/calendar/personal-calendar")
     const now = Date.now()
     const read = await getBusyViaPersonal(agentUserId, { startDate: new Date(now).toISOString(), endDate: new Date(now + 86_400_000).toISOString() })
+    if (read && !read.success && read.unchecked) return "unchecked"
     return !!read?.success
   } catch (e) {
     console.error("[calendar-gate] calendar read threw:", e instanceof Error ? e.message : String(e))
-    return false
+    return "unchecked"
   }
 }
 
@@ -38,7 +40,8 @@ export async function homeValueCalendarGate(
   if (error) return { ok: false, error: "The calendar connection could not be checked, so nothing was changed. Try again in a moment." }
   const agent = data as { user_id: string | null; is_active: boolean | null } | null
   if (!agent || agent.is_active === false) return { ok: false, error: CALENDAR_REQUIRED }
-  return (await readable(agent.user_id, owner.brokerageId)) ? { ok: true } : { ok: false, error: CALENDAR_REQUIRED }
+  const read = await readable(agent.user_id, owner.brokerageId)
+  return read === true ? { ok: true } : { ok: false, error: read === "unchecked" ? CALENDAR_UNCHECKED : CALENDAR_REQUIRED }
 }
 
 // ── THE CALENDAR-BROKEN LOOP (owner OI-W160-5; wave 160 F6 loops) ────────────────────────────────────────────────────────────
@@ -50,6 +53,20 @@ const CALENDAR_ESCALATE_AFTER_HOURS = 24
 const CAL_ACTIONS = { alert: "lead_magnet.calendar.alert", escalate: "lead_magnet.calendar.escalate", close: "lead_magnet.calendar.close" } as const
 export interface CalendarLoopResult { checked: number; alerted: number; escalated: number; closed: number; errors: string[] }
 
+const PAGE = 500, MAX_PAGES = 100
+/** Every row, a page at a time; a result that would be cut off is an error ("could not check"), never a short list. */
+async function readAll(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<{ data: unknown[]; error: { message: string } | null }> {
+  const rows: unknown[] = []
+  for (let n = 0; n < MAX_PAGES; n++) {
+    const { data, error } = await page(n * PAGE, (n + 1) * PAGE - 1)
+    if (error) return { data: rows, error }
+    const got = (data ?? []) as unknown[]
+    rows.push(...got)
+    if (got.length < PAGE) return { data: rows, error: null }
+  }
+  return { data: rows, error: { message: `could not check fully: more than ${PAGE * MAX_PAGES} rows` } }
+}
+
 export async function runCalendarBrokenLoop(
   svc: ReturnType<typeof createServiceClient>,
   deps: { now?: Date; readable?: CalendarReadable } = {},
@@ -59,11 +76,12 @@ export async function runCalendarBrokenLoop(
   const readable = deps.readable ?? linkedCalendarReadable
   // The default /home-value/<slug> page needs no magnet row: it is watched where it is configured, or where a homeowner asked for
   // a value in the last 30 days (never every agent on the roster).
+  const since = new Date(now.getTime() - 30 * 86_400_000).toISOString()
   const [forms, ledger, configs, asked] = await Promise.all([
-    svc.from("lead_capture_forms").select("id, brokerage_id, agent_id, magnet_type, fields, settings").eq("is_active", true).limit(5000),
-    svc.from("agent_action_ledger").select("id, brokerage_id, action, status, subject_id, created_at").in("action", Object.values(CAL_ACTIONS)).order("created_at", { ascending: false }).limit(5000),
-    svc.from("home_value_page_configs").select("agent_id, brokerage_id, show_scheduler").limit(5000),
-    svc.from("valuation_requests").select("agent_id, brokerage_id").gte("submitted_at", new Date(now.getTime() - 30 * 86_400_000).toISOString()).order("submitted_at", { ascending: false }).limit(5000),
+    readAll((from, to) => svc.from("lead_capture_forms").select("id, brokerage_id, agent_id, magnet_type, fields, settings").eq("is_active", true).order("id").range(from, to)),
+    readAll((from, to) => svc.from("agent_action_ledger").select("id, brokerage_id, action, status, subject_id, created_at").in("action", Object.values(CAL_ACTIONS)).order("created_at", { ascending: false }).range(from, to)),
+    readAll((from, to) => svc.from("home_value_page_configs").select("agent_id, brokerage_id, show_scheduler").order("id").range(from, to)),
+    readAll((from, to) => svc.from("valuation_requests").select("agent_id, brokerage_id").gte("submitted_at", since).order("submitted_at", { ascending: false }).range(from, to)),
   ])
   if (forms.error || ledger.error || configs.error || asked.error) {
     out.errors.push(`could not check: ${forms.error ? `live magnets (${forms.error.message})` : ledger.error ? `the loop's own record (${ledger.error.message})` : `default home-value pages (${(configs.error ?? asked.error)!.message})`}`)
@@ -103,7 +121,10 @@ export async function runCalendarBrokenLoop(
     out.checked++
     const prior = last.get(agentId)
     const open = !!prior && prior.action !== CAL_ACTIONS.close
-    const broken = w.pages > 0 && !(await readable(agent.user_id, w.brokerageId))
+    const read = w.pages > 0 ? await readable(agent.user_id, w.brokerageId) : true
+    // Not knowing is neither broken nor fixed: no reconnect alert, no escalation, no close.
+    if (read === "unchecked") { out.errors.push(`agent ${agentId}: we could not read the calendar — nothing was changed`); continue }
+    const broken = read === false
     const base = { brokerageId: w.brokerageId, managerKey: "campaign_orchestrator", subject: { type: "agent", id: agentId }, reasonCode: "AGENT_SLA_BREACH" }
     const tell = (ids: string[], title: string, body: string, type = "calendar_reconnect_required") => ringSeats(svc, w.brokerageId, ids, { type, title, body, entityType: "agent", entityId: agentId })
     const own = agent.user_id ? [agent.user_id] : []

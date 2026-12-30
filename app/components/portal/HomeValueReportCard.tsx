@@ -70,6 +70,8 @@ export async function HomeValueReportCard({ contactId }: Props) {
     .select(
       "id, valuation_request_id, brokerage_id, property_address, estimated_value_low, estimated_value_mid, estimated_value_high, confidence_score, methodology, market_trend, generated_at",
     )
+    // A legacy flat-rate row is never shown to a homeowner (wave 160 F6).
+    .neq("methodology", "sqft_regional_average")
     .eq("contact_id", contactId)
     .order("generated_at", { ascending: false })
     .limit(1)

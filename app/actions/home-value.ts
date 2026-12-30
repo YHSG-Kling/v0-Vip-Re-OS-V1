@@ -132,11 +132,10 @@ interface AIValuationResponse {
   /**
    * What actually produced the number, stored to home_value_estimates.methodology:
    *   ai_cma                 — adjusted comparable sales (runAiCma found comps)
-   *   sqft_regional_average  — no comps available; sqft × ONE flat rate ($200/sqft) that no local sale produced.
-   *                            NOT a CMA, and labelled so on the record. (The key predates this wording and stays — it is
-   *                            a CHECK vocabulary value; the rate is flat, not regional.)
+   *   rentcast / batchdata   — that provider's automated valuation model (requestPropertyValuation), m1604
+   * A legacy `sqft_regional_average` row may exist in the table; nothing writes it any more and no homeowner is shown it.
    */
-  methodology: "ai_cma" | "sqft_regional_average"
+  methodology: "ai_cma" | "rentcast" | "batchdata"
 }
 
 // ============================================================================
@@ -532,7 +531,7 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
     // spends nothing.
     const reusable = await findUnexpiredEstimate(supabase, resolvedBrokerageId, { propertyAddress, city, state, zipCode })
     if (!reusable.ok) return { success: false, error: "We could not prepare your estimate just now. Please try again." }
-    const aiValuation: StoredValuation = reusable.estimate ?? await generateAIValuation({
+    const made = reusable.estimate ? { ok: true as const, estimate: reusable.estimate as StoredValuation } : await generateAIValuation({
       propertyAddress,
       city,
       state,
@@ -547,6 +546,8 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       contactId,
       supabase,
     })
+    let aiValuation: StoredValuation | null = made.ok ? made.estimate : null
+    let noValueReason: string | null = made.ok ? null : made.reason
 
     // Step 6: INSERT home_value_estimates
     //
@@ -562,7 +563,10 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
     // — the portal card and the email — reads THIS, not `aiValuation`. Same row,
     // one set of figures, so the two surfaces cannot disagree and neither one
     // recomputes a value the record does not hold.
-    const { data: storedEstimate, error: estimateError } = await supabase
+    // No value → no estimate row, no number on any surface. The reason travels with the event, the activity and the notice.
+    let storedEstimate: StoredHomeValueEstimate | null = null
+    if (aiValuation) {
+    const { data: stored, error: estimateError } = await supabase
       .from("home_value_estimates")
       .insert({
         valuation_request_id: valuationRequest.id,
@@ -588,12 +592,20 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       )
       .single()
 
-    if (estimateError || !storedEstimate) {
+    if (estimateError?.code === "23514") {
+      // The store does not admit this method yet (m1604 not applied): no number is shown rather than a mislabelled one.
+      noValueReason = `the ${aiValuation.methodology} estimate could not be stored under its own method (${estimateError.message})`.slice(0, 400)
+      aiValuation = null
+    } else if (estimateError || !stored) {
       console.error("Error creating estimate:", estimateError)
       return { success: false, error: "Failed to create estimate" }
+    } else {
+      storedEstimate = stored as StoredHomeValueEstimate
+    }
     }
 
     // Step 7: UPDATE contacts.home_value_estimate
+    if (storedEstimate) {
     const { error: contactValueError } = await supabase
       .from("contacts")
       .update({ home_value_estimate: storedEstimate.estimated_value_mid })
@@ -612,6 +624,17 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       }))
       if (!prov.ok) console.warn("[home-value] home_value_estimate provenance not recorded:", prov.error)
     }
+    }
+
+    if (noValueReason) {
+      console.warn(`[home-value] request ${valuationRequest.id}: no value shown — ${noValueReason}`)
+      const { error: whyError } = await supabase.from("activities").insert({
+        activity_type: "home_value_request_received", title: "No automated home value — prepare it",
+        description: `${propertyAddress}: ${noValueReason}`, contact_id: contactId, agent_id: resolvedAgentId,
+        brokerage_id: resolvedBrokerageId, entity_type: "contact", status: "pending", priority: "high",
+      })
+      if (whyError) console.error("[home-value] the no-value reason was not recorded as an activity:", whyError.message)
+    }
 
     // Step 8: EMIT HOME_VALUE_CONTACT_CREATED kernel event
     // Audit row + reactor (integrator, 2026-09-03 — was a bare insert; the
@@ -624,7 +647,8 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
       contactId,
       metadata: {
         request_id: valuationRequest.id,
-        estimated_value: aiValuation.estimated_value_mid,
+        estimated_value: aiValuation?.estimated_value_mid ?? null,
+        ...(noValueReason ? { valuation_unavailable: noValueReason } : {}),
         property_address: propertyAddress,
       },
     })
@@ -639,7 +663,7 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
         brokerage_id: resolvedBrokerageId,
         type: "home_value_lead",
         title: "New Home Value Request",
-        body: `${firstName} ${lastName} requested a home value for ${propertyAddress}, ${city || zipCode}. Timeline: ${qualificationData?.sellTimeline ?? "unknown"}. Motivation: ${qualificationData?.motivation ?? "unknown"}. Review and start a drip campaign.`,
+        body: `${firstName} ${lastName} requested a home value for ${propertyAddress}, ${city || zipCode}. Timeline: ${qualificationData?.sellTimeline ?? "unknown"}. Motivation: ${qualificationData?.motivation ?? "unknown"}. ${noValueReason ? "No automated value was available: prepare it for them." : "Review and start a drip campaign."}`,
         entity_type: "contact",
         entity_id: contactId,
         priority: "high",
@@ -655,7 +679,7 @@ export async function submitHomeValueRequest(formData: HomeValueFormData): Promi
     // Both are driven off `storedEstimate` (the row as written) and both offer
     // the ≥7-day listing appointment. Neither is allowed to break the
     // submission: the seller already has their result page either way.
-    await deliverHomeValueReport({
+    if (storedEstimate) await deliverHomeValueReport({
       supabase,
       brokerageId: resolvedBrokerageId,
       contactId,
@@ -725,7 +749,7 @@ async function findUnexpiredEstimate(
     // Only a real valuation is reused. The sqft_regional_average fallback is the submitter's own square feet times a flat rate
     // (written when the comps lookup fails or is budget-blocked): reusing it would serve one visitor's guess — or a hostile
     // one — to the next person who asks about that home for 30 days.
-    .eq("methodology", "ai_cma")
+    .in("methodology", ["ai_cma", "rentcast", "batchdata"])
     .gt("expires_at", new Date().toISOString())
   if (houseNumber) query = query.ilike("property_address", `%${houseNumber}%`)
   const { data, error } = await query.order("generated_at", { ascending: false }).limit(200)
@@ -959,11 +983,13 @@ export async function getHomeValueResult(requestId: string) {
       )
     `)
     .eq("valuation_request_id", requestId)
-    .single()
+    .order("generated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle()
 
-  if (error || !estimate) {
-    return { success: false, error: "Estimate not found" }
-  }
+  if (error) return { success: false, error: "Estimate not found" }
+  // No estimate, or only a legacy flat-rate one: the request is real and no figure is shown.
+  if (!estimate || estimate.methodology === "sqft_regional_average") return homeValuePending(supabase, requestId)
 
   // If agent slug, fetch agent info
   let agent = null
@@ -1038,6 +1064,30 @@ export async function getHomeValueResult(requestId: string) {
     // WAVE 156 (156I r3, directive row 4): the tenant's PUBLISHED seller net-sheet calculator (lane 156H's artifact), when one
     // exists — the page links it; none published → null, and nothing new is offered (never default-rate math).
     sellerNetCalculator: await publishedSellerNetCalculator(supabase, vr?.brokerage_id ?? null),
+  }
+}
+
+/** A request with no value to show: who will prepare it, and nothing that looks like a number. */
+async function homeValuePending(supabase: ReturnType<typeof createServiceClient>, requestId: string) {
+  const { data: request, error } = await supabase.from("valuation_requests")
+    .select("property_address, brokerage_id, contact_id, agent_id, ref_agent_slug").eq("id", requestId).maybeSingle()
+  if (error || !request) return { success: false as const, error: "Estimate not found" }
+  const [agentRead, contactRead] = await Promise.all([
+    request.agent_id ? supabase.from("agents").select("users(first_name)").eq("id", request.agent_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    request.contact_id ? supabase.from("contacts").select("first_name, last_name").eq("id", request.contact_id).maybeSingle() : Promise.resolve({ data: null, error: null }),
+  ])
+  if (agentRead.error || contactRead.error) console.error("[home-value] pending-result name read refused:", agentRead.error?.message ?? contactRead.error?.message)
+  const contact = contactRead.data as { first_name?: string | null; last_name?: string | null } | null
+  return {
+    success: true as const,
+    requestId,
+    estimate: null,
+    pendingLine: `${firstNameOf(agentRead.data) || "Your agent"} will prepare your value.`,
+    propertyAddress: (request.property_address as string | null) ?? "your home",
+    agentSlug: (request.ref_agent_slug as string | null) ?? null,
+    brokerageId: (request.brokerage_id as string | null) ?? null,
+    contactId: (request.contact_id as string | null) ?? null,
+    contactName: [contact?.first_name, contact?.last_name].filter(Boolean).join(" ") || null,
   }
 }
 
@@ -1127,19 +1177,12 @@ async function resolveMarketTrend(
  * builder already use. This lane now uses it too, so there is one valuation
  * method in the product instead of two.
  *
- * When no comps come back the range would be zero, so we fall back to sqft × ONE
- * flat rate — the SAME arithmetic as before, but returned with comps: [] and
- * methodology:'sqft_regional_average' so the record says what it is. Wave 160
- * (Batch 0, truth before features): the homeowner's sentence used to call that
- * flat $200 a "regional average", and the comment called it regional too. No
- * area's sales produced it, so the words now say it is a flat starting rate.
+ * When no comps come back, THE ONE valuation capability is asked (requestPropertyValuation, lib/avm/provider-chain.ts —
+ * architectural law 3). When it does not answer either, there is NO number: the homeowner is told the agent will prepare the
+ * value, and the reason is recorded.
+ * TOMBSTONE (§1.3, wave 160 F6, integrator ruling: never show a flat-rate figure): the square-feet × $200 fallback, its
+ * constant and its narrative lived here. Survivor: lib/avm/provider-chain.ts:requestPropertyValuation.
  */
-/** The one flat rate the no-comps fallback multiplies by. It is a national starting point, not a figure from any area's
- *  sales, and every sentence a homeowner reads about it says so (FLAT_RATE_NARRATIVE). */
-const FLAT_STARTING_RATE_PER_SQFT = 200
-const FLAT_RATE_NARRATIVE =
-  "We could not find enough recent sales of homes like yours nearby to build a comparative market analysis, so this range is only a starting point: your square footage times a flat $200 per square foot. That rate does not come from sales in your area, and it does not account for your home's condition, upgrades, lot or location within the neighborhood. A local agent can walk the property and give you a figure grounded in real recent sales."
-
 async function generateAIValuation(propertyData: {
   propertyAddress: string
   city: string
@@ -1155,7 +1198,7 @@ async function generateAIValuation(propertyData: {
   contactId?: string | null
   agentUserId?: string | null
   supabase: ReturnType<typeof createServiceClient>
-}): Promise<AIValuationResponse> {
+}): Promise<{ ok: true; estimate: AIValuationResponse } | { ok: false; reason: string }> {
   const marketTrend = await resolveMarketTrend(propertyData.supabase, {
     zipCode: propertyData.zipCode,
     city: propertyData.city,
@@ -1210,7 +1253,7 @@ async function generateAIValuation(propertyData: {
       }
     })
 
-    return {
+    return { ok: true, estimate: {
       estimated_value_low: cma.estimatedValueLow,
       estimated_value_mid: cma.estimatedValueMid,
       estimated_value_high: cma.estimatedValueHigh,
@@ -1220,30 +1263,34 @@ async function generateAIValuation(propertyData: {
       ai_narrative: [cma.aiNarrative, ...cma.disclaimers].filter(Boolean).join("\n\n"),
       comps,
       methodology: "ai_cma",
-    }
+    } }
   } catch (error) {
-    console.error("[home-value] CMA unavailable, falling back to the flat sqft rate:", error)
-    // No comparable sales could be sourced. Same arithmetic as before — sqft ×
-    // one flat rate that no local sale produced — but returned with NO comps and labelled
-    // sqft_regional_average, because calling this a CMA on the stored record
-    // was the lie that let three invented sales reach a homeowner's screen.
-    // confidence_score is 35, not the old 60: this is the weakest method we
-    // have, and the number should say so.
-    const pricePerSqft = FLAT_STARTING_RATE_PER_SQFT
-    const baseValue = propertyData.squareFeet * pricePerSqft
-
-    return {
-      estimated_value_low: Math.round(baseValue * 0.9),
-      estimated_value_mid: Math.round(baseValue),
-      estimated_value_high: Math.round(baseValue * 1.1),
-      confidence_score: 35,
-      market_trend: marketTrend,
-      ai_narrative:
-        FLAT_RATE_NARRATIVE,
-      comps: [],
-      methodology: "sqft_regional_average",
-    }
+    console.error("[home-value] comparable-sales analysis unavailable:", error instanceof Error ? error.message : String(error))
   }
+
+  const { requestPropertyValuation } = await import("@/lib/avm/provider-chain")
+  const outcome = await requestPropertyValuation({
+    brokerageId: propertyData.brokerageId,
+    address: [propertyData.propertyAddress, propertyData.city, `${propertyData.state} ${propertyData.zipCode}`.trim()].filter(Boolean).join(", "),
+    contactId: propertyData.contactId ?? null,
+    systemSource: "home_value_request",
+  })
+  const v = outcome.valuation
+  if (!v || !(v.value > 0) || !v.rangeLow || !v.rangeHigh) {
+    const why = v ? `${v.source} published no value range` : outcome.skipped.map((x) => `${x.provider}: ${x.reason}`).join("; ") || outcome.rentcastMiss || "no provider answered"
+    return { ok: false, reason: `no comparable sales and no automated valuation (${why})`.slice(0, 400) }
+  }
+  const dated = new Date(v.fetchedAt).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
+  return { ok: true, estimate: {
+    estimated_value_low: Math.round(v.rangeLow),
+    estimated_value_mid: Math.round(v.value),
+    estimated_value_high: Math.round(v.rangeHigh),
+    confidence_score: Math.round(v.confidence * 100),
+    market_trend: marketTrend,
+    ai_narrative: `This is an automated valuation model's estimate (${v.source}), dated ${dated}. It is not an appraisal, and no one has walked the property.`,
+    comps: [],
+    methodology: v.source,
+  } }
 }
 
 // ============================================================================
@@ -1305,15 +1352,17 @@ async function readOfferedSlots(
   const windowEnd = new Date(now.getTime() + windowDays * 86_400_000)
   if (!agent.user_id) return { ok: false, why: "calendar" }
 
-  const [eventsRes, configRes] = await Promise.all([
+  const [eventsRes, ownedRes, configRes] = await Promise.all([
     svc.from("calendar_events").select("start_at, end_at, status")
       .eq("entity_type", "agent").eq("entity_id", agent.id)
+      .gte("start_at", new Date(now.getTime() - 86_400_000).toISOString()).lte("start_at", windowEnd.toISOString()),
+    svc.from("calendar_events").select("start_at, end_at, status").eq("brokerage_id", brokerageId).eq("agent_user_id", agent.user_id)
       .gte("start_at", new Date(now.getTime() - 86_400_000).toISOString()).lte("start_at", windowEnd.toISOString()),
     svc.from("home_value_page_configs").select("working_hours, show_scheduler").eq("agent_id", agent.id).eq("brokerage_id", brokerageId).maybeSingle(),
   ])
   // A refused read resolves as "nothing is booked" — offer nothing instead.
-  if (eventsRes.error || configRes.error) {
-    console.error("[home-value] slot read refused:", eventsRes.error?.message ?? configRes.error?.message)
+  if (eventsRes.error || ownedRes.error || configRes.error) {
+    console.error("[home-value] slot read refused:", eventsRes.error?.message ?? ownedRes.error?.message ?? configRes.error?.message)
     return { ok: false, why: "read" }
   }
   const config = configRes.data as { working_hours?: WorkingHourSlot[] | null; show_scheduler?: boolean | null } | null
@@ -1331,7 +1380,7 @@ async function readOfferedSlots(
 
   const busy = [
     ...external.busy,
-    ...((eventsRes.data ?? []) as Array<{ start_at: string; end_at: string | null; status?: string | null }>)
+    ...([...(eventsRes.data ?? []), ...(ownedRes.data ?? [])] as Array<{ start_at: string; end_at: string | null; status?: string | null }>)
       .filter((e) => e.status !== "cancelled")
       .map((e) => ({ start: Date.parse(e.start_at), end: e.end_at ? Date.parse(e.end_at) : Date.parse(e.start_at) + 3_600_000 })),
   ]
@@ -1357,16 +1406,30 @@ async function readOfferedSlots(
 }
 
 /** The agent is told once a day that a homeowner could not be offered a time because their calendar cannot be read. */
-async function noteCalendarUnreadable(svc: ReturnType<typeof createServiceClient>, brokerageId: string, agentUserId: string | null): Promise<void> {
+async function noteCalendarUnreadable(svc: ReturnType<typeof createServiceClient>, brokerageId: string, agentUserId: string | null, contactId: string | null): Promise<void> {
   if (!agentUserId) return
+  let who = "A homeowner"
+  if (contactId) {
+    const { data: c, error: cError } = await svc.from("contacts").select("first_name, last_name").eq("id", contactId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (cError) console.error("[home-value] waiting homeowner unreadable:", cError.message)
+    else who = [c?.first_name, c?.last_name].filter(Boolean).join(" ") || who
+  }
   const today = `${new Date().toISOString().slice(0, 10)}T00:00:00Z`
-  const { data: told, error: toldError } = await svc.from("notifications").select("id")
+  const { data: told, error: toldError } = await svc.from("notifications").select("id, body")
     .eq("user_id", agentUserId).eq("brokerage_id", brokerageId).eq("type", "calendar_unreadable").gte("created_at", today).limit(1)
-  if (toldError || (told?.length ?? 0) > 0) return
+  if (toldError) return
+  const first = (told ?? [])[0] as { id: string; body: string | null } | undefined
+  if (first) {
+    // One notice a day; every homeowner waiting is named on it.
+    if ((first.body ?? "").includes(who)) return
+    const { error: nameError } = await svc.from("notifications").update({ body: `${first.body ?? ""} Also waiting: ${who}.`, is_read: false }).eq("id", first.id).eq("brokerage_id", brokerageId)
+    if (nameError) console.error("[home-value] waiting homeowner not added to the notice:", nameError.message)
+    return
+  }
   const { error } = await svc.from("notifications").insert({
     user_id: agentUserId, brokerage_id: brokerageId, type: "calendar_unreadable",
-    title: "A homeowner asked for a time — connect your calendar",
-    body: "A homeowner asked for a time, but your calendar isn't connected. Connect it to let homeowners book you directly.",
+    title: "A homeowner is waiting for a time — check your calendar",
+    body: `Waiting for a time: ${who}. Your calendar couldn't be read, so no times were offered. Check it in Settings → Connections and reach out to them.`,
     priority: "high", is_read: false, channel: "in_app",
   })
   if (error) console.error("[home-value] calendar notice write failed:", error.message)
@@ -1419,7 +1482,7 @@ export async function getListingAppointmentSlots(
   if (!door.allowed) return unavailable
 
   const [{ data: request, error: requestError }, { data: brkRow, error: brkErr }] = await Promise.all([
-    supabase.from("valuation_requests").select("agent_id").eq("id", requestId).eq("brokerage_id", brokerageId).maybeSingle(),
+    supabase.from("valuation_requests").select("agent_id, contact_id").eq("id", requestId).eq("brokerage_id", brokerageId).maybeSingle(),
     supabase.from("brokerages").select("state").eq("id", brokerageId).maybeSingle(),
   ])
   if (requestError || brkErr || !request) return unavailable
@@ -1439,7 +1502,7 @@ export async function getListingAppointmentSlots(
   const offered = await readOfferedSlots(supabase, brokerageId, row, zone, earliestListingAppointmentAt(new Date(), zone), LISTING_APPOINTMENT_MIN_LEAD_DAYS + 15)
   if (!offered.ok) {
     if (offered.why === "read") return unavailable
-    await noteCalendarUnreadable(supabase, brokerageId, row.user_id)
+    await noteCalendarUnreadable(supabase, brokerageId, row.user_id, (request as { contact_id?: string | null }).contact_id ?? null)
     return { success: false, error: reachOut(firstNameOf(row)) }
   }
   if (offered.slots.length === 0) return { success: false, error: reachOut(firstNameOf(row)) }
@@ -1477,6 +1540,8 @@ export async function scheduleSellerListingAppointment(args: {
   endAt: string // ISO
   propertyAddress: string
   contactName: string
+  /** The valuation request this booking answers; without it, the contact's newest one. */
+  requestId?: string
 }): Promise<{ success: boolean; calendarEventId?: string; error?: string; sellerIntakeToken?: string | null }> {
   // PUBLIC lane: the caller is an unauthenticated seller (result page) or a
   // portal contact. Every id it hands us is therefore UNTRUSTED.
@@ -1522,9 +1587,9 @@ export async function scheduleSellerListingAppointment(args: {
       .eq("id", args.contactId)
       .eq("brokerage_id", args.brokerageId)
       .maybeSingle(),
-    supabase
-      .from("valuation_requests")
-      .select("property_address")
+    (args.requestId
+      ? supabase.from("valuation_requests").select("property_address, agent_id").eq("id", args.requestId)
+      : supabase.from("valuation_requests").select("property_address, agent_id"))
       .eq("contact_id", args.contactId)
       .eq("brokerage_id", args.brokerageId)
       .order("submitted_at", { ascending: false })
@@ -1538,7 +1603,8 @@ export async function scheduleSellerListingAppointment(args: {
     )
     return { success: false, error: "Booking is unavailable right now. Please try again." }
   }
-  if (!agentCheck.data || !contactCheck.data) {
+  // THE REQUEST'S AGENT ONLY (wave 160 F6): this public door books the agent the home-value request was assigned to.
+  if (!agentCheck.data || !contactCheck.data || (requestCheck.data as { agent_id?: string | null } | null)?.agent_id !== args.agentId) {
     return { success: false, error: "We couldn't match that agent and contact. Please reload and try again." }
   }
   const agentUserId: string | null = agentCheck.data.user_id ?? null
@@ -1554,7 +1620,7 @@ export async function scheduleSellerListingAppointment(args: {
   const offered = await readOfferedSlots(supabase, args.brokerageId, agentCheck.data as SlotAgent, bookingZone.zone, earliestListingAppointmentAt(new Date(), bookingZone.zone), 90)
   if (!offered.ok) {
     if (offered.why === "read") return { success: false, error: "Booking is unavailable right now. Please try again." }
-    await noteCalendarUnreadable(supabase, args.brokerageId, agentUserId)
+    await noteCalendarUnreadable(supabase, args.brokerageId, agentUserId, args.contactId)
     return { success: false, error: reachOut(firstNameOf(agentCheck.data)) }
   }
   const slot = offered.slots.find((o) => o.startAt === start.toISOString())
