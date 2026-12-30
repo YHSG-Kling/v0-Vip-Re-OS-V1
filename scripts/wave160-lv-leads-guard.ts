@@ -261,13 +261,16 @@ async function main() {
 
     process.env.FACEBOOK_APP_ID ||= "app"; process.env.FACEBOOK_APP_SECRET ||= "secret"; process.env.SECRETS_ENCRYPTION_KEY ||= "0".repeat(64)
     const oauth = src("app/api/integrations/oauth/[provider]/route.ts")
-    check("the OAuth callback exchanges for the long-lived token BEFORE storing or listing Pages", oauth.indexOf("exchangeMetaLongLivedToken(tokens.access_token)") > 0 && oauth.indexOf("exchangeMetaLongLivedToken(tokens.access_token)") < oauth.indexOf("connectMetaLeadPages(tokens.access_token)"))
+    check("the OAuth callback exchanges for the long-lived token BEFORE storing or listing Pages", oauth.indexOf("exchangeMetaLongLivedToken(tokens.access_token)") > 0 && oauth.indexOf("exchangeMetaLongLivedToken(tokens.access_token)") < oauth.indexOf("connectMetaLeadPages(tokens.access_token"))
     check("…and asks for the lead-form permissions", /leads_retrieval/.test(oauth) && /pages_manage_metadata/.test(oauth))
     const { connectMetaLeadPages } = await import("../lib/ads/ad-lead-intake")
     const { decryptSecret, isEncryptionConfigured } = await import("../lib/security/secret-crypto")
     G.__LVL.pages = [{ data: [{ id: PAGE, name: "Alpha", access_token: "page-derived-tok" }], paging: { next: "n", cursors: { after: "a" } } }, { data: [{ id: "pg-bad", name: "Beta", access_token: "tok-2" }] }]
     G.__LVL.posts.length = 0
-    const cp = await connectMetaLeadPages("long-user-tok")
+    const { subscribeMetaLeadPages } = await import("../lib/ads/ad-lead-intake") as any
+    const cp: any = await connectMetaLeadPages("long-user-tok", A, db() as never)
+    check("C: nothing is subscribed before the save", G.__LVL.posts.length === 0, G.__LVL.posts)
+    cp.problem = [cp.problem, subscribeMetaLeadPages ? await subscribeMetaLeadPages(cp.pages ?? []) : null].filter(Boolean).join("; ")
     const stored = cp.config[`page_token_${PAGE}`]
     check("the Page token is kept, encrypted", isEncryptionConfigured() && !!stored && stored !== "page-derived-tok" && decryptSecret(stored) === "page-derived-tok", { configured: isEncryptionConfigured(), stored: !!stored })
     check("every Page (both result pages) is subscribed to leadgen; a refusal is named", G.__LVL.posts.length === 2 && !!cp.config["page_pg-bad"] && /Beta is not subscribed/.test(cp.problem ?? ""), { p: G.__LVL.posts, cp: cp.problem })
@@ -474,6 +477,25 @@ async function main() {
     const unpaid = await lead(null)
     check("B: POSITIVE CONTROL: an unpaid lead is still consumed", unpaid.to === TEAMMATE && unpaid.out.method === "ai_recommendation", unpaid.out)
     G.__LVL.consume = null
+  }
+
+  {
+    // C. ONE PAGE, TWO TENANTS
+    const cred = (id: string, b: string, acct: string) => ({ id, platform: "facebook", account_id: acct, config: { [`page_${PAGE}`]: "1" }, owner_type: "brokerage", brokerage_id: b, access_token: "tok" })
+    for (const [name, list] of [["A first", [cred("pa", A, "1"), cred("pb", B, "2")]], ["B first", [cred("pb", B, "2"), cred("pa", A, "1")]]] as const) {
+      const svc = db({ platform_credentials: list as never })
+      const r = await metaLead(svc, 3, "amy")
+      check(`C: two tenants map one Page (${name}) → parked, nobody gets it, an exception each`, !r.r.ok && rows(svc, "contacts").length === 0 && excs(svc).filter((x) => x.detail?.flow === "paid_page_collision").length === 2, { r: r.r, e: excs(svc).length })
+    }
+    const one = await metaLead(db({ platform_credentials: [cred("pa", A, "1"), cred("pa2", A, "3")] }), 3, "bea")
+    check("C: POSITIVE CONTROL: two connections of ONE tenant still land", one.r.stage === "ingested", one.r)
+    const { connectMetaLeadPages } = await import("../lib/ads/ad-lead-intake") as any
+    G.__LVL.pages = [{ data: [{ id: PAGE, name: "Alpha", access_token: "page-tok" }] }]
+    G.__LVL.posts.length = 0
+    const held: any = await connectMetaLeadPages("tok", A, db({ platform_credentials: [cred("pb", B, "2")] }) as never)
+    check("C: connecting a Page another tenant holds is refused and said", !held.config[`page_${PAGE}`] && (held.pages ?? [null]).length === 0 && /another account/.test(held.problem ?? "") && G.__LVL.posts.length === 0, held)
+    const route = src("app/api/integrations/oauth/[provider]/route.ts")
+    check("C: the callback subscribes only after the credential is saved", route.indexOf("subscribeMetaLeadPages(leadPages)") > route.indexOf("Failed to store credentials") && route.indexOf("Failed to store credentials") > 0)
   }
 
   console.log(`\nRESULT: ${pass} passed, ${fail} failed${fail === 0 ? " ✅ WAVE160_LV_LEADS_PASS" : ""}`)

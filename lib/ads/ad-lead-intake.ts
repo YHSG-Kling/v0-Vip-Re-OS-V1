@@ -130,7 +130,7 @@ export function pickMetaField(fields: MetaLeadField[], ...names: string[]): stri
   return null
 }
 
-export type MetaLeadStage = "no_credential" | "no_fields" | "graph_error" | "capture_failed" | "rejected" | "ingested"
+export type MetaLeadStage = "ambiguous_page" | "no_credential" | "no_fields" | "graph_error" | "capture_failed" | "rejected" | "ingested"
 
 /**
  * Resolve + ingest ONE Meta lead by reference. Used by the leadgen webhook
@@ -140,6 +140,7 @@ export type MetaLeadStage = "no_credential" | "no_fields" | "graph_error" | "cap
  *   no_credential — the page isn't mapped to a brokerage (yet)
  *   graph_error   — transient Graph API failure (retryable)
  *   no_fields     — the lead's field_data isn't available (yet)
+ *   ambiguous_page — two tenants map this Page: parked, an exception raised for each
  *   capture_failed — the lead was read but could not be saved this time (retryable)
  *   rejected      — terminal: no email / phone, or not an identifiable person
  *   ingested      — the consented contact exists
@@ -158,14 +159,23 @@ export async function ingestMetaLeadByRef(
   // (`page_<pageId>`, with the Page token encrypted beside it — connectMetaLeadPages). account_id stays as the legacy match.
   const pageId = String(input.pageId ?? "").replace(/[^A-Za-z0-9_-]/g, "")
   const credentialRows = () => svc.from("platform_credentials").select("brokerage_id, access_token, config").eq("platform", "facebook")
-  let found = await credentialRows().not(`config->>page_${pageId}`, "is", null).limit(1)
-  if (!found.error && !found.data?.length) found = await credentialRows().eq("account_id", input.pageId).limit(1)
+  let found = await credentialRows().not(`config->>page_${pageId}`, "is", null).limit(20)
+  if (!found.error && !found.data?.length) found = await credentialRows().eq("account_id", input.pageId).limit(20)
   // Wave 150 (150U): a REFUSED credential read is a transient failure (retryable, parked), never "this page is not mapped".
   if (found.error) {
     console.error(`[ad-lead-intake] page credential read refused for page ${input.pageId}: ${found.error.message}`)
     return { ok: false, stage: "graph_error" }
   }
-  const row = ((found.data ?? []) as Array<{ brokerage_id?: string; access_token?: string; config?: Record<string, string> | null }>)[0] ?? null
+  const matches = (found.data ?? []) as Array<{ brokerage_id?: string; access_token?: string; config?: Record<string, string> | null }>
+  const tenants = [...new Set(matches.map((m) => m.brokerage_id).filter((b): b is string => !!b))]
+  // TWO TENANTS, ONE PAGE: never choose by row order.
+  if (tenants.length > 1) {
+    const { raisePaidException } = await import("@/lib/lead-assignment/paid-source-owner")
+    for (const t of tenants) await raisePaidException(svc, t, `meta_page:${pageId}`, "paid_page_collision", `Facebook Page ${input.pageId} is connected by more than one account; its lead forms are parked until only one holds it`)
+    console.error(`[ad-lead-intake] Page ${input.pageId} is mapped by ${tenants.length} tenants — lead parked`)
+    return { ok: false, stage: "ambiguous_page" }
+  }
+  const row = matches[0] ?? null
   const c = decryptSecretFields(row, ["access_token"])
   if (!c?.brokerage_id) return { ok: false, stage: "no_credential" }
   const pageToken = c.config?.[`page_token_${pageId}`]
@@ -217,13 +227,17 @@ export async function ingestMetaLeadByRef(
 
 // ── The Pages a Meta connect can receive leads from ──────────────────────────────────────────────────────────────────
 
+export interface MetaLeadPage { id: string; name: string; token: string }
+
 /**
- * At connect time: list every Page the person manages, subscribe each to `leadgen`, and return the credential config that maps a
- * Page to this connection (`page_<id>`) with its Page token encrypted (`page_token_<id>`). `problem` names what is NOT connected.
+ * At connect time, BEFORE the credential is saved: list every Page the person manages and return the config that maps a Page to
+ * this connection (`page_<id>`, Page token encrypted). A Page another tenant already holds is refused. Subscribes NOTHING:
+ * subscribeMetaLeadPages runs only after the save, so a failed save leaves no subscription behind.
  */
-export async function connectMetaLeadPages(userToken: string): Promise<{ config: Record<string, string>; problem: string | null }> {
-  const { graphGet, graphPost } = await import("@/lib/providers/meta/client")
+export async function connectMetaLeadPages(userToken: string, brokerageId: string | null, svc: ReturnType<typeof createServiceClient>): Promise<{ config: Record<string, string>; pages: MetaLeadPage[]; problem: string | null }> {
+  const { graphGet } = await import("@/lib/providers/meta/client")
   const config: Record<string, string> = {}
+  const pages: MetaLeadPage[] = []
   const problems: string[] = []
   let after: string | undefined
   for (let page = 0; page < 20; page++) {
@@ -232,17 +246,33 @@ export async function connectMetaLeadPages(userToken: string): Promise<{ config:
     if (!res.ok) { problems.push(`the Pages could not be listed (${res.error})`); break }
     for (const p of res.data?.data ?? []) {
       if (!p.id || !p.access_token) { problems.push(`Page ${p.name ?? p.id ?? "?"} gave no Page token`); continue }
+      const held = await svc.from("platform_credentials").select("brokerage_id").eq("platform", "facebook").not(`config->>page_${String(p.id).replace(/[^A-Za-z0-9_-]/g, "")}`, "is", null).limit(20)
+      if (held.error) { problems.push(`Page ${p.name ?? p.id} was not connected: whether another account holds it could not be checked`); continue }
+      if (((held.data ?? []) as Array<{ brokerage_id?: string | null }>).some((r) => !!r.brokerage_id && r.brokerage_id !== brokerageId)) {
+        problems.push(`Page ${p.name ?? p.id} was not connected: another account already receives its lead forms`)
+        continue
+      }
       config[`page_${p.id}`] = p.name || p.id
       const enc = encryptSecret(p.access_token)
       if (enc) config[`page_token_${p.id}`] = enc
-      const sub = await graphPost(p.access_token, [p.id, "subscribed_apps"], { subscribed_fields: "leadgen" })
-      if (!sub.ok) problems.push(`Page ${p.name ?? p.id} is not subscribed to lead forms (${sub.error})`)
+      pages.push({ id: p.id, name: p.name || p.id, token: p.access_token })
     }
     after = res.data?.paging?.next ? res.data.paging.cursors?.after : undefined
     if (!after) break
   }
-  if (Object.keys(config).length === 0 && problems.length === 0) problems.push("no Facebook Page was shared, so lead forms cannot be received")
-  return { config, problem: problems.length ? problems.join("; ").slice(0, 500) : null }
+  if (pages.length === 0 && problems.length === 0) problems.push("no Facebook Page was shared, so lead forms cannot be received")
+  return { config, pages, problem: problems.length ? problems.join("; ").slice(0, 500) : null }
+}
+
+/** AFTER the credential is saved: subscribe each Page to `leadgen`. Returns what is NOT subscribed. */
+export async function subscribeMetaLeadPages(pages: MetaLeadPage[]): Promise<string | null> {
+  const { graphPost } = await import("@/lib/providers/meta/client")
+  const problems: string[] = []
+  for (const p of pages) {
+    const sub = await graphPost(p.token, [p.id, "subscribed_apps"], { subscribed_fields: "leadgen" })
+    if (!sub.ok) problems.push(`Page ${p.name} is not subscribed to lead forms (${sub.error})`)
+  }
+  return problems.length ? problems.join("; ").slice(0, 500) : null
 }
 
 // ── The form's legal content: UNKNOWN until verified (wave 150, lane 150U; m978) ──────────────────────────────────────────

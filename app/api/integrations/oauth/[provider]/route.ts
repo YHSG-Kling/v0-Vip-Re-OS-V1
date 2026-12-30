@@ -344,9 +344,12 @@ export async function GET(
       // Ads developer token so loadConnectorCredential returns a usable credential.
       let adAccountId: string | null = null
       let adConfigExtra: Record<string, unknown> = {}
+      let leadPages: import("@/lib/ads/ad-lead-intake").MetaLeadPage[] = []
       if (oauthProvider === "meta_ads") {
         const { connectMetaLeadPages } = await import("@/lib/ads/ad-lead-intake")
-        const pages = await connectMetaLeadPages(tokens.access_token)
+        const { createServiceClient } = await import("@/lib/supabase/service")
+        const pages = await connectMetaLeadPages(tokens.access_token, stateData.brokerageId, createServiceClient())
+        leadPages = pages.pages
         const problem = [longProblem, pages.problem].filter(Boolean).join("; ")
         adConfigExtra = { ...pages.config, ...(problem ? { metaLeadProblem: problem } : {}) }
         try {
@@ -461,6 +464,18 @@ export async function GET(
       if (credError) {
         console.error("[OAuth] Failed to store credentials:", credError)
         return redirectWithResult(baseUrl, false, provider, "Failed to store credentials")
+      }
+
+      // THE PAGES ARE SUBSCRIBED ONLY NOW THAT THE CONNECTION IS SAVED: a failed save subscribes nothing.
+      if (leadPages.length) {
+        const { subscribeMetaLeadPages } = await import("@/lib/ads/ad-lead-intake")
+        const notSubscribed = await subscribeMetaLeadPages(leadPages)
+        if (notSubscribed) {
+          const { error: noteErr } = await supabase.from("platform_credentials")
+            .update({ config: { ...credRow.config, metaLeadProblem: [(credRow.config as { metaLeadProblem?: string }).metaLeadProblem, notSubscribed].filter(Boolean).join("; ") } })
+            .eq("owner_type", ownerType).eq("owner_id", ownerId).eq("platform", storedPlatform)
+          if (noteErr) console.error(`[OAuth] the lead-form subscription problem could not be recorded: ${noteErr.message} — ${notSubscribed}`)
+        }
       }
 
       // For an AGENT connecting Google/Microsoft, ALSO mirror to agent_api_credentials so the
