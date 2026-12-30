@@ -1,0 +1,1 @@
+S=/tmp/claude-0/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/scratchpad; cd $S/wave159/successor/kw-logs/render4; ls; grep -n "adPlanBriefAction\|chooseAdPayerAction\|esbuild\|stub\|state\b\|live" entry.tsx *.mjs *.sh *.json 2>/dev/null | head -30 | cut -c1-220
