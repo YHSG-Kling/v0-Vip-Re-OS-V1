@@ -1011,7 +1011,11 @@ function ReplyCard({ message: m, onChanged, onError, onNotice }: {
       }
     }
     startTransition(async () => {
-      const res = await confirmOutsideReply({ messageId: m.id, decision, documentId: documentId || undefined, terms, acknowledgeSender: ackSender || undefined })
+      let res = await confirmOutsideReply({ messageId: m.id, decision, documentId: documentId || undefined, terms, acknowledgeSender: ackSender || undefined })
+      if (!res.success && res.needsSellerSignerNames) {
+        const sellerSignerNames = (window.prompt("Who signed this counter for the seller? Name every seller, co-seller and spouse, separated by semicolons.") ?? "").split(";").map((n) => n.trim()).filter(Boolean)
+        if (sellerSignerNames.length) res = await confirmOutsideReply({ messageId: m.id, decision, documentId: documentId || undefined, terms, acknowledgeSender: ackSender || undefined, sellerSignerNames })
+      }
       if (res.needsSenderAcknowledgement) { setNeedsAck(true); onError(res.error ?? "The sender could not be verified."); return }
       if (!res.success) { onError(res.error ?? "That could not be recorded."); return }
       onNotice(decision === "dismissed" ? "Reply dismissed." : "Recorded. Nothing becomes a transaction until the contract is fully executed and has passed compliance.")

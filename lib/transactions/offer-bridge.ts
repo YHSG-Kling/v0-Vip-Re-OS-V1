@@ -420,7 +420,7 @@ export async function createTransactionFromOffer(params: {
     .select()
     .single()
   
-  const replayed = (txnError as { code?: string } | null)?.code === "23505" ? await readWinningTransaction(supabase, params) : null; if (replayed) return replayed; if (txnError || !transaction) { // wave 156 (156B): m1001 — a racing twin reads back the winner
+  const replayed = (txnError as { code?: string } | null)?.code === "23505" ? await readWinningTransaction(supabase, params, (offer as any).listing_id ?? null) : null; if (replayed) return replayed; if (txnError || !transaction) { // wave 156 (156B): m1001 — a racing twin reads back the winner
     throw new Error(`[offer-bridge] Failed to create transaction: ${txnError?.message}`)
   }
 
@@ -757,9 +757,16 @@ export async function createTransactionFromOffer(params: {
 async function readWinningTransaction(
   supabase: ReturnType<typeof createServiceClient>,
   params: { brokerageId: string; offerId: string },
+  listingId: string | null,
 ): Promise<{ success: true; transactionId: string; partiesNotified: false; replay: true }> {
   const { data: winner, error } = await supabase
     .from("transactions").select("id").eq("brokerage_id", params.brokerageId).eq("offer_id", params.offerId).is("deleted_at", null).maybeSingle()
+  // ANOTHER OFFER WON THE LISTING (m1609, wave 160 pilot A): hold this one as a backup and say so.
+  if (!error && !winner && listingId) {
+    const held = await recordBackupPosition(supabase, { brokerageId: params.brokerageId, offerId: params.offerId, listingId })
+    if (!held.ok) throw new Error(`Another contract on this listing was signed first, and this offer's backup position could not be saved: ${held.reason}`)
+    throw Object.assign(new Error(`Another contract on this listing was signed first, so this offer is held as backup position ${held.position}. It becomes the deal only if the first one ends.`), { backupPosition: held.position })
+  }
   if (error || !winner) throw new Error(`[offer-bridge] Failed to create transaction: a concurrent creation won and could not be read back (${error?.message ?? "no row"})`)
   return { success: true, transactionId: String((winner as { id: string }).id), partiesNotified: false, replay: true }
 }

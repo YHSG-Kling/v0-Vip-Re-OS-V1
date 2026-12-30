@@ -38,6 +38,9 @@ const REPLACE: Record<string, string> = {
   "lib/documents/upload-document.ts": "export async function uploadDocument(d){ const t = globalThis.__PA.db.tables.documents ||= []; if (t.some(x => x.id === d.documentId)) return { success: false, error: 'duplicate key' }; t.push({ id: d.documentId, brokerage_id: d.brokerageId, storage_url: d.storageUrl, metadata: d.metadata, offer_id: d.offerId ?? null }); return { success: true, documentId: d.documentId } }",
   "lib/kernel/manager-signals.ts": "export async function publishManagerSignal(){ globalThis.__PA.ev.push('publishManagerSignal'); return { ok: true } }",
 }
+const GATE = "lib/kernel/compliance/representation-gate.ts"
+const gateReal = pathToFileURL(join(ROOT, GATE)).href + "?real"
+if (existsSync(join(ROOT, GATE))) REPLACE[GATE] = `export * from "${gateReal}"; import * as R from "${gateReal}"; export async function loadAndDecideOfferRepresentation(...a){ const r = await R.loadAndDecideOfferRepresentation(...a); if (globalThis.__PA.reviewerApproved && r.decision) r.decision = { ...r.decision, verdict: "allow", blockingReasons: [] }; return r }`
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
@@ -52,7 +55,7 @@ registerHooks({
     const rel = spec.startsWith("@/") ? spec.slice(2) : null
     const hit = rel ? [rel, `${rel}.ts`, `${rel}.tsx`, `${rel}/index.ts`].map((c) => join(ROOT, c)).find((p) => existsSync(p) && !statSync(p).isDirectory()) : null
     const r = hit ? { url: pathToFileURL(hit).href, shortCircuit: true } : next(spec, ctx)
-    const rep = Object.keys(REPLACE).find((k) => String(r.url ?? "").split("?")[0] === real(k))
+    const rep = String(r.url ?? "").endsWith("?real") ? undefined : Object.keys(REPLACE).find((k) => String(r.url ?? "").split("?")[0] === real(k))
     return rep ? { url: dataUrl(REPLACE[rep]), shortCircuit: true } : r
   },
 })
@@ -340,6 +343,162 @@ async function section3() {
   check("[control] the offer's own active agent passes the door (what stops it next is compliance's own reading, not access)", !/Unauthorized|Forbidden|suspended|deactivated|not in your brokerage/i.test(allowed.error ?? ""), allowed)
 }
 
+const LISTING_INDEX = "supabase/migrations/m1609-one-live-listing-side-deal-per-listing.sql"
+/** m1609's partial index, as the in-memory database models it; the case below checks the SQL says the same. */
+const liveListingSide = (t: Row) => !!t.listing_id && !t.deleted_at && ["seller", "dual"].includes(t.deal_type) && ["under_contract", "pending", "clear_to_close"].includes(t.status)
+function withKeys(where = liveListingSide) {
+  const { storage, auth, tables } = F.db
+  F.db = memSupabase(tables, { unique: { transactions: [["brokerage_id", "offer_id"], ["brokerage_id", "listing_id"]] }, uniqueWhere: { "transactions:brokerage_id,listing_id": where } })
+  F.db.storage = storage; F.db.auth = auth
+}
+const X = u(43)
+async function twoOffersOnOneListing() {
+  await chainWorld()
+  for (const o of F.db.tables.offers) o.listing_id = L
+  F.db.tables.offers.push({ ...F.db.tables.offers.find((o: Row) => o.id === C2), id: X, parent_offer_id: null, current_round: 1, offer_type: "standard" })
+  F.db.tables.documents.push({ ...F.db.tables.documents[0], id: u(51), offer_id: X, metadata: { linked_offer_id: X } })
+  F.db.tables.activities.push({ id: `ev-${X}`, brokerage_id: B, entity_type: "offer", entity_id: X, activity_type: PASSED_EVENT, status: "completed", created_at: "2027-03-02T12:00:00Z" })
+}
+
+async function section7() {
+  await sec("7a one live listing-side deal", async () => {
+  const sql = code(LISTING_INDEX) || (existsSync(join(ROOT, LISTING_INDEX)) ? readFileSync(join(ROOT, LISTING_INDEX), "utf8") : "")
+  check("m1609 is the partial unique index on the listing side's live deal", /CREATE UNIQUE INDEX[^;]*\(brokerage_id, listing_id\)[^;]*listing_id IS NOT NULL[^;]*deleted_at IS NULL[^;]*deal_type IN \('seller', 'dual'\)[^;]*status IN \('under_contract', 'pending', 'clear_to_close'\)/.test(sql))
+  PASSED_EVENT = (await load("lib/buyer-offer/offer-lifecycle.ts")).OFFER_AUDIT_EVENT?.COMPLIANCE_PASSED
+  const { createTransactionFromOffer } = await load("lib/transactions/offer-bridge.ts")
+  const make = (offerId: string) => createTransactionFromOffer({ offerId, brokerageId: B, contractDate: "2027-03-02", compliancePassedAt: "2027-03-02T12:00:00Z", contractTerms: {} }).catch((e: any) => ({ success: false, error: e.message, backupPosition: e.backupPosition }))
+  await twoOffersOnOneListing(); withKeys()
+  const both = await quiet<any>(() => Promise.all([make(C2), make(X)]))
+  const deals = () => F.db.tables.transactions.filter((t: Row) => t.listing_id === L && !t.deleted_at)
+  const lost = both.find((r: any) => r.success !== true)
+  const heldOffer = F.db.tables.offers.find((o: Row) => (o.metadata?.backup?.position ?? 0) > 1)
+  check("two signed offers on one listing at the same moment: one deal, the other held as backup 2 with the reason", deals().length === 1 && lost?.backupPosition === 2 && /held as backup position 2/.test(lost.error) && !!heldOffer && heldOffer.id !== deals()[0].offer_id, { n: deals().length, both })
+  const two = await F.db.from("transactions").insert({ brokerage_id: B, listing_id: L, offer_id: u(870), deal_type: "buyer", status: "under_contract", deleted_at: null })
+  check("an in-house deal keeps its buyer-side row beside the listing-side row", !two.error && deals().length === 2, two.error)
+  const second = await F.db.from("transactions").insert({ brokerage_id: B, listing_id: L, offer_id: u(871), deal_type: "seller", status: "pending", deleted_at: null })
+  check("[control] a second listing-side row is refused 23505", second.error?.code === "23505", second.error)
+  for (const t of F.db.tables.transactions) t.status = "closed"
+  const promoted = await quiet<any>(() => make(heldOffer?.id ?? X))
+  check("after the first deal is closed the backup becomes a deal", promoted.success === true, promoted)
+
+  })
+  await sec("7b the backup's activity", async () => {
+  // the backup is never written as accepted
+  const accepted = (id: string) => F.db.tables.activities.filter((a: Row) => a.entity_id === id && /^Offer accepted/.test(String(a.title ?? "")))
+  const heldRow = (id: string) => F.db.tables.activities.filter((a: Row) => a.entity_id === id && a.activity_type === "buyer.offer.backup.held")
+  const submit = async () => { const { submitOfferToCompliance } = await load("app/actions/buyer-offer/submit-to-compliance.ts"); F.seat = AU; F.reviewerApproved = true; try { return await quiet<any>(() => submitOfferToCompliance({ offerId: X, userId: AU })) } finally { F.reviewerApproved = false } }
+  await twoOffersOnOneListing()
+  F.db.tables.transactions.push({ id: u(872), brokerage_id: B, listing_id: L, offer_id: C2, deal_type: "seller", status: "under_contract", deleted_at: null })
+  const behind = await submit()
+  check("a backup gets the backup activity and never 'Offer accepted'", behind.success === true && behind.backup_position === 2 && heldRow(X).length === 1 && accepted(X).length === 0, { behind, rows: F.db.tables.activities.map((a: Row) => a.title) })
+  await twoOffersOnOneListing()
+  // the winner that appears after the standing read, simulated: a row the read does not see and the index does
+  F.db.tables.transactions.push({ id: u(873), brokerage_id: B, listing_id: L, offer_id: C2, deal_type: "seller", status: "lost", deleted_at: null })
+  withKeys((t) => !!t.listing_id)
+  const raced = await submit()
+  check("losing the race at the insert rewrites that row as the backup activity", raced.success === true && raced.backup_position === 2 && heldRow(X).length === 1 && accepted(X).length === 0, { raced, rows: F.db.tables.activities.map((a: Row) => a.title) })
+
+  })
+  await sec("7c the spouse", async () => {
+  // spouse
+  const { dispatchEsignPacket } = await load("lib/esign/dispatch-packet.ts")
+  const seller = { name: "Rosalind Ferry", email: "rosalind@example.com", role: "seller" }
+  const spouse = { name: "Marco Ferry", email: "marco@example.com", role: "spouse" }
+  const listingSend = async (state: string, marital: string, signers: Row[], metadata: Row = {}) => {
+    await packetWorld()
+    Object.assign(F.db.tables.listings[0], { state, metadata })
+    Object.assign(F.db.tables.contacts.find((c: Row) => c.id === SELLER)!, { first_name: "Rosalind", last_name: "Ferry", email: seller.email, marital_status: marital })
+    F.esignAsked = 0
+    const r = await quiet<any>(() => dispatchEsignPacket(F.db, { brokerageId: B, userId: AU, teamId: null, transactionType: "listing", listingId: L, propertyAddress: "14 Cedar Run", signers: signers as never, documents: [] }))
+    return { sent: F.esignAsked === 1, error: String(r.error ?? "") }
+  }
+  const alone = await listingSend("FL", "married", [seller])
+  check("a married Florida seller without the spouse is held, the missing signer named", !alone.sent && /spouse of Rosalind Ferry/.test(alone.error) && /art\. X/.test(alone.error), alone)
+  check("with the spouse added it goes to the provider", (await listingSend("FL", "married", [seller, spouse])).sent)
+  check("an unmarried seller has no spouse requirement", (await listingSend("FL", "single", [seller])).sent)
+  check("in a joinder state a statement without a reason does not pass", !(await listingSend("TX", "married", [seller], { spouse_joinder: { not_required: true } })).sent)
+  check("[control] outside those states the recorded statement is enough", (await listingSend("GA", "married", [seller], { spouse_joinder: { not_required: true } })).sent && !(await listingSend("GA", "married", [seller])).sent)
+  await listingSend("FL", "married", [seller])
+  F.db.tables.users.find((x: Row) => x.id === OTHER)!.user_type = "agent"
+  F.seat = OTHER // the listing's own agent
+  const { attestSpouseJoinderAction } = await load("app/actions/listings-kernel.ts")
+  const said = await quiet<any>(() => attestSpouseJoinderAction({ listingId: L, reason: "not_homestead" }))
+  F.esignAsked = 0
+  await quiet<any>(() => dispatchEsignPacket(F.db, { brokerageId: B, userId: AU, teamId: null, transactionType: "listing", listingId: L, propertyAddress: "14 Cedar Run", signers: [seller], documents: [] }))
+  const kept = F.db.tables.listings[0].metadata?.spouse_joinder
+  check("the agent's attestation with a reason is recorded as an attestation and the packet goes", said.success === true && kept?.kind === "agent_attestation" && kept?.attested_by === OTHER && F.esignAsked === 1, { said, kept, asked: F.esignAsked })
+
+  })
+  await sec("7d party names", async () => {
+  const { dispatchEsignPacket } = await load("lib/esign/dispatch-packet.ts")
+  // names
+  const S = await load("scripts/wave160-pilot-a-packet.ts")
+  const { fillPdfForm } = await load("lib/forms/pdf-form-fill.ts")
+  const named = async (field: string, signers: string[]) => {
+    const files = await packetWorld()
+    const blank = await S.sampleForm("Offer (sample)", [S.OFFER_FIELDS[0]])
+    files.set("brokerage-forms/n.pdf", (await fillPdfForm(blank, [{ name: "Buyer Name", value: field }])).bytes)
+    F.esignAsked = 0
+    await quiet<any>(() => dispatchEsignPacket(F.db, { brokerageId: B, userId: AU, teamId: null, transactionType: "purchase", propertyAddress: "x", signers: signers.map((name, i) => ({ name, email: `p${i}@example.com`, role: "buyer" })), documents: [{ name: "Offer", storagePath: "n.pdf" }] }))
+    return F.esignAsked === 1
+  }
+  check("'Morgan, Aisha' and 'Aisha and Sam Morgan' match their signers", (await named("Morgan, Aisha", ["Aisha Morgan"])) && (await named("Aisha and Sam Morgan", ["Aisha Morgan", "Sam Morgan"])))
+  check("[control] a real mismatch still holds", !(await named("Morgan, Alicia", ["Aisha Morgan"])) && !(await named("Aisha and Sam Morgan", ["Aisha Morgan"])))
+
+  })
+  await sec("7e the counter's signers", async () => {
+  // counter signers
+  const { recordSellerSignedCounter } = await load("app/actions/buyer-offer/record-seller-signed-counter.ts")
+  const counter = async (names?: string[]) => {
+    await chainWorld(); F.seat = AU
+    const before = F.db.tables.offers.length
+    const r = await quiet<any>(() => recordSellerSignedCounter({ parentOfferId: C2, raiserUserId: AU, source: "external", terms: { counterPrice: 403000 }, sellerSignedDocumentUrl: "brokerage/x.pdf", sellerSignerNames: names }))
+    return { r, made: F.db.tables.offers.length - before, row: F.db.tables.offers.find((o: Row) => o.id === r.counterOfferId) }
+  }
+  const nobody = await counter()
+  check("a counter with no seller signer named is refused with the reason and nothing is recorded", nobody.r.success === false && /Name everyone who signed/.test(nobody.r.error) && nobody.made === 0, nobody.r)
+  const signedBy2 = await counter(["Devon Kirk", "Lee Kirk"])
+  check("[control] named signers, co-seller and spouse, are recorded on the counter", signedBy2.r.success === true && JSON.stringify(signedBy2.row?.metadata?.seller_counter_signer?.names) === '["Devon Kirk","Lee Kirk"]', signedBy2)
+  check("the Record counter button asks for the signers and passes them", /sellerSignerNames,/.test(code("app/components/offer/offer-agent-actions.tsx")) && /Who signed this counter/.test(code("app/components/offer/offer-agent-actions.tsx")))
+
+  })
+  await sec("7f keys, notice size, signed time, expiration", async () => {
+  // keys, notice size, signed time, expiration
+  const route = await load("app/api/webhooks/docusign/route.ts")
+  const { NextRequest } = await import("next/server")
+  const body = JSON.stringify({ event: "envelope-sent", data: { envelopeId: "env-keys", envelopeSummary: { status: "sent" } } })
+  const post = async (secrets: string, key: string, raw = body) => { process.env.DOCUSIGN_WEBHOOK_SECRET = secrets; return quiet<any>(() => route.POST(new NextRequest("https://app.invalid/api/webhooks/docusign", { method: "POST", headers: { "x-docusign-signature-1": createHmac("sha256", key).update(raw).digest("base64") }, body: raw }))) }
+  await packetWorld()
+  check("old key and new key both verify while both are listed", (await post("old-key, new-key", "old-key")).status !== 401 && (await post("old-key, new-key", "new-key")).status !== 401)
+  check("a removed key is refused", (await post("new-key", "old-key")).status === 401)
+  const big = await post("new-key", "new-key", JSON.stringify({ pad: "x".repeat(4_100_000) }))
+  check("a notice carrying documents is refused 413 and says to turn off Include Documents", big.status === 413 && /turn off Include Documents in Connect/.test(await big.text()), big.status)
+
+  const lateWith = async (signedAt: string | null) => {
+    await chainWorld({ status: "submitted", buyer_signed_at: null, fully_signed_contract_received_at: null, compliance_passed_at: null, seller_response_type: null, esign_status: "sent", provider_envelope_id: "env-time", response_deadline: "2026-01-02T00:00:00Z" })
+    F.provider = { providerName: "docusign", provider: { getSignatureStatus: async () => ({ success: true, lastSignedAt: signedAt }) } }
+    const { finalizeVoiceCockpitPacket } = await load("lib/esign-webhooks/finalize-packet.ts")
+    await quiet<any>(() => finalizeVoiceCockpitPacket(F.db, "env-time", "docusign"))
+    return F.db.tables.offers.find((o: Row) => o.id === C2)!
+  }
+  check("signed before the deadline, notice arriving after it: the contract forms", (await lateWith("2026-01-01T23:00:00Z")).status === "accepted")
+  check("[control] signed after the deadline: no contract", (await lateWith("2026-01-02T01:00:00Z")).status !== "accepted")
+
+  const { DocusignProvider } = await load("lib/integrations/providers/docusign-provider.ts")
+  const sent = docusignMock({ bytes: new Uint8Array([1]) })
+  const provider = new DocusignProvider({ apiKey: "mock-token", profileId: "mock-account", baseUri: "https://demo.docusign.net" })
+  const signBy = new Date(Date.now() + 2.5 * 86_400_000).toISOString()
+  const request = { externalTransactionId: ENVELOPE, documentId: O, signers: [{ name: "Aisha Morgan", email: "aisha@example.com", role: "buyer" }], signBy }
+  await provider.sendForSignature(request)
+  await provider.prepareEmbeddedSend(request, "https://app.invalid/return")
+  const expiries = sent.filter((s) => s.body?.notification).map((s) => s.body.notification.expirations)
+  check("the envelope expires with the offer deadline on both send paths", expiries.length === 2 && expiries.every((e) => e.expireEnabled === "true" && e.expireAfter === "3"), expiries)
+  F.connector = async () => ({ ok: true, status: 200, data: { signers: [{ status: "completed", signedDateTime: "2026-01-01T10:00:00Z" }, { status: "completed", signedDateTime: "2026-01-01T12:00:00Z" }] } })
+  const status = await provider.getSignatureStatus(ENVELOPE)
+  check("the signed time is the last recipient's signedDateTime", status.lastSignedAt === "2026-01-01T12:00:00.000Z", status)
+  })
+}
+
 /** The element tree as markup (react-dom/server is refused under the react-server condition these actions need). */
 function markup(node: any): string {
   if (node === null || node === undefined || typeof node === "boolean") return ""
@@ -353,6 +512,8 @@ function markup(node: any): string {
 }
 
 async function main() {
+  await section7()
+
   await sec("6  the signed deal's board: contingencies, next action by party, money, signature state (SIMULATED database, real render)", async () => {
     await packetWorld()
     const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)

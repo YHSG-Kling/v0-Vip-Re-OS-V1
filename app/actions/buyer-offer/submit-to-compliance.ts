@@ -39,7 +39,7 @@ import { requireCallerTenant }  from "@/lib/auth/require-caller"
 import { TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
 import { toCanonicalRole } from "@/lib/security/types"
 import { isValidUUID }          from "@/lib/validations"
-import { OFFER_EVENT }          from "@/lib/buyer-offer/offer-lifecycle"
+import { OFFER_EVENT, OFFER_AUDIT_EVENT } from "@/lib/buyer-offer/offer-lifecycle"
 import { emitCompliancePassed } from "@/lib/buyer-offer/compliance-gate"
 // Imported from the defining modules, not the barrel (wave 144, lane 144Z — test:proxy-graph-budget: the barrel pulls every
 // sibling module into app/crm/page.tsx's graph; the same symbols, nothing else).
@@ -898,6 +898,26 @@ export async function submitOfferToCompliance(
     return { success: false, error: `Compliance gate event could not be recorded (${gateEmit.error}) — the transaction was NOT created, because the gate the transaction lane reads does not exist.` }
   }
 
+  // A contract already stands on this listing: hold this one as a backup. It is never written as accepted (wave 160, pilot A).
+  const backupEvent = (position: number) => ({
+    activity_type:  OFFER_AUDIT_EVENT.BACKUP_HELD,
+    title:          `Offer signed — held as backup position ${position}`,
+    description:    "Another contract on this listing was signed first. This offer is held and becomes the deal only if that one ends.",
+    notes:          JSON.stringify({ offer_id: offerId, backup_position: position }),
+    metadata:       { offer_id: offerId, backup_position: position, accepted_at: now },
+  })
+  if (offer.listing_id) {
+    const standing = await standingDealsOnListing(supabase, { brokerageId: offer.brokerage_id as string, listingId: offer.listing_id as string, offerId })
+    if (!standing.ok) return { success: false, error: `The listing's other deals could not be read (${standing.reason}) — the transaction was NOT created.` }
+    if (standing.dealIds.length > 0) {
+      const held = await recordBackupPosition(supabase, { brokerageId: offer.brokerage_id as string, offerId, listingId: offer.listing_id as string })
+      if (!held.ok) return { success: false, error: `The backup position was not saved: ${held.reason}` }
+      const { error: heldError } = await supabase.from("activities").insert({ brokerage_id: offer.brokerage_id, agent_user_id: userId, agent_id: offer.agent_id, contact_id: offer.contact_id, entity_type: "offer", entity_id: offerId, status: "completed", ...backupEvent(held.position) })
+      if (heldError) console.error(`[submit-to-compliance] offer ${offerId}: held as backup ${held.position}, but its activity was not written: ${heldError.message}`)
+      return { success: true, backup_position: held.position }
+    }
+  }
+
   // 3b. The lifecycle transition to ACCEPTED.
   //
   // RE-KEYED. This was written with `entity_type:'contact'` and no `entity_id`,
@@ -920,7 +940,7 @@ export async function submitOfferToCompliance(
   // respond-to-counter.ts.
   //
   // activities.agent_id FKs agents(id); use agent_user_id for users(id).
-  const { error: acceptedEventError } = await supabase.from("activities").insert({
+  const { data: acceptedEvent, error: acceptedEventError } = await supabase.from("activities").insert({
     brokerage_id:   offer.brokerage_id,
     agent_user_id:  userId,
     agent_id:       offer.agent_id,
@@ -933,7 +953,7 @@ export async function submitOfferToCompliance(
     notes:          JSON.stringify({ offer_id: offerId, previous_state: "PENDING", new_state: "ACCEPTED", source: "agent_submit_to_compliance" }),
     metadata:       { offer_id: offerId, source: "agent_submit_to_compliance", accepted_at: now },
     status:         "completed",
-  })
+  }).select("id").single()
   if (acceptedEventError) {
     // FAILS CLOSED for the same reason as the gate above: creating the
     // transaction while the lifecycle still derives PENDING would leave the
@@ -946,17 +966,6 @@ export async function submitOfferToCompliance(
   //    buyer_agent, seller, seller_agent — never lender/title/inspector).
   const fromContract = (days: number | null | undefined) =>
     days ? new Date(Date.now() + days * 24 * 3600 * 1000).toISOString().slice(0, 10) : undefined
-
-  // A contract already stands on this listing: hold this one as a backup.
-  if (offer.listing_id) {
-    const standing = await standingDealsOnListing(supabase, { brokerageId: offer.brokerage_id as string, listingId: offer.listing_id as string, offerId })
-    if (!standing.ok) return { success: false, error: `The listing's other deals could not be read (${standing.reason}) — the transaction was NOT created.` }
-    if (standing.dealIds.length > 0) {
-      const held = await recordBackupPosition(supabase, { brokerageId: offer.brokerage_id as string, offerId, listingId: offer.listing_id as string })
-      if (!held.ok) return { success: false, error: `The backup position was not saved: ${held.reason}` }
-      return { success: true, backup_position: held.position }
-    }
-  }
 
   try {
     const result = await createTransactionFromOffer({
@@ -1016,6 +1025,12 @@ export async function submitOfferToCompliance(
     // THE LISTING'S MOVE IS REPORTED, NOT ASSUMED (wave 159 QZ, lane YD): the bridge read and counted it; the caller sees it.
     return { success: true, transaction_id: result.transactionId, listing_move: "listingMove" in result ? result.listingMove : undefined }
   } catch (err: any) {
+    // Lost the listing to an offer signed at the same moment (m1609): the row just written as accepted becomes the backup row.
+    if (typeof err?.backupPosition === "number") {
+      const { data: changed, error: changeError } = await supabase.from("activities").update(backupEvent(err.backupPosition)).eq("id", (acceptedEvent as { id?: string } | null)?.id ?? "").eq("brokerage_id", offer.brokerage_id as string).select("id")
+      if (changeError || (changed ?? []).length === 0) console.error(`[submit-to-compliance] offer ${offerId}: held as backup, but its accepted activity was not rewritten: ${changeError?.message ?? "no row"}`)
+      return { success: true, backup_position: err.backupPosition }
+    }
     return { success: false, error: err?.message ?? "Transaction creation threw" }
   }
 }

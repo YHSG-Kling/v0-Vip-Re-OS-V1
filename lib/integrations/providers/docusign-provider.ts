@@ -46,6 +46,12 @@ import type {
 } from "./transaction-provider.interface"
 import { callConnector, type GatewayResponse } from "@/lib/agentic-os/connector-gateway"
 
+/** DocuSign counts expiration in whole days from sending; rounded up, so the signer's own time (checked on completion) decides the hours. */
+function expiryNotification(signBy: string) {
+  const days = Math.max(1, Math.ceil((Date.parse(signBy) - Date.now()) / 86_400_000))
+  return { useAccountDefaults: "false", expirations: { expireEnabled: "true", expireAfter: String(days), expireWarn: "0" } }
+}
+
 /** DocuSign refuses (does not truncate) an email subject over 100 characters — EnvelopeDefinition.emailSubject, eSignature REST v2.1. */
 const subjectLine = (s: string): string => (s.length <= 100 ? s : `${s.slice(0, 97)}...`)
 
@@ -207,6 +213,11 @@ export class DocusignProvider implements ITransactionProvider {
     try {
       const added = await this.addRecipients(request)
       if (!added.success) return { success: false, error: added.error }
+      // the agent presses Send in DocuSign's window, so the expiration is put on the draft first
+      if (request.signBy) {
+        const set = await this.request(`/envelopes/${request.externalTransactionId}`, { method: "PUT", body: { notification: expiryNotification(request.signBy) } })
+        if (!set.ok) return { success: false, error: `DocuSign setExpiration ${set.status}: ${set.error}` }
+      }
       const view = await this.request<{ url?: string }>(`/envelopes/${request.externalTransactionId}/views/sender`, {
         method: "POST",
         body: {
@@ -236,6 +247,7 @@ export class DocusignProvider implements ITransactionProvider {
         body: {
           status:       "sent",
           emailSubject: subjectLine(request.message ?? "Please review and sign"),
+          ...(request.signBy ? { notification: expiryNotification(request.signBy) } : {}),
         },
       })
       if (!sendRes.ok) {
@@ -256,8 +268,10 @@ export class DocusignProvider implements ITransactionProvider {
       const signers: any[] = res.data?.signers ?? []
       const total = signers.length
       const signed = signers.filter(s => s.status === "completed" || s.status === "signed").length
+      const times = signers.map(s => Date.parse(s.signedDateTime ?? "")).filter(Number.isFinite)
       return {
         success: true,
+        lastSignedAt: times.length && times.length === total ? new Date(Math.max(...times)).toISOString() : null,
         total,
         signed,
         pending: total - signed,

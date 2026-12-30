@@ -63,6 +63,8 @@ export interface DispatchPacketInput {
   /** Where DocuSign returns the frame after Send (an app URL). */
   returnUrl?: string
   message?: string
+  /** The offer's response deadline: the provider expires the envelope with it, so a late signature is stopped there. */
+  signBy?: string | null
   /** Our record id the provider may echo (formsimplicity forwards it) — the offer id, the listing id. */
   recordId?: string
   /** WAVE 155 (155R8): who stated this send when it is NOT the session user's own click (a model / inbound proposal states
@@ -173,13 +175,45 @@ async function bytesFor(svc: SupabaseClient, docs: DispatchDoc[]): Promise<{ ok:
   return { ok: true, files }
 }
 
+/** A married seller signing without the spouse (lib/compliance/signature-completeness.ts). A read that fails holds the send. */
+async function marriedSellerHold(svc: SupabaseClient, input: DispatchPacketInput): Promise<string | null> {
+  const sellers = input.signers.filter((s) => s.role === "seller" || s.role === "co_seller")
+  if (input.transactionType !== "listing" && sellers.length === 0) return null
+  const unread = "Whether the seller's spouse has to sign could not be checked, so nothing was sent. Please try again."
+  const { data: listing, error } = input.listingId ? await svc.from("listings").select("state, seller_contact_id, metadata").eq("id", input.listingId).eq("brokerage_id", input.brokerageId).maybeSingle() : { data: null, error: null }
+  if (error) return unread
+  const l = listing as { state?: string | null; seller_contact_id?: string | null; metadata?: { spouse_joinder?: { not_required?: boolean; reason?: string | null } } | null } | null
+  const emails = sellers.map((s) => s.email.trim().toLowerCase()).filter(Boolean)
+  const [byId, byEmail] = await Promise.all([
+    l?.seller_contact_id ? svc.from("contacts").select("first_name, last_name, marital_status").eq("brokerage_id", input.brokerageId).eq("id", l.seller_contact_id) : Promise.resolve({ data: [], error: null }),
+    emails.length ? svc.from("contacts").select("first_name, last_name, marital_status").eq("brokerage_id", input.brokerageId).in("email", emails) : Promise.resolve({ data: [], error: null }),
+  ])
+  if (byId.error || byEmail.error) return unread
+  const married = [...new Set([...(byId.data ?? []), ...(byEmail.data ?? [])].filter((c: any) => String(c.marital_status ?? "").trim().toLowerCase() === "married").map((c: any) => `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim() || "the seller"))]
+  const { spousalJoinderHold } = await import("@/lib/compliance/signature-completeness")
+  return spousalJoinderHold({ state: l?.state ?? null, married, signers: input.signers, attestation: l?.metadata?.spouse_joinder ?? null })
+}
+
+const nameKey = (n: string) => { const t = n.toLowerCase().replace(/[^a-z\s'-]/g, " ").trim().split(/\s+/); return `${t[0]} ${t[t.length - 1]}` }
+/** PURE: "Aisha Morgan", "Morgan, Aisha", "Aisha and Sam Morgan" and "A B; C D" as people. A single given name before "and"
+ *  shares the surname after it. */
+function peopleNamed(value: string): string[] {
+  return value.split(";").flatMap((part) => {
+    const plain = part.replace(/,?\s+(jr|sr|ii|iii|iv)\.?(?=\s*($|,|&|\band\b))/gi, "")
+    const inverted = plain.match(/^\s*([^,\s]+)\s*,\s*([^,]+?)\s*$/)
+    if (inverted) return inverted[2].split(/\s+(?:and|&)\s+/i).map((given) => `${given.trim()} ${inverted[1]}`)
+    const people = plain.split(/\s+(?:and|&)\s+|,/i).map((n) => n.trim()).filter(Boolean)
+    const surname = people.length > 1 ? people[people.length - 1].split(/\s+/).slice(1).join(" ") : ""
+    return people.map((n) => (surname && !/\s/.test(n) ? `${n} ${surname}` : n))
+  })
+}
+
 /** PURE: the people a party field names ("A and B", "A & B", "A; B") with no signer of that first and last name. An entity
  *  name is one party whose signatory this cannot know: it passes (blind spot). */
 function unsignedNamedPeople(value: string, signers: Array<{ name: string; email: string }>): string[] {
   if (!value.trim() || /\b(llc|l\.l\.c|inc|corp|trust|estate|company|lp|llp)\b/i.test(value)) return []
-  const key = (n: string) => { const t = n.toLowerCase().replace(/[^a-z\s'-]/g, " ").trim().split(/\s+/); return `${t[0]} ${t[t.length - 1]}` }
-  const have = new Set(signers.filter((x) => x.email?.trim()).map((x) => key(x.name)))
-  return value.split(/\s+(?:and|&)\s+|;/i).map((n) => n.trim()).filter((n) => n && !have.has(key(n)))
+  const have = new Set(signers.filter((x) => x.email?.trim()).flatMap((x) => peopleNamed(x.name)).map(nameKey))
+  return peopleNamed(value).filter((n) => !have.has(nameKey(n)))
 }
 
 /**
@@ -240,6 +274,8 @@ export async function dispatchEsignPacket(svc: SupabaseClient, input: DispatchPa
   // INCOMPLETE packets never leave (wave 141) — refused BEFORE the choice, the envelope or the Drive copy.
   const incomplete = await incompletePacketReason(svc, input.documents, input.signers, input.transactionType === "listing" ? "Seller" : "Buyer")
   if (incomplete) return { ok: false, error: incomplete }
+  const spouse = await marriedSellerHold(svc, input)
+  if (spouse) return { ok: false, error: spouse }
 
   const choice = await resolveESignChoice({ brokerageId: input.brokerageId, userId: input.userId, teamId: input.teamId })
   if (!choice.ok) return { ok: false, error: choice.error }
@@ -351,6 +387,7 @@ export async function dispatchEsignPacket(svc: SupabaseClient, input: DispatchPa
     signers: input.signers,
     ...(input.message ? { message: input.message } : {}),
     ...(input.tags && input.tags.length > 0 ? { tags: input.tags } : {}),
+    ...(input.signBy ? { signBy: input.signBy } : {}),
   }
 
   if (input.embeddedSend && supportsEmbeddedSend(resolved.providerName) && typeof (provider as any).prepareEmbeddedSend === "function" && input.returnUrl) {

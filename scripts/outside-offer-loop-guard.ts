@@ -417,7 +417,7 @@ async function sectionsBtoE(L: any, T: any, R: any, M: any) {
   dbC.tables.documents.push(
     { id: "90000006-0000-4000-8000-000000000006", brokerage_id: BRK, storage_url: pdfUrl("c1"), metadata: { file_name: "Contract.pdf" }, signature_completeness: null },
     { id: "90000007-0000-4000-8000-000000000007", brokerage_id: BRK, storage_url: pdfUrl("c2"), metadata: { file_name: "Contract signed.pdf" }, signature_completeness: { signatures: [{ signer_role: "buyer", signed: true }, { signer_role: "seller", signed: true }] } },
-    { id: "90000008-0000-4000-8000-000000000008", brokerage_id: BRK, storage_url: pdfUrl("c3"), metadata: { file_name: "Seller Counter 4.pdf" }, signature_completeness: { signatures: [{ signer_role: "seller", signed: true }] } },
+    { id: "90000008-0000-4000-8000-000000000008", brokerage_id: BRK, storage_url: pdfUrl("c3"), metadata: { file_name: "Seller Counter 4.pdf" }, signature_completeness: { signatures: [{ signer_role: "seller", signed: true }] } }, // FIXTURE MOVED (wave 160): the signer's name comes from the reading or from the agent; the unnamed case is checked below
     { id: "90000010-0000-4000-8000-000000000010", brokerage_id: BRK, storage_url: pdfUrl("c4"), metadata: {}, signature_completeness: null },
   )
   mkInbound("90000011-0000-4000-8000-000000000011", { document_ids: ["90000006-0000-4000-8000-000000000006", "90000007-0000-4000-8000-000000000007"] })
@@ -443,7 +443,10 @@ async function sectionsBtoE(L: any, T: any, R: any, M: any) {
   const unsignedCounter = await A.confirmOutsideReply({ messageId: "90000012-0000-4000-8000-000000000012", decision: "countered", documentId: "90000009-0000-4000-8000-000000000009", acknowledgeSender: true, terms: { offer_price: 396000 } })
   check("CONFIRM (counter) needs the AGENT's confirmed terms (the AI's reading is a draft, never the record), terms inside the vocabulary, and a counter the SELLER signed",
     noTerms.success === false && /State the counter's terms/.test(noTerms.error ?? "") && badTerm.success === false && /nonsense/.test(badTerm.error ?? "") && unsignedCounter.success === false && /seller's signature/.test(unsignedCounter.error ?? "") && G.__143A.sellerCounters.length === 0)
-  const countered: any = await A.confirmOutsideReply({ messageId: "90000012-0000-4000-8000-000000000012", decision: "countered", documentId: "90000008-0000-4000-8000-000000000008", acknowledgeSender: true, terms: { offer_price: 396000, closing_date: "2026-12-30", title_policy_payer: "buyer", inspection_period_days: 7 }, note: "Seller countered by email." })
+  const unnamed: any = await A.confirmOutsideReply({ messageId: "90000012-0000-4000-8000-000000000012", decision: "countered", documentId: "90000008-0000-4000-8000-000000000008", acknowledgeSender: true, terms: { offer_price: 396000 } })
+  check("CONFIRM (counter) with a reading that names no seller signer asks for the names and records nothing",
+    unnamed.success === false && unnamed.needsSellerSignerNames === true && G.__143A.sellerCounters.length === 0, JSON.stringify(unnamed))
+  const countered: any = await A.confirmOutsideReply({ sellerSignerNames: ["Olive Owner"], messageId: "90000012-0000-4000-8000-000000000012", decision: "countered", documentId: "90000008-0000-4000-8000-000000000008", acknowledgeSender: true, terms: { offer_price: 396000, closing_date: "2026-12-30", title_policy_payer: "buyer", inspection_period_days: 7 }, note: "Seller countered by email." })
   const sellerCounterRow = dbC.tables.offers.find((o: any) => o.id === countered.resultingOfferId)
   const tv2 = dbC.tables.contract_term_versions.find((v: any) => v.offer_id === countered.resultingOfferId)
   check("CONFIRM (counter, acknowledged sender): recorded THROUGH THE SURVIVOR recordSellerSignedCounter as a NEW versioned row under the head the reply answered, seller-signed document attached; the ALL confirmed terms (title policy, inspection days) ride the immutable record as PROPOSED; the chain head moves; the ledger closes with the acknowledgement on it",

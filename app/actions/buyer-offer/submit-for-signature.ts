@@ -47,8 +47,8 @@ import {
 // never be guessed back out of the signer list.
 
 /** What the provider is told. Providers understand parties, not our deal roles. */
-function providerRole(role: OutboundSignerRole | string): "buyer" | "co_buyer" | "agent" {
-  return role === "co_buyer" ? "co_buyer" : role === "buyer" ? "buyer" : "agent"
+function providerRole(role: OutboundSignerRole | string): "buyer" | "co_buyer" | "seller" | "spouse" | "agent" {
+  return role === "co_buyer" || role === "buyer" || role === "seller" || role === "spouse" ? role : "agent"
 }
 
 interface SubmitForSignatureParams {
@@ -328,6 +328,7 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
     // Google's "envelope" is a Drive file — never re-used as a provider envelope.
     existingEnvelopeId: offer.esign_provider && !getCatalogEntry(offer.esign_provider as string)?.portalSend ? (offer.provider_envelope_id as string | null) ?? null : null,
     signers:           signers.map((s) => ({ email: s.email, name: s.name, role: providerRole(s.role) })),
+    signBy:            (offer as { response_deadline?: string | null }).response_deadline ?? null,
     documents:         packetDocs,
     tags:              params.tags,
     embeddedSend:      params.embeddedSend === true,
