@@ -143,7 +143,7 @@ function cutSecondsFor(purpose: VideoPurpose | null): number {
 
 export function cinemaFinishFor(compositionId: string, entityType?: string | null): CinemaFinishSpec {
   const finish = finishForVideo(compositionId, entityType)
-  const purpose = compositionPurposes(compositionId)[0] ?? null, poster = compositionId === "JustListedReel" || compositionId === "NewsletterDigestVideo" // open on a complete frame: no fade from black
+  const purpose = compositionPurposes(compositionId)[0] ?? null, poster = compositionId === "JustListedReel" || compositionId === "NewsletterDigestVideo" // every frame complete: no fade in or out, no dip
   if (isStillFinish(finish)) {
     return {
       compositionId, enabled: false, reason: "a still deliverable (finish-spec STILL) — no grade, no fades",
@@ -158,10 +158,10 @@ export function cinemaFinishFor(compositionId: string, entityType?: string | nul
     reason: `moving video (${purpose ?? "no registered purpose"}) → ${look.id} look`,
     purpose, look,
     cutSeconds: cutSecondsFor(purpose),
-    dipPeak: 0.45,
-    dipPeakUnderVoice: 0.22,
+    dipPeak: poster ? 0 : 0.45,
+    dipPeakUnderVoice: poster ? 0 : 0.22,
     headFadeSeconds: poster ? 0 : 0.35,
-    tailFadeSeconds: 0.5,
+    tailFadeSeconds: poster ? 0 : 0.5,
   }
 }
 
@@ -228,7 +228,7 @@ export function edgeFadeFrames(spec: CinemaFinishSpec, fps: number, durationInFr
   const cap = Math.max(1, Math.floor(durationInFrames / 4))
   return {
     head: spec.headFadeSeconds > 0 ? Math.min(cap, Math.max(1, Math.round(spec.headFadeSeconds * fps))) : 0,
-    tail: Math.min(cap, Math.max(1, Math.round(spec.tailFadeSeconds * fps))),
+    tail: spec.tailFadeSeconds > 0 ? Math.min(cap, Math.max(1, Math.round(spec.tailFadeSeconds * fps))) : 0,
   }
 }
 

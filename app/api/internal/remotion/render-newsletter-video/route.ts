@@ -134,6 +134,7 @@ export async function POST(req: NextRequest) {
     // The figures on screen are the ones the email prints (one stored market record); an unreadable record stops the render.
     const { videoMarketFigures } = await import("@/lib/kernel/newsletter/assemble")
     const marketFigures = videoMarketFigures(camp.content)
+    if (!marketFigures) throw new Error("this issue carries no dated market figures, so no market video is rendered")
 
     // THE ONE BRAND CASCADE (lane 76D, §1/§6) — was a private brokerages read
     // that typed `brand_accent_color` without selecting it (accent always the
@@ -283,7 +284,7 @@ no pitch, no guarantees.
 Banned: protected-class refs (race, religion, family status, etc.);
 phrases like "perfect for families"; rate / valuation / appreciation
 guarantees; exclamation marks.
-${marketFigures ? `The only market figures you may say, exactly as measured: ${marketFigures.figures.map((f) => `${f.label} ${f.value} (${f.window})`).join("; ")}. Say no other numbers.` : "State no market figures or numbers."}
+The only market figures you may say, exactly as measured: ${marketFigures.figures.map((f) => `${f.label} ${f.value} (${f.window})`).join("; ")}. Say no other numbers.
 ${narrationLengthDirective(narrationCap)}
 Return ONLY the spoken text.`) + fix
       // ── VERIFY, DON'T TRUST — AND NOW SOMETHING READS THE VERDICT (§1) ────
@@ -382,7 +383,7 @@ Return ONLY the spoken text.`) + fix
       ? await mintVideoQr({
           brokerageId: camp.brokerage_id,
           agentUserId: ledgerAgentUserId,
-          kind:        "newsletter",
+          kind:        "cma", // a market video invites "what is my home worth": the home-value page
           campaignId:  camp.id,
         }, svc)
       : null
@@ -394,7 +395,7 @@ Return ONLY the spoken text.`) + fix
     const inputProps = {
       subject:        camp.subject_line ?? camp.campaign_name ?? "This week's digest",
       marketBeat,
-      ...(marketFigures ? { figures: marketFigures } : {}),
+      figures: marketFigures,
       sectionTitles:  sectionTitles.length > 0 ? sectionTitles : ["Market Update", "New Listings", "Local News"],
       brand: {
         primaryColor:  reelBrand.primaryColor,
