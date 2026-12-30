@@ -10,6 +10,7 @@ import {
 import { ProfileLeadCaptureForm } from "./profile-lead-capture-form"
 import { SiteChatLauncher } from "@/app/components/public-site/SiteChatLauncher"
 import { listingPhotoUrl, readableTextOn, siteBrandColor, tenantInitials, tenantMarkFrom, tenantPageMetadata, type TenantMark } from "@/lib/platform/product-brand"
+import { resolveBrandLogo } from "@/lib/branding/resolve-brand-context"
 import { BrokerageBrand, EqualHousingFooter, HomeCover } from "@/app/components/portal/HomeCover"
 import { tenantWebsitePath } from "@/lib/kernel/tenant-creation"
 import { readListingContractFacts, underContractLabel } from "@/lib/transactions/contingency-deadlines"
@@ -195,7 +196,7 @@ async function loadProfile(slug: string): Promise<{
       email: user?.email ?? null,
       brokerageName: brokerage?.name ?? null,
       brokeragePhone: brokerage?.phone ?? null,
-      brokerageLogoUrl: (brokerage as { logo_url?: string | null } | null)?.logo_url ?? null,
+      brokerageLogoUrl: (await resolveBrandLogo({ brokerageId: agent.brokerage_id, agentUserId: agent.user_id })) ?? (brokerage as { logo_url?: string | null } | null)?.logo_url ?? null,
       // THE WAY BACK TO THE BROKERAGE (wave 159 round QZ, lane WB): the tenant website every brokerage with a slug has
       // (tenantWebsitePath, the one spelling). An archived or deleted brokerage's address does not serve its site, so no link.
       brokerageSiteHref: (() => {

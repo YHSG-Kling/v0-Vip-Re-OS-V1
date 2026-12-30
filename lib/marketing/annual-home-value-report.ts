@@ -271,12 +271,15 @@ async function sendHomeValueReportEmail(args: {
   if (!contact?.email)        return { sent: false, error: "contact has no email" }
   if (!brokerage?.name)       return { sent: false, error: "brokerage missing name" }
 
+  const { resolveBrandLogo } = await import("@/lib/branding/resolve-brand-context")
+  const logoUrl = (await resolveBrandLogo({ brokerageId: args.brokerageId, agentUserId: args.agentUserId })) ?? brokerage.logo_url ?? null
+
   // Build the HTML + subject using the brand-compliant template
   const ctx = {
     report:    args.report,
     brokerage: {
       name:          brokerage.name,
-      logoUrl:       brokerage.logo_url ?? null,
+      logoUrl,
       licenseNumber: brokerage.license_number ?? null,
       licenseState:  brokerage.license_state ?? null,
       primaryColor:  brokerage.primary_color ?? null,
