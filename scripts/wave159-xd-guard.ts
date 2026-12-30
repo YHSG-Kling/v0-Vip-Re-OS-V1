@@ -376,8 +376,10 @@ async function main() {
       /Approve/.test(visible(approveBtn)) && /Reject/.test(visible(rejectBtn)), { approveBtn: approveBtn.slice(0, 200), rejectBtn: rejectBtn.slice(0, 200) })
     check("A8 NEGATIVE (red at base: \"Account disconnected (3)\" wrapped onto two lines in its half at 390) — the status tabs are text-xs below sm, and still an even two-column grid",
       /<TabsTrigger key=\{t\.key\} value=\{t\.key\} className="whitespace-normal text-xs sm:text-sm">/.test(cl) && /<TabsList className="grid h-auto w-full grid-cols-2/.test(cl))
+    // WORDING MOVED (wave 160 LVL, ad spend is shown only to whoever paid): the CPL cell also dashes a withheld amount.
+    check("A9 CONTROL — a CPL cell that ignores a withheld amount is not the one on the page", !/\{leads > 0 \? adSpendLabel\(cpl\) : "—"\}/.test(cl))
     check("A9 NEGATIVE (red at base: \"$207.9\" and \"$0.00\" CPL in the performance table) — the table's spend is to the cent and CPL is \"—\" with no lead",
-      /<TableCell className="text-right">\{adSpendLabel\(spend\)\}<\/TableCell>/.test(cl) && /\{leads > 0 \? adSpendLabel\(cpl\) : "—"\}/.test(cl) && !/\$\{spend\.toLocaleString\(\)\}/.test(cl))
+      /<TableCell className="text-right">\{adSpendLabel\(spend\)\}<\/TableCell>/.test(cl) && /\{leads > 0 && !campaign\.amount_withheld \? adSpendLabel\(cpl\) : "—"\}/.test(cl) && !/\$\{spend\.toLocaleString\(\)\}/.test(cl))
   }
 
   console.log(`\n${passed} passed, ${failed} failed`)
