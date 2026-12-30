@@ -1514,7 +1514,7 @@
     "test:wave160-f1": "tsx scripts/wave160-f1-guard.ts",
     "test:wave160-f7": "tsx --conditions=react-server scripts/wave160-f7-guard.ts",
     "test:wave160-lp1": "tsx scripts/wave160-lp1-guard.ts",
-    "test:wave160-tzc": "tsx scripts/wave160-tzc-guard.ts",
+    "test:wave160-tzc": "tsx scripts/wave160-tzc-guard.ts && tsx scripts/wave160-tzc-mail-guard.ts",
     "test:wave160-lp2": "tsx scripts/wave160-lp2-guard.ts",
     "test:wave160-lv-leads": "tsx scripts/wave160-lv-leads-guard.ts",
     "test:wave160-int-canary": "tsx scripts/wave160-int-canary-guard.ts",

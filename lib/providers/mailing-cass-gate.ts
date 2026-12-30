@@ -54,16 +54,15 @@ export interface MailingGateLead {
 }
 
 /**
- * PURE: does this lead's (already verified===true) address still need a real CASS check? Yes when it
- * was flag-verified but never Lob-ruled (source !== 'lob_cass'). A source already 'lob_cass' with
- * verified===true is a confirmed-deliverable address we trust; an undeliverable one carries
- * verified===false and is stopped by the existing gate before it ever reaches here. Also honest-skips
- * when there's no address string to verify (nothing to send to → the existing flow handles it).
+ * PURE: does this record's address still need the one paid Lob check? Never without an address, never once Lob has ruled
+ * (`lob_cass`: verified → trusted, not verified → blocked). A LEAD that is not flag-verified is refused by the lead gate
+ * before this is asked, so it buys nothing. A CONTACT (wave 160 TZC) has no such refusal in front of it: provider-flagged or
+ * unverified, it is checked once — except an address a piece came back from, which is blocked until it changes.
  */
-export function needsCassCheck(lead: MailingGateLead): boolean {
-  if (lead.mailing_address_verified !== true) return false // existing gate already blocks
-  if (lead.mailing_address_source === CASS_SOURCE) return false // already Lob-ruled deliverable
-  if (!lead.mailing_address || !lead.mailing_address.trim()) return false // nothing to verify
+export function needsCassCheck(row: MailingGateLead, record: "lead" | "contact" = "lead"): boolean {
+  if (!row.mailing_address || !row.mailing_address.trim()) return false // nothing to verify
+  if (row.mailing_address_source === CASS_SOURCE) return false // already Lob-ruled
+  if (row.mailing_address_verified !== true && (record === "lead" || row.mailing_address_source === RETURNED_MAIL_SOURCE)) return false
   return true
 }
 

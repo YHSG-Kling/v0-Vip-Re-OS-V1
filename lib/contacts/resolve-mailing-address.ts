@@ -8,9 +8,11 @@
  * the precedence is consistent and the verification flag is honored.
  *
  * Precedence (wave 160 TZC):
+ * THIS NEVER PAYS: it returns the candidate and its verification state; the one paid Lob check is the mail dispatcher's
+ * (lib/providers/dispatch.ts mailedAddressGate), right before the piece.
+ *
  *   1. A contact holding a mailing_address of its own: THAT address is the only candidate, never swapped for a lead's older
- *      one. Verified → used. Unverified → verified once through the mail gate's Lob check (deliverable: stamped and used;
- *      undeliverable, returned or no verdict available: held).
+ *      one. Lob-ruled undeliverable or returned: held.
  *   2. A contact with none: the most recent linked lead's verified address, labelled source "linked_lead".
  *   3. null — caller must not mail.
  *
@@ -19,7 +21,7 @@
  */
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
-import { CASS_SOURCE, RETURNED_MAIL_SOURCE, interpretLobForGate, type MailingGateLead } from "@/lib/providers/mailing-cass-gate"
+import { CASS_SOURCE, RETURNED_MAIL_SOURCE, type MailingGateLead } from "@/lib/providers/mailing-cass-gate"
 
 export interface ResolvedMailingAddress {
   street:  string
@@ -27,11 +29,16 @@ export interface ResolvedMailingAddress {
   state:   string
   zip:     string
   source:  "contact_direct" | "linked_lead"
+  /** "verified" = Lob has ruled it deliverable; "needs_check" = the dispatcher must buy the verdict before mailing. */
+  verification: "verified" | "needs_check"
   /** Tag we record on the direct_mail_campaigns row so the analytics
    *  cohort can tell direct vs lead-inherited addresses apart. */
   contactId: string
   leadId:    string | null
 }
+
+const verificationOf = (r: { mailing_address_verified: boolean | null; mailing_address_source: string | null }): ResolvedMailingAddress["verification"] =>
+  r.mailing_address_verified === true && r.mailing_address_source === CASS_SOURCE ? "verified" : "needs_check"
 
 export async function resolveMailingAddressForContact(args: {
   contactId:   string
@@ -54,41 +61,18 @@ export async function resolveMailingAddressForContact(args: {
     const own = c.mailing_city || c.mailing_state || c.mailing_zip
       ? { city: c.mailing_city, state: c.mailing_state, zip: c.mailing_zip }
       : { city: c.city, state: c.state, zip: c.zip_code }
-    let street = c.mailing_address
-    let { city, state, zip } = own
+    const { city, state, zip } = own
     if (!city || !state || !zip) return null
-    if (c.mailing_address_verified !== true) {
-      // Already ruled on (Lob said undeliverable, or a piece came back) and unchanged since: not re-bought, not mailed.
-      if (c.mailing_address_source === CASS_SOURCE || c.mailing_address_source === RETURNED_MAIL_SOURCE) return null
-      const { verifyAddressViaLob } = await import("@/lib/external/lob-address-verify")
-      const { data: lob, cost } = await verifyAddressViaLob({ primary_line: street, city, state, zip_code: zip })
-      const decision = interpretLobForGate(lob)
-      if (decision.action === "defer") return null
-      const { error: stampError } = await svc.from("contacts")
-        .update({ ...decision.patch, mailing_address_verified_at: new Date().toISOString() })
-        .eq("id", args.contactId).eq("brokerage_id", args.brokerageId)
-      if (stampError) console.error(`[resolve-mailing-address] Lob address verdict NOT saved on the contact: ${stampError.message}`)
-      if (cost > 0) {
-        try {
-          const { meterVendorSpend } = await import("@/lib/vendor-governance/meter-vendor")
-          await meterVendorSpend({ vendorName: "lob", usageType: "address_verify", cost, brokerageId: args.brokerageId, systemSource: "direct_mail_gate", metadata: { contactId: args.contactId, result: decision.reason } })
-        } catch { /* metering never breaks the send */ }
-      }
-      if (decision.action === "block") return null
-      const std = decision.patch as Record<string, string | undefined>
-      street = std.mailing_address ?? street
-      city = std.mailing_city ?? city
-      state = std.mailing_state ?? state
-      zip = std.mailing_zip ?? zip
-    }
-    return { street, city, state, zip, source: "contact_direct", contactId: args.contactId, leadId: null }
+    // Already ruled on (Lob said undeliverable, or a piece came back) and unchanged since: not mailable.
+    if (c.mailing_address_verified !== true && (c.mailing_address_source === CASS_SOURCE || c.mailing_address_source === RETURNED_MAIL_SOURCE)) return null
+    return { street: c.mailing_address, city, state, zip, source: "contact_direct", verification: verificationOf(c), contactId: args.contactId, leadId: null }
   }
 
   // 2. Inherit from the linked lead (leads.contact_id = this contact).
   //    Pick the most recently updated lead whose address is verified.
   const { data: lead } = await svc
     .from("leads")
-    .select("id, mailing_address, mailing_address_verified, mailing_city, mailing_state, mailing_zip, updated_at")
+    .select("id, mailing_address, mailing_address_verified, mailing_address_source, mailing_city, mailing_state, mailing_zip, updated_at")
     .eq("contact_id", args.contactId)
     .eq("brokerage_id", args.brokerageId)
     .eq("mailing_address_verified", true)
@@ -99,6 +83,7 @@ export async function resolveMailingAddressForContact(args: {
     id: string
     mailing_address: string | null
     mailing_address_verified: boolean | null
+    mailing_address_source: string | null
     mailing_city: string | null
     mailing_state: string | null
     mailing_zip: string | null
@@ -110,6 +95,7 @@ export async function resolveMailingAddressForContact(args: {
       state:  l.mailing_state,
       zip:    l.mailing_zip,
       source: "linked_lead",
+      verification: verificationOf(l),
       contactId: args.contactId,
       leadId:    l.id,
     }
