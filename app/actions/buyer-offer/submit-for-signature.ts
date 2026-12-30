@@ -168,9 +168,10 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
   }
 
   // A BUYER COUNTER GOES TO EVERY BUYER (wave 160, pilot A). The buyers it is sent to are recorded after the send.
-  const buyerNames = signers.filter((s) => s.role === "buyer" || s.role === "co_buyer").map((s) => s.name)
+  // people, not strings: "Aisha and Sam Morgan" typed into one signer box is two buyers
+  const { partySigners, missingSigners, peopleNamed } = await import("@/lib/compliance/signature-completeness")
+  const buyerNames = signers.filter((s) => s.role === "buyer" || s.role === "co_buyer").flatMap((s) => peopleNamed(s.name))
   {
-    const { partySigners, missingSigners } = await import("@/lib/compliance/signature-completeness")
     const party = await partySigners(supabase, { brokerageId: offer.brokerage_id as string, offerId, side: "buyer" })
     if (!party.ok) return { success: false, error: `Who has to sign for the buyer could not be read (${party.reason}), so nothing was sent.` }
     const missing = party.isCounter ? missingSigners(party.required, buyerNames) : []

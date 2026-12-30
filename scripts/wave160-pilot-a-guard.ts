@@ -855,7 +855,7 @@ async function main() {
     const gated = (label: string) => new RegExp(`\\{!signed && \\(<>(?:(?!</>)[\\s\\S])*?${label}`).test(actions)
     check("submit, accept, counter and packet scan are absent once signed", ["Submit to compliance", "Record seller accepted", "Record counter", "Run packet scan"].every(gated))
     check("a held backup is signed too: the same actions are gone", /const signed\s*=\s*!!state\.transaction_id \|\| !!state\.held_backup/.test(actions))
-    const { offerRowToActionsState } = await load("app/components/offer/offer-actions-state.ts")
+    const { offerRowToActionsState } = await load("lib/transactions/transaction-creation-gate.ts") // FIXTURE MOVED: the function lives there now
     check("[control] a backup row reads held; an ordinary offer does not", offerRowToActionsState({ metadata: { backup: { position: 2 } } }).held_backup === true && offerRowToActionsState({ metadata: {} }).held_backup === false)
     check("[control] upload and flag stay", !gated("Upload document") && !gated("Flag issue") && /Upload document/.test(actions))
     check("the offer page shows the deal's contingencies and dates", /dealContingencyStates\(/.test(code("app/crm/contacts/[contactId]/offers/[offerId]/page.tsx")))

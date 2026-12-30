@@ -20,6 +20,7 @@
  * disclosure) and pass the verified tenant in; it never reads a tenant from a body.
  */
 
+import type { SpouseJoinderStatement } from "@/lib/compliance/signature-completeness"
 import "server-only"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import type { ActionContext } from "@/lib/kernel/action-ledger"
@@ -187,7 +188,7 @@ export async function marriedSellerHold(svc: SupabaseClient, input: DispatchPack
   return spousalJoinderHold({ state: read.listing?.state ?? null, sellers: [...new Set(sellers.map((s) => s.name.trim()).filter(Boolean))], signers: input.signers, attestation: read.listing?.metadata?.spouse_joinder ?? null })
 }
 
-type SellerListing = { state?: string | null; metadata?: { spouse_joinder?: { fact?: string; spouse_name?: string; spouse_email?: string } } | null }
+type SellerListing = { state?: string | null; metadata?: { spouse_joinder?: SpouseJoinderStatement } | null }
 async function sellerListing(svc: SupabaseClient, input: DispatchPacketInput): Promise<{ ok: true; listing: SellerListing | null } | { ok: false }> {
   if (!input.listingId) return { ok: true, listing: null }
   const { data, error } = await svc.from("listings").select("state, metadata").eq("id", input.listingId).eq("brokerage_id", input.brokerageId).maybeSingle()

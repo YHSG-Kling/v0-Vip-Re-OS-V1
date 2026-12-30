@@ -1376,7 +1376,7 @@ export async function setListingBackupOffersAction(input: { listingId: string; a
 export async function attestSpouseJoinderAction(input: { listingId: string; fact: string; statedBy?: string; spouseName?: string; spouseEmail?: string }): Promise<{ success: boolean; error?: string }> {
   const ctx = await resolveCallerContext()
   if ("error" in ctx) return { success: false, error: ctx.error }
-  const { SPOUSE_JOINDER_FACTS, SPOUSAL_JOINDER_STATES } = await import("@/lib/compliance/signature-completeness")
+  const { SPOUSE_JOINDER_FACTS, SPOUSAL_JOINDER_STATES, spouseExempt } = await import("@/lib/compliance/signature-completeness")
   const fact = SPOUSE_JOINDER_FACTS[input.fact]
   if (!fact) return { success: false, error: "Choose the fact you are recording." }
   const spouseName = (input.spouseName ?? "").trim().slice(0, 120)
@@ -1398,7 +1398,7 @@ export async function attestSpouseJoinderAction(input: { listingId: string; fact
   const rule = SPOUSAL_JOINDER_STATES[String(listing.state ?? "").trim().toUpperCase()]
   const onRecord = (listing.metadata as { spouse_joinder?: { fact?: string } } | null)?.spouse_joinder?.fact
   const dower = rule?.trigger === "dower"
-  if (rule && input.fact !== "married" && (!fact.triggers.includes(rule.trigger) || (dower && onRecord === "married"))) return { success: false, error: dower ? "In this state only the spouse's own signature releases dower; a statement is not accepted." : "That fact does not remove the spouse requirement in this state." }
+  if (rule && input.fact !== "married" && (!spouseExempt(listing.state as string, { fact: input.fact }) || (dower && onRecord === "married"))) return { success: false, error: dower ? "In this state only the spouse's own signature releases dower; a statement is not accepted." : "That fact does not remove the spouse requirement in this state." }
   const statedBy = (input.statedBy ?? "").trim().slice(0, 120) || `${(contact as { first_name?: string } | null)?.first_name ?? ""} ${(contact as { last_name?: string } | null)?.last_name ?? ""}`.trim()
   if (!statedBy) return { success: false, error: "Name who stated this fact." }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
