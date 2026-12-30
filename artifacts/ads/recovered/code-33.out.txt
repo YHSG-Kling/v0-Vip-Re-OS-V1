@@ -1,0 +1,92 @@
+"use server"
+
+// app/dashboard/campaigns/ads/ads-campaign-actions.ts
+//
+// The browser door to lib/kernel/ads.ts:updateAdCampaign.
+//
+// WHY THIS FILE EXISTS. The kernel command edits an ad campaign's name, budget,
+// schedule and targeting, and refuses on a live/launching campaign — the only
+// editor for those fields anywhere in the product. It could not be reached from
+// the Ads dashboard, because the dashboard is a client component and
+// lib/kernel/ads.ts is deliberately NOT "use server" (Layer 1: kernel commands
+// run on the service client with RLS bypassed and scope purely on
+// ctx.brokerageId). Layer 2 is where the session becomes the tenant, and that
+// is what this is.
+//
+// THE TENANT COMES FROM THE SESSION, NEVER THE CALLER. Handing the kernel a
+// caller-supplied brokerageId would let any authenticated user rewrite any
+// tenant's ad budgets and targeting — the same hole lib/ads/facebook-audience-sync.ts
+// closed for audiences. `AdsActorContext` is built here from getAgentContext()
+// and nothing on the wire contributes to it.
+
+import { updateAdCampaign, type AdsActorContext, type TargetingConfig } from "@/lib/kernel/ads"
+import { revalidatePath } from "next/cache"
+import { getStaffAgentContext } from "@/lib/auth/require-caller"
+import { approveAdPlan, editAdPlan, proposeAdPlan, type AdPlanActor, type AdPlanResult } from "@/lib/ads/ad-plan"
+import { googleSearchPlanAdapter } from "@/lib/ads/connectors/ad-payload"
+
+// NOT exported — a "use server" module may only export async functions, and this
+// is an internal gate, not an endpoint.
+async function resolveAdsActor(): Promise<
+  { ok: true; ctx: AdsActorContext } | { ok: false; error: string }
+> {
+  const session = await getStaffAgentContext()
+  if (!session.isAuthenticated) return { ok: false, error: "Not authenticated" }
+  if (!session.brokerageId) return { ok: false, error: "No brokerage on this account" }
+  // agentId is OMITTED when the session has none (brokers/admins have no `agents`
+  // row). It is never back-filled from users.id — agents.id and users.id are
+  // disjoint id spaces — and updateAdCampaign does not read it.
+  const ctx = {
+    brokerageId: session.brokerageId,
+    userId: session.userId,
+    ...(session.agentId ? { agentId: session.agentId } : {}),
+  } as AdsActorContext
+  return { ok: true, ctx }
+}
+
+export interface UpdateAdCampaignFields {
+  campaignName?: string
+  dailyBudget?: number
+  lifetimeBudget?: number
+  startDate?: string
+  endDate?: string
+  targetingConfig?: TargetingConfig
+}
+
+/**
+ * Edit a draft / paused / approved ad campaign.
+ *
+ * The kernel refuses `live` and `launching` campaigns — a campaign that is
+ * already spending must not have its budget and targeting rewritten underneath
+ * it — and reports "Campaign not found" for a row outside the caller's
+ * brokerage, so a foreign campaign id is inert here.
+ */
+export async function updateAdCampaignAction(
+  campaignId: string,
+  updates: UpdateAdCampaignFields,
+): Promise<{ success: boolean; error?: string }> {
+  const actor = await resolveAdsActor()
+  if (!actor.ok) return { success: false, error: actor.error }
+
+  if (!campaignId) return { success: false, error: "campaignId required" }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction<Awaited<ReturnType<typeof updateAdCampaignAction>>>({ brokerageId: actor.ctx.brokerageId, action: "ads.campaign.update", actor: { type: "user", userId: actor.ctx.userId, agentId: actor.ctx.agentId ?? null }, subject: { type: "ad_campaign", id: campaignId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { fields: Object.keys(updates) } }, async () => {
+
+  // A budget of 0 is not "unset" — it is a campaign that can never deliver, and
+270-  return remindAdSpendApprover(createServiceClient(), { brokerageId: session.brokerageId, userId: session.userId }, campaignId)
+271-}
+272-
+273-/** "Pay with my own ad account" (OI-W160-3): the campaign's own agent only (lib/ads/ad-manager.ts setAdPayerChoice). */
+274:export async function chooseAdPayerAction(campaignId: string, own: boolean, as: "agent" | "team" = "agent"): Promise<{ success: boolean; error?: string }> {
+275-  const session = await getStaffAgentContext()
+276-  if (!session.isAuthenticated || !session.brokerageId) return { success: false, error: "Not authenticated" }
+277-  if (!campaignId) return { success: false, error: "campaignId required" }
+278-  const { createServiceClient } = await import("@/lib/supabase/service")
+279-  const { setAdPayerChoice } = await import("@/lib/ads/ad-manager")
+280-  const r = await setAdPayerChoice(createServiceClient(), { brokerageId: session.brokerageId, userId: session.userId }, campaignId, own === true, as === "team" ? "team" : "agent")
+281-  if (r.success) revalidatePath("/dashboard/campaigns/ads")
+282-  return r
+283-}
+284-
+285-/** What the watch loop is waiting on a person for, on one campaign of the session's brokerage. */
+286-export async function adLoopItemsAction(campaignId: string): Promise<{ pausedWhy: string | null; open: Array<{ id: string; kind: "resume" | "keywords"; text: string }>; error?: string }> {
