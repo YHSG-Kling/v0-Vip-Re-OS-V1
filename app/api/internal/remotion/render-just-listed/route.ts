@@ -956,8 +956,10 @@ async function renderRemotionReel(args: {
   const executablePath: string | undefined = await resolveChromiumExecutable()
 
   const outPath = path.join(tmpdir(), `listing-promo-${args.promoId}.mp4`)
+  // renderMedia draws composition.props (resolved above), so the caption cues staged after selectComposition must be
+  // put on the composition too; without this the video had no captions and its shots never cut on the words.
   await renderMedia({
-    composition,
+    composition: { ...composition, props: { ...composition.props, ...inputProps } },
     serveUrl: bundleLocation,
     // ONE delivery spec (lib/video/cinema-finish.ts § DELIVERY SPEC).
     ...DELIVERY_RENDER_OPTIONS,

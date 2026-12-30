@@ -10,8 +10,8 @@
  *                            window is split evenly across however many
  *                            photos arrived (2s each at the full 8), with
  *                            a 0.3s crossfade
- *   18–22s FactCards       — price / beds / baths / sqft in brand colors
- *   22–25s CTAFrame        — agent name + phone + "DM me to tour"
+ *   offer (4s) OfferStatCard — price, one action and the QR code over the hero photo
+ *   end   (4s) CTAFrame      — the brand end card (components/EndCard.tsx)
  *
  * Voiceover audio (ElevenLabs cloned voice) plays under the entire reel
  * via the <Audio> primitive — the agent's cloned voice narrates the
@@ -311,6 +311,9 @@ const PropertyImages: React.FC<{ images: string[]; spans: Array<{ from: number; 
   )
 }
 
+// TOMBSTONE (§1, wave 160 pilot B): the FactCards panel (price, beds, baths, sqft) is gone. Its survivor is the offer
+// beat, remotion/components/EndCard.tsx OfferStatCard (price and one action); the beds, baths and size are spoken and
+// captioned by the narration line that precedes it.
 const CTAFrame: React.FC<JustListedReelProps> = (props) => {
   const { brand, address, cityState, mlsClean, qrCodeDataUrl, qrCaption } = props
   // The end card is complete on its first frame and stays to the last.
