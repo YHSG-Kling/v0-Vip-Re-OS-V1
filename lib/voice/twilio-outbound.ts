@@ -20,7 +20,8 @@
 // voice_calls row's ai_notes as compact JSON — the answer/turn webhooks rebuild
 // the brain from it per turn (serverless: the row IS the session).
 
-import { withAiCallDisclosures } from "@/lib/communication/call-disclosures"
+import { withAiCallDisclosures, spokenCallbackNumber } from "@/lib/communication/call-disclosures"
+import { consentWordingEntry } from "@/lib/kernel/compliance/consent-component"
 import type { ManagerKey } from "@/lib/kernel/manager-registry"
 import { withActionLedger, isAiIsaSystemSource, isTimeoutLike, type ActionReasonCode, type LedgerClient } from "@/lib/kernel/action-ledger"
 
@@ -45,6 +46,8 @@ export interface OutboundCallBrief {
    *  — a caller that never resolved one (or isn't AI-ISA) leaves the number's
    *  own cascade as the only source, exactly as before this field existed. */
   elevenlabsVoiceId?: string | null
+  /** The call was placed as transactional (not telemarketing): only such a call may leave a recorded voicemail (wave 160 LP1). */
+  nonTelemarketing?: boolean
 }
 
 /** PURE: serialize the brief into ai_notes (capped — it rides a text column). */
@@ -56,6 +59,7 @@ export function encodeOutboundBrief(brief: OutboundCallBrief): string {
     firstMessage: brief.firstMessage?.slice(0, 300) ?? null,
     systemPrompt: brief.systemPrompt?.slice(0, 2000) ?? null,
     elevenlabsVoiceId: brief.elevenlabsVoiceId?.slice(0, 100) ?? null,
+    nonTelemarketing: brief.nonTelemarketing === true,
   })
 }
 
@@ -73,31 +77,30 @@ export function decodeOutboundBrief(aiNotes: string | null | undefined): Outboun
       firstMessage: typeof p.firstMessage === "string" ? p.firstMessage : null,
       systemPrompt: typeof p.systemPrompt === "string" ? p.systemPrompt : null,
       elevenlabsVoiceId: typeof p.elevenlabsVoiceId === "string" ? p.elevenlabsVoiceId : null,
+      nonTelemarketing: p.nonTelemarketing === true,
     }
   } catch {
     return null
   }
 }
 
-/** PURE: the honest voicemail when a machine answers — identifies the AI and
- *  the office, states the reason briefly, never fakes a human callback.
+/** PURE: the voicemail when a machine answers — FIXED words (consent-component voicemailTemplate): the AI voice, who it is
+ *  for, how to stop and the number to call. No contact name and no subject (wave 160 LP1).
  *
- *  `recorded` IS REQUIRED, deliberately. It used to be hardcoded `false`, which
- *  was true only while `voice_calls.recording_url` had no writer at all. With
- *  the recording producer live (lib/voice/call-recording.ts), Twilio's Record
- *  parameter captures the AMD/voicemail leg too — so a hardcoded `false` would
- *  make this the one spoken output in the system that tells the callee the call
- *  is not recorded while it is being recorded. Making the flag a required
- *  parameter means no call site can reinstate that by omission; it must pass the
- *  brokerage's resolved policy. See disclosureCoversRecording. */
+ *  `recorded` IS REQUIRED, deliberately: Twilio's Record parameter (lib/voice/call-recording.ts) captures the voicemail leg
+ *  too, so no call site can reinstate "not recorded" by omission; it passes the brokerage's resolved policy. */
 export function composeVoicemailMessage(
-  brief: OutboundCallBrief,
+  _brief: OutboundCallBrief,
   officeName: string | null,
-  opts: { recorded: boolean },
+  opts: { recorded: boolean; callbackNumber?: string | null },
 ): string {
-  const office = officeName ?? "our office"
-  const base = `${brief.contactName ? `Hi ${brief.contactName}, ` : "Hi, "}this is the AI assistant calling from ${office}. ${brief.objective.slice(0, 160)} We'll follow up — no need to call back unless it's convenient. Thank you!`
-  return withAiCallDisclosures(base, { recorded: opts.recorded }).slice(0, 450)
+  const template = consentWordingEntry("ai_voice_call_disclosure").voicemailTemplate!
+  const num = spokenCallbackNumber(opts.callbackNumber)
+  const words = template
+    .replace("{speaker}", officeName?.trim() || "our office")
+    .replace("{call_back}", "call us back")
+    .replace(" at {callback}", num ? ` at ${num}` : "")
+  return withAiCallDisclosures(words, { recorded: opts.recorded }).slice(0, 450)
 }
 
 export interface PlaceOutboundParams {
@@ -333,6 +336,7 @@ async function placeOutboundAiCallUnledgered(svc: any, params: PlaceOutboundPara
       firstMessage: params.firstMessage ?? null,
       systemPrompt: params.systemPrompt ?? null,
       elevenlabsVoiceId: params.elevenlabsVoiceId ?? null,
+      nonTelemarketing: params.transactional === true,
     }),
   }).select("id").single()
   if (insErr) {
