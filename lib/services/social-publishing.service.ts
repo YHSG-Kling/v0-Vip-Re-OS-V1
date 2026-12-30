@@ -153,7 +153,7 @@ export async function schedulePost(params: {
     // is mutated, so a post with no tenant is refused rather than half-scheduled.
     const { data: post, error: postError } = await supabase
       .from("social_posts")
-      .select("id, brokerage_id")
+      .select("id, brokerage_id, user_id, platform, content, media_urls")
       .eq("id", params.postId)
       .maybeSingle()
 
@@ -167,6 +167,13 @@ export async function schedulePost(params: {
       // stamping it from anywhere else would be a guess.
       return { success: false, error: "Post has no brokerage — cannot schedule it" }
     }
+
+    // The marketing gate judges the words AND the pictures and channels: a visual post with no logo is held (OI-W160-13).
+    const row = post as { user_id?: string | null; platform?: string | null; content?: string | null; media_urls?: string[] | null }
+    const piece = { content: row.content ?? "", brokerageId, authorUserId: row.user_id ?? "", contentType: "social_post" as const, mediaUrls: row.media_urls ?? [], platforms: params.platforms ?? [row.platform ?? ""] }
+    const { runComplianceGate } = await import("@/lib/kernel/marketing/real-estate-compliance-gate")
+    const gate = await runComplianceGate(piece)
+    if (!gate.passed) return { success: false, error: `Held, not scheduled: ${gate.violations.filter((v) => v.severity === "blocker").map((v) => v.detail).join(" ")}` }
 
     // Update post with schedule. .select("id") because supabase-js RESOLVES a
     // query RLS refused: an update that matched zero rows returns error null,

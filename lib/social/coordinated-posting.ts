@@ -336,15 +336,38 @@ export type PlanResult =
   | { ok: true; launched: boolean; sourcePostId: string; digest: string; reach: CoordinatedReach; destinations: PlannedDestination[]; staged: number; notes: string[] }
   | { ok: false; error: string }
 
-export interface PlanDeps extends VariantDeps {
+/** What the gate judges: the words, and the pictures and channel that make a post visual (OI-W160-13). */
+export interface GatedPiece { content: string; brokerageId: string; authorUserId: string; mediaUrls: string[]; platforms: string[] }
+
+export interface PlanDeps extends VariantDeps, LogoDeps {
   now?: Date
   /** The fair-housing / brand gate (production: lib/kernel/marketing/real-estate-compliance-gate.ts runComplianceGate). */
-  complianceGate?: (i: { content: string; brokerageId: string; authorUserId: string }) => Promise<{ passed: boolean; requiresHumanReview: boolean; violations: Array<{ detail: string }> }>
+  complianceGate?: (i: GatedPiece) => Promise<{ passed: boolean; requiresHumanReview: boolean; violations: Array<{ detail: string }> }>
 }
 
-async function defaultComplianceGate(i: { content: string; brokerageId: string; authorUserId: string }) {
+async function defaultComplianceGate(i: GatedPiece) {
   const { runComplianceGate } = await import("@/lib/kernel/marketing/real-estate-compliance-gate")
-  return runComplianceGate({ content: i.content, brokerageId: i.brokerageId, authorUserId: i.authorUserId, contentType: "social_post" })
+  const piece = { ...i, contentType: "social_post" as const }
+  return runComplianceGate(piece)
+}
+// ── OI-W160-13: a picture or carousel carries the sender's team logo, else the brokerage's (the ONE brand resolver) ──
+const VIDEO_URL_RE = /\.(mp4|mov|webm|m4v|m3u8)($|[?#])/i
+/** The media that must carry the logo. Video is branded by its own render; a text-only post names the brokerage instead. */
+export const logoBearingMedia = (urls: unknown): string[] => (Array.isArray(urls) ? urls : []).filter((u): u is string => typeof u === "string" && !VIDEO_URL_RE.test(u))
+const ADD_LOGO_WHY = "Held — add your logo (team or brokerage brand settings), then coordinate this post again. A picture is never posted without it."
+
+export interface LogoDeps {
+  resolveLogo?: (i: { brokerageId: string; teamId: string | null; agentUserId: string }) => Promise<{ url: string; level: string } | null>
+  brandImage?: (i: { imageUrl: string; logoUrl: string; path: string }) => Promise<{ ok: true; url: string } | { ok: false; why: string }>
+}
+async function defaultResolveLogo(i: { brokerageId: string; teamId: string | null; agentUserId: string }) {
+  const { resolveBrandContext } = await import("@/lib/branding/resolve-brand-context")
+  const brand = await resolveBrandContext({ brokerageId: i.brokerageId, teamId: i.teamId, agentUserId: i.agentUserId })
+  return brand.logoUrl ? { url: brand.logoUrl, level: brand.source.logo } : null
+}
+async function defaultBrandImage(i: { imageUrl: string; logoUrl: string; path: string }) {
+  const { brandFinishedImage } = await import("@/lib/ai/image-generation")
+  return brandFinishedImage(i)
 }
 async function defaultHasOwnVoice(svc: Svc, brokerageId: string, userId: string): Promise<boolean> {
   const { senderHasOwnVoice } = await import("@/lib/repurpose/refurbish-run")
@@ -369,7 +392,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
   if (!who.ok) return { ok: false, error: who.why }
 
   const { data: src, error: srcErr } = await svc.from("social_posts")
-    .select("id, brokerage_id, user_id, agent_id, content, media_urls, hashtags, approval_status, approved_by, approved_at, status, marketing_campaign_id, post_type, listing_id, post_brief")
+    .select("id, brokerage_id, user_id, agent_id, platform, content, media_urls, hashtags, approval_status, approved_by, approved_at, status, marketing_campaign_id, post_type, listing_id, post_brief")
     .eq("id", input.sourcePostId).eq("brokerage_id", actor.brokerageId).maybeSingle()
   if (srcErr) return { ok: false, error: "The post could not be read right now — nothing was sent." }
   if (!src) return { ok: false, error: "That post is not in your workspace." }
@@ -379,7 +402,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
   if (["cancelled", "failed"].includes(String(source.status))) return { ok: false, error: `This post is ${source.status} — it cannot be coordinated.` }
 
   const complianceGate = deps.complianceGate ?? defaultComplianceGate
-  const gate = await complianceGate({ content: String(source.content ?? ""), brokerageId: actor.brokerageId, authorUserId: String(source.user_id ?? actor.userId) })
+  const gate = await complianceGate({ content: String(source.content ?? ""), brokerageId: actor.brokerageId, authorUserId: String(source.user_id ?? actor.userId), mediaUrls: source.media_urls ?? [], platforms: [String(source.platform ?? "")] })
   if (!gate.passed) return { ok: false, error: `Held for compliance review before anything is sent: ${gate.violations.map((v) => v.detail).slice(0, 2).join(" ")}` }
 
   const set = await readCoordinatedPostingSetting(svc, actor.brokerageId)
@@ -468,10 +491,21 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
   if (publishable.length > 0 && owners.every((o) => !ownVoice.get(o))) notes.push("Same text on every account — none of these agents has a voice of their own on file, so the approved text is used as is.")
 
   const draft = deps.draft ?? defaultDraft
+  const pictures = logoBearingMedia(source.media_urls)
+  const teamOfSeat = new Map(seats.map((s) => [s.id as string, (s.team_id as string | null) ?? null]))
+  const brandedBy = new Map<string, Array<{ ok: true; url: string } | { ok: false; why: string }>>() // one set of files per logo
   let staged = 0
   for (const { a, grant } of publishable) {
     const owner = a.user_id as string
     let content = String(source.content ?? "")
+    let media: string[] = [...(source.media_urls ?? [])]
+    let logo: { url: string; level: string } | null = null
+    if (pictures.length > 0) {
+      let unreadable = false
+      try { logo = await (deps.resolveLogo ?? defaultResolveLogo)({ brokerageId: actor.brokerageId, teamId: teamOfSeat.get(owner) ?? null, agentUserId: owner }) }
+      catch (e) { unreadable = true; console.error(`[coordinated-posting] logo for ${a.id}: ${e instanceof Error ? e.message : String(e)}`) }
+      if (!logo) { destinations.push({ accountId: a.id, platform: a.platform, accountName: a.account_name ?? null, ownerUserId: owner, ownerName: nameOf.get(owner) ?? null, route: "refused", why: unreadable ? "Your logo could not be read — nothing was sent to this account." : ADD_LOGO_WHY }); continue }
+    }
     let copy: "sender_variant" | "same_text" = ownVoice.get(owner) ? "sender_variant" : "same_text"
     let variantVersion: string | null = null
     let why = ""
@@ -479,7 +513,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
       const v = await draft(svc, { brokerageId: actor.brokerageId, senderUserId: owner, platform: String(a.platform).toLowerCase(), approvedText: content })
       if (v.ok) {
         // THE EXISTING FAIR-HOUSING GATE on the exact words this sender will publish.
-        const vg = await complianceGate({ content: v.text, brokerageId: actor.brokerageId, authorUserId: owner })
+        const vg = await complianceGate({ content: v.text, brokerageId: actor.brokerageId, authorUserId: owner, mediaUrls: source.media_urls ?? [], platforms: [String(a.platform).toLowerCase()] })
         if (vg.passed) { content = v.text; variantVersion = v.voiceVersion }
         else { copy = "same_text"; why = " Their drafted variant was held by the fair-housing gate, so the approved text is used." }
       } else { copy = "same_text"; why = ` ${v.reason} — the approved text is used.` }
@@ -491,8 +525,19 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
       why: `${copy === "sender_variant" ? "A version in this agent's own voice, for them to approve." : grant.authority === "brokerage_controlled" ? "Brokerage page — the approved text." : awaitsOwnerApproval ? "The approved text — waits for its owner to approve." : "The approved text — its owner pre-approved coordinated posts."}${why}`,
       scheduledFor: slotOf.get(a.id) ?? now.toISOString(), awaitsOwnerApproval,
     }
+    if (input.launch && logo) {
+      let made = brandedBy.get(logo.url)
+      if (!made) {
+        made = []
+        for (const [n, imageUrl] of pictures.entries()) made.push(await (deps.brandImage ?? defaultBrandImage)({ imageUrl, logoUrl: logo.url, path: `coordinated/${actor.brokerageId}/${source.id}/${createHash("sha256").update(`${logo.url}|${imageUrl}`).digest("hex").slice(0, 24)}-${n}.png` }))
+        brandedBy.set(logo.url, made)
+      }
+      const failed = made.find((m) => !m.ok) as { why: string } | undefined
+      if (failed) { entry.route = "refused"; entry.why = `Held — your logo could not be placed on the picture (${failed.why}). Nothing was sent to this account.`; destinations.push(entry); continue }
+      media = media.map((u) => { const i = pictures.indexOf(u); return i < 0 ? u : (made![i] as { url: string }).url })
+    }
     if (input.launch) {
-      const childDigest = coordinatedContentDigest({ content, media_urls: source.media_urls ?? [], hashtags: source.hashtags ?? [] })
+      const childDigest = coordinatedContentDigest({ content, media_urls: media, hashtags: source.hashtags ?? [] })
       const { data: stagedPost, error: insErr } = await svc.from("social_posts").insert({
         brokerage_id: actor.brokerageId,
         user_id: owner,
@@ -500,7 +545,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
         social_account_id: a.id,
         platform: String(a.platform).toLowerCase(),
         content,
-        media_urls: source.media_urls ?? [],
+        media_urls: media,
         hashtags: source.hashtags ?? [],
         post_type: source.post_type ?? "custom",
         listing_id: source.listing_id ?? null,
@@ -518,6 +563,8 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
           source: COORDINATED_POST_SOURCE,
           coordinated_source_post_id: source.id,
           coordinated_digest: digest,
+          coordinated_logo_url: logo?.url ?? null,
+          coordinated_logo_level: logo?.level ?? null,
           coordinated_copy: copy,
           coordinated_copy_digest: childDigest,
           coordinated_voice_version: variantVersion,
@@ -613,6 +660,8 @@ export async function coordinatedEgressVerdict(svc: Svc, post: Record<string, an
   if (v.route !== "publish") return { ok: false, final: v.route === "manual_share" || (v.route === "refused" && v.code !== "token_expired"), why: v.why }
   const covers = grantCovers(set.setting.destinations[a.id], a, reachKind)
   if (!covers.ok) return { ok: false, final: true, why: `${covers.why} Nothing was posted.` }
+
+  if (logoBearingMedia(post.media_urls).length > 0 && !b.coordinated_logo_url) return { ok: false, final: true, why: "This picture was prepared without your logo — coordinate the post again. Nothing was posted." }
 
   // THE APPROVED VERSION: the source still approved AND unchanged; this copy still the version staged; a variant approved by its sender.
   const digest = String(b.coordinated_digest ?? "")

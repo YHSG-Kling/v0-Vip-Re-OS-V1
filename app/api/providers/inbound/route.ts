@@ -124,7 +124,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           }
           if (tenants.length) return NextResponse.json({ linked: false, opt_out_recorded: true, tenants: tenants.length })
           const { recordPlatformStop } = await import("@/lib/voice/sms-inbound")
-          const added = await recordPlatformStop(inbound.toPhone, inbound.fromPhone)
+          const added = await recordPlatformStop(inbound.toPhone, inbound.fromPhone, inbound.surface)
           if (added && !added.added) return NextResponse.json({ error: added.reason }, { status: 503 })
           if (added) return NextResponse.json({ linked: false, opt_out_recorded: true })
         }

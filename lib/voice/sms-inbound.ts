@@ -48,11 +48,16 @@ export async function stopTenantsFor(svc: any, phone: string | null | undefined)
 }
 
 /** A STOP texted to the PLATFORM's own number goes on the platform list. null = the number is not the platform's. */
-export async function recordPlatformStop(to: string | null | undefined, from: string): Promise<{ added: boolean; reason?: string } | null> {
+export async function recordPlatformStop(to: string | null | undefined, from: string, surface: "sms" | "whatsapp" | "rcs" = "sms"): Promise<{ added: boolean; reason?: string } | null> {
   const platform = (process.env.TWILIO_PHONE_NUMBER ?? "").replace(/\D/g, "")
   if (!platform || platform !== String(to ?? "").replace(/\D/g, "")) return null
   const { addToSuppressionList } = await import("@/lib/platform/suppression-list")
-  return addToSuppressionList({ phone: from, reason: "explicit_opt_out", notes: "STOP texted to the platform's own number" })
+  const notes = `${surface.toUpperCase()} STOP to the platform's own number`
+  const res = await addToSuppressionList({ phone: from, reason: "sms_stop", notes })
+  // Until m1602 is applied the CHECK refuses `sms_stop`: the STOP is still kept, on the reason that blocks every channel
+  // (fail closed). The m1347 trigger refuses a later change of `reason`, so no existing row is ever rewritten.
+  if (res.added || !/reason_check/.test(res.reason)) return res
+  return addToSuppressionList({ phone: from, reason: "explicit_opt_out", notes: `${notes} (recorded before sms_stop existed)` })
 }
 
 async function connectionsForNumber(svc: any, digits: string, which: "current" | "history"): Promise<any[]> {
