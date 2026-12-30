@@ -368,6 +368,7 @@ Respond with ONLY valid JSON array of 3 objects, no other text.
       brokerageId: context.brokerageId,
       listingId: typeof targeting.listing_id === "string" ? targeting.listing_id : null,
       teamId: (campaign as { team_id?: string | null }).team_id ?? null,
+      attribution: { adCampaignId, utmSource: platform || null, utmMedium: platform === "google" ? "paid_search" : "paid_social" },
     })
 
     const processedVariations: AdCreativeVariation[] = []
@@ -805,12 +806,28 @@ export async function updateCampaignStatus(
   // the platform's (ad-manager pauseAdCampaignAtProvider), never a word in our row.
   if (newStatus === "launching" || newStatus === "live") return { success: false, error: "Use Launch: a campaign goes live only when the ad platform says so." }
   if (newStatus === "paused") {
+    const { adCampaignReach } = await import("@/lib/ads/connection-status")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const svc = createServiceClient()
+    const [reach, row] = await Promise.all([adCampaignReach(svc, brokerageId, actor.userId), svc.from("ad_campaigns").select("agent_user_id, team_id").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()])
+    if (row.error || !row.data || !reach(row.data)) return { success: false, error: "You can pause your own ads, or your team's if you lead it." }
     const { pauseAdCampaignAtProvider } = await import("@/lib/ads/ad-manager")
     const out = await pauseAdCampaignAtProvider(brokerageId, campaignId)
     const r = out.result as { reason?: string; error?: string }
     return out.status === "succeeded" ? { success: true } : { success: false, error: r.error ?? r.reason ?? "It was not paused." }
   }
   const supabase = await createClient()
+
+  if (newStatus === "approved") {
+    const { data: kind, error: kindErr } = await supabase.from("ad_campaigns").select("platform, objective, team_id, agent_user_id").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (kindErr || !kind) return { success: false, error: "Campaign not found" }
+    if (kind.platform === "google" && kind.objective !== "leads") return { success: false, error: "Google campaigns run as search ads for leads. Change the goal to Leads, then approve." }
+    if (kind.platform === "facebook" || kind.platform === "instagram") {
+      const { adLogoFor, ADD_LOGO_FIRST } = await import("@/lib/ads/launch-assembler")
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      if (!(await adLogoFor(createServiceClient(), brokerageId, kind))) return { success: false, error: ADD_LOGO_FIRST }
+    }
+  }
 
   const { data: updated, error } = await supabase
     .from("ad_campaigns")

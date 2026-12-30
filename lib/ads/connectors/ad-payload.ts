@@ -29,6 +29,8 @@ export interface AdCreativeSpec {
   callToAction?:  string | null
   mediaAssetUrl?: string | null     // image/video from the Asset Manager
   destinationUrl?: string | null    // landing page (not needed if leadFormId)
+  /** OI-W160-13: the team's or brokerage's logo, composited onto a picture ad at publish. */
+  logoUrl?: string | null
   /** A VIDEO AD's placement package (wave 159, lane ZV) — present when the creative was packaged from a beat sheet. */
   videoAd?:       VideoAdPackageSpec | null
 }
@@ -152,7 +154,7 @@ export function validateAdReadiness(input: AdBuildInput): ValidationResult {
   if (!(input.dailyBudgetUsd > 0)) missing.push("dailyBudgetUsd")
   if (!input.creative.headline?.trim()) missing.push("creative.headline")
   if (!input.creative.primaryText?.trim()) missing.push("creative.primaryText")
-  if (!input.creative.mediaAssetUrl?.trim()) missing.push("creative.mediaAssetUrl")
+  if (input.platform !== "google" && !input.creative.mediaAssetUrl?.trim()) missing.push("creative.mediaAssetUrl") // a search ad carries no image
   if ((input.targeting.locations ?? []).length === 0) missing.push("targeting.locations")
 
   // AN UNGOVERNED SUPPRESSION LIST IS A VIOLATION ON EVERY PLATFORM, not only
@@ -262,7 +264,7 @@ export function housingTargetingViolations(
   return out
 }
 
-export interface MetaAdStructure { campaign: Record<string, unknown>; adSet: Record<string, unknown>; adCreative: Record<string, unknown>; ad: Record<string, unknown>; media: { url: string | null } }
+export interface MetaAdStructure { campaign: Record<string, unknown>; adSet: Record<string, unknown>; adCreative: Record<string, unknown>; ad: Record<string, unknown>; media: { url: string | null; logoUrl?: string | null } }
 
 /** Pure: build the Meta Marketing API objects (campaign → ad set → creative → ad). */
 export function buildMetaAdStructure(input: AdBuildInput): MetaAdStructure {
@@ -306,7 +308,7 @@ export function buildMetaAdStructure(input: AdBuildInput): MetaAdStructure {
     },
     adCreative: { name: `${input.campaignName} — Creative`, object_story_spec: { page_id: input.pageId, link_data: linkData } },
     ad: { name: `${input.campaignName} — Ad`, status: "PAUSED" },
-    media: { url: input.creative.mediaAssetUrl ?? null },
+    media: { url: input.creative.mediaAssetUrl ?? null, logoUrl: input.creative.logoUrl ?? null },
   }
 }
 
@@ -328,7 +330,9 @@ export function buildGoogleAdStructure(input: AdBuildInput): GoogleAdStructure {
       responsive_search_ad: {
         // Only lines inside Google's sizes are sent; the publisher refuses when too few remain (it never cuts words for us).
         headlines: searchLines(input.creative.headlines ?? [input.creative.headline, "Local Real Estate Experts", "Your Move Starts Here"], RSA_LIMITS.headlineChars, RSA_LIMITS.maxHeadlines),
-        descriptions: searchLines(input.creative.descriptions ?? [input.creative.primaryText, input.creative.description], RSA_LIMITS.descriptionChars, RSA_LIMITS.maxDescriptions),
+        descriptions: searchLines(input.creative.descriptions ?? [input.creative.primaryText, input.creative.description], RSA_LIMITS.descriptionChars, RSA_LIMITS.maxDescriptions)
+          // Google rotates unpinned lines; the brokerage name must show in every ad served.
+          .map((d) => (d.text.startsWith("Presented by ") ? { ...d, pinned_field: "DESCRIPTION_1" } : d)),
       },
     },
     keywordGroups: (input.targeting.keywordGroups ?? []).filter((g) => g.keywords.length > 0),
