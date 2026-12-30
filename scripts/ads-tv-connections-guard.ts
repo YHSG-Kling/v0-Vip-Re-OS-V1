@@ -490,7 +490,9 @@ async function main() {
     check("the APPROVED VERSION publishes (Meta / Google): every approved creative passes checkDistributionPublication BEFORE the 'launching' flip", launchCase.indexOf("checkDistributionPublication(") > 0 && launchCase.indexOf("checkDistributionPublication(") < launchCase.indexOf('status: "launching"'))
     const asm = code("lib/ads/launch-assembler.ts")
     const pub = asm.slice(asm.indexOf("export async function publishLaunchingCampaigns"))
-    check("…and the version that went out is RECORDED after the provider accepted (recordDoorPublication after the live stamp)", pub.indexOf('status: "live"') > 0 && pub.indexOf("recordDoorPublication(") > pub.indexOf('status: "live"'))
+    // WORDING MOVED (wave 160 F5): the stamp written when the provider accepts is now 'paused' awaiting activation, not "live"
+    // (live is only the provider's readback). The rule is unchanged: the published version is recorded AFTER that stamp.
+    check("…and the version that went out is RECORDED after the provider accepted (recordDoorPublication after the accepted stamp)", pub.indexOf('provider_activation: "awaiting"') > 0 && pub.indexOf("recordDoorPublication(") > pub.indexOf('provider_activation: "awaiting"'))
     const act = code("app/actions/ctv-ads.ts")
     check("the action door takes the TV connection + bid from its input and the tenant from the session only", /tvPlatform: input\.tvPlatform/.test(act) && /bidCpmUsd: input\.bidCpmUsd/.test(act) && /brokerageId:\s*actor\.brokerageId/.test(act))
   }

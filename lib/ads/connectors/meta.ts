@@ -72,6 +72,36 @@ async function graph(path: string, init: RequestInit & { token: string }): Promi
   return { ok: res.ok, json: res.data, status: res.status ?? (res.ok ? 200 : 400) }
 }
 
+/** OI-W160-13: the logo goes on the picture itself, bottom right on a white plate. The approved picture is otherwise unchanged. */
+export async function withLogo(picture: string, logo: string): Promise<string> {
+  const sharp = (await import("sharp")).default
+  const base = sharp(Buffer.from(picture, "base64"))
+  const { width = 0, height = 0, format } = await base.metadata()
+  const side = Math.max(48, Math.round(Math.min(width, height) * 0.16))
+  const mark = await sharp(Buffer.from(logo, "base64")).resize({ width: side, height: side, fit: "inside" }).flatten({ background: "#ffffff" }).extend({ top: 8, bottom: 8, left: 8, right: 8, background: "#ffffff" }).png().toBuffer()
+  const m = await sharp(mark).metadata()
+  const out = base.composite([{ input: mark, left: Math.max(0, width - (m.width ?? 0) - 16), top: Math.max(0, height - (m.height ?? 0) - 16) }])
+  return (await (format === "png" ? out.png() : out.jpeg({ quality: 92 })).toBuffer()).toString("base64")
+}
+
+/** The approved image's bytes: a public https JPEG or PNG, read before anything is created. */
+export async function approvedImageBytes(url: string | null): Promise<{ ok: true; base64: string } | { ok: false; error: string }> {
+  if (!url) return { ok: false, error: "this ad has no approved image" }
+  try {
+    const u = new URL(url)
+    if (u.protocol !== "https:" || /^(localhost|127\.|10\.|0\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[)|\.(local|internal)$/i.test(u.hostname)) return { ok: false, error: "the image address is not a public web address" }
+    const res = await fetch(u, { redirect: "error", signal: AbortSignal.timeout(15000) })
+    if (!res.ok) return { ok: false, error: `the image could not be read (${res.status})` }
+    const bytes = Buffer.from(await res.arrayBuffer())
+    const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8, png = bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+    if (!jpeg && !png) return { ok: false, error: "the approved file is not a JPEG or PNG image (video ads are not published from here)" }
+    if (bytes.length > 30 * 1024 * 1024) return { ok: false, error: "the image is over Meta's 30 MB limit" }
+    return { ok: true, base64: bytes.toString("base64") }
+  } catch (e) {
+    return { ok: false, error: `the image could not be read (${(e as Error).message})` }
+  }
+}
+
 export const metaConnector: AdConnector = {
   platform: "facebook",
 
@@ -104,13 +134,26 @@ export const metaConnector: AdConnector = {
     const acct = `act_${cred.accountId}`
     const post = (path: string, body: Record<string, unknown>) =>
       graph(path, { method: "POST", token: cred.accessToken, headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+    // WAVE 160 (F5): the creative carries the APPROVED image or nothing is created (Meta would otherwise invent one from the page).
+    const media = (args.structure as { media?: { url?: string | null; logoUrl?: string | null } }).media
+    const image = await approvedImageBytes(media?.url ?? null)
+    if (!image.ok) return { ok: false, error: `${image.error} — nothing was created` }
+    const logo = await approvedImageBytes(media?.logoUrl ?? null)
+    if (!logo.ok) return { ok: false, error: `the logo could not be added (${logo.error}); add your logo and launch again — nothing was created` }
+    let branded: string
+    try { branded = await withLogo(image.base64, logo.base64) } catch (e) { return { ok: false, error: `the logo could not be added to the picture (${(e as Error).message}) — nothing was created` } }
     try {
+      const uploaded = await post(`${acct}/adimages`, { bytes: branded })
+      const hash = (Object.values(uploaded.json?.images ?? {})[0] as { hash?: string } | undefined)?.hash
+      if (!uploaded.ok || !hash) return { ok: false, error: uploaded.json?.error?.message ?? "Meta did not accept the image — nothing was created" }
+      const spec = s.adCreative!.object_story_spec as { link_data?: Record<string, unknown> }
+      const adCreative = { ...s.adCreative, object_story_spec: { ...spec, link_data: { ...spec?.link_data, image_hash: hash } } }
       const camp = await post(`${acct}/campaigns`, s.campaign)
       if (!camp.ok || !camp.json?.id) return { ok: false, error: camp.json?.error?.message ?? `campaign create failed (${camp.status})` }
       const campaignId = String(camp.json.id)
       const set = await post(`${acct}/adsets`, { ...s.adSet, campaign_id: campaignId })
       if (!set.ok || !set.json?.id) return { ok: false, externalCampaignId: campaignId, error: set.json?.error?.message ?? "ad set create failed" }
-      const creative = await post(`${acct}/adcreatives`, s.adCreative)
+      const creative = await post(`${acct}/adcreatives`, adCreative)
       if (!creative.ok || !creative.json?.id) return { ok: false, externalCampaignId: campaignId, error: creative.json?.error?.message ?? "creative create failed" }
       const ad = await post(`${acct}/ads`, { ...s.ad, adset_id: set.json.id, creative: { creative_id: creative.json.id } })
       if (!ad.ok || !ad.json?.id) return { ok: false, externalCampaignId: campaignId, error: ad.json?.error?.message ?? "ad create failed" }
@@ -219,6 +262,65 @@ export const metaConnector: AdConnector = {
       if (!res.ok) return { ok: false, reason: res.json?.error?.message ?? `campaign read failed (${res.status})` }
       const state = String(res.json?.effective_status ?? res.json?.configured_status ?? "").toLowerCase()
       return state ? { ok: true, state, review: null } : { ok: false, reason: "Meta returned no campaign status" }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
+  async fetchStatus(args: ProviderStatusQuery): Promise<ProviderStatusResult> {
+    if (!args.cred.accessToken) return { ok: false, reason: "meta credential not connected" }
+    try {
+      const res = await graph(`${args.campaignExternalId}?fields=effective_status,configured_status`, { method: "GET", token: args.cred.accessToken })
+      if (!res.ok) return { ok: false, reason: res.json?.error?.message ?? `campaign read failed (${res.status})` }
+      let state = String(res.json?.effective_status ?? res.json?.configured_status ?? "").toLowerCase()
+      // WAVE 160 (lane F5): a campaign's effective_status ignores its ad sets and ads; an AD's carries its parents'
+      // (https://developers.facebook.com/docs/marketing-api/reference/adgroup/). "active" means an ad can actually serve.
+      // The ads are read on EVERY status, paused too: a campaign-level PAUSED hides a disapproved ad (the watch loop needs it).
+      const ads = await graph(`${args.campaignExternalId}/ads?fields=effective_status,ad_review_feedback&limit=100`, { method: "GET", token: args.cred.accessToken })
+      if (!ads.ok) return { ok: false, reason: ads.json?.error?.message ?? `ad read failed (${ads.status})` }
+      const rows = (ads.json?.data ?? []) as Array<{ effective_status?: string; ad_review_feedback?: unknown }>
+      if (state === "active" && !rows.some((r) => r.effective_status === "ACTIVE")) state = "no_active_ad"
+      // "approved" only when every ad positively shows it; anything else (in review, unknown) is not an answer.
+      const review = rows.some((r) => r.effective_status === "DISAPPROVED" || r.ad_review_feedback) ? "disapproved"
+        : rows.length && rows.every((r) => ["ACTIVE", "PAUSED", "CAMPAIGN_PAUSED", "ADSET_PAUSED"].includes(String(r.effective_status))) ? "approved" : null
+      return state ? { ok: true, state, review } : { ok: false, reason: "Meta returned no campaign status" }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
+  // Switch on what publishCampaign created PAUSED: campaign, then its ad sets and ads.
+  async activateCampaign(args: ProviderStatusQuery): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (!args.cred.accessToken) return { ok: false, reason: "meta credential not connected" }
+    const token = args.cred.accessToken
+    const set = (id: string) => graph(id, { method: "POST", token, headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "ACTIVE" }) })
+    try {
+      const children: string[] = []
+      for (const edge of ["adsets", "ads"]) {
+        const list = await graph(`${args.campaignExternalId}/${edge}?fields=id`, { method: "GET", token })
+        const ids = ((list.json?.data ?? []) as Array<{ id?: string }>).map((r) => r.id).filter((x): x is string => !!x)
+        if (!list.ok || !ids.length) return { ok: false, reason: list.json?.error?.message ?? `Meta returned no ${edge} for this campaign, so it was not switched on` }
+        children.push(...ids)
+      }
+      for (const id of [...children, args.campaignExternalId]) {
+        const res = await set(id)
+        if (!res.ok) return { ok: false, reason: res.json?.error?.message ?? `switching on failed (${res.status})` }
+      }
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, reason: (e as Error).message }
+    }
+  },
+
+  async pauseCampaign(args: ProviderStatusQuery): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (!args.cred.accessToken) return { ok: false, reason: "meta credential not connected" }
+    const token = args.cred.accessToken
+    try {
+      const res = await graph(args.campaignExternalId, { method: "POST", token, headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "PAUSED" }) })
+      if (!res.ok) return { ok: false, reason: res.json?.error?.message ?? `pause failed (${res.status})` }
+      const read = await graph(`${args.campaignExternalId}?fields=effective_status`, { method: "GET", token })
+      const state = String(read.json?.effective_status ?? "").toUpperCase()
+      return read.ok && state === "PAUSED" ? { ok: true } : { ok: false, reason: `Meta still reports the campaign ${state || "unreadable"}` }
     } catch (e) {
       return { ok: false, reason: (e as Error).message }
     }

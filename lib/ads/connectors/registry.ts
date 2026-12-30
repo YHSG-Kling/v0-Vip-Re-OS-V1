@@ -15,7 +15,7 @@ import { chatgptConnector } from "./chatgpt"
 import { groundtruthConnector } from "./groundtruth"
 import { stackadaptConnector } from "./stackadapt"
 import { decryptSecret } from "@/lib/security/secret-crypto"
-import { adCredentialPlatform } from "@/lib/ads/connection-status"
+import { adCredentialPlatform, resolveAdAccount, type AdOwner } from "@/lib/ads/connection-status"
 
 const CONNECTORS: Record<string, AdConnector> = {
   facebook:  metaConnector,
@@ -43,6 +43,8 @@ export function getConnector(platform: string): AdConnector | null {
 /** Load the brokerage's stored credential for a platform from platform_credentials. */
 export async function loadConnectorCredential(
   brokerageId: string, platform: string, client?: ReturnType<typeof createServiceClient>,
+  /** Wave 160: the account the campaign pays from. `credentialId` pins the one already launched on; else the owner decides. */
+  payer?: { credentialId?: string | null; owner?: AdOwner } | null,
 ): Promise<ConnectorCredential | null> {
   // Vibe is resolved by the Connection OS (integration_credentials /
   // platform_credentials / agent_api_credentials under provider 'vibe'), never
@@ -91,13 +93,23 @@ export async function loadConnectorCredential(
   // survivor lib/ads/connection-status.ts adCredentialPlatform (the ONE campaign → credential mapping, §6).
   const lookup = adCredentialPlatform(platform)
   // supabase-js RESOLVES a refusal (CLAUDE.md §3) — read it; a refused read is logged, not "not connected" in silence.
-  const { data, error } = await supabase
-    .from("platform_credentials")
-    .select("access_token, account_id, config, is_active")
-    .eq("brokerage_id", brokerageId).eq("platform", lookup).eq("is_active", true)
-    .maybeSingle()
-  if (error) { console.error(`[ad-connectors] ${lookup} credential read refused:`, error.message); return null }
-  const c = data as { access_token?: string; account_id?: string | null; config?: Record<string, unknown> | null; is_active?: boolean } | null
+  let c: { access_token?: string | null; account_id?: string | null; config?: Record<string, unknown> | null } | null
+  if (payer?.credentialId) {
+    const { data, error } = await supabase.from("platform_credentials").select("access_token, account_id, config")
+      .eq("id", payer.credentialId).eq("brokerage_id", brokerageId).eq("platform", lookup).eq("is_active", true).maybeSingle()
+    if (error) { console.error(`[ad-connectors] ${lookup} credential read refused:`, error.message); return null }
+    c = data as typeof c
+  } else {
+    // Several accounts may exist (brokerage, team, agent); the payer rule picks one and never borrows another's.
+    const found = await resolveAdAccount(supabase, brokerageId, lookup, payer?.owner ?? { agentUserId: null, teamId: null, payFromOwn: false, payFromTeam: false })
+    if (!found.ok) { console.error(`[ad-connectors] ${lookup} credential: ${found.error}`); return null }
+    c = found.row
+  }
   if (!c?.access_token) return null
-  return { accessToken: decryptSecret(c.access_token) as string, accountId: c.account_id ?? null, config: c.config ?? {}, brokerageId }
+  // the developer token is sealed at rest; a legacy plaintext row passes through decryptSecret unchanged
+  const config = { ...(c.config ?? {}) }
+  if (typeof config.developer_token === "string") {
+    try { config.developer_token = decryptSecret(config.developer_token) } catch (e) { console.error(`[ad-connectors] ${lookup} developer token could not be opened:`, (e as Error).message); return null }
+  }
+  return { accessToken: decryptSecret(c.access_token) as string, accountId: c.account_id ?? null, config, brokerageId }
 }
