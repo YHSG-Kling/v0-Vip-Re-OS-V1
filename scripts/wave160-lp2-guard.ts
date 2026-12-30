@@ -475,6 +475,56 @@ async function main() {
   rm = rWorld({ daysLeft: 31 }); st = stripeFor(31); reset(); await sweep(rm, st)
   check("9t-6 CONTRAST a notice delivered with the whole lead ahead holds nothing", mail.length === 1 && st.calls === 0, { n: mail.length, calls: st.calls })
 
+  // LEGAL lane (clearance memo B-02 / B-03, 02 §3–§5): the SECOND annual notice, the 30-day lead of a monthly price change, and the
+  // cancellation confirmation — driven on this harness, the one the first notice is driven on (no second sender, no second harness).
+  const plan2 = ops.planSecondAnnualNotice, at0 = new Date(T0)
+  const subIn = (days: number, o: Record<string, unknown> = {}) => ({ status: "active", stripe_subscription_id: "sub_lp2", cancel_at: null, current_period_end: new Date(T0 + days * DAY).toISOString(), ...o })
+  check("9t-6a the second annual notice is due only while the renewal is 22 to 15 days away — never for a monthly plan, one set to cancel or one not active",
+    typeof plan2 === "function" && !plan2(subIn(22.1), true, at0) && !!plan2(subIn(22), true, at0) && !!plan2(subIn(15.1), true, at0) && !plan2(subIn(15), true, at0)
+    && !plan2(subIn(20), false, at0) && !plan2(subIn(20, { cancel_at: at0.toISOString() }), true, at0) && !plan2(subIn(20, { status: "past_due" }), true, at0)
+    && /^renewal_second:\d{4}-\d{2}-\d{2}$/.test(plan2?.(subIn(20), true, at0)?.cycle ?? ""))
+  const seconds = () => mail.filter((p) => String(p.ledger?.cycle ?? "").startsWith("renewal_second:"))
+  rm = rWorld({ daysLeft: 31 }); st = stripeFor(31); reset()
+  await sweep(rm, st); await sweep(rm, st, { at: T0 + 9.5 * DAY }); await sweep(rm, st, { at: T0 + 10 * DAY })
+  check("9t-6b an annual renewal announced on time gets its SECOND notice 15 to 22 days ahead, once, on the same rail, and nothing is held",
+    mail.length === 2 && seconds().length === 1 && /renews/.test(seconds()[0]?.subject ?? "") && st.calls === 0, { mail: mail.map((p) => p.ledger?.cycle), calls: st.calls })
+  const noSecond = await mutant(OPS, "if (!g.held) await sendSecondAnnualNotice(", "if (false) await sendSecondAnnualNotice(")
+  rm = rWorld({ daysLeft: 31 }); st = stripeFor(31); reset()
+  await sweep(rm, st, { mod: noSecond }); await sweep(rm, st, { at: T0 + 9.5 * DAY, mod: noSecond })
+  check("9t-6b CONTROL without the second-notice call the same renewal gets one email (the case sees the second one missing)", !noSecond.__noMutation && !noSecond.__loadError && mail.length === 1 && seconds().length === 0, noSecond.__loadError ?? mail.length)
+  rm = rWorld({ daysLeft: 29 }); st = stripeFor(29); reset()
+  await sweep(rm, st); await sweep(rm, st, { at: T0 + 7.5 * DAY })
+  check("9t-6c CONTRAST a first notice that was late (the renewal is held): no second notice — the held notice with the moved date is the reminder", st.paused && mail.length === 1 && seconds().length === 0, mail.map((p) => p.ledger?.cycle))
+  rm = rWorld({ daysLeft: 31 }); st = stripeFor(31); reset()
+  await sweep(rm, st); await sweep(rm, st, { at: T0 + 15.5 * DAY, sends: false }); await sweep(rm, st, { at: T0 + 15.7 * DAY, sends: false })
+  check("9t-6d a second notice still undelivered as its window closes: platform billing is told once, and the renewal is not held for it", said9(/second notice of the ANNUAL renewal/) === 1 && st.calls === 0 && seconds().length === 0, staff.map((n) => n.body))
+  // B-03: a MONTHLY renewal that changes the price is announced 30 days ahead; its 7-day notice holds the charge until 30 days after it.
+  rm = rWorld({ daysLeft: 7.5, term: 30 }); st = stripeFor(7.5, "month", { last: 150000 }); reset(); await sweep(rm, st)
+  const priceHold = rm.tables.agent_action_ledger.find((l: any) => l.action === "billing.subscription.hold_renewal")
+  await sweep(rm, st, { at: T0 + 29.9 * DAY }); const early30 = st.resumes; await sweep(rm, st, { at: T0 + 30.1 * DAY })
+  check("9t-6e a MONTHLY renewal that changes the price, announced 7.5 days ahead: held, the hold records the 30-day lead, and collection resumes 30 days after the notice — not 7",
+    mail.length === 1 && st.calls === 1 && priceHold?.detail?.leadDays === 30 && early30 === 0 && st.resumes === 1, { calls: st.calls, detail: priceHold?.detail, early30, r: st.resumes })
+  rm = rWorld({ daysLeft: 7.5, term: 30 }); st = stripeFor(7.5, "month"); reset(); await sweep(rm, st)
+  check("9t-6f CONTRAST the same monthly renewal at the same price is charged as planned (nothing held)", mail.length === 1 && st.calls === 0, { n: mail.length, calls: st.calls })
+  const lead7 = await mutant(OPS, "export const PRICE_CHANGE_NOTICE_DAYS = 30", "export const PRICE_CHANGE_NOTICE_DAYS = 7")
+  rm = rWorld({ daysLeft: 7.5, term: 30 }); st = stripeFor(7.5, "month", { last: 150000 }); reset(); await sweep(rm, st, { mod: lead7 })
+  check("9t-6f CONTROL with a 7-day price-change lead the same renewal is not held (the case sees the 30 days)", !lead7.__noMutation && !lead7.__loadError && st.calls === 0, lead7.__loadError ?? st.calls)
+  // 02 §5: every cancellation is confirmed by email, once, on the billing rail.
+  const ccMail: any[] = []
+  const ccDeps = (m: any) => ({ stripe: stripeFor(20).client, notifyStaff: async (_s: any, n: any) => { staff.push(n); return 1 },
+    send: async (p: any) => { ccMail.push(p); m.tables.agent_action_ledger.push({ brokerage_id: B1, subject_type: "subscription", subject_id: S1, idempotency_key: `k:${p.ledger.cycle}`, status: "executed", settled_at: new Date(T0).toISOString() }); return { success: true } } })
+  rm = rWorld({ daysLeft: 20 }); reset()
+  const ends = new Date(T0 + 20 * DAY).toISOString()
+  const cc1: any = await quiet(() => ops.sendCancellationConfirmation?.(rm, { id: S1, brokerage_id: B1 }, ends, ccDeps(rm)))
+  const cc2: any = await quiet(() => ops.sendCancellationConfirmation?.(rm, { id: S1, brokerage_id: B1 }, ends, ccDeps(rm)))
+  const ccText = String(ccMail[0]?.text ?? "")
+  check("9t-6g a cancellation is confirmed by email once: it will not renew, nothing more is charged, the date access ends, and canceling deletes nothing",
+    ccMail.length === 1 && /subscription is canceled/.test(ccMail[0]?.subject ?? "") && /nothing more will be charged/.test(ccText) && /You keep access until [A-Z][a-z]+ \d{1,2}, \d{4}/.test(ccText) && /deletes nothing/.test(ccText) && (cc2?.replayed ?? 0) >= 1,
+    { n: ccMail.length, cc1, cc2, ccText })
+  rm = rWorld({ daysLeft: 20 }); reset(); const sentBefore = ccMail.length
+  const cc3: any = await quiet(() => ops.sendCancellationConfirmation?.(rm, { id: S1, brokerage_id: B1 }, null, ccDeps(rm)))
+  check("9t-6h CONTRAST no recorded end date: no email states a date, platform billing is told, and the result says held", ccMail.length === sentBefore && !!cc3?.held && staff.length >= 1, { cc3, staff: staff.length })
+
   // r9 P1 (review probe A2): the ONLY email of a late annual notice must not promise a date that will not happen.
   const dayOf = (ms: number) => new Date(ms).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
   rm = rWorld({ daysLeft: 20 }); st = stripeFor(20); reset(); await sweep(rm, st); await sweep(rm, st, { at: T0 + DAY })
