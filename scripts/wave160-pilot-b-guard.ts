@@ -1,0 +1,193 @@
+/**
+ * scripts/wave160-pilot-b-guard.ts — Pilot B (brand videos) and its autonomy loop, SIMULATED. Fictional identities,
+ * in-memory tables, no provider and no model called. Each control puts a defect back and requires its section to go red.
+ */
+import { readFileSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { stripComments } from "./strip-comments"
+
+const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..")
+const ONLY = process.env.W160_PB_ONLY ?? ""
+type Row = Record<string, any>
+
+let passed = 0, failed = 0
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) { passed++; process.stdout.write(`  ✓ ${name}\n`) }
+  else { failed++; process.stdout.write(`  ✗ ${name}${detail !== undefined ? `\n      ${String(JSON.stringify(detail)).slice(0, 600)}` : ""}\n`) }
+}
+
+const read = (r: Row, col: string): any => {
+  let v: any = r
+  for (const p of col.split(/->>|->/)) v = v == null ? v : v[p]
+  return col.includes("->>") && v != null ? String(v) : v
+}
+function fakeDb(seed: Record<string, Row[]>, userId: string) {
+  const tables = seed
+  let seq = 0
+  const from = (table: string) => {
+    const filters: Array<(r: Row) => boolean> = []
+    let op = "select", payload: any = null, one = false, wantRows = false, max = 0
+    const t = () => (tables[table] ??= [])
+    const exec = () => {
+      const shape = (rows: Row[]) => ({ data: one ? (rows[0] ? structuredClone(rows[0]) : null) : structuredClone(rows), error: null })
+      const matched = () => t().filter((r) => filters.every((f) => f(r)))
+      if (op === "select") return shape(max ? matched().slice(0, max) : matched())
+      if (op === "insert") {
+        const out: Row[] = []
+        for (const p of Array.isArray(payload) ? payload : [payload]) {
+          if (table === "agent_action_ledger" && p.idempotency_key && t().some((r) => r.idempotency_key === p.idempotency_key)) return { data: null, error: { code: "23505", message: "duplicate key" } }
+          const row = { id: `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`, created_at: new Date(Date.now() + seq).toISOString(), ...structuredClone(p) }
+          t().push(row); out.push(row)
+        }
+        return wantRows ? shape(out) : { data: null, error: null }
+      }
+      const rows = matched()
+      if (op === "update") for (const r of rows) Object.assign(r, structuredClone(payload))
+      return wantRows ? shape(rows) : { data: null, error: null }
+    }
+    const b: any = new Proxy({
+      select() { if (op !== "select") wantRows = true; return b },
+      insert(p: any) { op = "insert"; payload = p; return b },
+      update(p: any) { op = "update"; payload = p; return b },
+      eq(c: string, v: any) { filters.push((r) => read(r, c) === v); return b },
+      in(c: string, v: any[]) { filters.push((r) => v.includes(read(r, c))); return b },
+      contains(c: string, v: Row) { filters.push((r) => Object.entries(v).every(([k, x]) => r[c]?.[k] === x)); return b },
+      is(c: string, v: any) { filters.push((r) => (v === null ? read(r, c) == null : read(r, c) === v)); return b },
+      limit(n: number) { max = n; return b },
+      single() { one = true; return b },
+      maybeSingle() { one = true; return b },
+      then(res: any, rej: any) { return Promise.resolve().then(exec).then(res, rej) },
+    } as any, { get: (o, k) => (k in o ? o[k as string] : () => b) })
+    return b
+  }
+  return { from, tables, rpc: async () => ({ data: null, error: null }), auth: { getUser: async () => ({ data: { user: { id: userId } }, error: null }) } }
+}
+
+// ── w. the pictures: what the compositions are fed, and their first frame ──────────────
+async function w() {
+  console.log("\n[w] brand block, MLS strip, phrase captions, poster frame")
+  const { brandBlock } = await import("../lib/video/director-content")
+  const { MLS_STRIPPED_PROP_PATHS } = await import("../lib/video/render-cut")
+  const { buildCaptionPlan } = await import("../lib/video/caption-plan")
+  const { cinemaFinishFor, edgeFadeFrames } = await import("../lib/video/cinema-finish")
+  const b = brandBlock({ agentName: "Jordan Avery (Sample)", agentPhone: "(555) 010-0148", agentPhotoUrl: "https://x.test/a.jpg", brokerageName: "Sample", primaryColor: "#000", accentColor: "#fff", logoUrl: null })
+  check("the end card is fed the agent's name, phone and headshot", b.agentName === "Jordan Avery (Sample)" && b.agentPhone === "(555) 010-0148" && b.agentPhotoUrl === "https://x.test/a.jpg", b)
+  check("the MLS cut strips the headshot", MLS_STRIPPED_PROP_PATHS.includes("brand.agentPhotoUrl"))
+  const cues = buildCaptionPlan("Just listed at 48 Harbor View Drive in Sampleton.", 300, 30, { maxWordsPerCue: 6, phrases: true }).cues.map((c) => c.text)
+  check("captions break before a preposition", cues.includes("in Sampleton."), cues)
+  for (const id of ["JustListedReel", "NewsletterDigestVideo"]) check(`${id}: the first frame is not faded from black`, edgeFadeFrames(cinemaFinishFor(id), 30, 600).head === 0)
+  check("control composition still fades in", edgeFadeFrames(cinemaFinishFor("ComingSoonReel"), 30, 600).head > 0)
+}
+
+// ── v. the listing-promo loop, SIMULATED (fictional tenant, in-memory tables, no provider called) ──────────────
+async function v() {
+  console.log("\n[v] script approval → render release → reminders → underperformer → next piece")
+  const loop = await import("../lib/video/promo-approval-loop")
+  const { detectContentWinners } = await import("../lib/marketing/content-winner")
+  const { __clearPlatformHaltCache } = await import("../lib/platform/platform-controls")
+  __clearPlatformHaltCache()
+  const B = "b0000000-0000-4000-8000-000000000001", OFF = "b0000000-0000-4000-8000-000000000002"
+  const hours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString()
+  const piece = (id: string, brokerage: string, extra: Row = {}) => ({ id, brokerage_id: brokerage, agent_id: "ag1", listing_id: "l1", video_type: "listing_promo", title: id, status: "script_ready", approval_status: "pending_review", created_at: hours(0), video_metadata: { promo_ledger_id: `pv-${id}`, shot_plan: {} }, ...extra })
+  const promo = (id: string, brokerage: string) => ({ id: `pv-${id}`, brokerage_id: brokerage, agent_id: "ag1", listing_id: "l1", status: "queued", created_at: hours(0) })
+  const db = fakeDb({
+    agents: [{ id: "ag1", user_id: "u-agent" }],
+    users: [{ id: "u-agent", brokerage_id: B, user_type: "agent" }, { id: "u-other", brokerage_id: B, user_type: "agent" }, { id: "u-broker", brokerage_id: B, user_type: "broker" }],
+    listing_promo_videos: [promo("one", B), promo("off", OFF)],
+    ai_video_projects: [piece("one", B), piece("off", OFF, { approval_status: "approved", approved_by: "u-agent" })],
+    feature_access_overrides: [{ brokerage_id: OFF, feature_key: "autonomy", user_id: null, team_id: null, override_type: "disable" }],
+  }, "u-agent")
+  const row = (t: string, id: string) => db.tables[t].find((r) => r.id === id)!
+  const notes = (type: string) => (db.tables.notifications ?? []).filter((n) => n.type === type).length
+  let consumed = 0
+  const open = { consume: async () => { consumed++; return { allowed: true, consumptionId: "c1" } } }
+
+  const before = await loop.releaseApprovedPromos(db as any, new Date(), open)
+  check("an unapproved script releases nothing and spends nothing", before.released === 0 && row("listing_promo_videos", "pv-one").status === "queued" && consumed === 0 && !(db.tables.agent_action_ledger ?? []).length, before)
+  Object.assign(row("ai_video_projects", "one"), { approval_status: "approved", approved_by: "u-other" })
+  await loop.releaseApprovedPromos(db as any, new Date(), open)
+  check("another agent's approval is put back and renders nothing", row("ai_video_projects", "one").approval_status === "pending_review" && row("listing_promo_videos", "pv-one").status === "queued" && consumed === 0)
+  check("AI off: an approved script stays queued", row("listing_promo_videos", "pv-off").status === "queued")
+  Object.assign(row("ai_video_projects", "one"), { approval_status: "approved", approved_by: "u-agent" })
+  const held = await loop.releaseApprovedPromos(db as any)
+  check("the real envelope with no budget set holds the render and tells the agent", held.released === 0 && row("listing_promo_videos", "pv-one").status === "queued" && notes("video_render_held") === 1, held)
+  const down = { ...db, from: (t: string) => t === "listing_promo_videos" ? ({ select: () => ({ eq: () => ({ order: () => ({ limit: async () => ({ data: null, error: { message: "down" } }) }) }) }) }) : db.from(t) }
+  const unread = await loop.releaseApprovedPromos(down as any, new Date(), open)
+  check("an unreadable queue releases nothing and says so", unread.released === 0 && unread.errors.length === 1 && consumed === 0, unread)
+  const first = await loop.releaseApprovedPromos(db as any, new Date(), open)
+  const again = await loop.releaseApprovedPromos(db as any, new Date(), open)
+  check("the agent's approval releases the render once across two ticks", first.released === 1 && again.released === 0 && consumed === 1 && row("listing_promo_videos", "pv-one").status === "remotion_pending" && row("ai_video_projects", "one").video_metadata.script_approval.by === "u-agent", { first, again, consumed })
+  check("the approval is on the action ledger", (db.tables.agent_action_ledger ?? []).some((r) => r.action === "video.promo.script_approved"))
+
+  // waiting → remind, escalate once, expire
+  db.tables.ai_video_projects.push(piece("two", B))
+  db.tables.listing_promo_videos.push(promo("two", B))
+  const s0 = await loop.sweepPromoApprovals(db as any, new Date())
+  const s0b = await loop.sweepPromoApprovals(db as any, new Date())
+  check("the agent is reminded once", s0.reminded === 1 && s0b.reminded === 0 && s0.escalated === 0, { s0, s0b })
+  const s1 = await loop.sweepPromoApprovals(db as any, new Date(Date.now() + 30 * 3_600_000))
+  const s1b = await loop.sweepPromoApprovals(db as any, new Date(Date.now() + 31 * 3_600_000))
+  check("after 24 h the broker is told once", s1.escalated === 1 && s1b.escalated === 0, { s1, s1b })
+  const s2 = await loop.sweepPromoApprovals(db as any, new Date(Date.now() + 80 * 3_600_000))
+  check("after 72 h the script closes and the agent is told", s2.expired === 1 && row("ai_video_projects", "two").approval_status === "rejected" && row("listing_promo_videos", "pv-two").status === "suppressed" && notes("video_approval_expired") === 1, s2)
+
+  // drafted posts approved and published, measured, under the baseline
+  db.tables.listings = [{ id: "l1", brokerage_id: B, zip: "00000", city: "Sampleton", state: "ST" }]
+  db.tables.social_posts = [{ id: "sp1", brokerage_id: B, platform: "instagram", post_type: "new_listing", listing_id: "l1", agent_id: "ag1", status: "published", external_post_id: "sim-1", published_at: hours(-48) }]
+  db.tables.social_media_analytics = [{ brokerage_id: B, post_id: "sp1", impressions: 500, engagements: 5, measured_at: hours(0) }]
+  const baselines = [{ brokerageId: B, platform: "instagram", postType: "new_listing", postsMeasured: 6, engagementRate: 0.08 }] as any
+  await detectContentWinners(B, db as any, new Date(), baselines)
+  await detectContentWinners(B, db as any, new Date(), baselines)
+  const next = db.tables.ai_video_projects.filter((r) => r.video_metadata?.next_piece)
+  check("one next piece is proposed for the loser across two ticks, citing the measured figures", next.length === 1 && next[0].approval_status === "pending_review" && /500 views at 1\.0% engagement/.test(next[0].title) && /8\.0%/.test(next[0].title), next.map((n) => n.title))
+  const commissions: any[] = []
+  const deps = { ...open, commission: async (s: any) => { commissions.push(s); return { ok: true } } }
+  await loop.releaseApprovedPromos(db as any, new Date(), deps)
+  check("an unapproved proposal commissions nothing", commissions.length === 0)
+  Object.assign(next[0] ?? {}, { approval_status: "approved", approved_by: "u-agent" })
+  await loop.releaseApprovedPromos(db as any, new Date(), deps)
+  await loop.releaseApprovedPromos(db as any, new Date(), deps)
+  check("the approved proposal is commissioned once, as the market video for the ZIP", commissions.length === 1 && commissions[0].kind === "market_update" && commissions[0].facts.zip === "00000", commissions)
+
+  // source-checked (not executed): the reactor's proposal and the render endpoint's refusal
+  const reactor = stripComments(readFileSync(join(ROOT, "lib/video/listing-promo-reactor.ts"), "utf8"))
+  check("source: the reactor stages the script for approval and queues no render", /status:\s+"script_ready",\s*approval_status: "pending_review"/.test(reactor) && !/status: "remotion_pending" \}/.test(reactor) && /status:\s+"awaiting_approval"/.test(reactor))
+  const route = stripComments(readFileSync(join(ROOT, "app/api/internal/remotion/render-just-listed/route.ts"), "utf8"))
+  check("source: the render endpoint refuses a script with no approval", /if \(!scriptApproval\?\.by\) \{/.test(route) && route.indexOf("!scriptApproval?.by") < route.indexOf("await renderVoiceover("))
+  check("source: the approval-push cron runs the sweep and the render cron runs the release", /sweepPromoApprovals\(supabase\)/.test(stripComments(readFileSync(join(ROOT, "app/api/cron/approval-push/route.ts"), "utf8"))) && /releaseApprovedPromos\(svc\)/.test(stripComments(readFileSync(join(ROOT, "app/api/cron/listing-promo-render/route.ts"), "utf8"))))
+}
+
+const SECTIONS: Record<string, () => Promise<void>> = { v, w }
+const CONTROLS: Array<[string, string, string, string]> = [
+  ["v", "lib/video/promo-approval-loop.ts", 'if (project.approval_status !== "approved") continue', ""],
+  ["v", "lib/video/promo-approval-loop.ts", "if (!(await approverAllowed(svc, project))) {", "if (!project) {"],
+  ["v", "lib/video/promo-approval-loop.ts", "if (await promoAiHalted(svc, project.brokerage_id)) return null", ""],
+  ["v", "lib/video/promo-approval-loop.ts", "if (age >= PROMO_ESCALATE_HOURS) {", "if (age < 0) {"],
+  ["v", "lib/marketing/content-winner.ts", "if (loser) {", "if (!loser) {"],
+  ["v", "lib/video/listing-promo-reactor.ts", 'approval_status: "pending_review",', 'approval_status: "approved",'],
+  ["v", "app/api/internal/remotion/render-just-listed/route.ts", "if (!scriptApproval?.by) {", "if (!promo) {"],
+  ["w", "lib/video/director-content.ts", "...(id.agentPhotoUrl ? { agentPhotoUrl: id.agentPhotoUrl } : {}),", ""],
+  ["w", "lib/video/director-content.ts", "...(id.agentName ? { agentName: id.agentName } : {}),", ""],
+  ["w", "lib/video/cinema-finish.ts", "headFadeSeconds: poster ? 0 : 0.35,", "headFadeSeconds: 0.35,"],
+]
+
+async function main() {
+  if (ONLY) { await SECTIONS[ONLY](); process.exit(failed ? 1 : 0) }
+  for (const k of Object.keys(SECTIONS)) await SECTIONS[k]().catch((e) => check(`section ${k} ran to the end`, false, String(e?.message ?? e)))
+  console.log("\n[controls] each defect put back turns its section red")
+  for (const [section, file, fixed, broken] of CONTROLS) {
+    const path = join(ROOT, file)
+    const original = readFileSync(path, "utf8")
+    if (!original.includes(fixed)) { check(`control ${section}: the mutated line is still in ${file}`, false, fixed); continue }
+    try {
+      writeFileSync(path, original.replace(fixed, broken))
+      const r = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url)], { env: { ...process.env, W160_PB_ONLY: section }, encoding: "utf8" })
+      check(`control ${section} (${file}): red with the defect back`, r.status === 1 && /✗/.test(r.stdout), { status: r.status, out: r.stdout.slice(-300), err: r.stderr.slice(-300) })
+    } finally { writeFileSync(path, original) }
+  }
+  console.log(`\n${passed} passed, ${failed} failed`)
+  process.exit(failed ? 1 : 0)
+}
+main().catch((e) => { console.error(e); process.exit(1) })
