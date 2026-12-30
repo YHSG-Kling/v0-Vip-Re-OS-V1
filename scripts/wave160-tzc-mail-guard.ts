@@ -74,7 +74,7 @@ const STUBS: Record<string, string> = {
   "@/lib/direct-mail/render-postcard": "export const renderPostcardBothSides4x6 = async () => ({ success: false }); export const renderPostcardBothSides6x9 = async () => ({ success: false })",
   "@/lib/direct-mail/draft-copy": "export const readSenderVoiceBrief = async () => ({})",
   "@/lib/direct-mail/variant-bandit": "export const pickVariantArm = async () => null; export const recordVariantSend = async () => {}",
-  "@/lib/branding/resolve-brand-context": "export const resolveBrandLogo = async () => 'logo.png'; export const resolveBrandContext = async () => ({})",
+  "@/lib/branding/resolve-brand-context": "export const resolveBrandLogo = async () => 'logo.png'; export const resolveBrandContext = async () => ({ visual: { logoUrl: 'logo.png' }, display: {}, fairHousing: {} })",
   "@/lib/marketing/tracked-qr": "export const mintTrackedQr = async () => null",
   "@/lib/platform/acting-context": "export const resolveWriteContext = async () => ({ ok: true, brokerageId: 'b1', agentId: null, userId: 'u1' }); export const decideClaimedTenant = () => ({ ok: true })",
   "next/cache": "export const revalidatePath = () => {}",
@@ -234,6 +234,30 @@ async function main() {
     return (asked > 1 && asked <= 5 && G.__SIM.checks === asked && G.__SIM.pieces === 0 && (tables.self_heal_events ?? []).some((e) => /Waiting on address check/.test(e.detail?.why ?? ""))) || [counts(), tables.self_heal_events]
   })
 
+  console.log("\nM. the agent's message after the automatic re-send (the real approval path)")
+  const { approveClientMessage: approve } = await load("lib/agents/agent-client-messages.ts")
+  const message = () => tables.agent_client_messages[0]
+  const held = async () => {
+    seed(null)
+    tables.direct_mail_presets = [{ id: "p1", brokerage_id: "b1", is_active: true, piece_type: "letter", name: "Sim note", locked_letter_body: "Hello." }]
+    tables.agent_client_messages = [{ id: "msg1", brokerage_id: "b1", status: "proposed", channel: "direct_mail", audience: "buyer", subject: "A note preset:p1", body: "Hello.", rationale: "A thank-you is due.", entity_type: "contact", entity_id: "c1", recipient_contact_id: "c1", recipient_lead_id: null }]
+    await quiet(() => approve("msg1", "u1", undefined, G.__MAIL))
+    return message().status === "failed" && /^Waiting on address check/.test(message().send_error)
+  }
+  await check("re-sent: the SAME row reads sent, 'Sent after address check' with the time", async () => {
+    const was = await held()
+    G.__SIM.verdict = DELIVERABLE
+    await pass(31)
+    const m = message()
+    return (was && tables.agent_client_messages.length === 1 && m.status === "sent" && m.send_error === null && !!m.sent_at && /^A thank-you is due\. Sent after address check — \d{4}-\d\d-\d\d \d\d:\d\d UTC\.$/.test(m.rationale) && G.__SIM.pieces === 1) || { was, m, sim: counts() }
+  })
+  await check("escalated: the row says nothing was mailed and names the next step", async () => {
+    const was = await held()
+    for (let i = 1; i <= 8; i++) await pass(i * 600)
+    const m = message()
+    return (was && tables.agent_client_messages.length === 1 && m.status === "failed" && /nothing was mailed\. Next step: check the mailing address/.test(m.send_error) && G.__SIM.pieces === 0) || { was, m, sim: counts() }
+  })
+
   console.log("\nI. one check per (contact, address)")
   const both = async (m: any) => {
     seed(DELIVERABLE)
@@ -254,7 +278,7 @@ async function main() {
   await control("with the contact gate removed nothing is checked", "  if (addressHeld) return addressHeld\n", "")
 
   console.log(`\nWAVE160 TZC MAIL: ${passed} passed, ${failed} failed`)
-  console.log("BLIND SPOTS: a single send re-tried by the recovery pass does not update the record that asked for it (an agent message keeps its 'failed' line with the waiting words); the card is server-rendered, not opened in a browser.")
+  console.log("BLIND SPOTS: only an agent client message is updated after an automatic re-send (other single sends keep no row of their own); the card is server-rendered, not opened in a browser.")
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

@@ -504,7 +504,7 @@ export interface SendRecoveryDeps {
   /** Is the intent still relevant (no reply since, campaign / bundle still on)? A read that fails is `unreadable`. */
   relevance?: (svc: RecoverySvc, brokerageId: string, row: RecoveryLedgerRow) => Promise<{ cancel: string | null; unreadable: string | null }>
   /** The re-send door (default: lib/providers/dispatch.ts redispatchSendIntent). */
-  redispatch?: (replay: PersistedIntent["replay"], idempotencyKey: string) => Promise<{ success: boolean; providerKey: string; messageId?: string; error?: string }>
+  redispatch?: (replay: PersistedIntent["replay"], idempotencyKey: string) => Promise<{ success: boolean; providerKey: string; messageId?: string; error?: string; deferred?: boolean }>
   /** The visible exception (default: self_heal_events escalated → the Exception Center). */
   escalate?: (svc: RecoverySvc, brokerageId: string, row: RecoveryLedgerRow, why: string, capKey: string) => Promise<void>
 }
@@ -703,15 +703,38 @@ async function retryDeferredMail(svc: RecoverySvc, brokerageId: string, now: Dat
       if (closeErr) out.errors.push(`held mail close ${row.id} refused: ${closeErr.message}`)
       else if (Array.isArray(closed) && closed.length === 1) {
         out.exceptions++
-        await (deps.escalate ?? liveRecoveryEscalation)(svc, brokerageId, row, `${ADDRESS_WAIT_LABEL}: no verdict after ${attempts} tries — nothing was mailed; fix the mail provider or the address, then send it again`, "lob_direct_mail")
+        const why = `${ADDRESS_WAIT_LABEL}: no verdict after ${attempts} tries — nothing was mailed. Next step: check the mailing address and the mail provider key, then send it again.`
+        await (deps.escalate ?? liveRecoveryEscalation)(svc, brokerageId, row, why, "lob_direct_mail")
+        await tellClientMessage(svc, brokerageId, replay, out, { send_error: why })
       }
       continue
     }
     if (nextDeferredRetryAt((row as unknown as { updated_at: string }).updated_at, attempts).getTime() > now.getTime()) continue
     const redispatch = deps.redispatch ?? (async (r, k) => (await import("@/lib/providers/dispatch")).redispatchSendIntent(r as never, k))
-    await redispatch(replay, key)
+    const r = await redispatch(replay, key)
     out.retried++
+    if (r.success) await tellClientMessage(svc, brokerageId, replay, out, { sent: r.messageId ?? null, at: now })
+    else if (!r.deferred && r.providerKey !== "action_ledger_gate") await tellClientMessage(svc, brokerageId, replay, out, { send_error: `Not sent after address check: ${r.error ?? r.providerKey}. Next step: correct it, then send it again.` })
   }
+}
+
+/** The agent's own message row for that piece (never a second one): a re-send that went reads sent, with when; one that
+ *  cannot go says why and what to do next. Only a row still reading 'failed' is moved. */
+async function tellClientMessage(svc: RecoverySvc, brokerageId: string, replay: unknown, out: SendRecoveryResult, told: { sent: string | null; at: Date } | { send_error: string }): Promise<void> {
+  const id = (replay as { params?: { metadata?: { agent_client_message_id?: unknown } } }).params?.metadata?.agent_client_message_id
+  if (typeof id !== "string") return
+  let patch: Record<string, unknown>
+  if ("send_error" in told) patch = { send_error: told.send_error }
+  else {
+    const { data, error } = await svc.from("agent_client_messages").select("rationale").eq("id", id).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) out.errors.push(`client message ${id} read refused: ${error.message}`)
+    const words = `Sent after address check — ${told.at.toISOString().slice(0, 16).replace("T", " ")} UTC.`
+    const before = (data as { rationale?: string | null } | null)?.rationale
+    patch = { status: "sent", sent_at: told.at.toISOString(), send_error: null, provider_message_id: told.sent, rationale: before ? `${before} ${words}` : words }
+  }
+  const { data: moved, error: moveError } = await svc.from("agent_client_messages").update(patch).eq("id", id).eq("brokerage_id", brokerageId).eq("status", "failed").select("id")
+  if (moveError) out.errors.push(`client message ${id} update refused: ${moveError.message}`)
+  else if (!Array.isArray(moved) || moved.length !== 1) out.errors.push(`client message ${id} not updated: it no longer reads failed`)
 }
 
 /** The LIVE provider question. SMS: the actor's carrier (the same resolver the send used) and, for Twilio, the account's
