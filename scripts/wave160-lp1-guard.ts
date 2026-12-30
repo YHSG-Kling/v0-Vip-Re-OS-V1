@@ -8,6 +8,7 @@
  * Controls put a defect back into a sibling copy (removed in `finally`) and require the probe to fail.
  * W160_ROOT points the same checks at another tree (used to show them red at base).
  */
+import { createHash } from "node:crypto"
 import { registerHooks } from "node:module"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs"
@@ -270,6 +271,27 @@ async function main() {
   const brief = { engine: "twilio", objective: "Discuss your home on 12 Oak St", contactName: "Ann" }
   const vmFixed = (m: any) => { const v = m.composeVoicemailMessage(brief, "Sunrise Realty", { recorded: false, callbackNumber: "+13055550111" }); return (!v.includes("Ann") && !v.includes("12 Oak") && v.includes("AI") && v.includes("Sunrise Realty") && v.includes("stop calling") && v.includes("305-555-0111")) || v }
   await check("the voicemail is fixed words: no name, no subject, how to stop, the number", async () => vmFixed(await load(VM)))
+  const OUT = "app/api/voice/twilio/outbound/route.ts"
+  const outSeed = (nonTelemarketing: boolean, approved = false): Record<string, Row[]> => ({
+    voice_calls: [{ id: "v1", vendor_call_id: "CA1", brokerage_id: B, ai_notes: JSON.stringify({ engine: "twilio", objective: "Deal update", nonTelemarketing }), transcription: null }],
+    platform_contract_templates: approved ? [approvalRow()] : [],
+  })
+  const approvalRow = (): Row => { const e = consent.consentWordingEntry("ai_voice_call_disclosure"); return { contract_type: "consent_wording", name: e.key, version_label: e.version, content_sha256: createHash("sha256").update(`${e.template}\n${e.voicemailTemplate}`).digest("hex"), approval_status: "approved", is_active: true, approved_by: "owner-record" } }
+  const consent = await load("lib/kernel/compliance/consent-component.ts")
+  const answer = async (m: any, answeredBy: string, nonTelemarketing: boolean, approved = false) => {
+    reset(outSeed(nonTelemarketing, approved)); G.__W160.ctx = { ...ctx(), identity }
+    const res = await m.POST(Object.assign(new Request("https://app.test/api/voice/twilio/outbound", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ From: "+13055550100", CallSid: "CA1", AnsweredBy: answeredBy }) })))
+    return (await res.text()).replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+  }
+  const liveUnknown = async (m: any) => { const x = await answer(m, "unknown", false); const c = rows("voice_calls")[0]; return (x.includes("<Gather") && x.includes("Sunrise Realty") && x.includes("press 9") && c.outcome !== "voicemail" && c.status === "in_progress") || { x: x.slice(0, 200), c: c.outcome } }
+  await check("a telemarketing call answered 'unknown' hears who is calling and how to stop, and is not a voicemail", async () => liveUnknown(await load(OUT)))
+  await control("unknown is held like a machine", OUT, 'answeredBy === "fax"', 'answeredBy === "fax" || answeredBy === "unknown"', liveUnknown)
+  await check("CONTROL a machine or fax on a campaign call is still held, and it says why", async () => { const m = await load(OUT); for (const by of ["machine_end_beep", "fax"]) { const x = await answer(m, by, false); if (x.includes("<Say") || !/no message left/.test(rows("voice_calls")[0].transcription)) return { by, x } } return true })
+  const draftHeld = async (m: any) => { const x = await answer(m, "machine_end_beep", true); await m.POST(new Request("https://app.test/api/voice/twilio/outbound", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ From: "+13055550100", CallSid: "CA1", AnsweredBy: "machine_end_beep" }) })); const items = rows("self_heal_events").filter((e) => e.action === "voicemail_held_wording"); return (!x.includes("<Say") && !x.includes("<Play") && /awaits approval/.test(rows("voice_calls")[0].transcription) && items.length === 1) || { x: x.slice(0, 200), n: items.length } }
+  await check("draft wording is never spoken in a voicemail: none is left, one item is filed", async () => draftHeld(await load(OUT)))
+  await control("the approval is not asked", OUT, 'if (wording.state !== "active")', "if (false)", draftHeld)
+  await check("CONTROL once that exact version AND its voicemail words are approved, the voicemail is left", async () => { const x = await answer(await load(OUT), "machine_end_beep", true, true); return (x.includes("<Say") && x.includes("stop calling")) || x.slice(0, 200) })
+  await check("an approval of the opener alone does not approve the voicemail words", () => { const e = consent.consentWordingEntry("ai_voice_call_disclosure"); const sha = (t: string) => createHash("sha256").update(t).digest("hex"); const r = consent.consentWordingActivation(e, [{ ...approvalRow(), content_sha256: sha(e.template) }], sha); return r.state === "held" })
   const orch = "lib/voicedrop/orchestrate-voicedrop-send.ts"
   const dropSeed = (): Record<string, Row[]> => ({ voicedrop_presets: [{ id: "p1", brokerage_id: B, name: "Spring", tts_script: "Hi {first_name}", audio_url: null, voice_id_override: null, is_active: true, created_by: "u1" }], contacts: [person({ tcpa_consent: true })] })
   const held = async (m: any) => {
