@@ -514,7 +514,9 @@ async function rereadWinner(svc: LedgerClient, key: string): Promise<ClaimResult
   // a run reading its own reservation off the claim saw nothing. The re-claim does not rewrite detail, so this is the row's own.
   const { data: reclaimed, error: upErr } = await svc
     .from("agent_action_ledger")
-    .update({ status: "proposed", attempts: (entry.attempts ?? 1) + 1, updated_at: new Date().toISOString(), settled_at: null })
+    // WAVE 160 (lane PUB): a DEFERRAL (the caller's limit or run time, never a refusal) is not an attempt — the run that follows
+    // it takes its place, so deferrals never spend LEDGER_FAILURE_LOOP_CAP. The status guard below still lets only one retry win.
+    .update({ status: "proposed", attempts: (entry.attempts ?? 1) + (entry.status === "skipped" && entry.outcome === "deferred" ? 0 : 1), updated_at: new Date().toISOString(), settled_at: null })
     .eq("idempotency_key", key)
     .eq("status", entry.status)
     .eq("attempts", entry.attempts ?? 1)

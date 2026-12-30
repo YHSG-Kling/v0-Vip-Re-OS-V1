@@ -19,7 +19,7 @@ import { xGrantCanUploadMedia } from "@/lib/social/oauth-config"
 
 /** One social POST through the gateway. Returns the gateway result; callers map the provider shape. */
 function socialPost(connector: string, baseUrl: string, path: string, body: unknown, auth: GatewayAuth, headers?: Record<string, string>) {
-  return callConnector<any>({ connector, baseUrl, path, method: "POST", auth, body, headers })
+  return callConnector<any>({ connector, baseUrl, path, method: "POST", auth, body, headers }).then(tagged429)
 }
 
 export interface PublishParams {
@@ -58,6 +58,8 @@ export interface PublishResult {
   outcomeUnknown?: boolean
   /** Nothing was posted only because the run was out of time (or the provider still processing): safe to try again. */
   deferred?: boolean
+  /** With `deferred`: a limit or the run's clock, not a refusal — it spends no ledger attempt. */
+  uncounted?: boolean
   /** With `deferred`: how long before trying again is worth it. */
   retryAfterMs?: number
   /** Not sent and will not resolve by waiting: a person fixes the post (unknown media kind). */
@@ -78,22 +80,25 @@ async function instagramQuotaHold(params: PublishParams): Promise<PublishResult 
   const { graphGet } = await import("@/lib/providers/meta/client")
   const res = await graphGet<any>(params.accessToken, [params.accountId, "content_publishing_limit"], { fields: "quota_usage,config" })
   const row = res.data?.data?.[0]
-  const hold = (error: string): PublishResult => ({ success: false, platform: "instagram", deferred: true, retryAfterMs: 60 * 60_000, error })
+  const hold = (error: string): PublishResult => ({ success: false, platform: "instagram", deferred: true, uncounted: true, retryAfterMs: 60 * 60_000, error })
   if (!res.ok || typeof row?.quota_usage !== "number") return hold(`Instagram's daily posting limit could not be checked (${res.error ?? "no usage returned"}), so it was not sent; it will be tried again.`)
   return row.quota_usage >= Math.min(row.config?.quota_total ?? INSTAGRAM_DAILY_POSTS, INSTAGRAM_DAILY_POSTS)
     ? hold(`Instagram's daily limit of ${INSTAGRAM_DAILY_POSTS} posts is reached; this goes out when it resets`)
     : null
 }
 
-/** Slides whose stored shape differs from the first slide's. Slides with no stored dimensions cannot be judged. */
+/** What can be said about a carousel's shapes from stored dimensions. It is never called checked when a slide had none. */
 function cropWarning(media: MediaInfo[]): string | undefined {
+  if (media.length < 2) return undefined
   const [first, ...rest] = media
-  if (!first?.width || !first.height) return undefined
-  const lead = first.width / first.height
-  const off = rest.flatMap((m, i) => (m.width && m.height && Math.abs(m.width / m.height - lead) / lead > 0.01 ? [i + 2] : []))
-  if (!off.length) return undefined
+  const lead = first.width && first.height ? first.width / first.height : null
+  const off = lead ? rest.flatMap((m, i) => (m.width && m.height && Math.abs(m.width / m.height - lead) / lead > 0.01 ? [i + 2] : [])) : []
   const list = off.length === 1 ? `slide ${off[0]}` : `slides ${off.slice(0, -1).join(", ")} and ${off[off.length - 1]}`
-  return `Instagram will crop ${list} to the first slide's shape`
+  const notes = [
+    off.length ? `Instagram will crop ${list} to the first slide's shape` : "",
+    media.some((m) => !m.width || !m.height) ? "Slide shapes not checked: Instagram crops every slide to the first one's shape" : "",
+  ].filter(Boolean)
+  return notes.length ? notes.join(". ") : undefined
 }
 
 /** BEFORE THE LEDGER CLAIM (a hold here spends no attempt): what each file is, and Instagram's daily limit. */
@@ -197,7 +202,9 @@ export function ledgerSocialPublish(
     riskClass: "COMMUNICATION",
     systemSource: "social_publisher",
   }, publish, {
-    settle: (r) => r.success
+    settle: (r) => r.uncounted
+      ? { status: "skipped", outcome: "deferred", provider: platform, error: r.error ?? null }
+      : r.success
       ? { status: "executed", outcome: "published", provider: platform, providerRef: r.externalPostId ?? null, costUsd: 0 }
       : { status: r.outcomeUnknown || isTimeoutLike(r.error) ? "unknown" : "failed", outcome: "publish_failed", provider: platform, providerRef: r.outcomeUnknown ? r.externalPostId ?? null : null, error: r.error ?? null },
     replay: (claim) => claim.kind === "replay"
@@ -262,7 +269,9 @@ async function publishToSocialPlatformUnledgered(
     console.error(`[social/publisher] Failed to publish to ${platform}:`, error)
     return {
       success: false,
-      ...(error instanceof OutOfTime ? { deferred: true } : {}),
+      ...(isProviderLimit(error.message) || error instanceof Released || (error instanceof OutOfTime && Date.now() >= (params.deadline ?? Infinity))
+        ? { deferred: true, uncounted: true, retryAfterMs: isProviderLimit(error.message) ? 60 * 60_000 : undefined }
+        : error instanceof OutOfTime ? { deferred: true } : {}),
       error: error.message || `Failed to publish to ${platform}`,
       platform,
     }
@@ -291,6 +300,7 @@ function unknownOutcome(platform: string, what: string, handle?: string): Publis
 /** The answer to the call that CREATES the post: an unanswered call, or an answer naming no post, is unknown — never success. */
 function createdPost(platform: string, res: { ok: boolean; error?: string | null }, id: unknown): PublishResult {
   if (!res.ok) {
+    if (isProviderLimit(res.error)) return { success: false, platform, deferred: true, uncounted: true, retryAfterMs: 60 * 60_000, error: `${platform}'s limit is reached (${res.error}). Nothing was posted; it goes out when the limit resets.` }
     if (isTimeoutLike(res.error)) return unknownOutcome(platform, `the publish call was not answered (${res.error}).`)
     return { success: false, platform, error: res.error || `${platform} API error` }
   }
@@ -299,6 +309,11 @@ function createdPost(platform: string, res: { ok: boolean; error?: string | null
 }
 
 class OutOfTime extends Error {}
+/** The run's clock ran out before a step: the claim is handed back and nothing is counted against the post. */
+class Released extends OutOfTime {}
+/** A provider's quota or rate limit (429 and its spellings): nothing was posted and nothing is wrong with the post. */
+const isProviderLimit = (error: unknown): boolean => /HTTP 429|rate[ -]?limit|too many requests|quotaExceeded|quota exceeded|request limit reached|2207042/i.test(String(error ?? ""))
+const tagged429 = <T extends { status?: number | null; error?: string | null }>(r: T): T => (r.status === 429 ? { ...r, error: `HTTP 429 ${r.error ?? ""}` } : r)
 /** Longest one publish waits on a provider when the caller names no deadline (well inside a 300 s route). */
 const PUBLISH_WAIT_MS = 100_000
 
@@ -324,7 +339,7 @@ function notReady(step: string, why: string): Error {
 /** A download or upload is started only if the run has time left to finish it; otherwise the claim goes back to the queue. */
 const STEP_MS = 60_000
 function needTime(params: PublishParams, step: string): void {
-  if ((params.deadline ?? Infinity) - Date.now() < STEP_MS) throw notReady(step, "this run had too little time left to finish it")
+  if ((params.deadline ?? Infinity) - Date.now() < STEP_MS) throw new Released(`${step}: this run had too little time left to finish it. Nothing was posted; it can be tried again.`)
 }
 
 interface Media { bytes: Buffer; type: string; kind: "image" | "gif" | "video" }
@@ -348,7 +363,7 @@ async function downloadMedia(params: PublishParams, i: number): Promise<Media> {
 /** A multipart/binary upload through the gateway. */
 async function upload(connector: string, step: string, url: string, params: PublishParams, body: unknown, bodyType: "binary" | "multipart", headers?: Record<string, string>, method: "POST" | "PUT" = "POST") {
   needTime(params, step)
-  const res = await callConnector<any>({ connector, baseUrl: "", path: "", url, method, auth: { style: "bearer", token: params.accessToken }, headers, body, bodyType, timeoutMs: STEP_MS })
+  const res = tagged429(await callConnector<any>({ connector, baseUrl: "", path: "", url, method, auth: { style: "bearer", token: params.accessToken }, headers, body, bodyType, timeoutMs: STEP_MS }))
   if (!res.ok) throw notSent(step, connector === "twitter" && res.status === 403 ? `${X_RECONNECT} (${res.error})` : res.error)
   return res
 }

@@ -462,6 +462,83 @@ async function main() {
   const r16 = await syn("e-nostatus", { ok: true, data: { data: { attributes: {} } } })
   check("R16: a Transistor 200 that names no status is unknown, not published", r16.ok === false && r16.outcomeUnknown === true, r16)
 
+  section("14  r4: a disconnected channel, deferrals and the three-attempt cap, unchecked shapes, the reaper")
+  const due = () => { rowOf(w).scheduled_for = "2020-01-01T00:00:00Z"; for (const l of w.tables.agent_action_ledger) (l as any).attempts ??= 1 }
+  const fanThenDisconnect = async (remove: boolean) => {
+    w = world([post("p-gone", { platform: "all", media_urls: img(1) })])
+    w.tables.social_media_accounts.push(acct("acct-li", "linkedin", ME) as never)
+    let t = 0
+    Date.now = () => realNow() + t
+    try { await tick(w, (c) => { if (c.path === "2/tweets") t = 400_000; return undefined }) } finally { Date.now = realNow }
+    if (remove) w.tables.social_media_accounts.splice(w.tables.social_media_accounts.findIndex((a: any) => a.id === "acct-li"), 1)
+    else (w.tables.social_media_accounts.find((a: any) => a.id === "acct-li") as any).is_active = false
+    due(); await tick(w)
+  }
+  await fanThenDisconnect(false)
+  check("a channel disconnected before it was reached: the row is not 'published', waits, and names it", rowOf(w).status === "scheduled" && /Not posted: linkedin was disconnected before it was reached/.test(rowOf(w).error_message), { status: rowOf(w).status, msg: rowOf(w).error_message })
+  ;(w.tables.social_media_accounts.find((a: any) => a.id === "acct-li") as any).is_active = true
+  due(); await tick(w)
+  check("[control] reconnected: only that channel is sent and the row reads published", rowOf(w).status === "published" && sent("/feed") === 0 && sent("2/tweets") === 0 && (G.__PUB.calls as Call[]).some((c) => c.connector === "linkedin"), { status: rowOf(w).status, msg: rowOf(w).error_message })
+  await fanThenDisconnect(true)
+  check("a connection that no longer exists: partly published, naming the channel", rowOf(w).status === "failed" && /Partly published/.test(rowOf(w).error_message) && /linkedin was disconnected before it was reached/.test(rowOf(w).error_message), { status: rowOf(w).status, msg: rowOf(w).error_message })
+
+  const fanRec = world([post("p-rec", { platform: "all", status: "publishing", post_brief: { fan_out: [{ platform: "facebook", id: "acct-fb", ref: "facebook-page" }, { platform: "linkedin", id: "acct-li", ref: "linkedin-page" }] } })])
+  fanRec.tables.agent_action_ledger.push({ id: "F1", brokerage_id: B, action: "marketing.social.publish", status: "unknown", outcome: "publish_failed", subject_id: "p-rec", idempotency_key: "x:p-rec:facebook:facebook-page", created_at: "2026-01-01T00:00:00Z" } as never)
+  fanRec.tables.social_media_accounts.splice(fanRec.tables.social_media_accounts.findIndex((a: any) => a.id === "acct-tw"), 1)
+  await coord.reconcileCoordinatedUnknownPublishes(fanRec, { probe: async () => ({ kind: "found", providerRef: "fb-found" }) })
+  const rr = fanRec.tables.social_posts[0] as any
+  check("the reconciler judges the recorded channels too", rr.status === "failed" && /linkedin was disconnected before it was reached/.test(rr.error_message), { status: rr.status, msg: rr.error_message })
+
+  const five429 = async (platform: string, refuse: (c: Call) => Reply | undefined, acc: string, extra: Record<string, unknown> = {}) => {
+    w = world([post("p-def", { platform, social_account_id: acc, ...extra })])
+    w.tables.social_media_accounts.push(acct("acct-ig", "instagram", ME) as never)
+    for (let i = 0; i < 5; i++) { due(); await tick(w, refuse) }
+    const waiting = rowOf(w).status
+    due(); await tick(w)
+    return { waiting, status: rowOf(w).status, msg: rowOf(w).error_message, ledger: w.tables.agent_action_ledger.map((l: any) => [l.status, l.attempts, l.outcome]) }
+  }
+  let d = await five429("instagram", limit(50), "acct-ig", { media_urls: img(1) })
+  check("five daily-limit deferrals, then it posts when the limit resets", d.waiting === "scheduled" && d.status === "published", d)
+  d = await five429("twitter", (c) => (c.path === "2/tweets" ? { ok: false, status: 429, error: "Too Many Requests" } : undefined), "acct-tw")
+  check("five provider 429s spend no attempt: then it posts", d.waiting === "scheduled" && d.status === "published", d)
+  let k5 = 0
+  w = world([post("p-clock", { platform: "twitter", social_account_id: "acct-tw", media_urls: img(1) })])
+  for (; k5 < 5; k5++) {
+    due()
+    let t = 0
+    Date.now = () => realNow() + t
+    G.__PUB.onDisclose = () => { t = 200_000 }
+    try { await tick(w) } finally { Date.now = realNow; G.__PUB.onDisclose = undefined }
+  }
+  const released = { status: rowOf(w).status, ledger: w.tables.agent_action_ledger.map((l: any) => [l.status, l.outcome]) }
+  const { reapStuckSocialPosts } = await load("lib/marketing/stuck-social-post-reaper.ts")
+  w.tables.notifications ??= []
+  const reaped = await reapStuckSocialPosts(B, w, { now: new Date(realNow() + 3 * 3600_000) })
+  check("the hour-old reaper never fails a released post (it is 'scheduled', reaped 0)", released.status === "scheduled" && reaped.reaped === 0 && rowOf(w).status === "scheduled", { released, reaped })
+  due(); await tick(w)
+  check("five released time budgets spend no attempt: then it posts", rowOf(w).status === "published", { status: rowOf(w).status, msg: rowOf(w).error_message })
+  const stale = world([post("p-hung", { platform: "facebook", status: "publishing", updated_at: "2026-01-01T00:00:00Z" })])
+  const reapedStale = await reapStuckSocialPosts(B, stale, { now: new Date() })
+  check("[control] the reaper still fails an hour-old 'publishing' post", reapedStale.reaped === 1, reapedStale)
+  w = world([post("p-bad", { platform: "twitter", social_account_id: "acct-tw" })])
+  const refusals = [] as string[]
+  for (let i = 0; i < 4; i++) { rowOf(w).status = "scheduled"; due(); await tick(w, (c) => (c.path === "2/tweets" ? { ok: false, status: 403, error: "HTTP 403 forbidden" } : undefined)); refusals.push(String(sent("2/tweets"))) }
+  check("[control] a real refusal still stops after three tries", refusals.join("") === "1110", refusals)
+  w = world([post("p-96", { platform: "instagram", social_account_id: "acct-ig", media_urls: img(1), post_brief: { deferrals: 95 } })])
+  w.tables.social_media_accounts.push(acct("acct-ig", "instagram", ME) as never)
+  w.tables.notifications ??= []
+  await tick(w, limit(50))
+  check("deferrals are bounded: the 96th closes the post and tells the author", rowOf(w).status === "failed" && w.tables.notifications.length === 1, { status: rowOf(w).status, told: w.tables.notifications.length })
+
+  const NOTE = "Slide shapes not checked: Instagram crops every slide to the first one's shape"
+  k = await asTenant(assets(five.map((u) => ({ asset_url: u, asset_type: "image" }))), "instagram", five)
+  check("slides with no stored dimensions: posted with the note, never as cleanly checked", k.r.success === true && k.r.warning === NOTE, k.r)
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://proj.example.test"
+  const own = [1, 2].map((i) => `https://proj.example.test/storage/v1/object/public/listing-media/p${i}.jpg`)
+  const withStorage = (dims: Array<object | undefined>) => Object.assign(assets([]), { storage: { from: () => ({ info: async (p: string) => ({ data: { contentType: "image/jpeg", metadata: dims[p.startsWith("p1") ? 0 : 1] }, error: null }) }) } })
+  k = await asTenant(withStorage([{ width: 1080, height: 1080 }, { width: 1080, height: 1920 }]), "instagram", own)
+  check("dimensions in the storage object's metadata are used", k.r.warning === "Instagram will crop slide 2 to the first slide's shape", k.r)
+
   console.log(`\nwave160-pub-guard: ${passed} passed, ${failed} failed — SIMULATED (no provider, no network, no database)`)
   process.exit(failed ? 1 : 0)
 }

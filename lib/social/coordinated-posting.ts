@@ -797,6 +797,14 @@ async function reconcileFanOutChannel(svc: Svc, row: Record<string, any>, post: 
   return r.outcome
 }
 
+/** The channels a "post to every platform" row was first sent to (post_brief.fan_out, written by the publish cron). */
+export type FanChannel = { platform: string; id: string; ref: string }
+export const fanChannelsOf = (brief: unknown): FanChannel[] => {
+  const list = (brief as { fan_out?: unknown } | null)?.fan_out
+  return Array.isArray(list) ? (list as FanChannel[]) : []
+}
+export const goneNote = (platforms: string[]): string => platforms.map((p) => `Not posted: ${p} was disconnected before it was reached.`).join(" ")
+
 /**
  * The fan-out row, judged on EVERY channel it goes to — the author's active accounts (what the cron sends to) plus any with a
  * ledger row. A channel with no ledger or log row was never reached: the row stays 'scheduled' and names it. 'published' only
@@ -810,24 +818,33 @@ async function settleFanOutRow(svc: Svc, post: Record<string, any>, brokerageId:
   type Row = { status: string; outcome: string | null; idempotency_key: string }
   const ledger = (rows ?? []) as Row[]
   const logs = (log ?? []) as Array<{ platform: string; account_id: string | null; publish_status: string }>
-  const channels = new Map<string, { platform: string; account?: { id: string; platform: string; account_id: string; user_id: string | null } }>()
+  const channels = new Map<string, { platform: string; gone?: string; account?: { id: string; platform: string; account_id: string; user_id: string | null } }>()
   for (const a of (accts ?? []) as Array<{ id: string; platform: string; account_id: string; user_id: string | null }>) channels.set(`:${post.id}:${a.platform}:${a.account_id}`, { platform: a.platform, account: a })
+  // A channel recorded at first send and since disconnected is still judged.
+  for (const f of fanChannelsOf(post.post_brief)) { const key = `:${post.id}:${f.platform}:${f.ref}`; if (!channels.has(key)) channels.set(key, { platform: f.platform, gone: f.id }) }
   for (const r of ledger) {
     const [platform, account] = String(r.idempotency_key ?? "").split(":").slice(-2)
     if (account) { const key = `:${post.id}:${platform}:${account}`; if (!channels.has(key)) channels.set(key, { platform }) }
   }
-  const sent: string[] = [], checking: string[] = [], later: string[] = [], missed: string[] = []
+  const sent: string[] = [], checking: string[] = [], later: string[] = [], missed: string[] = [], gone: string[] = []
   for (const [key, c] of channels) {
     const mine = ledger.filter((r) => String(r.idempotency_key ?? "").endsWith(key))
     const logged = logs.filter((l) => (l.account_id && c.account ? l.account_id === c.account.id : l.platform === c.platform))
     if (mine.some((r) => r.status === "executed") || logged.some((l) => l.publish_status === "published")) sent.push(c.platform)
     else if (mine.some(outcomeNotKnown)) checking.push(c.platform)
+    else if (c.gone) {
+      // Its row still there → it can be reconnected, so the post waits for it; deleted → it cannot.
+      const { data: still, error: sErr } = await svc.from("social_media_accounts").select("id").eq("id", c.gone).eq("brokerage_id", brokerageId).maybeSingle()
+      if (sErr) { errors.push(`${post.id}: channel unreadable (${sErr.message})`); return }
+      gone.push(c.platform)
+      ;(still ? later : missed).push(c.platform)
+    }
     else if (mine.some((r) => r.outcome === "reconciled_absent" || r.outcome === "attested_absent_by_person")) later.push(c.platform)
     else if (logged.some((l) => l.publish_status === "failed") || (c.account && !connectionIdentityVerdict(c.account).ok)) missed.push(c.platform)
     else later.push(c.platform)
   }
   const status = checking.length ? "publishing" : later.length ? "scheduled" : missed.length || !sent.length ? "failed" : "published"
-  const note = [sent.length ? `Posted to ${sent.join(", ")}.` : "", checking.length ? `Outcome unknown, checking: ${checking.join(", ")}.` : "", later.length ? `Still to send: ${later.join(", ")}.` : "", missed.length ? `Not posted: ${missed.join(", ")}.` : ""].filter(Boolean).join(" ")
+  const note = [sent.length ? `Posted to ${sent.join(", ")}.` : "", checking.length ? `Outcome unknown, checking: ${checking.join(", ")}.` : "", later.some((p) => !gone.includes(p)) ? `Still to send: ${later.filter((p) => !gone.includes(p)).join(", ")}.` : "", goneNote(gone), missed.some((p) => !gone.includes(p)) ? `Not posted: ${missed.filter((p) => !gone.includes(p)).join(", ")}.` : ""].filter(Boolean).join(" ")
   const stamp = now.toISOString()
   const { error: pErr } = await svc.from("social_posts").update({ status, ...(sent.length ? { published_at: stamp } : {}), error_message: status === "published" ? null : note, updated_at: stamp }).eq("id", post.id).eq("brokerage_id", brokerageId)
   if (pErr) errors.push(`${post.id}: channel results not saved (${pErr.message})`)

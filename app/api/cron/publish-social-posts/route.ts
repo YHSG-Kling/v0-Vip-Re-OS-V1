@@ -27,6 +27,9 @@ const TICK_BUDGET_MS = 120_000
 const PROVIDER_WAIT_MS = 240_000
 /** A seat that cannot be checked is retried later, not every tick: 15 min doubling to 6 h, then closed. */
 const UNVERIFIED_MAX_HOLDS = 8
+/** Deferrals (a limit, the run's clock, a disconnected channel) spend no ledger attempt, so the row counts them and closes. */
+const MAX_DEFERRALS = 96
+const briefOf = (post: { post_brief?: unknown }): Record<string, unknown> => (post.post_brief && typeof post.post_brief === "object" ? (post.post_brief as Record<string, unknown>) : {})
 
 /** Record the exact text of a published social post as the version that went out (wave 145, lane 145Z). Never throws. */
 async function recordSocialPostOut(svc: any, post: any, via: string, ref: string | null): Promise<void> {
@@ -359,9 +362,30 @@ export async function GET(request: Request) {
           const connected = (accounts ?? []) as Array<{ id: string; platform: string; access_token: string; account_id: string; user_id: string | null }>
           const targets = connected.filter((a) => identityOf(a).ok).map((a) => decryptSecretFields(a, ["access_token"]))
           // EVERY CHANNEL REPORTS ITS OWN RESULT (wave 160): a connection that cannot post is a channel that did not get the post.
-          const channels: Array<{ platform: string; ok: boolean; error?: string; unknown?: boolean; deferred?: boolean; warning?: string; retryAfterMs?: number }> = connected.filter((a) => !identityOf(a).ok)
+          const channels: Array<{ platform: string; ok: boolean; error?: string; unknown?: boolean; deferred?: boolean; warning?: string; retryAfterMs?: number; uncounted?: boolean }> = connected.filter((a) => !identityOf(a).ok)
             .map((a) => ({ platform: a.platform, ok: false, error: (identityOf(a) as { why?: string }).why ?? "this connection cannot post" }))
-          if (targets.length === 0) {
+          // THE ROW'S CHANNELS are fixed at its first send and every one is judged, whatever is connected now.
+          const { fanChannelsOf, goneNote } = await import("@/lib/social/coordinated-posting")
+          const recorded = fanChannelsOf(post.post_brief)
+          const same = (a: { id: string; platform: string; account_id: string }, f: { id: string; platform: string; ref: string }) => a.id === f.id || (a.platform === f.platform && a.account_id === f.ref)
+          const fanOut = [...recorded, ...connected.filter((a) => !recorded.some((f) => same(a, f))).map((a) => ({ platform: a.platform, id: a.id, ref: a.account_id }))]
+          if (fanOut.length !== recorded.length) {
+            post.post_brief = { ...briefOf(post), fan_out: fanOut }
+            const { error: fanErr } = await supabase.from("social_posts").update({ post_brief: post.post_brief }).eq("id", post.id)
+            if (fanErr) throw new Error(`the post's channels could not be recorded (${fanErr.message}) — not posted`)
+          }
+          const disconnected: string[] = []
+          for (const f of recorded.filter((f) => !connected.some((a) => same(a, f)))) {
+            const { data: done, error: doneErr } = await supabase.from("agent_action_ledger").select("status, idempotency_key").eq("brokerage_id", post.brokerage_id).eq("action", "marketing.social.publish").eq("subject_id", post.id)
+            const { data: logged, error: logErr } = await supabase.from("social_publish_log").select("id").eq("social_post_id", post.id).eq("account_id", f.id).eq("publish_status", "published").limit(1)
+            const { data: still, error: stillErr } = await supabase.from("social_media_accounts").select("id").eq("id", f.id).eq("brokerage_id", post.brokerage_id).maybeSingle()
+            if (doneErr || logErr || stillErr) throw new Error(`the channel ${f.platform} could not be checked (${(doneErr ?? logErr ?? stillErr)!.message}) — not posted`)
+            const status = (done as Array<{ status: string; idempotency_key: string }> | null)?.find((r) => String(r.idempotency_key).endsWith(`:${post.id}:${f.platform}:${f.ref}`))?.status
+            if (status === "executed" || logged?.length) channels.push({ platform: f.platform, ok: true })
+            else if (status === "unknown") channels.push({ platform: f.platform, ok: false, unknown: true })
+            else { disconnected.push(f.platform); channels.push({ platform: f.platform, ok: false, deferred: !!still, uncounted: !!still, retryAfterMs: 60 * 60_000, error: "disconnected" }) }
+          }
+          if (targets.length === 0 && !recorded.length) {
             await sentinelWrite(supabase, supabase.from("social_posts").update({
               status: "failed", error_message: "platform=all but no connected social accounts", updated_at: new Date().toISOString(),
             }).eq("id", post.id), { table: "social_posts", flow: "social_posts_write", reason: "analytics/cache/annotation row: its loss does not change what the caller reports — logged, never silent" })
@@ -372,7 +396,7 @@ export async function GET(request: Request) {
           const fanContent = appendDisclosures(post.content, fanDisclosures)
           for (const acct of targets) {
             // No time left for another channel: it goes on the next tick (the channels already sent replay, never re-post).
-            if (Date.now() > runStartedAt + PROVIDER_WAIT_MS - 30_000) { channels.push({ platform: acct.platform, ok: false, deferred: true, error: "not reached yet" }); continue }
+            if (Date.now() > runStartedAt + PROVIDER_WAIT_MS - 30_000) { channels.push({ platform: acct.platform, ok: false, deferred: true, uncounted: true, error: "not reached yet" }); continue }
             try {
               // Wave 143 (lane 143F): the YouTube leg NAMES its privacy (resolved from the file's classification at
               // send time) — the fan-out used to publish with the publisher's default. A refused read throws into this
@@ -393,7 +417,7 @@ export async function GET(request: Request) {
                 accessToken: acct.access_token, accountId: acct.account_id, hashtags: post.hashtags || [],
                 privacyStatus: fanYoutubePrivacy, deadline: runStartedAt + PROVIDER_WAIT_MS, grantedScope: (acct as { scope?: string | null }).scope ?? null,
               }, { brokerageId: post.brokerage_id, postId: post.id, cycle: `${post.id}:${acct.platform}:${acct.account_id}`, actorUserId: post.user_id ?? null })
-              channels.push({ platform: acct.platform, ok: pr.success, unknown: pr.outcomeUnknown, deferred: pr.deferred, warning: pr.warning, retryAfterMs: pr.retryAfterMs, error: pr.success ? undefined : pr.error ?? "publish failed" })
+              channels.push({ platform: acct.platform, ok: pr.success, unknown: pr.outcomeUnknown, deferred: pr.deferred, uncounted: pr.uncounted, warning: pr.warning, retryAfterMs: pr.retryAfterMs, error: pr.success ? undefined : pr.error ?? "publish failed" })
               // ONE RECEIPT PER (post, channel): a replayed channel already has its own.
               const { data: prior } = pr.success
                 ? await supabase.from("social_publish_log").select("id").eq("social_post_id", post.id).eq("platform", acct.platform).eq("account_id", acct.id).eq("publish_status", "published").limit(1)
@@ -429,24 +453,32 @@ export async function GET(request: Request) {
           const sent = channels.filter((c) => c.ok).map((c) => c.platform)
           const checking = channels.filter((c) => c.unknown).map((c) => c.platform)
           const later = channels.filter((c) => c.deferred).map((c) => c.platform)
-          const waits = channels.filter((c) => c.deferred && c.error !== "not reached yet").map((c) => `${c.platform}: ${c.error}`)
+          const toSend = later.filter((p) => !disconnected.includes(p))
+          const waits = channels.filter((c) => c.deferred && c.error !== "not reached yet" && c.error !== "disconnected").map((c) => `${c.platform}: ${c.error}`)
           const warnings = channels.flatMap((c) => (c.warning ? [c.warning] : []))
-          const missed = channels.filter((c) => !c.ok && !c.unknown && !c.deferred)
+          const missed = channels.filter((c) => !c.ok && !c.unknown && !c.deferred && c.error !== "disconnected")
           const allOk = sent.length === channels.length && sent.length > 0
           // Unknown keeps the row 'publishing' for the reconciler; a channel not reached keeps it 'scheduled'.
-          const status = allOk ? "published" : checking.length ? "publishing" : later.length ? "scheduled" : "failed"
+          let status = allOk ? "published" : checking.length ? "publishing" : later.length ? "scheduled" : "failed"
+          // Only a row that waited on a limit, the clock or a reconnection counts a deferral.
+          const deferrals = Number(briefOf(post).deferrals ?? 0) + (status === "scheduled" && channels.some((c) => c.uncounted) ? 1 : 0)
+          const gaveUp = deferrals >= MAX_DEFERRALS && status === "scheduled"
+          if (gaveUp) status = "failed"
           if (sent.length && status !== "scheduled") await recordSocialPostOut(supabase, post, "all", null)
           const note = [
             sent.length ? `Partly published — posted to ${sent.join(", ")}.` : "Not published on any channel.",
             checking.length ? `Outcome unknown, checking: ${checking.join(", ")}.` : "",
-            later.length ? `Still to send: ${later.join(", ")}.${waits.length ? ` ${waits.join("; ")}` : ""}` : "",
+            toSend.length ? `Still to send: ${toSend.join(", ")}.${waits.length ? ` ${waits.join("; ")}` : ""}` : "",
+            goneNote(disconnected),
+            gaveUp ? `Closed after ${deferrals} tries.` : "",
             missed.length ? `Not posted: ${missed.map((c) => `${c.platform} (${c.error})`).join("; ")}` : "",
           ].filter(Boolean).join(" ")
           const { error: fanoutStatusErr } = await supabase.from("social_posts").update({
             status,
             published_at: sent.length ? new Date().toISOString() : null,
             error_message: allOk ? warnings.join(" ") || null : [note, ...warnings].join(" "),
-            ...(status === "scheduled" && waits.length ? { scheduled_for: new Date(Date.now() + Math.max(15 * 60_000, ...channels.map((c) => c.retryAfterMs ?? 0))).toISOString() } : {}),
+            ...(status === "scheduled" && (waits.length || disconnected.length) ? { scheduled_for: new Date(Date.now() + Math.max(15 * 60_000, ...channels.map((c) => c.retryAfterMs ?? 0))).toISOString() } : {}),
+            post_brief: { ...briefOf(post), deferrals },
             updated_at: new Date().toISOString(),
           }).eq("id", post.id)
           if (warnings.length) await tellAuthor(supabase, post, "A post went out, not exactly as laid out", warnings.join(" "))
@@ -648,8 +680,11 @@ export async function GET(request: Request) {
           results.push({ postId: post.id, status: "skipped", platform: post.platform, error: publishResult.error })
         } else if (publishResult.deferred) {
           // Nothing is live and nothing is wrong with the post: it goes on a later tick. The ledger's failure cap bounds this.
+          const deferrals = Number(briefOf(post).deferrals ?? 0) + (publishResult.uncounted ? 1 : 0)
+          const gaveUp = deferrals >= MAX_DEFERRALS
+          if (gaveUp) await tellAuthor(supabase, post, "A scheduled post was not posted", `Closed after ${deferrals} tries: ${publishResult.error ?? ""}`)
           const { error: deferErr } = await supabase.from("social_posts")
-            .update({ status: "scheduled", scheduled_for: new Date(Date.now() + (publishResult.retryAfterMs ?? 15 * 60_000)).toISOString(), error_message: publishResult.error ?? null, updated_at: new Date().toISOString() })
+            .update({ status: gaveUp ? "failed" : "scheduled", post_brief: { ...briefOf(post), deferrals }, scheduled_for: new Date(Date.now() + (publishResult.retryAfterMs ?? 15 * 60_000)).toISOString(), error_message: publishResult.error ?? null, updated_at: new Date().toISOString() })
             .eq("id", post.id).eq("status", "publishing")
           if (deferErr) console.error(`[publish-social-posts] post ${post.id} retry NOT scheduled: ${deferErr.message}`)
           results.push({ postId: post.id, status: "skipped", platform: post.platform, error: publishResult.error })
@@ -768,7 +803,7 @@ async function holdUnverified(svc: ReturnType<typeof createServiceClient>, post:
   const expired = n >= UNVERIFIED_MAX_HOLDS
   const { data, error } = await svc.from("social_posts")
     .update(expired
-      ? { status: "failed", error_count: n, error_message: `Not posted — it could not be checked after ${n} tries: ${why}`, updated_at: now.toISOString() }
+      ? { status: "failed", error_count: n, error_message: `Not posted — closed after ${n} tries: ${why}`, updated_at: now.toISOString() }
       : { scheduled_for: new Date(now.getTime() + Math.min(15 * 2 ** (n - 1), 360) * 60_000).toISOString(), error_count: n, error_message: `Held — ${why}`, updated_at: now.toISOString() })
     .eq("id", post.id).eq("status", "scheduled").select("id")
   if (error || !data?.length) { if (error) console.error(`[publish-social-posts] post ${post.id} hold NOT recorded (still not posted): ${error.message}`); return }
