@@ -496,7 +496,7 @@ async function main() {
       check(`${platform}: the link sent to the platform carries the tag`, has(sent) && has(final), { sent, final, e: out?.error, v: st?.validation })
     }
     const CG: any = await load("lib/ads/chatgpt-campaign.ts")
-    check("chatgpt: its link builder writes the tag", /tagAdDestination\(u\.toString\(\), campaignId\)/.test((await import("node:fs")).readFileSync(join(ROOT, "lib/ads/chatgpt-campaign.ts"), "utf8")) && !!CG)
+    check("chatgpt: its link builder writes the tag", /tagAdDestination\(u\.toString\(\), campaignId\)/.test(stripComments(readFileSync(join(ROOT, "lib/ads/chatgpt-campaign.ts"), "utf8"))) && !!CG)
     process.env.NEXT_PUBLIC_APP_URL = "https://example.test"
     const w = world("facebook"); w.tables.brokerage_brand_settings = [{ brokerage_id: "brk1", website_url: "acme.test" }]; w.tables.listings = []; w.tables.listing_landing_pages = []
     const site: any = await quiet(() => AD.resolveAdDestination(w, { brokerageId: "brk1", attribution: { adCampaignId: "c1" } }))
@@ -526,7 +526,11 @@ async function main() {
     const w = world("facebook")
     await publish(w)
     const sent = calls().find((c) => c.path?.endsWith("/adimages"))?.body?.bytes
-    check("the uploaded picture is the approved one WITH the logo on it", !!sent && sent !== PNG.toString("base64"), { sent: String(sent).slice(0, 40) })
+    // the plate itself: a 64x45 white-bordered mark, 16px in from the bottom right of the 200x120 picture
+    const sharp = (await import("sharp")).default
+    const px = async (x: number, y: number) => Array.from(await sharp(Buffer.from(String(sent ?? ""), "base64")).extract({ left: x, top: y, width: 1, height: 1 }).removeAlpha().raw().toBuffer()).join()
+    const seen = sent ? { plate: await px(122, 61), elsewhere: await px(10, 10) } : null
+    check("the uploaded picture carries the white logo plate, and is otherwise the approved one", seen?.plate === "255,255,255" && seen?.elsewhere === "136,170,204", seen)
   }
 
   console.log("\n[seal] the Google Ads developer token is sealed at rest and opens to itself")
@@ -544,8 +548,89 @@ async function main() {
     check("a sealed row is sealed and the connector reads the token", sealedRow(stored) && (await read(stored)) === "dev-token-fixture", { read: await read(stored) })
     check("an older plaintext row still reads", (await read("dev-token-fixture")) === "dev-token-fixture")
     check("control: a plaintext value is seen as not sealed", !sealedRow("dev-token-fixture"))
-    const route = (await import("node:fs")).readFileSync(join(ROOT, "app/api/integrations/oauth/[provider]/route.ts"), "utf8")
+    const route = stripComments(readFileSync(join(ROOT, "app/api/integrations/oauth/[provider]/route.ts"), "utf8"))
     check("the one writer seals it", /developer_token: encryptSecret\(process\.env\.GOOGLE_ADS_DEVELOPER_TOKEN/.test(route))
+  }
+
+  console.log("\n[fair] one screen on every ad text: generation, edit, approval, publish")
+  {
+    const K = await load("lib/ads/ad-plan.ts")
+    const BAD = ["Great For Bachelors", "A safe area away from the inner city crowd.", "Perfect for families with kids", "Ideal for a Christian family", "No immigrants"]
+    const why = async (t: string) => (await (K.adFairHousingReason?.(t) ?? Promise.resolve(null))) as string | null // never quiet() in parallel: it would leave the console muted
+    check("the two review phrases, familial status, religion and national origin are refused", (await Promise.all(BAD.map(why))).every((r) => r?.startsWith("Fair housing")), await Promise.all(BAD.map(why)))
+    check("control: 'walking distance to the beach' and 'family room' pass", (await why("Walking distance to the beach")) === null && (await why("Family room with a view")) === null)
+    const w = world("google", { status: "draft", objective: "leads", agent_user_id: "ag-seat", campaign_name: "Harbor", targeting_config: { listing_id: "l1" } })
+    w.tables.listings = [{ id: "l1", brokerage_id: "brk1", address: "12 Harbor Lane", city: "Destin", state: "FL", bedrooms: 3, bathrooms: 2, property_type: "single_family", has_pool: false, public_remarks: "" }]
+    w.tables.notifications = []
+    const who = { brokerageId: "brk1", userId: "ag-seat", userType: "agent" }
+    const made: any = await quiet(() => K.proposeAdPlan(w, who, "c1", {}, { ai: async () => ({ keywords: [], headlines: BAD.slice(0, 2), descriptions: BAD.slice(2) }) }))
+    const lines = JSON.stringify(made.plan?.copy ?? {})
+    const told = () => w.tables.notifications.filter((n: Row) => /Fair housing/.test(n.title)).length
+    check("generation: none of them reach the plan, and a person is told", made.ok && !BAD.some((t) => lines.includes(t)) && told() > 0, { lines, n: told() })
+    const from = made.plan?.copy.headlines[0]
+    const edits: any[] = []
+    for (const to of BAD.filter((t) => t.length <= 30)) edits.push(await quiet(() => K.editAdPlan(w, who, "c1", made.plan.version, { line: { kind: "headlines", from, to } })))
+    for (const to of BAD) edits.push(await quiet(() => K.editAdPlan(w, who, "c1", made.plan.version, { line: { kind: "descriptions", from: made.plan.copy.descriptions[1], to } })))
+    check("a person's edit is refused with 'Fair housing'", edits.every((e) => !e.ok && /^Fair housing/.test(e.error)), edits.map((e) => e.error))
+    const good: any = await quiet(() => K.editAdPlan(w, who, "c1", made.plan.version, { line: { kind: "descriptions", from: made.plan.copy.descriptions[1], to: "Walking distance to the beach. Family room." } }))
+    check("control: a lawful edit is saved", good.ok === true, good.error)
+    // a line that reached storage another way is caught at approval and at publish
+    const stored = w.tables.ad_campaigns[0].targeting_config.ad_plan
+    stored.copy.headlines[1] = "Great For Bachelors"
+    const appr: any = await quiet(() => K.approveAdPlan(w, who, "c1", stored.version, async () => ({ success: true })))
+    check("approval refuses a stored line", !appr.ok && /Fair housing/.test(appr.error), appr.error)
+    for (const [label, over] of [["refused", { headline: "Great For Bachelors" }], ["clean", { headline: "Harbor Lane Home" }]] as const) {
+      const p = world("facebook", { status: "approved", campaign_name: "Harbor", targeting_config: {} })
+      p.tables.ad_creative_variations = [{ id: "v1", brokerage_id: "brk1", ad_campaign_id: "c1", approval_status: "approved", primary_text: "See the home.", description: null, ...over }]
+      p.tables.notifications = []
+      p.tables.platform_credentials = [acct("house", "brokerage", "brk1")]
+      const r: any = await quiet(() => M.launchCampaignAsApprover?.("brk1", "c1", "u1", p) ?? Promise.resolve({}))
+      const fair = /Fair housing/.test(r.result?.reason ?? "")
+      check(`publish: a headline is scanned (${label})`, label === "refused" ? r.status === "skipped" && fair && p.tables.notifications.length > 0 : !fair, r)
+    }
+  }
+
+  console.log("\n[fair-tv] ChatGPT and TV copy")
+  {
+    const CG2 = await load("lib/ads/chatgpt-campaign.ts"), TV = await load("lib/ads/ctv-campaign.ts")
+    for (const [name, bad] of [["Great For Bachelors", true], ["Walking distance to the beach", false]] as const) {
+      const w = world("facebook"); w.tables.notifications = []; w.tables.listings = [{ id: "l1", brokerage_id: "brk1", address: "12 Harbor Lane", city: "Destin", state: "FL", zip: "32541", bedrooms: 3, bathrooms: 2, list_price: 500000, property_type: "single_family", photos: [], agent_id: null }]
+      w.tables.ad_campaigns = []; w.tables.listing_landing_pages = []
+      const a: any = await quiet(() => CG2.stageChatgptCampaign({ brokerageId: "brk1", agentUserId: "u1", listingId: "l1", campaignName: name, client: w }))
+      const t: any = await quiet(() => TV.stageCtvCampaign({ brokerageId: "brk1", agentUserId: "u1", listingId: "l1", dailyBudgetCents: 5000, targeting: {}, campaignName: name, client: w }))
+      const fa = /^Fair housing/.test(a.error ?? ""), ft = /^Fair housing/.test(t.error ?? "")
+      check(bad ? "ChatGPT and TV refuse the typed words and tell a person" : "control: lawful words are not refused for fair housing", bad ? fa && ft && w.tables.ad_campaigns.length === 0 && w.tables.notifications.length > 0 : !fa && !ft, { a: a.error, t: t.error })
+    }
+  }
+
+  console.log("\n[chatgpt-logo/seat] ChatGPT ad held without a logo; a team lead reaches only their team")
+  {
+    const C6 = await load("lib/ads/ad-creator.ts")
+    for (const logo of [false, true]) {
+      const w = world("facebook", { status: "draft", platform: "chatgpt", agent_user_id: "u1", targeting_config: {} })
+      if (!logo) delete w.tables.brokerages[0].logo_url
+      w.tables.ad_creative_variations = [{ id: "v1", brokerage_id: "brk1", ad_campaign_id: "c1", approval_status: "draft", headline: "Just listed", primary_text: "See the home.", description: null }]
+      G.__F5.session = { isAuthenticated: true, userId: "u1", brokerageId: "brk1", userType: "broker" }
+      const r: any = await quiet(() => C6.approveCreativeVariation("", "v1", ""))
+      const s2: any = await quiet(() => C6.updateCampaignStatus("", "c1", "", "approved"))
+      check(logo ? "control: with a logo the ChatGPT ad is not held for one" : "ChatGPT ad with no logo is held at approval",
+        logo ? !/Add your logo/.test(r.error ?? "") && s2.success === true : !r.success && /Add your logo/.test(r.error ?? "") && !s2.success && w.tables.ad_creative_variations[0].approval_status === "draft", { r, s2 })
+    }
+    const K = await load("lib/ads/ad-plan.ts")
+    const w = world("google", { status: "draft", objective: "leads", agent_user_id: "ag-seat", targeting_config: {} })
+    w.tables.users.push({ id: "lead1", brokerage_id: "brk1", user_type: "team_lead" }, { id: "lead2", brokerage_id: "brk1", user_type: "team_lead" })
+    w.tables.teams = [{ id: "t1", brokerage_id: "brk1", team_lead_id: "lead1" }, { id: "t2", brokerage_id: "brk1", team_lead_id: "lead2" }]
+    w.tables.team_members = [{ team_id: "t1", agent_id: "a1", brokerage_id: "brk1", is_active: true }]
+    w.tables.agents = [{ id: "a1", user_id: "ag-seat", brokerage_id: "brk1" }]
+    w.tables.ad_manager_actions = [{ id: "p1", brokerage_id: "brk1", status: "proposed", rationale: "x", action_input: { campaign_id: "c1", kind: "keywords" } }]
+    const edit = async (u: string) => ((await quiet(() => K.editAdPlan(w, { brokerageId: "brk1", userId: u, userType: "team_lead" }, "c1", 1, {}))) as any).error as string
+    check("another team's lead cannot edit the plan; this team's lead reaches it (control)", /another agent/.test(await edit("lead2")) && !/another agent/.test(await edit("lead1")), [await edit("lead2"), await edit("lead1")])
+    const items = async (u: string) => (((await quiet(() => M.adLoopItems?.(w, "brk1", u, "c1") ?? Promise.resolve([]))) as any[]) ?? []).length
+    check("waiting items show only to a seat that reaches the campaign", (await items("lead2")) === 0 && (await items("lead1")) === 1 && (await items("elsewhere")) === 0)
+    w.tables.brokerages[0].logo_url = "https://example.test/brokerage-logo.png"
+    w.tables.teams[0].logo_url = "https://example.test/team-logo.png"; w.tables.agents[0].team_id = "t1"; w.tables.platform_credentials = []
+    const brief: any = await quiet(() => M.adDecisionBrief?.(w, { brokerageId: "brk1", userId: "ag-seat" }, "c1") ?? Promise.resolve(null))
+    check("the approval panel shows the team logo the ad will carry", String(brief?.logo).endsWith("/team-logo.png"), brief?.logo)
   }
   console.log(`\nwave160-f5: ${passed} passed, ${failed} failed`)
   process.exit(failed ? 1 : 0)
