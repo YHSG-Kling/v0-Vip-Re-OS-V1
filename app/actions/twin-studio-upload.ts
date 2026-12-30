@@ -207,3 +207,43 @@ export async function uploadBrokerageVoiceSample(params: {
   const { data: pub } = supabase.storage.from(VOICE_BUCKET).getPublicUrl(path)
   return { ok: true, url: pub.publicUrl }
 }
+
+/**
+ * A person's own narration for one video: the audio, the script it reads and its word timings. Gated like every
+ * upload here (session tenant, audio only, size gate), and only for a video target of that tenant that is the
+ * caller's own unless the caller is a broker or admin.
+ */
+export async function uploadNarrationRecording(params: {
+  target: "listing_promo" | "newsletter"
+  targetId: string
+  base64: string
+  mimeType: string
+  script: string
+  words: Array<{ text: string; start: number; end: number }>
+}): Promise<{ ok: boolean; error?: string }> {
+  const ctx = await resolveWriteContextForTenant()
+  if (!ctx.ok || !ctx.brokerageId) return { ok: false, error: "Unauthorized" }
+  if (!params.mimeType.startsWith("audio/")) return { ok: false, error: "File must be audio" }
+  if (!/^[0-9a-f-]{36}$/i.test(params.targetId)) return { ok: false, error: "Unknown video" }
+  const gate = gateBase64Upload(VOICE_BUCKET, params.base64, params.mimeType)
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const { wordsSayScript, suppliedNarrationPath } = await import("@/lib/video/reel-voiceover")
+  const words = Array.isArray(params.words) ? params.words.slice(0, 600) : []
+  if (!words.every((w) => typeof w?.text === "string" && Number.isFinite(w.start) && Number.isFinite(w.end) && w.end >= w.start)) return { ok: false, error: "Word timings are not valid" }
+  if (!wordsSayScript(words, String(params.script ?? ""))) return { ok: false, error: "The word timings do not say the script" }
+
+  const supabase = createServiceClient()
+  const table = params.target === "newsletter" ? "newsletter_campaigns" : "listing_promo_videos"
+  const { data: row, error: rowError } = await supabase.from(table).select("id, agent_id").eq("id", params.targetId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+  if (rowError) return { ok: false, error: rowError.message }
+  if (!row) return { ok: false, error: "Unknown video" }
+  if ((row as { agent_id: string | null }).agent_id !== ctx.agentId && !isAdminOrBroker({ user_type: ctx.userType })) return { ok: false, error: "Only its agent or an admin may narrate this video" }
+
+  await ensureBucket(VOICE_BUCKET)
+  const audio = suppliedNarrationPath(ctx.brokerageId, params.targetId, extFromMime(params.mimeType, "mp3"))
+  const put = await supabase.storage.from(VOICE_BUCKET).upload(audio, Buffer.from(params.base64, "base64"), { contentType: params.mimeType, upsert: true })
+  if (put.error) return { ok: false, error: put.error.message }
+  const manifest = Buffer.from(JSON.stringify({ script: params.script, words, audio, uploadedAt: new Date().toISOString() }))
+  const filed = await supabase.storage.from(VOICE_BUCKET).upload(suppliedNarrationPath(ctx.brokerageId, params.targetId, "json"), manifest, { contentType: "application/json", upsert: true })
+  return filed.error ? { ok: false, error: filed.error.message } : { ok: true }
+}

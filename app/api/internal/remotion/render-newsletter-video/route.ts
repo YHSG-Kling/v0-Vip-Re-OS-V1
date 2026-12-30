@@ -264,7 +264,11 @@ export async function POST(req: NextRequest) {
 
     const budgetNotes: string[] = []
     let budgetOutcome: NarrationBudgetOutcome["outcome"] = "fit"
+    // A person's own recording brings its script: no model draft, and it passes the same outbound gate below.
+    const { loadSuppliedNarration } = await import("@/lib/video/reel-voiceover")
+    const supplied = await loadSuppliedNarration(svc, camp.brokerage_id, camp.id)
     const draft = async (violations: string[]): Promise<string> => {
+      if (supplied) return supplied.script
       const fix = violations.length > 0
         ? `\n\nResolve these violations from prior draft:\n- ${violations.join("\n- ")}`
         : ""
@@ -359,7 +363,7 @@ Return ONLY the spoken text.`) + fix
       .eq("agent_id", ledger.agent_id)
       .maybeSingle()
     const voiceId = (profile as { elevenlabs_voice_id?: string } | null)?.elevenlabs_voice_id ?? null
-    if (!voiceId) throw new Error("agent has no elevenlabs_voice_id — Settings → Voice & Avatar")
+    if (!voiceId && !supplied) throw new Error("agent has no elevenlabs_voice_id — Settings → Voice & Avatar")
 
     // MERGED ONTO THE ONE NARRATION PRIMITIVE (lane 76D, orphan doctrine §1.1).
     // This used to be `synthesizeSpeech({ text: script, voiceId })` + its own
@@ -374,7 +378,7 @@ Return ONLY the spoken text.`) + fix
     // contract is turned back into this route's throw (the ledger stamps
     // error_message) — a newsletter video never ships silent.
     const { prepareReelVoiceover } = await import("@/lib/video/reel-voiceover")
-    const voiceover = await prepareReelVoiceover({
+    const voiceover = supplied ?? await prepareReelVoiceover({
       brokerageId: camp.brokerage_id,
       narration:   script,
       voiceId,

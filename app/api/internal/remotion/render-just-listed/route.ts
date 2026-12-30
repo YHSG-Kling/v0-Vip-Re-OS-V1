@@ -275,7 +275,11 @@ export async function POST(req: NextRequest) {
     // 4. ElevenLabs voiceover → Supabase storage URL. The timestamped path also
     //    returns per-character alignment (when available) so captions are
     //    word-accurate; null alignment → the caption plan even-distributes.
-    const { url: voiceoverUrl, alignment: voiceoverAlignment, durationSeconds: voiceoverDurationSeconds } = await renderVoiceover({
+    // A person's own recording of THIS script (the approved one) is spoken instead of a synthesis.
+    const { loadSuppliedNarration, wordsSayScript } = await import("@/lib/video/reel-voiceover")
+    const supplied = await loadSuppliedNarration(svc, promo.brokerage_id, promo.id)
+    if (supplied && !wordsSayScript([{ text: supplied.script, start: 0, end: 0 }], script)) throw new Error("the supplied narration reads a different script from the approved one: no video is rendered")
+    const { url: voiceoverUrl, alignment: voiceoverAlignment, durationSeconds: voiceoverDurationSeconds } = supplied ?? await renderVoiceover({
       svc,
       brokerageId:   promo.brokerage_id,
       // agent_voice_profiles.agent_id is agents-class — the same class the promo
