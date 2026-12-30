@@ -388,6 +388,121 @@ function emailIntent(p: DispatchEmailParams, purpose?: EmailPrimaryPurpose): Sen
 function smsIntent(p: DispatchSmsParams): SendIntentSpec {
   return { kind: "sms", content: { to: p.to, message: p.message } }
 }
+// ─── The mailed address (CASS) — the ONE paid Lob check, for leads and contacts (wave 160 TZC) ──
+type AddressVerdict = "deliverable" | "undeliverable" | "no_verdict" | "claimed_elsewhere"
+
+/** Buys at most ONE Lob verdict per (record, address): the action ledger's idempotency key is the claim, a concurrent or
+ *  later caller reads the winner's verdict, and "no verdict" settles as a deferral so it may be asked again. A verdict is
+ *  stamped on the row that holds the address (`stored`) and metered. */
+async function buyAddressCheck(
+  params: DispatchDirectMailParams,
+  subject: { type: "lead" | "contact"; id: string },
+  address: { line: string; city: string | null; state: string | null; zip: string | null },
+  stored: { table: "leads" | "contacts"; id: string } | null,
+): Promise<AddressVerdict> {
+  const key = [address.line, (address.zip ?? "").slice(0, 5)].join("|").trim().replace(/\s+/g, " ").toLowerCase()
+  let spent = 0
+  return withActionLedger<AddressVerdict>(
+    {
+      brokerageId: params.brokerageId, action: "data.mailing_address.verify", actor: { type: "system" }, subject,
+      channel: "direct_mail", systemSource: params.systemSource ?? "direct_mail_gate",
+      idempotencyKey: `address-check:${params.brokerageId}:${subject.id}:${createHash("sha256").update(key).digest("hex").slice(0, 32)}`,
+    },
+    async () => {
+      const { verifyAddressViaLob } = await import("@/lib/external/lob-address-verify")
+      const { data: lob, cost } = await verifyAddressViaLob({ primary_line: address.line, city: address.city ?? undefined, state: address.state ?? undefined, zip_code: address.zip ?? undefined })
+      const decision = interpretLobForGate(lob)
+      if (decision.action === "defer") return "no_verdict"
+      spent = cost
+      if (stored) {
+        const now = new Date().toISOString()
+        const patch = { ...decision.patch, updated_at: now, ...(stored.table === "contacts" ? { mailing_address_verified_at: now } : {}) }
+        const { error: lobGateErr } = await createServiceClient().from(stored.table).update(patch).eq("id", stored.id).eq("brokerage_id", params.brokerageId)
+        if (lobGateErr) console.error(`[dispatch] Lob address-verify verdict NOT saved on ${stored.table}: ${lobGateErr.message}`)
+      }
+      if (cost > 0) {
+        try {
+          const { meterVendorSpend } = await import("@/lib/vendor-governance/meter-vendor")
+          await meterVendorSpend({ vendorName: "lob", usageType: "address_verify", cost, brokerageId: params.brokerageId, systemSource: "direct_mail_gate", metadata: { [`${subject.type}Id`]: subject.id, result: decision.reason } })
+        } catch { /* metering never breaks the send */ }
+      }
+      return decision.action === "block" ? "undeliverable" : "deliverable"
+    },
+    {
+      settle: (v) => v === "no_verdict"
+        ? { status: "skipped", outcome: "deferred" }
+        : { status: "executed", outcome: v, provider: "lob", costUsd: spent },
+      replay: (claim) => claim.kind === "replay" && (claim.entry.outcome === "deliverable" || claim.entry.outcome === "undeliverable")
+        ? claim.entry.outcome
+        : "claimed_elsewhere",
+    },
+  )
+}
+
+const ADDRESS_WAIT = "Waiting on address check — no verdict yet; nothing was mailed and it will be asked again."
+
+/** Null = mail it. A CONTACT's mailed address needs a Lob verdict (on the contact row, the linked lead row that holds it,
+ *  or bought now) and no verdict DEFERS. A LEAD with no contact keeps its own rule: checked once on the lead row, and a
+ *  missing verdict proceeds on the flag the lead gate already required. */
+async function mailedAddressGate(params: DispatchDirectMailParams, leadRow: MailingGateLead | null): Promise<DispatchResult | null> {
+  const wait: DispatchResult = { success: false, providerKey: "address_check_gate", deferred: true, error: ADDRESS_WAIT }
+
+  if (!params.contactId) {
+    const l = leadRow
+    if (!params.leadId || !l || !needsCassCheck(l)) return null
+    const verdict = await buyAddressCheck(params, { type: "lead", id: params.leadId },
+      { line: l.mailing_address ?? "", city: l.mailing_city, state: l.mailing_state, zip: l.mailing_zip },
+      { table: "leads", id: params.leadId })
+    if (verdict === "claimed_elsewhere") return wait
+    if (verdict === "undeliverable") {
+      return { success: false, providerKey: "lead_gate", error: "Lead mailing address failed Lob CASS verification (undeliverable) — Lob send blocked; flag corrected so it won't retry on mail." }
+    }
+    return null
+  }
+
+  const svc = createServiceClient()
+  const { data: contact, error: contactError } = await svc
+    .from("contacts")
+    .select("id, brokerage_id, mailing_address, mailing_city, mailing_state, mailing_zip, zip_code, mailing_address_verified, mailing_address_source")
+    .eq("id", params.contactId)
+    .maybeSingle()
+  if (contactError) return wait
+  const c = contact as (MailingGateLead & { brokerage_id: string | null; zip_code: string | null }) | null
+  if (!c || c.brokerage_id !== params.brokerageId) {
+    return { success: false, providerKey: "contact_gate", error: "Contact not found for this brokerage" }
+  }
+
+  const at = (line: string | null | undefined, zip: string | null | undefined) =>
+    `${String(line ?? "").trim().replace(/\s+/g, " ").toLowerCase()}|${String(zip ?? "").trim().slice(0, 5)}`
+  const mailed = at(params.mailingAddress, params.zip)
+
+  // Which record holds the address being printed: the contact's own, else a lead linked to this contact.
+  let row: MailingGateLead = { mailing_address: params.mailingAddress, mailing_city: params.city, mailing_state: params.state, mailing_zip: params.zip, mailing_address_verified: null, mailing_address_source: null }
+  let stored: { table: "leads" | "contacts"; id: string } | null = null
+  if (c.mailing_address && at(c.mailing_address, c.mailing_city || c.mailing_state || c.mailing_zip ? c.mailing_zip : c.zip_code) === mailed) {
+    row = c
+    stored = { table: "contacts", id: params.contactId }
+  } else {
+    const { data: leads, error: leadsError } = await svc
+      .from("leads")
+      .select("id, mailing_address, mailing_city, mailing_state, mailing_zip, mailing_address_verified, mailing_address_source")
+      .eq("contact_id", params.contactId)
+      .eq("brokerage_id", params.brokerageId)
+    if (leadsError) return wait
+    const hit = ((leads ?? []) as Array<MailingGateLead & { id: string }>).find((l) => at(l.mailing_address, l.mailing_zip) === mailed)
+    if (hit) { row = hit; stored = { table: "leads", id: hit.id } }
+  }
+
+  const blocked: DispatchResult = { success: false, providerKey: "contact_gate", error: "Contact mailing address is undeliverable or a piece came back from it — Lob send blocked until the address changes." }
+  if (needsCassCheck(row, "contact")) {
+    const verdict = await buyAddressCheck(params, { type: "contact", id: params.contactId },
+      { line: params.mailingAddress, city: params.city, state: params.state, zip: params.zip }, stored)
+    if (verdict === "undeliverable") return blocked
+    return verdict === "deliverable" ? null : wait
+  }
+  return row.mailing_address_verified === true ? null : blocked
+}
+
 function mailIntent(p: DispatchDirectMailParams, onKey: (key: string) => void): SendIntentSpec {
   return {
     kind: "direct_mail", onKey,
@@ -596,6 +711,8 @@ interface DispatchResult {
   error?: string
   /** Soft vendor-budget warning (≥80% of the monthly ceiling) — the send PROCEEDED. */
   budgetWarning?: string
+  /** Wave 160 TZC: nothing was sent and nothing was ruled (no address verdict yet) — keep the unit of work and re-ask. */
+  deferred?: boolean
 }
 
 // ─── Vendor-budget pre-flight — the platform-spend ceiling applied at the egress gate ──
@@ -1998,6 +2115,7 @@ export async function dispatchDirectMail(
   // on the lead so we don't pay Lob for an undeliverable piece. The gate
   // lives inside dispatch (not just at the trigger) so every caller —
   // workflow adapters, AI-ISA, marketing-agent resolutions — is covered.
+  let leadRow: MailingGateLead | null = null
   if (params.leadId) {
     const svc = createServiceClient()
     const { data: lead } = await svc
@@ -2019,40 +2137,8 @@ export async function dispatchDirectMail(
         error:       "Lead mailing address not verified — Lob send blocked. Run lob-address-verify first.",
       }
     }
-
-    // ── CASS deliverability gate ────────────────────────────────────────────
-    // mailing_address_verified=true only means "an address string exists" (set naively at promotion).
-    // Before we pay Lob for a physical piece, CASS-verify ONCE via Lob so the flag the gate above
-    // trusts is HONEST. Deliverable → standardize + mark lob_cass (idempotent). Undeliverable → block
-    // this send AND correct the flag to false so speed-to-lead stops choosing direct_mail for this cold
-    // lead. Provider-gated (no LOB_API_KEY / transient → defer to the existing flag, never block).
-    if (needsCassCheck(l)) {
-      const { verifyAddressViaLob } = await import("@/lib/external/lob-address-verify")
-      const { data: lob, cost } = await verifyAddressViaLob({
-        primary_line: l.mailing_address ?? "",
-        city:         l.mailing_city ?? undefined,
-        state:        l.mailing_state ?? undefined,
-        zip_code:     l.mailing_zip ?? undefined,
-      })
-      const decision = interpretLobForGate(lob)
-      if (decision.action !== "defer") {
-        const { error: lobGateErr } = await svc.from("leads").update({ ...decision.patch, updated_at: new Date().toISOString() }).eq("id", params.leadId)
-        if (lobGateErr) console.error(`[dispatch] Lob address-verify verdict NOT saved on the lead: ${lobGateErr.message}`)
-        if (cost > 0) {
-          try {
-            const { meterVendorSpend } = await import("@/lib/vendor-governance/meter-vendor")
-            await meterVendorSpend({ vendorName: "lob", usageType: "address_verify", cost, brokerageId: params.brokerageId, systemSource: "direct_mail_gate", metadata: { leadId: params.leadId, result: decision.reason } })
-          } catch { /* metering never breaks the send */ }
-        }
-      }
-      if (decision.action === "block") {
-        return {
-          success:     false,
-          providerKey: "lead_gate",
-          error:       "Lead mailing address failed Lob CASS verification (undeliverable) — Lob send blocked; flag corrected so it won't retry on mail.",
-        }
-      }
-    }
+    // The paid CASS check runs at the mailpiece itself (mailedAddressGate), after every free gate and check has passed.
+    leadRow = l
   }
 
   // ── De-Conflict gate (over-touch suppression) ────────────────────────────
@@ -2093,9 +2179,11 @@ export async function dispatchDirectMail(
   // dispatchDirectMail; if Lob keys are absent it returns a clean unconfigured error.
   const lobApiKey = process.env.LOB_API_KEY
   if (!lobApiKey) {
+    // No verdict can be bought and no piece printed: a DEFERRAL (wave 160 TZC) — a held approved piece, never a failed one.
     const result: DispatchResult = {
       success: false,
-      providerKey,
+      providerKey: "provider_config_gate",
+      deferred: true,
       error: "Direct mail provider (Lob) not configured. Add LOB_API_KEY to environment variables.",
     }
     return result
@@ -2171,6 +2259,10 @@ export async function dispatchDirectMail(
     systemSource: params.systemSource,
   })
   if (mailBudget.refusal) return mailBudget.refusal
+
+  // LAST gate before the mailpiece, because it is the only one that costs money.
+  const addressHeld = await mailedAddressGate(params, leadRow)
+  if (addressHeld) return addressHeld
 
   let data: { id?: string }
   try {

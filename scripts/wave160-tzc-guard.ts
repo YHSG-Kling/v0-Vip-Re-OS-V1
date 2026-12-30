@@ -210,17 +210,23 @@ async function main() {
     const row = await edited()
     return (row.mailing_address_verified === false && row.mailing_address_source === null && cc.checkQuietHours("+12705550100", new Date("2026-12-30T13:30:00Z"), cc.recipientLocationEvidence(row)).basis === "conservative") || row
   })
+  // DESIGN CHANGE (coordinator, after c4fcdc173): the resolver never pays. It answers the candidate and its state; the paid
+  // check, its verdicts and "no verdict" are proved through real sends in scripts/wave160-tzc-mail-guard.ts.
   const toB = async (m: any) => {
     await edited()
     const r = await mail(m, DELIVERABLE)
-    return (r.asked === "40202" && r.a?.zip === "40202" && r.a.street === "9 Main St" && r.a.source === "contact_direct" && tables.contacts[0].mailing_address_verified === true) || r
+    return (r.asked === "" && r.a?.zip === "40202" && r.a.street === "9 Main St" && r.a.source === "contact_direct" && r.a.verification === "needs_check") || r
   }
-  await check("edited from A to B with the lead's verified A on file: verifies B and mails B", () => toB(resolver))
+  await check("edited from A to B with the lead's verified A on file: answers B, to be checked, and buys nothing", () => toB(resolver))
   await control("an unverified contact address falls through to the lead's", RA, "if (c.mailing_address?.trim()) {", "if (c.mailing_address?.trim() && c.mailing_address_verified === true) {", toB)
-  for (const [label, verdict] of [["unverifiable", { verified: false, deliverability: "undeliverable", standardized: {} }], ["no verdict available", null]] as const) {
-    await check(`B ${label}: held, never A`, async () => { await edited(); const r = await mail(resolver, verdict); return (r.a === null && r.asked === "40202") || r })
-  }
-  await check("a ruled or returned address is held without buying a second verdict", async () => {
+  await check("only a Lob-ruled address reads as verified", async () => {
+    tables = { contacts: [{ ...person(), mailing_address_source: "lob_cass" }], leads: [] }
+    const ruled = (await mail(resolver, null)).a?.verification
+    tables = { contacts: [{ ...person(), mailing_address_source: "enrichment" }], leads: [] }
+    const flagged = (await mail(resolver, null)).a?.verification
+    return `${ruled} ${flagged}` === "verified needs_check" || `${ruled} ${flagged}`
+  })
+  await check("a ruled or returned address is held", async () => {
     const out: string[] = []
     for (const source of ["lob_cass", "lob_returned_to_sender"]) {
       tables = { contacts: [{ ...person(), mailing_address_verified: false, mailing_address_source: (await load("lib/providers/mailing-cass-gate.ts"))[source === "lob_cass" ? "CASS_SOURCE" : "RETURNED_MAIL_SOURCE"] }], leads: [oldLead()] }
