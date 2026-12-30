@@ -6,6 +6,7 @@
  *   a  a home's value is a stored estimate or nothing (the annual report no longer compounds 4% a year)
  *   b  a visitor's words are not forwarded to the seller
  *   c  a contingency deadline is never assumed
+ *   d  listing appointments: one agent, their own calendar, no double booking
  *   f  private listing terms are never voiced
  *   g  an inferred life event says it is unconfirmed
  *   h  only an IDX activity that says "saved" is recorded as a save
@@ -111,6 +112,8 @@ const S = "globalThis.__F6"
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}",
+  "next/headers": "export async function headers(){ return { get(){ return null } } }; export async function cookies(){ return { get(){}, getAll(){ return [] } } }",
+  "@/lib/providers/calendar/personal-calendar": `export async function getBusyViaPersonal(){ const c = ${S}.cal; if (c === "throw") throw new Error("credential read refused"); return c === undefined ? { success: true, busy: [] } : c }; export async function hasPersonalCalendar(){ return true }`,
   "@/lib/supabase/service": `export function createServiceClient(){ return ${S}.db }`,
   "@/lib/providers/dispatch": `export async function dispatchEmail(a){ ${S}.sent.push(a); return { success: true, providerKey: "stub" } }; export async function dispatchSms(a){ ${S}.sent.push(a); return { success: true } }`,
 }
@@ -172,6 +175,53 @@ async function sectionC() {
   check("a refused offer read is `unread`, never \"nothing to set\"", r3.unread === "permission denied", r3)
 }
 
+async function sectionD() {
+  console.log("\n[d] listing appointments: one agent, their own calendar, no double booking")
+  const mod = await load("app/actions/home-value.ts")
+  if (mod.__err) { check("home-value actions load", false, mod.__err); return }
+  const world = () => ({
+    brokerages: [{ id: B, state: "TX" }],
+    agents: [{ id: "a1", brokerage_id: B, user_id: "u1", is_active: true, phone_mobile: "+15555550100", users: { first_name: "Sam", last_name: "Ortiz", email: "sam@example.test" } }],
+    contacts: [{ id: "c1", brokerage_id: B, first_name: "Dana", last_name: "Reyes" }],
+    valuation_requests: [{ id: "r1", brokerage_id: B, contact_id: "c1", agent_id: "a1", property_address: "12 Harbor Lane", submitted_at: "2026-12-01" }],
+    users: [{ id: "lead-desk", brokerage_id: B, user_type: "broker" }],
+  })
+  const notices = (db: any) => (db.t.notifications ?? []) as Row[]
+  use(world())
+  const ok = await mod.getListingAppointmentSlots(B, "r1")
+  const slots = ok.agents?.[0]?.slots ?? []
+  check("[control] a readable calendar offers the request's agent's times", ok.success === true && ok.agents.length === 1 && slots.length > 0, ok)
+  check("…and nothing returned names an email, a phone or a user id", !/example\.test|5555550100|"u1"/.test(JSON.stringify(ok)))
+  use(world())
+  const stranger = await mod.getListingAppointmentSlots(B, "not-a-request")
+  check("a brokerage id with no request of its own lists nobody", stranger.success === false && !stranger.agents, stranger)
+  const book = (startAt: string) => mod.scheduleSellerListingAppointment({ contactId: "c1", agentId: "a1", brokerageId: B, startAt, endAt: new Date(Date.parse(startAt) + 3_600_000).toISOString(), propertyAddress: "POSTED WORDS", contactName: "POSTED NAME" })
+  for (const [label, cal] of [["not connected", null], ["a failed read", { success: false, error: "503" }], ["a thrown read", "throw"]] as const) {
+    const db = use(world()); G.__F6.cal = cal
+    const list = await mod.getListingAppointmentSlots(B, "r1")
+    await mod.getListingAppointmentSlots(B, "r1")
+    const tried = await book(slots[0]?.startAt ?? new Date(Date.now() + 20 * 86_400_000).toISOString())
+    check(`calendar ${label}: no times, no booking, the homeowner is told who will reach out`, list.success === false && /Sam will reach out/.test(list.error) && tried.success === false && (db.t.calendar_events ?? []).length === 0, { list, tried })
+    check(`calendar ${label}: the agent is told once that day, not per click`, notices(db).filter((n) => n.type === "calendar_unreadable").length === 1, notices(db))
+  }
+  const db = use(world())
+  const first = await book(slots[0].startAt)
+  const again = await book(slots[0].startAt)
+  const half = await book(new Date(Date.parse(slots[0].startAt) + 1_800_000).toISOString())
+  const ev = (db.t.calendar_events ?? [])[0]
+  check("[control] an offered time books once", first.success === true && db.t.calendar_events.length === 1, first)
+  check("the same hour and a half-hour across it are both refused", again.success === false && half.success === false && db.t.calendar_events.length === 1, { again, half })
+  check("the record's name and address are stamped, not the posted words", ev?.metadata?.contact_name === "Dana Reyes" && ev?.metadata?.property_address === "12 Harbor Lane", ev?.metadata)
+  use(world()); G.__F6.cal = { success: true, busy: [{ start: Date.parse(slots[0].startAt), end: Date.parse(slots[0].endAt) }] }
+  const busy = await mod.getListingAppointmentSlots(B, "r1")
+  const taken = await book(slots[0].startAt)
+  check("an external busy hour is neither offered nor bookable", busy.success === true && busy.agents[0].slots.every((x: any) => x.startAt !== slots[0].startAt) && taken.success === false, taken)
+  const gone = world(); gone.agents[0].is_active = false
+  const dbi = use(gone)
+  await mod.getListingAppointmentSlots(B, "r1"); const told = await mod.getListingAppointmentSlots(B, "r1")
+  check("an inactive agent: the lead desk is told once and the homeowner hears that", /brokerage has been asked/.test(told.error ?? "") && notices(dbi).filter((n) => n.type === "home_value_needs_agent").length === 1, { told, n: notices(dbi) })
+}
+
 async function sectionF() {
   console.log("\n[f] private listing terms are never voiced")
   const mod = await load("lib/cma/customer-facing-guard.ts")
@@ -201,7 +251,7 @@ async function sectionH() {
   check("[control] the finder sees the hard-coded save", /activity: \{ kind: "listing_saved"/.test(`activity: { kind: "listing_saved",`) && !/activity: \{ kind: "listing_saved", propertyAddress: act/.test(body))
 }
 
-const SECTIONS: Array<[string, () => Promise<void>]> = [["a", sectionA], ["b", sectionB], ["c", sectionC], ["f", sectionF], ["g", sectionG], ["h", sectionH]]
+const SECTIONS: Array<[string, () => Promise<void>]> = [["a", sectionA], ["b", sectionB], ["c", sectionC], ["d", sectionD], ["f", sectionF], ["g", sectionG], ["h", sectionH]]
 async function main() {
   console.log(`WAVE 160 F6 — tree: ${ROOT}${ROOT === process.cwd() ? "" : " (BASE)"}`)
   for (const [name, run] of SECTIONS) {
