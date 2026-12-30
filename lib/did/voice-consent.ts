@@ -1270,7 +1270,9 @@ export interface LikenessRetentionRow {
   likeness_ids?: string[] | null
 }
 
-/** PURE: the latest interaction among the given times (unparseable times ignored); null when none parses. */
+/** PURE: the latest interaction among the given times (unparseable times ignored); null when none parses.
+ *
+ *  @proofSeam scripts/wave159-l-guard.ts O5 drives a set with an unreadable time; the production caller is runLikenessRetentionSweep below. */
 export function latestInteraction(times: ReadonlyArray<string | null | undefined>): string | null {
   let best = -Infinity
   for (const t of times) { const ms = Date.parse(String(t ?? "")); if (Number.isFinite(ms) && ms > best) best = ms }
@@ -1292,7 +1294,9 @@ export function likenessRetentionDue(row: Pick<LikenessRetentionRow, "expires_at
 
 /** PURE — IS THIS WITHDRAWAL'S DESTRUCTION OVERDUE? True when it was withdrawn LIKENESS_DESTRUCTION_ESCALATE_DAYS ago or more
  *  (and less than a year ago — older rows were escalated in their time), its provider deletion was not confirmed, and not every
- *  deletion task it wrote is completed. */
+ *  deletion task it wrote is completed.
+ *
+ *  @proofSeam scripts/wave159-l-guard.ts O5 drives a recent, an overdue, a confirmed and a completed withdrawal; the production caller is runLikenessRetentionSweep below. */
 export function likenessDestructionOverdue(revokedAt: string | null | undefined, reach: { providerVoice?: { deleted?: boolean } | null; humanTaskIds?: string[] | null } | null | undefined, taskStatus: ReadonlyMap<string, string>, now: Date): boolean {
   const at = Date.parse(String(revokedAt ?? ""))
   if (!Number.isFinite(at)) return false

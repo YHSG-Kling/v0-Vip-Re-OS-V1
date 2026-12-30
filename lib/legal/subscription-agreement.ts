@@ -656,12 +656,13 @@ export interface LegalApprovalRow {
   approved_at?: string | null
 }
 
-/** A promise a version makes that its clause map does not record as kept (Today not Present or Held), with the clearance memo
+/** A promise a version makes that its clause map does not record as kept (Today not Present; Held, Partial and Missing are open), with the clearance memo
  *  string that keeps it. The generator writes these from each document's clause map (scripts/generate-platform-legal-texts.ts). */
 export interface LegalOpenPromise { id: string; clause: string; today: string; memoStrings: string[] }
 
-/** PURE: the open promises in one plain sentence each ("PL-02-06 (§3 …) is Missing — clearance memo string B-02"). */
-export function openPromiseSentences(promises: readonly LegalOpenPromise[]): string[] {
+/** PURE: the open promises in one plain sentence each ("PL-02-06 (§3 …) is Missing — clearance memo string B-02"). Not exported: its
+ *  callers are templatePromiseRefusalIn and legalDocumentBinding in this file, and the proof reads its words through them. */
+function openPromiseSentences(promises: readonly LegalOpenPromise[]): string[] {
   return promises.map((p) => `${p.id} (${p.clause}) is ${p.today.split(/\s+[—-]\s+/)[0]}${p.memoStrings.length ? ` — clearance memo ${p.memoStrings.length > 1 ? "strings" : "string"} ${p.memoStrings.join(", ")}` : " — no memo string keeps it yet"}`)
 }
 
