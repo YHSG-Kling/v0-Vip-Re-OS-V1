@@ -1,3 +1,4 @@
+import { logoFileReadable } from "@/lib/branding/logo-readable"
 import { LogoHeld } from "@/components/branding/logo-held"
 import { notFound } from "next/navigation"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -67,6 +68,7 @@ export default async function RecruitingLandingPage({ params, searchParams }: Pa
 
   const logoUrl = (await resolveBrandLogo({ brokerageId: brokerage.id })) ?? brokerage.logo_url ?? null
   if (!logoUrl) return <LogoHeld />
+  if (!(await logoFileReadable(logoUrl))) return <LogoHeld unreadable />
 
   return (
     <RecruitingLandingClient
