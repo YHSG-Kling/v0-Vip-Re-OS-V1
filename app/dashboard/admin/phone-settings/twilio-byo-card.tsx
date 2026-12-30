@@ -33,7 +33,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { PhoneCall, Loader2, CheckCircle2, AlertTriangle } from "lucide-react"
-import { setTwilioByoCredsAction, startTelephoneConnectAction, disconnectTelephoneAction, setTelephoneConnectionNumberAction, checkTelephoneRegistrationAction, getSeatPhoneConnectionsAction, approveSeatPhoneConnectionAction, revokeSeatPhoneConnectionAction, type TelephoneControlView } from "@/app/actions/voice-tenancy"
+import { setTwilioByoCredsAction, startTelephoneConnectAction, disconnectTelephoneAction, setTelephoneConnectionNumberAction, checkTelephoneRegistrationAction, getSeatPhoneConnectionsAction, approveSeatPhoneConnectionAction, revokeSeatPhoneConnectionAction, setSeatConnectionApprovalPolicyAction, type TelephoneControlView } from "@/app/actions/voice-tenancy"
 
 /** SEATS' AND TEAMS' OWN ACCOUNTS (LV-COMMS): a supervisor sees each one, revokes it, and approves it again. Shown only when the
  *  server says this viewer supervises; every change is judged again by the action. */
@@ -56,11 +56,17 @@ function SeatAccountSupervision() {
     } catch (e) { setMsg((e as Error).message) }
     await load()
   })
-  if (!phones?.connections.length && !socials.length) return null
+  if (!phones && !socials.length) return null
   return (
     <div className="mt-6 space-y-2 border-t pt-4 text-sm">
       <p className="font-medium">Accounts your agents and teams connected</p>
       <p className="text-muted-foreground">Revoking switches the account off. They can reconnect it; it stays off until you approve it again.</p>
+      {phones && (
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={phones.approvalRequired} disabled={pending} onChange={(e) => act(() => setSeatConnectionApprovalPolicyAction({ required: e.target.checked }))} />
+          A phone account an agent or team connects waits for approval (brokerage admins change this)
+        </label>
+      )}
       {(phones?.connections ?? []).map((c) => (
         <div key={c.id} className="flex items-center justify-between gap-2">
           <span>{`Phone · ${c.owner}${c.accountSidLast4 ? ` · ${c.accountSidLast4}` : ""}${c.approval === "pending" ? " · waiting for approval" : ""}${c.active ? "" : " · off"}`}</span>
