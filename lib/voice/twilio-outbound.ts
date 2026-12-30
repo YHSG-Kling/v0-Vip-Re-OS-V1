@@ -45,6 +45,18 @@ export interface OutboundCallBrief {
    *  — a caller that never resolved one (or isn't AI-ISA) leaves the number's
    *  own cascade as the only source, exactly as before this field existed. */
   elevenlabsVoiceId?: string | null
+  /** What a voicemail this call leaves is FOR (09 A7): "transaction" (a transactional dial), "conversation" (a call back the person
+   *  asked for), else "marketing". The machine-answer branch HOLDS a marketing voicemail until the shared toll-free opt-out line is
+   *  live (lib/communication/call-disclosures.ts marketingVoiceMessageHold). A brief without it — written before this field — is
+   *  read as marketing (fail closed: no voicemail left). */
+  messagePurpose?: "marketing" | "transaction" | "conversation" | null
+}
+
+/** PURE: the purpose a dial's voicemail would serve, from the dial's own flags. */
+export function outboundMessagePurpose(p: { transactional?: boolean | null; channelPurpose?: string | null }): "marketing" | "transaction" | "conversation" {
+  if (p.transactional === true) return "transaction"
+  if (p.channelPurpose === "conversation") return "conversation"
+  return "marketing"
 }
 
 /** PURE: serialize the brief into ai_notes (capped — it rides a text column). */
@@ -56,6 +68,7 @@ export function encodeOutboundBrief(brief: OutboundCallBrief): string {
     firstMessage: brief.firstMessage?.slice(0, 300) ?? null,
     systemPrompt: brief.systemPrompt?.slice(0, 2000) ?? null,
     elevenlabsVoiceId: brief.elevenlabsVoiceId?.slice(0, 100) ?? null,
+    messagePurpose: brief.messagePurpose ?? null,
   })
 }
 
@@ -73,6 +86,7 @@ export function decodeOutboundBrief(aiNotes: string | null | undefined): Outboun
       firstMessage: typeof p.firstMessage === "string" ? p.firstMessage : null,
       systemPrompt: typeof p.systemPrompt === "string" ? p.systemPrompt : null,
       elevenlabsVoiceId: typeof p.elevenlabsVoiceId === "string" ? p.elevenlabsVoiceId : null,
+      messagePurpose: p.messagePurpose === "transaction" || p.messagePurpose === "conversation" || p.messagePurpose === "marketing" ? p.messagePurpose : null,
     }
   } catch {
     return null
@@ -333,6 +347,7 @@ async function placeOutboundAiCallUnledgered(svc: any, params: PlaceOutboundPara
       firstMessage: params.firstMessage ?? null,
       systemPrompt: params.systemPrompt ?? null,
       elevenlabsVoiceId: params.elevenlabsVoiceId ?? null,
+      messagePurpose: outboundMessagePurpose({ transactional: params.transactional ?? false, channelPurpose: params.channelPurpose ?? null }),
     }),
   }).select("id").single()
   if (insErr) {
