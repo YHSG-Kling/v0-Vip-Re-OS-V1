@@ -22,6 +22,7 @@
  * pre-146 comment promised that re-check; the code never made it).
  */
 import { createServiceClient } from "@/lib/supabase/service"
+import { recordSelfHeal } from "@/lib/kernel/self-heal-ledger"
 import { sentinelWrite, recordBestEffortLoss } from "@/lib/kernel/write-sentinel"
 import { KernelEvent } from "@/lib/kernel/events"
 // From its own module, not the lib/kernel barrel (the barrel would drag every kernel module into each importer's graph).
@@ -49,6 +50,8 @@ interface OptOutWriteParams {
   channel: OptOutChannel | "telephone"
   source: OptOutSource
   rawMessage?: string
+  /** The request was unclear (detectOptOutIntent `ambiguous`): once the stop is saved, a person is asked to confirm it. */
+  needsConfirmation?: boolean
 }
 
 export interface OptOutResult {
@@ -132,6 +135,22 @@ export async function recordStopEverywhere(
 }
 
 
+/** One open Exception Center item per person (`subject`), for a person to confirm a stop request. Never throws.
+ *  "unclear": calls and texts ARE stopped and the words need reading. "not_written": nothing was saved (the platform line, or
+ *  a number no tenant owns) and a person records it. */
+export async function raiseStopToConfirm(svc: Svc, p: { brokerageId: string | null; subject: string; words: string; why: "unclear" | "not_written" }): Promise<void> {
+  try {
+    const { data: open, error } = await svc.from("self_heal_events").select("id").eq("subject", p.subject).eq("action", "stop_request_confirm").eq("outcome", "escalated").limit(1)
+    if (!error && open?.length) return
+    const reason = p.why === "unclear"
+      ? "Automated calls and texts were stopped on an unclear request. A person confirms what was meant."
+      : "A person asked to stop and nothing was saved. A person records it."
+    await recordSelfHeal(svc, { brokerageId: p.brokerageId, domain: "data_flow", subject: p.subject, action: "stop_request_confirm", outcome: "escalated", detail: { flow: "stop_request_confirm", reason: `${reason} Their words: "${p.words.slice(0, 200)}"` } })
+  } catch (e) {
+    console.error(`[opt-out] the stop request for ${p.subject} was not filed for confirmation: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
 /** Spoken after a REFUSED stop write, whether the call then ends or goes to a person (wave 160 LP1, integrator ruling: never
  *  claim or promise a removal that was not saved). raiseSpokenOptOutNotRecorded files the exception a person acts on.
  *  TOMBSTONE: OPT_OUT_HANGUP_LINE ("we won't call you again") — this line is its survivor. */
@@ -189,6 +208,8 @@ export interface SpokenStopInput {
   callId: string | null
   agentUserId?: string | null
   words: string
+  /** The detector could not read the request for certain: stopped, and filed for a person to confirm. */
+  confirm?: boolean
 }
 export interface SpokenStopResult {
   outcome: "recorded" | "refused" | "email_handoff"
@@ -230,6 +251,7 @@ export async function honorSpokenStop(svc: Svc, p: SpokenStopInput): Promise<Spo
     await raiseSpokenOptOutNotRecorded(svc, { ...entity, brokerageId: p.brokerageId, callId: p.callId, agentUserId: p.agentUserId ?? null, error: refusal, emailRequest: p.channel === "email" })
     return p.channel === "email" ? { outcome: "email_handoff", say: OPT_OUT_EMAIL_HANDOFF_LINE } : { outcome: "refused", say: OPT_OUT_NOT_RECORDED_LINE }
   }
+  if (p.confirm) await raiseStopToConfirm(svc, { brokerageId: p.brokerageId, subject: `${entity.entityType}:${entity.entityId}`, words: p.words, why: "unclear" })
   return { outcome: "recorded", say: await spokenStopAck(svc, { channel: p.channel, brokerageId: p.brokerageId, contactId: p.contactId }) }
 }
 
@@ -373,6 +395,7 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
     return refused(updateError.message)
   }
   if (!updated || updated.length === 0) return refused("suppression matched no row in this brokerage")
+  if (params.needsConfirmation) await raiseStopToConfirm(supabase, { brokerageId, subject: `${entityType}:${entityId}`, words: rawMessage ?? "", why: "unclear" })
 
   // C16 — SUPPRESSION SYNC (wave 148, lane 148B). The flags above bind every CONTACT-keyed send; the ONE suppression list
   // (contact_suppression_list via addSuppression — lib/kernel/compliance/check-suppression.ts) is what binds a send keyed by
