@@ -59,7 +59,10 @@ function check(name: string, cond: unknown, detail?: unknown) {
   if (cond) { passed++; console.log(`  ok   ${name}`) } else { failed++; console.log(`  FAIL ${name}${detail === undefined ? "" : ` — ${JSON.stringify(detail)?.slice(0, 400)}`}`) }
 }
 const section = (s: string) => console.log(`\n── ${s}`)
-const load = async (p: string): Promise<any> => { try { return await import(realUrl(p)) } catch (e) { return { __err: String((e as Error)?.message ?? e).slice(0, 300) } } }
+// RED PROOF (LV_AT_BASE=1, a checkout without this lane): an export the base does not have answers an empty, not-ok result instead of
+// ending the run, so every case is judged. Never set for a normal run, where a missing export must still throw.
+const atBase = (m: any) => process.env.LV_AT_BASE !== "1" ? m : new Proxy({ ...m }, { get: (t: any, k) => k === "then" || (k === "__err" && !(k in t)) ? undefined : k in t ? t[k] : async () => Object.assign([], { ok: false }) })
+const load = async (p: string): Promise<any> => { try { return atBase(await import(realUrl(p))) } catch (e) { return atBase({ __err: String((e as Error)?.message ?? e).slice(0, 300) }) } }
 const settle = async <T,>(f: () => Promise<T>): Promise<{ value?: T; threw?: string; name?: string; reason?: string }> => { try { return { value: await f() } } catch (e: any) { return { threw: String(e?.message ?? e).slice(0, 300), name: e?.name, reason: e?.reason } } }
 
 /** MUTATION CONTROL: a copy of one module with `from` replaced — the copy sits beside the original so its imports resolve. */
@@ -456,7 +459,7 @@ async function main() {
   check("the audit names a supervisor's revoke apart from an owner's disconnect", G.__LV.ledger.some((l: any) => l.detail?.kind === "supervisor_revoke" && l.detail.by === U.co))
   const S4 = "54000000-0000-4000-8000-000000000004", S5 = "55000000-0000-4000-8000-000000000005"
   G.__LV.mem.tables.social_media_accounts.push({ id: S4, brokerage_id: B, user_id: U.co, platform: "linkedin", is_active: true }, { id: S5, brokerage_id: B, user_id: U.broker, platform: "linkedin", is_active: true })
-  session(U.broker); await SP.disconnectSocialAccount(S4)
+  session(U.broker); await settle(() => SP.disconnectSocialAccount(S4))
   session(U.co)
   const self = await SP.approveSeatSocialAccountAction({ accountId: S4 })
   check("FAILING CASE a supervisor cannot approve their own revoked account", self.ok === false && /your own/.test(self.error ?? ""), self)
@@ -466,7 +469,7 @@ async function main() {
   check("ADVERSE a supervisor who does not rank above the holder cannot approve", peer.ok === false && /ranks above/.test(peer.error ?? ""), peer)
   session(U.broker)
   check("POSITIVE CONTROL a supervisor ranking above the holder approves", (await SP.approveSeatSocialAccountAction({ accountId: S4 })).ok === true)
-  session(U.broker); G.__LV.ledger = []; await SP.disconnectSocialAccount(S5)
+  session(U.broker); G.__LV.ledger = []; await settle(() => SP.disconnectSocialAccount(S5))
   check("POSITIVE CONTROL the owner's own disconnect is named as such", G.__LV.ledger[0]?.detail?.kind === "owner_disconnect", G.__LV.ledger)
   tenantSeed({ brokerage_settings: [{ brokerage_id: B, settings: { social_supervision: { [`${U.agent}:facebook`]: { revoked_by: U.co, revoked_at: "2026-12-29T00:00:00Z" } } } }] })
   check("FAILING CASE a held account sends no DM; another account does", /revoked/.test((await CP.socialHoldRefusal?.(G.__LV.mem, B, { user_id: U.agent, platform: "facebook" })) ?? "") && (await CP.socialHoldRefusal?.(G.__LV.mem, B, { user_id: U.lead, platform: "facebook" })) === null)
@@ -483,7 +486,7 @@ async function main() {
   session(U.co)
   const up = await settle(() => SP.disconnectSocialAccount(S5))
   check("FAILING CASE compliance cannot revoke the broker's account (nobody could lift it)", /ranks above|owner/.test(up.threw ?? "") && acctRow(S5).is_active === true && !G.__LV.mem.tables.brokerage_settings.length, up)
-  withStaff(); session(U.co); await SP.disconnectSocialAccount(S1); G.__LV.ledger = []
+  withStaff(); session(U.co); await settle(() => SP.disconnectSocialAccount(S1)); G.__LV.ledger = []
   asStaff()
   const lifted = await SP.approveSeatSocialAccountAction({ accountId: S1 })
   check("FAILING CASE platform staff lift a hold, ledgered as platform staff", lifted.ok === true && G.__LV.ledger[0]?.detail?.platform_staff === true && !CP.isSocialHeld(G.__LV.mem.tables.brokerage_settings[0].settings.social_supervision[`${U.agent}:facebook`]), { lifted, l: G.__LV.ledger })
@@ -549,7 +552,7 @@ async function main() {
   check("FAILING CASE a supervisor's hold parks at once", post1().status === "draft", post1())
   const s1 = await Q.enqueueHeldAccountReminders(B, G.__LV.mem, at(1))
   const first_ = notes("social_hold_reminder").map((n) => n.user_id)
-  check("FAILING CASE first tick tells the holder and one seat that may lift", s1.errors.length === 0 && first_.length === 2 && first_.includes(U.agent) && notes("social_hold_escalation").length === 0, { s1, first_ })
+  check("FAILING CASE first tick tells the holder and one seat that may lift", s1.errors?.length === 0 && first_.length === 2 && first_.includes(U.agent) && notes("social_hold_escalation").length === 0, { s1, first_ })
   const dup = await Q.enqueueHeldAccountReminders(B, G.__LV.mem, at(2))
   check("ADVERSE a second tick in the same stage sends nothing", dup.sent === 0, dup)
   await Q.enqueueHeldAccountReminders(B, G.__LV.mem, at(49))
