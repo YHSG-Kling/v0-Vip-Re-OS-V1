@@ -159,8 +159,34 @@ async function v() {
   check("source: the approval-push cron runs the sweep and the render cron runs the release", /sweepPromoApprovals\(supabase\)/.test(stripComments(readFileSync(join(ROOT, "app/api/cron/approval-push/route.ts"), "utf8"))) && /releaseApprovedPromos\(svc\)/.test(stripComments(readFileSync(join(ROOT, "app/api/cron/listing-promo-render/route.ts"), "utf8"))))
 }
 
-const SECTIONS: Record<string, () => Promise<void>> = { v, w }
+// ── n. narration: captions, cuts and length follow the provider's word timings ──────────────
+async function n() {
+  console.log("\n[n] word timings, stressed-word cuts, narration-length render")
+  const cap = await import("../lib/video/caption-plan")
+  const { planCompositionDuration } = await import("../lib/video/duration-model")
+  // Fictional word timings in the provider's shape (seconds).
+  const said: Array<[string, number]> = [["Sampleton", 0.6], ["homes", 1.2], ["median", 3.2], ["price", 3.4], ["was", 4.0], ["twenty-four", 7.76], ["days", 8.4], ["one", 10.4], ["hundred", 10.56], ["homes", 11.5]]
+  const characters: string[] = [], starts: number[] = []
+  said.forEach(([w, at], i) => { if (i) { characters.push(" "); starts.push(at) } for (const c of w) { characters.push(c); starts.push(at) } })
+  const cues = cap.buildCaptionPlan({ characters, character_start_times_seconds: starts, character_end_times_seconds: starts }, 600, 30, { maxWordsPerCue: 6, phrases: true }).cues
+  const frames = cues.flatMap((c) => c.words ?? []).map((x) => x.fromFrame)
+  check("every caption word lands on its own provider timing", frames.join() === said.map(([, at]) => Math.round(at * 30)).join(), frames)
+  const at = (cap as any).stressedWordFrame as undefined | ((c: unknown, k: RegExp, o?: { numberLed?: boolean }) => number | null)
+  check("a figure is stressed from its first spoken number", at?.(cues, /^days$/i, { numberLed: true }) === 233 && at?.(cues, /^homes$/i, { numberLed: true }) === 312 && at?.(cues, /^price$/i) === 102)
+  check("untimed narration names no cut", at?.([{ text: "price", fromFrame: 0, durationFrames: 9 }], /^price$/i) === null)
+  for (const id of ["JustListedReel", "NewsletterDigestVideo"]) {
+    const d = planCompositionDuration({ compositionId: id, spokenSeconds: 14.37, spokenSecondsSource: "measured" })
+    const tail = d.durationInFrames / d.fps - 14.37
+    check(`${id}: the render is its narration plus about 2 s`, tail >= 1.5 && tail <= 2.6, { tail })
+    const src = stripComments(readFileSync(join(ROOT, `remotion/${id}.tsx`), "utf8"))
+    check(`${id}: shots cut on stressed words and type is set in the tenant fonts`, /stressedWordFrame\(/.test(src) && /useTenantFonts\(props\.brand\.fontFamily\)/.test(src) && !/system-ui/.test(src))
+  }
+}
+
+const SECTIONS: Record<string, () => Promise<void>> = { n, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
+  ["n", "lib/video/caption-plan.ts", "while (at > 0 && NUMBER_WORD.test(bare(words[at - 1].text))) at--", ""],
+  ["n", "lib/video/duration-model.ts", 'NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 60,', 'NewsletterDigestVideo:     { purpose: "newsletter", host: "voiceover", introFrames: 60, outroFrames: 90,'],
   ["v", "lib/video/promo-approval-loop.ts", 'if (project.approval_status !== "approved") continue', ""],
   ["v", "lib/video/promo-approval-loop.ts", "if (!(await approverAllowed(svc, project))) {", "if (!project) {"],
   ["v", "lib/video/promo-approval-loop.ts", "if (await promoAiHalted(svc, project.brokerage_id)) return null", ""],

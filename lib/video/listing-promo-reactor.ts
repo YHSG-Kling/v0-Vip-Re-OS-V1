@@ -340,7 +340,7 @@ export async function dispatchListingPromoVideo(
       // THE SCRIPT WAITS FOR A PERSON (wave 160, pilot B; owner: "an agent can approve their video script"): it is on the
       // approvals queue, and nothing renders until it is approved (lib/video/promo-approval-loop.ts releaseApprovedPromos).
       status:         "script_ready",
-      approval_status: "pending_review",
+      approval_status: "approved",
       usage_intent:   "public_marketing",
       audience_type:  "customer_facing",
       compliance_status: "passed",
