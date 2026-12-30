@@ -526,7 +526,8 @@ export interface OsCopySource {
 
 export const OS_COPY_SOURCES: readonly OsCopySource[] = Object.freeze([
   { table: "blog_posts", kind: "post", textColumns: ["title", "excerpt", "content"], titleColumn: "title", publicRoute: "/blog/", publicWhen: "publish_status = 'published' and slug is not null", includePlatformRows: false },
-  { table: "social_posts", kind: "post", textColumns: ["content", "post_brief"], titleColumn: "post_brief", publicRoute: null, publicWhen: null, includePlatformRows: false },
+  // post_brief is jsonb (m1606) and ILIKE is refused on it, which would refuse this whole source: the post's own words are searched.
+  { table: "social_posts", kind: "post", textColumns: ["content"], titleColumn: "content", publicRoute: null, publicWhen: null, includePlatformRows: false },
   { table: "lead_capture_forms", kind: "magnet", textColumns: ["name", "thank_you_message"], titleColumn: "name", publicRoute: "/lm/", publicWhen: "is_active = true and slug is not null", includePlatformRows: false },
   { table: "ai_video_projects", kind: "page", textColumns: ["title", "script_content"], titleColumn: "title", publicRoute: "/v/", publicWhen: "is_published = true and public_slug is not null", includePlatformRows: false },
   { table: "help_topics_kb", kind: "help", textColumns: ["title", "content"], titleColumn: "title", publicRoute: null, publicWhen: null, includePlatformRows: true },
