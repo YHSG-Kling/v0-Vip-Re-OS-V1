@@ -40,10 +40,12 @@ export interface AdPlacementChromeProps {
    * pixels a viewer sees, not only in the render's props.
    */
   presenterDisclosure?: string | null
+  /** True → the line is on the first frame too (a composition whose first frame is its poster). */
+  instant?: boolean
 }
 
 export const AdPlacementChrome: React.FC<AdPlacementChromeProps> = ({
-  placement, brokerageName, showEhoMark, accentColor, hiddenFromFrame, sourceLine, offsetTop = 0, presenterDisclosure,
+  placement, brokerageName, showEhoMark, accentColor, hiddenFromFrame, sourceLine, offsetTop = 0, presenterDisclosure, instant,
 }) => {
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
@@ -52,9 +54,12 @@ export const AdPlacementChrome: React.FC<AdPlacementChromeProps> = ({
   if (!placed && !disclosure) return null
   if (frame >= hiddenFromFrame) return null
   const { safe, type } = cinemaFrame(width, height)
-  const fade = interpolate(frame, [0, 8], [0.0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
+  const fade = instant ? 1 : interpolate(frame, [0, 8], [0.0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   const name = String(brokerageName ?? "").trim()
   const eho = showEhoMark ?? true
+  // A name a phone viewer can read (at least 2.5% of the frame), and the fair-housing words under it on an upright frame.
+  const nameSize = Math.max(Math.round(type.caption * 0.86), Math.ceil(height * 0.025))
+  const upright = height > width
   return (
     <div style={{
       position: "absolute", top: safe.top + offsetTop, left: safe.left, right: safe.right,
@@ -62,16 +67,18 @@ export const AdPlacementChrome: React.FC<AdPlacementChromeProps> = ({
       opacity: fade, pointerEvents: "none",
     }}>
       {placed && <div style={{
-        display: "inline-flex", alignItems: "center", gap: Math.round(type.caption * 0.45),
+        display: "inline-flex", flexDirection: upright ? "column" : "row", alignItems: upright ? "flex-start" : "center", gap: upright ? 4 : Math.round(type.caption * 0.45),
         padding: `${Math.round(type.caption * 0.32)}px ${Math.round(type.caption * 0.6)}px`,
         borderRadius: Math.round(type.caption * 0.3),
         backgroundColor: "rgba(10, 16, 24, 0.62)",
-        color: "#fff", fontSize: Math.round(type.caption * 0.86), fontWeight: 700, letterSpacing: 1.2,
+        color: "#fff", fontSize: nameSize, fontWeight: 700, letterSpacing: 1.2,
         lineHeight: 1.15,
       }}>
-        <span style={{ width: Math.round(type.caption * 0.28), height: Math.round(type.caption * 0.28), borderRadius: 999, backgroundColor: accentColor, display: "inline-block" }} />
-        <span>{name}</span>
-        {eho && <span style={{ fontWeight: 500, opacity: 0.82 }}>· Equal Housing Opportunity</span>}
+        <span style={{ display: "inline-flex", alignItems: "center", gap: Math.round(type.caption * 0.4) }}>
+          <span style={{ width: Math.round(type.caption * 0.28), height: Math.round(type.caption * 0.28), borderRadius: 999, backgroundColor: accentColor, display: "inline-block" }} />
+          <span>{name}</span>
+        </span>
+        {eho && <span style={{ fontWeight: 500, opacity: 0.82, fontSize: Math.round(nameSize * 0.68) }}>{upright ? "" : "· "}Equal Housing Opportunity</span>}
       </div>}
       {placed && sourceLine && String(sourceLine).trim() && (
         <div style={{
