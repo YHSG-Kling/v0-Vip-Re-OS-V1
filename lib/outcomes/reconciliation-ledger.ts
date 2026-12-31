@@ -22,7 +22,7 @@
 
 import "server-only"
 import { ADDRESS_WAIT_LABEL, DEFERRED_MAIL_MAX_ATTEMPTS, nextDeferredRetryAt, retriesItself } from "@/lib/direct-mail/address-wait"
-import { mailStillWanted, retryPreconditionOf } from "@/lib/direct-mail/retry-precondition"
+import { mailStillWanted, retryPreconditionOf, type StillWanted } from "@/lib/direct-mail/retry-precondition"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { publishManagerSignal } from "@/lib/kernel/manager-signals"
@@ -474,6 +474,8 @@ export interface RecoveryLedgerRow {
   subject_id: string | null
   idempotency_key: string | null
   attempts: number | null
+  /** The closing / holding verdict word (a held mail row: which gate held it). */
+  outcome?: string | null
   detail: Record<string, unknown> | null
   created_at: string
   updated_at: string
@@ -521,7 +523,7 @@ export interface SendRecoveryResult {
   errors: string[]
 }
 
-const RECOVERY_COLS = "id, channel, action, provider, provider_ref, subject_type, subject_id, idempotency_key, attempts, detail, created_at, updated_at"
+const RECOVERY_COLS = "id, channel, action, provider, provider_ref, subject_type, subject_id, idempotency_key, attempts, outcome, detail, created_at, updated_at"
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function intentOf(row: { detail: Record<string, unknown> | null }): PersistedIntent | null {
@@ -716,12 +718,15 @@ async function retryDeferredMail(svc: RecoverySvc, brokerageId: string, now: Dat
       continue
     }
     if (attempts >= DEFERRED_MAIL_MAX_ATTEMPTS || now.getTime() - Date.parse(row.created_at) > 72 * 3_600_000) {
-      await giveUp("address_check_exhausted", `${ADDRESS_WAIT_LABEL}: no verdict after ${attempts} tries — nothing was mailed. Next step: check the mailing address and the mail provider key, then send it again.`)
+      // A row held for repair was ruled on by Lob: say that, never "no verdict / check the key".
+      await giveUp("address_check_exhausted", row.outcome === "address_repair_gate"
+        ? `Lob says undeliverable; the fresh address lookup had not answered after ${attempts} tries — nothing was mailed. Next step: correct or verify the address on the record.`
+        : `${ADDRESS_WAIT_LABEL}: no verdict after ${attempts} tries — nothing was mailed. Next step: check the mailing address and the mail provider key, then send it again.`)
       continue
     }
     if (nextDeferredRetryAt(updatedAt, attempts).getTime() > now.getTime()) continue
     // What the original caller required, asked again BEFORE any paid check.
-    const wanted = await mailStillWanted(svc, brokerageId, precondition)
+    const wanted: StillWanted = await mailStillWanted(svc, brokerageId, precondition)
     if (!wanted.ok) {
       if ("unread" in wanted) out.errors.push(`held mail ${row.id}: preconditions unread (${wanted.unread}) — not re-sent`)
       else await giveUp("address_check_cancelled", `Not mailed: ${wanted.why}. Nothing was mailed; no further tries.`)
@@ -733,7 +738,9 @@ async function retryDeferredMail(svc: RecoverySvc, brokerageId: string, now: Dat
     if (params?.contactId || params?.leadId) {
       const { data: rec, error: recError } = await svc.from(params.contactId ? "contacts" : "leads")
         .select("mailing_address, mailing_city, mailing_state, mailing_zip").eq("id", String(params.contactId ?? params.leadId)).eq("brokerage_id", brokerageId).maybeSingle()
-      const a = rec as { mailing_address?: string | null; mailing_city?: string | null; mailing_state?: string | null; mailing_zip?: string | null } | null
+      let a = rec as { mailing_address?: string | null; mailing_city?: string | null; mailing_state?: string | null; mailing_zip?: string | null } | null
+      // The contact carries none: the linked lead holds it (the resolver's own link).
+      if (params.contactId && !a?.mailing_address) a = (await (await import("@/lib/contacts/resolve-mailing-address")).mailingAddressHolder({ contactId: String(params.contactId), brokerageId }))?.row ?? a
       if (!recError && row.outcome === "address_repair_gate" && a?.mailing_address && a.mailing_city && a.mailing_state && a.mailing_zip) {
         send = { ...replay, params: { ...params, mailingAddress: a.mailing_address, city: a.mailing_city, state: a.mailing_state, zip: a.mailing_zip } } as typeof replay
       }

@@ -39,7 +39,9 @@ export function unverifyChangedMailing<T extends object>(prior: object | null | 
   const was = prior as Record<string, unknown> | null | undefined
   const next = patch as Record<string, unknown>
   const norm = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase()
-  const changed = MAILING_FIELDS.some((k) => next[k] !== undefined && (!was || norm(next[k]) !== norm(was[k])))
+  // ZIP is compared on its five digits: a re-pull's ZIP5 against Lob's ZIP+4 is the same address.
+  const at = (k: string, v: unknown) => (k === "mailing_zip" ? norm(v).slice(0, 5) : norm(v))
+  const changed = MAILING_FIELDS.some((k) => next[k] !== undefined && (!was || at(k, next[k]) !== at(k, was[k])))
   // The SAME address written again (a re-pull that found nothing new) never clears a standing Lob "no" or a returned piece.
   if (!changed && was?.mailing_address_verified === false && (was.mailing_address_source === CASS_SOURCE || was.mailing_address_source === RETURNED_MAIL_SOURCE)) {
     const kept = { ...next }
@@ -72,6 +74,8 @@ export function needsCassCheck(row: MailingGateLead, record: "lead" | "contact" 
   return true
 }
 
+const LOB_NOT_MAILABLE = new Set(["undeliverable", "deliverable_incorrect_unit", "deliverable_missing_unit"])
+
 export type GateAction = "proceed" | "block" | "defer"
 
 export interface GateDecision {
@@ -99,7 +103,14 @@ export function interpretLobForGate(lob: LobVerificationResult | null): GateDeci
   // VACANT is not mailable (wave 160 TZC). Lob documents the flag under deliverability_analysis; components is read too.
   const vacant = (lob.components as { dpv_vacant?: string } | undefined)?.dpv_vacant === "Y"
     || (lob.raw as { deliverability_analysis?: { dpv_vacant?: string } } | null)?.deliverability_analysis?.dpv_vacant === "Y"
-  if (lob.verified && !vacant) {
+  // Lob's documented buckets (docs.lob.com, US verification `deliverability`): deliverable and deliverable_unnecessary_unit mail;
+  // undeliverable and the incorrect / missing unit ("there is a chance the mail will not reach the intended recipient") block.
+  // A bucket that is missing or unknown is not Lob's "no": nothing is mailed, stamped or re-bought — it waits (bounded).
+  const mailable = lob.verified || lob.deliverability === "deliverable_unnecessary_unit"
+  if (!vacant && !mailable && !LOB_NOT_MAILABLE.has(String(lob.deliverability))) {
+    return { action: "defer", patch: {}, reason: `unknown_deliverability:${lob.deliverability ?? "none"}` }
+  }
+  if (mailable && !vacant) {
     const s = lob.standardized ?? {}
     const patch: Record<string, unknown> = { mailing_address_source: CASS_SOURCE, mailing_address_verified: true }
     if (s.primary_line) patch.mailing_address = [s.primary_line, s.secondary_line].filter(Boolean).join(" ")

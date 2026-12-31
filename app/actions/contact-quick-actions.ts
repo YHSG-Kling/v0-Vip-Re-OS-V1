@@ -111,7 +111,9 @@ export async function verifyContactAddressAction(params: {
     // Same Lob verdict the direct-mail CASS gate buys — stamp its marker and its
     // timestamp so nothing downstream re-buys a verification already paid for.
     const { CASS_SOURCE, interpretLobForGate } = await import("@/lib/providers/mailing-cass-gate")
-    const deliverable = interpretLobForGate(data).action === "proceed" // the gate's own rule (vacant is not)
+    const decision = interpretLobForGate(data) // the gate's own rule (vacant is not)
+    if (decision.action === "defer") return { success: false, error: "Lob returned no verdict for this address — nothing was changed", cost }
+    const deliverable = decision.action === "proceed"
     const { error: verifyWriteError } = await svc
       .from("contacts")
       .update({
