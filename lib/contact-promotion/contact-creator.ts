@@ -21,6 +21,7 @@
  * - ONE FIELD DICTIONARY: LEAD_CONTACT_FIELD_DICTIONARY (at the foot of this file) says what happens to every column of both tables.
  */
 
+import { unverifyChangedMailing } from "@/lib/providers/mailing-cass-gate"
 import { isLeadRejected, LEAD_REJECTED_REFUSAL } from "@/app/types/lead-management"
 import { peopleDataProfileToContactColumns, HOUSEHOLD_FINANCIAL_CONTACT_COLUMNS } from '@/lib/lead-pipeline/enrichment-column-map'
 import { mergeLifeEvents } from '@/lib/enrichment/life-event-vocabulary'
@@ -892,7 +893,15 @@ function planLinkToExisting(
   const priorNotes = String(c.notes ?? "")
   patch.notes = [priorNotes.trim() || null, line, leadNotes && !priorNotes.includes(leadNotes) ? `From the lead: ${leadNotes}` : null].filter(Boolean).join("\n")
   patch.updated_at = now
-  return { patch, filled, pending }
+  // The lead's verification describes the LEAD's address: it travels only with that address, unchanged (wave 160 TZC). A contact
+  // that ends up holding a different one does not take it; one that was filled with the lead's address takes it along.
+  const MAILING = ["mailing_address", "mailing_city", "mailing_state", "mailing_zip"]
+  const carried = !MAILING.some((k) => String(cur(k) ?? "").trim().toLowerCase() !== String(incoming[k] ?? "").trim().toLowerCase())
+  const verdict = ["mailing_address_verified", "mailing_address_verified_at", "mailing_address_source"]
+  if (!carried) for (const k of verdict) delete patch[k]
+  else if (MAILING.some((k) => filled.includes(k)) && typeof incoming.mailing_address_verified === "boolean") for (const k of verdict) patch[k] = incoming[k] ?? null
+  const written = unverifyChangedMailing(c, patch)
+  return { patch: written, filled: filled.filter((k) => k in written), pending }
 }
 
 /** Link the lead to the contact its person already is: the link FIRST (the same compare-and-set as a new contact's — the commit

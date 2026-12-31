@@ -28,6 +28,10 @@ export interface Campaign {
   status: "planning" | "approved" | "printed" | "mailed"
   /** The decision state (lane YN): a mailer prints only at 'approved'; every human-created one enters at 'pending'. */
   approval_status?: string | null
+  /** Wave 160 TZC: held with no address verdict yet. */
+  address_wait?: { next_retry_at: string | null; why?: string }
+  contact_id?: string | null
+  lead_id?: string | null
   created_at: string
   mailing_date: string | null
   per_piece_cost: number | null
