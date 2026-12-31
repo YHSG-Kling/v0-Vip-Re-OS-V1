@@ -1,0 +1,23 @@
+agent-a0ea7ba9f111f10e8.meta.json: Pilot B round 2: video quality fixes
+agent-a46e3ed8a604fb8d0.meta.json: Review LP2 round 7 loops
+agent-a576054ae4e7548c8.meta.json: Lane LV-COMMS: phone, social, email levels
+agent-a6ec612af8d48cf68.meta.json: Lane LV-LEADS: route paid leads to payer
+agent-a814afd1a886de3ab.meta.json: F5 round 3: ad-spend money fixes
+agent-a8bd66c3268e64d9e.meta.json: Re-review F6 round 4 plus loops
+agent-ac84ef15097cb8875.meta.json: Pilot A round 2: must-pass fixes
+agent-ae73645e147591710.meta.json: Build lane NAT-1: national law-rule registry
+agent-af71fb20ecd406255.meta.json: Re-review LP1 round 4 plus state rules
+/root/.claude/projects/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/subagents/..:
+ccr-tip.json
+subagents
+tool-results
+
+/root/.claude/projects/-home-user-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe/subagents/../..:
+143341a3-3158-546e-a637-0e8308751cbe
+143341a3-3158-546e-a637-0e8308751cbe.jsonl
+r-v0-Vip-Re-OS-V1/143341a3-3158-546e-a637-0e8308751cbe.jsonl 2026-12-30T03:53:07.840Z 2026-12-30T07:02:44.227Z ads-ops 0 Counter()
+6e-a637-0e8308751cbe/subagents/agent-a6ec612af8d48cf68.jsonl 2026-12-30T03:43:27.886Z 2026-12-30T07:03:06.185Z ads-ops 0 Counter()
+6e-a637-0e8308751cbe/subagents/agent-ac84ef15097cb8875.jsonl 2026-12-30T03:53:32.573Z 2026-12-30T07:03:06.345Z ads-ops 0 Counter()
+6e-a637-0e8308751cbe/subagents/agent-a814afd1a886de3ab.jsonl 2026-12-30T03:15:11.155Z 2026-12-30T07:03:07.767Z ads-ops 54 Counter({'mut': 16})
+6e-a637-0e8308751cbe/subagents/agent-a0ea7ba9f111f10e8.jsonl 2026-12-30T04:33:15.805Z 2026-12-30T07:03:04.072Z ads-ops 0 Counter()
+6e-a637-0e8308751cbe/subagents/agent-a576054ae4e7548c8.jsonl 2026-12-30T03:17:30.741Z 2026-12-30T07:03:06.001Z ads-ops 0 Counter()
