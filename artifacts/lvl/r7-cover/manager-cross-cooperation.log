@@ -1,0 +1,59 @@
+
+> vip-smart-real-estate-os@0.0.0 test:manager-cross-cooperation
+> tsx scripts/manager-cross-cooperation-guard.ts
+
+
+[positive controls — a fixture defect is caught]
+  ✓ CONTROL a clean entry (co-owner real, named in prose, edge licensed) raises nothing
+  ✓ CONTROL a coOwner with NO collaboration edge is caught (unlicensed)
+  ✓ CONTROL a coOwner equal to the accountable manager is caught
+  ✓ CONTROL a coOwner that is not a manager key is caught
+  ✓ CONTROL a coOwner the prose never names is caught (structure cannot invent)
+  ✓ CONTROL prose that names a co-owner with NO coOwners field is caught (prose and structure cannot drift)
+  ✓ CONTROL a label spelling ('Compliance Officer') counts as naming the co-owner
+  ✓ CONTROL a subject BEFORE the marker ('finance_manager co-owns …') counts as named
+  ✓ CONTROL naming a MANAGER_COLLABORATIONS domain names its managers (the domain IS the wire)
+  ✓ CONTROL an entry with no marker and no coOwners is single-owned, not a finding
+  ✓ CONTROL prose declaring cooperation with 'every manager' and naming none is counted, not failed
+
+[registry — MAINTENANCE_DOMAINS × MANAGER_COLLABORATIONS]
+  · 1713 maintenance domains · 622 declare cooperation in prose · 622 carry coOwners · 1302 (accountable, co-owner) pairs over 59 distinct edges · 39 collaboration domains
+  · BLIND SPOT: prose naming is token proximity (key or label within the cooperation segment + 240 chars before it), not a parse — a manager named there as a NON-owner reads as named, so the prose check only ever runs structure ⊆ prose
+  · 1 entry declare cooperation naming no specific co-owner (counted, not failed): cron_decision_door
+  ✓ every coOwner is a real manager and never the accountable one
+  ✓ every (accountable, coOwner) pair is a declared MANAGER_COLLABORATIONS edge — the referral bus admits it
+  ✓ every coOwner is named in the entry's own prose — structure cannot invent a co-owner
+  ✓ every entry whose prose names a co-owner carries coOwners — prose and structure cannot drift
+  ✓ the collaboration domains added for this are NON-deliberative controls/handoffs (no seat minted for its own sake)
+  ✓ every wave-79 collaboration domain's evidence names at least one MAINTENANCE_DOMAINS entry that exists (evidence, not aspiration)
+  ✓ every collaboration domain is co-signed by ≥1 maintenance domain OR carries its own catalogued evidence (no edge without a reason)
+  ✓ ratchet — prose-declared entries without coOwners stay at 0
+  ✓ ratchet — at least the 152 pairs measured 2026-09-23 are structured (a lane cannot un-declare a cooperation to move a number)
+
+[ruling 14 — one coordinating team: the licensed bus connects every manager, every area has an owner]
+  ✓ the licensed referral graph is ONE component — every one of the 13 managers can reach every other through the bus (1 component)
+  ✓ CONTROL an isolated manager is caught (a two-component fixture)
+  · platform ops: Data Steward, Cron Manager, Compliance Officer, Finance Manager
+  · providers: Data Steward, AI ISA, Finance Manager, Listing Concierge, Recruiting Manager, Deal Coordinator, Asset Manager, Compliance Officer
+  · lead acquisition: AI ISA, Data Steward, Campaign Orchestrator, Finance Manager, Recruiting Manager, Compliance Officer, Listing Concierge, Deal Coordinator, Sphere Manager
+  · CRM: Data Steward, AI ISA, Recruiting Manager, Sphere Manager, Shopping Agent, Compliance Officer, Deal Coordinator
+  · ISA: AI ISA, Asset Manager, Compliance Officer
+  · listings/offers: Listing Concierge, Deal Coordinator, Compliance Officer, Shopping Agent, Data Steward, Campaign Orchestrator
+  · compliance: Compliance Officer, Listing Concierge, Deal Coordinator, Data Steward, Finance Manager
+  · finance: Finance Manager, Data Steward, Deal Coordinator, Compliance Officer, Recruiting Manager, Cron Manager, Asset Manager
+  · marketing/ads: Campaign Orchestrator, Data Steward, Ads Manager, Asset Manager, Compliance Officer, Listing Concierge, Cron Manager, Recruiting Manager, Finance Manager
+  · video/assets: Asset Manager, Listing Concierge, Compliance Officer, Campaign Orchestrator, Data Steward, Deal Coordinator, Finance Manager, Recruiting Manager
+  · education: Recruiting Manager, Shopping Agent, Data Steward
+  · support: Data Steward, Compliance Officer, Finance Manager, Recruiting Manager
+  · vendors: Deal Coordinator, Data Steward, Finance Manager, Compliance Officer, Recruiting Manager, Listing Concierge, Sphere Manager, Asset Manager
+  · intelligence: Data Steward, Campaign Orchestrator, Asset Manager, AI ISA, Recruiting Manager, Deal Coordinator, Shopping Agent, Cron Manager, Compliance Officer, Finance Manager
+  ✓ every one of the ruling's 14 coordination areas resolves to ≥1 registered accountable manager (derived from MAINTENANCE_DOMAINS)
+  ✓ every area's owners sit in the one licensed component (any area can hand work to any other through the bus)
+
+[registration]
+  ✓ package.json wires this proof and the guard chain runs it
+  ✓ MAINTENANCE_DOMAINS carries this guard, itself cross-cooperated through the field it introduces
+
+──────────────────────────────────────────────────
+ RESULT: 26 passed, 0 failed
+ ✅ MANAGER_CROSS_COOPERATION_PASS — every declared co-ownership is a real, named, bus-licensed edge (1302 pairs, 59 edges, 39 domains)
