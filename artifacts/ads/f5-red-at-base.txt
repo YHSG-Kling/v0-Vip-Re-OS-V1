@@ -1,0 +1,47 @@
+wave160-f5-guard — tree: /tmp/claude-0/s/693151051605/scratchpad/base (BASE)
+
+[a/j] facebook
+  ✗ created paused with no person's approval → 'paused', never 'live', nothing switched on — {"id":"c1","brokerage_id":"brk1","platform":"facebook","status":"live","daily_budget":25,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"campaign":{"name":"12 Harbor Lane","objective":"OUTCOME_TRAFFIC","special_ad_categories":["HOUSING"],"status":"PAUSED"},"adSet":{"name":"12 Harbor Lane — Ad Set","daily_budget":2500,"billing_event":"IMPRESSIONS","opti
+  ✗ positive: a person-approved launch is switched on and 'live' on the readback — {"id":"c1","brokerage_id":"brk1","platform":"facebook","status":"live","daily_budget":25,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"campaign":{"name":"12 Harbor Lane","objective":"OUTCOME_TRAFFIC","special_ad_categories":["HOUSING"],"status":"PAUSED"},"adSet":{"name":"12 Harbor Lane — Ad Set","daily_budget":2500,"billing_event":"IMPRESSIONS","opti
+  ✓ a second sweep switches nothing on again
+  ✗ budget on the card differs from what was sent → held, not switched on — {"id":"c1","brokerage_id":"brk1","platform":"facebook","status":"live","daily_budget":40,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"campaign":{"name":"12 Harbor Lane","objective":"OUTCOME_TRAFFIC","special_ad_categories":["HOUSING"],"status":"PAUSED"},"adSet":{"name":"12 Harbor Lane — Ad Set","daily_budget":2500,"billing_event":"IMPRESSIONS","opti
+  ✗ switched on but still in review → not 'live' — {"id":"c1","brokerage_id":"brk1","platform":"facebook","status":"live","daily_budget":25,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"campaign":{"name":"12 Harbor Lane","objective":"OUTCOME_TRAFFIC","special_ad_categories":["HOUSING"],"status":"PAUSED"},"adSet":{"name":"12 Harbor Lane — Ad Set","daily_budget":2500,"billing_event":"IMPRESSIONS","opti
+  ✓ the platform reports it serving → 'live'
+[o] facebook pause
+  ✗ pause: paused at the platform and read back — {"out":{"status":"absent"},"row":{"id":"c1","brokerage_id":"brk1","platform":"facebook","status":"live","daily_budget":25,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"campaign":{"name":"12 Harbor Lane","objective":"OUTCOME_TRAFFIC","special_ad_categories":["HOUSING"],"status":"PAUSED"},"adSet":{"name":"12 Harbor Lane — Ad Set","daily_budget":2500,"b
+  ✗ adverse: the platform did not take the pause → not called paused — {"out":{"status":"absent"},"row":{"id":"c1","brokerage_id":"brk1","platform":"facebook","status":"live","daily_budget":25,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"campaign":{"name":"12 Harbor Lane","objective":"OUTCOME_TRAFFIC","special_ad_categories":["HOUSING"],"status":"PAUSED"},"adSet":{"name":"12 Harbor Lane — Ad Set","daily_budget":2500,"b
+
+[a/j] google
+  ✗ created paused with no person's approval → 'paused', never 'live', nothing switched on — {"id":"c1","brokerage_id":"brk1","platform":"google","status":"live","daily_budget":25,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"budget":{"name":"12 Harbor Lane — Budget","amount_micros":25000000,"delivery_method":"STANDARD"},"campaign":{"name":"12 Harbor Lane","status":"PAUSED","advertising_channel_type":"SEARCH","maximize_conversions":{}},"adGr
+  ✗ positive: a person-approved launch is switched on and 'live' on the readback — {"id":"c1","brokerage_id":"brk1","platform":"google","status":"live","daily_budget":25,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"budget":{"name":"12 Harbor Lane — Budget","amount_micros":25000000,"delivery_method":"STANDARD"},"campaign":{"name":"12 Harbor Lane","status":"PAUSED","advertising_channel_type":"SEARCH","maximize_conversions":{}},"adGr
+  ✓ a second sweep switches nothing on again
+  ✗ budget on the card differs from what was sent → held, not switched on — {"id":"c1","brokerage_id":"brk1","platform":"google","status":"live","daily_budget":40,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"budget":{"name":"12 Harbor Lane — Budget","amount_micros":25000000,"delivery_method":"STANDARD"},"campaign":{"name":"12 Harbor Lane","status":"PAUSED","advertising_channel_type":"SEARCH","maximize_conversions":{}},"adGr
+  ✗ switched on but still in review → not 'live' — {"id":"c1","brokerage_id":"brk1","platform":"google","status":"live","daily_budget":25,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"budget":{"name":"12 Harbor Lane — Budget","amount_micros":25000000,"delivery_method":"STANDARD"},"campaign":{"name":"12 Harbor Lane","status":"PAUSED","advertising_channel_type":"SEARCH","maximize_conversions":{}},"adGr
+  ✓ the platform reports it serving → 'live'
+[o] google pause
+  ✗ pause: paused at the platform and read back — {"out":{"status":"absent"},"row":{"id":"c1","brokerage_id":"brk1","platform":"google","status":"live","daily_budget":25,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"budget":{"name":"12 Harbor Lane — Budget","amount_micros":25000000,"delivery_method":"STANDARD"},"campaign":{"name":"12 Harbor Lane","status":"PAUSED","advertising_channel_type":"SEARCH"
+  ✗ adverse: the platform did not take the pause → not called paused — {"out":{"status":"absent"},"row":{"id":"c1","brokerage_id":"brk1","platform":"google","status":"live","daily_budget":25,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"budget":{"name":"12 Harbor Lane — Budget","amount_micros":25000000,"delivery_method":"STANDARD"},"campaign":{"name":"12 Harbor Lane","status":"PAUSED","advertising_channel_type":"SEARCH"
+
+[p/q] doors
+  ✗ no status write may set 'launching' — {"r":{"success":true},"status":"launching"}
+  ✗ no status write may set 'live' — {"r":{"success":true},"status":"live"}
+  ✗ ag-seat cannot release spend — {"r":{"success":false,"error":"Cannot launch campaign. Current status is 'live', must be 'approved'"},"status":"live"}
+  ✗ isa-ai cannot release spend — {"r":{"success":false,"error":"Cannot launch campaign. Current status is 'live', must be 'approved'"},"status":"live"}
+
+[u] levels: the account's owner releases; brokerage pays unless a team or agent chose to
+  ✗ agent on a team, nothing chosen → pays house, released by u1 — {"paid":"","got":[]}
+  ✗ team chose to pay → pays teamacct, released by lead1 — {"paid":"","got":[]}
+  ✗ agent chose own account → pays own, released by ag-seat — {"paid":"","got":[]}
+  ✗ solo tenant typed agent → pays own, released by ag-seat — {"paid":"","got":[]}
+  ✗ request is addressed to the one payer — []
+  ✗ payer changed → closed and filed again, not stuck — []
+  ✗ solo tenant typed agent: the connect task has a recipient — []
+
+[x] after launch: watch and auto-pause; resume only on the releaser's press
+  ✗ positive control: a healthy ad is left running — {"r":{"paused":-1},"row":{"id":"c1","brokerage_id":"brk1","platform":"facebook","status":"live","daily_budget":25,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"campaign":{"name":"12 Harbor Lane","objective":"OUTCOME_TRAFFIC","special_ad_categories":["HOUSING"],"status":"PAUSED"},"adSet":{"name":"12 Harbor Lane — Ad Set","daily_budget":2500,"billing_e
+  ✗ over the approved daily spend → paused at the platform, payer told, one ledger row — {"r":{"paused":-1},"row":{"id":"c1","brokerage_id":"brk1","platform":"facebook","status":"live","daily_budget":25,"lifetime_budget":null,"start_date":null,"end_date":null,"targeting_config":{"assembled_ad":{"campaign":{"name":"12 Harbor Lane","objective":"OUTCOME_TRAFFIC","special_ad_categories":["HOUSING"],"status":"PAUSED"},"adSet":{"name":"12 Harbor Lane — Ad Set","daily_budget":2500,"billing_e
+  ✗ duplicate tick: nothing paused or told twice — {"r":{"paused":-1},"n":0}
+  ✗ resume is proposed once, not switched on by itself — []
+  ✗ unreadable: 'could not check', never read as fine — {"r":{"paused":-1},"notes":[]}
+
+wave160-f5: 4 passed, 28 failed
