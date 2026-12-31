@@ -82,6 +82,10 @@ const DISPOSITIONS: Record<string, Disposition> = {
   // ── staff / platform / vendor recipients: not a person the tenant serves (C29 governs touches to leads / contacts / clients) ──
   "lib/billing/stripe-subscription-ops.ts#TRIAL_REMINDER_DAYS": { kind: "staff_internal", owner: "platform billing", reason: "a platform subscriber's billing notice (the subscriber is the platform's customer), not a tenant's lead or contact" },
   "lib/billing/stripe-subscription-ops.ts#RENEWAL_REMINDER_DAYS": { kind: "staff_internal", owner: "platform billing", reason: "the renewal notice a subscription owes its payer — a billing obligation" },
+  "lib/billing/stripe-subscription-ops.ts#ANNUAL_REMINDER_DAYS": { kind: "staff_internal", owner: "platform billing", reason: "the annual renewal notice a subscription owes its payer — a billing obligation to the platform's own customer" },
+  "lib/billing/stripe-subscription-ops.ts#SEND_MARGIN_DAYS": { kind: "staff_internal", owner: "platform billing", reason: "how early the billing tick opens the send window so the notice lead is whole" },
+  "lib/billing/stripe-subscription-ops.ts#HOLD_FOLLOW_UP_DAYS": { kind: "staff_internal", owner: "platform billing", reason: "raising a held renewal to platform staff again" },
+  "lib/kernel/appointment-noshow-autopilot.ts#UNCONFIRMED_REMIND_AFTER_HOURS": { kind: "staff_internal", owner: "listing_concierge", reason: "reminding the AGENT of an unconfirmed booking; the homeowner message goes through the AI ISA send-or-hold door" },
   "lib/kernel/self-optimization.ts#DEADLINE_REMINDER_DEFAULT_HOURS": { kind: "staff_internal", owner: "deal_coordinator", reason: "a deadline reminder to STAFF; self-optimization tunes it from outcomes" },
   "lib/kernel/self-optimization.ts#DEADLINE_REMINDER_STEP_HOURS": { kind: "staff_internal", owner: "deal_coordinator", reason: "the tuner's step size for the staff deadline reminder" },
   "lib/kernel/signature-chase.ts#NUDGE_HOURS": { kind: "obligation", owner: "deal_coordinator", reason: "chasing a signature the transaction requires — a contractual obligation, never a marketing touch" },

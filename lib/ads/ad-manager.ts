@@ -365,10 +365,14 @@ export interface AdActionResult { status: "succeeded" | "failed" | "skipped"; re
  *  worse than no guard). Moving the stamp to the final update below makes
  *  "executing, executed_at still null" the real, catchable signature of a crash
  *  between claim and completion. */
-export async function executeAdManagerAction(actionId: string, approverUserId: string): Promise<AdActionResult> {
+export async function executeAdManagerAction(actionId: string, approverUserId: string, brokerageId?: string | null): Promise<AdActionResult> {
   const svc = createServiceClient()
+  // THE CALLER'S TENANT (every session door passes it): another tenant's action id reads nothing, is not settled and is not claimed.
   // A request addressed to one payer is left waiting for them (OI-W160-1): not claimed, so not consumed.
-  const readQueued = () => svc.from("ad_manager_actions").select("brokerage_id, action_type, action_input").eq("id", actionId).maybeSingle()
+  const readQueued = () => {
+    const q = svc.from("ad_manager_actions").select("brokerage_id, action_type, action_input").eq("id", actionId)
+    return (brokerageId ? q.eq("brokerage_id", brokerageId) : q).maybeSingle()
+  }
   let { data: queued, error: queuedErr } = await readQueued()
   const q = queued as { brokerage_id?: string; action_type?: string; action_input?: { campaign_id?: string } | null } | null
   if (!queuedErr && q?.action_type === "launch_ad_campaign" && q.brokerage_id && q.action_input?.campaign_id) {

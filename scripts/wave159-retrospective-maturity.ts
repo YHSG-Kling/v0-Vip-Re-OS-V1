@@ -889,7 +889,7 @@ const CAPS: Cap[] = [
     src: SRC_160, keys: ["md:ads_manager_governed_spend"], covers: [],
     chain: "launchAdCampaign (lib/ads/ad-creator.ts)",
     status: "PARTIAL", before: "M2", intended: "M3", target: "M2", verify: "source inspection", lane: "W160", owner: "none", priority: 62,
-    ev: [["lib/ads/ad-creator.ts", 753, "launchAdCampaign", "d"], ["app/dashboard/campaigns/ads/ads-dashboard-client.tsx", 727, "launchAdCampaign", "c"]],
+    ev: [["lib/ads/ad-creator.ts", 754, "launchAdCampaign", "d"], ["app/dashboard/campaigns/ads/ads-dashboard-client.tsx", 727, "launchAdCampaign", "c"]],
     note: "Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No live ad account; spend is owner-gated." },
   { id: "tenant_websites", wave: 160, band: "160", req: "Websites: a tenant public site with its own facts and consented capture.",
     src: SRC_160, keys: ["md:tenant_websites_and_telephone_round_qz"], covers: [],

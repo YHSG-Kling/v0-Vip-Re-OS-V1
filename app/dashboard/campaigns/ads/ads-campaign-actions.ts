@@ -201,7 +201,7 @@ export async function approveAdLoopItemAction(campaignId: string, actionId: stri
   const items = await adLoopItemsAction(campaignId)
   if (!items.some((i) => i.id === actionId)) return { success: false, error: "That request is no longer waiting." }
   const { executeAdManagerAction } = await import("@/lib/ads/ad-manager")
-  const out = await executeAdManagerAction(String(actionId), session.userId)
+  const out = await executeAdManagerAction(String(actionId), session.userId, session.brokerageId)
   const r = out.result as { reason?: string; error?: string }
   revalidatePath("/dashboard/campaigns/ads")
   return out.status === "succeeded" ? { success: true } : { success: false, error: r.reason ?? r.error ?? "Nothing changed." }

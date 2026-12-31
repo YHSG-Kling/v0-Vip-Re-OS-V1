@@ -9,7 +9,7 @@ Grades follow DIRECTIVE §11.2: **M0** absent/duplicate · **M1** static/manual/
 ## 1. Denominators
 
 - Capabilities annotated: **114**, covering **73** owner requirements (every one covered — §9 below). Registry ids cited: 278. Sampled call sites re-read: 386 (+ 9 plane sites).
-- Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1722**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
+- Managers (derived): **13** tenant keys; MAINTENANCE_DOMAINS: **1725**; CRON_MANAGER: 212; TABLE_MANAGER: 797.
 - Acceptance map: **295** rows (W159 75 · OC 60 · G159 160). Open-loop inventory: 1453 items (143: 340 · 144: 275 · 145: 263 · 146: 319 · 147: 256).
 - OS coverage ledger (as generated in docs/architecture/OS-ARBITRATION-COVERAGE.md): Rows: 3254 — working 3128 · partial 0 · missing 58 · owner-held 68. Consequential rows: 2883.
 - Proof ownership baseline: 0 unowned proofs.
@@ -936,7 +936,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 - Requirement source: docs/operations/WAVE160-SUCCESSOR-PLAN.md finding 4 (capabilities that had no maturity row) + current source.
 - Registry ids: `md:ads_manager_governed_spend`. Proofs (derived): `test:ads-manager`.
 - Chain: launchAdCampaign (lib/ads/ad-creator.ts).
-- Evidence (re-read every run): `lib/ads/ad-creator.ts:753` defines `launchAdCampaign`; `app/dashboard/campaigns/ads/ads-dashboard-client.tsx:727` calls `launchAdCampaign`.
+- Evidence (re-read every run): `lib/ads/ad-creator.ts:754` defines `launchAdCampaign`; `app/dashboard/campaigns/ads/ads-dashboard-client.tsx:727` calls `launchAdCampaign`.
 - Verdict: **BASIC** (M2 today, M3 intended). Evidence: SOURCE ONLY (call sites sampled, not driven by this row). Open: No live ad account; spend is owner-gated.
 
 **`tenant_websites`** — Websites: a tenant public site with its own facts and consented capture.

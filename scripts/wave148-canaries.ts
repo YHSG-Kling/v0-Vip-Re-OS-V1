@@ -1213,7 +1213,8 @@ group("148K", "the open-loop ledger: every item has a status and a proof or a re
       const doc = raw("docs/operations/OPEN-LOOP-LEDGER.md")
       const parse = (d: string) => {
         const t = /\*\*Totals:\*\* (\d+) items · carried (\d+) · closed (\d+) · none-recorded (\d+)/.exec(d)
-        const waves = [...d.matchAll(/^\| (14\d) \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|$/gm)].map((m) => m.slice(2).map(Number))
+        // WORDING MOVED (wave 160): the ledger now carries wave 160 rows, so the per-wave table is read past the 140s.
+        const waves = [...d.matchAll(/^\| (1[4-9]\d) \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|$/gm)].map((m) => m.slice(2).map(Number))
         if (!t) return { ok: false, why: "no Totals line" }
         const [total, carried, closed, none] = t.slice(1).map(Number)
         const waveSum = waves.reduce((n, w) => n + w[0], 0)
