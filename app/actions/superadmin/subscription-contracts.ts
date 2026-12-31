@@ -203,6 +203,20 @@ export async function approveSubscriptionContractTemplateAction(input: {
   return { ok: true }
 }
 
+// ─── Record the owner's / counsel's approval of a consent wording (superadmin only) ───
+
+export async function approveConsentWordingAction(input: { key: string; seenSha256: string; note: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { ok: false, error: machine } } // a machine never approves (MN2 P2-3)
+  const gate = await requireSuperadmin()
+  if (!gate.ok) return { ok: false, error: gate.error }
+  const { approveConsentWording } = await import("@/lib/kernel/compliance/require-contact-consent")
+  const r = await approveConsentWording(createServiceClient(), { key: (input.key ?? "").trim(), seenSha256: input.seenSha256, actorUserId: gate.userId, note: input.note })
+  if (!r.ok) return r
+  await audit(gate.userId, "consent_wording.approved", r.id, { key: input.key, sha256: input.seenSha256, note: (input.note ?? "").trim().slice(0, 500) })
+  revalidatePath("/dashboard/superadmin/contracts")
+  return { ok: true }
+}
+
 // ─── Attach an uploaded document (superadmin only) ────────────────────────────
 // LANE 1 (m481), THE STORAGE-PATH ARM's WRITER — built 2026-09-07 per owner
 // ruling ("complete the building and editing for owner decisions … owners

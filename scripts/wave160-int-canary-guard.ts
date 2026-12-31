@@ -214,6 +214,23 @@ async function main() {
   check(`no product file fetches a logo URL (${product.length} files read)`, fetchers.length === 0, fetchers)
   check("[control] the finder names all three shapes it replaced", ['callConnector<Buffer>({\n connector: "asset-download", baseUrl: "", path: "", url: opts.brand.logoUrl,', 'await approvedImageBytes(media?.logoUrl ?? null)', 'await fetch(logoUrl)'].every((x) => FETCHED.test(x)))
 
+  section("an approval covers the exact consent wording")
+  const legal = await load("lib/legal/subscription-agreement.ts")
+  const consent = await load("lib/kernel/compliance/require-contact-consent.ts")
+  const db = memSupabase({ platform_contract_templates: [] })
+  const waiting = consent.consentWordingsForApproval()
+  const voiced = waiting.find((w: any) => /\n/.test(w.text) && w.key === "ai_voice_call_disclosure") ?? waiting[0]
+  const other = waiting.find((w: any) => w.key !== voiced.key)
+  const state = async (k: string) => (await consent.resolveConsentWordingActivation(db, k)).state
+  check(`[control] held before any approval (${waiting.length} wordings wait)`, waiting.length > 1 && (await state(voiced.key)) === "held")
+  const stale = await consent.approveConsentWording(db, { key: voiced.key, seenSha256: "0".repeat(64), actorUserId: ME, note: "Owner, SIMULATED" })
+  check("a text that changed since it was read is not approved", stale.ok === false && (await state(voiced.key)) === "held", stale)
+  const ok1 = await consent.approveConsentWording(db, { key: voiced.key, seenSha256: voiced.sha256, actorUserId: ME, note: "Owner, SIMULATED" })
+  const ok2 = await consent.approveConsentWording(db, { key: other.key, seenSha256: other.sha256, actorUserId: ME, note: "Owner, SIMULATED" })
+  check("the recorded approval activates that wording", ok1.ok && ok2.ok && (await state(voiced.key)) === "active" && (await state(other.key)) === "active", { ok1, ok2, a: await state(voiced.key) })
+  const activated = await legal.activateSubscriptionTemplate(db, { templateId: (ok1 as any).id, actorUserId: ME })
+  check("making one wording active retires no other wording", (await state(other.key)) === "active", activated)
+
   console.log(`\nwave160-int-canary: ${passed} passed, ${failed} failed · evidence SIMULATED (in-memory database, no provider)`)
   process.exit(failed ? 1 : 0)
 }
