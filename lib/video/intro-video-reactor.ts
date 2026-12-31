@@ -1185,7 +1185,7 @@ async function draftScript(args: {
   // the gate scores the produced script on client-focused pronouns, so the
   // writer is told the target rather than being graded against it afterwards.
   const situationBlock = args.situation && args.situation.facts.length > 0
-    ? `\n\nWHAT YOU ALREADY KNOW ABOUT THEM — build the script around THIS, not around yourself. Speak to their situation in their words, and never read a fact back as a label:\n- ${args.situation.facts.join("\n- ")}\n\nEvery sentence should be about THEM and what happens next for them. Do not list your credentials, your brokerage's history, or your production numbers.`
+    ? `\n\nWHAT YOU ALREADY KNOW ABOUT THEM — build the script around THIS, not around yourself. Speak to their situation in their words, and never read a fact back as a label:\n- ${args.situation.facts.join("\n- ")}\n\nEvery sentence should be about THEM and what happens next for them. Do not list your credentials, your brokerage's history, or your production numbers. State no fact about them, their home or their search that is not listed above.`
     : ""
   // The compliance block, written as WRITING RULES. This is the §5 requirement
   // in its literal form — the rules reach the model that composes the script,

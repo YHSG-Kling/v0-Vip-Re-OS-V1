@@ -589,7 +589,7 @@ const CAPS: Cap[] = [
   { id: "video_pipeline", wave: 159, band: "158–159", req: "Two real video production modes with playable output (Remotion + avatar circle + allowed narration).",
     src: SRC_159 + " (V) + acceptance OC-C36 / OC-C37 / G159-08", keys: ["md:real_video_pipeline_rendition_contract_and_authorized_voice", "md:video_pipeline_reaper", "acc:OC-C36", "acc:OC-C37", "acc:G159-08"], covers: ["r159_visual_audio", "r146_welcome_videos"],
     chain: "render request → generateVideo / Remotion registry → rendition contract → resolvePlayableVideo → portal / email / SMS / social variants",
-    status: "PARTIAL", before: "M2", intended: "M2", target: "M2", verify: "rendered", lane: "ZB", owner: "D-ID / Remotion Lambda production (owner)", priority: 3,
+    status: "PARTIAL", before: "M2", intended: "M2", target: "M2", verify: "rendered", lane: "ZB", owner: "D-ID / Remotion on Vercel production (owner)", priority: 3,
     ev: [["lib/video/playable-video.ts", 215, "resolvePlayableVideo", "d"], ["lib/portal/welcome-video.ts", 254, "resolvePlayableVideo", "c"], ["lib/did/index.ts", 351, "generateVideo", "d"], ["app/actions/avatar-voice-catalog.ts", 63, "generateVideo", "c"]],
     note: "R6: clips are SIMULATED MP4s; real rendered/audio proof incomplete. Production is deterministic plumbing; the gap is evidence, not intelligence." },
   { id: "trend_topic_pool", wave: 159, band: "158–159", req: "Trend → campaign: source-permitted topics feed one pool; enough evidence routes to an original local campaign/artifact; weak or stale trends stay exploratory (RA05/RA06).",

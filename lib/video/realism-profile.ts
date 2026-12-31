@@ -1191,7 +1191,7 @@ export const AI_TELL_ADDITIONAL_NEGATIVE_CONTROLS: ReadonlyArray<{ label: string
 // starts entirely past the clip's measured end (`hasRealContent: false`) gets no
 // fade frame at all — there is nothing to fade FROM — so the caller must skip
 // the <Video> for that window and fall back to the photo/monogram rather than
-// hold whatever frame a naive trimAfter would freeze on.
+// hold whatever frame a naive trim would freeze on.
 
 export interface AvatarPipWindowFade {
   /** false when this window's slice starts AFTER the measured avatar clip
@@ -1217,11 +1217,11 @@ export interface AvatarPipWindowFade {
  * lib/video/avatar-render-orchestrator.ts into every composition's input_props
  * — not composition-specific, so this reads the same number
  * AgentTalkingHeadReel's single-window fade already reads).
- * `startFrame`/`endFrame` are this window's frame offsets into that same
+ * `startFrame`/`windowFrames` are this window's offset into, and length of, that same
  * clip's OWN timeline — RELATIVE TO WHEN THE AVATAR TRACK ITSELF BEGINS
  * (0 for the first window an AvatarPIP mounts, `STAT`/`B1`/etc. for the
  * next), the same values the caller passes to `<Video trimBefore
- * trimAfter>`.
+ * durationInFrames>`.
  *
  * WAVE 60 REALISM FIX: these were previously the composition-ABSOLUTE frame
  * (e.g. `COVER` for the first window, because the composition doesn't mount
@@ -1238,7 +1238,7 @@ export interface AvatarPipWindowFade {
 export function avatarPipWindowFade(
   avatarDurationSeconds: number | null | undefined,
   startFrame: number,
-  endFrame: number,
+  windowFrames: number,
   fps: number,
   fadeFrames = 12,
 ): AvatarPipWindowFade {
@@ -1247,10 +1247,9 @@ export function avatarPipWindowFade(
   if (typeof avatarDurationSeconds !== "number" || !Number.isFinite(avatarDurationSeconds)) {
     return { hasRealContent: true, fadeFrame: null }
   }
-  if (!Number.isFinite(startFrame) || !Number.isFinite(endFrame) || !Number.isFinite(fps) || fps <= 0) {
+  if (!Number.isFinite(startFrame) || !Number.isFinite(windowFrames) || !Number.isFinite(fps) || fps <= 0) {
     return { hasRealContent: true, fadeFrame: null }
   }
-  const windowFrames = endFrame - startFrame
   if (windowFrames <= 0) return { hasRealContent: true, fadeFrame: null }
 
   // Seconds of REAL clip left once this window's own start is subtracted —
