@@ -644,6 +644,82 @@ console.log("\n═══ 5. The rules that silently do not render ═══")
   ok(`no <Video>/<Audio> in remotion/ still uses startFrom/endAt — one spelling,\n    and the new one is the only one the skill documents (installed remotion@${installedVersion}\n    still accepts both, so only this guard sees the drift)`,
     deprecatedTrim.length === 0, deprecatedTrim.slice(0, 6).join(", "))
 
+  // ── NO DEPRECATED REMOTION API (PB r13, owner 2026-12-31: "if remotion has a newer way, then we
+  // need to be sure we add that") ─────────────────────────────────────────────
+  // Two halves. SCAN: comment- and string-stripped source under remotion/, lib/, app/ uses none of
+  // them. DRIFT: every @deprecated name in the INSTALLED packages' own .d.ts is either scanned or
+  // listed below with why not — so an upgrade that deprecates something new turns this red.
+  const RENDER_CALL = /\b(?:renderMedia|renderStill|renderFrames|openBrowser|stitchFramesToVideo|getCompositions|selectComposition)\s*\(/g
+  /** The argument text of every renderer call (balanced parentheses). */
+  const renderArgs = (src: string): string => [...src.matchAll(RENDER_CALL)].map((m) => {
+    let depth = 1, i = m.index! + m[0].length
+    const from = i
+    while (i < src.length && depth > 0) { depth += src[i] === "(" ? 1 : src[i] === ")" ? -1 : 0; i++ }
+    return src.slice(from, i)
+  }).join("\n")
+  const inSource = (re: RegExp) => (src: string) => re.test(src)
+  const inRender = (key: string) => (src: string) => new RegExp(`\\b${key}\\s*[:,}]`).test(renderArgs(src))
+  const FINDERS: Record<string, (src: string) => boolean> = {
+    trimAfter: inSource(/\btrimAfter\b/),
+    credentials: inSource(/<(?:Video|Audio)\b[^<>]*\scredentials\s*=/),
+    experimental_Video: inSource(/\bexperimental_Video\b/),
+    experimental_Audio: inSource(/\bexperimental_Audio\b/),
+    startFrom: inSource(/\bstartFrom\s*=\s*\{/),
+    endAt: inSource(/\bendAt\s*=\s*\{/),
+    imageFormat: inSource(/<OffthreadVideo\b[^<>]*\simageFormat\s*=/),
+    allowAmplificationDuringRender: inSource(/\ballowAmplificationDuringRender\b/),
+    withSchema: inSource(/\bwithSchema\b/),
+    textContentSchema: inSource(/\btextContentSchema\b/),
+    TextContentFieldSchema: inSource(/\bTextContentFieldSchema\b/),
+    outlineRef: inSource(/\boutlineRef\b/),
+    Clipper: inSource(/<Clipper\b/),
+    Null: inSource(/<Null\b/),
+    ImageFormat: inSource(/import[^;]*\{[^}]*\bImageFormat\b[^}]*\}\s*from\s*["'\s]/),
+    getVideoMetadata: inSource(/\bgetVideoMetadata\b/),
+    quality: inRender("quality"), verbose: inRender("verbose"), dumpBrowserLogs: inRender("dumpBrowserLogs"), shouldDumpIo: inRender("shouldDumpIo"),
+    apiKey: inRender("apiKey"), licenseKey: inRender("licenseKey"), isProduction: inRender("isProduction"),
+    ...Object.fromEntries(["Bundling", "Log", "Output", "Preview", "Puppeteer", "Rendering", "setCanvasTabsEnabled", "setExperimentalRspackEnabled", "setImageFormat", "setLevel", "setPort", "setQuality", "setTimeoutInMilliseconds"].map((n) => [n, inSource(new RegExp(`\\bConfig\\.(?:\\w+\\.)?${n}\\b`))])),
+  }
+  /** Not scanned here, and why. */
+  const ELSEWHERE: Record<string, string> = {
+    Video: "the wrong-source check below (import from \"remotion\")",
+    Audio: "the wrong-source check below (import from \"remotion\")",
+    type: "a Studio schema field value; too common a word to scan and no interactivity schema exists here",
+    _remotionInternalNativeLoopPassed: "Remotion internal",
+  }
+  const deprecatedIn = (source: string): string[] => {
+    // Only the ImageFormat finder reads an import path, which blankStrings would erase.
+    const code = blankStrings(stripComments(source))
+    return Object.entries(FINDERS).filter(([, f]) => f(code)).map(([n]) => n)
+  }
+  const sourceFiles = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.name === "node_modules" || e.name.startsWith(".") ? [] : e.isDirectory() ? sourceFiles(`${dir}/${e.name}`) : /\.(tsx?|mjs|js)$/.test(e.name) ? [`${dir}/${e.name}`] : [])
+  const scanned = ["remotion", "lib", "app"].flatMap(sourceFiles)
+  const stale = scanned.flatMap((f) => deprecatedIn(readFileSync(f, "utf8")).map((n) => `${f}: ${n}`))
+  ok("the deprecated-API finder catches a planted trimAfter and a planted renderer option",
+    deprecatedIn(`<Video src={u} trimBefore={2} trimAfter={10} />`).includes("trimAfter")
+    && deprecatedIn(`await renderMedia({ composition, verbose: true })`).includes("verbose"))
+  ok("...and not the same word in a comment or a string, nor the documented replacement",
+    deprecatedIn(`// trimAfter={10}\n/* verbose */ const s = "trimAfter"`).length === 0
+    && deprecatedIn(`<Video src={u} trimBefore={2} durationInFrames={8} />`).length === 0)
+  ok(`no deprecated Remotion API in remotion/, lib/, app/ (${scanned.length} files; remotion@${installedVersion})`,
+    stale.length === 0, stale.slice(0, 8).join(" | "))
+  const declared = new Set<string>()
+  const dts = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) { if (e.name !== "node_modules") dts(`${dir}/${e.name}`); continue }
+      if (!e.name.endsWith(".d.ts")) continue
+      for (const m of readFileSync(`${dir}/${e.name}`, "utf8").matchAll(/@deprecated((?:[^*]|\*(?!\/))*)\*\/\s*\n\s*(?:export\s+)?(?:declare\s+)?(?:readonly\s+)?(?:(?:const|type|function|class|interface|let)\s+)?([A-Za-z_]\w*)/g)) {
+        if (!/internal use/i.test(m[1])) declared.add(m[2])
+      }
+    }
+  }
+  const direct = Object.keys(JSON.parse(readFileSync("package.json", "utf8")).dependencies).filter((d) => d === "remotion" || d.startsWith("@remotion/"))
+  for (const pkg of direct) if (existsSync(`node_modules/${pkg}/dist`)) dts(`node_modules/${pkg}/dist`)
+  const unlisted = [...declared].filter((n) => !(n in FINDERS) && !(n in ELSEWHERE))
+  ok(`every @deprecated name in the installed Remotion types is scanned or accounted for (${declared.size} names)`,
+    declared.has("trimAfter") && unlisted.length === 0, unlisted.join(", "))
+
   // ── EVERY interpolate() CLAMPS ON BOTH SIDES ───────────────────────────────
   //
   // The skill's example scene passes `extrapolateLeft` AND `extrapolateRight` on
@@ -1027,7 +1103,8 @@ console.log("\n═══ 5. The rules that silently do not render ═══")
   // report the rule as holding.
   const imgJs = existsSync(`${RM}/Img.js`) ? readFileSync(`${RM}/Img.js`, "utf8") : ""
   ok("the installed <Img> really does cancelRender() after its retries unless onError\n    exists (read from node_modules/remotion/dist/cjs/Img.js, so a package that\n    changes this behaviour changes this line, not the rule's premise silently)",
-    /if \(onError &&[\s\S]{0,400}?onError\(e\);[\s\S]{0,900}?cancelRender\('Error loading image with src: '/.test(imgJs),
+    // 4.0.553 also accepts onImageError; the premise is the branch, not the message's spelling.
+    /if \(\(?onError\b[\s\S]{0,500}?onError\(e\)[\s\S]{0,2000}?cancelRender\(/.test(imgJs) && imgJs.includes("Error loading image with src: "),
     imgJs ? "the cancelRender-unless-onError branch was not found" : "Img.js unreadable")
 
   const allImgTags = files.flatMap((f) => imgTags(f, readFileSync(f, "utf8")))

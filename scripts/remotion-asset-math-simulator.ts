@@ -299,7 +299,7 @@ function avatarBoundsSection() {
     // track itself first becomes visible, not the composition-absolute
     // frame. Window 1: [0, STAT]. Window 3: [STAT*2, STAT*3].
     const w1 = avatarPipWindowFade(measured, 0, statFrames, fps)
-    const w3 = avatarPipWindowFade(measured, statFrames * 2, statFrames * 3, fps)
+    const w3 = avatarPipWindowFade(measured, statFrames * 2, statFrames * 3 - (statFrames * 2), fps)
     check(`MarketUpdateReel @ ${secs}s fixture, window 1: hasRealContent is a boolean and fadeFrame (when set) stays inside the window`,
       typeof w1.hasRealContent === "boolean" && (w1.fadeFrame === null || (w1.fadeFrame >= 0 && w1.fadeFrame < statFrames)))
     // A clip measured shorter than STAT*2 (i.e. it does not reach window 3's
@@ -312,7 +312,7 @@ function avatarBoundsSection() {
   }
   // POSITIVE CONTROL — a 1-second clip against window 3 (which starts at
   // STAT*2, several seconds into the track) MUST be hasRealContent:false.
-  const shortClipW3 = avatarPipWindowFade(1, statFrames * 2, statFrames * 3, fps)
+  const shortClipW3 = avatarPipWindowFade(1, statFrames * 2, statFrames * 3 - (statFrames * 2), fps)
   check("[control] a 1-second clip measured against MarketUpdateReel's THIRD window (starts seconds in) IS marked hasRealContent:false",
     shortClipW3.hasRealContent === false)
   // NEGATIVE CONTROL — no measurement at all renders exactly as before (opt-in).
@@ -332,7 +332,7 @@ function avatarBoundsSection() {
   // never depends on — how long the clip happens to be.
   for (const secs of FIXTURE_SECONDS) {
     const measured = estimateDurationSeconds(spokenWords(FIXTURE_SCRIPTS[secs]).length)
-    const preFixWindow1 = avatarPipWindowFade(measured, COVER, COVER + statFrames, fps) // old: absolute
+    const preFixWindow1 = avatarPipWindowFade(measured, COVER, statFrames, fps) // old: absolute
     const postFixWindow1 = avatarPipWindowFade(measured, 0, statFrames, fps)             // new: relative
     if (measured * fps < COVER) {
       // A clip shorter than the COVER tile itself: the pre-fix convention
@@ -364,7 +364,7 @@ function avatarBoundsSection() {
   // it, which is exactly the "does the avatar say anything at all" tell the
   // owner's realism ruling cares about.
   const shortHookSeconds = 1.5
-  const preFixHookWindow1 = avatarPipWindowFade(shortHookSeconds, COVER, COVER + statFrames, fps)
+  const preFixHookWindow1 = avatarPipWindowFade(shortHookSeconds, COVER, statFrames, fps)
   const postFixHookWindow1 = avatarPipWindowFade(shortHookSeconds, 0, statFrames, fps)
   check(`[wave60 regression] an ${shortHookSeconds}s hook-line-scale clip: pre-fix convention shows NO real content in window 1 at all (hasRealContent:false)`,
     preFixHookWindow1.hasRealContent === false)

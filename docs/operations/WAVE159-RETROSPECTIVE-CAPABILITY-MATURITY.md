@@ -525,7 +525,7 @@ MAINTENANCE_DOMAINS whose prose first cites the wave · capabilities annotated h
 | `design_studio` | 159 | asset_manager (+ campaign_orchestrator) | OPEN ENGINEERING | M2 → M3 (M3) | rendered | ZS | none |
 | `meeting_kit` | 158 | listing_concierge (+ asset_manager, campaign_orchestrator, compliance_officer) | PARTIAL | M2 → M3 (M3) | rendered | ZD2 | none |
 | `live_voice_avatar` | 159 | asset_manager (+ ai_isa, compliance_officer, data_steward) | OPEN ENGINEERING | M2 → M2 (M2) | driven test | ZB | D-ID / ElevenLabs production keys; licensed stock voices (G159-N15) |
-| `video_pipeline` | 159 | asset_manager (+ campaign_orchestrator) | PARTIAL | M2 → M2 (M2) | rendered | ZB | D-ID / Remotion Lambda production (owner) |
+| `video_pipeline` | 159 | asset_manager (+ campaign_orchestrator) | PARTIAL | M2 → M2 (M2) | rendered | ZB | D-ID / Remotion on Vercel production (owner) |
 | `trend_topic_pool` | 159 | campaign_orchestrator (+ compliance_officer, data_steward) | PARTIAL | M2 → M3 (M3) · reached M3 (ZD1) | driven test | ZD1 | Reddit commercial licence (platform-level, owner) |
 | `persona_portals` | 159 | sphere_of_influence (+ data_steward, listing_concierge, shopping_agent) | OPEN ENGINEERING | M1 → M2 (M3) | source inspection | ZD3 | none |
 | `recovery_bindings` | 159 | cron_manager (+ data_steward) | OPEN ENGINEERING | M2 → M2 (M3) | driven test | ZB | none |
