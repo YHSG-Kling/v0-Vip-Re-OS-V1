@@ -1,0 +1,47 @@
+wave160-kw=0 wave156-canaries=0 orphan-exports=0 tenant-scope=0 swallowed-refusal-census=0 ui-wiring-census=0 ads-tv-connections=0 feature-certification=0 writerless-gate=0 writerless-reads=0 writerless-arrivals=0 ad-payload=0 exceptions-first=0 autonomous-budgeting=0 ledger-receipts-late=0 ledger-receipts-visible=0 action-ledger=1 check-vocabulary=1 manager-ownership=0 manager-ownership-matrix=0 proof-ownership=1 parent-child-graph=0 ads-manager=0 autonomy-gate=0 autonomy-report=0 command-center=0 command-center-scope=0 command-center-surface=0 cron-dispatch=0 cron-auth-fail-closed=0 cron-decision-door=0 cron-cost=0 strip-comments=0 wave159-xg=0 
+=== command-center-surface
+exit 0
+  ✓ app/mobile/mobile-bottom-nav.tsx: the bar is a labelled <nav> and marks the current tab (aria-current)
+  ✓ app/components/layout/mobile-bottom-nav.tsx: the bar is a labelled <nav> and marks the current tab (aria-current)
+
+RESULT: 69 passed, 0 failed
+=== cron-dispatch
+exit 0
+
+──────────────────────────────────────────────────
+ RESULT: 35 passed, 0 failed
+ ✅ Cron dispatcher verified — one heartbeat, every schedule
+=== cron-auth-fail-closed
+exit 0
+  ✓ cron/listing-health-scan POST: the caller gate runs FIRST, the per-record rule (resolveUserIdToAgentRecord) before the scorer, and the session's tenant pins the read
+  ✓ cron/listing-health-scan POST: no tenant or user id is read from the request body
+
+142 passed, 0 failed
+=== cron-decision-door
+exit 0
+  ✓ tenant halt → the halted tenant's run is held, the other tenant's runs (seam called for B2 only)
+
+RESULT: 24 passed, 0 failed
+✅ CRON_DECISION_DOOR_PASS — every cron decides once at the door; a halt holds the autonomous class and records why each obligation runs
+=== cron-cost
+exit 0
+
+ baseline (registry, excl. tick): 9415.337/day (220 entries) — current 9414.3/day (219 entries), delta -1.0/day
+
+✅ CRON_COST_PASS — 9414.3 registry invocations/day, at or under baseline
+=== strip-comments
+exit 0
+✓ strip-comments self-test — every control shape classified correctly
+=== wave159-xg
+exit 0
+  · ST (staleness) measures from the CALLER's clock. The ads page reads the real clock; a preview capture whose fixture "today"
+    (PREVIEW_NOW) is more than ~2 days behind the capture's real date shows every fixture campaign as stale — that is the
+    fixture's clock, not the rule. The census classifies the 11 reader files of today by hand-kept lists; a NEW reader fails
+    ST10 until someone decides whether it is a current total or a historical window. Undated readings count as stale.
+  - Grades are a judgement from sampled call sites and the existing driven guards; this guard proves the cited sites EXIST and carry the symbol in code, not that the grade is right. A reviewer other t
+  - Every driven proof here is SIMULATED (in-memory client, injected seams). No live database, provider or model was touched. Live verification is owner-held (release states 2–5).
+  - The trust-class census (Wave 156: 52 unstated autonomous sites) was NOT re-counted — a whole-tree scan is outside this lane's budget.
+  - RA02: all nine planes have a driven guard at a product or function door (the closing plane since ZA2 — test:wave159-za2 drives approveCdaAction; before it the plane was structural only). ZA itse
+  - The REQUIRED list's phrases are checked against THE DIRECTIVE and Z-LANES only when those files are on the machine (they are not in CI); elsewhere the frozen list stands.
+  - The generated doc embeds live registry counts: after another lane adds a maintenance domain or acceptance row, run --write again (a stale doc fails this guard by design).
+ALLDONE
