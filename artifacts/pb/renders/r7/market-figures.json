@@ -1,0 +1,28 @@
+{
+  "area": "Sampleton",
+  "source": "recorded market data",
+  "asOf": "Dec 30, 2026",
+  "figures": [
+    {
+      "key": "median_sale_price",
+      "label": "Median sale price",
+      "value": "$512,000",
+      "raw": 512000,
+      "window": "period ending Dec 30, 2026"
+    },
+    {
+      "key": "active",
+      "label": "Active listings",
+      "value": "136",
+      "raw": 136,
+      "window": "snapshot on Dec 30, 2026"
+    },
+    {
+      "key": "dom",
+      "label": "Average days on market",
+      "value": "24",
+      "raw": 24,
+      "window": "reported for Dec 30, 2026"
+    }
+  ]
+}
