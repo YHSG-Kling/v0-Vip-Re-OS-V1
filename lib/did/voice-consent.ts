@@ -931,6 +931,10 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
   revokedByUserId: string
   deleteProviderVoice?: ProviderDeletion | null
   closeProviderSession?: ProviderSessionClosers | null
+  /** B-31: the retention schedule calls this door and deletes at the provider ITSELF, under its own ledger key with the ledger's
+   *  retry (runLikenessRetentionSweep). The door then neither calls the provider nor writes the provider tasks for the voice or the
+   *  faces; it says so in providerVoice. Every other caller leaves it unset. */
+  providerDeletionBySchedule?: boolean
 }): Promise<{ ok: true; reach: VoiceRevocationReach } | { ok: false; error: string }> {
   const w = await withdrawVoiceConsent(svc, a)
   if (!w.ok) return w
@@ -972,7 +976,9 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
     reach.errors.push(`narration cache not purged: ${purge.error.message}`)
     reach.humanTasks.push(`Delete the cached narration for voice ${a.voiceId} (narration_cache, this account) — the automatic purge was refused. Renders are still refused by the consent gate.`)
   } else reach.narrationCacheRowsPurged = (purge.data ?? []).length
-  if (a.deleteProviderVoice) {
+  if (a.providerDeletionBySchedule) {
+    reach.providerVoice = { attempted: false, reason: "the retention schedule deletes it at the provider and retries a failure (runLikenessRetentionSweep)" }
+  } else if (a.deleteProviderVoice) {
     try {
       const r = await a.deleteProviderVoice(a.voiceId)
       const deleted = r.httpStatus !== null && r.httpStatus >= 200 && r.httpStatus < 300
@@ -990,7 +996,7 @@ export async function revokeClonedVoiceEverywhere(svc: Svc, a: {
   // withdrawn), and the provider-side deletion is a workflow record a person completes (no verified D-ID deletion call).
   const faces = await readTwinGrantTerms(svc, { ids: w.ids ?? [] })
   if (faces.ledger === "unreadable") reach.errors.push(`the faces this grant covered could not be read: ${faces.error}`)
-  else for (const f of new Set(faces.rows.flatMap((r) => r.likenessIds))) {
+  else if (!a.providerDeletionBySchedule) for (const f of new Set(faces.rows.flatMap((r) => r.likenessIds))) {
     platformOnly(`Ask VIPAgents.ai support to delete the twin's face ${f} (voice clone ${a.voiceId}) at its provider (D-ID / Simli) — its owner withdrew the grant. Until then it cannot appear here: every route asks the grant ledger. ${HELD_BY_PLATFORM}`, `Delete the twin's face ${f} at its provider (D-ID / Simli): its owner withdrew the grant.`)
   }
   // Z16 (lane MD): the sessions open on screen NOW, and the renders queued, end with the grant.
@@ -1297,14 +1303,21 @@ export function likenessRetentionDue(row: Pick<LikenessRetentionRow, "expires_at
  *  deletion task it wrote is completed.
  *
  *  @proofSeam scripts/wave159-l-guard.ts O5 drives a recent, an overdue, a confirmed and a completed withdrawal; the production caller is runLikenessRetentionSweep below. */
-export function likenessDestructionOverdue(revokedAt: string | null | undefined, reach: { providerVoice?: { deleted?: boolean } | null; humanTaskIds?: string[] | null } | null | undefined, taskStatus: ReadonlyMap<string, string>, now: Date): boolean {
+export function likenessDestructionOverdue(revokedAt: string | null | undefined, reach: { providerVoice?: { deleted?: boolean } | null; humanTaskIds?: string[] | null; retentionSchedule?: { scope?: string; pending?: Array<{ kind: string; deleted: boolean; taskId?: string | null }> } | null } | null | undefined, taskStatus: ReadonlyMap<string, string>, now: Date): boolean {
   const at = Date.parse(String(revokedAt ?? ""))
   if (!Number.isFinite(at)) return false
   const age = now.getTime() - at
   if (age < LIKENESS_DESTRUCTION_ESCALATE_DAYS * DAY_MS || age > 365 * DAY_MS) return false
-  // Finished = every deletion task it wrote is completed, or (no task was needed) the provider confirmed the deletion itself.
+  const done = (id: string | null | undefined) => !!id && ["completed", "done"].includes(String(taskStatus.get(id) ?? ""))
   const ids = reach?.humanTaskIds ?? []
-  const tasksDone = ids.length > 0 && ids.every((id) => ["completed", "done"].includes(String(taskStatus.get(id) ?? "")))
+  const sched = reach?.retentionSchedule
+  // The schedule closed only this row (the model stays with another live grant): nothing of it is owed a destruction.
+  if (sched?.scope === "close_own_row") return false
+  // The schedule destroyed it: finished when every deletion it owes is confirmed (a D-ID face: its task completed) and every task
+  // the withdrawal door wrote is completed.
+  if (sched?.scope === "destroy") return !((sched.pending ?? []).every((p) => p.deleted || done(p.taskId)) && ids.every(done))
+  // Any other withdrawal: every deletion task it wrote is completed, or (no task was needed) the provider confirmed the deletion.
+  const tasksDone = ids.length > 0 && ids.every(done)
   const finished = tasksDone || (ids.length === 0 && reach?.providerVoice?.deleted === true)
   return !finished
 }
@@ -1313,9 +1326,137 @@ export interface LikenessRetentionResult {
   ok: boolean
   error?: string
   examined: number
-  withdrawn: Array<{ rowId: string; brokerageId: string; reason: "expired" | "inactive"; samplesDeleted: number | null }>
+  /** `closedOnly`: the row was closed and nothing destroyed (not the person's own grant, or another live grant names the model). */
+  withdrawn: Array<{ rowId: string; brokerageId: string; reason: "expired" | "inactive"; samplesDeleted: number | null; closedOnly?: true }>
   escalated: string[]
   errors: string[]
+}
+
+/** PURE: the person's own grant — given by a person (staff-recorded evidence names no consenter, so it is never one) who is the
+ *  voice's owner wherever an owner is named. Only an own grant reaching its limit destroys the model. */
+function isOwnGrant(row: Pick<LikenessRetentionRow, "consented_by_user_id" | "voice_owner_user_id">): boolean {
+  return !!row.consented_by_user_id && (!row.voice_owner_user_id || row.consented_by_user_id === row.voice_owner_user_id)
+}
+
+/** Every OTHER live grant naming this release's voice or any of its faces, in any tenant: the provider account is the platform's
+ *  one, so a deletion there reaches every tenant that holds the same model. A refused read is an error (fail closed: nothing is
+ *  destroyed on a read that could not see). */
+async function otherLiveGrants(svc: Svc, row: Pick<LikenessRetentionRow, "id" | "elevenlabs_voice_id" | "likeness_ids">, now: Date): Promise<{ error: string | null; ids: string[] }> {
+  const ids = new Set<string>()
+  const cols = "id, brokerage_id, consented_by_user_id, expires_at, revoked_at"
+  const keep = (rs: Array<{ id: string; consented_by_user_id: string | null; expires_at: string | null; revoked_at: string | null }>) => {
+    for (const r of rs) if (r.id !== row.id && grantRowIsLive({ revokedAt: r.revoked_at, consentedByUserId: r.consented_by_user_id, expiresAt: r.expires_at }, now)) ids.add(r.id)
+  }
+  if (row.elevenlabs_voice_id) {
+    const v = await svc.from("agent_voice_consents").select(cols).eq("elevenlabs_voice_id", row.elevenlabs_voice_id).is("revoked_at", null)
+    if (v.error) return { error: `the other grants of this voice could not be read: ${v.error.message}`, ids: [] }
+    keep(v.data ?? [])
+  }
+  for (const f of row.likeness_ids ?? []) {
+    const g = await svc.from("agent_voice_consents").select(cols).contains("likeness_ids", [f]).is("revoked_at", null)
+    if (g.error) return { error: `the other grants of face ${f} could not be read: ${g.error.message}`, ids: [] }
+    keep(g.data ?? [])
+  }
+  return { error: null, ids: [...ids] }
+}
+
+/** One provider deletion the schedule owes for a release it destroyed. `did_face`: no verified deletion call exists, so it is a
+ *  platform-staff task, done when that task is completed. */
+interface ScheduledDeletion { kind: "voice" | "simli_face" | "did_face"; providerId: string; deleted: boolean; attempted?: boolean; httpStatus?: number | null; error?: string | null; assetId?: string | null; taskId?: string | null; loopStopped?: boolean }
+/** What the schedule did to a release, kept on the row (revocation_reach.retentionSchedule): the row names its own history. */
+interface ScheduleStamp {
+  by: "likeness_retention"; reason: "expired" | "inactive"; at: string; scope: "destroy" | "close_own_row"; revokedBy: string; pending: ScheduledDeletion[]
+  /** ONE ESCALATION PER RELEASE: set when the release is handed to a person — by the ledger's loop stop (the OS health supervisor's
+   *  `ledger_loop_stops` incident) or by the overdue task below. Once set, the schedule neither retries nor escalates it again. */
+  escalated?: "ledger_loop_stop" | "overdue_task"
+}
+
+/** Merge the schedule's stamp (and, after a provider attempt, the voice's provider answer) onto the row's revocation_reach,
+ *  counted: an update that matched nothing is said. Returns the error, or null. */
+async function stampSchedule(svc: Svc, brokerageId: string, rowId: string, stamp: ScheduleStamp, providerVoice?: VoiceRevocationReach["providerVoice"]): Promise<string | null> {
+  const cur = await svc.from("agent_voice_consents").select("revocation_reach").eq("id", rowId).eq("brokerage_id", brokerageId).maybeSingle()
+  if (cur.error) return `the schedule's record could not be read: ${cur.error.message}`
+  const reach = ((cur.data as { revocation_reach?: Record<string, unknown> | null } | null)?.revocation_reach ?? {}) as Record<string, unknown>
+  // A deletion another run already confirmed stays confirmed (two runs at once: the later write never un-confirms the earlier).
+  const was = (reach.retentionSchedule as ScheduleStamp | undefined)?.pending ?? []
+  const pending = stamp.pending.map((p) => was.some((w) => w.kind === p.kind && w.providerId === p.providerId && w.deleted) && !p.deleted ? { ...was.find((w) => w.kind === p.kind && w.providerId === p.providerId)! } : p)
+  const keepVoice = !!(reach.providerVoice as { deleted?: boolean } | undefined)?.deleted && providerVoice && !(providerVoice as { deleted?: boolean }).deleted
+  const up = await svc.from("agent_voice_consents").update({ revocation_reach: { ...reach, retentionSchedule: { ...stamp, pending, ...((reach.retentionSchedule as ScheduleStamp | undefined)?.escalated && !stamp.escalated ? { escalated: (reach.retentionSchedule as ScheduleStamp).escalated } : {}) }, ...(providerVoice && !keepVoice ? { providerVoice } : {}) } })
+    .eq("id", rowId).eq("brokerage_id", brokerageId).select("id")
+  if (up.error) return `the schedule's record was not written: ${up.error.message}`
+  return (up.data ?? []).length === 1 ? null : `the schedule's record matched ${(up.data ?? []).length} rows`
+}
+
+/** The deletions a destroyed release owes: its voice, each face that is a Simli face of this tenant (agent_avatar_assets), and any
+ *  other face (D-ID: no verified deletion call — scheduledProviderDelete makes it a platform task). A refused read counts the face
+ *  as one with no deletion call (fail closed: a person deletes it). */
+async function scheduledDeletionsFor(svc: Svc, brokerageId: string, row: LikenessRetentionRow): Promise<{ items: ScheduledDeletion[]; error: string | null }> {
+  const items: ScheduledDeletion[] = []
+  let error: string | null = null
+  if (row.elevenlabs_voice_id) items.push({ kind: "voice", providerId: row.elevenlabs_voice_id, deleted: false })
+  for (const f of row.likeness_ids ?? []) {
+    const a = await svc.from("agent_avatar_assets").select("id").eq("brokerage_id", brokerageId).eq("simli_face_id", f).limit(1)
+    if (!a.error && (a.data ?? []).length) { items.push({ kind: "simli_face", providerId: f, deleted: false, assetId: String((a.data as Array<{ id: string }>)[0].id) }); continue }
+    if (a.error) error = `face ${f} could not be matched to a Simli face (${a.error.message}); it is a platform task`
+    items.push({ kind: "did_face", providerId: f, deleted: false })
+  }
+  return { items, error }
+}
+
+/** ONE provider deletion, under its own ledger key: executed on the provider's 2xx; a refusal or an unreachable provider is
+ *  `failed`, which the next tick's claim re-claims (the ledger's retry), until LEDGER_FAILURE_LOOP_CAP identical failures stop it and
+ *  the OS health supervisor hands it to a person. A replay of an executed key is "already deleted" — the provider is never called
+ *  twice. A provider that is not configured (no key: nothing was sent) is `skipped` and becomes ONE platform-staff task, as the
+ *  withdrawal doors do; so is a face with no verified deletion call (D-ID). Such an item is done when its task is completed. */
+async function scheduledProviderDelete(svc: Svc, brokerageId: string, rowId: string, item: ScheduledDeletion, seams: LikenessDeletionSeams): Promise<ScheduledDeletion> {
+  const viaTask = async (why: string): Promise<ScheduledDeletion> => {
+    if (item.taskId) {
+      const t = await svc.from("tasks").select("status").eq("id", item.taskId).maybeSingle()
+      return { ...item, deleted: !t.error && ["completed", "done"].includes(String((t.data as { status?: string } | null)?.status ?? "")) }
+    }
+    const what = item.kind === "voice" ? `the cloned voice ${item.providerId} at ElevenLabs` : `the face ${item.providerId} at ${item.kind === "simli_face" ? "Simli" : "its provider (D-ID or Simli)"}`
+    const t = await platformProviderTask(svc, brokerageId, [rowId], `Retention schedule: delete ${what} — its release reached its retention limit and ${why}.`,
+      "Ask VIPAgents.ai support to delete a voice or face model at its provider: its release reached the retention limit.")
+    return { ...item, deleted: false, taskId: t.id ?? null, error: t.id ? `${why}; a platform-staff task was written` : (t.error ?? "the task was not written") }
+  }
+  if (item.kind === "did_face") return viaTask("no verified deletion call reaches it")
+  const deleter = item.kind === "voice" ? seams.deleteProviderVoice : seams.deleteSimliFace
+  if (!deleter) return viaTask("no provider deleter is configured (its key is not set)")
+  if (item.taskId) return viaTask("the provider is not configured")
+  const provider = item.kind === "voice" ? "elevenlabs" : "simli"
+  const { withActionLedger, LEDGER_LOOP_STOPPED } = await import("@/lib/kernel/action-ledger")
+  type Try = { deleted: boolean; attempted: boolean; sent: boolean; httpStatus: number | null; error: string | null; loopStopped?: boolean }
+  const r = await withActionLedger<Try>(
+    { brokerageId, action: "voice.retention.provider_delete", actor: { type: "system" }, subject: { type: "voice_consent", id: rowId }, riskClass: "LEGAL", reasonCode: "COMPLIANCE_NOTICE",
+      reasonDetail: `retention schedule: delete the ${item.kind === "voice" ? "voice" : "face"} at ${provider}`, idempotencyKey: `likeness_retention_provider:${brokerageId}:${item.kind}:${item.providerId}`,
+      detail: { kind: item.kind, provider_id: item.providerId } },
+    async () => {
+      try {
+        const d = await deleter(item.providerId)
+        const ok = d.httpStatus !== null && d.httpStatus >= 200 && d.httpStatus < 300
+        if (d.httpStatus === null) return { deleted: false, attempted: true, sent: false, httpStatus: null, error: `${provider} is not configured; nothing was sent` }
+        return { deleted: ok, attempted: true, sent: true, httpStatus: d.httpStatus, error: ok ? null : `${provider} did not confirm the deletion (HTTP ${d.httpStatus})` }
+      } catch (e) {
+        return { deleted: false, attempted: true, sent: true, httpStatus: null, error: `${provider} could not be reached: ${String((e as Error)?.message ?? e).slice(0, 160)}` }
+      }
+    },
+    {
+      settle: (x) => ({ status: x.deleted ? "executed" : x.sent ? "failed" : "skipped", outcome: x.deleted ? "provider_deleted" : x.sent ? `provider_not_deleted_http_${x.httpStatus ?? "none"}` : "provider_not_configured",
+        provider, providerRef: item.providerId, error: x.error }),
+      replay: (claim) => claim.kind === "replay"
+        ? { deleted: true, attempted: false, sent: false, httpStatus: null, error: null }
+        : { deleted: false, attempted: false, sent: false, httpStatus: null, loopStopped: claim.kind === "refused" && claim.error.startsWith(LEDGER_LOOP_STOPPED),
+            error: claim.kind === "refused" ? claim.error : claim.kind === "in_flight" ? "another run is deleting it now" : "an earlier attempt's answer is unknown; a person reconciles it" },
+    },
+    { client: svc },
+  )
+  if (r.attempted && !r.sent) return viaTask("the provider is not configured (nothing was sent)")
+  if (r.deleted && item.kind === "simli_face" && item.assetId) {
+    const clear = await svc.from("agent_avatar_assets").update({ simli_face_id: null, updated_at: new Date().toISOString() })
+      .eq("id", item.assetId).eq("brokerage_id", brokerageId).eq("simli_face_id", item.providerId).select("id")
+    if (clear.error) return { ...item, deleted: true, attempted: true, error: `deleted at Simli; the cached face id was not cleared: ${clear.error.message}` }
+  }
+  return { ...item, deleted: r.deleted, attempted: r.attempted || !!item.attempted, httpStatus: r.attempted ? r.httpStatus : item.httpStatus ?? null, error: r.error, ...(r.loopStopped ? { loopStopped: true } : {}) }
 }
 
 /** Delete the voice samples behind a withdrawn voice (bucket twin-voice-samples, `<tenant>/<agent or "isa">/`), only when no other
@@ -1376,7 +1517,16 @@ export async function runLikenessRetentionSweep(svc: Svc, now: Date = new Date()
       if (t) lastUse.set(k, t)
     }
   }
-  const doneVoices = new Set<string>()
+  // The stamp is the SCHEDULE's (review of db4715171, P3): the tenant's system actor (the users row every brokerage's ISA system
+  // identity has), never the person whose release it was. Only a tenant with no provisioned system actor falls back to the
+  // person's id, because the CHECK needs a user; the row's revocation_reach and the ledger say the schedule acted either way.
+  const actedNow = new Set<string>() // releases whose provider deletion was tried in step 1 of THIS tick (1b does not try them twice)
+  const { getIsaSystemUserId } = await import("@/lib/auth/isa-actor")
+  const actorFor = async (brokerageId: string, person: string | null) => {
+    let system: string | null = null
+    try { system = await getIsaSystemUserId(svc as never, brokerageId) } catch { system = null }
+    return { id: system ?? person, stamp: system ? "the tenant's system actor (retention schedule)" : "the person's id (no system actor is provisioned in this account); the retention schedule acted" }
+  }
   for (const row of rows) {
     const brokerageId = String(row.brokerage_id ?? "")
     if (!brokerageId) { out.errors.push(`release ${row.id} names no account; a person must review it`); continue }
@@ -1384,53 +1534,110 @@ export async function runLikenessRetentionSweep(svc: Svc, now: Date = new Date()
       row.elevenlabs_voice_id ? lastUse.get(`${brokerageId}|${row.elevenlabs_voice_id}`) : null])
     const reason = likenessRetentionDue(row, last, now)
     if (!reason) continue
-    const voiceKey = row.elevenlabs_voice_id ? `${brokerageId}|${row.elevenlabs_voice_id}` : null
-    if (voiceKey && doneVoices.has(voiceKey)) continue // the voice door withdrew every row of this voice already
-    // The stamp names the person whose release it was (the CHECK needs one); the ledger row says the schedule withdrew it.
-    const by = row.voice_owner_user_id ?? row.consented_by_user_id ?? null
-    if (!by) {
-      const t = await platformProviderTask(svc, brokerageId, [row.id], `Retention schedule: release ${row.id} is due for destruction (${reason}) but names no person to stamp the withdrawal. Withdraw it and delete its voice and face models by hand.`,
+    // DESTROY ONLY WHAT IS THIS RELEASE'S ALONE (review of db4715171, P1): the model is destroyed only when the due row is the
+    // person's own grant AND no other live grant names its voice or any of its faces — in this tenant or any other (the provider
+    // account is the platform's one, lib/providers/tenancy-matrix.ts, so a deletion there reaches every tenant). Otherwise the
+    // schedule closes this row and nothing else: a staff evidence row, or a grant beside a live one, never takes the model with it.
+    const others = await otherLiveGrants(svc, row, now)
+    if (others.error) { out.errors.push(`release ${row.id}: ${others.error}; nothing was withdrawn`); continue }
+    const destroy = isOwnGrant(row) && others.ids.length === 0
+    const actor = await actorFor(brokerageId, row.voice_owner_user_id ?? row.consented_by_user_id ?? null)
+    if (!actor.id) {
+      const t = await platformProviderTask(svc, brokerageId, [row.id], `Retention schedule: release ${row.id} is due for destruction (${reason}) but names no person and the account has no system actor to stamp the withdrawal. Withdraw it and delete its voice and face models by hand.`,
         "A voice or face release is due for destruction under the retention schedule and needs VIPAgents.ai support to withdraw it.")
       if (t.id) out.escalated.push(row.id); else if (t.error) out.errors.push(`release ${row.id}: task not written: ${t.error}`)
       continue
     }
-    const r = await withActionLedger<{ ok: boolean; samplesDeleted: number | null; error: string | null }>(
+    const by = actor.id
+    const r = await withActionLedger<{ ok: boolean; samplesDeleted: number | null; error: string | null; closedOnly: boolean; provider?: ScheduledDeletion[] }>(
       { brokerageId, action: "voice.retention.withdraw", actor: { type: "system" }, subject: { type: "voice_consent", id: row.id }, riskClass: "LEGAL", reasonCode: "COMPLIANCE_NOTICE",
         reasonDetail: reason === "expired" ? "the release expired: its purpose ended" : `no interaction since ${last ?? "an unknown time"}: the 3-year retention limit (740 ILCS 14/15(a))`,
-        idempotencyKey: `likeness_retention:${row.id}`, detail: { reason, last_interaction: last, voice_id: row.elevenlabs_voice_id ?? null, likeness_ids: row.likeness_ids ?? [] } },
+        idempotencyKey: `likeness_retention:${row.id}`,
+        detail: { reason, last_interaction: last, voice_id: row.elevenlabs_voice_id ?? null, likeness_ids: row.likeness_ids ?? [], scope: destroy ? "destroy" : "close_own_row",
+          ...(destroy ? {} : { kept_because: isOwnGrant(row) ? `other live grants: ${others.ids.join(", ")}` : "not the person's own grant (staff evidence or another's)" }), revoked_by: actor.stamp } },
       async () => {
-        if (row.elevenlabs_voice_id) {
-          const v = await revokeClonedVoiceEverywhere(svc, { brokerageId, voiceId: row.elevenlabs_voice_id, revokedByUserId: by, deleteProviderVoice: seams.deleteProviderVoice ?? null, closeProviderSession: seams.closeProviderSession ?? null })
-          if (!v.ok) return { ok: false, samplesDeleted: null, error: v.error }
-          const s = await deleteVoiceSamples(svc, row)
-          if (s.error) {
-            const t = await writeLikenessTask(svc, brokerageId, "Delete the voice samples of a withdrawn voice by hand (retention schedule).", `Voice ${row.elevenlabs_voice_id}: ${s.error}. Delete its samples in the twin-voice-samples storage folder.`)
-            if (!t.id) return { ok: true, samplesDeleted: null, error: `samples: ${s.error}; task not written: ${t.error}` }
-          }
-          return { ok: true, samplesDeleted: s.deleted, error: null }
-        }
-        const faces = row.likeness_ids ?? []
-        for (const f of faces) {
-          const fr = await revokeTwinLikenessEverywhere(svc, { brokerageId, likenessId: f, revokedByUserId: by, deleteProviderVoice: seams.deleteProviderVoice ?? null, closeProviderSession: seams.closeProviderSession ?? null })
-          if (!fr.ok) return { ok: false, samplesDeleted: null, error: fr.error }
-        }
-        if (!faces.length) {
+        if (!destroy) {
           const w = await withdrawRowsById(svc, { brokerageId, ids: [row.id], revokedByUserId: by })
-          if (!w.ok) return { ok: false, samplesDeleted: null, error: w.error }
+          if (!w.ok) return { ok: false, samplesDeleted: null, error: w.error, closedOnly: true }
+          const st = await stampSchedule(svc, brokerageId, row.id, { by: "likeness_retention", reason, at: now.toISOString(), scope: "close_own_row", revokedBy: actor.stamp, pending: [] })
+          if (st) out.errors.push(`release ${row.id}: ${st}`)
+          return { ok: true, samplesDeleted: null, error: null, closedOnly: true }
         }
-        return { ok: true, samplesDeleted: null, error: null }
+        let samplesDeleted: number | null = null
+        if (row.elevenlabs_voice_id) {
+          const v = await revokeClonedVoiceEverywhere(svc, { brokerageId, voiceId: row.elevenlabs_voice_id, revokedByUserId: by, deleteProviderVoice: null, closeProviderSession: seams.closeProviderSession ?? null, providerDeletionBySchedule: true })
+          if (!v.ok) return { ok: false, samplesDeleted: null, error: v.error, closedOnly: false }
+          const sd = await deleteVoiceSamples(svc, row)
+          samplesDeleted = sd.deleted
+          if (sd.error) {
+            const t = await writeLikenessTask(svc, brokerageId, "Delete the voice samples of a withdrawn voice by hand (retention schedule).", `Voice ${row.elevenlabs_voice_id}: ${sd.error}. Delete its samples in the twin-voice-samples storage folder.`)
+            if (!t.id) out.errors.push(`release ${row.id}: samples: ${sd.error}; task not written: ${t.error}`)
+          }
+        } else {
+          const w = await withdrawRowsById(svc, { brokerageId, ids: [row.id], revokedByUserId: by })
+          if (!w.ok) return { ok: false, samplesDeleted: null, error: w.error, closedOnly: false }
+          const live = await endOpenUsesOfLikeness(svc, { brokerageId, likenessIds: row.likeness_ids ?? [], voiceIds: [], revokedByUserId: by, reason: "the release reached its retention limit", closeProviderSession: seams.closeProviderSession ?? null })
+          if (live.errors.length) out.errors.push(`release ${row.id}: teardown: ${live.errors[0]}`)
+        }
+        // The provider deletions, each its own ledger action (retried by the ledger's re-claim of a failed key): the voice at
+        // ElevenLabs, every face that is a Simli face at Simli; a face with no verified deletion call (D-ID) is a platform task.
+        const pending = await scheduledDeletionsFor(svc, brokerageId, row)
+        if (pending.error) out.errors.push(`release ${row.id}: ${pending.error}`)
+        // Stamped BEFORE the first provider call, so a crash after it still leaves the owed deletions on the row for the next tick.
+        const stamp: ScheduleStamp = { by: "likeness_retention", reason, at: now.toISOString(), scope: "destroy", revokedBy: actor.stamp, pending: pending.items }
+        const st0 = await stampSchedule(svc, brokerageId, row.id, stamp)
+        if (st0) out.errors.push(`release ${row.id}: ${st0}`)
+        const tried: ScheduledDeletion[] = []
+        for (const p of pending.items) tried.push(await scheduledProviderDelete(svc, brokerageId, row.id, p, seams))
+        for (const p of tried) if (!p.deleted && p.error) out.errors.push(`release ${row.id}: ${p.kind} ${p.providerId}: ${p.error}`)
+        const voice = tried.find((p) => p.kind === "voice")
+        const st = await stampSchedule(svc, brokerageId, row.id, { ...stamp, pending: tried },
+          voice?.attempted ? { attempted: true, httpStatus: voice.httpStatus ?? null, deleted: voice.deleted, body: voice.error ?? null } : undefined)
+        if (st) out.errors.push(`release ${row.id}: ${st}`)
+        actedNow.add(row.id)
+        return { ok: true, samplesDeleted, error: null, closedOnly: false, provider: tried }
       },
       {
-        settle: (x) => ({ status: x.ok ? "executed" : "failed", outcome: x.ok ? "withdrawn_for_retention" : "withdrawal_refused", error: x.error }),
+        // The ledger row records the provider's answer (review of db4715171, P3): the provider, the model id, and — when it did not
+        // confirm — its HTTP status. The deletion's own row (voice.retention.provider_delete) carries the retry.
+        settle: (x) => {
+          const v = (x.provider ?? []).find((p) => p.kind === "voice") ?? (x.provider ?? []).find((p) => p.kind === "simli_face")
+          const notDone = (x.provider ?? []).filter((p) => !p.deleted)
+          return { status: x.ok ? "executed" : "failed",
+            outcome: !x.ok ? "withdrawal_refused" : x.closedOnly ? "closed_own_row_for_retention" : notDone.length ? "withdrawn_for_retention_provider_deletion_pending" : "withdrawn_for_retention_provider_deleted",
+            provider: v ? (v.kind === "voice" ? "elevenlabs" : "simli") : null, providerRef: v?.providerId ?? null,
+            error: x.error ?? (notDone.length ? notDone.map((p) => `${p.kind} ${p.providerId}: ${p.error ?? "not confirmed"}${p.httpStatus != null ? ` (HTTP ${p.httpStatus})` : ""}`).join("; ").slice(0, 500) : null) }
+        },
         // A replay means an earlier tick already settled this release and it is STILL live (a withdrawal that matched nothing):
         // never reported as withdrawn — a person reviews it.
-        replay: (claim) => ({ ok: false, samplesDeleted: null, error: claim.kind === "refused" ? claim.error : "an earlier tick already acted on this release and it is still live; a person must review it" }),
+        replay: (claim) => ({ ok: false, samplesDeleted: null, closedOnly: false, error: claim.kind === "refused" ? claim.error : claim.kind === "in_flight" ? "another run is withdrawing this release now; nothing was done twice" : "an earlier tick already acted on this release and it is still live; a person must review it" }),
       },
       { client: svc },
     )
-    if (voiceKey) doneVoices.add(voiceKey)
-    if (r.ok) out.withdrawn.push({ rowId: row.id, brokerageId, reason, samplesDeleted: r.samplesDeleted })
+    if (r.ok) out.withdrawn.push({ rowId: row.id, brokerageId, reason, samplesDeleted: r.samplesDeleted, ...(r.closedOnly ? { closedOnly: true } : {}) })
     if (r.error) out.errors.push(`release ${row.id}: ${r.error}`)
+  }
+
+  // ── 1b. the provider deletions the schedule still owes from an EARLIER tick, tried again on every tick until the provider
+  //    confirms (the ledger re-claims a failed key; after LEDGER_FAILURE_LOOP_CAP identical failures it stops and the OS
+  //    health supervisor hands it to a person). A duplicate run replays the executed key: nothing is deleted twice. ─────────────
+  const owed = await svc.from("agent_voice_consents").select("id, brokerage_id, elevenlabs_voice_id, likeness_ids, revoked_at, revocation_reach, consented_by_user_id, voice_owner_user_id, expires_at")
+    .not("revoked_at", "is", null).gte("revoked_at", new Date(now.getTime() - 365 * DAY_MS).toISOString()).limit(5000)
+  if (owed.error) return refuse(`the withdrawn releases could not be read, so no provider deletion was tried: ${owed.error.message}`)
+  for (const g of (owed.data ?? []) as Array<LikenessRetentionRow & { revoked_at: string; revocation_reach: Record<string, any> | null }>) {
+    const sched = g.revocation_reach?.retentionSchedule as ScheduleStamp | undefined
+    const due = (sched?.pending ?? []).filter((p) => !p.deleted)
+    if (!g.brokerage_id || sched?.scope !== "destroy" || !due.length || sched.escalated || actedNow.has(g.id)) continue
+    const others = await otherLiveGrants(svc, g, now)
+    if (others.error || others.ids.length) { out.errors.push(`release ${g.id}: provider deletion not tried — ${others.error ?? `a live grant now names the same model (${others.ids.join(", ")})`}`); continue }
+    const results: ScheduledDeletion[] = []
+    for (const p of sched.pending) results.push(p.deleted ? p : await scheduledProviderDelete(svc, g.brokerage_id, g.id, p, seams))
+    for (const p of results) if (!p.deleted && p.error) out.errors.push(`release ${g.id}: ${p.kind} ${p.providerId}: ${p.error}`)
+    const voice = results.find((p) => p.kind === "voice")
+    const stopped = results.some((p) => p.loopStopped)
+    const st = await stampSchedule(svc, g.brokerage_id, g.id, { ...sched, pending: results, ...(stopped ? { escalated: "ledger_loop_stop" as const } : {}) },
+      voice?.attempted ? { attempted: true, httpStatus: voice.httpStatus ?? null, deleted: voice.deleted, body: voice.error ?? null } : undefined)
+    if (st) out.errors.push(`release ${g.id}: ${st}`)
   }
 
   // ── 2. withdrawals whose destruction is not yet confirmed: escalate ONCE, LIKENESS_DESTRUCTION_ESCALATE_DAYS after ──────────
@@ -1439,7 +1646,7 @@ export async function runLikenessRetentionSweep(svc: Svc, now: Date = new Date()
     .not("revoked_at", "is", null).gte("revoked_at", since).lte("revoked_at", until).limit(5000)
   if (gone.error) return refuse(`the withdrawn releases could not be read, so no overdue destruction was checked: ${gone.error.message}`)
   const goneRows = (gone.data ?? []) as Array<{ id: string; brokerage_id: string | null; elevenlabs_voice_id: string | null; likeness_ids: string[] | null; revoked_at: string; revocation_reach: { providerVoice?: { deleted?: boolean }; humanTaskIds?: string[] } | null }>
-  const taskIds = [...new Set(goneRows.flatMap((r) => r.revocation_reach?.humanTaskIds ?? []))]
+  const taskIds = [...new Set(goneRows.flatMap((r) => [...(r.revocation_reach?.humanTaskIds ?? []), ...((r.revocation_reach as any)?.retentionSchedule?.pending ?? []).map((p: { taskId?: string | null }) => p.taskId).filter((x: unknown): x is string => !!x)]))]
   const status = new Map<string, string>()
   if (taskIds.length) {
     const t = await svc.from("tasks").select("id, status").in("id", taskIds)
@@ -1447,12 +1654,16 @@ export async function runLikenessRetentionSweep(svc: Svc, now: Date = new Date()
     for (const x of (t.data ?? []) as Array<{ id: string; status: string | null }>) status.set(x.id, String(x.status ?? ""))
   }
   for (const g of goneRows) {
-    if (!g.brokerage_id || !likenessDestructionOverdue(g.revoked_at, g.revocation_reach, status, now)) continue
+    const sched = (g.revocation_reach as { retentionSchedule?: ScheduleStamp } | null)?.retentionSchedule
+    if (!g.brokerage_id || sched?.escalated || !likenessDestructionOverdue(g.revoked_at, g.revocation_reach, status, now)) continue
     const what = [g.elevenlabs_voice_id ? `voice ${g.elevenlabs_voice_id}` : null, ...(g.likeness_ids ?? []).map((f) => `face ${f}`)].filter(Boolean).join(", ") || `release ${g.id}`
     const t = await platformProviderTask(svc, g.brokerage_id, [g.id],
       `OVERDUE destruction (withdrawn ${g.revoked_at.slice(0, 10)}): ${what} must be deleted at its provider within 30 days of the withdrawal, and no deletion is confirmed yet. Delete it now and close the task.`,
       "A withdrawn voice or face model is close to its 30-day destruction deadline: VIPAgents.ai support must confirm its deletion at the provider.")
-    if (t.id) out.escalated.push(g.id); else if (t.error) out.errors.push(`release ${g.id}: escalation not written: ${t.error}`)
+    if (t.id) {
+      out.escalated.push(g.id)
+      if (sched?.scope === "destroy") { const st = await stampSchedule(svc, g.brokerage_id, g.id, { ...sched, escalated: "overdue_task" }); if (st) out.errors.push(`release ${g.id}: ${st}`) }
+    } else if (t.error) out.errors.push(`release ${g.id}: escalation not written: ${t.error}`)
   }
   return out
 }

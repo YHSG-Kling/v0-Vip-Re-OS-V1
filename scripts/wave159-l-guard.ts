@@ -1235,6 +1235,101 @@ async function legalLaneProofs(ctx: { agreement: any; contentHash: (t: string) =
     const shutUsers: any = await quietly(() => vc.runLikenessRetentionSweep(world({ users: "SIMULATED: permission denied" }), NOW))
     check("O5 DRIVEN FAIL CLOSED an unreadable release table or an unreadable last-visit read refuses the tick and says so — never \"nothing due\"",
       shut?.ok === false && /could not be read/.test(shut?.error ?? "") && (shut?.withdrawn ?? []).length === 0 && shutUsers?.ok === false && /last visits could not be read/.test(shutUsers?.error ?? ""), { shut: shut?.error, users: shutUsers?.error })
+    // ── O5b SCOPED DESTRUCTION (review of db4715171, P1-1): the schedule destroys a model only when the due row is the person's own
+    //    grant and no other live grant — in any tenant — names it; otherwise it closes its own row. Each case has its control.
+    const TB2 = "11111111-0000-4000-8000-0000000000c3", SYS = U(9), ahead = (d: number) => new Date(NOW.getTime() + d * DAY).toISOString()
+    const calls: string[] = [], faceCalls: string[] = []
+    const del = (st: number | "throw" = 200) => async (id: string) => { calls.push(id); if (st === "throw") throw new Error("SIMULATED: provider down"); return { httpStatus: st, body: null } }
+    const faceDel = async (id: string) => { faceCalls.push(id); return { httpStatus: 204, body: null } }
+    const g = (id: string, o: Record<string, unknown>) => release(id, { agent_id: AG, elevenlabs_voice_id: "voice-V", consented_at: ago(10), created_at: ago(10), ...o })
+    const w2 = (rows: any[], extra: Record<string, any[]> = {}) => {
+      const m2: any = memSupabase({
+        agent_voice_consents: rows,
+        users: [{ id: U(1), brokerage_id: T1, user_type: "agent", last_dashboard_visit_at: ago(1) }, { id: SYS, brokerage_id: T1, user_type: "agent", platform_role: "ai_isa_system" }],
+        agents: [{ id: AG, brokerage_id: T1, user_id: U(1), is_active: true }],
+        brokerages: [{ id: T1, ai_isa_system_user_id: SYS }, { id: TB2, ai_isa_system_user_id: null }],
+        narration_cache: [], tasks: [], agent_action_ledger: [], self_heal_events: [], notifications: [], agent_avatar_assets: [], ...extra,
+      }, { uuidIds: true, stampCreatedAt: true, unique: { agent_action_ledger: [["idempotency_key"]] } })
+      const f2 = m2.from.bind(m2)
+      m2.from = (t: string) => { const b: any = f2(t); if (t === "agent_action_ledger") { const ins = b.insert.bind(b); b.insert = (p: any, o?: any) => ins(Array.isArray(p) ? p.map((r) => ({ attempts: 1, ...r })) : { attempts: 1, ...p }, o) } return b }
+      m2.storage = { from: () => ({ list: async () => ({ data: [], error: null }), remove: async (p: string[]) => ({ data: p, error: null }) }) }
+      return m2
+    }
+    const liveIn = (mm: any, id: string) => mm.tables.agent_voice_consents.find((r: any) => r.id === id)?.revoked_at == null
+    const sweep = (mm: any, at: Date, seams: any) => quietly(() => vc.runLikenessRetentionSweep(mm, at, seams))
+    const DAYD = (n: number) => new Date(NOW.getTime() + n * DAY)
+    // (1) not before its date — control: the same grant one day past its end is destroyed.
+    calls.length = 0
+    let mm = w2([g("g-soon", { expires_at: new Date(NOW.getTime() + 60_000).toISOString() })]); await sweep(mm, NOW, { deleteProviderVoice: del() })
+    const soonKept = liveIn(mm, "g-soon") && calls.length === 0
+    mm = w2([g("g-past", { expires_at: ago(1) })]); await sweep(mm, NOW, { deleteProviderVoice: del() })
+    check("O5b NOT BEFORE ITS DATE a grant ending a minute from now is untouched and nothing is deleted; CONTROL the same grant a day past its end is withdrawn and its voice deleted once",
+      soonKept && !liveIn(mm, "g-past") && calls.join() === "voice-V", { soonKept, calls })
+    // (2) never for another tenant — a staff evidence row in tenant B for the same voice closes only itself.
+    calls.length = 0
+    mm = w2([g("g-A-live", { expires_at: ahead(200) }), g("e-B", { brokerage_id: TB2, consented_by_user_id: null, voice_owner_user_id: U(8), expires_at: ago(1) })])
+    let rr: any = await sweep(mm, NOW, { deleteProviderVoice: del() })
+    check("O5b NEVER FOR ANOTHER TENANT tenant B's expired staff evidence row closes ITS OWN row only: tenant A's grant stays live and nothing is deleted at the provider (CONTROL: case 1 deleted when the grant was the person's own and alone)",
+      !liveIn(mm, "e-B") && liveIn(mm, "g-A-live") && calls.length === 0 && (rr.withdrawn ?? []).every((w: any) => w.closedOnly === true), { calls, withdrawn: rr.withdrawn })
+    // (3) never while any consent is live — the person's own expired grant beside another LIVE grant of the same voice (another tenant).
+    calls.length = 0
+    mm = w2([g("g-own-expired", { expires_at: ago(1) }), g("g-other-live", { id: "g-other-live", brokerage_id: TB2, expires_at: ahead(100) })])
+    rr = await sweep(mm, NOW, { deleteProviderVoice: del() })
+    const ownClosed = !liveIn(mm, "g-own-expired") && liveIn(mm, "g-other-live") && calls.length === 0
+    const staffSame = w2([g("g-own2", { expires_at: ago(1) }), g("e-same", { consented_by_user_id: null, voice_owner_user_id: null, expires_at: ahead(100) })]); calls.length = 0
+    await sweep(staffSame, NOW, { deleteProviderVoice: del() })
+    check("O5b NEVER WHILE A CONSENT IS LIVE an expired own grant beside another live grant of the same voice closes its own row and deletes nothing; CONTROL a staff evidence row (never a live consent) does not hold the model back",
+      ownClosed && calls.join() === "voice-V" && !liveIn(staffSame, "g-own2"), { ownClosed, calls })
+    // (4) the provider account is the platform's one (no tenant key exists to scope to): the deleter the cron binds is the platform key's.
+    const matrix = raw("lib/providers/tenancy-matrix.ts"), routeSrc = stripComments(raw("app/api/cron/likeness-retention/route.ts"))
+    check("O5b SCOPE the provider account is the platform's (tenancy matrix: elevenlabs and simli platform_metered) and the cron binds the platform deleters, so the any-tenant live-grant read in case 3 is what scopes a deletion",
+      /provider: "elevenlabs",\s*models: \["platform_metered"\]/.test(matrix) && /provider: "simli",\s*models: \["platform_metered"\]/.test(matrix) && /elevenLabsVoiceDeleter\(\)/.test(routeSrc) && /deleteSimliFace/.test(routeSrc))
+    // (5) a provider failure stays NOT done, retries, and escalates ONCE.
+    calls.length = 0
+    mm = w2([g("g-fail", { expires_at: ago(1) })])
+    await sweep(mm, NOW, { deleteProviderVoice: del(500) })
+    const rowF = () => mm.tables.agent_voice_consents.find((r: any) => r.id === "g-fail")
+    const pdel = () => mm.tables.agent_action_ledger.find((l: any) => l.action === "voice.retention.provider_delete")
+    const t1 = { done: rowF()?.revocation_reach?.retentionSchedule?.pending?.[0]?.deleted, led: pdel()?.status, err: String(pdel()?.error ?? ""), withdrawRow: mm.tables.agent_action_ledger.find((l: any) => l.action === "voice.retention.withdraw") }
+    await sweep(mm, DAYD(1), { deleteProviderVoice: del(500) }); await sweep(mm, DAYD(2), { deleteProviderVoice: del(500) })
+    const after3 = calls.length
+    await sweep(mm, DAYD(3), { deleteProviderVoice: del(500) })
+    const r21: any = await sweep(mm, DAYD(21), { deleteProviderVoice: del(500) }), r22: any = await sweep(mm, DAYD(22), { deleteProviderVoice: del(500) })
+    const noKey = w2([g("g-nokey", { expires_at: ago(1) })]); await sweep(noKey, NOW, {})
+    const k21: any = await sweep(noKey, DAYD(21), {}), k22: any = await sweep(noKey, DAYD(22), {})
+    check("O5b PROVIDER FAILURE an HTTP 500 leaves the deletion NOT done (its ledger row failed) and the next ticks retry it; after the ledger's 3 identical failures it stops (no 4th call) and that loop stop is the ONE hand-off — no overdue task on day 21 or 22; CONTROL with no deleter configured one staff task is written and the overdue escalation fires once (day 21, not day 22)",
+      t1.done === false && t1.led === "failed" && after3 === 3 && calls.length === 3 && pdel()?.outcome === "loop_stopped" && rowF()?.revocation_reach?.retentionSchedule?.escalated === "ledger_loop_stop"
+      && (r21.escalated ?? []).length === 0 && (r22.escalated ?? []).length === 0 && (k21.escalated ?? []).join() === "g-nokey" && (k22.escalated ?? []).length === 0
+      && noKey.tables.agent_action_ledger.some((l: any) => l.action === "voice.provider_deletion.task"), { t1, calls: calls.length, outcome: pdel()?.outcome, k21: k21.escalated, k22: k22.escalated, r21: r21.escalated })
+    // (6) a duplicate cron run deletes nothing twice (the ledger's idempotency) — two at once, then a third later.
+    calls.length = 0
+    mm = w2([g("g-dup", { expires_at: ago(1) })])
+    await Promise.all([sweep(mm, NOW, { deleteProviderVoice: del() }), sweep(mm, NOW, { deleteProviderVoice: del() })])
+    const twoRuns = calls.length
+    await sweep(mm, DAYD(1), { deleteProviderVoice: del() })
+    check("O5b DUPLICATE RUN two runs at once make ONE provider call, a later run makes none, and the row stays confirmed deleted; CONTROL case 5 shows a failed key IS re-claimed",
+      twoRuns === 1 && calls.length === 1 && mm.tables.agent_voice_consents[0]?.revocation_reach?.retentionSchedule?.pending?.[0]?.deleted === true, { twoRuns, calls: calls.length })
+    // (7) the ledger rows record the provider's answer; (8) revoked_by is the schedule's system actor, not the person.
+    const okRow = mm.tables.agent_action_ledger.find((l: any) => l.action === "voice.retention.withdraw")
+    check("O5b LEDGER EVIDENCE the withdrawal row names provider elevenlabs, the voice id and 'provider_deleted'; CONTROL a failed deletion's rows carry the HTTP status and 'pending' (case 5)",
+      okRow?.provider === "elevenlabs" && okRow?.provider_ref === "voice-V" && okRow?.outcome === "withdrawn_for_retention_provider_deleted"
+      && /HTTP 500/.test(t1.err) && t1.withdrawRow?.outcome === "withdrawn_for_retention_provider_deletion_pending" && /HTTP 500/.test(String(t1.withdrawRow?.error ?? "")), { okRow, t1 })
+    const sysNo = w2([g("g-nosys", { brokerage_id: TB2, expires_at: ago(1) })]); await sweep(sysNo, NOW, {})
+    const stampNo = sysNo.tables.agent_voice_consents[0]
+    check("O5b REVOKED BY THE SCHEDULE the withdrawal is stamped with the tenant's system actor, never the person; CONTROL an account with no system actor falls back to the person's id AND the row and ledger say the schedule acted",
+      mm.tables.agent_voice_consents[0]?.revoked_by_user_id === SYS && mm.tables.agent_voice_consents[0]?.revocation_reach?.retentionSchedule?.revokedBy === "the tenant's system actor (retention schedule)"
+      && stampNo?.revoked_by_user_id === U(1) && /no system actor/.test(stampNo?.revocation_reach?.retentionSchedule?.revokedBy ?? ""), { by: mm.tables.agent_voice_consents[0]?.revoked_by_user_id, fallback: stampNo?.revocation_reach?.retentionSchedule })
+    // (9) the Simli face-delete seam is CALLED for a Simli face; a face with no deletion call becomes a staff task.
+    faceCalls.length = 0; calls.length = 0
+    mm = w2([g("g-face", { elevenlabs_voice_id: null, likeness_ids: ["face-S", "did-F"], expires_at: ago(1) })], { agent_avatar_assets: [{ id: "asset-1", brokerage_id: T1, agent_id: AG, simli_face_id: "face-S" }] })
+    await sweep(mm, NOW, { deleteSimliFace: faceDel })
+    const pend = mm.tables.agent_voice_consents[0]?.revocation_reach?.retentionSchedule?.pending ?? []
+    check("O5b SIMLI the face-delete seam is called once for the Simli face and its cached id cleared; CONTROL the D-ID face (no verified deletion call) is a platform-staff task, not a call",
+      faceCalls.join() === "face-S" && mm.tables.agent_avatar_assets[0]?.simli_face_id == null && pend.find((p: any) => p.kind === "simli_face")?.deleted === true && !!pend.find((p: any) => p.kind === "did_face")?.taskId, { faceCalls, pend })
+    const overS = vc.likenessDestructionOverdue
+    check("O5b overdue reads the schedule's record: a closed-own-row release is never overdue; a destroyed one is until every owed deletion is confirmed or its task completed",
+      overS(ago(ESC), { retentionSchedule: { scope: "close_own_row", pending: [] } }, none, NOW) === false && overS(ago(ESC), { retentionSchedule: { scope: "destroy", pending: [{ kind: "voice", deleted: true }] } }, none, NOW) === false
+      && overS(ago(ESC), { retentionSchedule: { scope: "destroy", pending: [{ kind: "voice", deleted: false }] } }, none, NOW) === true && overS(ago(ESC), { retentionSchedule: { scope: "destroy", pending: [{ kind: "did_face", deleted: false, taskId: "t9" }] } }, new Map([["t9", "completed"]]), NOW) === false)
     const route = stripComments(raw("app/api/cron/likeness-retention/route.ts")), dispatch = stripComments(raw("lib/kernel/cron-dispatch.ts"))
     check("O5 the schedule runs: its cron route calls the sweep and the dispatcher registers the route", /runLikenessRetentionSweep\(/.test(route) && /likeness-retention/.test(dispatch))
   } else check("O5 the likeness retention schedule loads from lib/did/voice-consent.ts", false)

@@ -44,7 +44,10 @@ Two platform staff: one runs, one checks. The brokerage's staff do not run it.
 5. Voice and avatar FIRST: withdraw cloned-voice and face grants and delete the models at the provider accounts (ElevenLabs, D-ID,
    Simli) while the rows that name them still exist. The withdrawal door deletes the ElevenLabs voice when its deleter is configured
    and records the provider's answer on the grant row; a face, and any voice it could not delete, becomes a platform-staff task. A
-   provider delete that fails has no automatic retry: a person repeats it and records the result on the ticket.
+   provider delete that fails here has no automatic retry: a person repeats it and records the result on the ticket. (The daily
+   likeness retention schedule is the one path that does retry: its provider deletion is its own ledger action, re-tried on each
+   tick until the provider confirms, and after three identical failures handed to a person once — `lib/did/voice-consent.ts`
+   `runLikenessRetentionSweep`. It destroys a model only when no other live grant, in any account, names it.)
 6. Only then remove or anonymise database rows. A users row that an acceptance receipt names (packet m1605, when applied) is
    anonymised, not removed. Read the foreign keys first (`pg_constraint.confdeltype`): several are
    ON DELETE SET NULL, so removing a parent can leave a row with no tenant. **Never delete a `contacts` row**:

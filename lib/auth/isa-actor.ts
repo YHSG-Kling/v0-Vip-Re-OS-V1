@@ -14,8 +14,10 @@ import type { SupabaseClient } from "@supabase/supabase-js"
  * brokerage admin's user_id rather than writing a literal string —
  * those columns are UUID-typed.
  */
-// Module-private since 2026-09-08 — no importer outside this file; outside mentions are prose (category B tranche 2).
-async function getIsaSystemUserId(
+// Exported again 2026-12-31 for its first outside caller: the likeness retention schedule (lib/did/voice-consent.ts
+// runLikenessRetentionSweep) stamps a scheduled withdrawal with the tenant's system actor and reads it UNCACHED, because a
+// process-wide cache would let one tenant's earlier answer stand in for a later read in the same process.
+export async function getIsaSystemUserId(
   client: SupabaseClient,
   brokerageId: string | null | undefined
 ): Promise<string | null> {
