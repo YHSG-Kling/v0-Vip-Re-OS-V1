@@ -1,0 +1,143 @@
+  const own = paying.ownPayBy ?? (tier === "solo_agent" ? campaign.agent_user_id ?? null : null)
+  const teamPays = !own && paying.teamPays
+  const lead = tier === "team" || teamPays
+  let userIds = own ? [own] : (await adSpendReleasers(svc, brokerageId, campaign, { level: teamPays ? "team" : "brokerage", account: teamPays ? { owner_type: "team", owner_id: paying.teamId as string, account_id: null } : null, payer: null, mayRelease: false, mayRequest: false, waitsFor: lead ? "your team lead" : "your broker", reason: null })).userIds
+  if (!userIds.length && tier === "solo_agent") {
+    const { resolveOrgRecipients } = await import("@/lib/kernel/org-recipients")
+    userIds = await resolveOrgRecipients(svc as never, brokerageId, { roles: ["agent", "broker", "broker_owner", "admin"], soloFallback: true })
+  }
+  if (!userIds.length) return { told: 0 }
+  const account = `${own || tier === "solo_agent" ? "your" : lead ? "the team's" : "the brokerage's"} ${campaign.platform === "google" ? "Google Ads" : "Meta ad"} account`
+  const failed = await tellInApp(svc, brokerageId, userIds, campaign.id, "ad_account_connect_needed", `Connect ${account}`, `"${campaign.campaign_name ?? "A campaign"}" cannot run until ${account} is connected. It will not be charged to anyone else.`)
+  return { told: failed ? 0 : userIds.length }
+}
+
+/** THE AGENT'S CHOICE TO PAY (OI-W160-3): only the campaign's own agent, for a campaign they made, before it is sent. */
+export async function setAdPayerChoice(
+  svc: ReturnType<typeof createServiceClient>, who: { brokerageId: string; userId: string }, campaignId: string, own: boolean, as: "agent" | "team" = "agent",
+): Promise<{ success: boolean; error?: string }> {
+  const { data: c, error } = await svc.from("ad_campaigns").select("status, agent_user_id, team_id, created_by, targeting_config").eq("id", campaignId).eq("brokerage_id", who.brokerageId).maybeSingle()
+  if (error || !c) return { success: false, error: error ? `The campaign could not be read: ${error.message}` : "Campaign not found" }
+  const tc = (c.targeting_config ?? {}) as Record<string, unknown>
+  if (as === "team") {
+    const { data: team, error: teamErr } = await svc.from("teams").select("team_lead_id").eq("id", c.team_id ?? "").eq("brokerage_id", who.brokerageId).maybeSingle()
+    if (teamErr || (team as { team_lead_id?: string | null } | null)?.team_lead_id !== who.userId) return { success: false, error: "Only this campaign's team lead can put it on the team's ad account." }
+  } else if (c.agent_user_id !== who.userId || c.created_by !== who.userId || tc.auto_kind || tc.play) return { success: false, error: "You can pay only for an ad you made yourself." }
+  if (!["draft", "pending_review", "approved"].includes(c.status) || tc.external_campaign_id) return { success: false, error: "This ad has already been sent, so who pays cannot change." }
+  const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
+  return ledgerSessionAction<{ success: boolean; error?: string }>({ brokerageId: who.brokerageId, action: "ads.campaign.payer_choice", actor: { type: "user", userId: who.userId }, subject: { type: "ad_campaign", id: campaignId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { pays: own ? as : "tenant" } }, async () => {
+    const { pay_from_own: _was, pay_from_team: _team, ...rest } = tc
+    const { data, error: saveErr } = await svc.from("ad_campaigns").update({ targeting_config: !own ? rest : as === "team" ? { ...rest, pay_from_team: c.team_id } : { ...rest, pay_from_own: who.userId } }).eq("id", campaignId).eq("brokerage_id", who.brokerageId).select("id")
+    if (saveErr || !data?.length) return { success: false, error: `Nothing was saved: ${saveErr?.message ?? "no row matched"}` }
+    await settleAdLaunchRequests(svc, who.brokerageId, campaignId)
+    return { success: true }
+  }, { client: svc as never })
+}
+
+const isRetryableActivation = (targetingConfig: unknown) => {
+  const tc = (targetingConfig ?? {}) as { provider_activation?: unknown; activation_step?: unknown }
+  return tc.provider_activation === "awaiting" && isRetryableActivationStep(tc.activation_step)
+}
+
+/**
+ * THE ONE PAUSE (wave 160 F5 round 3): the Command Center's pause_ad_campaign and the card's Pause / Cancel scheduled start.
+ * The row says 'paused' ONLY after the ad platform's own readback says the campaign is paused. When it cannot be paused there, the
+ * row keeps its status and carries the reason (targeting_config.pause_failed) with Try again on the card. A campaign with nothing
+ * on the platform yet is stopped here. Tenant-pinned; the caller has already resolved who may ask.
+ */
+export async function pauseAdCampaignAtProvider(
+  brokerageId: string, campaignId: string, client?: ReturnType<typeof createServiceClient>,
+): Promise<AdActionResult> {
+  const svc = client ?? createServiceClient()
+  const read = async () => {
+    const { data, error } = await svc.from("ad_campaigns").select("id, platform, status, start_date, targeting_config, agent_user_id, team_id").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+    return { row: data as { id: string; platform: string; status: string; targeting_config: Record<string, any> | null } | null, error }
+  }
+  const { row, error } = await read()
+  if (error) return { status: "failed", result: { error: `ad campaign pause refused: the campaign could not be read (${error.message})` } }
+  if (!row) return { status: "failed", result: { error: "campaign not found" } }
+  const tc = row.targeting_config ?? {}
+  const external = typeof tc.external_campaign_id === "string" && tc.external_campaign_id ? tc.external_campaign_id : null
+  const pausable = row.status === "live" || row.status === "launching" || (row.status === "paused" && !!external && !tc.provider_pause_confirmed_at)
+  if (!pausable) return { status: "skipped", result: { reason: `campaign is ${row.status}, nothing to pause` } }
+
+  const stopped = { pause_failed: null, provider_activation: null, provider_activation_note: null, activation_step: "cancelled" }
+  if (!external) {
+    if (row.status !== "launching") return { status: "failed", result: { error: "this campaign has no platform id here, so it cannot be paused from here — pause it in the ad platform's ads manager" } }
+    const { data, error: e } = await svc.from("ad_campaigns").update({ status: "paused", targeting_config: { ...tc, ...stopped } })
+      .eq("id", campaignId).eq("brokerage_id", brokerageId).eq("status", "launching").select("id")
+    return e || !data?.length ? { status: "failed", result: { error: `ad campaign pause refused: ${e?.message ?? "the campaign changed; try again"}` } }
+      : { status: "succeeded", result: { campaign_id: campaignId, status: "paused", note: "nothing had been created on the ad platform yet" } }
+  }
+
+  const { getConnector, loadConnectorCredential } = await import("./connectors/registry")
+  const { adCredentialPlatform } = await import("./connection-status")
+  const connector = getConnector(row.platform)
+  const cred = connector?.pauseCampaign ? await loadConnectorCredential(brokerageId, adCredentialPlatform(row.platform), svc, { agentUserId: row.agent_user_id, teamId: row.team_id, ownPayBy: (row.targeting_config as { pay_from_own?: string } | null)?.pay_from_own ?? null, pin: (row.targeting_config?.launch_account ?? null) as never }) : null
+  const paused = !connector?.pauseCampaign ? { ok: false as const, reason: "pausing from here is not connected for this platform — pause it in the platform's ads manager" }
+    : !cred ? { ok: false as const, reason: "the ad account is not connected — pause it in the platform's ads manager, or reconnect and try again" }
+    : await connector.pauseCampaign({ campaignExternalId: external, cred }).catch((e) => ({ ok: false as const, reason: (e as Error).message }))
+
+  const latest = (await read()).row ?? row
+  const patch = paused.ok
+    ? { status: "paused", targeting_config: { ...(latest.targeting_config ?? {}), ...stopped, provider_pause_confirmed_at: new Date().toISOString() } }
+    : { targeting_config: { ...(latest.targeting_config ?? {}), pause_failed: paused.reason } }
+  const { data: saved, error: saveErr } = await svc.from("ad_campaigns").update(patch).eq("id", campaignId).eq("brokerage_id", brokerageId).select("id")
+  if (saveErr || !saved?.length) return { status: "failed", result: { error: `${paused.ok ? "the platform paused it but that was not recorded" : paused.reason}: ${saveErr?.message ?? "no row matched"}` } }
+  return paused.ok
+    ? { status: "succeeded", result: { campaign_id: campaignId, status: "paused", confirmed_by_platform: true } }
+    : { status: "failed", result: { campaign_id: campaignId, error: `not paused — it may still be running: ${paused.reason}` } }
+}
+
+/** THE ONE LAUNCH DOOR for a person's own click (the card's Launch / Try again): the same gates the approved manager action
+ *  runs. The dashboard button used to flip the row to 'launching' with nothing assembled, so it was never published. */
+export async function launchCampaignAsApprover(
+  brokerageId: string, campaignId: string, approverUserId: string, client?: ReturnType<typeof createServiceClient>,
+): Promise<AdActionResult> {
+  return runAdHandler("launch_ad_campaign", brokerageId, { campaign_id: campaignId }, client ?? createServiceClient(), approverUserId)
+}
+
+async function runAdHandler(
+  action: string, brokerageId: string, input: Record<string, unknown>, svc: ReturnType<typeof createServiceClient>,
+  approverUserId: string | null = null,
+): Promise<AdActionResult> {
+  let campaignId = String(input.campaign_id ?? "")
+  // A `video_ready` proposal (lib/kernel/manager-signals.ts ads_manager:video_ready)
+  // carries a video_project_id and NO campaign — it used to fail here with
+  // "campaign_id required" every time, so the Asset Manager → Ads Manager
+  // handoff was a writer with no reader. The approved proposal now STAGES the
+  // streaming-TV draft from that render (geo from the listing, autonomous
+  // budget) and launches it below like any other vibe_ctv campaign.
+  if (!campaignId && action === "launch_ad_campaign" && input.video_project_id) {
+    const { stageCtvCampaignForVideo } = await import("@/lib/ads/ctv-campaign")
+    const staged = await stageCtvCampaignForVideo({ brokerageId, videoProjectId: String(input.video_project_id), client: svc })
+    if (!staged.ok || !staged.campaignId) return { status: "failed", result: { error: `could not stage a TV campaign from the video: ${staged.reason}` } }
+    campaignId = staged.campaignId
+    // Record the staged campaign on the action so the ledger names it.
+lib/kernel/autonomy-budgets.ts:104:export function resolveAutonomyBudgets(settings: unknown, note?: string): AutonomyBudgetsPolicy {
+lib/kernel/autonomy-budgets.ts:127:  if (!brokerageId) return { ...resolveAutonomyBudgets(null, "no tenant"), readable: false }
+lib/kernel/autonomy-budgets.ts:130:    if (error) return { ...resolveAutonomyBudgets(null, `policy read refused: ${error.message}`), readable: false }
+lib/kernel/autonomy-budgets.ts:131:    return resolveAutonomyBudgets((data as { settings?: unknown } | null)?.settings ?? null)
+lib/kernel/autonomy-budgets.ts:133:    return { ...resolveAutonomyBudgets(null, `policy read threw: ${(e as Error).message}`), readable: false }
+lib/kernel/autonomy-budgets.ts:490: * error, never clamped silently); the result is resolved through resolveAutonomyBudgets so what is stored
+lib/kernel/autonomy-budgets.ts:511:  const resolved = resolveAutonomyBudgets({ [AUTONOMY_BUDGETS_POLICY_KEY]: value })
+26: * THE ONE ENFORCEMENT FUNCTION: consumeAutonomyEnvelope. Every autonomous spend calls it BEFORE spending:
+39:export const AUTONOMY_BUDGETS_POLICY_KEY = "autonomy_budgets"
+42:export const AUTONOMY_ENVELOPES = ["ads_budget_shift", "provider_high_value", "asset_renders", "recruiting_prospect_data", "experiment_budget", "procurement_auto_book"] as const
+43:export type AutonomyEnvelope = (typeof AUTONOMY_ENVELOPES)[number]
+45:export const ENVELOPE_UNITS = ["usd", "renders"] as const
+46:export type EnvelopeUnit = (typeof ENVELOPE_UNITS)[number]
+48:export interface EnvelopeSpec {
+59:export const ENVELOPE_SPECS: Readonly<Record<AutonomyEnvelope, EnvelopeSpec>> = Object.freeze({
+68:export const VALUE_TIERS = ["standard", "high", "top"] as const
+69:export type ValueTier = (typeof VALUE_TIERS)[number]
+71:export interface AutonomyBudgetsPolicy {
+86:export const DEFAULT_AUTONOMY_BUDGETS: Readonly<AutonomyBudgetsPolicy> = Object.freeze({
+104:export function resolveAutonomyBudgets(settings: unknown, note?: string): AutonomyBudgetsPolicy {
+126:export async function loadAutonomyBudgets(svc: Svc, brokerageId: string): Promise<AutonomyBudgetsPolicy> {
+141:export const VALUE_TIER_THRESHOLDS = Object.freeze({ highScore: 70, topScore: 85, highValueMultiple: 1.25, topValueMultiple: 2 })
+144:export function opportunityValueTier(input: { leadScore?: number | null; estimatedValue?: number | null; referenceValue?: number | null }): { tier: ValueTier; why: string } {
+156:export interface EnvelopeLimits { periodCap: number | null; scopeCap: number | null; open: boolean; why: string }
+160:export function envelopeLimits(p: AutonomyBudgetsPolicy, envelope: AutonomyEnvelope, input: { basisUsd?: number | null; valueTier?: ValueTier | null } = {}): EnvelopeLimits {
+206:export interface ConsumeEnvelopeInput {
+228:export type EnvelopeVerdict =
