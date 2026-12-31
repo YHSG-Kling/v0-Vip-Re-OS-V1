@@ -239,6 +239,7 @@ export type AddendumRequestDisplay = { label: string; tone: "neutral" | "progres
 export function describeAddendumRequest(status: string, evidence: Record<string, unknown> | null | undefined): AddendumRequestDisplay {
   const ev = (evidence ?? {}) as Record<string, any>
   const awaitingRoute = ev.awaiting === "counterparty_agent"
+  const notSigned = Array.isArray(ev.unsigned) && ev.unsigned.length ? ` Not signed: ${ev.unsigned.join(", ")}.` : ""
   switch (status) {
     case "pending":
       if (ev.handoff_mode === "download") return { label: "Download and have it signed", tone: "attention", detail: "No e-signature connection is available, so nothing was sent from the platform. Each party signs the downloaded addendum; the contract changes only when the fully signed copy is filed here and recorded.", action: "File the fully signed copy" }
@@ -261,13 +262,13 @@ export function describeAddendumRequest(status: string, evidence: Record<string,
         ? { label: "Fully signed and recorded", tone: "done", detail: `Every required party signed. It is recorded as executed version ${ev.executed_version_no} and compliance re-checked the terms it changes.`, action: null }
         : { label: "Signed — held for review", tone: "attention", detail: `Every required party signed, but it was not recorded as executed: ${String(ev.record_refused ?? "a review is needed")}. The contract has not changed; the signed copy is saved.`, action: "Review it with compliance" }
     case "declined":
-      return { label: "A signer declined", tone: "attention", detail: `A party declined to sign. The contract has not changed and nothing was recorded.${Array.isArray(ev.unsigned) && ev.unsigned.length ? ` Not signed: ${ev.unsigned.join(", ")}.` : ""}`, action: "Talk with the party, then propose a revised addendum" }
+      return { label: "A signer declined", tone: "attention", detail: `A party declined to sign. The contract has not changed and nothing was recorded.${notSigned}`, action: "Talk with the party, then propose a revised addendum" }
     case "cancelled":
       return { label: "Voided", tone: "neutral", detail: `This request was voided${ev.void_reason ? ` (${String(ev.void_reason)})` : ""}. Nothing it carried can be signed any more.`, action: null }
     case "expired":
-      return { label: "Expired before it was signed", tone: "attention", detail: "The request expired before every required party signed. The contract has not changed.", action: "Send a new request" }
+      return { label: "Expired before it was signed", tone: "attention", detail: `The request expired before every required party signed. The contract has not changed.${notSigned}`, action: "Send a new request" }
     case "failed":
-      return { label: "Not sent", tone: "attention", detail: `The signature request did not go out${ev.failure ? `: ${String(ev.failure)}` : "."} Nothing was signed and the proposed addendum is still saved.`, action: "Fix what is named and send it again" }
+      return { label: "Not sent", tone: "attention", detail: `The signature request did not go out${ev.failure ? `: ${String(ev.failure)}` : "."} Nothing was signed and the proposed addendum is still saved.${notSigned}`, action: "Fix what is named and send it again" }
     default:
       return { label: status, tone: "neutral", detail: "", action: null }
   }
