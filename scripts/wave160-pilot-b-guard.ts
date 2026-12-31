@@ -546,14 +546,14 @@ async function x() {
   const { masterTrimGainDb, masterTrimFilter } = await import("../lib/remotion/music-filter-graph")
   const over = { integratedLufs: -14.2, truePeakDbtp: -0.8 }, trim = masterTrimFilter(over, masterTrimGainDb(over))
   check("a master on target whose true peak is over -1 dBTP is turned down under it", trim.gainDb <= -0.3 && over.truePeakDbtp + trim.gainDb <= -1, trim)
-  check("the listing route's finish is told the video speaks, so the bed ducks", /input_props: \{ \.\.\.inputProps, music_mood: "upbeat" \},/.test(code("app/api/internal/remotion/render-just-listed/route.ts")))
+  check("a demo listing cut, which is never stitched, gets its music bed at the finish", /musicAfterStitch: hybrid && !demo,/.test(code("app/api/internal/remotion/render-just-listed/route.ts")))
   const card = code("remotion/components/EndCard.tsx")
   check("the ad card drops the agent row, the action and the code", /!mlsClean && !ad && \(/.test(card))
 }
 
 const SECTIONS: Record<string, () => Promise<void>> = { x, d: sectionD, t: sectionT, r: sectionR, l, m, n, o, p, s, v, w }
 const CONTROLS: Array<[string, string, string, string]> = [
-  ["x", "app/api/internal/remotion/render-just-listed/route.ts", 'input_props: { ...inputProps, music_mood: "upbeat" },', 'input_props: { music_mood: "upbeat" },'],
+  ["x", "app/api/internal/remotion/render-just-listed/route.ts", "musicAfterStitch: hybrid && !demo,", "musicAfterStitch: hybrid,"],
   ["x", "lib/remotion/music-filter-graph.ts", "if (measured.truePeakDbtp > m.truePeakDbtp) return", "if (false) return"],
   ["x", "lib/video/media-variant-contract.ts", "compositionBookends(master.compositionId, { adCut: true })", "compositionBookends(master.compositionId)"],
   ["x", "remotion/MarketUpdateReel.tsx", "<EndCard\n", "<QrOutroBadge\n"],

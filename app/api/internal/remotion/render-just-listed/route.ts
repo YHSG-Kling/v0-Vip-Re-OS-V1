@@ -320,7 +320,8 @@ export async function POST(req: NextRequest) {
       voiceoverDurationSeconds,
       // The hybrid's ONE music bed is mixed after the D-ID stitch, so it runs
       // under both joins (lane 86B; listing-promo-hybrid-composite finishHybridSound).
-      musicAfterStitch: hybrid,
+      // Only a film that will be stitched waits for its bed: a demo dispatches no D-ID hooks, so it was left without one.
+      musicAfterStitch: hybrid && !demo,
     })
     const reelUrl = reel.url
 
@@ -1044,9 +1045,7 @@ async function renderRemotionReel(args: {
         brokerage_id: args.brokerageId, composition_id: compositionId,
         agent_user_id: args.agentUserId, entity_type: "listing_promo", entity_id: args.promoId,
         scope_type: "brokerage", scope_id: args.brokerageId,
-        // The finish asks these props whether the video speaks (stagesSpeech): without the staged voice the bed was
-        // never ducked under it. No snake `voiceover_url` is among them, so nothing is muxed twice.
-        input_props: { ...inputProps, music_mood: "upbeat" },
+        input_props: { music_mood: "upbeat" },
       } as Parameters<typeof buildRenderIntent>[0], "brokerage")
       intent.applyBookends = false // hybrid D-ID bookends stitch later — never double
       if (args.musicAfterStitch) intent.applyMusic = false // the bed goes on AFTER the stitch — never under the middle alone
