@@ -1,0 +1,137 @@
+287:export async function publishLaunchingCampaigns(
+288-  brokerageId: string, client?: ReturnType<typeof createServiceClient>,
+289-  /** WAVE 155 (155R8): who stated this publish when it is not the sweep (a model / inbound proposal states `trustClass`). */
+290-  origin?: Pick<ActionContext, "trustClass" | "sink" | "cycle"> | null,
+291-): Promise<PublishResult> {
+292-  const supabase = client ?? createServiceClient()
+293-  const { data: campaigns } = await supabase
+294-    .from("ad_campaigns")
+295-    .select("id, platform, targeting_config")
+296-    .eq("brokerage_id", brokerageId).eq("status", "launching")
+297-  const list = (campaigns ?? []) as Array<{ id: string; platform: string; targeting_config: Record<string, any> | null }>
+298-
+299-  // WAVE 155 (lane 155R8, D 152) — THE ONE DECISION RECORD AT THE AD-BUDGET SINK: with something to publish, the pure sink rule
+300-  // decides before any credential or provider call; the batch runs inside ledgerToolCall (claim → publish → settle on ONE row per
+301-  // run; nothing to publish = no row, as before). The sweep's own trust is the tenant's: each row reached 'launching' through the
+302-  // human launch gate. Round trips: claim + settle per non-empty run (refusal: 1 insert).
+303-  if (list.length === 0) return { published: 0, failed: 0 }
+304-  const { ledgerToolCall, governanceRecord } = await import("@/lib/kernel/action-ledger")
+305-  const trustClass = origin?.trustClass ?? "tenant_policy"
+306-  const approvalBasis = origin?.sink?.verification?.kind === "authorized_human" ? "human_approval" : "policy_permitted"
+307-  const run = await ledgerToolCall<PublishResult & { success: boolean }>({
+308-    brokerageId, action: "ads.campaign.publish", channel: "ad_budget_sink", actor: { type: "system" }, subject: { type: "brokerage", id: brokerageId },
+309-    riskClass: "FINANCIAL", systemSource: "ads_publish", cycle: origin?.cycle ?? null, trustClass, approvalBasis,
+310-    dependencies: list.slice(0, 20).map((c) => ({ type: "ad_campaign", id: c.id, version: null })),
+311-    sink: origin?.sink ?? null,
+312-    detail: { campaigns: list.length, governance: governanceRecord({
+313-      plane: "tool_boundary", verdict: "allow", scope: { brokerageId }, actor: { type: "system", id: null }, entity: { type: "brokerage", id: brokerageId, version: null },
+314-      objective: "ads.campaign.publish", policyConstraints: ["sink rule (D 152): ad budget", "status 'launching' (the human launch gate)", "assembleAdFromCampaign payload", "loadConnectorCredential"],
+315-      rationale: `paid ad publish at the sink; origin ${trustClass}`, trustClass, approvalBasis, verification: origin?.sink?.verification ?? null,
+316-    }) },
+317-  }, async () => {
+318-  let published = 0, failed = 0
+319-  const credCache = new Map<string, Awaited<ReturnType<typeof loadConnectorCredential>>>()
+320-  for (const c of list) {
+321-    const tc = c.targeting_config ?? {}
+322-    if (tc.external_campaign_id) continue            // already published
+323-    const structure = tc.assembled_ad as Record<string, unknown> | undefined
+324-    if (!structure) continue                          // not assembled (shouldn't happen post-launch gate)
+325-    const platform = adCredentialPlatform(c.platform)
+326-    const connector = getConnector(c.platform)
+327-    if (!connector) { failed++; continue }
+328-    if (!credCache.has(platform)) credCache.set(platform, await loadConnectorCredential(brokerageId, platform, supabase))
+329-    const cred = credCache.get(platform)
+330-    if (!cred) { failed++; continue }
+331-
+332-    const res = await connector.publishCampaign({ structure, cred })
+333-    if (res.ok) {
+334-      // The provider campaign now EXISTS (and can spend). A refused 'live' stamp
+335-      // loses its external id, so the next run would publish it AGAIN — never silent.
+336-      const { error: liveErr } = await supabase.from("ad_campaigns").update({
+337-        status: "live",
+338-        targeting_config: { ...tc, external_campaign_id: res.externalCampaignId ?? null, last_publish_error: null },
+339-      }).eq("id", c.id)
+340-      if (liveErr) {
+341-        console.error(`[ad-publish] campaign ${c.id} published as ${res.externalCampaignId ?? "?"} but the live stamp was refused: ${liveErr.message}`)
+342-        failed++
+343-        continue
+344-      }
+345-      published++
+346-      // THE VERSION THAT WENT OUT IS RECORDED (wave 146, lane 146E — ruling 9 / contract C4 version ledger): each
+347-      // approved creative's copy is recorded against its final (published_via ads_<platform>, ref = the provider id).
+348-      // Best-effort AFTER the provider accepted — a refused record is said, never silent, and never un-publishes.
+349-      try {
+350-        const { data: approved, error: apErr } = await supabase.from("ad_creative_variations").select("id, primary_text, updated_at")
+351-          .eq("ad_campaign_id", c.id).eq("brokerage_id", brokerageId).eq("approval_status", "approved")
+352-        if (apErr) console.error(`[ad-publish] campaign ${c.id}: approved creatives unreadable — publication not recorded: ${apErr.message}`)
+353-        const { recordDoorPublication } = await import("@/lib/marketing/humanize-final")
+354-        for (const cr of (approved ?? []) as Array<{ id: string; primary_text: string | null; updated_at: string | null }>) {
+355-          if (!cr.primary_text?.trim()) continue
+356-          const rec = await recordDoorPublication(supabase as never, { brokerageId, assetKind: "ad_creative", assetTable: "ad_creative_variations", assetId: cr.id, content: cr.primary_text, approvedBy: null, approvedAt: cr.updated_at, via: `ads_${c.platform}`, ref: res.externalCampaignId ?? null })
+357-          if (!rec.ok) console.error(`[ad-publish] creative ${cr.id}: the published version was NOT recorded — ${rec.error}`)
+358-        }
+359-      } catch (e) {
+360-        console.error(`[ad-publish] campaign ${c.id}: publication record threw — ${(e as Error)?.message ?? e}`)
+361-      }
+362-    } else {
+363-      const { error: errStampErr } = await supabase.from("ad_campaigns").update({
+364-        targeting_config: { ...tc, last_publish_error: res.error ?? "publish failed" },
+365-      }).eq("id", c.id)
+366-      if (errStampErr) console.error(`[ad-publish] campaign ${c.id} publish failed (${res.error ?? "?"}) and the error stamp was refused: ${errStampErr.message}`)
+367-      failed++
+368-    }
+369-  }
+370-  return { published, failed, success: failed === 0 || published > 0 }
+371-  })
+372-  return "published" in run ? { published: run.published, failed: run.failed } : { published: 0, failed: list.length }
+373-}
+ * @proofSeam already wired internally by metaConnector.publishCampaign below; exported for scripts/ad-connector-simulator.ts
+ */
+export function detectAdvantagePlusShoppingOrApp(
+  campaign: Record<string, unknown> | undefined,
+  adSet: Record<string, unknown> | undefined,
+): "Shopping" | "App" | null {
+  const spt = String(campaign?.smart_promotion_type ?? adSet?.smart_promotion_type ?? "").toUpperCase()
+  if (spt === "AUTOMATED_SHOPPING_ADS") return "Shopping"
+  if (spt === "SMART_APP_PROMOTION") return "App"
+  const objective = String(campaign?.objective ?? "").toUpperCase()
+  if (objective === "OUTCOME_APP_PROMOTION") return "App"
+  return null
+}
+
+// Wave 71A: routes through the official `facebook-nodejs-business-sdk` adapter
+// (lib/providers/meta/client.ts) instead of a hand-rolled `fetch`. Keeps this
+// file's calling convention (`graph(path, {method, token, body?})` →
+// `{ok, json, status}`) so publishCampaign/pushCustomAudience/createLookalike/
+  async publishCampaign(args): Promise<{ ok: boolean; externalCampaignId?: string; error?: string }> {
+    const { cred } = args
+    if (!cred.accessToken || !cred.accountId) return { ok: false, error: "meta credential not connected" }
+    const s = args.structure as { campaign?: Record<string, unknown>; adSet?: Record<string, unknown>; adCreative?: Record<string, unknown>; ad?: Record<string, unknown> }
+    if (!s.campaign || !s.adSet || !s.adCreative || !s.ad) return { ok: false, error: "incomplete ad structure" }
+    const advantagePlus = detectAdvantagePlusShoppingOrApp(s.campaign, s.adSet)
+    if (advantagePlus) {
+      return {
+        ok: false,
+        error: `Meta Marketing API v25 refuses Advantage+ ${advantagePlus} campaign creation via the API — this must be built in Meta Ads Manager directly. This is a Meta platform restriction, not a limitation of this platform.`,
+      }
+    }
+    const acct = `act_${cred.accountId}`
+    const post = (path: string, body: Record<string, unknown>) =>
+      graph(path, { method: "POST", token: cred.accessToken, headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+    try {
+      const camp = await post(`${acct}/campaigns`, s.campaign)
+      if (!camp.ok || !camp.json?.id) return { ok: false, error: camp.json?.error?.message ?? `campaign create failed (${camp.status})` }
+      const campaignId = String(camp.json.id)
+      const set = await post(`${acct}/adsets`, { ...s.adSet, campaign_id: campaignId })
+      if (!set.ok || !set.json?.id) return { ok: false, externalCampaignId: campaignId, error: set.json?.error?.message ?? "ad set create failed" }
+      const creative = await post(`${acct}/adcreatives`, s.adCreative)
+      if (!creative.ok || !creative.json?.id) return { ok: false, externalCampaignId: campaignId, error: creative.json?.error?.message ?? "creative create failed" }
+      const ad = await post(`${acct}/ads`, { ...s.ad, adset_id: set.json.id, creative: { creative_id: creative.json.id } })
+      if (!ad.ok || !ad.json?.id) return { ok: false, externalCampaignId: campaignId, error: ad.json?.error?.message ?? "ad create failed" }
+      return { ok: true, externalCampaignId: campaignId }
+    } catch (e) {
+      return { ok: false, error: (e as Error).message }
+    }
+  },
+
+  async pushCustomAudience(args: AudiencePushArgs): Promise<AudienceSyncResult> {
