@@ -30,3 +30,15 @@ export async function mintContractDocumentUrl(bodyStoragePath: string | null): P
   }
   return data?.signedUrl ?? null
 }
+
+/**
+ * Legal r3b (owner, 2026-12-31: "fill in the blanks by using the information based on the account or intake form") — the PLATFORM
+ * operator's values for the agreement's platform fields, read here for the same reason as the link above: the tenant sign lane
+ * holds no service client, and platform_settings is the platform's own record, not any tenant's. The one loader is
+ * lib/legal/subscription-agreement.ts loadPlatformLegalFieldValues; this only hands it the client. A refused read holds no
+ * platform value, so the agreement is not signed (fail closed).
+ */
+export async function platformLegalFieldValues(): Promise<Record<string, import("@/lib/workflow/intake/form-fill-engine").FilledField>> {
+  const { loadPlatformLegalFieldValues } = await import("@/lib/legal/subscription-agreement")
+  try { return await loadPlatformLegalFieldValues(createServiceClient()) } catch { return {} }
+}
