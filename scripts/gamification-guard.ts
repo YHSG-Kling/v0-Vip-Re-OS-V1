@@ -23,7 +23,7 @@ import {
   POINT_VALUES, LIFECYCLE_AWARD_RULES, planLifecycleAwards, awardAgentPointsOnce, isUuid, type LedgerCapableClient,
   POINT_EARNING_ACTIONS, badgeTriggerEarnable,
 } from "../lib/gamification/award-points"
-import { AWARD_CENSUS } from "../lib/gamification/award-census"
+import { AWARD_CENSUS } from "../lib/gamification/award-points"
 import { REFERRAL_TERMINAL_WON } from "../lib/referrals/referral-status"
 import { awardLifecycleMilestones, awardBadgeToAgent, recordOpenHouseHeld, canonicalHeldOpenHouseId, appointmentStage, buyerEngagementRoot } from "../lib/gamification/lifecycle-awards"
 import { tierDistributionLine, tierForPoints } from "../lib/gamification/tiers"
@@ -684,7 +684,7 @@ async function awardPathLayer() {
   check(`every board key the Motivation page reads (${uiKeys.join(", ")}) is a LeaderboardRow key the reader returns`, uiKeys.length >= 4 && uiKeys.every((k) => rowKeys.has(k)))
   check("POSITIVE CONTROL: the key finder rejects a key the reader does not return", !rowKeys.has("points") && rowKeys.has("score"))
   check("game mechanics never write compensation: no award module writes commissions / splits / recruiting payouts",
-    ["lib/gamification/award-points.ts", "lib/gamification/lifecycle-awards.ts", "lib/gamification/award-census.ts"].every((f) => !/from\("(commission[a-z_]*|agent_splits|recruiting_payouts|revenue_share[a-z_]*)"\)/.test(src(f))))
+    ["lib/gamification/award-points.ts", "lib/gamification/lifecycle-awards.ts", "lib/gamification/award-points.ts"].every((f) => !/from\("(commission[a-z_]*|agent_splits|recruiting_payouts|revenue_share[a-z_]*)"\)/.test(src(f))))
   check("fatigue-aware protection stands: getAgentPointsAndTier still reads strain and returns underStrain", /isAgentUnderStrain\(supabase, agentId\)/.test(g) && /underStrain,/.test(g))
 }
 

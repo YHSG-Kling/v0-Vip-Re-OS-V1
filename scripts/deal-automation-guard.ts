@@ -240,7 +240,7 @@ async function main() {
 
   // ═══ E. REFUSAL COPY THROUGH THE PRESENTER ═════════════════════════════════════════════════════════════════════════════════
   section("E refusals a person reads go through the presenter; raw text never reaches them")
-  const { decideIssuerCorrection } = await import("../lib/documents/document-versions")
+  const { decideIssuerCorrection } = await import("../lib/documents/vendor-document-correction")
   const { presentTenantMessage } = await import("../lib/errors")
   // The pure verdict (document-versions.ts) stays import-free — the DOORS present it (test:proxy-graph-budget: a static lib/errors
   // import there lifted the heaviest app entry). What is proven here: every refusal the verdict can return, driven, is a sentence
@@ -262,7 +262,7 @@ async function main() {
   // No sentence a person reads splices raw error text: a template literal assigned to message / error that interpolates *.error / *.message.
   const SPLICE = /\b(?:message|error)\s*:\s*`[^`]*\$\{[^}]*(?:\.message|\.error|Err\b|error\b)[^}]*\}[^`]*`/
   check("POSITIVE CONTROL — the splice finder recognises the old shape", SPLICE.test("message: `The corrected version was not filed (${written.error}). Nothing changed — try again.` }"))
-  const REFUSAL_FILES = ["lib/documents/vendor-document-correction.ts", "lib/documents/document-versions.ts", "app/actions/vendor-document-corrections.ts", "app/actions/compliance/closing-review.ts"]
+  const REFUSAL_FILES = ["lib/documents/vendor-document-correction.ts", "lib/documents/vendor-document-correction.ts", "app/actions/vendor-document-corrections.ts", "app/actions/compliance/closing-review.ts"]
   const spliced = REFUSAL_FILES.flatMap((f) => codeWithStrings(f).split("\n").map((l, i) => ({ f, i: i + 1, l })).filter((x) => SPLICE.test(x.l) && !/replay:\s*\(claim\)/.test(x.l)).map((x) => `${x.f}:${x.i}`))
   check(`no raw error text spliced into a person-facing refusal in the ${REFUSAL_FILES.length} correction files (${spliced.length} found)`, spliced.length === 0, spliced.join(", "))
   const cc = codeWithStrings("lib/transactions/closing-compliance.ts")

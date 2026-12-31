@@ -26,7 +26,7 @@ import {
 import { summarizeCompetencyBoard } from "../lib/intelligence/skill-freshness-board"
 import { rowInTeamScope } from "../lib/kernel/resolve-user-team"
 import { resolveClientSides } from "../lib/agents/education-delivery-producer"
-import { clientModulePassesCompliance } from "../lib/education/client-education-authoring"
+import { clientModulePassesCompliance } from "../lib/education/client-education-curriculum"
 
 let pass = 0, fail = 0
 const fails: string[] = []
@@ -189,9 +189,9 @@ function wiringLayer() {
   const gate = code("lib/agents/agent-client-messages.ts")
   check("…and the gate's approve path delivers email through dispatchEmail and portal through the canonical portal card", /channel === "email"/.test(gate) && /dispatchEmail\(/.test(gate) && /portal \/ portal_push/.test(readFileSync("lib/agents/agent-client-messages.ts", "utf8")))
   check("STAGE-APPROPRIATE: client modules are authored per buyer/seller milestone with stage_tags (the curriculum) — buyer AND seller stages both present",
-    /kind: "buyer_stage", milestone: "offer_accepted"/.test(code("lib/education/client-education-curriculum.ts")) && /kind: "seller_stage", milestone: "offer_received"/.test(code("lib/education/client-education-curriculum.ts")) && /stage_tags: !isPersona/.test(code("lib/education/client-education-authoring.ts")))
+    /kind: "buyer_stage", milestone: "offer_accepted"/.test(code("lib/education/client-education-curriculum.ts")) && /kind: "seller_stage", milestone: "offer_received"/.test(code("lib/education/client-education-curriculum.ts")) && /stage_tags: !isPersona/.test(code("lib/education/client-education-curriculum.ts")))
   check("the cron + the event reactor both drive the producer (weekly net + just-in-time)", /produceEducationDelivery\(tgt\.brokerageId/.test(code("app/api/cron/education-delivery/route.ts")) && /produceEducationForEvent\(\{ brokerageId: params\.brokerageId/.test(code("lib/kernel/event-reactor.ts")))
-  const authoring = code("lib/education/client-education-authoring.ts")
+  const authoring = code("lib/education/client-education-curriculum.ts")
   check("COMPLIANCE-FIRST: fair housing + no client dollar figures are IN the writing prompt (CLIENT_LESSON_COMPLIANCE_RULES), and the post-hoc scan refuses before persist", /system: [\s\S]{0,600}\+ CLIENT_LESSON_COMPLIANCE_RULES/.test(authoring) && /Fair Housing/.test(authoring) && /const compliance = clientModulePassesCompliance\(curriculum\)\s*if \(!compliance\.ok\)/.test(authoring))
   check("the scan reuses the ONE fair-housing phrase regex (hasFairHousingViolation), not a second list", /import \{ hasFairHousingViolation \} from "@\/lib\/compliance\/client-text-guard"/.test(authoring))
   const FINANCIAL_SELECT = /\.select\("[^"]*(purchase_price|commission_|net_to_|proceeds|sale_price|loan_amount)[^"]*"\)/

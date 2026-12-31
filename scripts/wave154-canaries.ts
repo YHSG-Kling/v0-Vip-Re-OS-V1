@@ -547,7 +547,7 @@ canary({
     "lib/gamification/tiers.ts tierForPoints / nextTierForPoints",
     "lib/recruiting/leaderboard.ts runLeaderboardSnapshot (the only leaderboard_rankings writer)",
     "lib/gamification/leaderboard-vocabulary.ts defaultPeriodLabel · lib/kernel/resolve-user-team.ts resolveLedTeamId (what getLeaderboard reads with)",
-    "lib/gamification/award-points.ts POINT_EARNING_ACTIONS ⟂ lib/gamification/award-census.ts AWARD_CENSUS",
+    "lib/gamification/award-points.ts POINT_EARNING_ACTIONS ⟂ lib/gamification/award-points.ts AWARD_CENSUS",
   ],
   proofs: ["test:gamification", "test:leaderboard", "test:challenges", "test:adaptive-development"],
   adverse: "the same TRANSACTION_CLOSED replayed awards 0 and writes no ledger row; a REFERRAL_CONVERTED with no closed deal behind it (a self-typed referral) is refused; nothing a seat can assert is advertised as earnable; the use-server file exports no award door",
@@ -561,7 +561,7 @@ canary({
     const { defaultPeriodLabel } = await import("../lib/gamification/leaderboard-vocabulary")
     const { resolveLedTeamId } = await import("../lib/kernel/resolve-user-team")
     const { POINT_EARNING_ACTIONS } = await import("../lib/gamification/award-points")
-    const { AWARD_CENSUS } = await import("../lib/gamification/award-census")
+    const { AWARD_CENSUS } = await import("../lib/gamification/award-points")
     const TEAM = "7e540000-0000-4000-8000-000000000001", LEAD_USER = "a1540000-0000-4000-8000-0000000000l1".replace("l1", "21"), AG2 = "a1540000-0000-4000-8000-0000000000a2"
     const TX = "75400000-0000-4000-8000-000000000001", REF = "7f540000-0000-4000-8000-000000000001", BADGE_FC = "b4540000-0000-4000-8000-000000000001", BADGE_BR = "b4540000-0000-4000-8000-000000000002"
     const w = withAwardRpc(world({

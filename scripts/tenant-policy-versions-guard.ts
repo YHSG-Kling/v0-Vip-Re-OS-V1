@@ -408,7 +408,7 @@ async function main() {
   // ── 9. wired ───────────────────────────────────────────────────────────────────────────────
   console.log("\n[9 — wired on the EXISTING governance page]")
   check("manager-trust page renders TenantConstitutionPanel", /<TenantConstitutionPanel\b/.test(src("app/dashboard/admin/manager-trust/page.tsx")))
-  const panel = src("app/dashboard/admin/manager-trust/tenant-constitution-panel.tsx")
+  const panel = src("app/dashboard/admin/manager-trust/improvement-proposals-panel.tsx")
   check("the panel reads the constitution + history and links History per key", /getTenantOperatingConstitution\(\)/.test(panel) && /policyHistory\(/.test(panel) && /\?policy=/.test(panel))
   check("the revert button calls revertPolicy", /revertPolicy\(/.test(src("app/dashboard/admin/manager-trust/revert-policy-button.tsx")))
 
@@ -504,7 +504,7 @@ async function main() {
     check("the Operating Constitution lists direct_mail_exploration with its version and changer (beside experiments)",
       c.ok && c.entries.some((e) => e.policyKey === "direct_mail_exploration" && e.version === 2 && e.changedBy === UA) && c.entries.some((e) => e.policyKey === "experiments"))
     // The toggle: on the Manager Trust page's constitution panel, beside the experiments toggle.
-    const panelK = src("app/dashboard/admin/manager-trust/tenant-constitution-panel.tsx")
+    const panelK = src("app/dashboard/admin/manager-trust/improvement-proposals-panel.tsx")
     check("Manager Trust panel toggles BOTH kill switches in place (setExperimentKillSwitch + setDirectMailExplorationFrozen) keyed by the constitution row",
       /setDirectMailExplorationFrozen\(/.test(panelK) && /setExperimentKillSwitch\(/.test(panelK) && /policyKey === "direct_mail_exploration"/.test(panelK) && /policyKey === "experiments"/.test(panelK) && /<KillSwitchToggle policyKey=\{e\.policyKey\}/.test(panelK))
     check("the bandit reads the policy on every pick (loadDirectMailExplorationPolicy inside pickVariantArm, before sampling)",

@@ -187,7 +187,7 @@ async function main() {
   const action = raw("app/actions/global-search.ts")
   const actionCode = src("app/actions/global-search.ts")
   const lib = src("lib/search/scoped-record-search.ts")
-  const box = src("app/components/layout/global-search.tsx")
+  const box = src("app/components/layout/header.tsx")
   check("the door is a \"use server\" module whose every export is async", /^"use server"/.test(action) && !/export\s+(?!async\s+function)(const|function|let|class)\s/.test(actionCode))
   check("…takes ONLY the typed words; the tenant + seat come from requireCaller (the session)", /searchWorkspaceRecords\(query: string\)/.test(actionCode) && /requireCaller\(\)/.test(actionCode) && /caller\.brokerageId/.test(actionCode) && !/brokerageId:\s*query|params\.brokerageId|body\./.test(actionCode))
   const SERVICE = /createServiceClient|@\/lib\/supabase\/service/
@@ -196,7 +196,7 @@ async function main() {
   check("the search composes the scope SURVIVORS (resolveViewerHierarchy, resolveLeadVisibility, applyLeadRowScope, resolveTeamLeadContactScope) — no second scope engine",
     /resolveViewerHierarchy\(/.test(lib) && /resolveLeadVisibility\(/.test(lib) && /applyLeadRowScope\(/.test(lib) && /resolveTeamLeadContactScope\(/.test(lib))
   check("every supabase read in the search reads its error", (lib.match(/const \{ data(?:: \w+)?, error(?:: \w+)? \} = await/g) ?? []).length >= 5)
-  check("the header box calls the door and says each empty kind in words (\"No … yet\") — transactions included", /searchWorkspaceRecords\(/.test(box) && /No contacts match yet/.test(raw("app/components/layout/global-search.tsx")) && /No transactions match yet/.test(raw("app/components/layout/global-search.tsx")) && /No leads match yet/.test(raw("app/components/layout/global-search.tsx")))
+  check("the header box calls the door and says each empty kind in words (\"No … yet\") — transactions included", /searchWorkspaceRecords\(/.test(box) && /No contacts match yet/.test(raw("app/components/layout/header.tsx")) && /No transactions match yet/.test(raw("app/components/layout/header.tsx")) && /No leads match yet/.test(raw("app/components/layout/header.tsx")))
   check("…and keeps the ⌘K palette one click away", /openCommandPalette\(\)/.test(box))
 
   console.log("\n[6 — mutation: the defect R6 forbids is VISIBLE to this proof]")

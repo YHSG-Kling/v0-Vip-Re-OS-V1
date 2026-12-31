@@ -4,7 +4,7 @@ import SellerHome from "./seller-home"
 import LifetimeHome from "./lifetime-home"
 import BuyerHome from "./buyer-home"
 import { DualJourneyTabs } from "./components/DualJourneyTabs"
-import { DualDependencyBanner } from "./components/DualDependencyBanner"
+import { DualDependencyBanner } from "./components/PortalWelcomeVideo"
 // WAVE 146 (lane 146C — owner ruling 6, contract C3): the contact's personal welcome video lives at the top of their portal
 // home on EVERY layout (buyer / seller / dual / lifetime) — the moment it is validated, the contact sees it here.
 import { PortalWelcomeVideo } from "./components/PortalWelcomeVideo"

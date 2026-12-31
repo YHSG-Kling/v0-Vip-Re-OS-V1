@@ -10,7 +10,7 @@
  * inputs and asserts the structural guarantees the downstream code relies on.
  */
 import { normalizeZenRowsHtml } from "../lib/external/zenrows-normalizer"
-import { normalizeExaIntentRow } from "../lib/external/exa-intent-normalizer"
+import { normalizeExaIntentRow } from "../lib/lead-pipeline/exa-sourcer"
 import { normalizeBatchDataProperty } from "../lib/external/batchdata-client"
 import { decodeBase64Body, estimateZyteCost } from "../lib/external/zyte-client"
 import { parseContactAgentChatter } from "../lib/lead-pipeline/scraper-parsers"

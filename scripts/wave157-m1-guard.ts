@@ -266,7 +266,7 @@ function doorKind(src: string): string | null {
 const ASKS_POLICY = /decideListingAppointmentBooking\(/
 // Doors that reach the policy through ONE named callee (the callee is itself checked to ask it).
 const DELEGATES: Record<string, string> = {
-  "app/actions/voice-assistant/helpers/command-executors.ts": "app/actions/seller-listing/execution-engine.ts",
+  "app/actions/voice-assistant/core/dispatch-command.ts": "app/actions/seller-listing/execution-engine.ts",
   "lib/ai-isa/convert-seller-lead-on-intent.ts": "lib/ai-isa/book-seller-appointment.ts",
   "app/actions/portal-stream.ts": "lib/ai-isa/listing-appointment.ts",
 }

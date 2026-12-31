@@ -5,9 +5,9 @@ import { createClient } from '@/lib/supabase/server'
 import { AdminDashboardClient } from './admin-dashboard-client'
 import { ProvisioningHealthPanel } from './components/provisioning-health-panel'
 import { LicenseExpiryPanel } from './components/os/license-expiry-panel'
-import { TenantSafetyWidget } from './components/tenant-safety-widget'
-import { RevenueProtectionRollupWidget } from './components/revenue-protection-rollup-widget'
-import { BrokerageIntelligenceWidget } from './components/brokerage-intelligence-widget'
+import { TenantSafetyWidget } from "./components/provisioning-health-panel"
+import { RevenueProtectionRollupWidget } from "./components/provisioning-health-panel"
+import { BrokerageIntelligenceWidget } from "./components/provisioning-health-panel"
 import WorkflowReportsWidget from './components/workflow-reports-widget'
 import { getBrokerageAgentLicenseStatuses } from '@/app/actions/admin/license-tracking'
 import { requirePlatformCapability } from '@/lib/auth/platform-guard'

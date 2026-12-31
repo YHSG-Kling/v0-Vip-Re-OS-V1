@@ -119,7 +119,7 @@ import { readFileSync } from "node:fs"
 import { blankComments } from "./strip-comments"
 import { join } from "node:path"
 import { matchTriggersForEvent, isCooldownActive, type LifecycleTrigger } from "../lib/marketing/trigger-match"
-import { findReusableRun, type ExistingRun } from "../lib/workflow-orchestrator/run-dedupe"
+import { findReusableRun, type ExistingRun } from "../lib/workflow-orchestrator/engine"
 
 let passed = 0
 let failed = 0
