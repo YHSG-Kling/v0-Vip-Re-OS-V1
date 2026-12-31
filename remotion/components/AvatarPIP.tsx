@@ -57,10 +57,10 @@ import { Video } from "@remotion/media"
 import { interpolate, useCurrentFrame, useVideoConfig } from "remotion"
 import { SafeImg } from "./SafeImg"
 import { avatarPipWindowFade } from "../../lib/video/realism-profile"
-import { pipCornerStyle, type PipCorner } from "../../lib/video/body-visual-model"
+import { narratorBoxSize, narratorCorner, pipCornerStyle, type PipCorner } from "../../lib/video/body-visual-model"
 
-/** A keyed head-and-shoulders needs more room than a cropped face ring — 1.6 × the ring diameter. */
-const KEYED_SCALE = 1.6
+// UPGRADE NOTE: newer Remotion deprecates `trimAfter` on @remotion/media <Video> for `durationInFrames` (remotion PR
+// #11685). The installed 4.0.521 still types trimAfter, so it stays until the next upgrade.
 
 export const AvatarPIP: React.FC<{
   avatarVideoUrl: string | null
@@ -86,8 +86,15 @@ export const AvatarPIP: React.FC<{
    *  MarketUpdateReel size. AgentExplainerReel's larger top-left PIP passes
    *  360 rather than forking a second component. */
   size?: number
-  /** Corner the ring sits in. Defaults to "top-right" (the original
-   *  EquityReportReel/MarketUpdateReel placement). "bottom-right" is the
+  /** Raise a bottom corner above a lower third or a chip row (px from the frame's bottom). */
+  lift?: number
+  /** A full-frame talking head: this box instead of the circle, under the same rules. */
+  box?: React.CSSProperties | null
+  /** The clip is silenced when a separate narration track plays. */
+  muted?: boolean
+  /** A name tag on the circle. */
+  label?: string | null
+  /** Corner the ring sits in. Defaults to the narrator corner (bottom; see narratorCorner). "bottom-right" is the
    *  ListingPresentationSlide/BuyerConsultationSlide placement — see the
    *  tombstones on their former private duplicates. */
   position?: PipCorner
@@ -117,16 +124,17 @@ export const AvatarPIP: React.FC<{
   placement?: { left: number; top: number } | null
 }> = ({
   avatarVideoUrl, agentPhotoUrl, agentName, startFrame, endFrame, accentColor, primaryColor,
-  avatarDurationSeconds, fps = 30, size = 200, position = "top-right", ringWidth = 4, avatarVideoTransparent, placement,
+  avatarDurationSeconds, fps = 30, size = 200, position, ringWidth = 4, avatarVideoTransparent, placement, lift, box, muted, label,
 }) => {
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
   const keyed = avatarVideoTransparent === true && !!avatarVideoUrl
-  const boxSize = keyed ? Math.round(size * KEYED_SCALE) : size
+  const boxSize = narratorBoxSize(size, keyed)
   // The corner offsets are the frame's safe insets (wave 79C header note),
   // clamped so the ring never leaves the frame on a tiny composition.
-  const corner: React.CSSProperties = placement ? { left: placement.left, top: placement.top } : pipCornerStyle(width, height, position, boxSize)
-  const ring: React.CSSProperties = {
+  const corner: React.CSSProperties = placement ? { left: placement.left, top: placement.top } : pipCornerStyle(width, height, position ?? narratorCorner(width, height), boxSize)
+  if (lift && typeof corner.bottom === "number") corner.bottom = Math.max(corner.bottom, lift)
+  const ring: React.CSSProperties = box ? { position: "absolute", overflow: "hidden", backgroundColor: primaryColor, ...box } : {
     position: "absolute", ...corner,
     width: size, height: size, borderRadius: size / 2,
     boxShadow: `0 0 0 ${ringWidth}px ${accentColor}, 0 18px 36px rgba(0,0,0,0.25)`,
@@ -148,34 +156,49 @@ export const AvatarPIP: React.FC<{
     // figure; nothing is painted behind it, so the body's background, b-roll
     // or photos show through around the person.
     return (
-      <div style={{ position: "absolute", ...corner, width: boxSize, height: boxSize, overflow: "visible" }}>
-        <Video src={avatarVideoUrl} objectFit="contain" trimBefore={startFrame} trimAfter={endFrame}
+      <div data-el="narrator" style={{ position: "absolute", ...(box ?? { ...corner, width: boxSize, height: boxSize }), overflow: "visible" }}>
+        <Video src={avatarVideoUrl} muted={muted} objectFit="contain" trimBefore={startFrame} trimAfter={endFrame}
           style={{ width: "100%", height: "100%", opacity }} />
       </div>
     )
   }
+  // The name tag rides the circle's lower edge; it is a sibling, so the ring's crop never clips it.
+  const tag = label && !box ? (
+    <div style={{ position: "absolute", ...corner, width: size, height: size, display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+      <div style={{ padding: "6px 18px", borderRadius: 999, backgroundColor: "rgba(0,0,0,0.65)", color: "#fff", fontSize: 22, fontWeight: 700, whiteSpace: "nowrap" }}>{label}</div>
+    </div>
+  ) : null
   if (avatarVideoUrl && hasRealContent) {
     return (
-      <div style={ring}>
-        <Video src={avatarVideoUrl} objectFit="cover" trimBefore={startFrame} trimAfter={endFrame}
+      <>
+      <div data-el="narrator" style={ring}>
+        <Video src={avatarVideoUrl} muted={muted} objectFit="cover" trimBefore={startFrame} trimAfter={endFrame}
           style={{ width: "100%", height: "100%", opacity }} />
       </div>
+      {tag}
+      </>
     )
   }
   if (agentPhotoUrl) {
     return (
-      <div style={ring}>
+      <>
+      <div data-el="narrator" style={ring}>
         <SafeImg src={agentPhotoUrl} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
       </div>
+      {tag}
+      </>
     )
   }
   return (
-    <div style={{
+    <>
+    <div data-el="narrator" style={{
       ...ring, backgroundColor: accentColor,
       display: "flex", alignItems: "center", justifyContent: "center",
       fontSize: Math.round(size * 0.4), color: primaryColor, fontWeight: 800,
     }}>
       {(agentName[0] ?? "A").toUpperCase()}
     </div>
+    {tag}
+    </>
   )
 }

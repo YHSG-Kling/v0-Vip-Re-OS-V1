@@ -462,7 +462,7 @@ export const EquityReportReel: React.FC<EquityReportReelProps> = ({
           visibleFromFrame clips/re-anchors the head; NO CAPTION OVER BRANDING
           — hiddenFromFrame clips the tail before the OUTRO tile's CTA copy,
           agent name, EHO mark and tracked QR. */}
-      <CaptionLayer cues={captionsCues} script={captionScript} accentColor={brandColors.accentColor}
+      <CaptionLayer narrator={{ keyed: avatarVideoTransparent === true && !!avatarVideoUrl }} cues={captionsCues} script={captionScript} accentColor={brandColors.accentColor}
         visibleFromFrame={COVER} hiddenFromFrame={COVER + BODY} />
 
       {/* THE PRESENTER'S DISCLOSURE, BURNED IN (lane MD2, P1-2): an AI presenter says what it is in the frame, on every frame

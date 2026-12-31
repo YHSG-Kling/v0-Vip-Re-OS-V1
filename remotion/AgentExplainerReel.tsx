@@ -225,7 +225,7 @@ export const AgentExplainerReel: React.FC<AgentExplainerReelProps> = ({
             <SegmentBackdrop plan={plan} primaryColor={brand.primaryColor} accentColor={brand.accentColor} frameOffset={COVER + p.from} />
             <AvatarPIP {...{ avatarVideoUrl, agentPhotoUrl, agentName,
               accentColor: brand.accentColor, primaryColor: brand.primaryColor,
-              avatarDurationSeconds, avatarVideoTransparent, fps: FPS, size: 360, position: "top-left", ringWidth: 6,
+              avatarDurationSeconds, avatarVideoTransparent, fps: FPS, size: 260, ringWidth: 6,
               startFrame: p.from, endFrame: p.from + p.durationInFrames }} />
             <BulletPanel index={(i + 1) as 1 | 2 | 3} text={bullets[i]} accentColor={brand.accentColor} />
           </AbsoluteFill>
@@ -252,7 +252,7 @@ export const AgentExplainerReel: React.FC<AgentExplainerReelProps> = ({
       {/* NO CAPTION OVER BRANDING (wave 57) — clip before the CTA/QR tile.
           NO CAPTION OVER SILENCE (wave 59) — the avatar's baked-in audio
           starts at COVER, not frame 0; see CaptionLayer.visibleFromFrame. */}
-      <CaptionLayer cues={captionsCues} script={captionScript} accentColor={brand.accentColor}
+      <CaptionLayer narrator={{ size: 260, keyed: avatarVideoTransparent === true && !!avatarVideoUrl }} cues={captionsCues} script={captionScript} accentColor={brand.accentColor}
         visibleFromFrame={COVER} hiddenFromFrame={COVER + BODY} />
 
       {/* THE PRESENTER'S DISCLOSURE, BURNED IN (lane MD2, P1-2): an AI presenter says what it is in the frame, on every frame

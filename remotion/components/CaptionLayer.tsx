@@ -29,6 +29,7 @@
  * Renders NOTHING when there are no cues (empty script / no alignment / no source)
  * — the reel is exactly as it was before captions existed.
  */
+import { narratorBoxSize, narratorKeepout } from "../../lib/video/body-visual-model"
 import React from "react"
 import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
 import {
@@ -110,6 +111,8 @@ export interface CaptionLayerProps {
    * exactly as before.
    */
   bandRight?: number
+  /** A narrator circle is on screen: the band keeps to the other side of it (narratorKeepout). */
+  narrator?: { size?: number; keyed?: boolean } | null
 }
 
 /**
@@ -190,18 +193,20 @@ export const CaptionLayer: React.FC<CaptionLayerProps> = (props) => {
   const activeWord = activeWordIndex(cue, frame)
   const tokens = cue.words && cue.words.length > 0 ? cue.words.map((w) => w.text) : null
 
+  const keep = props.narrator ? narratorKeepout(width, height, narratorBoxSize(props.narrator.size ?? 200, !!props.narrator.keyed)) : null
+
   return (
     <AbsoluteFill data-caption="" style={{ pointerEvents: "none" }}>
       <div
         style={{
           position: "absolute",
           ...(explicitTop !== null ? { top: `${explicitTop}%` } : { bottom: props.bandBottom ?? cs.bandBottom }),
-          left: 0,
-          right: props.bandRight ?? 0,
+          left: keep?.left ?? 0,
+          right: keep?.right ?? props.bandRight ?? 0,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          padding: `0 ${cs.sidePad}px`,
+          padding: keep ? 0 : `0 ${cs.sidePad}px`,
           opacity: props.cut ? 1 : opacity,
           scale: enterScale,
         }}
