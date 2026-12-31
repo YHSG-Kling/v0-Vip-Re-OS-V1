@@ -20,6 +20,7 @@
  * NEVER imported by app/ or lib/.
  */
 
+import { ownDevServer, ownRssGb, stopOwnDevServer } from "./own-dev-server"
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright"
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
@@ -493,11 +494,11 @@ async function capture(browser: Browser, plan: PagePlan, persona: string | null,
   }
 }
 
+/** This capture's own server only (start-dev.sh records it); another lane's server is neither counted nor touched. */
 function nextRssGb(): number {
-  try {
-    const out = execSync("ps -eo rss,args | grep -E 'next-server|next dev' | grep -v grep || true", { encoding: "utf8" })
-    return out.split("\n").filter(Boolean).reduce((a, l) => a + Number(l.trim().split(/\s+/)[0] || 0), 0) / 1024 / 1024
-  } catch { return 0 }
+  if (!TREE_DIR || !LOG_DIR) return 0
+  const own = ownDevServer(LOG_DIR, TREE_DIR)
+  return own.pid === null ? 0 : ownRssGb(own.pid)
 }
 
 async function appReady(timeoutMs = 240_000): Promise<boolean> {
@@ -516,9 +517,11 @@ async function memoryGuard(limitGb = RSS_LIMIT_GB): Promise<void> {
   if (alive && rss < limitGb) return
   if (!TREE_DIR || !LOG_DIR) { if (!alive) throw new Error("next dev is down and no --tree-dir/--log-dir was given to restart it"); return }
   console.log(`[memory guard] next dev ${alive ? `RSS ${rss.toFixed(1)} GB ≥ ${limitGb} GB` : "is down"} — restarting`)
-  // Anchored to the server's own argv (start-dev.sh says why): an unanchored pattern killed any shell whose text named it.
-  try { execSync(`pkill -f "^node .*[n]ext dev" ; pkill -f "^[n]ext-server" ; true`, { stdio: "ignore" }) } catch { /* none */ }
-  await sleep(4000)
+  const stopped = await stopOwnDevServer(LOG_DIR, TREE_DIR)
+  console.log(`[memory guard] ${stopped.reason}`)
+  // without a pidfile nothing was killed: a live server is left as it is, and a dead one is started again below
+  if (!stopped.stopped && alive) return
+  await sleep(1000)
   execSync(`${join(process.cwd(), "scripts/preview/start-dev.sh")} ${TREE_DIR} ${LOG_DIR}`, { stdio: "inherit" })
   if (!(await appReady())) throw new Error("next dev did not come back")
   // PREWARM the badge route after every restart (lane WS, report 159WS): it is the shell's only source of the tenant name and the

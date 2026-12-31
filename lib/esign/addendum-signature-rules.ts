@@ -261,7 +261,7 @@ export function describeAddendumRequest(status: string, evidence: Record<string,
         ? { label: "Fully signed and recorded", tone: "done", detail: `Every required party signed. It is recorded as executed version ${ev.executed_version_no} and compliance re-checked the terms it changes.`, action: null }
         : { label: "Signed — held for review", tone: "attention", detail: `Every required party signed, but it was not recorded as executed: ${String(ev.record_refused ?? "a review is needed")}. The contract has not changed; the signed copy is saved.`, action: "Review it with compliance" }
     case "declined":
-      return { label: "A signer declined", tone: "attention", detail: "A party declined to sign. The contract has not changed and nothing was recorded.", action: "Talk with the party, then propose a revised addendum" }
+      return { label: "A signer declined", tone: "attention", detail: `A party declined to sign. The contract has not changed and nothing was recorded.${Array.isArray(ev.unsigned) && ev.unsigned.length ? ` Not signed: ${ev.unsigned.join(", ")}.` : ""}`, action: "Talk with the party, then propose a revised addendum" }
     case "cancelled":
       return { label: "Voided", tone: "neutral", detail: `This request was voided${ev.void_reason ? ` (${String(ev.void_reason)})` : ""}. Nothing it carried can be signed any more.`, action: null }
     case "expired":
