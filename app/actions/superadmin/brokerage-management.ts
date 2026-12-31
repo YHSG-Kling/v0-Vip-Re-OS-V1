@@ -1505,33 +1505,63 @@ export async function issueRefundAction(params: {
   if (!c.customerId) return { ok: false, error: "No Stripe customer is linked to this tenant" }
 
   const { stripeRefundInvoiceByCreditNote, recordStripeRefund } = await import("@/lib/billing/stripe-subscription-ops")
-  const r = await stripeRefundInvoiceByCreditNote({
-    brokerageId: params.brokerageId, customerId: c.customerId, invoiceId: params.invoiceId ?? null,
-    amountCents: params.amountCents ?? null, requestId: params.requestId ?? null,
-  })
-  if (!r.applied) return { ok: false, error: r.error ?? (r.skipped ? "Stripe not configured" : "Refund failed") }
-
-  // Booked once, on the row the webhook's arrival meets. A refused booking does not undo the refund (Stripe has made it); the
-  // webhook books it when it arrives, and staff are told here.
-  const booked = await recordStripeRefund(svc, { brokerageId: params.brokerageId, creditNote: r.creditNote, source: "staff_button" })
-  const creditNoteId: string | null = r.creditNote?.id ?? null
-
-  await writeAuditLog({
-    actorUserId: auth.userId,
-    actorEmail: auth.email,
-    action: "brokerage.refund_issued",
-    targetType: "brokerage",
-    targetId: params.brokerageId,
-    details: {
-      reason: params.reason.trim(), invoice_id: r.invoiceId ?? null, credit_note_id: creditNoteId,
-      amount_cents: params.amountCents ?? "full_refundable_remainder", refunded_cents: r.refundedCents ?? null, remaining_cents: r.remainingCents ?? null,
-      booked: booked.booked, booking_refused: booked.refused,
+  const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+  type RefundOutcome = { ok: boolean; refundedCents?: number | null; creditNoteId?: string | null; remainingCents?: number | null; warning?: string; error?: string }
+  const requested = { reason: params.reason.trim(), invoice_id: params.invoiceId ?? null, amount_cents: params.amountCents ?? "full_refundable_remainder", step_up: stepUp.basis }
+  // Legal r4 (P3): the refund is a consequential act, so it runs inside the action ledger (LAW 5) — who asked, why, which invoice
+  // and amount, what Stripe answered — keyed on the opened form's request id, so a second submit of one form refunds nothing more.
+  const outcome = await withActionLedger<RefundOutcome>(
+    {
+      brokerageId: params.brokerageId, action: "billing.refund.issue", actor: { type: "user", userId: auth.userId },
+      subject: { type: "brokerage", id: params.brokerageId }, reasonCode: "HUMAN_REQUESTED", reasonDetail: params.reason.trim().slice(0, 500),
+      cycle: params.requestId ?? `unkeyed:${new Date().toISOString()}`, riskClass: "FINANCIAL", detail: requested,
     },
-  })
-
-  revalidatePath(`/dashboard/superadmin/brokerages/${params.brokerageId}`)
-  return {
-    ok: true, refundedCents: r.refundedCents ?? null, creditNoteId, remainingCents: r.remainingCents ?? null,
-    ...(booked.refused.length ? { warning: `Refunded in Stripe, but not yet booked here (${booked.refused[0]}). The billing webhook books it when it arrives.` } : {}),
-  }
+    async (): Promise<RefundOutcome> => {
+      const r = await stripeRefundInvoiceByCreditNote({
+        brokerageId: params.brokerageId, customerId: c.customerId!, invoiceId: params.invoiceId ?? null,
+        amountCents: params.amountCents ?? null, requestId: params.requestId ?? null,
+      })
+      if (!r.applied) {
+        const error = r.error ?? (r.skipped ? "Stripe not configured" : "Refund failed")
+        // A refund Stripe refused leaves its audit row too: who asked, for which invoice and amount, and Stripe's answer.
+        await writeAuditLog({
+          actorUserId: auth.userId, actorEmail: auth.email, action: "brokerage.refund_refused", targetType: "brokerage", targetId: params.brokerageId,
+          details: { ...requested, stripe_error: error, skipped: !!r.skipped },
+        })
+        return { ok: false, error }
+      }
+      // Booked once, on the row the webhook's arrival meets. A refused booking does not undo the refund (Stripe has made it); the
+      // webhook books it when it arrives, and staff are told here.
+      const booked = await recordStripeRefund(svc, { brokerageId: params.brokerageId, creditNote: r.creditNote, source: "staff_button" })
+      const creditNoteId: string | null = r.creditNote?.id ?? null
+      await writeAuditLog({
+        actorUserId: auth.userId,
+        actorEmail: auth.email,
+        action: "brokerage.refund_issued",
+        targetType: "brokerage",
+        targetId: params.brokerageId,
+        details: {
+          reason: params.reason.trim(), invoice_id: r.invoiceId ?? null, credit_note_id: creditNoteId,
+          amount_cents: params.amountCents ?? "full_refundable_remainder", refunded_cents: r.refundedCents ?? null, remaining_cents: r.remainingCents ?? null,
+          booked: booked.booked, booking_refused: booked.refused,
+        },
+      })
+      return {
+        ok: true, refundedCents: r.refundedCents ?? null, creditNoteId, remainingCents: r.remainingCents ?? null,
+        ...(booked.refused.length ? { warning: `Refunded in Stripe, but not yet booked here (${booked.refused[0]}). The billing webhook books it when it arrives.` } : {}),
+      }
+    },
+    {
+      settle: (o) => o.ok
+        ? { status: "executed", outcome: "refunded", provider: "stripe", providerRef: o.creditNoteId ?? null }
+        : { status: "failed", outcome: "refund_refused", provider: "stripe", error: (o.error ?? "refund refused").slice(0, 2000) },
+      // A claim that is not fresh never refunds: the same form already ran (or is running), or the ledger could not record it.
+      replay: (claim) => claim.kind === "refused"
+        ? { ok: false, error: `The refund was not made: its record could not be written (${claim.error ?? "the action ledger refused"}). Nothing was refunded.` }
+        : { ok: false, error: "This refund form was already submitted, so nothing more was refunded. Reload the page to see the refund." },
+    },
+    { client: svc },
+  )
+  if (outcome.ok) revalidatePath(`/dashboard/superadmin/brokerages/${params.brokerageId}`)
+  return outcome
 }

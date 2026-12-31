@@ -499,8 +499,8 @@ const NOT_APPLIED_BASELINE = 10 // wave 151 lane 151L: m967's stamp reconciled w
 // Deliberate bump, named per this guard's instruction; drops back once the integrator applies it and flips
 // the header. Sibling wave-141 lanes bump this line for their own files — the integrator sums them.
 // 7 → 10 (wave 160, lane LEGAL r3b / r3c / r3e): three owner SQL packets, each written, not yet run — m1611 (a subscription
-// agreement is signed again under a new legal name), m1612 (the platform company's state, county and federal court, a data
-// row) and m1613 (a refund is booked once: billing_refunds and billing_invoices.refunded_cents). Deliberate bump, named per
+// agreement is signed again under a new legal name; r4: keyed on the signature each one follows), m1612 (r4: the platform
+// company's legal record and the approval's platform fingerprint, two columns, then its Florida values) and m1613 (a refund is booked once: billing_refunds and billing_invoices.refunded_cents). Deliberate bump, named per
 // this guard's instruction; only these three are counted here, and it drops back as the integrator applies each and stamps it.
 console.log("\n[3 · the work-in-flight list only shrinks]")
 if (notApplied.length) for (const f of notApplied) console.log(`     · ${f}`)

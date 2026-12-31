@@ -601,7 +601,10 @@ export async function POST(request: NextRequest) {
       case "charge.refunded":
       case "credit_note.created":
       case "credit_note.voided": {
-        const booked = await recordStripeRefund(supabase, { brokerageId: eventTenant as string, event: event as { type: string; data: { object: any } } }, { client: stripe })
+        // Legal r4 (P3): booked only inside the event ledger (withStripeEventLedger above), so only for a tenant the event names.
+        // A refund no tenant maps to is not this OS's to book (billing_refunds.brokerage_id is required): said, never written.
+        if (!eventTenant) { console.error(`[Billing Webhook] ${event.type} ${event.id}: no tenant for this refund — not booked`); break }
+        const booked = await recordStripeRefund(supabase, { brokerageId: eventTenant, event: event as { type: string; data: { object: any } } }, { client: stripe })
         refused.push(...booked.refused)
         break
       }

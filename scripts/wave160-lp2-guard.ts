@@ -47,7 +47,8 @@ const REPLACE: Record<string, string> = {
   "lib/errors/collect-error.ts": "export async function collectError(){ return null }",
   "lib/providers/dispatch.ts": "export async function dispatchEmail(p){ (globalThis.__LP2.mail ||= []).push(p); return globalThis.__LP2.mailRefuses ? { success: false, providerKey: 'x', error: 'provider refused' } : { success: true, providerKey: 'x' } }",
   "lib/identity/get-agent-context.ts": "export async function getAgentContext(){ return globalThis.__LP2.ctx }",
-  "lib/stripe.ts": "export const stripe = { subscriptions: { update: async (id, p) => { (globalThis.__LP2.stripeUpdates ||= []).push([id, p]); return { cancel_at: globalThis.__LP2.periodEnd } } } }; export async function getPlatformStripe(){ return stripe }",
+  // FIXTURE MOVED (legal r4): a case may lend the platform client its own fake Stripe (__LP2.stripeClient); unset, it is unchanged.
+  "lib/stripe.ts": "const own = { subscriptions: { update: async (id, p) => { (globalThis.__LP2.stripeUpdates ||= []).push([id, p]); return { cancel_at: globalThis.__LP2.periodEnd } } } }; export const stripe = new Proxy(own, { get(t, k){ const c = globalThis.__LP2.stripeClient; return c && k in c ? c[k] : t[k] } }); export async function getPlatformStripe(){ return stripe }",
   "lib/kernel/emit.ts": "export async function emitKernelEvent(e){ const L = globalThis.__LP2.mem?.tables?.lifecycle_events; if (!L || !e?.auditOnly) return {}; L.push({ id: 'ev' + L.length, event_type: e.event, entity_type: e.entityType, entity_id: e.entityId, metadata: e.metadata, created_at: new Date().toISOString() }); return { inserted: true, lifecycleEventId: 'ev' } }",
 }
 const BY_SPEC: Record<string, string> = {
@@ -1073,6 +1074,58 @@ async function main() {
     check("10j the staff screen lists the tenant's paid invoices to choose from and sends the chosen invoice and the form's request id",
       /listRefundableInvoicesAction\(brokerage\.id\)/.test(ui) && /invoiceId: inv\.id/.test(ui) && /requestId: refundRequestId/.test(ui))
     check("10j a credit note is hunted as a money-moving call beside a refund (the platform key moves no tenant money)", ["refunds.create", "creditNotes.create"].every((c) => (scope.MONEY_MOVING_STRIPE_CALLS ?? []).includes(c)))
+
+    // 10l (legal r4, P3) the STAFF BUTTON driven through its door (issueRefundAction), on the REAL action ledger: the refund runs
+    // inside withActionLedger keyed on the opened form, and a refund Stripe REFUSES leaves an audit row too. SIMULATED.
+    {
+      const BM = await load("app/actions/superadmin/brokerage-management.ts")
+      const U_STAFF = u("f", 1), STAFF_EMAIL = "staff@example.test"
+      ;(w.tables.users ??= []).push({ id: U_STAFF, brokerage_id: null, user_type: "broker", platform_role: "superadmin", email: STAFF_EMAIL })
+      w.tables.superadmin_audit_log ??= []
+      const fresh = { id: U_STAFF, email: STAFF_EMAIL, last_sign_in_at: new Date().toISOString() }
+      // The live column's default (m687: attempts integer NOT NULL DEFAULT 1), which the in-memory store does not apply by itself.
+      const fromW = w.from.bind(w)
+      ;(w as any).from = (t: string) => { const b: any = fromW(t); if (t === "agent_action_ledger") { const ins = b.insert.bind(b); b.insert = (p: any, o?: any) => ins(Array.isArray(p) ? p.map((r) => ({ attempts: 1, ...r })) : { attempts: 1, ...p }, o) } return b }
+      G.__LP2.mem = w; G.__LP2.seat = fresh; G.__LP2.realLedger = true; G.__LP2.stripeClient = R.client
+      process.env.STRIPE_SECRET_KEY = "sk_test_lp2_refund_door"
+      const audits = (a: string) => (w.tables.superadmin_audit_log ?? []).filter((r: Row) => r.action === a)
+      const ledgerOf = () => (w.tables.agent_action_ledger ?? []).filter((r: Row) => r.action === "billing.refund.issue")
+      const brief = () => ledgerOf().map((r: Row) => ({ key: r.idempotency_key, status: r.status, attempts: r.attempts, outcome: r.outcome, ref: r.provider_ref }))
+      const args = (requestId: string, amountCents = 500) => ({ brokerageId: B1, reason: "Charged twice for December", invoiceId: "in_a4", amountCents, requestId })
+      const made0 = R.st.created
+      try {
+        check("10l the refund door loads", typeof BM.issueRefundAction === "function", BM.__loadError)
+        const realCreate = R.client.creditNotes.create
+        R.client.creditNotes.create = async () => { throw new Error("Stripe refused the credit note: the charge is disputed") }
+        const refused: any = await quiet(() => BM.issueRefundAction(args("req-r4-refuse-01")))
+        R.client.creditNotes.create = realCreate
+        const ra = audits("brokerage.refund_refused")
+        check("10l a refund STRIPE REFUSES leaves an audit row too — who asked, the reason, the invoice and amount, and Stripe's answer — and the ledger records the attempt as failed; no credit note",
+          refused?.ok === false && /disputed/.test(refused?.error ?? "") && ra.length === 1 && ra[0].actor_user_id === U_STAFF && ra[0].details?.reason === "Charged twice for December"
+          && ra[0].details?.invoice_id === "in_a4" && ra[0].details?.amount_cents === 500 && /disputed/.test(String(ra[0].details?.stripe_error ?? ""))
+          && ledgerOf().length === 1 && ledgerOf()[0].status === "failed" && ledgerOf()[0].actor_user_id === U_STAFF && R.st.created === made0, { refused, ra, ledger: brief() })
+        const retried: any = await quiet(() => BM.issueRefundAction(args("req-r4-refuse-01")))
+        check("10l the SAME form sent again after Stripe refused does refund — a failed attempt is taken again — once, with its issued audit row and the ledger settled executed",
+          retried?.ok === true && R.st.created === made0 + 1 && audits("brokerage.refund_issued").length === 1 && ledgerOf().filter((r: Row) => r.status === "executed").length === 1
+          && ledgerOf().find((r: Row) => r.status === "executed")?.provider_ref === retried?.creditNoteId, { retried, ledger: brief() })
+        const again: any = await quiet(() => BM.issueRefundAction(args("req-r4-refuse-01")))
+        check("10l a SECOND submit of a form that refunded refunds nothing more, and says so in words", again?.ok === false && /already submitted/.test(again?.error ?? "") && R.st.created === made0 + 1 && audits("brokerage.refund_issued").length === 1, again)
+        const other: any = await quiet(() => BM.issueRefundAction(args("req-r4-second-02", 300)))
+        check("10l CONTROL a newly opened form (another request id) is a new refund", other?.ok === true && R.st.created === made0 + 2 && audits("brokerage.refund_issued").length === 2, other)
+        const ledgered = ledgerOf().length
+        G.__LP2.seat = { ...fresh, last_sign_in_at: new Date(Date.now() - 6 * 3_600_000).toISOString() }
+        const stale: any = await quiet(() => BM.issueRefundAction(args("req-r4-stale-003")))
+        check("10l CONTROL without a fresh sign-in the door refuses before Stripe is asked or the ledger is written", stale?.ok === false && R.st.created === made0 + 2 && ledgerOf().length === ledgered, stale)
+      } finally { G.__LP2.realLedger = false; G.__LP2.stripeClient = null; G.__LP2.seat = null; delete process.env.STRIPE_SECRET_KEY; (w as any).from = fromW }
+      const doorBody = (d: string) => { const at = d.indexOf("export async function issueRefundAction("); return at < 0 ? "" : d.slice(at, d.indexOf("\nexport ", at + 10) < 0 ? undefined : d.indexOf("\nexport ", at + 10)) }
+      const insideLedger = (b: string) => { const at = b.indexOf("await withActionLedger<RefundOutcome>("); return at > 0 && [b.indexOf("stripeRefundInvoiceByCreditNote({", at), b.indexOf("recordStripeRefund(svc,", at), b.indexOf('action: "brokerage.refund_refused"', at), b.indexOf('action: "brokerage.refund_issued"', at)].every((i) => i > at) && b.indexOf("stripeRefundInvoiceByCreditNote({") > at }
+      check("10l the button's Stripe call, its booking and both of its audit rows sit inside the action ledger's run", insideLedger(doorBody(door)))
+      check("10l CONTROL the finder sees a door that refunds outside the ledger", !insideLedger(doorBody(door).replace("await withActionLedger<RefundOutcome>(", "await noLedger(")))
+      const hookLedgered = (r: string) => { const at = r.indexOf("const applied = await withStripeEventLedger({"), end = r.indexOf("if (refused.length > 0) throw", at), c = r.indexOf('case "refund.created":')
+        return at > 0 && c > at && end > c && /recordStripeRefund\(supabase, \{ brokerageId: eventTenant,/.test(r.slice(c, end)) }
+      check("10l ALREADY WIRED the webhook's refund booking runs inside the Stripe event ledger (withStripeEventLedger → withActionLedger, driven in 10g), for the tenant resolved before it (10j)", hookLedgered(route))
+      check("10l CONTROL the finder sees a booking outside the event ledger", !hookLedgered(route.replace("const applied = await withStripeEventLedger({", "const applied = await noLedger({")))
+    }
 
     // 10k m1613 NOT APPLIED: every use of its schema answers in words and is relayed (the register rows of packet m1613 cite these)
     const ABSENT_REFUND_TABLE = "10k-m1613-absent-billing_refunds-write", ABSENT_REFUND_READ = "10k-m1613-absent-billing_refunds-read", ABSENT_NET = "10k-m1613-absent-refunded_cents-write"
