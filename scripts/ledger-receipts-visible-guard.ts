@@ -226,6 +226,8 @@ export async function generateAIJSON(prompt) { const s = globalThis.__R19; s.ai+
 export async function generateTextRouted(req) { const s = globalThis.__R19; s.ai++; if (s.fail) throw new Error("seam: the model refused"); return { text: s.text } }
 export async function runPipelineSimple(prompt, opts) { const s = globalThis.__R19; s.ai++; if (s.fail) throw new Error("seam: the model refused"); return s.text }`
 stubModule("@/lib/ai", `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/ai/index.ts")).href)};${MODEL_DOORS}`)
+// FIXTURE MOVED (wave 160, union budget): the actions import each door from the module that declares it, not the lib/ai barrel.
+for (const m of ["models", "generate", "pipeline"]) stubModule(`@/lib/ai/${m}`, `export * from ${JSON.stringify(pathToFileURL(join(ROOT, `lib/ai/${m}.ts`)).href)};${MODEL_DOORS.split("\n").filter((l) => l.includes({ models: "function generate", generate: "function generateAIJSON", pipeline: "function runPipelineSimple" }[m]!) && (m !== "models" || /generate(AIResponse|TextRouted)\(/.test(l))).join("\n")}`)
 stubModule("@/lib/kernel/notification-engine", `export * from ${JSON.stringify(pathToFileURL(join(ROOT, "lib/kernel/notification-engine.ts")).href)}; export async function processKernelEvent() { globalThis.__R19.event++; return { ok: true } }`)
 stubModule("next/cache", "export const revalidatePath = () => {}; export const revalidateTag = () => {}; export const unstable_cache = (f) => f; export const unstable_noStore = () => {}")
 stubModule("next/headers", "export const cookies = async () => ({ get: () => undefined, getAll: () => [], has: () => false, set: () => {}, delete: () => {} }); export const headers = async () => new Headers()")

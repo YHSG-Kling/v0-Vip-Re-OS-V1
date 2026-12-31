@@ -456,7 +456,7 @@ export async function draftReferralThankYou(referralId: string): Promise<{
     : "your agent"
 
   try {
-    const { generateAIResponse } = await import("@/lib/ai")
+    const { generateAIResponse } = await import("@/lib/ai/models")
     const response = await generateAIResponse({
       system: `You are a real estate agent assistant writing a warm, genuine thank-you message on behalf of ${agentName}.
 Keep the tone personal, concise (3-5 sentences), and grateful without being over-the-top.

@@ -383,14 +383,14 @@ const ADD_LOGO_WHY = "Held — add your logo (team or brokerage brand settings),
 export interface LogoDeps {
   storedType?: (url: string) => Promise<string | null>
   resolveLogo?: (i: { brokerageId: string; teamId: string | null; agentUserId: string }) => Promise<{ url: string; level: string } | null>
-  brandImage?: (i: { imageUrl: string; logoUrl: string; path: string }) => Promise<{ ok: true; url: string } | { ok: false; why: string }>
+  brandImage?: (i: { imageUrl: string; logoUrl: string; path: string; brokerageId: string | null }) => Promise<{ ok: true; url: string } | { ok: false; why: string }>
 }
 async function defaultResolveLogo(i: { brokerageId: string; teamId: string | null; agentUserId: string }) {
   const { resolveBrandContext } = await import("@/lib/branding/resolve-brand-context")
   const brand = await resolveBrandContext({ brokerageId: i.brokerageId, teamId: i.teamId, agentUserId: i.agentUserId })
   return brand.logoUrl ? { url: brand.logoUrl, level: brand.source.logo } : null
 }
-async function defaultBrandImage(i: { imageUrl: string; logoUrl: string; path: string }) {
+async function defaultBrandImage(i: { imageUrl: string; logoUrl: string; path: string; brokerageId: string | null }) {
   const { brandFinishedImage } = await import("@/lib/ai/image-generation")
   return brandFinishedImage(i)
 }
@@ -560,7 +560,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
       let made = brandedBy.get(logo.url)
       if (!made) {
         made = []
-        for (const [n, imageUrl] of pictures.entries()) made.push(alreadyCarries(pictureFacts[n], logo.url) ? { ok: true, url: imageUrl } : await (deps.brandImage ?? defaultBrandImage)({ imageUrl, logoUrl: logo.url, path: `coordinated/${actor.brokerageId}/${source.id}/${createHash("sha256").update(`${logo.url}|${imageUrl}`).digest("hex").slice(0, 24)}-${n}.png` }))
+        for (const [n, imageUrl] of pictures.entries()) made.push(alreadyCarries(pictureFacts[n], logo.url) ? { ok: true, url: imageUrl } : await (deps.brandImage ?? defaultBrandImage)({ imageUrl, logoUrl: logo.url, brokerageId: actor.brokerageId, path: `coordinated/${actor.brokerageId}/${source.id}/${createHash("sha256").update(`${logo.url}|${imageUrl}`).digest("hex").slice(0, 24)}-${n}.png` }))
         brandedBy.set(logo.url, made)
       }
       const failed = made.find((m) => !m.ok) as { why: string } | undefined
