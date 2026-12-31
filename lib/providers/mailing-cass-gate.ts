@@ -27,6 +27,31 @@ import type { LobVerificationResult } from "@/lib/external/lob-address-verify"
 /** The CASS-verified marker written to leads.mailing_address_source once Lob has ruled. */
 export const CASS_SOURCE = "lob_cass" as const
 
+const MAILING_FIELDS = ["mailing_address", "mailing_city", "mailing_state", "mailing_zip"] as const
+
+/**
+ * PURE (wave 160 TZC): `mailing_address_verified` is evidence only for the address it was written with. A write that sets the
+ * street, city, state or ZIP together with a verdict (Lob's or a provider's) keeps that verdict; one that CHANGES the address with
+ * no verdict unverifies the row and clears the source (nothing has ruled on the new address). The calling window reads this flag (recipientLocationEvidence), and a provider-verified address
+ * is still Lob-verified at its first mail send (needsCassCheck). `prior` null (unreadable) counts as changed.
+ */
+export function unverifyChangedMailing<T extends object>(prior: object | null | undefined, patch: T): T {
+  const was = prior as Record<string, unknown> | null | undefined
+  const next = patch as Record<string, unknown>
+  const norm = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase()
+  // ZIP is compared on its five digits: a re-pull's ZIP5 against Lob's ZIP+4 is the same address.
+  const at = (k: string, v: unknown) => (k === "mailing_zip" ? norm(v).slice(0, 5) : norm(v))
+  const changed = MAILING_FIELDS.some((k) => next[k] !== undefined && (!was || at(k, next[k]) !== at(k, was[k])))
+  // The SAME address written again (a re-pull that found nothing new) never clears a standing Lob "no" or a returned piece.
+  if (!changed && was?.mailing_address_verified === false && (was.mailing_address_source === CASS_SOURCE || was.mailing_address_source === RETURNED_MAIL_SOURCE)) {
+    const kept = { ...next }
+    for (const k of ["mailing_address_verified", "mailing_address_verified_at", "mailing_address_source"]) delete kept[k]
+    return kept as T
+  }
+  if (!changed || typeof next.mailing_address_verified === "boolean") return patch
+  return { ...patch, mailing_address_verified: false, mailing_address_verified_at: null, mailing_address_source: next.mailing_address_source ?? null }
+}
+
 export interface MailingGateLead {
   mailing_address_verified: boolean | null
   mailing_address_source: string | null
@@ -37,18 +62,19 @@ export interface MailingGateLead {
 }
 
 /**
- * PURE: does this lead's (already verified===true) address still need a real CASS check? Yes when it
- * was flag-verified but never Lob-ruled (source !== 'lob_cass'). A source already 'lob_cass' with
- * verified===true is a confirmed-deliverable address we trust; an undeliverable one carries
- * verified===false and is stopped by the existing gate before it ever reaches here. Also honest-skips
- * when there's no address string to verify (nothing to send to → the existing flow handles it).
+ * PURE: does this record's address still need the one paid Lob check? Never without an address, never once Lob has ruled
+ * (`lob_cass`: verified → trusted, not verified → blocked). A LEAD that is not flag-verified is refused by the lead gate
+ * before this is asked, so it buys nothing. A CONTACT (wave 160 TZC) has no such refusal in front of it: provider-flagged or
+ * unverified, it is checked once — except an address a piece came back from, which is blocked until it changes.
  */
-export function needsCassCheck(lead: MailingGateLead): boolean {
-  if (lead.mailing_address_verified !== true) return false // existing gate already blocks
-  if (lead.mailing_address_source === CASS_SOURCE) return false // already Lob-ruled deliverable
-  if (!lead.mailing_address || !lead.mailing_address.trim()) return false // nothing to verify
+export function needsCassCheck(row: MailingGateLead, record: "lead" | "contact" = "lead"): boolean {
+  if (!row.mailing_address || !row.mailing_address.trim()) return false // nothing to verify
+  if (row.mailing_address_source === CASS_SOURCE) return false // already Lob-ruled
+  if (row.mailing_address_verified !== true && (record === "lead" || row.mailing_address_source === RETURNED_MAIL_SOURCE)) return false
   return true
 }
+
+const LOB_NOT_MAILABLE = new Set(["undeliverable", "deliverable_incorrect_unit", "deliverable_missing_unit"])
 
 export type GateAction = "proceed" | "block" | "defer"
 
@@ -74,10 +100,20 @@ export function interpretLobForGate(lob: LobVerificationResult | null): GateDeci
   if (!lob) {
     return { action: "defer", patch: {}, reason: "lob_unavailable_or_transient" }
   }
-  if (lob.verified) {
+  // VACANT is not mailable (wave 160 TZC). Lob documents the flag under deliverability_analysis; components is read too.
+  const vacant = (lob.components as { dpv_vacant?: string } | undefined)?.dpv_vacant === "Y"
+    || (lob.raw as { deliverability_analysis?: { dpv_vacant?: string } } | null)?.deliverability_analysis?.dpv_vacant === "Y"
+  // Lob's documented buckets (docs.lob.com, US verification `deliverability`): deliverable and deliverable_unnecessary_unit mail;
+  // undeliverable and the incorrect / missing unit ("there is a chance the mail will not reach the intended recipient") block.
+  // A bucket that is missing or unknown is not Lob's "no": nothing is mailed, stamped or re-bought — it waits (bounded).
+  const mailable = lob.verified || lob.deliverability === "deliverable_unnecessary_unit"
+  if (!vacant && !mailable && !LOB_NOT_MAILABLE.has(String(lob.deliverability))) {
+    return { action: "defer", patch: {}, reason: `unknown_deliverability:${lob.deliverability ?? "none"}` }
+  }
+  if (mailable && !vacant) {
     const s = lob.standardized ?? {}
     const patch: Record<string, unknown> = { mailing_address_source: CASS_SOURCE, mailing_address_verified: true }
-    if (s.primary_line) patch.mailing_address = s.primary_line
+    if (s.primary_line) patch.mailing_address = [s.primary_line, s.secondary_line].filter(Boolean).join(" ")
     if (s.city) patch.mailing_city = s.city
     if (s.state) patch.mailing_state = s.state
     if (s.zip_code) patch.mailing_zip = s.zip_code
@@ -86,7 +122,7 @@ export function interpretLobForGate(lob: LobVerificationResult | null): GateDeci
   return {
     action: "block",
     patch: { mailing_address_verified: false, mailing_address_source: CASS_SOURCE },
-    reason: `undeliverable:${lob.deliverability ?? "undeliverable"}`,
+    reason: `undeliverable:${vacant ? "vacant" : lob.deliverability ?? "undeliverable"}`,
   }
 }
 
@@ -117,7 +153,7 @@ export type SenderAddressSource = "sender_approved_address" | "team_approved_add
 /** The mailing-address source stamped on a lead / contact whose piece came BACK (m985 outcome returned_to_sender):
  *  stronger than a CASS verdict — the carrier tried. Read by the CASS gate above as "not lob_cass" (so a corrected
  *  address is re-verified) and by needsCassCheck's callers through mailing_address_verified=false. */
-const RETURNED_MAIL_SOURCE = "lob_returned_to_sender" as const
+export const RETURNED_MAIL_SOURCE = "lob_returned_to_sender" as const
 
 export interface SenderAddress {
   /** The sender's legal / business identity printed as the return name (the brokerage of record, a team's dba, or

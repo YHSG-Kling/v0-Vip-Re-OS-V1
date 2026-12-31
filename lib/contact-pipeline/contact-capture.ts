@@ -4,6 +4,7 @@
 // PURPOSE: Unified helper for all direct-capture channels.
 //   Dedup → Merge/Create → Queue Enrichment → Score → Emit events
 
+import { unverifyChangedMailing } from '@/lib/providers/mailing-cass-gate'
 import { KernelEvent } from '@/lib/kernel/events'
 import { staffConsentAttestation } from '@/lib/contact-pipeline/staff-consent-attestation'
 import { processKernelEvent } from '@/lib/kernel/notification-engine'
@@ -962,7 +963,7 @@ export async function captureContact(
     // Wave 148: and COUNTED — an UPDATE that matches no row resolves exactly like one that landed (CLAUDE.md §3).
     const { data: mergedRows, error: mergeError } = await supabase
       .from('contacts')
-      .update({
+      .update(unverifyChangedMailing(existing, {
         ...stewardMerged,
         ...firstTouchFill.patch,
         ...situationFill.patch,
@@ -985,7 +986,7 @@ export async function captureContact(
         ...(mergedEnrichmentProfile ? { enrichment_profile: mergedEnrichmentProfile } : {}),
         ...(mergedMetadata ? { metadata: mergedMetadata } : {}),
         updated_at: new Date().toISOString(),
-      })
+      }))
       .eq('id', bestId)
       .eq('brokerage_id', params.brokerageId)
       .select('id')
