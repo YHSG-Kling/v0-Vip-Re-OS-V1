@@ -13,6 +13,7 @@
 
 import { normalizeStripeStatus, stripeSubscriptionRef } from "./stripe-status"
 import { VIDEO_OVERAGE_METRIC } from "./plan-catalog"
+import { PAST_DUE_GRACE_DAYS } from "./past-due-clock"
 
 export interface StripeOpResult {
   /** true ⇒ the change was pushed to Stripe. false ⇒ skipped (unconfigured / not Stripe-linked) or errored. */
@@ -698,7 +699,7 @@ export function planLifecycleReminder(
 
 // TOMBSTONE (legal r3, repository working rules §1): planSecondAnnualNotice planned the second annual notice beside the reminder
 // planner with its own copy of the status, cancel and period rules. Merged onto the SURVIVOR: planLifecycleReminder(…, "second")
-// at lib/billing/stripe-subscription-ops.ts:665, which now takes the term from the row like the first notice does.
+// at lib/billing/stripe-subscription-ops.ts:666, which now takes the term from the row like the first notice does.
 /** The ledger cycle of an annual renewal's second notice — one per renewal date, whether or not a hold moved the charge. */
 const secondNoticeCycle = (renewalIso: string) => `renewal_second:${new Date(Date.parse(renewalIso)).toISOString().slice(0, 10)}`
 
@@ -1012,7 +1013,9 @@ export function chargeNoticeEmail(
 /** A billing notice was HELD (no exact charge, or nobody who could act on it): one escalated self_heal_events row per (kind,
  *  subscription, cycle) — the exception centre and the platform continuity board read it — plus one bell to platform staff.
  *  The daily sweep retries the notice. */
-const heldSubject = (kind: NoticeKind, subscriptionId: string, cycle: string) => `billing:notice_held:${kind}:${subscriptionId}:${cycle}`
+/** A held billing email: a lifecycle notice, or the failed-payment notice (legal r4, P2.6), which states no planned charge. */
+type HeldNoticeKind = NoticeKind | "payment_failed"
+const heldSubject = (kind: HeldNoticeKind, subscriptionId: string, cycle: string) => `billing:notice_held:${kind}:${subscriptionId}:${cycle}`
 
 /**
  * ONE ITEM, ONE BELL, however many ticks ask (wave 160 LP2 r8). The dedupe key is the action ledger's unique idempotency key on
@@ -1066,7 +1069,7 @@ async function raiseOnce(
 
 async function alertHeldNotice(
   svc: any,
-  args: { brokerageId: string; subscriptionId: string; kind: NoticeKind; cycle: string; reason: string; sentAnyway?: boolean },
+  args: { brokerageId: string; subscriptionId: string; kind: HeldNoticeKind; cycle: string; reason: string; sentAnyway?: boolean },
   notify?: (svc: any, n: any) => Promise<number>,
 ): Promise<void> {
   await raiseOnce(svc, {
@@ -1449,6 +1452,59 @@ export async function sendPaymentReceipt(
     lines: [`We charged ${amount} for the subscription for ${who.name}.`, ...(url ? [`Billing and cancellation: ${url}`] : [])],
   }), { cycle: `receipt:${invoice.id}`, detail: "payment receipt" }, deps.send)
   return notice({ ...r, ...(r.sent < r.attempted ? { error: "a receipt was not accepted" } : {}) })
+}
+
+/**
+ * A PAYMENT STRIPE COULD NOT COLLECT (legal r4, P2.6). Until now a failed renewal charge told nobody by email: the billing webhook
+ * rang an in-app bell addressed to no seat, and the daily ladder (lib/billing/dunning.ts) emails only where a SendGrid key is set.
+ * Sent by the webhook (invoice.payment_failed) on the billing rail — dispatchEmail, the send ledger's `payment_failed:<invoice>`
+ * cycle per person on the subscription — to the people who answer for the charge (billingNoticeAudience: the owner of record and
+ * the finance seats, and the Stripe customer's billing contact where no owner of record is known). ONCE PER INVOICE: Stripe's
+ * retries of the same invoice and a redelivered event send nothing more; a later invoice that fails is told again. It states the
+ * amount, whether Stripe will try again and when, where to pay or change the card, and what the paywall does after
+ * PAST_DUE_GRACE_DAYS. Not sendable (nobody to tell, no amount, no link) → platform billing is told (a held item), never silence.
+ *
+ * @proofSeam scripts/wave160-lp2-guard.ts 9t-6l drives it in memory; app/api/billing/webhook/route.ts is its caller.
+ */
+export async function sendPaymentFailedNotice(
+  svc: any,
+  sub: Pick<LifecycleSubRow, "id" | "brokerage_id">,
+  invoice: { id: string; amountDueCents: number | null; currency: string | null; nextAttemptAt: string | null; payUrl: string | null },
+  deps: ChargeNoticeDeps = {},
+): Promise<NoticeResult> {
+  const cycle = `payment_failed:${invoice.id}`
+  const keys = await executedNoticeKeys(svc, sub)
+  if (keys.error) return unread("send ledger", `the send ledger could not be read: ${keys.error}`)
+  const who = await billingNoticeAudience(svc, sub, deps.stripe)
+  if (who.error) return unread("recipients", who.error)
+  const pending = who.people.filter((p) => !told(keys.executed, cycle, p.id))
+  const replayed = who.people.length - pending.length
+  if (who.people.length > 0 && pending.length === 0) return notice({ replayed })
+  const cents = invoice.amountDueCents, cur = (invoice.currency ?? "").toLowerCase()
+  const amount = typeof cents === "number" && cents > 0 && /^[a-z]{3}$/.test(cur)
+    ? `${cur === "usd" ? "$" : ""}${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${cur.toUpperCase()}` : null
+  const payAt = invoice.payUrl ?? (await billingPageUrl("/settings/billing"))
+  const reason = who.people.length === 0 ? "No recipient: no owner of record or finance seat with an email, and no billing contact on the Stripe customer."
+    : amount === null ? "the invoice does not state the amount Stripe could not collect"
+    : !payAt ? "no link to pay or change the card (no hosted invoice page and no public origin)" : null
+  if (reason) {
+    await alertHeldNotice(svc, { brokerageId: sub.brokerage_id, subscriptionId: sub.id, kind: "payment_failed", cycle, reason: `payment failed notice: ${reason}` }, deps.notifyStaff)
+    return notice({ held: reason, error: `payment failed notice held: ${reason}` })
+  }
+  const zone = await recordedTimeZone(svc, sub.brokerage_id)
+  const nextMs = Date.parse(String(invoice.nextAttemptAt ?? ""))
+  const retry = Number.isFinite(nextMs) && nextMs > (deps.now ?? new Date()).getTime() ? noticeWhen(new Date(nextMs).toISOString(), zone).date : null
+  const r = await sendBillingNotice(svc, sub, pending, () => ({
+    subject: `Payment failed for your ${who.name} subscription`,
+    lines: [
+      `We could not collect ${amount} for your ${who.name} subscription. This is usually a card that expired or was declined.`,
+      retry ? `Stripe will try the same card again on ${retry}.` : "No further automatic attempt to collect this payment is scheduled.",
+      `To pay it now or to change the card: ${payAt}`,
+      `If the payment is still not made ${PAST_DUE_GRACE_DAYS} days after the invoice date, signing in opens the billing page until it is paid. Nothing is deleted.`,
+    ],
+  }), { cycle, detail: "payment failed notice" }, deps.send)
+  if (r.sent === 0) await alertHeldNotice(svc, { brokerageId: sub.brokerage_id, subscriptionId: sub.id, kind: "payment_failed", cycle, reason: "payment failed notice: no send succeeded" }, deps.notifyStaff)
+  return notice({ ...r, replayed, ...(r.sent < r.attempted ? { error: "a payment failed notice was not accepted" } : {}) })
 }
 
 /** The send-ledger cycle of the corrected notice a late-landing hold owes. */

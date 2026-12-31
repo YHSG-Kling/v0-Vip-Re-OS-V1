@@ -602,6 +602,38 @@ async function main() {
     check("9t-6k the staff door dates the notice from Stripe's answer to its own cancel, and the webhook from the same rule", datedFromStripe(doorSrc9k, hookSrc9k))
     check("9t-6k CONTROL the finder sees a door that dates the notice itself", !datedFromStripe(doorSrc9k.replace("const endsAt = stripeEndsAt.get(s.id) ?? null", "const endsAt = new Date().toISOString()"), hookSrc9k))
   }
+  // 9t-6l (legal r4, P2.6): a renewal payment Stripe could not collect is EMAILED to the people who answer for the charge, once per
+  // invoice, on the billing rail (dispatchEmail, the send ledger). Before this the webhook rang a bell addressed to no seat and the
+  // daily ladder emailed only where a SendGrid key was set. Driven in memory (SIMULATED).
+  {
+    const dayOf9l = (ms: number) => new Date(ms).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
+    const retryAt = Math.floor((Math.floor((T0 + 3 * DAY) / DAY) * DAY + 12 * 3_600_000))
+    const inv = (id: string, o: Record<string, unknown> = {}) => ({ id, amountDueCents: 4900, currency: "usd", nextAttemptAt: new Date(retryAt).toISOString(), payUrl: `https://invoice.stripe.example/i/${id}`, ...o })
+    const at9l = { now: new Date(T0) }
+    rm = rWorld({ daysLeft: 20 }); reset(); const b0 = ccMail.length, s0 = staff.length
+    const f1: any = await quiet(() => ops.sendPaymentFailedNotice?.(rm, { id: S1, brokerage_id: B1 }, inv("in_r4a"), { ...ccDeps(rm), ...at9l }))
+    const f1Mail = ccMail.slice(b0), f1Text = String(f1Mail[0]?.text ?? "")
+    check("9t-6l a failed renewal payment is emailed to the people who answer for the charge: the amount, when Stripe tries again, where to pay or change the card, and what happens after the grace days — nothing deleted",
+      typeof ops.sendPaymentFailedNotice === "function" && f1?.sent >= 1 && f1Mail.length === f1?.sent && /Payment failed for your .+ subscription/.test(f1Mail[0]?.subject ?? "")
+      && f1Text.includes("We could not collect $49.00 USD") && f1Text.includes(`Stripe will try the same card again on ${dayOf9l(retryAt)}`) && f1Text.includes("https://invoice.stripe.example/i/in_r4a")
+      && /still not made 7 days after the invoice date, signing in opens the billing page until it is paid\. Nothing is deleted\./.test(f1Text)
+      && f1Mail.every((m: any) => m.channelPurpose === "transactional" && m.systemSource === "billing_lifecycle" && /^payment_failed:in_r4a:/.test(String(m.ledger?.cycle ?? ""))), { f1, f1Text: f1Text.slice(0, 500) })
+    const f2: any = await quiet(() => ops.sendPaymentFailedNotice?.(rm, { id: S1, brokerage_id: B1 }, inv("in_r4a"), { ...ccDeps(rm), ...at9l }))
+    check("9t-6l ONCE PER INVOICE: Stripe's retry of the same invoice (or a redelivered event) sends nothing more", ccMail.length - b0 === f1Mail.length && (f2?.replayed ?? 0) >= 1 && f2?.sent === 0, { f2 })
+    const f3: any = await quiet(() => ops.sendPaymentFailedNotice?.(rm, { id: S1, brokerage_id: B1 }, inv("in_r4b", { nextAttemptAt: null }), { ...ccDeps(rm), ...at9l }))
+    const f3Text = String(ccMail[ccMail.length - 1]?.text ?? "")
+    check("9t-6l CONTROL a LATER invoice that fails is told again (the key is the invoice), and with no retry scheduled it says so — never a promised date",
+      f3?.sent >= 1 && /No further automatic attempt to collect this payment is scheduled\./.test(f3Text) && !/try the same card again/.test(f3Text), { f3, f3Text: f3Text.slice(0, 300) })
+    rm = rWorld({ daysLeft: 20 }); reset(); const b4 = ccMail.length
+    const f4: any = await quiet(() => ops.sendPaymentFailedNotice?.(rm, { id: S1, brokerage_id: B1 }, inv("in_r4c", { amountDueCents: null }), { ...ccDeps(rm), ...at9l }))
+    check("9t-6l an invoice that states no amount is HELD: no email states a guessed figure, and platform billing is told", ccMail.length === b4 && !!f4?.held && /does not state the amount/.test(String(f4?.held)) && staff.length > s0, { f4 })
+    const hook9l = code("app/api/billing/webhook/route.ts")
+    const failedCase = (h: string) => { const i = h.indexOf('case "invoice.payment_failed"'); const j = h.indexOf("case \"customer.subscription.created\"", i); return i < 0 ? "" : h.slice(i, j < 0 ? undefined : j) }
+    const wiresFailed = (h: string) => /await sendPaymentFailedNotice\(supabase, row, \{\s*id: stripeInvoiceId,/.test(failedCase(h)) && /if \(error\) \{\s*refused\.push\(`billing_invoices: \$\{error\.message\}`\)\s*break/.test(failedCase(h))
+      && failedCase(h).indexOf("sendPaymentFailedNotice(") > failedCase(h).indexOf('if ((known as { status?: string } | null)?.status === "paid") break')
+    check("9t-6l the billing webhook's invoice.payment_failed handler sends it — after a paid invoice is ruled out and the invoice row is recorded", wiresFailed(hook9l))
+    check("9t-6l CONTROL the finder sees a handler that only rings the bell", !wiresFailed(hook9l.replace(/await sendPaymentFailedNotice\(supabase, row, \{/, "await nothing(supabase, row, {")))
+  }
   // 9t-6j (legal r3, WIRED): every door that cancels confirms on the ONE rail — the staff door (only where the renewal is stopped)
   // and the Stripe webhook (a portal or dashboard cancel arrives as an update; an end as a deletion). Read from stripped source.
   const caseBody = (src: string, label: string) => { const i = src.indexOf(`case "${label}"`); if (i < 0) return ""; const j = src.indexOf("break\n      }", i); return src.slice(i, j < 0 ? undefined : j) }
