@@ -1,0 +1,86 @@
+
+> vip-smart-real-estate-os@0.0.0 test:render-from-approval
+> tsx --conditions=react-server scripts/render-from-approval-simulator.ts
+
+§host — D-ID first
+  ✓ a ready, consented twin → the AVATAR host
+  ✓ no twin → the VOICEOVER host, reason names the missing twin
+  ✓ a video-sourced twin with no verified consent → voiceover (the consent gate is never bypassed)
+§structure — hook ≤ 2 s, value, one ask
+  ✓ the hook budget derives from the ONE pace: 5 words in 2s
+  ✓ a well-shaped script: hook within budget, value beats, a closing ask, no warnings
+  ✓ CONTROL a greeting-length opener is flagged as a slow hook
+  ✓ CONTROL a script that asks for nothing is flagged
+  ✓ on-screen copy is cut VERBATIM from the approved text (no model-authored overlay)
+  ✓ on-screen hook ≤ 6 words and beats ≤ 6 words each
+  ✓ the directive names the hook budget and one persona-aware ask
+§plan — the shape by rule, never a trim
+  ✓ avatar + agent_intro → the talking head, the approved text as narrationScript VERBATIM
+  ✓ the talking head's topic strip is the TITLE, not a repeat of the first caption
+  ✓ voiceover → the kinetic-text composition with its content contract filled
+  ✓ an intro too long for the welcome band (60 s) is carried as an explainer (90 s), not trimmed
+  ✓ a script longer than every band on its host is REFUSED with the reason (never trimmed after approval)
+  ✓ an empty approved script is refused
+  ✓ the key is per (script, approved text); a retry after a failure gets a new key
+  ✓ a prior live attempt blocks a duplicate; failed ones are counted for the retry key
+§core — the server-only core, executed
+  ✓ POSITIVE CONTROL approval → render DISPATCHED: one commission, avatar host, staged
+  ✓ the commission speaks the approved text verbatim and gates the approved hook (no model redraft)
+  ✓ the commission is autonomous, metered under its own feature, keyed per approved text, learning frozen
+  ✓ the users.id crossed from agents.id fronts it (never substituted); tenant is the handed brokerage
+  ✓ post-check + structure warnings ride the staged row (compliance-first, advisory)
+  ✓ POSITIVE CONTROL missing twin → the VOICEOVER path (kinetic text under the agent's voice)
+  ✓ a script that is not approved is REFUSED and nothing is commissioned
+  ✓ a script outside the handed tenant is refused (the read is tenant-pinned)
+  ✓ a live render of the same approved text → already_staged, no second commission
+  ✓ a FAILED prior attempt is retried under a new key (:r1)
+  ✓ a Director refusal (tier excludes video) is returned as blocked with its reason — never read as staged
+  ✓ an agents.id not in the tenant is refused (identity resolved in-tenant, never substituted)
+§watchdog — no row stranded
+  ✓ POSITIVE CONTROL failure → TERMINAL status: a 4 h 'generating' row is written 'failed' with the reason
+  ✓ the failed stamp is tenant-pinned AND status-guarded (a row the poller just finished is never clobbered)
+  ✓ a young in-flight row and a finished row are left alone
+[video-pipeline-reaper] failed-stamp refused for project stuck: permission denied (fake)
+  ✓ a REFUSED stamp escalates nothing and is counted (no 'flagged' notice for a row still stuck)
+  ✓ the watchdog driver finds the tenant holding a stale row and runs the ONE reaper for it
+§wiring — emitters, reaction, worker, Director
+  ✓ the gated approval writer EMITS video.script_approved through the dispatching core
+  ✓ the queue approval (applyMarketingAssetApproval) EMITS it for kind video_script, tenant from the row
+  ✓ CONTROL the pre-87D shape (a raw ledger insert, nothing dispatched) is caught by the emitter rule
+  ✓ the hub reaction RENDERS (renderApprovedVideoScript) and fails loudly when it could not
+  ✓ the core is server-only and never builds the cookie client
+  ✓ the render worker VOICES the voiceover host before it enqueues the composition
+  ✓ the worker drives the stuck-render watchdog every tick
+  ✓ the D-ID handoff stamp and the terminal stamp are READ (no bare await on a status write)
+  ✓ CONTROL a bare terminal stamp (the pre-87D fail()) is not mistaken for a read one
+  ✓ the Director speaks the approved narration when handed one (script_content), else its gated hook
+  ✓ the reaper's failed stamp is .select()-counted and only a landed stamp escalates
+§frame — the talking head, as the real render found it
+  ✓ 1080×1080: the strap sits ABOVE a two-line caption band (313px ≥ 293px) and leaves after 4s
+  ✓ CONTROL 1080×1080: the pre-87D placement (the safe bottom inset) collides with the caption band
+  ✓ 1080×1920: the strap sits ABOVE a two-line caption band (638px ≥ 618px) and leaves after 4s
+  ✓ CONTROL 1080×1920: the pre-87D placement (the safe bottom inset) collides with the caption band
+  ✓ 1920×1080: the strap sits ABOVE a two-line caption band (313px ≥ 293px) and leaves after 4s
+  ✓ CONTROL 1920×1080: the pre-87D placement (the safe bottom inset) collides with the caption band
+  ✓ the strap is placed and timed by cinemaLowerThirdPlacement
+  ✓ no typed 24 px edge offsets remain (topic strip and disclosure footer inside the safe insets)
+  ✓ the hook headline opens the film (the hook sting, from frame 0) with no delayed fade of its own
+  ✓ LowerThird slides OUT after holdFrames (absent → unchanged for its other caller)
+§hook-first — the talking head speaks from frame 0 (87D2)
+  ✓ the talking head is declared hook-first with a ZERO-frame cover; its narration starts at frame 0
+  ✓ the rule's own number: the first word within 0.5s (narration start / fps)
+  ✓ NO brand intro clip is stitched in front of a hook-first film (the live row's brand_intro is dropped; the outro stands)
+  ✓ CONTROL a SEATED-purpose composition (the partners' recap) keeps its registered brand intro — wave 89: every scroll-format composition opens on its hook (scripts/video-hook-window-guard.ts)
+  ✓ the coordinator, the render-cache predictor and the readiness pass all ask the ONE decision (stitchedIntroCategory)
+  ✓ sting from the word-timed cues: ends where the hook's last word ends (45 f; clamped ≥ 1.2 s = 36 f)
+  ✓ no cues → the hook's share of the MEASURED clip (4/13 × 8 s ≈ 74 f)
+  ✓ nothing measured → the host pace (the estimate rung is labelled as such)
+  ✓ the sting never outlasts HOOK_STING_MAX_SECONDS or the body
+  ✓ the composition has no silent cover tile (no Sequence at frame 0 of length COVER), times the sting with hookStingFrames, and the strap follows the sting
+  ✓ CONTROL the pre-87D2 cover tile is recognised by that finder
+§writers — the shape in the prompt, the backstop after it
+  ✓ the studio writer carries the structure directive in its system prompt, BEFORE the model call
+  ✓ …and the structure backstop joins the advisory warnings (never a hold)
+  ✓ the autonomous topic writer carries the directive too
+
+render-from-approval: 70 passed, 0 failed (denominator 70)

@@ -1,0 +1,78 @@
+  connector: NonNullable<ReturnType<typeof getConnector>>, cred: Awaited<ReturnType<typeof loadConnectorCredential>>,
+): Promise<boolean> {
+  // THE ROW AS IT IS NOW — never the copy read before the publish.
+  const { data: fresh, error: freshErr } = await supabase.from("ad_campaigns")
+    .select("id, platform, status, agent_user_id, team_id, daily_budget, lifetime_budget, start_date, end_date, targeting_config")
+    .eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+  const c = fresh as (PublishRow & { agent_user_id?: string | null; team_id?: string | null; daily_budget?: number | null; lifetime_budget?: number | null }) | null
+  if (freshErr || !c) { console.error(`[ad-publish] campaign ${campaignId}: not switched on, the row could not be read: ${freshErr?.message ?? "no row"}`); return false }
+  const tc = c.targeting_config ?? {}
+  if (c.status !== "paused" || tc.provider_activation !== "awaiting") return false
+  if (!connector.activateCampaign || !tc.launch_approved_by) return false
+  const external = String(tc.external_campaign_id)
+  const step: string | null = tc.activation_step ?? null
+  // Compare-and-set on the status AND the step read above.
+  const write = async (from: string | null, status: "paused" | "live", patch: Record<string, unknown>): Promise<boolean> => {
+    let q = supabase.from("ad_campaigns").update({ status, targeting_config: { ...tc, ...patch } })
+      .eq("id", c.id).eq("brokerage_id", brokerageId).eq("status", "paused")
+    q = from === null ? q.is("targeting_config->>activation_step", null) : q.eq("targeting_config->>activation_step", from)
+    const { data, error } = await q.select("id")
+    if (error || !data?.length) console.error(`[ad-publish] campaign ${c.id}: activation state not saved: ${error?.message ?? "no row matched"}`)
+    return !error && !!data?.length
+  }
+  const hold = async (activation_step: string, note: string) => { await write(step, "paused", { activation_step, provider_activation_note: note }); return false }
+  const notAllowed = await approverRefusal(supabase, brokerageId, c, tc)
+  if (notAllowed) return hold("held", `Not switched on: ${notAllowed}.`)
+  const { spendControlDifferences } = await import("./connectors/ad-payload")
+  const differences = spendControlDifferences(c.platform, c, tc.assembled_ad)
+  if (differences.length) return hold("held", `Not switched on: ${differences.join("; ")}. Make the two match (here, then Try again — or in the platform's ads manager and turn it on there).`)
+  if (startsLater(c.start_date)) return write(step, "paused", { activation_step: "scheduled", provider_activation_note: `Created and waiting: it will be switched on on its start date, ${c.start_date}.` })
+  if (!cred) return hold("failed", "It was created but not switched on: the ad account is not connected.")
+  if (!(await write(step, "paused", { activation_step: "switching_on", provider_activation_note: "Being switched on." }))) return false
+  const on = await connector.activateCampaign({ campaignExternalId: external, cred }).catch((e) => ({ ok: false as const, reason: (e as Error).message }))
+  if (!on.ok) {
+    // A switch-on can fail half way, so the platform is told to pause again.
+    await connector.pauseCampaign?.({ campaignExternalId: external, cred }).catch(() => null)
+    await write("switching_on", "paused", { activation_step: "failed", provider_activation_note: `It was created but could not be switched on, so it is not running: ${on.reason}` })
+    return false
+  }
+  const st = connector.fetchStatus
+    ? await connector.fetchStatus({ campaignExternalId: external, cred }).catch((e) => ({ ok: false as const, reason: (e as Error).message }))
+    : { ok: false as const, reason: "no status readback" }
+  const serving = st.ok && adProviderSaysServing(st.state)
+  const saved = await write("switching_on", serving ? "live" : "paused", {
+    activation_step: "requested", provider_status: st.ok ? { state: st.state, review: st.review, read_at: new Date().toISOString() } : { state: null, review: null, read_error: st.reason, read_at: new Date().toISOString() },
+    provider_activation: serving ? null : "awaiting",
+    provider_activation_note: serving ? null : c.platform === "google"
+      ? "Switched on — waiting for Google's review. It shows Live here once Google reports it approved and running."
+      : "Switched on. The platform has not reported it running yet (ads are usually reviewed first); it shows Live here once it does.",
+  })
+  // Someone paused it here while the platform was being told to switch on: theirs wins.
+  if (!saved) await connector.pauseCampaign?.({ campaignExternalId: external, cred }).catch(() => null)
+  return saved
+}
+432:      // WAVE 160 (lane F5): every object is created PAUSED, so "live" is what the provider READS BACK, never what was sent. No
+450:        status: serving ? "live" : "paused",
+539:  const write = async (from: string | null, status: "paused" | "live", patch: Record<string, unknown>): Promise<boolean> => {
+567:  const saved = await write("switching_on", serving ? "live" : "paused", {
+app/dashboard/campaigns/ads/ads-campaign-actions.ts:228:  const listingId = (c as { targeting_config?: { listing_id?: unknown } | null }).targeting_config?.listing_id
+10: * lib/ads/listing-ad-producer.ts:165 and lib/ads/ad-creator.ts:332 — omit the
+22: *   1. A LISTING ad sends the click to that listing's own published landing
+23: *      page — `/listing/<slug>`, the public route rendered by
+24: *      app/listing/[slug]/page.tsx from `listing_landing_pages`. That page is
+25: *      generated for the listing anyway; pointing the ad anywhere else would
+40: * lib/listing-presentation/section-drip.ts:831 states for a portal link.
+54: * The listing's own page, as an absolute URL: its published landing page, else (LV-LEADS review R6) its public listing
+55: * route, `/listing/<id>` — the brand site dropped the ad's tag on the site widget, so a listing ad's lead went unrouted. Null
+56: * when the listing is not this brokerage's or not publicly visible (that route would 404), or the origin is unset.
+64:async function listingAdDestination(
+65:  supabase: Svc, brokerageId: string, listingId: string | null | undefined,
+68:  if (!origin || !listingId) return null
+70:  // (app/actions/listing-landing.ts:118). A draft page 404s for the public, so
+75:  // (lib/workflow/adapters/listing-landing-page.ts:49, from the enrolled
+76:  // contact) and generateListingLandingPage (app/actions/ai-listing-intake.ts)
+82:  // the listing, and that substitution is logged rather than made silently.
+84:    .from("listing_landing_pages")
+86:    .eq("listing_id", listingId)
+99:      `[ad-destination] listing ${listingId} has no general published landing page — ` +
+103:  if (chosen?.slug) return `${origin}/listing/${chosen.slug}`
