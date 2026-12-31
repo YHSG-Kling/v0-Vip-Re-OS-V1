@@ -9,6 +9,7 @@
  */
 import { CREDENTIAL_FOUND, connectionTruthOfCredential, type ConnectionTruth } from "@/lib/connections/connection-truth"
 import { createServiceClient } from "@/lib/supabase/service"
+import { decryptSecretFields } from "@/lib/security/secret-crypto"
 import { PROVIDER_CONNECTED_AD_PLATFORMS } from "@/lib/integrations/ad-campaign-vocabulary"
 
 // The platform value an ad campaign uses → the platform_credentials row the
@@ -155,7 +156,11 @@ export async function resolveAdAccount(
     .eq("brokerage_id", brokerageId).eq("platform", credentialPlatform).eq("is_active", true)
   if (error) return { ok: false, error: `the ad account could not be read (${error.message})` }
   const planTier = (tenant as { plan_tier?: string | null } | null)?.plan_tier ?? null
-  return { ok: true, row: pickAdAccountRow((data ?? []) as AdAccountRow[], owner, planTier), planTier }
+  // The token leaves this read opened from its envelope (a legacy plaintext row passes through). A token that will not open refuses.
+  let row: AdAccountRow | null
+  try { row = decryptSecretFields(pickAdAccountRow((data ?? []) as AdAccountRow[], owner, planTier), ["access_token"]) }
+  catch (e) { return { ok: false, error: `the ad account token could not be opened (${(e as Error).message})` } }
+  return { ok: true, row, planTier }
 }
 
 /** WHICH CAMPAIGNS A SEAT MAY SEE, SPEND REPORT AND PAUSE: an agent their own; a team lead their own and their teams'; the

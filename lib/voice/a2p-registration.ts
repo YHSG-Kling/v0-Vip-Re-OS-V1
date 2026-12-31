@@ -527,8 +527,9 @@ async function saveA2pState(svc: any, brokerageId: string, ref: A2pRef, state: A
   if (ref.rowId) {
     // COMPARE-AND-SET (wave 160 F6): a run that read the row before another run wrote it cannot save over it — a stale
     // save used to erase a just-filed campaign sid, and the next tick filed (and paid) again.
-    const q = svc.from("platform_credentials").update({ config }).eq("id", ref.rowId)
-    const { data, error } = await (ref.version ? q.eq("config->>updated_at", ref.version) : q.is("config->>updated_at", null)).select("id")
+    const { data, error } = ref.version
+      ? await svc.from("platform_credentials").update({ config }).eq("id", ref.rowId).eq("config->>updated_at", ref.version).select("id")
+      : await svc.from("platform_credentials").update({ config }).eq("id", ref.rowId).is("config->>updated_at", null).select("id")
     if (error) {
       ref.lastError = error.message
       console.error(`[a2p] state NOT saved for brokerage ${brokerageId}:`, error.message)

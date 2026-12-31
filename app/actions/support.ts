@@ -606,10 +606,13 @@ export async function requestAccountDeletion(input: { scope: "tenant" | "seat"; 
   let ran = false
   const run = async (): Promise<{ ok: true; id: string; already: boolean } | { ok: false; error: string }> => {
     ran = true
-    const insert = (id: string) => svc.from("support_tickets").insert({
-      id, brokerage_id: brokerageId, agent_id: ctx.agentId, submitted_by_user_id: userId, lane: "tenant_to_platform",
-      subject, description, category: DELETION_CATEGORY, priority: "high", status: "open",
-    }).select("id").single()
+    const insert = async (id: string) => {
+      const { data, error } = await svc.from("support_tickets").insert({
+        id, brokerage_id: brokerageId, agent_id: ctx.agentId, submitted_by_user_id: userId, lane: "tenant_to_platform",
+        subject, description, category: DELETION_CATEGORY, priority: "high", status: "open",
+      }).select("id").single()
+      return { data, error }
+    }
     let id = ticketId
     let { data, error } = await insert(ticketId)
     // "Already requested" ONLY when the row holding the key is this person's OPEN platform-lane deletion request in this tenant.

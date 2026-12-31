@@ -283,11 +283,21 @@ async function main() {
     const out = await arbitrateLeadMagnetOpportunity(d4, { brokerageId: B3, opportunity: opp, existingForPersona: 0 }, {
       policy, now: NOW,
       decide: async () => ({ optionId: "build_package", channel: null, format: null, waitHours: null, rationale: "Strong, rising demand for this situation and no live magnet serves it.", evidence: ["moment", "relationship"], confidence: 0.8 }),
-      build: async (x) => { built = x; return createLeadMagnetPackage(x, { client: d4, now: NOW, funnel: { ...s4.deps, client: d4 }, mintTrackedQr: s4.mint, readers: { topicBank: async () => [] } }) },
+      build: async (x) => { built = x; return createLeadMagnetPackage(x, { client: d4, now: NOW, /* FIXTURE MOVED (OI-W160-5): the receiving seat's linked calendar answers */ funnel: { ...s4.deps, client: d4, calendarReadable: async () => true }, mintTrackedQr: s4.mint, readers: { topicBank: async () => [] } }) },
     })
     const f4 = rows(d4, "lead_capture_forms")[0]
     check("BUILD: a SOLO tenant's package is a DRAFT owned by its one seat (agents.id + users.id), never published", out.action === "built" && built?.agentId === AG3 && built?.createdBy === U3 && built?.origin === "arbiter" && f4?.is_active === false && f4?.created_by_user_id === U3, JSON.stringify({ action: out.action, reason: (out as any).reason, decision: out.decision, built: built ? { agentId: built.agentId, createdBy: built.createdBy } : null }).slice(0, 900))
     check("…the arbiter's decision rides the package record, and the decision is ledgered (marketing.lead_magnet_opportunity.decide)", (f4?.settings?.package?.arbiter_decision?.optionId === "build_package") && rows(d4, "agent_action_ledger").some((l) => l.action === "marketing.lead_magnet_opportunity.decide" && l.status === "executed"))
+  }
+  {
+    const d4b = world({ farm_territories: [{ id: "ft-3", brokerage_id: B3, name: "Round Rock", city: "Round Rock", state: "TX", zip_codes: ["78664"], agent_id: AG3, is_active: true }] })
+    const s4b = seams(d4b)
+    const out = await arbitrateLeadMagnetOpportunity(d4b, { brokerageId: B3, opportunity: opp, existingForPersona: 0 }, {
+      policy, now: NOW,
+      decide: async () => ({ optionId: "build_package", channel: null, format: null, waitHours: null, rationale: "Strong, rising demand for this situation and no live magnet serves it.", evidence: ["moment", "relationship"], decidedBy: "ai" }) as any,
+      build: async (x) => createLeadMagnetPackage(x, { client: d4b, now: NOW, funnel: { ...s4b.deps, client: d4b, calendarReadable: async () => false }, mintTrackedQr: s4b.mint, readers: { topicBank: async () => [] } }),
+    })
+    check("CONTROL: the same build with no readable calendar is not built and writes no form", out.action !== "built" && rows(d4b, "lead_capture_forms").length === 0, JSON.stringify(out).slice(0, 200))
   }
   {
     const d7 = world()

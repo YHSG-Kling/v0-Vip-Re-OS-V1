@@ -670,7 +670,7 @@ const SERVICE_ID_EXEMPT: Record<string, string> = {
     // the use, or only in a comment, exempts nothing.
     const aliases = [...src.matchAll(/const\s+(\w+)\s*=\s*\(\s*\)\s*=>\s*(?:requirePlatformCapability|gateStaffAction|requireSuperadmin|requireProviders)\s*\(/g)].map((a) => a[1])
     const platformGateRe = new RegExp(
-      `\\b(?:requireSuperadmin|requirePlatformCapability|gateStaffAction|requireProviders|isPlatformSuperadminIdentity|isPlatformStaffIdentity${aliases.map((a) => `|${a}`).join("")})\\s*\\(`,
+      `\\b(?:requireSuperadmin|requirePlatformCapability|requirePlatformStaff|gateStaffAction|requireProviders|isPlatformSuperadminIdentity|isPlatformStaffIdentity${aliases.map((a) => `|${a}`).join("")})\\s*\\(`,
     )
     const platformGatedBefore = (body: string, idx: number): boolean => {
       const g = platformGateRe.exec(body)
@@ -980,6 +980,33 @@ const SERVICE_ID_EXEMPT: Record<string, string> = {
           '  if (!gate.ok) return { ok: false }',
           '  const svc = createServiceClient()',
           '  await svc.from("subscriptions").update({ status: "trialing" }).eq("brokerage_id", params.brokerageId)',
+          '}',
+        ].join("\n"),
+      },
+      {
+        // requirePlatformStaff (lib/auth/platform-guard.ts) refuses every caller with no platform_role; the behaviour is proven
+        // by scripts/wave160-lv-comms-guard.ts "ADVERSE a tenant seat naming another business reads nothing".
+        name: "a platform-staff read gated by requirePlatformStaff BEFORE the target tenant is used is NOT reported",
+        expect: 0,
+        why: "the platform-staff read of a named customer is being accused",
+        src: [
+          'export async function read(input: { brokerageId?: string }) {',
+          '  const staff = await requirePlatformStaff()',
+          '  if (!staff.ok) return null',
+          '  const svc = createServiceClient()',
+          '  await svc.from("social_media_accounts").select("id").eq("brokerage_id", input.brokerageId)',
+          '}',
+        ].join("\n"),
+      },
+      {
+        name: "a requirePlatformStaff that runs only AFTER the use exempts nothing",
+        expect: 1,
+        why: "a late staff gate is being taken as authority for a read it never guarded",
+        src: [
+          'export async function lateStaff(input: { brokerageId: string }) {',
+          '  const svc = createServiceClient()',
+          '  await svc.from("social_media_accounts").select("id").eq("brokerage_id", input.brokerageId)',
+          '  const staff = await requirePlatformStaff()',
           '}',
         ].join("\n"),
       },

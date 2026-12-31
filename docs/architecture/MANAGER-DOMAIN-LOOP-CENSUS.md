@@ -10,7 +10,7 @@ sweep) → OUTCOME evidence (ledger / arbitration record / provider truth). The 
 Planes: A authority / tenant session · E Contact engagement (the follow-up arbiter) · D outbound dispatch · G manager coordination
 (delegation, missions, the signal bus) · P human approval · R resources (entitlement, vendor budget, spend, provider route) · C closing / money gates.
 
-Classes: `loop-complete` 769 · `read-surface` 435 · `partial` 228 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 289 · `registry-only` 0 · `proof-unregistered` 0 — of 1722 rows, over 5545 source files.
+Classes: `loop-complete` 770 · `read-surface` 436 · `partial` 228 · `writes-unread` 0 · `untriggered` 1 · `guard-only` 290 · `registry-only` 0 · `proof-unregistered` 0 — of 1725 rows, over 5545 source files.
 
 ## Deal Coordinator (`deal_coordinator`) — 127 domains
 
@@ -358,7 +358,7 @@ Classes: `loop-complete` 769 · `read-surface` 435 · `partial` 228 · `writes-u
 | `referral_closing_loop` | partial (no closure) | action `actions/referrals/agent-referral-actions.ts` (+1) | — | `referral-closer.ts` | referral_partners, referrals | 41 reader(s) | — | — | — | `test:referral-closer` |
 | `scheduled_touchpoint_visibility` | partial (no closure) | cron `api/cron/sphere-resonance` (+1) | — | `run-resonance-scan.ts` | predictive_listing_actions | 5 reader(s) | — | — | — | `test:touchpoint-visibility` |
 
-## Campaign Orchestrator (`campaign_orchestrator`) — 165 domains
+## Campaign Orchestrator (`campaign_orchestrator`) — 166 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -481,6 +481,7 @@ Classes: `loop-complete` 769 · `read-surface` 435 · `partial` 228 · `writes-u
 | `persona_copy` | read-surface | action `actions/ai-isa/engage-contact.ts` (+1) | — | `ai-copy.ts` | — | — | — | — | — | `test:ai-copy` |
 | `sequence_persona_copy` | read-surface | cron `api/cron/campaign-sequence-steps` (+4) | — | `render-step.ts` | — | — | — | — | — | `test:sequence-persona-copy` |
 | `social_approval` | read-surface | action `actions/admin/manager-evals.ts` (+1) | P | `command-center.ts` | — | — | — | — | — | `test:social-approval` |
+| `social_publish_truth` | read-surface | cron `api/cron/director-reel-render` (+1) | — | `media-variant-contract.ts` | — | — | — | — | — | `test:wave160-pub` |
 | `standup_action` | read-surface | route `api/internal/voice-command` (+1) | — | `standup-action.ts` | — | — | — | — | — | `test:standup-action` |
 | `team_query` | read-surface | route `api/internal/voice-command` (+1) | — | `team-query.ts` | — | — | — | — | — | `test:team-query` |
 | `voice_bullpen_wiring` | read-surface | action `actions/command-center.ts` (+1) | A | `team-commands.ts` +1 | — | — | — | — | — | `test:voice-team` |
@@ -1462,7 +1463,7 @@ Classes: `loop-complete` 769 · `read-surface` 435 · `partial` 228 · `writes-u
 | `screen_fix_vf_agent_home_tense_and_verbs` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-vf` |
 | `screen_fix_xa_agent_home_one_place` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-xa` |
 
-## Compliance Officer (`compliance_officer`) — 151 domains
+## Compliance Officer (`compliance_officer`) — 153 domains
 
 | Domain | Class | Trigger | Planes | Survivor | Writes (state) | Readback | Next | Recovery | Outcome | Proof |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -1521,6 +1522,7 @@ Classes: `loop-complete` 769 · `read-surface` 435 · `partial` 228 · `writes-u
 | `status_override_c23` | loop-complete | cron `api/cron/content-intel-apify` (+1) | — | `action-ledger.ts` +3 | agent_action_ledger, transactions | 429 reader(s) | — | — | ✓ | `test:status-override` |
 | `suppression_everywhere` | loop-complete | webhook `api/webhooks/inbound-suppression` (+1) | — | `ad-lead-intake.ts` +5 | activities, ad_lead_form_legal_content, compliance_events +7 | 783 reader(s) | ✓ | ✓ | ✓ | `test:suppression-everywhere` |
 | `team_checklist_follows_team` | loop-complete | action `actions/buyer-offer/submit-to-compliance.ts` (+1) | — | `checklist-dimensions.ts` +2 | brokerage_required_documents | 7 reader(s) | — | — | ✓ | `test:team-checklist` |
+| `team_sender_and_reply_identity` | loop-complete | cron `api/cron/ai-overage-billing` (+1) | CD | `usage-report-data.ts` +13 | ai_overage_invoices, contacts, cost_allocation +7 | 717 reader(s) | ✓ | ✓ | — | `test:wave160-f7` |
 | `tenant_policy_versions` | loop-complete | action `actions/admin/assignment-rules.ts` | AR | `assignment-rules.ts` +11 | ai_isa_settings, assignment_rules, audit_log +9 | 530 reader(s) | ✓ | — | ✓ | `test:tenant-policy-versions` |
 | `trust_incident_drift_review` | loop-complete | cron `api/cron/affiliate-commissions` (+1) | DGP | `video-generation.ts` +76 | ad_lead_form_legal_content, agent_client_messages, chat_messages +21 | 1060 reader(s) | ✓ | ✓ | — | `test:doc-kernel` |
 | `unattended_compliance_flag_lane` | loop-complete | cron `api/cron/director-reel-render` (+1) | — | `expire-offers.ts` +4 | activities, notifications, offers | 282 reader(s) | ✓ | ✓ | — | `test:slice-loops` |
@@ -1616,6 +1618,7 @@ Classes: `loop-complete` 769 · `read-surface` 435 · `partial` 228 · `writes-u
 | `screen_fix_yn_no_undecided_distribution` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-yn` |
 | `wave160_b0_methodology_and_provider_truth` | guard-only | — | — | — | — | — | — | — | — | `test:wave160-b0` |
 | `wave160_f1_consent_stop_stays_stop` | guard-only | — | — | — | — | — | — | — | — | `test:wave160-f1` |
+| `wave160_merge_canaries` | guard-only | — | — | — | — | — | — | — | — | `test:wave160-int-canary` |
 | `website_acknowledgment_cookie_choices_and_phone_is_not_consent` | guard-only | — | — | — | — | — | — | — | — | `test:wave159-e1` |
 
 ## Finance Manager (`finance_manager`) — 119 domains

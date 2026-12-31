@@ -352,8 +352,18 @@ console.log("\n[6 · the approval rail is the EXISTING one]")
     counted(approveChunk, "approved") && counted(reject, "rejected"))
   check("POSITIVE CONTROL: an uncounted update is flagged",
     !counted(`.update({ approval_status: "approved" }).eq("id", assetId).eq("brokerage_id", brokerageId)`, "approved"))
+  // WORDING MOVED (wave 160 NAT): the read lives in approvalContentGates, the one body both approval paths call, and it names
+  // the logo's scope columns too. An unread piece now refuses (stricter).
+  const gatesChunk = studio.slice(studio.indexOf("async function approvalContentGates"))
+  const readsTenantFirst = (chunk: string) => {
+    const read = chunk.search(/\.select\("asset_type, preview_text[^"]*"\)\s*\.eq\("id", assetId\)\s*\.eq\("brokerage_id", brokerageId\)/)
+    const gate = chunk.indexOf("runComplianceGate(")
+    return read > -1 && gate > read && /if \(assetErr\) return \{ ok: false/.test(chunk.slice(read, gate))
+  }
   check("approveAsset reads the asset under the tenant predicate before its compliance gate",
-    /\.select\("asset_type, preview_text"\)\s*\.eq\("id", assetId\)\s*\.eq\("brokerage_id", brokerageId\)/.test(approveChunk))
+    readsTenantFirst(gatesChunk) && /approvalContentGates\(assetId, brokerageId, userId\)/.test(approveChunk))
+  check("CONTROL: the same body without the tenant predicate on that read is caught",
+    !readsTenantFirst(gatesChunk.replace(/\.eq\("brokerage_id", brokerageId\)/, "")))
   check("no writer in the door/action/card flips approval_status itself", !/approval_status: "approved"/.test(strippedKeepStrings(DOOR)) && !/approval_status/.test(strippedKeepStrings(ACTION)) && !/approval_status: "approved"/.test(card))
   check("an APPROVED brokerage image row already joins the tenant's image-library picker (approved + brokerage_id.eq) — no second picker", /\.eq\("approval_status", "approved"\)/.test(strippedKeepStrings("app/actions/marketing/image-library.ts")) && /brokerage_id\.eq\.\$\{brokerageId\}/.test(strippedKeepStrings("app/actions/marketing/image-library.ts")))
   const regen = strippedKeepStrings("app/api/cron/marketing-image-regen/route.ts")

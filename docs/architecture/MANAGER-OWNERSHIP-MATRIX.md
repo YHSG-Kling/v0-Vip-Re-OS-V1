@@ -96,7 +96,7 @@ OS-wide arbitration is these EXISTING deciders, each at its own action boundary 
 | 5 · manager delegation | May a delegation move from one status to another? | `lib/kernel/manager-delegation.ts:119` `canDelegationTransition` (module-private: the gate is the door) | ⟨1⟩ in-file | `test:manager-delegation` |
 | 5 · manager delegation | Would this ask close a wait-for cycle between managers (deadlock)? | `lib/kernel/manager-delegation.ts:298` `delegationWaitCycle` (module-private: the gate is the door) | ⟨1⟩ in-file | `test:os-arbitration-canaries` |
 | 5 · manager delegation | What authority rung does a manager hold in this tenant? | `lib/managers/autonomy-gate.ts:330` `resolveAgentAuthorityLevel` | ⟨16⟩ file(s) | `test:autonomy-gate` |
-| 5 · manager delegation | Which manager is accountable for a domain? | `lib/kernel/manager-registry.ts:3809` `resolveMaintenanceManager` | ⟨1⟩ file(s) | `test:manager-ownership` |
+| 5 · manager delegation | Which manager is accountable for a domain? | `lib/kernel/manager-registry.ts:3812` `resolveMaintenanceManager` | ⟨1⟩ file(s) | `test:manager-ownership` |
 | 6 · human approval | Who approves this tenant's asset (owner / team lead / brokerage only by policy)? | `lib/kernel/approval-authority.ts:139` `approverFor` | ⟨14⟩ file(s) | `test:ads-tv-connections` |
 | 6 · human approval | Is a pending approval overdue (SLA → escalation)? | `lib/kernel/approval-sla.ts:17` `evaluateApprovalSla` | ⟨5⟩ file(s) | `test:social-approval` |
 | resource · entitlement | Is this subscription entitled to (and able to afford) a paid lane? | `lib/billing/billing-access.ts:325` `mayUseAndAfford` | ⟨38⟩ file(s) | `test:billing-access` |
@@ -137,13 +137,13 @@ Decision flow between the planes: a trigger (event / human goal / signal / cron)
 | Shopping Agent | ⟨64⟩ | ⟨28⟩ | ⟨22⟩ | ⟨10⟩ | ⟨0⟩ | ⟨0⟩ | ⟨4⟩ | ⟨0⟩ | ⟨0⟩ | ⟨9⟩ | ⟨43⟩ | ⟨0⟩ | ⟨3⟩ |
 | Listing Concierge | ⟨108⟩ | ⟨45⟩ | ⟨35⟩ | ⟨8⟩ | ⟨0⟩ | ⟨0⟩ | ⟨20⟩ | ⟨0⟩ | ⟨0⟩ | ⟨16⟩ | ⟨57⟩ | ⟨0⟩ | ⟨4⟩ |
 | Sphere Manager | ⟨27⟩ | ⟨15⟩ | ⟨9⟩ | ⟨3⟩ | ⟨0⟩ | ⟨0⟩ | ⟨0⟩ | ⟨0⟩ | ⟨0⟩ | ⟨14⟩ | ⟨15⟩ | ⟨2⟩ | ⟨3⟩ |
-| Campaign Orchestrator | ⟨165⟩ | ⟨88⟩ | ⟨36⟩ | ⟨21⟩ | ⟨0⟩ | ⟨0⟩ | ⟨20⟩ | ⟨0⟩ | ⟨0⟩ | ⟨37⟩ | ⟨120⟩ | ⟨6⟩ | ⟨10⟩ |
+| Campaign Orchestrator | ⟨166⟩ | ⟨88⟩ | ⟨37⟩ | ⟨21⟩ | ⟨0⟩ | ⟨0⟩ | ⟨20⟩ | ⟨0⟩ | ⟨0⟩ | ⟨37⟩ | ⟨120⟩ | ⟨6⟩ | ⟨10⟩ |
 | Asset Manager | ⟨126⟩ | ⟨35⟩ | ⟨43⟩ | ⟨29⟩ | ⟨0⟩ | ⟨0⟩ | ⟨19⟩ | ⟨0⟩ | ⟨0⟩ | ⟨14⟩ | ⟨34⟩ | ⟨1⟩ | ⟨1⟩ |
 | Ads Manager | ⟨21⟩ | ⟨7⟩ | ⟨5⟩ | ⟨4⟩ | ⟨0⟩ | ⟨0⟩ | ⟨5⟩ | ⟨0⟩ | ⟨0⟩ | ⟨7⟩ | ⟨11⟩ | ⟨2⟩ | ⟨2⟩ |
 | AI ISA | ⟨116⟩ | ⟨64⟩ | ⟨18⟩ | ⟨16⟩ | ⟨0⟩ | ⟨0⟩ | ⟨18⟩ | ⟨0⟩ | ⟨0⟩ | ⟨21⟩ | ⟨43⟩ | ⟨0⟩ | ⟨4⟩ |
 | Data Steward | ⟨565⟩ | ⟨214⟩ | ⟨165⟩ | ⟨70⟩ | ⟨0⟩ | ⟨1⟩ | ⟨115⟩ | ⟨0⟩ | ⟨0⟩ | ⟨36⟩ | ⟨263⟩ | ⟨0⟩ | ⟨2⟩ |
 | Recruiting Manager | ⟨81⟩ | ⟨34⟩ | ⟨20⟩ | ⟨13⟩ | ⟨0⟩ | ⟨0⟩ | ⟨14⟩ | ⟨0⟩ | ⟨0⟩ | ⟨9⟩ | ⟨58⟩ | ⟨0⟩ | ⟨2⟩ |
-| Compliance Officer | ⟨151⟩ | ⟨69⟩ | ⟨23⟩ | ⟨23⟩ | ⟨0⟩ | ⟨0⟩ | ⟨36⟩ | ⟨0⟩ | ⟨0⟩ | ⟨6⟩ | ⟨29⟩ | ⟨0⟩ | ⟨1⟩ |
+| Compliance Officer | ⟨153⟩ | ⟨70⟩ | ⟨23⟩ | ⟨23⟩ | ⟨0⟩ | ⟨0⟩ | ⟨37⟩ | ⟨0⟩ | ⟨0⟩ | ⟨6⟩ | ⟨29⟩ | ⟨0⟩ | ⟨1⟩ |
 | Finance Manager | ⟨119⟩ | ⟨60⟩ | ⟨20⟩ | ⟨22⟩ | ⟨0⟩ | ⟨0⟩ | ⟨17⟩ | ⟨0⟩ | ⟨0⟩ | ⟨14⟩ | ⟨43⟩ | ⟨0⟩ | ⟨4⟩ |
 | Cron Manager | ⟨52⟩ | ⟨39⟩ | ⟨8⟩ | ⟨1⟩ | ⟨0⟩ | ⟨0⟩ | ⟨4⟩ | ⟨0⟩ | ⟨0⟩ | ⟨11⟩ | ⟨9⟩ | ⟨0⟩ | ⟨0⟩ |
 | Platform Sentinel (platform scope) | — | — | — | — | — | — | — | — | — | `/api/cron/platform-sentinel` | — | — | — |
