@@ -147,6 +147,9 @@ export interface AgreementTemplateFacts {
 /** Why this template cannot be recorded as APPROVED — null when it can. Approval is the owner's act; this only admits it. */
 function templateApprovalRefusal(t: AgreementTemplateFacts): string | null {
   if (!t.body_text?.trim() && !t.body_storage_path) return "This agreement has no body — there is nothing to approve."
+  // Legal r3 (P3): a version stored only as a file was never read here — no banner and no blank could be found in it, so it passed.
+  // Fail closed: it cannot be approved, activated or bind anyone until its words are saved with it, where the rules below read them.
+  if (!t.body_text?.trim()) return "This version is stored only as a file, so its words cannot be checked for a draft banner or blanks. It cannot be approved, activated or bind anyone until its text is saved with it."
   if (isDraftMarked(t.body_text)) return `This text still carries the draft banner ("${DRAFT_BANNER}") — a draft cannot be recorded as approved. Remove the banner only when the owner has approved the text.`
   // B-22: a subscription agreement or privacy notice has no run-time fields — every blank refuses, each one named.
   const blanks = openLegalBlanks(t.body_text)
@@ -656,15 +659,21 @@ export interface LegalApprovalRow {
   approved_by?: string | null
   /** When the owner's approval was recorded (approveSubscriptionTemplate writes it). A receipt taken before it is not binding. */
   approved_at?: string | null
+  /** The row's last write. On an ACTIVE row it is at or after the activation (activateSubscriptionTemplate stamps it when it sets
+   *  is_active; the table has no activation column), so it is the earliest time a receipt of this version is known to be taken
+   *  while it was in force. A later write moves it later: receipts before it are asked again (the safe direction). */
+  updated_at?: string | null
 }
 
 /** A promise a version makes that its clause map does not record as kept (Today not Present; Held, Partial and Missing are open), with the clearance memo
  *  string that keeps it. The generator writes these from each document's clause map (scripts/generate-platform-legal-texts.ts). */
 export interface LegalOpenPromise { id: string; clause: string; today: string; memoStrings: string[] }
 
-/** PURE: the open promises in one plain sentence each ("PL-02-06 (§3 …) is Missing — clearance memo string B-02"). Not exported: its
- *  callers are templatePromiseRefusalIn and legalDocumentBinding in this file, and the proof reads its words through them. */
-function openPromiseSentences(promises: readonly LegalOpenPromise[]): string[] {
+/** PURE: the open promises in one plain sentence each ("PL-02-06 (§3 …) is Missing — clearance memo string B-02"). The one
+ *  spelling of an open promise: templatePromiseRefusalIn and legalDocumentBinding in this file, the staff contracts screen
+ *  (app/actions/superadmin/subscription-contracts.ts listSubscriptionContractTemplatesAction, `open_promises`) and the generator's
+ *  per-document report (scripts/generate-platform-legal-texts.ts) all say it through this. */
+export function openPromiseSentences(promises: readonly LegalOpenPromise[]): string[] {
   return promises.map((p) => `${p.id} (${p.clause}) is ${p.today.split(/\s+[—-]\s+/)[0]}${p.memoStrings.length ? ` — clearance memo ${p.memoStrings.length > 1 ? "strings" : "string"} ${p.memoStrings.join(", ")}` : " — no memo string keeps it yet"}`)
 }
 
@@ -678,7 +687,7 @@ export function legalDocumentBinding(
   doc: Pick<PlatformLegalDocument, "versionLabel" | "sha256" | "text" | "approvalContractType"> & { key?: string | null; openPromises?: readonly LegalOpenPromise[] | null },
   approvals: readonly LegalApprovalRow[],
 ): { binding: boolean; reason: string; approvedAt: string | null } {
-  const no = (reason: string) => ({ binding: false, reason, approvedAt: null })
+  const no = (reason: string) => ({ binding: false, reason, approvedAt: null, activeSince: null })
   if (isDraftMarked(doc.text)) return no("This version carries the draft banner: it is a draft and does not bind anyone.")
   const blanks = openLegalBlanks(doc.text, doc.key ?? null)
   if (blanks.length) return no(`This version still has blanks to fill (${blanks.join(", ")}), so it does not bind anyone.`)
@@ -691,19 +700,24 @@ export function legalDocumentBinding(
   if (!exact) return no("No approval of this exact version and text is recorded as active.")
   // The approval time tells a receipt taken BEFORE the approval (not binding) from one taken after; without it neither can be told.
   if (!Number.isFinite(Date.parse(exact.approved_at ?? ""))) return no("The approval of this version records no approval time, so no acceptance of it can be shown to be binding.")
-  return { binding: true, reason: "Approved and active: this exact version and text.", approvedAt: new Date(Date.parse(exact.approved_at!)).toISOString() }
+  // Legal r3 (b22): a receipt starts to count when the version was BOTH approved and active. No activation time on the row → null,
+  // and legalReceiptCounts counts no receipt of it (the person is asked again); the version itself still binds from now on.
+  const since = Math.max(Date.parse(exact.approved_at!), Date.parse(exact.updated_at ?? ""))
+  return { binding: true, reason: "Approved and active: this exact version and text.", approvedAt: new Date(Date.parse(exact.approved_at!)).toISOString(), activeSince: Number.isFinite(since) ? new Date(since).toISOString() : null }
 }
 
-/** PURE — DOES THIS RECEIPT COUNT FOR THIS VERSION? A receipt for a binding version counts only when it was taken at or after the
- *  recorded approval: an acceptance given while the version bound no one never becomes binding afterwards — the person is asked
- *  again. A receipt for a version that does not bind is the labeled acknowledgment it always was. No time on the receipt, or no
- *  approval time on a binding version → it does not count (fail closed: asked again).
+/** PURE — DOES THIS RECEIPT COUNT FOR THIS VERSION? A receipt for a binding version counts only when it was taken while that version
+ *  was in force: at or after BOTH its recorded approval and its activation (`activeSince`, legal r3 — a receipt taken after the
+ *  approval but before the version was made active was given while it bound no one). An acceptance given while the version bound no
+ *  one never becomes binding afterwards — the person is asked again. A receipt for a version that does not bind is the labeled
+ *  acknowledgment it always was. No time on the receipt, or no approval or activation time on a binding version → it does not
+ *  count (fail closed: asked again).
  *
  *  @proofSeam scripts/wave159-l-guard.ts drives a receipt from before and after the approval; the production caller is readLegalReceipts below. */
-export function legalReceiptCounts(doc: { binding?: boolean | null; approvedAt?: string | null }, acceptedAt: string | null | undefined): boolean {
+export function legalReceiptCounts(doc: { binding?: boolean | null; approvedAt?: string | null; activeSince?: string | null }, acceptedAt: string | null | undefined): boolean {
   if (!doc.binding) return true
-  const approved = Date.parse(doc.approvedAt ?? ""), accepted = Date.parse(acceptedAt ?? "")
-  return Number.isFinite(approved) && Number.isFinite(accepted) && accepted >= approved
+  const approved = Date.parse(doc.approvedAt ?? ""), active = Date.parse(doc.activeSince ?? ""), accepted = Date.parse(acceptedAt ?? "")
+  return Number.isFinite(approved) && Number.isFinite(active) && Number.isFinite(accepted) && accepted >= approved && accepted >= active
 }
 
 /** Is a binding (owner-approved) version REQUIRED here? Production is: VERCEL_ENV=production, or no VERCEL_ENV and a production
@@ -715,7 +729,7 @@ export function legalBindingRequired(env: Record<string, string | undefined> = p
   return env.NODE_ENV === "production"
 }
 
-export interface LegalDocumentStatus extends PlatformLegalDocument { binding: boolean; bindingReason: string; approvedAt: string | null }
+export interface LegalDocumentStatus extends PlatformLegalDocument { binding: boolean; bindingReason: string; approvedAt: string | null; activeSince: string | null }
 export type LegalDocumentState =
   | { ok: true; bindingRequired: boolean; documents: LegalDocumentStatus[]; approvalsReadable: boolean }
   | { ok: false; bindingRequired: boolean; error: string }
@@ -726,7 +740,7 @@ export type LegalDocumentState =
 export function legalDocumentState(documents: readonly PlatformLegalDocument[], approvals: readonly LegalApprovalRow[], bindingRequired: boolean, approvalsReadable = true): LegalDocumentState {
   return {
     ok: true, bindingRequired, approvalsReadable,
-    documents: documents.map((d) => { const b = approvalsReadable ? legalDocumentBinding(d, approvals) : { binding: false, reason: "The approval records could not be read, so this version is treated as not binding.", approvedAt: null }; return { ...d, binding: b.binding, bindingReason: b.reason, approvedAt: b.approvedAt } }),
+    documents: documents.map((d) => { const b = approvalsReadable ? legalDocumentBinding(d, approvals) : { binding: false, reason: "The approval records could not be read, so this version is treated as not binding.", approvedAt: null, activeSince: null }; return { ...d, binding: b.binding, bindingReason: b.reason, approvedAt: b.approvedAt, activeSince: b.activeSince } }),
   }
 }
 
@@ -743,7 +757,7 @@ export async function loadLegalDocumentState(svc: Client, env: Record<string, st
   let readable = true
   try {
     const { data, error } = await svc.from("platform_contract_templates")
-      .select("contract_type, version_label, content_sha256, approval_status, is_active, approved_by, approved_at")
+      .select("contract_type, version_label, content_sha256, approval_status, is_active, approved_by, approved_at, updated_at")
       .in("contract_type", [...LEGAL_APPROVAL_CONTRACT_TYPES]).eq("is_active", true)
     if (error) readable = false
     else approvals = (data ?? []) as LegalApprovalRow[]
@@ -849,7 +863,7 @@ export function planSignupClickwrap(state: LegalStateOk): SignupClickwrapPlan {
   const offered = state.documents.filter((d) => d.group !== null && (!state.bindingRequired || d.binding))
   const groups: ClickwrapGroup[] = SIGNUP_ACKNOWLEDGMENT_GROUPS.map((g) => ({
     group: g, shortName: GROUP_SHORT[g], label: GROUP_LABEL[g],
-    documents: offered.filter((d) => d.group === g).map((d) => ({ key: d.key, title: d.title, versionLabel: d.versionLabel, documentId: d.documentId, sha256: d.sha256, href: legalDocumentHref(d), binding: d.binding, approvedAt: d.approvedAt, statusLabel: d.binding ? "Approved version" : LEGAL_DRAFT_STATUS_LABEL })),
+    documents: offered.filter((d) => d.group === g).map((d) => ({ key: d.key, title: d.title, versionLabel: d.versionLabel, documentId: d.documentId, sha256: d.sha256, href: legalDocumentHref(d), binding: d.binding, approvedAt: d.approvedAt, activeSince: d.activeSince, statusLabel: d.binding ? "Approved version" : LEGAL_DRAFT_STATUS_LABEL })),
   }))
   const required = state.documents.filter((d) => d.group !== null)
   const allBinding = state.approvalsReadable && required.length > 0 && required.every((d) => d.binding)
@@ -943,7 +957,7 @@ export function decideSubscriberLegalGate(input: { state: LegalDocumentState; re
  *  direction: a gate then finds them missing; a binding version is asked for again).
  *  A receipt of a current BINDING version taken before its approval was recorded is left out (legalReceiptCounts): it was given
  *  while the version bound no one, so the person is asked again — derived from the approval time, no column added. */
-export async function readLegalReceipts(svc: Client, email: string, documents: ReadonlyArray<Pick<PlatformLegalDocument, "key" | "versionLabel" | "sha256"> & { binding?: boolean | null; approvedAt?: string | null }>): Promise<Map<string, string | null>> {
+export async function readLegalReceipts(svc: Client, email: string, documents: ReadonlyArray<Pick<PlatformLegalDocument, "key" | "versionLabel" | "sha256"> & { binding?: boolean | null; approvedAt?: string | null; activeSince?: string | null }>): Promise<Map<string, string | null>> {
   const wanted = new Set(documents.map((d) => d.key))
   const current = new Map(documents.map((d) => [legalReceiptVersionKey(d), d]))
   const out = new Map<string, string | null>()

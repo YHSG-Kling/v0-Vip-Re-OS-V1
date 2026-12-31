@@ -268,10 +268,13 @@ async function main() {
   const current = existsSync(target) ? readFileSync(target, "utf8") : ""
   const currentHistory = existsSync(historyPath) ? readFileSync(historyPath, "utf8") : ""
   // B-22: what still has to be filled, per document — a blank never binds (the product's own finder, never a second spelling).
+  // TOMBSTONE (legal r3, repository working rules §1): this report spelled each open promise itself ("PL-02-06 (B-02)"). Merged onto
+  // the SURVIVOR, lib/legal/subscription-agreement.ts openPromiseSentences, so the report says it in the product's own words.
   const report = () => {
     for (const e of out.entries) {
       const blanks: string[] = agreement.openLegalBlanks(e.text, e.key)
-      console.log(`${e.key}: ${blanks.length ? `${blanks.length} open blank(s) — ${blanks.join(", ")}` : "no open blank"}; ${e.openPromises.length ? `${e.openPromises.length} open promise(s) — ${e.openPromises.map((p) => `${p.id}${p.memoStrings.length ? ` (${p.memoStrings.join(", ")})` : ""}`).join(", ")}` : "no open promise"}`)
+      const promises: string[] = agreement.openPromiseSentences(e.openPromises)
+      console.log(`${e.key}: ${blanks.length ? `${blanks.length} open blank(s) — ${blanks.join(", ")}` : "no open blank"}; ${promises.length ? `${promises.length} open promise(s) — ${promises.join("; ")}` : "no open promise"}`)
     }
   }
   if (process.argv.includes("--check")) {

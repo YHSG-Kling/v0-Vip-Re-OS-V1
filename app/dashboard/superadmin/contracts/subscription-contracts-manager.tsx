@@ -218,7 +218,7 @@ export function SubscriptionContractsManager({
                     {uploadingId === t.id ? "Uploading…" : t.body_storage_path ? "Replace PDF" : "Upload PDF"}
                   </Button>
                   {t.approval_status !== "approved" && (
-                    <Button size="sm" variant="outline" onClick={() => setApproving({ id: t.id, note: "" })} disabled={isPending || t.draft_marked} title={t.draft_marked ? "Remove the draft banner only once the owner has approved the text" : undefined}>
+                    <Button size="sm" variant="outline" onClick={() => setApproving({ id: t.id, note: "" })} disabled={isPending || t.draft_marked || (t.open_promises?.length ?? 0) > 0} title={t.draft_marked ? "Remove the draft banner only once the owner has approved the text" : (t.open_promises?.length ?? 0) > 0 ? "This version promises what the Service does not yet do (listed below)" : undefined}>
                       Record approval
                     </Button>
                   )}
@@ -235,8 +235,14 @@ export function SubscriptionContractsManager({
               {t.approved_at ? ` · approved ${new Date(t.approved_at).toLocaleDateString()}${t.approval_note ? ` — ${t.approval_note}` : ""}` : " · not yet approved"}
               {t.source_path ? ` · source ${t.source_path}` : ""}
             </p>
-            {!t.is_active && t.activation_blocker && (
+            {!t.is_active && t.activation_blocker && !(t.open_promises?.length) && (
               <p className="text-xs text-amber-700">Cannot be made active: {t.activation_blocker}</p>
+            )}
+            {(t.open_promises?.length ?? 0) > 0 && (
+              <div className="text-xs text-amber-700">
+                <p>This version promises what the Service does not yet do. Its approval cannot be recorded, and it cannot be made active, until each is kept:</p>
+                <ul className="list-disc pl-5">{t.open_promises.map((p) => <li key={p}>{p}</li>)}</ul>
+              </div>
             )}
             {t.body_text && (
               <pre className="text-xs text-muted-foreground whitespace-pre-wrap max-h-40 overflow-y-auto border rounded p-2">
