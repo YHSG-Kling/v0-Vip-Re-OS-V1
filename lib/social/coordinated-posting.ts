@@ -34,7 +34,7 @@
  * One receipt per destination and content version (`coordinatedReceiptKey`); a timeout is outcome-unknown and nothing re-sends
  * it — not the cron, not a person's retry — until `reconcileSocialPublishLedger` has asked the provider.
  */
-import { resolveMediaInfo } from "@/lib/social/media-kind"
+import { resolveMediaInfo, type MediaInfo } from "@/lib/social/media-kind"
 import { createHash } from "node:crypto"
 import { carriedLogoMarker, logoMarker } from "@/lib/storage/parse-object-url"
 import { mergeBrokerageSettings } from "@/lib/settings/brokerage-settings-merge"
@@ -353,14 +353,16 @@ async function defaultComplianceGate(i: GatedPiece) {
   return runComplianceGate(piece)
 }
 // ── OI-W160-13: a picture or carousel carries the sender's team logo, else the brokerage's (the ONE brand resolver) ──
-export interface MediaFact { url: string; video: boolean; hasLogoOverlay: boolean }
+// TOMBSTONE (wave 160 integration): MediaFact restated a file's url and kind; SURVIVOR lib/social/media-kind.ts MediaInfo,
+// to which this module adds the one fact of its own, the listing record's logo overlay.
+type LogoedMedia = MediaInfo & { hasLogoOverlay: boolean }
 /**
  * What each file IS comes from THE ONE resolver (lib/social/media-kind.ts resolveMediaInfo); the listing record also says
  * whether a picture already carries a logo. A record that cannot be read refuses (nothing is guessed).
  * TOMBSTONE (wave 160 integration): this module's own record → storage → extension order (VIDEO_URL_RE, defaultStoredType)
  * stood here; SURVIVOR lib/social/media-kind.ts resolveMediaInfo.
  */
-async function mediaFacts(svc: Svc, brokerageId: string, urls: string[], storedType?: LogoDeps["storedType"]): Promise<{ ok: true; facts: MediaFact[] } | { ok: false }> {
+async function mediaFacts(svc: Svc, brokerageId: string, urls: string[], storedType?: LogoDeps["storedType"]): Promise<{ ok: true; facts: LogoedMedia[] } | { ok: false }> {
   if (urls.length === 0) return { ok: true, facts: [] }
   const [info, listing] = await Promise.all([
     resolveMediaInfo(svc, brokerageId, urls, undefined, storedType),
@@ -368,11 +370,11 @@ async function mediaFacts(svc: Svc, brokerageId: string, urls: string[], storedT
   ])
   if (!info.ok || listing.error) return { ok: false }
   const logoed = new Set(((listing.data ?? []) as Array<{ file_url: string; has_logo_overlay: boolean | null }>).filter((r) => r.has_logo_overlay === true).map((r) => r.file_url))
-  return { ok: true, facts: info.media.map((m) => ({ url: m.url, video: m.kind === "video", hasLogoOverlay: logoed.has(m.url) })) }
+  return { ok: true, facts: info.media.map((m) => ({ ...m, hasLogoOverlay: logoed.has(m.url) })) }
 }
 const OTHER_LOGO_WHY = "Held — This image already carries another logo — choose the original photo."
 /** Is THIS logo already on the picture? The listing record says a logo overlay, or our generator marked the object. */
-function alreadyCarries(f: MediaFact, logoUrl: string): boolean {
+function alreadyCarries(f: LogoedMedia, logoUrl: string): boolean {
   if (f.hasLogoOverlay) return true
   return carriedLogoMarker(f.url) === logoMarker(logoUrl)
 }
@@ -516,7 +518,7 @@ export async function planCoordinatedPost(svc: Svc, actor: CoordinatedActor, inp
   const draft = deps.draft ?? defaultDraft
   const media0 = await mediaFacts(svc, actor.brokerageId, (source.media_urls ?? []).filter((u: unknown): u is string => typeof u === "string"), deps.storedType)
   if (!media0.ok) return { ok: false, error: "The pictures on this post could not be checked — nothing was sent." }
-  const pictureFacts = media0.facts.filter((f) => !f.video)
+  const pictureFacts = media0.facts.filter((f) => f.kind !== "video")
   const pictures = pictureFacts.map((f) => f.url)
   const teamOfSeat = new Map(seats.map((s) => [s.id as string, (s.team_id as string | null) ?? null]))
   const brandedBy = new Map<string, Array<{ ok: true; url: string } | { ok: false; why: string }>>() // one set of files per logo
@@ -1196,7 +1198,7 @@ export async function holdScheduledPost(svc: any, post: { id: string; brokerage_
       if (nErr) return { parked: true, error: nErr.message }
     }
     return { parked: true, ...(sup.error ? { error: sup.error.message } : {}) }
-  }, { settle: (r: { error?: string }) => ({ status: r.error ? "failed" : "executed", outcome: r.error ? "notice_failed" : "parked", error: r.error ?? null }), replay: () => ({ parked: true }) }, { client: svc })
+  }, { settle: (r: { error?: string }) => ({ status: r.error ? "failed" : "executed", outcome: r.error ? "notice_failed" : "parked", error: r.error ?? null }), replay: (claim) => (claim.kind === "refused" ? { parked: true, error: `the hold was not ledgered and nobody was told (${claim.error})` } : { parked: true }) }, { client: svc })
 }
 /** Content due longer ago than this is never put back on its old approval. */
 const HELD_REQUEUE_STALE_HOURS = 24
@@ -1235,7 +1237,7 @@ export async function requeueHeldPosts(svc: any, brokerageId: string, seat: { us
       out.reapprove = r.data?.length ?? 0
     }
     return out
-  }, { settle: (r) => ({ status: r.error ? "failed" : "executed", outcome: r.error ? "requeue_refused" : "released", error: r.error ?? null }), replay: () => ({ requeued: 0 }) }, { client: svc })
+  }, { settle: (r) => ({ status: r.error ? "failed" : "executed", outcome: r.error ? "requeue_refused" : "released", error: r.error ?? null }), replay: (claim) => (claim.kind === "refused" ? { requeued: 0, error: `the held posts were not released: the ledger refused (${claim.error})` } : { requeued: 0 }) }, { client: svc })
 }
 
 // ─── WHOSE ACCOUNT MAY A POST LEAVE ON ──────────────────────────────────────────────────────────────────────────────────
