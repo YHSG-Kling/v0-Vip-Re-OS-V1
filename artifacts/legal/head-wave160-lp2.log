@@ -1,0 +1,182 @@
+
+═══ 1 — subscription confirmation email (money MUST-PASS) ═══
+  ✓ 1a confirmation states plan, $249.00 USD, monthly, the next renewal date and the online cancel link
+  ✓ 1b it goes from the billing lifecycle rail with a ledger cycle per subscription and recipient
+  ✓ 1c asking again hands the ledger the SAME cycle (sent once); another subscription gets another (control)
+  ✓ 1d CONTRAST a yearly plan states $1,990.00 USD and annually
+  ✓ 1e HELD when the preview fails: no email, no number, one operator alert
+  ✓ 1e HELD when a proration line: no email, no number, one operator alert
+  ✓ 1e HELD when no amount: no email, no number, one operator alert
+  ✓ 1f a subscription set to cancel gets no email and no alert
+  ✓ 1r fixed plus metered: the total from Stripe, the date, both parts, and that it can change
+  ✓ 1s metered only: the usage to date is stated with a $0.00 fixed portion
+  ✓ 1t zero usage so far states $0.00 usage to date and the fixed amount
+  ✓ 1t a metered-only preview with no line and $0 is still sent
+  ✓ 1u CONTRAST lines that cannot be attributed: the total is stated with no invented split
+  ✓ 1u CONTROL a metered subscription is still held on an unknown currency
+  ✓ 1v the billing webhook sends the confirmation once the row is linked
+
+═══ 1b — cancelling: one reach, ledgered, Stripe's own end date ═══
+  ✓ 1w the solo owner of record may cancel; another agent may not (control)
+  ✓ 1x cancel sets Stripe to end at period end, stores Stripe's end date (not now), and is ledgered
+  ✓ 1y another tenant's seat cannot cancel it
+
+═══ 1c — the recovered checklist: Stripe's own amounts, the brokerage's zone, who may cancel, Stripe calls ═══
+  ✓ 1g the email states Stripe's own $199.20 with a 20% coupon, that it renews automatically and how to cancel
+  ✓ 1g the email states Stripe's own $344.00 for 5 seats, that it renews automatically and how to cancel
+  ✓ 1g the email states Stripe's own $268.92 with tax, that it renews automatically and how to cancel
+  ✓ 1h a three-month term reads 'every 3 months'
+  ✓ 1i HELD while tax is unfinished: no email, an operator alert
+  ✓ 1j HELD with no recipient: no email, an operator alert
+  ✓ 1k the date and the cancel-by time are in the brokerage's zone
+  ✓ 1l a team-lead owner of record may cancel online; an agent on the team may not
+  ✓ 1m the daily retry calls no Stripe for a subscription past the window (CONTROL: a new one is read)
+
+═══ 2 — the renewal and trial reminders state the charge ═══
+  ✓ 2a the renewal reminder states $249.00 USD and the cancel link
+  ✓ 2b the trial-end reminder states the first charge
+  ✓ 2c CONTROL with no preview there is no invented number
+
+═══ 3 — Functional cookies have a switch ═══
+  ✓ 3a turning Functional off is stored and read back
+  ✓ 3b CONTRAST a choice stored before the switch reads as on; an opt-in region with no choice reads off
+  ✓ 3h a necessary-only choice stored before the switch carries forward as OFF
+  ✓ 3c the banner shows a Functional switch
+  ✓ 3d the partner-link cookie is set by default (control) and not set when Functional is off
+  ✓ 3e a European visitor who has made no choice gets no partner-link cookie; nor does an unknown region
+  ✓ 3f CONTRAST the same European visitor who turned Functional on gets it
+  ✓ 3g the signup door passes the same opt-in-region signal
+  ✓ 3e both chat widgets and sign-up ask the choice before keeping or using an identifier
+
+═══ 4 — a receipt names the signed-in person, from the session (driven) ═══
+  ✓ 4a a signed-in signer's receipt carries their users.id; an anonymous sign-up's carries none
+  ✓ 4b CONTROL without the write the receipt names nobody
+  ✓ 4c before packet m1604 the receipt is still written, without the column
+  ✓ 4d m1604 only adds an empty column (and its index): no trigger, no backfill (CONTROL: a backfill is caught)
+
+═══ 5 — visit linking never crosses brokerages ═══
+  ✓ 5a the signed-in portal seat links inside its own brokerage (control) and nowhere else
+  ✓ 5b MUTATION without the tenant predicate the other brokerage links
+
+═══ 6 — account deletion: the procedure and the request door ═══
+  ✓ 6a one person asks: one platform-lane deletion ticket; asking again is the same one
+  ✓ 6b an agent cannot ask for the brokerage account; a wrong email records nothing
+  ✓ 6c the owner of record who owes money is refused, whichever button
+  ✓ 6d an open data request refuses
+  ✓ 6e a squatted key: the request is still recorded, and two concurrent calls make one ticket
+  ✓ 6f the owner may ask for the brokerage account, and nothing is deleted
+  ✓ 6y the request records its own triage, so the hourly sweep never re-triages it
+  ✓ 6y-2 the requester is answered only with the fixed wording: what goes and what the law keeps, then a person
+  ✓ 6z a deletion ticket: no model with the AI gate refusing or allowing, only the fixed wording
+  ✓ 6z-2 a platform-lane ticket consults the tenant's AI gate: refused = no model (CONTRAST allowed = one call)
+  ✓ 6z-3 CONTROL without the deletion rule a model reads the request
+  ✓ 6t acceptance receipts and invoices are kept
+  ✓ 6u who runs it, how it is evidenced, and that no job exists
+  ✓ 6v CONTROL a copy without the receipts row is caught
+  ✓ 6v-2 the procedure keeps contacts (their consent rows cascade) and leaves the day count to the owner
+  ✓ 6w inactivity is labelled an exception with its likely source; provider deletes run before rows; no automatic retry; keep no clock
+  ✓ 6x the export note says counsel has not reviewed
+  ✓ 6n the card is on My Profile
+
+═══ 9 — the two loops (SIMULATED journeys) ═══
+  ✓ 9a weekend: a Friday request is not reminded or breached on Sunday
+  ✓ 9b before the acknowledgement target: one reminder across two ticks
+  ✓ 9c at the acknowledgement target: one escalation
+  ✓ 9d day 23 and day 30: one reminder before and one at the completion target, each a ledger row
+  ✓ 9e CONTROL without the stage nobody is reminded
+  ✓ 9f CONTROL counting weekends escalates on Sunday
+  ✓ 9g completed mid-escalation: nobody is told and the next tick finds nothing
+  ✓ 9h an unreadable queue is a failed run, never a clean zero
+  ✓ 9i CONTRAST an ordinary high ticket keeps the 4-hour clock
+  ✓ 9j the request door files the deletion category and only platform staff close it
+  ✓ 9k the deletion reminder is raised with no delete, and its source calls no model
+  ✓ 9l an annual renewal is announced 30 days ahead, once
+  ✓ 9m CONTRAST a monthly renewal keeps 7 days
+  ✓ 9n CONTROL a 7-day lead sends no annual notice at 29 days
+  ✓ 9o a row with no period start: Stripe says it is annual and the notice goes
+  ✓ 9p undelivered at 3 days: held at the first late attempt, billing told once
+  ✓ 9q undelivered at 2 days: paused once, read back, billing told, second tick acts no more
+  ✓ 9r a hold nobody lifts is raised once more
+  ✓ 9s after a person resumes, the sweep does not pause it again
+  ✓ 9t a notice delivered late, before the charge: the charge is held (never 1.5 days of notice)
+  ✓ 9t-1 the day before the 30 days end, nothing resumes and no draft is collected
+  ✓ 9t-2 after 30 days collection resumes exactly once: pause off, the held draft on, read back, ledgered
+  ✓ 9t-3 held undelivered: the notice still goes while paused, states the exact amount and the moved date
+  ✓ 9t-4 …and it resumes 30 days after THAT delivery, not after the hold
+  ✓ 9t-5 monthly delivered 6 days out: held, then collected 7 days after delivery
+  ✓ 9t-6 CONTRAST a notice delivered with the whole lead ahead holds nothing
+  ✓ 9t-11 first emailed 20 days out: held first, and that email states the moved date, not the old one
+  ✓ 9t-12 CONTROL an on-time notice keeps the original date and is not held
+  ✓ 9t-13 CONTROL holding only after the send writes the old date
+  ✓ 9t-14 1,001 released holds and one unreleased: the unreleased one is resumed
+  ✓ 9t-15 CONTROL a newest-first read capped at 1,000 misses it
+  ✓ 9t-16 a refused pause is retried every tick (past the 3-failure cap) until it lands
+  ✓ 9t-17 the hold after the original-date email sends exactly ONE corrected notice, in the moved wording
+  ✓ 9t-18 it resumes 30 days after the CORRECTED notice, never before the date that notice gave
+  ✓ 9t-19 CONTROL without the corrected send the only email keeps the old date
+  ✓ 9t-20 250 ids are read in chunks of at most 100 and the unreleased hold still resumes
+  ✓ 9t-21 CONTROL an unchunked read sends all 250 at once
+  ✓ 9p-5 both the ledger and the exception store refused: platform staff are rung and it answers 'could_not_escalate'
+  ✓ 9t-7 cancelled during the hold: nothing is collected and billing is told to void the draft
+  ✓ 9t-8 CONTRAST a pause a person set afterwards is left alone
+  ✓ 9t-9 a resume Stripe does not show back is not recorded as done, and is said
+  ✓ 9t-10 CONTROL without the release the hold is never lifted
+  ✓ 9u unreadable subscription: a hold is attempted and 'could not check' is escalated, never silent
+  ✓ 9v a pause Stripe does not show back is not reported as held
+  ✓ 9w a same-price monthly renewal is charged on time: never paused, the notice retried each tick, billing told once
+  ✓ 9w-2 a monthly renewal that changes the price is held
+  ✓ 9w-3 a monthly renewal that ends a promotional price is held
+  ✓ 9w-4 CONTROL without the comparison the routine renewal is paused too
+  ✓ 9w-5 the charged renewal's receipt states Stripe's paid amount, once per invoice and person, from the webhook
+  ✓ 9x a subscription set to cancel is not paused
+  ✓ 9y CONTROL without the stage the annual charge goes unheld
+  ✓ 9u-2 the subscriptions read refused: nothing sent or paused, ONE 'could not check' item and bell across two ticks, the result says unchecked
+  ✓ 9u-3 send ledger unreadable, annual 10 days out: refused, one item, one bell
+  ✓ 9u-3 send ledger unreadable, monthly 5 days out: refused, one item, one bell
+  ✓ 9u-4 the dunning cron records FAILURE when a record could not be read (CONTRAST: success when it could)
+  ✓ 9p-2 the exception store with its reads refused: still one escalation across two ticks
+  ✓ 9p-2 the exception store with its inserts refused: still one escalation across two ticks
+  ✓ 9p-3 two concurrent ticks: one escalation, one row
+  ✓ 9p-4 the dedupe ledger itself refused: one exception item per subject, never a second bell
+  ✓ 9z the hold keeps the invoice as a draft: nothing charged, nothing voided
+
+═══ 7 — nothing model-authored reaches an appraiser ═══
+  ✓ 7a the existing send block refuses AI-sourced or unknown comparables and passes a clean packet
+  ✓ 7b the listing binder's appraiser section calls no model (it prints recorded facts)
+  ✓ 7c CONTROL the finder sees the sibling section's model call, and a planted one here
+  ✓ 7d the reach inventory names this door
+  ✓ 7e an already-stored model-written appraiser section is withheld, with its hosted PDF
+  ✓ 7f CONTRAST the recorded-facts section is left as it is
+  ✓ 7g a re-render never prints the old words
+  ✓ 7h both job readers pass through the withholding; lot size carries its unit
+  ✓ 7i DRIVEN the reconsideration package is stored facts: no AI-sourced comparable, no model rationale, the factual adjustment kept
+  ✓ 7i-2 a comparable with NO recorded source is not in the package
+  ✓ 7i-3 one provenance rule: provider and MLS rows pass; no record, 'none' and an AI search do not
+  ✓ 7i-4 CONTROL the old filter lets the unsourced row through
+  ✓ 7i-5 the appraiser packet applies the same rule where it gathers comparables (source check)
+  ✓ 7j MUTATION without the filter the model's words reach the package
+  ✓ 7l a blank contract price prints no price at all: the model's recommended price never appears
+  ✓ 7m CONTROL the old fallback puts the model's number on the page
+  ✓ 7k it calls no model and is in the reach inventory
+  ✓ 7n an old binder in the library is labelled, and the appraiser send door refuses a listing packet
+  ✓ 7o the provider-account voice and face tasks are platform staff's, with tenant words that do not send the tenant to the platform's account
+
+═══ 7b — the requester is told by email and bell; a provider deletion is a task and a ledger entry (driven) ═══
+  ✓ 7p closing a deletion request tells the person who asked by bell AND email
+  ✓ 7q the email refused: the staff action does not return ok and says the person was NOT told
+  ✓ 7r the bell refused: not ok either
+  ✓ 7s CONTROL without the check the action claims success
+  ✓ 7t the deletion request is acknowledged by email too, in the fixed wording
+  ✓ 7u a withdrawn face: platform staff are told AND a task row and a ledger entry are written
+  ✓ 7v CONTROL a bell-only deletion leaves no task
+  ✓ 7w withdrawing the same face a second time writes a second task
+  ✓ 7x CONTROL keyed on the words alone, the second withdrawal writes nothing
+
+═══ 8 — counsel packet (every file stays DRAFT) ═══
+  ✓ 8a the packet says it is a partial rebuild and which drafts were not remade; the folder matches; every file is DRAFT
+  ✓ 8a CONTROL a planted file in the folder is caught, and removing it restores the answer
+  ✓ 8d the renewal-law, annual-reminder, records and biometric questions are asked
+  ✓ 8g m1408 is recorded as applied, with its date
+  ✓ 8 CONTROL the row finder returns nothing for a row that is not there
+
+RESULT: 156 passed, 0 failed

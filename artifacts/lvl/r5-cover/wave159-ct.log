@@ -1,0 +1,70 @@
+
+> vip-smart-real-estate-os@0.0.0 test:wave159-ct
+> tsx scripts/wave159-ct-guard.ts
+
+══════════════════════════════════════════════════
+ wave 159 · lane CT — the sphere is a TAG since m1361; the readers still find it, in their own tenant only
+══════════════════════════════════════════════════
+
+[A · the roster — a TYPE half and a TAG half]
+  ✓ LIFETIME_ROSTER's filter: lifetime_customer by TYPE alone (lane CV)
+  ✓ SPHERE_MANAGER_ROSTER's filter: lifetime_customer by type OR tagged 'sphere' (the Sphere Manager's book — CT's old lifetime filter)
+  ✓ SPHERE_ROSTER's filter: lifetime_customer by type OR tagged 'sphere' OR tagged 'referral_partner'
+  ✓ isOnContactRoster: the tag row and a legacy 'sphere' TYPE are on the SPHERE MANAGER's roster; the typed row is on both
+  ✓ REGRESSION CONTROL (lane CT's pin now fails) — the tag row and a legacy 'sphere' TYPE are NOT on the lifetime roster
+  ✓ POSITIVE CONTROL — isOnContactRoster refuses a buyer, an untagged NULL, and (lifetime roster) a referral partner
+  ✓ isPastClient (the radar's row gate) reads the lifetime roster: the typed row is a past client; the tag row and the buyer are not (lane CV)
+  ✓ …a sphere member who was in a 'lifetime' NURTURE is still not a past client (nurture received ≠ business completed); 'closed' nurture still is
+
+[B · lib/sphere/next-best-actions.ts rankSphereActions — GONE QUIET, driven]
+  ✓ a contact with contact_type NULL + tags ['sphere'] IS found (tenant A, brokerage-wide)
+  ✓ another tenant's identically tagged contact is NOT found (nor its past client)
+  ✓ POSITIVE CONTROL — a lifetime_customer by TYPE is found
+  ✓ off-roster contacts are not found (a buyer, an untyped NULL, a referral partner on the LIFETIME roster)
+  ✓ exactly the roster: tenant A's three roster rows (a-tag, a-life, a2-tag) and nothing else
+  ✓ agent-scoped: the agent's own tag row is found, a colleague's tag row is not
+  ✓ POSITIVE CONTROL — the pre-m1361 type-only filter MISSES the tag row on this fake (the defect is real here)
+
+[C · lib/kernel/referral-radar.ts runReferralRadar — the past-client pull, driven]
+  ✓ the radar pass ran on the in-memory database without throwing
+  ✓ the past-client pull finds tenant A's typed past client and nothing else — no sphere tag row, nothing of tenant B (scanned = 1; lane CT's 3 now fails)
+  ✓ POSITIVE CONTROL — nothing was proposed (no life-event signal), so `scanned` measured the pull alone
+  ✓ no refused read was logged by the pull
+
+[D · census — the sphere is not filtered by the type list alone; every roster read carries its tenant]
+  ✓ app/actions/ai-client-gifting.ts: no contact_type filter by the type list alone
+  ✓ app/actions/ai-client-gifting.ts: reads the roster (1 roster read), each on contacts with a tenant predicate
+  ✓ app/actions/ai-referral-management.ts: no contact_type filter by the type list alone
+  ✓ app/actions/ai-referral-management.ts: reads the roster (1 roster read), each on contacts with a tenant predicate
+  ✓ app/actions/ai-sphere-management.ts: no contact_type filter by the type list alone
+  ✓ app/actions/ai-sphere-management.ts: reads the roster (2 roster reads), each on contacts with a tenant predicate
+  ✓ app/actions/ai-predictions.ts: no contact_type filter by the type list alone
+  ✓ app/actions/ai-predictions.ts: reads the roster (1 roster read), each on contacts with a tenant predicate
+  ✓ app/api/cron/lifetime-npv-forecast-rollup/route.ts: no contact_type filter by the type list alone
+  ✓ app/api/cron/lifetime-npv-forecast-rollup/route.ts: reads the roster (1 roster read), each on contacts with a tenant predicate
+  ✓ lib/kernel/brokerage-twin.ts: no contact_type filter by the type list alone
+  ✓ lib/kernel/brokerage-twin.ts: reads the roster (2 roster reads), each on contacts with a tenant predicate
+  ✓ lib/sphere/next-best-actions.ts: no contact_type filter by the type list alone
+  ✓ lib/sphere/next-best-actions.ts: reads the roster (1 roster read), each on contacts with a tenant predicate
+  ✓ lib/kernel/referral-radar.ts: no contact_type filter by the type list alone
+  ✓ lib/kernel/referral-radar.ts: reads the roster (1 roster read), each on contacts with a tenant predicate
+  · 8 files, 10 roster reads
+  ✓ POSITIVE CONTROL — the type-only finder sees the defect, spread and bare, and not inside a comment
+  ✓ POSITIVE CONTROL — the tenant finder flags a roster read with no tenant predicate, and passes one with it
+
+[E · isLifetimeRelationshipType + planNextBestExperience — the tag row gets the lifetime video]
+  ✓ isLifetimeRelationshipType: the typed row is lifetime; the tag row (tags passed) and a legacy 'sphere' spelling are NOT (lane CV), and 'sphere' is never mapped onto a type
+  ✓ POSITIVE CONTROL — isLifetimeRelationshipType refuses a referral-partner tag, an untagged NULL, a buyer, and a tag row whose tags were not passed
+  ✓ planNextBestExperience: a contact_type NULL + tags ['sphere'] contact → the agent's personal touch (agent_intervention), NOT the lifetime video (lane CT's pin now fails)
+  ✓ POSITIVE CONTROL — a lifetime_customer by TYPE gets the same video, same route
+  ✓ CONTROL — a referral-partner tag and an untagged NULL get no lifetime video route
+  ✓ the loader reads `tags` (EXPERIENCE_CONTACT_COLUMNS) and hands it to the planner's person
+  ✓ the sphere follow-up conductor's contact read selects `tags` (it hands that row to the same loader)
+  ✓ POSITIVE CONTROL — the census finders see a person with no tags and a select with no tags as missing
+  ✓ isSphereManaged(NULL type, ['sphere']) is the Sphere Manager's; with no tags it is not (the gap a one-argument caller falls into); neither is lifetime
+  ✓ contactTypeForContact(NULL, ['sphere']) is NO campaign audience (null — relationship only; CT's lifetime_customer now fails); POSITIVE CONTROL — untagged NULL is still a buyer
+    census: 23 call sites (definitions included) across 5462 lib/app files; no exemption
+  ✓ no stored-contact reader classifies lifetime from contact_type alone (every call hands over the row's tags)
+  ✓ POSITIVE CONTROL — the census sees a one-argument call and passes a two-argument one and a definition
+
+RESULT: 49 passed, 0 failed ✅ WAVE159_CT_PASS
