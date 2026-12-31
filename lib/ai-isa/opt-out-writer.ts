@@ -27,7 +27,7 @@ import { sentinelWrite, recordBestEffortLoss } from "@/lib/kernel/write-sentinel
 import { KernelEvent } from "@/lib/kernel/events"
 // From its own module, not the lib/kernel barrel (the barrel would drag every kernel module into each importer's graph).
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
-import { namesEverything, stopRequestChannels, type OptOutChannel } from "@/lib/ai-isa/opt-out-utils"
+import { namedChannels, namesEverything, stopRequestChannels, type OptOutChannel } from "@/lib/ai-isa/opt-out-utils"
 
 /**
  * Inbound provenance — the doors that verified a provider signature before calling.
@@ -354,6 +354,9 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
   // Determine scope of suppression. TOMBSTONE (§1.1): this writer's own "everything" list; SURVIVOR
   // lib/ai-isa/opt-out-utils.ts namesEverything.
   const isGlobal = stop ? stop.length === 4 : channel === "all" || namesEverything(rawMessage)
+  // EVIDENCE ONLY: the written channels (e-mail, mail) the person's own words name go on the record. What is suppressed is
+  // decided above, by the one stop rule; this never narrows or widens it.
+  const channelsNamed = namedChannels(words)
 
   // IDEMPOTENT ON THE MESSAGE (LV-COMMS): a redelivery that finds its own tag on every channel writes nothing at all.
   const tag = params.messageRef ? `[msg:${params.messageRef}/${entityId}]` : null
@@ -543,7 +546,7 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
       brokerage_id: brokerageId,
       gate_name: "opt_out_processor",
       allowed: false,
-      violations: [`Opt-out received via ${source}: ${channel}`],
+      violations: [`Opt-out received via ${source}: ${channel}`, ...(channelsNamed.length ? [`Channels the person named: ${channelsNamed.join(", ")}`] : [])],
       blocked_reason: `Contact opted out of ${channel} via ${source}`,
       actor_role: "system",
       entity_type: entityType,
@@ -574,6 +577,7 @@ export async function writeOptOut(supabase: Svc, brokerageId: string, params: Op
       source,
       global_dnc: globalDNC,
       channels_suppressed: channelsSuppressed,
+      channels_named: channelsNamed,
     })
 
     // THE consumer-facing compliance record of an opt-out. This is the row a
