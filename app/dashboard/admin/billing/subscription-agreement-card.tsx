@@ -117,7 +117,7 @@ export function SubscriptionAgreementCard({ initialView }: { initialView: Subscr
       <div className="flex items-center gap-2 flex-wrap">
         <h2 className="text-lg font-semibold">{template.name}</h2>
         <Badge variant="outline">{template.version_label ? `${template.version_label} (v${template.version})` : `v${template.version}`}</Badge>
-        {view.signature ? (
+        {view.signature && !view.legalNameChanged ? (
           <Badge className="bg-green-600">Signed</Badge>
         ) : (
           <Badge variant="secondary">Signature required</Badge>
@@ -129,7 +129,7 @@ export function SubscriptionAgreementCard({ initialView }: { initialView: Subscr
         </p>
       ) : null}
 
-      {view.signature ? (
+      {view.signature && !view.legalNameChanged ? (
         (() => {
           const sig = view.signature
           const att = readAttestationMethod((sig as unknown as { signature?: unknown }).signature)
@@ -172,6 +172,18 @@ export function SubscriptionAgreementCard({ initialView }: { initialView: Subscr
             the signature is recorded in-app for your brokerage.
             {view.priorAcceptances.length ? " A newer version is in force: your earlier acceptance stays on record below, and this version needs your acceptance again." : ""}
           </p>
+          {view.legalNameChanged ? (
+            // Legal r3b: the signed copy keeps the legal name it bound and is never rewritten; the new name signs again.
+            <p role="status" className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+              This agreement was signed as &ldquo;{view.legalNameChanged.signedAs}&rdquo;. Your brokerage&rsquo;s legal name is now
+              &ldquo;{view.legalNameChanged.now}&rdquo;, so it must be signed again. The earlier signed copy stays on record unchanged.
+            </p>
+          ) : null}
+          {view.fill?.fields.length ? (
+            <p className="text-xs text-muted-foreground">
+              Filled in from your records: {view.fill.fields.map((f) => `${f.fieldName.toLowerCase().replace(/_/g, " ")} (${f.sourceField ?? "record"})`).join("; ")}.
+            </p>
+          ) : null}
           {template.body_text ? (
             <pre className="text-xs whitespace-pre-wrap border rounded p-3 max-h-72 overflow-y-auto bg-muted/30">
               {template.body_text}

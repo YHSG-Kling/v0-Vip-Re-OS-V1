@@ -40,10 +40,11 @@
 import { headers } from "next/headers"
 import { createClient } from "@/lib/supabase/server"
 import { resolveTenantAdmin } from "@/lib/auth/resolve-user-role"
-import { mintContractDocumentUrl } from "@/lib/storage/platform-contract-document"
+import { mintContractDocumentUrl, platformLegalFieldValues } from "@/lib/storage/platform-contract-document"
 import {
   assessSignatoryAuthority, acceptanceRefusal, buildAcceptanceRow, readAcceptedCopy,
-  type AcceptanceTemplate, type AcceptedCopy,
+  fillLegalRunTimeFields, subscriberLegalFieldValues, legalFieldsMissingSentence, signedLegalNameChanged,
+  type AcceptanceTemplate, type AcceptedCopy, type LegalFieldValue,
 } from "@/lib/legal/subscription-agreement"
 
 // The bucket this lane's document arm lives in — read from the ONE upload
@@ -115,6 +116,22 @@ export interface SubscriptionAgreementView {
   signRefusal: string | null
   /** wave 151: the earlier acceptances of this brokerage (superseded versions) — retrievable, newest first. */
   priorAcceptances: Array<{ id: string; signed_name: string; signed_at: string; template_version: number | null; version_label: string | null }>
+  /** Legal r3b: the values the agreement on screen was filled with (each with the record it came from), and what no record holds. */
+  fill?: { fields: LegalFieldValue[]; missing: Array<{ fieldName: string; group: "subscriber" | "platform" }> } | null
+  /** Legal r3b: the agreement was signed under another legal name than the brokerage's record holds now — it must be signed again. */
+  legalNameChanged?: { signedAs: string; now: string } | null
+}
+
+/** Legal r3b (owner, 2026-12-31: "fill in the blanks by using the information based on the account or intake form") — the values
+ *  that fill the agreement for THIS tenant: its own brokerage row, read through the caller's client (RLS keeps it the session
+ *  tenant's — never a body field), and the platform operator's record. Deterministic lookups only; no model writes a value. */
+async function agreementFieldValues(supabase: Awaited<ReturnType<typeof createClient>>, brokerageId: string, at: Date): Promise<
+  { ok: true; values: Record<string, LegalFieldValue>; legalName: string | null } | { ok: false; error: string }
+> {
+  const { data, error } = await supabase.from("brokerages").select("name, address, address_line2, city, state, zip, email").eq("id", brokerageId).maybeSingle()
+  if (error) return { ok: false, error: `Could not read your brokerage's record to fill in the agreement: ${error.message}` }
+  const row = (data ?? null) as { name?: string | null } | null
+  return { ok: true, values: { ...(await platformLegalFieldValues()), ...subscriberLegalFieldValues({ acceptedAt: at, brokerage: data ?? null }) }, legalName: row?.name ?? null }
 }
 
 // ─── What the tenant sees on the billing/activation surface ──────────────────
@@ -192,17 +209,25 @@ export async function getSubscriptionAgreementAction(): Promise<
   // Only mint when body_text is absent — a template with inline text needs no
   // link, and minting one nobody will render would be wasted work on every read.
   const documentUrl = tpl.body_text?.trim() ? null : await mintContractDocumentUrl(tpl.body_storage_path)
+  // Legal r3b: the signer reads the FILLED agreement — the same fill the sign door below repeats on its own, never trusted from here.
+  const values = await agreementFieldValues(supabase, caller.brokerage_id as string, new Date())
+  if (!values.ok) return { ok: false, error: values.error }
+  const fill = tpl.body_text?.trim() ? fillLegalRunTimeFields(tpl.body_text, "subscription_agreement", values.values) : null
+  const legalNameChanged = signature ? signedLegalNameChanged(signature.signatory, values.legalName) : null
 
   return {
     ok: true,
     view: {
-      template: template as SubscriptionAgreementView["template"],
+      template: { ...(template as NonNullable<SubscriptionAgreementView["template"]>), body_text: fill ? fill.text : tpl.body_text },
+      fill: fill ? { fields: fill.fields, missing: fill.missing } : null,
+      legalNameChanged,
       signature: signature ? { id: signature.id, signed_name: signature.signed_name, signed_at: signature.signed_at, template_version: signature.template_version, signature: signature.signature, version_label: signature.version_label, content_sha256: signature.content_sha256, signatory: signature.signatory } : null,
       // RE-ACCEPTANCE: a new active version this brokerage has not accepted leaves it awaiting, whatever it accepted before.
-      awaitingSignature: !signature,
+      awaitingSignature: !signature || !!legalNameChanged,
       documentUrl,
-      canSign,
-      signRefusal,
+      // A field no record holds is named, and the agreement is not offered for signature with it blank.
+      canSign: canSign && !fill?.missing.length,
+      signRefusal: fill?.missing.length ? legalFieldsMissingSentence(fill.missing) : signRefusal,
       priorAcceptances: acceptances.filter((a) => a.template_id !== tplId).map((a) => ({ id: a.id, signed_name: a.signed_name, signed_at: a.signed_at, template_version: a.template_version, version_label: a.version_label })),
     },
   }
@@ -257,7 +282,7 @@ export async function signSubscriptionAgreementAction(input: {
   // of the gate.
   const { data: template, error: tplErr } = await supabase
     .from("platform_contract_templates")
-    .select("id, version, version_label, content_sha256, approval_status, is_active, body_text, body_storage_path")
+    .select("id, version, version_label, content_sha256, approval_status, is_active, body_text, body_storage_path, contract_type")
     .eq("id", input.templateId)
     .eq("contract_type", "subscription_agreement")
     .maybeSingle()
@@ -290,14 +315,22 @@ export async function signSubscriptionAgreementAction(input: {
 
   // Already signed? The record is immutable — say so instead of failing on the
   // unique constraint.
-  const { data: existing, error: existErr } = await supabase
+  // Legal r3b: the values that fill it, read now for THIS signature (the session's tenant) — the record as it stands at signing.
+  const signedAt = new Date()
+  const values = await agreementFieldValues(supabase, caller.brokerage_id as string, signedAt)
+  if (!values.ok) return { ok: false, error: values.error }
+  const { data: existingRows, error: existErr } = await supabase
     .from("tenant_contract_signatures")
-    .select("id")
+    .select("id, signatory")
     .eq("brokerage_id", caller.brokerage_id)
     .eq("template_id", input.templateId)
-    .maybeSingle()
+    .order("signed_at", { ascending: false })
+    .limit(1)
   if (existErr) return { ok: false, error: `Could not check for an existing signature: ${existErr.message}` }
-  if (existing) return { ok: true, signatureId: (existing as { id: string }).id }
+  const existing = ((existingRows ?? []) as Array<{ id: string; signatory: Record<string, unknown> | null }>)[0] ?? null
+  // Signed already under the legal name the record holds now → that record stands. Signed under ANOTHER name → this is the
+  // re-acceptance the name change asks for (a new row; the earlier one is never rewritten).
+  if (existing && !signedLegalNameChanged(existing.signatory, values.legalName)) return { ok: true, signatureId: existing.id }
 
   // THE LEGAL ENTITY BOUND — the brokerage row as it stands (RLS: the caller's own tenant).
   const { data: entity, error: entityErr } = await supabase
@@ -317,6 +350,8 @@ export async function signSubscriptionAgreementAction(input: {
     ip: hdrs.get("x-forwarded-for") ?? hdrs.get("x-real-ip"), userAgent: hdrs.get("user-agent"),
     // The in-app record rail IS the execution method — no provider, nothing simulated (stated by this door, recorded on the row).
     method: "in_app_click_to_sign",
+    now: signedAt,
+    fieldValues: values.values,
   })
   if (!built.ok) return { ok: false, error: built.error }
 
