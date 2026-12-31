@@ -208,7 +208,9 @@ function gateSource() {
   const leadQa = src("app/actions/lead-quick-actions.ts")
   const contactQa = src("app/actions/contact-quick-actions.ts")
   check("hand-verifying a LEAD address stamps the CASS marker (so the mail gate does not re-bill it)",
-    /mailing_address_verified: data\.verified, mailing_address_source: CASS_SOURCE/.test(leadQa))
+    // stricter assertion (wave 160 TZC): the gate's own verdict rule decides the flag, and no verdict writes nothing.
+    ((s: string) => /mailing_address_verified: deliverable, mailing_address_source: CASS_SOURCE/.test(s) && /const deliverable = decision\.action === "proceed"/.test(s) && /decision\.action === "defer"\) return/.test(s))(leadQa))
+  check("…CONTROL the finder refuses a flag taken from the raw provider answer", !/mailing_address_verified: deliverable/.test("mailing_address_verified: data.verified, mailing_address_source: CASS_SOURCE"))
   check("hand-verifying a CONTACT address stamps marker + timestamp",
     /mailing_address_source:\s+CASS_SOURCE/.test(contactQa) && /mailing_address_verified_at:/.test(contactQa))
   check("both READ the write error — a swallowed refusal would report a verification that never landed",
