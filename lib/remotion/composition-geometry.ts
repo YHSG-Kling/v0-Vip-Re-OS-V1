@@ -74,46 +74,46 @@ export interface RegisteredGeometry {
  * Proven field-for-field against remotion/Root.tsx by test:remotion-setup §3.
  */
 export const COMPOSITION_GEOMETRY: Record<string, RegisteredGeometry> = {
-  AffordabilitySnapshotReel: { width: 1080, height: 1080, fps: 30, duration_frames: 450 },
+  AffordabilitySnapshotReel: { width: 1080, height: 1080, fps: 30, duration_frames: 480 },
   AgentExplainerReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2880 },
   AgentTalkingHeadReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2820 },
   BuyerConsultationSlide: { width: 1920, height: 1080, fps: 30, duration_frames: 180 },
-  CMAReel: { width: 1080, height: 1080, fps: 30, duration_frames: 720 },
+  CMAReel: { width: 1080, height: 1080, fps: 30, duration_frames: 810 },
   CarouselSlide: { width: 1080, height: 1350, fps: 30, duration_frames: 1 },
-  ComingSoonReel: { width: 1080, height: 1080, fps: 30, duration_frames: 1500 },
+  ComingSoonReel: { width: 1080, height: 1080, fps: 30, duration_frames: 1560 },
   DoorHanger: { width: 1350, height: 3375, fps: 30, duration_frames: 1 },
   EquityReportReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2430 },
   ExplainerAnimReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2880 },
   // Wave 159 (159V) — the CAP (551 s: the listing_presentation_full body max of 540 s + 11 s of cards and call to action), not the length: calculateMetadata sets the real duration from the
   // planned timeline (lib/video/full-presentation-composition.ts). Row: m1355 (OWNER SQL PACKET, not applied).
   FullListingPresentation: { width: 1920, height: 1080, fps: 30, duration_frames: 16530 },
-  JustListedReel: { width: 1080, height: 1920, fps: 30, duration_frames: 1500 },
-  JustListedReelHorizontal: { width: 1920, height: 1080, fps: 30, duration_frames: 1530 },
-  JustListedReelSquare: { width: 1080, height: 1080, fps: 30, duration_frames: 1470 },
-  JustSoldReelSquare: { width: 1080, height: 1080, fps: 30, duration_frames: 1470 },
+  JustListedReel: { width: 1080, height: 1920, fps: 30, duration_frames: 1530 },
+  JustListedReelHorizontal: { width: 1920, height: 1080, fps: 30, duration_frames: 1560 },
+  JustListedReelSquare: { width: 1080, height: 1080, fps: 30, duration_frames: 1530 },
+  JustSoldReelSquare: { width: 1080, height: 1080, fps: 30, duration_frames: 1530 },
   LeadMagnetCard: { width: 1200, height: 630, fps: 30, duration_frames: 1 },
   ListingFlyer: { width: 2625, height: 3375, fps: 30, duration_frames: 1 },
   ListingPresentationSlide: { width: 1920, height: 1080, fps: 30, duration_frames: 180 },
   ListingSectionReel: { width: 1920, height: 1080, fps: 30, duration_frames: 1350 },
-  MarketUpdateReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2370 },
+  MarketUpdateReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2430 },
   // Lane 78D — the CAP (20 min), not the length: Root.tsx's calculateMetadata
   // sets the real durationInFrames from the narration
   // (lib/video/memory-video-composition.ts memoryVideoDurationFrames). Row
   // lands with supabase/migrations/m659-memory-video-reel-composition.sql.
   MemoryVideoReel: { width: 1920, height: 1080, fps: 30, duration_frames: 36000 },
-  NeighborhoodSpotlightReel: { width: 1080, height: 1080, fps: 30, duration_frames: 1950 },
+  NeighborhoodSpotlightReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2010 },
   NewsletterDigestThumb: { width: 1200, height: 630, fps: 30, duration_frames: 1 },
-  NewsletterDigestVideo: { width: 1080, height: 1920, fps: 30, duration_frames: 1950 },
-  OpenHouseAnnounceReel: { width: 1080, height: 1080, fps: 30, duration_frames: 1500 },
-  PartnersMeetingReel: { width: 1920, height: 1080, fps: 30, duration_frames: 3720 },
-  PhotoWalkthroughReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2850 },
+  NewsletterDigestVideo: { width: 1080, height: 1920, fps: 30, duration_frames: 1980 },
+  OpenHouseAnnounceReel: { width: 1080, height: 1080, fps: 30, duration_frames: 1560 },
+  PartnersMeetingReel: { width: 1920, height: 1080, fps: 30, duration_frames: 3795 },
+  PhotoWalkthroughReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2880 },
   PostcardBack4x6: { width: 1275, height: 1875, fps: 30, duration_frames: 1 },
   PostcardBack6x9: { width: 1875, height: 2775, fps: 30, duration_frames: 1 },
   PostcardFront4x6: { width: 1275, height: 1875, fps: 30, duration_frames: 1 },
   PostcardFront6x9: { width: 1875, height: 2775, fps: 30, duration_frames: 1 },
   ProductPromoReel: { width: 1080, height: 1920, fps: 30, duration_frames: 3720 },
-  TeammateExplainerReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2865 },
-  TestimonialReel: { width: 1080, height: 1080, fps: 30, duration_frames: 1920 },
+  TeammateExplainerReel: { width: 1080, height: 1080, fps: 30, duration_frames: 2880 },
+  TestimonialReel: { width: 1080, height: 1080, fps: 30, duration_frames: 1980 },
   VideoCoverThumb: { width: 1200, height: 630, fps: 30, duration_frames: 1 },
 }
 

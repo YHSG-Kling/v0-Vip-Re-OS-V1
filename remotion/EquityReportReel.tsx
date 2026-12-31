@@ -36,6 +36,7 @@
  * animation. The pure formatters + the equity-mode decision are exported so the
  * simulator can assert the prop contract without a render context.
  */
+import { EndCard } from "./components/EndCard"
 import React from "react"
 import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
 import { computeAssemblyTimeline } from "../lib/video/assembly-timeline"
@@ -47,9 +48,8 @@ import { thirdsPanelSplit } from "../lib/video/pip-panel-split"
 import { SafeImg } from "./components/SafeImg"
 import { horizontalBars } from "../lib/charts/geometry"
 import { ordinal } from "../lib/format/ordinal"
-import { QrOutroBadge } from "./components/QrOutroBadge"
 import { AvatarPIP } from "./components/AvatarPIP"
-import { cinemaDisclosureStyle, cinemaFrame } from "../lib/video/cinema-finish"
+import { cinemaFrame } from "../lib/video/cinema-finish"
 import { CaptionLayer } from "./components/CaptionLayer"
 import { AdPlacementChrome } from "./components/AdPlacementChrome"
 import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
@@ -439,27 +439,15 @@ export const EquityReportReel: React.FC<EquityReportReelProps> = ({
 
       {/* OUTRO — agent + EHO + tracked QR. 14-18s */}
       <Sequence from={COVER + BODY} durationInFrames={OUTRO}>
-        <AbsoluteFill style={{
-          display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-          padding: 64, textAlign: "center", backgroundColor: brandColors.primaryColor, color: "#fff",
-        }}>
-          <div style={{ fontSize: 52, fontWeight: 800, lineHeight: 1.1, marginBottom: 24 }}>
-            Want a precise picture? Let&apos;s talk.
-          </div>
-          <div style={{ fontSize: 36, color: brandColors.accentColor, fontWeight: 700 }}>{agentName}</div>
-          {/* Wave 89 — the disclosure on the safe bottom inset at the caption
-              step (cinemaDisclosureStyle); it was 24 px from the edge in 14 px type. */}
-          <div style={{ position: "absolute", ...cinemaDisclosureStyle(width, height) }}>
-            Estimates only · not an appraisal{brandColors.brokerageName ? ` · ${brandColors.brokerageName}` : ""}
-            {showEho && " · Equal Housing Opportunity"}
-          </div>
-          <QrOutroBadge
-            qrCodeDataUrl={qrCodeDataUrl}
-            caption={qrCaption ?? "Scan for your equity update"}
-            primaryColor={brandColors.primaryColor}
-            accentColor={brandColors.accentColor}
-          />
-        </AbsoluteFill>
+        {/* The one brand end card (remotion/components/EndCard.tsx), wave 160: the outro this file typed itself is gone. */}
+        <EndCard
+          brand={{ ...brandColors, showEhoMark: showEho }}
+          headline={"Want a precise picture? Let's talk."}
+          subline={agentName}
+          footer={"Estimates only · not an appraisal"}
+          qrCodeDataUrl={qrCodeDataUrl}
+          qrCaption={qrCaption ?? "Scan for your equity update"}
+        />
       </Sequence>
 
       {/* Duration anchor — guarantees the renderer knows the full length. */}

@@ -25,17 +25,17 @@
  *                          + address in a clean horizontal split
  *   17–20s OUTRO CTA     — full-width CTA + agent contact + EHO
  */
+import { EndCard } from "./components/EndCard"
 import React from "react"
 import { Audio } from "@remotion/media"
 import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
 import { computeAssemblyTimeline } from "../lib/video/assembly-timeline"
 import { bodyTailFrames, compositionBookends } from "../lib/video/duration-model"
 import { SafeImg } from "./components/SafeImg"
-import { QrOutroBadge } from "./components/QrOutroBadge"
 import { mlsNeutralTitle } from "../lib/video/render-cut"
 import { CaptionLayer } from "./components/CaptionLayer"
 import type { CaptionCue } from "../lib/video/caption-plan"
-import { cinemaDisclosureStyle, cinemaFrame, slideDisclosureText } from "../lib/video/cinema-finish"
+import { cinemaFrame, slideDisclosureText } from "../lib/video/cinema-finish"
 import { brollMountWindows, fitBodyVisualPlan, photoSpansAround, type BodyVisualPlan } from "../lib/video/body-visual-model"
 import { PlannedBrollLayer, type BrollClip } from "./_BrollLayer"
 
@@ -250,33 +250,16 @@ export const JustListedReelHorizontal: React.FC<JustListedReelHorizontalProps> =
 
       {/* OUTRO CTA — 17-20s. */}
       <Sequence from={COVER + BODY} durationInFrames={CTA}>
-        <AbsoluteFill style={{
-          display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-          padding: 80, textAlign: "center", backgroundColor: brand.primaryColor, color: "#fff",
-        }}>
-          <BrandHeader logoUrl={mlsClean ? undefined : brand.logoUrl} top={safe.top} left={safe.left} right={safe.right} />
-          <div style={{ fontSize: 108, fontWeight: 900, lineHeight: 1.05, marginBottom: 32 }}>
-            {finalCta}
-          </div>
-          {!mlsClean && brand.agentName && (
-            <div style={{ fontSize: 44, color: brand.accentColor, fontWeight: 700 }}>{brand.agentName}</div>
-          )}
-          {/* Wave 89 — the disclosure on the safe bottom inset at the caption
-              step (cinemaDisclosureStyle); it was 24 px from the edge in 16 px type. */}
-          {/* Wave 91 (lane 91E): brokerage · Equal Housing Opportunity · license through the ONE
-              composer (slideDisclosureText) — it printed the mark and the license with no brokerage
-              name, and a dangling " · " when no license was staged. The MLS cut stays unbranded. */}
-          <div style={{ position: "absolute", ...cinemaDisclosureStyle(width, height) }}>
-            {disclosure}
-          </div>
-          <QrOutroBadge
-            mlsClean={mlsClean}
-            qrCodeDataUrl={qrCodeDataUrl}
-            caption={qrCaption ?? "Scan to tour"}
-            primaryColor={brand.primaryColor}
-            accentColor={brand.accentColor}
-          />
-        </AbsoluteFill>
+        {/* The one brand end card (remotion/components/EndCard.tsx), wave 160: the outro this file typed itself is gone. */}
+        <EndCard
+          brand={brand}
+          headline={finalCta}
+          subline={brand.agentName}
+          detail={qrCodeDataUrl && !mlsClean ? null : (brand.agentPhone)}
+          qrCodeDataUrl={qrCodeDataUrl}
+          qrCaption={qrCaption ?? "Scan to tour"}
+          mlsClean={mlsClean}
+        />
       </Sequence>
 
       <Sequence from={durationInFrames - 1} durationInFrames={1}>
