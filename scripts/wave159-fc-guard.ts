@@ -29,7 +29,7 @@
  * Writes only temporary directories it removes.
  */
 import { registerHooks } from "node:module"
-import { readFileSync, existsSync, statSync, mkdtempSync, writeFileSync, rmSync } from "node:fs"
+import { readFileSync, existsSync, statSync, mkdtempSync, writeFileSync, rmSync, realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { pathToFileURL } from "node:url"
 import { join } from "node:path"
@@ -307,9 +307,25 @@ async function main() {
   // this, screenshots looked good". The old rule here ("nothing floats over a wide screen", 46f0547c6) was never his ruling.
   const FLOATS = (s: string, a: string) => /<PageContextAssistant\b[\s\S]*?launcher="floating"/.test(s) && !/launcher="header"/.test(s) && /launcher === "floating"/.test(a)
     && !/\blg:hidden\b[^>]*data-floating-launcher|data-floating-launcher[^>]*\blg:hidden\b/.test(a)
-  const CLEARS = (s: string) => /data-launcher-clearance="" className="h-\[calc\(var\(--launcher-base\)_\+_4rem\)\] lg:h-20"/.test(s) && /showAIAssistant \? "lg:pr-14"/.test(s)
-  check("D NEGATIVE POSITIVE CONTROL: the finder refuses the 46f0547c6 shell (launcher=\"header\") and a shell with no gutter for the button",
-    !FLOATS('<PageContextAssistant role={r} userId={id} launcher="header" />', 'launcher === "floating"') && !CLEARS('<div data-launcher-clearance="" className="h-[calc(var(--launcher-base)_+_4rem)] lg:h-20" />'))
+  const CLEARS = (s: string) => /data-launcher-clearance="" className="h-\[calc\(var\(--launcher-base\)_\+_4rem\)\] lg:h-20"/.test(s)
+  check("D NEGATIVE POSITIVE CONTROL: the finder refuses the 46f0547c6 shell (launcher=\"header\") and a shell with no page-end clearance",
+    !FLOATS('<PageContextAssistant role={r} userId={id} launcher="header" />', 'launcher === "floating"') && !CLEARS('<div data-launcher-clearance="" className="h-24" />'))
+  const MIC_SEEN = (m: string, hd: string) => /\binline-flex\b/.test(m) && !/["'`][^"'`\n]*(?<![\w-])(?:hidden|lg:inline-flex)(?![\w-])[^"'`\n]*["'`]/.test(m) && /\{voiceLauncher && <FloatingVoiceFAB \/>\}/.test(hd)
+  check("D POSITIVE the voice mic is visible in the header at every width", MIC_SEEN(mic, hdr))
+  check("D NEGATIVE POSITIVE CONTROL: the finder refuses a mic hidden below lg", !MIC_SEEN('className="hidden lg:inline-flex h-10"', "{voiceLauncher && <FloatingVoiceFAB />}"))
+  // the gutter is COMPUTED from the sheet's own variables, the ones the button is sized and placed by
+  const px = (sheet: string, expr: string): number => expr.replace(/^calc\((.*)\)$/, "$1").split(/\s\+\s/).reduce((n, part) => {
+    const v = /^var\((--[\w-]+)\)$/.exec(part.trim())
+    if (v) { const d = new RegExp(`${v[1]}:\\s*([^;]+);`).exec(sheet); return n + (d ? px(sheet, d[1].trim()) : NaN) }
+    const len = /^([\d.]+)(rem|px)$/.exec(part.trim())
+    return n + (len ? Number(len[1]) * (len[2] === "rem" ? 16 : 1) : NaN)
+  }, 0)
+  const sheet = raw("app/globals.css")
+  const GUTTER = (s: string, sh: string) => /showAIAssistant \? "lg:pr-\[var\(--launcher-gutter\)\]"/.test(sh) && px(s, "var(--launcher-gutter)") >= px(s, "var(--launcher-right)") + px(s, "var(--launcher-size)")
+  check("D POSITIVE the lg gutter is at least the button's offset plus its width, and the button is sized by that width",
+    GUTTER(sheet, shell) && /width: "var\(--launcher-size, 52px\)"/.test(ai) && /bottom: "var\(--launcher-base/.test(ai),
+    { gutter: px(sheet, "var(--launcher-gutter)"), needs: px(sheet, "var(--launcher-right)") + px(sheet, "var(--launcher-size)") })
+  check("D NEGATIVE POSITIVE CONTROL: a shrunken gutter (56px, the old lg:pr-14) fails", !GUTTER(sheet.replace(/--launcher-gutter:\s*[^;]+;/, "--launcher-gutter: 3.5rem;"), shell))
   check("D POSITIVE the dashboard shell mounts the floating AI button at every width, with the page-end clearance and the lg gutter that keeps it off page controls",
     FLOATS(shell, ai) && CLEARS(shell) && !/<FloatingVoiceFAB\b/.test(shell) && /\{voiceLauncher && <FloatingVoiceFAB \/>\}/.test(hdr))
   check("D NEGATIVE the portals are unaffected: their layout mounts no shell assistant and keeps its own launcher and clearance",
@@ -423,7 +439,7 @@ async function main() {
     const dirs = [0, 1, 2].map(() => mkdtempSync(join(tmpdir(), "own-dev-")))
     const [mine, other, logs] = dirs
     // stand-ins with the argv the old pattern matched ("node … next dev"), each leading its own group as start-dev.sh does
-    const server = (cwd: string) => spawn("node", ["-e", "setTimeout(() => {}, 60000)", "next", "dev"], { cwd, detached: true, stdio: "ignore" })
+    const server = (cwd: string) => spawn("node", ["-e", "setTimeout(() => {}, 60000)", "next", "dev", realpathSync(cwd)], { cwd, detached: true, stdio: "ignore" })
     const a = server(mine), b = server(other)
     const alive = (p: { pid?: number }) => { try { return !/\) Z /.test(readFileSync(`/proc/${p.pid}/stat`, "utf8")) } catch { return false } }
     await new Promise((r) => setTimeout(r, 500))
@@ -432,6 +448,13 @@ async function main() {
     writeFileSync(join(logs, "next-dev.pid"), String(b.pid))
     const foreign = await stopOwnDevServer(logs, mine)
     check("H NEGATIVE: a recorded pid running from another tree is not killed", foreign.stopped === false && alive(b), foreign)
+    writeFileSync(join(logs, "next-dev.pid"), String(a.pid))
+    const sleeper = spawn("sleep", ["60"], { cwd: mine, detached: true, stdio: "ignore" })
+    writeFileSync(join(logs, "next-dev.pid"), String(sleeper.pid))
+    await new Promise((r) => setTimeout(r, 300))
+    const reused = await stopOwnDevServer(logs, mine)
+    check("H NEGATIVE: a reused pid running something else from the tree is not killed", reused.stopped === false && alive(sleeper), reused)
+    try { process.kill(-sleeper.pid!, "SIGKILL") } catch { /* already gone */ }
     writeFileSync(join(logs, "next-dev.pid"), String(a.pid))
     const own = await stopOwnDevServer(logs, mine)
     check("H POSITIVE: its own server is stopped and the second next dev from another directory survives", own.stopped === true && !alive(a) && alive(b), { own, a: alive(a), b: alive(b) })
