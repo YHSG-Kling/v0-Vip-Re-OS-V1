@@ -217,7 +217,30 @@ export async function getMailCampaigns(brokerageId: string) {
 
     if (error) throw error
 
-    return { success: true, campaigns: data || [] }
+    // Wave 160 TZC: a campaign held on its address check says so on its card. Only ids the caller's own (RLS) read returned
+    // are asked about, in this tenant.
+    const open = (data || []).filter((c) => c.status === "planning" || c.status === "approved")
+    const waits = new Map<string, { next_retry_at: string | null; why?: string }>()
+    if (open.length) {
+      const { data: events, error: eventsError } = await createServiceClient().from("self_heal_events")
+        .select("subject, outcome, detail, created_at")
+        .eq("brokerage_id", brokerageId)
+        .in("subject", open.map((c) => `mail_address_check:${c.id}`))
+        .order("created_at", { ascending: true })
+      if (eventsError) console.error(`[getMailCampaigns] address-check waits not read: ${eventsError.message}`)
+      for (const e of events ?? []) waits.set(String(e.subject).split(":")[1], { next_retry_at: (e.detail as { next_retry_at?: string | null } | null)?.next_retry_at ?? null })
+      // An address handed to a person (Lob's "no", nothing new found) shows on the campaign that holds it.
+      const records = (data ?? []).flatMap((c) => (c.status === "planning" || c.status === "approved") && (c.contact_id || c.lead_id) ? [`mail_address:${c.contact_id ?? c.lead_id}`] : [])
+      if (records.length > 0) {
+        const { data: handed, error: handedError } = await createServiceClient().from("self_heal_events").select("subject, detail").eq("brokerage_id", brokerageId).in("subject", records)
+        if (handedError) console.error(`[direct-mail] address items unread: ${handedError.message}`)
+        for (const e of handed ?? []) {
+          for (const c of data ?? []) if (String(e.subject) === `mail_address:${c.contact_id ?? c.lead_id}`) waits.set(c.id, { next_retry_at: null, why: (e.detail as { reason?: string } | null)?.reason })
+        }
+      }
+    }
+
+    return { success: true, campaigns: (data || []).map((c) => (waits.has(c.id) ? { ...c, address_wait: waits.get(c.id) } : c)) }
   } catch (error) {
     return handleError(error, "getMailCampaigns")
   }
@@ -1190,6 +1213,9 @@ export async function sendCampaign(params: SendCampaignParams) {
     let firstSuccessfulMessageId: string | undefined
     let successCount = 0
     const failedRecipientIds: string[] = []
+    // Wave 160 TZC: held with no address verdict — these stay PENDING; the next Send retries exactly them.
+    let heldCount = 0
+    let heldWords = ""
     const mailedRecipientIds: string[] = []
     const pieceIds: Array<{ id: string; pieceId: string }> = []
     for (const recipient of recipients) {
@@ -1234,6 +1260,9 @@ export async function sendCampaign(params: SendCampaignParams) {
           successCount++
           mailedRecipientIds.push(recipient.id)
           pieceIds.push({ id: recipient.id, pieceId: lobResult.messageId })
+        } else if (lobResult.deferred) {
+          heldCount++
+          heldWords = lobResult.error ?? ""
         } else {
           failedRecipientIds.push(recipient.id)
         }
@@ -1242,8 +1271,15 @@ export async function sendCampaign(params: SendCampaignParams) {
       }
     }
 
+    if (heldCount > 0) {
+      const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+      await recordSelfHeal(svcLedger, {
+        brokerageId: params.brokerageId, domain: "data_flow", subject: `mail_address_check:${params.campaignId}`, action: "none", outcome: "escalated",
+        detail: { flow: "egress_rejected", connector: "lob", campaignId: params.campaignId, held: heldCount, next_retry_at: null, reason: `${heldWords} Press Send to retry.` },
+      })
+    }
     if (successCount === 0) {
-      return { success: false, error: "Direct mail failed: no pieces dispatched via Lob" }
+      return { success: false, error: heldCount > 0 ? `${heldWords} ${heldCount} piece(s) held — press Send to retry.` : "Direct mail failed: no pieces dispatched via Lob" }
     }
 
     const lobOrderId = firstSuccessfulMessageId ?? `lob_${Date.now()}`
@@ -1252,7 +1288,8 @@ export async function sendCampaign(params: SendCampaignParams) {
     // send's status write was REFUSED after Lob had charged, the throw below skipped marking the mailed
     // recipients, and they stayed `pending` for the next Send to mail AGAIN. One vocabulary (§6): the
     // campaign is "mailed"; which pieces failed is on each recipient row (delivery_status 'failed').
-    const campaignStatus = "mailed"
+    // Wave 160 TZC: with pieces still held the campaign is not finished — its status stays, so Send can be pressed again.
+    const campaignStatus = heldCount > 0 ? String(campaign.status) : "mailed"
 
     // Update campaign FIRST — recipients are only marked after this succeeds to keep state consistent
     const { error: updateError } = await supabase
@@ -1261,7 +1298,7 @@ export async function sendCampaign(params: SendCampaignParams) {
         status: campaignStatus,
         mailing_date: new Date().toISOString().slice(0, 10),
         lob_order_id: lobOrderId,
-        pieces_mailed: successCount,
+        pieces_mailed: (Number(campaign.pieces_mailed) || 0) + successCount,
       })
       .eq("id", params.campaignId)
       .eq("brokerage_id", params.brokerageId)

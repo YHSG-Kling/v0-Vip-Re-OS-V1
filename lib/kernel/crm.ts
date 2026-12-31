@@ -1189,6 +1189,15 @@ export async function updateContactRecord(params: {
     updatePayload.preferred_language = mapped
   }
 
+  // A changed mailing address is no longer the verified one (wave 160 TZC). An unreadable row unverifies too.
+  if (["mailing_address", "mailing_city", "mailing_state", "mailing_zip"].some((k) => k in updatePayload)) {
+    const { unverifyChangedMailing } = await import("@/lib/providers/mailing-cass-gate")
+    const { data: prior, error: priorError } = await supabase.from("contacts")
+      .select("mailing_address, mailing_city, mailing_state, mailing_zip")
+      .eq("id", params.contactId).eq("brokerage_id", params.brokerageId).maybeSingle()
+    Object.assign(updatePayload, unverifyChangedMailing(priorError ? null : prior, updatePayload))
+  }
+
   let query = supabase
     .from("contacts")
     .update(updatePayload)
