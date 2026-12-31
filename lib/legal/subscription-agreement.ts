@@ -111,9 +111,144 @@ function parseLegalDocumentHeader(markdown: string): LegalDocumentHeader {
 const BLANK_RE = /\[\[\s*([^\[\]\n]{1,80}?)\s*\]\]|\{\{\s*([^{}\n]{1,80}?)\s*\}\}|_{4,}|\[(?:TBD|TODO|TBC|INSERT[^\]\n]{0,60})\]/g
 // The keys are document keys, written as the strings they are (as PLATFORM_LEGAL_DOCUMENT_ROLES names them below): this module
 // names a consent DOCUMENT by its key and never a consent identifier of its own (wave151 canary 8, SEPARATION above).
+//
+// OWNER RULING (2026-12-31, legal r3b): "for the billing/subsciption etc. agreements, should fill in the blanks by using the
+// ifnormation based on the account or intake form." So each document also declares the fields the product fills from a RECORD —
+// the subscriber's (its account, its signup intake, the moment it accepts) or the platform operator's (one value for every tenant).
+// What a field is filled from is LEGAL_FIELD_GROUP below. A BUSINESS TERM (the owner's choice: caps, law, forum, refunds, notice
+// periods, audit scope) is never declared, so it stays an open blank and nothing that holds one binds anyone.
 export const LEGAL_RUN_TIME_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  "consumer_privacy_notice": ["BROKERAGE_LEGAL_NAME", "BROKERAGE_ADDRESS", "BROKERAGE_PRIVACY_EMAIL", "BROKERAGE_RETENTION_SCHEDULE", "BROKERAGE_SALE_OR_SHARE_STATEMENT", "RESPONSE_DAYS"],
-  "calling_texting_consent_terms": ["BROKERAGE_LEGAL_NAME", "CONSENT_PURPOSES"],
+  "platform_terms": ["EFFECTIVE_DATE", "PLATFORM_LEGAL_ENTITY", "PLATFORM_ENTITY_TYPE_AND_STATE", "PLATFORM_NOTICE_ADDRESS", "PLATFORM_NOTICE_EMAIL"],
+  "subscription_agreement": ["EFFECTIVE_DATE", "PLATFORM_NOTICE_EMAIL"],
+  "platform_privacy_notice": ["EFFECTIVE_DATE", "AI_VENDOR_RETENTION_TERMS", "PRIVACY_CONTACT_EMAIL", "PLATFORM_NOTICE_ADDRESS"],
+  "consumer_privacy_notice": ["EFFECTIVE_DATE", "BROKERAGE_LEGAL_NAME", "BROKERAGE_ADDRESS", "BROKERAGE_PRIVACY_EMAIL", "BROKERAGE_RETENTION_SCHEDULE", "BROKERAGE_SALE_OR_SHARE_STATEMENT", "RESPONSE_DAYS"],
+  "cookie_notice": ["EFFECTIVE_DATE", "COOKIE_INVENTORY"],
+  "data_processing_addendum": ["EFFECTIVE_DATE", "HOSTING_REGION", "SECURITY_CONTACT_EMAIL"],
+  "ai_voice_likeness_rules": ["EFFECTIVE_DATE"],
+  "acceptable_use_policy": ["EFFECTIVE_DATE", "ABUSE_CONTACT_EMAIL", "COPYRIGHT_AGENT"],
+  "calling_texting_consent_terms": ["EFFECTIVE_DATE", "BROKERAGE_LEGAL_NAME", "CONSENT_PURPOSES"],
+  "fair_housing_statement": ["EFFECTIVE_DATE", "FAIR_HOUSING_CONTACT_EMAIL"],
+  "estimate_disclaimers": ["EFFECTIVE_DATE"],
+  "electronic_records_consent": ["EFFECTIVE_DATE", "PLATFORM_NOTICE_EMAIL"],
+}
+
+/** WHO FILLS EACH RUN-TIME FIELD. `subscriber`: filled for each reader from that tenant's own record (its brokerage row, read by the
+ *  tenant the SESSION proves) or its signup intake, and EFFECTIVE_DATE from the moment of acceptance. `platform`: one value for
+ *  every tenant, from the platform operator's settings record (platform_settings.product_brand) or a figure the law fixes. A
+ *  `platform` field with no value on record keeps the document from binding anyone; a `subscriber` field with no value refuses that
+ *  person's acceptance and names the field. No model writes a value: every value is a deterministic lookup. */
+const LEGAL_FIELD_GROUP: Readonly<Record<string, "subscriber" | "platform">> = {
+  EFFECTIVE_DATE: "subscriber", BROKERAGE_LEGAL_NAME: "subscriber", BROKERAGE_ADDRESS: "subscriber", BROKERAGE_PRIVACY_EMAIL: "subscriber",
+  BROKERAGE_RETENTION_SCHEDULE: "subscriber", BROKERAGE_SALE_OR_SHARE_STATEMENT: "subscriber", CONSENT_PURPOSES: "subscriber",
+  PLATFORM_LEGAL_ENTITY: "platform", PLATFORM_ENTITY_TYPE_AND_STATE: "platform", PLATFORM_NOTICE_ADDRESS: "platform", PLATFORM_NOTICE_EMAIL: "platform",
+  PRIVACY_CONTACT_EMAIL: "platform", SECURITY_CONTACT_EMAIL: "platform", ABUSE_CONTACT_EMAIL: "platform", FAIR_HOUSING_CONTACT_EMAIL: "platform",
+  COPYRIGHT_AGENT: "platform", HOSTING_REGION: "platform", COOKIE_INVENTORY: "platform", AI_VENDOR_RETENTION_TERMS: "platform", RESPONSE_DAYS: "platform",
+}
+
+/** One filled field: the form-fill engine's shape (lib/workflow/intake/form-fill-engine.ts FilledField — value, confidence and the
+ *  source field, its audit trail). A legal value is always a record lookup, so its confidence is "high". */
+export type LegalFieldValue = import("@/lib/workflow/intake/form-fill-engine").FilledField
+export interface LegalFill { text: string; sha256: string; fields: LegalFieldValue[]; missing: Array<{ fieldName: string; group: "subscriber" | "platform" }> }
+
+/** A record's value as text — or null when there is none: empty, or itself a blank in any form the product refuses (a value that
+ *  is a blank fills nothing; it is never stripped into a word that reads like a value). */
+const fieldValueText = (v: LegalFieldValue | null | undefined): string | null => {
+  const raw = typeof v?.value === "string" ? v.value : ""
+  if (new RegExp(BLANK_RE.source).test(raw) || /\[\[|\]\]|\{\{|\}\}/.test(raw)) return null
+  const t = raw.replace(/\s+/g, " ").trim()
+  return t ? t.slice(0, 500) : null
+}
+
+/** PURE — FILL A TEXT'S RUN-TIME FIELDS for one reader. Only the fields its document declares (LEGAL_RUN_TIME_FIELDS) are filled,
+ *  each from the value given for it; a declared field with no value is listed in `missing` and left in place. A business term is
+ *  never filled, whatever value is passed for it: it stays an open blank (openLegalBlanks) and nothing holding it binds. `sha256`
+ *  is the fingerprint of the exact filled text (agreementContentHash), the text the person is shown and accepts.
+ *
+ *  Production callers: the acceptance door (app/actions/public/tos-acceptance.ts recordTosAcceptanceAction) and the legal page
+ *  (app/legal/page.tsx). */
+export function fillLegalRunTimeFields(text: string, documentKey: string | null | undefined, values: Readonly<Record<string, LegalFieldValue | null | undefined>>): LegalFill {
+  const declared = new Set(documentKey ? LEGAL_RUN_TIME_FIELDS[documentKey] ?? [] : [])
+  const fields: LegalFieldValue[] = [], missing: LegalFill["missing"] = []
+  const filled = text.replace(/\[\[\s*([A-Z0-9_]{1,80})\s*\]\]/g, (whole, name: string) => {
+    if (!declared.has(name)) return whole
+    const v = fieldValueText(values[name])
+    if (v === null) { if (!missing.some((m) => m.fieldName === name)) missing.push({ fieldName: name, group: LEGAL_FIELD_GROUP[name] ?? "platform" }); return whole }
+    if (!fields.some((f) => f.fieldName === name)) fields.push({ fieldName: name, value: v, confidence: "high", sourceField: values[name]?.sourceField ?? null })
+    return v
+  })
+  return { text: filled, sha256: agreementContentHash(filled), fields, missing }
+}
+
+/** PURE — WAS THIS AGREEMENT SIGNED UNDER ANOTHER LEGAL NAME? The signed snapshot keeps the legal entity it bound
+ *  (signatory.legal_entity.name, written once and never rewritten); when the brokerage's record now names another, the agreement is
+ *  put to the brokerage again. No name on either side → no claim of a change. Production callers:
+ *  app/actions/admin/subscription-agreement.ts (Billing) and app/actions/public/tos-acceptance.ts (the re-acceptance banner). */
+export function signedLegalNameChanged(signatory: unknown, currentName: string | null | undefined): { signedAs: string; now: string } | null {
+  const entity = (signatory && typeof signatory === "object" ? (signatory as { legal_entity?: unknown }).legal_entity : null) as { name?: unknown } | null
+  const signedAs = typeof entity?.name === "string" ? entity.name.trim() : ""
+  const now = typeof currentName === "string" ? currentName.trim() : ""
+  if (!signedAs || !now) return null
+  return signedAs.replace(/\s+/g, " ").toLowerCase() === now.replace(/\s+/g, " ").toLowerCase() ? null : { signedAs, now }
+}
+
+/** PURE — what a fill still needs, in words: each field, and where it is kept (the brokerage's own record, or the platform's). */
+export function legalFieldsMissingSentence(missing: LegalFill["missing"]): string {
+  const say = (g: "subscriber" | "platform") => missing.filter((m) => m.group === g).map((m) => m.fieldName.toLowerCase().replace(/_/g, " "))
+  const mine = say("subscriber"), platform = say("platform")
+  return [
+    mine.length ? `Your brokerage's record does not hold its ${mine.join(", ")} — add ${mine.length === 1 ? "it" : "them"} and sign again.` : "",
+    platform.length ? `The platform operator's record does not hold its ${platform.join(", ")} yet — this cannot be signed until it does.` : "",
+    "Nothing was signed.",
+  ].filter(Boolean).join(" ")
+}
+
+/** The declared PLATFORM fields a text still needs and the record does not hold (pure). */
+function platformFieldsMissing(text: string, documentKey: string | null | undefined, platform: Readonly<Record<string, LegalFieldValue | null | undefined>> | null | undefined): string[] {
+  const declared = new Set(documentKey ? LEGAL_RUN_TIME_FIELDS[documentKey] ?? [] : [])
+  const out: string[] = []
+  for (const m of text.matchAll(/\[\[\s*([A-Z0-9_]{1,80})\s*\]\]/g)) {
+    const name = m[1]
+    if (declared.has(name) && LEGAL_FIELD_GROUP[name] === "platform" && fieldValueText(platform?.[name]) === null && !out.includes(name)) out.push(name)
+  }
+  return out
+}
+
+/** PURE — THE SUBSCRIBER'S VALUES, in the ruling's order of sources: the brokerage record (read by the tenant the SESSION proves,
+ *  never a body field), then the signup intake the person typed, and the moment of acceptance for EFFECTIVE_DATE. A field no source
+ *  holds is simply absent (the fill lists it missing — never guessed). Production caller: app/actions/public/tos-acceptance.ts. */
+export function subscriberLegalFieldValues(input: {
+  acceptedAt: Date
+  brokerage?: { name?: string | null; address?: string | null; address_line2?: string | null; city?: string | null; state?: string | null; zip?: string | null; email?: string | null } | null
+  intake?: { brokerageName?: string | null } | null
+}): Record<string, LegalFieldValue> {
+  const out: Record<string, LegalFieldValue> = {}
+  const put = (fieldName: string, value: string | null | undefined, sourceField: string) => { const v = typeof value === "string" ? value.trim() : ""; if (v && !out[fieldName]) out[fieldName] = { fieldName, value: v, confidence: "high", sourceField } }
+  if (Number.isFinite(input.acceptedAt.getTime())) put("EFFECTIVE_DATE", input.acceptedAt.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }), "the moment of acceptance (UTC date)")
+  const b = input.brokerage
+  put("BROKERAGE_LEGAL_NAME", b?.name, "brokerages.name")
+  put("BROKERAGE_LEGAL_NAME", input.intake?.brokerageName, "signup intake: brokerage name")
+  if (b?.address?.trim() && b.city?.trim() && b.state?.trim() && b.zip?.trim()) put("BROKERAGE_ADDRESS", [b.address, b.address_line2, `${b.city}, ${b.state} ${b.zip}`].map((x) => (x ?? "").trim()).filter(Boolean).join(", "), "brokerages.address, address_line2, city, state, zip")
+  put("BROKERAGE_PRIVACY_EMAIL", b?.email, "brokerages.email")
+  return out
+}
+
+/** The platform operator's values: its settings record (platform_settings.product_brand — the legal name and postal address its
+ *  staff keep in the brand kit) and the response period the law fixes. A field with no record is absent, so a document naming it
+ *  does not bind (platformFieldsMissing). A refused read holds only the statutory figure (fail closed). Production callers: the
+ *  document-state reader below in this file and lib/storage/platform-contract-document.ts (the tenant sign lane's platform read). */
+export async function loadPlatformLegalFieldValues(svc: Client): Promise<Record<string, LegalFieldValue>> {
+  // 45 days: Cal. Civ. Code § 1798.130(a)(2)(A) (not re-read this round) — the common national ceiling, and the due date the
+  // product's own request queue sets (app/actions/privacy/data-subject-requests.ts, the 45-day clock).
+  const out: Record<string, LegalFieldValue> = { RESPONSE_DAYS: { fieldName: "RESPONSE_DAYS", value: "45", confidence: "high", sourceField: "statute: Cal. Civ. Code § 1798.130(a)(2)(A), the 45-day request clock" } }
+  try {
+    const { data, error } = await svc.from("platform_settings").select("product_brand").limit(1).maybeSingle()
+    if (error) return out
+    const { resolveProductBrand } = await import("@/lib/platform/product-brand")
+    const brand = resolveProductBrand((data as { product_brand?: unknown } | null)?.product_brand)
+    if (brand.legalName) out.PLATFORM_LEGAL_ENTITY = { fieldName: "PLATFORM_LEGAL_ENTITY", value: brand.legalName, confidence: "high", sourceField: "platform_settings.product_brand.legalName" }
+    if (brand.postalAddress) out.PLATFORM_NOTICE_ADDRESS = { fieldName: "PLATFORM_NOTICE_ADDRESS", value: brand.postalAddress, confidence: "high", sourceField: "platform_settings.product_brand.postalAddress" }
+  } catch { /* the statutory figure alone */ }
+  return out
 }
 
 /** PURE: every blank still open in this text, by name, in first-seen order. `documentKey` admits that document's own run-time
@@ -142,6 +277,8 @@ export interface AgreementTemplateFacts {
   body_text?: string | null
   body_storage_path?: string | null
   content_sha256?: string | null
+  /** The approval type of the row. Absent → every blank refuses (the stricter rule a row without a type keeps). */
+  contract_type?: string | null
 }
 
 /** Why this template cannot be recorded as APPROVED — null when it can. Approval is the owner's act; this only admits it. */
@@ -151,8 +288,11 @@ function templateApprovalRefusal(t: AgreementTemplateFacts): string | null {
   // Fail closed: it cannot be approved, activated or bind anyone until its words are saved with it, where the rules below read them.
   if (!t.body_text?.trim()) return "This version is stored only as a file, so its words cannot be checked for a draft banner or blanks. It cannot be approved, activated or bind anyone until its text is saved with it."
   if (isDraftMarked(t.body_text)) return `This text still carries the draft banner ("${DRAFT_BANNER}") — a draft cannot be recorded as approved. Remove the banner only when the owner has approved the text.`
-  // B-22: a subscription agreement or privacy notice has no run-time fields — every blank refuses, each one named.
-  const blanks = openLegalBlanks(t.body_text)
+  // B-22: every blank refuses, each one named — RULE MOVED BY THE OWNER (2026-12-31, "fill in the blanks by using the information
+  // based on the account or intake form"): except a field the document it approves declares filled from a record
+  // (LEGAL_RUN_TIME_FIELDS). Such a field is never signed blank: the sign door fills it (fillLegalRunTimeFields) or refuses, and
+  // legalDocumentBinding keeps a platform field with no record from binding. A business term is never declared, so it still refuses.
+  const blanks = openLegalBlanks(t.body_text, t.contract_type ? APPROVAL_TYPE_DOCUMENT[t.contract_type] ?? null : null)
   if (blanks.length) return blanksSentence(blanks)
   if (!t.content_sha256) return "This version has no content hash — save it again so the approved text can be proven."
   return null
@@ -274,6 +414,8 @@ export interface AcceptanceTemplate {
   body_text: string | null
   body_storage_path: string | null
   is_active: boolean
+  /** The approval type (legal r3b): which document's run-time fields fill it. Absent → every blank refuses (the stricter rule). */
+  contract_type?: string | null
 }
 
 /** Why this template cannot be ACCEPTED right now — null when it can. */
@@ -297,6 +439,9 @@ export interface AcceptanceRowInput {
   /** The execution method the door states for itself (the in-app record rail — never a provider). Default ACCEPTANCE_METHOD. */
   method?: typeof ACCEPTANCE_METHOD
   now?: Date
+  /** Legal r3b: the values that fill the agreement's run-time fields — the session tenant's record and the platform operator's
+   *  (subscriberLegalFieldValues, loadPlatformLegalFieldValues). The fill is done HERE, deterministically, never trusted from a screen. */
+  fieldValues?: Readonly<Record<string, LegalFieldValue | null | undefined>> | null
 }
 
 /**
@@ -312,6 +457,13 @@ export function buildAcceptanceRow(input: AcceptanceRowInput): { ok: true; row: 
   const contentSha = bodyHash ?? t.content_sha256 ?? null
   if (!contentSha) return { ok: false, error: "This agreement has no content hash — nothing can be accepted until the platform records its text." }
   const at = (input.now ?? new Date()).toISOString()
+  // Legal r3b (owner, 2026-12-31): the signer accepts the FILLED text. Every field the agreement declares is filled from a record or
+  // the signature is refused, naming the field; a text that still holds any blank after the fill is never signed.
+  const body = t.body_text?.trim() ? t.body_text : null
+  const fill = body ? fillLegalRunTimeFields(body, APPROVAL_TYPE_DOCUMENT[t.contract_type ?? "subscription_agreement"] ?? "subscription_agreement", input.fieldValues ?? {}) : null
+  if (fill?.missing.length) return { ok: false, error: legalFieldsMissingSentence(fill.missing) }
+  const left = fill ? openLegalBlanks(fill.text) : []
+  if (left.length) return { ok: false, error: `This agreement still holds blanks no record fills (${left.join(", ")}) — nothing was signed.` }
   const title = input.signedTitle?.trim() || null
   const signatory = {
     user_id: input.signer.id, email: input.signer.email, user_type: input.signer.userType, typed_name: signedName, typed_title: title,
@@ -323,10 +475,13 @@ export function buildAcceptanceRow(input: AcceptanceRowInput): { ok: true; row: 
       template_version: t.version,
       version_label: t.version_label ?? null,
       content_sha256: contentSha,
-      accepted_body_text: t.body_text?.trim() ? t.body_text : null,
+      accepted_body_text: fill ? fill.text : null,
       accepted_document_path: t.body_text?.trim() ? null : t.body_storage_path ?? null,
       signed_name: signedName,
-      signature: { method: input.method ?? ACCEPTANCE_METHOD, typed_name: signedName, typed_title: title, signed_at: at, content_sha256: contentSha, version_label: t.version_label ?? null, template_version: t.version },
+      signature: { method: input.method ?? ACCEPTANCE_METHOD, typed_name: signedName, typed_title: title, signed_at: at, content_sha256: contentSha, version_label: t.version_label ?? null, template_version: t.version,
+        // The exact filled text's fingerprint, and each value with the record it came from (who, what, from where). content_sha256
+        // stays the version's own fingerprint — what the approval matched — so the version is still found by it.
+        ...(fill ? { filled: { text_sha256: fill.sha256, fields: fill.fields } } : {}) },
       signatory,
       accepted_ip: input.ip,
       accepted_user_agent: input.userAgent,
@@ -347,6 +502,8 @@ export interface AcceptedSignatureRow {
   accepted_document_path?: string | null
   signatory?: Record<string, unknown> | null
   accepted_ip?: string | null
+  /** The attestation record — `filled.text_sha256` (legal r3b) is the fingerprint of the exact filled text accepted. */
+  signature?: Record<string, unknown> | null
 }
 
 /** Does the stored copy still hash to what was accepted? A text copy is re-hashed; a document copy carries its path + hash. */
@@ -354,11 +511,27 @@ function acceptedCopyIntegrity(sig: AcceptedSignatureRow): { ok: true } | { ok: 
   if (!sig.content_sha256) return { ok: false, error: "This acceptance carries no content hash (recorded before hashing existed) — the copy cannot be verified." }
   if (sig.accepted_body_text) {
     const now = agreementContentHash(sig.accepted_body_text)
+    // Legal r3b: a filled acceptance is checked against the fingerprint of the filled text it recorded (content_sha256 is the
+    // version's fingerprint, of the text before its fields were filled).
+    const filled = (sig.signature?.filled ?? null) as { text_sha256?: unknown } | null
+    if (filled && typeof filled === "object") {
+      if (typeof filled.text_sha256 !== "string" || now !== filled.text_sha256) return { ok: false, error: "The stored copy no longer matches the hash recorded at acceptance — refusing to hand out an altered contract. Contact platform support." }
+      return { ok: true }
+    }
     if (now !== sig.content_sha256) return { ok: false, error: "The stored copy no longer matches the hash recorded at acceptance — refusing to hand out an altered contract. Contact platform support." }
     return { ok: true }
   }
   if (sig.accepted_document_path) return { ok: true }
   return { ok: false, error: "This acceptance holds no copy of the agreement text." }
+}
+
+/** The filled-text lines of the copy's header: its fingerprint and each value with the record it came from (none when not filled). */
+function filledCopyLines(signature: Record<string, unknown> | null | undefined): string[] {
+  const f = (signature?.filled ?? null) as { text_sha256?: unknown; fields?: unknown } | null
+  if (!f || typeof f !== "object") return []
+  const fields = Array.isArray(f.fields) ? (f.fields as Array<{ fieldName?: unknown; value?: unknown; sourceField?: unknown }>) : []
+  return [`- Filled text sha256: ${typeof f.text_sha256 === "string" ? f.text_sha256 : "not recorded"}`,
+    ...fields.map((x) => `- Filled ${String(x.fieldName ?? "field").toLowerCase().replace(/_/g, " ")}: ${String(x.value ?? "")} (from ${String(x.sourceField ?? "not recorded")})`)]
 }
 
 export interface AcceptedCopy { fileName: string; contentType: "text/markdown"; body: string; sha256: string }
@@ -375,6 +548,7 @@ function acceptedCopyDocument(sig: AcceptedSignatureRow, tenantName: string | nu
     `- Accepted at: ${sig.signed_at}${sig.accepted_ip ? ` from ${sig.accepted_ip}` : ""}`,
     `- Agreement version: ${sig.version_label ?? (sig.template_version !== null && sig.template_version !== undefined ? `v${sig.template_version}` : "not recorded")}`,
     `- Content sha256: ${sig.content_sha256 ?? "not recorded"}`,
+    ...filledCopyLines(sig.signature),
     `- Acceptance record: ${sig.id}`,
     "",
     "---",
@@ -389,7 +563,7 @@ function acceptedCopyDocument(sig: AcceptedSignatureRow, tenantName: string | nu
 /** Read ONE acceptance of THIS tenant through the caller's client (RLS keeps it the tenant's own), verify it, render it. */
 export async function readAcceptedCopy(client: Client, input: { signatureId: string; brokerage_id: string }): Promise<{ ok: true; copy: AcceptedCopy } | { ok: false; error: string }> {
   const { data, error } = await client.from("tenant_contract_signatures")
-    .select("id, brokerage_id, template_id, signed_name, signed_at, template_version, version_label, content_sha256, accepted_body_text, accepted_document_path, signatory, accepted_ip")
+    .select("id, brokerage_id, template_id, signed_name, signed_at, template_version, version_label, content_sha256, accepted_body_text, accepted_document_path, signatory, accepted_ip, signature")
     .eq("id", input.signatureId).eq("brokerage_id", input.brokerage_id).maybeSingle()
   if (error) return { ok: false, error: `Could not read your acceptance record: ${error.message}` }
   const sig = data as (AcceptedSignatureRow & { brokerage_id: string; template_id: string }) | null
@@ -686,11 +860,17 @@ export function openPromiseSentences(promises: readonly LegalOpenPromise[]): str
 export function legalDocumentBinding(
   doc: Pick<PlatformLegalDocument, "versionLabel" | "sha256" | "text" | "approvalContractType"> & { key?: string | null; openPromises?: readonly LegalOpenPromise[] | null },
   approvals: readonly LegalApprovalRow[],
+  /** The platform operator's values (loadPlatformLegalFieldValues). Absent → none on record: a text naming a platform field binds no one. */
+  platform?: Readonly<Record<string, LegalFieldValue | null | undefined>> | null,
 ): { binding: boolean; reason: string; approvedAt: string | null } {
   const no = (reason: string) => ({ binding: false, reason, approvedAt: null, activeSince: null })
   if (isDraftMarked(doc.text)) return no("This version carries the draft banner: it is a draft and does not bind anyone.")
   const blanks = openLegalBlanks(doc.text, doc.key ?? null)
   if (blanks.length) return no(`This version still has blanks to fill (${blanks.join(", ")}), so it does not bind anyone.`)
+  // Legal r3b (owner, 2026-12-31): a PLATFORM field is filled from the operator's record, the same value for every tenant. Until the
+  // record holds it, the version binds no one — it is never filled with a guess and never bound with the blank in it.
+  const unrecorded = platformFieldsMissing(doc.text, doc.key ?? null, platform)
+  if (unrecorded.length) return no(`The platform operator's record does not hold ${unrecorded.join(", ")} yet, so this version does not bind anyone.`)
   // FAIL CLOSED: a version whose clause map could not be read is treated as promising what nothing keeps.
   if (!Array.isArray(doc.openPromises)) return no("The clause map of this version could not be read, so it does not bind anyone.")
   if (doc.openPromises.length) return no(`This version promises what the Service does not yet do, so it does not bind anyone: ${openPromiseSentences(doc.openPromises).join("; ")}.`)
@@ -731,16 +911,19 @@ export function legalBindingRequired(env: Record<string, string | undefined> = p
 
 export interface LegalDocumentStatus extends PlatformLegalDocument { binding: boolean; bindingReason: string; approvedAt: string | null; activeSince: string | null }
 export type LegalDocumentState =
-  | { ok: true; bindingRequired: boolean; documents: LegalDocumentStatus[]; approvalsReadable: boolean }
+  | { ok: true; bindingRequired: boolean; documents: LegalDocumentStatus[]; approvalsReadable: boolean
+      /** The platform operator's values (legal r3b): what fills each document's platform fields for every reader. */
+      platformValues?: Readonly<Record<string, LegalFieldValue>> }
   | { ok: false; bindingRequired: boolean; error: string }
 
 /** PURE: each document with its binding state.
  *
  *  @proofSeam scripts/wave159-l-guard.ts drives each document's binding state, including unreadable approval records; the production caller is the document-state reader below in this file. */
-export function legalDocumentState(documents: readonly PlatformLegalDocument[], approvals: readonly LegalApprovalRow[], bindingRequired: boolean, approvalsReadable = true): LegalDocumentState {
+export function legalDocumentState(documents: readonly PlatformLegalDocument[], approvals: readonly LegalApprovalRow[], bindingRequired: boolean, approvalsReadable = true,
+  platformValues?: Readonly<Record<string, LegalFieldValue>> | null): LegalDocumentState {
   return {
-    ok: true, bindingRequired, approvalsReadable,
-    documents: documents.map((d) => { const b = approvalsReadable ? legalDocumentBinding(d, approvals) : { binding: false, reason: "The approval records could not be read, so this version is treated as not binding.", approvedAt: null, activeSince: null }; return { ...d, binding: b.binding, bindingReason: b.reason, approvedAt: b.approvedAt, activeSince: b.activeSince } }),
+    ok: true, bindingRequired, approvalsReadable, ...(platformValues ? { platformValues } : {}),
+    documents: documents.map((d) => { const b = approvalsReadable ? legalDocumentBinding(d, approvals, platformValues) : { binding: false, reason: "The approval records could not be read, so this version is treated as not binding.", approvedAt: null, activeSince: null }; return { ...d, binding: b.binding, bindingReason: b.reason, approvedAt: b.approvedAt, activeSince: b.activeSince } }),
   }
 }
 
@@ -762,7 +945,7 @@ export async function loadLegalDocumentState(svc: Client, env: Record<string, st
     if (error) readable = false
     else approvals = (data ?? []) as LegalApprovalRow[]
   } catch { readable = false }
-  return legalDocumentState(docs.documents, approvals, bindingRequired, readable)
+  return legalDocumentState(docs.documents, approvals, bindingRequired, readable, await loadPlatformLegalFieldValues(svc))
 }
 
 // ── EARLIER VERSIONS STAY READABLE (review of d415cee67, P2) ──────────────────────────────────────────────────────────────

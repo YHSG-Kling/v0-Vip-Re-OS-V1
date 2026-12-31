@@ -262,6 +262,14 @@ async function admitSignupClickwrap(svc: any, legal: SignupLegalSubmission): Pro
   const plan = agreement.planSignupClickwrap(state)
   const { createHash } = await import("node:crypto")
   const rows = agreement.legalReceiptRows(state, submission, { email: "", ip_address: null, user_agent: null })
+  // Legal r3b (owner, 2026-12-31): each document is accepted as FILLED — its platform fields from the operator's record, its
+  // effective date from this acceptance. The evidence keeps the filled text's fingerprint and each value with its source; a BINDING
+  // document a record cannot fill is refused here, never accepted with the blank in it. (The receipt row keeps the version's own
+  // fingerprint, so the person's later receipts are still matched to the version.)
+  const acceptedNow = new Date()
+  const fills = new Map(state.documents.map((d) => [d.key, agreement.fillLegalRunTimeFields(d.text, d.key, { ...(state.platformValues ?? {}), ...agreement.subscriberLegalFieldValues({ acceptedAt: acceptedNow }) })]))
+  const unfillable = state.documents.filter((d) => d.binding && rows.some((r) => r.tos_version === agreement.legalReceiptVersionKey(d)) && (fills.get(d.key)?.missing.length ?? 1) > 0)
+  if (unfillable.length) return { ok: false, error: `${unfillable.map((d) => `${d.title}: ${agreement.legalFieldsMissingSentence(fills.get(d.key)?.missing ?? [])}`).join(" ")}` }
   return {
     ok: true, agreement, state, submission, allBinding: plan.allBinding,
     // The documents this acceptance writes a receipt for (one per document the boxes covered) — what the DG-04 event names.
@@ -269,7 +277,8 @@ async function admitSignupClickwrap(svc: any, legal: SignupLegalSubmission): Pro
     evidence: {
       via: agreement.PERSON_CLICKWRAP_SUBMISSION, binding_required: state.bindingRequired, all_binding: plan.allBinding,
       acknowledgments: Object.fromEntries(agreement.SIGNUP_ACKNOWLEDGMENT_GROUPS.map((g) => [g, legal.acknowledgments?.[g] === true])),
-      documents: plan.groups.flatMap((g) => g.documents.filter((d) => rows.some((r) => r.tos_version === agreement.legalReceiptVersionKey(d))).map((d) => ({ group: g.group, key: d.key, document_id: d.documentId, version: d.versionLabel, sha256: d.sha256, binding: d.binding }))),
+      documents: plan.groups.flatMap((g) => g.documents.filter((d) => rows.some((r) => r.tos_version === agreement.legalReceiptVersionKey(d))).map((d) => ({ group: g.group, key: d.key, document_id: d.documentId, version: d.versionLabel, sha256: d.sha256, binding: d.binding,
+        filled_text_sha256: fills.get(d.key)?.sha256 ?? null, filled_fields: fills.get(d.key)?.fields ?? [], unfilled_fields: (fills.get(d.key)?.missing ?? []).map((m) => m.fieldName) }))),
       offer: { tier: tier.tierName, activation: offer.activation === "paid" ? "paid" : "trial", billing_cycle: offer.billingCycle === "annual" ? "annual" : "monthly", custom_pricing_requested: offer.customPricingRequested === true, renewal_terms: renewalTerms, renewal_terms_sha256: createHash("sha256").update(renewalTerms, "utf8").digest("hex") },
       marketing: "a separate optional choice, recorded on the prospect row — never part of this acceptance",
     },
@@ -335,8 +344,32 @@ export async function checkCurrentUserTosStatusAction(): Promise<
   // binding versions, elsewhere the drafts, labeled. Unverifiable documents ask again (fail closed), never pass. The organization's
   // subscription agreement and addendum are re-signed by its signatory on Billing (activateSubscriptionTemplate notifies them).
   const pending = await pendingPersonalDocuments(svc, user.email)
+  // Legal r3b (owner, 2026-12-31): a brokerage whose legal name changed since it signed the subscription agreement is asked here to
+  // sign it again (on Billing) — the signed copy keeps the name it bound and is never rewritten.
+  const renamed = await agreementSignedUnderEarlierName(svc, user.email)
   const legacyNeeds = fingerprint !== "match" && fingerprint !== "not_fingerprinted"
-  return { ok: true, needsAcceptance: legacyNeeds || !pending.ok || pending.documents.length > 0, currentVersion: served.version, fingerprint, documents: pending.ok ? pending.documents : [] }
+  return { ok: true, needsAcceptance: legacyNeeds || !pending.ok || pending.documents.length > 0 || !!renamed, currentVersion: served.version, fingerprint, documents: [...(pending.ok ? pending.documents : []), ...(renamed ? [renamed] : [])] }
+}
+
+/** The active subscription agreement, when this person's brokerage signed it under a legal name its record no longer holds
+ *  (lib/legal/subscription-agreement.ts signedLegalNameChanged). The tenant is the one the session's email proves, never a body
+ *  field. A read that fails asks nothing of the person here — Billing reads the same record and says what it could not read. */
+async function agreementSignedUnderEarlierName(svc: any, email: string): Promise<{ title: string; href: string; versionLabel: string; binding: boolean } | null> {
+  const owner = await existingPersonForEmail(svc, email.trim().toLowerCase())
+  if (!owner.ok || !owner.brokerageId) return null
+  const [{ data: tenant, error: tenantErr }, { data: tpl, error: tplErr }] = await Promise.all([
+    svc.from("brokerages").select("name").eq("id", owner.brokerageId).maybeSingle(),
+    svc.from("platform_contract_templates").select("id, version_label").eq("contract_type", "subscription_agreement").eq("is_active", true).order("updated_at", { ascending: false }).limit(1).maybeSingle(),
+  ])
+  if (tenantErr || tplErr || !tpl) return null
+  const { data: sigs, error: sigErr } = await svc.from("tenant_contract_signatures").select("signatory").eq("brokerage_id", owner.brokerageId).eq("template_id", (tpl as { id: string }).id).order("signed_at", { ascending: false }).limit(1)
+  if (sigErr || !Array.isArray(sigs) || !sigs.length) return null
+  const { signedLegalNameChanged } = await import("@/lib/legal/subscription-agreement")
+  const changed = signedLegalNameChanged((sigs[0] as { signatory?: unknown }).signatory, (tenant as { name?: string | null } | null)?.name)
+  return changed ? {
+    title: `Subscription Agreement — signed as "${changed.signedAs}"; your brokerage's legal name is now "${changed.now}", so it must be signed again on Billing`,
+    href: "/dashboard/admin/billing", versionLabel: String((tpl as { version_label?: string | null }).version_label ?? ""), binding: true,
+  } : null
 }
 
 /** The signed-in person's documents awaiting acknowledgment, with the links the banner shows. */
