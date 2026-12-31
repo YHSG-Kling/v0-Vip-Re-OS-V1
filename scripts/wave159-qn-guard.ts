@@ -118,6 +118,8 @@ const BY_URL: Record<string, Stub> = {
   "lib/ai/generate.ts": { code: `export async function generateObject(a){ ${S}.prompts.push(String(a?.prompt ?? "")); ${S}.systems.push(String(a?.system ?? "")); return ${S}.model(a) }` },
   // The Insider tone pass (lib/newsletter/insider-edit.ts enforceInsiderTone): counted; an empty answer keeps the copy as written.
   "lib/ai/index.ts": { code: `export async function generateAIResponse(){ ${S}.tone++; return { text: "" } }` },
+  // FIXTURE MOVED (wave 160, union budget): insider-edit imports the door from lib/ai/models, not the barrel.
+  "lib/ai/models.ts": { code: `export async function generateAIResponse(){ ${S}.tone++; return { text: "" } }` },
   "lib/ai/resolve-model.ts": { code: "export function resolveModel(){ return 'fixture-model' }" },
   "lib/content-intel/topic-bank.ts": { code: `export async function pickTopics(a){ return (${S}.topics[a?.brokerageId] ?? []).map((t) => ({ ...t })) }` },
   "lib/content-intel/local-intel.ts": { code: `export async function loadLocalFacts(_db, b){ return { facts: (${S}.facts[b] ?? []).map((f) => ({ ...f })), error: null } }` },

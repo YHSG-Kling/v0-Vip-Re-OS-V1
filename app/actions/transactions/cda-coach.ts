@@ -99,7 +99,7 @@ export async function explainCdaArithmeticAction(input: { cdaId: string; questio
   // THE ONE AI ENTRY POINT — routed by feature, booked to the session tenant; the model is never named here.
   let text: string
   try {
-    const { generateAIResponse } = await import("@/lib/ai")
+    const { generateAIResponse } = await import("@/lib/ai/models")
     const res = await generateAIResponse({
       system: brief.system, prompt: brief.prompt, temperature: 0.2, maxTokens: 700,
       metadata: { userId: auth.userId, brokerageId, agentId: auth.agentId ?? null, teamId: null, feature: COACH_FEATURE },

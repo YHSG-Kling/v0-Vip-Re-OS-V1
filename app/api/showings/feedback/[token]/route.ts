@@ -9,7 +9,7 @@ import { createServiceClient } from "@/lib/supabase/service"
 // sequence auto-enrolment that the emit adds on top of processKernelEvent.
 import { KernelEvent } from "@/lib/kernel/events"
 import { aiAnalyzeShowingFeedback } from "@/app/actions/ai-showing-management"
-import { generateAIResponse } from "@/lib/ai"
+import { generateAIResponse } from "@/lib/ai/models"
 
 const OFFER_INTEREST_SCORE: Record<string, number> = {
   very_likely: 90,

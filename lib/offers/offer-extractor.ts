@@ -1,5 +1,5 @@
 import { bestEffort } from "@/lib/db/best-effort"
-import { generateAIResponse } from "@/lib/ai"
+import { generateAIResponse } from "@/lib/ai/models"
 import { createClient } from "@/lib/supabase/server"
 import { KernelEvent } from "@/lib/kernel/events"
 import { callConnector } from "@/lib/agentic-os/connector-gateway"
