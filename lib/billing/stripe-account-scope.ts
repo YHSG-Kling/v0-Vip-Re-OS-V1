@@ -294,6 +294,9 @@ export const MONEY_MOVING_STRIPE_CALLS = [
   "checkout.sessions.create",
   "invoices.pay",
   "refunds.create",
+  // Legal r3e: a credit note with refund_amount returns money to the card (lib/billing/stripe-subscription-ops.ts
+  // stripeRefundInvoiceByCreditNote, a platform_payee file).
+  "creditNotes.create",
 ] as const
 
 /**
@@ -364,6 +367,18 @@ export const STRIPE_WEBHOOK_ROUTES: Record<StripeWebhookEndpoint, string> = {
  * subscription lane's list) so it can never be a second spelling; the
  * registration module resolves both through requiredWebhookEvents(endpoint).
  */
+/** Legal r3e (owner, 2026-12-31: "yes add a refund button inside the OS"): the refunds made in Stripe — by the staff button's
+ *  credit note or in the Stripe Dashboard — are booked by the billing webhook (lib/billing/stripe-subscription-ops.ts
+ *  recordStripeRefund). Partial refunds arrive as charge.refunded too; a balance credit as credit_note.created. */
+export const STRIPE_REFUND_WEBHOOK_EVENTS: readonly string[] = Object.freeze([
+  "refund.created",
+  "refund.updated",
+  "refund.failed",
+  "charge.refunded",
+  "credit_note.created",
+  "credit_note.voided",
+])
+
 export const TENANT_BILLING_WEBHOOK_EVENTS: readonly string[] = Object.freeze([
   "checkout.session.completed",
   "invoice.paid",
@@ -374,6 +389,7 @@ export const TENANT_BILLING_WEBHOOK_EVENTS: readonly string[] = Object.freeze([
   // wave 99A — the trial reminder (app/api/billing/webhook/route.ts → sendSubscriptionReminder).
   "customer.subscription.trial_will_end",
   "account.updated",
+  ...STRIPE_REFUND_WEBHOOK_EVENTS,
 ])
 
 /** What a registration run decided — PURE, so the guard can drive it. */

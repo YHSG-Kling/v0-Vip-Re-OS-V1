@@ -68,8 +68,10 @@ console.log(`    route handles ${handled.length}: ${handled.join(", ")}`)
 check(`the route's ${handled.length} handled events EQUAL TENANT_BILLING_WEBHOOK_EVENTS (${registered.length}) — an event handled but not registered is never delivered; one registered but not handled is a lie`,
   handled.length > 0 && handled.join() === registered.join(), `handled-not-registered: ${handled.filter((e) => !registered.includes(e)).join(",") || "none"}; registered-not-handled: ${registered.filter((e) => !handled.includes(e)).join(",") || "none"}`)
 check("customer.subscription.created is on both sides (the event the owner asked to add — route.ts handled it at ~line 254 and the operator instruction omitted it)", handled.includes("customer.subscription.created") && registered.includes("customer.subscription.created"))
-control("the finder sees a case the list lacks", handledEvents(raw(ROUTE) + '\ncase "charge.refunded": { break }').some((e) => !registered.includes(e)))
-control("…and ignores a case named only in a comment", !handledEvents('// case "charge.refunded":\nswitch (x) { case "invoice.paid": break }').includes("charge.refunded"))
+// FIXTURE MOVED (legal r3e, 2026-12-31): the specimen of "an event the list lacks" was charge.refunded; the billing webhook now books
+// refunds, so charge.refunded is ON the list. payout.paid is on no list here; the rule (a case the list lacks is seen) is unchanged.
+control("the finder sees a case the list lacks", handledEvents(raw(ROUTE) + '\ncase "payout.paid": { break }').some((e) => !registered.includes(e)))
+control("…and ignores a case named only in a comment", !handledEvents('// case "payout.paid":\nswitch (x) { case "invoice.paid": break }').includes("payout.paid"))
 check("the route imports the const and treats a registered-but-unhandled delivery as DRIFT in its default branch", /TENANT_BILLING_WEBHOOK_EVENTS/.test(code(ROUTE)) && /default:[\s\S]{0,600}TENANT_BILLING_WEBHOOK_EVENTS\.includes\(event\.type\)/.test(code(ROUTE)))
 check("the const is frozen, and it is the ONLY literal event list for this endpoint in lib/ + app/ (the checklist derives; no stale six-event literal remains)",
   /TENANT_BILLING_WEBHOOK_EVENTS: readonly string\[\] = Object\.freeze\(/.test(code(SCOPE)) && !/customer\.subscription\.updated, customer\.subscription\.deleted, account\.updated\)/.test(raw(CHECKLIST)) && /TENANT_BILLING_WEBHOOK_EVENTS\.join\(", "\)/.test(code(CHECKLIST)))
@@ -170,15 +172,15 @@ const OURS = `${APP}${STRIPE_WEBHOOK_ROUTES.tenant_billing}`
   const absent = await syncStripeWebhookEvents({ apply: true, stripe: s1, appUrl: APP })
   check("ENDPOINT ABSENT → endpoint_not_registered naming the expected URL and the others; no update, no CREATE", !absent.ok && absent.reason === "endpoint_not_registered" && absent.expectedUrl === OURS && absent.otherEndpointUrls?.length === 1 && s1.calls.every((c: { op: string; args?: unknown }) => c.op === "webhookEndpoints.list"))
 
-  const s2 = fakeStripe([{ id: "we_1", url: `${OURS}/`, enabled_events: ["invoice.paid", "charge.refunded"] }, { id: "we_v", url: `${APP}/api/webhooks/stripe/vendor`, enabled_events: ["*"] }])
+  const s2 = fakeStripe([{ id: "we_1", url: `${OURS}/`, enabled_events: ["invoice.paid", "payout.paid"] }, { id: "we_v", url: `${APP}/api/webhooks/stripe/vendor`, enabled_events: ["*"] }])
   const dry = await syncStripeWebhookEvents({ apply: false, stripe: s2, appUrl: APP })
   check("DRY RUN on a drifted endpoint (matched through the trailing slash) → ok, drift planned, applied:false, NO update call, before === after",
-    dry.ok && !dry.plan.inSync && dry.plan.missing.length === TENANT_BILLING_WEBHOOK_EVENTS.length - 1 && dry.plan.extra.join() === "charge.refunded" && dry.applied === false && dry.before.join() === dry.after.join() && !s2.calls.some((c: { op: string; args?: unknown }) => c.op === "webhookEndpoints.update") && dry.otherEndpointUrls.length === 1)
+    dry.ok && !dry.plan.inSync && dry.plan.missing.length === TENANT_BILLING_WEBHOOK_EVENTS.length - 1 && dry.plan.extra.join() === "payout.paid" && dry.applied === false && dry.before.join() === dry.after.join() && !s2.calls.some((c: { op: string; args?: unknown }) => c.op === "webhookEndpoints.update") && dry.otherEndpointUrls.length === 1)
   const applied = await syncStripeWebhookEvents({ apply: true, stripe: s2, appUrl: APP })
   const upd = s2.calls.filter((c: { op: string; args?: unknown }) => c.op === "webhookEndpoints.update")
-  check("APPLY → exactly ONE webhookEndpoints.update on OUR endpoint id with the UNION (charge.refunded kept, every handled event added); before/after reported; applied:true",
+  check("APPLY → exactly ONE webhookEndpoints.update on OUR endpoint id with the UNION (payout.paid kept, every handled event added); before/after reported; applied:true",
     applied.ok && applied.applied && upd.length === 1 && (upd[0]!.args[0] as string) === "we_1"
-    && [...(upd[0]!.args[1] as { enabled_events: string[] }).enabled_events].sort().join() === [...new Set(["invoice.paid", "charge.refunded", ...TENANT_BILLING_WEBHOOK_EVENTS])].sort().join()
+    && [...(upd[0]!.args[1] as { enabled_events: string[] }).enabled_events].sort().join() === [...new Set(["invoice.paid", "payout.paid", ...TENANT_BILLING_WEBHOOK_EVENTS])].sort().join()
     && applied.before.length === 2 && applied.after.length === TENANT_BILLING_WEBHOOK_EVENTS.length + 1)
   check("NOTHING IS PUBLISHED — no endpoint, price or product create was ever called across every run", [s0, s1, s2].every((s) => !s.calls.some((c: { op: string; args?: unknown }) => /create$/.test(c.op))))
   const again = await syncStripeWebhookEvents({ apply: true, stripe: s2, appUrl: APP })
