@@ -1,0 +1,100 @@
+  const recipients = Array.from(recipientSet)
+  if (recipients.length === 0) return { notified_count: 0, recipient_user_ids: [] }
+
+  // Channel selection by severity:
+  //   low / medium       → in-app bell only (avoid email/SMS noise)
+  //   high / critical    → multi-channel (in-app + email + SMS-if-consented + push-if-enabled)
+  // We always write the in-app row directly so the bell rings instantly even
+  // if the multi-channel service has a transient failure mid-fan-out.
+  const escalate = flag.severity === "high" || flag.severity === "critical"
+
+  if (!escalate) {
+    const rows = recipients.map(uid => ({
+      user_id:      uid,
+      brokerage_id: brokerageId,
+      type:         flag.type,
+      title:        flag.title,
+      body:         flag.body ?? null,
+      entity_type:  flag.entityType,
+      entity_id:    flag.entityId,
+      priority,
+      channel:      "in_app",
+    }))
+    const { error } = await supabase.from("notifications").insert(rows)
+    if (error) {
+      console.error("[notify-helpers] notifyComplianceFlag insert failed:", error.message)
+      return { notified_count: 0, recipient_user_ids: [] }
+    }
+    return { notified_count: rows.length, recipient_user_ids: recipients }
+  }
+
+  // High / critical: route through NotificationService so email + SMS + push
+  // also fire per recipient consent + brokerage global settings. The service
+  // writes the in-app row itself (using the corrected schema), logs every
+  // delivery attempt to notification_log, and respects user
+  // communication_preferences for SMS gating.
+  try {
+    const { NotificationService } = await import("@/lib/transactions/notification-service")
+    const svc = new NotificationService()
+    await svc.sendMultiChannelNotification({
+      brokerageId,
+      recipientIds: recipients,
+      entityType:   flag.entityType,
+      entityId:     flag.entityId,
+      eventType:    flag.type,
+      title:        flag.title,
+      message:      flag.body ?? flag.title,
+      priority:     priority === "critical" ? "critical" : priority,
+      metadata: {
+        severity:    flag.severity,
+        offer_id:    flag.offerId ?? null,
+        document_id: flag.documentId ?? null,
+      },
+    })
+    return { notified_count: recipients.length, recipient_user_ids: recipients }
+  } catch (err: any) {
+    console.error("[notify-helpers] notifyComplianceFlag multi-channel failed:", err?.message ?? err)
+    return { notified_count: 0, recipient_user_ids: [] }
+  }
+}
+
+// ─── notifyTransactionParties ───────────────────────────────────────────────
+//
+// OWNER RULING (wave 10): "once the transaction is created, the terms/dates need
+// to be saved to the transaction and all parties of the transaction notified of
+// such info, dates, contingencies, parties contact info etc."
+//
+// The SAVE half lives in lib/transactions/offer-bridge.ts. This is the NOTIFY
+// half, which did not exist: before this, a transaction was born with real
+// terms and nobody was told. It runs on the ONE chokepoint every accept flow
+// shares (the offer→deal bridge, after participants are populated).
+//
+// WHO — resolved from source-of-truth rows, never guessed:
+//   · the deal's agent          transactions.agent_id  (AGENTS id → users.id)
+//   · the listing agent         listings.agent_id      (AGENTS id → users.id)
+//   · the deal's coordinator    transactions.coordinator_id + transaction_assignments
+//                               → transaction_coordinators.user_id (USERS id)
+//   · the brokerage TC bench    users.user_type ∈ rawRoleVariantsFor(['tc'])
+//                               (same resolution notifyComplianceFlag uses — the
+//                                'TC' vs 'tc' bug is fixed once, in one place)
+//   · our represented clients   transactions.buyer_contact_id / seller_contact_id
+//   · outside professionals     transaction_participants rows with an email that
+//                               are NOT one of the users we just notified
+//
+// agents.id / users.id / contacts.id are DISJOINT. Every hop resolves; nothing
+// is `??`-ed across id spaces. (transactions.agent_id FKs agents(id) — live
+// verified — which is exactly why the kernel notification engine's
+// resolveRecipients, which stamps it straight into notifications.user_id (a
+// users FK), has never delivered a transaction-entity notification.)
+//
+// WHAT — see lib/notifications/transaction-parties-packet.ts for the audience
+// boundary. Staff get the full roster; a principal gets the professionals plus
+lib/kernel/sponsor-conversion.ts:670:          systemSource: "billing_lifecycle", channelPurpose: "transactional",
+lib/kernel/sponsor-conversion.ts:1223:        systemSource: "billing_lifecycle", channelPurpose: "transactional",
+lib/billing/stripe-subscription-ops.ts:562:      systemSource: "billing_lifecycle", channelPurpose: "transactional",
+lib/billing/stripe-subscription-ops.ts:652:            systemSource: "billing_lifecycle", detail: { cancel_at: row.cancel_at, from: row.status, to: "cancelled" } },
+lib/billing/stripe-subscription-ops.ts:699:              systemSource: "billing_lifecycle", detail: { trial_end: trialIso, price_id: priceId, discount: discount.status, discounts } },
+lib/billing/stripe-subscription-ops.ts:720:              systemSource: "billing_lifecycle", detail: { trial_end: trialIso, from: row.status, to: "paused" } },
+lib/billing/stripe-subscription-ops.ts:845:      systemSource: "billing_lifecycle", channel: "stripe_webhook", detail: { event_type: ev.eventType, event_id: ev.eventId },
+lib/billing/subscriber-handoff.ts:269:      riskClass: "FINANCIAL", systemSource: "billing_lifecycle",
+lib/lead-intelligence/personal-site-link.ts:89:    channel: "web", systemSource: "website_pixel", idempotencyKey: `visitor_site_grant:${digest}`, detail: { grant_digest: digest },
