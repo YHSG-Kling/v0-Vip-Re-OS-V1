@@ -4,7 +4,6 @@ import { LEGAL_FORMS_PROVIDER_LABEL } from "@/lib/integrations/providers/catalog
 import { useState, useTransition, useEffect } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ClosingCostActualInput } from "./closing-cost-actual-input"
 // ClosingCostEstimateForm: merged into this file from app/dashboard/transactions/[id]/closing-cost-estimate-form.tsx (wave 157, lane 157P) — see the end of this file.
 // DealDetailsEditor: merged into this file from app/dashboard/transactions/[id]/deal-details-editor.tsx (wave 157, lane 157P) — see the end of this file.
 import { TaxProrationCard } from "./tax-proration-card"
@@ -6313,6 +6312,52 @@ function DealDetailsEditor({ transactionId, details, version, closed, correction
 // ═══ MOVED HERE VERBATIM from app/dashboard/transactions/[id]/closing-cost-estimate-form.tsx (wave 157, lane 157P) — that file is deleted; this file was its only importer. ═══
 // Its imports this file did not already have:
 import { saveClosingCostEstimateAction } from "@/app/actions/transactions/closing-cost-estimate"
+import { recordClosingCostActualAction } from "@/app/actions/transactions/closing-cost-actual"
+
+// TOMBSTONE: app/dashboard/transactions/[id]/closing-cost-actual-input.tsx merged here (its one importer); this file is the survivor.
+// Inline "record the actual" control for one closing-cost line — the UI half of
+// app/actions/transactions/closing-cost-actual.ts (cost_breakdown_tracking.actual_amount).
+
+function ClosingCostActualInput({ itemId, actual }: { itemId: string; actual: number | null }) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [value, setValue] = useState<string>(actual === null ? "" : String(actual))
+  const [error, setError] = useState<string | null>(null)
+
+  const commit = () => {
+    const trimmed = value.trim()
+    const next = trimmed === "" ? null : Number(trimmed)
+    if (next !== null && !Number.isFinite(next)) { setError("Enter a number"); return }
+    if ((actual ?? null) === next) return
+    startTransition(async () => {
+      setError(null)
+      const r = await recordClosingCostActualAction({ itemId, actualAmount: next })
+      if (!r.ok) setError(r.error)
+      else router.refresh()
+    })
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1">
+      <input
+        type="number"
+        min={0}
+        step="1"
+        inputMode="decimal"
+        value={value}
+        disabled={pending}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => { if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur() }}
+        placeholder="actual"
+        aria-label="Actual amount from the settlement statement"
+        className="w-24 rounded border px-1.5 py-0.5 text-xs disabled:opacity-50"
+      />
+      {error ? <span className="text-[10px] text-destructive">{error}</span> : null}
+    </span>
+  )
+}
+
 // The deal page's DETERMINISTIC closing-cost estimate control (wave 157, lane 157O.3) — the UI half of
 // app/actions/transactions/closing-cost-estimate.ts saveClosingCostEstimateAction, the survivor of the retired model-authored
 // generateCostBreakdown. Every figure here is the person's own (from their quotes / Loan Estimate) or the deal's recorded

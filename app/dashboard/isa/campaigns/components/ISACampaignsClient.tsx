@@ -3,7 +3,6 @@
 import { useState, useCallback } from "react"
 import { Button } from "@/components/ui/button"
 import { Plus } from "lucide-react"
-import { CampaignStatsBar } from "./CampaignStatsBar"
 import { CampaignCard } from "./CampaignCard"
 import { CreateCampaignDrawer } from "./CreateCampaignDrawer"
 import { EngagementFeed } from "./EngagementFeed"
@@ -18,6 +17,34 @@ import {
   type QualificationStats,
   type GhostContact,
 } from "@/app/actions/ai-isa"
+
+// TOMBSTONE: app/dashboard/isa/campaigns/components/CampaignStatsBar.tsx merged here (its one importer); this file is the survivor.
+interface CampaignStatsBarProps {
+  stats: ISACampaignStats
+}
+
+function CampaignStatsBar({ stats }: CampaignStatsBarProps) {
+  const items = [
+    { label: "Active Campaigns", value: stats.activeCampaigns },
+    { label: "Leads Targeted",   value: stats.leadsTargeted.toLocaleString() },
+    { label: "Touches Sent",     value: stats.touchesSent.toLocaleString() },
+    { label: "Conversion Rate",  value: `${stats.conversionRate}%` },
+  ]
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {items.map((item) => (
+        <div
+          key={item.label}
+          className="rounded-lg border border-border bg-card p-4 text-center"
+        >
+          <p className="text-2xl font-bold text-foreground">{item.value}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{item.label}</p>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 
 type MainTab = "campaigns" | "engagement" | "qualifications" | "ghost_recovery"
 

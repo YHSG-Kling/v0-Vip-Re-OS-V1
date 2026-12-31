@@ -11,13 +11,75 @@ import { CreateEpisodeDialog } from "./components/create-episode-dialog"
 import { AnalyticsTab } from "./components/analytics-tab"
 import { RepurposeTab } from "./components/repurpose-tab"
 import { MyShowTab } from "./components/my-show-tab"
-import { SetupTab } from "./components/setup-tab"
 import { EmbedWidgetTab } from "./components/embed-widget-tab"
 import {
   getPodcastEpisodes,
   getPodcastTemplates,
   getDistributionChannels,
 } from "@/app/actions/podcast-generation"
+import { TemplatesTab } from "@/app/dashboard/marketing/podcast/components/templates-tab"
+import { DistributionChannelsTab } from "@/app/dashboard/marketing/podcast/components/distribution-channels-tab"
+
+// TOMBSTONE: app/dashboard/marketing/podcast/components/setup-tab.tsx merged here (its one importer); this file is the survivor.
+interface SetupTabProps {
+  templates: Template[]
+  channels: DistributionChannel[]
+  loading: boolean
+  isAdmin: boolean
+  onTemplatesUpdate: () => void
+  onChannelsUpdate: () => void
+}
+
+/**
+ * Combined Setup tab — templates + distribution channels are rare/setup config,
+ * not daily use, so the plan calls for them to live behind one nav entry.
+ */
+function SetupTab({
+  templates,
+  channels,
+  loading,
+  isAdmin,
+  onTemplatesUpdate,
+  onChannelsUpdate,
+}: SetupTabProps) {
+  return (
+    <div className="space-y-4">
+      <div>
+        <h3 className="text-base font-semibold">Setup &amp; Configuration</h3>
+        <p className="text-sm text-muted-foreground">
+          Manage reusable templates and the channels where your show is distributed.
+        </p>
+      </div>
+      <Tabs defaultValue="templates" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="templates" className="gap-2">
+            <Settings className="h-4 w-4" />
+            Templates
+          </TabsTrigger>
+          <TabsTrigger value="distribution" className="gap-2">
+            <Radio className="h-4 w-4" />
+            Distribution Channels
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="templates" className="mt-0">
+          <TemplatesTab templates={templates} loading={loading} onUpdate={onTemplatesUpdate} />
+        </TabsContent>
+
+        <TabsContent value="distribution" className="mt-0">
+          {/* onUpdate/isAdmin are no longer accepted here — see the tombstone in
+              distribution-channels-tab.tsx: this view is read-only, editing
+              lives at /dashboard/settings/podcast-channels. */}
+          <DistributionChannelsTab
+            channels={channels}
+            loading={loading}
+          />
+        </TabsContent>
+      </Tabs>
+    </div>
+  )
+}
+
 
 interface Episode {
   id: string
