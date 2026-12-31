@@ -35,6 +35,8 @@
  * it says so only when `stars` is 5, and "Client story" otherwise
  * (the unconditional claim was a made-up rating on every reel).
  */
+import { narratorBoxSize, narratorReserve } from "../lib/video/body-visual-model"
+import { AvatarPIP } from "./components/AvatarPIP"
 import { EndCard } from "./components/EndCard"
 import React from "react"
 import { Audio, Video } from "@remotion/media"
@@ -70,6 +72,8 @@ export interface TestimonialReelProps {
    *  the static photo + animated typography. */
   avatarVideoUrl?: string | null
   agentPhotoUrl?:  string | null
+  avatarVideoTransparent?: boolean | null
+  avatarDurationSeconds?: number | null
   /** Optional voiceover — when the agent reads the testimonial in
    *  their cloned voice. Costs a small ElevenLabs job. */
   voiceoverUrl?:   string
@@ -138,7 +142,7 @@ const StarRow: React.FC<{ stars: number; accentColor: string }> = ({ stars, acce
 
 export const TestimonialReel: React.FC<TestimonialReelProps> = ({
   quote, clientName, clientRole, closingLabel, stars, ctaLabel,
-  agentName, avatarVideoUrl, agentPhotoUrl, voiceoverUrl, contextCues, brand,
+  agentName, avatarVideoUrl, agentPhotoUrl, avatarVideoTransparent, avatarDurationSeconds, voiceoverUrl, contextCues, brand,
   qrCodeDataUrl, qrCaption, mlsClean, captionsCues, captionScript, hook, placement, presenter,
 }) => {
   const frame    = useCurrentFrame()
@@ -242,40 +246,11 @@ export const TestimonialReel: React.FC<TestimonialReelProps> = ({
         <AbsoluteFill style={{
           display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
           padding: 64, textAlign: "center",
+          ...(height / width >= 1.7 && (avatarVideoUrl || agentPhotoUrl) ? { paddingBottom: narratorReserve(width, height, narratorBoxSize(240, avatarVideoTransparent === true && !!avatarVideoUrl)) } : {}),
         }}>
           {(avatarVideoUrl || agentPhotoUrl) && (
-            <div style={{
-              width: 240, height: 240, borderRadius: 120,
-              boxShadow: `0 0 0 5px ${brand.accentColor}`,
-              overflow: "hidden", backgroundColor: brand.primaryColor,
-              marginBottom: 28,
-            }}>
-              {avatarVideoUrl ? (
-                // trimBefore counts SOURCE frames, and the enclosing
-                // <Sequence from={COVER + QUOTE}> already offsets this child's
-                // clock — trimBefore={COVER + QUOTE} therefore skipped 9s of a
-                // reaction clip that is itself only ~3s. The avatar prop is a
-                // short reaction CLIP whose content starts at source frame 0
-                // (the D-ID convention AgentTalkingHeadReel.tsx models with
-                // trimBefore={0}); no producer authors a full-reel-spanning
-                // avatar for this composition (requires_did_avatar=false in the
-                // registry). MarketUpdateReel / ExplainerAnimReel differ on
-                // purpose — they slice one continuous narration track across
-                // consecutive sequences by absolute ranges.
-                <Video
-                  objectFit="cover"
-                  src={avatarVideoUrl}
-                  trimBefore={0}
-                  trimAfter={REACT}
-                  style={{ width: "100%", height: "100%" }}
-                />
-              ) : (
-                <SafeImg
-                  src={agentPhotoUrl as string}
-                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                />
-              )}
-            </div>
+            <AvatarPIP {...{ avatarVideoUrl: avatarVideoUrl ?? null, agentPhotoUrl: agentPhotoUrl ?? null, agentName, avatarVideoTransparent, avatarDurationSeconds }}
+              accentColor={brand.accentColor} primaryColor={brand.primaryColor} size={240} ringWidth={5} startFrame={0} endFrame={REACT} fps={FPS} />
           )}
           <div style={{
             fontSize: 32, color: "#fff", opacity: 0.8, letterSpacing: 3, textTransform: "uppercase",
@@ -315,7 +290,7 @@ export const TestimonialReel: React.FC<TestimonialReelProps> = ({
       {/* NO CAPTION OVER BRANDING/CTA (wave 61, mirrors JustListedReel.tsx) —
           the COVER tile is a silent 2s brand intro; clip before the CTA tile
           at COVER + BODY. */}
-      <CaptionLayer
+      <CaptionLayer narrator={(avatarVideoUrl || agentPhotoUrl) && frame >= COVER + QUOTE && frame < COVER + BODY ? { size: 240, keyed: avatarVideoTransparent === true && !!avatarVideoUrl } : null}
         cues={captionsCues}
         script={captionScript}
         accentColor={brand.accentColor}

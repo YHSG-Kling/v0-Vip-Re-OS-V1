@@ -16,8 +16,8 @@
  * accent bar + progress dots, presenter nameplate under the PIP. Types are
  * declared INLINE so this composition never drags server deps into the bundle.
  */
+import { AvatarPIP } from "./components/AvatarPIP"
 import React from "react"
-import { Video } from "@remotion/media"
 import { AbsoluteFill, Sequence, Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
 import { compositionBookends } from "../lib/video/duration-model"
 import { SafeImg } from "./components/SafeImg"
@@ -25,7 +25,6 @@ import { EndCard } from "./components/EndCard"
 import { CaptionLayer } from "./components/CaptionLayer"
 import { AdPlacementChrome } from "./components/AdPlacementChrome"
 import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
-import { avatarFadeOutFrame } from "../lib/video/script-structure"
 import { cinemaBadgeSlot, cinemaFrame } from "../lib/video/cinema-finish"
 
 type ReelCardKind = "team" | "finance" | "compliance"
@@ -134,44 +133,8 @@ const SceneHeader: React.FC<{ brand: Brand; right?: React.ReactNode }> = ({ bran
 
 /** Presenter PIP: D-ID clip → assistant/agent photo → monogram, with a
  *  NAMEPLATE (the assistant's name) so the host is a character, not a circle. */
-const AvatarPIP: React.FC<{
-  avatarVideoUrl: string | null; agentPhotoUrl: string | null; agentName: string
-  accentColor: string; primaryColor: string
-  /** Wave 62 realism fix — see file-header note. 1 = full opacity (default,
-   *  no measurement); fades to 0 once the real clip has ended so the PIP
-   *  never holds a frozen last frame for the rest of the window. */
-  opacity?: number
-  /** px from the frame's bottom edge — the safe inset, or the badge slot when a caption band runs under it (wave 90). */
-  bottom: number
-}> = ({
-  avatarVideoUrl, agentPhotoUrl, agentName, accentColor, primaryColor, opacity = 1, bottom,
-}) => {
-  const { width, height } = useVideoConfig()
-  const { safe } = cinemaFrame(width, height)
-  const ring: React.CSSProperties = {
-    width: 230, height: 230, borderRadius: 115, overflow: "hidden", backgroundColor: primaryColor,
-    boxShadow: `0 0 0 5px ${accentColor}, 0 18px 40px rgba(0,0,0,0.35)`,
-  }
-  return (
-    <div style={{ position: "absolute", bottom, right: safe.right, display: "flex", flexDirection: "column", alignItems: "center", gap: 14 }}>
-      {avatarVideoUrl ? (
-        <div style={ring}><Video src={avatarVideoUrl} objectFit="cover" style={{ width: "100%", height: "100%", opacity }} /></div>
-      ) : agentPhotoUrl ? (
-        <div style={ring}><SafeImg src={agentPhotoUrl} style={{ width: "100%", height: "100%", objectFit: "cover" }} /></div>
-      ) : (
-        <div style={{ ...ring, backgroundColor: accentColor, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 92, color: primaryColor, fontWeight: 800 }}>
-          {(agentName[0] ?? "T").toUpperCase()}
-        </div>
-      )}
-      <div style={{
-        padding: "8px 22px", borderRadius: 999, backgroundColor: "#00000055", border: `1px solid ${accentColor}66`,
-        color: "#fff", fontSize: 22, fontWeight: 700, letterSpacing: 1, whiteSpace: "nowrap",
-      }}>
-        {agentName}
-      </div>
-    </div>
-  )
-}
+// TOMBSTONE (wave 160): the private `AvatarPIP` (bottom-right ring with a name pill) was MERGED onto
+// remotion/components/AvatarPIP.tsx, which now takes `label`.
 
 const ProgressDots: React.FC<{ index: number; total: number; accent: string }> = ({ index, total, accent }) => {
   const { width, height } = useVideoConfig()
@@ -283,11 +246,7 @@ export const PartnersMeetingReel: React.FC<PartnersMeetingReelProps> = ({
   const { durationInFrames, fps, width, height } = useVideoConfig()
   const frame = useCurrentFrame()
   const showEho = brand.showEhoMark ?? true
-  // The presenter ring's place: on the safe bottom inset, or — when a caption
-  // band runs under it (the client-facing pitch / deal-room uses) — in the badge
-  // slot above that band, the same rule the QR badge and the EHO pill follow.
   const hasCaptions = !!captionsCues && captionsCues.length > 0
-  const presenterBottom = hasCaptions ? cinemaBadgeSlot(width, height).bottom : cinemaFrame(width, height).safe.bottom
 
   // The bookends come from the ONE registry (lib/video/duration-model.ts,
   // wave 78) — the same numbers the planner and the proofs read — and the
@@ -304,12 +263,6 @@ export const PartnersMeetingReel: React.FC<PartnersMeetingReelProps> = ({
   // shape avatarFadeOutFrame already handles directly — the same call
   // AgentTalkingHeadReel makes for its one BODY window.
   const presenterWindowFrames = cardTotal + ASK
-  const avatarFadeStart = avatarFadeOutFrame(avatarDurationSeconds, presenterWindowFrames, fps)
-  const avatarOpacity = avatarFadeStart != null
-    ? interpolate(frame - COVER, [avatarFadeStart, avatarFadeStart + 12], [1, 0], {
-        extrapolateLeft: "clamp", extrapolateRight: "clamp",
-      })
-    : 1
 
   return (
     <AbsoluteFill style={{ backgroundColor: brand.primaryColor, fontFamily: "system-ui, -apple-system, sans-serif" }}>
@@ -366,7 +319,8 @@ export const PartnersMeetingReel: React.FC<PartnersMeetingReelProps> = ({
           before, full opacity throughout. */}
       <Sequence from={COVER} durationInFrames={presenterWindowFrames}>
         <AvatarPIP avatarVideoUrl={avatarVideoUrl} agentPhotoUrl={agentPhotoUrl} agentName={agentName}
-          accentColor={brand.accentColor} primaryColor={brand.primaryColor} opacity={avatarOpacity} bottom={presenterBottom} />
+          accentColor={brand.accentColor} primaryColor={brand.primaryColor} size={230} ringWidth={5} label={agentName}
+          startFrame={0} endFrame={presenterWindowFrames} avatarDurationSeconds={avatarDurationSeconds} fps={fps} />
       </Sequence>
 
       {/* OUTRO */}
@@ -389,7 +343,7 @@ export const PartnersMeetingReel: React.FC<PartnersMeetingReelProps> = ({
           OVER BRANDING (wave 57) — clipped before the outro's brokerage name/
           EHO mark/QR tile. */}
       {hasCaptions && (
-        <CaptionLayer cues={captionsCues} accentColor={brand.accentColor}
+        <CaptionLayer narrator={{ size: 230 }} cues={captionsCues} accentColor={brand.accentColor}
           hiddenFromFrame={durationInFrames - OUTRO} />
       )}
 

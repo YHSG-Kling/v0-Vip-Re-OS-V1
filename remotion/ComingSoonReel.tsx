@@ -27,9 +27,10 @@
  * CALLER (not this composition) verifies the listing's Clear
  * Cooperation status before queuing the render.
  */
+import { AvatarPIP } from "./components/AvatarPIP"
 import { EndCard } from "./components/EndCard"
 import React from "react"
-import { Audio, Video } from "@remotion/media"
+import { Audio } from "@remotion/media"
 import { AdPlacementChrome } from "./components/AdPlacementChrome"
 import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
@@ -77,6 +78,8 @@ export interface ComingSoonReelProps {
    *  the agent's face present. */
   avatarVideoUrl?: string | null
   agentPhotoUrl?:  string | null
+  avatarVideoTransparent?: boolean | null
+  avatarDurationSeconds?: number | null
   agentName:       string
   /** Optional voiceover (TTS) — same opt-in posture as avatar. */
   voiceoverUrl?:   string
@@ -117,7 +120,7 @@ void FPS
 
 export const ComingSoonReel: React.FC<ComingSoonReelProps> = ({
   address, cityState, teaser, heroImageUrl, whenString, ctaLabel,
-  brollClips, brollSource, contextCues, avatarVideoUrl, agentPhotoUrl, agentName,
+  brollClips, brollSource, contextCues, avatarVideoUrl, agentPhotoUrl, avatarVideoTransparent, avatarDurationSeconds, agentName,
   voiceoverUrl, brand, qrCodeDataUrl, qrCaption, mlsClean,
   captionsCues, captionScript, bodyVisualPlan, presenter,
 }) => {
@@ -244,6 +247,10 @@ export const ComingSoonReel: React.FC<ComingSoonReelProps> = ({
               captions and the badge slot above it to this scene's own title block, so the cue
               chips stand on the safe TOP inset (as NeighborhoodSpotlightReel's do). */}
           <ContextCueRow cues={cues} accentColor={brand.accentColor} position="top" />
+          {(avatarVideoUrl || agentPhotoUrl) && (
+            <AvatarPIP {...{ avatarVideoUrl: avatarVideoUrl ?? null, agentPhotoUrl: agentPhotoUrl ?? null, agentName, avatarVideoTransparent, avatarDurationSeconds }}
+              accentColor={brand.accentColor} primaryColor={brand.primaryColor} startFrame={0} endFrame={BODY} fps={FPS} />
+          )}
         </AbsoluteFill>
       </Sequence>
 
@@ -254,8 +261,7 @@ export const ComingSoonReel: React.FC<ComingSoonReelProps> = ({
       <Sequence from={COVER + BODY} durationInFrames={CTA}>
         {/* The one brand end card (remotion/components/EndCard.tsx), wave 160: the outro this file typed itself is gone. */}
         <EndCard
-          brand={{ ...brand, showEhoMark: showEho, agentPhotoUrl }}
-          presenterClip={avatarVideoUrl ? <Video src={avatarVideoUrl} objectFit="cover" trimBefore={0} trimAfter={CTA} style={{ width: "100%", height: "100%" }} /> : null}
+          brand={{ ...brand, showEhoMark: showEho }}
           headline={finalCta}
           subline={agentName}
           qrCodeDataUrl={qrCodeDataUrl}
@@ -273,7 +279,7 @@ export const ComingSoonReel: React.FC<ComingSoonReelProps> = ({
 
       {/* NO CAPTION OVER BRANDING/CTA (wave 61, mirrors JustListedReel.tsx) —
           clip before the CTA tile at COVER + BODY. */}
-      <CaptionLayer
+      <CaptionLayer narrator={avatarVideoUrl || agentPhotoUrl ? { keyed: avatarVideoTransparent === true && !!avatarVideoUrl } : null}
         cues={captionsCues}
         script={captionScript}
         accentColor={brand.accentColor}

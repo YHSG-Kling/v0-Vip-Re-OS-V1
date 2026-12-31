@@ -54,8 +54,6 @@ export interface EndCardBrand {
 
 export interface EndCardProps {
   brand: EndCardBrand
-  /** A consented presenter clip, shown where the headshot goes. */
-  presenterClip?: React.ReactNode
   /** The big line — a CTA, the brokerage name, "Open the email", "Thank you". */
   headline: string
   /** Accent-coloured line under the headline (agent name, "for this week's full digest"). */
@@ -122,7 +120,7 @@ const EhoMark: React.FC<{ size: number }> = ({ size }) => (
 
 export const EndCard: React.FC<EndCardProps> = ({
   brand, headline, subline, detail, footer, fontFamily, qrCodeDataUrl, qrCaption, mlsClean, showQr = true,
-  background, fadeInFrames = 15, mlsNumber, photoSource, presenterClip,
+  background, fadeInFrames = 15, mlsNumber, photoSource,
 }) => {
   const frame = useCurrentFrame()
   const { width, height, props: videoProps } = useVideoConfig()
@@ -161,9 +159,9 @@ export const EndCard: React.FC<EndCardProps> = ({
         )}
         {!mlsClean && !ad && (
           <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
-            {(who || face || presenterClip) && (
+            {(who || face) && (
               <div data-el="agent" style={{ ...enter(8), display: "flex", alignItems: "center", gap: 24 }}>
-                {presenterClip ? <div style={{ width: contact * 3, height: contact * 3, borderRadius: 999, overflow: "hidden" }}>{presenterClip}</div> : face && <SafeImg src={face} style={{ width: contact * 3, height: contact * 3, borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%" }} />}
+                {face && <SafeImg src={face} style={{ width: contact * 3, height: contact * 3, borderRadius: 999, objectFit: "cover", objectPosition: "50% 20%" }} />}
                 {who && <div style={{ fontSize: contact, fontWeight: 600 }}>{who}</div>}
               </div>
             )}

@@ -27,6 +27,7 @@
  *   3–15s   DIAGRAM   — the animated concept diagram (draws on), avatar PIP
  *   15–18s  CTA       — payoff line + agent name + EHO footer
  */
+import { narratorBoxSize, narratorKeepout } from "../lib/video/body-visual-model"
 import { EndCard } from "./components/EndCard"
 import React from "react"
 import { AbsoluteFill, Sequence, interpolate, spring, useCurrentFrame, useVideoConfig, Easing } from "remotion"
@@ -361,12 +362,10 @@ export const ExplainerAnimReel: React.FC<ExplainerAnimReelProps> = ({
         <AbsoluteFill>
           <AvatarPIP {...{ avatarVideoUrl, agentPhotoUrl, agentName,
             accentColor: brand.accentColor, primaryColor: brand.primaryColor,
-            avatarDurationSeconds, avatarVideoTransparent, fps: FPS, size: 300, position: "top-left", ringWidth: 6,
+            avatarDurationSeconds, avatarVideoTransparent, fps: FPS, size: 260, ringWidth: 6,
             startFrame: 0, endFrame: DIAGRAM }} />
-          {/* Title strip (right of PIP) — wave 89: inside the safe insets and
-              clear of the 300 px ring (it sat at a typed top: 90 / left: 380,
-              7 px into the top UI band and under the ring's own right edge). */}
-          <div style={{ position: "absolute", top: safe.top, left: safe.left + 300 + 40, right: safe.right }}>
+          {/* Title strip, inside the safe insets; the narrator sits at the bottom. */}
+          <div style={{ position: "absolute", top: safe.top, left: safe.left, right: safe.right }}>
             <div style={{ width: 56, height: 6, background: brand.accentColor, borderRadius: 3, marginBottom: 14 }} />
             <div style={{ color: "#fff", fontSize: 40, fontWeight: 800, lineHeight: 1.05 }}>{title}</div>
           </div>
@@ -388,7 +387,7 @@ export const ExplainerAnimReel: React.FC<ExplainerAnimReelProps> = ({
 
           {/* Caption — assumptions, honest about estimates */}
           <div style={{
-            position: "absolute", left: safe.left, right: safe.right, bottom: slot.bottom,
+            position: "absolute", ...narratorKeepout(width, height, narratorBoxSize(260, avatarVideoTransparent === true && !!avatarVideoUrl)), bottom: slot.bottom,
             color: "rgba(255,255,255,0.6)", fontSize: 20, textAlign: "center", lineHeight: 1.35,
           }}>
             {caption}
@@ -416,7 +415,7 @@ export const ExplainerAnimReel: React.FC<ExplainerAnimReelProps> = ({
       {/* NO CAPTION OVER BRANDING (wave 57) — clip before the CTA/QR tile.
           NO CAPTION OVER SILENCE (wave 59) — the avatar's baked-in audio
           starts at COVER, not frame 0; see CaptionLayer.visibleFromFrame. */}
-      <CaptionLayer cues={captionsCues} script={captionScript} accentColor={brand.accentColor}
+      <CaptionLayer narrator={{ size: 260, keyed: avatarVideoTransparent === true && !!avatarVideoUrl }} cues={captionsCues} script={captionScript} accentColor={brand.accentColor}
         visibleFromFrame={COVER} hiddenFromFrame={COVER + DIAGRAM} />
 
       {/* THE PRESENTER'S DISCLOSURE, BURNED IN (lane MD2, P1-2): an AI presenter says what it is in the frame, on every frame

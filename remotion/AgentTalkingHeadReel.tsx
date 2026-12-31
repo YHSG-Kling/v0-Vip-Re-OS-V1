@@ -44,16 +44,17 @@
  * Fair Housing + Them-First check at preset save). This composition
  * trusts what it's handed and DOES NOT redraft on its own.
  */
+import { AvatarPIP } from "./components/AvatarPIP"
 import { EndCard } from "./components/EndCard"
 import React from "react"
-import { Audio, Video } from "@remotion/media"
+import { Audio } from "@remotion/media"
 import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
 import { SafeImg } from "./components/SafeImg"
 import { BrollLayer } from "./_BrollLayer"
 import { CaptionLayer } from "./components/CaptionLayer"
 import { LowerThird } from "./components/LowerThird"
 import { SceneFade } from "./components/SceneFade"
-import { avatarFadeOutFrame, hookStingFrames } from "../lib/video/script-structure"
+import { hookStingFrames } from "../lib/video/script-structure"
 import { computeAssemblyTimeline } from "../lib/video/assembly-timeline"
 import { compositionBookends, hostWordsPerMinute } from "../lib/video/duration-model"
 import { fitBodyVisualPlan, fullPresenterBox, safeInsets, segmentAtFrame, type BodyTreatment, type BodyVisualPlan } from "../lib/video/body-visual-model"
@@ -198,32 +199,10 @@ export const AgentTalkingHeadReel: React.FC<AgentTalkingHeadReelProps> = ({
   // word-timed cues, else the measured D-ID clip, else the avatar pace. The
   // sting is the ONLY place the hook headline and the brand open the film.
   const stingFrames = hookStingFrames({ script: captionScript ?? hook, cues: captionsCues ?? null, avatarDurationSeconds: avatarDurationSeconds ?? null, bodyFrames: BODY, fps: FPS, wordsPerMinute: hostWordsPerMinute("avatar") }).frames
-  // REALISM (wave 55) — null when no measurement or the clip fills the
-  // window; a real frame otherwise. `frame` is GLOBAL (called at the
-  // composition root, not inside the BODY <Sequence>), and BODY starts at
-  // COVER, so the local frame within BODY is `frame - COVER`.
-  const avatarFadeStart = avatarFadeOutFrame(avatarDurationSeconds, BODY, FPS)
-  const avatarOpacity = avatarFadeStart != null
-    ? interpolate(frame - COVER, [avatarFadeStart, avatarFadeStart + 12], [1, 0], {
-        extrapolateLeft: "clamp",
-        extrapolateRight: "clamp",
-      })
-    : 1
-  // With B-roll behind, the avatar floats as a card (bottom-left, INSIDE the
-  // frame's safe insets with a band left under it for the lower-third — wave
-  // 79C; it sat at a typed bottom:130 before) so the footage reads; full
-  // frame, the original near-full-bleed layout stands. On a pure cutaway
-  // (`broll`) the presenter is off screen: the voice continues, the footage
-  // carries the beat.
-  const avatarBox: React.CSSProperties = treatment !== "full_avatar"
-    ? { position: "absolute", bottom: safe.bottom + LOWER_THIRD_BAND, left: safe.left, width: 560, height: 560, opacity: treatment === "broll" ? 0 : 1 }
-    : { position: "absolute", ...fullPresenterBox(width, height) }
-  // The keyed presenter (wave 80C) — no frame, no ring, no fill: the alpha is
-  // the crop and the footage / brand background shows through around the person.
+  // With B-roll behind, the presenter is the narrator circle above the lower third; full frame, the box stands. On a
+  // pure cutaway (`broll`) the presenter is off screen: the voice continues, the footage carries the beat.
   const keyed = avatarVideoTransparent === true && !!avatarVideoUrl
-  const avatarChrome: React.CSSProperties = keyed
-    ? {}
-    : { borderRadius: 12, boxShadow: `0 0 0 6px ${brand.accentColor}, 0 18px 44px rgba(0,0,0,0.4)` }
+  const fullBox: React.CSSProperties = { ...fullPresenterBox(width, height), ...(keyed ? {} : { borderRadius: 12, boxShadow: `0 0 0 6px ${brand.accentColor}, 0 18px 44px rgba(0,0,0,0.4)` }) }
 
   return (
     <AbsoluteFill style={{ backgroundColor: brand.primaryColor, fontFamily: "system-ui, -apple-system, sans-serif" }}>
@@ -287,45 +266,13 @@ export const AgentTalkingHeadReel: React.FC<AgentTalkingHeadReelProps> = ({
               />
             </div>
           )}
-          {avatarVideoUrl ? (
-            /* ONE continuous <Video> for the body (trimBefore 0 → BODY): the
-               plan changes its BOX per segment, never remounts the player. */
-            <Video
-              objectFit={keyed ? "contain" : "cover"}
-              src={avatarVideoUrl}
-              trimBefore={0}
-              trimAfter={BODY}
-              muted={!!voiceoverUrl}
-              style={{
-                ...avatarBox,
-                ...avatarChrome,
-                // Wave 55 — fades to the branded/broll background at the
-                // avatar's REAL end instead of holding a frozen last frame;
-                // wave 79C — a `broll` cutaway segment takes the presenter
-                // off screen (the box's own opacity 0).
-                opacity: Math.min(avatarOpacity, typeof avatarBox.opacity === "number" ? avatarBox.opacity : 1),
-              }}
-            />
-          ) : agentPhotoUrl ? (
-            <SafeImg
-              src={agentPhotoUrl}
-              style={{
-                ...avatarBox,
-                objectFit: "cover",
-                borderRadius: 12,
-                boxShadow: `0 0 0 6px ${brand.accentColor}, 0 18px 44px rgba(0,0,0,0.4)`,
-              }}
-            />
-          ) : (
-            <div style={{
-              ...avatarBox,
-              backgroundColor: brand.accentColor, borderRadius: 12,
-              display: "flex", alignItems: "center", justifyContent: "center",
-              fontSize: hasBroll ? 200 : 320, color: brand.primaryColor, fontWeight: 800,
-            }}>
-              {(agentName[0] ?? "A").toUpperCase()}
-            </div>
-          )}
+          {/* ONE mount for the whole body (AvatarPIP): the plan changes its box per segment, never remounts the player;
+              keyed, photo-then-initial and the fade at the clip's real end are the component's rules. */}
+          <div style={{ position: "absolute", inset: 0, opacity: treatment === "broll" ? 0 : 1 }}>
+            <AvatarPIP {...{ avatarVideoUrl, agentPhotoUrl: agentPhotoUrl ?? null, agentName, avatarVideoTransparent, avatarDurationSeconds }}
+              accentColor={brand.accentColor} primaryColor={brand.primaryColor} muted={!!voiceoverUrl} size={300} ringWidth={6}
+              box={treatment === "full_avatar" ? fullBox : null} lift={safe.bottom + LOWER_THIRD_BAND} startFrame={0} endFrame={BODY} fps={FPS} />
+          </div>
 
           {/* THE HOOK STING (wave 87, lane 87D2 — owner: "hook first"). With no
               cover card the presenter speaks from frame 0; the brand badge and
@@ -421,7 +368,7 @@ export const AgentTalkingHeadReel: React.FC<AgentTalkingHeadReelProps> = ({
           and the OUTRO CTA/QR tile must stay clean. Distinct from the static
           `caption` strip above, which shows one hand-picked line for the whole
           BODY — this syncs the FULL spoken narration when a script/cues are supplied. */}
-      <CaptionLayer
+      <CaptionLayer narrator={treatment === "avatar_pip" ? { size: 300, keyed } : null}
         cues={captionsCues}
         script={captionScript}
         accentColor={brand.accentColor}
