@@ -33,6 +33,8 @@ export interface SignalRescrapeResult {
 export async function triggerSignalRescrape(params: {
   contactId: string
   signal:    ContactSignal
+  /** The caller's gated tenant: a contact of any other tenant is refused. */
+  brokerageId?: string
 }): Promise<SignalRescrapeResult> {
   const out: SignalRescrapeResult = { contactId: params.contactId, signal: params.signal, tasks: [], totalCost: 0 }
   const svc = createServiceClient()
@@ -41,7 +43,7 @@ export async function triggerSignalRescrape(params: {
     .select("id, first_name, last_name, email, phone, mailing_address, mailing_city, mailing_state, mailing_zip, brokerage_id")
     .eq("id", params.contactId)
     .maybeSingle()
-  if (!contact) {
+  if (!contact || (params.brokerageId && contact.brokerage_id !== params.brokerageId)) {
     out.tasks.push({ name: "load_contact", ok: false, error: "contact not found" })
     return out
   }

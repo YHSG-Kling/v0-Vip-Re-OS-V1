@@ -392,7 +392,7 @@ function smsIntent(p: DispatchSmsParams): SendIntentSpec {
   return { kind: "sms", content: { to: p.to, message: p.message } }
 }
 // ─── The mailed address (CASS) — the ONE paid Lob check, for leads and contacts (wave 160 TZC) ──
-type AddressVerdict = "deliverable" | "undeliverable" | "no_verdict" | "claimed_elsewhere"
+type AddressVerdict = "deliverable" | "undeliverable" | "no_verdict" | "unknown_bucket" | "claimed_elsewhere"
 
 /** Buys at most ONE Lob verdict per (record, address): the action ledger's idempotency key is the claim, a concurrent or
  *  later caller reads the winner's verdict, and "no verdict" settles as a deferral so it may be asked again. A verdict is
@@ -400,12 +400,13 @@ type AddressVerdict = "deliverable" | "undeliverable" | "no_verdict" | "claimed_
 async function buyAddressCheck(
   params: DispatchDirectMailParams,
   subject: { type: "lead" | "contact"; id: string },
-  address: { line: string; city: string | null; state: string | null; zip: string | null },
+  address: { line: string; line2?: string | null; city: string | null; state: string | null; zip: string | null },
   stored: { table: "leads" | "contacts"; id: string } | null,
   /** Filled with Lob's standardized address on a deliverable verdict — the piece prints THAT one. */
   corrected?: { patch?: Record<string, unknown> },
 ): Promise<AddressVerdict> {
-  const key = [address.line, (address.zip ?? "").slice(0, 5)].join("|").trim().replace(/\s+/g, " ").toLowerCase()
+  const line2 = address.line2?.trim() || ""
+  const key = [[address.line, line2].filter(Boolean).join(" "), (address.zip ?? "").slice(0, 5)].join("|").trim().replace(/\s+/g, " ").toLowerCase()
   let spent = 0
   const claimKey = `address-check:${params.brokerageId}:${subject.id}:${createHash("sha256").update(key).digest("hex").slice(0, 32)}`
   await releaseStaleClaim(claimKey, ADDRESS_CHECK_LEASE_MS)
@@ -417,7 +418,7 @@ async function buyAddressCheck(
     },
     async () => {
       const { verifyAddressViaLob } = await import("@/lib/external/lob-address-verify")
-      const { data: lob, cost } = await verifyAddressViaLob({ primary_line: address.line, city: address.city ?? undefined, state: address.state ?? undefined, zip_code: address.zip ?? undefined })
+      const { data: lob, cost } = await verifyAddressViaLob({ primary_line: address.line, ...(line2 ? { secondary_line: line2 } : {}), city: address.city ?? undefined, state: address.state ?? undefined, zip_code: address.zip ?? undefined })
       const decision = interpretLobForGate(lob)
       spent = cost
       // METERED PER REQUEST, verdict or not (wave 160 TZC): Lob prices US verification per API request
@@ -429,7 +430,10 @@ async function buyAddressCheck(
           await meterVendorSpend({ vendorName: "lob", usageType: "address_verify", cost, brokerageId: params.brokerageId, systemSource: "direct_mail_gate", metadata: { [`${subject.type}Id`]: subject.id, result: decision.reason } })
         } catch { /* metering never breaks the send */ }
       }
-      if (decision.action === "defer") return "no_verdict"
+      if (decision.action === "defer") return lob ? "unknown_bucket" : "no_verdict"
+      // The unit is never lost: when Lob's standardized answer does not carry line 2, it stays on the address.
+      const fixed = decision.patch.mailing_address as string | undefined
+      if (line2 && fixed && !lob?.standardized?.secondary_line && !fixed.toLowerCase().includes(line2.toLowerCase())) decision.patch.mailing_address = `${fixed} ${line2}`
       if (corrected && decision.action === "proceed") corrected.patch = decision.patch
       if (stored) {
         const now = new Date().toISOString()
@@ -440,7 +444,7 @@ async function buyAddressCheck(
       return decision.action === "block" ? "undeliverable" : "deliverable"
     },
     {
-      settle: (v) => v === "no_verdict"
+      settle: (v) => v === "no_verdict" || v === "unknown_bucket"
         ? { status: "skipped", outcome: "deferred", costUsd: spent }
         : { status: "executed", outcome: v, provider: "lob", costUsd: spent },
       replay: (claim) => claim.kind === "replay" && (claim.entry.outcome === "deliverable" || claim.entry.outcome === "undeliverable")
@@ -469,11 +473,14 @@ function addressWaitWords(params: DispatchDirectMailParams, why: string): string
  */
 export async function repairUndeliverableAddress(args: { brokerageId: string; contactId?: string | null; leadId?: string | null; addressLine: string | null }): Promise<DispatchResult> {
   const subjectId = (args.contactId ?? args.leadId) as string
+  // The tenant is the gated dispatch context's, never the row's: a record that is not this tenant's is refused outright.
+  const { data: own, error: ownError } = await createServiceClient().from(args.contactId ? "contacts" : "leads").select("id").eq("id", subjectId).eq("brokerage_id", args.brokerageId).maybeSingle()
+  if (ownError || !own) return { success: false, providerKey: "contact_gate", error: "Record not found for this brokerage — nothing was mailed or looked up" }
   let pending = false
   let why = ""
   if (args.contactId) {
     const { triggerSignalRescrape } = await import("@/lib/lead-pipeline/contact-signal-rescrape")
-    const task = (await triggerSignalRescrape({ contactId: args.contactId, signal: "address_undeliverable" })).tasks[0]
+    const task = (await triggerSignalRescrape({ contactId: args.contactId, brokerageId: args.brokerageId, signal: "address_undeliverable" })).tasks[0]
     pending = !!task?.ok
     why = task?.via === "already_enriched" ? "" : task?.error ?? task?.via ?? "no lookup ran"
   } else {
@@ -498,7 +505,7 @@ export async function repairUndeliverableAddress(args: { brokerageId: string; co
       detail: { flow: "egress_rejected", connector: "lob", address: line, reason: `${reason} Correct or verify the address on the record.` },
     })
   }
-  return { success: false, providerKey: "address_repair_gate", error: `${reason} Correct or verify the address on the record; nothing was mailed.` }
+  return { success: false, providerKey: "address_held_gate", error: `${reason} Correct or verify the address on the record; nothing was mailed.` }
 }
 
 /** A LEAD whose address a mail re-pull replaced has no verdict yet: it gets the one check instead of the flag refusal. */
@@ -524,7 +531,7 @@ async function mailedAddressGate(params: DispatchDirectMailParams, leadRow: Mail
     const verdict = await buyAddressCheck(params, { type: "lead", id: params.leadId },
       { line: l.mailing_address ?? "", city: l.mailing_city, state: l.mailing_state, zip: l.mailing_zip },
       { table: "leads", id: params.leadId }, corrected)
-    if (verdict === "claimed_elsewhere" || (repaired && verdict === "no_verdict")) return wait
+    if (verdict === "claimed_elsewhere" || verdict === "unknown_bucket" || (repaired && verdict === "no_verdict")) return wait
     if (verdict === "undeliverable") return repairUndeliverableAddress({ brokerageId: params.brokerageId, leadId: params.leadId, addressLine: l.mailing_address })
     return null
   }
@@ -562,10 +569,11 @@ async function mailedAddressGate(params: DispatchDirectMailParams, leadRow: Mail
     if (hit) { row = hit; stored = { table: "leads", id: hit.id } }
   }
 
-  const repair = () => repairUndeliverableAddress({ brokerageId: params.brokerageId, contactId: params.contactId, addressLine: params.mailingAddress })
+  // The re-pull is for the record that HOLDS the address — the linked lead when the contact carries none.
+  const repair = () => repairUndeliverableAddress({ brokerageId: params.brokerageId, ...(stored?.table === "leads" ? { leadId: stored.id } : { contactId: params.contactId }), addressLine: params.mailingAddress })
   if (needsCassCheck(row, "contact")) {
     const verdict = await buyAddressCheck(params, { type: "contact", id: params.contactId },
-      { line: params.mailingAddress, city: params.city, state: params.state, zip: params.zip }, stored, corrected)
+      { line: params.mailingAddress, line2: params.mailingAddress2, city: params.city, state: params.state, zip: params.zip }, stored, corrected)
     if (verdict === "undeliverable") return repair()
     return verdict === "deliverable" ? null : wait
   }
@@ -2340,6 +2348,14 @@ export async function dispatchDirectMail(
     if (p.mailing_city) to.address_city = p.mailing_city
     if (p.mailing_state) to.address_state = p.mailing_state
     if (p.mailing_zip) to.address_zip = p.mailing_zip
+    // The recipient row records what was actually mailed, so a returned piece is compared against that.
+    const person = params.contactId ? { column: "contact_id", id: params.contactId } : params.leadId ? { column: "lead_id", id: params.leadId } : null
+    if (person) {
+      const { error: recErr } = await createServiceClient().from("direct_mail_recipients")
+        .update({ address_line1: to.address_line1, city: to.address_city, state: to.address_state, zip: to.address_zip })
+        .eq("brokerage_id", params.brokerageId).eq(person.column, person.id).eq("address_line1", params.mailingAddress).eq("delivery_status", "pending")
+      if (recErr) console.error(`[dispatch] corrected address NOT written to the recipient row: ${recErr.message}`)
+    }
   }
 
   let data: { id?: string }
