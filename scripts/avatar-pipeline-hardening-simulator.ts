@@ -847,15 +847,12 @@ function realismSection() {
   check("avatar-render-orchestrator SELECTs duration_seconds and merges it into input_props as avatarDurationSeconds on BOTH the merge-into-staged-row path and the fresh-row path",
     /duration_seconds"\)/.test(orchestrator) &&
     (orchestrator.match(/avatarDurationSeconds/g) ?? []).length >= 3)
-  check("AgentTalkingHeadReel imports avatarFadeOutFrame and applies it as the avatar <Video>'s opacity (fade, not freeze)",
-    // 87D2: the import also names hookStingFrames — assert the NAME is imported, not the list's spelling.
-    /import \{[^}]*\bavatarFadeOutFrame\b[^}]*\} from "\.\.\/lib\/video\/script-structure"/.test(talkingHead) &&
-    // Wave 79C composes the fade with the body-visual treatment's own box opacity
-    // (Math.min) — the fade still reaches the avatar <Video>; the RULE is that
-    // avatarOpacity is what the avatar's opacity is computed from.
-    /opacity: (Math\.min\()?avatarOpacity[,)]/.test(talkingHead))
-  check("the fade is ADDITIVE — a null fade start (no measurement, or the clip fills the window) yields full opacity, unchanged behavior",
-    /const avatarOpacity = avatarFadeStart != null[\s\S]{0,250}?: 1/.test(talkingHead))
+  // Wave 160: the talking head's presenter is the shared AvatarPIP, which owns the fade.
+  const pipSrc = stripComments(readFileSync(join(root, "remotion/components/AvatarPIP.tsx"), "utf8"))
+  check("AgentTalkingHeadReel's presenter is one AvatarPIP faded over BODY from the measured clip (fade, not freeze)",
+    /<AvatarPIP[\s\S]{0,500}?endFrame=\{BODY\}/.test(talkingHead) && /avatarDurationSeconds \}\}/.test(talkingHead) && /avatarPipWindowFade\(avatarDurationSeconds, startFrame, endFrame, fps\)/.test(pipSrc))
+  check("the fade is ADDITIVE — no measurement, or a clip that fills the window, yields full opacity",
+    /const opacity = fadeFrame != null[\s\S]{0,250}?: 1/.test(pipSrc))
 
   // POSITIVE CONTROLS (§2) — the AI-tell scanner
   for (const c of AI_TELL_POSITIVE_CONTROLS) {
@@ -986,7 +983,7 @@ function avatarPipWindowSection() {
   // three by construction — the rule is "the one call site threads it AND it
   // is the mapped site", never "three copies".
   check("the ONE mapped AvatarPIP call site in AgentExplainerReel threads avatarDurationSeconds through (it renders all three panels — a thread here cannot leave a window freeze-risked)",
-    (explainer.match(/avatarDurationSeconds, avatarVideoTransparent, fps: FPS, size: 360, position: "top-left", ringWidth: 6/g) ?? []).length === 1 && /panels\.map\(\(p, i\) =>/.test(explainer))
+    (explainer.match(/avatarDurationSeconds, avatarVideoTransparent, fps: FPS, size: \d+, ringWidth: 6/g) ?? []).length === 1 && /panels\.map\(\(p, i\) =>/.test(explainer))
 
   // EquityReportReel / MarketUpdateReel: already imported the survivor
   // (round-4 census); wave 56 adds the SAME avatarDurationSeconds thread so

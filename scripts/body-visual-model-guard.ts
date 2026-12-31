@@ -344,7 +344,7 @@ console.log("\n── §wiring · the director, the product spec, the consumer c
     && !/bottom:\s*130\b/.test(ath) && !/bottom=\{24\}/.test(ath))
   const pip = blankStrings(readStripped("remotion/components/AvatarPIP.tsx"))
   check("AvatarPIP: the corner is pipCornerStyle(width, height, position, boxSize) from useVideoConfig (boxSize = the ring, or the keyed figure's larger box) — no typed corner literal",
-    /pipCornerStyle\(width, height, position, boxSize\)/.test(pip) && /boxSize = keyed \? Math\.round\(size \* KEYED_SCALE\) : size/.test(pip) && !/top:\s*32\b/.test(pip) && !/bottom:\s*64\b/.test(pip))
+    /pipCornerStyle\(width, height, position \?\? narratorCorner\(width, height\), boxSize\)/.test(pip) && /boxSize = narratorBoxSize\(size, keyed\)/.test(pip) && !/top:\s*32\b/.test(pip) && !/bottom:\s*64\b/.test(pip))
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { scripts: Record<string, string> }
   const guard = pkg.scripts.guard ?? ""
   check("package.json: test:body-visual-model is registered and runs in the guard chain after test:scrapers (ordering only)",

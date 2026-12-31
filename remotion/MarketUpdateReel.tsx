@@ -41,6 +41,7 @@
  * line (AdPlacementChrome); `brand.licenseLine` joins the end-card
  * disclosure.
  */
+import { narratorBoxSize, narratorReserve } from "../lib/video/body-visual-model"
 import { EndCard } from "./components/EndCard"
 import React from "react"
 import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
@@ -165,7 +166,9 @@ const StatCard: React.FC<{
   accentColor:  string
   upColor:      string
   downColor:    string
-}> = ({ stat, index, accentColor, upColor, downColor }) => {
+  /** The narrator circle's band on a tall frame (0 where the circle sits beside the panel). */
+  reserve:      number
+}> = ({ stat, index, accentColor, upColor, downColor, reserve }) => {
   const frame    = useCurrentFrame()
   const tone     = DIR_TONE[stat.direction]
   const dirColor = tone === "good" ? upColor : tone === "bad" ? downColor : "#9CA3AF"
@@ -178,7 +181,8 @@ const StatCard: React.FC<{
       // opacity 1 (an element below opacity 1 is its own stacking layer and briefly showed through).
       // `position: "relative"` puts the panel in the positioned layer, painted after the backdrop.
       position: "relative",
-      height: "100%", display: "flex", flexDirection: "column",
+      // On a tall frame it centres between the header chips (the top fifth) and the circle.
+      top: reserve ? "20%" : 0, height: reserve ? `calc(80% - ${reserve}px)` : "100%", display: "flex", flexDirection: "column",
       justifyContent: "center", alignItems: "flex-start",
       padding: "0 88px 0 88px",
     }}>
@@ -274,10 +278,6 @@ export const MarketUpdateReel: React.FC<MarketUpdateReelProps> = ({
   const chromeH  = adPlacementOf({ placement }) ? Math.round(type.caption * 1.5) + 12 : 0
   // With a placement the presenter ring drops below that stack: in its top-right corner it sat on the identity
   // line and the citation in every ratio (lane ZV renders, 9:16 / 4:5 / 1:1). The box widens for a keyed clip.
-  const pipBox   = avatarVideoTransparent === true && !!avatarVideoUrl ? 320 : 200
-  const adPip    = chromeH > 0
-    ? { left: width - safe.right - pipBox, top: safe.top + chromeH + (source ? 48 + Math.round(type.caption * 0.62 * 1.3) + 24 : 64) }
-    : null
   const timeline = computeAssemblyTimeline({ durationInFrames, introFrames: COVER, outroFrames: CTA })
   const BODY  = timeline.body.durationInFrames
   // THE THREE STAT WINDOWS — BODY-relative, which is also the avatar track's
@@ -356,10 +356,10 @@ export const MarketUpdateReel: React.FC<MarketUpdateReelProps> = ({
             {/* `startFrame`/`endFrame` are relative to the avatar track's own
                 start, not the composition's — the panel's BODY-relative window. */}
             <AvatarPIP {...{ avatarVideoUrl, agentPhotoUrl, agentName,
-              accentColor: brand.accentColor, primaryColor: brand.primaryColor, placement: adPip,
+              accentColor: brand.accentColor, primaryColor: brand.primaryColor,
               avatarDurationSeconds, avatarVideoTransparent, fps: FPS,
               startFrame: p.from, endFrame: p.from + p.durationInFrames }} />
-            <StatCard stat={stats[i]} index={(i + 1) as 1 | 2 | 3} accentColor={brand.accentColor}
+            <StatCard reserve={height / width >= 1.7 ? narratorReserve(width, height, narratorBoxSize(200, avatarVideoTransparent === true && !!avatarVideoUrl)) : 0} stat={stats[i]} index={(i + 1) as 1 | 2 | 3} accentColor={brand.accentColor}
               upColor={upColor} downColor={downColor} />
           </AbsoluteFill>
         </Sequence>
@@ -392,7 +392,7 @@ export const MarketUpdateReel: React.FC<MarketUpdateReelProps> = ({
           tile's EHO mark + QR code — see CaptionLayer.hiddenFromFrame.
           NO CAPTION OVER SILENCE (wave 59): the avatar's own baked-in audio
           does not start until the COVER tile ends — see visibleFromFrame. */}
-      <CaptionLayer cues={captionsCues} script={captionScript} accentColor={brand.accentColor}
+      <CaptionLayer narrator={{ keyed: avatarVideoTransparent === true && !!avatarVideoUrl }} cues={captionsCues} script={captionScript} accentColor={brand.accentColor}
         visibleFromFrame={COVER} hiddenFromFrame={COVER + BODY} />
     </AbsoluteFill>
   )

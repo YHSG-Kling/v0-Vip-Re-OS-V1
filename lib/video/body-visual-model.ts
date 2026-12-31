@@ -702,7 +702,7 @@ export const COMPOSITION_BACKGROUNDS: Record<string, BackgroundKind[]> = {
  * @proofSeam kept exported for scripts/body-visual-model-guard.ts, which reads each composition's stripped source against these marks to prove it can render a planned treatment (lane 93A).
  */
 export const TREATMENT_MARKS: Record<BodyTreatment, RegExp> = {
-  full_avatar:     /<Video[\s\S]{0,120}?src=\{avatarVideoUrl\}|src=\{avatarVideoUrl\}/,
+  full_avatar:     /src=\{avatarVideoUrl\}|<AvatarPIP\b[\s\S]{0,420}?\bbox=\{/,
   avatar_pip:      /<AvatarPIP\b|"avatar_pip"/,
   broll:           /<BrollLayer\b|<PlannedBrollLayer\b/,
   property_photos: /kenBurnsPlan|PropertyImages|imageUrls|photoUrl|heroImageUrl|imageUrl\b|KenBurns/,
@@ -1640,6 +1640,24 @@ export function pipCornerStyle(width: number, height: number, corner: PipCorner,
     case "bottom-left":  return { bottom: clampV(s.bottom), left: clampH(s.left) }
     default:             return { top: clampV(s.top), right: clampH(s.right) }
   }
+}
+
+// THE NARRATOR (owner, 2026-12-31): a circle at the BOTTOM. 9:16 bottom-left (the platform's action buttons run up the
+// right side), square and landscape bottom-right. Captions keep to the other side of it (narratorKeepout).
+export const narratorCorner = (width: number, height: number): PipCorner => (height / width >= 1.7 ? "bottom-left" : "bottom-right")
+
+/** A keyed head-and-shoulders needs more room than a cropped face ring. */
+export const narratorBoxSize = (size: number, keyed: boolean): number => (keyed ? Math.round(size * 1.6) : size)
+
+/** How far up from the bottom the narrator circle reaches: centred content ends above this. PURE. */
+export const narratorReserve = (width: number, height: number, boxSize: number): number => safeInsets(width, height).bottom + boxSize + Math.round(Math.min(width, height) * 0.025)
+
+/** The side insets a caption band keeps so it never runs under the narrator circle. PURE. */
+export function narratorKeepout(width: number, height: number, boxSize: number): { left: number; right: number } {
+  const s = safeInsets(width, height), gap = Math.round(Math.min(width, height) * 0.025)
+  return narratorCorner(width, height) === "bottom-left"
+    ? { left: s.left + boxSize + gap, right: Math.ceil(width * 0.15) }
+    : { left: s.left, right: s.right + boxSize + gap }
 }
 
 /** True when a box at these offsets sits wholly inside the frame's safe area. */
