@@ -1,0 +1,83 @@
+wave159-y9-guard — ROOT /tmp/claude-0/s/693151051605/scratchpad/lanes/legal
+  ✓ POSITIVE CONTROL the figure finder sees a figure in data and not inside a minted id
+  ✓ POSITIVE CONTROL the retired-name finder catches each assembled name in a specimen (and nothing in a clean sentence)
+  ✓ [load] the acceptance door, the agreement module and the generated texts load from ROOT
+
+═══ G159-N18 POSITIVE — two immutable versions of one document; the v1 receipt stands, v2 is asked for, accepted, both read back ═══
+  ✓ N18-P1 the published record holds two versions of the Calling and Texting Consent Terms with distinct fingerprints (v1 v2026-12-07-draft, v2 v2026-12-30), v2 is the text served and its fingerprint is its own words
+  ✓ N18-P2 the person holding the v1 receipt is asked for exactly v2 (Calling and Texting Consent Terms, version v2026-12-30) by title and version
+  ✓ N18-P3 the person's own click appends the v2 receipt (exact fingerprint, their address and browser) and the v1 receipt is byte-for-byte as it was
+  ✓ N18-P4 the acceptance EVENT names the tenant of the session, the person, the source, the exact document version and fingerprint, and that it is append-only
+  ✓ N18-P5 once accepted, the person is no longer asked for any document
+  ✓ N18-P6 the person's own log reads BOTH receipts correctly: v1 as an earlier version, v2 as the text served now — by title and version, never an internal key
+
+═══ G159-N18 NEGATIVES — a changed text under a published label; a receipt of another text; a repeat acceptance ═══
+  ✓ N18-N1 POSITIVE CONTROL the served texts, checked against the published record, verify
+  ✓ N18-N1 NEGATIVE (red at base) a text edited while reusing its published version label — even with its fingerprint recomputed to match — is a deployment error that blocks acceptance
+  ✓ N18-N1 NEGATIVE a version label the published record never saw (a hand-edited module) is refused too
+  ✓ N18-N2 POSITIVE CONTROL the generator on an unedited copy reproduces the committed module byte for byte
+  ✓ N18-N2 NEGATIVE (red at base) the generator REFUSES a document whose public text changed while its Version: label did not (a published version is immutable)
+  ✓ N18-N2 POSITIVE the same change under a NEW label is accepted and APPENDED: every earlier entry kept unchanged, the new version added
+  ✓ N18-N3 POSITIVE CONTROL without the conflicting receipt, the same person's acceptance is recorded
+  ✓ N18-N3 NEGATIVE (red at base) a receipt of ANOTHER text under the version served now blocks the acceptance — refused in plain English, no receipt and no evidence written
+  ✓ N18-N4 POSITIVE CONTROL the first acceptance wrote its receipt with the first address and browser
+  ✓ N18-N4 NEGATIVE (red at base) repeating the acceptance from another address and browser never rewrites the first receipt; anything recorded is its own new row
+
+═══ G159-N23 POSITIVE — Box A, Box B and marketing email, through the /p/[agentSlug] door, recorded for the tenant business ═══
+  ✓ [load] the profile door, the consent component and the consent reader load from ROOT
+  ✓ N23-P1 the door accepts the request and records separate rows: Box B's text and call rows, the marketing-email row and Box A
+  ✓ N23-P2 every Box B row names the tenant business (Harbor Realty (fake)) as the one sender, carries the exact Box B words with their hash and version (c15:2026-12-09), the STOP way out, and its purpose
+  ✓ N23-P3 each Box B row stores the unchecked → checked event the page reported (box, from, to, how), the number it covers, the network address, the browser, the page and the capture time
+  ✓ N23-P4 the marketing-email row is its own choice: the business's name, its postal address and unsubscribe promise, and the recipient address
+  ✓ N23-P5 Box A is a SERVICE record (its purpose is the request), never marketing
+  ✓ N23-P6 the one consent reader allows a marketing text and an AI-voice marketing call on THIS record (evidence: the consent record)
+  ✓ N23-P6 with both boxes ticked, the record answers YES to a text about the request AND to a market-update text (the newest row is Box B's, never Box A's "not covered")
+  ✓ N23-P7 a STOP withdraws: once the person opts out of texts, the marketing text is refused on the same record
+
+═══ G159-N23 NEGATIVES — another sender; a phone number alone; half of Box B; demo data; the platform's own form ═══
+  ✓ N23-N1 NEGATIVE (red at base) a page that named another tenant (Cove Street Homes (fake)): the request still reaches the business, but NO permission is recorded — no Box A, Box B or marketing-email row — and a marketing text is refused
+  ✓ N23-N1 NEGATIVE (red at base) the platform's own form (VIPAgents.ai) posted to the tenant's door: the request still reaches the business, but NO permission is recorded — no Box A, Box B or marketing-email row — and a marketing text is refused
+  ✓ N23-N2 NEGATIVE a phone number with no box ticked records no marketing permission, and the reader refuses the marketing text, the marketing call and the AI-voice call
+  · observed: a phone-only submission leaves contacts.tcpa_consent = false (legacy flag, text: "…") — the reader above refuses every marketing text and call
+  ✓ N23-N2 the optional phone left BLANK never blocks the request (email alone is enough)
+  ✓ N23-N3 NEGATIVE (absent at base: Box B does not exist there) a submission ticking texts without calls — a state the one Box B cannot produce — records neither, and the marketing text is refused
+  ✓ N23-N3b NEGATIVE Box A alone is a SERVICE permission: a text about the request is answered yes (POSITIVE CONTROL), while the marketing text and the AI-voice marketing call are refused
+  ✓ N23-N4 NEGATIVE the demo tenant's 12 seeded contacts (phones on file, account membership only) are NOT evidenced: every marketing text and every AI-voice call is refused
+  ✓ N23-N4 POSITIVE CONTROL in the same demo tenant, a person's own Box B through its form is evidenced
+  ✓ N23-N5 POSITIVE the platform's demo form records Box A and Box B on the prospect row, naming VIPAgents.ai as the one sender, with the exact text, its hash and version, the tick, the recipient, the page, address and browser
+  ✓ N23-N5 NEGATIVE the platform form's choices are never a tenant's consent: no contact and no consent row is written by it
+  ✓ N23-N5 NEGATIVE a tenant's boxes posted to the platform's form record no permission for the platform (the refusal is recorded, never a grant)
+
+═══ G159-N24 (server render) — the two boxes as the person receives them: unchecked, labelled, one sender, the legal links ═══
+  ✓ N24-S1 (tenant) Box A and Box B are rendered as separate, labelled checkboxes, both UNCHECKED (absent at base: the two boxes do not exist there)
+  ✓ N24-S2 (tenant) ONE sender — Harbor Realty (fake) — names both boxes; the other business (VIPAgents.ai) is named in neither box
+  ✓ N24-S3 (tenant) Box A is about the request (no marketing); Box B is marketing calls and texts with the AI-voice disclosure, "not required", rates and STOP
+  ✓ N24-S4 (tenant) the Privacy Notice and the Terms are linked beside the boxes, and the words carry COUNSEL REVIEW REQUIRED
+  ✓ N24-S5 (tenant) the phone note says a phone number is not a marketing sign-up
+  ✓ N24-S6 (tenant) the retired business name appears nowhere in the rendered form
+  ✓ N24-S1 (platform) Box A and Box B are rendered as separate, labelled checkboxes, both UNCHECKED (absent at base: the two boxes do not exist there)
+  ✓ N24-S2 (platform) ONE sender — VIPAgents.ai — names both boxes; the other business (Harbor Realty (fake)) is named in neither box
+  ✓ N24-S3 (platform) Box A is about the request (no marketing); Box B is marketing calls and texts with the AI-voice disclosure, "not required", rates and STOP
+  ✓ N24-S4 (platform) the Privacy Notice and the Terms are linked beside the boxes, and the words carry COUNSEL REVIEW REQUIRED
+  ✓ N24-S5 (platform) the phone note says a phone number is not a marketing sign-up
+  ✓ N24-S6 (platform) the retired business name appears nowhere in the rendered form
+  ✓ N24-S7 POSITIVE CONTROL the sender check would fail on a render whose box named the other business
+  ✓ N24-S8 none of the 11 product files this lane touched hardcodes a retired or tenant identity
+  ✓ N24-S9 the boxes never cite the vacated FCC one-to-one rule as operative (POSITIVE CONTROL: the finder sees it in a specimen)
+
+  · providers: 0 network attempts (every one refused), 16 kernel events, 8 welcomes, 8 portal invites — all counted stubs, nothing sent
+  ✓ no network request was attempted by any door
+
+55 passed, 0 failed
+WAVE159_Y9_PASS
+BLIND SPOTS (published):
+  · In memory, not the live database: the live (email, tos_version) unique index is MODELLED (memSupabase unique); m1408's append-only
+    trigger is NOT APPLIED and is not exercised here — its BEFORE / AFTER readback runs only as the owner's packet.
+  · memSupabase enforces no CHECK, no RLS and no column type; the consent rows' m889 array CHECKs are held by check-vocabulary-guard.
+  · The browser's unchecked → checked event is what the page REPORTS (evidence, never proof); its clock is the browser's.
+  · N24 here is the SERVER render (markup, labels, links, sender). Layout, contrast, target size, the chat bubble over Box B and the
+    phone width are judged in a real browser by scripts/wave159-y9-render.ts (RENDERED evidence, not in the guard chain).
+  · The marketing-email unsubscribe link and postal address are promised in the box's words; the sending door that adds them is
+    another lane's proof (not driven here).
+  · The demo negative reads the seed plan as written (lib/platform/demo-tenant.ts buildDemoSeedPlan); a demo row written by any other
+    path is not covered.
