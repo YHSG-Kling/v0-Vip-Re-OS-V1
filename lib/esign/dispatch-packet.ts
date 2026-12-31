@@ -92,6 +92,8 @@ export interface DispatchPacketResult {
   credentialScope?: "user" | "team" | "brokerage" | "platform"
   /** true when the provider is the platform DEFAULT rather than a tenant selection. */
   isDefault?: boolean
+  /** The provider's envelope is complete, voided or declined: it takes no new recipient, so the send is held. */
+  envelopeClosed?: boolean
   /** Provider envelope / loop id — or, for Google, the Drive file id of the first document. */
   envelopeId?: string | null
   /** "sent" = the provider emailed the signers; "awaiting_agent_send" = the agent presses
@@ -337,6 +339,8 @@ export async function dispatchEsignPacket(svc: SupabaseClient, input: DispatchPa
   const subjectId = input.listingId ?? (input.recordId && /^[0-9a-f-]{36}$/i.test(input.recordId) ? input.recordId : null)
   // A keyed proposal (origin.cycle) is at-most-once only with a UUID subject — without a record id the brokerage is the subject.
   const subject = subjectId ? { type: input.listingId ? "listing" : input.transactionType === "listing" ? "listing" : "offer", id: subjectId, ref: null } : { type: "brokerage", id: input.brokerageId, ref: input.propertyAddress.slice(0, 200) }
+  const closed = (why: unknown) => /ENVELOPE_INVALID_STATUS/.test(String(why ?? ""))
+  const heldClosed: DispatchPacketResult = { ok: false, envelopeClosed: true, error: "Held: the earlier DocuSign envelope is already finished (completed, voided or declined), so no signer can be added to it. Nothing was sent. Record the change as a new counter, which goes out on a new envelope." }
   const r = await ledgerToolCall<DispatchPacketResult>({
     brokerageId: input.brokerageId, action: "legal.esign.dispatch", channel: "esign_sink", actor: { type: "user", userId: input.userId }, subject,
     riskClass: "LEGAL", systemSource: "esign_packet", reasonCode: "HUMAN_REQUESTED", cycle: input.origin?.cycle ?? null, trustClass, approvalBasis,
@@ -495,6 +499,7 @@ export async function dispatchEsignPacket(svc: SupabaseClient, input: DispatchPa
     return { ok: false, kind: "api", providerName: resolved.providerName, envelopeId, attachedCount, error: sent.error ?? `${resolved.providerName} refused the signature request` }
   }
   return { ok: true, kind: "api", providerName: resolved.providerName, envelopeId, attachedCount, ...stamp, status: dispatchStatusFor("api", false) }
-  })
-  return "ok" in r ? r : { ok: false, error: r.error ?? "This send was already made — not repeated." }
+  }).catch((e) => { if (closed((e as Error)?.message)) return heldClosed; throw e })
+  const out: DispatchPacketResult = "ok" in r ? r : { ok: false, error: r.error ?? "This send was already made — not repeated." }
+  return !out.ok && closed(out.error) ? { ...out, ...heldClosed } : out
 }

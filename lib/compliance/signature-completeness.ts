@@ -157,6 +157,15 @@ export function spouseExempt(state: string | null, attestation: SpouseJoinderSta
 
 export const PROPERTY_STATE_UNKNOWN = "Property state unknown: record the property's state before the seller signs, because some states require the spouse to sign."
 
+/** PURE. Why this signer is not the recorded spouse, or null when the email is the recorded one and the name matches it. */
+export function recordedSpouseMismatch(signer: { name: string; email: string }, recorded: SpouseJoinderStatement | null | undefined): string | null {
+  const name = recorded?.fact === "married" ? recorded.spouse_name?.trim() : "", email = recorded?.fact === "married" ? recorded.spouse_email?.trim().toLowerCase() : ""
+  if (!name || !email) return `${signer.name} was added as Spouse, but no spouse's name and email are recorded on the listing. Record them first.`
+  if (signer.email.trim().toLowerCase() !== email) return `${signer.name} <${signer.email}> was added as Spouse and is not the spouse recorded on this listing, ${name}.`
+  if (missingSigners([name], [signer.name]).length) return `Held for staff review: the Spouse signer at ${signer.email} is named ${signer.name}, but the recorded spouse is ${name}.`
+  return null
+}
+
 /** PURE. What the spouse does in this state, in ONE wording: the page's heading and recital, the button and the hold all say it. */
 export function spouseJoinderTerm(state: string | null): { title: string; what: string; recital: (spouse: string, seller: string) => string } {
   const code = normalizeStateCode(state) ?? ""
@@ -176,9 +185,14 @@ export function spousalJoinderHold(input: { state: string | null; sellers: strin
   // a state nobody recorded, or one the one normaliser does not know, is never read as "no rule"
   const state = normalizeStateCode(input.state)
   if (!state) return PROPERTY_STATE_UNKNOWN
-  if (input.signers.some((s) => s.role === "spouse" && s.email.trim() && s.name.trim())) return null
   const rule = SPOUSAL_JOINDER_STATES[state]
   if (!rule || spouseExempt(state, input.attestation)) return null
+  // only the RECORDED spouse's own signature clears the hold; the label "Spouse" on a signer proves nothing
+  const added = input.signers.filter((s) => s.role === "spouse" && s.email.trim() && s.name.trim())
+  if (added.length) {
+    const wrong = added.map((s) => recordedSpouseMismatch(s, input.attestation))
+    return wrong.includes(null) ? null : wrong[0]
+  }
   const married = input.attestation?.fact === "married"
   const cite = `${state}: ${rule.citation}${rule.also ? ` and ${rule.also.citation} (${rule.also.trigger})` : ""}`
   const unconfirmed = !rule.verified ? " Rule not yet confirmed by counsel." : ""
@@ -286,7 +300,7 @@ export async function partySigners(db: any, input: { brokerageId: string; offerI
   const spouseBlocks = papers.filter((p) => p.offerId === head.id).flatMap((p) => ((p.signature_completeness as SignatureCompleteness | null)?.signatures ?? []).filter((b) => /spouse/i.test(String(b.signer_role ?? ""))))
   const blankSpouse = seller && spouseBlocks.some((b) => b.signed !== true) && !spouseBlocks.some((b) => b.signed === true)
   const hold = seller && listing
-    ? spousalJoinderHold({ state, sellers, signers: spouse ? [{ role: "spouse", email: "on-record", name: spouse }] : [], attestation: statement }) ?? (blankSpouse ? "The spouse's signature block on this paper is blank." : null)
+    ? (spouse && state ? null : spousalJoinderHold({ state, sellers, signers: [], attestation: statement })) ?? (blankSpouse ? "The spouse's signature block on this paper is blank." : null)
     : blankSpouse ? "The spouse's signature block on this paper is blank." : null
   const joinder = seller && listing && (hold || (spouse && !spouseExempt(state, statement) && (rule || !state)))
     ? { state, trigger: rule?.trigger ?? null, citation: rule?.citation ?? null, verified: rule?.verified ?? true, spouse: spouse ?? null, spouseEmail: statement?.spouse_email?.trim() || null, note: rule?.note ?? null }

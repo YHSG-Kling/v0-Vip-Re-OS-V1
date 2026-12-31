@@ -52,6 +52,9 @@ function expiryNotification(signBy: string) {
   return { useAccountDefaults: "false", expirations: { expireEnabled: "true", expireAfter: String(days), expireWarn: "0" } }
 }
 
+/** DocuSign's own error code (ENVELOPE_INVALID_STATUS …), which its message text does not carry. */
+const errorCodeOf = (r: { errorBody?: unknown }) => { const c = (r.errorBody as { errorCode?: string } | null | undefined)?.errorCode; return c ? `${c} ` : "" }
+
 /** DocuSign refuses (does not truncate) an email subject over 100 characters — EnvelopeDefinition.emailSubject, eSignature REST v2.1. */
 const subjectLine = (s: string): string => (s.length <= 100 ? s : `${s.slice(0, 97)}...`)
 
@@ -159,7 +162,7 @@ export class DocusignProvider implements ITransactionProvider {
         body: { documents },
       })
       if (!res.ok) {
-        return { success: false, error: `DocuSign attachForms ${res.status}: ${res.error}` }
+        return { success: false, error: `DocuSign attachForms ${res.status}: ${errorCodeOf(res)}${res.error}` }
       }
       return { success: true, attachedCount: attached }
     } catch (err: any) {
@@ -191,7 +194,7 @@ export class DocusignProvider implements ITransactionProvider {
       body: { signers },
     })
     if (!recipientsRes.ok) {
-      return { success: false, error: `DocuSign addRecipients ${recipientsRes.status}: ${recipientsRes.error}` }
+      return { success: false, error: `DocuSign addRecipients ${recipientsRes.status}: ${errorCodeOf(recipientsRes)}${recipientsRes.error}` }
     }
     return { success: true }
   }
@@ -227,7 +230,7 @@ export class DocusignProvider implements ITransactionProvider {
         },
       })
       if (!view.ok || !view.data?.url) {
-        return { success: false, error: `DocuSign createSenderView ${view.status}: ${view.error ?? "no url returned"}` }
+        return { success: false, error: `DocuSign createSenderView ${view.status}: ${errorCodeOf(view)}${view.error ?? "no url returned"}` }
       }
       return { success: true, senderViewUrl: view.data.url }
     } catch (err: any) {
@@ -251,7 +254,7 @@ export class DocusignProvider implements ITransactionProvider {
         },
       })
       if (!sendRes.ok) {
-        return { success: false, error: `DocuSign sendEnvelope ${sendRes.status}: ${sendRes.error}` }
+        return { success: false, error: `DocuSign sendEnvelope ${sendRes.status}: ${errorCodeOf(sendRes)}${sendRes.error}` }
       }
       return { success: true }
     } catch (err: any) {

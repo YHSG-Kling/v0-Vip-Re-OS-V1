@@ -146,26 +146,29 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
     return { success: false, error: "Forbidden" }
   }
 
+  // THE REACH DOOR, once, for every send here: the offer's agent, their team lead or a tenant admin — the oversight rule the
+  // offer's other sends use, from the session. A colleague of the same brokerage is not reach over this offer.
+  const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
+  const reach = await assertOverseesAgentWork(supabase, { userId, brokerageId: actor.brokerageId, userType: seat.actor.userType ?? "" }, { agentId: (offer.agent_id as string | null) ?? null }, "offer", { act: "deal" })
+  if (!reach.ok) return { success: false, error: reach.error, blockerType: "out_of_reach" }
+
   // NO SIGNING AFTER THE DEADLINE (wave 160, pilot A): a passed response deadline is never sent out to be signed.
   const { responseDeadlinePassed } = await import("@/lib/esign/packet-states")
   // (a spouse-only send goes out after acceptance, when the response deadline has done its work)
   const spouseOnly = !!params.signers?.length && params.signers.every((s) => s.role === "spouse")
   if (!spouseOnly && responseDeadlinePassed((offer as { response_deadline?: string | null }).response_deadline)) return { success: false, error: "This offer's response deadline has passed, so it cannot be sent for signature. Set a new deadline with a new counter." }
 
-  // THE SPOUSE OF AN ACCEPTED OFFER'S SELLER (wave 160, pilot A): only the spouse is sent the signed paper. The reach rule of the
-  // offer's other sends, an accepted offer, the recorded spouse's own email, and the one named document — or nothing is sent.
+  // THE SPOUSE OF AN ACCEPTED OFFER'S SELLER (wave 160, pilot A): only the spouse is sent the signed paper. An accepted offer, the
+  // recorded spouse's own email and name, and the one named document — or nothing is sent.
   let spouseSend: { documentId: string; url: string } | null = null
   if (spouseOnly) {
     const refuse = (error: string, blockerType: string) => ({ success: false as const, error, blockerType })
-    const { assertOverseesAgentWork } = await import("@/lib/auth/agent-work-oversight")
-    const reach = await assertOverseesAgentWork(supabase, { userId, brokerageId: actor.brokerageId, userType: seat.actor.userType ?? "" }, { agentId: (offer.agent_id as string | null) ?? null }, "offer", { act: "deal" })
-    if (!reach.ok) return refuse(reach.error, "out_of_reach")
     if (offer.status !== "accepted") return refuse("The spouse is sent the contract once the offer is accepted. Nothing was sent.", "offer_status")
     const { data: home, error: homeError } = offer.listing_id ? await supabase.from("listings").select("metadata").eq("id", offer.listing_id).eq("brokerage_id", actor.brokerageId).maybeSingle() : { data: null, error: null }
     if (homeError) return refuse(`The recorded spouse could not be read (${homeError.message}), so nothing was sent.`, "unreadable")
-    const recorded = ((home as { metadata?: { spouse_joinder?: { fact?: string; spouse_email?: string } } } | null)?.metadata?.spouse_joinder)
-    const to = params.signers![0].email.trim().toLowerCase()
-    if (params.signers!.length !== 1 || recorded?.fact !== "married" || !to || String(recorded.spouse_email ?? "").trim().toLowerCase() !== to) return refuse("That is not the spouse recorded on this listing. Record the spouse's name and email on the listing first; nothing was sent.", "spouse_mismatch")
+    const { recordedSpouseMismatch } = await import("@/lib/compliance/signature-completeness")
+    const wrong = params.signers!.length !== 1 ? "Only the recorded spouse is sent this paper." : recordedSpouseMismatch(params.signers![0], (home as { metadata?: { spouse_joinder?: { fact?: string } } } | null)?.metadata?.spouse_joinder)
+    if (wrong) return refuse(`${wrong} Nothing was sent.`, "spouse_mismatch")
     const { data: paper, error: paperError } = params.spouseDocumentId && isValidUUID(params.spouseDocumentId)
       ? await supabase.from("documents").select("id, storage_url, metadata").eq("id", params.spouseDocumentId).eq("brokerage_id", actor.brokerageId).maybeSingle()
       : { data: null, error: null }
@@ -375,7 +378,9 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
     propertyAddress,
     contactId:         (offer.contact_id as string | null) ?? null,
     listingId:         (offer.listing_id as string | null) ?? null,
-    // Google's "envelope" is a Drive file — never re-used as a provider envelope. The spouse's is always a new one.
+    // Google's "envelope" is a Drive file — never re-used as a provider envelope. The spouse's is always a new one: DocuSign adds
+    // recipients only while an envelope is created, sent, delivered or correct; complete, voided and declined are terminal
+    // (ENVELOPE_INVALID_STATUS) — DocuSign eSignature REST API, Context7 /websites/developers_docusign_esign-rest-api.
     existingEnvelopeId: !spouseOnly && offer.esign_provider && !getCatalogEntry(offer.esign_provider as string)?.portalSend ? (offer.provider_envelope_id as string | null) ?? null : null,
     signers:           signers.map((s) => ({ email: s.email, name: s.name, role: providerRole(s.role) })),
     signBy:            spouseOnly ? null : (offer as { response_deadline?: string | null }).response_deadline ?? null,
@@ -418,7 +423,7 @@ export async function submitForSignature(params: SubmitForSignatureParams) {
     return {
       success: false,
       error: dispatch.error ?? "The signature request could not be sent.",
-      blockerType: dispatch.needsReconnect ? "esign_reconnect_required" : "esign_dispatch_failed",
+      blockerType: dispatch.envelopeClosed ? "esign_envelope_closed" : dispatch.needsReconnect ? "esign_reconnect_required" : "esign_dispatch_failed",
       providerError: dispatch.error ?? null,
     }
   }

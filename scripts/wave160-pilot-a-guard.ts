@@ -419,7 +419,7 @@ async function section7() {
     const send = async (state: string, marital: string | null, signers: Row[] = [seller], metadata: Row = {}, transactionType = "purchase") => {
       await packetWorld()
       // RULE MOVED BY THE RE-CHECK: marital status is the recorded fact, never contacts.marital_status
-      Object.assign(F.db.tables.listings[0], { state, metadata: { ...(marital === "married" ? { spouse_joinder: { fact: "married" } } : {}), ...metadata } })
+      Object.assign(F.db.tables.listings[0], { state, metadata: { ...(marital === "married" ? { spouse_joinder: { fact: "married", ...(signers.some((s) => s.role === "spouse") ? { spouse_name: "Marco Ferry", spouse_email: "marco@example.com" } : {}) } } : {}), ...metadata } })
       Object.assign(F.db.tables.contacts.find((c: Row) => c.id === SELLER)!, { first_name: "Rosalind", last_name: "Ferry", email: seller.email, marital_status: marital })
       workingProvider()
       const r = await quiet<any>(() => dispatchEsignPacket(F.db, { brokerageId: B, userId: AU, teamId: null, transactionType, listingId: L, propertyAddress: "14 Cedar Run", signers: signers as never, documents: [] }))
@@ -843,6 +843,61 @@ async function section12() {
   })
 }
 
+async function section13() {
+  const rec = { spouse_joinder: { fact: "married", spouse_name: "Marco Ferry", spouse_email: "marco@example.com" } }
+  const seller = { name: "Rosalind Ferry", email: "rosalind@example.com", role: "seller" }
+  const sendWith = async (spouse: Row | null) => {
+    await packetWorld()
+    Object.assign(F.db.tables.listings[0], { state: "FL", metadata: rec })
+    workingProvider()
+    const { dispatchEsignPacket } = await load("lib/esign/dispatch-packet.ts")
+    const r = await quiet<any>(() => dispatchEsignPacket(F.db, { brokerageId: B, userId: AU, teamId: null, transactionType: "purchase", listingId: L, propertyAddress: "14 Cedar Run", signers: [seller, ...(spouse ? [spouse] : [])] as never, documents: [] }))
+    F.esignChoice = null
+    return { ok: r.ok === true, sends: F.sends as number, error: String(r.error ?? "") }
+  }
+  await sec("13a only the recorded spouse clears the hold", async () => {
+    const right = await sendWith({ name: "Marco Ferry", email: "Marco@example.com", role: "spouse" })
+    check("[control] the recorded spouse clears it", right.ok && right.sends === 1, right)
+    const stranger = await sendWith({ name: "Somebody Else", email: "z@evil.example", role: "spouse" })
+    check("a stranger labelled spouse stays held, the mismatch named", !stranger.ok && stranger.sends === 0 && /Somebody Else .*is not the spouse recorded on this listing, Marco Ferry/.test(stranger.error), stranger)
+    const renamed = await sendWith({ name: "Dana Whitlock", email: "marco@example.com", role: "spouse" })
+    check("the right email with a different name is held for staff review", !renamed.ok && renamed.sends === 0 && /staff review.*Dana Whitlock.*Marco Ferry/.test(renamed.error), renamed)
+  })
+  await sec("13b every send asks the same reach rule", async () => {
+    const attempt = async (mutate: () => void) => {
+      await chainWorld({ buyer_commission_acknowledged_at: "2027-03-01T00:00:00Z" })
+      workingProvider(); mutate()
+      const { submitForSignature } = await load("app/actions/buyer-offer/submit-for-signature.ts")
+      const r = await quiet<any>(() => submitForSignature({ offerId: C2, signers: [{ name: "Aisha Morgan", email: "aisha@example.com", role: "buyer" }] }))
+      const sends = F.sends as number
+      F.esignChoice = null
+      return { r, sends }
+    }
+    const own = await attempt(() => {})
+    check("[control] the offer's own agent sends the buyer packet", own.r.success === true && own.sends === 1, own)
+    const outside = await attempt(() => { F.seat = OTHER })
+    check("an agent outside the team is refused", outside.r.blockerType === "out_of_reach" && outside.sends === 0, outside)
+    const revoked = await attempt(() => { F.db.tables.users.find((x: Row) => x.id === AU)!.status = "suspended" })
+    check("a revoked seat is refused", revoked.r.success === false && revoked.sends === 0, revoked)
+    const vendor = await attempt(() => { F.db.tables.users.find((x: Row) => x.id === AU)!.user_type = "vendor" })
+    check("a vendor seat is refused", vendor.r.success === false && vendor.sends === 0, vendor)
+  })
+  await sec("13c a finished envelope is a held state, never a crash", async () => {
+    for (const mode of ["returns", "throws"]) {
+      await packetWorld()
+      workingProvider()
+      const refusal = "DocuSign addRecipients 400: ENVELOPE_INVALID_STATUS The envelope is not in a state that permits this"
+      F.esignChoice.resolved.provider.sendForSignature = async () => { if (mode === "throws") throw new Error(refusal); return { success: false, error: refusal } }
+      const { dispatchEsignPacket } = await load("lib/esign/dispatch-packet.ts")
+      let r: any, thrown = ""
+      try { r = await quiet<any>(() => dispatchEsignPacket(F.db, { brokerageId: B, userId: AU, teamId: null, transactionType: "purchase", propertyAddress: "14 Cedar Run", existingEnvelopeId: "ENV-DONE", signers: [{ name: "Aisha Morgan", email: "aisha@example.com", role: "buyer" }], documents: [] })) } catch (e) { thrown = String(e) }
+      check(`ENVELOPE_INVALID_STATUS that ${mode} is held with the way forward`, !thrown && r?.ok === false && r.envelopeClosed === true && /new counter/.test(r.error), { r, thrown })
+      F.esignChoice = null
+    }
+    check("the DocuSign adapter passes the error code through", /errorCodeOf\(recipientsRes\)/.test(code("lib/integrations/providers/docusign-provider.ts")))
+  })
+}
+
 /** The element tree as markup (react-dom/server is refused under the react-server condition these actions need). */
 function markup(node: any): string {
   if (node === null || node === undefined || typeof node === "boolean") return ""
@@ -862,6 +917,7 @@ async function main() {
   await section10()
   await section11()
   await section12()
+  await section13()
 
   await sec("6  the signed deal's board: contingencies, next action by party, money, signature state (SIMULATED database, real render)", async () => {
     await packetWorld()
