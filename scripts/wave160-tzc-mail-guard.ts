@@ -22,6 +22,7 @@ function from(table: string) {
   let payload: Row[] | null = null
   let patch: Row | null = null
   let remove = false
+  let columns: string[] | null = null // a plain select list is honoured, so a column the code forgot to ask for is absent
   const run = () => {
     const all = (tables[table] ??= [])
     const hit = () => all.filter((r) => filters.every((f) => f(r)))
@@ -36,12 +37,13 @@ function from(table: string) {
     const found = hit()
     if (patch) found.forEach((r) => Object.assign(r, patch))
     if (remove) tables[table] = all.filter((r) => !found.includes(r))
-    return { data: found, error: null }
+    return { data: columns ? found.map((r) => Object.fromEntries(columns!.filter((c) => c in r).map((c) => [c, r[c]]))) : found, error: null }
   }
   const q: any = new Proxy({}, {
     get(_t, k: string) {
       if (k === "then") return (ok: any, no: any) => Promise.resolve().then(run).then(ok, no)
       if (k === "maybeSingle" || k === "single") return async () => { const r = run(); return { ...r, data: r.data?.[0] ?? null } }
+      if (k === "select") return (c?: string) => { if (typeof c === "string" && !/[*(:]/.test(c)) columns = c.split(",").map((x) => x.trim()); return q }
       if (k === "insert" || k === "upsert") return (p: any) => { payload = Array.isArray(p) ? p : [p]; return q }
       if (k === "update") return (p: any) => { patch = p; return q }
       if (k === "delete") return () => { remove = true; return q }
@@ -64,7 +66,7 @@ const STUBS: Record<string, string> = {
   "server-only": "export {}",
   "@/lib/supabase/service": "export function createServiceClient(){ return globalThis.__MAIL }",
   "@/lib/supabase/server": "export async function createClient(){ return globalThis.__MAIL }",
-  "@/lib/external/lob-address-verify": "export const verifyAddressViaLob = async () => { globalThis.__SIM.checks++; await new Promise((r) => setTimeout(r, 5)); return { data: globalThis.__SIM.verdict, cost: 0.01 } }",
+  "@/lib/external/lob-address-verify": "export const verifyAddressViaLob = async (a) => { globalThis.__SIM.checks++; (globalThis.__SIM.asked ??= []).push(a ?? null); await new Promise((r) => setTimeout(r, 5)); return { data: globalThis.__SIM.verdict, cost: 0.01 } }",
   "@/lib/kernel/providers": "export const resolveProvider = async () => ({ providerKey: 'lob' })",
   "@/lib/kernel/compliance/check-suppression": "export const checkSuppression = async () => ({ suppressed: globalThis.__SIM.optOut, reason: 'opted out of mail' })",
   "@/lib/kernel/deconflict": "export const evaluateDeconflict = async () => ({ allowed: true })",
@@ -294,10 +296,13 @@ async function main() {
   const lookups = () => (tables.lead_enrichment_queue ?? []).filter((r) => r.trigger_type === "mail_address_undeliverable").length
   const items = () => (tables.self_heal_events ?? []).filter((e) => e.outcome === "escalated").length
   const tally = () => `${G.__SIM.checks} checks, ${lookups()} lookups, ${G.__SIM.pieces} pieces, ${items()} items`
+  // The columns the drain REALLY selects (ENTITY_COLUMNS): the prior row is projected to them, never handed over whole.
+  const drainColumns = readFileSync(join(ROOT, "lib/lead-pipeline/enrichment-orchestrator.ts"), "utf8").match(/\n  contact: '([^']+)'/)![1].split(",").map((k) => k.trim())
   const repullDone = async (street: string | null) => {
     const { unverifyChangedMailing } = await load("lib/providers/mailing-cass-gate.ts")
     const c = tables.contacts[0]
-    Object.assign(c, unverifyChangedMailing(c, { mailing_address: street ?? c.mailing_address, mailing_city: c.mailing_city, mailing_state: c.mailing_state, mailing_zip: c.mailing_zip, mailing_address_verified: false, mailing_address_source: "enrichment" }))
+    const prior = Object.fromEntries(drainColumns.filter((k) => k in c).map((k) => [k, c[k]]))
+    Object.assign(c, unverifyChangedMailing(prior, { mailing_address: street ?? c.mailing_address, mailing_city: c.mailing_city, mailing_state: c.mailing_state, mailing_zip: c.mailing_zip, mailing_address_verified: true, mailing_address_source: "enrichment" }))
     for (const q of tables.lead_enrichment_queue ?? []) q.status = "completed"
   }
   for (const [label, verdict] of [["undeliverable", BAD], ["vacant", VACANT]] as const) {
@@ -371,6 +376,76 @@ async function main() {
     Object.assign(tables.contacts[0], { mailing_address_verified: true, mailing_address_source: "lob_cass" })
     const before = G.__SIM.checks; await next()
     return (cmp().status === "mailed" && G.__SIM.checks === before) || [cmp().status, tally()]
+  })
+
+  console.log("\nR. r10: what the independent re-check drove")
+  const noAddress = { mailing_address: null, mailing_city: null, mailing_state: null, mailing_zip: null }
+  const send = (over: Row = {}) => quiet(() => dispatch.dispatchDirectMail({ brokerageId: "b1", contactId: "c1", recipientName: "Sim Person", mailingAddress: "1 River St", city: "Paducah", state: "KY", zip: "42001", templateId: "tmpl_x", pieceType: "letter", ...over })) as Promise<Row>
+  await check("re-pull finds the same address: Lob's 'no' stands and the item says a lookup ran", async () => {
+    seed(BAD); await drain(); await repullDone(null); week(); await drain()
+    const c = tables.contacts[0]
+    const why = (tables.self_heal_events ?? []).find((e) => e.outcome === "escalated")?.detail.reason ?? ""
+    return (c.mailing_address_verified === false && c.mailing_address_source === "lob_cass" && /a fresh lookup found no other address/.test(why)) || [c, why]
+  })
+  await check("a Lob-verified recipient with the mail key missing: ten weekly runs, one escalation", async () => {
+    seed(DELIVERABLE, { mailing_address_source: "lob_cass" }); delete process.env.LOB_API_KEY
+    try { for (let i = 0; i < 10; i++) { await drain(); week() } } finally { process.env.LOB_API_KEY = "sim_key_not_real" }
+    return items() === 1 || items()
+  })
+  await check("correcting the address releases a rested row", async () => {
+    seed(null); for (let i = 0; i < 6; i++) { await drain(); week() }
+    Object.assign(tables.contacts[0], { mailing_address: "12 Fixed Ave", mailing_address_verified: false, mailing_address_source: null })
+    G.__SIM.verdict = DELIVERABLE; await drain()
+    return G.__SIM.pieces === 1 || tally()
+  })
+  await check("single send, re-pull finds nothing, ten recovery passes: ONE item, with Lob's reason", async () => {
+    seed(BAD); booked(); await single(); for (const q of tables.lead_enrichment_queue) q.status = "completed"
+    for (let i = 1; i <= 10; i++) await pass(i * 600)
+    const why = (tables.self_heal_events ?? []).filter((e) => e.outcome === "escalated").map((e) => e.detail.reason)
+    return (why.length === 1 && /Lob says undeliverable/.test(why[0]) && !/provider key/.test(why[0])) || why
+  })
+  await check("an address held on the linked lead: one re-pull for the lead, campaign held, then the new address mails", async () => {
+    seed(BAD, noAddress)
+    tables.leads = [{ id: "l1", brokerage_id: "b1", contact_id: "c1", first_name: "Sim", last_name: "Person", mailing_address: "1 River St", mailing_city: "Paducah", mailing_state: "KY", mailing_zip: "42001", mailing_address_verified: true, mailing_address_source: "enrichment", updated_at: new Date().toISOString() }]
+    await drain(); await drain()
+    const first = [lookups(), tables.lead_enrichment_queue?.[0]?.lead_id, cmp().status, items()].join()
+    Object.assign(tables.leads[0], { mailing_address: "9 New St", mailing_address_verified: false, mailing_address_source: "enrichment" })
+    for (const q of tables.lead_enrichment_queue ?? []) q.status = "completed"
+    G.__SIM.verdict = DELIVERABLE; await drain()
+    return (first === "1,l1,planning,0" && cmp().status === "mailed" && G.__SIM.to?.address_line1 === "9 New St") || [first, cmp().status, tally()]
+  })
+  await check("address line 2 is sent to Lob and survives the standardized answer", async () => {
+    seed({ ...DELIVERABLE, standardized: { primary_line: "100 MAIN ST" } })
+    await send({ mailingAddress: "100 Main St", mailingAddress2: "Apt 4B" })
+    const printed = `${G.__SIM.to?.address_line1} ${G.__SIM.to?.address_line2 ?? ""}`
+    return (/4B/i.test(printed) && G.__SIM.asked?.[0]?.secondary_line === "Apt 4B") || [printed, G.__SIM.asked]
+  })
+  await check("unnecessary unit mails, no re-pull", async () => { seed({ verified: false, deliverability: "deliverable_unnecessary_unit", standardized: {} }); await drain(); return tally() === "1 checks, 0 lookups, 1 pieces, 0 items" || tally() })
+  await check("an unknown bucket: nothing mailed, nothing stamped, nothing bought (contact and unlinked lead)", async () => {
+    const odd = { verified: false, deliverability: "something_new", standardized: {} }
+    seed(odd); await drain()
+    const a = tally() === "1 checks, 0 lookups, 0 pieces, 0 items" && tables.contacts[0].mailing_address_source === "enrichment"
+    seed(odd); Object.assign(cmp(), { contact_id: null, lead_id: "l1" })
+    tables.leads = [{ id: "l1", brokerage_id: "b1", first_name: "Sim", last_name: "Person", mailing_address: "7 Oak Street", mailing_city: "Paducah", mailing_state: "KY", mailing_zip: "42001", mailing_address_verified: true, mailing_address_source: "enrichment" }]
+    await drain()
+    return (a && tally() === "1 checks, 0 lookups, 0 pieces, 0 items") || [a, tally()]
+  })
+  const returned = async () => {
+    const { applyReturnedMailHandling } = await load("lib/direct-mail/piece-type.ts")
+    return () => applyReturnedMailHandling(G.__MAIL, { brokerageId: "b1", recipient: { id: "r1", campaign_id: "m1", contact_id: "c1", address_line1: "1 River St", zip: "42001" } })
+  }
+  await check("a late return from an old address changes nothing", async () => {
+    seed(null, { mailing_address: "9 New St", mailing_address_source: "lob_cass" }); await quiet(await returned())
+    return (tables.contacts[0].mailing_address_verified === true && lookups() === 0) || [tables.contacts[0], lookups()]
+  })
+  await check("two copies of the returned-mail webhook at once: one re-pull", async () => {
+    seed(null); const run = await returned(); await quiet(() => Promise.all([run(), run()]))
+    return lookups() === 1 || lookups()
+  })
+  await check("another tenant's record: no re-pull, no item", async () => {
+    seed(null, { brokerage_id: "b2", mailing_address_verified: false, mailing_address_source: "lob_cass" })
+    await quiet(() => dispatch.repairUndeliverableAddress({ brokerageId: "b1", contactId: "c1", addressLine: "1 River St" }))
+    return (lookups() === 0 && items() === 0) || tally()
   })
 
   console.log("\nP. every billed request is metered")
