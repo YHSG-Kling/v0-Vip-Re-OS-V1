@@ -21,6 +21,8 @@
 // truth is lost forever). Both callers get a result they can log.
 
 import "server-only"
+import { ADDRESS_WAIT_LABEL, DEFERRED_MAIL_MAX_ATTEMPTS, nextDeferredRetryAt, retriesItself } from "@/lib/direct-mail/address-wait"
+import { mailStillWanted, retryPreconditionOf, type StillWanted } from "@/lib/direct-mail/retry-precondition"
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
 import { createServiceClient } from "@/lib/supabase/service"
 import { publishManagerSignal } from "@/lib/kernel/manager-signals"
@@ -472,6 +474,8 @@ export interface RecoveryLedgerRow {
   subject_id: string | null
   idempotency_key: string | null
   attempts: number | null
+  /** The closing / holding verdict word (a held mail row: which gate held it). */
+  outcome?: string | null
   detail: Record<string, unknown> | null
   created_at: string
   updated_at: string
@@ -503,7 +507,7 @@ export interface SendRecoveryDeps {
   /** Is the intent still relevant (no reply since, campaign / bundle still on)? A read that fails is `unreadable`. */
   relevance?: (svc: RecoverySvc, brokerageId: string, row: RecoveryLedgerRow) => Promise<{ cancel: string | null; unreadable: string | null }>
   /** The re-send door (default: lib/providers/dispatch.ts redispatchSendIntent). */
-  redispatch?: (replay: PersistedIntent["replay"], idempotencyKey: string) => Promise<{ success: boolean; providerKey: string; messageId?: string; error?: string }>
+  redispatch?: (replay: PersistedIntent["replay"], idempotencyKey: string) => Promise<{ success: boolean; providerKey: string; messageId?: string; error?: string; deferred?: boolean }>
   /** The visible exception (default: self_heal_events escalated → the Exception Center). */
   escalate?: (svc: RecoverySvc, brokerageId: string, row: RecoveryLedgerRow, why: string, capKey: string) => Promise<void>
 }
@@ -519,7 +523,7 @@ export interface SendRecoveryResult {
   errors: string[]
 }
 
-const RECOVERY_COLS = "id, channel, action, provider, provider_ref, subject_type, subject_id, idempotency_key, attempts, detail, created_at, updated_at"
+const RECOVERY_COLS = "id, channel, action, provider, provider_ref, subject_type, subject_id, idempotency_key, attempts, outcome, detail, created_at, updated_at"
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function intentOf(row: { detail: Record<string, unknown> | null }): PersistedIntent | null {
@@ -568,6 +572,9 @@ export async function recoverOutcomeUnknownSends(
       if (mErr) { out.errors.push(`promote ${s.id} refused: ${mErr.message}`); continue }
       if (Array.isArray(moved) && moved.length === 1) out.promoted++
     }
+
+    // ── 1b. A MAIL PIECE HELD WITH NO ADDRESS VERDICT (wave 160 TZC) ─────────────────────────────────────────────────────
+    await retryDeferredMail(svc, brokerageId, now, deps, out, opts.limit ?? 100)
 
     // ── 2. EACH UNKNOWN SEND INTENT, under a lease ───────────────────────────────────────────────────────────────────────
     const { data: rows, error: rowsErr } = await svc.from("agent_action_ledger").select(RECOVERY_COLS)
@@ -675,6 +682,102 @@ export async function recoverOutcomeUnknownSends(
     out.errors.push(e instanceof Error ? e.message : String(e))
     return out
   }
+}
+
+/** A single mail send held for want of an address verdict re-enters the SAME re-send door (same key, every gate again), 30
+ *  minutes later and doubling; the dispatcher's guarded re-claim admits one worker. After the bound, or 72 hours, it goes to
+ *  a person. The campaign drain and the campaign's Send button retry their own rows and are not touched. */
+async function retryDeferredMail(svc: RecoverySvc, brokerageId: string, now: Date, deps: SendRecoveryDeps, out: SendRecoveryResult, limit: number): Promise<void> {
+  const { data, error } = await svc.from("agent_action_ledger").select(RECOVERY_COLS)
+    .eq("brokerage_id", brokerageId).eq("status", "skipped").eq("channel", "direct_mail")
+    .in("outcome", ["address_check_gate", "provider_config_gate", "address_repair_gate"])
+    .order("created_at", { ascending: true }).limit(limit)
+  if (error) { out.errors.push(`held mail read refused: ${error.message}`); return }
+  for (const row of (data ?? []) as RecoveryLedgerRow[]) {
+    const replay = intentOf(row)?.replay
+    const key = row.idempotency_key
+    const params = replay?.params as Record<string, unknown> | undefined
+    const precondition = retryPreconditionOf(params?.metadata)
+    if (!replay || !key || retriesItself(params?.systemSource) || precondition?.kind === "caller_retries") continue
+    const attempts = (row as unknown as { attempts?: number }).attempts ?? 1
+    const updatedAt = (row as unknown as { updated_at: string }).updated_at
+    /** Close the held send for good (one winner) and hand it to a person with why. */
+    const giveUp = async (outcome: string, why: string) => {
+      const { data: closed, error: closeErr } = await svc.from("agent_action_ledger")
+        .update({ outcome, updated_at: now.toISOString() })
+        .eq("id", row.id).eq("brokerage_id", brokerageId).eq("status", "skipped").eq("updated_at", updatedAt)
+        .select("id")
+      if (closeErr) { out.errors.push(`held mail close ${row.id} refused: ${closeErr.message}`); return }
+      if (!Array.isArray(closed) || closed.length !== 1) return
+      out.exceptions++
+      await (deps.escalate ?? escalateHeldMail)(svc, brokerageId, row, why, "lob_direct_mail")
+      await tellClientMessage(svc, brokerageId, replay, out, { send_error: why })
+    }
+    if (!precondition) {
+      await giveUp("address_check_held", `${ADDRESS_WAIT_LABEL}: nothing was mailed and it is not re-sent automatically. Next step: send it again from where it was made.`)
+      continue
+    }
+    if (attempts >= DEFERRED_MAIL_MAX_ATTEMPTS || now.getTime() - Date.parse(row.created_at) > 72 * 3_600_000) {
+      // A row held for repair was ruled on by Lob: say that, never "no verdict / check the key".
+      await giveUp("address_check_exhausted", row.outcome === "address_repair_gate"
+        ? `Lob says undeliverable; the fresh address lookup had not answered after ${attempts} tries — nothing was mailed. Next step: correct or verify the address on the record.`
+        : `${ADDRESS_WAIT_LABEL}: no verdict after ${attempts} tries — nothing was mailed. Next step: check the mailing address and the mail provider key, then send it again.`)
+      continue
+    }
+    if (nextDeferredRetryAt(updatedAt, attempts).getTime() > now.getTime()) continue
+    // What the original caller required, asked again BEFORE any paid check.
+    const wanted: StillWanted = await mailStillWanted(svc, brokerageId, precondition)
+    if (!wanted.ok) {
+      if ("unread" in wanted) out.errors.push(`held mail ${row.id}: preconditions unread (${wanted.unread}) — not re-sent`)
+      else await giveUp("address_check_cancelled", `Not mailed: ${wanted.why}. Nothing was mailed; no further tries.`)
+      continue
+    }
+    const redispatch = deps.redispatch ?? (async (r, k) => (await import("@/lib/providers/dispatch")).redispatchSendIntent(r as never, k))
+    // A held "undeliverable" piece is re-sent to the address the record holds NOW (the re-pull, or a person's correction).
+    let send = replay
+    if (params?.contactId || params?.leadId) {
+      const { data: rec, error: recError } = await svc.from(params.contactId ? "contacts" : "leads")
+        .select("mailing_address, mailing_city, mailing_state, mailing_zip").eq("id", String(params.contactId ?? params.leadId)).eq("brokerage_id", brokerageId).maybeSingle()
+      let a = rec as { mailing_address?: string | null; mailing_city?: string | null; mailing_state?: string | null; mailing_zip?: string | null } | null
+      // The contact carries none: the linked lead holds it (the resolver's own link).
+      if (params.contactId && !a?.mailing_address) a = (await (await import("@/lib/contacts/resolve-mailing-address")).mailingAddressHolder({ contactId: String(params.contactId), brokerageId }))?.row ?? a
+      if (!recError && row.outcome === "address_repair_gate" && a?.mailing_address && a.mailing_city && a.mailing_state && a.mailing_zip) {
+        send = { ...replay, params: { ...params, mailingAddress: a.mailing_address, city: a.mailing_city, state: a.mailing_state, zip: a.mailing_zip } } as typeof replay
+      }
+    }
+    const r = await redispatch(send, key)
+    out.retried++
+    if (r.success) await tellClientMessage(svc, brokerageId, replay, out, { sent: r.messageId ?? null, at: now })
+    else if (!r.deferred && r.providerKey !== "action_ledger_gate") await tellClientMessage(svc, brokerageId, replay, out, { send_error: `Not sent after address check: ${r.error ?? r.providerKey}. Next step: correct it, then send it again.` })
+  }
+}
+
+/** A held piece in the Exception Center (which reads the data_flow domain). */
+async function escalateHeldMail(svc: RecoverySvc, brokerageId: string, row: RecoveryLedgerRow, why: string): Promise<void> {
+  const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+  await recordSelfHeal(svc, {
+    brokerageId, domain: "data_flow", subject: `mail_held:${row.id}`, action: "none", outcome: "escalated",
+    detail: { flow: "egress_rejected", connector: "lob", ledger_id: row.id, subject_type: row.subject_type, subject_id: row.subject_id, reason: why },
+  })
+}
+
+/** The agent's own message row for that piece (never a second one): a re-send that went reads sent, with when; one that
+ *  cannot go says why and what to do next. Only a row still reading 'failed' is moved. */
+async function tellClientMessage(svc: RecoverySvc, brokerageId: string, replay: unknown, out: SendRecoveryResult, told: { sent: string | null; at: Date } | { send_error: string }): Promise<void> {
+  const id = (replay as { params?: { metadata?: { agent_client_message_id?: unknown } } }).params?.metadata?.agent_client_message_id
+  if (typeof id !== "string") return
+  let patch: Record<string, unknown>
+  if ("send_error" in told) patch = { send_error: told.send_error }
+  else {
+    const { data, error } = await svc.from("agent_client_messages").select("rationale").eq("id", id).eq("brokerage_id", brokerageId).maybeSingle()
+    if (error) out.errors.push(`client message ${id} read refused: ${error.message}`)
+    const words = `Sent after address check — ${told.at.toISOString().slice(0, 16).replace("T", " ")} UTC.`
+    const before = (data as { rationale?: string | null } | null)?.rationale
+    patch = { status: "sent", sent_at: told.at.toISOString(), send_error: null, provider_message_id: told.sent, rationale: before ? `${before} ${words}` : words }
+  }
+  const { data: moved, error: moveError } = await svc.from("agent_client_messages").update(patch).eq("id", id).eq("brokerage_id", brokerageId).eq("status", "failed").select("id")
+  if (moveError) out.errors.push(`client message ${id} update refused: ${moveError.message}`)
+  else if (!Array.isArray(moved) || moved.length !== 1) out.errors.push(`client message ${id} not updated: it no longer reads failed`)
 }
 
 /** The LIVE provider question. SMS: the actor's carrier (the same resolver the send used) and, for Twilio, the account's

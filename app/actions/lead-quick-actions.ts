@@ -138,14 +138,17 @@ export async function verifyLeadAddressAction(params: {
     // hand-verified address is re-verified — and re-billed — at the send. (The
     // promotion gate's own Lob buyer was retired in lane 84C: the wave-84 gate admits
     // phone/email only.)
-    const { CASS_SOURCE } = await import("@/lib/providers/mailing-cass-gate")
+    const { CASS_SOURCE, interpretLobForGate } = await import("@/lib/providers/mailing-cass-gate")
+    const decision = interpretLobForGate(data) // the gate's own rule (vacant is not)
+    if (decision.action === "defer") return { success: false, error: "Lob returned no verdict for this address — nothing was changed", cost }
+    const deliverable = decision.action === "proceed"
     const { error: verifyWriteError } = await createServiceClient()
       .from("leads")
-      .update({ mailing_address_verified: data.verified, mailing_address_source: CASS_SOURCE })
+      .update({ mailing_address_verified: deliverable, mailing_address_source: CASS_SOURCE })
       .eq("id", params.leadId)
     if (verifyWriteError) return { success: false, error: verifyWriteError.message, cost }
     revalidatePath(`/leads/${params.leadId}`)
-    return { success: true, verified: data.verified, deliverability: data.deliverability, cost }
+    return { success: true, verified: deliverable, deliverability: data.deliverability, cost }
   } catch (e: any) { return { success: false, error: e?.message ?? "address verify failed" } }
   }
   // WAVE 155 (lane 155R4, G12): the PAID Lob verification + its stamp leave ONE agent_action_ledger receipt through
