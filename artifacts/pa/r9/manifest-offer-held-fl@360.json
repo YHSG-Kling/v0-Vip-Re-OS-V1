@@ -1,0 +1,231 @@
+{
+  "tree": "after",
+  "app": "http://127.0.0.1:3111",
+  "label": "running app · fixture backend (not the live database)",
+  "scale": 2,
+  "generated": "2026-12-31T02:50:28.499Z",
+  "personas": {
+    "owner": "Broker owner",
+    "officeBroker": "Office broker (Harbor office)",
+    "teamLead": "Team lead (Coastline Collective)",
+    "agent": "Agent (Jordan Reyes)",
+    "agentCedar": "Agent (Cedar Hills office)",
+    "tc": "Transaction coordinator",
+    "compliance": "Compliance officer",
+    "platform": "Platform support staff",
+    "seller": "Seller (portal)",
+    "buyer": "Buyer (portal)",
+    "emptyOwner": "Broker owner, EMPTY tenant",
+    "platformAdmin": "Platform administrator (superadmin)",
+    "vendor": "Vendor — photographer (portal)",
+    "lender": "Lender (vendor seat, category lender)",
+    "titleAgent": "Title agent (vendor seat, category title)",
+    "emptyAgent": "Agent, EMPTY tenant"
+  },
+  "shots": [
+    {
+      "page": "offer-held-fl",
+      "title": "Accepted offer held for the spouse's signature (Florida homestead)",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 360,
+      "file": "offer-held-fl@360.png",
+      "status": 200,
+      "finalUrl": "/crm/contacts/0000d101-0000-4000-8000-000000000002/offers/0000f901-0000-4000-8000-000000000020#main-content",
+      "redirected": true,
+      "ms": 41603,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 19,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "18 Saltmarsh Court",
+        "Not a contract yet: held for the spouse's signature",
+        "Negotiation: offer and 1 counter",
+        "Offer Terms",
+        "Contingencies",
+        "Contingency Periods",
+        "Command Palette"
+      ],
+      "bodyTextSample": "Aisha Morgan/18 Saltmarsh CourtCommission disclosedSubmit to complianceRecord seller acceptedRecord counterUpload documentRun packet scanFlag issueHeld for the spouse's signature. Submit unlocks once that is in.18 Saltmarsh Courtaccepted$409,000cashCloses Jan 29, 2027Submitted Dec 28, 2026View ListingNot a contract yet: held for the spouse's signatureFL homestead rule, Fla. Const. art. X § 4(c)Who must signRosalind Ferry SellerSignedMarco Ferry SpouseWaitingAisha Morgan BuyerSignedNext action, by partyYouSend Marco Ferry the contract to signSellerNothing until the missing signature is inSpouse",
+      "labelPx": 132,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [
+        {
+          "a": "a.mt-3.inline-flex",
+          "aText": "Help & Support",
+          "b": "h2.text-base.font-bold",
+          "bText": "Not a contract yet: held for the spouse's signature",
+          "w": 45,
+          "h": 11
+        }
+      ],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 112,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 1,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 966,
+        "capturedPx": 966,
+        "truncatedAtPx": null
+      }
+    },
+    {
+      "page": "offer-held-fl",
+      "title": "Accepted offer held for the spouse's signature (Florida homestead)",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 768,
+      "file": "offer-held-fl@768.png",
+      "status": 200,
+      "finalUrl": "/crm/contacts/0000d101-0000-4000-8000-000000000002/offers/0000f901-0000-4000-8000-000000000020#main-content",
+      "redirected": true,
+      "ms": 7967,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 19,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 1,
+        "trapped": false,
+        "skipUsed": true,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "18 Saltmarsh Court",
+        "Not a contract yet: held for the spouse's signature",
+        "Negotiation: offer and 1 counter",
+        "Offer Terms",
+        "Contingencies",
+        "Contingency Periods",
+        "Command Palette"
+      ],
+      "bodyTextSample": "Aisha Morgan/18 Saltmarsh CourtCommission disclosedSubmit to complianceRecord seller acceptedRecord counterUpload documentRun packet scanFlag issueHeld for the spouse's signature. Submit unlocks once that is in.18 Saltmarsh Courtaccepted$409,000cashCloses Jan 29, 2027Submitted Dec 28, 2026View ListingNot a contract yet: held for the spouse's signatureFL homestead rule, Fla. Const. art. X § 4(c)Who must signRosalind Ferry SellerSignedMarco Ferry SpouseWaitingAisha Morgan BuyerSignedNext action, by partyYouSend Marco Ferry the contract to signSellerNothing until the missing signature is inSpouse",
+      "labelPx": 96,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 114,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 0,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 1700,
+        "capturedPx": 1700,
+        "truncatedAtPx": null
+      }
+    },
+    {
+      "page": "offer-held-fl",
+      "title": "Accepted offer held for the spouse's signature (Florida homestead)",
+      "tree": "after",
+      "persona": "agent",
+      "variant": "data",
+      "width": 1280,
+      "file": "offer-held-fl@1280.png",
+      "status": 200,
+      "finalUrl": "/crm/contacts/0000d101-0000-4000-8000-000000000002/offers/0000f901-0000-4000-8000-000000000020",
+      "redirected": false,
+      "ms": 8234,
+      "consoleErrors": [
+        "WebSocket connection to 'ws://127.0.0.1:3111/_next/webpack-hmr?id=Gq7G3URCVGIf2Z0-Zw_T4' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+        "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+        "[GlobalError] root layout failed: TypeError: Failed to fetch ⏎ at fetchServerAction (http://127.0.0.1:3111/_next/static/chunks/node_modules_next_dist_client_0r5nbpw._.js:11232:23)",
+        "WebSocket is already in CLOSING or CLOSED state."
+      ],
+      "pageErrors": [
+        "Failed to fetch"
+      ],
+      "failedRequests": [
+        "POST /crm/contacts/0000d101-0000-4000-8000-000000000002/offers/0000f901-0000-4000-8000-000000000020 — net::ERR_CONNECTION_REFUSED",
+        "POST /api/errors/collect — net::ERR_CONNECTION_REFUSED",
+        "GET /__nextjs_font/geist-mono-latin.woff2 — net::ERR_CONNECTION_REFUSED"
+      ],
+      "clipped": [],
+      "ellipsis": 0,
+      "horizontalScroll": null,
+      "keyboard": {
+        "stops": 0,
+        "reached": [],
+        "missing": [],
+        "focusVisibleRatio": 0,
+        "trapped": false,
+        "skipUsed": false,
+        "orderEnded": true,
+        "startedAtTop": true,
+        "walk": 2
+      },
+      "deadControls": [],
+      "headings": [
+        "Something went wrong"
+      ],
+      "bodyTextSample": "Something went wrongThe page could not load. Try again, and if it keeps happening, contact support.Try again",
+      "labelPx": 60,
+      "clippedByAncestor": [],
+      "pastViewportRight": [],
+      "textOverlaps": [],
+      "occluded": [],
+      "ellipsisTexts": [],
+      "innerHorizontalScroll": [],
+      "layoutCounts": {
+        "nodes": 3,
+        "nodeCapHit": false,
+        "clippedByAncestor": 0,
+        "pastViewportRight": 0,
+        "textOverlaps": 0,
+        "occluded": 0,
+        "ellipsisTexts": 0,
+        "innerHorizontalScroll": 0
+      },
+      "captureHeight": {
+        "contentPx": 900,
+        "capturedPx": 900,
+        "truncatedAtPx": null
+      },
+      "serverLost": true
+    }
+  ]
+}
