@@ -35,6 +35,7 @@
  * checks itself; the preset save path ran Fair Housing + Them-First
  * before the render queued.
  */
+import { cinemaFrame } from "../lib/video/cinema-finish"
 import { narratorBoxSize, narratorReserve } from "../lib/video/body-visual-model"
 import { EndCard } from "./components/EndCard"
 import React from "react"
@@ -48,7 +49,7 @@ import { SafeImg } from "./components/SafeImg"
 import { CaptionLayer } from "./components/CaptionLayer"
 import { AvatarPIP } from "./components/AvatarPIP"
 import type { CaptionCue } from "../lib/video/caption-plan"
-import { AdPlacementChrome } from "./components/AdPlacementChrome"
+import { AdPlacementChrome, presenterLineBand } from "./components/AdPlacementChrome"
 import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
 export interface AgentExplainerReelProps {
@@ -135,13 +136,15 @@ const BulletPanel: React.FC<{
   accentColor:  string
   /** The narrator circle's band under the panel. */
   reserve:      number
-}> = ({ index, text, accentColor, reserve }) => {
+  /** Where the panel starts: under the AI line when one is shown. */
+  top:          number
+}> = ({ index, text, accentColor, reserve, top }) => {
   const frame = useCurrentFrame()
   const indexFade  = interpolate(frame, [0, 12], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   const textFade   = interpolate(frame, [8, 24], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
   return (
     <div style={{
-      position: "absolute", top: 0, right: 0, bottom: reserve,
+      position: "absolute", top, right: 0, bottom: reserve,
       left: 0, padding: 56,
       display: "flex", flexDirection: "column", justifyContent: "center",
     }}>
@@ -230,7 +233,7 @@ export const AgentExplainerReel: React.FC<AgentExplainerReelProps> = ({
               accentColor: brand.accentColor, primaryColor: brand.primaryColor,
               avatarDurationSeconds, avatarVideoTransparent, fps: FPS, size: 260, ringWidth: 6,
               startFrame: p.from, endFrame: p.from + p.durationInFrames }} />
-            <BulletPanel reserve={narratorReserve(width, height, narratorBoxSize(260, avatarVideoTransparent === true && !!avatarVideoUrl))} index={(i + 1) as 1 | 2 | 3} text={bullets[i]} accentColor={brand.accentColor} />
+            <BulletPanel top={presenterDisclosureOf({ presenter, avatarVideoUrl }) ? cinemaFrame(width, height).safe.top + presenterLineBand(width, height, false) : 0} reserve={narratorReserve(width, height, narratorBoxSize(260, avatarVideoTransparent === true && !!avatarVideoUrl))} index={(i + 1) as 1 | 2 | 3} text={bullets[i]} accentColor={brand.accentColor} />
           </AbsoluteFill>
         </Sequence>
       ))}

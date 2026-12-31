@@ -52,7 +52,7 @@ import { computeAssemblyTimeline } from "../lib/video/assembly-timeline"
 import { compositionBookends } from "../lib/video/duration-model"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaBadgeSlot, cinemaFrame } from "../lib/video/cinema-finish"
-import { AdPlacementChrome } from "./components/AdPlacementChrome"
+import { AdPlacementChrome, presenterLineBand } from "./components/AdPlacementChrome"
 import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
 export interface ExplainerAnimReelProps {
@@ -311,6 +311,7 @@ export const ExplainerAnimReel: React.FC<ExplainerAnimReelProps> = ({
   // Wave 89 — the frame's safe insets + badge slot (lib/video/cinema-finish.ts):
   // the assumptions caption sat at a typed 48 px, under the burned-in caption band.
   const { safe } = cinemaFrame(width, height)
+  const topBand = presenterDisclosureOf({ presenter, avatarVideoUrl }) ? presenterLineBand(width, height, false) : 0
   const slot = cinemaBadgeSlot(width, height)
   const timeline = computeAssemblyTimeline({ durationInFrames, introFrames: COVER, outroFrames: CTA })
   const DIAGRAM = timeline.body.durationInFrames
@@ -365,7 +366,7 @@ export const ExplainerAnimReel: React.FC<ExplainerAnimReelProps> = ({
             avatarDurationSeconds, avatarVideoTransparent, fps: FPS, size: 260, ringWidth: 6,
             startFrame: 0, endFrame: DIAGRAM }} />
           {/* Title strip, inside the safe insets; the narrator sits at the bottom. */}
-          <div style={{ position: "absolute", top: safe.top, left: safe.left, right: safe.right }}>
+          <div style={{ position: "absolute", top: safe.top + topBand, left: safe.left, right: safe.right }}>
             <div style={{ width: 56, height: 6, background: brand.accentColor, borderRadius: 3, marginBottom: 14 }} />
             <div style={{ color: "#fff", fontSize: 40, fontWeight: 800, lineHeight: 1.05 }}>{title}</div>
           </div>
