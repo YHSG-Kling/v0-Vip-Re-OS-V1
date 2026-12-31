@@ -21,6 +21,8 @@
  * live on an answer we do not have.
  */
 
+import { normalizeStateCode } from "@/lib/offers/regional-closing-costs"
+
 /** Parties whose signature AND initials a listing agreement requires. */
 export const LISTING_AGREEMENT_PARTIES = ["agent", "seller"] as const
 // TOMBSTONE (§1.3, 2026-08-31, lane M4): derived type `ListingAgreementParty`
@@ -149,24 +151,41 @@ export interface SpouseJoinderStatement { fact?: string; stated_by?: string; spo
 
 /** PURE. Has a recorded fact removed the requirement in this state? */
 export function spouseExempt(state: string | null, attestation: SpouseJoinderStatement | null): boolean {
-  const rule = SPOUSAL_JOINDER_STATES[String(state ?? "").trim().toUpperCase()]
+  const rule = SPOUSAL_JOINDER_STATES[normalizeStateCode(state) ?? ""]
   return !!rule && !!SPOUSE_JOINDER_FACTS[attestation?.fact ?? ""]?.triggers.includes(rule.trigger)
+}
+
+export const PROPERTY_STATE_UNKNOWN = "Property state unknown: record the property's state before the seller signs, because some states require the spouse to sign."
+
+/** PURE. What the spouse does in this state, in ONE wording: the page's heading and recital, the button and the hold all say it. */
+export function spouseJoinderTerm(state: string | null): { title: string; what: string; recital: (spouse: string, seller: string) => string } {
+  const code = normalizeStateCode(state) ?? ""
+  const rule = SPOUSAL_JOINDER_STATES[code]
+  const cite = rule ? [rule.citation, rule.also?.citation].filter(Boolean).join(" and ") : ""
+  const of = (spouse: string, seller: string) => `I, ${spouse}, spouse of ${seller},`
+  if (rule?.trigger === "dower" && rule.also) return { title: "Release of dower and homestead", what: "the release of dower and homestead", recital: (s, o) => `${of(s, o)} release my dower and join in the conveyance of the homestead in the property described above, for its sale under the contract identified above (${cite}). The notarized acknowledgment is taken on the deed at closing; this signature does not replace it.` }
+  if (rule?.trigger === "dower") return { title: "Release of dower", what: "the release of dower", recital: (s, o) => `${of(s, o)} release my dower in the property described above, for its sale under the contract identified above (${cite}).` }
+  if (rule?.trigger === "community") return { title: "Spousal consent to sale of community property", what: "the spousal consent", recital: (s, o) => `${of(s, o)} consent to and join in the sale of our community property described above under the contract identified above (${cite}).` }
+  if (rule?.trigger === "homestead") return { title: "Spousal joinder for homestead property", what: "the spousal joinder", recital: (s, o) => `${of(s, o)} join in and consent to the sale of the homestead described above under the contract identified above (${cite}).` }
+  return { title: "Spouse joinder", what: "the spouse joinder", recital: (s, o) => `${of(s, o)} join in the sale of the property described above under the contract identified above.` }
 }
 
 /** PURE. Why a paper the seller signs cannot go out yet over a spouse, or null. Marital status comes only from the recorded fact. */
 export function spousalJoinderHold(input: { state: string | null; sellers: string[]; signers: Array<{ role: string; email: string; name: string }>; attestation: SpouseJoinderStatement | null }): string | null {
-  if (input.sellers.length === 0 || input.signers.some((s) => s.role === "spouse" && s.email.trim() && s.name.trim())) return null
-  const state = String(input.state ?? "").trim().toUpperCase()
+  if (input.sellers.length === 0) return null
+  // a state nobody recorded, or one the one normaliser does not know, is never read as "no rule"
+  const state = normalizeStateCode(input.state)
+  if (!state) return PROPERTY_STATE_UNKNOWN
+  if (input.signers.some((s) => s.role === "spouse" && s.email.trim() && s.name.trim())) return null
   const rule = SPOUSAL_JOINDER_STATES[state]
-  if ((state && !rule) || spouseExempt(state, input.attestation)) return null
+  if (!rule || spouseExempt(state, input.attestation)) return null
   const married = input.attestation?.fact === "married"
-  if (!rule && !married) return null
-  const cite = rule ? `${state}: ${rule.citation}${rule.also ? ` and ${rule.also.citation} (${rule.also.trigger})` : ""}` : ""
-  const unconfirmed = rule && !rule.verified ? " Rule not yet confirmed by counsel." : ""
-  const remedy = rule?.trigger === "dower" ? "The spouse's own signature releases dower; no statement replaces it." : "Or record the fact that removes the requirement."
+  const cite = `${state}: ${rule.citation}${rule.also ? ` and ${rule.also.citation} (${rule.also.trigger})` : ""}`
+  const unconfirmed = !rule.verified ? " Rule not yet confirmed by counsel." : ""
+  const remedy = rule.trigger === "dower" ? "The spouse's own signature releases dower; no statement replaces it." : "Or record the fact that removes the requirement."
   const who = input.sellers.join(" and ")
-  const note = rule?.note ? ` ${rule.note}` : ""
-  if (married) return `The spouse of ${who} has not been added to sign${cite ? ` (${cite})` : " (the property's state is not recorded)"}. Add the spouse as a signer with the role Spouse. ${remedy}${note}${unconfirmed}`
+  const note = rule.note ? ` ${rule.note}` : ""
+  if (married) return `The spouse of ${who} has not been added to sign (${cite}). Add the spouse as a signer with the role Spouse. ${remedy}${note}${unconfirmed}`
   return `Confirm the seller's marital status: ${state} may require the spouse of ${who} to sign (${cite}). ${remedy}${note}${unconfirmed}`
 }
 
@@ -245,7 +264,7 @@ export async function partySigners(db: any, input: { brokerageId: string; offerI
   const blocks = papers.flatMap((p) => ((p.signature_completeness as SignatureCompleteness | null)?.signatures ?? []).filter((b) => ofSide(b.signer_role) && String(b.signer_name ?? "").trim()).map((b) => ({ offerId: p.offerId, name: String(b.signer_name), signed: b.signed === true })))
   const recorded = seller ? listing?.metadata?.seller_parties ?? [] : chain.flatMap((o) => ((o.metadata?.buyer_parties ?? []) as string[]).map((name) => ({ name, role: "buyer" })))
   const statement = listing?.metadata?.spouse_joinder ?? null
-  const state = String(listing?.state ?? "").trim().toUpperCase()
+  const state = normalizeStateCode(listing?.state) ?? ""
   const rule = SPOUSAL_JOINDER_STATES[state]
   // the spouse the agent named with the "married" fact is a required signer by name, sent the agreement or not
   const named = seller && statement?.fact === "married" && (rule || !state) ? statement.spouse_name?.trim() || null : null
@@ -263,7 +282,9 @@ export async function partySigners(db: any, input: { brokerageId: string; offerI
 
   const sellers = [primary || recorded.find((r) => r.role !== "spouse")?.name || "the seller"]
   // a spouse's block this offer's paper shows blank is a signature owed, named or not
-  const blankSpouse = seller && papers.some((p) => p.offerId === head.id && ((p.signature_completeness as SignatureCompleteness | null)?.signatures ?? []).some((b) => /spouse/i.test(String(b.signer_role ?? "")) && b.signed !== true))
+  // a blank line is answered by the same person's own signed copy (the release sent to the spouse after acceptance)
+  const spouseBlocks = papers.filter((p) => p.offerId === head.id).flatMap((p) => ((p.signature_completeness as SignatureCompleteness | null)?.signatures ?? []).filter((b) => /spouse/i.test(String(b.signer_role ?? ""))))
+  const blankSpouse = seller && spouseBlocks.some((b) => b.signed !== true) && !spouseBlocks.some((b) => b.signed === true)
   const hold = seller && listing
     ? spousalJoinderHold({ state, sellers, signers: spouse ? [{ role: "spouse", email: "on-record", name: spouse }] : [], attestation: statement }) ?? (blankSpouse ? "The spouse's signature block on this paper is blank." : null)
     : blankSpouse ? "The spouse's signature block on this paper is blank." : null
@@ -273,14 +294,15 @@ export async function partySigners(db: any, input: { brokerageId: string; offerI
   return { ok: true, required, signed, hold, joinder, isCounter: !!head.parent_offer_id }
 }
 
-/** A counter becomes a deal only with EVERY required party of BOTH sides. Null when nothing is owed (or the row is no counter). */
+/** A counter becomes a deal only with EVERY required party of BOTH sides. EVERY accepted offer, counter or not, is held to the
+ *  seller's spouse: an original accepted as written forms the same deal. Null when nothing is owed. */
 export async function counterSignerGap(db: any, input: { brokerageId: string; offerId: string }): Promise<{ ok: true; gap: string | null } | { ok: false; reason: string }> {
   const gaps: string[] = []
   for (const side of ["seller", "buyer"] as const) {
     const p = await partySigners(db, { ...input, side })
     if (!p.ok) return p
-    if (!p.isCounter) return { ok: true, gap: null }
-    const missing = missingSigners(p.required, p.signed)
+    if (!p.isCounter && side === "buyer") continue
+    const missing = missingSigners(p.isCounter ? p.required : p.joinder?.spouse ? [p.joinder.spouse] : [], p.signed)
     if (missing.length) gaps.push(`${side} signature missing from ${missing.join(", ")}`)
     if (p.hold) gaps.push(p.hold.replace(/\.$/, ""))
   }

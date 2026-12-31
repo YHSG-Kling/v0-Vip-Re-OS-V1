@@ -42,6 +42,6 @@ setsid nohup env -i PATH="$PATH" HOME="$HOME" TERM=dumb \
   NEXT_PUBLIC_SUPABASE_ANON_KEY="preview-anon-stub" \
   SUPABASE_SERVICE_ROLE_KEY="preview-service-stub" \
   NEXT_PUBLIC_APP_URL="http://127.0.0.1:${PORT}" \
-  ./node_modules/.bin/next dev -p "$PORT" -H 127.0.0.1 >> "$LOGDIR/next-dev.log" 2>&1 &
+  ./node_modules/.bin/next dev "$(cd "$TREE" && pwd -P)" -p "$PORT" -H 127.0.0.1 >> "$LOGDIR/next-dev.log" 2>&1 &
 echo $! > "$LOGDIR/next-dev.pid"
 echo "next dev starting in $TREE on 127.0.0.1:$PORT (log: $LOGDIR/next-dev.log)"

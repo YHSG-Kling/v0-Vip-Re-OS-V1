@@ -108,7 +108,7 @@ export async function sendDocumentForSignature(params: {
 
   const { data: txn, error: txnErr } = await supabase
     .from("transactions")
-    .select("property_address, contact_id")
+    .select("property_address, contact_id, listing_id, property_state")
     .eq("id", transactionId)
     .eq("brokerage_id", brokerageId)
     .maybeSingle()
@@ -130,6 +130,8 @@ export async function sendDocumentForSignature(params: {
     transactionType: "purchase",
     propertyAddress: (txn?.property_address as string | null) ?? docLabel ?? "Transaction document",
     contactId:       (txn?.contact_id as string | null) ?? null,
+    listingId:       (txn?.listing_id as string | null) ?? null,
+    propertyState:   (txn?.property_state as string | null) ?? null,
     signers:         addressed,
     documents:       [{ name: docLabel ?? doc.doc_label ?? docType, url: doc.storage_url as string }],
     recordId:        documentId,
