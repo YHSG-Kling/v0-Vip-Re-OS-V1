@@ -1,0 +1,23 @@
+
+> vip-smart-real-estate-os@0.0.0 test:cda-commission-approval
+> tsx scripts/cda-commission-approval-simulator.ts
+
+
+[broker signs the CDA → commission auto-approves]
+  ✓ brokerSignCdaAction calls markCommissionApproved
+  ✓ it targets the PENDING commission for THIS transaction
+  ✓ it uses the broker as the approver (approvedBy: auth.userId)
+  ✓ it is best-effort — wrapped in try/catch so it never blocks the sign-off
+
+[it's wired into the CANONICAL compliance path (cda-portal), not the agent-tab drift]
+  ✓ the wire lives in brokerSignCdaAction (cda-portal), the broker-sign step
+
+[markCommissionApproved stays governed]
+  ✓ markCommissionApproved is broker-gated (broker/admin/superadmin only)
+  ✓ it validates the pending → approved transition (no illegal jumps)
+  ✓ it stamps approved_at + approved_by (audit trail)
+  ✓ it emits a COMMISSION_APPROVED lifecycle event
+
+──────────────────────────────────────────────────
+ RESULT: 9 passed, 0 failed
+ ✅ CDA_COMMISSION_APPROVAL_PASS — broker signs → commission auto-approves; no stale pending, governed + audited

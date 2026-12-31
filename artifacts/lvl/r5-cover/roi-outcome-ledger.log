@@ -1,0 +1,168 @@
+
+> vip-smart-real-estate-os@0.0.0 test:roi-outcome-ledger
+> tsx scripts/roi-outcome-ledger-guard.ts
+
+
+[P1 · QR / direct-mail Contact → closed deal, traced without double counting]
+  ✓ the writer credits T1 to both campaigns that touched its client, under four models (8 rows)
+  ✓ POSITIVE CONTROL: summing EVERY model's rows (the old tile's read) gives 4× the deal's $12,000
+  ✓ the linear rows split the deal exactly once ($12,000)
+  ✓ the broker's ledger reads
+  ✓ sourced earned commission = T1 $12,000 + T4 $6,000 — each closed deal once (1,800,000¢)
+  ✓ sourced deals = 2 (the pending and the lost deals are not sourced revenue)
+  ✓ every closed deal reconciles: its campaign shares add up to its earned commission exactly
+  ✓ the campaign rows' sourced dollars add up to the same total (no campaign double-claims a deal)
+  ✓ the mailer is credited its linear half of T1 and T4 ($6,000 + $3,000)
+  ✓ influence is a COUNT, labelled non-additive (the mailer touched 2 closed deals; 3 influenced across campaigns > 2 deals)
+  ✓ revenue status ladder: earned $18,000 · received $12,000 (deposit recorded) · paid out $8,400 (agent payout)
+  ✓ net to the business is NULL, not a guess, when a closed deal (T4) has no commission ledger rows
+  ✓ the journey traces touch → QR scan → mail response → appointment → contract → close, each with its evidence row
+  ✓ the journey's revenue status is 'disbursed' (closed, funds received, agent paid)
+  ✓ sale price is never read as revenue (no $400,000 figure anywhere in the ledger)
+  ✓ the Command Center tile credits ONE model on CLOSED deals: $18,000, not $72,000 (4 models) and not the $9,000 pending estimate
+  ✓ the tile's headline says commission, never 'closed volume'
+
+[P1b · ONE realized-credit read: the tile, the allocation recommender, the board packet, the monthly report, the autonomy report]
+  ✓ loadRealizedAttributionCredits returns ONE model's rows on CLOSED / FUNDED deals only: $18,000 over T1 + T4 (never 4× $72,000, never the pending estimate)
+  ✓ …and every row it returns names its campaign (the allocation recommender groups by campaign)
+  ✓ ADVERSE · FAIL CLOSED: a refused deal read returns NO rows (ok:false) — never every credit shown as earned
+  ✓ ADVERSE · FAIL CLOSED: a refused credit read is ok:false, not an empty 'nothing earned' success
+  ✓ ADVERSE · another tenant's id reads none of this tenant's credits
+  ✓ the four attribution readers (4) read credits ONLY through loadRealizedAttributionCredits
+  ✓ POSITIVE CONTROL: the finder flags the pre-fix every-model read
+  ✓ no attribution reader labels a COMMISSION figure 'closed volume' (board packet markdown + PDF, reel, monthly report, Command Center tile)
+
+[P2 · a pending deal shows no realized revenue]
+  ✓ the under-contract deal carries credit rows (the writer credits it at the ESTIMATE)
+  ✓ …but earned revenue excludes it ($18,000 earned; its $9,000 sits in CONTRACTED beside the other in-escrow deal's $8,000)
+  ✓ its journey says 'contracted' with no earned amount
+  ✓ POSITIVE CONTROL: the same deal flipped to closed + finalized becomes earned
+  ✓ a CLOSED deal whose commission is NOT finalized is counted as a closing but earns nothing, and the return is N/A
+
+[P3 · cancel, commission correction and reassignment propagate]
+  ✓ PRE: the lost-to-be deal (T3) carries credit from when it was under contract (4 rows)
+  ✓ READ TIME: the reader excludes the fallen-through deal at once (counted as reversed, no revenue)
+  ✓ WRITER: the cron's candidate list now returns the credited-but-lost deal (it used to skip any credited deal)
+  ✓ WRITER SCOPE: a TENANT-scoped candidate scan never returns another tenant's deals (the platform scan must be stated)
+  ✓ WRITER: the run RETRACTS its credit, counted (4 rows removed)
+  ✓ …and no credit row for it remains
+  ✓ ADVERSE: re-running the retraction removes nothing more and still reports 0 (a delete matching nothing is not a success claim)
+  ✓ READ TIME: a corrected commission restates the earned and sourced figures immediately ($11,000 + $6,000)
+  ✓ WRITER: a credited deal whose commission moved is STALE work
+  ✓ WRITER: the refresh re-splits the linear credit to the corrected $11,000
+  ✓ CONTROL: an unchanged credited deal is NOT re-queued (no churn)
+  ✓ REASSIGNMENT: the deal leaves the first agent's view and lands in the second's (scope reads the CURRENT agent)
+
+[P4 · unknown spend stays unknown]
+  ✓ a campaign with no spend source and nothing entered is UNKNOWN (cost null), never $0
+  ✓ its return and cost per contact are N/A, saying the cost is not recorded
+  ✓ the aggregate counts it as unknown and calculates the return ONLY over fully-recorded campaigns
+  ✓ aggregate return = (900,000 + 300,000 − 105,000) ÷ 105,000 over the mailers with recorded cost
+  ✓ an UNPRICED provider call is counted, never added as $0 (platform $2.50, own account $4.00, 1 unpriced)
+  ✓ a tenant-typed amount is 'tenant_reported', not confirmed
+  ✓ a partly-costed mailer is PARTIAL and its ratios are N/A
+
+[P5 · a $0-cost campaign shows N/A for spend-divided ratios]
+  ✓ the paused ad (ledger present, $0 spent) is 'none' — an honest zero
+  ✓ its return, cost per contact and cost per closed deal are all N/A (never Infinity, never 0)
+  ✓ THE formula on $0 spend → N/A with a reason
+  ✓ THE formula on unknown / partial spend → N/A
+  ✓ THE formula on an unestablished contribution → N/A
+  ✓ POSITIVE CONTROL: $6,000 earned on $750 confirmed spend → 7 (700%)
+
+[P6 · a replayed event is one outcome]
+  ✓ re-running attribution for the same close three times leaves the same credit rows (unique campaign × deal × model)
+  ✓ …and the same sourced dollars
+  ✓ a replayed QR scan event (same id twice) counts once: 2 scans, 1 first scan — and carries no money
+  ✓ POSITIVE CONTROL: the seed really holds the replayed scan row (3 rows, 2 ids)
+  ✓ WRITER TENANT PIN: a mis-stamped touchpoint of ANOTHER tenant for the same person earns no credit on this deal
+  ✓ POSITIVE CONTROL: that foreign touchpoint IS in the seed for the deal's person
+
+[P7 · cross-tenant and agent / team visibility]
+  ✓ an agent's ledger reads (own work)
+  ✓ OWNER RULING 5: an agent sees their OWN commission — earned $12,000 on T1, paid to them $8,400 (money tier 'own')
+  ✓ …but never the business's net (the brokerage waterfall is not part of an agent's view)
+  ✓ …and the note says plainly whose amounts these are (own share, no payer named)
+  ✓ the agent sees only their own campaigns (not agent two's mailer)
+  ✓ the agent's closings are their own (T1), not agent two's (T4)
+  ✓ a deal their campaign touched but another agent owns is counted as outside the view, without its money
+  ✓ TEAM LEAD (L4): scoped to the team they lead — never the whole tenant on the single-office roster rule
+  ✓ …sees the team's deal (T1) and not the other agent's (T4), with the team's books (money tier 'team')
+  ✓ POSITIVE CONTROL: the broker sees both deals
+  ✓ ANOTHER TENANT's broker sees their own campaign only — none of this tenant's campaigns, deals or people
+  ✓ ADVERSE: a session naming a workspace the user does not belong to is refused
+  ✓ ADVERSE: a Contact seat is refused (Contacts see no financials)
+  ✓ FAIL CLOSED: a refused commission-ledger read refuses the whole ledger (never a partial picture shown as complete)
+  ✓ a credit row stamped with ANOTHER tenant cannot inflate this tenant's sourced revenue or break reconciliation
+
+[B3 · one commission truth, three tiers: own share · team share · admin rollup — never a peer's private payout]
+  ✓ PEER PRIVACY: on a shared deal agent one sees their own $12,000 — not the $17,000 deal total and not agent two's $5,000 / $3,500
+  ✓ CONTROL (figure finder): it sees a figure that is in the data, and not the same digits inside a run-minted id or timestamp — where a plain substring search is fooled
+  ✓ …and agent two, on the same deal, sees only their own $5,000 (T1) + their own T4 deal (no ledger row: finalized $6,000, wholly theirs)
+  ✓ TEAM SHARE: the team lead sees the team's $12,000 on T1 — the outside co-agent's $5,000 is never summed into the team's books
+  ✓ ADMIN ROLLUP: the broker sees every row — T1 $17,000 (both agents) + T4 $6,000 = $23,000, money tier 'full'
+  ✓ ADVERSE: a co-agent whose own commission row is missing sees NO dollars for that deal (share not established, said) — never the other agent's $12,000
+  ✓ POSITIVE CONTROL: the broker's rollup on that same seed does count the $12,000 row
+  ✓ ADVERSE: a coordinator seat with no agent row and no books authority sees counts only (money tier 'none', note names who sees amounts)
+
+[A3 · decision metrics in the same reader — measured only, N/A with the reason]
+  ✓ cost per VERIFIED Contact: the two fully-recorded campaigns' $1,050 ÷ 1 verified Contact reached (K1) = $1,050
+  ✓ cost per appointment and per closing are the same fully-recorded spend over measured counts (1 appointment, 2 sourced closings)
+  ✓ attributable earned commission = the sourced $18,000; net contribution = $12,000 credited to the fully-recorded campaigns − $1,050 = $10,950
+  ✓ dedup savings with NO recorded skip in the window are N/A with the reason — never $0
+  ✓ recorded skips are TOTALLED for the tenant view: $0.06 + $1.50 = 156¢ (another tenant's row and an out-of-window row are not counted)
+  ✓ ADVERSE: one skip with no known unit price makes the total N/A (never a partial sum shown as the whole)
+  ✓ ADVERSE: an agent's own view does not see the account's provider savings (account-level, like the other provider economics)
+  ✓ ADVERSE: a refused savings read is N/A with the reason (never $0)
+  ✓ lead response: K1 entered in the window and got a first response in 180 s (1 measured, within the 5-minute SLA); K3 has none yet and is not counted as zero
+  ✓ ADVERSE: no verified Contact reached → cost per verified Contact is N/A ('No verified contact yet'), never a divide-by-zero
+  ✓ ADVERSE: no recorded first response → response time is N/A with its reason (never 0 seconds)
+  ✓ ADVERSE: spend not fully recorded anywhere → net contribution and every cost-per are N/A with the reason
+  ✓ the agent's decision metrics are their OWN: attributable earned commission = their $12,000 (never the tenant's $18,000)
+  ✓ FAIL CLOSED: a refused contacts read refuses the whole ledger (verified / response figures are never guessed)
+
+[P8 · the CSV export agrees with the reader]
+  ✓ sourced earned dollars in the CSV equal the reader's
+  ✓ earned / received / paid-out in the CSV equal the reader's
+  ✓ an N/A ratio is exported as N/A with its reason, never 0
+  ✓ every campaign row's cost and sourced dollars match the reader
+  ✓ an agent's export carries their OWN dollars and an empty business net (the export is the reader, tier included)
+  ✓ the decision metrics are exported from the same object (net contribution $10,950; dedup N/A with its reason)
+  ✓ the campaign_roi WRITER's revenue loader agrees with the reader per campaign (mailer $9,000, social $6,000, agent two $3,000)
+
+[R · recommendations: advisory, evidence-based, never a spend increase]
+  ✓ the 10× cost-per-contact mailer is flagged for REVIEW, against 4 comparable mailers, owned by the campaign orchestrator
+  ✓ every recommendation needs a person's approval and none raises spend
+  ✓ ADVERSE: with only 2 comparable campaigns nothing is recommended for reduction (no verified comparable sample)
+  ✓ the unknown-cost campaign that reached a contact gets a 'record its cost' item for the data steward
+
+[R2 · QR placements: measured per placement, spend never split by guess, repeat-what-worked needs ≥3 comparable]
+  ✓ each recorded placement is its own row (3 placements, one code each)
+  ✓ the postcard back: 10 contacts captured on its campaign's whole $100 → $10 per contact captured
+  ✓ visits split by traffic class: the bot hit is automated, the unclassified scan is said, neither is a person or a capture
+  ✓ repeat-what-worked names the 5× cheaper placement, owned by the campaign orchestrator, against 3 comparable placements, approval required
+  ✓ ADVERSE: a campaign printed on two placements → both show 'shared', no per-placement cost is invented
+  ✓ ADVERSE: with the postcard's spend shared only 2 placements are comparable → no repeat-what-worked
+  ✓ POSITIVE CONTROL: a code minted without a placement is its own 'not recorded' row with unknown cost (never compared)
+
+[S · wiring (stripped source; every finder has a positive control)]
+  ✓ POSITIVE CONTROL: the fabricated-revenue finder sees the retired shape
+  ✓ campaign_roi WRITER: no invented revenue or qualification rate remains in code
+  ✓ campaign_roi WRITER: revenue and return come from the reader's loader and THE formula
+  ✓ credit WRITER: eligibility reads the status vocabulary (no phantom 'completed'), and a retraction delete is COUNTED (.select after .delete)
+  ✓ POSITIVE CONTROL: the tenant-pin finder rejects the old unpinned ISA read
+  ✓ agent ROI: every ai_isa_activities read is tenant-pinned, and the reader decides whether dollars show
+  ✓ reporting route: marketing totals come from the authorized reader with the session ids, not a brokerage-wide campaign_roi sum
+  ✓ ROI page: the reader runs on the session's ids and filters the cache rows to the viewer's campaigns
+  ✓ ROI client: an N/A return is never charted as 0 and the Outcomes tab renders the ledger
+  ✓ POSITIVE CONTROL: the chart finder sees the retired coercion
+  ✓ m943: line 1 is the lane header OR the integrator's APPLIED LIVE stamp (the rule, never the pre-apply waypoint) and the index matches the writer's ON CONFLICT target
+  ✓ registry: the capability row names an existing manager and this proof
+  ✓ package.json registers the proof and the guard chain RUNS it (not 'ends with it' — sibling lanes append after it; CLAUDE.md §2)
+  ✓ POSITIVE CONTROL: the chain finder refuses a chain that never runs the proof and a prefix-only name
+
+  · SIMULATED: the in-memory client stands in for the database; no provider, no network, no model. Nothing here is live.
+  · blind spots: reads cap at 5,000 rows per table per window; a deal's commission ledger rows are summed as the tenant's gross (per-side gross on multi-agent deals is trusted as written); tenant-reported spend is a lifetime figure, not windowed; QR scans join campaigns through qr_codes.marketing_campaign_id only; duplicates avoided by the pre-pull check are not recorded anywhere, so they are not counted; channel_performance writes need m943 applied before the Channel Comparison tab can fill.
+
+──────────────────────────────────────────────────
+ RESULT: 130 passed, 0 failed
