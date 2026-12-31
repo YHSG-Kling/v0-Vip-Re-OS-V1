@@ -116,7 +116,7 @@ async function main() {
   const optOut = await load("lib/ai-isa/opt-out-writer.ts")
   const awards = await load("lib/gamification/lifecycle-awards.ts")
   const points = await load("lib/gamification/award-points.ts")
-  const census = await load("lib/gamification/award-census.ts")
+  const census = await load("lib/gamification/award-points.ts")
   const events = await load("lib/kernel/events.ts")
   const MANAGERS: Record<string, { label: string; domain: string }> = registry.MANAGERS ?? {}
   const DOMAINS: Record<string, { manager: string; coOwners?: string[] }> = registry.MAINTENANCE_DOMAINS ?? {}

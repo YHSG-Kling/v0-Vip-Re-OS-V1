@@ -3962,7 +3962,7 @@ const QUALIFIED_EXTERNAL_ROUTES = new Map<string, string>([
 //   · /api/financial/expenses → POST: app/actions/financials.ts:746
 //     logScopedExpense, a strict superset (identical validation clauses plus
 //     the agent/team/brokerage scope model and finance-admin gate); GET:
-//     app/dashboard/financials/expenses/page.tsx:27 reads business_expenses
+//     app/dashboard/financials/expenses/page.tsx:64 reads business_expenses
 //     directly. Nothing merged. supabaseService.createBusinessExpense went with
 //     it (tombstone in services/supabaseService.ts).
 //   · /api/ai/generate-content → app/actions/ai-content-generation.tsx

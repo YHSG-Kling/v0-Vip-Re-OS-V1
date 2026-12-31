@@ -7,7 +7,7 @@
  * admin spend owners. proposed (awaiting approval) and terminal actions are left
  * alone. Pure policy + (creds-gated) live seed → reap → assert → idempotent → cleanup.
  */
-import { classifyStuckAdAction, AD_ACTION_STUCK_HOURS } from "../lib/ads/stuck-ad-action-policy"
+import { classifyStuckAdAction, AD_ACTION_STUCK_HOURS } from "../lib/ads/stuck-ad-action-reaper"
 
 let pass = 0, fail = 0
 const fails: string[] = []

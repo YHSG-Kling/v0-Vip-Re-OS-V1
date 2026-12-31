@@ -421,9 +421,9 @@ async function sectionE() {
   walk("app")
   const SELF_AWARD = /\bawardAgentPoints(?:Once)?\s*\(|rpc\(\s*["']award_agent_points|from\(\s*["'](?:agent_points_log|agent_badges)["']\s*\)\s*\.(?:insert|upsert|update)\(/
   const doors = files.filter((f) => { const s = raw(f); return /^\s*["']use server["']/m.test(s) || /\/route\.tsx?$/.test(f) })
-  // The audited, gated call sites are DERIVED from lib/gamification/award-census.ts (path "call_site", trust verified_outcome):
+  // The audited, gated call sites are DERIVED from lib/gamification/award-points.ts (path "call_site", trust verified_outcome):
   // an authorized contact reassignment and a tenant admin's audited correction (never to their own record).
-  const { AWARD_CENSUS } = await load("lib/gamification/award-census.ts")
+  const { AWARD_CENSUS } = await load("lib/gamification/award-points.ts")
   const audited = new Set<string>((AWARD_CENSUS as Array<{ path: string; trust: string; emitters: Array<{ file: string }> }>)
     .filter((c) => c.path === "call_site" && c.trust === "verified_outcome").flatMap((c) => c.emitters.map((e) => e.file)))
   const hits = doors.filter((f) => SELF_AWARD.test(stripComments(raw(f))))

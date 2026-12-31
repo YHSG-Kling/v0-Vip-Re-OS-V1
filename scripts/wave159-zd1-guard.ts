@@ -785,7 +785,7 @@ async function main() {
     check("Z13 · the civic, chamber and permit rungs say exactly what opens them where they are not running (the city or county feed; the organization's own feed; the city's permit dataset in the open-data registry)", civic.every((x) => !!x) && /city or county's own public events or agenda feed/.test(String(civic[0]?.ownerAction)) && /chamber's/.test(String(civic[1]?.ownerAction)) && /public permit dataset in the open-data registry/.test(String(civic[2]?.ownerAction)), civic.map((x) => x?.ownerAction))
     check("POSITIVE CONTROL · the owner-action rule flags a held rung that names no action", missingAction([...ladder, { key: "planted", status: "owner_held" }]).includes("planted"))
     const page = stripComments(raw("app/dashboard/marketing/content-intel/page.tsx"))
-    const card = stripComments(raw("app/dashboard/marketing/seo/components/search-demand-card.tsx"))
+    const card = stripComments(raw("app/dashboard/marketing/seo/page.tsx"))
     check("Z13 · the ladder page SHOWS each rung's owner action, and the demand card labels the new producer in plain words (never its key)", /\{r\.ownerAction && <span[^>]*>To open it: \{r\.ownerAction\}<\/span>\}/.test(page) && /site_search: "Searches on your own site and portal \(counted, never read\)"/.test(card))
   })
 

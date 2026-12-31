@@ -42,7 +42,6 @@ import { getBuyerFatigueScore } from "@/app/actions/buyer-fatigue"
 import { scoreLeadWithAI, getLeadInsights, bulkScoreLeads } from "@/app/actions/ai-lead-scoring"
 import { createPortalInviteForContact } from "@/app/actions/portal-invites"
 import { sendSMS, logCall } from "@/app/actions/communications"
-import { RecentMessagesCard } from "@/app/crm/components/recent-messages-card"
 // The reader app/actions/contacts.ts:64-67 ruled had to be built for
 // /api/contacts/analytics — the only computation of by_type / by_persona /
 // by_status / by_timeline / conversion_rate in the product.
@@ -135,8 +134,6 @@ import { classifyContactType, contactTypeLabel, CONTACT_TYPE_LABELS, type Contac
 // actions that log to activities.
 import { ContactPulsePanel } from "./components/os/contact-pulse-panel"
 import { CommunicationHealthPanel } from "./components/os/communication-health-panel"
-import { NextBestActionPanel } from "./components/os/next-best-action-panel"
-import { ValueDeliveredPanel } from "./components/os/value-delivered-panel"
 import { TimelineContextPanel } from "./components/os/timeline-context-panel"
 import { RelationshipAiChatPanel } from "./components/os/relationship-ai-chat-panel"
 import { SmartNoteComposer } from "./components/os/smart-note-composer"
@@ -145,6 +142,314 @@ import { QualificationSummaryCard } from "./components/os/qualification-summary-
 import { ConversionForecastPanel } from "./components/os/conversion-forecast-panel"
 import { IntentAffordance } from "@/app/components/shared/intent-affordance"
 import type { IsaHandoffBriefShape } from "./components/os/qualification-summary-card"
+import { CheckCircle2, Heart } from "lucide-react"
+import { RefreshCw } from "lucide-react"
+import { getRecentCommunications } from "@/app/actions/communications"
+import { FilePlus } from "lucide-react"
+
+// TOMBSTONE: app/crm/components/os/next-best-action-panel.tsx merged here (its one importer); this file is the survivor.
+interface SuggestedAction {
+  action: string
+  reason: string
+  channel?: string
+  urgency?: string
+}
+
+interface NextBestActionPanelProps {
+  suggestedActions: SuggestedAction[]
+  contactId: string
+  contactPhone?: string | null
+  contactEmail?: string | null
+  onSendMessage: (channel: string) => void
+  onLogActivity: () => void
+  onOpenPortal: () => void
+  onCreateOffer?: () => void
+}
+
+function NextBestActionPanel({
+  suggestedActions,
+  contactId,
+  contactPhone,
+  contactEmail,
+  onSendMessage,
+  onLogActivity,
+  onOpenPortal,
+  onCreateOffer,
+}: NextBestActionPanelProps) {
+  const topAction = suggestedActions[0]
+  const remainingActions = suggestedActions.slice(1, 3)
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-amber-600" />
+          Next Best Action
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {/* Top suggested action */}
+        {topAction && (
+          <div
+            className={`p-3 rounded-lg mb-4 ${
+              topAction.urgency === "high"
+                ? "bg-amber-50 border border-amber-200"
+                : "bg-gray-50 border border-gray-200"
+            }`}
+          >
+            <p className="font-medium text-sm text-gray-900">{topAction.action}</p>
+            <p className="text-xs text-muted-foreground mt-1">{topAction.reason}</p>
+            {topAction.channel && (
+              <Badge variant="outline" className="mt-2 text-xs">
+                {topAction.channel}
+              </Badge>
+            )}
+          </div>
+        )}
+
+        {/* Action buttons row */}
+        <div className="flex flex-wrap gap-2 mb-4">
+          {contactPhone && (
+            <Button variant="outline" size="sm" asChild>
+              <a href={`tel:${contactPhone}`}>
+                <Phone className="h-4 w-4 mr-1" />
+                Call
+              </a>
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={() => onSendMessage("sms")}>
+            <MessageSquare className="h-4 w-4 mr-1" />
+            Message
+          </Button>
+          {contactEmail && (
+            <Button variant="outline" size="sm" onClick={() => onSendMessage("email")}>
+              <Mail className="h-4 w-4 mr-1" />
+              Email
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={onOpenPortal}>
+            <Home className="h-4 w-4 mr-1" />
+            Portal
+          </Button>
+          <Button variant="outline" size="sm" onClick={onLogActivity}>
+            <FileText className="h-4 w-4 mr-1" />
+            Log Activity
+          </Button>
+          {onCreateOffer && (
+            <Button variant="outline" size="sm" onClick={onCreateOffer}>
+              <FilePlus className="h-4 w-4 mr-1" />
+              Create Offer
+            </Button>
+          )}
+        </div>
+
+        {/* Remaining suggestions */}
+        {remainingActions.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {remainingActions.map((action, idx) => (
+              <Badge key={idx} variant="secondary" className="text-xs">
+                {action.action}
+              </Badge>
+            ))}
+          </div>
+        )}
+
+        {suggestedActions.length === 0 && (
+          <p className="text-sm text-muted-foreground text-center py-4">
+            AI is analyzing this contact for recommendations...
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+
+// TOMBSTONE: app/crm/components/recent-messages-card.tsx merged here (its one importer); this file is the survivor.
+// The door onto `app/actions/communications.ts:getRecentCommunications`, which had
+// no caller. The CRM Communications tab showed conversation THREADS and the activity
+// feed, but never the actual message history — the SMS/email bodies exchanged with
+// the contact — even though the gated, tenant-scoped reader for it already existed.
+//
+// This deliberately renders through the server action rather than querying `messages`
+// from the browser: the action carries the session gate, the brokerage predicate and
+// the limit clamp. Message bodies are the most sensitive read in that file.
+
+interface MessageRow {
+  id: string
+  type: string | null
+  direction: string | null
+  subject: string | null
+  body: string | null
+  status: string | null
+  created_at: string | null
+}
+
+function RecentMessagesCard({ contactId }: { contactId: string | null }) {
+  const [messages, setMessages] = useState<MessageRow[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    if (!contactId) return
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await getRecentCommunications(contactId, 20)
+      if (!res.success) {
+        // A refused read must read as a refusal. Rendering it as "no messages" would
+        // tell an agent nobody had ever been contacted.
+        setError(res.error || "Message history could not be loaded")
+        setMessages([])
+        return
+      }
+      setMessages((res.communications ?? []) as MessageRow[])
+    } catch (err: any) {
+      setError(err?.message || "Message history could not be loaded")
+      setMessages([])
+    } finally {
+      setLoading(false)
+    }
+  }, [contactId])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  if (!contactId) return null
+
+  return (
+    <Card>
+      <CardHeader className="pb-2 flex flex-row items-center justify-between">
+        <CardTitle className="text-sm flex items-center gap-2">
+          <MessageSquare className="h-4 w-4 text-gray-500" />
+          Message history
+        </CardTitle>
+        <Button variant="ghost" size="sm" onClick={() => void load()} disabled={loading} aria-label="Reload message history">
+          <RefreshCw className={"h-3.5 w-3.5 " + (loading ? "animate-spin" : "")} />
+        </Button>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {error ? (
+          <p className="text-sm text-red-600">{error}</p>
+        ) : loading && messages.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Loading messages…</p>
+        ) : messages.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No SMS or email on file for this contact yet.</p>
+        ) : (
+          messages.map((m) => (
+            <div key={m.id} className="rounded-lg border p-3 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Badge variant="outline" className="text-[10px] uppercase">
+                    {m.type || "message"}
+                  </Badge>
+                  <Badge
+                    variant={m.direction === "inbound" ? "secondary" : "default"}
+                    className="text-[10px] capitalize"
+                  >
+                    {m.direction || "—"}
+                  </Badge>
+                  {m.status && (
+                    <span className="text-[10px] text-muted-foreground capitalize">{m.status}</span>
+                  )}
+                </div>
+                <span className="text-[10px] text-muted-foreground shrink-0">
+                  {m.created_at ? new Date(m.created_at).toLocaleString() : ""}
+                </span>
+              </div>
+              {m.subject && <p className="text-xs font-medium">{m.subject}</p>}
+              {m.body && <p className="text-xs text-muted-foreground whitespace-pre-wrap">{m.body}</p>}
+            </div>
+          ))
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+
+// TOMBSTONE: app/crm/components/os/value-delivered-panel.tsx merged here (its one importer); this file is the survivor.
+interface ValueMetrics {
+  milestonesCompleted?: number
+  contentSent?: number
+  showingsArranged?: number
+  offersSubmitted?: number
+  trustCapitalScore?: number
+}
+
+interface ValueDeliveredPanelProps {
+  contactId: string
+  agentId: string
+  valueMetrics?: ValueMetrics | null
+}
+
+function ValueDeliveredPanel({
+  contactId,
+  agentId,
+  valueMetrics,
+}: ValueDeliveredPanelProps) {
+  const metrics = valueMetrics || {}
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base flex items-center gap-2">
+          <TrendingUp className="h-4 w-4 text-emerald-600" />
+          Value Delivered
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {/* Metric row */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+          <div className="text-center p-2 bg-gray-50 rounded-lg">
+            <CheckCircle2 className="h-4 w-4 mx-auto text-emerald-600 mb-1" />
+            <p className="text-lg font-bold">{metrics.milestonesCompleted || 0}</p>
+            <p className="text-xs text-muted-foreground">Milestones</p>
+          </div>
+          <div className="text-center p-2 bg-gray-50 rounded-lg">
+            <FileText className="h-4 w-4 mx-auto text-blue-500 mb-1" />
+            <p className="text-lg font-bold">{metrics.contentSent || 0}</p>
+            <p className="text-xs text-muted-foreground">Updates Sent</p>
+          </div>
+          <div className="text-center p-2 bg-gray-50 rounded-lg">
+            <Home className="h-4 w-4 mx-auto text-indigo-500 mb-1" />
+            <p className="text-lg font-bold">{metrics.showingsArranged || 0}</p>
+            <p className="text-xs text-muted-foreground">Showings</p>
+          </div>
+          <div className="text-center p-2 bg-gray-50 rounded-lg">
+            <Heart className="h-4 w-4 mx-auto text-rose-500 mb-1" />
+            <p className="text-lg font-bold">{metrics.trustCapitalScore || "--"}</p>
+            <p className="text-xs text-muted-foreground">Trust Score</p>
+          </div>
+        </div>
+
+        {/* Trust Capital progress bar */}
+        {metrics.trustCapitalScore !== undefined && metrics.trustCapitalScore !== null && (
+          <div className="mb-2">
+            <div className="flex justify-between text-xs text-muted-foreground mb-1">
+              <span>Trust Capital</span>
+              <span>{metrics.trustCapitalScore}/100</span>
+            </div>
+            <div className="h-2 bg-gray-200 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 transition-all duration-500"
+                style={{ width: `${metrics.trustCapitalScore}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {!valueMetrics && (
+          <p className="text-xs text-muted-foreground text-center py-2">
+            Value tracking builds as you work with this contact
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 interface Contact {
   id: string
   first_name: string

@@ -11,7 +11,7 @@
  *   lib/compliance/required-documents.ts (loadDealFileDocuments, auditTransactionDocuments, checklistRulesForDeal),
  *   lib/transactions/closing-compliance.ts (runClosingCompliance — the pinned checklist, the superseded statement; amendDealChecklistVersion),
  *   lib/transactions/final-compliance-check.ts runFinalComplianceCheck (the gate the CDA approval / signature / release now re-run),
- *   lib/documents/document-versions.ts + vendor-document-correction.ts (the issuer's correction),
+ *   lib/documents/vendor-document-correction.ts + vendor-document-correction.ts (the issuer's correction),
  *   lib/transactions/closing-compliance(-core).ts (the ONE readiness list, the decision, the close gate),
  *   lib/compliance/content-safety-checks.ts (injection-shaped text in an uploaded document).
  * Then the wiring, on stripped source (CLAUDE.md §2 — a tombstone is not a call site), each with a positive control. Blind spots last.
@@ -24,7 +24,7 @@ import { memSupabase, type MemOptions } from "./in-memory-supabase"
 import { loadDealFileDocuments, auditTransactionDocuments, checklistRulesForDeal, isSupersededDocument, followSupersession, DOCUMENT_VERSION_KEYS } from "../lib/compliance/required-documents"
 import { runClosingCompliance, amendDealChecklistVersion, pinDealChecklistAtCreation } from "../lib/transactions/closing-compliance"
 import { runFinalComplianceCheck } from "../lib/transactions/final-compliance-check"
-import { decideIssuerCorrection } from "../lib/documents/document-versions"
+import { decideIssuerCorrection } from "../lib/documents/vendor-document-correction"
 import { fileIssuerCorrection } from "../lib/documents/vendor-document-correction"
 import { loadClosingReadiness, recordClosingReviewDecision, closingReviewGate, CLOSING_REVIEW_TARGET, mayReviewClosing } from "../lib/transactions/closing-compliance"
 import { buildClosingReadiness, decideClosingReview, closingReviewStanding, closingReviewRequired } from "../lib/transactions/closing-compliance-core"

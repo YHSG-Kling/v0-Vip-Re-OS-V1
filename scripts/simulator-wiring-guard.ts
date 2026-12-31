@@ -93,7 +93,7 @@ export function unwiredSimulators(
  * connector-gateway, connector-healer, dashboard-data-layer, intelligence-modules,
  * migration-ledger-guard, portal-curation, scraper-normalizers. All eight were
  * GREEN when finally run — but nothing in the repo knew that, and one of them
- * (scraper-normalizers) is the only cover `lib/external/exa-intent-normalizer`
+ * (scraper-normalizers) is the only cover `lib/lead-pipeline/exa-sourcer`
  * has anywhere. They could equally have been red, for as long as they were wrong.
  *
  * So the rule, asserted rather than counted: EVERY proof file under scripts/ is

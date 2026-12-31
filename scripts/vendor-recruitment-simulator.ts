@@ -18,7 +18,7 @@ import { join } from "node:path"
 import { createClient } from "@supabase/supabase-js"
 import {
   computeVendorRecruitmentPropensity, rankVendorsByRecruitmentPropensity, type VendorRecruitSignals,
-} from "../lib/recruiting/vendor-recruitment-propensity"
+} from "../lib/recruiting/vendor-recruitment-scout"
 import { buildVendorInviteBrief } from "../lib/recruiting/vendor-recruitment-scout"
 
 let pass = 0, fail = 0
