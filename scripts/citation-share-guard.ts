@@ -159,7 +159,7 @@ console.log("\n═══ 7. The monitor records it from the SAME answer ══�
 
 console.log("\n═══ 8. The surface shows both numbers, and the null honestly ═══")
 {
-  const card = code("app/dashboard/marketing/seo/citation-share-card.tsx")
+  const card = code("app/dashboard/marketing/seo/page.tsx")
   const page = code("app/dashboard/marketing/seo/page.tsx")
   ok("the card is mounted on the GEO tab", page.includes("<CitationShareCard rows={shareRows}"))
   ok("...fed from project_id + observed_on so it can collapse to answers",

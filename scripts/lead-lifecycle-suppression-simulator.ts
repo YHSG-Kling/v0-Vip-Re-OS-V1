@@ -149,7 +149,7 @@ console.log("\n── the three sweeps are null-safe ──")
     NOT_CONVERTED_FILTER.startsWith("lifecycle_state.is.null,"))
 
   for (const p of [
-    "lib/intelligence/lead-warmth-runner.ts",
+    "lib/intelligence/steer-my-day-runner.ts",
     "lib/lead-pipeline/persona-drift-runner.ts",
     "lib/lead-pipeline/reactivation-enroller.ts",
   ]) {

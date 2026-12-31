@@ -678,7 +678,7 @@ group("149E", "markets derive from Settings territories; no numeric rank anywher
       })
       const v = await SV.loadSearchVisibility(s.db as never, "b-149e", { now: NOW, windowDays: 30, deps: { brand: async () => null, leadership: async () => null, markets: async () => markets } } as never)
       const RANK_LITERAL = /\b(rank|position|serpPosition|googleRank)\s*:\s*\d/
-      const files = ["app/dashboard/marketing/seo/search-visibility-card.tsx", "lib/geo/search-visibility.ts", "lib/geo/tenant-markets.ts"]
+      const files = ["app/dashboard/marketing/seo/page.tsx", "lib/geo/search-visibility.ts", "lib/geo/tenant-markets.ts"]
       const hits = files.filter((f) => !code(f) || RANK_LITERAL.test(code(f)))
       const g = (v as any).sources?.find((x: any) => x.key === "google_organic")
       return {

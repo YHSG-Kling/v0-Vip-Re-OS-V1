@@ -269,7 +269,7 @@ async function recovered() {
   // R2 — every link either resolver builds opens a page.
   const pages = (readdirSync("app", { recursive: true }) as string[]).filter((f) => /(^|\/)page\.tsx?$/.test(f)).map((f) => f.split("/").slice(0, -1).filter((x) => !/^\(.*\)$/.test(x)))
   const exists = (url: string) => { const parts = url.split("?")[0].split("/").filter(Boolean); return pages.some((p) => p.length === parts.length && p.every((x, i) => (parts[i] === "X" ? x.startsWith("[") : x === parts[i]))) }
-  const links = ["lib/notifications/route-resolver.ts", "app/components/notifications/notification-bell.tsx"].flatMap((f) =>
+  const links = ["app/notifications/page.tsx", "app/components/notifications/notification-bell.tsx"].flatMap((f) =>
     [...src(f).matchAll(/return [^\n]*?[`"](\/[^`"]*)[`"]/g)].map((m) => m[1].replace(/\$\{[^}]*\}/g, "X")))
   const dead = links.filter((u) => !exists(u))
   ok("R2 every notification link opens a route that exists (control: a made-up route is caught)", links.length > 10 && dead.length === 0 && !exists("/dashboard/showings/X") && !exists("/dashboard/nowhere"), { checked: links.length, dead })

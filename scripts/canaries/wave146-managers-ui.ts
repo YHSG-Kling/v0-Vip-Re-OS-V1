@@ -271,8 +271,8 @@ export async function run() {
   // ── 6c · RULING 9 AT THE SCREEN (lane 146H's published requirement): the social screen asks C5 and says who approves, honestly ──
   const socialPage = strippedRepo("app/dashboard/social/page.tsx") ?? ""
   const asksC5 = /\bapproverFor\s*\(\s*\{[^}]*assetKind\s*:\s*["']social_post["']/.test(socialPage)
-  const lineMod = existsSyncRel("app/dashboard/social/approver-line.ts") ? await quiet(async () => landedModule<Record<string, any>>("../../app/dashboard/social/approver-line.ts")) : null
-  let lineOk = false, lineEv = "app/dashboard/social/approver-line.ts describeApprover not landed"
+  const lineMod = existsSyncRel("app/dashboard/social/page.tsx") ? await quiet(async () => landedModule<Record<string, any>>("../../app/dashboard/social/page.tsx")) : null
+  let lineOk = false, lineEv = "app/dashboard/social/page.tsx describeApprover not landed"
   if (lineMod && typeof lineMod.describeApprover === "function") {
     const unknown = String(lineMod.describeApprover({ ok: false, reason: "x" }, "u"))
     const own = String(lineMod.describeApprover({ ok: true, assetKind: "social_post", tier: "owner_agent", primaryUserIds: ["u"], permittedUserIds: ["u", "u-owner"], brokerageApprovalRequired: false, basis: "owner", policyRef: null, reason: "own" }, "u"))

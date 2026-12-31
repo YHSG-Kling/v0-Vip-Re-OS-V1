@@ -63,7 +63,7 @@ const F = {
   logger: "lib/campaign-readiness/readiness-logger.ts",
   actions: "app/actions/campaign-readiness.ts",
   ops: "app/actions/marketing-ops.ts",
-  trendsPanel: "app/dashboard/marketing/studio/components/readiness-trends-panel.tsx",
+  trendsPanel: "app/dashboard/marketing/studio/marketing-studio-client.tsx",
   opsPanel: "app/dashboard/marketing/studio/components/marketing-ops-panel.tsx",
   studio: "app/dashboard/marketing/studio/marketing-studio-client.tsx",
 } as const

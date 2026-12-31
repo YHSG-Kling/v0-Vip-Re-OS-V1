@@ -86,7 +86,7 @@ async function main() {
 
   // ── B · the conversion-time writer ───────────────────────────────────────────────
   console.log("\n[B · resolveLeadAcquisitionCost splits tenant-paid from platform-paid]")
-  const { resolveLeadAcquisitionCost } = await import("../lib/contact-promotion/acquisition-cost")
+  const { resolveLeadAcquisitionCost } = await import("../lib/contact-promotion/contact-creator")
   const ledger = () => [
     { id: "v-raw", vendor_name: "peopledata", usage_type: "person_match", total_cost: 0.25, brokerage_id: BRK, lead_id: null, created_at: iso(75), request_metadata: { rawRecordId: RAW, system_source: "lead_enrichment" } },
     { id: "v-lead", vendor_name: "batchdata", usage_type: "skip_trace", total_cost: 0.07, brokerage_id: BRK, lead_id: LEAD, created_at: iso(50), request_metadata: { system_source: "enrichment" } },

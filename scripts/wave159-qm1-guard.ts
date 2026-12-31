@@ -125,7 +125,7 @@ const STUBS: Record<string, string> = {
 const SUFFIX_STUBS: Record<string, string> = {
   // The promotion door imports the welcome by a RELATIVE path ("./conversion-welcome"), which the alias stub above never sees.
   "/lib/contact-promotion/conversion-welcome.ts": STUBS["@/lib/contact-promotion/conversion-welcome"],
-  "/lib/contact-promotion/acquisition-cost.ts": "export async function resolveLeadAcquisitionCost(){ return { acquisitionCost: null, warnings: [] } }",
+  "/lib/contact-promotion/contact-creator.ts": "export async function resolveLeadAcquisitionCost(){ return { acquisitionCost: null, warnings: [] } }",
 }
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
 registerHooks({

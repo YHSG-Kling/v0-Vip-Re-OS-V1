@@ -342,7 +342,7 @@ async function main() {
     check("/referrals loads it through the gated getter and passes it down",
       /getReviewRequestDelaySettingAction\(\)/.test(code("app/referrals/page.tsx")) && /reviewRequestTiming=\{reviewRequestTiming\}/.test(code("app/referrals/page.tsx")))
     check("the timing card saves through saveReviewRequestDelayAction (min/max from the getter)",
-      /saveReviewRequestDelayAction\(/.test(code("app/referrals/review-request-timing-card.tsx")) && /min=\{initial\.minDays\}/.test(code("app/referrals/review-request-timing-card.tsx")))
+      /saveReviewRequestDelayAction\(/.test(code("app/referrals/referrals-os-client.tsx")) && /min=\{initial\.minDays\}/.test(code("app/referrals/referrals-os-client.tsx")))
     const twin = code("app/dashboard/settings/twin-studio/page.tsx")
     check("the live-face card renders on Twin Studio (AI Avatar & Voice) via the gated getter",
       /getLiveFaceProviderSettingAction\(\)/.test(twin) && /<LiveFaceBackupCard\s+initial=\{data\.liveFace\}/.test(twin))

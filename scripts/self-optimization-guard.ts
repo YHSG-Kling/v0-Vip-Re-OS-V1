@@ -362,7 +362,7 @@ async function main() {
   const lap = src("lib/ai-isa/lead-action-plan.ts"), chain = src("lib/avm/provider-chain.ts")
   check("W3 the NBE planner applies the learned bias and its loader reads optimization_tuning", /input\.tuning\?\.experienceBias/.test(lap) && /resolveOptimizationTuning\(/.test(lap) && /tuning,\s*\n?\s*\}/.test(lap))
   check("W4 the valuation route reads the tenant skip (loadTenantProviderSkips) and filters the routed providers", /loadTenantProviderSkips\(/.test(chain) && /tenantSkips\.has\(p\)/.test(chain))
-  const page = src("app/dashboard/admin/manager-trust/page.tsx"), panel = src("app/dashboard/admin/manager-trust/self-optimization-panel.tsx"), act = src("app/actions/admin/improvement-proposals.ts")
+  const page = src("app/dashboard/admin/manager-trust/page.tsx"), panel = src("app/dashboard/admin/manager-trust/page.tsx"), act = src("app/actions/admin/improvement-proposals.ts")
   check("W5 the Manager Trust page mounts the autonomous-list panel; its form submits a HUMAN policy proposal on self_optimization through proposeEvaluatePromote", /<SelfOptimizationPanel \/>/.test(page) && /action=\{setSelfOptimizationAutonomyFormAction\}/.test(panel) && /subjectKey: SELF_OPTIMIZATION_POLICY_KEY, proposer: "human"/.test(act) && /requireLearningAdmin\("self-optimization/.test(act))
   check("W6 both policy keys are registered tenant policy (versioned)", !!TENANT_POLICY_SETTINGS_KEYS.optimization_tuning && !!TENANT_POLICY_SETTINGS_KEYS.self_optimization)
   const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"))

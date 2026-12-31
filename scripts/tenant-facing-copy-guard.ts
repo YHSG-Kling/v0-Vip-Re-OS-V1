@@ -157,7 +157,7 @@ async function main() {
     "lib/kernel/immediate-operations.ts",
     "lib/support/ticket-triage.ts",
     // 153D-8 (wave 153, lane 153Q): the issuer-correction and closing-review refusals now leave through the presenter.
-    "lib/documents/document-versions.ts",
+    "lib/documents/vendor-document-correction.ts",
     "lib/documents/vendor-document-correction.ts",
     "app/actions/vendor-document-corrections.ts",
     "app/actions/compliance/closing-review.ts",

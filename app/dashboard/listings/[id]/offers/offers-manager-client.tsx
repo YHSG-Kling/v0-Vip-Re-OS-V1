@@ -17,9 +17,7 @@ import { OfferUploadZone } from "./components/offer-upload-zone"
 import { OfferComparisonMatrix } from "./components/offer-comparison-matrix"
 import { OfferCard } from "./components/offer-card"
 import { ComplianceBridgePanel } from "./components/compliance-bridge-panel"
-import { CounterOfferSlideOver } from "./components/counter-offer-slide-over"
 import CounterOfferDiffModal from "./components/counter-offer-diff-modal"
-import { AIRecommendationBanner } from "./components/ai-recommendation-banner"
 import { SellerMeaningCard } from "@/app/dashboard/listings/[id]/offers/components/intelligence/seller-meaning-card"
 import { NegotiationRecommendationCard } from "@/app/dashboard/listings/[id]/offers/components/intelligence/negotiation-recommendation-card"
 import { TimelineRiskCard } from "@/app/dashboard/listings/[id]/offers/components/intelligence/timeline-risk-card"
@@ -52,6 +50,192 @@ import { toast } from "@/hooks/use-toast"
 import { computeDaysOnMarket } from "@/lib/listings/compute-dom"
 import { getOfferContext } from "@/lib/contacts/ownership-model"
 import { isAdminOrBroker } from "@/lib/auth/resolve-user-role"
+import { X } from "lucide-react"
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet"
+import { Label } from "@/components/ui/label"
+import { Input } from "@/components/ui/input"
+import { sendCounterOffer } from "@/app/actions/seller-offers"
+
+// TOMBSTONE: app/dashboard/listings/[id]/offers/components/counter-offer-slide-over.tsx merged here (its one importer); this file is the survivor.
+interface CounterOfferSlideOverOffer {
+  id: string
+  offer_number: string | null
+  offer_price: number
+  contingencies: string[] | null
+  current_round: number | null
+}
+
+interface CounterOfferSlideOverProps {
+  offer: CounterOfferSlideOverOffer
+  listingId: string
+  brokerageId: string
+  agentUserId: string
+  onClose: () => void
+  onSuccess: (counter: unknown) => void
+}
+
+function CounterOfferSlideOver({ offer, listingId, brokerageId, agentUserId, onClose, onSuccess }: CounterOfferSlideOverProps) {
+  const [counterPrice, setCounterPrice] = useState(offer.offer_price.toString())
+  const [deadline, setDeadline] = useState(() => {
+    const d = new Date(Date.now() + 48 * 60 * 60 * 1000)
+    return d.toISOString().slice(0, 16)
+  })
+  const [notes, setNotes] = useState("")
+  const [isPending, startTransition] = useTransition()
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    const price = parseFloat(counterPrice.replace(/[^0-9.]/g, ""))
+    if (isNaN(price) || price <= 0) {
+      toast({ title: "Invalid counter price", variant: "destructive" })
+      return
+    }
+
+    startTransition(async () => {
+      const result = await sendCounterOffer({
+        parentOfferId: offer.id,
+        listingId,
+        brokerageId,
+        agentUserId,
+        counterPrice: price,
+        responseDeadline: new Date(deadline).toISOString(),
+        notes: notes || undefined,
+      })
+
+      if (result.success) {
+        toast(result.warning
+          ? { title: "Counter offer sent — with a warning", description: result.warning }
+          : { title: "Counter offer sent" })
+        onSuccess({ id: result.counterId, offer_price: price, offer_type: "counter" })
+      } else {
+        toast({ title: "Failed to send counter", description: result.error, variant: "destructive" })
+      }
+    })
+  }
+
+  return (
+    <Sheet open onOpenChange={onClose}>
+      <SheetContent className="w-full sm:max-w-md overflow-y-auto">
+        <SheetHeader>
+          <SheetTitle>Send Counter Offer</SheetTitle>
+          <SheetDescription>
+            Responding to {offer.offer_number ?? `Offer #${offer.id.slice(0, 8)}`} &middot; Round{" "}
+            {(offer.current_round ?? 1) + 1}
+          </SheetDescription>
+        </SheetHeader>
+
+        <form onSubmit={handleSubmit} className="flex flex-col gap-5 mt-6">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="counter-price">Counter Price ($)</Label>
+            <Input
+              id="counter-price"
+              value={counterPrice}
+              onChange={(e) => setCounterPrice(e.target.value)}
+              placeholder="e.g. 525000"
+              required
+            />
+            <p className="text-xs text-muted-foreground">
+              Original offer: ${offer.offer_price.toLocaleString()}
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="counter-deadline">Response Deadline</Label>
+            <Input
+              id="counter-deadline"
+              type="datetime-local"
+              value={deadline}
+              onChange={(e) => setDeadline(e.target.value)}
+              required
+            />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="counter-notes">Notes (optional)</Label>
+            <Textarea
+              id="counter-notes"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Include any contingency changes or special terms..."
+              rows={4}
+            />
+          </div>
+
+          <div className="flex gap-2 pt-2">
+            <Button type="submit" disabled={isPending} className="flex-1">
+              {isPending && <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />}
+              Send Counter
+            </Button>
+            <Button type="button" variant="outline" onClick={onClose} disabled={isPending}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </SheetContent>
+    </Sheet>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/listings/[id]/offers/components/ai-recommendation-banner.tsx merged here (its one importer); this file is the survivor.
+interface AiRecommendationBannerOffer { id: string; offer_number: string | null }
+
+interface AiRecommendationBannerProps {
+  result: Record<string, unknown>
+  offers: AiRecommendationBannerOffer[]
+}
+
+function AIRecommendationBanner({ result, offers }: AiRecommendationBannerProps) {
+  const [dismissed, setDismissed] = useState(false)
+  if (dismissed) return null
+
+  const recommendation = result.recommendation as string | undefined
+  const summary = result.comparison_summary as string | undefined
+  const perOfferNotes = result.per_offer_notes as Record<string, string> | undefined
+
+  return (
+    <div className="relative rounded-lg border border-primary/30 bg-primary/5 p-4">
+      <button
+        className="absolute top-3 right-3 text-muted-foreground hover:text-foreground"
+        onClick={() => setDismissed(true)}
+        aria-label="Dismiss AI recommendation"
+      >
+        <X className="h-4 w-4" />
+      </button>
+
+      <div className="flex items-start gap-3">
+        <div className="flex-shrink-0 mt-0.5">
+          <Sparkles className="h-5 w-5 text-primary" />
+        </div>
+        <div className="flex flex-col gap-2 pr-6">
+          <p className="text-sm font-semibold text-foreground">AI Recommendation</p>
+          {recommendation && (
+            <p className="text-sm text-foreground/80">{recommendation}</p>
+          )}
+          {summary && (
+            <p className="text-xs text-muted-foreground border-t border-border/50 pt-2 mt-1">{summary}</p>
+          )}
+          {perOfferNotes && Object.keys(perOfferNotes).length > 0 && (
+            <div className="flex flex-col gap-1 mt-1">
+              {Object.entries(perOfferNotes).map(([offerId, note]) => {
+                const offer = offers.find((o) => o.id === offerId)
+                return (
+                  <p key={offerId} className="text-xs text-muted-foreground">
+                    <span className="font-medium text-foreground/70">
+                      {offer?.offer_number ?? offerId.slice(0, 8)}:
+                    </span>{" "}
+                    {note}
+                  </p>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 
 type Offer = {
   id: string

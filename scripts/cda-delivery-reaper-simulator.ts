@@ -8,7 +8,7 @@
  * brokerage-payout (uses_cda false), and within-grace CDAs are left alone. Pure
  * policy + (creds-gated) live seed → reap → assert → idempotent → cleanup.
  */
-import { classifyUndeliveredCda, CDA_DELIVERY_GRACE_HOURS } from "../lib/transactions/cda-delivery-policy"
+import { classifyUndeliveredCda, CDA_DELIVERY_GRACE_HOURS } from "../lib/transactions/cda-delivery-reaper"
 
 let pass = 0, fail = 0
 const fails: string[] = []

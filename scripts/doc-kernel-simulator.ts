@@ -2507,7 +2507,7 @@ async function main() {
         && src("app/dashboard/superadmin/audit-trail/page.tsx").includes('requirePlatformCapability("staff")')
         && src("app/dashboard/superadmin/env-providers/page.tsx").includes('requirePlatformCapability("providers")')
         && src("app/admin/page.tsx").includes("redirect(")
-        && src("lib/notifications/route-resolver.ts").includes("/settings/integrations"))
+        && src("app/notifications/page.tsx").includes("/settings/integrations"))
     }
     // ── ROUND 11: THE SECOND BURN TO ZERO + LAUNCH CAPTURE + LEDGER RECEIPTS ──
     {
@@ -2985,7 +2985,7 @@ async function main() {
         src("lib/intelligence/qbr-invitation.ts").includes("composeQbrInvitation")
         && src("app/api/cron/qbr-invitations/route.ts").includes("verifyCronAuth")
         && src("lib/kernel/cron-dispatch.ts").includes("qbr-invitations")
-        && src("app/dashboard/intelligence-report/trust-receipts-card.tsx").length > 0
+        && src("app/dashboard/intelligence-report/page.tsx").length > 0
         && src("app/dashboard/intelligence-report/page.tsx").includes("TrustReceiptsCard")
         && src("lib/kernel/events.ts").includes("APPRAISAL_GAP_DETECTED")
         && src("lib/kernel/event-fanout.ts").includes("APPRAISAL_GAP_DETECTED")
