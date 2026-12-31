@@ -918,7 +918,7 @@ function avatarSection() {
 
   // CONTROL: the regex still recognises the exact defect it was written for.
   check("CONTROL: the wrong-trimBefore regex still catches its own historical shape",
-    wrongTrimBefore.test('<Video src={avatarVideoUrl} trimBefore={COVER + BODY} trimAfter={CTA} />'))
+    wrongTrimBefore.test('<Video src={avatarVideoUrl} trimBefore={COVER + BODY} durationInFrames={CTA} />'))
 
   // AvatarPIP startFrame/endFrame call sites — strictly increasing per pair,
   // and bounded by the registered duration_frames. Reuses the same scope

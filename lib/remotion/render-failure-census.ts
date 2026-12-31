@@ -105,7 +105,7 @@ export const RENDER_FAILURE_SIGNATURES: readonly RenderFailureSignature[] = [
     pattern: /render_stalled/i,
     rootCause: "A render was CLAIMED (queued → rendering) and its function never wrote a terminal status: the 300 s route cap, a memory kill or an instance recycle ends the process mid-render, and before wave 153 nothing ever read a 'rendering' row again — the auto-requeue, this census and the OS-health detector all read 'failed' only, and the pipeline reaper reads ai_video_projects only — so the very timeouts this census calls 'transient for ONE bounded retry' were never retried, never escalated, and showed a spinner forever.",
     evidence: "lane 153J notes: app/api/internal/remotion/render-composition/route.ts claim (queued → rendering) has no other reader of 'rendering' (grep of render_status writers/readers); m933 stamps claimed_at on the transition (trigger) and lib/remotion/registry.ts recoverStalledRenders fails a claim older than three route lifetimes",
-    fix: "recoverStalledRenders (composition-render-queue tick) fails the row with this token and the claim time; the bounded auto-requeue retries it like any transient failure, and an exhausted row reaches the OS-health media_render_failures incident. Sustained stalls on one composition are the Lambda migration remotion/LAMBDA_DEPLOYMENT.md documents.",
+    fix: "recoverStalledRenders (composition-render-queue tick) fails the row with this token and the claim time; the bounded auto-requeue retries it like any transient failure, and an exhausted row reaches the OS-health media_render_failures incident. Sustained stalls on one composition are a render-hosting decision: the route is a Vercel function (lib/remotion/chromium-executable.ts), output in Supabase Storage.",
     retry: "transient",
   },
   {
@@ -176,8 +176,8 @@ export const RENDER_FAILURE_SIGNATURES: readonly RenderFailureSignature[] = [
     bucket: "function_timeout",
     pattern: /FUNCTION_INVOCATION_TIMEOUT|Task timed out|timed out|ETIMEDOUT|\b504\b|maxDuration|exceeded.*time/i,
     rootCause: "The synchronous Vercel render route is capped at 300 s (maxDuration) and bundle + Chromium + encode + ffmpeg passes compete for one instance: a 15 s reel measured 115 s at scale 0.5 / concurrency 2 on a dev box, and the 706-frame memory film ran 40 minutes with motion blur on.",
-    evidence: "app/api/internal/remotion/render-composition/route.ts (maxDuration 300, concurrency 1); lane 86B / 90E2 notes (render times, the blur-window finding, 3.3× saving from the blur rule); remotion/LAMBDA_DEPLOYMENT.md (the parked Lambda path)",
-    fix: "Blur only where the purpose model allows, 30 fps for social, concurrency 1 on Vercel, the bundle cache; a timeout is transient for ONE bounded retry; sustained timeouts are the Lambda migration the deployment note documents.",
+    evidence: "app/api/internal/remotion/render-composition/route.ts (maxDuration 300, concurrency 1); lane 86B / 90E2 notes (render times, the blur-window finding, 3.3× saving from the blur rule)",
+    fix: "Blur only where the purpose model allows, 30 fps for social, concurrency 1 on Vercel, the bundle cache; a timeout is transient for ONE bounded retry; sustained timeouts are a render-hosting decision (the render runs on Vercel).",
     retry: "transient",
   },
   {

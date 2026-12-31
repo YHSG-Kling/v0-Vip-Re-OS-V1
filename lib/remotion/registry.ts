@@ -234,7 +234,7 @@ export function estimateCompositionCost(
     ? elevenLabsUsdForChars(wordsForSeconds(seconds, "voiceover") * AVERAGE_CHARS_PER_WORD)
     : 0
 
-  // Remotion render on Vercel Lambda: ~$0.005 per second of output.
+  // Remotion render on Vercel: ~$0.005 per second of output.
   const remotion = Math.max(0.01, seconds * 0.005)
 
   const total = did + voice + remotion
