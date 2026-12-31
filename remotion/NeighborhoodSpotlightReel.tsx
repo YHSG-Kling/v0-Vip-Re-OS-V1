@@ -31,6 +31,7 @@
  * they come from); `placement` re-frames to 9:16 / 4:5 / 1:1 / 16:9 and
  * adds the brokerage identity line (AdPlacementChrome).
  */
+import { AvatarPIP } from "./components/AvatarPIP"
 import { EndCard } from "./components/EndCard"
 import React from "react"
 import { Audio, Video } from "@remotion/media"
@@ -84,6 +85,8 @@ export interface NeighborhoodSpotlightReelProps {
    *  neighborhood reels skip this and lean on the voice. */
   avatarVideoUrl?: string | null
   agentPhotoUrl?:  string | null
+  avatarVideoTransparent?: boolean | null
+  avatarDurationSeconds?: number | null
   /** Optional context-bank cues (e.g. "Trending: Brickell", "From
    *  competitor scan: 32% more listings vs Q2"). */
   contextCues?: string[]
@@ -121,7 +124,7 @@ void FPS
 
 export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps> = ({
   neighborhood, tagline, highlights, brollClips, ctaLabel,
-  agentName, agentPhone, voiceoverUrl, avatarVideoUrl, agentPhotoUrl,
+  agentName, agentPhone, voiceoverUrl, avatarVideoUrl, agentPhotoUrl, avatarVideoTransparent, avatarDurationSeconds,
   contextCues, brand, captionsCues, captionScript, qrCodeDataUrl, qrCaption, mlsClean,
   hook, sourceLine, placement, presenter,
 }) => {
@@ -212,34 +215,9 @@ export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps>
             {tagline}
           </div>
 
-          {/* Optional agent PIP — small, bottom-left */}
           {(avatarVideoUrl || agentPhotoUrl) && (
-            <div style={{
-              position: "absolute", bottom: badge.bottom + CHIP_ROW_CLEARANCE, left: safe.left,
-              width: 180, height: 180, borderRadius: 90,
-              boxShadow: `0 0 0 4px ${brand.accentColor}`,
-              overflow: "hidden", backgroundColor: brand.primaryColor,
-            }}>
-              {avatarVideoUrl ? (
-                // trimBefore counts SOURCE frames, and the enclosing
-                // <Sequence from={COVER}> has already offset this child's clock —
-                // so trimBefore={COVER} here skipped the clip's first 3s TWICE.
-                // The D-ID pipeline's clips start speaking at source frame 0
-                // (the convention AgentTalkingHeadReel.tsx models with
-                // trimBefore={0} trimAfter={BODY}); no producer authors a
-                // full-reel-spanning avatar mp4 for this composition
-                // (remotion_compositions.requires_did_avatar=false, and every
-                // producer stages avatarVideoUrl:null). MarketUpdateReel /
-                // ExplainerAnimReel legitimately differ: they slice ONE
-                // continuous narration track across consecutive sequences by
-                // absolute frame ranges, which is why their PIPs trim by
-                // startFrame/endFrame and this one must not.
-                <Video src={avatarVideoUrl} objectFit="cover" trimBefore={0} trimAfter={BODY}
-                  style={{ width: "100%", height: "100%" }} />
-              ) : (
-                <SafeImg src={agentPhotoUrl as string} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-              )}
-            </div>
+            <AvatarPIP {...{ avatarVideoUrl: avatarVideoUrl ?? null, agentPhotoUrl: agentPhotoUrl ?? null, agentName, avatarVideoTransparent, avatarDurationSeconds }}
+              accentColor={brand.accentColor} primaryColor={brand.primaryColor} size={180} lift={badge.bottom + CHIP_ROW_CLEARANCE} startFrame={0} endFrame={BODY} fps={FPS} />
           )}
 
           {/* Highlight chips along the bottom — with their citation above them (lane ZV). */}
@@ -303,7 +281,7 @@ export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps>
         accentColor={brand.accentColor} hiddenFromFrame={COVER + BODY} presenterDisclosure={presenterDisclosureOf({ presenter })} />
 
       {/* NO CAPTION OVER BRANDING (wave 57) — clip before the CTA/QR tile. */}
-      <CaptionLayer cues={captionsCues} script={captionScript} accentColor={brand.accentColor}
+      <CaptionLayer narrator={avatarVideoUrl || agentPhotoUrl ? { size: 180, keyed: avatarVideoTransparent === true && !!avatarVideoUrl } : null} cues={captionsCues} script={captionScript} accentColor={brand.accentColor}
         hiddenFromFrame={COVER + BODY} />
     </AbsoluteFill>
   )
