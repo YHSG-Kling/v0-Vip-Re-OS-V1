@@ -319,7 +319,8 @@ export function VoiceAssistantOverlay() {
     <div
       role="dialog"
       aria-label="On-the-go voice assistant"
-      className="fixed bottom-4 right-4 z-50 w-[380px] max-w-[calc(100vw-2rem)] rounded-2xl bg-white shadow-2xl border border-gray-200 overflow-hidden"
+      // above the floating AI button, never on it (the dock: app/globals.css --launcher-base)
+      className="fixed bottom-[calc(var(--launcher-base)_+_4rem)] right-[var(--launcher-right)] z-50 w-[380px] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh_-_var(--launcher-base)_-_5rem)] rounded-2xl bg-white shadow-2xl border border-gray-200 overflow-y-auto"
     >
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 bg-purple-600 text-white">

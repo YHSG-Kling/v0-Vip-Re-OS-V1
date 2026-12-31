@@ -26,7 +26,7 @@
 | Settings (tenant and personal) | 46 | 2 | 39 | 0 | 5 | 26 | 36 | 24 | `twin-studio` `settings-users` `settings-users-teamlead` |
 | Tenant administration (users, roles, offices, AI managers) | 88 | 2 | 64 | 3 | 19 | 52 | 53 | 76 | `assignment-rules` `users-settings` |
 | Leads and ISA | 16 | 1 | 10 | 2 | 3 | 8 | 8 | 13 | `leads` |
-| Contacts and relationships (CRM) | 23 | 2 | 7 | 7 | 7 | 12 | 11 | 18 | `contacts` `offer-countered` `offer-backup` |
+| Contacts and relationships (CRM) | 23 | 2 | 7 | 7 | 7 | 12 | 11 | 18 | `contacts` `offer-countered` `offer-backup` `offer-held-fl` `offer-held-oh` |
 | Listings and showings | 33 | 3 | 8 | 16 | 6 | 15 | 19 | 29 | `listings` `canary-control` `presentation` |
 | Deals, documents and coordination | 30 | 5 | 10 | 5 | 10 | 14 | 16 | 28 | `coordinator` `shopping` `transactions` `transaction-countered` `public-lead-form` |
 | Campaigns and ads | 11 | 1 | 7 | 2 | 1 | 8 | 10 | 11 | `campaigns-ads` |
@@ -500,7 +500,7 @@
 | `/crm/contacts/[contactId]/alerts` | none in a menu (linked from inside a page) | yes — empty-state copy | yes — in-page (boundary /crm/contacts/[contactId]/error.tsx) | **no** — no gate found in the page or its layouts | needs a fixture id |
 | `/crm/contacts/[contactId]/listings/new` | none in a menu (linked from inside a page) | **no** — no empty branch found | **no** — boundary only (/crm/contacts/[contactId]/error.tsx) | yes — redirect | needs a fixture id |
 | `/crm/contacts/[contactId]/offers` | none in a menu (linked from inside a page) | yes — empty-state copy | yes — in-page (boundary /crm/contacts/[contactId]/error.tsx) | yes — tenant-admin gate | needs a fixture id |
-| `/crm/contacts/[contactId]/offers/[offerId]` | none in a menu (linked from inside a page) | yes — empty-state copy | yes — in-page (boundary /crm/contacts/[contactId]/error.tsx) | yes — tenant-admin gate | planned: `offer-countered` `offer-backup` |
+| `/crm/contacts/[contactId]/offers/[offerId]` | none in a menu (linked from inside a page) | yes — empty-state copy | yes — in-page (boundary /crm/contacts/[contactId]/error.tsx) | yes — tenant-admin gate | planned: `offer-countered` `offer-backup` `offer-held-fl` `offer-held-oh` |
 | `/crm/contacts/[contactId]/offers/new` | none in a menu (linked from inside a page) | **no** — no empty branch found | **no** — boundary only (/crm/contacts/[contactId]/error.tsx) | yes — redirect | needs a fixture id |
 | `/crm/contacts/[contactId]/search` | none in a menu (linked from inside a page) | yes — empty-state copy | yes — in-page (boundary /crm/contacts/[contactId]/error.tsx) | yes — redirect | needs a fixture id |
 | `/crm/contacts/[contactId]/tours` | none in a menu (linked from inside a page) | **no** — no empty branch found | **no** — boundary only (/crm/contacts/[contactId]/error.tsx) | yes — redirect | needs a fixture id |

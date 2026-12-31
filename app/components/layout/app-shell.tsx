@@ -280,7 +280,10 @@ export function AppShell({ children }: AppShellProps) {
           <TosReacceptanceBanner />
           {scopeNotice && <OfficeScopeNotice notice={scopeNotice} pathname={pathname} />}
 
-          <main id="main-content" tabIndex={-1} className="flex-1 overflow-auto pb-20 lg:pb-0 bg-canvas focus:outline-none">
+          {/* From lg, main keeps a gutter as wide as the floating AI button (52px at --launcher-right) so the button covers no row,
+              card action or sticky bar at any scroll position. Below lg it floats, and the clearance block below scrolls the page's
+              end clear of it. */}
+          <main id="main-content" tabIndex={-1} className={`flex-1 overflow-auto pb-20 lg:pb-0 bg-canvas focus:outline-none ${showAIAssistant ? "lg:pr-14" : ""}`}>
             {/* The footer and the launcher clearance sit INSIDE this wrapper, after the page (wave 159 round QZ, lane QU0). The
                 wrapper is exactly main's height (h-full — pages that fill the screen size themselves against it), so a page
                 taller than the screen overflows it; siblings AFTER the wrapper were laid out at main's height, i.e. in the
@@ -297,8 +300,9 @@ export function AppShell({ children }: AppShellProps) {
                   (--launcher-base in app/globals.css: the bottom nav's height + a 1rem gap when the nav is drawn, 1.5rem when it
                   is not) + the 3.5rem launcher + a 0.5rem margin — read from the same variable, so the two cannot drift. The
                   rights notice above it scrolls clear too. It used to be a fixed 6rem, which ended the page 1rem UNDER the
-                  docked mic, and main's pb-20 adds nothing once a page overflows this h-full wrapper. From lg nothing floats
-                  (the assistant and the mic live in the header); the lg:h-20 margin stays. */}
+                  docked mic, and main's pb-20 adds nothing once a page overflows this h-full wrapper. From lg nothing else
+                  is stacked: the AI button (below) is the one launcher, the mic lives in the header; the lg:h-20 margin
+                  clears the button on a desktop. */}
               <div aria-hidden="true" data-launcher-clearance="" className="h-[calc(var(--launcher-base)_+_4rem)] lg:h-20" />
             </div>
           </main>
@@ -326,7 +330,9 @@ export function AppShell({ children }: AppShellProps) {
           <PageContextAssistant
             role={primaryRole}
             userId={safeUserContext.id}
-            launcher="header"
+            // OWNER 2026-12-31: "the ai on bottom right isn't in there" — the floating button is on every dashboard at every width
+            // (46f0547c6 had removed it); the header's button stays as the keyboard route.
+            launcher="floating"
           />
         )}
 
