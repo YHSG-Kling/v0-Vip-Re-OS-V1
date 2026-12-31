@@ -35,7 +35,9 @@ export function BrandTopicsCard({ initialBrand, initialTopics }: { initialBrand:
   const reloadTopics = () => listTopicsAction().then((r) => { if (r.ok) setTopics(r.topics as Topic[]) })
 
   const saveBrand = () => startTransition(async () => {
-    const r = await setProductBrandAction(brand)
+    // Legal r4 (P1): the legal name is the platform legal record's, shown here read-only and never sent with the brand.
+    const { legalName: _legalRecord, ...kit } = brand
+    const r = await setProductBrandAction(kit)
     if (r.ok) { setBrand(r.brand); toast({ title: `Brand saved — the platform now markets as "${r.brand.name}"` }) }
     else toast({ title: 'Error', description: r.error, variant: 'destructive' })
   })
@@ -62,7 +64,7 @@ export function BrandTopicsCard({ initialBrand, initialTopics }: { initialBrand:
           <div><Label className="text-xs">Tagline</Label><Input className="h-8 text-xs" value={brand.tagline} onChange={(e) => setBrand({ ...brand, tagline: e.target.value })} /></div>
           <div><Label className="text-xs">Logo URL (https, a file in the platform&rsquo;s own storage — platform books carry it)</Label><Input className="h-8 text-xs" value={brand.logoUrl ?? ''} onChange={(e) => setBrand({ ...brand, logoUrl: e.target.value || null })} /></div>
           <div className="grid grid-cols-2 gap-2">
-            <div><Label className="text-xs">Legal business name on the platform&rsquo;s emails</Label><Input className="h-8 text-xs" placeholder={`${PLATFORM_CONTROLLER_NAME} when empty`} value={brand.legalName ?? ''} onChange={(e) => setBrand({ ...brand, legalName: e.target.value || null })} /></div>
+            <div><Label className="text-xs">Legal business name on the platform&rsquo;s emails</Label><p className="h-8 text-xs flex items-center text-muted-foreground">{brand.legalName ?? `${PLATFORM_CONTROLLER_NAME} (the registered name is not on the legal record yet)`} &mdash; kept on the platform legal record (contracts page, superadmin only)</p></div>
             <div><Label className="text-xs">Mailing address on the platform&rsquo;s marketing emails (street, city, state, ZIP)</Label><Input className="h-8 text-xs" value={brand.postalAddress ?? ''} onChange={(e) => setBrand({ ...brand, postalAddress: e.target.value || null })} /></div>
           </div>
           <div className="flex items-center gap-3">

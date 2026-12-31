@@ -44,6 +44,7 @@ import { mintContractDocumentUrl, platformLegalFieldValues } from "@/lib/storage
 import {
   assessSignatoryAuthority, acceptanceRefusal, buildAcceptanceRow, readAcceptedCopy,
   fillLegalRunTimeFields, subscriberLegalFieldValues, legalFieldsMissingSentence, signedLegalNameChanged,
+  approvedPlatformValuesRefusal, readApprovedPlatformFingerprint,
   type AcceptanceTemplate, type AcceptedCopy, type LegalFieldValue,
 } from "@/lib/legal/subscription-agreement"
 
@@ -214,6 +215,8 @@ export async function getSubscriptionAgreementAction(): Promise<
   if (!values.ok) return { ok: false, error: values.error }
   const fill = tpl.body_text?.trim() ? fillLegalRunTimeFields(tpl.body_text, "subscription_agreement", values.values) : null
   const legalNameChanged = signature ? signedLegalNameChanged(signature.signatory, values.legalName) : null
+  // Legal r4 (P1): offered for signature only while the platform's values are the ones the approval was given with.
+  const platformMoved = tpl.body_text?.trim() ? approvedPlatformValuesRefusal(tpl.body_text, "subscription_agreement", await readApprovedPlatformFingerprint(supabase, tplId), values.values) : null
 
   return {
     ok: true,
@@ -226,8 +229,8 @@ export async function getSubscriptionAgreementAction(): Promise<
       awaitingSignature: !signature || !!legalNameChanged,
       documentUrl,
       // A field no record holds is named, and the agreement is not offered for signature with it blank.
-      canSign: canSign && !fill?.missing.length,
-      signRefusal: fill?.missing.length ? legalFieldsMissingSentence(fill.missing) : signRefusal,
+      canSign: canSign && !fill?.missing.length && !platformMoved,
+      signRefusal: fill?.missing.length ? legalFieldsMissingSentence(fill.missing) : platformMoved ?? signRefusal,
       priorAcceptances: acceptances.filter((a) => a.template_id !== tplId).map((a) => ({ id: a.id, signed_name: a.signed_name, signed_at: a.signed_at, template_version: a.template_version, version_label: a.version_label })),
     },
   }
@@ -343,7 +346,8 @@ export async function signSubscriptionAgreementAction(input: {
 
   const hdrs = await headers()
   const built = buildAcceptanceRow({
-    template: active, signedName, signedTitle: input.signedTitle ?? null,
+    // Legal r4 (P1): the platform fingerprint its approval recorded, read fresh for THIS signature.
+    template: { ...active, platform_values_sha256: await readApprovedPlatformFingerprint(supabase, active.id) }, signedName, signedTitle: input.signedTitle ?? null,
     signer: { id: user.id, email: (caller as { email?: string | null }).email ?? user.email ?? null, userType: caller.user_type ?? null },
     authority: authority.authority,
     legalEntity: legal ? { name: legal.name, dba: legal.dba, licenseNumber: legal.license_number, licenseState: legal.license_state } : null,

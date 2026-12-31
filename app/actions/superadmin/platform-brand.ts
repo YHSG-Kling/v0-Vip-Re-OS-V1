@@ -12,7 +12,8 @@
 import { createServiceClient } from "@/lib/supabase/service"
 // (the next/headers import left with its last reader — nothing in this module reads request headers; the line stays so the file:line references into this module hold)
 import { revalidatePath } from "next/cache"
-import { resolveProductBrand, loadProductBrand, validateTopic, type ProductBrand } from "@/lib/platform/product-brand"
+import { resolveProductBrand, loadProductBrand, storedProductBrand, validateTopic, type ProductBrand } from "@/lib/platform/product-brand"
+import { PLATFORM_LEGAL_RECORD_KEYS } from "@/lib/platform/platform-legal-record"
 import { requireMarketing } from "@/lib/auth/platform-guard"
 
 // TOMBSTONE: local requireMarketing merged onto lib/auth/platform-guard.ts
@@ -35,19 +36,26 @@ export async function getProductBrandAction(): Promise<{ ok: true; brand: Produc
   return { ok: true, brand: await loadProductBrand(createServiceClient()) }
 }
 
-/** Set the platform's own brand — name, tagline, colors, CTA domain (singleton). */
+/** Set the platform's own brand — name, tagline, colors, CTA domain, the mailing address on its email (singleton).
+ *
+ *  LEGAL r4 (P1): the company's legal facts are NOT the brand. The registered legal name, the entity type and state, the notice
+ *  address and email, the state of organization, the county and the federal court are the platform legal record
+ *  (app/actions/superadmin/platform-legal-record.ts, superadmin only, after a fresh sign-in, with the old and new value recorded).
+ *  A brand save that names any of them is refused and writes nothing — it never silently drops them either. */
 export async function setProductBrandAction(input: Partial<ProductBrand>): Promise<{ ok: true; brand: ProductBrand } | { ok: false; error: string }> {
   const auth = await requireMarketing()
   if (!auth.ok) return auth
+  const legalKeys = ["legalName", ...PLATFORM_LEGAL_RECORD_KEYS].filter((k) => (input as Record<string, unknown>)?.[k] !== undefined)
+  if (legalKeys.length) return { ok: false, error: `Not saved — ${legalKeys.join(", ")} ${legalKeys.length === 1 ? "is" : "are"} the company's legal record, not the brand. Only a superadmin changes it, on the contracts page. Nothing was changed.` }
   const svc = createServiceClient()
   const current = await loadProductBrand(svc)
-  const next = resolveProductBrand({ ...current, ...input })
+  const next = resolveProductBrand({ ...storedProductBrand(current), ...input }, { legalEntityName: current.legalName })
   const { data: row } = await svc.from("platform_settings").select("id").limit(1).maybeSingle()
   const write = row
-    ? await svc.from("platform_settings").update({ product_brand: next, updated_at: new Date().toISOString() }).eq("id", (row as any).id)
-    : await svc.from("platform_settings").insert({ product_brand: next })
+    ? await svc.from("platform_settings").update({ product_brand: storedProductBrand(next), updated_at: new Date().toISOString() }).eq("id", (row as any).id)
+    : await svc.from("platform_settings").insert({ product_brand: storedProductBrand(next) })
   if (write.error) return { ok: false, error: write.error.message }
-  await audit(auth.userId, auth.email, "platform_brand.updated", "singleton", { name: next.name, legalName: next.legalName })
+  await audit(auth.userId, auth.email, "platform_brand.updated", "singleton", { name: next.name })
   revalidatePath("/dashboard/superadmin/growth"); revalidatePath("/get-started")
   return { ok: true, brand: next }
 }

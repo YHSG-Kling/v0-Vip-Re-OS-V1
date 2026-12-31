@@ -147,10 +147,10 @@ async function confirmByEmail(svc: any, brokerageId: string, stripeSubscriptionI
  * row is matched on the tenant AND the Stripe id. Best-effort: a send that cannot go tells platform billing.
  */
 async function confirmCancellationByEmail(svc: any, brokerageId: string, sub: Stripe.Subscription): Promise<void> {
-  const s = sub as any
-  const unix = (v: unknown) => (typeof v === "number" && v > 0 ? new Date(v * 1000).toISOString() : null)
-  const periodEnd = unix(s.current_period_end) ?? unix(s.items?.data?.[0]?.current_period_end)
-  const endsAt = unix(s.cancel_at) ?? (s.cancel_at_period_end ? periodEnd : null) ?? unix(s.ended_at) ?? unix(s.canceled_at)
+  // TOMBSTONE (legal r4, P2.2): the end-date rule was written out here; it MOVED to lib/billing/stripe-subscription-ops.ts
+  // stripeCancellationEndsAt, which the staff cancel door reads too — one date, one ledger cycle, one email.
+  const { stripeCancellationEndsAt } = await import("@/lib/billing/stripe-subscription-ops")
+  const endsAt = stripeCancellationEndsAt(sub)
   const { data: row, error } = await svc.from("subscriptions").select("id, brokerage_id")
     .eq("brokerage_id", brokerageId).eq("stripe_subscription_id", sub.id).maybeSingle()
   if (error || !row) { if (error) console.error("[Billing Webhook] cancellation row not read:", error.message); return }

@@ -1260,11 +1260,15 @@ export async function cancelBrokerageAction(params: {
   // not were tier-change, reactivate and — most expensively — cancel.
   let stripeError: string | undefined
   const renewalStopped = new Set<string>() // subscriptions whose next charge Stripe stopped, or that Stripe never charges
+  // Legal r4 (P2.2): the end the cancellation notice states is Stripe's own answer — the period end Stripe reports on the
+  // subscription it just updated — or now, where no Stripe subscription renews. Never a date this door makes up.
+  const stripeEndsAt = new Map<string, string | null>()
   for (const s of (subs ?? []) as any[]) {
     const r = await stripeCancelAtPeriodEnd(s.stripe_subscription_id)
     if (r.applied) stripeApplied = true
     if (r.error) stripeError = r.error
     if (r.applied || r.skipped) renewalStopped.add(s.id)
+    stripeEndsAt.set(s.id, r.applied ? r.endsAt ?? null : r.skipped ? new Date().toISOString() : null)
   }
   // THE PAYWALL WRITE. This is the line the silent-write guard's header is
   // about: a cancelled tenant whose subscription row keeps its old status is a
@@ -1305,16 +1309,19 @@ export async function cancelBrokerageAction(params: {
   const aiCancel = await deactivateAiSubscriptionTier(svc, { brokerageId: params.brokerageId })
   const aiEntitlementCancelError = aiCancel.status === "refused" ? aiCancel.detail : null
 
-  // 02 §5 (legal r3, WIRED BY THIS CHANGE): a cancellation staff make is confirmed by email on the tenant door's rail
+  // 02 §5 (legal r3; legal r4 P2.2): a cancellation staff make is confirmed by ONE email on the tenant door's rail
   // (sendCancellationConfirmation: once per subscription and end date, the billing contacts, platform billing told when it cannot
-  // go). Access ends NOW — the rows above are closed. Sent only where the renewal is stopped: while the Stripe call failed, an
-  // email saying nothing more will be charged would not be true. Best-effort: the cancellation already stands.
+  // go). The date is Stripe's (stripeEndsAt above): Stripe keeps the paid period, and the billing webhook that follows this cancel
+  // dates its notice from the same subscription (stripeCancellationEndsAt) — the same ledger cycle, so whichever of the two runs
+  // second sends nothing. A Stripe answer naming no end holds the notice and tells platform billing (never a guessed date). Sent
+  // only where the renewal is stopped: while the Stripe call failed, an email saying nothing more will be charged would not be
+  // true. Best-effort: the cancellation already stands.
   let cancellationEmails = 0
   {
     const { sendCancellationConfirmation } = await import("@/lib/billing/stripe-subscription-ops")
-    const endsAt = new Date().toISOString()
     for (const s of (subs ?? []) as Array<{ id: string }>) {
       if (!renewalStopped.has(s.id)) continue
+      const endsAt = stripeEndsAt.get(s.id) ?? null
       try {
         const c = await sendCancellationConfirmation(svc, { id: s.id, brokerage_id: params.brokerageId }, endsAt)
         cancellationEmails += c.sent

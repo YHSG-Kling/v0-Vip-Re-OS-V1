@@ -53,9 +53,25 @@ async function guard(subscriptionId: string | null | undefined, fn: (stripe: any
   } catch (err: any) { return { applied: false, skipped: false, error: err?.message ?? String(err) } }
 }
 
-/** Cancel at period end (keeps service through the paid period; stops the next charge). */
-export function stripeCancelAtPeriodEnd(subscriptionId: string | null | undefined): Promise<StripeOpResult> {
-  return guard(subscriptionId, async (stripe) => { await stripe.subscriptions.update(subscriptionId!, { cancel_at_period_end: true }) })
+/** Cancel at period end (keeps service through the paid period; stops the next charge). `endsAt` is the end Stripe itself
+ *  reports on the updated subscription (stripeCancellationEndsAt) — the one date the cancellation notice may state; null when the
+ *  response names none (the notice then holds, never guessing a date). */
+export async function stripeCancelAtPeriodEnd(subscriptionId: string | null | undefined): Promise<StripeOpResult & { endsAt?: string | null }> {
+  let endsAt: string | null = null
+  const r = await guard(subscriptionId, async (stripe) => { endsAt = stripeCancellationEndsAt(await stripe.subscriptions.update(subscriptionId!, { cancel_at_period_end: true })) })
+  return r.applied ? { ...r, endsAt } : r
+}
+
+/** PURE — WHEN A CANCELED STRIPE SUBSCRIPTION ENDS, as Stripe states it: the scheduled cancel time, else the period end when it
+ *  cancels at period end, else when it ended or was canceled. null when Stripe names none. THE ONE RULE (legal r4, P2.2) — the
+ *  staff cancel door reads it off Stripe's answer to its own cancel, and the billing webhook off the subscription it retrieves, so
+ *  both date the ONE cancellation notice alike and share its ledger cycle (sendCancellationConfirmation): whichever runs second
+ *  sends nothing. Moved from app/api/billing/webhook/route.ts confirmCancellationByEmail (tombstone there). */
+export function stripeCancellationEndsAt(sub: unknown): string | null {
+  const s = (sub ?? {}) as { cancel_at?: unknown; cancel_at_period_end?: unknown; current_period_end?: unknown; ended_at?: unknown; canceled_at?: unknown; items?: { data?: Array<{ current_period_end?: unknown }> } }
+  const unix = (v: unknown) => (typeof v === "number" && v > 0 ? new Date(v * 1000).toISOString() : null)
+  const periodEnd = unix(s.current_period_end) ?? unix(s.items?.data?.[0]?.current_period_end)
+  return unix(s.cancel_at) ?? (s.cancel_at_period_end ? periodEnd : null) ?? unix(s.ended_at) ?? unix(s.canceled_at)
 }
 
 /** Undo a pending cancel — resume billing at the next period. */
@@ -1090,6 +1106,8 @@ export interface ChargeNoticeDeps {
   /** Stripe seam (default: the platform's account). */
   stripe?: ChargeStripe
   notifyStaff?: (svc: any, n: any) => Promise<number>
+  /** The clock (default: now) — tells an end already reached from one still ahead. */
+  now?: Date
 }
 
 interface Recipient { id: string; email: string; canCancel: boolean; billingContact?: boolean }
@@ -1298,11 +1316,13 @@ export async function sendCancellationConfirmation(
   }
   const zone = await recordedTimeZone(svc, sub.brokerage_id)
   const { date } = noticeWhen(new Date(ends).toISOString(), zone)
+  // An end already reached (an immediate cancel) is said as past; a later end as the access the person keeps.
+  const ended = ends <= (deps.now ?? new Date()).getTime()
   const r = await sendBillingNotice(svc, sub, pending, () => ({
     subject: `Your ${who.name} subscription is canceled`,
     lines: [
       `Your ${who.name} subscription is canceled. It will not renew, and nothing more will be charged for it.`,
-      `You keep access until ${date}.`,
+      ended ? `Your access ended on ${date}.` : `You keep access until ${date}.`,
       "Canceling deletes nothing: your records are kept, protected as before, and you can ask for an export or for deletion at any time.",
       ...(billingUrl ? [`To subscribe again, or to see your invoices: ${billingUrl}`] : []),
     ],

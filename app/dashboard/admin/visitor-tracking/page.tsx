@@ -400,8 +400,11 @@ export default function VisitorTrackingPage() {
               Personal links work the same way: a link to your website that the product puts in a contact&apos;s own
               email or text, or the &quot;Visit our website&quot; button in their portal, recognizes that contact on your
               site. A link opened in a browser that is already recognized as someone else, or a link already opened in
-              another browser (it may have been forwarded), recognizes nobody. Your privacy notice must say that
-              personal links do this — that wording is pending legal review and is not provided here.
+              another browser (it may have been forwarded), recognizes nobody. Your website&apos;s privacy notice must say
+              that personal links do this, before the first one is sent. This sentence says it, and you may use it as
+              written: &quot;Links we send you by email or text, and the website button in your client portal, tell us
+              when you open our website from them and which of its pages you view, so we can add that visit to the
+              record we already keep for you. Opening our website another way does not identify you to us.&quot;
             </p>
           </div>
         )}

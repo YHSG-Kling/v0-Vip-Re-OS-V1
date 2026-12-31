@@ -74,18 +74,20 @@ export interface ProductBrand {
    * never the product), and a physical postal address with street, city, state and ZIP. Platform email never
    * borrows a tenant's: the sales rep's home brokerage is only a delivery key (lib/platform/sales-rep.ts). With no address on
    * file a platform MARKETING email is refused when it is assembled (lib/kernel/communications/assemble-email.ts, fail closed); a
-   * transactional one still goes. Set by platform marketing staff in the brand kit (the growth board's brand card).
+   * transactional one still goes. The postal address is set by platform marketing staff in the brand kit (the growth board's
+   * brand card): it is the mailing address printed on email, not a term of any agreement.
+   *
+   * LEGAL r4 (P1): `legalName` is READ-ONLY here. The company's registered legal name is a fact of its LEGAL RECORD
+   * (platform_settings.legal_record.legalEntityName, lib/platform/platform-legal-record.ts), written only by a superadmin, because
+   * the same name is the party to every platform agreement. loadProductBrand projects it onto the brand so the email keeps one
+   * spelling; resolveProductBrand never reads it from the brand kit and the brand door never writes it.
    */
   legalName: string | null
   postalAddress: string | null
-  /** Legal r3c/r3e (owner, 2026-12-31: Florida; "main office is in santa rosa"): the US state the platform company is organized in,
-   *  the county of its main office, and the federal court for the district that includes that county. The governing law, the
-   *  courts and the arbitration seat of the Platform Terms are read from these (lib/legal/subscription-agreement.ts
-   *  loadPlatformLegalFieldValues) — one source, never typed into a text. Null → not on file: the field stays an open blank and
-   *  the terms bind no one. */
-  stateOfOrganization: string | null
-  mainOfficeCounty: string | null
-  federalDistrictCourt: string | null
+  // LEGAL r4 (P1) — TOMBSTONE: stateOfOrganization, mainOfficeCounty and federalDistrictCourt (legal r3c/r3e) lived here, so the
+  // marketing brand door could change the governing law and the courts of the binding terms. They moved, with the legal name, to
+  // the platform legal record: lib/platform/platform-legal-record.ts PlatformLegalRecord (survivor), read by
+  // lib/legal/subscription-agreement.ts loadPlatformLegalFieldValues. m1612 moves the stored values.
 }
 
 export const DEFAULT_PRODUCT_LIVE_AGENT: ProductLiveAgent = {
@@ -114,9 +116,6 @@ export const DEFAULT_PRODUCT_BRAND: ProductBrand = {
   liveAgent: DEFAULT_PRODUCT_LIVE_AGENT,
   legalName: null,
   postalAddress: null,
-  stateOfOrganization: null,
-  mainOfficeCounty: null,
-  federalDistrictCourt: null,
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/
@@ -140,14 +139,9 @@ export function resolveProductLiveAgent(raw: any): ProductLiveAgent {
   }
 }
 
-/** A place or court name as text, or null when it is not one (pure). */
-function placeName(v: unknown, max: number): string | null {
-  const t = typeof v === "string" ? v.trim().replace(/\s+/g, " ") : ""
-  return t && t.length <= max && /^[A-Za-z][A-Za-z .'-]*$/.test(t) ? t : null
-}
-
-/** PURE: merge a stored product_brand jsonb over the defaults; bad values fall back. */
-export function resolveProductBrand(raw: any): ProductBrand {
+/** PURE: merge a stored product_brand jsonb over the defaults; bad values fall back. `legal` is the platform legal record's
+ *  registered name (loadProductBrand passes it); the brand kit's own copy of a legal name is never read. */
+export function resolveProductBrand(raw: any, legal?: { legalEntityName?: string | null } | null): ProductBrand {
   const r = raw ?? {}
   return {
     name: (typeof r.name === "string" && r.name.trim()) ? r.name.trim().slice(0, 60) : DEFAULT_PRODUCT_BRAND.name,
@@ -160,14 +154,17 @@ export function resolveProductBrand(raw: any): ProductBrand {
     voicePitch: (typeof r.voicePitch === "string" && r.voicePitch.trim()) ? r.voicePitch.trim().slice(0, 600) : DEFAULT_PRODUCT_BRAND.voicePitch,
     receptionGreeting: (typeof r.receptionGreeting === "string" && r.receptionGreeting.trim()) ? r.receptionGreeting.trim().slice(0, 300) : DEFAULT_PRODUCT_BRAND.receptionGreeting,
     liveAgent: resolveProductLiveAgent(r.liveAgent),
+    // The registered legal name comes from the platform legal record only (legal r4, P1) — never from the brand kit.
+    legalName: (typeof legal?.legalEntityName === "string" && legal.legalEntityName.trim()) ? legal.legalEntityName.trim().replace(/\s+/g, " ").slice(0, 120) : DEFAULT_PRODUCT_BRAND.legalName,
     // Plain text, bounded, whitespace collapsed; anything else is "not on file" (never a guessed address).
-    legalName: (typeof r.legalName === "string" && r.legalName.trim()) ? r.legalName.trim().replace(/\s+/g, " ").slice(0, 120) : DEFAULT_PRODUCT_BRAND.legalName,
     postalAddress: (typeof r.postalAddress === "string" && r.postalAddress.trim()) ? r.postalAddress.trim().replace(/\s+/g, " ").slice(0, 300) : DEFAULT_PRODUCT_BRAND.postalAddress,
-    // A state or county name: letters, spaces, periods, apostrophes and hyphens only, bounded; anything else is "not on file".
-    stateOfOrganization: placeName(r.stateOfOrganization, 40) ?? DEFAULT_PRODUCT_BRAND.stateOfOrganization,
-    mainOfficeCounty: placeName(r.mainOfficeCounty, 60) ?? DEFAULT_PRODUCT_BRAND.mainOfficeCounty,
-    federalDistrictCourt: placeName(r.federalDistrictCourt, 120) ?? DEFAULT_PRODUCT_BRAND.federalDistrictCourt,
   }
+}
+
+/** The brand kit as it is STORED: everything but the projection of the legal record (the brand door writes only this). */
+export function storedProductBrand(brand: ProductBrand): Omit<ProductBrand, "legalName"> {
+  const { legalName: _projected, ...stored } = brand
+  return stored
 }
 
 /** PURE: the attributed get-started CTA — UTMs let the funnel see which channel/angle converts. */
@@ -175,11 +172,15 @@ export function brandCta(brand: ProductBrand, utmSource: string, utmCampaign: st
   return `${brand.ctaUrl}/get-started?utm_source=${encodeURIComponent(utmSource)}&utm_campaign=${encodeURIComponent(utmCampaign)}`
 }
 
-/** Load the platform brand (singleton row; defaults when unset). */
+/** Load the platform brand (singleton row; defaults when unset), with the registered legal name projected from the platform legal
+ *  record (lib/platform/platform-legal-record.ts). A legal record that cannot be read leaves the name not on file — the email then
+ *  signs with the company's one spelling (consent-component.ts PLATFORM_CONTROLLER_NAME), never with a brand-kit copy. */
 export async function loadProductBrand(svc: any): Promise<ProductBrand> {
   try {
     const { data } = await svc.from("platform_settings").select("product_brand").limit(1).maybeSingle()
-    return resolveProductBrand((data as any)?.product_brand)
+    const { loadPlatformLegalRecord } = await import("@/lib/platform/platform-legal-record")
+    const legal = await loadPlatformLegalRecord(svc)
+    return resolveProductBrand((data as any)?.product_brand, legal.ok ? legal.record : null)
   } catch {
     return DEFAULT_PRODUCT_BRAND
   }

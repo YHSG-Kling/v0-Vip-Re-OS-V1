@@ -5,6 +5,8 @@ import {
   listTenantContractSignaturesAction,
 } from "@/app/actions/superadmin/subscription-contracts"
 import { SubscriptionContractsManager } from "./subscription-contracts-manager"
+import { getPlatformLegalRecordAction } from "@/app/actions/superadmin/platform-legal-record"
+import { PlatformLegalRecordCard } from "./platform-legal-record-card"
 import { DRAFT_BANNER } from "@/lib/legal/subscription-agreement"
 
 export const dynamic = "force-dynamic"
@@ -21,9 +23,11 @@ export default async function SuperadminContractsPage() {
   if (!gate.userId) redirect("/login")
   if (!gate.ok) return <div className="p-6 text-red-600">Forbidden: platform billing access only</div>
 
-  const [templatesRes, signaturesRes] = await Promise.all([
+  // Legal r4 (P1): the company's legal record — read and changed by a superadmin only (the action refuses anyone else).
+  const [templatesRes, signaturesRes, legalRes] = await Promise.all([
     listSubscriptionContractTemplatesAction(),
     listTenantContractSignaturesAction(),
+    gate.role === "superadmin" ? getPlatformLegalRecordAction() : Promise.resolve(null),
   ])
 
   return (
@@ -43,6 +47,10 @@ export default async function SuperadminContractsPage() {
       {!signaturesRes.ok && (
         <div className="rounded border p-4 text-sm text-red-600">Failed to load signatures: {signaturesRes.error}</div>
       )}
+      {legalRes && !legalRes.ok && (
+        <div className="rounded border p-4 text-sm text-red-600">The company&rsquo;s legal record could not be read: {legalRes.error} Every platform agreement that needs it binds no one until it can be.</div>
+      )}
+      {legalRes?.ok && <PlatformLegalRecordCard initialRecord={legalRes.record} initialReadAt={legalRes.updatedAt} />}
       <SubscriptionContractsManager
         initialTemplates={templatesRes.ok ? templatesRes.templates : []}
         initialSignatures={signaturesRes.ok ? signaturesRes.signatures : []}

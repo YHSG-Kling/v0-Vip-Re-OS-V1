@@ -134,7 +134,8 @@ export const LEGAL_RUN_TIME_FIELDS: Readonly<Record<string, readonly string[]>> 
 
 /** WHO FILLS EACH RUN-TIME FIELD. `subscriber`: filled for each reader from that tenant's own record (its brokerage row, read by the
  *  tenant the SESSION proves) or its signup intake, and EFFECTIVE_DATE from the moment of acceptance. `platform`: one value for
- *  every tenant, from the platform operator's settings record (platform_settings.product_brand) or a figure the law fixes. A
+ *  every tenant, from the platform company's legal record (platform_settings.legal_record — legal r4: never the marketing brand
+ *  kit; lib/platform/platform-legal-record.ts) or a figure the law fixes. A
  *  `platform` field with no value on record keeps the document from binding anyone; a `subscriber` field with no value refuses that
  *  person's acceptance and names the field. No model writes a value: every value is a deterministic lookup. */
 const LEGAL_FIELD_GROUP: Readonly<Record<string, "subscriber" | "platform">> = {
@@ -235,38 +236,76 @@ export function subscriberLegalFieldValues(input: {
   return out
 }
 
-/** PURE — the governing law and the forum from the platform's settings record (legal r3c/r3e): the law of the state the company is
- *  organized in, the state courts and arbitration seat of its main-office county in that state, and the federal court as the record
- *  names it (never derived from the county here). A county without its state names no forum; nothing on file → no value (an open
- *  blank, so the terms bind no one). Production caller: loadPlatformLegalFieldValues. */
-function platformForumValues(brand: { stateOfOrganization?: string | null; mainOfficeCounty?: string | null; federalDistrictCourt?: string | null }): Record<string, LegalFieldValue> {
+/** PURE — the governing law and the forum from the platform legal record (legal r3c/r3e; the record is its own since r4): the law
+ *  of the state the company is organized in, the state courts and arbitration seat of its main-office county in that state, and the
+ *  federal court as the record names it (never derived from the county here). A county without its state names no forum; nothing
+ *  on file → no value (an open blank, so the terms bind no one). Production caller: loadPlatformLegalFieldValues. */
+function platformForumValues(record: Pick<import("@/lib/platform/platform-legal-record").PlatformLegalRecord, "stateOfOrganization" | "mainOfficeCounty" | "federalDistrictCourt">): Record<string, LegalFieldValue> {
   const out: Record<string, LegalFieldValue> = {}
-  const state = brand.stateOfOrganization?.trim(), county = brand.mainOfficeCounty?.trim()
-  if (state) out.GOVERNING_LAW = { fieldName: "GOVERNING_LAW", value: `the State of ${state}`, confidence: "high", sourceField: "platform_settings.product_brand.stateOfOrganization" }
-  if (state && county) out.VENUE = { fieldName: "VENUE", value: `${/county$/i.test(county) ? county : `${county} County`}, ${state}`, confidence: "high", sourceField: "platform_settings.product_brand.mainOfficeCounty and stateOfOrganization" }
-  const court = brand.federalDistrictCourt?.trim()
-  if (court) out.FEDERAL_VENUE = { fieldName: "FEDERAL_VENUE", value: court, confidence: "high", sourceField: "platform_settings.product_brand.federalDistrictCourt" }
+  const state = record.stateOfOrganization?.trim(), county = record.mainOfficeCounty?.trim()
+  const lawOf = state === "District of Columbia" ? "the District of Columbia" : `the State of ${state}`
+  if (state) out.GOVERNING_LAW = { fieldName: "GOVERNING_LAW", value: lawOf, confidence: "high", sourceField: "platform_settings.legal_record.stateOfOrganization" }
+  if (state && county) out.VENUE = { fieldName: "VENUE", value: `${/county$/i.test(county) ? county : `${county} County`}, ${state}`, confidence: "high", sourceField: "platform_settings.legal_record.mainOfficeCounty and stateOfOrganization" }
+  const court = record.federalDistrictCourt?.trim()
+  if (court) out.FEDERAL_VENUE = { fieldName: "FEDERAL_VENUE", value: court, confidence: "high", sourceField: "platform_settings.legal_record.federalDistrictCourt" }
   return out
 }
 
-/** The platform operator's values: its settings record (platform_settings.product_brand — the legal name and postal address its
- *  staff keep in the brand kit) and the response period the law fixes. A field with no record is absent, so a document naming it
- *  does not bind (platformFieldsMissing). A refused read holds only the statutory figure (fail closed). Production callers: the
- *  document-state reader below in this file and lib/storage/platform-contract-document.ts (the tenant sign lane's platform read). */
+/** The platform company's values: its legal record (platform_settings.legal_record — the registered name, the entity type and
+ *  state, the notice address and email, and the forum; written only by a superadmin, never by the marketing brand door) and the
+ *  response period the law fixes. A field with no record is absent, so a document naming it does not bind (platformFieldsMissing).
+ *  A refused read — the record's column not yet added (m1612), or any refusal — holds only the statutory figure (fail closed).
+ *  Production callers: the document-state reader below in this file, approveSubscriptionTemplate, and
+ *  lib/storage/platform-contract-document.ts (the tenant sign lane's platform read). */
 export async function loadPlatformLegalFieldValues(svc: Client): Promise<Record<string, LegalFieldValue>> {
   // 45 days: Cal. Civ. Code § 1798.130(a)(2)(A) (not re-read this round) — the common national ceiling, and the due date the
   // product's own request queue sets (app/actions/privacy/data-subject-requests.ts, the 45-day clock).
   const out: Record<string, LegalFieldValue> = { RESPONSE_DAYS: { fieldName: "RESPONSE_DAYS", value: "45", confidence: "high", sourceField: "statute: Cal. Civ. Code § 1798.130(a)(2)(A), the 45-day request clock" } }
   try {
-    const { data, error } = await svc.from("platform_settings").select("product_brand").limit(1).maybeSingle()
-    if (error) return out
-    const { resolveProductBrand } = await import("@/lib/platform/product-brand")
-    const brand = resolveProductBrand((data as { product_brand?: unknown } | null)?.product_brand)
-    if (brand.legalName) out.PLATFORM_LEGAL_ENTITY = { fieldName: "PLATFORM_LEGAL_ENTITY", value: brand.legalName, confidence: "high", sourceField: "platform_settings.product_brand.legalName" }
-    if (brand.postalAddress) out.PLATFORM_NOTICE_ADDRESS = { fieldName: "PLATFORM_NOTICE_ADDRESS", value: brand.postalAddress, confidence: "high", sourceField: "platform_settings.product_brand.postalAddress" }
-    Object.assign(out, platformForumValues(brand))
+    const { loadPlatformLegalRecord } = await import("@/lib/platform/platform-legal-record")
+    const read = await loadPlatformLegalRecord(svc)
+    if (!read.ok) return out
+    const r = read.record
+    const put = (fieldName: string, value: string | null, key: string) => { if (value) out[fieldName] = { fieldName, value, confidence: "high", sourceField: `platform_settings.legal_record.${key}` } }
+    put("PLATFORM_LEGAL_ENTITY", r.legalEntityName, "legalEntityName")
+    put("PLATFORM_ENTITY_TYPE_AND_STATE", r.entityTypeAndState, "entityTypeAndState")
+    put("PLATFORM_NOTICE_ADDRESS", r.noticeAddress, "noticeAddress")
+    put("PLATFORM_NOTICE_EMAIL", r.noticeEmail, "noticeEmail")
+    Object.assign(out, platformForumValues(r))
   } catch { /* the statutory figure alone */ }
   return out
+}
+
+/** PURE — THE FINGERPRINT AN APPROVAL BINDS (legal r4, P1). The text filled with the PLATFORM's values only (every subscriber field
+ *  left as its blank, filled later per reader and bound in that reader's own receipt). An approval records it; a later change of
+ *  any platform value the text names makes another fingerprint, so the approval no longer matches and the version binds no one
+ *  until the owner approves it again. The same value written again makes the same fingerprint. */
+function platformValuesFingerprint(text: string, documentKey: string | null | undefined, values: Readonly<Record<string, LegalFieldValue | null | undefined>> | null | undefined): string {
+  const platformOnly: Record<string, LegalFieldValue | null | undefined> = {}
+  for (const [k, v] of Object.entries(values ?? {})) if (LEGAL_FIELD_GROUP[k] === "platform") platformOnly[k] = v
+  return fillLegalRunTimeFields(text, documentKey, platformOnly).sha256
+}
+
+/** PURE — does this approval still match the platform's values? null when it does; else the sentence that says why the version
+ *  binds no one and cannot be accepted. An approval that records no fingerprint (made before the record existed, or its column not
+ *  yet added — m1612) never matches (fail closed). Production callers: legalDocumentBinding and buildAcceptanceRow in this file and
+ *  the tenant agreement view (app/actions/admin/subscription-agreement.ts). */
+export function approvedPlatformValuesRefusal(text: string, documentKey: string | null | undefined, approvedFingerprint: string | null | undefined, values: Readonly<Record<string, LegalFieldValue | null | undefined>> | null | undefined): string | null {
+  if (typeof approvedFingerprint !== "string" || !/^[0-9a-f]{64}$/.test(approvedFingerprint)) return "The approval of this version does not record the platform company's values it was approved with, so it does not bind anyone and cannot be accepted until the owner approves it again."
+  if (approvedFingerprint !== platformValuesFingerprint(text, documentKey, values)) return "The platform company's legal record has changed since this version was approved, so it does not bind anyone and cannot be accepted until the owner approves it again."
+  return null
+}
+
+/** The fingerprint the approval of one template recorded — read on its own, so a column not yet added (m1612) reads as none
+ *  recorded (the version then cannot be accepted) instead of failing the whole read. Production caller: the tenant agreement view
+ *  and sign door (app/actions/admin/subscription-agreement.ts). */
+export async function readApprovedPlatformFingerprint(client: Client, templateId: string): Promise<string | null> {
+  try {
+    const { data, error } = await client.from("platform_contract_templates").select("platform_values_sha256").eq("id", templateId).maybeSingle()
+    if (error) return null
+    const v = (data as { platform_values_sha256?: unknown } | null)?.platform_values_sha256
+    return typeof v === "string" ? v : null
+  } catch { return null }
 }
 
 /** PURE: every blank still open in this text, by name, in first-seen order. `documentKey` admits that document's own run-time
@@ -434,6 +473,8 @@ export interface AcceptanceTemplate {
   is_active: boolean
   /** The approval type (legal r3b): which document's run-time fields fill it. Absent → every blank refuses (the stricter rule). */
   contract_type?: string | null
+  /** Legal r4 (P1): the platform fingerprint its approval recorded (readApprovedPlatformFingerprint). Absent → it cannot be accepted. */
+  platform_values_sha256?: string | null
 }
 
 /** Why this template cannot be ACCEPTED right now — null when it can. */
@@ -480,6 +521,9 @@ export function buildAcceptanceRow(input: AcceptanceRowInput): { ok: true; row: 
   const body = t.body_text?.trim() ? t.body_text : null
   const fill = body ? fillLegalRunTimeFields(body, APPROVAL_TYPE_DOCUMENT[t.contract_type ?? "subscription_agreement"] ?? "subscription_agreement", input.fieldValues ?? {}) : null
   if (fill?.missing.length) return { ok: false, error: legalFieldsMissingSentence(fill.missing) }
+  // Legal r4 (P1): the platform values filled in must be the ones the approval was given with — else nothing is signed.
+  const moved = body ? approvedPlatformValuesRefusal(body, APPROVAL_TYPE_DOCUMENT[t.contract_type ?? "subscription_agreement"] ?? "subscription_agreement", t.platform_values_sha256, input.fieldValues ?? {}) : null
+  if (moved) return { ok: false, error: `${moved} Nothing was signed.` }
   const left = fill ? openLegalBlanks(fill.text) : []
   if (left.length) return { ok: false, error: `This agreement still holds blanks no record fills (${left.join(", ")}) — nothing was signed.` }
   const title = input.signedTitle?.trim() || null
@@ -676,8 +720,16 @@ export async function approveSubscriptionTemplate(svc: Client, input: { template
   if (!t) return { ok: false, error: "Template not found" }
   const refusal = templateApprovalRefusal(t as AgreementTemplateFacts) ?? await templatePromiseRefusal(t as { contract_type?: string | null; version_label?: string | null; content_sha256?: string | null })
   if (refusal) return { ok: false, error: refusal }
+  // Legal r4 (P1): the approval binds the text FILLED with the platform company's values as they stand now. Every platform field
+  // the text names must be on the legal record (none is approved blank), and the fingerprint of that filled text is recorded with
+  // the approval. Approving again after the record changes records the new fingerprint.
+  const docKey = APPROVAL_TYPE_DOCUMENT[String((t as { contract_type?: string | null }).contract_type ?? "subscription_agreement")] ?? "subscription_agreement"
+  const bodyText = String((t as { body_text?: string | null }).body_text ?? "")
+  const platform = await loadPlatformLegalFieldValues(svc)
+  const unrecorded = platformFieldsMissing(bodyText, docKey, platform)
+  if (unrecorded.length) return { ok: false, error: `The platform company's legal record does not hold ${unrecorded.join(", ")} yet — fill it in on the legal record first. Nothing was approved.` }
   const { data: up, error: upErr } = await svc.from("platform_contract_templates")
-    .update({ approval_status: "approved", approved_at: new Date().toISOString(), approved_by: input.actorUserId, approval_note: note.slice(0, 500), updated_at: new Date().toISOString() })
+    .update({ approval_status: "approved", approved_at: new Date().toISOString(), approved_by: input.actorUserId, approval_note: note.slice(0, 500), platform_values_sha256: platformValuesFingerprint(bodyText, docKey, platform), updated_at: new Date().toISOString() })
     .eq("id", input.templateId).select("id")
   if (upErr) return { ok: false, error: upErr.message }
   if ((up ?? []).length !== 1) return { ok: false, error: "Template not found" }
@@ -855,6 +907,9 @@ export interface LegalApprovalRow {
    *  is_active; the table has no activation column), so it is the earliest time a receipt of this version is known to be taken
    *  while it was in force. A later write moves it later: receipts before it are asked again (the safe direction). */
   updated_at?: string | null
+  /** Legal r4 (P1): the fingerprint of the text filled with the platform company's values at approval (approveSubscriptionTemplate
+   *  writes it; m1612 adds the column). A version binds only while the platform's values still make this fingerprint. */
+  platform_values_sha256?: string | null
 }
 
 /** A promise a version makes that its clause map does not record as kept (Today not Present; Held, Partial and Missing are open), with the clearance memo
@@ -896,6 +951,10 @@ export function legalDocumentBinding(
   const exact = approvals.find((r) => r.contract_type === doc.approvalContractType && r.version_label === doc.versionLabel && r.content_sha256 === doc.sha256
     && r.approval_status === "approved" && r.is_active === true && typeof r.approved_by === "string" && r.approved_by.length > 0)
   if (!exact) return no("No approval of this exact version and text is recorded as active.")
+  // Legal r4 (P1): the approval binds the text FILLED with the platform's values as they were approved. A value changed since
+  // (Florida became Delaware) or an approval that records none → the version binds no one until the owner approves it again.
+  const platformMoved = approvedPlatformValuesRefusal(doc.text, doc.key ?? null, exact.platform_values_sha256, platform)
+  if (platformMoved) return no(platformMoved)
   // The approval time tells a receipt taken BEFORE the approval (not binding) from one taken after; without it neither can be told.
   if (!Number.isFinite(Date.parse(exact.approved_at ?? ""))) return no("The approval of this version records no approval time, so no acceptance of it can be shown to be binding.")
   // Legal r3 (b22): a receipt starts to count when the version was BOTH approved and active. No activation time on the row → null,
@@ -958,11 +1017,16 @@ export async function loadLegalDocumentState(svc: Client, env: Record<string, st
   let readable = true
   try {
     const { data, error } = await svc.from("platform_contract_templates")
-      .select("contract_type, version_label, content_sha256, approval_status, is_active, approved_by, approved_at, updated_at")
+      .select("id, contract_type, version_label, content_sha256, approval_status, is_active, approved_by, approved_at, updated_at")
       .in("contract_type", [...LEGAL_APPROVAL_CONTRACT_TYPES]).eq("is_active", true)
     if (error) readable = false
     else approvals = (data ?? []) as LegalApprovalRow[]
   } catch { readable = false }
+  // Legal r4 (P1): each approval's platform fingerprint, read on its own — a column not yet added (m1612) leaves every approval
+  // without one, so no version binds (fail closed) while the approvals themselves still read.
+  for (const a of approvals as Array<LegalApprovalRow & { id?: string | null }>) {
+    a.platform_values_sha256 = a.id ? await readApprovedPlatformFingerprint(svc, a.id) : null
+  }
   return legalDocumentState(docs.documents, approvals, bindingRequired, readable, await loadPlatformLegalFieldValues(svc))
 }
 
