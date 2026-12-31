@@ -1,0 +1,8 @@
+OK   1a agent-paid tag on an unrelated page -> that agent
+OK   1b inactive payer seat -> none + paid + note + exception
+OK   1c no tag -> no paid ref (page rules apply)
+OK   2 cross-tenant tag ignored, raised in A only
+OK   3a [ABUSE] live campaign past end_date, no fbclid/gclid -> still routed to agent
+OK   3b [ABUSE] campaign not yet started (start_date future) -> still routed to agent
+OK   5 [PRIVACY] team tier: agent-paid ad is NOT counted/visible as team money (kernel ads 'continue')
+PROBE: 7 ok, 0 fail

@@ -1,0 +1,100 @@
+91:import { updateAdCampaignAction, adPlanBriefAction, approveAdPlanAction, editAdPlanAction, proposeAdPlanAction, remindAdSpendApproverAction, chooseAdPayerAction, type AdPlanBrief } from "./ads-campaign-actions"
+323:function adAccountConnectHref(platform: string): string | null {
+329:function anyAdAccountConnected(connections: Array<{ platform: string; connected: boolean; truth?: ConnectionTruth }>): boolean {
+333:function AdAccountConnectCard({ connections }: { connections: Array<{ platform: string; connected: boolean; truth?: ConnectionTruth; accountId: string | null; accountName?: string | null }> }) {
+378:function AdPlanPanel({ campaignId, campaignName, adapter, stored, sent, status, dailyBudget, userId, brokerageId, stop, onStop, blocker, reading }: {
+495:    const r = await chooseAdPayerAction(campaignId, own, as)
+940:  const campaignById = new Map(campaigns.map((c) => [c.id, c]))
+1327:    campaigns.map((c) => ({ status: c.status, platform: c.platform, accountTruth: campaignAccountTruth[c.id], targetingConfig: c.targeting_config })),
+1349:            <AdPlanPanel key={pendingPlan.id} campaignId={pendingPlan.id} campaignName={pendingPlan.campaign_name} blocker={googleSearchPlanAdapter.blocked(pendingPlan)}
+1514:                        key={campaign.id}
+1674:                              <Button asChild size="sm" variant="link" className="min-h-12 px-0"><a href={`#ad-plan-${campaign.id}`}>{["draft", "pending_review"].includes(campaign.status) ? "Review and approve" : campaign.status === "live" ? "See status" : "See approval status"}</a></Button>
+1676:                              <AdPlanPanel campaignId={campaign.id} blocker={googleSearchPlanAdapter.blocked(campaign)} adapter={googleSearchPlanAdapter} stored={storedAdPlan(campaign)}
+2249:                      {campaigns.map((campaign) => {
+2265:                          <TableRow key={campaign.id}>
+                                  )}
+                                </>
+                              )}
+                              {stopControl && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="min-h-11 sm:min-h-8"
+                                  onClick={() => handlePauseCampaign(campaign.id)}
+                                  disabled={isLoading}
+                                  data-stop-ads
+                                >
+                                  <Pause className="h-4 w-4 mr-1" />
+                                  {stopControl.label}
+                                </Button>
+                              )}
+                              {(campaign.status === "approved" || launchProblem?.tryAgain) && !(spendWait && !spendWait.mine) && campaign.id !== pendingPlan?.id && (
+                                <Button
+                                  size="sm"
+                                  variant="default"
+                                  onClick={() => handleLaunchCampaign(campaign.id)}
+                                  disabled={isLoading}
+                                >
+                                  <Rocket className="h-4 w-4 mr-1" />
+                                  {launchProblem?.tryAgain ? "Try again" : "Launch Campaign"}
+                                </Button>
+                              )}
+                              {/* Not live and not launching — the two states the
+                                  kernel refuses to edit. Anything else is still
+                                  a plan, and a plan can be corrected. */}
+                              {campaign.status !== "live" && campaign.status !== "launching" && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    setEditingCampaign(campaign)
+                                    setEditCampaignForm({
+                                      campaignName: campaign.campaign_name,
+                                      dailyBudget: campaign.daily_budget != null ? String(campaign.daily_budget) : "",
+                                      lifetimeBudget:
+                                        campaign.lifetime_budget != null ? String(campaign.lifetime_budget) : "",
+                                      startDate: campaign.start_date ?? "",
+                                      endDate: campaign.end_date ?? "",
+                                    })
+                                  }}
+                                  disabled={isLoading}
+                                >
+                                  <Pencil className="h-4 w-4 mr-1" />
+                                  Edit
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                          {/* Why Approve is off, in words on the screen (it was a hover-only title): a campaign is approved only once
+                              one of its variations is (wave 159 round QZ, lane TF). */}
+                          {campaign.status === "draft" && campaign.platform !== "google" && !hasApprovedCreatives && (
+                            <p id={`approve-why-${campaign.id}`} className="mt-2 text-xs text-muted-foreground" data-approve-reason>
+                              {campaign.ad_creative_variations?.length
+                                ? "Approve is off until one of the variations below is approved (✓)."
+                                : "Approve is off until the campaign has ad variations and one of them is approved."}
+                            </p>
+                          )}
+                        </CardHeader>
+                        <CardContent>
+                          {/* Performance Summary */}
+                          {reading && (
+                            <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground" data-ad-reading-window>
+                              {readingWindow && <span className="font-medium text-foreground">{readingWindow}:</span>}
+                              <span>{adSpendLabel(campaignSpend)} spent</span>
+                              <span>{campaignImpressions.toLocaleString()} impressions</span>
+                              <span>{campaignClicks.toLocaleString()} clicks</span>
+                              <span>{campaignCtr.toFixed(2)}% CTR</span>
+                            </div>
+                          )}
+                          {staleNotice && <p className="-mt-2 mb-4 text-xs text-amber-800" data-ad-reading-stale>{staleNotice}</p>}
+
+                          {/* Wave 160 KW: the ad plan written for the agent. Its approved ad lines are listed there, not as A/B cards below. */}
+                          {campaign.platform === "google" && (
+                            campaign.id === pendingPlan?.id ? (
+                              <Button asChild size="sm" variant="link" className="min-h-12 px-0"><a href={`#ad-plan-${campaign.id}`}>{["draft", "pending_review"].includes(campaign.status) ? "Review and approve" : campaign.status === "live" ? "See status" : "See approval status"}</a></Button>
+                            ) : (
+                              <AdPlanPanel campaignId={campaign.id} blocker={googleSearchPlanAdapter.blocked(campaign)} adapter={googleSearchPlanAdapter} stored={storedAdPlan(campaign)}
+                                sent={["launching", "live", "ended"].includes(campaign.status) || !!(campaign.targeting_config as { external_campaign_id?: string } | null)?.external_campaign_id}
+                                status={campaign.status} dailyBudget={campaign.daily_budget ?? null} userId={userId} brokerageId={brokerageId} />
+                            )
+                          )}
