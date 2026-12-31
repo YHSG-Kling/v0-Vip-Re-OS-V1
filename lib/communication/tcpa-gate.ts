@@ -461,10 +461,20 @@ export async function enforceTCPACompliance(input: TCPAGateInput): Promise<TCPAG
   // 2. Quiet hours — judged where the person PROVABLY is (explicit time zone → verified address), else conservatively across
   //    every plausible zone: the tenant's territory (its own state and its active offices' states) and the area code's zone, or
   //    every continental zone when the territory is unknown. The area code never names the person's state (wave 159 lane TW).
-  const qh = checkQuietHours(input.phone, new Date(), recipientLocationEvidence(locationRow, await tenantTerritoryStates(territoryTenant)), input.channel)
+  const territory = await tenantTerritoryStates(territoryTenant)
+  // Anything not stated to be a transaction notice or a reply is marketing (an unstated purpose is never the permissive one).
+  const marketing = input.transactional !== true && input.channelPurpose !== "transactional" && input.channelPurpose !== "conversation"
+  let qh = checkQuietHours(input.phone, new Date(), recipientLocationEvidence(locationRow, territory), input.channel, { marketing })
+  // An update about their own matter to a party in an OPEN deal is a transaction message (owner: unaffected by the state
+  // text rows). Asked only when it would otherwise be held; an unreadable deal stays held.
+  if (!qh.allowed && input.channel === "sms" && input.channelPurpose === "update" && input.contactId && territoryTenant) {
+    const { openDealFor } = await import("@/lib/kernel/compliance/active-representation")
+    const open = await openDealFor(createServiceClient() as never, { brokerageId: territoryTenant, contactId: input.contactId })
+    if (open.ok && open.deal) qh = checkQuietHours(input.phone, new Date(), recipientLocationEvidence(locationRow, territory), input.channel, { marketing: false })
+  }
   // Kept as EVIDENCE beside the decision, labeled for what it is — the number's area code, not where the person is — so a
   // reviewer can see a (512) number judged on a verified Florida address, or held conservatively for want of one.
-  const quietHoursEvidence = { quiet_hours_basis: qh.basis, quiet_hours_zones: qh.zonesChecked, area_code_state: stateFromPhone(input.phone),
+  const quietHoursEvidence = { quiet_hours_basis: qh.basis, quiet_hours_zones: qh.zonesChecked, quiet_hours_place: qh.place, area_code_state: stateFromPhone(input.phone),
     ...(qh.limits ? { calling_rules: qh.limits.ruleKeys } : {}),
     ...(qh.limits?.noStateRuleOnFile.length ? { state_rule: `no state rule on file: ${qh.limits.noStateRuleOnFile.join(", ")} (federal floor applied)` } : {}) }
   if (!qh.allowed) {

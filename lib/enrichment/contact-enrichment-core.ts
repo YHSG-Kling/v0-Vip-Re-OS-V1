@@ -65,7 +65,7 @@ import { mergeLifeEvents } from "@/lib/enrichment/life-event-vocabulary"
 import { validateEmail, validatePhone } from "@/lib/contact-validation"
 import { trackVendorUsageService } from "@/lib/vendor-governance/track-vendor-usage"
 import { isContactInLiveDeal, contactsInLiveDeals } from "./deal-suppression"
-import { hasUsableIdentifier, contactPointsToBuy, readEnrichmentPurchaseHistory, enrichmentRepurchaseRefusal } from "./identifier-guard"
+import { hasUsableIdentifier, contactPointsToBuy, readEnrichmentPurchaseHistory, enrichmentRepurchaseRefusal, MAIL_ADDRESS_ENRICHMENT_TRIGGER, holdsRuledOutAddress } from "./identifier-guard"
 // Wave 142 (lane 142D): the inline drain dispatch — pure, the drain itself is imported lazily inside it.
 import { dispatchInlineEnrichmentDrain, type InlineEnrichmentDrain, type InlineDrainDispatch } from "./inline-drain"
 import { collectError } from "@/lib/errors/collect-error"
@@ -248,7 +248,7 @@ export async function queueContactEnrichment(params: {
 
   const { data: contact, error: readError } = await supabase
     .from("contacts")
-    .select("id, first_name, last_name, email, phone, enriched_at, last_enriched_at")
+    .select("id, first_name, last_name, email, phone, enriched_at, last_enriched_at, mailing_address, mailing_address_verified, mailing_address_source")
     .eq("id", contactId)
     .eq("brokerage_id", brokerageId)
     .maybeSingle()
@@ -270,7 +270,7 @@ export async function queueContactEnrichment(params: {
     .filter(Boolean)
     .map((t) => new Date(t as string).getTime())
     .filter((t) => !Number.isNaN(t))
-  if (stamps.length > 0 && Date.now() - Math.max(...stamps) < freshnessMs) {
+  if (params.triggerType !== MAIL_ADDRESS_ENRICHMENT_TRIGGER && stamps.length > 0 && Date.now() - Math.max(...stamps) < freshnessMs) {
     return { queued: false, reason: "recently_enriched" }
   }
 
@@ -293,7 +293,7 @@ export async function queueContactEnrichment(params: {
     brokerageId, column: "contact_id", subjectId: contactId, enrichmentType: params.enrichmentType ?? "skip_trace",
   })
   const refusal = enrichmentRepurchaseRefusal(history, {
-    triggerType: params.triggerType, requestedByUserId: params.requestedByUserId,
+    triggerType: params.triggerType, requestedByUserId: params.requestedByUserId, lobRuledAddressHeld: holdsRuledOutAddress(contact),
   })
   if (refusal) return { queued: false, reason: refusal.reason, error: refusal.error }
 

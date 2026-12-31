@@ -632,12 +632,50 @@ export async function applyReturnedMailHandling(svc: SenderClient, args: { broke
   if (sibErr) errors.push(`siblings read: ${sibErr.message}`)
   const plan = planReturnedMailHandling(args.recipient, ((siblings ?? []) as ReturnedMailRecipient[]))
 
+  // "Same address" is the ONE normalizer's answer (normalizeAddressKey, as address-suppression.ts uses), plus the unit it
+  // ignores on purpose. An address it refuses (a PO Box, no ZIP) falls back to the text.
+  const { normalizeAddressKey } = await import("@/lib/analytics/prediction-accuracy")
+  const text = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase()
+  const unit = (v: unknown) => /(?:\b(?:apartment|apt|unit|suite|ste)\b\.?|#)\s*([\w-]+)/.exec(text(v))?.[1] ?? ""
+  const addressKey = (street: string | null | undefined, zip: string | null | undefined) => {
+    const key = normalizeAddressKey(street, zip)
+    return key ? `${key}|${unit(street)}` : text(street)
+  }
+
   let entityRowsPatched = 0
   for (const [table, id] of [["leads", plan.leadId], ["contacts", plan.contactId]] as const) {
     if (!id) continue
+    // A LATE return from an address the record no longer holds says nothing about the one it holds now.
+    const { data: now, error: nowError } = await svc.from(table).select("mailing_address, mailing_zip").eq("id", id).eq("brokerage_id", args.brokerageId).maybeSingle()
+    const held = now as { mailing_address?: string | null; mailing_zip?: string | null } | null
+    if (!nowError && held?.mailing_address && args.recipient.address_line1
+      && addressKey(held.mailing_address, held.mailing_zip ?? args.recipient.zip) !== addressKey(args.recipient.address_line1, args.recipient.zip ?? held.mailing_zip)) continue
     const { data, error } = await svc.from(table).update({ ...plan.entityPatch, updated_at: new Date().toISOString() }).eq("id", id).eq("brokerage_id", args.brokerageId).select("id")
     if (error) errors.push(`${table} address record: ${error.message}`)
     else entityRowsPatched += Array.isArray(data) ? data.length : 0
+  }
+
+  // The record now holds an address a piece came back from: the same re-pull as a Lob "no" (wave 160 TZC).
+  if (entityRowsPatched > 0) {
+    try {
+      // ONE re-pull per PERSON and bounced address: the action ledger's idempotency key settles two copies of one webhook and
+      // two different pieces coming back from one mailbox; a later address that bounces is asked about again.
+      const { withActionLedger } = await import("@/lib/kernel/action-ledger")
+      await withActionLedger<void>(
+        { brokerageId: args.brokerageId, action: "data.mailing_address.repull", actor: { type: "system" }, subject: { type: plan.contactId ? "contact" : "lead", id: (plan.contactId ?? plan.leadId) as string }, channel: "direct_mail", systemSource: "returned_mail", idempotencyKey: `returned-repull:${args.brokerageId}:${plan.contactId ?? plan.leadId}:${addressKey(args.recipient.address_line1, args.recipient.zip)}` },
+        async () => {
+          if (plan.contactId) {
+            const { triggerSignalRescrape } = await import("@/lib/lead-pipeline/contact-signal-rescrape")
+            await triggerSignalRescrape({ contactId: plan.contactId, brokerageId: args.brokerageId, signal: "address_undeliverable" })
+          } else if (plan.leadId) {
+            const { queueLeadEnrichment } = await import("@/lib/enrichment/lead-enrichment-core")
+            const { MAIL_ADDRESS_ENRICHMENT_TRIGGER } = await import("@/lib/enrichment/identifier-guard")
+            await queueLeadEnrichment({ leadId: plan.leadId, brokerageId: args.brokerageId, triggerType: MAIL_ADDRESS_ENRICHMENT_TRIGGER })
+          }
+        },
+        { settle: () => ({ status: "executed", outcome: "queued" }), replay: () => undefined },
+      )
+    } catch (err) { errors.push(`address re-pull: ${(err as Error)?.message ?? String(err)}`) }
   }
 
   let siblingsStopped = 0
