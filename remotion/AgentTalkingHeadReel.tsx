@@ -60,7 +60,7 @@ import { compositionBookends, hostWordsPerMinute } from "../lib/video/duration-m
 import { fitBodyVisualPlan, fullPresenterBox, safeInsets, segmentAtFrame, type BodyTreatment, type BodyVisualPlan } from "../lib/video/body-visual-model"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaFrame, cinemaLowerThirdPlacement } from "../lib/video/cinema-finish"
-import { AdPlacementChrome } from "./components/AdPlacementChrome"
+import { AdPlacementChrome, presenterLineBand } from "./components/AdPlacementChrome"
 import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
 export interface AgentTalkingHeadReelProps {
@@ -188,6 +188,8 @@ export const AgentTalkingHeadReel: React.FC<AgentTalkingHeadReelProps> = ({
     : hasBroll ? "avatar_pip" : "full_avatar"
   const showBroll = hasBroll && treatment !== "full_avatar"
   const safe = safeInsets(width, height)
+  // Top content starts under the AI line (and a placed cut's lockup) when there is a generated presenter.
+  const topBand = presenterDisclosureOf({ presenter, avatarVideoUrl }) ? presenterLineBand(width, height, !!placement) : 0
   // WAVE 87 (lane 87D) — the frame's type scale and the lower-third's place and
   // time, from the ONE cinema frame (lib/video/cinema-finish.ts). The lane's
   // real render found the strap parked under the caption band for the whole
@@ -202,7 +204,11 @@ export const AgentTalkingHeadReel: React.FC<AgentTalkingHeadReelProps> = ({
   // With B-roll behind, the presenter is the narrator circle above the lower third; full frame, the box stands. On a
   // pure cutaway (`broll`) the presenter is off screen: the voice continues, the footage carries the beat.
   const keyed = avatarVideoTransparent === true && !!avatarVideoUrl
-  const fullBox: React.CSSProperties = { ...fullPresenterBox(width, height), ...(keyed ? {} : { borderRadius: 12, boxShadow: `0 0 0 6px ${brand.accentColor}, 0 18px 44px rgba(0,0,0,0.4)` }) }
+  // The top strips moved down by topBand, so the presenter does too (and shrinks to stay inside the safe bottom):
+  // otherwise the headline strip lies across the face.
+  const stand = fullPresenterBox(width, height)
+  const size = Math.min(stand.width, height - safe.bottom - stand.top - topBand)
+  const fullBox: React.CSSProperties = { ...(topBand ? { top: stand.top + topBand, left: Math.round((width - size) / 2), width: size, height: size } : stand), ...(keyed ? {} : { borderRadius: 12, boxShadow: `0 0 0 6px ${brand.accentColor}, 0 18px 44px rgba(0,0,0,0.4)` }) }
 
   return (
     <AbsoluteFill style={{ backgroundColor: brand.primaryColor, fontFamily: "system-ui, -apple-system, sans-serif" }}>
@@ -282,7 +288,7 @@ export const AgentTalkingHeadReel: React.FC<AgentTalkingHeadReelProps> = ({
               the frame to the topic strip. */}
           {stingFrames > 0 && (
             <div style={{
-              position: "absolute", top: safe.top, left: safe.left, right: safe.right,
+              position: "absolute", top: safe.top + topBand, left: safe.left, right: safe.right,
               padding: `${Math.round(type.body * 0.5)}px ${Math.round(type.body * 0.7)}px`,
               backgroundColor: `${brand.primaryColor}E0`, borderRadius: 12, textAlign: "center",
               boxShadow: `inset 0 -${Math.max(3, Math.round(type.body * 0.12))}px 0 ${brand.accentColor}`,
@@ -308,7 +314,7 @@ export const AgentTalkingHeadReel: React.FC<AgentTalkingHeadReelProps> = ({
             // the platforms' top UI band) and on the frame's body type step.
             // 87D2: it takes the top of the frame once the hook sting leaves.
             opacity: stingFrames > 0 ? interpolate(frame - COVER, [stingFrames - 4, stingFrames + 8], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) : 1,
-            position: "absolute", top: safe.top, left: safe.left, right: safe.right,
+            position: "absolute", top: safe.top + topBand, left: safe.left, right: safe.right,
             padding: `${Math.round(type.body * 0.4)}px ${Math.round(type.body * 0.7)}px`,
             backgroundColor: brand.accentColor,
             color: brand.primaryColor,

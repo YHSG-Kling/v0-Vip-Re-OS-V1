@@ -55,7 +55,7 @@ import { CaptionLayer } from "./components/CaptionLayer"
 import { AvatarPIP } from "./components/AvatarPIP"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaFrame } from "../lib/video/cinema-finish"
-import { AdPlacementChrome, HookHeadline } from "./components/AdPlacementChrome"
+import { AdPlacementChrome, HookHeadline, presenterLineBand } from "./components/AdPlacementChrome"
 import { adPlacementOf, presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
 export type StatDirection = "up_good" | "up_bad" | "down_good" | "down_bad" | "flat"
@@ -168,7 +168,9 @@ const StatCard: React.FC<{
   downColor:    string
   /** The narrator circle's band on a tall frame (0 where the circle sits beside the panel). */
   reserve:      number
-}> = ({ stat, index, accentColor, upColor, downColor, reserve }) => {
+  /** The AI line's band under the safe top (0 without a generated presenter). */
+  lineBand:     number
+}> = ({ stat, index, accentColor, upColor, downColor, reserve, lineBand }) => {
   const frame    = useCurrentFrame()
   const tone     = DIR_TONE[stat.direction]
   const dirColor = tone === "good" ? upColor : tone === "bad" ? downColor : "#9CA3AF"
@@ -182,7 +184,7 @@ const StatCard: React.FC<{
       // `position: "relative"` puts the panel in the positioned layer, painted after the backdrop.
       position: "relative",
       // On a tall frame it centres between the header chips (the top fifth) and the circle.
-      top: reserve ? "20%" : 0, height: reserve ? `calc(80% - ${reserve}px)` : "100%", display: "flex", flexDirection: "column",
+      top: reserve ? `calc(20% + ${lineBand}px)` : 0, height: reserve ? `calc(80% - ${reserve + lineBand}px)` : "100%", display: "flex", flexDirection: "column",
       justifyContent: "center", alignItems: "flex-start",
       padding: "0 88px 0 88px",
     }}>
@@ -275,7 +277,8 @@ export const MarketUpdateReel: React.FC<MarketUpdateReelProps> = ({
   const hookLine = typeof hook === "string" && hook.trim() ? hook.trim() : null
   const source   = typeof sourceLine === "string" && sourceLine.trim() ? sourceLine.trim() : null
   // With a placement the identity line takes the safe top inset; the area chip and the citation sit below it.
-  const chromeH  = adPlacementOf({ placement }) ? Math.round(type.caption * 1.5) + 12 : 0
+  const lineBand = presenterDisclosureOf({ presenter, avatarVideoUrl }) ? presenterLineBand(width, height, !!adPlacementOf({ placement })) : 0
+  const chromeH  = lineBand || (adPlacementOf({ placement }) ? Math.round(type.caption * 1.5) + 12 : 0)
   // With a placement the presenter ring drops below that stack: in its top-right corner it sat on the identity
   // line and the citation in every ratio (lane ZV renders, 9:16 / 4:5 / 1:1). The box widens for a keyed clip.
   const timeline = computeAssemblyTimeline({ durationInFrames, introFrames: COVER, outroFrames: CTA })
@@ -359,7 +362,7 @@ export const MarketUpdateReel: React.FC<MarketUpdateReelProps> = ({
               accentColor: brand.accentColor, primaryColor: brand.primaryColor,
               avatarDurationSeconds, avatarVideoTransparent, fps: FPS,
               startFrame: p.from, endFrame: p.from + p.durationInFrames }} />
-            <StatCard reserve={height / width >= 1.7 ? narratorReserve(width, height, narratorBoxSize(200, avatarVideoTransparent === true && !!avatarVideoUrl)) : 0} stat={stats[i]} index={(i + 1) as 1 | 2 | 3} accentColor={brand.accentColor}
+            <StatCard lineBand={lineBand} reserve={height / width >= 1.7 ? narratorReserve(width, height, narratorBoxSize(200, avatarVideoTransparent === true && !!avatarVideoUrl)) : 0} stat={stats[i]} index={(i + 1) as 1 | 2 | 3} accentColor={brand.accentColor}
               upColor={upColor} downColor={downColor} />
           </AbsoluteFill>
         </Sequence>

@@ -350,7 +350,7 @@ export const PartnersMeetingReel: React.FC<PartnersMeetingReelProps> = ({
       {/* THE PRESENTER'S DISCLOSURE, BURNED IN (lane MD2b, P2-5): the presenter is a D-ID clip — the named AI assistant, or the
           agent — said in the frame on every frame before the end card (remotion/components/AdPlacementChrome.tsx). */}
       <AdPlacementChrome placement={null} brokerageName={brand.brokerageName} showEhoMark={showEho}
-        accentColor={brand.accentColor} hiddenFromFrame={durationInFrames - OUTRO} presenterDisclosure={presenterDisclosureOf({ presenter })} />
+        accentColor={brand.accentColor} hiddenFromFrame={durationInFrames - OUTRO} offsetTop={84} presenterDisclosure={presenterDisclosureOf({ presenter })} />
     </AbsoluteFill>
   )
 }

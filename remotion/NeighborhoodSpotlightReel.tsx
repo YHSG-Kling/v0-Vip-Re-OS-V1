@@ -44,7 +44,7 @@ import { brollMountWindows } from "../lib/video/body-visual-model"
 import { CaptionLayer } from "./components/CaptionLayer"
 import type { CaptionCue } from "../lib/video/caption-plan"
 import { cinemaBadgeSlot, cinemaFrame } from "../lib/video/cinema-finish"
-import { AdPlacementChrome, HookHeadline } from "./components/AdPlacementChrome"
+import { AdPlacementChrome, HookHeadline, presenterLineBand } from "./components/AdPlacementChrome"
 import { adPlacementOf, presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
 /** Clearance the presenter ring keeps above the highlight-chip row (the chips' own
@@ -138,7 +138,8 @@ export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps>
   const hookLine = typeof hook === "string" && hook.trim() ? hook.trim() : null
   const source   = typeof sourceLine === "string" && sourceLine.trim() ? sourceLine.trim() : null
   // With a placement the identity line takes the safe top inset; the tagline sits below it.
-  const chromeH  = adPlacementOf({ placement }) ? Math.round(type.caption * 1.5) + 12 : 0
+  const chromeH  = presenterDisclosureOf({ presenter, avatarVideoUrl }) ? presenterLineBand(width, height, !!adPlacementOf({ placement }))
+    : adPlacementOf({ placement }) ? Math.round(type.caption * 1.5) + 12 : 0
   // WAVE 90 (lane 90E — the lane's real render): the highlight chips sat 56 px
   // from the bottom edge (under the platform UI AND under the burned-in caption
   // band), the presenter ring at a typed 160 px (across the caption band), the
