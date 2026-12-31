@@ -161,6 +161,7 @@ export async function editAdPlanAction(campaignId: string, version: number, edit
 
 /** "Approve and start": the plan and ad lines are approved, then the launch door releases the spend or files the request. */
 export async function approveAdPlanAction(campaignId: string, version: number): Promise<{ success: boolean; error?: string; message?: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const who = await planActor()
   if ("error" in who) return { success: false, error: who.error }
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
@@ -193,6 +194,7 @@ export async function adLoopItemsAction(campaignId: string): Promise<Array<{ id:
 }
 
 export async function approveAdLoopItemAction(campaignId: string, actionId: string): Promise<{ success: boolean; error?: string }> {
+  { const machine = await (await import("@/lib/kernel/approval-authority")).machineDeciderRefusalForSession(); if (machine) return { success: false, error: machine } } // a machine never approves (MN2 P2-3)
   const session = await getStaffAgentContext()
   if (!session.isAuthenticated || !session.brokerageId) return { success: false, error: "Not authenticated" }
   // the action must be one of this tenant's open items before the executor sees it
