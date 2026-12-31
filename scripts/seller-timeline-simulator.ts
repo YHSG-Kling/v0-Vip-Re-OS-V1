@@ -10,7 +10,7 @@
  *
  * Run: npx tsx scripts/seller-timeline-simulator.ts   (npm run test:seller-timeline)
  */
-import { computeSellerListingTimeline, timelineRank } from "../lib/kernel/seller-listing-timeline"
+import { computeSellerListingTimeline, timelineRank } from "../lib/kernel/listing-inventory-radar"
 
 let passed = 0, failed = 0
 const failures: string[] = []

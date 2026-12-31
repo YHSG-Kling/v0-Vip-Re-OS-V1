@@ -9,7 +9,7 @@
  * Layer 2 (live, creds-gated): seed an overdue 'scheduled' touchpoint → the reaper flips it to 'skipped'
  * + escalates ONE agent alert → idempotent re-run does nothing → clean up.
  */
-import { classifyStuckTouchpoint, STALE_TOUCHPOINT_GRACE_DAYS } from "../lib/sphere/lifetime-touchpoint-reaper-policy"
+import { classifyStuckTouchpoint, STALE_TOUCHPOINT_GRACE_DAYS } from "../lib/sphere/lifetime-touchpoint-reaper"
 
 let pass = 0, fail = 0
 const fails: string[] = []

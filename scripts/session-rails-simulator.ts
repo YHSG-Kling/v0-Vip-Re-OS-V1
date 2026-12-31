@@ -109,7 +109,7 @@ console.log("\n── KEEP-ONE: recruiting depth already has its single brains �
   // SECOND flight-risk scorer. The investigation found both already exist and
   // are richer — these checks make that consolidation a CI invariant.
   check("recruit PRIORITY has ONE brain: the switch-propensity scout, riding the weekly recruit-outreach cron",
-    existsSync(join(process.cwd(), "lib/recruiting/switch-propensity.ts"))
+    existsSync(join(process.cwd(), "lib/recruiting/switch-propensity-scout.ts"))
     && src("app/api/cron/recruit-outreach/route.ts").includes("runSwitchPropensityScoutAll")
     && !existsSync(join(process.cwd(), "lib/kernel/recruit-retention.ts")))
   check("agent RETENTION has ONE brain: the retention radar, riding the daily compliance-monitoring cron",

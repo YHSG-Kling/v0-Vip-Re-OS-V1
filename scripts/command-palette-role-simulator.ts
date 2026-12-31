@@ -4,7 +4,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  * THE COMMAND PALETTE SHOWED EVERY ENTRY TO EVERY USER.
  *
- * app/components/command-palette.tsx offered its whole roster — broker
+ * app/components/layout/app-shell.tsx offered its whole roster — broker
  * dashboard, TC dashboard, lender pipeline, admin surfaces, financials —
  * to any authenticated user regardless of role. Owner ruled: build the filter.
  *

@@ -12,7 +12,7 @@
  *
  * Run: npx tsx scripts/buyer-stall-predictor-simulator.ts   (npm run test:buyer-stall-predictor)
  */
-import { predictBuyerStall } from "../lib/intelligence/buyer-stall-predictor"
+import { predictBuyerStall } from "../lib/intelligence/buyer-stall-predictor-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

@@ -1286,7 +1286,7 @@ async function main() {
   {
     const rr = await import("../lib/referrals/referral-record")
     const runner = await import("../lib/referrals/referral-reciprocity-runner")
-    const pure = await import("../lib/referrals/referral-reciprocity")
+    const pure = await import("../lib/referrals/referral-reciprocity-runner")
     const inbound = await import("../lib/communications/inbound-record")
     const consent = await import("../lib/kernel/compliance/require-contact-consent")
     const VQ = { lend: "00000000-0000-4000-8000-0000000dq001", twinA: "00000000-0000-4000-8000-0000000dq002", twinB: "00000000-0000-4000-8000-0000000dq003", beta: "00000000-0000-4000-8000-0000000dq004", sphereNamed: "00000000-0000-4000-8000-0000000dq005" }
@@ -1333,7 +1333,7 @@ async function main() {
     check("PURE: the verdict reads inbound only — the input has no outbound field, and 4 received → thank_referrer; 1 → insufficient",
       pure.classifyReciprocity({ partnerId: "x", partnerName: "X", partnerType: "mortgage_broker", received: 4 } as never).status === "thank_referrer"
       && pure.classifyReciprocity({ partnerId: "y", partnerName: "Y", partnerType: "mortgage_broker", received: 1 } as never).status === "insufficient"
-      && !/\bsent\b|vendor_bookings/.test(blankStrings(code("lib/referrals/referral-reciprocity.ts"))))
+      && !/\bsent\b|vendor_bookings/.test(blankStrings(code("lib/referrals/referral-reciprocity-runner.ts"))))
 
     // ── Q2 · the exact-name AUTO-LINK is a SUGGESTION staff confirm ──
     const sugg = bells(runner.PARTNER_VENDOR_LINK_SUGGESTION_TYPE)

@@ -11,7 +11,7 @@
  *
  * Run: npx tsx scripts/nothing-dropped-simulator.ts   (npm run test:nothing-dropped)
  */
-import { findDroppingBalls, summarizeSweep, type DropCandidate } from "../lib/kernel/nothing-dropped"
+import { findDroppingBalls, summarizeSweep, type DropCandidate } from "../lib/kernel/nothing-dropped-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

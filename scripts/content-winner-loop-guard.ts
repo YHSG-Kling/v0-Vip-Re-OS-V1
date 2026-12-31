@@ -28,7 +28,7 @@
  */
 import { readFileSync } from "node:fs"
 import { stripComments } from "./strip-comments"
-import { judgeContentWinner, WINNER_LIFT, WINNER_MIN_IMPRESSIONS, WINNER_MIN_BASELINE_POSTS } from "../lib/marketing/content-winner-verdict"
+import { judgeContentWinner, WINNER_LIFT, WINNER_MIN_IMPRESSIONS, WINNER_MIN_BASELINE_POSTS } from "../lib/marketing/content-winner"
 import { creativeFromPost } from "../lib/ads/promote-post"
 
 let pass = 0
@@ -40,7 +40,7 @@ const check = (n: string, c: boolean, detail?: string) => {
 const src = (p: string) => stripComments(readFileSync(p, "utf8"))
 
 const EMIT    = src("lib/marketing/content-winner.ts")
-const VERDICT = src("lib/marketing/content-winner-verdict.ts")
+const VERDICT = src("lib/marketing/content-winner.ts")
 const PROMOTE = src("lib/ads/promote-post.ts")
 const MANAGER = src("lib/ads/ad-manager.ts")
 const SYNC    = src("app/api/cron/social-analytics-sync/route.ts")

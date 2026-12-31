@@ -13,7 +13,7 @@
  *
  * Run: npx tsx scripts/reactivation-sequence-simulator.ts   (npm run test:reactivation-sequence)
  */
-import { followupSuppresses } from "../lib/lead-pipeline/reactivation-cadence"
+import { followupSuppresses } from "../lib/lead-pipeline/reactivation-enroller"
 import { readFileSync } from "node:fs"
 import { CHECK_VOCABULARIES } from "./check-vocabularies"
 

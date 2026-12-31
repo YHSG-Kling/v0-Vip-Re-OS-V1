@@ -198,7 +198,7 @@ const P = {
   CC: "app/dashboard/admin/command-center/command-center-client.tsx",
   EF: "app/dashboard/admin/command-center/exceptions-first-panel.tsx",
   PAGE: "app/dashboard/admin/command-center/page.tsx",
-  BAR: "app/dashboard/admin/command-center/command-bar.tsx",
+  BAR: "app/dashboard/admin/command-center/command-center-client.tsx",
   QRC: "app/dashboard/admin/command-center/quarterly-review-card.tsx",
   ACC: "app/dashboard/admin/command-center/autonomy-accuracy-card.tsx",
   PD: "app/dashboard/admin/command-center/policy-decisions-panel.tsx",

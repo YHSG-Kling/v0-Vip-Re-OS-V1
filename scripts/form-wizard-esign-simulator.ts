@@ -38,7 +38,7 @@ import { matchStatePackage } from "../lib/forms/state-package-match"
 import { getStateForms } from "../lib/state-forms/registry"
 import { prefillPropertyIntoPdf } from "../lib/forms/prefill-property-into-pdf"
 import { fillPdfForm, readPdfTextFields } from "../lib/forms/pdf-form-fill"
-import { googleDriveGranted, buildDriveMultipartBody, driveFileOpenUrl } from "../lib/esign/google-drive-upload"
+import { googleDriveGranted, buildDriveMultipartBody, driveFileOpenUrl } from "../lib/esign/google-esign-handoff"
 
 const ROOT = process.cwd()
 let passed = 0, failed = 0

@@ -11,7 +11,7 @@
  *
  * Run: npx tsx scripts/manager-touch-provenance-simulator.ts   (npm run test:touch-provenance-standup)
  */
-import { aggregateTouchProvenance } from "../lib/intelligence/manager-touch-provenance"
+import { aggregateTouchProvenance } from "../lib/intelligence/manager-standup"
 
 let passed = 0, failed = 0
 const failures: string[] = []
@@ -54,7 +54,7 @@ async function main() {
   if (!hasCreds) { console.log("  ⏭  Skipped — SUPABASE creds not set (Layer 1 ran)."); return report() }
 
   const { createServiceClient } = await import("../lib/supabase/service")
-  const { summarizeManagerTouches } = await import("../lib/intelligence/manager-touch-provenance")
+  const { summarizeManagerTouches } = await import("../lib/intelligence/manager-standup")
   const svc = createServiceClient()
   const { data: brokerage } = await svc.from("brokerages").select("id").limit(1).maybeSingle()
   if (!brokerage) { console.log("  ⏭  Skipped — need a real brokerage."); return report() }

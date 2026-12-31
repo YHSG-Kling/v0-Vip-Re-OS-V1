@@ -9,8 +9,8 @@
  *
  * Run: npx tsx scripts/health-lifecycle-simulator.ts   (npm run test:health-lifecycle)
  */
-import { lifecyclePlayForHealth } from "../lib/intelligence/health-lifecycle-play"
-import { winbackVideoPlan } from "../lib/intelligence/winback-video"
+import { lifecyclePlayForHealth } from "../lib/intelligence/health-lifecycle-runner"
+import { winbackVideoPlan } from "../lib/intelligence/health-lifecycle-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

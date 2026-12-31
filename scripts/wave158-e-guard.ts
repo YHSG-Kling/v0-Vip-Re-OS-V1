@@ -132,7 +132,7 @@ const BY_SPEC: Record<string, string> = {
   // No model is ever called from this guard: the narration falls back to its deterministic script.
   "@/lib/ai/generate": "export async function generateAIText(){ throw new Error('no model in the wave158-e guard') }",
   "@/lib/video/reel-brand": "export async function resolveReelBrand(){ return { primaryColor: '#1f3a5f', accentColor: '#c8a24a', brokerageName: 'Harbour & Co.', logoUrl: null } }",
-  "@/lib/listing-presentation/marketing-system-resolver": "export async function resolveMarketingSystem(){ return { text: '', claims: [] } }",
+  "@/lib/listing-presentation/section-render": "export async function resolveMarketingSystem(){ return { text: '', claims: [] } }",
   // THE VOICE IS NEVER SYNTHESIZED HERE — counted: the consent gate decides whether this is reached at all.
   "@/lib/video/reel-voiceover": "export async function prepareReelVoiceover(){ globalThis.__W158E.voiceovers++; return null }",
   "@/lib/video/video-metering": "export async function gateVideoCreation(){ return { allowed: false, reason: 'stub' } }; export async function meterVideoCreation(){}",

@@ -109,7 +109,7 @@ async function renderTree(which: "before" | "after", root: string, React: any, r
   const { Sidebar } = await loadFrom(root, "app/components/layout/sidebar.tsx")
   const { Header } = await loadFrom(root, "app/components/layout/header.tsx")
   const { ShellProvider } = await loadFrom(root, "app/components/layout/shell-context.tsx")
-  const { MobileBottomNav } = await loadFrom(root, "app/components/layout/mobile-bottom-nav.tsx")
+  const { MobileBottomNav } = await loadFrom(root, "app/components/layout/app-shell.tsx")
   const { TodaysFocusCard } = await loadFrom(root, "app/components/shell/todays-focus-card.tsx")
   const EF = await loadFrom(root, "app/dashboard/admin/command-center/exceptions-first-panel.tsx")
   const { ScopeSwitcher } = await loadFrom(root, "app/dashboard/admin/command-center/scope-switcher.tsx")

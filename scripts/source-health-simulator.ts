@@ -8,7 +8,7 @@
  *
  * Run: npx tsx scripts/source-health-simulator.ts   (npm run test:source-health)
  */
-import { aggregateSourceHealth } from "../lib/lead-pipeline/source-health"
+import { aggregateSourceHealth } from "../lib/lead-pipeline/source-lifetime-health-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

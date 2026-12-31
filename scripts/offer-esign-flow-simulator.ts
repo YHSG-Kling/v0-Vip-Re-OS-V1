@@ -15,7 +15,7 @@
  * Run: npx tsx scripts/offer-esign-flow-simulator.ts   (npm run test:offer-esign-flow)
  */
 import { buildSignersFromContacts } from "../lib/intelligence/offer-signers"
-import { scanOfferDocCompleteness } from "../lib/intelligence/offer-doc-completeness"
+import { scanOfferDocCompleteness } from "../lib/intelligence/offer-doc-completeness-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

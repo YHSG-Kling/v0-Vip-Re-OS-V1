@@ -5,8 +5,35 @@ import { createContext } from "react"
 // Import directly from the hook file to avoid a circular barrel reference.
 import { useAuth as useCanonicalAuth } from "@/lib/auth/useAuth"
 import type { AuthState } from "@/lib/auth/useAuth"
-import { Toaster } from "@/components/ui/toaster"
 import { Toaster as SonnerToaster } from "@/app/components/ui/sonner"
+import { useToast } from "@/hooks/use-toast"
+import { Toast, ToastClose, ToastDescription, ToastProvider, ToastTitle, ToastViewport } from "@/components/ui/toast"
+
+// TOMBSTONE: app/components/ui/toaster.tsx merged here (its one importer); this file is the survivor.
+export function Toaster() {
+  const { toasts } = useToast()
+
+  return (
+    <ToastProvider>
+      {toasts.map(function ({ id, title, description, action, ...props }) {
+        return (
+          <Toast key={id} {...props}>
+            <div className="grid gap-1">
+              {title && <ToastTitle>{title}</ToastTitle>}
+              {description && (
+                <ToastDescription>{description}</ToastDescription>
+              )}
+            </div>
+            {action}
+            <ToastClose />
+          </Toast>
+        )
+      })}
+      <ToastViewport />
+    </ToastProvider>
+  )
+}
+
 
 // TOMBSTONE (orphan doctrine §1.1 — a DUPLICATE exists; wave 159 round QZ, lane QB, 2026-12-16):
 // contexts/AuthContext.tsx, the "BACKWARD-COMPAT SHIM" whose one remaining importer was THIS file, is deleted.
