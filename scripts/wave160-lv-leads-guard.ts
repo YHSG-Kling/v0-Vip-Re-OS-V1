@@ -848,7 +848,7 @@ async function main() {
     check("r9: CONTROL: a brokerage-paid proposal is still approved by a finance admin", houseOk.r.ok === true && houseOk.daily(3) === 25, { r: houseOk.r, d: houseOk.daily(3) })
     const direct = money([1, 3], [])
     rows(direct, "ad_manager_actions").push(queued("shift_ad_budget", 1))
-    const sneak = await am.executeAdManagerAction(U(950), BROKER)
+    const sneak = await am.executeAdManagerAction(U(950), BROKER, A) // FIXTURE MOVED: the executor is told the tenant
     check("r9: …and the executor itself refuses a broker, called without the door", sneak.status === "skipped" && rows(direct, "ad_campaigns").every((c) => c.daily_budget === 20), sneak)
 
     // r10: the payer can reach the proposal from the bell and close it.
