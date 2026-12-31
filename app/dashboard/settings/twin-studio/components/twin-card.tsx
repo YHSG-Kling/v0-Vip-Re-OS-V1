@@ -227,7 +227,7 @@ export function TwinCard({ twin, canEdit, consentWording: VOICE_CONSENT_WORDING,
               return (
                 <div className="text-muted-foreground space-y-0.5">
                   <p>Confirmed {when(r.confirmedAt) ? `on ${when(r.confirmedAt)} ` : ""}by {by(r.confirmedBy)}, {door}.</p>
-                  <p>{r.wordingApproved ? "Under the approved consent wording." : "Under consent wording still pending owner / counsel approval."}</p>
+                  <p>{r.wordingApproved ? "Under the approved consent wording." : "Under consent wording still pending approval by VIPAgents.ai."}</p>
                   {r.forThisAgent === false && <p>This consent was recorded for a different agent on your account.</p>}
                   {r.state === "revoked" && <p>Withdrawn {when(r.revokedAt) ? `on ${when(r.revokedAt)} ` : ""}by {by(r.revokedBy)}.</p>}
                 </div>

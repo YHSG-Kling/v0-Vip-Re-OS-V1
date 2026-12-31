@@ -168,7 +168,7 @@ function WireFraudDraftPanel({ compact = false }: { compact?: boolean }) {
       data-wire-fraud-draft={d.version}
     >
       <p className="text-xs font-semibold uppercase tracking-wide">
-        Draft — awaiting licensed counsel — not final legal text
+        Draft — not in force until VIPAgents.ai records its approval of this wording
       </p>
       <p className="mt-1 text-xs">
         This is the wording held for review. It is not shown to clients and viewing it here does not acknowledge or pass this check.

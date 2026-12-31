@@ -98,7 +98,7 @@ async function platformMarketingConsentPatch(input: { given?: boolean; version?:
  */
 async function platformCommunicationConsentPatch(raw: unknown, provided: { email: string; phone: string | null }, surface: string): Promise<Record<string, unknown> | null> {
   if (raw == null) return null
-  const [{ platformCommunicationChoices, CONSENT_COUNSEL_REVIEW_LABEL }, { createHash }, { headers }] = await Promise.all([
+  const [{ platformCommunicationChoices }, { createHash }, { headers }] = await Promise.all([
     import("@/lib/kernel/compliance/consent-component"), import("node:crypto"), import("next/headers"),
   ])
   const at = new Date().toISOString()
@@ -114,7 +114,7 @@ async function platformCommunicationConsentPatch(raw: unknown, provided: { email
         text_sha256: createHash("sha256").update(c.text, "utf8").digest("hex"), text_version: c.textVersion, ...c.evidence,
       })),
       how_to_withdraw: "reply STOP to any text, use the unsubscribe link in any email, or the privacy request page — withdrawing is as easy as giving",
-      wording_status: `${CONSENT_COUNSEL_REVIEW_LABEL} — draft wording; nothing sends on these choices`,
+      wording_status: "draft wording, held until VIPAgents.ai approves it — nothing sends on these choices",
     },
   }
 }

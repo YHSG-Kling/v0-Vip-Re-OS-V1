@@ -49,7 +49,7 @@ type UnresolvedKind = Extract<VisitorIdentityKind, "anonymous_session">
 const VISITOR_PRIVACY_POLICY = {
   gpc: "no_new_person_link_and_no_person_attributed_visit",
   personOptOutChannel: "website_tracking",
-  status: "IMPLEMENTED ENGINEERING DEFAULT — FINAL POLICY PENDING COUNSEL",
+  status: "IMPLEMENTED ENGINEERING DEFAULT — FINAL POLICY PENDING THE OWNER'S APPROVAL",
 } as const
 
 /** The opt-out channel value revocation writes onto contacts.opt_out_channels / leads.opt_out_channels. */

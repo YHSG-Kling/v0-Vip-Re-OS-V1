@@ -275,8 +275,9 @@ export function PhoneSettingsClient({ initialSettings, genericVoices, allowanceS
   // shut needs no consent for anything this seat can do, and the box was only saying so.
   const consentNeeded = !consentStatus || consentStatus.voiceKind === "clone" || (clonesAllowed && settings.canChangeSettings)
   // WHO TURNS RECORDING ON (said at the recording row, only when the check ran): lib/did/contract.ts IVC_OWNER_DECISION — the
-  // platform owner's code change after counsel's decision; "nothing in a tenant's settings can lift it".
-  const recordingTurnedOnBy = consentStatus ? " The platform's owner turns it on, after counsel's decision, in a platform update. No setting here or in your brokerage does." : ""
+  // platform owner's code change; "nothing in a tenant's settings can lift it". WORDING MOVED 2026-12-30 (owner ruling "clear the
+  // counsel wording"): the sentence named counsel's decision; the decision is the owner's.
+  const recordingTurnedOnBy = consentStatus ? " The platform's owner turns it on in a platform update. No setting here or in your brokerage does." : ""
 
   // The number search — Add a Number's body, unchanged, now the Pick path of the one step-1 card (lane SD). It keeps its anchor.
   const numberSearch = (

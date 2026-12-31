@@ -481,7 +481,7 @@ async function main() {
     const cb = await tryLoad("app/components/forms/ConsentBoxes.tsx")
     const boxesHtml = await renderHtml(cb, "ConsentBoxes", { door: "web_form", brandName: BRAND, value: cc.EMPTY_CONSENT_VALUE, onChange: () => {} })
     check("T48 POSITIVE every C15 form says, beside its boxes, that the phone number is for the reply and is NOT a marketing sign-up (held draft shown with its label)",
-      /data-consent-wording="phone_field_note"/.test(boxesHtml.html) && /does not sign you up for marketing calls or texts/.test(boxesHtml.html) && boxesHtml.html.includes(BRAND) && /HELD FOR OWNER/.test(boxesHtml.html), boxesHtml.err)
+      /data-consent-wording="phone_field_note"/.test(boxesHtml.html) && /does not sign you up for marketing calls or texts/.test(boxesHtml.html) && boxesHtml.html.includes(BRAND) && /HELD UNTIL VIPAgents\.ai APPROVES THIS VERSION/.test(boxesHtml.html), boxesHtml.err)
     check("T48 NEGATIVE no box is pre-checked in the rendered component (the phone note adds no box)", !/checked=""/.test(boxesHtml.html) && (boxesHtml.html.match(/type="checkbox"/g) ?? []).length >= 2)
 
     // the platform action validates on the server (the browser's check is a convenience)
@@ -697,7 +697,7 @@ async function main() {
     const cb = await tryLoad("app/components/forms/ConsentBoxes.tsx")
     const notice = await renderHtml(cb, "AutomatedAssistantNotice", { brandName: BRAND })
     check("T46 POSITIVE rendered: the notice names the brokerage, carries its wording key and version, and shows the held label while it is a draft",
-      /automated assistant for Harbor Realty that uses AI/.test(notice.html) && /data-consent-wording="ai_chat_assistant_disclosure"/.test(notice.html) && /data-consent-version="ai-chat-disclosure-2026-12-04\.draft"/.test(notice.html) && /HELD FOR OWNER/.test(notice.html) && /role="note"/.test(notice.html), notice.err ?? notice.html)
+      /automated assistant for Harbor Realty that uses AI/.test(notice.html) && /data-consent-wording="ai_chat_assistant_disclosure"/.test(notice.html) && /data-consent-version="ai-chat-disclosure-2026-12-04\.draft"/.test(notice.html) && /HELD UNTIL VIPAgents\.ai APPROVES THIS VERSION/.test(notice.html) && /role="note"/.test(notice.html), notice.err ?? notice.html)
     const widget = code("app/widget/[brokerageSlug]/widget-chat-client.tsx")
     const embed = code("app/embed/[publicId]/embed-widget.tsx")
     const noticeAfterHeader = (src: string, closeRe: RegExp, endRe: RegExp) => {

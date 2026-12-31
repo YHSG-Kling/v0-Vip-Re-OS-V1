@@ -62,7 +62,7 @@ export function TosReacceptanceBanner() {
           {documents.map((d) => (
             <li key={d.href}>
               <a href={d.href} target="_blank" rel="noreferrer" className="underline">{d.title}</a>
-              {' '}— version {d.versionLabel}{d.binding ? '' : ' (draft, not yet approved by licensed counsel)'}
+              {' '}— version {d.versionLabel}{d.binding ? '' : ' (not yet in force — this version binds no one until VIPAgents.ai records its approval)'}
             </li>
           ))}
         </ul>

@@ -280,7 +280,7 @@ async function main(): Promise<void> {
   const { renderToStaticMarkup } = await import("react-dom/server")
   const render = (el: any): string => { try { return renderToStaticMarkup(el) } catch (e) { return `THREW ${String((e as Error)?.message ?? e).slice(0, 300)}` } }
   const CC = await load("lib/kernel/compliance/consent-component.ts")
-  const COUNSEL = String(CC.CONSENT_COUNSEL_REVIEW_LABEL ?? "")
+  const COUNSEL = String(CC.CONSENT_RULE_LABEL ?? "")
   const brokerageRow = { id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", email: "hello@larkhaven.example", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1d4ed8", slug: "larkhaven", widget_enabled: false, status: "active", deleted_at: null }
   const LP = await load("app/listings/[listingId]/page.tsx")
   const listingPage = async (status: string, deals: Row[] = []): Promise<string> => {

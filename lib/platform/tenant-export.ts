@@ -67,8 +67,8 @@ export async function buildTenantExport(svc: any, brokerageId: string): Promise<
     note: `Core business records for this tenant (${TENANT_EXPORT_TABLES.length + 1} tables). ` +
       `Export does not delete anything; transaction/communication records remain under their legal retention window. ` +
       // Wave 160 LP2: the windows a real-estate brokerage commonly works under, named so nobody deletes on an assumption.
-      `Examples to check before removing any copy: 22 TAC 535.2(h) (Texas), Fla. Stat. 475.5015, Cal. B&P 10148, ` +
-      `24 CFR 35.92(c) (lead-paint disclosure). Counsel to confirm; not reviewed.` +
+      `Examples to check before removing any copy (section numbers not re-read): 22 TAC 535.2(h) (Texas), Fla. Stat. 475.5015, ` +
+      `Cal. B&P 10148, 24 CFR 35.92(c) (lead-paint disclosure). These are examples, not every rule: the longest window that applies to a record governs.` +
       (truncated.length ? ` Tables at the ${PER_TABLE_LIMIT}-row cap (paginate via API for the rest): ${truncated.join(", ")}.` : ""),
   }
 }

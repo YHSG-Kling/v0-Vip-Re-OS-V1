@@ -31,11 +31,12 @@ export const STAFF_ATTESTATION_METHODS = Object.freeze({
 export type StaffAttestationMethod = keyof typeof STAFF_ATTESTATION_METHODS
 
 /**
- * What recording an attestation does and does not do — shown to staff wherever one is recorded. The counsel question (may a staff
- * attestation backed by a SIGNED form ever count as prior express written consent?) is open; until it is answered, this is the rule.
+ * What recording an attestation does and does not do — shown to staff wherever one is recorded. The rule (owner ruling 2026-12-30,
+ * "clear the counsel wording"): the consent the law asks for is the person's own — for marketing, a written agreement bearing THEIR
+ * signature (47 CFR 64.1200(f)(9)) — so a seat's statement that they agreed is never counted as it, whatever form it names.
  */
 export const STAFF_ATTESTATION_LIMIT =
-  "This records YOUR statement that the person agreed — it is not the person's own consent. Until the owner and counsel decide whether an attestation backed by a signed form may count, it unlocks nothing that needs the person's own consent: no AI or prerecorded-voice calls, no auto-dialed calls or texts, and no marketing texts or calls. You or a colleague may still call them yourselves, by hand. The person's own consent comes only from a consent form they fill in."
+  "This records YOUR statement that the person agreed — it is not the person's own consent. The consent the law asks for is the person's own (for marketing, a written agreement bearing their signature, 47 CFR 64.1200(f)(9)), so it unlocks nothing that needs the person's own consent: no AI or prerecorded-voice calls, no auto-dialed calls or texts, and no marketing texts or calls. You or a colleague may still call them yourselves, by hand. The person's own consent comes only from a consent form they fill in."
 
 export interface StaffConsentAttestation {
   basis: "staff_attestation"

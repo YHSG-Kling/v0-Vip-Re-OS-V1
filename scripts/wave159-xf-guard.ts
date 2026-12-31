@@ -3,7 +3,7 @@ import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stand
 /**
  * WAVE 159 ROUND QZ — LANE XF: the five public plans the counsel label holds (scores-p10/score-F07.md, score-F08.md) —
  * public-agent, public-listing (and its /listing/<key> redirect), public-lead-form, open-house-signin. The owner's label
- * "COUNSEL REVIEW REQUIRED — DRAFT — HELD FOR OWNER / COUNSEL APPROVAL" is OWNER-HELD (ruling G159-14) and is asserted UNCHANGED
+ * The owner's consent label (G159-14; its words moved 2026-12-30 under the ruling to clear the counsel wording) is asserted UNCHANGED
  * here; every other dock is fixed through layout, the form's place, the avatar, the button's words and readability.
  *
  *   XF1  the agent page: no side column at md+ (the listings and the brokerage card are a band across the page, the form takes
@@ -227,14 +227,19 @@ async function main() {
   const render = (el: any): string => { try { return renderToStaticMarkup(el) } catch (e) { return `THREW ${String((e as Error)?.message ?? e).slice(0, 300)}` } }
   console.log(`root: ${ROOT}`)
   const CC = await load("lib/kernel/compliance/consent-component.ts")
-  const COUNSEL = String(CC.CONSENT_COUNSEL_REVIEW_LABEL ?? "")
+  const COUNSEL = String(CC.CONSENT_RULE_LABEL ?? "")
   const HELD = String(CC.CONSENT_WORDING_HELD_LABEL ?? "")
   // Held is the STORE's word, read the way the component reads it — never pinned (a pin would go red the day counsel approves).
   const wordsHeld = typeof CC.consentWordingEntry === "function" && CC.consentWordingEntry("c15_form_consent")?.status !== "live_predates_store"
   const LABEL_TEXT = `${COUNSEL}${wordsHeld ? ` — ${HELD}` : ""}`
-  const labelOf = (html: string) => visible(/<p\b[^>]*data-consent-counsel-review="[^"]*"[^>]*>[\s\S]*?<\/p>/.exec(html)?.[0] ?? "")
-  check("POSITIVE CONTROL: the owner's two label strings are the contract's exports, unchanged (OWNER-held, G159-14)",
-    COUNSEL === "COUNSEL REVIEW REQUIRED" && HELD === "DRAFT — HELD FOR OWNER / COUNSEL APPROVAL", { COUNSEL, HELD })
+  const labelOf = (html: string) => visible(/<p\b[^>]*data-consent-rule="[^"]*"[^>]*>[\s\S]*?<\/p>/.exec(html)?.[0] ?? "")
+  // RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording): WAS "COUNSEL REVIEW REQUIRED" · "DRAFT — HELD FOR OWNER /
+  // COUNSEL APPROVAL" (G159-14). The owner's label now names the rule and its citation; the held suffix names who approves.
+  check("POSITIVE CONTROL: the owner's two label strings are the contract's exports (the rule with its citation · the held suffix), and neither names counsel",
+    COUNSEL === "Prior express written consent for marketing calls and texts (47 CFR 64.1200(a)(2), (f)(9))" && HELD === "DRAFT — HELD UNTIL VIPAgents.ai APPROVES THIS VERSION" && !/counsel/i.test(`${COUNSEL} ${HELD}`), { COUNSEL, HELD })
+  check("CONTROL (moved rule): labelOf still reads the label element, and the comparison refuses the retired counsel words and a held suffix on an approved version",
+    labelOf(`<p class="font-medium text-foreground" data-consent-rule="v">COUNSEL REVIEW REQUIRED</p>`) === "COUNSEL REVIEW REQUIRED" && "COUNSEL REVIEW REQUIRED" !== LABEL_TEXT
+    && labelOf(`<p class="font-medium text-foreground" data-consent-rule="v">${COUNSEL} — ${HELD}</p>`) !== COUNSEL)
 
   // ═══ XF1 · XF2 — the agent page and its form ═══
   section("XF1 · the agent page: one column of blocks, the listings across the page, a way to the form")
@@ -321,7 +326,7 @@ async function main() {
   // still read the words as small grey type, so these pages drop `compact`: 14 px at every width, never smaller.
   check("XF2 NEGATIVE (red at base: the legal words 12 px at every width on a page that has the room) — the consent words are 14 px at every width",
     agentConsent.includes("text-sm") && agentConsent.includes("leading-relaxed") && !agentConsent.includes("text-xs"), agentConsent)
-  check("XF2 POSITIVE CONTROL (OWNER, unchanged): the form shows the owner's label, the same words, leading the consent", labelOf(form) === LABEL_TEXT && form.indexOf("data-consent-counsel-review") < form.indexOf("data-consent-service-notice"), labelOf(form))
+  check("XF2 POSITIVE CONTROL (OWNER; words moved 2026-12-30): the form shows the owner's label, the same words, leading the consent", labelOf(form) === LABEL_TEXT && form.indexOf("data-consent-rule") < form.indexOf("data-consent-service-notice"), labelOf(form))
 
   // ═══ XF3 — the listing page ═══
   section("XF3 · the listing page: the requests under the details, the similar homes a row of their own")
@@ -417,7 +422,7 @@ async function main() {
   check("XF5 POSITIVE CONTROL: the lead form renders its fields, the owner's label and a submit button; the web_form consent names what it sends (CONSENT_DOOR_SERVICE.web_form)",
     !!submit && lead.includes('id="email"') && labelOf(lead) === LABEL_TEXT && /^my [a-z]+$/.test(noun), { noun, submit: submit?.[1]?.slice(0, 80) })
   check(`XF5 NEGATIVE (red at base: "Submit" — the mechanism, not the act) — the button says what it sends, in the consent's own words: "Send ${noun}"`,
-    !!submit && visible(submit[1]) === `Send ${noun}` && lead.indexOf("data-consent-counsel-review") < (submit.index ?? -1), submit ? visible(submit[1]) : null)
+    !!submit && visible(submit[1]) === `Send ${noun}` && lead.indexOf("data-consent-rule") < (submit.index ?? -1), submit ? visible(submit[1]) : null)
   const leadRoot = consentRoot(lead)
   check("XF5 NEGATIVE (red at base: a bordered, padded, tinted panel inside the card at every width — the middle of three boxes at 390) — the panel is drawn from sm only",
     leadRoot.length > 0 && !leadRoot.some((c) => c === "border" || c === "p-4" || c === "bg-muted/40" || c === "rounded-md") && ["sm:border", "sm:p-4", "sm:bg-muted/40"].every((c) => leadRoot.includes(c)), leadRoot)
@@ -469,7 +474,7 @@ async function main() {
     kmain.includes("max-w-xl") && kmain.some((c) => /^lg:max-w-(?:2xl|3xl|4xl)$/.test(c)), kmain)
   const signIn = teal.html.search(/<button\b[^>]*>Sign In<\/button>/)
   check("XF6 POSITIVE CONTROL (OWNER, unchanged): the consent words and the legal links stand between the label and Sign In — nothing moved past the button",
-    signIn > 0 && teal.html.indexOf("data-consent-counsel-review") < teal.html.indexOf("data-consent-two-box") && teal.html.indexOf("data-terms-link") < signIn)
+    signIn > 0 && teal.html.indexOf("data-consent-rule") < teal.html.indexOf("data-consent-two-box") && teal.html.indexOf("data-terms-link") < signIn)
 
   // ═══ XF7 ═══
   section("XF7 · this guard runs in the chain")

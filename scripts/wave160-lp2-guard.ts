@@ -345,7 +345,12 @@ async function main() {
   check("6v CONTROL a copy without the receipts row is caught", !/\| Acceptance receipts \| KEEP/.test(keep.replace(/\| Acceptance receipts[^\n]*/, "")))
   check("6v-2 the procedure keeps contacts (their consent rows cascade) and leaves the day count to the owner", /Never delete a `contacts` row/.test(proc) && /owner's decision and is not made/.test(proc) && /REFERENCES public\.contacts\(id\) ON DELETE CASCADE/.test(raw("supabase/migrations/063-rpcs-and-rls-fixes.sql")))
   check("6w inactivity is labelled an exception with its likely source; provider deletes run before rows; no automatic retry; keep no clock", /EXCEPTION to "deletion runs only when the account holder asks"/.test(proc) && /740 ILCS\s+14\/15\(a\) \(not re-read; counsel to\s+confirm\)/.test(proc) && proc.indexOf("Voice and avatar FIRST") > 0 && proc.indexOf("Voice and avatar FIRST") < proc.indexOf("Only then remove") && /no automatic retry/.test(proc) && /Keep no clock/.test(proc))
-  check("6x the export note says counsel has not reviewed", /Counsel to confirm; not reviewed/.test(raw("lib/platform/tenant-export.ts")))
+  // WORDING MOVED (2026-12-30, owner ruling "clear the counsel wording"): WAS /Counsel to confirm; not reviewed/. The note keeps its
+  // honesty in plain words: the citations are marked not re-read, are examples only, and the longest window governs. CONTROL: the
+  // same test refuses the retired counsel sentence, and refuses a note that drops the not-re-read marker.
+  const exportNote = (src: string) => /Examples to check before removing any copy \(section numbers not re-read\)/.test(src) && /These are examples, not every rule: the longest window that applies to a record governs\./.test(src) && !/counsel/i.test(stripComments(src))
+  check("6x the export note marks its citations not re-read and says the longest window governs, with no counsel wording; CONTROL the retired counsel sentence and a note without the marker are refused",
+    exportNote(raw("lib/platform/tenant-export.ts")) && !exportNote("`Examples to check before removing any copy: 22 TAC 535.2(h). Counsel to confirm; not reviewed.`") && !exportNote("`Examples to check before removing any copy: x. These are examples, not every rule: the longest window that applies to a record governs.`"))
   check("6n the card is on My Profile", /<AccountDeletionCard /.test(code("app/dashboard/profile/page.tsx")) && /requestAccountDeletion\(\{ scope, confirmEmail/.test(code("app/dashboard/profile/account-deletion-card.tsx")))
 
 

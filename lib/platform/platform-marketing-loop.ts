@@ -150,7 +150,7 @@ function platformReadinessFrom(f: PlatformReadinessFacts): PlatformSendReadiness
   const deployed = /^https:\/\/[^/\s]+/i.test(appUrl) && !LOCAL_HOST.test(appUrl) && (!f.vercelEnv || f.vercelEnv === "production")
   const checks: PlatformReadinessCheck[] = [
     { key: "opt_in_wording", label: "Marketing opt-in wording approved", ok: f.optInWording === "active",
-      detail: f.optInWording === "active" ? "Approved by the owner and counsel." : f.optInWording === "unreadable" ? "The approval record could not be read." : `Waiting for owner and counsel approval${f.optInWordingReason ? ` — ${f.optInWordingReason}` : "."}` },
+      detail: f.optInWording === "active" ? "Approved by VIPAgents.ai." : f.optInWording === "unreadable" ? "The approval record could not be read." : `Waiting for VIPAgents.ai's approval${f.optInWordingReason ? ` — ${f.optInWordingReason}` : "."}` },
     { key: "privacy_notice", label: "Privacy notice approved and published", ok: f.privacyNotice === "active",
       detail: f.privacyNotice === "active" ? "An approved notice is live." : f.privacyNotice === "unreadable" ? "The notice could not be read." : "No approved privacy notice is live yet." },
     { key: "postal_address", label: "Company postal address for email footers", ok: !!f.postalAddress,

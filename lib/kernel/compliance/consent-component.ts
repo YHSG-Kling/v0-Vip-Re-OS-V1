@@ -55,8 +55,10 @@ export const CONSENT_COMPONENT_VERSION = 'c15:2026-12-09'
  */
 export const CONSENT_COMPONENT_PREVIOUS_VERSIONS = ['c15:2026-12-07', 'c15:2026-11-01'] as const
 
-/** The label every C15 two-box form shows beside its words until licensed counsel approves this exact version (addendum §4). */
-export const CONSENT_COUNSEL_REVIEW_LABEL = 'COUNSEL REVIEW REQUIRED'
+/** The label every C15 two-box form shows leading its words (addendum §4): the rule the boxes meet, with its citation. Cleared
+ *  2026-12-30 (owner ruling "clear the counsel wording"): it named a review; it now names the rule. While the wording store holds
+ *  the version, CONSENT_WORDING_HELD_LABEL follows it. */
+export const CONSENT_RULE_LABEL = 'Prior express written consent for marketing calls and texts (47 CFR 64.1200(a)(2), (f)(9))'
 export const CONSENT_COMPONENT_VERSIONS = [CONSENT_COMPONENT_VERSION, ...CONSENT_COMPONENT_PREVIOUS_VERSIONS] as const
 export type ConsentComponentVersion = (typeof CONSENT_COMPONENT_VERSIONS)[number]
 
@@ -131,8 +133,8 @@ export interface ConsentComponentWording {
    * `marketing.email`, so every stored row keeps its one channel.
    */
   boxA: string | null
-  /** True when the words carry CONSENT_COUNSEL_REVIEW_LABEL (c15:2026-12-09 onward). */
-  counselReview: boolean
+  /** True when the words carry CONSENT_RULE_LABEL (c15:2026-12-09 onward). */
+  carriesRuleLabel: boolean
 }
 
 /** The links every two-box form shows beside its boxes ("See the Privacy Notice and Terms"). */
@@ -182,7 +184,7 @@ export function consentComponentWording(input: { door: ConsentDoorKey; brandName
         voice: `By phone call: ${brand} may call me about ${what}, including calls using automated technology or a prerecorded voice.`,
         direct_mail: directMail,
       },
-      footer, boxA: null, counselReview: false,
+      footer, boxA: null, carriesRuleLabel: false,
     }
   }
   if (input.version === 'c15:2026-12-07') {
@@ -199,10 +201,10 @@ export function consentComponentWording(input: { door: ConsentDoorKey; brandName
         voice: `By phone call: ${brand} may call me about ${what}, including calls made with automated technology or an artificial or prerecorded voice, which can include an AI-generated voice. Call frequency varies. My carrier's call, message and data rates may apply. To stop, say so on any call or reply STOP to any text; I can withdraw this consent at any time. Agreeing is not a condition of any purchase or service.`,
         direct_mail: directMail,
       },
-      footer, boxA: null, counselReview: false,
+      footer, boxA: null, carriesRuleLabel: false,
     }
   }
-  // c15:2026-12-09 — THE TWO BOXES (addendum §4), product-draft words, COUNSEL REVIEW REQUIRED. One sender, named in every box.
+  // c15:2026-12-09 — THE TWO BOXES (addendum §4), led by CONSENT_RULE_LABEL. One sender, named in every box.
   const platform = input.door === 'platform_inquiry'
   const topic = platform ? `${brand} and its software for real estate businesses` : 'real estate services'
   const boxB = `By checking this box, I expressly agree to receive marketing and promotional calls and texts about ${topic} from ${brand} at ${BOX_B_NUMBER}, including where permitted using automated technology and artificial, prerecorded or AI-generated voices. My consent is not required to ${platform ? 'buy anything or receive services' : 'purchase a property or receive services'}. Message frequency varies; message and data rates may apply. Reply STOP to opt out or HELP for assistance. See the Privacy Notice and Terms.`
@@ -221,7 +223,7 @@ export function consentComponentWording(input: { door: ConsentDoorKey; brandName
     },
     footer,
     boxA: `I agree that ${brand} may contact me at the email address and phone number I provided about ${platform ? 'the demo, inquiry or services I requested' : 'the appointment, inquiry, property updates or services I requested'} (${service}), including by email, phone call or text message when permitted. Message frequency may vary. Message and data rates may apply. For texts, reply STOP to opt out or HELP for help. See the Privacy Notice and Terms.`,
-    counselReview: true,
+    carriesRuleLabel: true,
   }
 }
 
@@ -450,7 +452,7 @@ export function consentWordingText(w: ConsentComponentWording): string {
 // answer before approval — a draft is a starting point for counsel, never a finding of compliance.
 
 /** The words every surface shows for a wording that is held. */
-export const CONSENT_WORDING_HELD_LABEL = 'DRAFT — HELD FOR OWNER / COUNSEL APPROVAL'
+export const CONSENT_WORDING_HELD_LABEL = 'DRAFT — HELD UNTIL VIPAgents.ai APPROVES THIS VERSION'
 
 export const CONSENT_WORDING_STATUSES = ['draft_requires_approval', 'live_predates_store', 'provider_verbatim', 'pointer_pending_approval'] as const
 export type ConsentWordingStatus = (typeof CONSENT_WORDING_STATUSES)[number]
@@ -565,7 +567,7 @@ export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
     purposes: ['cloned_voice_uses'], channels: [], jurisdiction: 'US', locale: 'en-US',
     template: null, source: 'lib/did/contract.ts VOICE_CONSENT_WORDING',
     evidence: ['§6 voice-clone consent (D-ID, ElevenLabs) — VERIFIED'],
-    counselQuestions: ['The voice owner consent wording (lane 157G) is still pending counsel approval.'],
+    counselQuestions: ['The voice owner consent wording (lane 157G) is still pending approval by VIPAgents.ai.'],
   },
   {
     key: 'did_clone_voice_statement', version: 'did-clone-voice-consent-2026-12-03', status: 'provider_verbatim', consentKind: 'voice_clone_owner',
@@ -781,7 +783,7 @@ export function consentWordingActivation(entry: ConsentWordingEntry | null, appr
   if (entry.template === null) return { state: 'held', key: entry.key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: `The text lives at ${entry.source ?? 'its source'} and carries its own approval state there.` }
   const want = sha256(consentWordingApprovalText(entry)!)
   const mine = approvals.filter((a) => a.name === entry.key)
-  if (mine.length === 0) return { state: 'held', key: entry.key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: 'No owner / counsel approval of this wording has been recorded.' }
+  if (mine.length === 0) return { state: 'held', key: entry.key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: 'VIPAgents.ai has not recorded its approval of this wording.' }
   const exact = mine.find((a) => a.version_label === entry.version && a.content_sha256 === want)
   if (!exact) return { state: 'held', key: entry.key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: 'An approval is on record, but not of this exact version and text — a changed sentence needs its own approval.' }
   if (exact.approval_status !== 'approved' || exact.is_active !== true) return { state: 'held', key: entry.key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: 'The recorded approval of this version is not approved and active.' }

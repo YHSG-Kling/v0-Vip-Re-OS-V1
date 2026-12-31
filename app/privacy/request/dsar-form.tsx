@@ -29,7 +29,9 @@ const HELD_DRAFT_CHOICES: Array<{ label: string; desc: string }> = [
   { label: "Limit the use of my sensitive information", desc: "Ask us to use sensitive information, such as financial details in documents you upload for a transaction, only to provide what you asked for." },
   { label: "Appeal a decision", desc: "If we refused all or part of a request, ask us to look at it again. We tell you the result in writing and explain why." },
 ]
-const HELD_DRAFT_LABEL = "Draft — pending counsel review"
+// WORDING MOVED 2026-12-30 (owner ruling "clear the counsel wording"): WAS "Draft — pending counsel review". The label now names
+// the rights and the one citation verified; the appeal statutes' section numbers are unverified, so the states are not named.
+const HELD_DRAFT_LABEL = "Not yet offered on this form: California's right to limit the use of sensitive personal information (Cal. Civ. Code § 1798.121), and the right some state privacy laws give to appeal a refused request"
 
 export function DSARForm() {
   const [requestType, setRequestType] = useState<DSARType>("export")

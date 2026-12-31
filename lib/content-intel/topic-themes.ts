@@ -80,7 +80,7 @@ export interface DiscoverySourceRow {
 }
 
 export const DISCOVERY_STATUS_LABELS: Readonly<Record<DiscoverySourceStatus, string>> = Object.freeze({
-  live: "Running", terms_unverified: "Running — terms not yet verified (listed for counsel)", not_connected: "Not connected",
+  live: "Running", terms_unverified: "Running — terms not yet verified (listed for the owner's review)", not_connected: "Not connected",
   owner_held: "Waiting on an owner grant", held_unauthorized: "Held — no recorded authorization", manual_only: "Manual notes only — never collected automatically",
 })
 

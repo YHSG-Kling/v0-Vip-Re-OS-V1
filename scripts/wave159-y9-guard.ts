@@ -444,8 +444,8 @@ async function main() {
       h.html.includes(`data-consent-sender="${brand}"`) && a.includes(brand) && b.includes(brand) && !a.includes(notBrand) && !b.includes(notBrand), { a: a.slice(0, 160), b: b.slice(0, 160) })
     check(`N24-S3 (${who}) Box A is about the request (no marketing); Box B is marketing calls and texts with the AI-voice disclosure, "not required", rates and STOP`,
       !/marketing|promotional/i.test(a) && /marketing and promotional calls and texts/.test(b) && /AI-generated/.test(b) && /not required/.test(b) && /rates may apply/.test(b) && /Reply STOP/.test(b), { a: a.slice(0, 200), b: b.slice(0, 300) })
-    check(`N24-S4 (${who}) the Privacy Notice and the Terms are linked beside the boxes, and the words carry COUNSEL REVIEW REQUIRED`,
-      /data-privacy-notice-link="[a-z_]+"[^>]*>|<a href="[^"]*privacy[^"]*"[^>]*data-privacy-notice-link/.test(h.html) && /<a href="\/legal"[^>]*data-terms-link/.test(h.html) && h.html.includes(String(cc.CONSENT_COUNSEL_REVIEW_LABEL ?? "COUNSEL REVIEW REQUIRED")), h.err)
+    check(`N24-S4 (${who}) the Privacy Notice and the Terms are linked beside the boxes, and the words carry the consent rule label (moved 2026-12-30 from COUNSEL REVIEW REQUIRED)`,
+      /data-privacy-notice-link="[a-z_]+"[^>]*>|<a href="[^"]*privacy[^"]*"[^>]*data-privacy-notice-link/.test(h.html) && /<a href="\/legal"[^>]*data-terms-link/.test(h.html) && h.html.includes(String(cc.CONSENT_RULE_LABEL ?? "\u0000no label export")), h.err)
     check(`N24-S5 (${who}) the phone note says a phone number is not a marketing sign-up`, /data-consent-wording="phone_field_note"/.test(h.html) && /does not sign you up for marketing calls or texts/.test(h.html))
     check(`N24-S6 (${who}) the retired business name appears nowhere in the rendered form`, h.html.length > 0 && retiredNamesIn(h.html).length === 0, retiredNamesIn(h.html))
   }

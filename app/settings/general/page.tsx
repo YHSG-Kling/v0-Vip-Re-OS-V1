@@ -84,7 +84,7 @@ import { Shield } from "lucide-react"
 import { getPrivacyNoticeStatusAction, recordPrivacyNoticeShownAction, acknowledgePrivacyNoticeAction, consentToPrivacyPurposeAction, revokePrivacyConsentAction } from "@/app/actions/privacy/privacy-notice"
 // Settings → General → "Privacy notice" (wave 157, lane 157R.2, owner ruling D07). The signed-in person's OWN evidence, four facts
 // kept apart: the notice version SHOWN to them, their ACKNOWLEDGMENT of it, each purpose-specific CONSENT, and its REVOCATION.
-// The notice text is counsel's: until an approved version is active this card says PENDING OWNER / COUNSEL APPROVAL and records
+// The notice text is the approved template's: until an approved version is active this card says PENDING APPROVAL BY VIPAgents.ai and records
 // nothing. Opening an active notice here records that it was shown (the text is on screen when that is recorded).
 
 

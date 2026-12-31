@@ -12,6 +12,7 @@ Version: v2026-12-30 · Document ID: VIP-LEGAL-W159-SUB-00-R2 · Company: VIPAge
 - every owner-decided variable is filled, and the rest are listed with recommended defaults in part C of the memo;
 - every counsel question is answered;
 - every Document ID ends -R2.
+- later, within the set: 03, 07 and 09 are R3 (`v2026-12-31`, 2026-12-31), for the owner's ruling that there is no toll-free line. Their revision line names the change.
 
 **Consolidates.** This index sits beside `docs/legal/drafts/v2026-12-04/00-README-INDEX-AND-STATUS.md` (the earlier inventory and gaps) and `docs/legal/README.md`. The earlier folders stay the record of what was submitted; this folder is the set the product serves.
 
@@ -129,7 +130,7 @@ One row per document in the existing acceptance store (`platform_tos_acceptances
 | D12 | Hosting region (`HOSTING_REGION`) | OPEN — read from the hosting consoles |
 | D13 | Subprocessor notice and audit rights (`SUBPROCESSOR_NOTICE_DAYS`, `AUDIT_RIGHTS_SCOPE`) | OPEN — recommended defaults in memo part C |
 | D17 | State-specific rules (`AI_DISCLOSURE_RULE`, `QUIET_HOURS_WINDOW`, `STATE_SMS_RULES`, `REVOCATION_HONOR_DAYS`, `CONSENT_RECORD_RETENTION_YEARS`, `VOICE_DATA_RETENTION_DAYS`, `BIOMETRIC_CONSENT_STATES`, `STATE_PROTECTED_CLASSES`, `STATE_BPO_CMA_RULES`) | FILLED: one national floor meeting the strictest verified state, in each document |
-| Others | `REFUND_POLICY`, `TOLL_FREE_REQUEST_NUMBER`, `COOKIE_INVENTORY`, `COPYRIGHT_AGENT`, `EFFECTIVE_DATE` | OPEN — memo part C; the effective date is set at approval |
+| Others | `REFUND_POLICY`, `COOKIE_INVENTORY`, `COPYRIGHT_AGENT`, `EFFECTIVE_DATE` | OPEN — memo part C; the effective date is set at approval |
 
 D5 and D14 to D16 are not used by this set.
 

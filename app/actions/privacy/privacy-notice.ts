@@ -6,7 +6,7 @@
  * Every export is a public endpoint (CLAUDE.md §4), so each one: the SUBJECT and the TENANT come from the session (requireCaller —
  * never a body value; nobody records evidence for someone else here), then the service client, then the one writer / reader in
  * lib/privacy/privacy-notice-evidence.ts (which keeps shown ≠ acknowledged ≠ consented ≠ revoked, takes the notice version and its
- * hash from the server's read of the approved template, and refuses while the text is PENDING OWNER / COUNSEL APPROVAL).
+ * hash from the server's read of the approved template, and refuses while the text is PENDING APPROVAL BY VIPAgents.ai).
  * Acknowledgment, consent and revocation leave an action-ledger receipt (riskClass LEGAL).
  */
 import { headers } from "next/headers"

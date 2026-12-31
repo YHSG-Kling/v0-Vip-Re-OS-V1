@@ -21,7 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Analytics } from "@vercel/analytics/next"
 import {
   CONSENT_COMPONENT_CHANNELS,
-  CONSENT_COUNSEL_REVIEW_LABEL,
+  CONSENT_RULE_LABEL,
   CONSENT_TERMS_HREF,
   CONSENT_WORDING_HELD_LABEL,
   DEFAULT_OFFERED_CHANNELS,
@@ -124,11 +124,11 @@ export function ConsentBoxes({ door, brandName, value, onChange, offered = DEFAU
       <div className={`space-y-2 ${text} text-foreground ${className ?? ""}`} data-consent-component={wording.version} data-consent-sender={wording.brandName}>
         {/* THE LABEL LEADS THE WORDS IT QUALIFIES (wave 159 round QZ, lane UG). The owner's label is a statement about the
             WORDING — "the label every C15 two-box form shows beside its words until licensed counsel approves this exact version"
-            (consent-component.ts CONSENT_COUNSEL_REVIEW_LABEL, addendum §4). It was the block's LAST line, so it sat between the
+            (consent-component.ts CONSENT_RULE_LABEL, addendum §4). It was the block's LAST line, so it sat between the
             Terms link and each form's submit button, where a visitor read "HELD" as their message being held. It now heads the
             words, the same element, words and attributes; the block ends with the legal links and the button follows them. */}
-        <p className="font-medium text-foreground" data-consent-counsel-review={wording.version}>
-          {CONSENT_COUNSEL_REVIEW_LABEL}{wordsHeld ? ` — ${CONSENT_WORDING_HELD_LABEL}` : ""}
+        <p className="font-medium text-foreground" data-consent-rule={wording.version}>
+          {CONSENT_RULE_LABEL}{wordsHeld ? ` — ${CONSENT_WORDING_HELD_LABEL}` : ""}
         </p>
         <p className="text-foreground" data-consent-service-notice={wording.version}>{wording.serviceDelivery}</p>
         {/* ONE BOX LESS ON A PHONE (wave 159 round QZ, lane XF): inside a form card that is itself boxed (the lead form, the

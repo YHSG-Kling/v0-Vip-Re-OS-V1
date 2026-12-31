@@ -78,12 +78,13 @@ export function composeCallNotice(brokerageName: string | null | undefined, call
 /** The platform's own line records no tenant opt-out, so a claim of removal is replaced by this (wave 160 LP1). */
 export const PLATFORM_REMOVAL_LINE = "I've noted your request and a team member will confirm it."
 
-/** THE ONE SWITCH of the campaign-drop hold (wave 160 LP1): read by the drop rail and by the held-campaign loop. It changes
- *  only when the shared toll-free opt-out line (owner approved) is live. */
+/** THE ONE SWITCH of the campaign-drop hold (wave 160 LP1): read by the drop rail and by the held-campaign loop. It stays on:
+ *  the owner ruled (relayed 2026-12-31) that there is no toll-free line, so no voice message that 47 CFR 64.1200(b)(3) reaches
+ *  is ever left. Open-deal calls are not marketing and are not gated by it (the outbound route's nonTelemarketing branch). */
 export const CAMPAIGN_DROP_HOLD_IN_FORCE: boolean = true
-/** Shown where a campaign voicemail or ringless drop is held (integrator's interim, fail closed): 47 CFR 64.1200(b)(3) asks
- *  a toll-free number connecting to an opt-out, and the product has none yet. */
-export const CAMPAIGN_VOICEMAIL_HELD = "held: needs a toll-free opt-out line or counsel's answer"
+/** Shown where a campaign voicemail or ringless drop is held: 47 CFR 64.1200(b)(3) requires a toll-free number connecting to
+ *  an automated opt-out on every marketing voice message left in a voicemail box, and by the owner's ruling there is none. */
+export const CAMPAIGN_VOICEMAIL_HELD = "held: marketing voice messages stay off, because there is no toll-free opt-out line (47 CFR 64.1200(b)(3))"
 export const VOICEMAIL_WORDING_HELD = "held: the voicemail wording awaits approval"
 
 /** PURE: the caller objects to the recording (wave 160 LP1). */

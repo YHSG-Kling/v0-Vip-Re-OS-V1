@@ -263,8 +263,14 @@ async function main() {
   check("D3 POSITIVE CONTROL — a cloned voice, a seat that can record one, or a check that failed → the box shows",
     box(page(status("clone", false))) && box(page(status("none", true))) && box(page(null)))
   const shutText = visible(shut)
+  // WORDING MOVED 2026-12-30 (owner ruling "clear the counsel wording"): the sentence was "…turns it on, after counsel's decision, in a
+  // platform update."; the decision is the owner's. Who turns it on and where are still required word for word (control below).
+  const namesWhoAndWhere = (t: string) => t.includes("Recording a custom voice opens once spoken consent can be recorded.") && /The platform's owner turns it on in a platform update\. No setting here or in your brokerage does\./.test(t) && !/counsel/i.test(t)
   check("D4 the closed recording row keeps its sentence and names who turns it on and where",
-    shutText.includes("Recording a custom voice opens once spoken consent can be recorded.") && /The platform's owner turns it on, after counsel's decision, in a platform update\. No setting here or in your brokerage does\./.test(shutText), /Recording a custom voice[^.]*\.[^.]*\.[^.]*\./.exec(shutText)?.[0])
+    namesWhoAndWhere(shutText), /Recording a custom voice[^.]*\.[^.]*\.[^.]*\./.exec(shutText)?.[0])
+  check("D4 CONTROL the sentence check refuses the retired counsel wording and a row that drops where it is turned on",
+    !namesWhoAndWhere("Recording a custom voice opens once spoken consent can be recorded. The platform's owner turns it on, after counsel's decision, in a platform update. No setting here or in your brokerage does.")
+      && !namesWhoAndWhere("Recording a custom voice opens once spoken consent can be recorded. The platform's owner turns it on. No setting here or in your brokerage does."))
   const unknownText = visible(page(null))
   check("D5 when the check did not run, nothing is claimed about who turns it on", /platform's owner turns it on/.test(shutText) && unknownText.includes("Recording a custom voice opens") && !/platform's owner turns it on/.test(unknownText))
   const NP = code("lib/did/contract.ts")

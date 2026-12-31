@@ -4,7 +4,7 @@ import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stand
  * WAVE 159 ROUND QZ — LANE UG: the PUBLIC pages a brokerage's website shows (screen pass 7; findings scores-p6/score-S5.md).
  *
  *   UG1  the ONE consent component (app/components/forms/ConsentBoxes.tsx): the owner's label LEADS the words it qualifies
- *        ("the label every C15 two-box form shows beside its words", consent-component.ts CONSENT_COUNSEL_REVIEW_LABEL) instead
+ *        ("the label every C15 two-box form shows beside its words", consent-component.ts CONSENT_RULE_LABEL) instead
  *        of being the block's last line, right above every form's submit button, where a visitor read "HELD" as their message
  *        being held. POSITIVE CONTROLS on both trees: for EVERY door the contract defines, in every channel shape, the label
  *        renders — the same element, the same words, the same attribute — whenever the contract says the words carry it, the
@@ -175,7 +175,7 @@ function consentBlock(html: string): string {
   return elementAt(html, html.lastIndexOf("<", attr))
 }
 
-const LABEL_RE = /<p\b[^>]*data-consent-counsel-review="[^"]*"[^>]*>[\s\S]*?<\/p>/
+const LABEL_RE = /<p\b[^>]*data-consent-rule="[^"]*"[^>]*>[\s\S]*?<\/p>/
 /** The finder (UG1/UG2): does the owner's label LEAD the words — before the service notice, with the block ending on the links? */
 function labelLeads(block: string): { leads: boolean; labelAt: number; noticeAt: number; lastP: string } {
   const labelAt = block.search(LABEL_RE)
@@ -199,7 +199,7 @@ async function main() {
 
   const CC = await load("lib/kernel/compliance/consent-component.ts")
   const CB = await load("app/components/forms/ConsentBoxes.tsx")
-  const COUNSEL = String(CC.CONSENT_COUNSEL_REVIEW_LABEL ?? "")
+  const COUNSEL = String(CC.CONSENT_RULE_LABEL ?? "")
   const HELD = String(CC.CONSENT_WORDING_HELD_LABEL ?? "")
   // Held is the STORE's word, read the way the component reads it — never pinned here (a pin would go red the day counsel approves).
   const wordsHeld = typeof CC.consentWordingEntry === "function" && CC.consentWordingEntry("c15_form_consent")?.status !== "live_predates_store"
@@ -207,15 +207,24 @@ async function main() {
 
   // ═══ UG1 ══════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("UG1 · the consent block: the owner's label leads the words it qualifies — the same element, the same words, every door")
-  check("UG1 POSITIVE CONTROL: the owner's two label strings are the contract's exports (COUNSEL REVIEW REQUIRED · DRAFT — HELD FOR OWNER / COUNSEL APPROVAL)",
-    COUNSEL === "COUNSEL REVIEW REQUIRED" && HELD === "DRAFT — HELD FOR OWNER / COUNSEL APPROVAL", { COUNSEL, HELD })
+  // RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording): WAS "COUNSEL REVIEW REQUIRED" · "DRAFT — HELD FOR OWNER /
+  // COUNSEL APPROVAL". The label now names the rule the boxes meet and its citation; the held suffix names who approves.
+  check("UG1 POSITIVE CONTROL: the owner's two label strings are the contract's exports (the rule with its citation · DRAFT — HELD UNTIL VIPAgents.ai APPROVES THIS VERSION), and neither names counsel",
+    COUNSEL === "Prior express written consent for marketing calls and texts (47 CFR 64.1200(a)(2), (f)(9))" && HELD === "DRAFT — HELD UNTIL VIPAgents.ai APPROVES THIS VERSION" && !/counsel/i.test(`${COUNSEL} ${HELD}`), { COUNSEL, HELD })
+  {
+    // CONTROL for the moved rule: the element comparison below still refuses the retired counsel label, and a held suffix (the
+    // draft banner) on a version the store has approved.
+    const el = (v: string, t: string) => `<p class="font-medium text-foreground" data-consent-rule="${v}">${t}</p>`
+    check("UG1 CONTROL (moved rule): the per-render comparison refuses the retired counsel words and refuses the draft suffix on an approved version",
+      el("v", "COUNSEL REVIEW REQUIRED") !== el("v", expectedLabelText) && el("v", `${COUNSEL} — ${HELD}`) !== el("v", COUNSEL) && el("v", COUNSEL) === el("v", `${COUNSEL}`))
+  }
   const doors = Object.keys(CC.CONSENT_DOOR_SERVICE ?? {}) as string[]
   const SHAPES: Array<{ tag: string; offered?: string[]; compact?: boolean }> = [
     { tag: "default channels" }, { tag: "compact, all four channels", compact: true, offered: ["email", "sms", "voice", "direct_mail"] },
     { tag: "email only", offered: ["email"] }, { tag: "texts only", offered: ["sms"] },
   ]
-  const KNOWN_ATTRS = new Set(["data-consent-component", "data-consent-sender", "data-consent-counsel-review", "data-consent-service-notice", "data-consent-two-box", "data-consent-box", "data-consent-wording", "data-consent-version"])
-  const REQUIRED_ATTRS = ["data-consent-component", "data-consent-sender", "data-consent-counsel-review", "data-consent-service-notice", "data-consent-two-box", "data-consent-box"]
+  const KNOWN_ATTRS = new Set(["data-consent-component", "data-consent-sender", "data-consent-rule", "data-consent-service-notice", "data-consent-two-box", "data-consent-box", "data-consent-wording", "data-consent-version"])
+  const REQUIRED_ATTRS = ["data-consent-component", "data-consent-sender", "data-consent-rule", "data-consent-service-notice", "data-consent-two-box", "data-consent-box"]
   const missingLabel: string[] = [], wrongLabel: string[] = [], notLeading: string[] = [], wordsOut: string[] = [], attrsOut: string[] = [], boxesOut: string[] = [], sizeOut: string[] = []
   let renders = 0, carrying = 0
   let sample = ""
@@ -228,11 +237,11 @@ async function main() {
       renders++
       const block = consentBlock(html)
       if (!sample && door === "listing_inquiry" && shape.compact) sample = block
-      if (w.counselReview) {
+      if (w.carriesRuleLabel) {
         carrying++
         const label = LABEL_RE.exec(block)?.[0] ?? ""
         if (!label) missingLabel.push(id)
-        else if (label !== `<p class="font-medium text-foreground" data-consent-counsel-review="${w.version}">${expectedLabelText}</p>`) wrongLabel.push(`${id}: ${label}`)
+        else if (label !== `<p class="font-medium text-foreground" data-consent-rule="${w.version}">${expectedLabelText}</p>`) wrongLabel.push(`${id}: ${label}`)
         if (!labelLeads(block).leads) notLeading.push(`${id}: ${JSON.stringify(labelLeads(block))}`)
       }
       // The words, in the contract's order (rendered text, the label set aside): the notice, the lead, Box A, the footer, the links.
@@ -253,7 +262,7 @@ async function main() {
   }
   console.log(`  · ${renders} renders (${doors.length} doors × ${SHAPES.length} channel shapes); ${carrying} carry the counsel label by the contract (wording.counselReview); held suffix expected: ${wordsHeld}`)
   check(`UG1 POSITIVE CONTROL (the owner's label never drops): every render whose words carry it shows the label — ${carrying} of ${renders}`, carrying > 0 && missingLabel.length === 0, missingLabel)
-  check("UG1 POSITIVE CONTROL (the same element): the label is byte-for-byte the owner's element — its class, its data-consent-counsel-review, its words and the held suffix while the store holds the wording",
+  check("UG1 POSITIVE CONTROL (the same element): the label is byte-for-byte the owner's element — its class, its data-consent-rule, its words and the held suffix while the store holds the wording",
     carrying > 0 && wrongLabel.length === 0, wrongLabel)
   check("UG1 POSITIVE CONTROL (the words untouched): every render shows the contract's words in the contract's order — notice, lead, Box A, footer, Privacy Notice, Terms", wordsOut.length === 0, wordsOut)
   check("UG1 POSITIVE CONTROL (the boxes untouched): one unticked native checkbox per offered box, none pre-checked", boxesOut.length === 0, boxesOut)

@@ -361,15 +361,17 @@ export const CONSENT_INSTRUCTIONS = [
 /**
  * The consent wording VERSION a person is shown before their voice is cloned (or confirmed for a clone enrolled earlier).
  *
- * THE LEGAL TEXT IS COUNSEL'S, NOT OURS. `approval` stays "PENDING OWNER / COUNSEL APPROVAL" and every recorded consent
- * carries wording_status 'pending_owner_counsel_approval' until the owner supplies approved wording — then the version is
+ * THE WORDING IS HELD UNTIL VIPAgents.ai APPROVES IT. `approval` stays "PENDING APPROVAL BY VIPAgents.ai" (the privacy notice's
+ * spelling of the same label, lib/privacy/privacy-notice-evidence.ts PRIVACY_NOTICE_PENDING_LABEL; WORDING MOVED 2026-12-30, owner
+ * ruling "clear the counsel wording", was "PENDING OWNER / COUNSEL APPROVAL") and every recorded consent carries wording_status
+ * 'pending_owner_counsel_approval' (a stored CHECK value, m1125, kept) until the owner approves the wording — then the version is
  * bumped and `approval` set to "APPROVED". `attestation` is the plain statement of fact the person ticks (that it is their
  * own voice and they agree to its use for them); it is always shown WITH the pending label, never as final terms.
  * A consent recorded under an older version stays valid until withdrawn — re-consent on a new version is the owner's call.
  */
 export const VOICE_CONSENT_WORDING = {
   version: "voice-consent-2026-11-30.pending",
-  approval: "PENDING OWNER / COUNSEL APPROVAL" as "PENDING OWNER / COUNSEL APPROVAL" | "APPROVED",
+  approval: "PENDING APPROVAL BY VIPAgents.ai" as "PENDING APPROVAL BY VIPAgents.ai" | "APPROVED",
   attestation: "This is my own voice, and I agree to it being used to speak on my behalf in my videos and live agent.",
 }
 
@@ -499,9 +501,9 @@ export const VOICE_CLONE_PROVIDER_REQUIREMENTS: readonly VoiceCloneProviderRequi
     statements: { english: "confirm that you have the right and consent to clone the voice" },
     delegatedCloneAllowed: true,
     // A WEAKER EVIDENCE CLASS — a ticked "right and consent" box, no spoken check, no provider verification. Whether it is
-    // enough for an agent's cloned voice here is an OWNER / COUNSEL decision: HELD by default (IVC_OWNER_DECISION below).
+    // enough for an agent's cloned voice here is the OWNER's decision: HELD by default (IVC_OWNER_DECISION below).
     usableInPlatform: false,
-    heldReason: "an Instant Voice Clone carries only a ticked \"right and consent\" box — ElevenLabs runs no spoken check for it — and whether that is enough for an agent's cloned voice is waiting on the owner's and counsel's decision",
+    heldReason: "an Instant Voice Clone carries only a ticked \"right and consent\" box — ElevenLabs runs no spoken check for it — and whether that is enough for an agent's cloned voice is waiting on VIPAgents.ai's decision",
     supersedes: [],
   },
 ]
@@ -613,7 +615,7 @@ export const DG02_PURPOSES: Record<"personal_clip" | "presentation_narration" | 
  */
 export const TWIN_GRANT_WORDING = {
   version: "twin-grant-2026-12-09.pending",
-  approval: "PENDING OWNER / COUNSEL APPROVAL" as "PENDING OWNER / COUNSEL APPROVAL" | "APPROVED",
+  approval: "PENDING APPROVAL BY VIPAgents.ai" as "PENDING APPROVAL BY VIPAgents.ai" | "APPROVED",
   attestation: "This is my own voice and likeness. I allow my digital twin to speak or appear for me only on the channels, websites, audiences and kinds of script I have ticked, until the end date I set or until I withdraw it.",
   deviceNotice: "When you confirm, we keep a record of this grant: the time, your account, the network address and the device you confirmed from, and a fingerprint of exactly what you agreed to.",
 }

@@ -1,8 +1,10 @@
 # Platform Privacy Notice
 
-Version: v2026-12-30 · Document ID: VIP-LEGAL-W159-SUB-03-R2 · Document key: `platform_privacy_notice` · Company: VIPAgents.ai · Wave 160, legal lane (counsel wording cleared 2026-12-30) · Written against commit `0c9a09152`
+Version: v2026-12-31 (a revision within the v2026-12-30 set) · Document ID: VIP-LEGAL-W159-SUB-03-R3 · Document key: `platform_privacy_notice` · Company: VIPAgents.ai · Wave 160, legal lane (counsel wording cleared 2026-12-30) · Written against commit `0c9a09152`
 
 **Status.** CLEARED WORDING — HELD for the owner's approval record (index §4 step 5). The approval record type exists (`platform_contract_templates.contract_type = 'privacy_notice'`, read by `lib/privacy/privacy-notice-evidence.ts::resolveActivePrivacyNotice`). Until an approved, active row records this exact text, the notice is not in force. At sign-up this notice is ACKNOWLEDGED, never "consented to": a notice is not a contract. Release gate G159-R3 is NOT MET until the record exists.
+
+**Revision.** R3, 2026-12-31: the owner ruled (relayed 2026-12-31) that there is no toll-free line, so privacy requests come by the request page and email, not by phone. The rest of the text is R2's.
 
 **Revision.** R2, 2026-12-30: counsel wording cleared by owner-directed legal review, from R1 (v2026-12-29). Every change and the authority for it is in `docs/legal/drafts/v2026-12-30/00-CLEARANCE-MEMO.md` (part A, document 03). Main changes:
 
@@ -41,7 +43,7 @@ The notice covers:
 |---|---|---|
 | `[[EFFECTIVE_DATE]]` | Date the approved version takes effect | Set at approval (index §4 step 5) |
 | `[[PRIVACY_CONTACT_EMAIL]]` | Privacy request email | OPEN — owner (D9). Clearance memo, part C |
-| `[[TOLL_FREE_REQUEST_NUMBER]]` | Toll-free number for requests | OPEN — owner. Recommended: the one shared platform toll-free line the owner approved (OI-W160-7), with a privacy option |
+| (removed) `TOLL_FREE_REQUEST_NUMBER` | Toll-free number for requests | REMOVED 2026-12-31: the owner ruled there is no toll-free line. Requests come by the request page and by email; a business that operates exclusively online may offer an email address alone (Cal. Civ. Code § 1798.130(a)(1)(A), not re-read) |
 | `[[PLATFORM_NOTICE_ADDRESS]]` | Postal address | OPEN — owner (D9) |
 | `[[AI_VENDOR_RETENTION_TERMS]]` | What AI service providers keep | OPEN — owner (D11). Must be read from the signed provider terms; recommended wording in part C |
 | `[[SALE_OR_SHARE_STATEMENT]]` | Sale or sharing for cross-context behavioral advertising | FILLED: none. No advertising tag was found on the platform's own site (code search 2026-12-30; clearance memo, part A, document 03) |
@@ -52,7 +54,7 @@ The notice covers:
 ## Public text
 
 <!-- PUBLIC TEXT BEGIN -->
-Version v2026-12-30. Effective date: [[EFFECTIVE_DATE]].
+Version v2026-12-31. Effective date: [[EFFECTIVE_DATE]].
 
 ### 1. Who is responsible
 
@@ -127,7 +129,7 @@ Depending on the state you live in, you may have the right to:
 
 We give these rights to everyone, wherever they live. We will not treat you differently for using them.
 
-**How to ask.** Use our privacy request page, email [[PRIVACY_CONTACT_EMAIL]] or call [[TOLL_FREE_REQUEST_NUMBER]]. We verify requests before acting on them, and an authorized agent may make a request for you.
+**How to ask.** Use our privacy request page or email [[PRIVACY_CONTACT_EMAIL]]. We verify requests before acting on them, and an authorized agent may make a request for you.
 
 **When we answer.** We acknowledge a request within 10 business days and answer it within 45 days. Where the law allows us to take up to 45 more days, we tell you before the first 45 days end.
 

@@ -1,8 +1,10 @@
 # AI, Voice-Clone and Likeness Rules
 
-Version: v2026-12-30 · Document ID: VIP-LEGAL-W159-SUB-07-R2 · Document key: `ai_voice_likeness_rules` · Company: VIPAgents.ai · Wave 160, legal lane (counsel wording cleared 2026-12-30) · Written against commit `0c9a09152`
+Version: v2026-12-31 (a revision within the v2026-12-30 set) · Document ID: VIP-LEGAL-W159-SUB-07-R3 · Document key: `ai_voice_likeness_rules` · Company: VIPAgents.ai · Wave 160, legal lane (counsel wording cleared 2026-12-30) · Written against commit `0c9a09152`
 
 **Status.** CLEARED WORDING — HELD for the owner's approval record (index §4 step 5). It is part of the Terms acknowledgment at sign-up. No approval record type exists for it yet: the owner SQL packet `supabase/migrations/m1353-platform-legal-document-set-approval-types.sql` (NOT APPLIED) proposes one. Release gate G159-R3 is NOT MET until the record exists.
+
+**Revision.** R3, 2026-12-31: the owner ruled (relayed 2026-12-31) that there is no toll-free line, so no voice message that 47 CFR 64.1200(b)(3) reaches is left, and open-deal calls are unaffected. The rest of the text is R2's.
 
 **Revision.** R2, 2026-12-30: counsel wording cleared by owner-directed legal review, from R1 (v2026-12-29). Every change and the authority for it is in `docs/legal/drafts/v2026-12-30/00-CLEARANCE-MEMO.md` (part A, document 07). Main changes:
 
@@ -31,7 +33,7 @@ The Service has AI assistants that can act, not only suggest. These rules say wh
 ## Public text
 
 <!-- PUBLIC TEXT BEGIN -->
-Version v2026-12-30. Effective date: [[EFFECTIVE_DATE]].
+Version v2026-12-31. Effective date: [[EFFECTIVE_DATE]].
 
 ### 1. What the AI assistants do
 
@@ -71,7 +73,7 @@ Such a call may be made only to a person who gave prior express consent, and a m
 - says that the voice is AI-generated;
 - gives a callback number that reaches the brokerage during business hours and accepts do-not-call requests. It is never the number of the system that dialed the call.
 
-A voice message left in a voicemail box uses fixed wording and, where the law requires it, gives a toll-free number that connects to the automated opt-out. Part A7 of the Calling and Texting Consent Terms sets these rules out in full and applies.
+A voice message left in a voicemail box uses fixed wording. Where the law would require it to give a toll-free opt-out number (47 CFR 64.1200(b)(3): a marketing message, or one left under an exemption without the person's consent), no message is left, because the Service has no toll-free line. Part A7 of the Calling and Texting Consent Terms sets these rules out in full and applies.
 
 ### 6. Voice clones and video likenesses
 
@@ -115,7 +117,7 @@ We may suspend an AI feature, or a likeness, that is used in breach of these rul
 | PL-07-04 | §6 four separate likeness permissions and withdrawal | `docs/legal/drafts/v2026-12-04/06-AI-AND-AUTOMATION-DISCLOSURE.md` (Part B) | `compliance_officer` | Partial |
 | PL-07-05 | §2 nothing model-authored reaches a licensed appraiser; the Service blocks it | `docs/legal/drafts/v2026-12-04/14-ESTIMATE-AVM-AND-CLOSING-COST-DISCLAIMERS.md` (rule); block per clearance memo string B-34 | `compliance_officer` | Not verified |
 | PL-07-06 | §4 AI disclosure at the start of every AI call and chat | `lib/communication/call-disclosures.ts::withAiCallDisclosures` and `lib/communication/call-disclosures.ts::ensureAiDisclosure` | `compliance_officer` | Partial — calls disclose; the brokerage name, the callback number and the chat label are clearance memo strings B-10 to B-12 |
-| PL-07-07 | §5 voice messages: identity, callback, fixed wording, toll-free opt-out where required | `lib/voice/render-voice-drop.ts::renderVoiceDrop`, `lib/voicedrop/orchestrate-voicedrop-send.ts`; the campaign-drop hold of lane LP1 on the integration branch (`lib/communication/call-disclosures.ts` CAMPAIGN_DROP_HOLD_IN_FORCE) | `compliance_officer` | Partial — joins at integration: LP1's hold keeps every ringless drop and every marketing voicemail back until the shared toll-free line is in service (OI-W160-7); the widening to non-marketing messages left under an exemption is clearance memo string B-11. No hold is in this worktree |
+| PL-07-07 | §5 voice messages: identity, callback, fixed wording, toll-free opt-out where required | `lib/voice/render-voice-drop.ts::renderVoiceDrop`, `lib/voicedrop/orchestrate-voicedrop-send.ts`; the campaign-drop hold of lane LP1 on the integration branch (`lib/communication/call-disclosures.ts` CAMPAIGN_DROP_HOLD_IN_FORCE) | `compliance_officer` | Partial — joins at integration: LP1's hold keeps every ringless drop and every marketing voicemail back for good, because there is no toll-free line (owner ruling relayed 2026-12-31); the widening to non-marketing messages left under an exemption is clearance memo string B-11. No hold is in this worktree |
 | PL-07-08 | §6 destruction within 30 days after the purpose ends, and within 3 years of the last interaction | none — clearance memo string B-31 | `compliance_officer` | Missing |
 | PL-07-09 | §7 "Digitally altered" label on or beside the image, with the original linked | `remotion/components/EndCard.tsx` (end card) and the listing photo pipeline | `compliance_officer` | Missing — clearance memo strings B-41 and B-42 |
 

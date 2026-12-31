@@ -396,7 +396,7 @@ export async function approveClientMessage(
           const { orchestrateVoicedropSend } = await import("@/lib/voicedrop/orchestrate-voicedrop-send")
           const r = await orchestrateVoicedropSend({ brokerageId: m.brokerage_id, presetId, contactId: m.recipient_contact_id ?? undefined, toPhone: contact.phone, recipientFirstName: contact.first_name ?? null, systemSource: "agent_client_message" })
           const { CAMPAIGN_VOICEMAIL_HELD } = await import("@/lib/communication/call-disclosures")
-          if (!(r as { success?: boolean }).success) return await fail(supabase, messageId, (r as { error?: string }).error === CAMPAIGN_VOICEMAIL_HELD ? "held until a toll-free opt-out line exists" : "voice drop failed")
+          if (!(r as { success?: boolean }).success) return await fail(supabase, messageId, (r as { error?: string }).error === CAMPAIGN_VOICEMAIL_HELD ? "held: marketing voice messages stay off (no toll-free opt-out line)" : "voice drop failed")
         }
       } else {
         // email

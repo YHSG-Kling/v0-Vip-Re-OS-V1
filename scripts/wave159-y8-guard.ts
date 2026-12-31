@@ -280,10 +280,15 @@ async function main() {
       && contract.TWIN_SCRIPT_CLASSES?.[0] === "reviewed_by_person" && JSON.stringify(contract.TWIN_USE_PHASES) === JSON.stringify(["render", "call", "playback"])
       && Object.keys(contract.DG02_PURPOSES ?? {}).sort().join() === "customer_service,outbound_calls,personal_clip,presentation_narration"
       && Object.values(contract.DG02_PURPOSES ?? {}).every((p: any) => p.uses.every((u: string) => ALL_USES.includes(u)))
-      && contract.TWIN_GRANT_WORDING?.version === GV && ["PENDING OWNER / COUNSEL APPROVAL", "APPROVED"].includes(contract.TWIN_GRANT_WORDING?.approval)
+      && contract.TWIN_GRANT_WORDING?.version === GV && ["PENDING APPROVAL BY VIPAgents.ai", "APPROVED"].includes(contract.TWIN_GRANT_WORDING?.approval) /* WORDING MOVED 2026-12-30 (owner ruling "clear the counsel wording"): was "PENDING OWNER / COUNSEL APPROVAL"; the retired label is refused below */
       && Array.isArray(contract.TWIN_GRANT_VERSIONS) && contract.TWIN_GRANT_VERSIONS.includes(GV)
       && ["honoured_within_wording", "regrant_required"].includes(contract.PRE_LEDGER_CONSENT_DECISION),
     { channels: contract.TWIN_CHANNELS, gv: GV, approval: contract.TWIN_GRANT_WORDING?.approval, preLedger: contract.PRE_LEDGER_CONSENT_DECISION })
+  // WORDING MOVED 2026-12-30 — CONTROL: the label set above accepts only the two current values, so the retired counsel label is refused.
+  const grantLabelOk = (v: unknown) => ["PENDING APPROVAL BY VIPAgents.ai", "APPROVED"].includes(String(v))
+  check("CONTROL: the grant wording's label check refuses the retired \"PENDING OWNER / COUNSEL APPROVAL\" and any counsel label, and the twin and voice wordings carry the current one",
+    !grantLabelOk("PENDING OWNER / COUNSEL APPROVAL") && !grantLabelOk("PENDING COUNSEL REVIEW") && grantLabelOk(contract.TWIN_GRANT_WORDING?.approval) && grantLabelOk(contract.VOICE_CONSENT_WORDING?.approval),
+    { twin: contract.TWIN_GRANT_WORDING?.approval, voice: contract.VOICE_CONSENT_WORDING?.approval })
 
   // ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("§A N15 POSITIVE — a licensed stock voice works in chat, widget, live and phone without cloning, and says it is an AI")

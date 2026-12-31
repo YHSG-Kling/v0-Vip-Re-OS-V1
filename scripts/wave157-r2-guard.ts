@@ -303,8 +303,9 @@ async function sectionB(): Promise<void> {
   as(AGENT_U)
   const pShown = await safe(() => A.recordPrivacyNoticeShownAction()) as Row
   const pStatus = await safe(() => A.getPrivacyNoticeStatusAction()) as Row
-  check("D07 PENDING · with no approved, active notice the card says PENDING OWNER / COUNSEL APPROVAL and nothing can be recorded (0 rows)",
-    pShown?.ok === false && /PENDING OWNER \/ COUNSEL APPROVAL/.test(String(pShown?.error)) && pStatus?.ok === true && pStatus?.notice?.state === "pending" && wp.t("privacy_acceptances").length === 0, { pShown, pStatus })
+  // WORDING MOVED (2026-12-30, owner ruling "clear the counsel wording"): WAS /PENDING OWNER \/ COUNSEL APPROVAL/.
+  check("D07 PENDING · with no approved, active notice the card says PENDING APPROVAL BY VIPAgents.ai and nothing can be recorded (0 rows)",
+    pShown?.ok === false && /PENDING APPROVAL BY VIPAgents\.ai/.test(String(pShown?.error)) && !/COUNSEL/.test(String(pShown?.error)) && pStatus?.ok === true && pStatus?.notice?.state === "pending" && wp.t("privacy_acceptances").length === 0, { pShown, pStatus })
 
   const w = world(seed(true))
   as(AGENT_U2)
@@ -354,8 +355,13 @@ async function sectionB(): Promise<void> {
   const wm = world(seed(true), { missingColumns: { privacy_acceptances: ["evidence_kind", "notice_template_id", "revokes_acceptance_id", "recorded_by_user_id"] } })
   const pre = await safe(() => A.recordPrivacyNoticeShownAction()) as Row
   check("D07 · before m1185 is applied the writer refuses in words (not migrated) and writes nothing — evidence is never stored without its kind", pre?.ok === false && /m1185/.test(String(pre?.error)) && wm.t("privacy_acceptances").length === 0, pre)
-  check("D07 · the legal text is counsel's: the module writes no notice wording (the only body is the template's) and names the PENDING label",
-    /PENDING OWNER \/ COUNSEL APPROVAL/.test(src("lib/privacy/privacy-notice-evidence.ts")) && !/We collect|we collect|your personal information/i.test(src("lib/privacy/privacy-notice-evidence.ts") + stripComments(((s: string) => { const i = s.indexOf("MOVED HERE VERBATIM from app/settings/general/privacy-notice-card.tsx"); if (i < 0) return raw("app/settings/general/privacy-notice-card.tsx"); const j = s.indexOf("MOVED HERE VERBATIM from ", i + 10); return s.slice(i, j < 0 ? undefined : j) })(raw("app/settings/general/page.tsx")))))
+  // WORDING MOVED (2026-12-30, owner ruling "clear the counsel wording"): WAS /PENDING OWNER \/ COUNSEL APPROVAL/. The label now
+  // names whose approval holds the notice; the rule (the module writes no notice wording of its own) is unchanged.
+  const pendingLabelNamed = (code: string) => /PENDING APPROVAL BY VIPAgents\.ai/.test(code) && !/COUNSEL/.test(code)
+  check("D07 CONTROL · the label finder refuses the retired counsel label and a module that names no label",
+    !pendingLabelNamed('export const L = "PENDING OWNER / COUNSEL APPROVAL"') && !pendingLabelNamed("export const L = 1") && pendingLabelNamed('export const L = "PENDING APPROVAL BY VIPAgents.ai"'))
+  check("D07 · the legal text is the approved template's: the module writes no notice wording (the only body is the template's) and names the PENDING label",
+    pendingLabelNamed(src("lib/privacy/privacy-notice-evidence.ts")) && !/We collect|we collect|your personal information/i.test(src("lib/privacy/privacy-notice-evidence.ts") + stripComments(((s: string) => { const i = s.indexOf("MOVED HERE VERBATIM from app/settings/general/privacy-notice-card.tsx"); if (i < 0) return raw("app/settings/general/privacy-notice-card.tsx"); const j = s.indexOf("MOVED HERE VERBATIM from ", i + 10); return s.slice(i, j < 0 ? undefined : j) })(raw("app/settings/general/page.tsx")))))
 }
 
 // ══ B2 · D07 for a CONTACT with no login ══════════════════════════════════════════════════════════════════════════════════

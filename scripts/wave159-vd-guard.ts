@@ -163,7 +163,7 @@ function consentBlock(html: string): string {
   return elementAt(html, html.lastIndexOf("<", attr))
 }
 
-const LABEL_RE = /<p\b[^>]*data-consent-counsel-review="[^"]*"[^>]*>[\s\S]*?<\/p>/
+const LABEL_RE = /<p\b[^>]*data-consent-rule="[^"]*"[^>]*>[\s\S]*?<\/p>/
 async function main() {
   const React = await import("react")
   const { renderToStaticMarkup } = await import("react-dom/server")
@@ -263,11 +263,13 @@ async function main() {
   check("VD5 NEGATIVE (red at base: no cue) — it says \"See the home →\"", visible(sim).includes("See the home →"), visible(sim))
 
   // ═══ VD6 · the owner-held consent block ═══
-  section("VD6 · consent: labels and data-consent-* as at d98c45103 (the owner's; only counsel lifts them)")
+  section("VD6 · consent: labels and data-consent-* as at d98c45103 (the owner's; only the owner's recorded approval lifts them)")
   const CC = await load("lib/kernel/compliance/consent-component.ts")
   const held = CC.consentWordingEntry("c15_form_consent")?.status !== "live_predates_store" // the store's word, never pinned
-  const label = `${CC.CONSENT_COUNSEL_REVIEW_LABEL}${held ? ` — ${CC.CONSENT_WORDING_HELD_LABEL}` : ""}`
-  const ATTRS = "component sender counsel-review service-notice two-box box box box".split(" ").map((a) => `data-consent-${a}`)
+  const label = `${CC.CONSENT_RULE_LABEL}${held ? ` — ${CC.CONSENT_WORDING_HELD_LABEL}` : ""}`
+  // WORDING MOVED (2026-12-30, owner ruling "clear the counsel wording"): the label's attribute was data-consent-counsel-review; it
+  // is data-consent-rule, the block carries the rule it meets. The order and every other attribute are unchanged (control below).
+  const ATTRS = "component sender rule service-notice two-box box box box".split(" ").map((a) => `data-consent-${a}`)
   const attrs = (html: string) => [...html.matchAll(/\b(data-consent-[a-z-]+)=/g)].map((m) => m[1])
   const forms: Array<[string, string, string, Row]> = [
     ["app/p/[agentSlug]/profile-lead-capture-form.tsx", "ProfileLeadCaptureForm", "agent page", { agentId: "a1", agentUserId: "u1", brokerageId: "b1", agentName: "Jordan Reyes", brand: BRAND, consentBrandName: "Larkhaven Realty" }],
@@ -285,6 +287,9 @@ async function main() {
         (block.match(/type="checkbox"/g) ?? []).length === 3 && !/\schecked=/.test(block) && !/<details\b|\bhidden\b|\bsr-only\b/.test(html.slice(0, html.indexOf(block) + block.length).replace(/type="hidden"|aria-hidden="true"/g, "")), found)
   }
   check("VD6 POSITIVE CONTROL: a block with its label removed is seen", !visible(`<div data-consent-component="x"></div>`).includes(label))
+  check("VD6 CONTROL: the attribute order check refuses the retired data-consent-counsel-review in the label's place",
+    JSON.stringify(attrs(ATTRS.map((a) => (a === "data-consent-rule" ? "data-consent-counsel-review" : a)).map((a) => `<i ${a}="1">`).join(""))) !== JSON.stringify(ATTRS)
+      && JSON.stringify(attrs(ATTRS.map((a) => `<i ${a}="1">`).join(""))) === JSON.stringify(ATTRS))
 
   console.log(`\nWAVE159-VD: ${passed} passed, ${failed} failed`)
   process.exit(failed ? 1 : 0)

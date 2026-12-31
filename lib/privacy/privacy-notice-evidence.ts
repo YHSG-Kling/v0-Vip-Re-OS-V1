@@ -12,10 +12,10 @@
  *   revoked       — withdraws ONE named consent (revokes_acceptance_id). A notice cannot be un-shown; only a consent is revoked.
  *                   Revocation never depends on a notice being active: withdrawing consent is always possible.
  *
- * THE TEXT IS COUNSEL'S. The notice text lives in platform_contract_templates (contract_type 'privacy_notice', m1185) and is
+ * THE TEXT IS THE APPROVED TEMPLATE'S. The notice text lives in platform_contract_templates (contract_type 'privacy_notice', m1185) and is
  * authored / approved / activated through the existing template machinery (lib/legal/subscription-agreement.ts: a draft banner is
  * refused, a content hash is required, the approver is named). Until a version is APPROVED and ACTIVE, the notice is
- * `PENDING OWNER / COUNSEL APPROVAL`: nothing is shown as a notice, and no acknowledgment or consent can be recorded. No wording is
+ * `PENDING APPROVAL BY VIPAgents.ai`: nothing is shown as a notice, and no acknowledgment or consent can be recorded. No wording is
  * written here.
  *
  * The VERSION and HASH on every row come from the server's read of the template, never from the browser. Tenant and subject come
@@ -25,7 +25,7 @@ import { isDraftMarked } from "@/lib/legal/subscription-agreement"
 
 const PRIVACY_NOTICE_CONTRACT_TYPE = "privacy_notice"
 /** The words every surface shows while no approved, active notice exists. */
-export const PRIVACY_NOTICE_PENDING_LABEL = "PENDING OWNER / COUNSEL APPROVAL"
+export const PRIVACY_NOTICE_PENDING_LABEL = "PENDING APPROVAL BY VIPAgents.ai"
 
 export const PRIVACY_EVIDENCE_KINDS = ["notice_shown", "acknowledged", "consented", "revoked"] as const
 export type PrivacyEvidenceKind = (typeof PRIVACY_EVIDENCE_KINDS)[number]
@@ -53,7 +53,7 @@ export async function resolveActivePrivacyNotice(svc: Svc): Promise<PrivacyNotic
     .order("updated_at", { ascending: false }).limit(1)
   if (error) return { state: "unreadable", error: error.message }
   const t = ((data ?? []) as Array<{ id: string; name: string | null; version: number | null; version_label: string | null; content_sha256: string | null; body_text: string | null }>)[0]
-  if (!t) return { state: "pending", label: PRIVACY_NOTICE_PENDING_LABEL, reason: "No privacy notice version has been approved by the owner and qualified counsel and made active." }
+  if (!t) return { state: "pending", label: PRIVACY_NOTICE_PENDING_LABEL, reason: "No privacy notice version has been approved by VIPAgents.ai and made active." }
   if (isDraftMarked(t.body_text)) return { state: "pending", label: PRIVACY_NOTICE_PENDING_LABEL, reason: "The active privacy notice still carries the draft banner — it is not approved text." }
   if (!t.content_sha256 || !/^[0-9a-f]{64}$/.test(t.content_sha256)) return { state: "pending", label: PRIVACY_NOTICE_PENDING_LABEL, reason: "The active privacy notice has no content hash, so the text shown could not be proven." }
   return { state: "active", notice: { templateId: t.id, version: t.version_label ?? `v${t.version ?? 1}`, contentSha256: t.content_sha256, name: t.name ?? "Privacy notice", bodyText: t.body_text } }

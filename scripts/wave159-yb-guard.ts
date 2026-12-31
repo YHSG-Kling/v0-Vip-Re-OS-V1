@@ -195,7 +195,7 @@ async function main() {
   const render = (el: any): string => { try { return renderToStaticMarkup(el) } catch (e) { return `THREW ${String((e as Error)?.message ?? e).slice(0, 300)}` } }
   console.log(`root: ${ROOT}`)
   const CC = await load("lib/kernel/compliance/consent-component.ts")
-  const LABEL = String(CC.CONSENT_COUNSEL_REVIEW_LABEL ?? "")
+  const LABEL = String(CC.CONSENT_RULE_LABEL ?? "")
   const BRAND = "#1d4ed8"
   const brokerageRow = { id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", email: "hello@larkhaven.example", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: BRAND, slug: "larkhaven", widget_enabled: false, status: "active", deleted_at: null }
   const page = async (mod: any, args: any) => {

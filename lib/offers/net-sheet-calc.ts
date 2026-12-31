@@ -991,7 +991,7 @@ export function buildSellerNetOptions(input: SellerNetOptionsInput): SellerNetOp
     version: "158F.1", state: code, stateName: conv?.stateName ?? null, commission: input.commission, options, requiredInputs, refusals,
     // WAVE 159 (lane 159C): the net-sheet sentence comes from THE ONE estimate disclaimer set (estimateDisclaimer, below) — the
     // former "Planning figures only…" spelling here was one of the duplicates it replaces (CLAUDE.md §6).
-    disclaimer: `Statute figures carry their citation and are for counsel / the owner to confirm. ${estimateDisclaimer("sellerNetSheet").display}`,
+    disclaimer: `Statute figures carry their citation and the date they were read; confirm each with the title, escrow or closing company before relying on it. ${estimateDisclaimer("sellerNetSheet").display}`,
   }
 }
 
@@ -1101,11 +1101,11 @@ export interface ClosingCostEstimateInput {
 // "This is an estimate, not an appraisal / not a Closing Disclosure" was spelled six different ways across the repo
 // (CLAUDE.md §6). This set is the ONE vocabulary: one sentence set per estimate kind, the text of
 // docs/legal/drafts/v2026-12-04/14-ESTIMATE-AVM-AND-CLOSING-COST-DISCLAIMERS.md §3 (sections 3.1–3.6), shown in product
-// marked "Draft — pending counsel review" until counsel approves it. Producers import estimateDisclaimer() rather than
-// writing their own sentence. A variable the caller does not hold is never invented: the sentence falls back to neutral
-// words ("this brokerage") or drops the clause (a range), and the missing variable is listed in `missing`.
-export const ESTIMATE_DISCLAIMER_STATUS = "Draft — pending counsel review" as const
-const ESTIMATE_DISCLAIMER_SOURCE = "Estimate disclaimers draft (version 2026-12-04, section 3), pending counsel review" as const // rides on every disclaimer as `.source` (159U: it was exported to nobody)
+// marked as draft wording (ESTIMATE_DISCLAIMER_STATUS; WORDING MOVED 2026-12-30, was "Draft — pending counsel review") until
+// VIPAgents.ai records its approval. Producers import estimateDisclaimer() rather than writing their own sentence. A variable the
+// caller does not hold is never invented: the sentence falls back to neutral words or drops the clause, and is listed in `missing`.
+export const ESTIMATE_DISCLAIMER_STATUS = "Draft wording, not yet approved by VIPAgents.ai" as const
+const ESTIMATE_DISCLAIMER_SOURCE = "Estimate disclaimers draft (version 2026-12-04, section 3), not yet approved by VIPAgents.ai" as const // rides on every disclaimer as `.source` (159U: it was exported to nobody)
 const ESTIMATE_DISCLAIMER_KINDS = Object.freeze(["homeValue", "rent", "sellerCma", "buyerClosingCosts", "sellerNetSheet", "calculator"] as const) // the ONE roster; the type below derives from it
 export type EstimateDisclaimerKind = (typeof ESTIMATE_DISCLAIMER_KINDS)[number]
 export interface EstimateDisclaimerVars { sourceName?: string | null; asOfDate?: string | null; range?: string | null; brokerageName?: string | null; agentName?: string | null }
@@ -1654,7 +1654,7 @@ export function estimateClosingCosts(input: ClosingCostEstimateInput): ClosingCo
     refusals,
     methodNote: afterContract
       ? "After the executed contract: the contract's closing date and price replace the estimate's window and scenario price, and figures on file replace their lines. Remaining rule lines are still estimates."
-      : "Before an executed contract the closing date is unknown, so date-dependent lines are ranges over the window shown. Statute, county and city rows carry their citation and read date and are for counsel / the owner to confirm; a regional default is a reviewed convention, not an industry standard.",
+      : "Before an executed contract the closing date is unknown, so date-dependent lines are ranges over the window shown. Statute, county and city rows carry their citation and read date; confirm each with the title, escrow or closing company before relying on it; a regional default is a reviewed convention, not an industry standard.",
     disclaimers: {
       seller: estimateDisclaimer("sellerNetSheet"),
       buyer: estimateDisclaimer("buyerClosingCosts", { sourceName: "the rules, quotes and figures named on each line" }),

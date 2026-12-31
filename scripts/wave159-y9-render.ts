@@ -218,7 +218,7 @@ async function measure(page: any): Promise<Facts> {
       sw: se.scrollWidth, iw: window.innerWidth, version: comp?.getAttribute("data-consent-component") ?? null, sender: comp?.getAttribute("data-consent-sender") ?? null,
       fieldset: !!comp?.querySelector("fieldset > legend"), a, b,
       email: { present: !!em, checked: !!em?.checked, separate: !!em && em.id !== b.id && em.id !== a.id },
-      links, counsel: /COUNSEL REVIEW REQUIRED/.test((comp as HTMLElement | null)?.innerText ?? ""),
+      links, counsel: /Prior express written consent for marketing calls and texts \(47 CFR 64\.1200\(a\)\(2\), \(f\)\(9\)\)/.test((comp as HTMLElement | null)?.innerText ?? ""),
       phone: { present: !!tel, required: !!tel?.required, note: /phone number/i.test((comp as HTMLElement | null)?.innerText ?? "") },
       text: document.body.innerText,
     }
@@ -396,7 +396,7 @@ async function main() {
         check(`${tag} — the marketing email is its own preference, unchecked, apart from Box A and Box B`, f.email.present && !f.email.checked && f.email.separate, f.email)
         const privacy = f.links.find((l) => /privacy/i.test(l.text)), terms = f.links.find((l) => /^terms$/i.test(l.text))
         check(`${tag} — the Privacy Notice and the Terms are linked beside the boxes, readable (at least 4.5:1)`, !!privacy?.href && !!terms?.href && privacy.contrast >= 4.5 && terms.contrast >= 4.5, f.links)
-        check(`${tag} — the words carry COUNSEL REVIEW REQUIRED`, f.counsel)
+        check(`${tag} — the words carry the consent rule label`, f.counsel)
         if (s.key !== "home-value") check(`${tag} — an OPTIONAL phone field is on the form (never required), with the note that a phone number is not a marketing sign-up`, f.phone.present && !f.phone.required && f.phone.note, f.phone)
         check(`${tag} — no retired business name anywhere on the page`, retiredNamesIn(f.text).length === 0, retiredNamesIn(f.text))
 

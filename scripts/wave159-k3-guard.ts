@@ -569,7 +569,7 @@ async function main() {
       const m = r1.r ?? ""
       const t = textOf(m)
       check("§W RENDERED (red at base) — the blocking wire-fraud row shows the held wording labelled DRAFT awaiting counsel, not final legal text, with version, id and hash",
-        /Draft — awaiting licensed counsel — not final legal text/.test(t) && /Only your title, escrow or closing company gives wiring instructions\./.test(t) && /v2026-12-04-draft/.test(t) && /VIP-LEGAL-W159-13/.test(t) && sha.length === 64 && t.includes(sha), r1.threw ?? t.slice(0, 300))
+        /Draft — not in force until VIPAgents\.ai records its approval of this wording/.test(t) && !/awaiting licensed counsel/.test(t) && /Only your title, escrow or closing company gives wiring instructions\./.test(t) && /v2026-12-04-draft/.test(t) && /VIP-LEGAL-W159-13/.test(t) && sha.length === 64 && t.includes(sha), r1.threw ?? t.slice(0, 300))
       check("§W — it says viewing does not acknowledge or pass the check; the [[...]] variables stay unfilled (a draft is not filled in)",
         /viewing it here does not acknowledge or pass this check/.test(t) && /\[\[TITLE_COMPANY_NAME\]\]/.test(t))
       check("§W NEGATIVE — only the wire-fraud check carries it (one panel for two blocking rows)", (m.match(/data-wire-fraud-draft=/g) ?? []).length === 1)
