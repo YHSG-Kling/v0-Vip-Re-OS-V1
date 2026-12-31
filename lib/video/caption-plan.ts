@@ -620,19 +620,23 @@ export function stressedWordFrame(cues: readonly CaptionCue[] | null | undefined
   return null
 }
 
-/** PURE — the frame each named shot is first spoken on, in order. null when any name is not in the narration: the
- *  caller keeps its own cut rhythm rather than cutting some shots to words and others to chance. */
-export function shotCutFrames(cues: Array<{ text: string; fromFrame: number }> | null | undefined, names: string[]): number[] | null {
+/** The frames a photo wipes in over the one before it on a word-timed cut: it starts this early and is whole on the word. */
+export const PHOTO_WIPE_FRAMES = 3
+
+/** PURE — the frame the word that names each shot starts on ("The great room" → "great"), in order, from the cues' word
+ *  timings (a cue without them gives its own start). null when any name is not in the narration: the caller keeps its own
+ *  cut rhythm rather than cutting some shots to words and others to chance. */
+export function shotCutFrames(cues: ReadonlyArray<{ text: string; fromFrame: number; words?: CaptionWord[] }> | null | undefined, names: string[]): number[] | null {
   const plain = (t: string) => t.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim()
   let text = ""
   const starts: Array<{ at: number; frame: number }> = []
-  for (const c of cues ?? []) { starts.push({ at: text.length, frame: c.fromFrame }); text += `${plain(c.text)} ` }
+  for (const w of (cues ?? []).flatMap((c) => c.words?.length ? c.words : [c])) { starts.push({ at: text.length, frame: w.fromFrame }); text += `${plain(w.text)} ` }
   let from = 0
   const out: number[] = []
   for (const name of names) {
     const at = name ? text.indexOf(`the ${plain(name)} `, from) : -1
     if (at < 0) return null
-    out.push([...starts].reverse().find((s) => s.at <= at)!.frame)
+    out.push([...starts].reverse().find((s) => s.at <= at + 4)!.frame)
     from = at + name.length
   }
   return out
