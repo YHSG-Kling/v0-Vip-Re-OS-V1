@@ -70,6 +70,9 @@ const BY_URL: Record<string, string> = {
   "lib/kernel/compliance-ledger.ts": `export async function recordEgressComplianceDecision(){ ${S}.compliance++; return { recorded: true } }`,
 }
 const BY_SPEC: Record<string, string> = {
+  // FIXTURE MOVED (wave 160 LP1): campaign voice drops are held until the toll-free opt-out line exists. QA-19 judges the
+  // autonomy gate behind that hold, so it drives the drop rail as of the day the line is live (the hold itself: test:wave160-lp1).
+  "@/lib/communication/call-disclosures": `export * from "${pathToFileURL(join(ROOT, "lib/communication/call-disclosures.ts")).href}"; export const CAMPAIGN_DROP_HOLD_IN_FORCE = false`,
   "server-only": "export {}",
   "next/cache": "export function revalidatePath(){}; export function revalidateTag(){}; export function unstable_noStore(){}; export function unstable_cache(f){ return f }",
   "next/headers": "export async function headers(){ return new Map() }; export async function cookies(){ return { get(){}, getAll(){ return [] }, set(){}, delete(){} } }; export async function draftMode(){ return { isEnabled: false } }",
@@ -683,6 +686,7 @@ async function main() {
     // lib/voicedrop/orchestrate-voicedrop-send.ts driven for real (engage-contact's own fields: systemSource 'ai_isa_contact', the
     // client named). No provider key is set, so a drop the gate admits stops at "voicedrop_provider_not_configured" or an earlier
     // gate — never a paid call; the network is blocked and counted.
+    check("QA-19 CONTROL (FIXTURE MOVED) the hold this run lifts is still in force in the product", /export const CAMPAIGN_DROP_HOLD_IN_FORCE: boolean = true/.test(readFileSync(join(ROOT, "lib/communication/call-disclosures.ts"), "utf8")))
     delete process.env.VOICEDROP_API_KEY
     const VD = await load("lib/voicedrop/orchestrate-voicedrop-send.ts")
     const drop = fn(VD, "orchestrateVoicedropSend")

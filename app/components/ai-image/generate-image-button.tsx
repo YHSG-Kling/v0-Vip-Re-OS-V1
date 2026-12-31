@@ -26,8 +26,7 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select"
-import { Sparkles, Loader2, AlertCircle, RefreshCw, ImageOff } from "lucide-react"
-import { Switch } from "@/components/ui/switch"
+import { Sparkles, Loader2, AlertCircle, RefreshCw } from "lucide-react"
 import {
   generateMarketingImage,
 } from "@/app/actions/generate-marketing-image"

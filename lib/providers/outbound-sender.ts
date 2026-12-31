@@ -148,7 +148,7 @@ async function domainIsTenants(svc: AnyClient, brokerageId: string, domain: stri
   const reads = await Promise.all([
     svc.from("brokerages").select("id, email, website").or(`email.ilike.%@${domain},website.ilike.%${domain}%`),
     svc.from("teams").select("brokerage_id, website").ilike("website", `%${domain}%`),
-    svc.from("tenant_custom_domains").select("brokerage_id, domain").eq("status", "verified").in("domain", [domain, `www.${domain}`]),
+    svc.from("tenant_custom_domains").select("brokerage_id, domain").eq("status", "active").in("domain", [domain, `www.${domain}`]),
   ])
   if (reads.some((r: { error?: unknown }) => r.error)) throw new SenderUnreadable("record of which brokerage owns the sending domain")
   const owners = new Set<string>()

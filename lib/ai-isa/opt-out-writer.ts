@@ -179,7 +179,11 @@ async function ledgeredStop(
     write,
     {
       settle: (r) => r.success ? { status: "executed", outcome: "recorded" } : { status: "failed", outcome: "refused", error: r.error },
-      replay: () => write(),
+      // A protective write runs even when the ledger refuses the claim; the refusal is said, never swallowed.
+      replay: (claim) => {
+        if (claim.kind === "refused") console.error(`[opt-out] the stop is written without its ledger row: ${claim.error}`)
+        return write()
+      },
     },
     { client: supabase as never },
   )
@@ -606,8 +610,8 @@ export async function honorRecordingObjection(svc: Svc, p: { brokerageId: string
     const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
     const creds = await resolveTenantTwilioCreds(svc, p.brokerageId)
     if (creds) {
-      const { stopCallRecording } = await import("@/lib/providers/twilio/client")
-      const res = await stopCallRecording(creds, p.callSid)
+      const { stopRecordingOnCall } = await import("@/lib/voice/call-recording")
+      const res = await stopRecordingOnCall(creds, p.callSid)
       if (res.ok) return RECORDING_STOPPED_LINE
       error = res.error ?? `status ${res.status}`
     }

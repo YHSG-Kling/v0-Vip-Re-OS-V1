@@ -104,7 +104,7 @@ const CRON_ONLY: Record<string, string> = {
   "@/lib/kernel/write-sentinel": "export async function sentinelWrite(_s, p){ return await p }",
   "@/lib/video/youtube-publish": "export async function sweepYouTubeBackfill(){ return { queued: 0, tenants: 0, notes: [] } }; export async function resolveYouTubePrivacy(){ return { ok: true, privacyStatus: 'private' } }; export async function recordYouTubePublishOnAsset(){ return { ok: true } }",
   "@/lib/agents/asset-manager-actions": "export async function runApprovedTopicMediaJobs(){ return { commissioned: 0, alreadyStaged: 0, held: [], errors: [] } }",
-  "@/lib/kernel/tenant-scope": "export function platformScope(){ return {} }",
+  "@/lib/kernel/tenant-scope": `export * from "${pathToFileURL(join(ROOT, "lib/kernel/tenant-scope.ts")).href}"; export function platformScope(){ return {} }`, // FIXTURE MOVED (integration): law-rule-healing now scopes its tenant read through this module; the rest is real
   "@/lib/marketing/humanize-final": `export async function recordDoorPublication(_s, i){ ${S}.catalog.push(i); return { ok: true } }`,
   "@/lib/kernel/resolve-user-office": "export async function resolveViewerHierarchy(){ return { ok: true, scope: { kind: 'brokerage' }, tier: null } }",
   "@/lib/providers/meta/client": `export async function graphPost(token, path){ const s = ${S}; s.calls.push({ kind: 'graphPost', token, path: path.join('/') }); s.seq++; return { ok: true, status: 200, data: { id: 'fbpost-' + s.seq }, error: null } }
