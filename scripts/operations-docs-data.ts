@@ -497,8 +497,8 @@ add("crmdocs", "config", [
   ["GHL_LOCATION_ID", "GoHighLevel location id (services/goHighLevelService.ts:44).", "OPTIONAL"],
   ["GHL_WEBHOOK_ED25519_PUBLIC_KEY", "GoHighLevel Ed25519 PUBLIC key for webhook verification (not a secret).", "OPTIONAL"],
   ["DOCUSIGN_OAUTH_HOST", "account.docusign.com (production) or account-d.docusign.com (demo).", "DEGRADED"],
-  ["DOCUSIGN_PLATFORM_ACCOUNT_ID", "DocuSign platform account id (lib/esign/docusign-platform-account.ts:87).", "DEGRADED"],
-  ["DOCUSIGN_BASE_URI", "Optional base-URI override read through an env parameter in lib/esign/docusign-jwt.ts:46 (the census misses that form).", "OPTIONAL", { via: "lib/esign/docusign-jwt.ts:46 env.DOCUSIGN_BASE_URI (env-parameter read)" }],
+  ["DOCUSIGN_PLATFORM_ACCOUNT_ID", "DocuSign platform account id (lib/esign/docusign-platform-account.ts:180).", "DEGRADED"],
+  ["DOCUSIGN_BASE_URI", "Optional base-URI override read through an env parameter in lib/esign/docusign-platform-account.ts:73 (the census misses that form).", "OPTIONAL", { via: "lib/esign/docusign-platform-account.ts:73 env.DOCUSIGN_BASE_URI (env-parameter read)" }],
   ["DOTLOOP_PROFILE_ID", "RETIRED — the shared Dotloop profile fallback was removed (lib/integrations/providers/dotloop-provider.ts:46). The tenant's profile is its connection's account_id.", "RETIRED"],
 ])
 

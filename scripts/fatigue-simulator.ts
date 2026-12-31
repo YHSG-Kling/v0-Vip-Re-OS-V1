@@ -3,7 +3,7 @@
  * scripts/fatigue-simulator.ts
  * ─────────────────────────────────────────────────────────────────────────────
  * Proves the REACH-OUT FATIGUE GUARD shown on the contact detail surface
- * (app/components/contact/ContactFatigueGuard.tsx, fed by @/app/actions/buyer-fatigue).
+ * (app/components/contact/ContactQuickActions.tsx, fed by @/app/actions/buyer-fatigue).
  *
  * The guard's verdict — level / "safe to reach out" / reason — is computed by the
  * pure, I/O-free lib/fatigue/fatigue-display helper. This harness exercises that
@@ -199,7 +199,7 @@ console.log("\nvocabulary the live CHECKs admit")
     "app/dashboard/brokerage/fatigue/brokerage-fatigue-dashboard.tsx",
     "app/crm/contacts/[contactId]/components/fatigue-widget.tsx",
     "app/crm/contacts/[contactId]/components/fatigue-panel.tsx",
-    "app/components/contact/ContactFatigueGuard.tsx",
+    "app/components/contact/ContactQuickActions.tsx",
   ]
   const DEAD = [
     /["']watch["']/,

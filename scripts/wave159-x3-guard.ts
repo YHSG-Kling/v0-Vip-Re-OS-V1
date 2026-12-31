@@ -373,7 +373,7 @@ async function main() {
       return existsSync(join(dir, "page.tsx")) || existsSync(join(dir, "page.ts"))
     }
     const hrefsIn = (f: string): string[] => [...readFileSync(join(ROOT, f), "utf8").matchAll(/(?:href=|_HREF\s*=\s*)["'](\/[^"']*|#[^"']*)["']/g)].map((x) => x[1])
-    const banner = ["app/components/layout/tos-reacceptance-banner.tsx", "app/components/forms/ConsentBoxes.tsx"].flatMap(hrefsIn)
+    const banner = ["app/components/layout/app-shell.tsx", "app/components/forms/ConsentBoxes.tsx"].flatMap(hrefsIn)
     const legal = await load("lib/legal/subscription-agreement.ts")
     const docHref = typeof legal.legalDocumentHref === "function" ? legal.legalDocumentHref({ key: "terms_of_service", versionLabel: "v1" }) : "/missing"
     const all = [...banner, docHref]

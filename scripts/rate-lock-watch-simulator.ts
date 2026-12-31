@@ -14,7 +14,7 @@
  *
  * Run: npx tsx scripts/rate-lock-watch-simulator.ts   (npm run test:rate-lock)
  */
-import { computeRateLockRisk, TIGHT_BUFFER_DAYS } from "../lib/financing/rate-lock-watch"
+import { computeRateLockRisk, TIGHT_BUFFER_DAYS } from "../lib/financing/rate-lock-watch-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

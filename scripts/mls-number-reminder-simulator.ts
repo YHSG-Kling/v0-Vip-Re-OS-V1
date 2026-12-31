@@ -6,7 +6,7 @@
  * agent to prompt is the only thing reminded (so the seller portal's syndication status can flip
  * honestly to live once the number is entered). Not-live, already-numbered, or agentless → no nudge.
  */
-import { needsMlsNumberReminder } from "../lib/listings/mls-reminder-policy"
+import { needsMlsNumberReminder } from "../lib/listings/mls-number-reminder"
 
 let pass = 0, fail = 0
 const fails: string[] = []

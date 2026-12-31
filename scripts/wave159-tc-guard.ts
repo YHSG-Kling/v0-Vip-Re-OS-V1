@@ -450,7 +450,7 @@ async function main() {
     }
     check("POSITIVE CONTROL — the compliance bar really has two tabs on /dashboard/compliance (matching every tab lights both)",
       lit("/dashboard/compliance", "every").length === 2, items)
-    const mb = code("app/components/layout/mobile-bottom-nav.tsx")
+    const mb = code("app/components/layout/app-shell.tsx")
     check("Z1 NEGATIVE (red at base) — the bar lights the FIRST tab whose href is this page, never two (so on the compliance home only Dashboard is lit)",
       /const activeId = items\.find\(\(i\) => i\.href && pathname === i\.href\)\?\.id/.test(mb) && /const isActive = item\.id === activeId/.test(mb) &&
       !/const isActive = pathname === item\.href/.test(mb) && lit("/dashboard/compliance", "first").join() === "dashboard", mb.match(/const isActive[^\n]*/)?.[0])

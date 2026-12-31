@@ -471,7 +471,7 @@ async function main() {
   // ════ R4 — never "$0" for a price nobody read ═════════════════════════════
   console.log("\n[R4 · one wording for a price we do not have]")
   const money = await import("../lib/format/money")
-  const { renderTemplateText } = await import("../lib/kernel/portal-template-render")
+  const { renderTemplateText } = await import("../lib/kernel/event-fanout")
   const { composeStaffMessage, composeClientMessage } = await import("../lib/notifications/transaction-parties-packet")
   check("0 / null / undefined / NaN / negative / '' / '$0' all render 'price pending review'",
     [0, null, undefined, NaN, -5, "", "$0"].every((v) => money.priceOrPendingReview(v as any) === money.PRICE_PENDING_REVIEW))

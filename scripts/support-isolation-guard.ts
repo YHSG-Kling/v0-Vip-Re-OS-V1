@@ -179,7 +179,7 @@ function retypedRostersIn(source: string): number {
     "app/dashboard/admin/support-tickets/support-queue-client.tsx",
     "app/dashboard/help/page.tsx",
     "app/dashboard/help/help-client.tsx",
-    "app/dashboard/help/ticket-thread.tsx",
+    "app/dashboard/help/help-client.tsx",
     "app/actions/superadmin/support-console.ts",
     "app/dashboard/superadmin/support/page.tsx",
     "app/dashboard/superadmin/support/[id]/page.tsx",

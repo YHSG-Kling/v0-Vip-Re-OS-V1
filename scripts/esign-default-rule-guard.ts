@@ -212,7 +212,7 @@ async function main() {
 
   // ── D · the platform account's pure half ─────────────────────────────────────────
   console.log("\n[D · platform DocuSign account: JWT assertion, env status, base URI]")
-  const J = await import("../lib/esign/docusign-jwt")
+  const J = await import("../lib/esign/docusign-platform-account")
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
   const pem = privateKey.export({ type: "pkcs8", format: "pem" }) as string
   const now = 1_800_000_000

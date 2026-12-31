@@ -97,7 +97,7 @@ export async function run() {
   c.step("NO MODEL FILLS THE CDA: the CDA doors, the field resolver, the PDF fill plan, the e-sign dispatch and the setting writer name no model call (0 of 5)", modelInCda.length === 0, modelInCda.join(",") || "0 of 5")
 
   // ── 5 · deadline + delivery (pure; the anchoring is the hook's subject) ──
-  const { classifyUndeliveredCda, CDA_DELIVERY_GRACE_HOURS } = await import("../../lib/transactions/cda-delivery-policy")
+  const { classifyUndeliveredCda, CDA_DELIVERY_GRACE_HOURS } = await import("../../lib/transactions/cda-delivery-reaper")
   const now = new Date("2026-10-19T12:00:00Z")
   const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString()
   c.step(`DELIVERY ESCALATION (as it stands): an APPROVED CDA not sent to title ${CDA_DELIVERY_GRACE_HOURS} h after approval escalates; a sent one, a drafting one and a no-CDA deal (usesCda=false — the brokerage payout model owes title nothing) never do`, classifyUndeliveredCda({ status: "approved", sentToTitleAt: null, usesCda: true, updatedAt: hoursAgo(13), now }) === "escalate" && classifyUndeliveredCda({ status: "approved", sentToTitleAt: null, usesCda: true, updatedAt: hoursAgo(2), now }) === "keep" && classifyUndeliveredCda({ status: "approved", sentToTitleAt: hoursAgo(1), usesCda: true, updatedAt: hoursAgo(30), now }) === "keep" && classifyUndeliveredCda({ status: "drafting", sentToTitleAt: null, usesCda: true, updatedAt: hoursAgo(30), now }) === "keep" && classifyUndeliveredCda({ status: "approved", sentToTitleAt: null, usesCda: false, updatedAt: hoursAgo(30), now }) === "keep", "")

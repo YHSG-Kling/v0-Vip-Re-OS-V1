@@ -265,7 +265,7 @@ async function main() {
   check("a thank-you line carrying a timetable ('Day 3 … every week') was replaced and said", !/day 3|every week/i.test(pkg.funnel.thank_you.message) && pkg.funnel.notes.some((n) => /fixed timetable/.test(n)))
   check("positive control: the schedule screen sees 'Day 3', 'every week', 'in 7 days', a '5-day plan' — and leaves an obligation's 'within one business day' alone", ["Day 3 you'll get", "every week", "in 7 days", "our 5-day plan"].every((t) => FIXED_SCHEDULE.test(t)) && !FIXED_SCHEDULE.test("Ann will reach out within one business day"))
   {
-    const files = ["lib/lead-magnets/magnet-funnel.ts", "lib/lead-magnets/lead-magnet-package.ts", "lib/lead-magnets/suggestions.ts", "app/components/features/lead-magnets/LeadMagnetPackageCreate.tsx"]
+    const files = ["lib/lead-magnets/magnet-funnel.ts", "lib/lead-magnets/lead-magnet-package.ts", "lib/lead-magnets/suggestions.ts", "app/components/features/lead-magnets/MagnetBuilder.tsx"]
     const SCHEDULE_TOKEN = /\b(delay_days|delayDays|reminderDaysBefore|followUpDays|dripDays|daysAfterCapture|T-\d+d)\b/
     const hits = files.filter((f) => SCHEDULE_TOKEN.test(code(f)))
     check(`census: no fixed outbound schedule token in the package modules (${files.length} files, stripped source)`, hits.length === 0, hits.join(", "))
@@ -324,7 +324,7 @@ async function main() {
   const door = act.slice(act.indexOf("export async function createMagnetFunnelAction("), act.indexOf("export async function cloneLeadMagnetAction("))
   check("the Create door is session-gated: tenant, agent and creator from getAgentContext — no tenant in its input", /getAgentContext\(\)/.test(door) && /brokerageId: ctx\.brokerageId, agentId: ctx\.agentId, createdBy: ctx\.userId/.test(door) && !/input\.brokerage|input\.agent|input\.created/.test(door))
   check("ONE door: the wave-148 funnel door was EXTENDED into the package door (it calls createLeadMagnetPackage, never createMagnetFunnel directly)", /createLeadMagnetPackage\(/.test(door) && !/createMagnetFunnel\(/.test(door) && (act.match(/createLeadMagnetPackage\(/g) ?? []).length === 1)
-  const ui = code("app/components/features/lead-magnets/LeadMagnetPackageCreate.tsx")
+  const ui = code("app/components/features/lead-magnets/MagnetBuilder.tsx")
   check("the dashboard component calls the server action and imports NO lib module (proxy-graph rule)", /createMagnetFunnelAction\(/.test(ui) && !/from "@\/lib\//.test(ui) && /<LeadMagnetPackageCreate /.test(code("app/components/features/lead-magnets/MagnetBuilder.tsx")))
   const fn = code("lib/lead-magnets/magnet-funnel.ts")
   const body = fn.slice(fn.indexOf("export async function createMagnetFunnel("), fn.indexOf("async function refreshFunnelItems("))

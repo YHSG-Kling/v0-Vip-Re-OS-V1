@@ -419,7 +419,7 @@ export const WAVE142_HOOKS: CanaryHook[] = [
     contract: "CDA DEADLINE + DELIVERY: the signed, approved CDA reaches title BEFORE/AT the scheduled closing date/time (tenant timezone; earlier brokerage/title requirements win) with reminders + IMMEDIATE escalation to the registered owner; delivery to a Deal-Team title company through the authorized title portal inbox (evidence, status, notice) or to a verified outside recipient through the existing configured outbound email (GHL/SMTP already configured — no SMTP server) with tracked status; agent/TC told on failure; never duplicated on retry",
     // HEAD: cda-delivery-policy.ts escalates 12 h AFTER APPROVAL (CDA_DELIVERY_GRACE_HOURS) — not anchored to the closing;
     // sendCdaToTitleAction's methods are email | docusign | dotloop | manual — no title-portal inbox method.
-    probe: () => firstStrippedMatch(["lib/transactions/cda-delivery-policy.ts", "lib/transactions/cda-delivery-reaper.ts", "app/actions/cda-portal.ts"], /\b(closing_date|closingAt|scheduledClosing\w*|scheduled_closing\w*|closingDeadline|cdaDeadline|timeZone|timezone|title_portal|titlePortalInbox)\b/),
+    probe: () => firstStrippedMatch(["lib/transactions/cda-delivery-reaper.ts", "lib/transactions/cda-delivery-reaper.ts", "app/actions/cda-portal.ts"], /\b(closing_date|closingAt|scheduledClosing\w*|scheduled_closing\w*|closingDeadline|cdaDeadline|timeZone|timezone|title_portal|titlePortalInbox)\b/),
   },
   {
     canary: "commission-payment", lane: "142C",

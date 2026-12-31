@@ -15,7 +15,7 @@
  *
  * Run: npx tsx scripts/stale-preapproval-reengage-simulator.ts   (npm run test:stale-preapproval)
  */
-import { planPreApprovalReengage, QUIET_DAYS } from "../lib/lead-pipeline/stale-preapproval-reengage"
+import { planPreApprovalReengage, QUIET_DAYS } from "../lib/lead-pipeline/stale-preapproval-reengage-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

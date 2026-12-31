@@ -12,7 +12,7 @@
  *
  * Run: npx tsx scripts/stuck-stage-detector-simulator.ts   (npm run test:stuck-stage-detector)
  */
-import { detectStuckStage, ownerForStage, expectedDwellForStage } from "../lib/intelligence/stuck-stage-detector"
+import { detectStuckStage, ownerForStage, expectedDwellForStage } from "../lib/intelligence/stuck-stage-detector-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []
