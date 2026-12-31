@@ -1,0 +1,368 @@
+{
+  "backdrops": {
+    "median_sale_price": "http://127.0.0.1:35739/storage/v1/object/public/demo/10-aerial.png",
+    "dom": "http://127.0.0.1:35739/storage/v1/object/public/demo/01-front-twilight.png",
+    "active": "http://127.0.0.1:35739/storage/v1/object/public/demo/04-great-room.png"
+  },
+  "photoSource": "ai_generated_demo",
+  "subject": "Sampleton market read",
+  "marketBeat": "A quick recap of what moved in your local market this week",
+  "figures": {
+    "area": "Sampleton",
+    "source": "recorded market data",
+    "asOf": "Dec 31, 2026",
+    "figures": [
+      {
+        "key": "median_sale_price",
+        "label": "Median sale price",
+        "value": "$512,000",
+        "raw": 512000,
+        "window": "period ending Dec 31, 2026"
+      },
+      {
+        "key": "active",
+        "label": "Active listings",
+        "value": "136",
+        "raw": 136,
+        "window": "snapshot on Dec 31, 2026"
+      },
+      {
+        "key": "dom",
+        "label": "Average days on market",
+        "value": "24",
+        "raw": 24,
+        "window": "reported for Dec 31, 2026"
+      },
+      {
+        "key": "price_12m",
+        "label": "Price change",
+        "value": "+4.2%",
+        "raw": 4.2,
+        "window": "12 months to Dec 31, 2026"
+      }
+    ]
+  },
+  "sectionTitles": [
+    "Market Update"
+  ],
+  "brand": {
+    "primaryColor": "#14213D",
+    "accentColor": "#E9B44C",
+    "logoUrl": "(fixture logo)",
+    "brokerageName": "Harborline Realty (Sample)",
+    "showEhoMark": true,
+    "fontFamily": "Newsreader",
+    "licenseLine": "ST License # SAMPLE-000",
+    "agentName": "Jordan Ellis (Sample)",
+    "agentPhone": "(555) 010-0134"
+  },
+  "voiceoverUrl": "http://127.0.0.1:35739/storage/v1/object/public/twin-voice-samples/00000000-0000-4000-8000-0000000000b1/narration/00000000-0000-4000-8000-000000000301.mp3",
+  "spokenSeconds": 20,
+  "spokenSecondsSource": "measured",
+  "captionScript": "Here is the latest market read for Sampleton.\nThe median sale price was $512,000.\nThat is up 4.2% from a year earlier.\nThe average home spent 24 days on the market.\n136 homes are listed right now.\nFind out what your home is worth.",
+  "qrCodeDataUrl": "data:image/png;base64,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",
+  "qrCaption": "Scan for your value",
+  "captionsCues": [
+    {
+      "text": "Here is the latest market read",
+      "fromFrame": 0,
+      "durationFrames": 48,
+      "words": [
+        {
+          "text": "Here",
+          "fromFrame": 0
+        },
+        {
+          "text": "is",
+          "fromFrame": 10
+        },
+        {
+          "text": "the",
+          "fromFrame": 13
+        },
+        {
+          "text": "latest",
+          "fromFrame": 17
+        },
+        {
+          "text": "market",
+          "fromFrame": 29
+        },
+        {
+          "text": "read",
+          "fromFrame": 41
+        }
+      ]
+    },
+    {
+      "text": "for Sampleton.",
+      "fromFrame": 48,
+      "durationFrames": 58,
+      "words": [
+        {
+          "text": "for",
+          "fromFrame": 48
+        },
+        {
+          "text": "Sampleton.",
+          "fromFrame": 53
+        }
+      ]
+    },
+    {
+      "text": "The median sale price was",
+      "fromFrame": 106,
+      "durationFrames": 48,
+      "words": [
+        {
+          "text": "The",
+          "fromFrame": 106
+        },
+        {
+          "text": "median",
+          "fromFrame": 110
+        },
+        {
+          "text": "sale",
+          "fromFrame": 122
+        },
+        {
+          "text": "price",
+          "fromFrame": 132
+        },
+        {
+          "text": "was",
+          "fromFrame": 144
+        }
+      ]
+    },
+    {
+      "text": "five hundred twelve thousand dollars.",
+      "fromFrame": 154,
+      "durationFrames": 79,
+      "words": [
+        {
+          "text": "five",
+          "fromFrame": 154
+        },
+        {
+          "text": "hundred",
+          "fromFrame": 161
+        },
+        {
+          "text": "twelve",
+          "fromFrame": 170
+        },
+        {
+          "text": "thousand",
+          "fromFrame": 185
+        },
+        {
+          "text": "dollars.",
+          "fromFrame": 197
+        }
+      ]
+    },
+    {
+      "text": "That is up four point",
+      "fromFrame": 233,
+      "durationFrames": 37,
+      "words": [
+        {
+          "text": "That",
+          "fromFrame": 233
+        },
+        {
+          "text": "is",
+          "fromFrame": 238
+        },
+        {
+          "text": "up",
+          "fromFrame": 242
+        },
+        {
+          "text": "four",
+          "fromFrame": 252
+        },
+        {
+          "text": "point",
+          "fromFrame": 259
+        }
+      ]
+    },
+    {
+      "text": "two percent from a year earlier.",
+      "fromFrame": 270,
+      "durationFrames": 70,
+      "words": [
+        {
+          "text": "two",
+          "fromFrame": 270
+        },
+        {
+          "text": "percent",
+          "fromFrame": 276
+        },
+        {
+          "text": "from",
+          "fromFrame": 290
+        },
+        {
+          "text": "a",
+          "fromFrame": 295
+        },
+        {
+          "text": "year",
+          "fromFrame": 300
+        },
+        {
+          "text": "earlier.",
+          "fromFrame": 307
+        }
+      ]
+    },
+    {
+      "text": "The average home spent",
+      "fromFrame": 340,
+      "durationFrames": 37,
+      "words": [
+        {
+          "text": "The",
+          "fromFrame": 340
+        },
+        {
+          "text": "average",
+          "fromFrame": 343
+        },
+        {
+          "text": "home",
+          "fromFrame": 358
+        },
+        {
+          "text": "spent",
+          "fromFrame": 365
+        }
+      ]
+    },
+    {
+      "text": "twenty-four days on the market.",
+      "fromFrame": 377,
+      "durationFrames": 69,
+      "words": [
+        {
+          "text": "twenty-four",
+          "fromFrame": 377
+        },
+        {
+          "text": "days",
+          "fromFrame": 398
+        },
+        {
+          "text": "on",
+          "fromFrame": 404
+        },
+        {
+          "text": "the",
+          "fromFrame": 408
+        },
+        {
+          "text": "market.",
+          "fromFrame": 418
+        }
+      ]
+    },
+    {
+      "text": "One hundred thirty-six homes are listed right now.",
+      "fromFrame": 446,
+      "durationFrames": 100,
+      "words": [
+        {
+          "text": "One",
+          "fromFrame": 446
+        },
+        {
+          "text": "hundred",
+          "fromFrame": 451
+        },
+        {
+          "text": "thirty-six",
+          "fromFrame": 463
+        },
+        {
+          "text": "homes",
+          "fromFrame": 486
+        },
+        {
+          "text": "are",
+          "fromFrame": 494
+        },
+        {
+          "text": "listed",
+          "fromFrame": 503
+        },
+        {
+          "text": "right",
+          "fromFrame": 512
+        },
+        {
+          "text": "now.",
+          "fromFrame": 520
+        }
+      ]
+    },
+    {
+      "text": "Find out what your home is worth.",
+      "fromFrame": 546,
+      "durationFrames": 189,
+      "words": [
+        {
+          "text": "Find",
+          "fromFrame": 546
+        },
+        {
+          "text": "out",
+          "fromFrame": 552
+        },
+        {
+          "text": "what",
+          "fromFrame": 559
+        },
+        {
+          "text": "your",
+          "fromFrame": 564
+        },
+        {
+          "text": "home",
+          "fromFrame": 571
+        },
+        {
+          "text": "is",
+          "fromFrame": 578
+        },
+        {
+          "text": "worth.",
+          "fromFrame": 583
+        }
+      ]
+    }
+  ],
+  "kind": "newsletter_digest",
+  "music_mood": "calm",
+  "thumbnail_props": {
+    "subject": "Sampleton market read",
+    "personaHook": "Here is the latest market read for Sampleton.",
+    "agentName": "Harborline Realty (Sample)",
+    "brand": {
+      "primaryColor": "#14213D",
+      "accentColor": "#E9B44C",
+      "logoUrl": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzNjAiIGhlaWdodD0iMTIwIiB2aWV3Qm94PSIwIDAgMzYwIDEyMCI+PGcgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjRTlCNDRDIiBzdHJva2Utd2lkdGg9IjciIHN0cm9rZS1saW5lY2FwPSJyb3VuZCI+PHBhdGggZD0iTTE0IDY2IEw1OCAyOCBMMTAyIDY2Ii8+PHBhdGggZD0iTTE0IDkyIHEyMiAtMTYgNDQgMCB0NDQgMCIvPjwvZz48ZyBmaWxsPSIjMTQyMTNEIiBmb250LWZhbWlseT0ic2Fucy1zZXJpZiIgZm9udC13ZWlnaHQ9IjcwMCI+PHRleHQgeD0iMTIyIiB5PSI2MiIgZm9udC1zaXplPSI0MiI+SGFyYm9ybGluZTwvdGV4dD48dGV4dCB4PSIxMjQiIHk9Ijk0IiBmb250LXNpemU9IjIyIiBsZXR0ZXItc3BhY2luZz0iOCI+U0FNUExFPC90ZXh0PjwvZz48L3N2Zz4K",
+      "brokerageName": "Harborline Realty (Sample)",
+      "showEhoMark": true,
+      "fontFamily": "Newsreader",
+      "licenseLine": "ST License # SAMPLE-000",
+      "agentName": "Jordan Ellis (Sample)",
+      "agentPhone": "(555) 010-0134"
+    },
+    "seoHint": "Here is the latest market read for Sampleton. The median sale price was $512,000. 2% from a year earlier. The average home spent 24 days on the market."
+  }
+}
