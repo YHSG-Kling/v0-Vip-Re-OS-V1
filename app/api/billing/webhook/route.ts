@@ -8,7 +8,7 @@ import { setStripeOnboardingByAccount } from "@/lib/connections/vendor-stripe"
 import { buildSubscriptionPatch, otherLiveSubscription, upsertBrokerageSubscription, type NormalizedStripeSub } from "@/lib/billing/subscription-activation"
 import { deriveSubscriptionSeatState, itemFactsOf, normalizeStripeSubscription, type TierSeatLink } from "@/lib/billing/seat-packages"
 import { STRIPE_REFUND_WEBHOOK_EVENTS, TENANT_BILLING_WEBHOOK_EVENTS } from "@/lib/billing/stripe-account-scope"
-import { emitSubscriptionTransition, reminderCycle, sendSubscriptionReminder, sendSubscriptionConfirmation, sendCancellationConfirmation, sendPaymentReceipt, resolveStripeEventTenant, resolveStripeRefundTenant, recordStripeRefund, withStripeEventLedger } from "@/lib/billing/stripe-subscription-ops"
+import { emitSubscriptionTransition, reminderCycle, sendSubscriptionReminder, sendSubscriptionConfirmation, sendCancellationConfirmation, sendPaymentReceipt, sendPaymentFailedNotice, resolveStripeEventTenant, resolveStripeRefundTenant, recordStripeRefund, withStripeEventLedger } from "@/lib/billing/stripe-subscription-ops"
 // The tenant-admin roster, DERIVED (CLAUDE.md §4: spread the Set, never retype
 // `["broker", "admin", …]`) — lane 140O replaced the inline owner lookup below.
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
@@ -53,6 +53,7 @@ async function raiseSecondSubscription(
       entityType: "brokerage", entityId: brokerageId, priority: "high",
     })
   } catch (err) { console.error("[Billing Webhook] platform staff not notified:", (err as Error)?.message) }
+  if (notified === 0) return "no recipient"
   const recipient = notified > 0 ? "platform_staff" : "no recipient"
   const { error: rowErr } = await svc.from("self_heal_events").insert({
     brokerage_id: brokerageId, domain: "data_flow", subject, action: "none", outcome: "escalated",
@@ -427,6 +428,29 @@ export async function POST(request: NextRequest) {
           body: `Your subscription payment of $${(invoice.amount_due / 100).toFixed(2)} failed. Please update your payment method.`,
           priority: "high",
         }), { table: "notifications", flow: "billing_payment_failed_alert", brokerageId, reason: "the invoice row itself already recorded the failure; this is only the in-app alert" })
+
+        // Legal r4 (P2.6): the people who answer for the charge are EMAILED — once per invoice, on the billing rail (dispatchEmail,
+        // the send ledger's payment_failed:<invoice> cycle), so Stripe's retries of this invoice and a redelivery send nothing more.
+        {
+          const inv = invoice as any
+          const stripeSubId = inv.parent?.subscription_details?.subscription ?? inv.subscription
+          const subId = typeof stripeSubId === "string" ? stripeSubId : typeof stripeSubId?.id === "string" ? stripeSubId.id : null
+          if (subId) {
+            const { data: row, error: rowErr } = await supabase.from("subscriptions").select("id, brokerage_id")
+              .eq("stripe_subscription_id", subId).eq("brokerage_id", brokerageId).maybeSingle()
+            const told = row ? await sendPaymentFailedNotice(supabase, row, {
+              id: stripeInvoiceId, amountDueCents: typeof inv.amount_due === "number" ? inv.amount_due : null, currency: inv.currency ?? null,
+              nextAttemptAt: typeof inv.next_payment_attempt === "number" ? new Date(inv.next_payment_attempt * 1000).toISOString() : null,
+              payUrl: typeof inv.hosted_invoice_url === "string" ? inv.hosted_invoice_url : null,
+            }) : null
+            // A read that failed, or a send not accepted, is retried by Stripe's redelivery (the ledger keeps it once per person);
+            // a notice HELD (nobody to tell, no amount) is already with platform billing, and a redelivery would not change it.
+            if (rowErr || told?.unchecked || (told && told.sent < told.attempted)) refused.push(`payment failed notice: ${rowErr?.message ?? told?.error}`)
+            else if (!row || told?.held) console.error(`[Billing Webhook] payment failed notice not sent for invoice ${stripeInvoiceId}: ${told?.held ?? "no subscription row for this invoice"}`)
+          } else {
+            console.error(`[Billing Webhook] payment failed on invoice ${stripeInvoiceId} with no subscription: no notice sent`)
+          }
+        }
 
         break
       }
