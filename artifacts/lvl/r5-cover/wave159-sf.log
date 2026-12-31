@@ -1,0 +1,63 @@
+
+> vip-smart-real-estate-os@0.0.0 test:wave159-sf
+> tsx scripts/wave159-sf-guard.ts
+
+
+═══ A · campaigns-ads: plain labels, an honest disconnected campaign, the Google connection, one CTA formatter ═══
+  ✓ NEGATIVE (red at base) — the call-to-action enum prints as words: SIGN_UP → "Sign up", LEARN_MORE → "Learn more"
+  ✓ and free text the agent typed is left as written; an empty CTA prints nothing
+  ✓ NEGATIVE (red at base) — the objective prints as "Goal: leads" (it printed "leads·")
+  ✓ NEGATIVE (red at base) — a LIVE campaign on an account that is not connected says "Account disconnected" and the last sync date
+  ✓ and a confirmed account, or a draft that never ran, carries no notice
+  ✓ NEGATIVE (red at base) — a Google campaign finds the google_ads connection (the launch precheck compared "google" to "google_ads")
+  ✓ and a platform with no connection row finds none
+  ✓ the launch precheck asks through adConnectionForCampaign (one lookup for the badge and the gate)
+  ✓ NEGATIVE (red at base) — the rendered campaign card: "Account disconnected", results as of the last sync, "Goal: leads", "Sign up" — and the spend still shows
+  ✓ POSITIVE CONTROL — the same card with its account confirmed shows the campaign's own status, no notice
+  ✓ NEGATIVE (red at base) — the command-center ad card prints its CTA through the same formatter
+
+═══ B · communications: one awaiting-reply rule, tiles named for what they count, "Not analyzed" over a meaningless bar ═══
+  ✓ NEGATIVE (red at base) — only threads whose newest message is the contact's are waiting; oldest wait first, from the FIRST unanswered message
+  ✓ and a thread answered by the agent or by the AI is not waiting
+  ✓ prioritizeInbox lists the awaiting threads (not every inbound message) and the page reads the message body (it read a `content` column)
+  ✓ NEGATIVE (red at base) — the tiles are "Unread" and "Awaiting your reply" (2, oldest waiting 1d); no "Total Inbox", no unmeasured "Urgent 0"
+  ✓ POSITIVE CONTROL — the radar renders on both trees (its Email tile prints the 1 unread email)
+  ✓ an unread awaiting list says so — never a 0
+  ✓ NEGATIVE (red at base) — messages the model did not read say "Not analyzed" and draw no tone bar
+  ✓ POSITIVE CONTROL — the sentiment panel renders on both trees (it names Contact 1)
+  ✓ and analyzed messages print their tone
+  ✓ NEGATIVE (red at base) — the panel shows three rows and "Show all 5 contacts" (it was a fixed-height scroller cutting a row in half)
+  ✓ NEGATIVE (red at base) — each row shows its message and a named Reply / AI draft pair; the three longest waits, then "Show all 4 waiting"
+  ✓ POSITIVE CONTROL — the pressure panel renders on both trees (it names Person 4)
+
+═══ C · vendor portal: the brief counts THIS vendor's jobs, through the dashboard's own counter ═══
+  ✓ POSITIVE CONTROL — the world holds the leak bait (3 vendor_assignments of ANOTHER vendor in the brokerage)
+  ✓ NEGATIVE (red at base) — one counter over the live vocabulary: booked + confirmed are open, 'active' / 'pending' are not statuses a booking holds
+  ✓ NEGATIVE (red at base) — the photographer's brief counts its own 2 open jobs (it counted the brokerage's 3 vendor_assignments of the lender)
+  ✓ NEGATIVE (red at base) — no other vendor's job or address reaches the brief, and the request waiting on it names its own address
+  ✓ POSITIVE CONTROL — the leak finder fires on a brief carrying another vendor's address
+  ✓ NEGATIVE (red at base) — a refused bookings read says the jobs could not be read, with no metrics (not a quiet day of zeros)
+  ✓ NEGATIVE (red at base) — the dashboard counts through vendorJobCounts and prints the brief's metrics from it (one count for Today's focus and the tiles)
+  ✓ NEGATIVE (red at base) — one toolbar and no Quick Navigation: no ExternalPartnerCommandStrip, no "Client Portal" link
+  ✓ POSITIVE CONTROL — the toolbar finder sees the strip in a specimen
+
+═══ D · lender portal: one stage per application, "Approved volume", one anchor per control, the dashboard's open rule ═══
+  ✓ NEGATIVE (red at base) — stages: 1 needs review, 1 in progress, 2 approved (a closed loan was approved), 1 denied; approved volume counts both
+  ✓ POSITIVE CONTROL (the r5-s7 pin, held) — one approved, one denied → 50% and 4.0 days
+  ✓ NEGATIVE (red at base) — Today's focus (the retired strip's survivor) asks for the pipeline's Pending reviews: one review priority for its 1 Pending, naming Borrower 3
+  ✓ NEGATIVE (red at base) — "Open application" is ONE link, to the lender's own page
+  ✓ NEGATIVE (red at base) — the pipeline prints "Approved volume" (it printed the approved loans as "Total Volume") and the four stage tiles
+  ✓ NEGATIVE (red at base) — a CLOSED loan whose stage was never moved is neither active nor stalled (Active loans 2, one stalled, named, opening the pipeline)
+  ✓ POSITIVE CONTROL (the r5-s7 pin, held) — a closing this week still opens the lender's own closing file
+
+═══ E · title portal: the alert names its file in the right number; the overview carries the count ═══
+  ✓ NEGATIVE (red at base) — one file with a title issue: "this file", named by its address (it said "these files" and named none)
+  ✓ and two files keep the plural and name both
+  ✓ the overview states the assigned and open counts the removed tiles repeated (3 files assigned · openFileCount open)
+  ✓ NEGATIVE (red at base) — no stat tiles repeating the overview, and the /portal/title link is named for what it opens (not "Client portal")
+  ✓ POSITIVE CONTROL — the active-files panel renders on both trees (it lists 1 Main St)
+  ✓ NEGATIVE (red at base) — one file needing action reads "1 needs action" (the badge read "1 Need Action")
+
+45 passed, 0 failed
+WAVE159_SF_PASS
+BLIND SPOTS: server render only — client effects (the panels' own reads, clicks, "Show all" expanding) do not run; the fake database implements eq/neq/in/not-in/not-is/is/gte/lte/gt/lt/limit/head-count and ONE level of embeds, and ignores order/or/range; the vendor and title dashboards are judged by their source and by the functions and components they render (the page functions are rendered whole by test:wave159-r5-s7); layout at 390 px (min-w-0, wrapping) is not measured here — it is listed file:line in the lane report; prioritizeInbox (a "use server" action) is judged by source, its rule by threadsAwaitingReply driven.
