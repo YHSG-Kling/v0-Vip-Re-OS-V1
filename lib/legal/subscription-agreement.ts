@@ -339,6 +339,8 @@ export interface ReviseTemplateInput {
   /** Where the text came from (a docs/legal path) — provenance only. */
   sourcePath?: string | null
   actorUserId: string
+  /** The other document this table drafts (m1291); absent = the subscription agreement. */
+  contractType?: "consent_wording"
 }
 export type ReviseTemplateResult =
   | { ok: true; id: string; version: number; created: boolean; supersededId: string | null; plan: TemplateRevisionPlan | "new"; bodyChanged: boolean; draftMarked: boolean; contentSha256: string; versionLabel: string | null }
@@ -372,7 +374,7 @@ export async function reviseSubscriptionTemplate(svc: Client, input: ReviseTempl
     const bodyChanged = normalizeAgreementText(ex.body_text ?? "") !== normalizeAgreementText(bodyText)
     if (plan === "new_version") {
       const { data: made, error: insErr } = await svc.from("platform_contract_templates").insert({
-        name, contract_type: "subscription_agreement", body_text: bodyText, version: ex.version + 1, is_active: false,
+        name, contract_type: input.contractType ?? "subscription_agreement", body_text: bodyText, version: ex.version + 1, is_active: false,
         approval_status: "draft", content_sha256: contentSha256, version_label: versionLabel, source_path: sourcePath,
         supersedes_template_id: ex.id, created_by: input.actorUserId,
       }).select("id").single()
@@ -391,7 +393,7 @@ export async function reviseSubscriptionTemplate(svc: Client, input: ReviseTempl
   }
 
   const { data, error } = await svc.from("platform_contract_templates").insert({
-    name, contract_type: "subscription_agreement", body_text: bodyText, version: 1, is_active: false, approval_status: "draft",
+    name, contract_type: input.contractType ?? "subscription_agreement", body_text: bodyText, version: 1, is_active: false, approval_status: "draft",
     content_sha256: contentSha256, version_label: versionLabel, source_path: sourcePath, created_by: input.actorUserId,
   }).select("id").single()
   if (error || !data) return { ok: false, error: error?.message ?? "Template was not recorded" }
@@ -430,8 +432,9 @@ export async function activateSubscriptionTemplate(svc: Client, input: { templat
   const refusal = templateActivationRefusal(tpl)
   if (refusal) return { ok: false, error: refusal }
   const now = new Date().toISOString()
-  const { data: retiredRows, error: retireErr } = await svc.from("platform_contract_templates").update({ is_active: false, updated_at: now })
-    .eq("contract_type", contractType).eq("is_active", true).neq("id", tpl.id).select("id")
+  let retire = svc.from("platform_contract_templates").update({ is_active: false, updated_at: now }).eq("contract_type", contractType)
+  if (contractType === "consent_wording") retire = retire.eq("name", tpl.name) // each wording is its own document
+  const { data: retiredRows, error: retireErr } = await retire.eq("is_active", true).neq("id", tpl.id).select("id")
   if (retireErr) return { ok: false, error: retireErr.message }
   const { data: up, error: upErr } = await svc.from("platform_contract_templates").update({ is_active: true, updated_at: now }).eq("id", tpl.id).select("id")
   if (upErr) return { ok: false, error: upErr.message }

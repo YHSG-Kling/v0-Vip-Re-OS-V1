@@ -6,6 +6,8 @@ import {
 } from "@/app/actions/superadmin/subscription-contracts"
 import { SubscriptionContractsManager } from "./subscription-contracts-manager"
 import { DRAFT_BANNER } from "@/lib/legal/subscription-agreement"
+import { consentWordingsForApproval } from "@/lib/kernel/compliance/require-contact-consent"
+import { ConsentWordingApprovals } from "./consent-wording-approvals"
 
 export const dynamic = "force-dynamic"
 
@@ -49,6 +51,13 @@ export default async function SuperadminContractsPage() {
         canWrite={gate.role === "superadmin"}
         draftBanner={DRAFT_BANNER}
       />
+      {templatesRes.ok && (
+        <ConsentWordingApprovals
+          wordings={consentWordingsForApproval()}
+          approvedShas={templatesRes.templates.filter((t) => t.contract_type === "consent_wording" && t.is_active && t.approval_status === "approved").map((t) => `${t.name}:${t.content_sha256}`)}
+          canWrite={gate.role === "superadmin"}
+        />
+      )}
     </div>
   )
 }
