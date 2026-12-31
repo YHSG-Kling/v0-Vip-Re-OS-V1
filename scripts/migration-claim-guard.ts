@@ -481,7 +481,13 @@ check("NEGATIVE CONTROL …and does NOT fire on a migration merely being mention
 // (ledger 20261227171523, line 1 stamped) and this baseline was not lowered then; m1596 was applied today after its BEFORE read back
 // exactly as Step 0 pins (ledger 20261229120349, line 1 stamped OWNER APPROVED AND APPLIED; AFTER md5 7f294543…, the rolled-back
 // probe block read 9 of 9 as expected). 9 − 2 = 7, every file named: m795, m1353, m1500, m1510, m1590, m1598, m1599.
-const NOT_APPLIED_BASELINE = 7 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
+// 7 → 13 (wave 160 INT, 2026-12-31, on the integrator's instruction to claim this lane's own packets only; owner SQL packets,
+// NOT APPLIED, the OWNER runs them): m1602-a-texted-stop-is-its-own-platform-suppression-reason.sql,
+// m1603-one-live-listing-appointment-per-entity-and-start.sql, m1604-a-home-value-estimate-names-the-provider-model.sql,
+// m1607-a-social-post-brief-is-jsonb.sql, m1608-a-texted-stop-may-widen-to-a-full-opt-out.sql and
+// m1610-the-brokerage-ai-quota-view-reads-the-ai-ledger.sql. 7 + 6 = 13. NOT claimed here, so the ratchet stays red until
+// their lanes claim them: m1605 and m1606.
+const NOT_APPLIED_BASELINE = 13 // wave 151 lane 151L: m967's stamp reconciled with the live catalog (its columns and CHECK values are in the regenerated caches) — the ratchet tightens to the 5 files still pending (m739, m771, m795, m855, m875)
 // 1 → 2 (wave 141, lane 141B — immediate operations): m779-user-invitations-failed-dispatch-status.sql,
 // WRITTEN NOT APPLIED — user_invitations.status admits 'failed' (an invite whose email could not be dispatched
 // in the creating request is shown to the admin as FAILED with a Resend, owner ruling 2026-10-14). Deliberate
