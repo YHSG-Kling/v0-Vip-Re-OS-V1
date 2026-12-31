@@ -777,9 +777,9 @@ function brandingSection() {
   // EqualHousingMark) is unambiguous rather than lost in the fleet loop above.
   for (const mergedId of ["JustListedReel", "PhotoWalkthroughReel"] as const) {
     const source = readStripped(VIDEO_COMPOSITION_FILES[mergedId])
-    check(`${mergedId}: EHO mark now rides the shared EqualHousingMark import, not a local EhoBadge`,
-      /from\s+["'][^"']*EqualHousingMark["']/.test(source) &&
-      /<EqualHousingMark\b/.test(source) &&
+    // Wave 160 (owner: nothing mid-frame): the corner badge is gone; the mark rides the shared EndCard's band.
+    check(`${mergedId}: the EHO mark rides a shared survivor (EndCard's band), not a local EhoBadge`,
+      /<EndCard\b/.test(source) && /Equal Housing Opportunity/.test(readStripped("remotion/components/EndCard.tsx")) &&
       !/const\s+EhoBadge/.test(source))
   }
 

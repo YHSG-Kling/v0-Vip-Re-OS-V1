@@ -234,6 +234,7 @@ const AgentCard: React.FC<{ brand: NewsletterDigestVideoProps["brand"]; hiddenFr
 
 export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (props) => {
   const { durationInFrames } = useVideoConfig()
+  const frame = useCurrentFrame()
   const fonts = useTenantFonts(props.brand.fontFamily)
   const timeline = computeAssemblyTimeline({ durationInFrames, introFrames: INTRO, outroFrames: OUTRO })
   const BODY     = timeline.body.durationInFrames
@@ -283,10 +284,11 @@ export const NewsletterDigestVideo: React.FC<NewsletterDigestVideoProps> = (prop
       {/* NO CAPTION OVER THE OUTRO CTA/QR TILE (wave 61, mirrors JustListedReel.tsx) —
           clip before the outro at INTRO + BODY. */}
       <CaptionLayer
-        cues={props.captionsCues ? clipCaptionCuesBeforeFrame(props.captionsCues, INTRO + BODY - OFFER) : props.captionsCues}
+        cues={props.captionsCues ? clipCaptionCuesBeforeFrame(props.captionsCues, INTRO + BODY) : props.captionsCues}
         script={props.captionScript}
         accentColor={props.brand.accentColor}
-        hiddenFromFrame={INTRO + BODY - OFFER}
+        hiddenFromFrame={INTRO + BODY}
+        bottomPercent={frame >= INTRO + BODY - OFFER ? 18 : undefined}
         cut
         scale={0.72}
         fontFamily={fonts.body}
