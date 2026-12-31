@@ -39,7 +39,7 @@ import { brollMountWindows, fitBodyVisualPlan, photoSpansAround, type BodyVisual
 import { PlannedBrollLayer, type BrollClip } from "./_BrollLayer"
 import { bodyTailFrames, compositionBookends } from "../lib/video/duration-model"
 import { mlsNeutralTitle } from "../lib/video/render-cut"
-import { shotCutFrames, cutOr, stressedWordFrame, clipCaptionCuesBeforeFrame, clipCaptionCuesFromFrame, type CaptionCue } from "../lib/video/caption-plan"
+import { PHOTO_WIPE_FRAMES, shotCutFrames, cutOr, stressedWordFrame, clipCaptionCuesBeforeFrame, clipCaptionCuesFromFrame, type CaptionCue } from "../lib/video/caption-plan"
 import { cinemaFrame } from "../lib/video/cinema-finish"
 
 export interface JustListedReelProps {
@@ -159,9 +159,12 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
     if (marks[at + 1] - marks[at] < 60) break
     marks.splice(at + 1, 0, Math.round((marks[at] + marks[at + 1]) / 2))
   }
-  // When the narration names every shot after the first, each shot cuts on the words that name it.
-  const named = shotCutFrames(props.captionsCues, images.slice(1).map((u) => props.photoLabels?.[u] ?? ""))?.map((f) => f - COVER)
-  const onWords = named && brollWins.length === 0 && named.every((f, i) => f >= (i ? named[i - 1] : 0) + 15 && f <= IMAGES - 15) ? [0, ...named, IMAGES] : null
+  // When the narration names every shot after the cover, each shot lands on the word that names it (PB r14): the wipe
+  // starts PHOTO_WIPE_FRAMES before the word and is whole on it, and the cover holds until the first one is named.
+  const named = shotCutFrames(props.captionsCues, all.slice(1).map((u) => props.photoLabels?.[u] ?? ""))?.map((f) => f - PHOTO_WIPE_FRAMES - COVER)
+  const onWords = all.length > 1 && named && brollWins.length === 0 && named.every((f, i) => f >= (i ? named[i - 1] + 15 : 0) && f <= IMAGES - 15) ? [0, ...named, IMAGES] : null
+  const tour = onWords ? all : images
+  const coverFrames = onWords ? COVER + onWords[1] : COVER
   const spans = onWords
     ? onWords.slice(0, -1).map((from, i) => ({ from, durationInFrames: onWords[i + 1] - from, photoIndex: i }))
     : cuts.length > 0 && brollWins.length === 0
@@ -182,11 +185,13 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
       {props.voiceoverUrl && <Audio src={props.voiceoverUrl} />}
 
       <Sequence from={0} durationInFrames={COVER}>
-        <CoverFrame {...props} />
+        <CoverFrame {...props} coverFrames={coverFrames} />
       </Sequence>
 
       <Sequence from={COVER} durationInFrames={IMAGES}>
-        <PropertyImages images={images} spans={spans} focus={props.photoFocus} />
+        <PropertyImages images={tour} spans={spans} focus={props.photoFocus} wipeFrames={onWords ? PHOTO_WIPE_FRAMES : 8} />
+        {/* On a word-timed reel the cover holds past COVER, until the first photo is named. */}
+        {coverFrames > COVER && <CoverHold {...props} coverFrames={coverFrames} from={COVER} />}
         <PlannedBrollLayer clips={footage} windows={brollWins} offset={COVER}
           overlayColor={`${props.brand.primaryColor}59`} clipCaptions={false} filmGrain />
       </Sequence>
@@ -231,7 +236,10 @@ export const JustListedReel: React.FC<JustListedReelProps> = (props) => {
 
 // ─── Frames ─────────────────────────────────────────────────────────────────
 
-const CoverFrame: React.FC<JustListedReelProps> = ({ hook, address, cityState, price, brand, imageUrls, photoFocus, mlsClean }) => {
+const CoverHold: React.FC<JustListedReelProps & { coverFrames: number; from: number }> = (props) =>
+  useCurrentFrame() < props.coverFrames - props.from ? <CoverFrame {...props} frameOffset={props.from} /> : null
+
+const CoverFrame: React.FC<JustListedReelProps & { coverFrames: number; frameOffset?: number }> = ({ frameOffset = 0, hook, address, cityState, price, brand, imageUrls, photoFocus, mlsClean, coverFrames }) => {
   const frame = useCurrentFrame()
   const { width, height } = useVideoConfig()
   const { safe, type } = cinemaFrame(width, height)
@@ -239,7 +247,7 @@ const CoverFrame: React.FC<JustListedReelProps> = ({ hook, address, cityState, p
   // The first frame is complete (it is the poster): only the photo moves.
   return (
     <AbsoluteFill style={{ backgroundColor: brand.primaryColor }}>
-      {cover && <PhotoStage src={cover} focus={photoFocus?.[cover]} progress={frame / COVER} filter={PHOTO_GRADE} />}
+      {cover && <PhotoStage src={cover} focus={photoFocus?.[cover]} progress={(frame + frameOffset) / coverFrames} filter={PHOTO_GRADE} />}
       <AbsoluteFill style={{ background: "linear-gradient(to top, rgba(8,12,20,0.88) 8%, rgba(8,12,20,0.55) 34%, transparent 60%)" }} />
       <div style={{ position: "absolute", left: safe.left + 16, right: safe.right + 16, bottom: safe.bottom, color: "#fff" }}>
         {/* The MLS cut stays unbranded; every other cover carries the logo. */}
@@ -255,7 +263,7 @@ const CoverFrame: React.FC<JustListedReelProps> = ({ hook, address, cityState, p
   )
 }
 
-const PropertyImages: React.FC<{ images: string[]; spans: Array<{ from: number; durationInFrames: number; photoIndex: number }>; focus?: JustListedReelProps["photoFocus"] }> = ({ images, spans, focus }) => {
+const PropertyImages: React.FC<{ images: string[]; spans: Array<{ from: number; durationInFrames: number; photoIndex: number }>; focus?: JustListedReelProps["photoFocus"]; wipeFrames: number }> = ({ images, spans, focus, wipeFrames }) => {
   const frame = useCurrentFrame()
   // The window is divided across however many images actually arrived — the
   // same idiom as JustListedReelSquare/Horizontal's `perPhoto`, now the ONE
@@ -275,7 +283,7 @@ const PropertyImages: React.FC<{ images: string[]; spans: Array<{ from: number; 
   const slideFrames = activeSlot.durationInFrames
   const localFrame = frame - activeSlot.from
   // The next photo wipes in over the one before it, so no frame is dim or empty.
-  const fade = slideFadeRange(slideFrames, 8)
+  const fade = slideFadeRange(slideFrames, wipeFrames)
   const wipe = fade && idx > 0 ? interpolate(localFrame, [0, fade[1] - fade[0]], [100, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" }) : 0
   const before = idx > 0 ? images[spans[idx - 1].photoIndex] : undefined
   const url = spans.length > 0 ? images[activeSlot.photoIndex] : undefined
