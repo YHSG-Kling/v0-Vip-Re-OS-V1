@@ -815,8 +815,9 @@ export type RenewalCharge =
 const holdCharge = (reason: string): RenewalCharge => ({ ok: false, noCharge: false, reason })
 const nothingDue = (reason: string): RenewalCharge => ({ ok: false, noCharge: true, reason })
 
-/** PURE: judge the subscription and Stripe's preview of its next invoice. */
-export function judgeRenewalCharge(sub: any, preview: any, asOf: Date = new Date(), overageItems: ReadonlyMap<string, string> = new Map()): RenewalCharge {
+/** PURE: judge the subscription and Stripe's preview of its next invoice. Internal (legal r4b, ALREADY WIRED): called only here,
+ *  by fetchRenewalCharge and the open-invoice read the renewal notices and the confirmation use; nothing outside asks for it. */
+function judgeRenewalCharge(sub: any, preview: any, asOf: Date = new Date(), overageItems: ReadonlyMap<string, string> = new Map()): RenewalCharge {
   if (sub?.status !== "active" && sub?.status !== "trialing") return nothingDue(`subscription is ${sub?.status ?? "unknown"}`)
   if (sub.cancel_at_period_end || sub.cancel_at) return nothingDue("subscription is set to cancel")
   if (sub.pause_collection) return nothingDue("collection is paused")
@@ -930,9 +931,10 @@ export type NoticeKind = "confirmation" | "renewal" | "trial_end"
 
 /**
  * PURE: an instant in the tenant's recorded time zone; with none recorded, the exact time with UTC named. A bare date in the
- * wrong zone can tell a person to cancel after the charge.
+ * wrong zone can tell a person to cancel after the charge. Internal (legal r4b, ALREADY WIRED): the one date line of every billing
+ * notice in this module (charge, cancellation, held renewal, failed payment); no other file formats a notice date.
  */
-export function noticeWhen(iso: string, zone: string | null): { date: string; deadline: string } {
+function noticeWhen(iso: string, zone: string | null): { date: string; deadline: string } {
   const at = new Date(Date.parse(iso))
   const z = zone ?? "UTC"
   const day = at.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: z })
@@ -956,8 +958,9 @@ function frequencyWords(interval: string, count: number): string {
 
 /** PURE: the billing notices that state a charge. `billingUrl` is the page that holds "Cancel subscription"
  *  (app/settings/billing → app/actions/billing.ts cancelSubscription, cancel at period end). `opts.askThese` is set for a
- *  recipient who cannot open it: the email then names the people who can. */
-export function chargeNoticeEmail(
+ *  recipient who cannot open it: the email then names the people who can. Internal (legal r4b, ALREADY WIRED): composed only by
+ *  sendSubscriptionConfirmation (the webhook and the daily sweep) and sendSubscriptionReminder (the renewal planner's send). */
+function chargeNoticeEmail(
   kind: NoticeKind,
   brokerageName: string,
   c: Extract<RenewalCharge, { ok: true }>,
