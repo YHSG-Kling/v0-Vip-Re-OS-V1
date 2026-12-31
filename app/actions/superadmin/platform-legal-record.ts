@@ -24,7 +24,7 @@ import { revalidatePath } from "next/cache"
 import { createServiceClient } from "@/lib/supabase/service"
 import { requireSuperadmin, requirePlatformStepUp } from "@/lib/auth/platform-guard"
 import {
-  loadPlatformLegalRecord, nextPlatformLegalRecord, platformLegalRecordChanges, PLATFORM_LEGAL_RECORD_KEYS,
+  loadPlatformLegalRecord, nextPlatformLegalRecord, platformLegalRecordChanges, PLATFORM_LEGAL_RECORD_KEYS, PLATFORM_LEGAL_RECORD_STAMP,
   type PlatformLegalRecord,
 } from "@/lib/platform/platform-legal-record"
 
@@ -40,8 +40,8 @@ export type SetPlatformLegalRecordResult =
   | { ok: true; record: PlatformLegalRecord; changed: Array<{ key: keyof PlatformLegalRecord; from: string | null; to: string | null }>; updatedAt: string | null }
   | { ok: false; error: string }
 
-/** Change the platform legal record. `change` names only the keys to change (null or "" clears one); `readAt` is the record's
- *  updated_at the screen read — a record changed by someone else since then is not overwritten. */
+/** Change the platform legal record. `change` names only the keys to change (null or "" clears one); `readAt` is the record's own
+ *  last-change time the screen read (null before its first change) — a record changed by someone else since then is not overwritten. */
 export async function setPlatformLegalRecordAction(input: { change: Partial<Record<keyof PlatformLegalRecord, string | null>>; readAt: string | null }): Promise<SetPlatformLegalRecordResult> {
   const gate = await requireSuperadmin()
   if (!gate.ok) return { ok: false, error: gate.error }
@@ -70,9 +70,11 @@ export async function setPlatformLegalRecordAction(input: { change: Partial<Reco
   if (!intent.ok) return { ok: false, error: `The change could not be recorded (${intent.error}), so it was not made. Nothing was changed.` }
 
   const now = new Date().toISOString()
-  // Compare-and-set on the time the record was read: a change made by someone else in between is never overwritten.
-  const base = svc.from("platform_settings").update({ legal_record: next.record, updated_at: now }).eq("id", current.rowId)
-  const { data, error } = await (current.updatedAt === null ? base.is("updated_at", null) : base.eq("updated_at", current.updatedAt)).select("id")
+  // Compare-and-set on the record's own stamp as it was read: a change made by someone else in between is never overwritten, and
+  // a brand save (which stamps only the settings row) never blocks a legal change.
+  const stampCol = `legal_record->>${PLATFORM_LEGAL_RECORD_STAMP}`
+  const base = svc.from("platform_settings").update({ legal_record: { ...next.record, [PLATFORM_LEGAL_RECORD_STAMP]: now }, updated_at: now }).eq("id", current.rowId)
+  const { data, error } = await (current.updatedAt === null ? base.is(stampCol, null) : base.eq(stampCol, current.updatedAt)).select("id")
   if (error) return { ok: false, error: `The legal record was not saved: ${error.message}. Nothing was changed.` }
   if (!Array.isArray(data) || data.length !== 1) return { ok: false, error: "The legal record changed while this change was being saved. Reload and make the change again. Nothing was changed." }
   const receipt = await recordPlatformEvidence({ actorUserId: gate.userId, actorEmail: gate.email, action: "platform_legal_record.updated", targetType: "platform_legal_record", targetId: current.rowId, details: { ...evidence, written_at: now } }, { client: svc })

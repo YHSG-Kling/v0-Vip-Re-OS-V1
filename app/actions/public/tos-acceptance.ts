@@ -323,7 +323,13 @@ async function servedTermsHash(svc: any, claimed: string | null): Promise<{ ok: 
  * needsAcceptance:false so the banner stays silent rather than erroring.
  */
 export async function checkCurrentUserTosStatusAction(): Promise<
-  { ok: true; needsAcceptance: boolean; currentVersion: string; fingerprint: TosFingerprint; documents?: Array<{ title: string; href: string; versionLabel: string; binding: boolean }> } | { ok: false; error: string }
+  { ok: true; needsAcceptance: boolean; currentVersion: string; fingerprint: TosFingerprint; documents?: Array<{ title: string; href: string; versionLabel: string; binding: boolean }>
+    /** Legal r4 (P2.4): what THIS person's own click acknowledges (their terms and personal documents). False when the only thing
+     *  outstanding is the brokerage's agreement — the banner then shows no accept button, so a click can never loop. */
+    personalAcceptance?: boolean
+    /** The brokerage's agreement to sign again after a legal-name change. `canSign` only for a seat that may obligate the brokerage
+     *  (TENANT_COMMERCE_ADMIN_USER_TYPES); everyone else is told who signs it. */
+    agreement?: { title: string; href: string; versionLabel: string; canSign: boolean } | null } | { ok: false; error: string }
 > {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -348,7 +354,20 @@ export async function checkCurrentUserTosStatusAction(): Promise<
   // sign it again (on Billing) — the signed copy keeps the name it bound and is never rewritten.
   const renamed = await agreementSignedUnderEarlierName(svc, user.email)
   const legacyNeeds = fingerprint !== "match" && fingerprint !== "not_fingerprinted"
-  return { ok: true, needsAcceptance: legacyNeeds || !pending.ok || pending.documents.length > 0 || !!renamed, currentVersion: served.version, fingerprint, documents: [...(pending.ok ? pending.documents : []), ...(renamed ? [renamed] : [])] }
+  const personalAcceptance = legacyNeeds || !pending.ok || pending.documents.length > 0
+  // Legal r4 (P2.4): only a seat that may obligate the brokerage is offered the agreement's signature (the Billing door refuses
+  // anyone else). The seat is the SESSION user's own row; a refused read offers nothing (fail closed).
+  let canSign = false
+  if (renamed) {
+    const { data: seat, error: seatErr } = await svc.from("users").select("user_type").eq("id", user.id).maybeSingle()
+    const { isTenantCommerceAdmin } = await import("@/lib/auth/resolve-user-role")
+    canSign = !seatErr && !!seat && isTenantCommerceAdmin(seat as { user_type?: string | null })
+  }
+  return {
+    ok: true, needsAcceptance: personalAcceptance || !!renamed, personalAcceptance, currentVersion: served.version, fingerprint,
+    documents: pending.ok ? pending.documents : [],
+    agreement: renamed ? { title: renamed.title, href: renamed.href, versionLabel: renamed.versionLabel, canSign } : null,
+  }
 }
 
 /** The active subscription agreement, when this person's brokerage signed it under a legal name its record no longer holds

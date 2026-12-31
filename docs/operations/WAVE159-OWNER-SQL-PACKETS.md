@@ -3967,23 +3967,23 @@ File: `supabase/migrations/m1605-an-acceptance-receipt-names-the-signed-in-perso
 phrase patterns to 37 `state_protected_classes` rows, so only an exclusionary phrase (never a bare class name) holds a piece.
 Tested with its rollback in a local Postgres 16 sandbox only. Until it is applied those rows raise advisories, not holds.
 
-## Packet — m1611: a subscription agreement is signed again under a new legal name (Dec 31, wave 160 lane LEGAL r3b — owner ruling 2026-12-31)
+## Packet — m1611: a subscription agreement is signed again under a new legal name (Dec 31, wave 160 lane LEGAL r3b / r4 — owner ruling 2026-12-31)
 
 File: `supabase/migrations/m1611-a-subscription-agreement-is-signed-again-under-a-new-legal-name.sql`. Independent of every other packet.
 
-**Status: NOT APPLIED.** Written 2026-12-31; nothing was run against any database.
+**Status: NOT APPLIED.** Written 2026-12-31 and rewritten the same day (legal r4); nothing was run against any database.
 
 **Who runs it:** the integrator through the Supabase MCP, or the owner in the SQL editor as postgres.
 
-**BEFORE readback:** not read by this lane. Before applying, `tenant_contract_signatures` must carry `tenant_contract_signatures_once` (unique on brokerage and template, m481) and no index `tenant_contract_signatures_once_per_legal_name`; note the row count.
+**BEFORE readback:** not read by this lane. Before applying, `tenant_contract_signatures` must carry `tenant_contract_signatures_once` (unique on brokerage and template, m481) and no index `tenant_contract_signatures_once_after_each`; note the row count and confirm no brokerage holds two signatures of one template (`select brokerage_id, template_id, count(*) from public.tenant_contract_signatures group by 1, 2 having count(*) > 1;` returns no row).
 
-**The change:** drops `tenant_contract_signatures_once` and creates the unique index `tenant_contract_signatures_once_per_legal_name` on (brokerage, template, the signed legal entity's name). No row is rewritten, updated or deleted (m959's immutability is unchanged). Nothing a schema cache records changes.
+**The change:** drops `tenant_contract_signatures_once`, drops the first draft's `tenant_contract_signatures_once_per_legal_name` if it exists, and creates the unique index `tenant_contract_signatures_once_after_each` on (brokerage, template, `signature ->> 'supersedes_signature_id'`, empty for the first signature). Each new signature names the brokerage's latest signature of the template as the one it follows (`lib/legal/subscription-agreement.ts` buildAcceptanceRow, from the sign door's read). Re-signing is keyed on that chain, never on the name string, so a name changed A → B → A is signed again each time. No row is rewritten, updated or deleted (m959's immutability is unchanged). Nothing a schema cache records changes.
 
 **AFTER readback:**
-- **Positive:** a brokerage whose record now names another legal entity signs the same template again, and both signatures are kept.
-- **Negative:** a second signature by the same brokerage, for the same template, under the same legal name is still refused (23505).
+- **Positive:** a brokerage whose record now names another legal entity signs the same template again, and both signatures are kept; a name changed back is signed a third time.
+- **Negative:** a second signature that follows the same earlier signature (a double click, a second tab) is refused (23505), and the door answers with the signature already recorded.
 
-**Rollback:** `drop index if exists public.tenant_contract_signatures_once_per_legal_name;` then `alter table public.tenant_contract_signatures add constraint tenant_contract_signatures_once unique (brokerage_id, template_id);` — this fails while a brokerage holds two signatures of one template; those rows are signed records and are not deleted to make it pass.
+**Rollback:** `drop index if exists public.tenant_contract_signatures_once_after_each;` then `alter table public.tenant_contract_signatures add constraint tenant_contract_signatures_once unique (brokerage_id, template_id);` — this fails while a brokerage holds two signatures of one template; those rows are signed records and are not deleted to make it pass.
 
 **Code waiting on this packet:** none that needs a row. Until it is applied the second signature is refused by m481's constraint; the door (`app/actions/admin/subscription-agreement.ts` signSubscriptionAgreementAction) says the signature was not recorded and the banner keeps asking. It never shows as signed.
 

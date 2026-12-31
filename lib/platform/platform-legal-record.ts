@@ -107,14 +107,20 @@ export type PlatformLegalRecordRead =
   | { ok: true; record: PlatformLegalRecord; rowId: string | null; updatedAt: string | null }
   | { ok: false; error: string }
 
+/** The key the record keeps its own last-change time under (inside legal_record, so a brand save — which stamps the settings
+ *  row's updated_at — never makes a legal change look stale, and a legal change is compared with the record alone). */
+export const PLATFORM_LEGAL_RECORD_STAMP = "recordedAt"
+
 /** Read the record from the platform settings singleton (the service client the caller holds). A refused read — the column not yet
- *  added (database change m1612), or any other refusal — is { ok: false }, and the caller treats every value as not on file. */
+ *  added (database change m1612), or any other refusal — is { ok: false }, and the caller treats every value as not on file.
+ *  `updatedAt` is the record's own last-change time (null before its first change in the product). */
 export async function loadPlatformLegalRecord(svc: { from: (t: string) => any }): Promise<PlatformLegalRecordRead> {
   try {
-    const { data, error } = await svc.from("platform_settings").select("id, legal_record, updated_at").limit(1).maybeSingle()
+    const { data, error } = await svc.from("platform_settings").select("id, legal_record").limit(1).maybeSingle()
     if (error) return { ok: false, error: `The platform legal record could not be read: ${error.message}` }
-    const row = (data ?? null) as { id?: string | null; legal_record?: unknown; updated_at?: string | null } | null
-    return { ok: true, record: resolvePlatformLegalRecord(row?.legal_record), rowId: row?.id ?? null, updatedAt: row?.updated_at ?? null }
+    const row = (data ?? null) as { id?: string | null; legal_record?: unknown } | null
+    const stamp = row?.legal_record && typeof row.legal_record === "object" ? (row.legal_record as Record<string, unknown>)[PLATFORM_LEGAL_RECORD_STAMP] : null
+    return { ok: true, record: resolvePlatformLegalRecord(row?.legal_record), rowId: row?.id ?? null, updatedAt: typeof stamp === "string" && stamp ? stamp : null }
   } catch (e) {
     return { ok: false, error: `The platform legal record could not be read: ${e instanceof Error ? e.message : String(e)}` }
   }
