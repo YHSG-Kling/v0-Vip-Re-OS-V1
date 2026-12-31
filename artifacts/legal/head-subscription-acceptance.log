@@ -1,0 +1,68 @@
+
+[A · the signatory — the corporate subscriber's, not any admin seat]
+  ✓ A1 a broker owner of a one-office brokerage SIGNS — basis names the books predicate (user_type) and the tenant view
+  ✓ A2 NEGATIVE — a compliance officer is a tenant admin (floor passes) yet CANNOT sign: refused by name (reads the books, does not keep them)
+  ✓ A3 NEGATIVE — an agent seat is refused at the floor (not a tenant admin at all)
+  ✓ A4 NEGATIVE — a team lead INSIDE a brokerage (two teams, brokerage tier) is refused: not a finance admin, not the tenant's principal
+  ✓ A5 the ruling's SECOND SEAT — an agent-typed account holding a tenant-pinned 'admin' grant SIGNS for a one-office brokerage (books via grant)
+  ✓ A6 the principal lead of a TEAM subscription (one team, led by them, plan_tier team) SIGNS — books via tenant_principal (m526)
+  ✓ A7 NEGATIVE — an OFFICE HEAD of a multi-location brokerage (broker, office leadership only) is refused: an office head signs for no one but their office
+  ✓ A8 the multi-location owner holding the TENANT LEADERSHIP grant SIGNS (hierarchy tenant — every office)
+  ✓ A9 FAIL CLOSED — a refused memberships read refuses the authority question (never 'authorized', never 'not authorized')
+  ✓ A10 an account with no brokerage has no one to sign for
+
+[B · version + hash + evidence + the immutable, retrievable copy]
+  ✓ B1 the content hash is over the NORMALIZED text: CRLF, trailing spaces and surrounding whitespace do not change it; one changed character does
+  ✓ B2 the draft banner is read in every spelling (em dash, en dash, hyphen, case, line breaks) and absent text is not a draft
+  ✓ B3 only the ACTIVE, APPROVED, banner-free, hashed version is acceptable: retired / draft-status / banner-in-body / missing-hash are each refused by name
+  ✓ B4 the acceptance row carries version label, hash, the text itself, the signatory (account, typed name + title, legal entity, authority basis), ip and user agent, and the in-app execution method
+  ✓ B5 NEGATIVE — a text that no longer hashes to the recorded version cannot be accepted (what is accepted is what was hashed)
+  ✓ B5b NEGATIVE — an empty typed name is refused
+  ✓ B6 the stored-document arm: the acceptance carries the document path + its bytes' hash and no text copy
+  ✓ B7 the accepted copy is RETRIEVABLE: provenance header (subscriber, signer + title, time, version, hash, record id) then the text verbatim; a markdown file named by version and date
+  ✓ B8 NEGATIVE — another tenant cannot read this acceptance (the tenant pin on the read)
+  ✓ B9 INTEGRITY — a stored copy that no longer hashes to the recorded version is REFUSED, never served as the contract; the untouched copy is served again
+  ✓ B10 a pre-m959 acceptance with no hash is reported as unverifiable, not invented
+  ✓ B11 FAIL CLOSED — a refused acceptance read is a refusal, never 'no record'
+
+[C · the version lifecycle — draft → approved → active → superseded → re-accepted]
+  ✓ C1 a new text is a DRAFT, INACTIVE, hashed, version 1, its version label read from the document's own Version: line, and the banner is reported
+  ✓ C2 NEGATIVE — a text carrying the draft banner can be neither recorded as approved nor made active (both refusals name the banner); nothing changed
+  ✓ C3 editing an unaccepted inactive draft happens IN PLACE: same row, version 2, banner gone, label 1.0.0, still a draft
+  ✓ C4 an UNAPPROVED version cannot be made active; approval needs a note naming who/when; with the note the approval is RECORDED (status, approver, time, note)
+  ✓ C5 the approved version becomes ACTIVE (nothing to retire, nobody to notify yet)
+  ✓ C6 an ACTIVE + APPROVED + ACCEPTED version activates cleanly (no blocker) — the fact the superadmin door reads to disable its buttons
+  ✓ C7 editing an ACTIVE / APPROVED / ACCEPTED text is a NEW VERSION: a new row (v3, supersedes v2, draft, inactive, label 1.1.0); the accepted v2 text is byte-identical and still active
+  ✓ C8 RE-ACCEPTANCE: the new version cannot be activated as a draft; approved then activated it RETIRES v2 and NOTIFIES the brokerage that accepted v2 (its signer, once); v3 holds no acceptance from that brokerage
+  ✓ C9 a NAME-ONLY edit of the active version changes no version, no hash, no approval and no activity (in place, bodyChanged false)
+  ✓ C10 POSITIVE CONTROL — a row whose status says approved but whose body carries the banner is STILL refused activation (the banner is read from the text, not trusted from the status)
+  ✓ C11 activating a second approved version again retires the current one (one active at a time)
+  ✓ C12 FAIL CLOSED — a refused template read refuses activate / approve / revise alike (never acts on 'not found')
+
+[D · static — m959, the doors, docs/legal, separation]
+  ✓ D1 m959 line 1 is the lane stamp OR the APPLIED LIVE stamp (the rule, not the waypoint)
+  ✓ D2 ONE vocabulary: the approval_status CHECK equals AGREEMENT_APPROVAL_STATUSES (code constant), and a draft is never active (CHECK), and is_active defaults false
+  ✓ D3 m959 makes the acceptance APPEND-ONLY (BEFORE UPDATE OR DELETE trigger, RI-nested passes) and re-pins the INSERT policy to is_brokerage_finance_admin() + the tenant
+  ✓ D4 m959 adds the evidence columns the code writes (both tables) and no DROP INDEX / DROP COLUMN (owner SQL)
+  ✓ D5 the tenant sign door gates in order (tenant admin floor → corporate signatory → acceptable version → built row) BEFORE its insert, spreads the built row, states its execution method, and holds no service client
+  ✓ D5 POSITIVE CONTROL — a door that inserted before the authority check, or without the built row, is caught
+  ✓ D6 the view says who may sign (canSign / signRefusal), re-opens on a new active version (awaitingSignature = no acceptance of the active template) and lists prior acceptances
+  ✓ D7 the superadmin door revises / approves / activates through the ONE rules module and hashes an attached document's bytes before the row claims it; it never inserts an active template
+  ✓ D7b the rules module's template INSERTs (both of them) start the row INACTIVE and as a DRAFT — activation is a separate, gated act
+  ✓ D7b POSITIVE CONTROL — an insert that started a template active is caught
+  ✓ D8 the surfaces: the tenant card signs with a title, shows the refusal when not the signatory and downloads the copy; the staff manager records approval and disables activation on the blocker
+  ✓ D9 SEPARATION — the subscription-contract rules (the module outside its one receipt reader) and both contract doors read none of the consent / listing / buyer / referral / ToS tables
+  ✓ D9 POSITIVE CONTROL — the separation finder catches a consent-table read
+  ✓ D9b THE ONE RECEIPT READER — readLegalReceipts exists, reads the click-through receipt store and NOTHING else, and neither contract door calls it (a click never stands in for the signed contract)
+  ✓ D9b POSITIVE CONTROL — a ToS read planted in a contract rule is caught, a second store planted in the reader is caught, and a contract door calling the reader is caught
+  ✓ D10 docs/legal census — 60 packet file(s): every one carries a Version: line; the 46 outside the cleared set carry the draft banner and the 14 of the cleared set carry none (RULE MOVED BY THE OWNER (2026-12-30 clear the counsel wording))
+  ✓ D10 POSITIVE CONTROL (RULE MOVED) a draft banner planted in each cleared file is read as a draft (the census would refuse it), and a file outside the cleared set with its banner removed is read as not a draft (the census would refuse that too)
+  ✓ D10 POSITIVE CONTROL — the census finders read the banner and a table-form Version: line, and reject a file with neither
+  ✓ D10 the rules module reads the SAME header: a pasted packet lands as a draft with its own version label and the banner reported
+
+[blind spots]
+  · RLS (the finance-admin INSERT policy) and the append-only trigger are read from m959 — the in-memory client has neither; the live twin of the app rule is public.is_brokerage_finance_admin() (read live 2026-11-09)
+  · the session doors are source-read (cookies); the Stripe-side 'tech fee' and the ToS click (platform_tos_acceptances) are other rails by design
+  · the PDF arm's bytes hash is proven from bytes only — storage download is not modelled here
+
+RESULT: 53 passed, 0 failed
