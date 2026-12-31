@@ -16979,7 +16979,6 @@
       "stripeApplyCoupon",
       "stripeLookupDiscount",
       "stripeEndSubscriptionForHandoff",
-      "stripeRefundLatestInvoice",
       "reminderCycle",
       "planLifecycleReminder",
       "planTrialEnd",

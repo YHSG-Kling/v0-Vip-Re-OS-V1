@@ -269,8 +269,8 @@ In-product (presence only, no value ever carried into the result): **Superadmin 
 |---|---|---|---|---|---|---|
 | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | REQUIRED | public (browser bundle, build-time) | platform | Publishable key for Stripe.js in the browser. | 1 @ app/settings/billing/upgrade-modal.tsx:38 | .env.example |
 | `STRIPE_SECRET_KEY` | REQUIRED | server secret | tenant_optional_key + platform_metered | PLATFORM Stripe secret key. `getStripe` throws without it (lib/stripe.ts:100). Tenant Stripe keys are database connections, never this variable. | 7 @ app/api/cron/stripe-drift/route.ts:52 | .env.example |
-| `STRIPE_VENDOR_WEBHOOK_SECRET` | REQUIRED | server secret | tenant_optional_key + platform_metered | Signing secret of the vendor-marketplace endpoint (/api/webhooks/stripe/vendor). | declared @ lib/billing/stripe-account-scope.ts:321 | .env.example |
-| `STRIPE_WEBHOOK_SECRET` | REQUIRED | server secret | tenant_optional_key + platform_metered | Signing secret of the tenant-billing webhook endpoint (/api/billing/webhook — not /api/webhooks/stripe, which is a 404). | declared @ lib/billing/stripe-account-scope.ts:321 | .env.example |
+| `STRIPE_VENDOR_WEBHOOK_SECRET` | REQUIRED | server secret | tenant_optional_key + platform_metered | Signing secret of the vendor-marketplace endpoint (/api/webhooks/stripe/vendor). | declared @ lib/billing/stripe-account-scope.ts:324 | .env.example |
+| `STRIPE_WEBHOOK_SECRET` | REQUIRED | server secret | tenant_optional_key + platform_metered | Signing secret of the tenant-billing webhook endpoint (/api/billing/webhook — not /api/webhooks/stripe, which is a 404). | declared @ lib/billing/stripe-account-scope.ts:324 | .env.example |
 
 ### Property, contact and listing data (BatchData, RentCast, PeopleData, Versium, HouseCanary, IDX)
 

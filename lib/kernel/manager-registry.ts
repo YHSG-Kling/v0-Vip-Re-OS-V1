@@ -2576,6 +2576,7 @@ export const TABLE_MANAGER: Record<string, ManagerKey> = {
   behavioral_patterns: "data_steward",
   behavioral_signals: "data_steward",
   billing_invoices: "finance_manager",
+  billing_refunds: "finance_manager", // m1613 (wave 160, lane LEGAL r3e): one row per Stripe refund; owned before it is live
   billing_usage: "finance_manager",
   brokerage_cda_templates: "finance_manager",
   brokerage_cda_template_fields: "finance_manager",

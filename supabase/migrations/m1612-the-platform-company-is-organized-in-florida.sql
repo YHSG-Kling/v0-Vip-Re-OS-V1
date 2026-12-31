@@ -1,7 +1,7 @@
+-- OWNER SQL PACKET — NOT APPLIED — Wave 159
+-- (wave 160, lane LEGAL r3c / r3e). The integrator applies it; no lane does.
 -- ─────────────────────────────────────────────────────────────────────────────
 -- m1612 — THE PLATFORM COMPANY IS ORGANIZED IN FLORIDA, WITH ITS MAIN OFFICE IN SANTA ROSA COUNTY
---
--- WRITTEN, NOT APPLIED. Only the integrator applies it.
 --
 -- OWNER (2026-12-31): the platform company's state is Florida; the governing law is Florida's, and the courts and the arbitration
 -- seat are the county of the main office — "main office is in santa rosa": Santa Rosa County, Florida. The state courts are those

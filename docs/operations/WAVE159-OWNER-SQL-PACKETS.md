@@ -3966,3 +3966,71 @@ File: `supabase/migrations/m1605-an-acceptance-receipt-names-the-signed-in-perso
 `supabase/migrations/m1606-phrase-patterns-for-the-patternless-state-fair-housing-rows.sql`. WRITTEN, NOT APPLIED. It adds
 phrase patterns to 37 `state_protected_classes` rows, so only an exclusionary phrase (never a bare class name) holds a piece.
 Tested with its rollback in a local Postgres 16 sandbox only. Until it is applied those rows raise advisories, not holds.
+
+## Packet — m1611: a subscription agreement is signed again under a new legal name (Dec 31, wave 160 lane LEGAL r3b — owner ruling 2026-12-31)
+
+File: `supabase/migrations/m1611-a-subscription-agreement-is-signed-again-under-a-new-legal-name.sql`. Independent of every other packet.
+
+**Status: NOT APPLIED.** Written 2026-12-31; nothing was run against any database.
+
+**Who runs it:** the integrator through the Supabase MCP, or the owner in the SQL editor as postgres.
+
+**BEFORE readback:** not read by this lane. Before applying, `tenant_contract_signatures` must carry `tenant_contract_signatures_once` (unique on brokerage and template, m481) and no index `tenant_contract_signatures_once_per_legal_name`; note the row count.
+
+**The change:** drops `tenant_contract_signatures_once` and creates the unique index `tenant_contract_signatures_once_per_legal_name` on (brokerage, template, the signed legal entity's name). No row is rewritten, updated or deleted (m959's immutability is unchanged). Nothing a schema cache records changes.
+
+**AFTER readback:**
+- **Positive:** a brokerage whose record now names another legal entity signs the same template again, and both signatures are kept.
+- **Negative:** a second signature by the same brokerage, for the same template, under the same legal name is still refused (23505).
+
+**Rollback:** `drop index if exists public.tenant_contract_signatures_once_per_legal_name;` then `alter table public.tenant_contract_signatures add constraint tenant_contract_signatures_once unique (brokerage_id, template_id);` — this fails while a brokerage holds two signatures of one template; those rows are signed records and are not deleted to make it pass.
+
+**Code waiting on this packet:** none that needs a row. Until it is applied the second signature is refused by m481's constraint; the door (`app/actions/admin/subscription-agreement.ts` signSubscriptionAgreementAction) says the signature was not recorded and the banner keeps asking. It never shows as signed.
+
+## Packet — m1612: the platform company is organized in Florida, with its main office in Santa Rosa County (Dec 31, wave 160 lane LEGAL r3c / r3e — owner 2026-12-31)
+
+File: `supabase/migrations/m1612-the-platform-company-is-organized-in-florida.sql`. Independent of every other packet. The owner said "I'll set the live settings row after merge"; this packet is that row, for the integrator or the owner to run.
+
+**Status: NOT APPLIED.** Written 2026-12-31; nothing was run against any database.
+
+**Who runs it:** the integrator through the Supabase MCP, or the owner in the SQL editor as postgres.
+
+**BEFORE readback:** not read by this lane. Read `select id, product_brand from public.platform_settings order by created_at asc nulls last limit 1;` and keep the result: it is the rollback's input.
+
+**The change:** a DATA update of one row, no schema change. It merges three keys into `platform_settings.product_brand` of the first settings row and keeps every other key: `stateOfOrganization` 'Florida', `mainOfficeCounty` 'Santa Rosa' and `federalDistrictCourt` 'United States District Court for the Northern District of Florida' (its district includes Santa Rosa County, 28 U.S.C. § 89(a), read 2026-12-31). The Platform Terms read them as the governing law, the venue and arbitration seat, and the federal court (`lib/legal/subscription-agreement.ts` platformForumValues).
+
+**AFTER readback:**
+- **Positive:** the same query returns the three keys beside the keys that were there before, and the Platform Terms bind with "Santa Rosa County, Florida" in the courts sentence and the arbitration seat.
+- **Negative:** no other settings row and no other key of `product_brand` changed; with the county or the court removed, the Platform Terms refuse to bind (an open platform field), never printing a blank.
+
+**Rollback:** write back the `product_brand` kept from the BEFORE readback: `update public.platform_settings set product_brand = '<kept json>'::jsonb where id = '<kept id>';`.
+
+**Code waiting on this packet:** none that needs a row. Until it is applied the three fields have no record, so the Platform Terms refuse to bind (fail closed), driven by `test:wave159-l` R3C.
+
+## Packet — m1613: a refund is booked once (Dec 31, wave 160 lane LEGAL r3e — owner 2026-12-31)
+
+File: `supabase/migrations/m1613-a-refund-is-booked-once.sql`. Independent of every other packet. Apply it BEFORE the billing webhook endpoint is subscribed to the refund events (register OI-LG-1).
+
+**Status: NOT APPLIED.** Written 2026-12-31; nothing was run against any database.
+
+**Who runs it:** the integrator through the Supabase MCP, or the owner in the SQL editor as postgres. One transaction.
+
+**BEFORE readback:** not read by this lane. `public.billing_refunds` must not exist and `billing_invoices` must have no `refunded_cents` column; note the `billing_invoices` row count.
+
+**The change:** the table `public.billing_refunds` (one row per Stripe refund, keyed `stripe_key` = the refund id; one per credit note's balance credit or credit outside Stripe), with CHECKs on `kind`, `status` and `source`, an index on (brokerage, invoice), and RLS on with no policy (service client only); and the column `billing_invoices.refunded_cents integer not null default 0`. After applying, regenerate `scripts/schema-snapshot.ts`, `scripts/live-tables.ts`, `scripts/schema-fk-map.ts` and `scripts/check-vocabularies.ts`, then remove the rows below.
+
+**AFTER readback:**
+- **Positive:** a staff refund from the console books one row (`source` 'staff_button'); the webhook's later `refund.created` for the same refund changes that row and adds none; the invoice's `refunded_cents` equals the succeeded rows.
+- **Negative:** a second row with the same `stripe_key` is refused (23505); a `kind`, `status` or `source` outside its list is refused (23514); a signed-in tenant session reads no row of `billing_refunds` (RLS, no policy).
+
+**Rollback:** `alter table public.billing_invoices drop column if exists refunded_cents; drop table if exists public.billing_refunds;` — the booked refunds are lost from the OS (Stripe keeps its own record); the code then refuses the booking in words again.
+
+**Code waiting on this packet:**
+
+| file | exported function | read or write | packet-only schema | guard key | assertion id |
+|---|---|---|---|---|---|
+| `lib/billing/stripe-subscription-ops.ts` | recordStripeRefund | write | billing_refunds | test:wave160-lp2 | 10k-m1613-absent-billing_refunds-write |
+| `lib/billing/stripe-subscription-ops.ts` | recordStripeRefund | read | billing_refunds | test:wave160-lp2 | 10k-m1613-absent-billing_refunds-read |
+| `lib/billing/stripe-subscription-ops.ts` | recordStripeRefund | write | billing_invoices.refunded_cents | test:wave160-lp2 | 10k-m1613-absent-refunded_cents-write |
+
+Until it is applied, a refund made with the console button is still made in Stripe, and its booking is refused in words that name the table; the door returns that as its warning and writes it into the audit row. A refund event from Stripe is refused the same way, the webhook answers 5xx, and Stripe sends it again.
