@@ -15,7 +15,7 @@ import { getAgentContext } from "@/lib/identity/get-agent-context"
 import { resolveActingContext, resolveWriteContext } from "@/lib/platform/acting-context"
 import { selectableConnectionsForScope, candidateProvider, providerSelectionVerdict } from "@/lib/connections/scope"
 import { canonicalProvider } from "@/lib/integrations/connection-manager"
-import { encryptSecret, decryptSecret } from "@/lib/security/secret-crypto"
+import { encryptSecret } from "@/lib/security/secret-crypto"
 import { publicCredentialSelect, CREDENTIAL_STORES } from "@/lib/security/credential-projection"
 import { CONFIG_SECRET_KEYS } from "@/lib/connections/credential-secret"
 // THE masker (wave 159, lane 159A4): a config secret reaches the browser only in its configured form.
@@ -261,6 +261,10 @@ export async function getIdxBrokerCredentialView(): Promise<{ ok: true; view: Id
   if (!data) return { ok: true, view: null }
   const row = data as unknown as Record<string, unknown> // the select string is built by publicCredentialSelect, which the typed client cannot parse
   const config = (row.config && typeof row.config === "object" && !Array.isArray(row.config) ? row.config : {}) as Record<string, unknown>
+  // The stored partner key is opened by THE ONE credentials reader, pinned to the gated brokerage's own row.
+  const { readOwnerConfig } = await import("@/lib/connections/resolve-scoped")
+  const stored = typeof config.partner_key === "string" ? await readOwnerConfig({ ownerType: "brokerage", ownerId: brokerageId }, IDX_PLATFORM, ["partner_key"]) : null
+  if (stored?.status === "unreadable") return { ok: false, error: `The IDX Broker connection could not be read: ${stored.detail}` }
   return {
     ok: true,
     view: {
@@ -269,7 +273,7 @@ export async function getIdxBrokerCredentialView(): Promise<{ ok: true; view: Id
       is_active: row.is_active === true,
       last_synced_at: (row.last_synced_at as string | null) ?? null,
       api_key_configured: ((keyedRows ?? []) as Array<{ id: string }>).some((k) => k.id === row.id),
-      partner_key_masked: maskStaffSecret(typeof config.partner_key === "string" ? decryptSecret(config.partner_key) : null),
+      partner_key_masked: maskStaffSecret(stored?.status === "found" ? String(stored.config.partner_key ?? "") || null : null),
     },
   }
 }

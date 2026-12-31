@@ -11,7 +11,7 @@
  * a client component.
  */
 import { createServiceClient } from "@/lib/supabase/service"
-import { decryptSecret, decryptSecretFields, encryptSecret } from "@/lib/security/secret-crypto"
+import { decryptSecretFields, encryptSecret } from "@/lib/security/secret-crypto"
 // NOTE: `queueContactEnrichment` is imported DYNAMICALLY at its call site below,
 // not statically at module scope. lib/enrichment/contact-enrichment-core.ts is
 // `server-only` (it holds the service client and the paid PeopleData/OSINT
@@ -158,7 +158,7 @@ export async function ingestMetaLeadByRef(
   // THE PAGE MAP: `platform_credentials.account_id` is the AD ACCOUNT, so the Pages a connect listed are recorded in config
   // (`page_<pageId>`, with the Page token encrypted beside it — connectMetaLeadPages). account_id stays as the legacy match.
   const pageId = String(input.pageId ?? "").replace(/[^A-Za-z0-9_-]/g, "")
-  const credentialRows = () => svc.from("platform_credentials").select("brokerage_id, access_token, config").eq("platform", "facebook")
+  const credentialRows = () => svc.from("platform_credentials").select("brokerage_id, owner_type, owner_id, access_token, config").eq("platform", "facebook")
   let found = await credentialRows().not(`config->>page_${pageId}`, "is", null)
   if (!found.error && !found.data?.length) found = await credentialRows().eq("account_id", input.pageId)
   // Wave 150 (150U): a REFUSED credential read is a transient failure (retryable, parked), never "this page is not mapped".
@@ -166,7 +166,7 @@ export async function ingestMetaLeadByRef(
     console.error(`[ad-lead-intake] page credential read refused for page ${input.pageId}: ${found.error.message}`)
     return { ok: false, stage: "graph_error" }
   }
-  const matches = (found.data ?? []) as Array<{ brokerage_id?: string; access_token?: string; config?: Record<string, string> | null }>
+  const matches = (found.data ?? []) as Array<{ brokerage_id?: string; access_token?: string; owner_type?: string | null; owner_id?: string | null; config?: Record<string, string> | null }>
   const tenants = [...new Set(matches.map((m) => m.brokerage_id).filter((b): b is string => !!b))]
   // TWO TENANTS, ONE PAGE: never choose by row order.
   if (tenants.length > 1) {
@@ -178,8 +178,18 @@ export async function ingestMetaLeadByRef(
   const row = matches[0] ?? null
   const c = decryptSecretFields(row, ["access_token"])
   if (!c?.brokerage_id) return { ok: false, stage: "no_credential" }
-  const pageToken = c.config?.[`page_token_${pageId}`]
-  const token = (pageToken ? decryptSecret(pageToken) : null) || c.access_token
+  // The Page token is opened by THE ONE credentials reader, pinned to the owner of the row this Page matched.
+  let pageToken: string | null = null
+  if (c.config?.[`page_token_${pageId}`]) {
+    const { readOwnerConfig } = await import("@/lib/connections/resolve-scoped")
+    const read = await readOwnerConfig({ ownerType: (row?.owner_type ?? "brokerage") as "agent" | "team" | "brokerage", ownerId: row?.owner_id ?? c.brokerage_id }, "facebook", [`page_token_${pageId}`], svc)
+    if (read.status === "unreadable") {
+      console.error(`[ad-lead-intake] Page token read refused for page ${input.pageId}: ${read.detail}`)
+      return { ok: false, stage: "graph_error" }
+    }
+    pageToken = read.status === "found" ? String(read.config[`page_token_${pageId}`] ?? "") || null : null
+  }
+  const token = pageToken || c.access_token
 
   let fields: MetaLeadField[] = Array.isArray(input.inlineFields) ? input.inlineFields : []
   let paidSource: import("@/lib/lead-assignment/paid-source-owner").PaidSourceRef | null = null

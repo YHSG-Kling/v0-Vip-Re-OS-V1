@@ -17,7 +17,7 @@ import { PROVIDER_METADATA, type ProviderName } from "@/lib/onboarding/integrati
 import { isIntegrationConnected } from "@/lib/integrations/integration-status"
 import type { IntegrationStatus } from "@/lib/integrations/integration-status"
 import { maskStaffSecret, isSecretFieldName } from "@/lib/platform/staff-action-gate"
-import { encryptSecret, decryptSecret } from "@/lib/security/secret-crypto"
+import { encryptSecret } from "@/lib/security/secret-crypto"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -403,19 +403,14 @@ export async function getMaskedCredentials(
     const gate = await requireBrokerageAdmin(supabase, brokerageId)
     if (!gate.ok) return { data: null, error: gate.error }
 
-    // Get credentials
-    const { data: credential } = await supabase
-      .from("platform_credentials")
-      .select("config")
-      .eq("brokerage_id", brokerageId)
-      .eq("platform", provider)
-      .maybeSingle()
+    // Get credentials — THE ONE credentials reader, pinned to the gated brokerage's own row.
+    const metadata0 = PROVIDER_METADATA[provider]
+    const { readOwnerConfig } = await import("@/lib/connections/resolve-scoped")
+    const read = await readOwnerConfig({ ownerType: "brokerage", ownerId: brokerageId }, provider, metadata0.credentialFields.map((f) => f.key))
+    if (read.status === "unreadable") return { data: null, error: `The saved connection could not be read: ${read.detail}` }
+    if (read.status === "absent" || Object.keys(read.config).length === 0) return { data: null, error: null }
 
-    if (!credential?.config) {
-      return { data: null, error: null }
-    }
-
-    const config = credential.config as Record<string, string>
+    const config = read.config as Record<string, string>
     const metadata = PROVIDER_METADATA[provider]
     const masked: Record<string, string> = {}
 
@@ -425,7 +420,7 @@ export async function getMaskedCredentials(
     // form, never its first four as this loop used to show. Every masked form carries "•", which is how the client knows an
     // untouched field is not a new value.
     for (const field of metadata.credentialFields) {
-      const value = config[field.key] ? decryptSecret(config[field.key]) : config[field.key]
+      const value = config[field.key]
       if (value) {
         if (field.type === "password") {
           masked[field.key] = maskStaffSecret(String(value), { tail: false })
