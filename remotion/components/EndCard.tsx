@@ -31,9 +31,8 @@ import { LogoPlate } from "./LogoPlate"
 import React from "react"
 import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig, Sequence } from "remotion"
 import { PhotoStage } from "./PhotoStage"
-import { contrastRatio } from "../../lib/kernel/newsletter/section-types"
 import { safeInsets } from "../../lib/video/body-visual-model"
-import { cinemaDisclosureStyle } from "../../lib/video/cinema-finish"
+import { cinemaDisclosureStyle, contrastRatio } from "../../lib/video/cinema-finish"
 import { SafeImg } from "./SafeImg"
 import { QrOutroBadge, shouldRenderQrBadge } from "./QrOutroBadge"
 import { adTrimFrames } from "../../lib/video/duration-model"
@@ -101,7 +100,7 @@ function outroZones(width: number, height: number) {
 }
 
 /** White on the brand colour when it reads (7:1), else on near-black; the accent is used for words only at 4.5:1.
- *  The ratio is the one in lib/kernel/newsletter/section-types.ts contrastRatio. */
+ *  The ratio is the one in lib/video/cinema-finish.ts contrastRatio. */
 function outroColors(primary: string, accent: string) {
   const background = (contrastRatio("#FFFFFF", primary) ?? 0) >= 7 ? primary : "#0B101C"
   return { background, accentText: (contrastRatio(accent, background) ?? 0) >= 4.5 ? accent : "#FFFFFF" }

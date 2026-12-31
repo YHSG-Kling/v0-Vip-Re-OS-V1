@@ -850,7 +850,7 @@ function realismSection() {
   // Wave 160: the talking head's presenter is the shared AvatarPIP, which owns the fade.
   const pipSrc = stripComments(readFileSync(join(root, "remotion/components/AvatarPIP.tsx"), "utf8"))
   check("AgentTalkingHeadReel's presenter is one AvatarPIP faded over BODY from the measured clip (fade, not freeze)",
-    /<AvatarPIP[\s\S]{0,500}?endFrame=\{BODY\}/.test(talkingHead) && /avatarDurationSeconds \}\}/.test(talkingHead) && /avatarPipWindowFade\(avatarDurationSeconds, startFrame, endFrame, fps\)/.test(pipSrc))
+    /<AvatarPIP[\s\S]{0,500}?endFrame=\{BODY\}/.test(talkingHead) && /avatarDurationSeconds \}\}/.test(talkingHead) && /avatarPipWindowFade\(avatarDurationSeconds, startFrame, endFrame - startFrame, fps\)/.test(pipSrc))
   check("the fade is ADDITIVE — no measurement, or a clip that fills the window, yields full opacity",
     /const opacity = fadeFrame != null[\s\S]{0,250}?: 1/.test(pipSrc))
 
@@ -1006,30 +1006,30 @@ function avatarPipWindowSection() {
   const clipSeconds = 8.5 // 255 frames — ends partway through BULLET 2's window
   // BULLET 1 (frames 90-180): still 5.5s of clip left at this window's own
   // start (165 frames > the window's 90), so it is fully covered — no fade.
-  const b1 = avatarPipWindowFade(clipSeconds, 90, 180, fps)
+  const b1 = avatarPipWindowFade(clipSeconds, 90, 90, fps)
   check("CONTROL: a window fully covered by real content gets no fade at all (fadeFrame null, hasRealContent true — never a spurious fade on content that's actually there)",
     b1.hasRealContent === true && b1.fadeFrame === null)
   // BULLET 2 (frames 180-300): only 2.5s (75 frames) of clip left at this
   // window's own start, against a 120-frame window — the clip's real end
   // (absolute frame 255) falls INSIDE this window, so it must fade partway
   // through at local frame 63 (75 - 12 lead), not play the whole window.
-  const b2 = avatarPipWindowFade(clipSeconds, 180, 300, fps)
+  const b2 = avatarPipWindowFade(clipSeconds, 180, 120, fps)
   check("CONTROL: a window whose slice straddles the measured clip's real end has real content AND a fade frame inside the window (matches the clip's own real end, not the window's)",
     b2.hasRealContent === true && b2.fadeFrame === 63)
   // BULLET 3 (frames 300-450): this window's own absolute start (300) is
   // already PAST the clip's measured end (255) — zero real content anywhere
   // in this window. Must fall back entirely, never freeze on BULLET 2's tail.
-  const b3 = avatarPipWindowFade(clipSeconds, 300, 450, fps)
+  const b3 = avatarPipWindowFade(clipSeconds, 300, 150, fps)
   check("CONTROL: a window whose absolute start is already past the measured clip's end has NO real content (must fall back, not freeze)",
     b3.hasRealContent === false && b3.fadeFrame === null)
   // No measurement at all — every current render row before this wave, and
   // every composition that never requested duration_seconds.
-  const noMeasurement = avatarPipWindowFade(null, 180, 300, fps)
+  const noMeasurement = avatarPipWindowFade(null, 180, 120, fps)
   check("CONTROL: no measurement (null) renders EXACTLY as before — full content, no fade, additive/opt-in",
     noMeasurement.hasRealContent === true && noMeasurement.fadeFrame === null)
   // A clip measured LONGER than the whole composition — no window is ever
   // starved, so nothing should ever fade or drop.
-  const overlong = avatarPipWindowFade(30, 300, 450, fps)
+  const overlong = avatarPipWindowFade(30, 300, 150, fps)
   check("CONTROL: a clip measured longer than the composition's total geometry never fades any window",
     overlong.hasRealContent === true && overlong.fadeFrame === null)
 }

@@ -313,19 +313,10 @@ export interface NewsletterBrandFrame {
   origin: string | null
 }
 
-/** PURE — WCAG relative-luminance contrast between two #rrggbb colours (1..21); null when either is not a hex colour.
- *  Shared by the layout (which picks the masthead's ink) and the editorial review (which scores accessibility). */
-export function contrastRatio(a: string | null | undefined, b: string | null | undefined): number | null {
-  const lum = (h: string | null | undefined) => {
-    const m = /^#?([0-9a-f]{6})$/i.exec(String(h ?? "").trim())
-    if (!m) return null
-    const ch = [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
-    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
-  }
-  const x = lum(a), y = lum(b)
-  if (x === null || y === null) return null
-  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
-}
+// contrastRatio moved to lib/video/cinema-finish.ts (PB r13): remotion/components/EndCard.tsx needs it, and importing it
+// from here pulled this module (date-fns and 300 more files) into every Vercel render function, untraced.
+import { contrastRatio } from "@/lib/video/cinema-finish"
+export { contrastRatio }
 
 /** The neutral the layout uses when a tenant has recorded no brand colour — deliberately NOT a platform token. */
 export const NEUTRAL_MASTHEAD = "#2b2f33"
