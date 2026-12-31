@@ -8,7 +8,7 @@
 //
 //     if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
 //       const chromium = (await import("@sparticuz/chromium-min")).default
-//       executablePath = await chromium.executablePath(process.env.CHROMIUM_PACK_URL || "https://github.com/…/chromium-v149.0.0-pack.tar")
+//       executablePath = await chromium.executablePath(process.env.CHROMIUM_PACK_URL || "https://github.com/…/chromium-v158.0.1-pack.x64.tar")
 //     }
 //
 // in app/api/internal/remotion/render-composition/route.ts (resolveChromium),
@@ -22,7 +22,7 @@
 //
 // WHAT IS RESOLVED, AND WHERE:
 //   · Vercel / Lambda  → @sparticuz/chromium-min downloads the Brotli pack once
-//     per warm instance (CHROMIUM_PACK_URL, else the pinned v149 release) and
+//     per warm instance (CHROMIUM_PACK_URL, else the pinned v158 release) and
 //     extracts to /tmp/chromium. The pinned version tracks the
 //     @sparticuz/chromium-min major in package.json.
 //   · Anywhere else     → `undefined` by default, which is what every render
@@ -43,7 +43,7 @@ import { join } from "node:path"
 /** The pack the -min package downloads on Vercel when CHROMIUM_PACK_URL is unset.
  *  Bump together with the @sparticuz/chromium-min major in package.json. */
 export const DEFAULT_CHROMIUM_PACK_URL =
-  "https://github.com/Sparticuz/chromium/releases/download/v149.0.0/chromium-v149.0.0-pack.tar"
+  "https://github.com/Sparticuz/chromium/releases/download/v158.0.1/chromium-v158.0.1-pack.x64.tar"
 
 /** Serverless hosts where the bundled-browser path is unavailable and the
  *  Brotli pack must be fetched. Read from env at call time, never cached, so a
@@ -117,7 +117,7 @@ export async function resolveChromiumExecutable(opts: ResolveChromiumOptions = {
 /**
  * Launch flags for a DIRECT puppeteer-core launch (not Remotion — Remotion
  * passes its own via chromiumOptions). On serverless the -min package's
- * recommended args are the ones that survive Lambda's sandbox; locally the
+ * recommended args are the ones that survive a serverless sandbox; locally the
  * same no-sandbox / shm flags keep CI containers from dying on /dev/shm.
  */
 export async function chromiumLaunchArgs(env: NodeJS.ProcessEnv = process.env): Promise<string[]> {

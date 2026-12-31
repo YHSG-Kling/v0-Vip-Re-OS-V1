@@ -38,7 +38,8 @@ Remote URLs are also supported:
 
 ## Trimming
 
-Use `trimBefore` and `trimAfter` to remove portions of the video. Values are in frames (hence `seconds * fps` below).
+Use `trimBefore` to skip the beginning of the video and `durationInFrames` to end it early. Values are in frames.
+`trimAfter` is deprecated (4.0.553), and so is the `credentials` prop: pass `requestInit={{credentials: "include"}}`.
 
 ```tsx
 const { fps } = useVideoConfig();
@@ -47,7 +48,7 @@ return (
   <Video
     src={staticFile("video.mp4")}
     trimBefore={2 * fps} // Skip the first 2 seconds
-    trimAfter={10 * fps} // End at the 10 second mark
+    durationInFrames={8 * fps} // Play 8 seconds, until the 10 second mark
   />
 );
 ```

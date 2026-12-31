@@ -697,7 +697,7 @@ console.log("\n[24 · AVATAR CLIP LENGTH PLUMBING — the presenter fades before
   check("its one presenter mount is faded over the WHOLE presenter window (cardTotal + ASK), from avatarDurationSeconds",
     /<AvatarPIP[\s\S]{0,400}?endFrame=\{presenterWindowFrames\}[\s\S]{0,80}?avatarDurationSeconds=\{avatarDurationSeconds\}/.test(reel))
   check("AvatarPIP computes the fade from the measured clip and applies it to the <Video> (never a frozen last frame)",
-    /avatarPipWindowFade\(avatarDurationSeconds, startFrame, endFrame, fps\)/.test(pip) && /<Video src=\{avatarVideoUrl\}[\s\S]{0,200}?opacity\s*\}/.test(pip))
+    /avatarPipWindowFade\(avatarDurationSeconds, startFrame, endFrame - startFrame, fps\)/.test(pip) && /<Video src=\{avatarVideoUrl\}[\s\S]{0,200}?opacity\s*\}/.test(pip))
   check("no measurement (undefined) still renders full opacity — additive/opt-in",
     /const opacity = fadeFrame != null[\s\S]{0,250}?: 1/.test(pip))
 

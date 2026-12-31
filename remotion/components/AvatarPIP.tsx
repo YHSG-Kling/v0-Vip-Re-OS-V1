@@ -16,7 +16,6 @@
 // the person viewing the video must not think it was made with ai") — the
 // FREEZE-RISK SHAPE. EquityReportReel, MarketUpdateReel, and AgentExplainerReel
 // each cut THREE separate Sequence windows into ONE continuous avatar clip,
-// passing `startFrame`/`endFrame` offsets as `trimBefore`/`trimAfter`.
 // A clip measuring shorter than the composition's fixed geometry does not just
 // freeze once — every LATER window whose startFrame is already past the clip's
 // real end asks `<Video>` to play a slice that does not exist, holding
@@ -60,8 +59,6 @@ import { SafeProbe } from "./SafeProbe"
 import { avatarPipWindowFade } from "../../lib/video/realism-profile"
 import { narratorBoxSize, narratorCorner, pipCornerStyle, type PipCorner } from "../../lib/video/body-visual-model"
 
-// UPGRADE NOTE: newer Remotion deprecates `trimAfter` on @remotion/media <Video> for `durationInFrames` (remotion PR
-// #11685). The installed 4.0.521 still types trimAfter, so it stays until the next upgrade.
 
 export const AvatarPIP: React.FC<{
   avatarVideoUrl: string | null
@@ -149,7 +146,7 @@ export const AvatarPIP: React.FC<{
   // nothing to fade FROM, so treat it exactly like "no avatar video" (fall
   // through to the photo/monogram) rather than freeze on the last real frame
   // for the whole window.
-  const { hasRealContent, fadeFrame } = avatarPipWindowFade(avatarDurationSeconds, startFrame, endFrame, fps)
+  const { hasRealContent, fadeFrame } = avatarPipWindowFade(avatarDurationSeconds, startFrame, endFrame - startFrame, fps)
   const opacity = fadeFrame != null
     ? interpolate(frame, [fadeFrame, fadeFrame + 12], [1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" })
     : 1
@@ -161,7 +158,7 @@ export const AvatarPIP: React.FC<{
     return (
       <div data-el="narrator" style={{ position: "absolute", ...(box ?? { ...corner, width: boxSize, height: boxSize }), overflow: "visible" }}>
         {probe}
-        <Video src={avatarVideoUrl} muted={muted} objectFit="contain" trimBefore={startFrame} trimAfter={endFrame}
+        <Video src={avatarVideoUrl} muted={muted} objectFit="contain" trimBefore={startFrame} durationInFrames={endFrame - startFrame}
           style={{ width: "100%", height: "100%", opacity }} />
       </div>
     )
@@ -176,7 +173,7 @@ export const AvatarPIP: React.FC<{
     return (
       <>
       <div data-el="narrator" style={ring}>
-        <Video src={avatarVideoUrl} muted={muted} objectFit="cover" trimBefore={startFrame} trimAfter={endFrame}
+        <Video src={avatarVideoUrl} muted={muted} objectFit="cover" trimBefore={startFrame} durationInFrames={endFrame - startFrame}
           style={{ width: "100%", height: "100%", opacity }} />
       </div>
       {tag}
