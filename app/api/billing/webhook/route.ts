@@ -8,7 +8,7 @@ import { setStripeOnboardingByAccount } from "@/lib/connections/vendor-stripe"
 import { buildSubscriptionPatch, otherLiveSubscription, upsertBrokerageSubscription, type NormalizedStripeSub } from "@/lib/billing/subscription-activation"
 import { deriveSubscriptionSeatState, itemFactsOf, normalizeStripeSubscription, type TierSeatLink } from "@/lib/billing/seat-packages"
 import { TENANT_BILLING_WEBHOOK_EVENTS } from "@/lib/billing/stripe-account-scope"
-import { emitSubscriptionTransition, reminderCycle, sendSubscriptionReminder, sendSubscriptionConfirmation, sendPaymentReceipt, resolveStripeEventTenant, withStripeEventLedger } from "@/lib/billing/stripe-subscription-ops"
+import { emitSubscriptionTransition, reminderCycle, sendSubscriptionReminder, sendSubscriptionConfirmation, sendCancellationConfirmation, sendPaymentReceipt, resolveStripeEventTenant, withStripeEventLedger } from "@/lib/billing/stripe-subscription-ops"
 // The tenant-admin roster, DERIVED (CLAUDE.md §4: spread the Set, never retype
 // `["broker", "admin", …]`) — lane 140O replaced the inline owner lookup below.
 import { BROKERAGE_FINANCE_ADMIN_USER_TYPES, TENANT_ADMIN_USER_TYPES } from "@/lib/auth/resolve-user-role"
@@ -137,6 +137,25 @@ async function confirmByEmail(svc: any, brokerageId: string, stripeSubscriptionI
   if (error || !row) { if (error) console.error("[Billing Webhook] confirmation row not read:", error.message); return }
   const r = await sendSubscriptionConfirmation(svc, row)
   if (r.error || r.held) console.error("[Billing Webhook] confirmation not sent:", r.error ?? r.held)
+}
+
+/**
+ * 02 §5 (legal r3, WIRED BY THIS CHANGE): a cancellation made outside the tenant's own door — in Stripe's customer portal, in the
+ * Stripe dashboard, or an immediate end — is confirmed by email on the same rail (sendCancellationConfirmation: once per
+ * subscription and end date, so the tenant door's own confirmation of the same end date replays here instead of sending twice).
+ * The end date is Stripe's: the scheduled cancel, else the period end of a cancel-at-period-end, else when it ended. The local
+ * row is matched on the tenant AND the Stripe id. Best-effort: a send that cannot go tells platform billing.
+ */
+async function confirmCancellationByEmail(svc: any, brokerageId: string, sub: Stripe.Subscription): Promise<void> {
+  const s = sub as any
+  const unix = (v: unknown) => (typeof v === "number" && v > 0 ? new Date(v * 1000).toISOString() : null)
+  const periodEnd = unix(s.current_period_end) ?? unix(s.items?.data?.[0]?.current_period_end)
+  const endsAt = unix(s.cancel_at) ?? (s.cancel_at_period_end ? periodEnd : null) ?? unix(s.ended_at) ?? unix(s.canceled_at)
+  const { data: row, error } = await svc.from("subscriptions").select("id, brokerage_id")
+    .eq("brokerage_id", brokerageId).eq("stripe_subscription_id", sub.id).maybeSingle()
+  if (error || !row) { if (error) console.error("[Billing Webhook] cancellation row not read:", error.message); return }
+  const r = await sendCancellationConfirmation(svc, row, endsAt)
+  if (r.error || r.held) console.error("[Billing Webhook] cancellation confirmation not sent:", r.error ?? r.held)
 }
 
 export async function POST(request: NextRequest) {
@@ -431,6 +450,8 @@ export async function POST(request: NextRequest) {
         const patch = buildSubscriptionPatch(await normalizeSub(supabase, current))
         await emitWebhookTransition(brokerageId, await upsertBrokerageSubscription(supabase, brokerageId, patch), patch)
         await confirmByEmail(supabase, brokerageId, patch.stripe_subscription_id)
+        // A cancel set in the portal or the dashboard arrives here (cancel_at_period_end / cancel_at), not as a deletion.
+        if ((current as any)?.cancel_at_period_end || (current as any)?.cancel_at) await confirmCancellationByEmail(supabase, brokerageId, current)
 
         // Keep brokerages.plan_tier in sync with the active subscription so
         // cap-enforcement reflects upgrades/downgrades immediately. Failure
@@ -502,6 +523,7 @@ export async function POST(request: NextRequest) {
           body: "Your subscription has been cancelled. Your access will be limited.",
           priority: "high",
         }), { table: "notifications", flow: "billing_subscription_cancelled_alert", brokerageId, reason: "the tier downgrade itself already applied; this is only the in-app alert" })
+        await confirmCancellationByEmail(supabase, brokerageId, subscription)
 
         break
       }
