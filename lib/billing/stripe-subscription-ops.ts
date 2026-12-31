@@ -448,8 +448,19 @@ export function planLifecycleReminder(
   sub: Pick<LifecycleSubRow, "status" | "trial_end" | "current_period_end" | "current_period_start" | "cancel_at" | "stripe_subscription_id">,
   now: Date,
   tenantTrialEnd: string | null = null,
+  notice: "first" | "second" = "first",
 ): { kind: LifecycleReminderKind; cycle: string; aboutIso: string } | null {
   const status = normalizeStripeStatus(sub.status)
+  // B-02 (02 §3): the SECOND notice of an annual renewal — due while the renewal is SECOND_ANNUAL_OPEN_DAYS to
+  // SECOND_ANNUAL_CLOSE_DAYS away, on its own ledger cycle, so it never counts as the first notice's delivery. Null for a plan
+  // shorter than a year: its notice already goes before every charge with the plan, the amount and how to cancel. Merged here
+  // from planSecondAnnualNotice, its duplicate (legal r3; tombstone below).
+  if (notice === "second") {
+    if (!longTermRow(sub) || status !== "active" || !sub.stripe_subscription_id || sub.cancel_at || !sub.current_period_end) return null
+    const left = Date.parse(sub.current_period_end) - now.getTime()
+    if (!Number.isFinite(left) || left <= SECOND_ANNUAL_CLOSE_DAYS * DAY_MS || left > SECOND_ANNUAL_OPEN_DAYS * DAY_MS) return null
+    return { kind: "renewal", cycle: secondNoticeCycle(sub.current_period_end), aboutIso: sub.current_period_end }
+  }
   if (status === "trialing") {
     const iso = sub.trial_end ?? tenantTrialEnd
     const end = iso ? Date.parse(iso) : NaN
@@ -467,22 +478,11 @@ export function planLifecycleReminder(
   return null
 }
 
-/** PURE (B-02): the SECOND notice of an annual renewal — due while the renewal is SECOND_ANNUAL_OPEN_DAYS to
- *  SECOND_ANNUAL_CLOSE_DAYS away, on its own ledger cycle (`renewal_second:<date>`), so it never counts as the first notice's
- *  delivery and the first notice's hold rule is untouched. Null for a monthly plan: its notice already goes before every charge
- *  with the plan, the amount, how often it is charged and how to cancel, which is more often than a yearly reminder.
- *
- *  @proofSeam scripts/wave160-lp2-guard.ts 9t-6a drives the window (9t-6b to 9t-6d the sweep); the lifecycle sweep below is its runtime caller. */
-export function planSecondAnnualNotice(
-  sub: Pick<LifecycleSubRow, "status" | "current_period_end" | "cancel_at" | "stripe_subscription_id">,
-  longTerm: boolean,
-  now: Date,
-): { kind: "renewal"; cycle: string; aboutIso: string } | null {
-  if (!longTerm || normalizeStripeStatus(sub.status) !== "active" || !sub.stripe_subscription_id || sub.cancel_at || !sub.current_period_end) return null
-  const left = Date.parse(sub.current_period_end) - now.getTime()
-  if (!Number.isFinite(left) || left <= SECOND_ANNUAL_CLOSE_DAYS * DAY_MS || left > SECOND_ANNUAL_OPEN_DAYS * DAY_MS) return null
-  return { kind: "renewal", cycle: `renewal_second:${new Date(Date.parse(sub.current_period_end)).toISOString().slice(0, 10)}`, aboutIso: sub.current_period_end }
-}
+// TOMBSTONE (legal r3, repository working rules §1): planSecondAnnualNotice planned the second annual notice beside the reminder
+// planner with its own copy of the status, cancel and period rules. Merged onto the SURVIVOR: planLifecycleReminder(…, "second")
+// at lib/billing/stripe-subscription-ops.ts:447, which now takes the term from the row like the first notice does.
+/** The ledger cycle of an annual renewal's second notice — one per renewal date, whether or not a hold moved the charge. */
+const secondNoticeCycle = (renewalIso: string) => `renewal_second:${new Date(Date.parse(renewalIso)).toISOString().slice(0, 10)}`
 
 export type TrialEndAction = "none" | "defer_to_stripe" | "convert" | "expire"
 
@@ -684,7 +684,7 @@ async function renewalDrafts(stripe: ChargeStripe, stripeSubscriptionId: string,
  * THE CHARGE OF A HELD RENEWAL, for a notice sent while collection is paused. Before the renewal date it is Stripe's preview;
  * after it, the draft invoice Stripe kept. The date stated is when it can first be collected: the full lead time from now.
  */
-async function readHeldCharge(stripeSubscriptionId: string, renewalIso: string, now: Date, client?: ChargeStripe, overageItems?: ReadonlyMap<string, string>): Promise<RenewalCharge> {
+async function readHeldCharge(stripeSubscriptionId: string, renewalIso: string, now: Date, client?: ChargeStripe, overageItems?: ReadonlyMap<string, string>, chargeAtIso?: string): Promise<RenewalCharge> {
   try {
     const stripe: ChargeStripe = client ?? ((await (await import("@/lib/stripe")).getPlatformStripe()) as unknown as ChargeStripe)
     const sub = await stripe.subscriptions.retrieve(stripeSubscriptionId, { expand: ["items.data.price.product"] })
@@ -700,7 +700,10 @@ async function readHeldCharge(stripeSubscriptionId: string, renewalIso: string, 
     const charge = judgeRenewalCharge(open, invoice, now, overageItems)
     if (!charge.ok) return charge
     const lead = charge.interval === "year" || (charge.interval === "month" && charge.intervalCount >= 12) ? ANNUAL_REMINDER_DAYS : RENEWAL_REMINDER_DAYS
-    return { ...charge, nextChargeIso: new Date(Math.max(Date.parse(renewalIso), now.getTime() + lead * DAY_MS)).toISOString() }
+    // A notice sent after the hold's first delivery states the date the release resumes on (first delivery + lead), never a
+    // later one counted from today: the charge would come before the date the email gave.
+    const chargeAt = chargeAtIso && Number.isFinite(Date.parse(chargeAtIso)) ? Date.parse(chargeAtIso) : now.getTime() + lead * DAY_MS
+    return { ...charge, nextChargeIso: new Date(Math.max(Date.parse(renewalIso), chargeAt)).toISOString() }
   } catch (err: any) { return holdCharge(`Stripe read failed: ${err?.message ?? String(err)}`) }
 }
 
@@ -1118,7 +1121,7 @@ export async function sendCancellationConfirmation(
 export async function sendSubscriptionReminder(
   svc: any,
   sub: Pick<LifecycleSubRow, "id" | "brokerage_id"> & { stripe_subscription_id?: string | null },
-  plan: { kind: LifecycleReminderKind; cycle: string; aboutIso: string; held?: { now: Date } },
+  plan: { kind: LifecycleReminderKind; cycle: string; aboutIso: string; held?: { now: Date; chargeAtIso?: string } },
   deps?: ChargeNoticeDeps & {
     /** Kernel-event seam (default: emitKernelEvent). */
     emit?: (e: { event: string; brokerageId: string; entityType: string; entityId: string; source: "cron"; metadata: Record<string, unknown>; dedupeKey: string; dedupeWindowSec: number }) => Promise<unknown>
@@ -1136,7 +1139,7 @@ export async function sendSubscriptionReminder(
   if (kind === "renewal" || sub.stripe_subscription_id) {
     const overage = sub.stripe_subscription_id ? await overageInvoiceItems(svc, sub.brokerage_id) : new Map<string, string>()
     charge = !sub.stripe_subscription_id ? holdCharge("no Stripe subscription on the row")
-      : plan.held ? await readHeldCharge(sub.stripe_subscription_id, plan.aboutIso, plan.held.now, deps?.stripe, overage)
+      : plan.held ? await readHeldCharge(sub.stripe_subscription_id, plan.aboutIso, plan.held.now, deps?.stripe, overage, plan.held.chargeAtIso)
       : await readRenewalCharge(sub.stripe_subscription_id, deps?.stripe, undefined, undefined, overage)
     if (!charge.ok && charge.noCharge) return notice({ replayed, nothingDue: true })
   }
@@ -1245,26 +1248,65 @@ const RESUME_ACTION = "billing.subscription.resume_renewal"
  * subscriber was emailed the original date sends one corrected notice, keyed on the hold, in the held wording.
  */
 /**
- * B-02: the SECOND annual notice, on the same rail as the first (sendSubscriptionReminder — no second sender). Sent only after
- * the first notice reached someone ON TIME (the full 30 days ahead) and while nothing holds the renewal: a first notice that was
- * late makes the renewal a hold, whose corrected notice (the moved date) is the reminder, so no second email can state a date the
- * hold is about to move. Not delivered by the window's close → platform billing is told once. Never holds.
+ * B-02 (02 §3): the SECOND annual notice, on the same rail as the first (sendSubscriptionReminder — no second sender). Sent only
+ * after the first notice reached someone ON TIME (the full 30 days ahead), between 22 and 15 days before the renewal. A renewal
+ * a hold moved is not this path's: the release sends its reminder against the moved date (heldSecondNotice below). Whatever the
+ * row's status was meanwhile (a failing payment keeps the row out of the sweep), a window that closes with no second notice is
+ * told to platform billing once, while the renewal is still ahead. Never holds: the first notice, at least 30 days ahead, is the
+ * notice the renewal relies on (02 §3).
  */
-async function sendSecondAnnualNotice(svc: any, row: LifecycleSubRow, longTerm: boolean, firstCycle: string, stillHeld: Set<string>, now: Date, deps: LifecycleSweepDeps, out: LifecycleSweepResult): Promise<void> {
-  const second = planSecondAnnualNotice(row, longTerm, now)
-  if (!second || stillHeld.has(`${row.id}:${firstCycle}`)) return
+async function sendSecondAnnualNotice(svc: any, row: LifecycleSubRow, planned: LifecycleSubRow, firstCycle: string, stillHeld: Set<string>, now: Date, deps: LifecycleSweepDeps, out: LifecycleSweepResult): Promise<void> {
+  if (stillHeld.has(`${row.id}:${firstCycle}`) || !row.current_period_end || !row.stripe_subscription_id || row.cancel_at) return
+  const end = Date.parse(row.current_period_end)
+  const left = end - now.getTime()
+  if (!Number.isFinite(left) || left <= 0 || left > SECOND_ANNUAL_OPEN_DAYS * DAY_MS) return
   const keys = await executedNoticeKeys(svc, row)
   if (keys.error) { out.errors.push(`${row.id}: second annual notice not checked — ${keys.error}`); return }
   const first = firstDelivery(keys.at, firstCycle)
-  if (first === null || Date.parse(second.aboutIso) - first < ANNUAL_REMINDER_DAYS * DAY_MS) return
-  const r = await sendSubscriptionReminder(svc, row, second, { send: deps.send, stripe: deps.stripe, notifyStaff: deps.notifyStaff })
-  out.remindersAttempted += r.attempted
-  out.remindersSent += r.sent
-  out.noticesReplayed += r.replayed
-  if (r.error) out.errors.push(`${row.id}: second annual notice — ${r.error}`)
-  const left = Date.parse(second.aboutIso) - now.getTime()
-  if (!(r.sent > 0 || r.replayed > 0) && left <= (SECOND_ANNUAL_CLOSE_DAYS + 1) * DAY_MS) {
-    await alertHeldNotice(svc, { brokerageId: row.brokerage_id, subscriptionId: row.id, kind: "renewal", cycle: `${second.cycle}:missed`, reason: `the second notice of the ANNUAL renewal on ${second.aboutIso.slice(0, 10)} is not delivered and its window closes ${SECOND_ANNUAL_CLOSE_DAYS} days before the renewal: ${r.held ?? r.error ?? "no send succeeded"}. Send it by hand today.` }, deps.notifyStaff)
+  if (first === null || end - first < ANNUAL_REMINDER_DAYS * DAY_MS) return
+  const cycle = secondNoticeCycle(row.current_period_end)
+  const second = planLifecycleReminder(planned, now, null, "second")
+  let r: NoticeResult | null = null
+  if (second) {
+    r = await sendSubscriptionReminder(svc, row, second, { send: deps.send, stripe: deps.stripe, notifyStaff: deps.notifyStaff })
+    out.remindersAttempted += r.attempted
+    out.remindersSent += r.sent
+    out.noticesReplayed += r.replayed
+    if (r.error) out.errors.push(`${row.id}: second annual notice — ${r.error}`)
+  }
+  const delivered = (r && (r.sent > 0 || r.replayed > 0)) || firstDelivery(keys.at, cycle) !== null
+  if (!delivered && left <= (SECOND_ANNUAL_CLOSE_DAYS + 1) * DAY_MS) {
+    const why = r ? (r.held ?? r.error ?? "no send succeeded") : "it was not sent while its window was open (the subscription was not active then, for example while a payment was failing)"
+    await alertHeldNotice(svc, { brokerageId: row.brokerage_id, subscriptionId: row.id, kind: "renewal", cycle: `${cycle}:missed`, reason: `the second notice of the ANNUAL renewal on ${row.current_period_end.slice(0, 10)} is not delivered and its window closes ${SECOND_ANNUAL_CLOSE_DAYS} days before the renewal: ${why}. Send it by hand today.` }, deps.notifyStaff)
+  }
+}
+
+/**
+ * B-02 for a HELD annual renewal (02 §3 "When a notice is late"): the late first notice moved the charge to its first delivery
+ * plus the lead, so the reminder is due 22 to 15 days before THAT date, and states it (the release resumes on it, not later).
+ * Same cycle as the unheld second notice, so one renewal never gets two. Not delivered by the window's close → platform billing
+ * is told once. Called by the release only while the renewal is still held and its notice has been delivered.
+ */
+async function heldSecondNotice(svc: any, row: LifecycleSubRow, renewalIso: string, chargeAtMs: number, now: Date, deps: LifecycleSweepDeps, out: LifecycleSweepResult): Promise<void> {
+  const chargeAtIso = new Date(chargeAtMs).toISOString()
+  const left = chargeAtMs - now.getTime()
+  if (left <= 0 || left > SECOND_ANNUAL_OPEN_DAYS * DAY_MS) return
+  const cycle = secondNoticeCycle(renewalIso)
+  // The planner is the one window rule: the row as the release will charge it, a year long, ending on the moved date.
+  const due = planLifecycleReminder({ status: "active", stripe_subscription_id: row.stripe_subscription_id, cancel_at: null, trial_end: null,
+    current_period_start: new Date(chargeAtMs - 365 * DAY_MS).toISOString(), current_period_end: chargeAtIso }, now, null, "second")
+  let r: NoticeResult | null = null
+  if (due) {
+    r = await sendSubscriptionReminder(svc, row, { kind: "renewal", cycle, aboutIso: renewalIso, held: { now, chargeAtIso } }, { send: deps.send, stripe: deps.stripe, notifyStaff: deps.notifyStaff })
+    out.remindersAttempted += r.attempted
+    out.remindersSent += r.sent
+    out.noticesReplayed += r.replayed
+    if (r.error) out.errors.push(`${row.id}: second annual notice (held renewal) — ${r.error}`)
+  }
+  if (!(r && (r.sent > 0 || r.replayed > 0)) && left <= (SECOND_ANNUAL_CLOSE_DAYS + 1) * DAY_MS) {
+    const keys = await executedNoticeKeys(svc, row)
+    if (!keys.error && firstDelivery(keys.at, cycle) !== null) return
+    await alertHeldNotice(svc, { brokerageId: row.brokerage_id, subscriptionId: row.id, kind: "renewal", cycle: `${cycle}:missed`, reason: `the second notice of the HELD annual renewal (charge moved to ${chargeAtIso.slice(0, 10)}) is not delivered and its window closes ${SECOND_ANNUAL_CLOSE_DAYS} days before that date: ${r ? (r.held ?? r.error ?? "no send succeeded") : "the release could not send it in its window"}. Send it by hand today.` }, deps.notifyStaff)
   }
 }
 
@@ -1430,7 +1472,11 @@ async function releaseRenewalHolds(svc: any, now: Date, deps: LifecycleSweepDeps
       // The hold's own lead (B-03: a monthly price change waits PRICE_CHANGE_NOTICE_DAYS); an older hold without one, by its term.
       const heldLead = Number(h.detail?.leadDays)
       const lead = (Number.isFinite(heldLead) && heldLead > 0 ? heldLead : interval?.interval === "month" && (interval.interval_count ?? 1) < 12 ? RENEWAL_REMINDER_DAYS : ANNUAL_REMINDER_DAYS) * DAY_MS
-      if (now.getTime() < first + lead) continue
+      if (now.getTime() < first + lead) {
+        // An ANNUAL hold still owes 02 §3's reminder, counted to the moved date (legal r3: a late annual renewal had one notice).
+        if (lead === ANNUAL_REMINDER_DAYS * DAY_MS && (interval?.interval === "year" || (interval?.interval === "month" && (interval.interval_count ?? 1) >= 12) || !interval)) await heldSecondNotice(svc, row, renewal, first + lead, now, deps, out)
+        continue
+      }
       const { withActionLedger } = await import("@/lib/kernel/action-ledger")
       const outcome = await withActionLedger<"resumed" | "unconfirmed" | "replayed">(
         { brokerageId: row.brokerage_id, action: RESUME_ACTION, actor: { type: "system" },
@@ -1717,6 +1763,7 @@ export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Da
       const planned = longTerm && row.current_period_end ? { ...row, current_period_start: new Date(Date.parse(row.current_period_end) - 365 * DAY_MS).toISOString() } : row
 
       const reminder = planLifecycleReminder(planned, now, fallback)
+      let heldNow = false
       if (reminder && !stillHeld.has(`${row.id}:${reminder.cycle}`)) {
         // A renewal notice that can only arrive late is held FIRST, so what it says about the date is true when it is sent.
         const pre = reminder.kind === "renewal" ? await guardRenewal(svc, row, reminder, null, !!longTerm, now, deps) : null
@@ -1730,11 +1777,13 @@ export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Da
           // Held (or refused) before the send: not tried twice in one run. An undelivered notice is still escalated.
           if (pre?.held && !(r.sent > 0) && Date.parse(reminder.aboutIso) - now.getTime() <= ANNUAL_ESCALATE_DAYS * DAY_MS) await alertHeldNotice(svc, { brokerageId: row.brokerage_id, subscriptionId: row.id, kind: "renewal", cycle: `${reminder.cycle}:t-3`, reason: `${longTerm ? "ANNUAL" : "MONTHLY"} renewal on ${reminder.aboutIso.slice(0, 10)} and its notice is not delivered: ${r.held ?? r.error ?? "no send succeeded"}` }, deps.notifyStaff)
           const g = pre && (pre.held || pre.error) ? pre : await guardRenewal(svc, row, reminder, r, !!longTerm, now, deps)
-          if (g.held) out.renewalsHeld += 1
+          if (g.held) { out.renewalsHeld += 1; heldNow = true }
           if (g.error) out.errors.push(`${row.id}: ${g.error}`)
-          if (!g.held) await sendSecondAnnualNotice(svc, row, !!longTerm, reminder.cycle, stillHeld, now, deps, out)
         }
       }
+      // The second annual notice, and the note when its window closed without one: asked of every annual row, not only one the
+      // first planner picked this tick (legal r3: a row out of the sweep in its window was skipped and nobody was told).
+      if (!heldNow && longTerm && !isTrial && row.current_period_end) await sendSecondAnnualNotice(svc, row, planned, reminderCycle("renewal", row.current_period_end), stillHeld, now, deps, out)
     } catch (e) {
       out.errors.push(`${row.id}: ${(e as Error)?.message ?? String(e)}`)
     }
