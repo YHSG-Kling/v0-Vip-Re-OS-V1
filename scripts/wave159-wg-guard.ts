@@ -412,7 +412,7 @@ async function main() {
     visible(step4).slice(0, 600))
 
   // V9 — the test card does not describe itself.
-  const PT = await load("app/dashboard/admin/phone-settings/phone-test-card.tsx")
+  const PT = await load("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
   const testHtml = typeof PT.PhoneTestCard === "function" ? render(h(PT.PhoneTestCard)) : ""
   const SELF = /\bthis card says\b/i
   check("V9 POSITIVE CONTROL — the self-description finder flags the old sentence, and the card still says when the test opens",

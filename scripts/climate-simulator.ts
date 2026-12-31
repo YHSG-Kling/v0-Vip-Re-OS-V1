@@ -8,9 +8,9 @@
  * defaults when the location is missing/unparseable. Pure: no I/O, no network.
  *
  * NOTE: this is the coarse state-level heuristic; the production path is a live
- * climate-normals/weather lookup keyed off geocode (see lib/portal/climate.ts).
+ * climate-normals/weather lookup keyed off geocode (see lib/portal/home-maintenance.ts).
  */
-import { deriveClimate, parseUsState } from "../lib/portal/climate"
+import { deriveClimate, parseUsState } from "../lib/portal/home-maintenance"
 
 let pass = 0, fail = 0
 const fails: string[] = []

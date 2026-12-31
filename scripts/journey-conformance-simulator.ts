@@ -9,7 +9,7 @@
  *
  * Run: npx tsx scripts/journey-conformance-simulator.ts   (npm run test:journey-conformance)
  */
-import { checkJourneyConformance, type ConformanceConfig, type JourneyTransition } from "../lib/journey-conformance/conformance-checker"
+import { checkJourneyConformance, type ConformanceConfig, type JourneyTransition } from "../lib/journey-conformance/conformance-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

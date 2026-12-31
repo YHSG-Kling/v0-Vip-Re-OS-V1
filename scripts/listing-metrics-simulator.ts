@@ -7,7 +7,7 @@
  * aggregation + upsert is proven by the live round-trip in the PR (seed sources → rollup-equivalent
  * SQL → reads non-zero → cleanup == 0). Pure layer: no I/O.
  */
-import { pickMarketStartDate, sumViewCounts } from "../lib/listings/listing-metrics-shape"
+import { pickMarketStartDate, sumViewCounts } from "../lib/listings/listing-metrics-rollup"
 
 let pass = 0, fail = 0
 const fails: string[] = []

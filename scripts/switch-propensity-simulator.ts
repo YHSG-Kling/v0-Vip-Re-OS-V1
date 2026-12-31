@@ -16,7 +16,7 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { createClient } from "@supabase/supabase-js"
-import { computeSwitchPropensity, rankRecruitsByPropensity } from "../lib/recruiting/switch-propensity"
+import { computeSwitchPropensity, rankRecruitsByPropensity } from "../lib/recruiting/switch-propensity-scout"
 import { buildPriorityBrief, isoWeekKey } from "../lib/recruiting/switch-propensity-scout"
 
 let pass = 0, fail = 0

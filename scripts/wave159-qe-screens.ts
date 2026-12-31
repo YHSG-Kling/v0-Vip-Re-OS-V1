@@ -57,7 +57,7 @@ const BY_SPEC: Record<string, string> = {
   "next/navigation": `export const usePathname = () => ${S}.pathname; export const useRouter = () => ({ push() {}, replace() {}, refresh() {}, prefetch() {}, back() {} }); export const useSearchParams = () => new URLSearchParams(); export function redirect(u){ throw new Error('redirect ' + u) }; export function notFound(){ throw new Error('notFound') }`,
   "swr": `export default function useSWR() { return { data: ${S}.badge, error: undefined, isLoading: false, isValidating: false, mutate() {} } }; export const mutate = () => {}; export function useSWRConfig() { return { mutate() {} } }`,
   "@/lib/auth/useAuth": `export function useAuth() { return ${S}.auth }; export default useAuth`,
-  "@/app/components/command-palette": nothing("CommandPalette"),
+  "@/app/components/layout/app-shell": nothing("CommandPalette"),
   "@/app/components/features/agent-assistant/voice-assistant-overlay": nothing("VoiceAssistantOverlay"),
   "@/app/components/notifications/notification-bell": `export function NotificationBell() { const R = ${S}.React; return R.createElement('span', { className: 'inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground', 'aria-label': 'Notifications (placeholder)' }, '•') }`,
   "@/app/components/shared/page-context-assistant": nothing("PageContextAssistant"),

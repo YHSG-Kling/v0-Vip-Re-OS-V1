@@ -52,7 +52,7 @@ console.log("\n── PURE: vendor → CSV-shaped rows (the gate decides, not th
   // — assert the RULE (hubspot absent, the other three present), not a bare
   // count, so this does not silently start passing again if a provider is
   // dropped for the wrong reason.
-  check("three providers registered, hubspot NOT among them (sync-out only, see lib/crm/providers/hubspot.ts:25)",
+  check("three providers registered, hubspot NOT among them (sync-out only, see lib/crm/sync.ts:43)",
     CRM_IMPORT_PROVIDERS.length === 3 && !(CRM_IMPORT_PROVIDERS as string[]).includes("hubspot") &&
     (["followupboss", "lofty", "gohighlevel"] as const).every((p) => (CRM_IMPORT_PROVIDERS as string[]).includes(p)))
 }
@@ -158,7 +158,7 @@ console.log("\n── SOURCE: one pipeline, gated end to end ──")
   const pullStripped = blankComments(pull)
   check("HubSpot inbound pull retired: no hubspot code reference in import-pull.ts (tombstone only, in comments)",
     !/hubspot/i.test(pullStripped) && /hubspot is only sync out to\s*(?:\/\/\s*)?hubspot\./i.test(pull))
-  const hubspotOutbound = src("lib/crm/providers/hubspot.ts")
+  const hubspotOutbound = src("lib/crm/sync.ts")
   check("survivor still stands: outbound sync calls upsertContactByEmail/createContact (never a pull)",
     hubspotOutbound.includes("upsertContactByEmail") && hubspotOutbound.includes("createContact") &&
     !/listContactsPage/.test(blankComments(hubspotOutbound)))

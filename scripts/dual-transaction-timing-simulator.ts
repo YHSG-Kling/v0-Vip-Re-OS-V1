@@ -12,7 +12,7 @@
  *
  * Run: npx tsx scripts/dual-transaction-timing-simulator.ts   (npm run test:dual-transaction-timing)
  */
-import { planDualTransactionTiming } from "../lib/intelligence/dual-transaction-timing"
+import { planDualTransactionTiming } from "../lib/intelligence/dual-transaction-timing-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

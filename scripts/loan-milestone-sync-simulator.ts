@@ -13,7 +13,7 @@
  *
  * Run: npx tsx scripts/loan-milestone-sync-simulator.ts   (npm run test:loan-milestone-sync)
  */
-import { planLoanMilestoneSync, deriveLoanMilestone } from "../lib/intelligence/loan-milestone-sync"
+import { planLoanMilestoneSync, deriveLoanMilestone } from "../lib/intelligence/loan-milestone-sync-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

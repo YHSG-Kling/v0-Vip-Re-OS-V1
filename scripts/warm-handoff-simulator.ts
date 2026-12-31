@@ -13,7 +13,7 @@
  *
  * Run: npx tsx scripts/warm-handoff-simulator.ts   (npm run test:warm-handoff)
  */
-import { composeHandoffBrief, deriveSuggestedFocus, type HandoffParts } from "../lib/kernel/warm-handoff"
+import { composeHandoffBrief, deriveSuggestedFocus, type HandoffParts } from "../lib/kernel/warm-handoff-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

@@ -57,7 +57,7 @@ const src = (p: string) => stripComments(readFileSync(p, "utf8"))
 
 const RESOLVER = src("lib/marketing/landing-template.ts")
 const GEN      = src("app/actions/ai-listing-intake.ts")
-const ADAPTER  = src("lib/workflow/adapters/listing-landing-page.ts")
+const ADAPTER  = src("lib/workflow/adapters/index.ts")
 
 console.log("══════════════════════════════════════════════════")
 console.log(" The landing-page template resolves, applies, and is recorded")

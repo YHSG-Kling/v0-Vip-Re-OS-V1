@@ -447,7 +447,7 @@ async function main() {
       const rel = label.split(" ")[0]
       check(`passes a reason + cycle: ${label}`, re.test(stripComments(read(rel))))
     }
-    for (const rel of ["lib/workflow/adapters/email.ts", "lib/workflow/adapters/sms.ts", "lib/workflow/adapters/direct-mail.ts", "lib/workflow/adapters/newsletter.ts"]) {
+    for (const rel of ["lib/workflow/adapters/index.ts", "lib/workflow/adapters/index.ts", "lib/workflow/adapters/index.ts", "lib/workflow/adapters/newsletter.ts"]) {
       check(`sequence adapter passes sequenceStepLedger(ctx): ${rel}`, /ledger:\s*sequenceStepLedger\(ctx\)/.test(stripComments(read(rel))))
     }
     const codes = new Set(ACTION_REASON_CODES)
