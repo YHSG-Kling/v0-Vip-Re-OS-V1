@@ -1,5 +1,5 @@
 import { sentinelWrite } from "@/lib/kernel/write-sentinel"
-import { generateAIResponse } from "@/lib/ai"
+import { generateAIResponse } from "@/lib/ai/models"
 import { createServiceClient } from "@/lib/supabase/service"
 import { KernelEvent } from "@/lib/kernel/events"
 

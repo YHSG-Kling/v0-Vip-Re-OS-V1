@@ -17,7 +17,7 @@
  * (app/actions/ai-newsletter.ts NEWSLETTER_TEMPLATES).
  */
 
-import { generateAIResponse } from "@/lib/ai"
+import { generateAIResponse } from "@/lib/ai/models"
 
 /**
  * The Insider curator voice. Verbatim from the deleted
