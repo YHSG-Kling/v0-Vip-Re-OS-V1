@@ -226,7 +226,8 @@ for (const [table, label] of [["raw_scraped_leads", "provenance"], ["brokerage_s
 console.log("\n[M4 · wiring — a rung of THE router, ahead of the rules, after the gate, never solo]")
 const tr = stripped("lib/lead-assignment/tier-routing.ts")
 const resolveFn = tr.slice(tr.indexOf("async function resolveTierRouting("), tr.indexOf("export type AssignmentTrigger"))
-const soloReturn = resolveFn.indexOf('if (tier === "solo_agent")')
+// WORDING MOVED (wave 160 LVL): the solo branch yields only to a paid TEAM, which routes as that team's board.
+const soloReturn = resolveFn.indexOf('if (tier === "solo_agent" && !paidTeam)')
 const teamStart = resolveFn.indexOf('if (tier === "team")')
 const brokerageStart = resolveFn.indexOf("const tierNote = tier === \"team\"")
 const teamPref = resolveFn.indexOf("loadMailboxOwnerFacts(", teamStart)
@@ -238,6 +239,7 @@ check("TEAM tier: the preference is asked BEFORE the rule pass, with the team's 
 check("BROKERAGE tier: the preference is asked BEFORE the rule pass, across the roster (no team board)",
   brokPref > brokerageStart && brokPref < brokRules && /loadMailboxOwnerFacts\(supabase, brokerageId, lead\.id, null\)/.test(resolveFn.slice(brokerageStart)))
 check("SOLO tier never reaches it (the solo branch returns before the first ask)", soloReturn > -1 && soloReturn < resolveFn.indexOf("loadMailboxOwnerFacts("))
+check("CONTROL: a solo branch that sits after the first ask is caught", !(resolveFn.indexOf("loadMailboxOwnerFacts(") > -1 && resolveFn.indexOf('if (tier === "solo_agent" && !paidTeam)', resolveFn.indexOf("loadMailboxOwnerFacts(")) > -1))
 const auto = tr.slice(tr.indexOf("export async function autoAssignLead("))
 check("it runs only AFTER the qualification / positive-intent gate (autoAssignLead: gate → resolveTierRouting)",
   auto.indexOf("evaluateAssignmentEligibility(") > -1 && auto.indexOf("evaluateAssignmentEligibility(") < auto.indexOf("resolveTierRouting("))

@@ -90,9 +90,12 @@ export async function run() {
   const verify = route.indexOf("normalizeInbound(req")
   const firstWrite = Math.min(...["recordInboundMessage(", "captureTextingContact(", ".insert(", "processOptOutFromVerifiedInbound("].map((t) => route.indexOf(t)).filter((i) => i > 0))
   const routeControl = stripComments("// normalizeInbound(req) — commented out").indexOf("normalizeInbound(req") < 0 && stripComments("const r = await normalizeInbound(req, x)").indexOf("normalizeInbound(req") > 0
+  // WORDING MOVED (wave 160 LV-COMMS): the registry is read once per delivery through `lookUp`, a memo of resolveTenantByOwnNumber.
+  const calledNumberTenant = (src: string) => /m\.resolveTenantByOwnNumber\(svc, phone\)/.test(src) && /numberCtx = await lookUp\(supabase, inbound\.toPhone\)/.test(src)
+  c.rule("147G", "CONTROL — a route that looks the tenant up by the SENDER's number is caught", calledNumberTenant(route) && !calledNumberTenant(route.replace("lookUp(supabase, inbound.toPhone)", "lookUp(supabase, inbound.fromPhone)")), "")
   c.rule("147G", "STAGE 1 — THE WEBHOOK IS VERIFIED BEFORE ANY WRITE (ruling 12: 'verified webhook → durable inbound record'): the Twilio signature check (normalizeInbound with the per-tenant token resolver) precedes every write in app/api/providers/inbound/route.ts, and the tenant is the CALLED number's (stripped source; POSITIVE CONTROL: a commented-out verifier is not one)",
-    verify > 0 && verify < firstWrite && /twilioTokenResolver/.test(route) && /resolveTenantByOwnNumber\(supabase, inbound\.toPhone\)/.test(route) && routeControl,
-    `verify at ${verify}, first write at ${firstWrite}; per-tenant resolver ${/twilioTokenResolver/.test(route)}; tenant by called number ${/resolveTenantByOwnNumber\(supabase, inbound\.toPhone\)/.test(route)}; control ${routeControl}`)
+    verify > 0 && verify < firstWrite && /twilioTokenResolver/.test(route) && calledNumberTenant(route) && routeControl,
+    `verify at ${verify}, first write at ${firstWrite}; per-tenant resolver ${/twilioTokenResolver/.test(route)}; tenant by called number ${calledNumberTenant(route)}; control ${routeControl}`)
 
   // ── 2 · the text → C1 record → decision → authorized reply → completion → delivery evidence closes it ──
   const db = c.track(world(), B1)

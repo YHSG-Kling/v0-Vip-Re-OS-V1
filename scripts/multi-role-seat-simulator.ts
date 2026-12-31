@@ -478,7 +478,7 @@ function sourceLayer() {
     /const \{ data, error \} = await supabase/.test(rg) && /if \(error\) return \{ ok: false/.test(rg))
   check("readRoleGrants never takes a single object itself",
     !takesOne(rg))
-  // WORDING MOVED (integration): the rule is about the grant reader. memberRankRefusal (LV-COMMS moved it into this file)
+  // WORDING MOVED (integration): the rule is about the grant reader. authorizeMemberRankChange (LV-COMMS moved it into this file)
   // reads one brokerage row and one user row by id, which is not a grant read.
   check("[control] a single-row take planted in readRoleGrants is red", takesOne(rg.replace("const { data, error } = await supabase", "await x.maybeSingle()\n  const { data, error } = await supabase")))
 

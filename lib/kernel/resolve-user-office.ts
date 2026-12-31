@@ -143,7 +143,7 @@ const OWNER_OF_RECORD_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN
 // managing-broker fact naming them.
 const OFFICE_PIN_USER_TYPES: ReadonlySet<string> = new Set([...TENANT_ADMIN_USER_TYPES].filter((t) => t !== "team_lead"))
 
-// TOMBSTONE (wave 160 integration): ownerOfRecordFrom (pure) moved to lib/auth/role-grants.ts, re-exported here. memberRankRefusal there
+// TOMBSTONE (wave 160 integration): ownerOfRecordFrom (pure) moved to lib/auth/role-grants.ts, re-exported here. authorizeMemberRankChange there
 // imported this module, which put the service-role client into 20 client graphs (test:wave156-l §D).
 import { ownerOfRecordFrom } from "@/lib/auth/role-grants"
 export { ownerOfRecordFrom }

@@ -305,7 +305,7 @@ export function ownerOfRecordFrom(billingMetadata: unknown): string | null {
  * a tenant principal rank as the broker_owner). Every fact is read; a read that fails refuses (fail closed). Returns null when the
  * change may go ahead, otherwise the door's own sentence. Lives here (not in a "use server" file) so no door re-spells it.
  */
-export async function memberRankRefusal(
+export async function authorizeMemberRankChange(
   service: any,
   at: { brokerageId: string; callerUserId: string; callerRole: string; callerIsPrincipal: boolean; targetUserId: string; targetUserType: string | null | undefined },
   words: { owner: string; atOrAbove: string; unreadable: string },
@@ -337,6 +337,6 @@ export async function seatSupervisionRefusal(service: any, at: { brokerageId: st
   ])
   const caller = await resolveTenantPrincipalTeamLead(service, at.callerUserId, at.brokerageId)
   if (target.error || !target.data || !caller.ok) return "Nothing was changed: the two seats could not be compared."
-  return memberRankRefusal(service, { brokerageId: at.brokerageId, callerUserId: at.callerUserId, callerRole: at.callerUserType, callerIsPrincipal: caller.isPrincipal, targetUserId: at.targetUserId, targetUserType: (target.data as { user_type?: string | null }).user_type },
+  return authorizeMemberRankChange(service, { brokerageId: at.brokerageId, callerUserId: at.callerUserId, callerRole: at.callerUserType, callerIsPrincipal: caller.isPrincipal, targetUserId: at.targetUserId, targetUserType: (target.data as { user_type?: string | null }).user_type },
     { owner: "Nothing was changed: this is the workspace owner's account. Only platform support can change its hold.", atOrAbove: "Nothing was changed: this takes someone who ranks above the person who holds the account.", unreadable: "Nothing was changed: the two seats could not be compared." })
 }

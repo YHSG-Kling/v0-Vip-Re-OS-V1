@@ -64,6 +64,7 @@
  * rejected — the widening is exact, not a hole. Probe rows were deleted and the
  * counts confirmed back to zero.
  */
+import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { CHECK_VOCABULARIES } from "./check-vocabularies"
 import { stripComments } from "./strip-comments"
@@ -296,20 +297,14 @@ console.log("\n── showings.sync_source: an AI-booked showing says so ──"
   check("the three pre-existing origins are untouched",
     ["manual", "other", "showingtime"].every((s) => live.includes(s)))
 
+  // stricter assertion (wave 160): every app/ lib/ file is read, not a named four with a pinned count of six.
+  const writersIn = (t: string) => [...t.matchAll(/sync_source:\s*['"](\w+)['"]/g)].map((m) => m[1])
   let seen = 0
-  for (const f of [
-    "app/actions/ai-showing-management.ts",
-    "lib/workflow/adapters/schedule-showing.ts",
-    "app/actions/seller-showings.ts",
-    "app/actions/tour-planner.ts",
-  ]) {
-    const t = src(f)
-    for (const m of t.matchAll(/sync_source:\s*'?"?(\w+)'?"?/g)) {
-      seen++
-      check(`${f}: sync_source '${m[1]}' is admitted`, live.includes(m[1]))
-    }
+  for (const f of execFileSync("git", ["grep", "-l", "sync_source:", "--", "app", "lib"], { encoding: "utf8" }).split("\n").filter(Boolean)) {
+    for (const v of writersIn(src(f))) { seen++; check(`${f}: sync_source '${v}' is admitted`, live.includes(v)) }
   }
-  check("every sync_source writer in the repo was checked", seen === 6)
+  check("every sync_source writer in the repo was checked", seen >= 6)
+  check("CONTROL: a writer of an unadmitted origin is seen and refused", writersIn('x({ sync_source: "carrier_pigeon" })').some((v) => !live.includes(v)))
 
   const privacy = src("app/actions/privacy/data-subject-requests.ts")
   check("the origin is disclosed in the data-subject export — so it must be true",

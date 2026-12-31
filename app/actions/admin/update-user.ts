@@ -1,6 +1,6 @@
 "use server"
 
-import { memberRankRefusal } from "@/lib/auth/role-grants"
+import { authorizeMemberRankChange } from "@/lib/auth/role-grants"
 import { createClient } from "@/lib/supabase/server"
 import { resolveAgentId } from "@/lib/kernel/agent-identity"
 import { createServiceClient } from "@/lib/supabase/service"
@@ -40,7 +40,7 @@ export interface UpdateUserResult {
 // plan, with the sentence the invite path uses. Tenant admins/brokers may still promote users to admin/broker WITHIN their
 // own brokerage (the scope guard below rejects any cross-brokerage target).
 
-// TOMBSTONE (wave 160 lane LV-COMMS r5): memberRankRefusal — the one rank rule for changing another member — moved unchanged to
+// TOMBSTONE (wave 160 lane LV-COMMS r5): authorizeMemberRankChange — the one rank rule for changing another member — moved unchanged to
 // lib/auth/role-grants.ts so the social and telephone supervisor doors ask the SAME question (a "use server" file cannot export it).
 
 export async function updateUser({ userId, updates }: UpdateUserParams): Promise<UpdateUserResult> {
@@ -116,7 +116,7 @@ export async function updateUser({ userId, updates }: UpdateUserParams): Promise
   // Editing ANOTHER member is refused when they own the tenant or hold a seat at or above the caller's. One's own name and phone
   // stay editable (a self-edit is not a change to someone else's seat).
   if (userId !== user.id) {
-    const refused = await memberRankRefusal(service, {
+    const refused = await authorizeMemberRankChange(service, {
       brokerageId: caller.brokerage_id, callerUserId: user.id, callerRole, callerIsPrincipal: callerSeat.via === "tenant_principal",
       targetUserId: userId, targetUserType: (before as { user_type?: string | null } | null)?.user_type,
     }, {
@@ -338,9 +338,9 @@ export async function revokeMemberAccess(params: { userId: string; reason?: stri
   // ownerOfRecordFrom, or a team-scale tenant's principal, resolveTenantPrincipalTeamLead), nor of a seat ranked AT OR ABOVE their
   // own by the one authority ordering (lib/auth/role-grants.ts authorityRankOf — the user type and every grant pinned to this
   // tenant; the owner of record and a tenant principal rank as the broker_owner). Peers therefore do not remove each other — the
-  // owner does. Every fact is read; a read that fails refuses (fail closed). The rule itself is memberRankRefusal above — the ONE
+  // owner does. Every fact is read; a read that fails refuses (fail closed). The rule itself is authorizeMemberRankChange above — the ONE
   // copy, which updateUser now asks too (fix lane FP3); the sentences below are this door's, unchanged.
-  const rankRefused = await memberRankRefusal(service, {
+  const rankRefused = await authorizeMemberRankChange(service, {
     brokerageId, callerUserId: user.id, callerRole, callerIsPrincipal: seat.via === "tenant_principal",
     targetUserId: userId, targetUserType: (target as { user_type?: string | null }).user_type,
   }, {

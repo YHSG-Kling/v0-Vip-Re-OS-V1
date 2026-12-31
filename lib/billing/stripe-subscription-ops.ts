@@ -801,7 +801,7 @@ async function raiseOnce(
       return filed || rang ? "told" : "nobody"
     },
     {
-      settle: (o) => ({ status: o === "nobody" ? "failed" : "executed", outcome: o, error: o === "nobody" ? "neither the exception centre nor a bell took it" : null }),
+      settle: (o) => ({ status: o === "nobody" ? "failed" : "executed", outcome: o, error: o === "nobody" ? "neither the exception center nor a bell took it" : null }),
       replay: async (claim) => {
         if (claim.kind !== "refused") return "known"
         const seen = await prior()

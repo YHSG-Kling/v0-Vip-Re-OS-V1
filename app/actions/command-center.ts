@@ -562,7 +562,7 @@ async function loadScopedAction(queue: AgentQueue, actionId: string, brokerageId
   // WAVE 159 (lane 159A0b): a null tenant REFUSES (it skipped the check before — fail open).
   if (!isSuperadmin && (!brokerageId || data.brokerage_id !== brokerageId)) return { error: "Action outside your brokerage" as const }
   if (data.status !== "proposed") return { error: `Action already ${data.status}` as const }
-  return { ok: true as const }
+  return { ok: true as const, brokerageId: data.brokerage_id as string }
 }
 
 /**
@@ -597,7 +597,7 @@ export async function approveAgentAction(params: { queue: Queue; actionId: strin
     const verdict = await adPayerVerdict(createServiceClient(), { actionId: params.actionId, userId: seat.userId, brokerageId: seat.brokerageId })
     if (verdict && !verdict.ok) return { ok: false, error: verdict.reason }
     if (verdict) {
-      const run = await executeAdManagerAction(params.actionId, seat.userId)
+      const run = await executeAdManagerAction(params.actionId, seat.userId, seat.brokerageId)
       revalidatePath("/dashboard/admin/command-center")
       return { ok: run.status === "succeeded", status: run.status, result: run.result }
     }
@@ -634,7 +634,7 @@ export async function approveAgentAction(params: { queue: Queue; actionId: strin
   const result = params.queue === "marketing"
     ? await executeAction(params.actionId, actor.userId)
     : params.queue === "ads"
-    ? await executeAdManagerAction(params.actionId, actor.userId)
+    ? await executeAdManagerAction(params.actionId, actor.userId, scope.brokerageId)
     : await executeAssetManagerAction(params.actionId, actor.userId)
 
   revalidatePath("/dashboard/admin/command-center")

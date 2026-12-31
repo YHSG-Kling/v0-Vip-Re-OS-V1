@@ -144,7 +144,7 @@ export async function loadPaidCampaign(db: Db, brokerageId: string, ref: PaidSou
   const q = db.from("ad_campaigns").select(CAMPAIGN_COLUMNS).eq("brokerage_id", brokerageId)
   const { data, error } = await (ref.via === "web" ? q.eq("id", ref.adCampaignId) : q.eq("targeting_config->>external_campaign_id", ref.externalCampaignId)).limit(1)
   // A tag the routing cannot read is SAID (one open item per brokerage: a visitor can type any id into a URL).
-  const tagUnread = (why: string) => ref.via === "web" ? raisePaidException(db, brokerageId, `brokerage:${brokerageId}:ad_tag`, "paid_payer_unhonoured", `${why} (ad_campaign_id=${ref.adCampaignId})`) : undefined
+  const tagUnread = (why: string) => ref.via === "web" ? raisePaidException(db, brokerageId, `brokerage:${brokerageId}:ad_tag`, "paid_payer_unhonored", `${why} (ad_campaign_id=${ref.adCampaignId})`) : undefined
   if (error) { await tagUnread(`the ad campaign a lead's link names could not be read (${error.message})`); return { error: `the ad campaign could not be read (${error.message})` } }
   const c = ((data ?? []) as CampaignRow[])[0]
   if (!c) { await tagUnread("a lead's link names an ad campaign this brokerage does not have, so who paid is unknown"); return { note: "the click names no campaign of this brokerage" } }
@@ -164,7 +164,7 @@ export async function loadPaidCampaign(db: Db, brokerageId: string, ref: PaidSou
     }
   } else if (c.status !== "live") {
     const owner = (cfg.payer as { owner_type?: string } | null | undefined)?.owner_type
-    if (cfg.payer && owner !== "brokerage") await raisePaidException(db, brokerageId, `ad_campaign:${c.id}`, "paid_payer_unhonoured", `a lead came in on this ad's link while the campaign is ${c.status ?? "not live"}; the brokerage did not pay for it, so check who the lead belongs to`)
+    if (cfg.payer && owner !== "brokerage") await raisePaidException(db, brokerageId, `ad_campaign:${c.id}`, "paid_payer_unhonored", `a lead came in on this ad's link while the campaign is ${c.status ?? "not live"}; the brokerage did not pay for it, so check who the lead belongs to`)
     return { note: `ad tag ignored: the campaign is ${c.status ?? "not live"}` }
   }
   // No payer key = the brokerage paid. A payer key that cannot be read is NEVER quietly the brokerage.
@@ -176,7 +176,7 @@ export async function loadPaidCampaign(db: Db, brokerageId: string, ref: PaidSou
   if (ref.via === "web" && readable && p!.owner_type !== "brokerage") {
     const why = webNotPaidBecause(c, ref, Date.parse(ref.capturedAt ?? "") || Date.now())
     if (why) {
-      await raisePaidException(db, brokerageId, `ad_campaign:${c.id}`, "paid_payer_unhonoured", `${why}, so it was not counted as a click on this ad and the page's own rules decided`)
+      await raisePaidException(db, brokerageId, `ad_campaign:${c.id}`, "paid_payer_unhonored", `${why}, so it was not counted as a click on this ad and the page's own rules decided`)
       return { note: `ad tag ignored: ${why}` }
     }
   }
@@ -205,7 +205,7 @@ export async function raisePaidException(db: Db, brokerageId: string, subject: s
 
 /** A payer the routing cannot honour: an exception, and the brokerage's own rules decide (the record says so). */
 async function unhonoured(db: Db, brokerageId: string, campaignId: string, why: string): Promise<PaidSourceDecision> {
-  await raisePaidException(db, brokerageId, `ad_campaign:${campaignId}`, "paid_payer_unhonoured", why)
+  await raisePaidException(db, brokerageId, `ad_campaign:${campaignId}`, "paid_payer_unhonored", why)
   return { kind: "none", paid: true, note: `paid-source owner rule skipped: ${why} — routed by the brokerage's own rules` }
 }
 
