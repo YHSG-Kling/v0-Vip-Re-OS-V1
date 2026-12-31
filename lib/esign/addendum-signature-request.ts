@@ -73,7 +73,7 @@ interface AddendumSignatureDeps {
   /** The account that SENT the envelope (resolveESignProviderForActor with the provider hint). */
   provider?: (ctx: { brokerageId: string; userId: string | null; provider: string }) => Promise<ProviderClient>
   fetchBytes?: (url: string) => Promise<{ ok: true; bytes: Uint8Array } | { ok: false; error: string }>
-  storeSignedCopy?: (svc: Svc, input: { envelopeId: string; brokerageId: string; contactId: string | null; transactionId: string | null; offerId: string | null; requestId: string; bytes: Uint8Array; sha256: string; fileName: string; metadata: Record<string, unknown> }) => Promise<{ ok: true; documentId: string } | { ok: false; error: string }>
+  storeSignedCopy?: (svc: Svc, input: { envelopeId: string; brokerageId: string; contactId: string | null; transactionId: string | null; offerId: string | null; requestId: string; bytes: Uint8Array; sha256: string; fileName: string; documentType?: string; scan?: boolean; metadata: Record<string, unknown> }) => Promise<{ ok: true; documentId: string } | { ok: false; error: string }>
   recordExecuted?: (svc: Svc, input: RecordVersionInput) => ReturnType<typeof recordContractTermsVersion>
   readiness?: (svc: Svc, userId: string) => Promise<{ transactable: boolean; message: string | null; blockers: string[] }>
   /** A fresh short-lived link to the addendum file, minted at use (documents.storage_url stores a reference — lib/storage/signed-doc-url.ts). */
@@ -134,7 +134,7 @@ const DEFAULTS: Required<Omit<AddendumSignatureDeps, "now">> = {
     // one row per envelope's signed copy: a duplicate or concurrent completion hits the same id
     const { providerDocumentId } = await import("@/lib/esign-webhooks/retain-provider-document")
     const documentId = providerDocumentId(input.brokerageId, input.envelopeId, "combined")
-    const r = await uploadDocument({ documentId, brokerageId: input.brokerageId, storageUrl: issued.url, fileName: input.fileName, documentType: "addendum", contactId: input.contactId, offerId: input.offerId, transactionId: input.transactionId, metadata: { ...input.metadata, storage_path: path, sha256: input.sha256 } })
+    const r = await uploadDocument({ documentId, brokerageId: input.brokerageId, storageUrl: issued.url, fileName: input.fileName, documentType: input.documentType ?? "addendum", ...(input.scan === false ? { scan: false } : {}), contactId: input.contactId, offerId: input.offerId, transactionId: input.transactionId, metadata: { ...input.metadata, storage_path: path, sha256: input.sha256 } })
     if (r.success && r.documentId) return { ok: true, documentId: r.documentId }
     const { data: kept } = await svc.from("documents").select("id").eq("id", documentId).eq("brokerage_id", input.brokerageId).maybeSingle()
     return kept ? { ok: true, documentId } : { ok: false, error: r.error ?? "the signed copy could not be filed" }
@@ -167,6 +167,9 @@ interface SigningContext {
    *  agentsOnDeal) — as agents.id → users.id, tenant-pinned. Only these approve a coordinator's revision. */
   dealAgents: Array<{ agentId: string; userId: string | null }>
   /** The principal contact the request row hangs off (our client) — signature_requests.contact_id. */
+  /** Where the spouse rule is read from at the send: the listing, and the deal's recorded state. */
+  listingId: string | null
+  dealState: string | null
   contactId: string | null
   document: { id: string; storageUrl: string | null; name: string } | null
   routingBase: Pick<AddendumRoutingInput, "representedSides" | "principals" | "counterpartyAgents" | "attorneys" | "changedTermKeys" | "brokerApproval" | "joinderHold">
@@ -298,11 +301,13 @@ async function loadSigningContext(svc: Svc, brokerageId: string, versionId: stri
   if (sellers.length) {
     if (!listingId) {
       // no listing to read the rule or the recorded fact from: only a property state with no spouse rule lets it through
-      const { SPOUSAL_JOINDER_STATES } = await import("@/lib/compliance/signature-completeness")
-      if (!dealState || SPOUSAL_JOINDER_STATES[dealState]) joinderHold = `This contract is not linked to a listing, so whether the seller's spouse must sign${dealState ? ` under ${dealState} law` : ""} cannot be checked. Link the listing to the deal, then review the addendum again.`
+      const { SPOUSAL_JOINDER_STATES, PROPERTY_STATE_UNKNOWN } = await import("@/lib/compliance/signature-completeness")
+      const code = (await import("@/lib/offers/regional-closing-costs")).normalizeStateCode(dealState)
+      if (!code) joinderHold = PROPERTY_STATE_UNKNOWN
+      else if (SPOUSAL_JOINDER_STATES[code]) joinderHold = `This contract is not linked to a listing, so whether the seller's spouse must sign${dealState ? ` under ${dealState} law` : ""} cannot be checked. Link the listing to the deal, then review the addendum again.`
     } else {
       const { withSpouseSigner, marriedSellerHold } = await import("@/lib/esign/dispatch-packet")
-      const joined = await withSpouseSigner(svc, { brokerageId, userId: "", teamId: null, transactionType: "purchase", listingId, propertyAddress: propertyAddress ?? "", signers: sellers.map((p) => ({ name: p.name ?? "", email: p.email ?? "", role: p.role })), documents: [] })
+      const joined = await withSpouseSigner(svc, { brokerageId, userId: "", teamId: null, transactionType: "purchase", listingId, propertyState: dealState, propertyAddress: propertyAddress ?? "", signers: sellers.map((p) => ({ name: p.name ?? "", email: p.email ?? "", role: p.role })), documents: [] })
       if (!joined.ok) return fail("unreadable", joined.error)
       const spouse = joined.input.signers.find((s) => s.role === "spouse")
       if (spouse) principals.push({ side: "seller", role: "spouse", name: spouse.name, email: spouse.email, source: "recorded" })
@@ -336,6 +341,7 @@ async function loadSigningContext(svc: Svc, brokerageId: string, versionId: stri
   return {
     ok: true,
     ctx: {
+      listingId, dealState,
       proposal, transactionId, rootOfferId, propertyAddress, agentId, agentUserId, dealAgents, contactId, document,
       routingBase: {
         representedSides, principals, counterpartyAgents, attorneys, joinderHold, changedTermKeys: Object.keys(proposal.terms),
@@ -1128,7 +1134,7 @@ export async function requestAddendumSignatures(svc: Svc, actor: AddendumActor, 
   }
   const dispatchInput: DispatchPacketInput = {
     brokerageId: actor.brokerageId, userId: actor.userId, teamId: actor.teamId, transactionType: "purchase",
-    propertyAddress: ctx.propertyAddress ?? "Real estate contract", contactId: ctx.contactId,
+    propertyAddress: ctx.propertyAddress ?? "Real estate contract", contactId: ctx.contactId, listingId: ctx.listingId, propertyState: ctx.dealState,
     signers: plan.recipients.map((r) => ({ name: r.name, email: r.email, role: r.role })),
     documents: [{ name: ctx.document.name, url: packetUrl }], recordId: requestId,
     message: `${ctx.proposal.source === "amendment" ? "Amendment" : "Addendum"} to the contract for ${ctx.propertyAddress ?? "your property"} — please review and sign`,
@@ -1177,7 +1183,7 @@ export async function requestAddendumSignatures(svc: Svc, actor: AddendumActor, 
     const failure = dispatch.needsReconnect ? "your e-sign connection needs to be reconnected" : "the e-sign provider did not accept it"
     // WAVE 157 (157O.1 round 3): on a credential the provider never confirmed, a refusal is the CONNECTION's failure.
     const credentialCause = route.connection === "saved_unconfirmed"
-    await advanceRequest(svc, actor.brokerageId, { id: requestId, request_status: "pending", evidence: {} }, "failed", { failure, failure_detail: dispatch.error ?? null, provider: dispatch.providerName ?? route.providerName, failed_at: iso(nowOf(deps)), ...(credentialCause ? { failure_cause: "credential_unconfirmed" } : {}) }, { quiet: true })
+    await advanceRequest(svc, actor.brokerageId, { id: requestId, request_status: "pending", evidence: {} }, "failed", { failure, unsigned: unsignedNames({ all_parties: { recipients: plan.recipients } }), failure_detail: dispatch.error ?? null, provider: dispatch.providerName ?? route.providerName, failed_at: iso(nowOf(deps)), ...(credentialCause ? { failure_cause: "credential_unconfirmed" } : {}) }, { quiet: true })
     if (credentialCause) return { ok: false, state: "failed", requestId, retryable: true, message: "The addendum was not sent: the e-sign provider did not accept your saved e-signature connection, which it had not confirmed yet. This is the connection's problem, not the addendum's — nothing was signed and the addendum (and any approval on it) is unchanged. Reconnect or test the connection in Settings → Integrations, then send it again." }
     return { ok: false, state: "failed", requestId, retryable: true, message: `The addendum was not sent: ${failure}. Nothing was signed and the proposed addendum is still saved. ${dispatch.needsReconnect ? "Reconnect your e-sign provider in Settings → Integrations, then send it again." : "Send it again, or file a signed copy here once it is signed another way."}` }
   }
@@ -1462,10 +1468,19 @@ async function bell(svc: Svc, brokerageId: string, row: { id: string; transactio
 
 // ─── provider events (webhooks) ────────────────────────────────────────────────────────────────────────────────────────────
 
+/** The two requests the completion loop answers: a proposed addendum's, and a seller's spouse joinder. */
+const isSpouseRequest = (r: Record<string, any>) => r.evidence?.kind === "spouse_joinder"
+const isCompletionLoopRequest = (r: Record<string, any>) => !!r.contract_term_version_id || isSpouseRequest(r)
+const unsignedNames = (row: Record<string, any>): string[] => {
+  const done = new Set(((row.evidence?.party_state?.signed ?? []) as Array<{ email?: string | null }>).map((x) => lower(x.email)))
+  return ((row.all_parties?.recipients ?? []) as Array<{ name: string; email: string; role: string; kind?: string }>)
+    .filter((x) => x.kind !== "attorney_review" && !done.has(lower(x.email))).map((x) => `${x.name} (${x.role.replace(/_/g, " ")})`)
+}
+
 async function requestByEnvelope(svc: Svc, brokerageId: string, envelopeId: string): Promise<{ ok: true; row: Record<string, any> | null } | { ok: false; reason: string }> {
-  const { data, error } = await svc.from("signature_requests").select(REQUEST_COLUMNS).eq("brokerage_id", brokerageId).eq("provider_envelope_id", envelopeId).not("contract_term_version_id", "is", null).order("created_at", { ascending: false }).limit(1)
+  const { data, error } = await svc.from("signature_requests").select(REQUEST_COLUMNS).eq("brokerage_id", brokerageId).eq("provider_envelope_id", envelopeId).order("created_at", { ascending: false }).limit(5)
   if (error) return { ok: false, reason: `signature_requests read refused: ${error.message}` }
-  return { ok: true, row: ((data ?? [])[0] as Record<string, any> | undefined) ?? null }
+  return { ok: true, row: ((data ?? []) as Array<Record<string, any>>).find(isCompletionLoopRequest) ?? null }
 }
 
 /** Does this envelope belong to an addendum signature request in this tenant? (the webhook router's question). */
@@ -1501,14 +1516,12 @@ export async function applyAddendumProviderEvent(svc: Svc, input: { brokerageId:
   if (outcome.to === "cancelled") patch.void_reason = "voided at the e-sign provider"
   if (outcome.to === "failed") patch.failure = "the provider could not deliver it to a signer — check the signer's email address"
   // who had not signed when it stopped, by name (the spouse among them): the agent's next step is with these people
-  const signedAlready = new Set(((row.evidence?.party_state?.signed ?? []) as Array<{ email?: string | null }>).map((x) => lower(x.email)))
-  const unsigned = (((row as Record<string, any>).all_parties?.recipients ?? []) as Array<{ name: string; email: string; role: string; kind?: string }>)
-    .filter((x) => x.kind !== "attorney_review" && !signedAlready.has(lower(x.email))).map((x) => `${x.name} (${x.role.replace(/_/g, " ")})`)
+  const unsigned = unsignedNames(row)
   if (unsigned.length) patch.unsigned = unsigned
   const r = await advanceRequest(svc, input.brokerageId, row as any, outcome.to, patch)
   if (!r.ok) return { matched: true, changed: false, to: outcome.to, refused: r.reason }
   if (r.changed && (outcome.to === "declined" || outcome.to === "failed" || outcome.to === "expired")) {
-    await dep(deps, "signal")({ brokerageId: input.brokerageId, fromManager: "compliance_officer", toManager: "deal_coordinator", signalType: "addendum_signature_request_stopped", message: `An addendum signature request ${outcome.to === "failed" ? "could not be delivered" : `was ${outcome.to}`} — the contract is unchanged${unsigned.length ? `; not signed: ${unsigned.join(", ")}` : ""}; the agent decides the next step.`, entityType: "signature_request", entityId: row.id, payload: { to: outcome.to, envelopeId: input.envelopeId } }, svc).catch(() => ({ ok: false }))
+    await dep(deps, "signal")({ brokerageId: input.brokerageId, fromManager: "compliance_officer", toManager: "deal_coordinator", signalType: "addendum_signature_request_stopped", message: `${isSpouseRequest(row) ? "The spouse's signature request" : "An addendum signature request"} ${outcome.to === "failed" ? "could not be delivered" : `was ${outcome.to}`} — the contract is unchanged${unsigned.length ? `; not signed: ${unsigned.join(", ")}` : ""}; the agent decides the next step.`, entityType: "signature_request", entityId: row.id, payload: { to: outcome.to, envelopeId: input.envelopeId } }, svc).catch(() => ({ ok: false }))
   }
   return { matched: true, changed: r.changed, to: outcome.to }
 }
@@ -1536,8 +1549,9 @@ export async function syncAddendumSignatureRequest(svc: Svc, input: { brokerageI
     if (!r.ok) return { ok: false, reason: r.reason }
     row = r.row
   }
-  if (!row || !row.contract_term_version_id) return { ok: false, reason: "no addendum signature request matches" }
-  if (!isLiveSignatureRequest(row.request_status)) return { ok: true, noop: true, state: row.request_status, executed: !!row.evidence?.executed_version_id }
+  if (!row || !isCompletionLoopRequest(row)) return { ok: false, reason: "no addendum signature request matches" }
+  const spouse = isSpouseRequest(row)
+  if (!isLiveSignatureRequest(row.request_status)) return { ok: true, noop: true, state: row.request_status, executed: !!(row.evidence?.executed_version_id || (spouse && row.evidence?.signed_document_id)) }
   const ev = (row.evidence ?? {}) as Record<string, any>
   if (!row.provider_envelope_id || !ev.provider || ev.provider === "google_esign") return { ok: true, noop: true, state: row.request_status, executed: false } // a hand-off: completed by the filed copy
 
@@ -1597,14 +1611,16 @@ export async function syncAddendumSignatureRequest(svc: Svc, input: { brokerageI
   if (!signedDocumentId) {
     const stored = await dep(deps, "storeSignedCopy")(svc, {
       brokerageId: input.brokerageId, envelopeId: row.provider_envelope_id, contactId: row.contact_id ?? null, transactionId: row.transaction_id ?? null, offerId: (ev.root_offer_id as string | null) ?? null,
-      requestId: row.id, bytes: got.bytes, sha256: hash, fileName: signedDoc.documentName || `Signed ${ev.kind ?? "addendum"}.pdf`,
-      metadata: { envelope_id: row.provider_envelope_id, provider: ev.provider, signature_request_id: row.id, contract_term_version_id: row.contract_term_version_id, is_signed: true, signers: signers },
+      requestId: row.id, bytes: got.bytes, sha256: hash, fileName: spouse ? "Spouse signature (signed).pdf" : signedDoc.documentName || `Signed ${ev.kind ?? "addendum"}.pdf`,
+      // the spouse's copy is not another contract: its own type, and never classified as one by the scanner
+      ...(spouse ? { documentType: "spouse_joinder_signature", scan: false } : {}),
+      metadata: { envelope_id: row.provider_envelope_id, provider: ev.provider, signature_request_id: row.id, contract_term_version_id: row.contract_term_version_id ?? null, is_signed: true, signers: signers, ...(spouse ? { spouse_joinder: true } : {}) },
     })
     if (!stored.ok) return notKept(stored.error)
     signedDocumentId = stored.documentId
     // The PROVIDER's attestation, per signer, on the copy it signed — the recorder reads it (signature_completeness). Only the parties
     // the provider says signed; a routed side is absent until its own copy comes back. Source named; nothing is inferred.
-    const signatures = verdict.signed.map((r) => ({ signer_role: signatureRoleOf(r.role) ?? r.role, signed: true, email: r.email, source: "esign_provider", envelope_id: row!.provider_envelope_id, signed_at: signers.find((s) => s.email && r.email && s.email.toLowerCase() === r.email)?.signedAt ?? null }))
+    const signatures = verdict.signed.map((r) => ({ signer_role: signatureRoleOf(r.role) ?? r.role, ...(spouse ? { signer_name: parties.recipients?.find((x) => lower(x.email) === lower(r.email) )?.["name" as never] } : {}), signed: true, email: r.email, source: "esign_provider", envelope_id: row!.provider_envelope_id, signed_at: signers.find((s) => s.email && r.email && s.email.toLowerCase() === r.email)?.signedAt ?? null }))
     // WAVE 157 (157O.1 round 3) — INITIALS, TRUTHFULLY. The packet review and the contract-creation gate read initials per party
     // (lib/compliance/signature-completeness.ts evaluateExecution: { signer_role, all_required_initials_present }); writing the
     // signatures alone made every e-signed addendum read "initials missing". Each signed party gets an initials entry ONLY from evidence:
@@ -1656,6 +1672,10 @@ export async function syncAddendumSignatureRequest(svc: Svc, input: { brokerageI
   // Never execute on an UNPINNED copy: the pinned hash is what a later copy is compared against. The next sync retries.
   if (pinErr) return { ok: false, reason: `the signed copy's fingerprint could not be recorded (${pinErr.message}) — it was not executed; the next sync retries` }
   await bellSigners()
+  if (spouse) { // nothing to execute: the signed copy on the offer is what the deal gate reads
+    const done = await advanceRequest(svc, input.brokerageId, row as any, "completed", pinned, { extra: { completed_at: completedAt } })
+    return done.ok ? { ok: true, noop: !done.changed, state: "completed", executed: true } : { ok: false, reason: done.reason }
+  }
   return executeSignedAddendum(svc, input.brokerageId, { ...row, evidence: { ...ev, ...pinned } }, signedDocumentId, completedAt, deps, { mode: "provider", recordedBy: (ev.requested_by as string | null) ?? null })
 }
 
@@ -1840,13 +1860,14 @@ export interface AddendumSweepResult { examined: number; polled: number; execute
  */
 export async function sweepAddendumSignatureRequests(svc: Svc, deps: AddendumSignatureDeps = {}, opts: { limit?: number } = {}): Promise<AddendumSweepResult> {
   const out: AddendumSweepResult = { examined: 0, polled: 0, executed: 0, expired: 0, nudged: 0, escalated: 0, errors: [] }
-  const { data, error } = await svc.from("signature_requests").select(REQUEST_COLUMNS).not("contract_term_version_id", "is", null).in("request_status", [...LIVE_SIGNATURE_REQUEST_STATUSES]).limit(opts.limit ?? 200)
+  const { data, error } = await svc.from("signature_requests").select(REQUEST_COLUMNS).in("request_status", [...LIVE_SIGNATURE_REQUEST_STATUSES]).limit(opts.limit ?? 200)
   if (error) { out.errors.push(`signature_requests read refused: ${error.message}`); return out }
   const now = nowOf(deps)
   for (const row of (data ?? []) as Array<Record<string, any>>) {
     out.examined++
     const b = row.brokerage_id as string
     if (!b) continue
+    if (!isCompletionLoopRequest(row) || (isSpouseRequest(row) && !row.provider_envelope_id)) continue
     try {
       // WAVE 157 (157O.1): a send whose outcome is unknown is reconciled by a person, never expired (expiry would free a resend).
       const unknownOutcome = !!row.evidence?.outcome_unknown && !row.evidence?.reconciled_at
@@ -1856,7 +1877,7 @@ export async function sweepAddendumSignatureRequests(svc: Svc, deps: AddendumSig
         continue
       }
       if (row.expires_at && new Date(row.expires_at).getTime() < now.getTime()) {
-        const r = await advanceRequest(svc, b, row as any, "expired", { expired_at: iso(now) })
+        const r = await advanceRequest(svc, b, row as any, "expired", { expired_at: iso(now), unsigned: unsignedNames(row) })
         if (r.ok && r.changed) {
           out.expired++
           await dep(deps, "signal")({ brokerageId: b, fromManager: "compliance_officer", toManager: "deal_coordinator", signalType: "addendum_signature_request_stopped", message: "An addendum signature request expired before every party signed — the contract is unchanged; the agent decides whether to send a new request.", entityType: "signature_request", entityId: row.id, payload: { to: "expired" } }, svc).catch(() => ({ ok: false }))
