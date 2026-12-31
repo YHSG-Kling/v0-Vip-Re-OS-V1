@@ -1,8 +1,10 @@
 # Data Processing Addendum
 
-Version: v2026-12-30 · Document ID: VIP-LEGAL-W159-SUB-06-R2 · Document key: `data_processing_addendum` · Company: VIPAgents.ai · Wave 160, legal lane (counsel wording cleared 2026-12-30) · Written against commit `0c9a09152`
+Version: v2026-12-31 (a revision within the v2026-12-30 set) · Document ID: VIP-LEGAL-W159-SUB-06-R3 · Document key: `data_processing_addendum` · Company: VIPAgents.ai · Wave 160, legal lane (counsel wording cleared 2026-12-30) · Written against commit `0c9a09152`
 
 **Status.** CLEARED WORDING — HELD for the owner's approval record (index §4 step 5). Every business subscriber must accept it at sign-up (every self-serve plan is a business plan). No approval record type exists for it yet: the owner SQL packet `supabase/migrations/m1353-platform-legal-document-set-approval-types.sql` (NOT APPLIED) proposes one. Release gate G159-R3 is NOT MET until the record exists.
+
+**Revision.** R3, 2026-12-31: the owner approved the business terms (2026-12-31, "Approve the terms"): 30 days' subprocessor notice with a right to object (§4), 72-hour incident notice (§6), the verification scope (§9), and the higher limit of the Platform Terms (§11). The rest of the text is R2's.
 
 **Revision.** R2, 2026-12-30: counsel wording cleared by owner-directed legal review, from R1 (v2026-12-07). Every change and the authority for it is in `docs/legal/drafts/v2026-12-30/00-CLEARANCE-MEMO.md` (part A, document 06). Main changes:
 
@@ -23,18 +25,18 @@ Two roles, kept apart. For a subscriber's own clients, leads and website visitor
 | Variable | Meaning | Status |
 |---|---|---|
 | `[[EFFECTIVE_DATE]]` | Date the approved version takes effect | Set at approval (index §4 step 5) |
-| `[[SUBPROCESSOR_NOTICE_DAYS]]` | Days of notice before a new subprocessor | OPEN — owner (D13). Recommended: 30 |
-| `[[INCIDENT_NOTICE_HOURS]]` | Hours to notify the subscriber after confirming an incident | OPEN — owner (D9). Recommended: 72 |
-| `[[AUDIT_RIGHTS_SCOPE]]` | How the subscriber may verify compliance | OPEN — owner (D13). Recommended wording in the clearance memo, part C |
+| `[[SUBPROCESSOR_NOTICE_DAYS]]` | 30 days, with the right to object | FILLED — the owner approved the value 2026-12-31 ("Approve the terms"); written into §4 |
+| `[[INCIDENT_NOTICE_HOURS]]` | 72 hours | FILLED — the owner approved the value 2026-12-31 ("Approve the terms"); written into §6. The notice step itself is still clause-map row PL-06-04 (Missing): no customer-notice step exists in the code (string B-33) |
+| `[[AUDIT_RIGHTS_SCOPE]]` | Yearly questionnaire and controls summary; an audit only after a confirmed incident or on a regulator's demand | FILLED — the owner approved the value 2026-12-31 ("Approve the terms"); written into §9 |
 | `[[HOSTING_REGION]]` | Where data is hosted | OPEN — owner (D12): read from the hosting and database consoles, never assumed |
-| `[[SUPER_CAP]]` | Liability cap for data-protection obligations | OPEN — owner (D3). Recommended default in part C |
+| `[[SUPER_CAP]]` | Two times the 12-month fees, set in the Platform Terms §13 | FILLED — the owner approved the value 2026-12-31 ("Approve the terms"); written into §11 |
 | `[[SECURITY_CONTACT_EMAIL]]` | Security contact | OPEN — owner (D9) |
 | `[[POST_TERMINATION_RETENTION_DAYS]]` | Deletion clock after the end | REMOVED: the owner ruled "Keep no clock" (OI-W160-6). Deletion or return happens on the subscriber's instruction, completed within 30 days |
 
 ## Public text
 
 <!-- PUBLIC TEXT BEGIN -->
-Version v2026-12-30. Effective date: [[EFFECTIVE_DATE]].
+Version v2026-12-31. Effective date: [[EFFECTIVE_DATE]].
 
 ### 1. Roles
 
@@ -65,7 +67,7 @@ Only personnel who need access to provide the Service may access Customer Person
 
 ### 4. Subprocessors
 
-You authorize VIPAgents.ai to use the subprocessors on its published list. VIPAgents.ai gives you [[SUBPROCESSOR_NOTICE_DAYS]] days' notice before adding or replacing one, and you may object on reasonable data-protection grounds. Each subprocessor is bound by written terms at least as protective as these.
+You authorize VIPAgents.ai to use the subprocessors on its published list. VIPAgents.ai gives you 30 days' notice before adding or replacing one, and you may object on reasonable data-protection grounds. If your objection is not resolved, you may end the affected part of the Service and receive a pro-rata refund of the fees you prepaid for it. Each subprocessor is bound by written terms at least as protective as these.
 
 ### 5. Security
 
@@ -73,7 +75,7 @@ VIPAgents.ai maintains administrative, technical and physical safeguards appropr
 
 ### 6. Security incidents
 
-VIPAgents.ai notifies you without undue delay after confirming a security incident affecting Customer Personal Information, and in any case within [[INCIDENT_NOTICE_HOURS]] hours. The notice gives you the information you need to meet your own notice obligations, and it is updated as more becomes known. VIPAgents.ai keeps a record of every incident.
+VIPAgents.ai notifies you without undue delay after confirming a security incident affecting Customer Personal Information, and in any case within 72 hours. The notice gives you the information you need to meet your own notice obligations, and it is updated as more becomes known. VIPAgents.ai keeps a record of every incident.
 
 You give the notices the law requires to the people affected and to regulators, and VIPAgents.ai helps. If VIPAgents.ai cannot reach you within 48 hours after its notice, it may give those notices on your behalf. Security contact: [[SECURITY_CONTACT_EMAIL]].
 
@@ -87,7 +89,7 @@ Voice samples, voice models and face models used for an AI likeness are processe
 
 ### 9. Verification
 
-VIPAgents.ai makes available the information reasonably needed to show compliance with this Addendum: [[AUDIT_RIGHTS_SCOPE]].
+VIPAgents.ai makes available the information reasonably needed to show compliance with this Addendum: once a year, on your request, a completed security questionnaire and a summary of its controls, and its latest independent audit report once one exists. An on-site or remote audit is allowed only after a confirmed security incident affecting your data, or when a regulator requires one. An audit needs 30 days' notice, takes place during business hours, is kept confidential, is at your cost, and is limited to the systems that hold your data.
 
 ### 10. End of the Service
 
@@ -97,7 +99,7 @@ On your instruction, VIPAgents.ai acknowledges within 2 business days and return
 
 ### 11. Liability
 
-Liability under this Addendum is subject to [[SUPER_CAP]].
+Liability under this Addendum is subject to the higher limit in section 13 of the Platform Terms of Service: two times the fees you paid or owed for the Service in the 12 months before the event that gave rise to the claim.
 
 ### 12. Order of precedence
 

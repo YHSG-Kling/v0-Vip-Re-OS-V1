@@ -480,6 +480,17 @@ The texts were read against the owner's paste history of 2026-12-30 and the ruli
      - the D-ID render paths outside the Studio.
      The partners-meeting reel does print the line (`lib/intelligence/partners-meeting.ts`). The chat notice says the assistant is automated, but not that its picture is generated.
 
+
+### A.10 Business terms approved (2026-12-31)
+
+The owner approved the business-terms sheet on 2026-12-31 ("Approve the terms"). The approved values replace the defaults recommended in part C below wherever they differ: the higher limit is two times the 12-month fees (not three), and it also covers a call or text sent after a recorded stop or outside the calling hours the Service applies; the customer's own lists, consents and content sit outside both limits; the governing law is the law of the state the platform company is organized in, not a fixed state. They are written into 01 §13 and §15 (R3), 02 §5 (R4) and 06 §4, §6, §9 and §11 (R3).
+
+- The optional 14-day first-annual refund is not decided, so it is left out entirely (no blank stands for it).
+- Refunds: "in florda, offering any refund will not be in code, it will come from stripe" (owner, 2026-12-31). The text says staff issue every refund through the payment processor to the original payment method, and that nothing is refunded automatically.
+- The governing law, the courts and the arbitration seat are read from the platform's settings record (`product_brand.stateOfOrganization`, `product_brand.mainOfficeCounty`). The state is Florida (migration m1612, written, not applied). The county is not given, so `[[VENUE]]` stays open and the Platform Terms bind no one until it is on file.
+- The 72-hour incident notice (06 §6) has no customer-notice step in the code: clause-map row PL-06-04 stays Missing (string B-33), so the Addendum binds no one until a staffed procedure exists.
+- The public texts cite no statute, so the allocation of telephone-consumer-protection risk to the customer is stated without a citation.
+
 ## Part B — In-product wording decisions (exact strings)
 
 Each string is exact. "{…}" marks a value filled at run time, and none of them is a price. Other lanes own the files. The integrator applies each string and runs that file's guards.
