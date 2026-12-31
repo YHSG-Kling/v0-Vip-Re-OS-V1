@@ -83,7 +83,7 @@ export const PLATFORM_REMOVAL_LINE = "I've noted your request and a team member 
 export const CAMPAIGN_DROP_HOLD_IN_FORCE: boolean = true
 /** Shown where a campaign voicemail or ringless drop is held (integrator's interim, fail closed): 47 CFR 64.1200(b)(3) asks
  *  a toll-free number connecting to an opt-out, and the product has none yet. */
-export const CAMPAIGN_VOICEMAIL_HELD = "held: needs a toll-free opt-out line or counsel's answer"
+export const CAMPAIGN_VOICEMAIL_HELD = "Off: federal rules require a toll-free opt-out number on prerecorded marketing voicemail messages (47 CFR 64.1200(b)(3)). Calls and messages to clients about an open deal are not affected."
 export const VOICEMAIL_WORDING_HELD = "held: the voicemail wording awaits approval"
 
 /** PURE: the caller objects to the recording (wave 160 LP1). */

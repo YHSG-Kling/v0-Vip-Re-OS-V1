@@ -345,6 +345,10 @@ async function main() {
   })
   await check("a bare number gets no campaign drop even with the opt-out line live", async () => { reset(dropSeed()); const r = await (await load(orch)).orchestrateVoicedropSend({ brokerageId: B, presetId: "p1", toPhone: "+13055550123", agentUserId: "u1" }, { tollFreeOptOut: "+18005550100" }); return (r.success === false && /written_consent/.test(r.error) && G.__W160.synth.length === 0) || r })
   await check("a campaign drop is held before anything is synthesized", async () => held(await load(orch)))
+  // WORDING MOVED (integrator, 2026-12-31): the held sentence says the rule and what it does not touch.
+  const saysTheRule = (text: unknown) => /^Off: federal rules require a toll-free opt-out number on prerecorded marketing voicemail messages \(47 CFR 64\.1200\(b\)\(3\)\)\. Calls and messages to clients about an open deal are not affected\.$/.test(String(text))
+  await check("the held drop answers with the rule in plain words", async () => { reset(dropSeed()); const r = await (await load(orch)).orchestrateVoicedropSend({ brokerageId: B, presetId: "p1", contactId: "c1", agentUserId: "u1" }); return saysTheRule(r.error) || r })
+  await check("CONTROL the earlier sentence is not accepted", async () => !saysTheRule("held: needs a toll-free opt-out line or counsel's answer"))
   await check("the held drop opens one item and tells the releaser why", async () => { await held(await load(orch)); return (rows("self_heal_events").length === 1 && rows("notifications").some((n) => n.user_id === "u1" && n.type === "voice_drop_held")) || { e: rows("self_heal_events"), n: rows("notifications") } })
   await control("the hold is removed", orch, "if (CAMPAIGN_DROP_HOLD_IN_FORCE && !deps.tollFreeOptOut)", "if (false)", held)
 
