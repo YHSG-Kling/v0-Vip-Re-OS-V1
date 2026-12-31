@@ -9,6 +9,7 @@
  * (exception items of flow shared_state_rule), through app/actions/superadmin/state-rules.ts.
  */
 
+import { platformScope } from "@/lib/kernel/tenant-scope"
 import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import { loadFlowActionStats, composeRepairAutonomy, EARNED_AUTONOMY_HEALS } from "@/lib/kernel/self-heal-ledger"
@@ -17,7 +18,7 @@ import { loadSentinelLosses } from "@/lib/kernel/write-sentinel"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { composeExceptionCenter } from "@/lib/kernel/exception-center"
-import { loadSharedRuleRows, writesSharedStateRule } from "@/lib/kernel/law-rule-healing"
+import { loadSharedRuleRows, writesSharedStateRule, SHARED_RULE_ESCALATE_DAYS, SHARED_RULE_EXPIRE_DAYS } from "@/lib/kernel/law-rule-healing"
 import { StateRuleDecision } from "./state-rule-decision"
 
 export const dynamic = "force-dynamic"
@@ -58,7 +59,7 @@ export default async function PlatformContinuityPage() {
   ])
 
   // Waiting shared state rules: every open item (no age window, no cap), folded by the exception center's own rule.
-  const ruleRows = await loadSharedRuleRows(svc).catch((e: unknown) => (e as Error).message)
+  const ruleRows = await loadSharedRuleRows(svc, { tenant: platformScope("platform staff decide every tenant's waiting state rules (the page is superadmin-gated)") }).catch((e: unknown) => (e as Error).message)
   const byEvent = new Map(typeof ruleRows === "string" ? [] : ruleRows.map((r) => [r.id, r]))
   const waitingRules = typeof ruleRows === "string" ? [] : composeExceptionCenter(
     ruleRows.map((r) => ({ id: r.id, subject: r.subject, action: null, outcome: r.outcome, detail: r.detail, createdAt: r.created_at })),
@@ -129,6 +130,7 @@ export default async function PlatformContinuityPage() {
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base">State rules waiting on platform staff ({waitingRules.length})</CardTitle>
+          <p className="text-sm text-muted-foreground">An item is marked overdue after {SHARED_RULE_ESCALATE_DAYS} days and expires after {SHARED_RULE_EXPIRE_DAYS}, with the person who asked told.</p>
           <p className="text-xs text-muted-foreground">A state rule applies to every brokerage in the state. An item nobody decides escalates once and then expires.</p>
         </CardHeader>
         <CardContent>

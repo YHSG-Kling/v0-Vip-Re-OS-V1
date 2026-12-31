@@ -23,7 +23,7 @@
  * with a friendly upgrade message.
  */
 
-import { readAITokensUsed } from "@/lib/billing/ai-overage"
+import { readAITokensUsed } from "@/lib/usage/period"
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import { checkUsageCap, type CapResult } from "@/lib/usage/check-cap"

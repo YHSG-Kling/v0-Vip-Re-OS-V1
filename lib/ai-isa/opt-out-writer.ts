@@ -169,38 +169,46 @@ export const OPT_OUT_EMAIL_HANDOFF_LINE = "I'll pass that to the team so they ca
 async function ledgeredStop(
   supabase: Svc, brokerageId: string, subject: { type: string; id?: string | null; ref?: string | null }, detail: Record<string, unknown>,
   write: () => Promise<{ success: boolean; error?: string; listSynced?: boolean }>,
+  said: { detail: string; system: string } = { detail: "a person on a call asked to stop", system: "voice_opt_out" },
 ): Promise<{ success: boolean; error?: string; listSynced?: boolean }> {
   const { withActionLedger } = await import("@/lib/kernel/action-ledger")
   return withActionLedger(
     {
       brokerageId, action: "comms.opt_out.record", actor: { type: "system" }, subject: subject as never, reasonCode: "COMPLIANCE_NOTICE",
-      reasonDetail: "a person on a call asked to stop", riskClass: "LOW_RISK_WRITE", systemSource: "voice_opt_out", detail,
+      reasonDetail: said.detail, riskClass: "LOW_RISK_WRITE", systemSource: said.system, detail,
     },
     write,
     {
       settle: (r) => r.success ? { status: "executed", outcome: "recorded" } : { status: "failed", outcome: "refused", error: r.error },
-      replay: () => write(),
+      // A protective write runs even when the ledger refuses the claim; the refusal is said, never swallowed.
+      replay: (claim) => {
+        if (claim.kind === "refused") console.error(`[opt-out] the stop is written without its ledger row: ${claim.error}`)
+        return write()
+      },
     },
     { client: supabase as never },
   )
 }
 
 /**
- * THE STOP OF A CALLER NOBODY IS ATTACHED TO (wave 160 LP1): there is no record to flag, so the number itself goes on the
- * tenant's suppression list, for calls and texts (checkSuppression reads the list by number).
+ * THE STOP OF A NUMBER NOBODY IS ATTACHED TO (wave 160 LP1): there is no record to flag, so the number itself goes on the
+ * tenant's suppression list (checkSuppression reads the list by number). A spoken stop covers calls and texts; a texted STOP
+ * (app/api/providers/inbound/route.ts numberKeyedStop, merged here at wave 160 integration) passes the channels it named and
+ * the surface it came in on.
  */
-export async function recordNumberStop(supabase: Svc, p: { brokerageId: string; phone: string; rawMessage: string }): Promise<{ success: boolean; error?: string }> {
-  return ledgeredStop(supabase, p.brokerageId, { type: "phone", ref: p.phone }, { scope: "telephone" }, async () => {
+export async function recordNumberStop(supabase: Svc, p: { brokerageId: string; phone: string; rawMessage: string; channels?: ReadonlyArray<"phone" | "sms">; texted?: "sms" | "whatsapp" | "rcs" }): Promise<{ success: boolean; error?: string }> {
+  const reason = !p.texted ? `Opt-out via inbound_call: "${p.rawMessage.slice(0, 120)}"` : p.texted === "sms" ? "Replied STOP" : `Replied STOP (${p.texted})`
+  return ledgeredStop(supabase, p.brokerageId, { type: "phone", ref: p.phone }, { scope: "telephone", surface: p.texted ?? "call" }, async () => {
     const { addSuppression } = await import("@/lib/kernel/compliance/check-suppression")
-    for (const channel of ["phone", "sms"] as const) {
+    for (const channel of p.channels ?? (["phone", "sms"] as const)) {
       const listed = await addSuppression({
         brokerageId: p.brokerageId, contactId: null, email: null, phone: p.phone, channel,
-        reason: `Opt-out via inbound_call: "${p.rawMessage.slice(0, 120)}"`, source: "inbound_call",
-      }, { client: supabase, writeContactFlags: false })
+        reason, source: p.texted ? `${p.texted}_stop` : "inbound_call",
+      }, { client: supabase, writeContactFlags: false, idempotent: !!p.texted })
       if (!listed.suppressed) return { success: false, error: listed.errors.join(" | ") || "the suppression list row was not written" }
     }
     return { success: true }
-  })
+  }, p.texted ? { detail: "a person replied STOP by text", system: "text_opt_out" } : undefined)
 }
 
 export type SpokenStopChannel = "telephone" | "all" | "email"
@@ -606,8 +614,8 @@ export async function honorRecordingObjection(svc: Svc, p: { brokerageId: string
     const { resolveTenantTwilioCreds } = await import("@/lib/voice/twilio-tenancy")
     const creds = await resolveTenantTwilioCreds(svc, p.brokerageId)
     if (creds) {
-      const { stopCallRecording } = await import("@/lib/providers/twilio/client")
-      const res = await stopCallRecording(creds, p.callSid)
+      const { stopRecordingOnCall } = await import("@/lib/voice/call-recording")
+      const res = await stopRecordingOnCall(creds, p.callSid)
       if (res.ok) return RECORDING_STOPPED_LINE
       error = res.error ?? `status ${res.status}`
     }
