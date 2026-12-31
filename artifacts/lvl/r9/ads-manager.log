@@ -1,0 +1,30 @@
+
+> vip-smart-real-estate-os@0.0.0 test:ads-manager
+> tsx scripts/ads-manager-simulator.ts
+
+══════════════════════════════════════════════════
+ Ads Manager simulator (scope + hard cap + reward alignment)
+══════════════════════════════════════════════════
+
+[Layer 1 · reward-aligned verdicts]
+  ✓ winner (5 leads @ $30 CPL) → scale
+  ✓ scale suggests a bounded budget (≤ current × scale, ≤ cap)
+  ✓ real spend, 0 leads → pause
+  ✓ bad cost-per-lead ($300) → pause
+  ✓ vanity metrics (1M impressions, 0 leads) → pause, NOT scale
+  ✓ too little spend to judge → hold (no premature pause)
+  ✓ only 1 lead → hold (needs real volume to scale)
+
+[Layer 1 · hard spend cap]
+  ✓ clamp never exceeds the absolute ceiling
+  ✓ clamp never exceeds current × scale multiple
+  ✓ clamp takes the more conservative of ceiling vs scale
+  ✓ clamp leaves a reasonable request alone
+  ✓ clamp floors at 1
+
+[Layer 2 · governed ad-spend loop]
+  ⏭  Skipped — SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set (pure layer ran).
+
+──────────────────────────────────────────────────
+ RESULT: 12 passed, 0 failed
+ ✅ Ads Manager governed — no autonomous spend, capped, judged by real leads

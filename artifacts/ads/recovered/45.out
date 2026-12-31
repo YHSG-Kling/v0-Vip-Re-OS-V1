@@ -1,0 +1,59 @@
+  "next/navigation": "export const useRouter=()=>({refresh(){},push(){},replace(){}}); export const useSearchParams=()=>new URLSearchParams(); export const usePathname=()=>'/dashboard/campaigns/ads'; export const redirect=()=>{}",
+  "next/link": "import React from 'react'; export default function L({href,children,...p}){return React.createElement('a',{href:String(href),...p},children)}",
+  "server-only": "",
+}
+const plugin = { name: "kw", setup(b) {
+  b.onResolve({ filter: /.*/ }, (a) => {
+    if (a.path in stubs) return { path: a.path, namespace: "stub" }
+    if (a.path.startsWith("@/")) return { path: find(WT + "/" + a.path.slice(2)) }
+  })
+  b.onLoad({ filter: /.*/, namespace: "stub" }, (a) => ({ contents: stubs[a.path], loader: "jsx", resolveDir: WT }))
+  // a "use server" module is a server call in the app: here every export is a call that never answers (the screen's "working" state)
+  b.onLoad({ filter: /\.tsx?$/ }, (a) => {
+    const src = readFileSync(a.path, "utf8")
+    if (!/^\s*(\/\/.*\n|\/\*[\s\S]*?\*\/\s*)*["']use server["']/.test(src)) return
+    const names = [...src.matchAll(/^export\s+(?:async\s+function|const|function)\s+(\w+)/gm)].map((m) => m[1])
+    return { contents: names.map((n) => n === 'adPlanBriefAction' ? `export const ${n} = () => Promise.resolve(globalThis.__brief)` : `export const ${n} = () => new Promise(() => {})`).join("\n"), loader: "js" }
+  })
+}}
+await esbuild.build({ entryPoints: [OUT + "/entry.tsx"], bundle: true, outfile: OUT + "/app.js", plugins: [plugin], jsx: "automatic", nodePaths: [WT + "/node_modules"], absWorkingDir: WT,
+  define: { "process.env.NODE_ENV": '"production"' }, banner: { js: "var process={env:{NODE_ENV:'production'}};" }, loader: { ".json": "json" }, logLevel: "error" })
+const css = await postcss([tailwind({ base: WT })]).process(readFileSync(WT + "/app/globals.css", "utf8"), { from: WT + "/app/globals.css" })
+writeFileSync(OUT + "/app.css", css.css)
+writeFileSync(OUT + "/index.html", `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="app.css"><body class="bg-background text-foreground"><div id="root"></div><script src="app.js"></script>`)
+const which = new URLSearchParams(location.search).get("state") ?? "proposed"
+const plan = which === "approved" || which === "live" ? data.approved : which === "writing" ? null : data.proposed
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#bfdbfe"/><rect y="46" width="64" height="18" fill="#86a86b"/><path d="M8 32 32 14l24 18z" fill="#7c3f2c"/><rect x="14" y="31" width="36" height="21" fill="#f5efe3"/><rect x="28" y="39" width="8" height="13" fill="#4b5563"/><rect x="18" y="36" width="7" height="7" fill="#60a5fa"/><rect x="39
+;(globalThis as any).__brief = { ok: true, brokerageName: "Larkhaven Realty", account: "the brokerage's Google Ads account", payer: "the brokerage pays", mayApprove: true, mayRelease: which !== "waiting", mayRequest: true, waitsFor: "your broker", reason: null, waiting: which === "waiting",
+  approver: which === "waiting" ? { name: "Dana Ruiz", role: "broker" } : null, mayRemind: which === "waiting", mayChoosePayer: which === "proposed", ownPays: false, mayChooseTeam: false, teamPays: false, payerWord: "the brokerage's", logo: "logo.svg", leadEstimate: null, home: { address: "12 Harbor Lane", city: "Destin", photo: "hero.png" } }
+const campaign: any = { id: "c-house", campaign_name: "Google search — 12 Harbor Lane", platform: "google", objective: "leads", status: which === "live" ? "live" : which === "approved" ? "launching" : which === "waiting" ? "approved" : "draft", daily_budget: 25, lifetime_budget: null, start_date: null, end_date: null, created_at: "2026-12-29T00:00:00Z",
+  targeting_config: plan ? { listing_id: "l-house", ad_plan: plan } : { listing_id: "l-house" }, ad_creative_variations: which === "approved" || which === "live" ? data.creatives : [] }
+createRoot(document.getElementById("root")!).render(
+  <AdsDashboardClient userId="u-agent" brokerageId="brk1" userRole="agent" agentName="Jordan Vale" campaigns={[campaign]} performanceData={which === "live" ? [{ id: "p1", ad_campaign_id: "c-house", spend: 112, clicks: 54, impressions: 2100, ctr: 2.57, leads: 0, captured_at: "2026-12-30T01:00:00Z" } as any] : []} kpis={{ tiles: [], note: "" }} audiences={[]}
+    adConnections={[{ platform: "google", connected: true, truth: "confirmed", accountId: "123", accountName: "Larkhaven Realty Ads" } as any]} campaignAccountTruth={{ "c-house": "confirmed" } as any} />)
+import { createRequire } from "node:module"
+const require = createRequire(process.argv[2] + "/package.json")
+const { chromium } = require("playwright")
+const b = await chromium.launch({ executablePath: "/opt/pw-browsers/chromium" })
+for (const state of ["proposed", "waiting", "approved", "live"]) for (const w of [360, 768, 1280]) {
+  const p = await b.newPage({ viewport: { width: w, height: 800 } })
+  const errors = []
+  p.on("pageerror", (e) => errors.push(e.message))
+  await p.goto(`file://${process.cwd()}/index.html?state=${state}`)
+  await p.waitForSelector("[data-ad-plan]", { timeout: 20000 }).catch(() => {})
+  await p.waitForTimeout(800)
+  const m = await p.evaluate(() => ({ scrollW: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight, button: Math.round(document.querySelector("[data-ad-decision] button")?.getBoundingClientRect().bottom ?? -1), decision: Math.round(document.querySelector("[data-ad-decision]")?.getBoundingClientRect().bottom ?? -1), small: [...document.querySelectorAll("[data-ad-plan] button, [data-ad-plan] input")].map((e) => [e.getAttribute("aria-label") || e.textContent.trim(), e.getBoundingClientRect().height]).filter((x) => x[1] > 0 && x[1] < 44).slice(0, 6), buttons: [...document.querySelectorAll("button")].map((e) => e.textContent.trim()).filter((t) => /approve|use these|generate|launch/i.test(t)) }))
+  await p.screenshot({ path: `../shots/r6/r6-${state}-${w}.png`, fullPage: true })
+  console.log(state, w, JSON.stringify(m), errors.join("|").slice(0, 300))
+  if (state === "proposed" && w === 360) {
+    await p.screenshot({ path: `../shots/r6/r6-proposed-360-fold.png` })
+    for (const s of await p.locator("[data-ad-plan] details > summary").all()) if (await s.isVisible()) await s.click()
+    await p.locator("[data-ad-plan] ul li button.rounded-full").first().click()
+    await p.locator("[data-ad-copy=headlines] button").first().click()
+    await p.locator("[data-ad-count]").first().waitFor()
+    await p.screenshot({ path: `../shots/r6/r6-open-360.png`, fullPage: true })
+    console.log("open", JSON.stringify(await p.evaluate(() => ({ w: document.documentElement.scrollWidth, small: [...document.querySelectorAll("[data-ad-plan] button, [data-ad-plan] input, [data-ad-plan] summary")].map((e) => [e.textContent.trim().slice(0, 20), e.getBoundingClientRect().height]).filter((x) => x[1] > 0 && x[1] < 44).slice(0, 6) }))))
+  }
+  await p.close()
+}
+await b.close()
