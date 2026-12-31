@@ -1,0 +1,15 @@
+
+> vip-smart-real-estate-os@0.0.0 test:mobile-approval
+> tsx scripts/mobile-approval-simulator.ts
+
+══════════════════════════════════════════════════
+ Mobile push-to-approve simulator
+══════════════════════════════════════════════════
+
+[live layer]
+  ⏭  Skipped — SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not set.
+  (loadMobileApprovalQueue / enqueueApprovalNotifications are DB-driven; no pure layer.)
+
+──────────────────────────────────────────────────
+ RESULT: 0 passed, 0 failed
+ ✅ Mobile push-to-approve verified

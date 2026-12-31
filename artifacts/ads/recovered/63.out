@@ -1,0 +1,9 @@
+action-ledger exit 0 ::  RESULT: 259 passed, 0 failed
+check-vocabulary exit 1 ::  RESULT: 79 passed, 1 failed
+proof-ownership exit 0 :: 
+manager-ownership exit 0 ::  RESULT: 73 passed, 0 failed
+parent-child-graph exit 0 ::  RESULT: 44 passed, 0 failed
+wave156-canaries exit 0 ::  RESULT: 348 passed, 0 failed
+wave160-kw exit 0 :: wave160-kw: 173 passed, 0 failed
+ui-wiring-census exit 0 :: RESULT: 39 passed, 0 failed
+orphan-exports exit 0 ::
