@@ -25,13 +25,15 @@
  * Red at base:  W159FC_ROOT=<the round-QZ base tree> NODE_OPTIONS=--max-old-space-size=2048 npx tsx scripts/wave159-fc-guard.ts
  * Run:          NODE_OPTIONS=--max-old-space-size=2048 npx tsx scripts/wave159-fc-guard.ts
  * Last lines:   N passed, M failed · WAVE159_FC_PASS | WAVE159_FC_FAIL · BLIND SPOTS
- * Writes nothing.
+ *   H. A CAPTURE STOPS ONLY ITS OWN DEV SERVER (wave 160): two stand-in servers, one stopped, one left running.
+ * Writes only temporary directories it removes.
  */
 import { registerHooks } from "node:module"
-import { readFileSync, existsSync, statSync } from "node:fs"
+import { readFileSync, existsSync, statSync, mkdtempSync, writeFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { pathToFileURL } from "node:url"
 import { join } from "node:path"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { stripComments, blankStrings } from "./strip-comments"
 import { memSupabase } from "./in-memory-supabase"
 
@@ -405,6 +407,31 @@ async function main() {
   const without = sh.split("\n").filter((l) => !/^\s*rm -rf "\$TREE\/\.next\/dev"\s*$/.test(l)).join("\n")
   const commented = sh.replace(/^\s*rm -rf "\$TREE\/\.next\/dev"\s*$/m, '# rm -rf "$TREE/.next/dev"')
   check("G NEGATIVE POSITIVE CONTROL: the finder refuses the script without the line, and with the line only as a comment", !clearsDevCache(without) && !clearsDevCache(commented) && without !== sh)
+
+  section("H · a capture stops only its own dev server")
+  const capture = code("scripts/preview/capture.ts")
+  check("H capture.ts has no box-wide kill and restarts through the recorded server", !/pkill|killall/.test(capture) && /stopOwnDevServer\(LOG_DIR, TREE_DIR\)/.test(capture))
+  check("H start-dev.sh puts next dev in its own group and records its pid", /^setsid nohup env -i /m.test(sh) && /^echo \$! > "\$LOGDIR\/next-dev\.pid"$/m.test(sh))
+  if (existsSync(join(ROOT, "scripts/preview/own-dev-server.ts"))) {
+    const { stopOwnDevServer } = await import(realUrl("scripts/preview/own-dev-server.ts"))
+    const dirs = [0, 1, 2].map(() => mkdtempSync(join(tmpdir(), "own-dev-")))
+    const [mine, other, logs] = dirs
+    // stand-ins with the argv the old pattern matched ("node … next dev"), each leading its own group as start-dev.sh does
+    const server = (cwd: string) => spawn("node", ["-e", "setTimeout(() => {}, 60000)", "next", "dev"], { cwd, detached: true, stdio: "ignore" })
+    const a = server(mine), b = server(other)
+    const alive = (p: { pid?: number }) => { try { return !/\) Z /.test(readFileSync(`/proc/${p.pid}/stat`, "utf8")) } catch { return false } }
+    await new Promise((r) => setTimeout(r, 500))
+    const none = await stopOwnDevServer(logs, mine)
+    check("H NEGATIVE: with no pidfile nothing is killed and it says so", none.stopped === false && /no pidfile.*refusing to kill/.test(none.reason) && alive(a) && alive(b), none)
+    writeFileSync(join(logs, "next-dev.pid"), String(b.pid))
+    const foreign = await stopOwnDevServer(logs, mine)
+    check("H NEGATIVE: a recorded pid running from another tree is not killed", foreign.stopped === false && alive(b), foreign)
+    writeFileSync(join(logs, "next-dev.pid"), String(a.pid))
+    const own = await stopOwnDevServer(logs, mine)
+    check("H POSITIVE: its own server is stopped and the second next dev from another directory survives", own.stopped === true && !alive(a) && alive(b), { own, a: alive(a), b: alive(b) })
+    try { process.kill(-b.pid!, "SIGKILL") } catch { /* already gone */ }
+    for (const d of dirs) rmSync(d, { recursive: true, force: true })
+  } else check("H the own-server module exists", false)
 
   console.log(`\n${passed} passed, ${failed} failed`)
   console.log(failed === 0 ? "WAVE159_FC_PASS" : "WAVE159_FC_FAIL")
