@@ -1,0 +1,155 @@
+legal-packets-guard — the drafts exist, stay DRAFT, state no price, and describe gates that exist
+
+A. PACKETS EXIST AND ARE SUBSTANTIVE
+  ✓ Packet 1 — Platform Subscription and Services Agreement exists (docs/legal/PACKET-1-PLATFORM-SUBSCRIPTION-AND-SERVICES-AGREEMENT.md)
+  ✓ Packet 1 — Platform Subscription and Services Agreement: 8946 words ≥ floor 5500
+  ✓ Packet 1 — Platform Subscription and Services Agreement: all 22 required sections present
+  ✓ Packet 1 — Platform Subscription and Services Agreement: carries a Version: line
+  ✓ Packet 2 — Autonomous AI Operations and Authority Schedule exists (docs/legal/PACKET-2-AUTONOMOUS-AI-OPERATIONS-AND-AUTHORITY-SCHEDULE.md)
+  ✓ Packet 2 — Autonomous AI Operations and Authority Schedule: 4602 words ≥ floor 3000
+  ✓ Packet 2 — Autonomous AI Operations and Authority Schedule: all 13 required sections present
+  ✓ Packet 2 — Autonomous AI Operations and Authority Schedule: carries a Version: line
+  ✓ Packet 3 — Acquisition, Enrichment, Data Rights and Third-Party Integration Schedule exists (docs/legal/PACKET-3-ACQUISITION-ENRICHMENT-DATA-RIGHTS-AND-INTEGRATION-SCHEDULE.md)
+  ✓ Packet 3 — Acquisition, Enrichment, Data Rights and Third-Party Integration Schedule: 4041 words ≥ floor 3000
+  ✓ Packet 3 — Acquisition, Enrichment, Data Rights and Third-Party Integration Schedule: all 12 required sections present
+  ✓ Packet 3 — Acquisition, Enrichment, Data Rights and Third-Party Integration Schedule: carries a Version: line
+  ✓ Packet 4 — Privacy Notice, DPA and Subprocessors exists (docs/legal/PACKET-4-PRIVACY-NOTICE-DPA-AND-SUBPROCESSORS.md)
+  ✓ Packet 4 — Privacy Notice, DPA and Subprocessors: 5447 words ≥ floor 3500
+  ✓ Packet 4 — Privacy Notice, DPA and Subprocessors: all 8 required sections present
+  ✓ Packet 4 — Privacy Notice, DPA and Subprocessors: carries a Version: line
+  ✓ Packet 5 — Acceptable Use and Marketing Compliance exists (docs/legal/PACKET-5-ACCEPTABLE-USE-AND-MARKETING-COMPLIANCE.md)
+  ✓ Packet 5 — Acceptable Use and Marketing Compliance: 3176 words ≥ floor 2500
+  ✓ Packet 5 — Acceptable Use and Marketing Compliance: all 9 required sections present
+  ✓ Packet 5 — Acceptable Use and Marketing Compliance: carries a Version: line
+  ✓ Packet 6 — Tenant-Owned Provider Connection Schedule exists (docs/legal/PACKET-6-TENANT-OWNED-PROVIDER-CONNECTION-SCHEDULE.md)
+  ✓ Packet 6 — Tenant-Owned Provider Connection Schedule: 2811 words ≥ floor 2000
+  ✓ Packet 6 — Tenant-Owned Provider Connection Schedule: all 6 required sections present
+  ✓ Packet 6 — Tenant-Owned Provider Connection Schedule: carries a Version: line
+  ✓ Owner / attorney review packet exists (docs/operations/LEGAL-REVIEW-PACKET.md)
+  ✓ Owner / attorney review packet: 6921 words ≥ floor 2500
+  ✓ Owner / attorney review packet: all 10 required sections present
+  ✓ Owner / attorney review packet: carries a Version: line
+
+B. DRAFT BANNER ON LINES 1–3 OF EVERY FILE
+  ✓ corpus is non-empty (10 files under docs/legal + the review packet)
+  ✓ docs/legal/PACKET-1-PLATFORM-SUBSCRIPTION-AND-SERVICES-AGREEMENT.md: banner present
+  ✓ docs/legal/PACKET-2-AUTONOMOUS-AI-OPERATIONS-AND-AUTHORITY-SCHEDULE.md: banner present
+  ✓ docs/legal/PACKET-3-ACQUISITION-ENRICHMENT-DATA-RIGHTS-AND-INTEGRATION-SCHEDULE.md: banner present
+  ✓ docs/legal/PACKET-4-PRIVACY-NOTICE-DPA-AND-SUBPROCESSORS.md: banner present
+  ✓ docs/legal/PACKET-5-ACCEPTABLE-USE-AND-MARKETING-COMPLIANCE.md: banner present
+  ✓ docs/legal/PACKET-6-TENANT-OWNED-PROVIDER-CONNECTION-SCHEDULE.md: banner present
+  ✓ docs/legal/PACKET-7-FRAUD-COMMUNITY-POSTING-RULES.md: banner present
+  ✓ docs/legal/README.md: banner present
+  ✓ docs/legal/TCPA-REPRESENTATION-CONSENT-COUNSEL-MEMO-DRAFT.md: banner present
+  ✓ docs/operations/LEGAL-REVIEW-PACKET.md: banner present
+
+C. NO PRICE LITERAL OUTSIDE A [[PRICE_*]] VARIABLE
+  ✓ docs/legal/PACKET-1-PLATFORM-SUBSCRIPTION-AND-SERVICES-AGREEMENT.md: no price literal
+  ✓ docs/legal/PACKET-2-AUTONOMOUS-AI-OPERATIONS-AND-AUTHORITY-SCHEDULE.md: no price literal
+  ✓ docs/legal/PACKET-3-ACQUISITION-ENRICHMENT-DATA-RIGHTS-AND-INTEGRATION-SCHEDULE.md: no price literal
+  ✓ docs/legal/PACKET-4-PRIVACY-NOTICE-DPA-AND-SUBPROCESSORS.md: no price literal
+  ✓ docs/legal/PACKET-5-ACCEPTABLE-USE-AND-MARKETING-COMPLIANCE.md: no price literal
+  ✓ docs/legal/PACKET-6-TENANT-OWNED-PROVIDER-CONNECTION-SCHEDULE.md: no price literal
+  ✓ docs/legal/PACKET-7-FRAUD-COMMUNITY-POSTING-RULES.md: no price literal
+  ✓ docs/legal/README.md: no price literal
+  ✓ docs/legal/TCPA-REPRESENTATION-CONSENT-COUNSEL-MEMO-DRAFT.md: no price literal
+  ✓ docs/operations/LEGAL-REVIEW-PACKET.md: no price literal
+
+D. AMERICAN ENGLISH — NO "licence" SPELLING
+  ✓ docs/legal/PACKET-1-PLATFORM-SUBSCRIPTION-AND-SERVICES-AGREEMENT.md: no "licence"
+  ✓ docs/legal/PACKET-2-AUTONOMOUS-AI-OPERATIONS-AND-AUTHORITY-SCHEDULE.md: no "licence"
+  ✓ docs/legal/PACKET-3-ACQUISITION-ENRICHMENT-DATA-RIGHTS-AND-INTEGRATION-SCHEDULE.md: no "licence"
+  ✓ docs/legal/PACKET-4-PRIVACY-NOTICE-DPA-AND-SUBPROCESSORS.md: no "licence"
+  ✓ docs/legal/PACKET-5-ACCEPTABLE-USE-AND-MARKETING-COMPLIANCE.md: no "licence"
+  ✓ docs/legal/PACKET-6-TENANT-OWNED-PROVIDER-CONNECTION-SCHEDULE.md: no "licence"
+  ✓ docs/legal/PACKET-7-FRAUD-COMMUNITY-POSTING-RULES.md: no "licence"
+  ✓ docs/legal/README.md: no "licence"
+  ✓ docs/legal/TCPA-REPRESENTATION-CONSENT-COUNSEL-MEMO-DRAFT.md: no "licence"
+  ✓ docs/operations/LEGAL-REVIEW-PACKET.md: no "licence"
+
+E. NO MODEL NAMES OR MODEL IDS
+  ✓ docs/legal/PACKET-1-PLATFORM-SUBSCRIPTION-AND-SERVICES-AGREEMENT.md: no model name
+  ✓ docs/legal/PACKET-2-AUTONOMOUS-AI-OPERATIONS-AND-AUTHORITY-SCHEDULE.md: no model name
+  ✓ docs/legal/PACKET-3-ACQUISITION-ENRICHMENT-DATA-RIGHTS-AND-INTEGRATION-SCHEDULE.md: no model name
+  ✓ docs/legal/PACKET-4-PRIVACY-NOTICE-DPA-AND-SUBPROCESSORS.md: no model name
+  ✓ docs/legal/PACKET-5-ACCEPTABLE-USE-AND-MARKETING-COMPLIANCE.md: no model name
+  ✓ docs/legal/PACKET-6-TENANT-OWNED-PROVIDER-CONNECTION-SCHEDULE.md: no model name
+  ✓ docs/legal/PACKET-7-FRAUD-COMMUNITY-POSTING-RULES.md: no model name
+  ✓ docs/legal/README.md: no model name
+  ✓ docs/legal/TCPA-REPRESENTATION-CONSENT-COUNSEL-MEMO-DRAFT.md: no model name
+  ✓ docs/operations/LEGAL-REVIEW-PACKET.md: no model name
+
+F. EVERY [[VARIABLE]] USED IS LISTED IN THE FILE'S VARIABLES TABLE
+  ✓ Packet 1 — Platform Subscription and Services Agreement: has a Variables table
+  ✓ Packet 1 — Platform Subscription and Services Agreement: all 53 variables used are listed
+  ✓ Packet 2 — Autonomous AI Operations and Authority Schedule: has a Variables table
+  ✓ Packet 2 — Autonomous AI Operations and Authority Schedule: all 6 variables used are listed
+  ✓ Packet 3 — Acquisition, Enrichment, Data Rights and Third-Party Integration Schedule: has a Variables table
+  ✓ Packet 3 — Acquisition, Enrichment, Data Rights and Third-Party Integration Schedule: all 11 variables used are listed
+  ✓ Packet 4 — Privacy Notice, DPA and Subprocessors: has a Variables table
+  ✓ Packet 4 — Privacy Notice, DPA and Subprocessors: all 25 variables used are listed
+  ✓ Packet 5 — Acceptable Use and Marketing Compliance: has a Variables table
+  ✓ Packet 5 — Acceptable Use and Marketing Compliance: all 10 variables used are listed
+  ✓ Packet 6 — Tenant-Owned Provider Connection Schedule: has a Variables table
+  ✓ Packet 6 — Tenant-Owned Provider Connection Schedule: all 15 variables used are listed
+  ✓ Owner / attorney review packet: has a Variables table
+  ✓ Owner / attorney review packet: all 88 variables used are listed
+
+G. EVERY CITED PATH EXISTS AND EVERY CITED SYMBOL IS DEFINED THERE (stripped source)
+  ✓ docs/legal/PACKET-1-PLATFORM-SUBSCRIPTION-AND-SERVICES-AGREEMENT.md: all 29 cited paths exist
+  ✓ docs/legal/PACKET-1-PLATFORM-SUBSCRIPTION-AND-SERVICES-AGREEMENT.md: all 37 cited symbols are defined in their files
+  ✓ docs/legal/PACKET-2-AUTONOMOUS-AI-OPERATIONS-AND-AUTHORITY-SCHEDULE.md: all 50 cited paths exist
+  ✓ docs/legal/PACKET-2-AUTONOMOUS-AI-OPERATIONS-AND-AUTHORITY-SCHEDULE.md: all 81 cited symbols are defined in their files
+  ✓ docs/legal/PACKET-3-ACQUISITION-ENRICHMENT-DATA-RIGHTS-AND-INTEGRATION-SCHEDULE.md: all 23 cited paths exist
+  ✓ docs/legal/PACKET-3-ACQUISITION-ENRICHMENT-DATA-RIGHTS-AND-INTEGRATION-SCHEDULE.md: all 23 cited symbols are defined in their files
+  ✓ docs/legal/PACKET-4-PRIVACY-NOTICE-DPA-AND-SUBPROCESSORS.md: all 27 cited paths exist
+  ✓ docs/legal/PACKET-4-PRIVACY-NOTICE-DPA-AND-SUBPROCESSORS.md: all 29 cited symbols are defined in their files
+  ✓ docs/legal/PACKET-5-ACCEPTABLE-USE-AND-MARKETING-COMPLIANCE.md: all 17 cited paths exist
+  ✓ docs/legal/PACKET-5-ACCEPTABLE-USE-AND-MARKETING-COMPLIANCE.md: all 18 cited symbols are defined in their files
+  ✓ docs/legal/PACKET-6-TENANT-OWNED-PROVIDER-CONNECTION-SCHEDULE.md: all 10 cited paths exist
+  ✓ docs/legal/PACKET-6-TENANT-OWNED-PROVIDER-CONNECTION-SCHEDULE.md: all 11 cited symbols are defined in their files
+  ✓ docs/legal/PACKET-7-FRAUD-COMMUNITY-POSTING-RULES.md: all 3 cited paths exist
+  ✓ docs/legal/PACKET-7-FRAUD-COMMUNITY-POSTING-RULES.md: all 17 cited symbols are defined in their files
+  ✓ docs/legal/README.md: all 7 cited paths exist
+  ✓ docs/legal/README.md: all 0 cited symbols are defined in their files
+  ✓ docs/legal/TCPA-REPRESENTATION-CONSENT-COUNSEL-MEMO-DRAFT.md: all 6 cited paths exist
+  ✓ docs/legal/TCPA-REPRESENTATION-CONSENT-COUNSEL-MEMO-DRAFT.md: all 11 cited symbols are defined in their files
+  ✓ docs/operations/LEGAL-REVIEW-PACKET.md: all 27 cited paths exist
+  ✓ docs/operations/LEGAL-REVIEW-PACKET.md: all 7 cited symbols are defined in their files
+  ✓ Packet 2 cites at least 40 distinct gate symbols (an authority schedule with few citations is an outline)
+
+H. THE SUBPROCESSOR LIST NAMES ONLY PROVIDERS PRESENT IN THE CODE'S REGISTRIES
+  ✓ registry read: lib/providers/tenancy-matrix.ts → 20 keys
+  ✓ registry read: lib/agentic-os/connector-registry.ts → 18 keys
+  ✓ registry read: lib/ai-isa/property-lookup-rail.ts → 126 keys
+  ✓ registry read: lib/providers/webhook-contract.ts → 33 keys
+  ✓ registry read: lib/connections/scope.ts → 24 keys
+  ✓ registry read: lib/integrations/providers/catalog.ts → 7 keys
+  ✓ registry read: hosting (vercel.json, lib/supabase/service.ts) → 2 keys
+  ✓ Packet 4 Part C lists ≥ 20 keyed provider rows (found 56)
+  ✓ every subprocessor key is a registry key (56 rows against 78 registry keys)
+
+P. POSITIVE CONTROLS
+  ✓ P1 banner finder: a file without the banner on lines 1–3 is refused
+  ✓ P2 version finder: a file without a Version: line is refused
+  ✓ P3 price finder recognises `$` + digit
+  ✓ P3 price finder recognises "per month" and "per-month"
+  ✓ P3 price finder recognises "/mo"
+  ✓ P3 price finder passes a [[PRICE_*]] variable and plain words
+  ✓ P4 spelling finder recognises licence / licenced / licencing
+  ✓ P5 model-name finder recognises a model family token and passes a vendor name
+  ✓ P6 variables finder: an unlisted variable is refused
+  ✓ P6 variables finder: the region stops at the next heading of the same level
+  ✓ P6 variables finder: no Variables heading → null
+  ✓ P7 citation finder parses path and symbol
+  ✓ P7 path finder: a missing path is refused
+  ✓ P7 symbol finder: a symbol defined in a comment ONLY is NOT a definition (stripped source)
+  ✓ P7 symbol finder: a call site alone is not a definition
+  ✓ P8 word-count floor: a short outline is refused
+  ✓ P8 section finder: a missing required heading is reported
+  ✓ P9 subprocessor finder reads the second column between Part C and Part D
+  ✓ P9 registry union refuses a fabricated vendor, admits the first tenancy-matrix provider and both hosting primitives
+  ✓ P9 registry union: the activation table contributes keys no route row names (24 dormant-pending-rights providers), each in the union
+
+ 10 files · 311 citations · 78 registry keys · 56 subprocessor rows
+ RESULT: 133 passed, 0 failed
