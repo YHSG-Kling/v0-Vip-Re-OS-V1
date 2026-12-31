@@ -256,7 +256,8 @@ async function main() {
     ["open-house kiosk", "app/api/open-house/attend/route.ts", (s) => /given: legacyBoxPhoneConsent\(tcpaConsent, tcpaConsentText, doorText\)\.given/.test(s), "given: legacyBoxPhoneConsent(tcpaConsent, tcpaConsentText, doorText).given", "given: true"],
     ["widget callback", "app/api/widget/live-agent-request/route.ts", (s) => /given: legacyBoxPhoneConsent\(/.test(s) && !/given: tcpaConsent === true/.test(s), "given: legacyBoxPhoneConsent(tcpaConsent, (body as { tcpaConsentText?: unknown }).tcpaConsentText, CALLBACK_LEGACY_TEXT).given", "given: tcpaConsent === true"],
     ["home-value activity note", home, (s) => /phone: phoneConsented \? phone : null,\s*sell_timeline/.test(s), "phone: phoneConsented ? phone : null,\n            sell_timeline", "phone: tcpaConsent ? phone : null,\n            sell_timeline"],
-    ["providers/inbound reads the writer's result", "app/api/providers/inbound/route.ts", (s) => /if \(!written\.success\)/.test(s) && /recordBestEffortLoss\(/.test(s) && /opt_out_recorded: false/.test(s), "if (!written.success) {", "if (false) {"],
+    // FIXTURE MOVED (wave 160 ruling: one raise for a refused stop): the route calls the writer module's raise, which records.
+    ["providers/inbound reads the writer's result", "app/api/providers/inbound/route.ts", (s) => /if \(!written\.success\)/.test(s) && /await raiseSpokenOptOutNotRecorded\(/.test(s) && /opt_out_recorded: false/.test(s), "if (!written.success) {", "if (false) {"],
   ]
   for (const [name, rel, probe, fixed, defect] of doors) {
     await check(`${name}`, () => probe(code(rel)))

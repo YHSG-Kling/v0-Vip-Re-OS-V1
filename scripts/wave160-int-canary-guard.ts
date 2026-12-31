@@ -231,6 +231,13 @@ async function main() {
   const activated = await legal.activateSubscriptionTemplate(db, { templateId: (ok1 as any).id, actorUserId: ME })
   check("making one wording active retires no other wording", (await state(other.key)) === "active", activated)
 
+  section("one raise for a refused stop, spoken or written")
+  const writer = await load("lib/ai-isa/opt-out-writer.ts")
+  const raised = memSupabase({ self_heal_events: [], notifications: [] })
+  await writer.raiseSpokenOptOutNotRecorded(raised, { brokerageId: B, entityType: "contact", entityId: "c1", callId: null, error: "refused", message: { words: "STOP", channel: "sms", reviewerIds: [ME, PEER] } })
+  const bells = (raised as any).tables.notifications as Row[], exceptions = (raised as any).tables.self_heal_events as Row[]
+  check("a written stop that was refused is one exception and one bell per reviewer", exceptions.length === 1 && bells.length === 2 && bells.every((n) => n.title === "An opt-out was NOT recorded"), { exceptions: exceptions.length, bells: bells.length })
+
   console.log(`\nwave160-int-canary: ${passed} passed, ${failed} failed · evidence SIMULATED (in-memory database, no provider)`)
   process.exit(failed ? 1 : 0)
 }

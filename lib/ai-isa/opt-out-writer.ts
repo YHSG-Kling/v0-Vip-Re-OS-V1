@@ -299,17 +299,26 @@ export async function spokenStopAck(svc: Svc, p: { channel: SpokenStopChannel; b
 }
 
 /**
- * A SPOKEN stop whose write was REFUSED: raised to the Exception Center and the agent is told. The call is never closed or
- * counted as honoured (wave 160 F1b).
+ * A stop whose write was REFUSED — spoken on a call, or WRITTEN in a message (the inbound router): raised to the Exception
+ * Center once and the humans are told. It is never closed or counted as honoured (wave 160 F1b).
  */
 export async function raiseSpokenOptOutNotRecorded(
   supabase: Svc,
   p: { brokerageId: string; entityType: "contact" | "lead" | "number"; entityId: string; callId: string | null; agentUserId?: string | null; error: string
     /** An e-mail request this call could not write: a person removes the address; calls and texts are untouched. */
-    emailRequest?: boolean },
+    emailRequest?: boolean
+    /** A written message rather than a call: its words, and the people who own consent (they get the bell). */
+    message?: { words: string; channel: string; reviewerIds: readonly string[] } },
 ): Promise<void> {
-  console.error(`[spoken opt-out] NOT recorded for ${p.entityType} ${p.entityId} on call ${p.callId}: ${p.error}`)
-  await recordBestEffortLoss(supabase, { table: p.entityType === "contact" ? "contacts" : p.entityType === "lead" ? "leads" : "contact_suppression_list", flow: "voice_spoken_opt_out_refused", brokerageId: p.brokerageId, reason: "NOT tolerable: a person asked to stop and it was not written — a person must record it" }, p.error)
+  console.error(`[opt-out] NOT recorded for ${p.entityType} ${p.entityId} ${p.message ? "from a message" : `on call ${p.callId}`}: ${p.error}`)
+  await recordBestEffortLoss(supabase, { table: p.entityType === "contact" ? "contacts" : p.entityType === "lead" ? "leads" : "contact_suppression_list", flow: p.message ? "inbound_opt_out_refused" : "voice_spoken_opt_out_refused", brokerageId: p.brokerageId, reason: "NOT tolerable: a person asked to stop and it was not written — a person must record it" }, p.error)
+  for (const userId of p.message?.reviewerIds ?? []) {
+    await sentinelWrite(supabase, supabase.from("notifications").insert({
+      user_id: userId, brokerage_id: p.brokerageId, type: "opt_out_review_required", title: "An opt-out was NOT recorded",
+      body: `A ${p.message!.channel} opt-out could not be written: "${p.message!.words.slice(0, 160)}". Record it by hand before anyone contacts this person.`,
+      entity_type: p.entityType, entity_id: p.entityId, priority: "high", channel: "in_app",
+    }), { table: "notifications", flow: "route_notify", brokerageId: p.brokerageId, reason: "the refusal is already on the Exception Center; this is the reviewer's copy" })
+  }
   if (p.agentUserId && p.callId) {
     await sentinelWrite(supabase, supabase.from("notifications").insert({
       user_id: p.agentUserId, brokerage_id: p.brokerageId, type: "opt_out_not_recorded",

@@ -588,9 +588,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       }).catch((err) => ({ success: false as const, error: err instanceof Error ? err.message : String(err) }))
       if (!written.success) {
         optOutRefusal = written.error ?? "refused"
-        console.error(`[InboundRouter] opt-out NOT recorded for ${entityType} ${entityId}: ${optOutRefusal}`)
-        const { recordBestEffortLoss } = await import("@/lib/kernel/write-sentinel")
-        await recordBestEffortLoss(supabase, { table: entityType === "contact" ? "contacts" : "leads", flow: "inbound_opt_out_refused", brokerageId: inbound.brokerageId, reason: "NOT tolerable: a person asked to stop and it was not written — a person must record it" }, optOutRefusal)
       }
     }
     if (optOutRefusal || (optOutCheck.isOptOut && optOutCheck.confidence === "medium")) {
@@ -637,13 +634,19 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           .select("id")
           .eq("brokerage_id", inbound.brokerageId)
           .in("user_type", [...BROKERAGE_FINANCE_ADMIN_USER_TYPES, "compliance_officer"])
-        for (const r of reviewers ?? []) {
+        // TOMBSTONE (wave 160): the refused write's own exception and bell stood here and above; SURVIVOR
+        // lib/ai-isa/opt-out-writer.ts raiseSpokenOptOutNotRecorded — one raise for a call and a message.
+        if (optOutRefusal) {
+          const { raiseSpokenOptOutNotRecorded } = await import("@/lib/ai-isa/opt-out-writer")
+          await raiseSpokenOptOutNotRecorded(supabase as never, { brokerageId: inbound.brokerageId, entityType: entityType === "lead" ? "lead" : "contact", entityId: entityId as string, callId: null, error: optOutRefusal,
+            message: { words: messageText, channel: optOutCheck.channel ?? surface, reviewerIds: (reviewers ?? []).map((r) => r.id as string) } })
+        } else for (const r of reviewers ?? []) {
           await sentinelWrite(supabase, supabase.from("notifications").insert({
             user_id: r.id,
             brokerage_id: inbound.brokerageId,
             type: "opt_out_review_required",
-            title: optOutRefusal ? "An opt-out was NOT recorded" : "Possible opt-out needs review",
-            body: optOutRefusal ? `A ${optOutCheck.channel} opt-out could not be written: "${messageText.slice(0, 160)}". Record it by hand before anyone contacts this person.` : `A ${optOutCheck.channel} message may be an opt-out: "${messageText.slice(0, 160)}". Confirm and suppress if needed.`,
+            title: "Possible opt-out needs review",
+            body: `A ${optOutCheck.channel} message may be an opt-out: "${messageText.slice(0, 160)}". Confirm and suppress if needed.`,
             entity_type: entityType ?? "contact",
             entity_id: entityId ?? null,
             priority: "high",
