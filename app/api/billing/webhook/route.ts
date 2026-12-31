@@ -437,7 +437,7 @@ export async function POST(request: NextRequest) {
           if (subId) {
             const { data: row, error: rowErr } = await supabase.from("subscriptions").select("id, brokerage_id")
               .eq("stripe_subscription_id", subId).eq("brokerage_id", brokerageId).maybeSingle()
-            const told = row ? await sendPaymentFailedNotice(supabase, row, {
+            const told = row ? await sendPaymentFailedNotice(supabase, row as { id: string; brokerage_id: string }, {
               id: stripeInvoiceId, amountDueCents: typeof inv.amount_due === "number" ? inv.amount_due : null, currency: inv.currency ?? null,
               nextAttemptAt: typeof inv.next_payment_attempt === "number" ? new Date(inv.next_payment_attempt * 1000).toISOString() : null,
               payUrl: typeof inv.hosted_invoice_url === "string" ? inv.hosted_invoice_url : null,

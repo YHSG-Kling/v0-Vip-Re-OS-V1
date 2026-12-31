@@ -630,10 +630,10 @@ async function main() {
     check("9t-6l an invoice that states no amount is HELD: no email states a guessed figure, and platform billing is told", ccMail.length === b4 && !!f4?.held && /does not state the amount/.test(String(f4?.held)) && staff.length > s0, { f4 })
     const hook9l = code("app/api/billing/webhook/route.ts")
     const failedCase = (h: string) => { const i = h.indexOf('case "invoice.payment_failed"'); const j = h.indexOf("case \"customer.subscription.created\"", i); return i < 0 ? "" : h.slice(i, j < 0 ? undefined : j) }
-    const wiresFailed = (h: string) => /await sendPaymentFailedNotice\(supabase, row, \{\s*id: stripeInvoiceId,/.test(failedCase(h)) && /if \(error\) \{\s*refused\.push\(`billing_invoices: \$\{error\.message\}`\)\s*break/.test(failedCase(h))
+    const wiresFailed = (h: string) => /await sendPaymentFailedNotice\(supabase, row as \{ id: string; brokerage_id: string \}, \{\s*id: stripeInvoiceId,/.test(failedCase(h)) && /if \(error\) \{\s*refused\.push\(`billing_invoices: \$\{error\.message\}`\)\s*break/.test(failedCase(h))
       && failedCase(h).indexOf("sendPaymentFailedNotice(") > failedCase(h).indexOf('if ((known as { status?: string } | null)?.status === "paid") break')
     check("9t-6l the billing webhook's invoice.payment_failed handler sends it — after a paid invoice is ruled out and the invoice row is recorded", wiresFailed(hook9l))
-    check("9t-6l CONTROL the finder sees a handler that only rings the bell", !wiresFailed(hook9l.replace(/await sendPaymentFailedNotice\(supabase, row, \{/, "await nothing(supabase, row, {")))
+    check("9t-6l CONTROL the finder sees a handler that only rings the bell", !wiresFailed(hook9l.replace(/await sendPaymentFailedNotice\(supabase, row as /, "await nothing(supabase, row as ")))
   }
   // 9t-6j (legal r3, WIRED): every door that cancels confirms on the ONE rail — the staff door (only where the renewal is stopped)
   // and the Stripe webhook (a portal or dashboard cancel arrives as an update; an end as a deletion). Read from stripped source.
