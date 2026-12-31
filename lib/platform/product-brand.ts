@@ -78,6 +78,12 @@ export interface ProductBrand {
    */
   legalName: string | null
   postalAddress: string | null
+  /** Legal r3c/r3d (owner, 2026-12-31): the US state the platform company is organized in ("Florida") and the county of its main
+   *  office ("Okaloosa County"). The governing law, the courts and the arbitration seat of the Platform Terms are read from these
+   *  (lib/legal/subscription-agreement.ts loadPlatformLegalFieldValues) — one source, never typed into a text. Null → not on file:
+   *  the field stays an open blank and the terms bind no one. */
+  stateOfOrganization: string | null
+  mainOfficeCounty: string | null
 }
 
 export const DEFAULT_PRODUCT_LIVE_AGENT: ProductLiveAgent = {
@@ -106,6 +112,8 @@ export const DEFAULT_PRODUCT_BRAND: ProductBrand = {
   liveAgent: DEFAULT_PRODUCT_LIVE_AGENT,
   legalName: null,
   postalAddress: null,
+  stateOfOrganization: null,
+  mainOfficeCounty: null,
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/
@@ -130,6 +138,12 @@ export function resolveProductLiveAgent(raw: any): ProductLiveAgent {
 }
 
 /** PURE: merge a stored product_brand jsonb over the defaults; bad values fall back. */
+/** A place name as text, or null when it is not one (pure). */
+function placeName(v: unknown, max: number): string | null {
+  const t = typeof v === "string" ? v.trim().replace(/\s+/g, " ") : ""
+  return t && t.length <= max && /^[A-Za-z][A-Za-z .'-]*$/.test(t) ? t : null
+}
+
 export function resolveProductBrand(raw: any): ProductBrand {
   const r = raw ?? {}
   return {
@@ -146,6 +160,9 @@ export function resolveProductBrand(raw: any): ProductBrand {
     // Plain text, bounded, whitespace collapsed; anything else is "not on file" (never a guessed address).
     legalName: (typeof r.legalName === "string" && r.legalName.trim()) ? r.legalName.trim().replace(/\s+/g, " ").slice(0, 120) : DEFAULT_PRODUCT_BRAND.legalName,
     postalAddress: (typeof r.postalAddress === "string" && r.postalAddress.trim()) ? r.postalAddress.trim().replace(/\s+/g, " ").slice(0, 300) : DEFAULT_PRODUCT_BRAND.postalAddress,
+    // A state or county name: letters, spaces, periods, apostrophes and hyphens only, bounded; anything else is "not on file".
+    stateOfOrganization: placeName(r.stateOfOrganization, 40) ?? DEFAULT_PRODUCT_BRAND.stateOfOrganization,
+    mainOfficeCounty: placeName(r.mainOfficeCounty, 60) ?? DEFAULT_PRODUCT_BRAND.mainOfficeCounty,
   }
 }
 
