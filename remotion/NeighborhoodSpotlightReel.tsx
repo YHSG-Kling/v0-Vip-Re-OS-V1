@@ -31,6 +31,7 @@
  * they come from); `placement` re-frames to 9:16 / 4:5 / 1:1 / 16:9 and
  * adds the brokerage identity line (AdPlacementChrome).
  */
+import { EndCard } from "./components/EndCard"
 import React from "react"
 import { Audio, Video } from "@remotion/media"
 import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
@@ -40,9 +41,8 @@ import { SafeImg } from "./components/SafeImg"
 import { ContextCueRow, PlannedBrollLayer, type BrollClip } from "./_BrollLayer"
 import { brollMountWindows } from "../lib/video/body-visual-model"
 import { CaptionLayer } from "./components/CaptionLayer"
-import { QrOutroBadge } from "./components/QrOutroBadge"
 import type { CaptionCue } from "../lib/video/caption-plan"
-import { cinemaBadgeSlot, cinemaDisclosureStyle, cinemaFrame } from "../lib/video/cinema-finish"
+import { cinemaBadgeSlot, cinemaFrame } from "../lib/video/cinema-finish"
 import { AdPlacementChrome, HookHeadline } from "./components/AdPlacementChrome"
 import { adPlacementOf, presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
@@ -281,31 +281,16 @@ export const NeighborhoodSpotlightReel: React.FC<NeighborhoodSpotlightReelProps>
 
       {/* CTA — 14-16s. */}
       <Sequence from={COVER + BODY} durationInFrames={CTA}>
-        <AbsoluteFill style={{
-          display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-          padding: 64, textAlign: "center", backgroundColor: brand.primaryColor, color: "#fff",
-        }}>
-          <div style={{ fontSize: 56, fontWeight: 800, lineHeight: 1.1, marginBottom: 24 }}>
-            {finalCta}
-          </div>
-          <div style={{ fontSize: 32, color: brand.accentColor, fontWeight: 700 }}>{agentName}</div>
-          {agentPhone && (
-            <div style={{ fontSize: 24, color: "#fff", opacity: 0.85, marginTop: 12 }}>{agentPhone}</div>
-          )}
-          {/* Wave 89 — the disclosure on the safe bottom inset at the caption
-              step (cinemaDisclosureStyle); it was 24 px from the edge in 14 px type. */}
-          <div style={{ position: "absolute", ...cinemaDisclosureStyle(width, height) }}>
-            {brand.brokerageName}{showEho && " · Equal Housing Opportunity"}
-            {brand.licenseLine && (
-              <>
-                <br/>
-                {brand.licenseLine}
-              </>
-            )}
-          </div>
-          <QrOutroBadge qrCodeDataUrl={qrCodeDataUrl} caption={qrCaption ?? "Scan for the neighborhood guide"}
-            primaryColor={brand.primaryColor} accentColor={brand.accentColor} mlsClean={mlsClean} />
-        </AbsoluteFill>
+        {/* The one brand end card (remotion/components/EndCard.tsx), wave 160: the outro this file typed itself is gone. */}
+        <EndCard
+          brand={{ ...brand, showEhoMark: showEho }}
+          headline={finalCta}
+          subline={agentName}
+          detail={qrCodeDataUrl && !mlsClean ? null : (agentPhone)}
+          qrCodeDataUrl={qrCodeDataUrl}
+          qrCaption={qrCaption ?? "Scan for the neighborhood guide"}
+          mlsClean={mlsClean}
+        />
       </Sequence>
 
       <Sequence from={durationInFrames - 1} durationInFrames={1}>

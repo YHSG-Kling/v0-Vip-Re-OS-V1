@@ -35,6 +35,7 @@
  * checks itself; the preset save path ran Fair Housing + Them-First
  * before the render queued.
  */
+import { EndCard } from "./components/EndCard"
 import React from "react"
 import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
 import { computeAssemblyTimeline } from "../lib/video/assembly-timeline"
@@ -44,10 +45,8 @@ import { SegmentBackdrop } from "./components/SegmentBackdrop"
 import { explainerPanelSplit } from "../lib/video/pip-panel-split"
 import { SafeImg } from "./components/SafeImg"
 import { CaptionLayer } from "./components/CaptionLayer"
-import { QrOutroBadge } from "./components/QrOutroBadge"
 import { AvatarPIP } from "./components/AvatarPIP"
 import type { CaptionCue } from "../lib/video/caption-plan"
-import { cinemaDisclosureStyle } from "../lib/video/cinema-finish"
 import { AdPlacementChrome } from "./components/AdPlacementChrome"
 import { presenterDisclosureOf } from "../lib/remotion/composition-geometry"
 
@@ -235,22 +234,15 @@ export const AgentExplainerReel: React.FC<AgentExplainerReelProps> = ({
 
       {/* CTA — 15-18s */}
       <Sequence from={COVER + BODY} durationInFrames={CTA}>
-        <AbsoluteFill style={{
-          display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-          padding: 64, textAlign: "center", backgroundColor: brand.primaryColor, color: "#fff",
-        }}>
-          <div style={{ fontSize: 72, fontWeight: 800, lineHeight: 1.05, marginBottom: 24 }}>
-            {ctaLabel}
-          </div>
-          <div style={{ fontSize: 36, color: brand.accentColor, fontWeight: 700 }}>{agentName}</div>
-          {/* Wave 89 — the disclosure on the safe bottom inset at the caption
-              step (cinemaDisclosureStyle); it was 24 px from the edge in 14 px type. */}
-          <div style={{ position: "absolute", ...cinemaDisclosureStyle(width, height) }}>
-            {brand.brokerageName}{showEho && " · Equal Housing Opportunity"}
-          </div>
-          <QrOutroBadge qrCodeDataUrl={qrCodeDataUrl} caption={qrCaption ?? "Scan to book a consult"}
-            primaryColor={brand.primaryColor} accentColor={brand.accentColor} mlsClean={mlsClean} />
-        </AbsoluteFill>
+        {/* The one brand end card (remotion/components/EndCard.tsx), wave 160: the outro this file typed itself is gone. */}
+        <EndCard
+          brand={{ ...brand, showEhoMark: showEho }}
+          headline={ctaLabel}
+          subline={agentName}
+          qrCodeDataUrl={qrCodeDataUrl}
+          qrCaption={qrCaption ?? "Scan to book a consult"}
+          mlsClean={mlsClean}
+        />
       </Sequence>
 
       <Sequence from={durationInFrames - 1} durationInFrames={1}>

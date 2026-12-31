@@ -135,10 +135,16 @@ async function main() {
   // import that also names shouldRenderQrBadge (ComingSoonReel's end-card clearance) is the same
   // import. The finder was pinned to the exact `import { QrOutroBadge }` spelling.
   const IMPORTS_BADGE = /import \{[^}]*\bQrOutroBadge\b[^}]*\} from "\.\/components\/QrOutroBadge"/
+  // Wave 160: the outro is the one EndCard, which renders the badge; handing it the flat prop is rendering it.
+  const card = src("remotion/components/EndCard.tsx")
+  const cardDraws = IMPORTS_BADGE.test(card.replace('"./QrOutroBadge"', '"./components/QrOutroBadge"')) && /<QrOutroBadge[\s\S]*?qrCodeDataUrl=\{/.test(card)
+  const drawsQr = (c: string) => (IMPORTS_BADGE.test(c) && /<QrOutroBadge[\s\S]*?qrCodeDataUrl=\{/.test(c))
+    || (cardDraws && /<EndCard\b[\s\S]*?qrCodeDataUrl=\{/.test(c))
+  check("CONTROL: an end card mounted without the QR prop is not counted", !drawsQr(`<EndCard brand={brand} />`))
   for (const comp of ["MarketUpdateReel", "CMAReel", "AgentExplainerReel", "TestimonialReel", "NeighborhoodSpotlightReel", "ComingSoonReel", "ExplainerAnimReel", "AffordabilitySnapshotReel", "BuyerConsultationSlide"]) {
     const c = src(`remotion/${comp}.tsx`)
-    check(`${comp} renders <QrOutroBadge> reading the flat qrCodeDataUrl prop`,
-      IMPORTS_BADGE.test(c) && /<QrOutroBadge[\s\S]*?qrCodeDataUrl=\{/.test(c))
+    check(`${comp} renders <QrOutroBadge> reading the flat qrCodeDataUrl prop (itself, or through the one EndCard)`,
+      drawsQr(c))
   }
   check("CONTROL: the import finder refuses a composition that never imports the badge, and accepts a multi-name import",
     !IMPORTS_BADGE.test(`import { CaptionLayer } from "./components/CaptionLayer"`)

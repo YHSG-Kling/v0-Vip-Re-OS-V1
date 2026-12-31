@@ -233,7 +233,8 @@ export function planPlacementSet(master: VideoAdMaster): PlacementSetPlan {
   if (captions === "none") refused.push("no burned-in captions — most feed video plays with the sound off; stage captionsCues or captionScript on the master")
 
   // BRAND BOOKENDS ≤ 2 s.
-  const bookends = compositionBookends(master.compositionId)
+  // The paid cut renders the end card's ad variant (`adCut`); a composition without one keeps its full outro and is refused.
+  const bookends = compositionBookends(master.compositionId, { adCut: true })
   const hookCover = HOOK_COVER_COMPOSITIONS.includes(master.compositionId) && typeof props.hook === "string" && props.hook.trim().length > 0
   const brandIntroSeconds = hookCover ? 0 : Number((bookends.introFrames / fps).toFixed(2))
   const brandOutroSeconds = Number((bookends.outroFrames / fps).toFixed(2))
@@ -247,7 +248,7 @@ export function planPlacementSet(master: VideoAdMaster): PlacementSetPlan {
     return {
       placement: id, ratio: p.ratio, width: p.width, height: p.height, surfaces: p.surfaces,
       compositionId: master.compositionId,
-      inputProps: { ...props, placement: id },
+      inputProps: { ...props, placement: id, adCut: true },
       thumbnail: { frame: Math.round(thumbSeconds * fps), seconds: thumbSeconds },
       safe: safeInsets(p.width, p.height),
     }

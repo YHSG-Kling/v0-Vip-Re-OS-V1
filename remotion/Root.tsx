@@ -58,6 +58,7 @@
 import React from "react"
 import { Composition as RemotionComposition } from "remotion"
 import { durationMetadata } from "../lib/video/duration-model"
+import { withAdCut } from "./components/EndCard"
 import { withCinemaFinish } from "./components/CinemaFinish"
 
 // ── THE CINEMA FINISH, INHERITED BY REGISTRATION (wave 82, lane 82C) ─────────
@@ -70,12 +71,16 @@ import { withCinemaFinish } from "./components/CinemaFinish"
 // proof that reads these registrations textually (test:remotion-setup,
 // test:video-duration-model, …) reads the same shape it always did.
 const RegisteredComposition = RemotionComposition as unknown as React.FC<Record<string, unknown>>
-const Composition = ((props: Record<string, unknown>) => (
+const Composition = ((props: Record<string, unknown>) => {
+  // The paid-ad variant of the end card ends the render 2 s into it (remotion/components/EndCard.tsx).
+  const timed = withAdCut(props.component as React.ComponentType<Record<string, unknown>>, String(props.id))
+  return (
   <RegisteredComposition
     {...props}
-    component={withCinemaFinish(props.component as React.ComponentType<Record<string, unknown>>, String(props.id))}
+    component={withCinemaFinish(timed, String(props.id))}
   />
-)) as unknown as typeof RemotionComposition
+  )
+}) as unknown as typeof RemotionComposition
 import { JustListedReel } from "./JustListedReel"
 import { JustListedReelSquare } from "./JustListedReelSquare"
 import { PhotoWalkthroughReel } from "./PhotoWalkthroughReel"
@@ -135,7 +140,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="JustListedReel"
         component={JustListedReel as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={1500}
+        durationInFrames={1530}
         calculateMetadata={durationMetadata("JustListedReel")}
         fps={30}
         width={1080}
@@ -164,7 +169,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="JustListedReelSquare"
         component={JustListedReelSquare as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={1470}
+        durationInFrames={1530}
         calculateMetadata={durationMetadata("JustListedReelSquare")}
         fps={30}
         width={1080}
@@ -202,7 +207,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="PhotoWalkthroughReel"
         component={PhotoWalkthroughReel as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={2850}
+        durationInFrames={2880}
         calculateMetadata={durationMetadata("PhotoWalkthroughReel")}
         fps={30}
         width={1080}
@@ -232,7 +237,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="JustSoldReelSquare"
         component={JustSoldReelSquare as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={1470}
+        durationInFrames={1530}
         calculateMetadata={durationMetadata("JustSoldReelSquare")}
         fps={30}
         width={1080}
@@ -324,7 +329,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="TeammateExplainerReel"
         component={TeammateExplainerReel as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={2865}
+        durationInFrames={2880}
         calculateMetadata={durationMetadata("TeammateExplainerReel")}
         fps={30}
         width={1080}
@@ -401,7 +406,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="MarketUpdateReel"
         component={MarketUpdateReel as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={2370}
+        durationInFrames={2430}
         calculateMetadata={durationMetadata("MarketUpdateReel")}
         fps={30}
         width={1080}
@@ -544,7 +549,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="ComingSoonReel"
         component={ComingSoonReel as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={1500}
+        durationInFrames={1560}
         calculateMetadata={durationMetadata("ComingSoonReel")}
         fps={30}
         width={1080}
@@ -574,7 +579,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="OpenHouseAnnounceReel"
         component={OpenHouseAnnounceReel as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={1500}
+        durationInFrames={1560}
         calculateMetadata={durationMetadata("OpenHouseAnnounceReel")}
         fps={30}
         width={1080}
@@ -603,7 +608,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="TestimonialReel"
         component={TestimonialReel as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={1920}
+        durationInFrames={1980}
         calculateMetadata={durationMetadata("TestimonialReel")}
         fps={30}
         width={1080}
@@ -632,7 +637,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="NeighborhoodSpotlightReel"
         component={NeighborhoodSpotlightReel as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={1950}
+        durationInFrames={2010}
         calculateMetadata={durationMetadata("NeighborhoodSpotlightReel")}
         fps={30}
         width={1080}
@@ -663,7 +668,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="JustListedReelHorizontal"
         component={JustListedReelHorizontal as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={1530}
+        durationInFrames={1560}
         calculateMetadata={durationMetadata("JustListedReelHorizontal")}
         fps={30}
         width={1920}
@@ -742,7 +747,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="AffordabilitySnapshotReel"
         component={AffordabilitySnapshotReel as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={450}
+        durationInFrames={480}
         fps={30}
         width={1080}
         height={1080}
@@ -776,7 +781,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="CMAReel"
         component={CMAReel as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={720}
+        durationInFrames={810}
         fps={30}
         width={1080}
         height={1080}
@@ -1020,7 +1025,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="NewsletterDigestVideo"
         component={NewsletterDigestVideo as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={1950}
+        durationInFrames={1980}
         calculateMetadata={durationMetadata("NewsletterDigestVideo")}
         fps={30}
         width={1080}
@@ -1288,7 +1293,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="PartnersMeetingReel"
         component={PartnersMeetingReel as unknown as React.FC<Record<string, unknown>>}
-        durationInFrames={3720}
+        durationInFrames={3795}
         calculateMetadata={durationMetadata("PartnersMeetingReel")}
         fps={30}
         width={1920}

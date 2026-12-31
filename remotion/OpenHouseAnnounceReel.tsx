@@ -17,6 +17,7 @@
  *     copy stays minimal — the recipient should know "when, where"
  *     before the 4th frame.
  */
+import { EndCard } from "./components/EndCard"
 import React from "react"
 import { Audio } from "@remotion/media"
 import { AbsoluteFill, Sequence, interpolate, useCurrentFrame, useVideoConfig } from "remotion"
@@ -25,10 +26,9 @@ import { compositionBookends } from "../lib/video/duration-model"
 import { SafeImg } from "./components/SafeImg"
 import { ContextCueRow, PlannedBrollLayer, type BrollClip } from "./_BrollLayer"
 import { brollMountWindows, fitBodyVisualPlan, photoSpansAround, type BodyVisualPlan } from "../lib/video/body-visual-model"
-import { QrOutroBadge } from "./components/QrOutroBadge"
 import { CaptionLayer } from "./components/CaptionLayer"
 import type { CaptionCue } from "../lib/video/caption-plan"
-import { cinemaDisclosureStyle, cinemaFrame } from "../lib/video/cinema-finish"
+import { cinemaFrame } from "../lib/video/cinema-finish"
 
 export interface OpenHouseAnnounceReelProps {
   /** Property address line. */
@@ -220,35 +220,15 @@ export const OpenHouseAnnounceReel: React.FC<OpenHouseAnnounceReelProps> = ({
 
       {/* CTA — 10-12s. */}
       <Sequence from={COVER + BODY} durationInFrames={CTA}>
-        <AbsoluteFill style={{
-          display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-          padding: 64, textAlign: "center", backgroundColor: brand.primaryColor, color: "#fff",
-        }}>
-          <div style={{ fontSize: 64, fontWeight: 800, lineHeight: 1.1, marginBottom: 24 }}>
-            {finalCta}
-          </div>
-          <div style={{ fontSize: 32, color: brand.accentColor, fontWeight: 700 }}>{agentName}</div>
-          {agentPhone && (
-            <div style={{ fontSize: 24, color: "#fff", opacity: 0.85, marginTop: 12 }}>{agentPhone}</div>
-          )}
-          {/* Wave 89 — the disclosure on the safe bottom inset at the caption
-              step (cinemaDisclosureStyle); it was 24 px from the edge in 14 px type. */}
-          <div style={{ position: "absolute", ...cinemaDisclosureStyle(width, height) }}>
-            {brand.brokerageName}{showEho && " · Equal Housing Opportunity"}
-            {brand.licenseLine && (
-              <>
-                <br/>
-                {brand.licenseLine}
-              </>
-            )}
-          </div>
-          <QrOutroBadge
-            qrCodeDataUrl={qrCodeDataUrl}
-            caption={qrCaption ?? "Scan to RSVP"}
-            primaryColor={brand.primaryColor}
-            accentColor={brand.accentColor}
-          />
-        </AbsoluteFill>
+        {/* The one brand end card (remotion/components/EndCard.tsx), wave 160: the outro this file typed itself is gone. */}
+        <EndCard
+          brand={{ ...brand, showEhoMark: showEho }}
+          headline={finalCta}
+          subline={agentName}
+          detail={qrCodeDataUrl ? null : (agentPhone)}
+          qrCodeDataUrl={qrCodeDataUrl}
+          qrCaption={qrCaption ?? "Scan to RSVP"}
+        />
       </Sequence>
 
       <Sequence from={durationInFrames - 1} durationInFrames={1}>

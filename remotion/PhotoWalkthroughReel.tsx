@@ -13,7 +13,7 @@
  *                            (interpolate scale + translate over its window)
  *                            and a cross-fade into the next photo; a narrated
  *                            room/tour-beat caption rides each clip via Sequence
- *   last 3s OutroCTA       — agent name + phone + "DM me to tour" + QrOutroBadge
+ *   last 4s OutroCTA       — the one brand EndCard (with the tour QR)
  *
  * Remotion best-practices honored:
  *   · Ken Burns = interpolate(useCurrentFrame()) driving scale + translate over
@@ -37,9 +37,7 @@ import React from "react"
 import { Audio } from "@remotion/media"
 import { AbsoluteFill, Easing, interpolate, Sequence, useCurrentFrame, useVideoConfig } from "remotion"
 import { SafeImg } from "./components/SafeImg"
-import { QrOutroBadge } from "./components/QrOutroBadge"
 import { CaptionLayer } from "./components/CaptionLayer"
-import { EqualHousingMark } from "./components/EqualHousingMark"
 import { EndCard } from "./components/EndCard"
 import { KenBurnsPhoto } from "./components/KenBurnsPhoto"
 import { kenBurnsPlan, type KenBurnsClip } from "../lib/video/ken-burns-plan"
@@ -47,7 +45,7 @@ import { computeAssemblyTimeline } from "../lib/video/assembly-timeline"
 import { compositionBookends } from "../lib/video/duration-model"
 import { mlsNeutralTitle } from "../lib/video/render-cut"
 import type { CaptionCue } from "../lib/video/caption-plan"
-import { cinemaBadgeSlot, cinemaFrame, slideDisclosureText } from "../lib/video/cinema-finish"
+import { cinemaBadgeSlot, cinemaFrame } from "../lib/video/cinema-finish"
 
 export interface PhotoWalkthroughReelProps {
   /** Hook label — "Just Listed" / "Take the Tour" / "Step Inside". */
@@ -142,16 +140,8 @@ export const PhotoWalkthroughReel: React.FC<PhotoWalkthroughReelProps> = (props)
 
       <Sequence from={outroStart} durationInFrames={outroFrames}>
         <OutroCTA {...props} />
-        <QrOutroBadge
-          qrCodeDataUrl={props.qrCodeDataUrl}
-          caption={props.qrCaption ?? "Scan to tour"}
-          primaryColor={props.brand.primaryColor}
-          accentColor={props.brand.accentColor}
-          mlsClean={props.mlsClean}
-        />
       </Sequence>
 
-      {props.brand.showEhoMark && <EqualHousingMark variant="badge" fontFamily={FONT} />}
 
       {/* NO CAPTION OVER BRANDING (wave 57) — clip before the outro/QR tile. */}
       <CaptionLayer
@@ -246,20 +236,18 @@ const PhotoTour: React.FC<{ clips: KenBurnsClip[]; brand: PhotoWalkthroughReelPr
 // still whatever computeAssemblyTimeline derives.
 // Wave 81C — THE MLS CUT: the end card prints the address and the fair-housing
 // mark only (no CTA, no name, no phone, no logo — lib/video/render-cut.ts).
-const OutroCTA: React.FC<PhotoWalkthroughReelProps> = ({ brand, ctaLabel, address, cityState, mlsClean }) => (
+const OutroCTA: React.FC<PhotoWalkthroughReelProps> = ({ brand, ctaLabel, address, cityState, mlsClean, qrCodeDataUrl, qrCaption }) => (
   <EndCard
-    brand={mlsClean ? { ...brand, logoUrl: undefined } : { ...brand, showEhoMark: false }}
+    brand={mlsClean ? { ...brand, logoUrl: undefined } : brand}
     headline={mlsClean ? mlsNeutralTitle(address, cityState) : (ctaLabel || "DM me to tour.")}
     subline={mlsClean ? null : (brand.agentName ?? null)}
-    detail={mlsClean ? (brand.showEhoMark !== false ? "Equal Housing Opportunity" : null) : (brand.agentPhone ?? null)}
-    // Wave 91 (lane 91E): the brokerage attribution on the listing ad's end card (it staged
-    // brand.brokerageName and nothing read it). The persistent EqualHousingMark badge carries
-    // the mark, so the footer carries the name (+ license) only; the MLS cut stays unbranded.
-    footer={mlsClean ? null : (slideDisclosureText({ brokerageName: brand.brokerageName, showEhoMark: false, licenseLine: brand.licenseLine }) || null)}
+    detail={mlsClean || qrCodeDataUrl ? null : (brand.agentPhone ?? null)}
+    // The card's band carries the Equal Housing mark and the license; nothing sits mid-frame.
     align="start"
     logoHeight={56}
     fontFamily={FONT}
-    showQr={false}
+    qrCodeDataUrl={qrCodeDataUrl}
+    qrCaption={qrCaption ?? "Scan to tour"}
     mlsClean={mlsClean}
   />
 )
