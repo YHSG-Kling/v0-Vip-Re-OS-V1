@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server"
 import { createServiceClient } from "@/lib/supabase/service"
+import { contextKey } from "@/lib/usage/period"
 
 export type AIModel =
   | "claude-sonnet"
@@ -329,13 +330,8 @@ export async function logAIUsage(params: {
   }
 }
 
-/** The idempotency key a stored context_json (TEXT holding JSON, or an object) carries, or null. */
-function contextKey(raw: unknown): string | null {
-  try {
-    const o = (typeof raw === "string" ? JSON.parse(raw) : raw) as { idempotency_key?: unknown } | null
-    return typeof o?.idempotency_key === "string" ? o.idempotency_key : null
-  } catch { return null }
-}
+// TOMBSTONE (wave 160 integration): contextKey moved to the leaf lib/usage/period.ts beside its other reader; re-exported here.
+export { contextKey }
 
 /**
  * THE IMAGE-SPEND BOOKING (wave 139, lane 139C) — logAIUsage's sibling for a model call priced PER

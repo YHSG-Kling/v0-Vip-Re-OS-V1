@@ -137,6 +137,11 @@ export async function loadUsageOverview(): Promise<{
   for (const c of counters ?? []) {
     usedByMetric.set(c.metric, Number(c.value ?? 0))
   }
+  // AI tokens come off the cost ledger — the number the invoice bills (F7).
+  const { readAITokensUsed } = await import("@/lib/billing/ai-overage")
+  const ai = await readAITokensUsed(supabase, ctx.brokerageId, now)
+  if (!ai.ok) return { ok: false, error: "Usage could not be read right now. Please try again." }
+  usedByMetric.set("ai_tokens_monthly", ai.used)
 
   // STOCK metrics are not flows — nothing increments them — so they are counted LIVE from the tenant's
   // own rows, scoped by the SESSION's brokerage (never a parameter). Before this, contacts_count,

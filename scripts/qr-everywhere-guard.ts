@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * scripts/qr-everywhere-guard.ts   (npm run test:qr-everywhere)   — WAVE 155, lane 155E. SIMULATED.
  *
@@ -270,10 +271,12 @@ async function main() {
   {
     const { renderLetterHtml } = await import("../lib/direct-mail/render-letter")
     const mail = await resolveArtifactQrSlot({ brokerageId: "bA", sourceTable: "direct_mail_campaigns", sourceId: "dm-1", slot: "mail_panel", destinationUrl: `${ORIGIN}/listings/LA`, creatorUserId: "uA", size: { sideInches: 1 }, origin: ORIGIN }, db as never)
-    const brand = { displayName: "The Alder Team", brokerageName: "Alder Realty LLC", visual: { primaryColor: "#0F172A", accentColor: "#F59E0B" }, display: { websiteWordmark: "alder.example", phone: "404-555-0100", licenseLine: "GA License # 1" }, fairHousing: { longDisclosure: "Alder Realty LLC is committed to the Fair Housing Act." } }
+    const brand = { displayName: "The Alder Team", brokerageName: "Alder Realty LLC", visual: { primaryColor: "#0F172A", accentColor: "#F59E0B", logoUrl: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */ }, display: { websiteWordmark: "alder.example", phone: "404-555-0100", licenseLine: "GA License # 1" }, fairHousing: { longDisclosure: "Alder Realty LLC is committed to the Fair Housing Act." } }
     const seams = { resolveBrand: (async () => brand) as never, draftCopy: (async () => ({ ok: true, copy: { greeting: "Hi {{first_name}},", body: "Spring is a good time to look.", signoff: "Warmly," }, complianceEventId: null })) as never }
     const args = { brokerageId: "bA", copyCtx: { brokerageId: "bA", teamId: null, agentUserId: null } as never, recipientFirstName: "Jordan", recipientLastName: "Lee", recipientStreet: "9 Elm St", recipientCityState: "Atlanta, GA", recipientZip: "30303", agentName: "Ann", agentTitle: null }
     const letter = mail.status === "placed" ? await renderLetterHtml({ ...args, qrScanUrl: mail.scanUrl, qrCodeState: "active" }, seams) : null
+    const bareLetter = await renderLetterHtml(args as never, { ...(seams as object), resolveBrand: (async () => ({ ...brand, visual: { ...brand.visual, logoUrl: null } })) as never } as never)
+    check("OI-W160-13 control — the same letter with no logo on file is held", !bareLetter.ok && /add your logo/.test(String(bareLetter.error)))
     const held = mail.status === "placed" ? await renderLetterHtml({ ...args, qrScanUrl: mail.scanUrl, qrCodeState: "paused" }, seams) : null
     check("the MAIL print preview prints the slot's tracked code (its token in the region) and keeps the disclosure", !!letter?.ok && letter.qrRegion?.print === true && mail.status === "placed" && letter.qrRegion?.token === mail.slug && /Fair Housing/.test(letter.html ?? ""))
     check("CONTROL: the same letter with the code paused prints NO code (the region is blank, the letter still renders)", !!held?.ok && held.qrRegion?.print === false)

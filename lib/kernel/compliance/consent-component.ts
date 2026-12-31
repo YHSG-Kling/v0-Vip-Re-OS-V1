@@ -476,6 +476,8 @@ export interface ConsentWordingEntry {
   locale: 'en-US'
   /** The exact text with `{brand}` (the seller of record — the brokerage or agent the person is agreeing to hear from). Null = pointer. */
   template: string | null
+  /** The recorded-voicemail words ({speaker}, {call_back}, {callback}) — neutral: no name, no subject (wave 160 LP1). */
+  voicemailTemplate?: string
   /** For a pointer: where the text lives (file and export). */
   source?: string
   /** PROVIDER-EVIDENCE.md labels this draft rests on. */
@@ -551,7 +553,8 @@ export const CONSENT_WORDING_STORE: readonly ConsentWordingEntry[] = [
     counselQuestions: ['Retention per category is not stated anywhere in the product — what is it?', 'Is any category sold or shared under the CCPA definitions? The product cannot answer this; the draft leaves it as a blank to be filled.', 'Is a California-only notice wanted, or one notice for every visitor?'],
   },
   {
-    key: 'ai_voice_call_disclosure', version: 'ai-voice-disclosure-2026-12-03.draft', status: 'draft_requires_approval', consentKind: 'marketing_call_tcpa',
+    key: 'ai_voice_call_disclosure', version: 'ai-voice-disclosure-2026-12-30e.draft', status: 'draft_requires_approval', consentKind: 'marketing_call_tcpa',
+    voicemailTemplate: 'This is an AI-generated voice for {speaker}. To stop our calls, call us and say "stop calling" or press 9. Please {call_back} at {callback}.',
     purposes: ['real_estate_services'], channels: ['voice'], jurisdiction: 'US', locale: 'en-US',
     template: 'Hi, this is an automated assistant for {brand}, calling with an AI-generated voice. You can ask for a person at any time, or say "stop calling" and we will not call this number again.',
     evidence: ['§6 FCC 24-17 Declaratory Ruling (Feb. 2024) — VERIFIED', '§6 ElevenLabs Prohibited Use Policy ("clearly disclose when people are interacting with AI") — VERIFIED', '§6 FCC 24-84 NPRM (AI disclosure proposals; no final order found) — NOT VERIFIED as absent'],
@@ -759,6 +762,13 @@ export type ConsentWordingActivation =
   | { state: 'held'; key: string; version: string | null; label: typeof CONSENT_WORDING_HELD_LABEL; reason: string }
   | { state: 'live_predates_store' | 'provider_verbatim'; key: string; version: string }
 
+/** PURE — the exact text an approval's hash covers: every sentence this version may say, the voicemail words included
+ *  (wave 160 LP1 — a hash of `template` alone could never approve them). */
+export function consentWordingApprovalText(entry: ConsentWordingEntry): string | null {
+  if (entry.template === null) return null
+  return entry.voicemailTemplate ? `${entry.template}\n${entry.voicemailTemplate}` : entry.template
+}
+
 /**
  * PURE — is THIS version of THIS wording active? Only a recorded approval of the exact text: approved, active, a named approver,
  * the same version label, and the sha-256 of the stored template (computed by the caller — this module stays client-safe). A
@@ -769,7 +779,7 @@ export function consentWordingActivation(entry: ConsentWordingEntry | null, appr
   if (!entry) return { state: 'held', key: '(unknown)', version: null, label: CONSENT_WORDING_HELD_LABEL, reason: 'This wording is not in the consent-wording store.' }
   if (entry.status === 'live_predates_store' || entry.status === 'provider_verbatim') return { state: entry.status, key: entry.key, version: entry.version }
   if (entry.template === null) return { state: 'held', key: entry.key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: `The text lives at ${entry.source ?? 'its source'} and carries its own approval state there.` }
-  const want = sha256(entry.template)
+  const want = sha256(consentWordingApprovalText(entry)!)
   const mine = approvals.filter((a) => a.name === entry.key)
   if (mine.length === 0) return { state: 'held', key: entry.key, version: entry.version, label: CONSENT_WORDING_HELD_LABEL, reason: 'No owner / counsel approval of this wording has been recorded.' }
   const exact = mine.find((a) => a.version_label === entry.version && a.content_sha256 === want)

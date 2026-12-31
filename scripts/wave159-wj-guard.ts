@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * WAVE 159 ROUND QZ — LANE WJ: the public listing page, second round (findings scores-p9/score-W3j.md).
  *
@@ -246,7 +247,7 @@ async function main() {
   const listingPage = async (more: Row = {}, similar: Row[] = [sim(2)], brokerageMore: Row = {}) => {
     G.__WJ.similar = similar
     G.__WJ.db = fakeDb({ listings: [{ ...base, ...more }], listing_media: [], agents: [{ id: "a1", brokerage_id: "b1", user_id: "u1", profile_image_url: null }],
-      users: [{ id: "u1", first_name: "Darius", last_name: "Kemp", email: "darius@larkhaven.example", phone: null }], brokerages: [{ id: "b1", name: "Larkhaven Realty Group", phone: null, logo_url: null, primary_color: "#1f4e5f", ...brokerageMore }] })
+      users: [{ id: "u1", first_name: "Darius", last_name: "Kemp", email: "darius@larkhaven.example", phone: null }], brokerages: [{ id: "b1", name: "Larkhaven Realty Group", phone: null, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1f4e5f", ...brokerageMore }] })
     const el = fn(LP, "default") ? await quiet(() => LP.default({ params: Promise.resolve({ listingId: LID }), searchParams: Promise.resolve({}) })) : null
     const html = (el && !threw(el) ? render(el) : `NOT RENDERED ${LP?.__err ?? threw(el) ?? ""}`).replace(/<script\b[\s\S]*?<\/script>/g, "")
     return { html, text: visible(html) }
@@ -254,6 +255,8 @@ async function main() {
   const detailsOf = (html: string) => { const at = html.indexOf(">Property Details<"); return at < 0 ? "" : visible(elementAt(html, html.lastIndexOf("<section", at))) }
   const REPEATED = /Bedrooms|Bathrooms|Square Feet|Year Built|MLS/
   const full = await listingPage({ lot_size: 8400, lot_size_unit: "square_feet", hoa_dues: 85, has_pool: true, has_solar: false, has_septic: null })
+  const bareLogo = await listingPage({}, [sim(2)], { logo_url: null })
+  check("OI-W160-13 control — the same listing page with no logo on file is held", /This page is on hold/.test(bareLogo.text) && !bareLogo.text.includes("342 Lantern Point Road"))
   check("WJ2 POSITIVE CONTROL: the page renders, the four tiles stand, and the repeat finder flags the old table", full.text.includes("342 Lantern Point Road") && ["Bedrooms", "Bathrooms", "Sq Ft", "Year Built"].every((l) => full.text.includes(l)) && REPEATED.test("Property Details Bedrooms 3"))
   check("WJ2 NEGATIVE (red at base: four tile facts and the MLS number repeated in the table) — Property Details repeats none of them", !!detailsOf(full.html) && !REPEATED.test(detailsOf(full.html)), detailsOf(full.html))
   check("WJ2 NEGATIVE (red at base: not read) — it lists what is stored and not shown above: type, lot, monthly HOA dues, pool; nothing for a false or unset flag",
@@ -285,7 +288,7 @@ async function main() {
   const barOf = (html: string) => elementAt(html, html.search(/<header\b[^>]*data-listing-brokerage-bar/))
   const sited = await listingPage({}, [sim(2)], { slug: "larkhaven", status: "active", deleted_at: null })
   const gone = await listingPage({}, [sim(2)], { slug: "larkhaven", status: "archived", deleted_at: null })
-  check("WJ7 NEGATIVE (red at 5f3edabf3: the bare name) — the header carries the brokerage's mark, name and color, and links to its site", /data-tenant-initials=""/.test(barOf(sited.html)) && visible(barOf(sited.html)).includes("Larkhaven Realty Group") && /border-top-color:#1f4e5f/i.test(openTagAt(barOf(sited.html), 0)) && /data-listing-brokerage-site=""/.test(barOf(sited.html)), barOf(sited.html).slice(0, 300))
+  check("WJ7 NEGATIVE (red at 5f3edabf3: the bare name) — the header carries the brokerage's mark, name and color, and links to its site", /<img\b[^>]*src="https:\/\/cdn\.example\.test\/logo\.png"/.test(barOf(sited.html)) /* RULE MOVED BY THE OWNER (OI-W160-13): a served page always has a logo, so the mark is the logo image, not the initials tile */ && visible(barOf(sited.html)).includes("Larkhaven Realty Group") && /border-top-color:#1f4e5f/i.test(openTagAt(barOf(sited.html), 0)) && /data-listing-brokerage-site=""/.test(barOf(sited.html)), barOf(sited.html).slice(0, 300))
   check("WJ7 (fail closed): an archived brokerage is named with no link to its site", visible(barOf(gone.html)).includes("Larkhaven Realty Group") && !/data-listing-brokerage-site/.test(barOf(gone.html)))
   check("WJ7: both pages draw it with the one component", ["app/p/[agentSlug]/page.tsx", "app/listings/[listingId]/page.tsx"].every((f) => /<BrokerageBrand\b/.test(code(f))))
 

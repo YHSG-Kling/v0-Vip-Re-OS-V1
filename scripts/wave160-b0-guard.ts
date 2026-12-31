@@ -6,8 +6,8 @@
  *
  *   A  home value — the no-comps fallback is ONE flat $200/sqft; every sentence a homeowner reads (result card badge, portal
  *      card, report email, stored narrative) says "flat … not a rate from sales in your area", never "regional average"
- *   B  X (Twitter) — a post with photos or video is REFUSED before any byte leaves (it went out as text alone and returned
- *      success); a text-only post is unchanged (control)
+ *   B  X (Twitter) — a post whose photos or video cannot be attached is not a success and no text-only tweet goes out (it
+ *      went out as text alone and returned success); a text-only post is unchanged (control)
  *   C  Google Ads — budget, campaign, ad group and ad go in ONE atomic mutate linked by temporary resource names, and ok needs
  *      all three results back; a missing ad group/ad, a display build, or a provider refusal is not ok (it sent budget +
  *      campaign only and returned ok)
@@ -50,7 +50,7 @@ const S = "globalThis.__B0"
 const dataUrl = (c: string) => `data:text/javascript,${encodeURIComponent(c)}`
 const BY_SPEC: Record<string, string> = {
   "server-only": "export {}",
-  "@/lib/agentic-os/connector-gateway": `export async function callConnector(a){ ${S}.calls.push({ connector: a.connector, path: a.path, body: a.body }); return ${S}.reply }; export async function loadProviderHealth(){ return null }`,
+  "@/lib/agentic-os/connector-gateway": `export async function callConnector(a){ ${S}.calls.push({ connector: a.connector, path: a.path, body: a.body }); return typeof ${S}.reply === "function" ? ${S}.reply(a) : ${S}.reply }; export async function loadProviderHealth(){ return null }`,
   "@/lib/agentic-os/connector-registry": `export const VENDOR_CONTRACTS = { google_ads: { baseUrl: "https://googleads.googleapis.com/v20" } }`,
   "@/lib/providers/meta/client": "export async function graphPost(){ return { ok: false, error: 'guard stub' } }",
   "@/lib/kernel/action-ledger": "export async function withActionLedger(_a, fn){ return fn() }; export function isTimeoutLike(){ return false }",
@@ -80,8 +80,11 @@ async function main() {
     check(`${f}: readable, and no string a homeowner reads calls the fallback a "regional average"`, src.length > 0 && !saysRegionalAverage(src), src.length ? (src.match(/[^"`]*regional average[^"`]*/i) ?? [""])[0] : "absent")
   }
   const hv = code(HV)
-  check("home-value.ts: the fallback multiplies by the ONE named flat rate (200), not a bare literal", /const FLAT_STARTING_RATE_PER_SQFT = 200\b/.test(hv) && /const pricePerSqft = FLAT_STARTING_RATE_PER_SQFT\b/.test(hv))
-  check("home-value.ts: the stored narrative is the flat-rate sentence, and the record keeps its honest label", /ai_narrative:\s*FLAT_RATE_NARRATIVE/.test(hv) && saysFlatRate((hv.match(/const FLAT_RATE_NARRATIVE =\s*"([^"]+)"/) ?? ["", ""])[1]) && /methodology: "sqft_regional_average"/.test(hv) && /comps: \[\]/.test(hv))
+  // STRICTER ASSERTION (wave 160 F6 review, integrator ruling: never show a flat-rate figure; no provider answer → no number).
+  // These two checks read the flat-rate constants, which are deleted. The control: the finder still sees the old arithmetic.
+  const flatArithmetic = (s: string) => /squareFeet\s*\*\s*(200|pricePerSqft|FLAT_STARTING_RATE_PER_SQFT)/.test(s)
+  check("[control] the finder sees the old flat-rate arithmetic in a specimen", flatArithmetic("const mid = propertyData.squareFeet * pricePerSqft"))
+  check("home-value.ts: no square-feet times a flat rate; the fallback is the valuation chain", !flatArithmetic(hv) && !/FLAT_STARTING_RATE_PER_SQFT|FLAT_RATE_NARRATIVE/.test(hv) && /requestPropertyValuation\(/.test(hv))
   check("HomeValueReportCard: the portal sentence names the flat rate", saysFlatRate(code(CARD)))
   check("ValuationResultCard: the badge reads \"Flat-rate starting point\" (it read \"Regional Average\")", /"Flat-rate starting point"/.test(code(BADGE)) && !/"Regional Average"/.test(code(BADGE)))
   const mail = await load(MAIL)
@@ -97,15 +100,19 @@ async function main() {
     check("[control] a comparable-sales range keeps its own sentence and never borrows the flat-rate one", /comparable sales/i.test(cmaText) && !/flat \$200/.test(cmaText))
   }
 
-  section("B  X (Twitter): a post with media is refused before anything is sent; text alone is unchanged")
+  section("B  X (Twitter): media that cannot be attached is never dropped; text alone is unchanged")
   const pub = await load("lib/social/publisher.ts")
   if (pub.__err || typeof pub.publishToSocialPlatform !== "function") check("publisher loads", false, pub.__err ?? "no publishToSocialPlatform")
   else {
-    G.__B0.calls = []; G.__B0.reply = { ok: true, data: { data: { id: "1800000000000000001" } } }
+    // FIXTURE MOVED (wave 160, lane PUB brief item 1): X media upload is now connected, so a post with photos is no longer
+    // refused outright. The rule this section holds is unchanged — when the media cannot be attached, nothing is sent as a
+    // success and no text-only tweet goes out. scripts/wave160-pub-guard.ts §1 holds the attached-media journey.
+    G.__B0.calls = []; G.__B0.reply = { ok: false, error: "403 forbidden" }
     const withMedia = await pub.publishToSocialPlatform("twitter", { content: "Just listed: 12 Harbor Lane", mediaUrls: ["https://cdn.example.test/front.jpg"], accessToken: "tok", accountId: "acct" })
-    check("a post WITH photos is not reported as published", withMedia?.success === false, withMedia)
-    check("…and nothing was sent to X (0 gateway calls)", G.__B0.calls.length === 0, G.__B0.calls)
-    check("…and the refusal says why (media upload is not connected; text alone would be a different post)", /media upload is not connected/i.test(String(withMedia?.error ?? "")) && /different post/i.test(String(withMedia?.error ?? "")))
+    check("a post WITH photos whose media cannot be sent is not reported as published", withMedia?.success === false, withMedia)
+    check("…and no tweet was created (no text-only substitute)", !G.__B0.calls.some((c: Call) => c.path === "2/tweets"), G.__B0.calls)
+    check("…and the refusal says nothing was posted", /Nothing was posted/.test(String(withMedia?.error ?? "")), withMedia)
+    G.__B0.reply = { ok: true, data: { data: { id: "1800000000000000001" } } }
     G.__B0.calls = []
     const textOnly = await pub.publishToSocialPlatform("twitter", { content: "Open house Saturday 1–3", accessToken: "tok", accountId: "acct" })
     check("[control] a text-only post still publishes once, with its X id", textOnly?.success === true && textOnly?.externalPostId === "1800000000000000001" && G.__B0.calls.length === 1 && G.__B0.calls[0].path === "2/tweets" && G.__B0.calls[0].body?.text === "Open house Saturday 1–3", { textOnly, calls: G.__B0.calls })
@@ -119,22 +126,27 @@ async function main() {
   const google = await load("lib/ads/connectors/google.ts")
   if (payload.__err || google.__err || typeof payload.buildGoogleAdStructure !== "function" || !google.googleConnector) check("ad payload + Google connector load", false, payload.__err ?? google.__err)
   else {
-    const input = (objective: string) => ({ platform: "google", objective, campaignName: "12 Harbor Lane — Buyers", dailyBudgetUsd: 25, creative: { headline: "Harbor Lane 3-bed", primaryText: "A bright 3-bed near the water.", description: "Tour it this weekend.", destinationUrl: "https://example.test/12-harbor" }, targeting: {}, specialAdCategory: "HOUSING" })
+    const input = (objective: string) => ({ platform: "google", objective, campaignName: "12 Harbor Lane — Buyers", dailyBudgetUsd: 25, creative: { headline: "Harbor Lane 3-bed", primaryText: "A bright 3-bed near the water.", description: "Tour it this weekend.", destinationUrl: "https://example.test/12-harbor" }, // FIXTURE MOVED (wave 160 ADS): a Google campaign is sent only with its approved keywords and a city or state.
+      targeting: { locations: [{ city: "Destin", state: "FL" }], keywordGroups: [{ name: "Homes", keywords: [{ text: "homes for sale destin", match: "PHRASE" }] }] }, specialAdCategory: "HOUSING" })
     const cred = { accessToken: "tok", accountId: "123-456-7890", config: { developer_token: "dev" }, brokerageId: "b-1" }
     const all = { ok: true, data: { mutateOperationResponses: [
       { campaignBudgetResult: { resourceName: "customers/1234567890/campaignBudgets/111" } },
       { campaignResult: { resourceName: "customers/1234567890/campaigns/222" } },
       { adGroupResult: { resourceName: "customers/1234567890/adGroups/333" } },
       { adGroupAdResult: { resourceName: "customers/1234567890/adGroupAds/333~444" } },
-    ] } }
+      { adGroupCriterionResult: { resourceName: "customers/1234567890/adGroupCriteria/333~555" } },
+      { campaignCriterionResult: { resourceName: "customers/1234567890/campaignCriteria/222~666" } },
+    ], geoTargetConstantSuggestions: [{ geoTargetConstant: { resourceName: "geoTargetConstants/1", name: "Destin", canonicalName: "Destin,Florida,United States" } }] } }
+    const mutates = () => G.__B0.calls.filter((c: Call) => !!c.body?.mutateOperations)
     G.__B0.calls = []; G.__B0.reply = all
     const ok = await google.googleConnector.publishCampaign({ structure: payload.buildGoogleAdStructure(input("leads")), cred })
-    const ops: any[] = G.__B0.calls[0]?.body?.mutateOperations ?? []
+    const ops: any[] = mutates()[0]?.body?.mutateOperations ?? []
     check("a search campaign publishes with its external campaign id when Google returns all four results", ok?.ok === true && ok?.externalCampaignId === "222", ok)
-    check("…in ONE mutate of four operations: budget, campaign, ad group, ad", G.__B0.calls.length === 1 && ops.length === 4 && !!ops[0]?.campaignBudgetOperation && !!ops[1]?.campaignOperation && !!ops[2]?.adGroupOperation && !!ops[3]?.adGroupAdOperation, ops.map((o) => Object.keys(o)[0]))
-    check("…linked by temporary resource names (budget -1 → campaign -2 → ad group -3 → ad)", ops[1]?.campaignOperation?.create?.campaignBudget === "customers/1234567890/campaignBudgets/-1" && ops[1]?.campaignOperation?.create?.resourceName === "customers/1234567890/campaigns/-2" && ops[2]?.adGroupOperation?.create?.campaign === "customers/1234567890/campaigns/-2" && ops[3]?.adGroupAdOperation?.create?.adGroup === "customers/1234567890/adGroups/-3")
-    check("…and the ad is created PAUSED, carrying the responsive search ad and the landing page", ops[3]?.adGroupAdOperation?.create?.status === "PAUSED" && !!ops[3]?.adGroupAdOperation?.create?.ad?.responsive_search_ad && ops[3]?.adGroupAdOperation?.create?.ad?.final_urls?.[0] === "https://example.test/12-harbor")
-    G.__B0.calls = []; G.__B0.reply = { ok: true, data: { mutateOperationResponses: all.data.mutateOperationResponses.slice(0, 3) } }
+    // stricter assertion (wave 160 ADS): the location and the keywords travel in the SAME atomic mutate.
+    check("…in ONE mutate: budget, campaign, location, ad group, ad, keyword", mutates().length === 1 && ops.length === 6 && !!ops[0]?.campaignBudgetOperation && !!ops[1]?.campaignOperation && !!ops[2]?.campaignCriterionOperation && !!ops[3]?.adGroupOperation && !!ops[4]?.adGroupAdOperation && !!ops[5]?.adGroupCriterionOperation, ops.map((o) => Object.keys(o)[0]))
+    check("…linked by temporary resource names (budget -1 → campaign -2 → ad group -3 → ad)", ops[1]?.campaignOperation?.create?.campaignBudget === "customers/1234567890/campaignBudgets/-1" && ops[1]?.campaignOperation?.create?.resourceName === "customers/1234567890/campaigns/-2" && ops[3]?.adGroupOperation?.create?.campaign === "customers/1234567890/campaigns/-2" && ops[4]?.adGroupAdOperation?.create?.adGroup === "customers/1234567890/adGroups/-3")
+    check("…and the ad is created PAUSED, carrying the responsive search ad and the landing page", ops[4]?.adGroupAdOperation?.create?.status === "PAUSED" && !!ops[4]?.adGroupAdOperation?.create?.ad?.responsive_search_ad && ops[4]?.adGroupAdOperation?.create?.ad?.final_urls?.[0] === "https://example.test/12-harbor")
+    G.__B0.calls = []; G.__B0.reply = { ok: true, data: { ...all.data, mutateOperationResponses: all.data.mutateOperationResponses.filter((r: any) => !r.adGroupAdResult) } }
     const noAd = await google.googleConnector.publishCampaign({ structure: payload.buildGoogleAdStructure(input("leads")), cred })
     check("ADVERSE: an answer without the ad is not ok, and says what is missing", noAd?.ok === false && /\bad\b/.test(String(noAd?.error ?? "")), noAd)
     G.__B0.calls = []; G.__B0.reply = all
@@ -143,7 +155,7 @@ async function main() {
     check("ADVERSE: a structure without its ad group is refused before any call", partial?.ok === false && G.__B0.calls.length === 0, { partial, calls: G.__B0.calls.length })
     const display = await google.googleConnector.publishCampaign({ structure: payload.buildGoogleAdStructure(input("awareness")), cred })
     check("ADVERSE: a display build (no responsive display ad exists) is refused before any call", display?.ok === false && /display/i.test(String(display?.error ?? "")) && G.__B0.calls.length === 0, display)
-    G.__B0.reply = { ok: false, status: 400, errorBody: { error: { message: "RESPONSIVE_SEARCH_AD: too few descriptions" } } }
+    G.__B0.reply = (a: any) => a.body?.mutateOperations ? { ok: false, status: 400, errorBody: { error: { message: "RESPONSIVE_SEARCH_AD: too few descriptions" } } } : all
     const refusedAd = await google.googleConnector.publishCampaign({ structure: payload.buildGoogleAdStructure(input("leads")), cred })
     check("ADVERSE: Google's refusal comes back as not ok with Google's own message", refusedAd?.ok === false && /too few descriptions/.test(String(refusedAd?.error ?? "")), refusedAd)
     const noCred = await google.googleConnector.publishCampaign({ structure: payload.buildGoogleAdStructure(input("leads")), cred: { ...cred, config: {} } })

@@ -210,6 +210,8 @@ const COMMON: Record<string, Record<string, unknown>> = {
   "@/lib/kernel/portal-auth": { requireVendorActor: async (v: string) => ({ userId: U, vendorId: v, brokerageId: B }) },
   "@/lib/auth/resolve-user-role": { isAdminOrBroker: () => true, isTenantCommerceAdmin: () => true, isBrokerageFinanceAdmin: () => true, resolveTenantAdmin: async () => ({ ok: true, isTenantAdmin: true }), isPlatformStaffIdentity: () => false },
   "@/lib/errors": { handleError: (e: any) => ({ success: false, error: e instanceof Error ? e.message : String(e?.message ?? e) }) },
+  // Mirrors lib/branding/logo-authority.ts for a seat that is not a team lead (the tier arm is driven in test:brand-cascade).
+  "@/lib/branding/logo-authority": { brokerageLogoRefusal: async (_db: unknown, _b: string, userType?: string) => (userType === "team_lead" ? "refused" : null) },
   "@/lib/db/best-effort": { bestEffort: async (p: any) => { try { return await p } catch { return null } } },
   "@/lib/validations": { isValidUUID: (s: string) => /^[0-9a-f-]{36}$/i.test(s) },
   "@/lib/security/secret-crypto": { encryptSecret: (s: string) => `enc:${s.length}`, isEncryptionConfigured: () => true },
@@ -222,7 +224,8 @@ interface ModuleCase {
 }
 /** A read-only brand cascade stand-in: every property resolves (to another stand-in), never a value the proof asserts on. */
 const deepNull = (): any => new Proxy({}, { get: (_t, k) => (k === "then" || typeof k === "symbol" ? undefined : deepNull()) })
-const users = () => [{ id: U, brokerage_id: B, user_type: "broker", role: "broker", email: "pat@example.test", platform_role: null, team_id: null }]
+// FIXTURE MOVED (wave 160 lane LV-COMMS): the phone door asks for a working seat, so the seeded seat states its status.
+const users = () => [{ id: U, status: "active", deleted_at: null, brokerage_id: B, user_type: "broker", role: "broker", email: "pat@example.test", platform_role: null, team_id: null }]
 const CASES: ModuleCase[] = [
   { file: "app/actions/vendor-payments.ts", fn: "completeStripeConnectOnboarding", args: () => [V], action: "vendor.stripe_connect.complete", subject: ["vendor", V], risk: "FINANCIAL", flip: true,
     stubs: { "@/lib/connections/vendor-stripe": { readVendorStripeConnect: async () => (R.fail ? { accountId: null } : { accountId: "acct_test" }), setVendorStripeOnboarding: async () => ({}) },
@@ -238,8 +241,10 @@ const CASES: ModuleCase[] = [
     stubs: { "@/lib/integrations/integration-status": { INTEGRATION_STATUS_CONNECTED: "connected", INTEGRATION_STATUS_NOT_CONFIGURED: "not_configured" } } },
   { file: "app/actions/onboarding/tech-stack.ts", fn: "deleteCredentials", args: () => ["follow_up_boss", B], action: "platform.provider_credential.delete", subject: ["provider_credential", null], risk: "LOW_RISK_WRITE",
     seed: () => ({ users: users(), platform_credentials: [], brokerage_integrations: [] }), refuse: "platform_credentials" },
+  // FIXTURE MOVED (wave 160 lane LV-COMMS): the door now reads the seat and the one scope mapping before it disconnects.
   { file: "app/actions/phone-connect.ts", fn: "disconnectPhoneAction", args: () => ["twilio"], action: "platform.phone_connection.disconnect", subject: ["phone_connection", null], risk: "LOW_RISK_WRITE",
-    seed: () => ({ platform_credentials: [] }), refuse: "platform_credentials" },
+    seed: () => ({ users: users(), platform_credentials: [] }), refuse: "platform_credentials",
+    stubs: { "@/lib/kernel/seat-usage": { holdsWorkingSeatStatus: () => true }, "@/lib/auth/lead-visibility": { LEAD_DESK_USER_TYPES: new Set(["broker"]) }, "@/lib/connections/field-spec": { connectionScopeForUserType: () => ({ scope: "brokerage" }) } } },
   { file: "app/actions/push-subscriptions.ts", fn: "unsubscribePush", args: () => [{ endpoint: "https://push.example.test/e" }], action: "platform.push_subscription.unsubscribe", subject: ["user", U], risk: "LOW_RISK_WRITE",
     seed: () => ({ users: users(), push_subscriptions: [] }), refuse: "push_subscriptions" },
   { file: "app/actions/vendor-premium-placement.ts", fn: "markPlacementPaidAction", args: () => [{ invoiceId: X, paymentMethod: "check" }], action: "vendor.premium_placement.mark_paid", subject: ["vendor_invoice", X], risk: "FINANCIAL", flip: true,

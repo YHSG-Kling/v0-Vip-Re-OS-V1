@@ -499,7 +499,11 @@ async function main() {
     const iRefuse = action.indexOf("VERIFIED_INBOUND_OPT_OUT_SOURCES.has("), iSession = action.search(/\bget(?:Staff)?AgentContext\(\)/), iWrite = action.indexOf("writeOptOut(")
     check("the \"use server\" action refuses inbound provenance FIRST, then requires the session, and only then writes", iRefuse > 0 && iRefuse < iSession && iSession < iWrite && !/WEBHOOK_SOURCES|isWebhookSource/.test(action))
     const doors = ["app/api/providers/inbound/route.ts", "app/api/voice/twilio/turn/route.ts", "app/api/voice/relay/plan/route.ts", "lib/communications/inbound-record.ts"]
-    check("every verified inbound door calls the lib writer, none imports the \"use server\" action", doors.every((f) => /processOptOutFromVerifiedInbound\(/.test(code(f)) && !/app\/actions\/ai-isa\/process-opt-out/.test(code(f))), doors.filter((f) => !/processOptOutFromVerifiedInbound\(/.test(code(f))).join(","))
+    // FIXTURE MOVED (wave 160 LP1): the two voice transports reach the writer through honorSpokenStop, the one spoken stop.
+    const writes = (f: string) => /processOptOutFromVerifiedInbound\(/.test(code(f)) || (f.startsWith("app/api/voice/") && /honorSpokenStop\(/.test(code(f)))
+    check("every verified inbound door calls the lib writer, none imports the \"use server\" action", doors.every((f) => writes(f) && !/app\/actions\/ai-isa\/process-opt-out/.test(code(f))), doors.filter((f) => !writes(f)).join(","))
+    check("…and the one spoken stop writes through that writer", /function honorSpokenStop[\s\S]*?processOptOutFromVerifiedInbound\(/.test(code("lib/ai-isa/opt-out-writer.ts")))
+    check("POSITIVE CONTROL: a door that calls neither is caught", !writes("app/actions/ai-isa/process-opt-out.ts"))
     const { processOptOut } = await import("../app/actions/ai-isa/process-opt-out")
     const forgedAction = await processOptOut({ entityType: "contact", entityId: C1, channel: "all", source: "inbound_sms" as never, rawMessage: "STOP" })
     check("BEHAVIOUR: posting the action with source 'inbound_sms' and no session is REFUSED (the pre-146 hole)", forgedAction.success === false && /inbound provenance/.test(forgedAction.error ?? ""), JSON.stringify(forgedAction))

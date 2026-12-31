@@ -1228,6 +1228,7 @@ export async function revokeAgentLikenessEverywhere(svc: Svc, a: {
     const t = staff ? await platformProviderTask(svc, a.brokerageId, [...voiceIds, ...withdrawnFaceGrants], staff, title, detail) : { told: false, ...(await writeLikenessTask(svc, a.brokerageId, title, detail)) }
     if (t.id) out.humanTaskIds.push(t.id)
     else if (t.error) out.errors.push(`human task not written: ${t.error}`)
+<<<<<<< HEAD
   }
   return out
 }
@@ -1453,6 +1454,8 @@ export async function runLikenessRetentionSweep(svc: Svc, now: Date = new Date()
       `OVERDUE destruction (withdrawn ${g.revoked_at.slice(0, 10)}): ${what} must be deleted at its provider within 30 days of the withdrawal, and no deletion is confirmed yet. Delete it now and close the task.`,
       "A withdrawn voice or face model is close to its 30-day destruction deadline: VIPAgents.ai support must confirm its deletion at the provider.")
     if (t.id) out.escalated.push(g.id); else if (t.error) out.errors.push(`release ${g.id}: escalation not written: ${t.error}`)
+=======
+>>>>>>> 4c4a833dc
   }
   return out
 }

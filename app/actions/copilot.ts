@@ -1006,7 +1006,7 @@ async function initiateCall(contactId: string) {
   })
 
   if (!bridge.success) {
-    return { success: false, error: bridge.error ?? "The call was not placed" }
+    return { success: false, error: `Not dialed — ${bridge.error ?? "the call was not placed"}` }
   }
 
   return {

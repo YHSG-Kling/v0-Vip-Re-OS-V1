@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs"
 import {
   CARRY_KINDS, INVENTORY_PATH, LEDGER_PATH, OWNERS, SECTION_CODES, STATUSES,
-  buildRows, capabilitySurfaceItems, extractFromNotes, extractInventory, loadInventory, renderLedger, resolveEvidence,
+  buildRows, capabilitySurfaceItems, registeredItems, extractFromNotes, extractInventory, loadInventory, renderLedger, resolveEvidence,
   splitItems, summarize, validateRow, type Disposition, type InventoryItem, type RepoReader,
 } from "./open-loop-ledger"
 import { MANUAL_DISPOSITIONS } from "./open-loop-ledger-dispositions"
@@ -60,7 +60,7 @@ if (notesDir) {
 console.log("\nC. every row has a status and a proof or a reason")
 const problems = rows.flatMap((r) => validateRow(r))
 check("every row validates (status · proof re-derived · reason · owner · kind)", problems.length === 0, problems.slice(0, 8).join(" | "))
-check("the rows cover the inventory plus the derived capability-surface items", rows.length === inv.items.length + capabilitySurfaceItems().length, `${rows.length} rows`)
+check("the rows cover the inventory, the derived capability-surface items and the registered loops", rows.length === inv.items.length + capabilitySurfaceItems().length + registeredItems().length, `${rows.length} rows`)
 check("every row id appears exactly once", new Set(rows.map((r) => r.id)).size === rows.length)
 const closedRows = rows.filter((r) => r.d.s === "closed")
 check("every closed row's evidence resolved this run", closedRows.every((r) => r.resolved.length > 0 && r.resolved.every((x) => x.ok)), `${closedRows.length} closed`)

@@ -43,7 +43,9 @@ export const FAIR_HOUSING_PATTERNS: FairHousingPattern[] = [
     reference: "Fair Housing Act § 3604(c)",
   },
   {
-    pattern: /adult\s+(only\s+)?community/gi,
+    // "Active adult community" is the Housing for Older Persons Act's own marketing phrase: an advisory (the state
+    // evaluator says "review that the community qualifies"), not a block. "Adult community" / "adults only" still block.
+    pattern: /(?<!active\s+)adult\s+(only\s+)?community/gi,
     phrase: "adult community",
     severity: "high",
     fix: "Age-qualified community (if verified 55+)",
@@ -186,7 +188,7 @@ export const FAIR_HOUSING_PATTERNS: FairHousingPattern[] = [
     reference: "Fair Housing Act § 3604(c) — familial status",
   },
   {
-    pattern: /\b(?:great|ideal|perfect)\s+(?:starter\s+)?(?:home\s+)?for\s+(?:a\s+)?(?:young\s+)?(?:couples?|newlyweds?|bachelors?)\b/gi,
+    pattern: /\b(?:great|ideal|perfect)\s+(?:starter\s+)?(?:home\s+)?for\s+(?:a\s+)?(?:young\s+)?(?:couples?|newlyweds?|bachelors?\b(?![\s-]+(?:apartment|unit|suite|flat|studio)))\b/gi,
     phrase: "ideal for newlyweds",
     severity: "high",
     fix: "Describe the home, not the ideal occupant",
@@ -233,6 +235,30 @@ export const FAIR_HOUSING_PATTERNS: FairHousingPattern[] = [
     severity: "high",
     fix: "Describe the specific features of the home",
     reference: "Fair Housing Amendments Act of 1988 — disability",
+  },
+  // PAID-AD ROWS (ads r9): wording that says WHO a home is for, and coded racial steering. A room or unit is not a person:
+  // "bachelor apartment", "mother-in-law suite" and "master bedroom" describe the property (Achtenberg) and match nothing here.
+  {
+    pattern: /\b(?:great|ideal|perfect)\s+for\s+(?:(?:a|an|the|young|single|busy)\s+)*(?:bachelors?(?:ettes?)?\b(?![\s-]+(?:apartment|unit|suite|flat|studio))|singles\b|couples?\b(?!\s+of\b)|empty[\s-]?nesters?\b|retirees?\b|young\s+professionals?\b)/gi,
+    phrase: "says who the home is for (sex, familial status, age)",
+    severity: "high",
+    fix: "Describe the home itself: rooms, layout, features",
+    reference: "42 U.S.C. 3604(c); HUD Achtenberg memo (Jan 9, 1995)",
+  },
+  {
+    pattern: /\b(?:great|ideal|perfect)\s+for\s+(?:(?:a|an|the|young)\s+)*(?:(?:christians|catholics|jews|muslims|hindus|mormons|buddhists|hispanics|latinos|asians|mexicans|europeans|americans|immigrants|foreigners)\b|(?:christian|catholic|jewish|muslim|hindu|mormon|buddhist|hispanic|latino|asian|mexican|indian|chinese|european|american)\s+(?:famil(?:y|ies)|buyers?|tenants?|renters?|residents?|couples?|people)\b)/gi,
+    phrase: "says who the home is for (religion, national origin)",
+    severity: "high",
+    fix: "Describe the home itself: rooms, layout, features",
+    reference: "42 U.S.C. 3604(c); HUD Achtenberg memo (Jan 9, 1995)",
+  },
+  {
+    // "away from the crowds" is seclusion; it is steering only when the crowd is named as people or a coded area.
+    pattern: /\binner[\s-]city\b|\baway\s+from\s+(?:that\s+(?:[a-z'-]+\s+){0,2}crowds?\b|the\s+(?:urban|section[\s-]?8|welfare|voucher|renters?|rental|immigrant|foreign|ethnic|minority|low[\s-]income|wrong|rough)\s+crowds?\b)/gi,
+    phrase: "coded racial steering",
+    severity: "high",
+    fix: "Name the location or the distance, not who is elsewhere",
+    reference: "42 U.S.C. 3604(c); HUD Achtenberg memo (Jan 9, 1995)",
   },
 ]
 

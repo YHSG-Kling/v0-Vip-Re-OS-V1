@@ -30,6 +30,7 @@
 
 import { landingPageCopy, type MagnetType, type LandingContent } from "@/lib/marketing/lead-magnet-copy"
 import { detectFairHousingViolations } from "@/lib/compliance-rules/fair-housing-patterns"
+import { homeValueCalendarGate, type CalendarReadable } from "@/lib/home-value/calendar-gate"
 import { createLeadMagnet, defaultFieldsForType, type LeadMagnetField, type CreateLeadMagnetInput } from "@/lib/kernel/lead-magnets"
 // Wave 142 (lane 142E): the FAIR-HOUSING REWRITE LOOP for public copy — a flagged draft is REWRITTEN by the
 // model with the specific findings (phrase → compliant fix), rechecked, capped at PUBLIC_COPY_MAX_REWRITES,
@@ -295,6 +296,8 @@ interface DraftLeadMagnetDeps {
   client?: NonNullable<Parameters<typeof createLeadMagnet>[1]>["client"]
   /** @proofSeam wave 148 (C21): the C11 producers' seams, handed to createLeadMagnet (production never passes it). */
   deliverable?: NonNullable<Parameters<typeof createLeadMagnet>[1]>["deliverable"]
+  /** @proofSeam the linked-calendar read (lib/home-value/calendar-gate.ts). Production never passes it. */
+  calendarReadable?: CalendarReadable
   now?: Date
   /** The tenant brand for the final phase (default: the ONE brand cascade + brand voice, read on the client). */
   brand?: () => Promise<import("@/lib/marketing/humanize-final").TenantBrandForFinal>
@@ -327,12 +330,18 @@ export async function draftLeadMagnetFromConcept(input: DraftLeadMagnetInput, de
   if (!input.brokerageId || !input.agentId || !input.createdBy) return { success: false, error: "Missing required fields: brokerageId, agentId, createdBy" }
   if (concept.length < 8) return { success: false, error: "Describe the lead magnet in a sentence or two first." }
 
+  const magnetType: MagnetType = input.magnetType && MAGNET_TYPES.includes(input.magnetType) ? input.magnetType : classifyConceptMagnetType(concept)
+  // The calendar rule is asked BEFORE anything is spent (owner OI-W160-5); createLeadMagnet asks again.
+  if (magnetType === "home_valuation") {
+    const cal = await homeValueCalendarGate((deps.client as never) ?? (await import("@/lib/supabase/service")).createServiceClient(), { brokerageId: input.brokerageId, agentId: input.agentId }, deps.calendarReadable)
+    if (!cal.ok) return { success: false, error: cal.error }
+  }
+
   const gate = deps.entitlement ?? billingEntitlementGate
   const verdict: { allowed: boolean; reason: string; message?: string } = await gate({ brokerageId: input.brokerageId, estTokens: LEAD_MAGNET_DRAFT_EST_TOKENS, actor: input.actor ?? null })
     .catch((e) => ({ allowed: false, reason: `entitlement_threw: ${(e as Error)?.message ?? String(e)}` }))
   if (!verdict.allowed) return { success: false, error: verdict.message ?? `AI drafting is not available right now (${verdict.reason}).` }
 
-  const magnetType: MagnetType = input.magnetType && MAGNET_TYPES.includes(input.magnetType) ? input.magnetType : classifyConceptMagnetType(concept)
   const generator = deps.generator ?? routedDraftGenerator
   const generated = await generator({ brokerageId: input.brokerageId, userId: input.createdBy, magnetType, concept, area: input.area ?? null, brand: input.brand ?? null, audience: input.audience ?? null }).catch(() => null)
 
@@ -434,7 +443,7 @@ export async function draftLeadMagnetFromConcept(input: DraftLeadMagnetInput, de
         systemSource: "lead_magnets",
         detail: { magnetType, feature: LEAD_MAGNET_DRAFT_FEATURE, from_ai_copy: composed.fromAi, fallback_reason: fallbackReason, fair_housing_flags: fh.flagged, fair_housing_rewrites: loop.rewrites, fair_housing_escalated: loop.escalated, questions: spec.fields.length },
       },
-      () => createLeadMagnet(createInput, { client: deps.client, deliverable: deps.deliverable }),
+      () => createLeadMagnet(createInput, { client: deps.client, deliverable: deps.deliverable, calendarReadable: deps.calendarReadable }),
       {
         settle: (r) => r.success ? { status: "executed", outcome: "draft_created", providerRef: r.magnetId ?? null } : { status: "failed", outcome: "create_refused", error: r.error ?? null },
         replay: (claim) => ({ success: false, error: claim.kind === "replay" ? "already drafted" : `ledger refused the draft: ${claim.kind}` }),

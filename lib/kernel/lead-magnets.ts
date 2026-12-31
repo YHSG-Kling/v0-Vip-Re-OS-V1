@@ -9,7 +9,7 @@ import { autoEnrollContact } from "@/lib/campaign-sequences/auto-enroll"
 import type { LandingContent } from "@/lib/marketing/lead-magnet-copy"
 // Wave 141 (lane 141E): the attribution contract is PURE and shared with the ad writer and the public
 // page (lib/lead-magnets/attribution.ts) — one spelling of the query string, sanitized here again.
-import { sanitizeLeadMagnetAttribution, sourceChannelFor, touchpointChannelFor, type LeadMagnetAttribution } from "@/lib/lead-magnets/attribution"
+import { sanitizeLeadMagnetAttribution, sourceChannelFor, touchpointChannelFor, webClickOf, type LeadMagnetAttribution } from "@/lib/lead-magnets/attribution"
 // Wave 142 (lane 142E): the ONE "who fills this form" roster (pure module shared with the builder / review surfaces).
 import { FORM_DECLARABLE_CONTACT_TYPES, declarableContactType } from "@/lib/lead-magnets/form-contact-types"
 // Wave 144 (lane 144H, owner ruling 15 — "ALWAYS a humanized review after the draft"): the pure rule the book publish reads.
@@ -20,6 +20,7 @@ import { loadDistributedBook, saveBookRow } from "@/lib/lead-magnets/book-entity
 import { leadMagnetPublicText } from "@/lib/lead-magnets/public-text"
 // Wave 147 (lane 147E — owner ruling 5, contract C11): THE ASSET IS CREATED WITH THE MAGNET. createLeadMagnet writes the magnet
 // and its deliverable as one unit; publishLeadMagnet publishes only with a READY deliverable approved by a C5-permitted person.
+import { asksForAnAddress, homeValueCalendarGate, type CalendarReadable } from "@/lib/home-value/calendar-gate"
 import { produceLeadMagnetDeliverable, ensureDeliverableForPublish, recordDeliverableApproval, deliverableSpecFor, type DeliverableDeps, type DeliverableRow } from "@/lib/lead-magnets/deliverable-asset"
 // NOTE: `queueContactEnrichment` is imported DYNAMICALLY at its call site below,
 // not statically at module scope. lib/enrichment/contact-enrichment-core.ts is
@@ -44,6 +45,8 @@ type Svc = ReturnType<typeof createServiceClient>
  */
 interface LeadMagnetClientOpts {
   client?: Svc
+  /** @proofSeam the linked-calendar read (lib/home-value/calendar-gate.ts). Production never passes it. */
+  calendarReadable?: CalendarReadable
   /**
    * @proofSeam the ONE tracked-QR minter (lib/marketing/tracked-qr.ts mintTrackedQr) is `server-only`;
    * scripts/lead-magnet-creation-guard.ts injects a fake that writes qr_codes on the same in-memory
@@ -338,6 +341,10 @@ export interface ListLeadMagnetsOutput {
     /** Clone provenance — the magnet this one was cloned from (same tenant), else null. */
     clonedFromId: string | null
     clonedFromName: string | null
+    /** agents.id the magnet belongs to (lead_capture_forms.agent_id). */
+    agentId?: string | null
+    /** Set by the list action: a live home-value page whose agent's calendar cannot be read. */
+    calendarReconnect?: boolean
   }>
   count?: number
   error?: string
@@ -413,6 +420,17 @@ async function resolveCreatorUserId(supabase: Svc, brokerageId: string, createdB
 // KERNEL COMMAND 1: createLeadMagnet
 // ============================================================================
 
+/** THE OWNER'S CALENDAR RULE (OI-W160-5): a page that takes a home-value request needs the receiving agent's readable calendar. */
+async function homeValueRefusal(
+  supabase: Svc, magnetType: string | null, settings: Record<string, unknown> | null,
+  owner: { brokerageId: string; agentId: string | null }, readable?: CalendarReadable, fields?: unknown,
+): Promise<string | null> {
+  if (magnetType !== "home_valuation" && !(magnetType === "generic_form" && asksForAnAddress(fields))
+    && deliverableSpecFor(magnetType as CreateLeadMagnetInput["magnetType"], settings)?.kind !== "valuation") return null
+  const cal = await homeValueCalendarGate(supabase, owner, readable)
+  return cal.ok ? null : cal.error
+}
+
 export async function createLeadMagnet(
   input: CreateLeadMagnetInput,
   opts: LeadMagnetClientOpts = {},
@@ -422,6 +440,8 @@ export async function createLeadMagnet(
   }
 
   const supabase = opts.client ?? createServiceClient()
+  const noCalendar = await homeValueRefusal(supabase, input.magnetType, input.settings ?? null, { brokerageId: input.brokerageId, agentId: input.agentId }, opts.calendarReadable, input.fields)
+  if (noCalendar) return { success: false, error: noCalendar }
   const slug = generateSlug(input.title)
   const fields = input.fields?.length ? input.fields : defaultFieldsForType(input.magnetType)
   const isDraft = input.publishState === "draft"
@@ -652,7 +672,7 @@ export async function publishLeadMagnet(
   // Fetch the form to get slug
   const { data: form, error: fetchError } = await supabase
     .from("lead_capture_forms")
-    .select("id, slug, agent_id, settings, magnet_type, name")
+    .select("id, slug, agent_id, settings, magnet_type, name, fields")
     .eq("id", input.magnetId)
     .eq("brokerage_id", input.brokerageId)
     .maybeSingle()
@@ -660,6 +680,10 @@ export async function publishLeadMagnet(
   if (fetchError || !form) {
     return { success: false, error: fetchError?.message ?? "Lead magnet not found" }
   }
+
+  const owned = form as { agent_id?: string | null; magnet_type?: string | null; settings?: Record<string, unknown> | null; fields?: unknown }
+  const noCalendar = await homeValueRefusal(supabase, owned.magnet_type ?? null, owned.settings ?? null, { brokerageId: input.brokerageId, agentId: owned.agent_id ?? null }, opts.calendarReadable, owned.fields)
+  if (noCalendar) return { success: false, error: noCalendar }
 
   const landingUrl = `${input.baseUrl}/lm/${form.slug}`
   const publishedAt = new Date().toISOString()
@@ -1265,6 +1289,8 @@ export async function captureFormSubmission(
       source: input.source ?? CONTACT_SOURCE_LEAD_MAGNET,
       source_channel: sourceChannelFor(attribution),
       campaign_attribution_id: verifiedCampaignId,
+      // Route to who paid (OI-W160-2): verified by the capture — live campaign, this tenant, this form.
+      paidSource: attribution?.adCampaignId ? { via: "web" as const, adCampaignId: attribution.adCampaignId, click: webClickOf(attribution) } : null,
       // 'lead' → 'new' (§6 merge, 2026-08-31): a lead-magnet capture is a NEW contact — leads are a different entity that
       // belongs to the brokerage (CLAUDE.md §5). Vocabulary: lib/contact-promotion/qualification.ts CONTACT_STATUSES.
       status: "new",
@@ -1977,6 +2003,7 @@ export async function listLeadMagnets(
       authoredBy: authoring?.by === "ai" ? "ai" as const : "human" as const,
       clonedFromId: provenance?.cloned_from_id ?? null,
       clonedFromName: provenance?.cloned_from_id ? (nameById.get(provenance.cloned_from_id) ?? provenance.cloned_from_name ?? null) : null,
+      agentId: (f.agent_id as string | null) ?? null,
     }
   })
 

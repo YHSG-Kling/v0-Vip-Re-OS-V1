@@ -55,10 +55,12 @@ export async function resolveTenantLandingForm(svc: Svc, siteSlug: string, formS
       .eq("slug", form).eq("brokerage_id", row.id).maybeSingle()
     if (fErr) return { ok: false, reason: "unreadable" }
     if (!f) return { ok: false, reason: "no_form" }
+    const { resolveBrandLogo } = await import("@/lib/branding/resolve-brand-context")
+    const logoUrl = (await resolveBrandLogo({ brokerageId: row.id })) ?? row.logo_url ?? null
     return {
       ok: true,
       formId: (f as { id: string }).id,
-      site: { id: row.id, name: row.name ?? "", slug: row.slug ?? site, logoUrl: row.logo_url ?? null, primaryColor: row.primary_color ?? null },
+      site: { id: row.id, name: row.name ?? "", slug: row.slug ?? site, logoUrl, primaryColor: row.primary_color ?? null },
     }
   } catch {
     return { ok: false, reason: "unreadable" }

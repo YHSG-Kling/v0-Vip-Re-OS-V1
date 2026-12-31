@@ -37,7 +37,7 @@
 
 import {
   loadA2pState, runA2pRegistration, runTollfreeVerification, resolveA2pProfile, recordLoopPhase,
-  assessPhoneTestReadiness, a2pCampaignApproved, isTollFreeNumber, describeA2pState, describeTollfreeState,
+  awaitingSenderPool, poolLine, assessPhoneTestReadiness, a2pCampaignApproved, isTollFreeNumber, describeA2pState, describeTollfreeState,
   haltVerdict, profileFingerprint,
   type A2pState, type CarrierRunDeps, type A2pFailureClass,
 } from "@/lib/voice/a2p-registration"
@@ -117,7 +117,7 @@ const BRAND_REJECTED = ["FAILED", "SUSPENDED"]
  */
 export function carrierRegistrationPhase(
   state: A2pState,
-  numbers: ReadonlyArray<{ phone_number: string }>,
+  numbers: ReadonlyArray<{ phone_number: string; twilio_number_sid?: string | null }>,
   profileMissing: string[],
 ): CarrierPhaseView {
   const readiness = assessPhoneTestReadiness(state, numbers)
@@ -132,6 +132,11 @@ export function carrierRegistrationPhase(
   // never a silent hourly retry. haltVerdict with no fingerprint = "as stored".
   const halt = haltVerdict(state, null)
   if (halt.halted) return { phase: "halted", testUnlocked: false, needs: [halt.reason], statusLines }
+  // Approved but a local line is not in the sender pool: still FILING (this side's job), never "under carrier review".
+  const waiting = numbers.filter((n) => awaitingSenderPool(state, n.phone_number, n.twilio_number_sid))
+  if (waiting.length && (!needTollfree || (state.tollfree_status ?? "").toUpperCase() === "TWILIO_APPROVED")) {
+    return { phase: "filing", testUnlocked: false, needs: waiting.some((n) => !n.twilio_number_sid) ? [poolLine(null)] : [], statusLines }
+  }
   const brand = (state.brand_status ?? "").toUpperCase()
   const campaign = (state.campaign_status ?? "").toUpperCase()
   const tf = (state.tollfree_status ?? "").toUpperCase()
@@ -198,6 +203,8 @@ export interface CarrierTickTenantResult {
   needs: string[]
   testUnlocked: boolean
   error?: string
+  /** The run was refused (another run holds the claim, or it could not be taken): nothing was filed or changed. */
+  refused?: boolean
 }
 
 /** The finance-admin roster rings for carrier news (same tier that files it). */
@@ -219,11 +226,13 @@ export async function advanceTenantCarrier(svc: any, brokerageId: string, deps: 
   const port = await pollPortIns(svc, brokerageId, deps.port)
 
   const { data: nums, error: numErr } = await svc.from("tenant_phone_numbers")
-    .select("phone_number, twilio_number_sid").eq("brokerage_id", brokerageId).eq("is_active", true).limit(20)
+    .select("phone_number, twilio_number_sid").eq("brokerage_id", brokerageId).eq("is_active", true).limit(1000)
   const { state: before } = await loadA2pState(svc, brokerageId)
-  if (numErr) {
+  // A read at the row cap is a cut-off read: "could not check fully", never a smaller brokerage.
+  const cutOff = !numErr && (nums?.length ?? 0) >= 1000
+  if (numErr || cutOff) {
     const stale = (before.loop_phase as CarrierPhase) ?? null
-    return { brokerageId, before: stale, after: stale ?? "no_numbers", uiState: tenantA2pUiState(stale ?? "no_numbers", before), ported: port.landed, ran: [], needs: [], testUnlocked: false, error: `numbers read refused: ${numErr.message}` }
+    return { brokerageId, before: stale, after: stale ?? "no_numbers", uiState: tenantA2pUiState(stale ?? "no_numbers", before), ported: port.landed, ran: [], needs: [], testUnlocked: false, error: numErr ? `numbers read refused: ${numErr.message}` : "could not check fully: the numbers read was cut off at 1000" }
   }
   const numbers = (nums ?? []) as Array<{ phone_number: string; twilio_number_sid: string | null }>
 
@@ -236,8 +245,12 @@ export async function advanceTenantCarrier(svc: any, brokerageId: string, deps: 
 
   // 3. Advance each lane the numbers need (resumable; idle = one poll).
   const ran: Array<"10dlc" | "tollfree"> = []
-  if (plan.run10dlc) { await runA2pRegistration(svc, brokerageId, { deps: deps.carrier, resume: opts.resume }); ran.push("10dlc") }
-  if (plan.runTollfree) { await runTollfreeVerification(svc, brokerageId, { deps: deps.carrier, resume: opts.resume }); ran.push("tollfree") }
+  // The runner's own reason travels with the result (wave 160 F6): a refused or failed run is never reported as the old state.
+  let runError: string | undefined
+  let refused = false
+  const note = (r: { ok: boolean; error?: string; refused?: boolean }) => { if (!r.ok && !runError) { runError = r.error; refused = !!r.refused } }
+  if (plan.run10dlc) { note(await runA2pRegistration(svc, brokerageId, { deps: deps.carrier, resume: opts.resume })); ran.push("10dlc") }
+  if (plan.runTollfree) { note(await runTollfreeVerification(svc, brokerageId, { deps: deps.carrier, resume: opts.resume })); ran.push("tollfree") }
 
   // 4. One phase; a CHANGE is audited and rung.
   const { state: after } = await loadA2pState(svc, brokerageId)
@@ -260,7 +273,7 @@ export async function advanceTenantCarrier(svc: any, brokerageId: string, deps: 
     // platform sentinel's A2P stall detector reads the same last_error).
     else if (view.phase === "halted") await ringAdmins(svc, brokerageId, "Business texting registration needs attention", `${view.needs.join(" · ")} (Phone & ISA Voice → Business texting registration).`)
   }
-  return { brokerageId, before: prev, after: view.phase, uiState: tenantA2pUiState(view.phase, after), ported: port.landed, ran, needs: view.needs, testUnlocked: view.testUnlocked }
+  return { brokerageId, before: prev, after: view.phase, uiState: tenantA2pUiState(view.phase, after), ported: port.landed, ran, needs: view.needs, testUnlocked: view.testUnlocked, ...(runError ? { error: runError, refused } : {}) }
 }
 
 // ── Wave 140G: THE ONE STATUS SYNC the readiness repair calls ────────────────
@@ -301,6 +314,8 @@ export interface A2pSyncResult {
   reason: string
   needs: string[]
   testUnlocked: boolean
+  /** This sync's filing was refused — `reason` says why and nothing changed. */
+  refused?: boolean
   ran: Array<"10dlc" | "tollfree">
   halted: { class: A2pFailureClass; reason: string; since: string } | null
   readiness: {
@@ -349,16 +364,19 @@ export async function syncA2pStatus(svc: any, brokerageId: string, opts: { deps?
   const halt = haltVerdict(stored, null, opts.resume)
   let ran: Array<"10dlc" | "tollfree"> = []
   let runError: string | null = null
+  let refused = false
   if (!opts.probeOnly && !halt.halted) {
     const r = await advanceTenantCarrier(svc, brokerageId, deps, { resume: opts.resume })
     ran = r.ran
     runError = r.error ?? null
+    refused = !!r.refused
   }
   // The view, from STORED state (what the tenant and the contract read).
   const { state } = await loadA2pState(svc, brokerageId)
   const { data: nums, error: numErr } = await svc.from("tenant_phone_numbers")
-    .select("phone_number, twilio_number_sid").eq("brokerage_id", brokerageId).eq("is_active", true).limit(20)
+    .select("phone_number, twilio_number_sid").eq("brokerage_id", brokerageId).eq("is_active", true).limit(1000)
   if (numErr) throw new Error(`tenant phone numbers could not be read (${numErr.message}) — the carrier status is unknown, not clear`)
+  if ((nums?.length ?? 0) >= 1000) throw new Error("tenant phone numbers could not be checked fully (cut off at 1000) — the carrier status is unknown, not clear")
   const numbers = (nums ?? []) as Array<{ phone_number: string; twilio_number_sid: string | null }>
   const profile = numbers.length ? await (deps.profile ?? resolveA2pProfile)(svc, brokerageId) : { ok: false as const, missing: [] as string[] }
   const view = carrierRegistrationPhase(state, numbers, profile.ok ? [] : profile.missing)
@@ -372,6 +390,7 @@ export async function syncA2pStatus(svc: any, brokerageId: string, opts: { deps?
     phase: view.phase,
     uiState,
     uiLabel: TENANT_A2P_UI_LABELS[uiState],
+    ...(refused ? { refused } : {}),
     reason: nowHalt.halted ? nowHalt.reason : (runError ?? view.needs[0] ?? view.statusLines.join(" ")),
     needs: view.needs,
     testUnlocked: view.testUnlocked,

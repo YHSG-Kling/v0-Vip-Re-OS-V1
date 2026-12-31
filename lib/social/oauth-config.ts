@@ -31,6 +31,16 @@ export interface SocialOAuthConfig {
   additionalParams?: Record<string, string>
 }
 
+/** The OAuth 2.0 user scope the X media upload needs: https://docs.x.com/x-api/media/upload-media (read 2026-12-30). An account
+ *  without it can also be refused (403) only at post create. */
+export const X_MEDIA_SCOPE = "media.write"
+
+/** May this recorded grant upload media to X? Not recorded → unknown, so X is the check. Either spelling counts. */
+export function xGrantCanUploadMedia(granted: string | null | undefined): boolean {
+  const list = String(granted ?? "").split(/[\s,]+/).filter(Boolean)
+  return list.length === 0 || list.includes(X_MEDIA_SCOPE) || list.includes("media")
+}
+
 export const SOCIAL_OAUTH_CONFIGS: Record<SocialOAuthProvider, SocialOAuthConfig> = {
   meta: {
     displayName: "Meta (Facebook & Instagram)",
@@ -60,7 +70,8 @@ export const SOCIAL_OAUTH_CONFIGS: Record<SocialOAuthProvider, SocialOAuthConfig
     clientSecretEnv: "TWITTER_CLIENT_SECRET",
     authUrl: "https://twitter.com/i/oauth2/authorize",
     tokenUrl: "https://api.twitter.com/2/oauth2/token",
-    scopes: ["tweet.read", "tweet.write", "users.read", "offline.access"],
+    // X_MEDIA_SCOPE uploads photos and video (lib/social/publisher.ts); a connection made without it reconnects to post media.
+    scopes: ["tweet.read", "tweet.write", "users.read", "offline.access", X_MEDIA_SCOPE],
     usePKCE: true,
   },
   tiktok: {

@@ -233,7 +233,8 @@ export function runLifeEventGenerator(input: {
       buildPredictiveSellerSignal({
         contactId: contact.id,
         signalKey: `life:${type}`,
-        signalLabel: cfg.label,
+        // A life event here is an inference from a public or vendor record, not something the person told us (wave 160 F6).
+        signalLabel: `Unconfirmed signal: ${cfg.label} (source: ${evt.source || "not recorded"})`,
         confidence: cfg.confidence,
         evidenceId: `life:${type}:${evt.date ?? "undated"}`,
         evidence: { event: type, source: evt.source, sensitive: cfg.sensitive, date: evt.date },

@@ -18,7 +18,7 @@
  * copy rail; compositions never read the DB.
  */
 import React from "react"
-import { AbsoluteFill, useVideoConfig } from "remotion"
+import { AbsoluteFill, cancelRender, Img, useVideoConfig } from "remotion"
 import { SafeImg } from "./components/SafeImg"
 
 export type CarouselSlideRole = "hook" | "value" | "photo" | "stat" | "cta"
@@ -88,7 +88,9 @@ export const CarouselSlide: React.FC<CarouselSlideProps> = ({
       {/* LOGO CHIP */}
       {brand.logoUrl && (
         <div style={{ position: "absolute", top: 54, left: 54, padding: "14px 20px", backgroundColor: "#ffffffea", borderRadius: 14 }}>
-          <SafeImg src={brand.logoUrl} style={{ height: 52, objectFit: "contain" }} />
+          {/* OI-W160-13: NOT SafeImg — a blank panel is not a logo. A logo that fails to load cancels the render, so the
+              carousel is held and no file is ever named as carrying it. */}
+          <Img src={brand.logoUrl} style={{ height: 52, objectFit: "contain" }} onError={() => { cancelRender(new Error("Your logo file can't be read. Re-upload your logo so we can verify it.")) }} />
         </div>
       )}
 

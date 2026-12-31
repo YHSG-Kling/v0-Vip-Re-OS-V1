@@ -81,12 +81,16 @@ async function liveLayer() {
 
     const { ensureContingencyDeadlines } = await import("../lib/transactions/contingency-deadlines")
     const r1 = await ensureContingencyDeadlines(svc as any, { transactionId, brokerageId })
-    check("live: seeded the 2 non-standard contingency deadlines (home-sale + title)", r1.inserted === 2)
-    const { data: dls } = await svc.from("transaction_deadlines").select("id, deadline_type").eq("transaction_id", transactionId).in("deadline_type", ["contingency_home_sale", "contingency_title_review"])
-    for (const d of dls ?? []) cleanup.push({ table: "transaction_deadlines", id: (d as any).id })
-    check("live: both are real transaction_deadlines rows", (dls ?? []).length === 2)
+    // STRICTER ASSERTION (wave 160 F6 review, integrator ruling: a contingency period is never assumed). This asserted two
+    // default-dated rows; the control is that the two are still SEEN — one task names them — and no dated row exists.
+    check("live: the 2 non-standard contingencies are seen and no deadline date is assumed", r1.planned === 2 && r1.inserted === 0 && r1.taskRaised)
+    const { data: tasks } = await svc.from("tasks").select("id, title").eq("transaction_id", transactionId).eq("source", "contingency_deadline_not_set")
+    for (const t of tasks ?? []) cleanup.push({ table: "tasks", id: (t as any).id })
+    check("live: one task names them NOT SET", (tasks ?? []).length === 1 && /NOT SET: .*home sale.*title review/.test(String((tasks ?? [])[0]?.title)))
+    const { count: dated } = await svc.from("transaction_deadlines").select("id", { count: "exact", head: true }).eq("transaction_id", transactionId).in("deadline_type", ["contingency_home_sale", "contingency_title_review"])
+    check("live: no transaction_deadlines row was invented", (dated ?? 0) === 0)
     const r2 = await ensureContingencyDeadlines(svc as any, { transactionId, brokerageId })
-    check("live: idempotent — second run inserts 0", r2.inserted === 0)
+    check("live: idempotent — second run raises no second task", !r2.taskRaised)
   } finally {
     for (const c of cleanup.reverse()) await svc.from(c.table).delete().eq("id", c.id)
     await svc.from("transactions").update({ contract_date: null }).eq("id", transactionId).eq("contract_date", "2099-03-01")
@@ -104,6 +108,6 @@ async function main() {
   if (fails.length) { console.log("FAILURES:"); fails.forEach((f) => console.log("  - " + f)) }
   console.log(` RESULT: ${pass} passed, ${fail} failed`)
   if (fail > 0) { console.log(" ❌ CONTINGENCY_DEADLINES_FAIL"); process.exit(1) }
-  console.log(" ✅ CONTINGENCY_DEADLINES_PASS — non-standard contingencies become watched deadlines; standard ones excluded (no drift)")
+  console.log(" ✅ CONTINGENCY_DEADLINES_PASS — non-standard contingencies are recognised and never given an assumed date; standard ones excluded (no drift)")
 }
 main()

@@ -5,9 +5,11 @@
  * fleet-wide read of the self-healing OS: per-tenant heal/escalation activity,
  * the quarantine queue waiting on contract fixes, connector shape changes
  * (drift ahead of damage), and each auto-repair's earned/supervised standing.
- * Read-only by design — repairs run themselves; this seat watches the watchers.
+ * Repairs run themselves; this seat watches the watchers. The one thing decided here is a waiting shared state rule
+ * (exception items of flow shared_state_rule), through app/actions/superadmin/state-rules.ts.
  */
 
+import { platformScope } from "@/lib/kernel/tenant-scope"
 import { requirePlatformCapability } from "@/lib/auth/platform-guard"
 import { createServiceClient } from "@/lib/supabase/service"
 import { loadFlowActionStats, composeRepairAutonomy, EARNED_AUTONOMY_HEALS } from "@/lib/kernel/self-heal-ledger"
@@ -15,6 +17,9 @@ import { loadRecentShapeChanges } from "@/lib/kernel/schema-memory"
 import { loadSentinelLosses } from "@/lib/kernel/write-sentinel"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { composeExceptionCenter } from "@/lib/kernel/exception-center"
+import { loadSharedRuleRows, writesSharedStateRule, SHARED_RULE_ESCALATE_DAYS, SHARED_RULE_EXPIRE_DAYS } from "@/lib/kernel/law-rule-healing"
+import { StateRuleDecision } from "./state-rule-decision"
 
 export const dynamic = "force-dynamic"
 
@@ -52,6 +57,25 @@ export default async function PlatformContinuityPage() {
       .select("provider, reconciled_at")
       .eq("status", "reconciled").gte("reconciled_at", since).limit(1000),
   ])
+
+  // Waiting shared state rules: every open item (no age window, no cap), folded by the exception center's own rule.
+  const ruleRows = await loadSharedRuleRows(svc, { tenant: platformScope("platform staff decide every tenant's waiting state rules (the page is superadmin-gated)") }).catch((e: unknown) => (e as Error).message)
+  const byEvent = new Map(typeof ruleRows === "string" ? [] : ruleRows.map((r) => [r.id, r]))
+  const waitingRules = typeof ruleRows === "string" ? [] : composeExceptionCenter(
+    ruleRows.map((r) => ({ id: r.id, subject: r.subject, action: null, outcome: r.outcome, detail: r.detail, createdAt: r.created_at })),
+    { maxOpen: ruleRows.length },
+  ).open
+
+  // Applied shared rules (every one, paged): platform staff roll one back here.
+  const applied: Array<{ id: string; brokerage_id: string; proposed_change: { summary?: string; draft?: Parameters<typeof writesSharedStateRule>[0] } | null }> = []
+  let appliedError: string | null = null
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await svc.from("improvement_proposals").select("id, brokerage_id, proposed_change")
+      .eq("subject_kind", "law_rule").eq("status", "PROMOTED").order("promoted_at", { ascending: false }).range(from, from + 999)
+    if (error) { appliedError = `Applied state rules could not be read: ${error.message}`; break }
+    applied.push(...((data ?? []) as typeof applied).filter((r) => writesSharedStateRule(r.proposed_change?.draft)))
+    if ((data ?? []).length < 1000) break
+  }
 
   // Fold the week's ledger per tenant (platform-scoped rows fold under "platform").
   const byTenant = new Map<string, { healed: number; escalated: number; failed: number }>()
@@ -102,6 +126,60 @@ export default async function PlatformContinuityPage() {
           The self-healing OS across every subscriber — last 7 days. Repairs run themselves; this seat watches the watchers.
         </p>
       </div>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">State rules waiting on platform staff ({waitingRules.length})</CardTitle>
+          <p className="text-sm text-muted-foreground">An item is marked overdue after {SHARED_RULE_ESCALATE_DAYS} days and expires after {SHARED_RULE_EXPIRE_DAYS}, with the person who asked told.</p>
+          <p className="text-xs text-muted-foreground">A state rule applies to every brokerage in the state. An item nobody decides escalates once and then expires.</p>
+        </CardHeader>
+        <CardContent>
+          {typeof ruleRows === "string" ? (
+            <p className="text-sm text-red-600">{ruleRows}</p>
+          ) : waitingRules.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No state rule is waiting.</p>
+          ) : (
+            <ul className="space-y-1.5">
+              {waitingRules.map((e) => {
+                const row = byEvent.get(e.eventId)
+                return (
+                  <li key={e.subject} className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="min-w-0 flex-1">{e.reason}</span>
+                    {row && row.detail?.applicable === true ? (
+                      <StateRuleDecision brokerageId={row.brokerage_id} proposalId={e.subject} direction={row.detail?.direction === "rollback" ? "rollback" : "promote"} />
+                    ) : (
+                      <Badge variant="outline" className="shrink-0">needs an engineering change</Badge>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Applied shared state rules ({applied.length})</CardTitle>
+          <p className="text-xs text-muted-foreground">Rolling one back changes it for every brokerage in the state.</p>
+        </CardHeader>
+        <CardContent>
+          {appliedError ? (
+            <p className="text-sm text-red-600">{appliedError}</p>
+          ) : applied.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No shared state rule has been applied.</p>
+          ) : (
+            <ul className="space-y-1.5">
+              {applied.map((r) => (
+                <li key={r.id} className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="min-w-0 flex-1">{r.proposed_change?.summary ?? r.id}</span>
+                  <StateRuleDecision brokerageId={r.brokerage_id} proposalId={r.id} direction="rollback" />
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>

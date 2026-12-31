@@ -82,6 +82,7 @@ function stripSqlComments(sql: string): string {
 }
 const listIn = (sql: string, re: RegExp) => ((re.exec(sql)?.[1] ?? "").match(/'([a-z_]+)'/g) ?? []).map((s) => s.replace(/'/g, "")).sort().join()
 
+const linked = async () => true
 async function main() {
   // ── A ────────────────────────────────────────────────────────────────────
   section("A. which magnets promise an asset")
@@ -160,11 +161,13 @@ async function main() {
   }
   {
     const db = world()
-    const created = await createLeadMagnet({ title: "Value", description: "", magnetType: "home_valuation", brokerageId: B1, agentId: AG, createdBy: U1 }, { client: db as never })
+    const created = await createLeadMagnet({ title: "Value", description: "", magnetType: "home_valuation", brokerageId: B1, agentId: AG, createdBy: U1 }, { client: db as never, calendarReadable: linked })
     const d = rows(db, "lead_magnet_deliverables")[0]
     check("an agent-prepared VALUE: ready = an agent with a user seat is assigned (fulfilment human, no file) → live", created.success && d.fulfilment === "human" && d.status === "ready" && d.validation?.fulfilled_by_user_id === U1 && rows(db, "lead_capture_forms")[0]?.is_active === true)
-    const orphan = world({ agents: [] })
-    const r2 = await createLeadMagnet({ title: "Value", description: "", magnetType: "home_valuation", brokerageId: B1, agentId: AG, createdBy: U1 }, { client: orphan as never })
+    // FIXTURE MOVED (wave 160 F6, owner OI-W160-5): a home-value magnet now needs its agent row and a readable calendar (stated by
+    // the seam), so "nobody to prepare it" is an agent with no user seat rather than no agent row at all.
+    const orphan = world({ agents: [{ id: AG, brokerage_id: B1, user_id: null, is_active: true }] })
+    const r2 = await createLeadMagnet({ title: "Value", description: "", magnetType: "home_valuation", brokerageId: B1, agentId: AG, createdBy: U1 }, { client: orphan as never, calendarReadable: linked })
     check("…and with nobody to prepare it, the value magnet does NOT go live (failed, said)", r2.success && rows(orphan, "lead_magnet_deliverables")[0]?.status === "failed" && rows(orphan, "lead_capture_forms")[0]?.is_active === false)
   }
 

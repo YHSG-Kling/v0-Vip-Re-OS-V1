@@ -96,6 +96,8 @@ export interface DispatchResult {
   /** Provider that actually sent (or would have): 'gmail' | 'outlook' |
    *  'sendgrid' | 'twilio' | 'showingtime' | null when only a draft. */
   via?: string | null
+  /** Why a draft came back instead of a send, when that is a failure to report. */
+  reason?: string
 }
 
 // ─── ShowingTime ─────────────────────────────────────────────────────────────
@@ -287,6 +289,7 @@ export async function dispatchViaEmail(
   ctx: DispatchContext,
   agentUserId: string | null,
   sendgridApiKey: string | null,
+  brokerageId: string,
 ): Promise<DispatchResult> {
   const tpl = buildEmailTemplate(ctx)
   const to = ctx.stop.listing_agent_email ?? ""
@@ -328,7 +331,16 @@ export async function dispatchViaEmail(
   }
 
   // 2. SendGrid fallback.
-  if (sendgridApiKey && ctx.buyerAgent.email) {
+  // F7: the agent's address is From only when its domain verifies on the carrying account; else the next verified level,
+  // named for the agent, with replies still going to them. No verified sender → the mailto draft below.
+  const { resolveOutboundSender } = await import("@/lib/providers/outbound-sender")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  let reason: string | undefined // why nothing left, when the sender could not be resolved — shown, never swallowed
+  const sender = sendgridApiKey && ctx.buyerAgent.email
+    ? await resolveOutboundSender(createServiceClient(), brokerageId, { userId: agentUserId, apiKey: sendgridApiKey })
+        .catch((err: unknown) => { reason = err instanceof Error ? err.message : String(err); return null })
+    : null
+  if (sendgridApiKey && sender) {
     const res = await callConnector({
       connector: "sendgrid",
       baseUrl: "https://api.sendgrid.com",
@@ -337,7 +349,7 @@ export async function dispatchViaEmail(
       auth: { style: "bearer", token: sendgridApiKey },
       body: {
         personalizations: [{ to: [{ email: to }] }],
-        from:             { email: ctx.buyerAgent.email, name: ctx.buyerAgent.fullName },
+        from:             sender.name ? { email: sender.email, name: sender.name } : { email: sender.email },
         reply_to:         { email: ctx.buyerAgent.email },
         subject:          tpl.subject,
         content:          [{ type: "text/plain", value: tpl.body }],
@@ -355,7 +367,7 @@ export async function dispatchViaEmail(
   }
 
   // 3. mailto: deep link — agent uses their default mail client.
-  return { providerRef: null, draft, sent: false, deepLink, via: null }
+  return { providerRef: null, draft, sent: false, deepLink, via: null, ...(reason ? { reason } : {}) }
 }
 
 function bodyToHtml(text: string): string {

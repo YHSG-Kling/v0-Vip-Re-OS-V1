@@ -7,9 +7,11 @@
 // (usage_events, usage_logs, ai_tool_usage) were being written all along.
 // This folds the raw streams into the two derived tables per brokerage per
 // month. No unique indexes exist on either table (live-verified) — pass-10
-// rule: delete-then-insert per (brokerage, period), never a blind onConflict.
+// rule: never a blind onConflict (meters rewritten in place, allocations delete-then-insert).
 
 import "server-only"
+
+import { currentUsagePeriod } from "@/lib/usage/period"
 
 type Svc = { from: (table: string) => any }
 
@@ -18,8 +20,8 @@ export interface UsageMeteringResult { brokerages: number; meterRows: number; al
 export async function runUsageMeteringRollup(svc: Svc, now: Date = new Date()): Promise<UsageMeteringResult> {
   const out: UsageMeteringResult = { brokerages: 0, meterRows: 0, allocationRows: 0, skipped: 0 }
   const periodLabel = now.toISOString().slice(0, 7) // YYYY-MM (the page's read key)
-  const periodStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString()
-  const periodEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59).toISOString()
+  // ONE period vocabulary with the overage and the invoice (lib/usage/period.ts): UTC month, end exclusive.
+  const { periodStartIso: periodStart, periodEndIso: periodEnd } = currentUsagePeriod(now)
 
   const { data: brokerages, error: brokeragesErr } = await svc.from("brokerages").select("id").limit(2000)
   if (brokeragesErr) {
@@ -28,6 +30,7 @@ export async function runUsageMeteringRollup(svc: Svc, now: Date = new Date()): 
   }
   const { loadFinancialWriterHalt } = await import("@/lib/kernel/os-health")
   const { readRosterPages } = await import("@/lib/kernel/resolve-user-team")
+  const { readAITokenLedger } = await import("@/lib/billing/ai-overage")
   for (const b of ((brokerages ?? []) as Array<{ id: string }>)) {
     try {
       // WAVE 108C — THE FINANCIAL-WRITER KILL SWITCH. A tenant whose meters the OS health supervisor
@@ -44,13 +47,11 @@ export async function runUsageMeteringRollup(svc: Svc, now: Date = new Date()): 
       const [events, logs, ai] = await Promise.all([
         readRosterPages<{ metric: string; quantity: number | null; cost_cents: number | null; agent_id: string | null; team_id: string | null }>((from, to) =>
           svc.from("usage_events").select("metric, quantity, cost_cents, agent_id, team_id")
-            .eq("brokerage_id", b.id).gte("created_at", periodStart).lte("created_at", periodEnd).order("id").range(from, to)),
+            .eq("brokerage_id", b.id).gte("created_at", periodStart).lt("created_at", periodEnd).order("id").range(from, to)),
         readRosterPages<{ usage_type: string; units_used: number | null; cost_cents: number | null; agent_id: string | null }>((from, to) =>
           svc.from("usage_logs").select("usage_type, units_used, cost_cents, agent_id")
-            .eq("brokerage_id", b.id).gte("recorded_at", periodStart).lte("recorded_at", periodEnd).order("id").range(from, to)),
-        readRosterPages<{ tokens_used: number | null; cost_cents: number | null; agent_id: string | null; team_id: string | null }>((from, to) =>
-          svc.from("ai_tool_usage").select("tokens_used, cost_cents, agent_id, team_id")
-            .eq("brokerage_id", b.id).gte("created_at", periodStart).lte("created_at", periodEnd).order("id").range(from, to)),
+            .eq("brokerage_id", b.id).gte("recorded_at", periodStart).lt("recorded_at", periodEnd).order("id").range(from, to)),
+        readAITokenLedger(svc, b.id, periodStart, periodEnd),
       ])
       // ALL THREE OR NOTHING: a refused or unfinished stream makes a partial total, and the delete below would replace the
       // good meters with it. Checked BEFORE any delete; the next run recomputes from the raw streams.
@@ -75,28 +76,35 @@ export async function runUsageMeteringRollup(svc: Svc, now: Date = new Date()): 
       for (const l of lg) addMeter(l.usage_type || "other", Number(l.units_used) || 0, Number(l.cost_cents) || 0)
       for (const a of at) addMeter("ai_tokens", Number(a.tokens_used) || 0, Number(a.cost_cents) || 0)
 
-      // Delete-then-insert. A REFUSED delete followed by the insert would leave two
-      // readings for one period — a doubled meter is a doubled invoice line (§5:
-      // "a wrong number there is a wrong invoice"). Refused → skip this tenant's
-      // meters this run, loudly; the next run recomputes from the raw streams.
-      const { error: meterClearErr } = await svc.from("meter_readings").delete().eq("brokerage_id", b.id).gte("period_start", periodStart)
-      if (meterClearErr) {
-        console.error(`[usage-metering] meter_readings clear refused for ${b.id} — readings NOT rewritten this run: ${meterClearErr.message}`)
+      // REWRITTEN IN PLACE (F7, wave 160): delete-then-insert left a reader mid-rebuild with NO meter (read as zero usage).
+      // Each meter's row is updated where it stands, a new meter type is inserted, and only then are leftover rows removed —
+      // so a reader sees the old figure or the new one, never none and never two. No unique index exists for an upsert.
+      // Any refusal stops this tenant before anything is removed; the next run recomputes from the raw streams.
+      const { data: standing, error: standingErr } = await svc.from("meter_readings").select("id, meter_type").eq("brokerage_id", b.id).gte("period_start", periodStart)
+      if (standingErr) {
+        console.error(`[usage-metering] meter_readings read refused for ${b.id} — readings NOT rewritten this run: ${standingErr.message}`)
         continue
       }
-      const meterRows = [...meters.entries()].map(([meter_type, m]) => ({
-        brokerage_id: b.id,
-        meter_type,
-        period_start: periodStart,
-        period_end: periodEnd,
-        total_units: m.units,
-        total_cost_cents: m.cost,
-        computed_at: now.toISOString(),
-      }))
-      if (meterRows.length > 0) {
-        const { error } = await svc.from("meter_readings").insert(meterRows)
-        if (!error) out.meterRows += meterRows.length
-        else console.error(`[usage-metering] meter_readings insert refused for ${b.id}: ${error.message}`)
+      const byType = new Map<string, string>()
+      const leftover: string[] = []
+      for (const r of (standing ?? []) as Array<{ id: string; meter_type: string }>) {
+        if (byType.has(r.meter_type) || !meters.has(r.meter_type)) leftover.push(r.id)
+        else byType.set(r.meter_type, r.id)
+      }
+      let refused: string | null = null
+      for (const [meter_type, m] of meters) {
+        const row = { brokerage_id: b.id, meter_type, period_start: periodStart, period_end: periodEnd, total_units: m.units, total_cost_cents: m.cost, computed_at: now.toISOString() }
+        const id = byType.get(meter_type)
+        const { error } = id
+          ? await svc.from("meter_readings").update(row).eq("id", id).eq("brokerage_id", b.id)
+          : await svc.from("meter_readings").insert(row)
+        if (error) refused = error.message
+        else out.meterRows++
+      }
+      if (refused) console.error(`[usage-metering] meter_readings write refused for ${b.id}: ${refused}`)
+      else if (leftover.length > 0) {
+        const { error } = await svc.from("meter_readings").delete().eq("brokerage_id", b.id).in("id", leftover)
+        if (error) console.error(`[usage-metering] stale meter_readings not removed for ${b.id}: ${error.message}`)
       }
 
       // ── COST ALLOCATION: (agent|team, cost_type) → allocated cents ───────

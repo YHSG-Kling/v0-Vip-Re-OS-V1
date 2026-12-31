@@ -44,7 +44,9 @@ export function ValuationResultCard({
       ? "AI CMA"
       : methodology === "housecanary"
         ? "HouseCanary"
-        : methodology === "sqft_regional_average"
+        : methodology === "rentcast" || methodology === "batchdata"
+          ? "Automated estimate"
+          : methodology === "sqft_regional_average"
           ? "Flat-rate starting point"
           : "Manual"
 

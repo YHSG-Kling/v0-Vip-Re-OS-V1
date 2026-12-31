@@ -368,6 +368,7 @@ Respond with ONLY valid JSON array of 3 objects, no other text.
       brokerageId: context.brokerageId,
       listingId: typeof targeting.listing_id === "string" ? targeting.listing_id : null,
       teamId: (campaign as { team_id?: string | null }).team_id ?? null,
+      attribution: { adCampaignId, utmSource: platform || null, utmMedium: platform === "google" ? "paid_search" : "paid_social" },
     })
 
     const processedVariations: AdCreativeVariation[] = []
@@ -459,7 +460,9 @@ Respond with ONLY valid JSON array of 3 objects, no other text.
           const { createServiceClient } = await import("@/lib/supabase/service")
           const brand = await resolveTenantBrandForFinal(createServiceClient(), { brokerageId: context.brokerageId, agentUserId: userId })
           adFinal = await finalizeForDistribution({ assetKind: "ad_creative", text: variation.primaryText, tenantBrand: brand.brand })
-          const hard = [...adFinal.fairHousing, ...adFinal.brandVoice.prohibited.map((w) => `prohibited by the brand voice: "${w}"`)]
+          const { adFairHousingReason } = await import("./ad-plan")
+          const fields = await Promise.all([variation.headline, variation.description].map((t) => (t ? adFairHousingReason(t) : null)))
+          const hard = [...fields.filter((w): w is string => !!w), ...adFinal.fairHousing, ...adFinal.brandVoice.prohibited.map((w) => `prohibited by the brand voice: "${w}"`)]
           if (hard.length) complianceResult = { ...complianceResult, allowed: false, violations: [...(complianceResult.violations ?? []), ...hard] as any, blockedReason: "final_phase" } as typeof complianceResult
           else if (adFinal.text.trim() && adFinal.text.length <= 125) variation = { ...variation, primaryText: adFinal.text }
         } catch (finalErr) {
@@ -562,7 +565,7 @@ export async function approveCreativeVariation(
   // ── 1. Verify variation exists and is not already approved ──────────────────
   const { data: existing, error: fetchError } = await supabase
     .from("ad_creative_variations")
-    .select("id, approval_status, headline, primary_text, description")
+    .select("id, ad_campaign_id, approval_status, headline, primary_text, description, media_asset_url")
     .eq("id", variationId)
     .eq("brokerage_id", brokerageId)
     .maybeSingle()
@@ -581,6 +584,35 @@ export async function approveCreativeVariation(
   // TOMBSTONE: the requirePublishApprover call that stood here moved INTO decideContentPieceApproval (decideCreativeHere above).
   const authority = await decideCreativeHere(actor, variationId, "approve")
   if (!authority.ok) return { success: false, error: authority.error }
+
+  // Fair housing on every field (a hard flag goes to a person), and no picture ad without its logo (OI-W160-13).
+  {
+    const { adFairHousingReason } = await import("./ad-plan")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const svc = createServiceClient()
+    for (const text of [existing.headline, existing.primary_text, existing.description]) {
+      const why = text ? await adFairHousingReason(text) : null
+      if (!why) continue
+      const { escalateAd } = await import("./ad-manager")
+      await escalateAd(svc, brokerageId, existing.ad_campaign_id ?? null, "Fair housing: please review this ad", `Approval was refused. "${String(text).slice(0, 120)}". ${why}`)
+      return { success: false, error: why }
+    }
+    const { data: camp, error: campErr } = await svc.from("ad_campaigns").select("platform, team_id, agent_user_id").eq("id", existing.ad_campaign_id ?? "").eq("brokerage_id", brokerageId).maybeSingle()
+    if (campErr) return { success: false, error: "The campaign for this ad could not be read, so nothing was approved." }
+    if (camp && ["facebook", "instagram", "chatgpt"].includes(camp.platform)) {
+      const { adLogoFor, ADD_LOGO_FIRST } = await import("./launch-assembler")
+      const logo = await adLogoFor(svc, brokerageId, camp)
+      if (!logo) return { success: false, error: ADD_LOGO_FIRST }
+      // a ChatGPT card is sent as this URL, so the logo goes on the picture now (Meta composites at publish)
+      if (camp.platform === "chatgpt" && existing.media_asset_url) {
+        const { brandChatgptImage } = await import("./chatgpt-campaign")
+        const branded = await brandChatgptImage(brokerageId, existing.media_asset_url, logo)
+        if (!branded) return { success: false, error: "The logo could not be added to the picture, so nothing was approved." }
+        const { data: put, error: putErr } = await svc.from("ad_creative_variations").update({ media_asset_url: branded }).eq("id", variationId).eq("brokerage_id", brokerageId).select("id")
+        if (putErr || !put?.length) return { success: false, error: "The branded picture could not be saved, so nothing was approved." }
+      }
+    }
+  }
 
   // ── 2. Compliance gate — must pass before approval is granted ───────────────
   // Reconstruct the ad copy text from the stored variation for compliance eval.
@@ -750,45 +782,26 @@ export async function launchAdCampaign(
     }
   }
 
-  // ── 2. Update campaign status ───────────────────────────────────────────────
-  // The tenant predicate was present on the read above but MISSING on this write.
-  // Added, plus `.select("id")` so a no-op update cannot report a launch.
-  const { data: launched, error: updateError } = await supabase
-    .from("ad_campaigns")
-    .update({
-      status: "launching",
-      // kernel_event_id RETIRED (m597): the column linked to a kernel_events
-      // table that never existed, no publisher ever produced an id ("will be
-      // set by kernel event" was a promise nothing kept), and after the drop a
-      // write naming it would PGRST204-refuse the ENTIRE row — failing every
-      // launch. The durable event link is the lifecycle_events insert below.
-    })
-    .eq("id", campaignId)
-    .eq("brokerage_id", brokerageId)
-    .select("id")
-
-  if (updateError) {
-    return { success: false, error: updateError.message }
+  // ── 2. THE ONE LAUNCH DOOR (wave 160 F5) ────────────────────────────────────
+  // MERGED-THEN-DELETED: this used to flip the row to 'launching' itself, with no creative check, no connection check, no budget
+  // cap and no assembled payload, so the publisher skipped the row for ever. SURVIVOR: lib/ads/ad-manager.ts
+  // launchCampaignAsApprover (runAdHandler "launch_ad_campaign"), which also emits ad_campaign_launched.
+  const { launchCampaignAsApprover } = await import("@/lib/ads/ad-manager")
+  const { adSpendAuthority, requestAdLaunchApproval } = await import("@/lib/ads/ad-manager")
+  const { createServiceClient } = await import("@/lib/supabase/service")
+  const svc = createServiceClient()
+  const { data: full } = await svc.from("ad_campaigns").select("platform, agent_user_id, team_id, targeting_config").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+  // Not this person's money to release: file the request for the one who can (never a dead-end button).
+  const may = full ? await adSpendAuthority(svc, brokerageId, userId, full) : null
+  if (may && !may.mayRelease && may.mayRequest) {
+    const filed = await requestAdLaunchApproval(brokerageId, campaignId, userId, svc, may.waitsFor)
+    return { success: false, error: filed.ok ? `Sent for approval: ${may.waitsFor} releases this spend.` : filed.error }
   }
-
-  if (!launched?.length) {
-    return { success: false, error: "Campaign not found" }
+  const out = await launchCampaignAsApprover(brokerageId, campaignId, userId)
+  if (out.status !== "succeeded") {
+    const r = out.result as { reason?: string; error?: string }
+    return { success: false, error: r.reason ?? r.error ?? "The launch was refused" }
   }
-
-  // ── 3. Record lifecycle event ───────────────────────────────────────────────
-  await bestEffort(import("@/lib/kernel/emit").then((k) => k.emitKernelEvent({
-    brokerageId: brokerageId,
-    entityType: "ad_campaign",
-    entityId: campaignId,
-    event: "ad_campaign_launched",
-    actorUserId: userId,
-    metadata: {
-      platform: campaign.platform,
-      campaign_name: campaign.campaign_name,
-    },
-    auditOnly: true,
-  }).then(k.asWriteResult)), "lifecycle_events audit echo of a change the caller already made; a lost row is ledgered (service client) or logged (user client), never silently dropped")
-
   return { success: true }
 }
 
@@ -820,7 +833,32 @@ export async function updateCampaignStatus(
   const { ledgerSessionAction } = await import("@/lib/kernel/action-ledger")
   return ledgerSessionAction({ brokerageId: brokerageId, action: "marketing.ad_campaign.update_status", actor: { type: "user", userId: actor.userId }, subject: { type: "ad_campaign", id: campaignId }, riskClass: "FINANCIAL", reasonCode: "HUMAN_REQUESTED", detail: { status: newStatus } }, async () => {
 
+  // WAVE 160 (lane F5): 'launching' and 'live' are written only by the launch door and the provider's readback, and a pause is
+  // the platform's (ad-manager pauseAdCampaignAtProvider), never a word in our row.
+  if (newStatus === "launching" || newStatus === "live") return { success: false, error: "Use Launch: a campaign goes live only when the ad platform says so." }
+  if (newStatus === "paused") {
+    const { adCampaignReach } = await import("@/lib/ads/connection-status")
+    const { createServiceClient } = await import("@/lib/supabase/service")
+    const svc = createServiceClient()
+    const [reach, row] = await Promise.all([adCampaignReach(svc, brokerageId, actor.userId), svc.from("ad_campaigns").select("agent_user_id, team_id").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()])
+    if (row.error || !row.data || !reach(row.data)) return { success: false, error: "You can pause your own ads, or your team's if you lead it." }
+    const { pauseAdCampaignAtProvider } = await import("@/lib/ads/ad-manager")
+    const out = await pauseAdCampaignAtProvider(brokerageId, campaignId)
+    const r = out.result as { reason?: string; error?: string }
+    return out.status === "succeeded" ? { success: true } : { success: false, error: r.error ?? r.reason ?? "It was not paused." }
+  }
   const supabase = await createClient()
+
+  if (newStatus === "approved") {
+    const { data: kind, error: kindErr } = await supabase.from("ad_campaigns").select("platform, objective, team_id, agent_user_id").eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+    if (kindErr || !kind) return { success: false, error: "Campaign not found" }
+    if (kind.platform === "google" && kind.objective !== "leads") return { success: false, error: "Google campaigns run as search ads for leads. Change the goal to Leads, then approve." }
+    if (["facebook", "instagram", "chatgpt"].includes(kind.platform)) {
+      const { adLogoFor, ADD_LOGO_FIRST } = await import("@/lib/ads/launch-assembler")
+      const { createServiceClient } = await import("@/lib/supabase/service")
+      if (!(await adLogoFor(createServiceClient(), brokerageId, kind))) return { success: false, error: ADD_LOGO_FIRST }
+    }
+  }
 
   const { data: updated, error } = await supabase
     .from("ad_campaigns")

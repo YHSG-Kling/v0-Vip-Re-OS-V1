@@ -196,6 +196,28 @@ export function statedInvestorCriteriaFromForm(form: Record<string, unknown> | n
   return out
 }
 
+/**
+ * F7 (wave 160): the buyer journey forms' answers, keyed by the widget dataKeys the portal reads off contacts.metadata. They
+ * only rode the activity row, so the form "saved" and every widget went on asking. Client-STATED figures: never written to
+ * buyer_financial_profiles (the verified record). A blank or non-positive figure is left out — unknown stays unset.
+ */
+export function statedBuyerAnswersFromForm(taskType: string, form: Record<string, unknown> | null | undefined): Record<string, number | string> {
+  const out: Record<string, number | string> = {}
+  const money = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null }
+  const words = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 500) : null)
+  if (taskType === "pre_approval") {
+    const amount = money(form?.loan_amount)
+    if (amount !== null) out.pre_approval_amount = amount
+  } else if (taskType === "budget_setup") {
+    const max = money(form?.max_budget)
+    if (max !== null) out.budget_display = `Up to $${Math.round(max).toLocaleString("en-US")}`
+  } else if (taskType === "criteria_setup") {
+    const areas = words(form?.preferred_areas)
+    if (areas) out.preferred_areas = areas
+  }
+  return out
+}
+
 // ============================================================================
 // PERSONA CONFIGURATIONS
 // ============================================================================

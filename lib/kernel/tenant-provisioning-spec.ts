@@ -10,6 +10,8 @@
 //   • brokerage / multi_location — the owner is a pure administrator (no agents row);
 //                    producing agents are invited later.
 
+import { checkTeamName } from "../compliance-rules/law-rule-registry"
+
 /** Roles that ALWAYS carry a book of business (contacts.agent_id → agents.id). */
 export const AGENT_ROLES = new Set<string>(["agent", "isa", "team_lead"])
 
@@ -35,4 +37,17 @@ export function requiresOnboardingRow(userType: string, tier?: string | null): b
 /** A team tenant must have a teams row (team = team_lead + teams row). */
 export function ownerNeedsTeamRow(tier: string): boolean {
   return tier === "team"
+}
+
+/** The name of an AUTOMATIC owner team (LV-COMMS G11). The rows of the tenant's own states decide
+ *  (lib/compliance-rules/law-rule-registry.ts checkTeamName); a state with no row is not checked and is never branched on here.
+ *  TOMBSTONE: the nationwide brokerage-word regex and isBrokerageLikeName lived here; survivor: the registry rows
+ *  <state>.advertising.team_name (lib/compliance-rules/state-advertising-rules.json). */
+export function ownerTeamName(tenantName: string | null | undefined, states: ReadonlyArray<string | null | undefined> = []): string {
+  const name = (tenantName ?? "").trim()
+  if (!name) return "Owner Team"
+  for (const candidate of /\b(team|group)\b/i.test(name) ? [name, `${name} Team`] : [`${name} Team`]) {
+    if (!checkTeamName(candidate, states).problem) return candidate
+  }
+  return "Owner Team"
 }

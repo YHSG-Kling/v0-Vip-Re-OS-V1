@@ -25,6 +25,7 @@ import { isLeadRejected, LEAD_REJECTED_REFUSAL } from "@/app/types/lead-manageme
 import { peopleDataProfileToContactColumns, HOUSEHOLD_FINANCIAL_CONTACT_COLUMNS } from '@/lib/lead-pipeline/enrichment-column-map'
 import { mergeLifeEvents } from '@/lib/enrichment/life-event-vocabulary'
 import { resolveLeadAcquisitionCost } from './acquisition-cost'
+import { paidSourceFromPageUrl } from '@/lib/lead-assignment/paid-source-owner'
 import { ENUM_VOCABULARIES, normalizeEnumValue } from '@/lib/data-steward/value-normalizer'
 import { canonicalContactType, isStorableContactType, writableContactType, lifetimeTypeWriteVerdict, sphereTagWriteVerdict, isSpherePartner, CONTACT_INTENTS, LIFETIME_CUSTOMER_TYPE, LIFETIME_REVIEW_TAG, MET_IN_PERSON_ACTIVITY_TYPE, type ContactIntent, type ContactTypeChoice } from "@/lib/contact-types"
 import { normalizeContactPersona } from "@/lib/campaigns/contact-sources"
@@ -338,6 +339,7 @@ async function convertLeadOnce(
       brokerageId: data.brokerageId,
       costPerRecord: data.lead.cost_per_record ?? null,
       campaignAttributionId: data.lead.campaign_attribution_id ?? null,
+      adCampaignId: paidSourceFromPageUrl((data.lead as { source_page_url?: string | null }).source_page_url)?.adCampaignId ?? null,
     })
     if (acquisition.warnings.length > 0) {
       console.warn(`[createContactFromLead] acquisition-cost warnings for lead ${data.leadId}:`, acquisition.warnings)

@@ -56,7 +56,7 @@ interface ReelBrandScope {
 /** The tenant's video brand through the ONE brand cascade (resolveBrandContext),
  *  adapted to the shape every reel composition's `brand` prop consumes. */
 export async function resolveReelBrand(svc: any, brokerageId: string, scope: ReelBrandScope = {}): Promise<ReelBrand> {
-  let name = "Your Brokerage", primary: string | null = null, logo: string | null = null, accent: string | null = null
+  let name = "", primary: string | null = null, logo: string | null = null, accent: string | null = null
   try {
     // The team tier is keyed by teams.id; an agent-scoped render finds it
     // through agents.team_id (users.id → agents.user_id — the two id classes
@@ -76,7 +76,9 @@ export async function resolveReelBrand(svc: any, brokerageId: string, scope: Ree
     primary = ctx.visual.primaryColor
     logo = ctx.visual.logoUrl
     accent = ctx.visual.accentColor
-  } catch { /* defaults below */ }
+  } catch { /* colours and logo fall to the defaults below; the NAME has none */ }
+  // LV-COMMS G12: a reel never prints a placeholder where the brokerage's name belongs.
+  if (!name.trim() || /^Brokerage [0-9a-f]{8}$/i.test(name.trim())) throw new Error("Held: the brokerage's name could not be read, so no reel was made.")
   return {
     primaryColor: HEX.test(primary ?? "") ? (primary as string) : "#0F172A",
     accentColor: HEX.test(accent ?? "") ? (accent as string) : "#F59E0B",

@@ -401,6 +401,7 @@ const ANNUAL_ESCALATE_DAYS = 3
 const ANNUAL_HOLD_DAYS = 2
 /** A held renewal whose notice is still undelivered after this long is raised again, once. */
 const HOLD_FOLLOW_UP_DAYS = 7
+<<<<<<< HEAD
 /** B-03 (clearance memo; 02 §4): a renewal that changes the price is announced this long ahead — monthly plans included. A
  *  monthly notice goes out 7 days ahead, so a monthly renewal that changes the price is held until this long after the notice
  *  first reached the subscriber (the release reads the lead from the hold). */
@@ -412,6 +413,8 @@ const PRICE_OR_TERMS_CHANGE = "the price or terms change"
  *  reading is followed). It opens a week before the window closes, so a daily tick has seven tries. */
 const SECOND_ANNUAL_OPEN_DAYS = 22
 const SECOND_ANNUAL_CLOSE_DAYS = 15
+=======
+>>>>>>> 4c4a833dc
 
 export type LifecycleReminderKind = "trial_end" | "renewal"
 
@@ -1063,6 +1066,7 @@ export async function sendSubscriptionConfirmation(
 }
 
 /**
+<<<<<<< HEAD
  * THE CANCELLATION CONFIRMATION (02 §5 "We confirm every cancellation by email"), on the billing rail: once per subscription and
  * end date, to the people who answer for the charge. It states that nothing more is charged, the date access ends in the
  * brokerage's recorded zone, and that cancelling deletes nothing (OI-W160-6). Not sent → platform billing is told; the
@@ -1107,6 +1111,8 @@ export async function sendCancellationConfirmation(
 }
 
 /**
+=======
+>>>>>>> 4c4a833dc
  * Send one lifecycle reminder to the people who answer for the tenant's charge (billingNoticeAudience) through dispatchEmail.
  * Each recipient's send carries the ledger cycle `${cycle}:${userId}` on subject = the subscription, so it is at-most-once per
  * cycle no matter how many sweeps or webhook deliveries ask. systemSource 'billing_lifecycle' is a BILLING_NOTICE_SOURCE — it
@@ -1244,6 +1250,7 @@ const RESUME_ACTION = "billing.subscription.resume_renewal"
  * tick until the original charge date (one ledger cycle a day, so the failure cap cannot end it). A hold that lands after the
  * subscriber was emailed the original date sends one corrected notice, keyed on the hold, in the held wording.
  */
+<<<<<<< HEAD
 /**
  * B-02: the SECOND annual notice, on the same rail as the first (sendSubscriptionReminder — no second sender). Sent only after
  * the first notice reached someone ON TIME (the full 30 days ahead) and while nothing holds the renewal: a first notice that was
@@ -1268,6 +1275,8 @@ async function sendSecondAnnualNotice(svc: any, row: LifecycleSubRow, longTerm: 
   }
 }
 
+=======
+>>>>>>> 4c4a833dc
 async function guardRenewal(
   svc: any,
   sub: LifecycleSubRow,
@@ -1279,6 +1288,7 @@ async function guardRenewal(
 ): Promise<{ held: boolean; error: string | null }> {
   const end = Date.parse(plan.aboutIso)
   const left = end - now.getTime()
+<<<<<<< HEAD
   const delivered = !!r && (r.sent > 0 || r.replayed > 0)
   if (r?.nothingDue) return { held: false, error: null }
   // B-03: a MONTHLY renewal that changes the price is announced PRICE_CHANGE_NOTICE_DAYS ahead, not 7. Asked only when the
@@ -1287,12 +1297,21 @@ async function guardRenewal(
   const changeOf = async () => (compared === undefined ? (compared = await renewalChangesTerms(sub.stripe_subscription_id!, deps.stripe)) : compared)
   const priceLead = async (span: number) => !longTerm && span >= RENEWAL_REMINDER_DAYS * DAY_MS && span < PRICE_CHANGE_NOTICE_DAYS * DAY_MS && (await changeOf()) === PRICE_OR_TERMS_CHANGE
   let leadDays = longTerm ? ANNUAL_REMINDER_DAYS : RENEWAL_REMINDER_DAYS
+=======
+  const lead = (longTerm ? ANNUAL_REMINDER_DAYS : RENEWAL_REMINDER_DAYS) * DAY_MS
+  const delivered = !!r && (r.sent > 0 || r.replayed > 0)
+  if (r?.nothingDue) return { held: false, error: null }
+>>>>>>> 4c4a833dc
   const tell = (cycle: string, reason: string) => alertHeldNotice(svc, { brokerageId: sub.brokerage_id, subscriptionId: sub.id, kind: "renewal", cycle, reason }, deps.notifyStaff)
   const term = longTerm ? "ANNUAL" : "MONTHLY"
   let why: string
   if (!r) {
+<<<<<<< HEAD
     if (await priceLead(left)) leadDays = PRICE_CHANGE_NOTICE_DAYS
     if (left >= leadDays * DAY_MS) return { held: false, error: null }
+=======
+    if (left >= lead) return { held: false, error: null }
+>>>>>>> 4c4a833dc
     const keys = await executedNoticeKeys(svc, sub)
     // Already told (its dates are what they were told), or unreadable: the call after the send decides.
     if (keys.error || firstDelivery(keys.at, plan.cycle) !== null) return { held: false, error: null }
@@ -1304,6 +1323,7 @@ async function guardRenewal(
       console.error("[billing] renewal pre-hold read:", (err as Error)?.message) // the call after the send holds or escalates
       return { held: false, error: null }
     }
+<<<<<<< HEAD
     why = `the notice cannot now reach the subscriber ${leadDays} days before the charge${leadDays === PRICE_CHANGE_NOTICE_DAYS && !longTerm ? " (the renewal changes the price)" : ""}`
   } else if (delivered) {
     const keys = await executedNoticeKeys(svc, sub)
@@ -1312,6 +1332,14 @@ async function guardRenewal(
     const lead = leadDays * DAY_MS
     if (end - first >= lead || first + lead <= now.getTime()) return { held: false, error: null }
     why = `the notice was first delivered ${Math.round(((end - first) / DAY_MS) * 10) / 10} days before the charge, under the ${leadDays}-day lead`
+=======
+    why = `the notice cannot now reach the subscriber ${lead / DAY_MS} days before the charge`
+  } else if (delivered) {
+    const keys = await executedNoticeKeys(svc, sub)
+    const first = firstDelivery(keys.at, plan.cycle) ?? now.getTime()
+    if (end - first >= lead || first + lead <= now.getTime()) return { held: false, error: null }
+    why = `the notice was first delivered ${Math.round(((end - first) / DAY_MS) * 10) / 10} days before the charge, under the ${lead / DAY_MS}-day lead`
+>>>>>>> 4c4a833dc
   } else {
     if (left > ANNUAL_ESCALATE_DAYS * DAY_MS) return { held: false, error: null }
     why = r.held ?? r.error ?? "no send succeeded"
@@ -1320,7 +1348,11 @@ async function guardRenewal(
   }
   // A routine MONTHLY renewal at the same price is charged as planned (OI-W160-14): the notice keeps retrying, staff are told.
   if (!longTerm) {
+<<<<<<< HEAD
     const change = await changeOf()
+=======
+    const change = await renewalChangesTerms(sub.stripe_subscription_id!, deps.stripe)
+>>>>>>> 4c4a833dc
     if (!change) return { held: false, error: null }
     why = `${why}; ${change}`
   }
@@ -1329,7 +1361,11 @@ async function guardRenewal(
     { brokerageId: sub.brokerage_id, action: HOLD_ACTION, actor: { type: "system" },
       subject: { type: "subscription", id: sub.id }, reasonCode: "COMPLIANCE_NOTICE",
       reasonDetail: `renewal held: ${why}`.slice(0, 500), cycle: `hold:${plan.cycle}:${now.toISOString().slice(0, 10)}`, riskClass: "FINANCIAL",
+<<<<<<< HEAD
       systemSource: "billing_lifecycle", detail: { renewal: plan.aboutIso, behavior: "keep_as_draft", leadDays, correction: delivered } },
+=======
+      systemSource: "billing_lifecycle", detail: { renewal: plan.aboutIso, behavior: "keep_as_draft", correction: delivered } },
+>>>>>>> 4c4a833dc
     async () => {
       try {
         const pause = deps.pauseRenewal ?? ((id: string) => stripePauseCollection(id, true, "keep_as_draft"))
@@ -1350,7 +1386,11 @@ async function guardRenewal(
   )
   if (outcome === "replayed") return { held: false, error: null }
   if (outcome === "held") {
+<<<<<<< HEAD
     await tell(`hold:${plan.cycle}`, `The renewal is HELD: collection is paused (invoice kept as draft), confirmed by Stripe; service continues. ${why}. The daily run sends the notice if it has not arrived and resumes collection by itself ${leadDays} days after first delivery.`)
+=======
+    await tell(`hold:${plan.cycle}`, `The renewal is HELD: collection is paused (invoice kept as draft), confirmed by Stripe; service continues. ${why}. The daily run sends the notice if it has not arrived and resumes collection by itself ${lead / DAY_MS} days after first delivery.`)
+>>>>>>> 4c4a833dc
     // Already emailed the original date → the corrected notice now; the release retries it and does not resume without it.
     if (delivered) await sendSubscriptionReminder(svc, sub, { kind: "renewal", cycle: movedCycle(plan.cycle), aboutIso: plan.aboutIso, held: { now } }, { send: deps.send, stripe: deps.stripe, notifyStaff: deps.notifyStaff })
     return { held: true, error: null }
@@ -1369,7 +1409,11 @@ async function guardRenewal(
  */
 async function releaseRenewalHolds(svc: any, now: Date, deps: LifecycleSweepDeps, out: LifecycleSweepResult): Promise<Set<string>> {
   const stillHeld = new Set<string>()
+<<<<<<< HEAD
   type H = { brokerage_id: string; subject_id: string; action: string; status: string; detail: { renewal?: string; correction?: boolean; leadDays?: number } | null }
+=======
+  type H = { brokerage_id: string; subject_id: string; action: string; status: string; detail: { renewal?: string; correction?: boolean } | null }
+>>>>>>> 4c4a833dc
   const keyOf = (h: H) => (h.detail?.renewal ? `${h.subject_id}:${reminderCycle("renewal", h.detail.renewal)}` : null)
   // EVERY hold, oldest first, a page at a time, keeping only the unreleased: no cap across tenants can hide an old one.
   const open: H[] = []
@@ -1427,9 +1471,13 @@ async function releaseRenewalHolds(svc: any, now: Date, deps: LifecycleSweepDeps
         continue
       }
       const interval = sub.items?.data?.[0]?.price?.recurring
+<<<<<<< HEAD
       // The hold's own lead (B-03: a monthly price change waits PRICE_CHANGE_NOTICE_DAYS); an older hold without one, by its term.
       const heldLead = Number(h.detail?.leadDays)
       const lead = (Number.isFinite(heldLead) && heldLead > 0 ? heldLead : interval?.interval === "month" && (interval.interval_count ?? 1) < 12 ? RENEWAL_REMINDER_DAYS : ANNUAL_REMINDER_DAYS) * DAY_MS
+=======
+      const lead = (interval?.interval === "month" && (interval.interval_count ?? 1) < 12 ? RENEWAL_REMINDER_DAYS : ANNUAL_REMINDER_DAYS) * DAY_MS
+>>>>>>> 4c4a833dc
       if (now.getTime() < first + lead) continue
       const { withActionLedger } = await import("@/lib/kernel/action-ledger")
       const outcome = await withActionLedger<"resumed" | "unconfirmed" | "replayed">(
@@ -1732,7 +1780,10 @@ export async function runSubscriptionLifecycleSweep(svc: any, now: Date = new Da
           const g = pre && (pre.held || pre.error) ? pre : await guardRenewal(svc, row, reminder, r, !!longTerm, now, deps)
           if (g.held) out.renewalsHeld += 1
           if (g.error) out.errors.push(`${row.id}: ${g.error}`)
+<<<<<<< HEAD
           if (!g.held) await sendSecondAnnualNotice(svc, row, !!longTerm, reminder.cycle, stillHeld, now, deps, out)
+=======
+>>>>>>> 4c4a833dc
         }
       }
     } catch (e) {

@@ -37,12 +37,13 @@ async function requireBrokerCtx(mode: "read" | "write"): Promise<{ ok: true; bro
 async function loadReadiness(svc: any, brokerageId: string): Promise<PhoneTestReadiness & { numbers: string[] }> {
   const [{ state }, { data: numbers, error }] = await Promise.all([
     loadA2pState(svc, brokerageId),
-    svc.from("tenant_phone_numbers").select("phone_number").eq("brokerage_id", brokerageId).eq("is_active", true).limit(20),
+    svc.from("tenant_phone_numbers").select("phone_number, twilio_number_sid").eq("brokerage_id", brokerageId).eq("is_active", true).limit(1000),
   ])
   // A refused read is NOT "no numbers" — fail closed with the refusal named.
   // outstanding: [] — nothing is listed as outstanding from a read that did not happen; the reason says why (lane WE).
   if (error) return { ready: false, lanes: [], reason: `Could not read your phone numbers (${error.message}) — the test is refused until the read succeeds.`, outstanding: [], numbers: [] }
-  const rows = ((numbers ?? []) as Array<{ phone_number: string }>)
+  if ((numbers?.length ?? 0) >= 1000) return { ready: false, lanes: [], reason: "Could not check your phone numbers fully (the list was cut off) — the test is refused.", outstanding: [], numbers: [] }
+  const rows = ((numbers ?? []) as Array<{ phone_number: string; twilio_number_sid: string | null }>)
   return { ...assessPhoneTestReadiness(state, rows), numbers: rows.map((n) => n.phone_number) }
 }
 

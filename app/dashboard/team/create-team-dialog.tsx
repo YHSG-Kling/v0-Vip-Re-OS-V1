@@ -58,11 +58,11 @@ export function CreateTeamDialog({ agents, userRole }: CreateTeamDialogProps) {
 
     setLoading(true)
     try {
-      await createTeam({
+      const made = await createTeam({
         teamName: teamName.trim(),
         teamLeaderId,
       })
-      toast({ title: "Team created", description: `${teamName} is ready. Add members from the team detail page.` })
+      toast({ title: "Team created", description: `${teamName} is ready. Add members from the team detail page.${made.advisory ? ` Name not checked: ${made.advisory}.` : ""}` })
       setOpen(false)
       setTeamName("")
       setTeamLeaderId("")

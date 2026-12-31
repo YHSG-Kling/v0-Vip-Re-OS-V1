@@ -213,7 +213,7 @@ function seed(over: { plan?: string; a2p?: Row | null; subaccount?: boolean } = 
   const creds: Row[] = []
   if (over.subaccount !== false) creds.push({ id: "pc-sub-b1", brokerage_id: B1, platform: "twilio_subaccount", account_id: AC_SUB1, access_token: SUB_TOKEN, owner_type: "brokerage", owner_id: B1, is_active: true, config: {} })
   creds.push({ id: "pc-sub-b2", brokerage_id: B2, platform: "twilio_subaccount", account_id: AC_SUB2, access_token: "sub-token-FIXTURE-b2", owner_type: "brokerage", owner_id: B2, is_active: true, config: {} })
-  if (over.a2p !== null) creds.push({ id: "pc-a2p-b1", brokerage_id: B1, platform: "twilio_a2p", is_active: true, config: over.a2p ?? { campaign_sid: "QE" + "0".repeat(32), campaign_status: "VERIFIED" } })
+  if (over.a2p !== null) creds.push({ id: "pc-a2p-b1", brokerage_id: B1, platform: "twilio_a2p", is_active: true, config: over.a2p ?? { campaign_sid: "QE" + "0".repeat(32), campaign_status: "VERIFIED", attached_number_sids: ["PN-n-a", "PN-n-t2", "PN-n-t1", "PN-n-main"] } })
   return memSupabase({
     brokerages: [{ id: B1, name: "Alpha Realty", plan_tier: over.plan ?? "multi_location", state: "FL" }, { id: B2, name: "Other Realty", plan_tier: "multi_location", state: "CA" }],
     users,
@@ -224,12 +224,13 @@ function seed(over: { plan?: string; a2p?: Row | null; subaccount?: boolean } = 
     team_members: [{ id: "tm-b", agent_id: AGENT.B, team_id: TEAM1, brokerage_id: B1, is_active: true }],
     platform_credentials: creds,
     // ORDER MATTERS for the TR-S1 control: A's own line first, then another team's line, then the main line.
+    // FIXTURE MOVED (wave 160 F6): a local line is "approved" only once its Twilio record is in the campaign's sender pool.
     tenant_phone_numbers: [
-      { id: "n-a", brokerage_id: B1, phone_number: NUM.A_LINE, phone_digits: NUM.A_LINE.slice(1), agent_user_id: U.A, scope_type: "agent", team_id: null, location_id: null, is_active: true },
-      { id: "n-t2", brokerage_id: B1, phone_number: NUM.T2, phone_digits: NUM.T2.slice(1), agent_user_id: null, scope_type: "team", team_id: TEAM2, location_id: null, is_active: true },
-      { id: "n-t1", brokerage_id: B1, phone_number: NUM.T1, phone_digits: NUM.T1.slice(1), agent_user_id: null, scope_type: "team", team_id: TEAM1, location_id: null, is_active: true },
-      { id: "n-main", brokerage_id: B1, phone_number: NUM.MAIN, phone_digits: NUM.MAIN.slice(1), agent_user_id: null, scope_type: "brokerage", team_id: null, location_id: null, is_active: true },
-      { id: "n-b2", brokerage_id: B2, phone_number: NUM.B2_MAIN, phone_digits: NUM.B2_MAIN.slice(1), agent_user_id: null, scope_type: "brokerage", team_id: null, location_id: null, is_active: true },
+      { id: "n-a", twilio_number_sid: "PN-n-a", brokerage_id: B1, phone_number: NUM.A_LINE, phone_digits: NUM.A_LINE.slice(1), agent_user_id: U.A, scope_type: "agent", team_id: null, location_id: null, is_active: true },
+      { id: "n-t2", twilio_number_sid: "PN-n-t2", brokerage_id: B1, phone_number: NUM.T2, phone_digits: NUM.T2.slice(1), agent_user_id: null, scope_type: "team", team_id: TEAM2, location_id: null, is_active: true },
+      { id: "n-t1", twilio_number_sid: "PN-n-t1", brokerage_id: B1, phone_number: NUM.T1, phone_digits: NUM.T1.slice(1), agent_user_id: null, scope_type: "team", team_id: TEAM1, location_id: null, is_active: true },
+      { id: "n-main", twilio_number_sid: "PN-n-main", brokerage_id: B1, phone_number: NUM.MAIN, phone_digits: NUM.MAIN.slice(1), agent_user_id: null, scope_type: "brokerage", team_id: null, location_id: null, is_active: true },
+      { id: "n-b2", twilio_number_sid: "PN-n-b2", brokerage_id: B2, phone_number: NUM.B2_MAIN, phone_digits: NUM.B2_MAIN.slice(1), agent_user_id: null, scope_type: "brokerage", team_id: null, location_id: null, is_active: true },
     ],
     phone_number_events: [], agent_action_ledger: [],
   }, { uuidIds: true, stampCreatedAt: true })
@@ -415,12 +416,16 @@ async function main() {
   }
 
   // ═══ TR-01 / TR-S1 / TR-S2 · THE SENDER ══════════════════════════════════════════════════════════════════════════════
+  // FIXTURE MOVED (wave 160 lane LV-COMMS): choosing a number now points its texts at the inbound route, and texts wait for one
+  // delivered reply. The simulated carrier answers the binding and the reply is recorded; the sender rules judged are unchanged.
+  const inboundDeps = { appUrl: "https://app.example.test", binder: async () => ({ ok: true, error: null }) }
   const connectA = async (mem: MemClient, registration: string) => {
     await connectVia(mem, ACTOR.A, { type: "agent", id: U.A }, AC_A)
     const reader = { findNumber: async (creds: any, e164: string) => ({ ok: true, status: 200, data: creds.accountSid === AC_A && e164 === NUM.A_OWN_CONN ? { sid: "PN" + "a".repeat(32) } : null, error: null }) }
-    const chosen = await TC.chooseConnectionNumber(mem, { brokerageId: B1, owner: { type: "agent", id: U.A }, e164: NUM.A_OWN_CONN }, { reader, platformToken: PLATFORM_TOKEN })
+    const chosen = await TC.chooseConnectionNumber(mem, { brokerageId: B1, owner: { type: "agent", id: U.A }, e164: NUM.A_OWN_CONN }, { reader, platformToken: PLATFORM_TOKEN, ...inboundDeps })
     const row = byoRows(mem).find((r) => r.owner_id === U.A)
     if (row) row.config = { ...row.config, registration: { status: registration, checked_at: null } }
+    if (row && chosen?.ok) await TC.markConnectionInboundProven(mem, { connectionId: row.id, brokerageId: B1, toNumber: NUM.A_OWN_CONN })
     return chosen
   }
   section("TR-01 · an agent with a connected account sends on ITS AccountSid; a teammate without one uses the brokerage's managed path")
@@ -451,7 +456,8 @@ async function main() {
     const memT = seed(); G.__TW.mem = memT
     await connectVia(memT, ACTOR.LEAD, { type: "team", id: TEAM1 }, AC_T)
     const trow = byoRows(memT).find((r) => r.owner_id === TEAM1)!
-    trow.config = { ...trow.config, from_number: "+13055550177", registration: { status: "approved" } }
+    // FIXTURE MOVED (wave 160 lane LV-COMMS): texts wait for one delivered reply — recorded here as the number's proof.
+    trow.config = { ...trow.config, from_number: "+13055550177", registration: { status: "approved" }, inbound_route: { proven_number: "+13055550177" } }
     const bt = await TT.resolveTelephoneSender(memT, { brokerageId: B1, sender: { kind: "agent", userId: U.B }, purpose: "sms" })
     const ct = await TT.resolveTelephoneSender(memT, { brokerageId: B1, sender: { kind: "agent", userId: U.C }, purpose: "sms" })
     trow.config = { ...trow.config, delegate_to_members: false }
@@ -576,8 +582,11 @@ async function main() {
   /** The brokerage admin connects the brokerage's own account; optionally chooses its number (verified IN that account). */
   const connectBrokerage = async (mem: MemClient, opts: { chooseNumber?: boolean; registration?: string; delegate?: boolean } = {}) => {
     const connected = await connectVia(mem, ACTOR.ADMIN, BRK, AC_BRK)
-    const chosen = opts.chooseNumber === false ? null : await TC.chooseConnectionNumber(mem, { brokerageId: B1, owner: BRK, e164: NUM.BRK_CONN }, { reader: brkReader, platformToken: PLATFORM_TOKEN })
+    const chosen = opts.chooseNumber === false ? null : await TC.chooseConnectionNumber(mem, { brokerageId: B1, owner: BRK, e164: NUM.BRK_CONN }, { reader: brkReader, platformToken: PLATFORM_TOKEN, ...inboundDeps })
     const row = byoRows(mem).find((r) => r.owner_type === "brokerage" && r.owner_id === B1)
+    if (row && chosen?.ok) await TC.markConnectionInboundProven(mem, { connectionId: row.id, brokerageId: B1, toNumber: NUM.BRK_CONN })
+    const proven = byoRows(mem).find((r) => r.id === row?.id)
+    if (row && proven) row.config = proven.config
     if (row) row.config = { ...row.config, registration: { status: opts.registration ?? "approved", checked_at: null }, ...(opts.delegate === false ? { delegate_to_members: false } : {}) }
     return { connected, chosen, row }
   }
@@ -1159,15 +1168,18 @@ async function main() {
       moved?.allowed === true && moved.recipientTimezone === "America/New_York" && moved.recipientState === "FL" && moved.basis === "verified_address", moved)
     const late = new Date("2026-01-16T01:30:00.000Z") // 20:30 ET · 19:30 CT
     const atEight = new Date("2026-01-15T13:30:00.000Z") // 08:30 ET · 07:30 CT
-    const movedEarly = CC.checkQuietHours("+15125550199", atEight, { verifiedState: "FL" })
+    // FIXTURE MOVED (wave 160 LP1): the county picks a Florida zone, so these carry an Eastern ZIP (no ZIP = both zones).
+    const movedEarly = CC.checkQuietHours("+15125550199", atEight, { verifiedState: "FL", verifiedZip: "33101" })
     const areaOnlyEarly = CC.checkQuietHours("+15125550199", atEight)
     check("TR-B1 NEGATIVE (the moved person) at 08:30 New York / 07:30 Chicago the Florida resident IS reachable — the Texas area code would have said no; the same number with no verified address is held",
       movedEarly?.allowed === true && areaOnlyEarly?.allowed === false, { movedEarly, areaOnlyEarly })
-    const same = CC.checkQuietHours("+13055550123", atEight, { verifiedState: "FL" })
+    const same = CC.checkQuietHours("+13055550123", atEight, { verifiedState: "FL", verifiedZip: "33101" })
     check("TR-B1 POSITIVE (the same-area case) a (305) number with a verified Florida address → Florida time, allowed at 08:30", same?.allowed === true && same.recipientState === "FL", same)
     const lateFl = CC.checkQuietHours("+15125550199", late, { verifiedState: "FL" })
     const lateTx = CC.checkQuietHours("+15125550199", late, { verifiedState: "TX" })
-    check("TR-B1 NEGATIVE at 20:30 New York a verified Florida resident is still open and a verified TEXAS resident is open too (19:30) — at 21:05 New York only the Texan is", lateFl?.allowed === true && lateTx?.allowed === true
+    // RULE MOVED BY THE OWNER (wave 160 LP1, OI-W160-11, the Florida row in the law-rule registry, Fla. Stat. § 501.616(6): calls end at 8pm).
+    check("TR-B1 NEGATIVE at 20:30 New York a verified Florida resident is closed (8pm state row) and a verified TEXAS resident is open (19:30) — at 21:05 New York only the Texan is", lateFl?.allowed === false && lateTx?.allowed === true
+      && CC.checkQuietHours("+15125550199", new Date("2026-01-16T00:30:00.000Z"), { verifiedState: "FL" })?.allowed === true
       && CC.checkQuietHours("+15125550199", new Date("2026-01-16T02:05:00.000Z"), { verifiedState: "FL" })?.allowed === false
       && CC.checkQuietHours("+15125550199", new Date("2026-01-16T02:05:00.000Z"), { verifiedState: "TX" })?.allowed === true, { lateFl, lateTx })
     const explicit = CC.checkQuietHours("+13055550123", at, { explicitTimeZone: "America/Los_Angeles", verifiedState: "FL" })

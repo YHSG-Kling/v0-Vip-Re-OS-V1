@@ -16,6 +16,7 @@
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import { dispatchSms } from "@/lib/providers/dispatch"
+import { withBrokerageName } from "@/lib/brand-template-registry/brand-requirements"
 import { resolveBrandContext } from "@/lib/branding/resolve-brand-context"
 
 export interface OrchestrateSmsPresetSendArgs {
@@ -77,11 +78,11 @@ export async function orchestrateSmsPresetSend(
     agentUserId: args.agentUserId ?? null,
   })
 
-  const message = interpolate(preset.body, {
+  const message = withBrokerageName(interpolate(preset.body, {
     first_name:     args.recipientFirstName ?? "",
     agent_name:     brand.agentName ?? brand.displayName,
     brokerage_name: brand.brokerageName,
-  })
+  }), brand.brokerageName)
 
   const dispatch = await dispatchSms({
     brokerageId: args.brokerageId,

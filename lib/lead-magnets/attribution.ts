@@ -32,6 +32,17 @@ export interface LeadMagnetAttribution {
   creative?: string | null
   /** The tracked QR slug the visitor scanned (qr_codes.slug). */
   qr?: string | null
+  /** The ad platform's own click id, appended by the platform when somebody clicks the ad (Meta, Google, TikTok, Microsoft). */
+  fbclid?: string | null
+  gclid?: string | null
+  ttclid?: string | null
+  msclkid?: string | null
+}
+
+/** PURE. What shows a page hit came from a click on the ad, and not only from a copied link. */
+export interface WebClick { clickId: boolean; paidAi: boolean; qr: boolean }
+export function webClickOf(a: LeadMagnetAttribution | null | undefined): WebClick {
+  return { clickId: !!(a?.fbclid || a?.gclid || a?.ttclid || a?.msclkid), paidAi: a?.utmSource === "chatgpt" && a?.utmMedium === "paid_ai", qr: !!a?.qr }
 }
 
 /** The query-string names — ONE vocabulary for writer and reader.
@@ -45,6 +56,10 @@ export const LEAD_MAGNET_ATTRIBUTION_PARAMS: Readonly<Record<keyof LeadMagnetAtt
   adCampaignId: "ad_campaign_id",
   creative: "creative",
   qr: "qr",
+  fbclid: "fbclid",
+  gclid: "gclid",
+  ttclid: "ttclid",
+  msclkid: "msclkid",
 })
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -102,6 +117,10 @@ export function parseLeadMagnetAttribution(src: ParamSource): LeadMagnetAttribut
     adCampaignId: cleanUuid(readParam(src, p.adCampaignId)),
     creative: attributionSlug(readParam(src, p.creative)),
     qr: attributionSlug(readParam(src, p.qr)),
+    fbclid: cleanText(readParam(src, p.fbclid)),
+    gclid: cleanText(readParam(src, p.gclid)),
+    ttclid: cleanText(readParam(src, p.ttclid)),
+    msclkid: cleanText(readParam(src, p.msclkid)),
   }
   return hasAttribution(out) ? out : null
 }
@@ -175,4 +194,19 @@ export function sourceChannelFor(a: LeadMagnetAttribution | null | undefined): "
   if (a.qr) return "qr_code"
   if (a.adCampaignId || /^paid/.test((a.utmMedium ?? "").toLowerCase()) || (a.utmMedium ?? "").toLowerCase() === "cpc") return "paid_ad"
   return "online_form"
+}
+
+/**
+ * ROUTE TO WHO PAID (OI-W160-2): what a public door adds to captureContact from the page's own query. `ad_campaign_id` is the ONE
+ * paid tag; capture verifies it (live campaign, this tenant) before anything is stamped. No tag → nothing added.
+ */
+export function captureAttributionFields(
+  query: ParamSource | string,
+): { paidSource?: import("@/lib/lead-assignment/paid-source-owner").PaidSourceRef; utm_source?: string; utm_medium?: string; utm_campaign?: string } {
+  const a = parseLeadMagnetAttribution(typeof query === "string" ? new URLSearchParams(query) : query)
+  if (!a?.adCampaignId) return {}
+  return {
+    paidSource: { via: "web", adCampaignId: a.adCampaignId, click: webClickOf(a) },
+    ...(a.utmSource ? { utm_source: a.utmSource } : {}), ...(a.utmMedium ? { utm_medium: a.utmMedium } : {}), ...(a.utmCampaign ? { utm_campaign: a.utmCampaign } : {}),
+  }
 }

@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * WAVE 159 ROUND QZ — LANE SE: the PUBLIC pages, as a home buyer meets them (screen pass 5), and the floating launchers.
  *
@@ -205,7 +206,7 @@ async function main() {
   const agentTables = (email: string | null) => ({
     agents: [{ id: "a1", public_slug: "jordan-reyes", user_id: "u1", brokerage_id: "b1", license_number: "SL3401", license_state: "FL", photo_url: null, bio: "Port Wren native; I help first-time buyers and downsizers.", specializations: null, years_experience: 9, phone_mobile: "(850) 555-0188", phone_office: null, total_sales_lifetime: null, listings_active: 2 }],
     users: [{ id: "u1", first_name: "Jordan", last_name: "Reyes", email, phone: null }],
-    brokerages: [{ id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", logo_url: null, primary_color: "#1d4ed8", slug: "larkhaven", widget_enabled: true }],
+    brokerages: [{ id: "b1", name: "Larkhaven Realty", phone: "(850) 555-0142", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1d4ed8", slug: "larkhaven", widget_enabled: true }],
     listings: [
       { id: uuid(6), agent_id: "a1", address: "214 Heron Bay Drive", city: "Port Wren", state: "FL", list_price: 425000, bedrooms: 3, bathrooms: 2, sqft: 1850, status: "active", deleted_at: null, primary_photo_url: null },
       { id: uuid(7), agent_id: "a1", address: "9 Osprey Lane", city: "Port Wren", state: "FL", list_price: 389000, bedrooms: 2, bathrooms: 2, sqft: 1320, status: "active", deleted_at: null, primary_photo_url: null },
@@ -268,7 +269,7 @@ async function main() {
     listing_media: [],
     agents: [{ id: "a1", brokerage_id: "b1", user_id: "u1", profile_image_url: null }],
     users: [{ id: "u1", first_name: "Dana", last_name: "Whitfield", email: "dana@larkhaven.example", phone: "(850) 555-0199" }],
-    brokerages: [{ id: "b1", name: "Larkhaven Realty", logo_url: null, primary_color: "#1d4ed8" }],
+    brokerages: [{ id: "b1", name: "Larkhaven Realty", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1d4ed8" }],
   })
   const lpEl = fn(LP, "default") ? await quiet(() => LP.default({ params: Promise.resolve({ listingId: LID }), searchParams: Promise.resolve({}) })) : null
   const lpHtml = lpEl && !threw(lpEl) ? render(lpEl) : `NOT RENDERED ${LP?.__err ?? threw(lpEl) ?? ""}`
@@ -304,7 +305,7 @@ async function main() {
   // ═══ SE4 ══════════════════════════════════════════════════════════════════════════════════════════════════════════════
   section("SE4 · the tenant website: covers, initials, a primary action, an empty site with a next step, 12-hour times, the footer clear")
   const SITE = await load("app/site/[slug]/page.tsx")
-  const brokerage = (more: Row = {}) => ({ id: "b1", name: "Larkhaven Realty", slug: "larkhaven", logo_url: null, primary_color: "#1d4ed8", about_text: null, bio_text: null, phone: "(850) 555-0142", email: "hello@larkhaven.example", website: null, license_number: null, license_state: null, city: "Port Wren", state: "FL", recruiting_pitch: null, widget_enabled: true, status: "active", deleted_at: null, ...more })
+  const brokerage = (more: Row = {}) => ({ id: "b1", name: "Larkhaven Realty", slug: "larkhaven", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, primary_color: "#1d4ed8", about_text: null, bio_text: null, phone: "(850) 555-0142", email: "hello@larkhaven.example", website: null, license_number: null, license_state: null, city: "Port Wren", state: "FL", recruiting_pitch: null, widget_enabled: true, status: "active", deleted_at: null, ...more })
   const sitePage = async (tables: Record<string, Row[]>) => {
     G.__SE.db = fakeDb(tables)
     const el = fn(SITE, "default") ? await quiet(() => SITE.default({ params: Promise.resolve({ slug: tables.brokerages[0].slug }), searchParams: Promise.resolve({}) })) : null
@@ -317,6 +318,8 @@ async function main() {
     agents: [{ brokerage_id: "b1", public_slug: "jordan-reyes", photo_url: null, user_id: "u1", users: { first_name: "Jordan", last_name: "Reyes" } }],
     open_house_events: [{ id: uuid(5), brokerage_id: "b1", title: "First-time buyer workshop", event_type: "seminar", event_date: "2099-06-18", start_time: "18:30:00", property_address: null, is_published: true, registration_required: true, cancelled_at: null }],
   })
+  const bareSite = await sitePage({ brokerages: [brokerage({ logo_url: null })] })
+  check("OI-W160-13 control — the same site with no logo on file is held", /This page is on hold/.test(bareSite.text) && !bareSite.text.includes("214 Heron Bay Drive"), bareSite.text.slice(0, 200))
   check("SE4 POSITIVE CONTROL: the real site page renders the seeded tenant (name, the listing, the agent)", full.text.includes("Larkhaven Realty") && full.text.includes("214 Heron Bay Drive") && full.text.includes("Jordan Reyes"), full.text.slice(0, 200))
   check("SE4 NEGATIVE (red at base: a blank grey tile) — a listing with no photo shows the titled cover, \"Photos coming soon\"",
     /data-home-cover="titled"/.test(full.html) && full.text.includes("Photos coming soon"), full.html.match(/.{0,80}aspect-\[4\/3\].{0,80}/)?.[0])
@@ -352,13 +355,15 @@ async function main() {
   const formPage = async (office: Row) => {
     G.__SE.db = fakeDb({
       lead_capture_forms: [{ id: "f1", slug: "tell-us", name: "Tell us about your move", fields: [{ key: "first_name", label: "First name", type: "text", required: true }], tcpa_disclosure_text: null, thank_you_message: null, redirect_url: null, brokerage_id: "b1", agent_id: null, is_active: true }],
-      brokerages: [{ id: "b1", ...office }],
+      brokerages: [{ id: "b1", logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, ...office }],
     })
     const el = fn(FORM, "default") ? await quiet(() => FORM.default({ params: Promise.resolve({ slug: "tell-us" }) })) : null
     const html = el && !threw(el) ? render(el) : `NOT RENDERED ${FORM?.__err ?? threw(el) ?? ""}`
     return { html, text: visible(html) }
   }
   const lf = await formPage({ name: "Larkhaven Realty", phone: "(850) 555-0142", email: "hello@larkhaven.example" })
+  const lfBare = await formPage({ name: "Larkhaven Realty", logo_url: null })
+  check("OI-W160-13 control — the same form with no logo on file is held", /This page is on hold/.test(lfBare.text) && !lfBare.text.includes("Tell us about your move"))
   check("SE5 POSITIVE CONTROL: the real form page renders the form's name and its consent block", lf.text.includes("Tell us about your move") && /data-consent-component=/.test(lf.html), lf.text.slice(0, 200))
   check("SE5 NEGATIVE (red at base: a bare form) — it names who replies and how", /data-form-reply-line/.test(lf.html) && lf.text.includes("Larkhaven Realty will reply to you by email or phone."), lf.text.slice(0, 300))
   check("SE5 NEGATIVE (red at base) — and offers the brokerage's own phone and email for a visitor who would rather talk now",

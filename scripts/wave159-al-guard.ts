@@ -1216,7 +1216,9 @@ async function tr4(): Promise<void> {
     G.__AL.mem = mem
     return mem
   }
-  const drop = (extra: Record<string, unknown> = {}): Promise<any> => quiet(() => VD.orchestrateVoicedropSend({ brokerageId: B, presetId: PRESET, contactId: CT, toPhone: PHONE, recipientFirstName: "Nora", systemSource: "ai_isa_contact", ...extra }))
+  const drop = (extra: Record<string, unknown> = {}): Promise<any> => // FIXTURE MOVED (wave 160 LP1, the campaign-drop hold): these judge the autonomy and consent gates, so they pass a stand-in
+  // toll-free line; the hold itself is judged by scripts/wave160-lp1-guard.ts.
+  quiet(() => VD.orchestrateVoicedropSend({ brokerageId: B, presetId: PRESET, contactId: CT, toPhone: PHONE, recipientFirstName: "Nora", systemSource: "ai_isa_contact", ...extra }, { tollFreeOptOut: "+18005550100" }))
   const receipts = (m: MemClient) => rows(m, "agent_action_ledger").filter((r) => r.action === AUTH.MACHINE_GRANT_ACTIONS.release && r.status === "executed" && r.detail?.channel === "voice_drop")
   const released = (r: any) => r?.error === "voicedrop_provider_not_configured"
 

@@ -154,7 +154,7 @@ async function appendReceipts(svc: any, rows: readonly ReceiptRow[]): Promise<Ap
       !!r.error && (r.error.code === "PGRST204" || r.error.code === "42703") && (r.error.message ?? "").includes(column)
     let send: Record<string, unknown> = { ...row }
     let r = await svc.from("platform_tos_acceptances").insert(send).select("id, tos_version")
-    // A column its packet has not added yet (m1066 the hash, m1604 the actor) refuses the WHOLE row: write it without that column.
+    // A column its packet has not added yet (m1066 the hash, m1605 the actor) refuses the WHOLE row: write it without that column.
     for (const column of ["actor_user_id", "content_sha256", "actor_user_id"]) {
       if (!absent(r, column) || !(column in send)) continue
       const { [column]: _absent, ...rest } = send

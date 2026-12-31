@@ -1,4 +1,7 @@
+import { LOGO_UNREADABLE } from "@/lib/branding/logo-readable"
+import { LogoHeld } from "@/components/branding/logo-held"
 import { notFound } from "next/navigation"
+import { publicPageLogoHold } from "@/lib/kernel/marketing/real-estate-compliance-gate"
 import { createServiceClient } from "@/lib/supabase/service"
 import { HomeValueForm } from "@/app/components/lead-magnet-forms/HomeValueForm"
 import { GenericCaptureForm } from "@/app/components/lead-magnet-forms/GenericCaptureForm"
@@ -188,6 +191,15 @@ export default async function LeadMagnetLandingPage({ params, searchParams }: Pa
 
   if (!form) {
     notFound()
+  }
+
+  // OI-W160-13: a landing page is not published without the brokerage's logo (a member's draft preview still shows).
+  if (!isDraftPreview) {
+    const noLogo = await publicPageLogoHold(form.brokerage_id, "landing_page")
+    if (noLogo) {
+      console.warn(`[lm] ${slug}: ${noLogo}`)
+      return <LogoHeld unreadable={noLogo === LOGO_UNREADABLE} />
+    }
   }
 
   const fields = (form.fields as any[]) ?? []

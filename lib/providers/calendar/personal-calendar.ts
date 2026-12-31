@@ -115,8 +115,11 @@ export async function createEventViaPersonal(agentUserId: string, event: Calenda
  */
 export async function getBusyViaPersonal(
   agentUserId: string, window: { startDate: string; endDate: string }, owner?: EmailOwner,
-): Promise<{ success: true; busy: Array<{ start: number; end: number }> } | { success: false; error: string } | null> {
-  const tok = await getFreshPersonalToken(agentUserId, owner).catch(() => null)
+): Promise<{ success: true; busy: Array<{ start: number; end: number }> } | { success: false; error: string; unchecked?: true } | null> {
+  // A refused read is "could not check", never "not connected" (wave 160 F6).
+  let tok: Awaited<ReturnType<typeof getFreshPersonalToken>>
+  try { tok = await getFreshPersonalToken(agentUserId, owner, { throwOnRefusedRead: true }) }
+  catch (e) { return { success: false, error: e instanceof Error ? e.message : String(e), unchecked: true } }
   if (!tok) return null
   const timeMin = new Date(window.startDate).toISOString()
   const timeMax = new Date(window.endDate).toISOString()
@@ -130,16 +133,25 @@ export async function getBusyViaPersonal(
     if (!res.ok) return { success: false, error: `Google freeBusy (${res.status})` }
     return { success: true, busy: (res.data?.calendars?.primary?.busy ?? []).map((b: any) => ({ start: Date.parse(b.start), end: Date.parse(b.end) })) }
   }
-  const res = await callConnector<{ value?: any[] }>({
-    connector: "outlook_calendar", baseUrl: GRAPH, path: "/me/calendarView", method: "GET",
-    query: { startDateTime: timeMin, endDateTime: timeMax, "$select": "start,end", "$top": "200" },
-    auth: { style: "bearer", token: tok.accessToken },
-    headers: { Prefer: 'outlook.timezone="UTC"' },
-  })
-  if (!res.ok) return { success: false, error: `Microsoft calendarView (${res.status})` }
+  // Every page is read (wave 160 F6): busy time left on a second page would be offered to a homeowner as free.
+  const events: any[] = []
+  let next: string | null = null
+  for (let page = 0; ; page++) {
+    if (page >= 20) return { success: false, error: "Microsoft calendarView returned too many pages" }
+    const res: { ok: boolean; status: number; data?: { value?: any[]; "@odata.nextLink"?: string } | null } = await callConnector<{ value?: any[]; "@odata.nextLink"?: string }>({
+      connector: "outlook_calendar", method: "GET",
+      ...(next ? { url: next } : { baseUrl: GRAPH, path: "/me/calendarView", query: { startDateTime: timeMin, endDateTime: timeMax, "$select": "start,end", "$top": "200" } }),
+      auth: { style: "bearer", token: tok.accessToken },
+      headers: { Prefer: 'outlook.timezone="UTC"' },
+    })
+    if (!res.ok) return { success: false, error: `Microsoft calendarView (${res.status})` }
+    events.push(...(res.data?.value ?? []))
+    next = res.data?.["@odata.nextLink"] ?? null
+    if (!next) break
+  }
   return {
     success: true,
-    busy: (res.data?.value ?? [])
+    busy: events
       .map((ev: any) => ({ start: Date.parse(`${ev.start?.dateTime}Z`), end: Date.parse(`${ev.end?.dateTime}Z`) }))
       .filter((b: any) => !Number.isNaN(b.start) && !Number.isNaN(b.end)),
   }

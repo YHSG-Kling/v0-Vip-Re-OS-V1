@@ -621,6 +621,9 @@ export async function vendorBudgetPreflight(args: {
   /** Estimated USD cost of this send — keep in lockstep with the metered figure below. */
   addCost: number
   systemSource?: string
+  /** LV-COMMS P2.6: the send goes out on a seat's or team's OWN connected account, which pays the carrier itself — the
+   *  brokerage's vendor budget does not judge it. Subscription access is still required. */
+  paidBySenderAccount?: boolean
 }): Promise<{ refusal: DispatchResult | null; warning?: string }> {
   const channelLabel = args.channel.replace(/_/g, " ")
 
@@ -657,6 +660,8 @@ export async function vendorBudgetPreflight(args: {
     })
     return { refusal: { success: false, providerKey: "billing_gate", error: `Outbound blocked: subscription does not cover sends (${verdict.reason})` } }
   }
+
+  if (args.paidBySenderAccount) return { refusal: null }
 
   try {
     const budget = {
@@ -838,6 +843,8 @@ export interface DispatchEmailParams extends DispatchActorContext {
    * Always set this explicitly when the caller knows the intent.
    */
   channelPurpose?: ChannelPurpose
+  /** Where a reply goes (default: the resolved sender's person or brokerage). */
+  replyTo?: string
   /**
    * SEND AS THIS AGENT (users.id) — deliver through their own connected
    * Gmail/Outlook mailbox when one exists, so the message arrives FROM the
@@ -1144,6 +1151,11 @@ export async function dispatchEmail(params: DispatchEmailParams): Promise<Dispat
   {
     const raw = await messagingSendEmail({
       from:        params.from,
+      // F7: the tenant and the person this mail speaks for (the signature's own), for the verified-sender cascade. The
+      // platform's own mail carries no tenant identity.
+      // The agent's own sender only when the send ASKS for it (sendAsAgentUserId) — never guessed from who triggered it (F7).
+      ...(publisher === "platform" ? {} : { brokerageId: params.brokerageId, senderUserId: params.sendAsAgentUserId ?? null, senderTeamId: params.teamId }),
+      replyTo: params.replyTo,
       to:          params.to,
       subject:     params.subject,
       html:        assembled.html,
@@ -1682,6 +1694,22 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
     },
   })
 
+  // ── WHOSE LINE (wave 159, lane TR2) — the seat this text is attributed to reaches THE sender decision
+  // (resolveTelephoneSender), which alone picks the number: the seat's own account or line, else its team's, else the
+  // brokerage's. A person sending (userId) texts as themselves; an unattended send texts as the agent who owns the
+  // conversation (agentId, else the contact's agent). Nobody else's line is ever chosen. A seat that cannot be READ
+  // refuses: the send is never quietly moved to the brokerage line because a read failed.
+  const seat = await sendingSeatOf(params, ownerAgentId, ownerUnread)
+  if (!seat.ok) return { success: false, providerKey: "sender_gate", error: `Outbound blocked: ${seat.error}` }
+
+  // Whose account pays (P2.6): asked of THE sender decision. A refusal here is not judged — the send below states it.
+  let ownAccount = false
+  try {
+    const { resolveSMSProviderForActor } = await import("@/lib/providers/messaging/resolve-sms-provider")
+    const chosen = await resolveSMSProviderForActor({ brokerageId: params.brokerageId, userId: seat.userId, teamId: params.teamId ?? null })
+    ownAccount = !chosen.isEnvFallback && (chosen.resolvedScope === "user" || chosen.resolvedScope === "team")
+  } catch { ownAccount = false }
+
   // ── VENDOR-BUDGET PRE-FLIGHT — after every consumer-protection gate, before the
   //    provider call. addCost matches the $/segment figure metered below. Fail-open.
   const smsBudget = await vendorBudgetPreflight({
@@ -1690,16 +1718,9 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
     vendorKey: "twilio_sms",
     addCost: normalizeVendorCost("twilio_sms", 1),
     systemSource: params.systemSource,
+    paidBySenderAccount: ownAccount,
   })
   if (smsBudget.refusal) return smsBudget.refusal
-
-  // ── WHOSE LINE (wave 159, lane TR2) — the seat this text is attributed to reaches THE sender decision
-  // (resolveTelephoneSender), which alone picks the number: the seat's own account or line, else its team's, else the
-  // brokerage's. A person sending (userId) texts as themselves; an unattended send texts as the agent who owns the
-  // conversation (agentId, else the contact's agent). Nobody else's line is ever chosen. A seat that cannot be READ
-  // refuses: the send is never quietly moved to the brokerage line because a read failed.
-  const seat = await sendingSeatOf(params, ownerAgentId, ownerUnread)
-  if (!seat.ok) return { success: false, providerKey: "sender_gate", error: `Outbound blocked: ${seat.error}` }
 
   // Only Twilio is supported for SMS today. contactId/brokerageId/transactional
   // are forwarded so the inner TCPA gate keeps full attribution and applies its
@@ -1754,7 +1775,7 @@ export async function dispatchSms(params: DispatchSmsParams): Promise<DispatchRe
 
   // Accepted sends only (lane 93D, same defect as the email branch above: a refused
   // or gate-blocked SMS was metered at $0.0075 as if Twilio had carried it).
-  if (raw.success) void logVendorUsage({
+  if (raw.success && !ownAccount) void logVendorUsage({
     vendorName: providerKey,
     usageType: "sms_messages",
     unitCount: 1,

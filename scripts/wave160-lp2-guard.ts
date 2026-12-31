@@ -269,10 +269,17 @@ async function main() {
   const lost = await accept("seat@example.test", true, mutated)
   check("4b CONTROL without the write the receipt names nobody", !mutated.__noMutation && !mutated.__loadError && lost.rows.length === 1 && !lost.rows[0].actor_user_id, { e: mutated.__loadError, rows: lost.rows })
   const before = await accept("seat@example.test", true, tosMod, { missingColumns: { platform_tos_acceptances: ["actor_user_id"] } })
+<<<<<<< HEAD
   check("4c before packet m1604 the receipt is still written, without the column", before.res?.ok && before.rows.length === 1 && !("actor_user_id" in before.rows[0]) && !!before.rows[0].content_sha256, before)
   const m1604 = raw("supabase/migrations/m1604-an-acceptance-receipt-names-the-signed-in-person.sql").split("\n").filter((l) => !l.startsWith("--")).join("\n")
   const onlyAdds = (sql: string) => /ADD COLUMN actor_user_id uuid REFERENCES public\.users\(id\);/.test(sql) && !/TRIGGER|UPDATE|DELETE|DROP|DEFAULT|NOT NULL;|INSERT/i.test(sql.replace("WHERE actor_user_id IS NOT NULL", ""))
   check("4d m1604 only adds an empty column (and its index): no trigger, no backfill (CONTROL: a backfill is caught)", onlyAdds(m1604) && !onlyAdds(m1604 + "\nUPDATE public.platform_tos_acceptances SET actor_user_id = NULL"), m1604)
+=======
+  check("4c before packet m1605 the receipt is still written, without the column", before.res?.ok && before.rows.length === 1 && !("actor_user_id" in before.rows[0]) && !!before.rows[0].content_sha256, before)
+  const m1605 = raw("supabase/migrations/m1605-an-acceptance-receipt-names-the-signed-in-person.sql").split("\n").filter((l) => !l.startsWith("--")).join("\n")
+  const onlyAdds = (sql: string) => /ADD COLUMN actor_user_id uuid REFERENCES public\.users\(id\);/.test(sql) && !/TRIGGER|UPDATE|DELETE|DROP|DEFAULT|NOT NULL;|INSERT/i.test(sql.replace("WHERE actor_user_id IS NOT NULL", ""))
+  check("4d m1605 only adds an empty column (and its index): no trigger, no backfill (CONTROL: a backfill is caught)", onlyAdds(m1605) && !onlyAdds(m1605 + "\nUPDATE public.platform_tos_acceptances SET actor_user_id = NULL"), m1605)
+>>>>>>> 4c4a833dc
   section("5 — visit linking never crosses brokerages")
   const RES = "lib/lead-intelligence/visitor-identity-resolver.ts"
   const resolver = await load(RES)
@@ -442,7 +449,11 @@ async function main() {
   rm = rWorld({ daysLeft: 29, start: false }); st = stripeFor(29); reset(); await sweep(rm, st)
   check("9o a row with no period start: Stripe says it is annual and the notice goes", mail.length === 1, { mail: mail.length })
   rm = rWorld({ daysLeft: 3 }); st = stripeFor(3); reset(); await sweep(rm, st, { sends: false }); await sweep(rm, st, { sends: false })
+<<<<<<< HEAD
   // RULE MOVED BY THE OWNER (OI-W160-14): an annual notice that can only arrive late pauses collection at the first attempt, not 2 days out.
+=======
+  // RULE MOVED BY THE OWNER (OI-W160-14, owner-delegated ruling, 2026-12-30): an annual notice that can only arrive late pauses collection at the first attempt, not 2 days out.
+>>>>>>> 4c4a833dc
   // CONTROL 9x / 9y.
   check("9p undelivered at 3 days: held at the first late attempt, billing told once", said9(/ANNUAL renewal/) === 1 && st.calls === 1 && st.paused, staff.map((n) => n.body))
   rm = rWorld({ daysLeft: 2 }); st = stripeFor(2); reset()
@@ -475,6 +486,7 @@ async function main() {
   rm = rWorld({ daysLeft: 31 }); st = stripeFor(31); reset(); await sweep(rm, st)
   check("9t-6 CONTRAST a notice delivered with the whole lead ahead holds nothing", mail.length === 1 && st.calls === 0, { n: mail.length, calls: st.calls })
 
+<<<<<<< HEAD
   // LEGAL lane (clearance memo B-02 / B-03, 02 §3–§5): the SECOND annual notice, the 30-day lead of a monthly price change, and the
   // cancellation confirmation — driven on this harness, the one the first notice is driven on (no second sender, no second harness).
   const plan2 = ops.planSecondAnnualNotice, at0 = new Date(T0)
@@ -525,6 +537,8 @@ async function main() {
   const cc3: any = await quiet(() => ops.sendCancellationConfirmation?.(rm, { id: S1, brokerage_id: B1 }, null, ccDeps(rm)))
   check("9t-6h CONTRAST no recorded end date: no email states a date, platform billing is told, and the result says held", ccMail.length === sentBefore && !!cc3?.held && staff.length >= 1, { cc3, staff: staff.length })
 
+=======
+>>>>>>> 4c4a833dc
   // r9 P1 (review probe A2): the ONLY email of a late annual notice must not promise a date that will not happen.
   const dayOf = (ms: number) => new Date(ms).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" })
   rm = rWorld({ daysLeft: 20 }); st = stripeFor(20); reset(); await sweep(rm, st); await sweep(rm, st, { at: T0 + DAY })
@@ -604,7 +618,11 @@ async function main() {
   check("9u unreadable subscription: a hold is attempted and 'could not check' is escalated, never silent", st.calls === 1 && u1?.renewalsHeld === 0 && said9(/COULD NOT CHECK OR HOLD/) === 1 && u1.errors.some((e: string) => /not confirmed/.test(e)), { u1, s: staff.map((n) => n.body) })
   rm = rWorld({ daysLeft: 2 }); st = stripeFor(2, "year", { ignoresPause: true }); reset(); const u2 = await sweep(rm, st, { sends: false })
   check("9v a pause Stripe does not show back is not reported as held", u2?.renewalsHeld === 0 && said9(/renewal is HELD/) === 0 && said9(/COULD NOT CHECK OR HOLD/) === 1, u2)
+<<<<<<< HEAD
   // RULE MOVED BY THE OWNER (OI-W160-14): an undelivered MONTHLY notice holds the charge only when the renewal changes price or terms or ends a
+=======
+  // RULE MOVED BY THE OWNER (OI-W160-14, owner-delegated ruling, 2026-12-30): an undelivered MONTHLY notice holds the charge only when the renewal changes price or terms or ends a
+>>>>>>> 4c4a833dc
   // trial or promotion. A routine one is charged as planned; the notice keeps retrying, staff are told, the receipt goes out.
   const monthly = async (o: { last?: number; lastOff?: number }, mod = ops) => { rm = rWorld({ daysLeft: 2, term: 30 }); st = stripeFor(2, "month", o); reset(); let tries = 0
     const wrapped = { ...mod, runSubscriptionLifecycleSweep: (m: any, at: Date, d: any) => mod.runSubscriptionLifecycleSweep(m, at, { ...d, send: async (p: any) => { if (p.ledger.cycle.startsWith("renewal")) tries++; return d.send(p) } }) }

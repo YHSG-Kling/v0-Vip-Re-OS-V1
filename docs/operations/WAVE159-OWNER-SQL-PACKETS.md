@@ -3939,9 +3939,9 @@ File: `supabase/migrations/m1601-a-portal-message-thread-is-read-only-by-its-con
 
 **Left open (owner):** `is_self_contact(contact_id)` still ignores its argument and matches nothing today, so the INSERT policies of `client_portal_messages`, `client_documents`, `notifications`, `portal_access_logs` and the contact arm of `documents_tenant_select` admit no contact seat. Fixing it makes all five behave as written — including letting a client read every `documents` row attached to their contact, a table with no client-visibility column — so it needs its own owner decision and packet. Staff still read every thread of the brokerage (code narrows by work scope); `is_tenant_staff_seat()` counts a `support` seat as staff, a type `users_user_type_check` can store (0 live rows). **Pre-existing, not this packet:** the vendor portal's message insert (`app/actions/vendor-portal.ts`) names neither `contact_id` nor `agent_id`, both NOT NULL, so it always fails 23502 (engineering register).
 
-## Packet — m1604: an acceptance receipt names the signed-in person (Dec 30, wave 160 lane LP2)
+## Packet — m1605: an acceptance receipt names the signed-in person (Dec 30, wave 160 lane LP2)
 
-File: `supabase/migrations/m1604-an-acceptance-receipt-names-the-signed-in-person.sql`. Independent of every other packet.
+File: `supabase/migrations/m1605-an-acceptance-receipt-names-the-signed-in-person.sql`. Independent of every other packet.
 
 **Status: NOT APPLIED.** Written 2026-12-30; nothing was run against any database.
 
@@ -3960,3 +3960,9 @@ File: `supabase/migrations/m1604-an-acceptance-receipt-names-the-signed-in-perso
 **Consequence:** a `users` row that a receipt names cannot be removed (receipts are final, m1408); account deletion anonymises it.
 
 **Code waiting on this packet:** none that needs a row. The only write (`app/actions/public/tos-acceptance.ts` appendReceipts) stores the same receipt without the column while it is absent (PGRST204 / 42703), driven by `test:wave160-lp2` check 4c.
+
+## Packet — m1606: phrase patterns for the state fair-housing rows that had none (Dec 30, lane NAT-1 — owner: the OS covers all of the US)
+
+`supabase/migrations/m1606-phrase-patterns-for-the-patternless-state-fair-housing-rows.sql`. WRITTEN, NOT APPLIED. It adds
+phrase patterns to 37 `state_protected_classes` rows, so only an exclusionary phrase (never a bare class name) holds a piece.
+Tested with its rollback in a local Postgres 16 sandbox only. Until it is applied those rows raise advisories, not holds.

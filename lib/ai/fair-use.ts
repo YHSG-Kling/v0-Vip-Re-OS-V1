@@ -23,6 +23,7 @@
  * with a friendly upgrade message.
  */
 
+import { readAITokensUsed } from "@/lib/usage/period"
 import "server-only"
 import { createServiceClient } from "@/lib/supabase/service"
 import { checkUsageCap, type CapResult } from "@/lib/usage/check-cap"
@@ -32,7 +33,7 @@ export interface FairUseResult {
   allowed:        boolean
   /** true = past soft threshold (80%). Caller may continue but should surface a warning. */
   softWarning:    boolean
-  /** Tokens used this month (from usage_counters). */
+  /** Tokens used this month (ai_tool_usage). */
   tokensUsed:     number
   /** Tier ceiling. -1 = unlimited. */
   tokensLimit:    number
@@ -150,7 +151,7 @@ export async function checkAIFairUse(params: {
     : false
 
   // Past included + override: SERVED AND BILLED when the tier's terms allow it
-  // (m479 owner ruling) — the excess is derived from usage_counters at period
+  // (m479 owner ruling) — the excess is derived from ai_tool_usage at period
   // close and invoiced; no second accrual happens here. Terms off / missing /
   // refused → today's hard block, unchanged. The terms read only happens on
   // the over-quota path, so under-quota calls pay no extra round-trip.
@@ -196,6 +197,12 @@ export async function checkAIFairUse(params: {
  * Reads the v_brokerage_ai_quota view (more efficient + reflects current
  * tier without round-trip to plan_limits in app code).
  */
+function ledgerQuota(row: { token_limit?: unknown }, used: number) {
+  const limit = Number(row.token_limit ?? -1)
+  const percent = limit > 0 ? Math.round((used / limit) * 100) : 0
+  return { tokens_used: used, percent_used: percent, quota_status: limit < 0 ? "unlimited" : used >= limit ? "blocked" : percent >= 80 ? "warning" : "ok" }
+}
+
 export async function getBrokerageAIQuotaStatus(
   brokerageId: string,
 ): Promise<{
@@ -214,6 +221,9 @@ export async function getBrokerageAIQuotaStatus(
       .eq("brokerage_id", brokerageId)
       .maybeSingle()
     if (error || !data) return null
+    const ai = await readAITokensUsed(svc, brokerageId)
+    if (!ai.ok) return null
+    Object.assign(data, ledgerQuota(data, ai.used))
     return {
       brokerageId:  data.brokerage_id as string,
       planTier:     data.plan_tier as "solo_agent" | "team" | "brokerage" | "multi_location",

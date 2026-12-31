@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import "./logo-fetch-stub" // FIXTURE MOVED (OI-W160-13): the fixture logo stands for a readable image object in our bucket (sandbox storage, nothing fetched)
 /**
  * scripts/wave159-yrb-guard.ts - wave 159, round Y REVIEW REPAIR, lane RB (consent / voice / marketing / Reddit).
  *
@@ -119,6 +120,8 @@ Object.assign(BY_SPEC, {
     export async function resolveActingContext(){ const a = globalThis.__Y10.write; return a ? { ok: true, readOnly: false, ...a } : { ok: false, error: 'Not authenticated', userId: '', agentId: null, brokerageId: null, userType: '', isImpersonating: false, impersonatorUserId: null, actorUserId: '', readOnly: true } }`,
   "@/lib/providers/elevenlabs/client": `${realOr("lib/providers/elevenlabs/client.ts")} export function elevenLabsVoiceDeleter(){ return null }`,
 })
+// FIXTURE MOVED (wave 160 F7): the sending account has authenticated the tenant's domain (the provider's domain list, faked).
+BY_SPEC["@/lib/kernel/email-deliverability"] = `${realOr("lib/kernel/email-deliverability.ts")} export async function listAuthenticatedSenderDomains(){ return new Set(["harbor-fixture.test"]) }`
 registerHooks({
   resolve(spec: string, ctx: any, next: any) {
     if (BY_SPEC[spec] !== undefined) return { url: dataUrl(BY_SPEC[spec]), shortCircuit: true }
@@ -147,7 +150,7 @@ function twinWorld(consents: Row[], o: { voice?: string | null; owner?: "agent_r
   const owner = o.owner ?? "agent_record"
   const voice = o.voice === undefined ? "clone-ada" : o.voice
   const db = memSupabase({
-    brokerages: [{ id: T1, plan_tier: "brokerage", name: "Fixture Realty One", default_isa_voice_id: null }, { id: T2, plan_tier: "brokerage", name: "Fixture Realty Two", default_isa_voice_id: null }],
+    brokerages: [{ id: T1, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, plan_tier: "brokerage", name: "Fixture Realty One", default_isa_voice_id: null }, { id: T2, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, plan_tier: "brokerage", name: "Fixture Realty Two", default_isa_voice_id: null }],
     users: [{ id: "u-ada", brokerage_id: T1, user_type: "agent", location_id: null, team_id: null }, ...(owner === "none" ? [] : [{ id: "u-own", brokerage_id: T1, user_type: "broker_owner", location_id: null, team_id: null }])],
     agents: [{ id: "a-ada", user_id: "u-ada", brokerage_id: T1, voice_id: voice, is_active: true, team_id: null, location_id: null }, ...(owner === "agent_record" ? [{ id: "a-own", user_id: "u-own", brokerage_id: T1, voice_id: null, is_active: true, team_id: null, location_id: null }] : [])],
     agent_voice_profiles: voice ? [{ id: "vp-ada", agent_id: "a-ada", brokerage_id: T1, elevenlabs_voice_id: voice, training_status: "ready", is_default: true, did_agent_id: null, did_avatar_id: null }] : [],
@@ -375,7 +378,7 @@ async function main() {
       status: "scheduled", send_date: PAST, approval_status: null, audience_segment_id: SEG, audience_filter: null, campaign_format: "one_off", updated_at: "2026-11-29T00:00:00.000Z", ...o })
     const world = (campaigns: Row[]): MemClient => {
       const mem = memSupabase({
-        brokerages: [{ id: B, name: "Harbor Fixture Realty", dba: null, address: "100 Harbor Blvd", address_line2: "Suite 2", city: "Destin", state: "FL", zip: "32541", license_number: "CQ1001234", license_state: "fl", status: "active", plan_tier: null }],
+        brokerages: [{ id: B, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, name: "Harbor Fixture Realty", email: "office@harbor-fixture.test" /* FIXTURE MOVED (wave 160 F7): the sender domain is on the tenant's record */, dba: null, address: "100 Harbor Blvd", address_line2: "Suite 2", city: "Destin", state: "FL", zip: "32541", license_number: "CQ1001234", license_state: "fl", status: "active", plan_tier: null }],
         users: people(), agents: roster(),
         teams: [], team_members: [], locations: [], brokerage_brand_settings: [], user_role_assignments: [], organization_members: [], brokerage_settings: [],
         platform_credentials: [{ id: id(), brokerage_id: B, platform: "sendgrid", is_active: true, config: { from_email: "news@harbor-fixture.test", from_name: "Harbor Fixture Realty" } }],
@@ -524,7 +527,7 @@ async function main() {
           && pol?.({ licenses: [], readError: null }, FIX) === null && pol?.({ licenses: [], readError: "x" }, FIX) === null, { live, rev })
       const L = id()
       const mem = memSupabase({
-        brokerages: [{ id: B, status: "active", state: "fl", name: "Harbor Fixture Realty" }], subscriptions: [{ id: id(), brokerage_id: B, status: "active" }],
+        brokerages: [{ id: B, logo_url: "https://cdn.example.test/logo.png" /* FIXTURE MOVED (OI-W160-13) */, status: "active", state: "fl", name: "Harbor Fixture Realty" }], subscriptions: [{ id: id(), brokerage_id: B, status: "active" }],
         lead_scraping_markets: [{ id: id(), brokerage_id: B, is_active: true, city: "Pace", state: "FL", zip_codes: ["32571"] }], users: people(), agents: roster(),
         content_topic_sources: [{ id: id(), brokerage_id: B, source_type: "reddit", is_active: true, label: "r/Pensacola", source_config: { subreddit: "Pensacola", window: "week" }, last_run_at: null }],
         content_topic_bank: [], content_topic_uses: [], agent_action_ledger: [], leads: [], contacts: [],

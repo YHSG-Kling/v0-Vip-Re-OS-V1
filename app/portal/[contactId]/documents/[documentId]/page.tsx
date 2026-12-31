@@ -69,13 +69,11 @@ export default function DocumentViewerPage() {
           // Check state compliance if we have extracted_data with state info
           if (analysisData?.extracted_data && typeof analysisData.extracted_data === 'object') {
             const extractedData = analysisData.extracted_data
-            const state = extractedData.state || extractedData.property_state || "FL"
-            const complianceResult = await checkStateCompliance(
-              doc.document_type,
-              extractedData,
-              state
-            )
-            setCompliance(complianceResult)
+            const state = extractedData.state || extractedData.property_state
+            // No default state: an unknown one is said, never checked against another state's rules.
+            setCompliance(state
+              ? await checkStateCompliance(doc.document_type, extractedData, state)
+              : { passed: false, issues: ["State unknown — state rules were not checked for this document."], warnings: [] })
           }
         }
       } catch (error) {

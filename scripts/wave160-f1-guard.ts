@@ -155,7 +155,8 @@ async function main() {
     reset(person()); const r = await route(await load(kernel))
     return r.success === true && tables.contacts[0].sms_opt_out === true && tables.contacts[0].opt_out_source === "inbound_sms"
   })
-  const kernelRefused = async (mod: any) => { reset(person()); refuse = (t, op, p) => t === "contacts" && op === "update" && "dnc_status" in p; return (await route(mod)).success === false }
+  // FIXTURE MOVED (wave 160 lane LV-COMMS): a plain STOP is texts and calls, so the write refused here is the texts flag.
+  const kernelRefused = async (mod: any) => { reset(person()); refuse = (t, op, p) => t === "contacts" && op === "update" && "sms_opt_out" in p; return (await route(mod)).success === false }
   await check("adverse: a refused kernel STOP returns success:false", async () => kernelRefused(await load(kernel)))
   await control("the kernel ignores the refusal", kernel, "if (stop.error) {", "if (false) {", kernelRefused)
 
@@ -206,11 +207,12 @@ async function main() {
   const turn = "app/api/voice/twilio/turn/route.ts"
   const relayProbe = async (mod: any) => {
     const r = await relayRun(mod, true, null)
-    return r.endSession === true && r.say === "Understood — we won't call you again." && !/I've recorded/.test(r.say) && tables.voice_calls[0].outcome !== "opt_out" && inserts.some((i) => i.table === "self_heal_events")
+    // WORDING MOVED (integrator ruling, wave 160 LP1): never promise a removal that was not saved.
+    return r.endSession === true && r.say === "I've noted your request and a team member will confirm it." && !/I've recorded|won't call/.test(r.say) && tables.voice_calls[0].outcome !== "opt_out" && inserts.some((i) => i.table === "self_heal_events")
   }
   const turnProbe = async (mod: any) => {
     const x = await turnRun(mod, true, null)
-    return x.includes("<Hangup/>") && !x.includes("<Gather") && x.includes("call you again") && !/I(&apos;|')ve recorded/.test(x) && inserts.some((i) => i.table === "self_heal_events") && tables.voice_calls[0].outcome !== "opt_out"
+    return x.includes("<Hangup/>") && !x.includes("<Gather") && /* WORDING MOVED (integrator ruling, wave 160 LP1) */ x.includes("team member will confirm it") && !/call you again|I(&apos;|')ve recorded/.test(x) && inserts.some((i) => i.table === "self_heal_events") && tables.voice_calls[0].outcome !== "opt_out"
   }
   await check("relay: a refused write with nobody to hand to says goodbye, hangs up, raises, is not counted", async () => relayProbe(await load(relay)))
   await check("turn: a refused write with nobody to hand to says goodbye, hangs up, raises, is not counted", async () => turnProbe(await load(turn)))
@@ -224,11 +226,16 @@ async function main() {
     const x = await turnRun(await load(turn), false, null)
     return relayOk && x.includes("<Hangup/>") && tables.voice_calls[0].outcome === "opt_out"
   })
-  await control("relay ignores the result", relay, "if (!result.success) refusal", "if (false) refusal", relayProbe)
-  await control("turn ignores the result", turn, "if (!result.success) refusal", "if (false) refusal", turnProbe)
+  // FIXTURE MOVED (integrator ruling, wave 160 LP1): both transports read the result in ONE place now, honorSpokenStop.
+  const sharedProbe = async (mod: any) => {
+    reset(seed()); refuse = (t, op) => t === "contacts" && op === "update"
+    const r = await mod.honorSpokenStop(G.__W160.db, { channel: "telephone", brokerageId: B, contactId: "c1", leadId: null, callerPhone: "+1305", callId: "v1", agentUserId: "u1", words: "stop calling me" })
+    return r.outcome === "refused" && !/recorded|call you again/.test(r.say)
+  }
+  await control("the shared path ignores the result", writer, "if (!result.success) refusal", "if (false) refusal", sharedProbe)
 
   const gatherAgain = async (mod: any) => turnProbe(mod)
-  await control("the AI keeps talking", turn, "return xml(twimlHangup(OPT_OUT_HANGUP_LINE))", "return xml(twimlGatherTurn(OPT_OUT_HANGUP_LINE, url))", gatherAgain)
+  /* FIXTURE MOVED (integrator ruling, wave 160 LP1) */ await control("the AI keeps talking", turn, "return xml(twimlHangup(res.say))", "return xml(twimlGatherTurn(res.say, url))", gatherAgain)
 
   console.log("\nc — the legacy box")
   const capture = "lib/contact-pipeline/contact-capture.ts"

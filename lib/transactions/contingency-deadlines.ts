@@ -82,60 +82,73 @@ export function planContingencyDeadlines(
 }
 
 /**
- * Seed the accepted offer's non-standard contingency deadlines into transaction_deadlines (the same
- * table the deadline-watcher escalates). Idempotent — dedupes by (transaction_id, deadline_type), so a
- * re-run (or a deadline the milestone system already owns) is never duplicated. Best-effort.
+ * NO PERIOD IS ASSUMED (wave 160 F6). This used to insert each non-standard contingency with a default number of days as a real
+ * watched deadline — a date no contract states, which the deadline watcher then escalated (or let a real one pass as met).
+ * offers.contingencies is text only, so the contract's date is not on file: it raises ONE task naming the deadlines that are
+ * NOT SET for a person to enter from the signed contract. A contingency that already has a transaction_deadlines row is left
+ * alone. Idempotent by (transaction, source). A refused read says `unread` — never "nothing to set".
  */
 export async function ensureContingencyDeadlines(
   svc: Svc,
-  params: { transactionId: string; brokerageId: string },
-): Promise<{ planned: number; inserted: number }> {
-  const { data: txn } = await svc
+  params: { transactionId: string; brokerageId: string; assignee?: (preferred: string | null, title: string) => Promise<{ agentId: string | null; error: string | null }> },
+): Promise<{ planned: number; inserted: number; taskRaised: boolean; unread?: string }> {
+  const none = { planned: 0, inserted: 0, taskRaised: false }
+  const { data: txn, error: txnError } = await svc
     .from("transactions")
-    .select("id, contract_date")
+    .select("id, contract_date, agent_id")
     .eq("id", params.transactionId)
     .eq("brokerage_id", params.brokerageId)
     .maybeSingle()
-  if (!txn) return { planned: 0, inserted: 0 }
+  if (txnError) return { ...none, unread: txnError.message }
+  if (!txn) return none
 
-  const { data: offer } = await svc
+  const { data: offer, error: offerError } = await svc
     .from("offers")
     .select("contingencies")
     .eq("transaction_id", params.transactionId)
     .order("responded_at", { ascending: false, nullsFirst: false })
     .limit(1)
     .maybeSingle()
+  if (offerError) return { ...none, unread: offerError.message }
 
-  const plan = planContingencyDeadlines(
-    (offer as { contingencies?: string[] | null } | null)?.contingencies ?? null,
-    (txn as { contract_date?: string | null }).contract_date ?? null,
-  )
-  if (plan.length === 0) return { planned: 0, inserted: 0 }
+  const keys = [...new Set(((offer as { contingencies?: string[] | null } | null)?.contingencies ?? []).map(normalizeContingencyType).filter((k): k is string => !!k))]
+  if (keys.length === 0) return none
 
-  // Which of these deadline_types already exist for the transaction (dedupe against ourselves + any
-  // milestone-owned deadline that happens to share the type)?
-  const { data: existing } = await svc
+  const { data: existing, error: existingError } = await svc
     .from("transaction_deadlines")
     .select("deadline_type")
     .eq("transaction_id", params.transactionId)
-    .in("deadline_type", plan.map((p) => p.deadlineType))
+    .in("deadline_type", keys.map((k) => CONTINGENCY_RULES[k].deadlineType))
+  if (existingError) return { ...none, planned: keys.length, unread: existingError.message }
   const have = new Set(((existing ?? []) as Array<{ deadline_type: string }>).map((r) => r.deadline_type))
+  const notSet = keys.filter((k) => !have.has(CONTINGENCY_RULES[k].deadlineType))
+  if (notSet.length === 0) return { ...none, planned: keys.length }
 
-  const rows = plan
-    .filter((p) => !have.has(p.deadlineType))
-    .map((p) => ({
-      transaction_id: params.transactionId,
-      brokerage_id: params.brokerageId,
-      deadline_type: p.deadlineType,
-      deadline_date: p.deadlineDate,
-      status: "pending" as const,
-      notes: `Auto-tracked from the accepted offer's ${p.contingency.replace(/_/g, " ")} contingency (default period — adjust to the contract).`,
-    }))
-  if (rows.length === 0) return { planned: plan.length, inserted: 0 }
+  const { data: raised, error: raisedError } = await svc.from("tasks").select("id")
+    .eq("transaction_id", params.transactionId).eq("brokerage_id", params.brokerageId).eq("source", "contingency_deadline_not_set").limit(1)
+  if (raisedError) return { ...none, planned: keys.length, unread: raisedError.message }
+  if ((raised?.length ?? 0) > 0) return { ...none, planned: keys.length }
 
-  const { error } = await svc.from("transaction_deadlines").insert(rows)
-  if (error) return { planned: plan.length, inserted: 0 }
-  return { planned: plan.length, inserted: rows.length }
+  const names = notSet.map((k) => k.replace(/_/g, " ")).join(", ")
+  // tasks.assigned_to_agent_id is NOT NULL: no null is ever written. The server caller hands in the TR2c resolver
+  // (lib/notifications/brokerage-admins.ts taskAssignee) so a deal with no agent is held by the responsible person; it is not
+  // imported here because a client page imports this module.
+  const preferred = (txn as { agent_id?: string | null }).agent_id ?? null
+  const holder = params.assignee ? await params.assignee(preferred, `Contingency deadlines NOT SET: ${names}`) : { agentId: preferred, error: preferred ? null : "the deal has no agent to hold the task" }
+  if (!holder.agentId) return { ...none, planned: keys.length, unread: holder.error ?? "no assignee" }
+  const { error } = await svc.from("tasks").insert({
+    brokerage_id: params.brokerageId,
+    transaction_id: params.transactionId,
+    assigned_to_agent_id: holder.agentId,
+    assignee_type: "agent",
+    title: `Contingency deadlines NOT SET: ${names}`,
+    description: `The accepted offer has these contingencies and no deadline is on file for them. No date has been assumed. Enter each date from the signed contract on the deal's deadlines.`,
+    due_date: new Date().toISOString(),
+    source: "contingency_deadline_not_set",
+    status: "pending",
+  })
+  if (error) return { ...none, planned: keys.length, unread: error.message }
+  return { planned: keys.length, inserted: 0, taskRaised: true }
 }
 
 // ═══ THE THREE STANDARD CONTINGENCIES: what the contract has, what was removed, and what the listing reads ══════════════════

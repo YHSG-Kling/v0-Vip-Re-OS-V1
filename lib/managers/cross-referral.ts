@@ -314,7 +314,10 @@ async function publishLeadQualityReferrals(client?: Svc, now: Date = new Date())
           readings.push(...((perf ?? []) as typeof readings))
         }
         if (refused) { result.errors.push(`${brokerageId}: ad_performance read refused: ${refused}`); continue }
-        const totals = totalNewestAdReadings(readings, undefined, { now, staleAfterMs: AD_READING_STALE_AFTER_MS })
+        // BROKERAGE MONEY ONLY (OI-W160-12): an agent's own ad is not in the brokerage's cost per lead.
+        const { brokerageAdReadings } = await import("@/lib/lead-assignment/paid-source-owner")
+        const house = await brokerageAdReadings(svc as never, brokerageId, readings as Array<(typeof readings)[number] & { ad_campaign_id: string | null }>)
+        const totals = totalNewestAdReadings(house.rows, undefined, { now, staleAfterMs: AD_READING_STALE_AFTER_MS })
         const spend = totals.spend, adLeads = totals.leads
         const leftOut = totals.stale > 0
           ? ` It leaves out ${totals.stale === 1 ? "1 campaign" : `${totals.stale} campaigns`} not updated in the last ${AD_READING_STALE_AFTER_MS / 3_600_000} hours.`

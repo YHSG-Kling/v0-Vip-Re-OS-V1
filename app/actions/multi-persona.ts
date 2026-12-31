@@ -947,6 +947,19 @@ export async function createTeam(data: {
   if (leadError) throw new Error(`Could not verify the team leader: ${leadError.message}`)
   if (!lead) throw new Error("That team leader is not a member of your brokerage.")
 
+  // The team-name rules of the states this brokerage and this lead are licensed in (the law-rule registry; a state with no row
+  // is an advisory, never a pass). TOMBSTONE: a nationwide brokerage-word test sat above; survivor: checkTeamName
+  // (lib/compliance-rules/law-rule-registry.ts).
+  const [placeRead, leadLicense] = await Promise.all([
+    supabase.from("brokerages").select("state, license_state").eq("id", admin.brokerageId).maybeSingle(),
+    supabase.from("agents").select("license_state").eq("user_id", lead.id).eq("brokerage_id", admin.brokerageId).maybeSingle(),
+  ])
+  const licenseReadError = placeRead.error ?? leadLicense.error
+  if (licenseReadError) throw new Error(`Could not check the team name: ${licenseReadError.message}`)
+  const { checkTeamName } = await import("@/lib/compliance-rules/law-rule-registry")
+  const nameCheck = checkTeamName(name, [placeRead.data?.license_state, placeRead.data?.state, leadLicense.data?.license_state])
+  if (nameCheck.problem) throw new Error(`Choose another team name: ${nameCheck.problem}.`)
+
   // agent_teams does not exist — use teams table
   // teams: id, name, brokerage_id, team_lead_id, created_at, updated_at, deleted_at,
   // team_split_type, team_split_value, member_overrides_json, team_fees_json
@@ -975,7 +988,7 @@ export async function createTeam(data: {
   // /dashboard/teams is a redirect-only route; the team surface that lists these
   // rows is /dashboard/team.
   revalidatePath("/dashboard/team")
-  return inserted[0]
+  return { ...inserted[0], advisory: nameCheck.advisory }
   })
 }
 

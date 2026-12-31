@@ -7,6 +7,7 @@
 // SECURITY: Never return raw credentials after save
 // Credentials only accessed server-side during test connection
 
+import { stripCarrierVerifiedConfig } from "@/lib/connections/credential-secret"
 import { createClient } from "@/lib/supabase/server"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { transitionLifecycle } from "@/lib/kernel/lifecycle"
@@ -16,6 +17,7 @@ import { PROVIDER_METADATA, type ProviderName } from "@/lib/onboarding/integrati
 import { isIntegrationConnected } from "@/lib/integrations/integration-status"
 import type { IntegrationStatus } from "@/lib/integrations/integration-status"
 import { maskStaffSecret, isSecretFieldName } from "@/lib/platform/staff-action-gate"
+import { encryptSecret, decryptSecret } from "@/lib/security/secret-crypto"
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 
@@ -193,13 +195,15 @@ export async function saveCredentials(
     // three CHECKs, reads the key as absent, and reports this comment as a lie. It
     // is not. A concurrent OAuth callback racing this read-then-write cannot
     // duplicate the credential — the second writer gets 23505, not a second row.
-    // Store credentials as config JSONB (encrypted at rest by Supabase).
+    // Every password-typed field is SEALED before it is stored (F7): SendGrid, dotloop, GoHighLevel, Lob and the rest.
+    // Readers open them (openSecretFields below; openConfigSecrets for the pair halves); older plaintext rows read as before.
+    // No encryption key → encryptSecret throws and nothing is saved.
     const credRow = {
       brokerage_id: brokerageId,
       owner_type: "brokerage",
       owner_id: brokerageId,
       platform: provider,
-      config: credentials, // Stored encrypted
+      config: Object.fromEntries(Object.entries(stripCarrierVerifiedConfig(credentials) ?? {}).map(([k, v]) => [k, v && metadata.credentialFields.some((f) => f.key === k && (f.type === "password" || k === "partner_key")) ? encryptSecret(v) : v])), // carrier-verified keys are never typed in
       is_active: true,
       test_status: "pending",
       updated_at: new Date().toISOString(),
@@ -421,7 +425,7 @@ export async function getMaskedCredentials(
     // form, never its first four as this loop used to show. Every masked form carries "•", which is how the client knows an
     // untouched field is not a new value.
     for (const field of metadata.credentialFields) {
-      const value = config[field.key]
+      const value = config[field.key] ? decryptSecret(config[field.key]) : config[field.key]
       if (value) {
         if (field.type === "password") {
           masked[field.key] = maskStaffSecret(String(value), { tail: false })

@@ -7,12 +7,14 @@
  * the real Meta/Google objects. Used by the launch handler so an ad can't reach a
  * provider missing a required param (or violating Fair Housing).
  */
+import { tagAdDestination } from "./ad-destination"
 import { createServiceClient } from "@/lib/supabase/service"
 import type { ActionContext } from "@/lib/kernel/action-ledger"
 import type { AdBuildInput, AdObjective, VideoAdPackageSpec } from "./connectors/ad-payload"
 import { verifyOnCameraReleases, onCameraSubjectsOf } from "@/lib/video/video-staging"
 import { getConnector, loadConnectorCredential } from "./connectors/registry"
-import { adCredentialPlatform } from "./connection-status"
+import { adCredentialPlatform, adOwnerOfCampaign } from "./connection-status"
+import { adProviderSaysServing } from "./connectors/types"
 // THE LAST DOOR BEFORE THE PLATFORM. The define doors gate the exclusion slot
 // when it is written; this one gates it again on the way OUT, because the row
 // can be reached by paths that are not those doors (a support-time SQL update, a
@@ -57,6 +59,21 @@ export interface AssembleResult { ok: boolean; input?: AdBuildInput; error?: str
  * objective. The connected ad-account/page come from targeting_config (set when the
  * campaign is created) + the platform connection.
  */
+/** OI-W160-13 (owner: "the brokerage or team logo needs to be on all marketing"): a picture ad carries the team's logo for a
+ *  team campaign or an agent on a team, else the brokerage's. With none on file the ad is held with this next step. */
+export const ADD_LOGO_FIRST = "Add your logo (Settings, then Brand) before this ad can run: every picture ad carries your team's or brokerage's logo."
+export async function adLogoFor(supabase: { from: (t: string) => any }, brokerageId: string, campaign: { team_id?: string | null; agent_user_id?: string | null }): Promise<string | null> {
+  let teamId = campaign.team_id ?? null
+  if (!teamId && campaign.agent_user_id) {
+    const { data, error } = await supabase.from("agents").select("team_id").eq("user_id", campaign.agent_user_id).eq("brokerage_id", brokerageId).maybeSingle()
+    // unread is not "no team": hold the ad rather than put the wrong logo on it
+    if (error) { console.error("[ad-logo] the agent's team could not be read:", error.message); return null }
+    teamId = (data as { team_id?: string | null } | null)?.team_id ?? null
+  }
+  const { resolveBrandContext } = await import("@/lib/branding/resolve-brand-context")
+  return (await resolveBrandContext({ brokerageId, teamId })).visual.logoUrl
+}
+
 export async function assembleAdFromCampaign(
   campaignId: string, client?: ReturnType<typeof createServiceClient>,
 ): Promise<AssembleResult> {
@@ -64,11 +81,11 @@ export async function assembleAdFromCampaign(
 
   const { data: c } = await supabase
     .from("ad_campaigns")
-    .select("id, brokerage_id, platform, objective, campaign_name, daily_budget, targeting_config, status")
+    .select("id, brokerage_id, platform, objective, campaign_name, daily_budget, targeting_config, status, team_id, agent_user_id")
     .eq("id", campaignId).maybeSingle()
   const campaign = c as {
     id: string; brokerage_id: string; platform: string; objective: string; campaign_name: string
-    daily_budget: number | null; targeting_config: Record<string, any> | null
+    daily_budget: number | null; targeting_config: Record<string, any> | null; team_id?: string | null; agent_user_id?: string | null
   } | null
   if (!campaign) return { ok: false, error: "campaign not found" }
 
@@ -116,6 +133,10 @@ export async function assembleAdFromCampaign(
       }
     }
   }
+
+  const picture = campaign.platform === "facebook" || campaign.platform === "instagram"
+  const logoUrl = picture ? await adLogoFor(supabase, campaign.brokerage_id, campaign) : null
+  if (picture && !logoUrl) return { ok: false, error: ADD_LOGO_FIRST }
 
   const tc = campaign.targeting_config ?? {}
   const locations = Array.isArray(tc.locations) ? tc.locations : []
@@ -230,6 +251,8 @@ export async function assembleAdFromCampaign(
   }
   const inclusionGated = true
 
+  // Google Search publishes what the person approved on the ad plan (lib/ads/ad-plan.ts): keywords, negatives, lines.
+  const plan = campaign.platform === "google" && tc.ad_plan?.approved_at ? tc.ad_plan : null
   const input: AdBuildInput = {
     platform:       campaign.platform as AdBuildInput["platform"],
     objective:      (campaign.objective as AdObjective) ?? "leads",
@@ -243,10 +266,14 @@ export async function assembleAdFromCampaign(
       description:    creative.description,
       callToAction:   creative.call_to_action,
       mediaAssetUrl:  creative.media_asset_url,
-      destinationUrl: creative.destination_url,
+      logoUrl,
+      // tagged again at launch, so a stored or hand-typed link still routes the lead to whoever paid
+      destinationUrl: tagAdDestination(creative.destination_url, campaignId, { utmSource: campaign.platform, utmMedium: campaign.platform === "google" ? "paid_search" : "paid_social" }),
       videoAd,
+      ...(plan ? { headlines: plan.copy.headlines as string[], descriptions: plan.copy.descriptions as string[] } : {}),
     },
     targeting: {
+      ...(plan ? { keywordGroups: plan.channel.groups, negativeKeywords: plan.channel.negatives } : {}),
       locations: locations.map((l: any) => ({ city: l.city, state: l.state, zip: l.zip, radiusMiles: l.radius_miles ?? l.radiusMiles })),
       audienceExternalId: (tc.audience_external_id as string | null) ?? null,
       audienceExternalIds: includedExternal.ids,
@@ -292,14 +319,23 @@ export async function publishLaunchingCampaigns(
   const supabase = client ?? createServiceClient()
   const { data: campaigns } = await supabase
     .from("ad_campaigns")
-    .select("id, platform, targeting_config")
+    .select("id, platform, targeting_config, agent_user_id, team_id")
     .eq("brokerage_id", brokerageId).eq("status", "launching")
-  const list = (campaigns ?? []) as Array<{ id: string; platform: string; targeting_config: Record<string, any> | null }>
+  const list = (campaigns ?? []) as Array<{ id: string; platform: string; targeting_config: Record<string, any> | null; agent_user_id?: string | null; team_id?: string | null }>
 
   // WAVE 155 (lane 155R8, D 152) — THE ONE DECISION RECORD AT THE AD-BUDGET SINK: with something to publish, the pure sink rule
   // decides before any credential or provider call; the batch runs inside ledgerToolCall (claim → publish → settle on ONE row per
   // run; nothing to publish = no row, as before). The sweep's own trust is the tenant's: each row reached 'launching' through the
   // human launch gate. Round trips: claim + settle per non-empty run (refusal: 1 insert).
+  // Created earlier and due to be switched on: its start date arrived, or a person pressed Try again.
+  const { data: waiting, error: waitErr } = await supabase.from("ad_campaigns").select("id, platform, targeting_config, agent_user_id, team_id")
+    .eq("brokerage_id", brokerageId).eq("status", "paused").in("targeting_config->>activation_step", ["due", "scheduled"])
+  if (waitErr) console.error(`[ad-publish] waiting switch-ons could not be read: ${waitErr.message}`)
+  for (const c of (waiting ?? []) as typeof list) {
+    const connector = getConnector(c.platform)
+    const cred = await loadConnectorCredential(brokerageId, adCredentialPlatform(c.platform), supabase, { credentialId: c.targeting_config?.payer?.credential_id, owner: adOwnerOfCampaign(c) })
+    if (connector) await activateLaunched(supabase, brokerageId, c.id, connector, cred)
+  }
   if (list.length === 0) return { published: 0, failed: 0 }
   const { ledgerToolCall, governanceRecord } = await import("@/lib/kernel/action-ledger")
   const trustClass = origin?.trustClass ?? "tenant_policy"
@@ -325,23 +361,29 @@ export async function publishLaunchingCampaigns(
     const platform = adCredentialPlatform(c.platform)
     const connector = getConnector(c.platform)
     if (!connector) { failed++; continue }
-    if (!credCache.has(platform)) credCache.set(platform, await loadConnectorCredential(brokerageId, platform, supabase))
-    const cred = credCache.get(platform)
+    const paysFrom = { credentialId: c.targeting_config?.payer?.credential_id as string | undefined, owner: adOwnerOfCampaign(c) }
+    const account = `${platform}:${paysFrom.credentialId ?? JSON.stringify(paysFrom.owner)}`
+    if (!credCache.has(account)) credCache.set(account, await loadConnectorCredential(brokerageId, platform, supabase, paysFrom))
+    const cred = credCache.get(account)
     if (!cred) { failed++; continue }
 
     const res = await connector.publishCampaign({ structure, cred })
     if (res.ok) {
       // The provider campaign now EXISTS (and can spend). A refused 'live' stamp
       // loses its external id, so the next run would publish it AGAIN — never silent.
-      const { error: liveErr } = await supabase.from("ad_campaigns").update({
-        status: "live",
-        targeting_config: { ...tc, external_campaign_id: res.externalCampaignId ?? null, last_publish_error: null },
-      }).eq("id", c.id)
-      if (liveErr) {
-        console.error(`[ad-publish] campaign ${c.id} published as ${res.externalCampaignId ?? "?"} but the live stamp was refused: ${liveErr.message}`)
+      // WAVE 160 (lane F5): every object is created PAUSED, so "live" is what the provider READS BACK, never what was sent. The
+      // campaign is recorded paused and awaiting activation; a launch a person approved is switched on below.
+      const stamped = { ...tc, external_campaign_id: res.externalCampaignId ?? null, last_publish_error: null, provider_activation: "awaiting", activation_step: null, provider_activation_note: "Created on the ad platform. It is not running yet." }
+      const { data: saved, error: liveErr } = await supabase.from("ad_campaigns").update({ status: "paused", targeting_config: stamped })
+        .eq("id", c.id).eq("brokerage_id", brokerageId).eq("status", "launching").select("id")
+      if (liveErr || !saved?.length) {
+        console.error(`[ad-publish] campaign ${c.id} published as ${res.externalCampaignId ?? "?"} but the stamp was refused: ${liveErr?.message ?? "no row matched"}`)
+        // nothing may run unrecorded
+        if (res.externalCampaignId) await connector.pauseCampaign?.({ campaignExternalId: res.externalCampaignId, cred }).catch(() => null)
         failed++
         continue
       }
+      if (res.externalCampaignId && (tc as { launch_approved_by?: string }).launch_approved_by) await activateLaunched(supabase, brokerageId, c.id, connector, cred)
       published++
       // THE VERSION THAT WENT OUT IS RECORDED (wave 146, lane 146E — ruling 9 / contract C4 version ledger): each
       // approved creative's copy is recorded against its final (published_via ads_<platform>, ref = the provider id).
@@ -370,4 +412,76 @@ export async function publishLaunchingCampaigns(
   return { published, failed, success: failed === 0 || published > 0 }
   })
   return "published" in run ? { published: run.published, failed: run.failed } : { published: 0, failed: list.length }
+}
+
+/** The switch-on half (wave 160 F5): only a launch a person approved, only when what the platform holds matches the card, and
+ *  'live' only on the platform's readback. */
+async function activateLaunched(
+  supabase: ReturnType<typeof createServiceClient>, brokerageId: string, campaignId: string,
+  connector: NonNullable<ReturnType<typeof getConnector>>, cred: Awaited<ReturnType<typeof loadConnectorCredential>>,
+): Promise<boolean> {
+  // THE ROW AS IT IS NOW — never the copy read before the publish.
+  const { data: fresh, error: freshErr } = await supabase.from("ad_campaigns")
+    .select("id, platform, status, agent_user_id, team_id, daily_budget, lifetime_budget, start_date, end_date, targeting_config")
+    .eq("id", campaignId).eq("brokerage_id", brokerageId).maybeSingle()
+  const c = fresh as { id: string; platform: string; status: string; agent_user_id?: string | null; team_id?: string | null; daily_budget?: number | null; lifetime_budget?: number | null; start_date?: string | null; end_date?: string | null; targeting_config: Record<string, any> | null } | null
+  if (freshErr || !c) { console.error(`[ad-publish] campaign ${campaignId}: not switched on, the row could not be read: ${freshErr?.message ?? "no row"}`); return false }
+  const tc = c.targeting_config ?? {}
+  if (c.status !== "paused" || tc.provider_activation !== "awaiting") return false
+  if (!connector.activateCampaign || !tc.launch_approved_by) return false
+  const external = String(tc.external_campaign_id)
+  const step: string | null = tc.activation_step ?? null
+  // Compare-and-set on the status AND the step read above.
+  const write = async (from: string | null, status: "paused" | "live", patch: Record<string, unknown>): Promise<boolean> => {
+    let q = supabase.from("ad_campaigns").update({ status, targeting_config: { ...tc, ...patch } })
+      .eq("id", c.id).eq("brokerage_id", brokerageId).eq("status", "paused")
+    q = from === null ? q.is("targeting_config->>activation_step", null) : q.eq("targeting_config->>activation_step", from)
+    const { data, error } = await q.select("id")
+    if (error || !data?.length) console.error(`[ad-publish] campaign ${c.id}: activation state not saved: ${error?.message ?? "no row matched"}`)
+    return !error && !!data?.length
+  }
+  const hold = async (activation_step: string, note: string) => { await write(step, "paused", { activation_step, provider_activation_note: note }); return false }
+  const notAllowed = await approverRefusal(supabase, brokerageId, c, tc)
+  if (notAllowed) return hold("held", `Not switched on: ${notAllowed}.`)
+  const { spendControlDifferences } = await import("./connectors/ad-payload")
+  const differences = spendControlDifferences(c.platform, c, tc.assembled_ad)
+  if (differences.length) return hold("held", `Not switched on: ${differences.join("; ")}. Make the two match (here, then Try again — or in the platform's ads manager and turn it on there).`)
+  if (startsLater(c.start_date)) return write(step, "paused", { activation_step: "scheduled", provider_activation_note: `Created and waiting: it will be switched on on its start date, ${c.start_date}.` })
+  if (!cred) return hold("failed", "It was created but not switched on: the ad account is not connected.")
+  if (!(await write(step, "paused", { activation_step: "switching_on", provider_activation_note: "Being switched on." }))) return false
+  const on = await connector.activateCampaign({ campaignExternalId: external, cred }).catch((e) => ({ ok: false as const, reason: (e as Error).message }))
+  if (!on.ok) {
+    // A switch-on can fail half way, so the platform is told to pause again.
+    await connector.pauseCampaign?.({ campaignExternalId: external, cred }).catch(() => null)
+    await write("switching_on", "paused", { activation_step: "failed", provider_activation_note: `It was created but could not be switched on, so it is not running: ${on.reason}` })
+    return false
+  }
+  const st = connector.fetchStatus
+    ? await connector.fetchStatus({ campaignExternalId: external, cred }).catch((e) => ({ ok: false as const, reason: (e as Error).message }))
+    : { ok: false as const, reason: "no status readback" }
+  const serving = st.ok && adProviderSaysServing(st.state)
+  const saved = await write("switching_on", serving ? "live" : "paused", {
+    activation_step: "requested", provider_status: st.ok ? { state: st.state, review: st.review, read_at: new Date().toISOString() } : { state: null, review: null, read_error: st.reason, read_at: new Date().toISOString() },
+    provider_activation: serving ? null : "awaiting",
+    provider_activation_note: serving ? null : c.platform === "google"
+      ? "Switched on — waiting for Google's review. It shows Live here once Google reports it approved and running."
+      : "Switched on. The platform has not reported it running yet (ads are usually reviewed first); it shows Live here once it does.",
+  })
+  // Someone paused it here while the platform was being told to switch on: theirs wins.
+  if (!saved) await connector.pauseCampaign?.({ campaignExternalId: external, cred }).catch(() => null)
+  return saved
+}
+
+const startsLater = (start: string | null | undefined) => !!start && start.slice(0, 10) > new Date().toISOString().slice(0, 10)
+
+/** Why the recorded approver may no longer switch this on, or null. The same level rule as the launch, asked again now. */
+async function approverRefusal(
+  supabase: ReturnType<typeof createServiceClient>, brokerageId: string,
+  c: { platform: string; agent_user_id?: string | null; team_id?: string | null; targeting_config: Record<string, any> | null }, tc: Record<string, any>,
+): Promise<string | null> {
+  const { adSpendAuthority } = await import("./ad-manager")
+  const now = await adSpendAuthority(supabase, brokerageId, String(tc.launch_approved_by), c)
+  if (!now.mayRelease) return now.reason ?? `only ${now.waitsFor} can release this spend`
+  if (tc.payer && now.payer && (tc.payer.owner_type !== now.payer.owner_type || tc.payer.owner_id !== now.payer.owner_id)) return "who pays changed after it was approved"
+  return null
 }

@@ -20,12 +20,17 @@ import { audienceProxyReasonFor } from "@/lib/compliance-rules/audience-complian
 export type AdObjective = "leads" | "traffic" | "awareness" | "conversions"
 
 export interface AdCreativeSpec {
+  /** Google Search copy from the approved ad plan (wave 160). */
+  headlines?: string[]
+  descriptions?: string[]
   headline:       string | null
   primaryText:    string | null
   description?:   string | null
   callToAction?:  string | null
   mediaAssetUrl?: string | null     // image/video from the Asset Manager
   destinationUrl?: string | null    // landing page (not needed if leadFormId)
+  /** OI-W160-13: the team's or brokerage's logo, composited onto a picture ad at publish. */
+  logoUrl?: string | null
   /** A VIDEO AD's placement package (wave 159, lane ZV) — present when the creative was packaged from a beat sheet. */
   videoAd?:       VideoAdPackageSpec | null
 }
@@ -68,6 +73,9 @@ export interface AdTargetingSpec {
   ageMax?:   number
   genders?:  Array<"male" | "female">
   interests?: string[]
+  /** Google Search only (wave 160): the ad groups' keywords and the searches to stay off, from the approved ad plan. */
+  keywordGroups?: GoogleKeywordGroup[]
+  negativeKeywords?: string[]
   audienceExternalId?: string | null   // a synced custom/lookalike audience to target
   /**
    * Synced audiences to TARGET, as platform audience ids. The plural form of
@@ -106,6 +114,11 @@ export interface AdTargetingSpec {
   inclusionGovernance?: "gated"
 }
 
+export interface GoogleKeywordGroup { name: string; keywords: Array<{ text: string; match: "EXACT" | "PHRASE" }> }
+
+/** Google responsive search ad limits: 3-15 headlines of 30, 2-4 descriptions of 90. */
+export const RSA_LIMITS = { headlineChars: 30, descriptionChars: 90, minHeadlines: 3, minDescriptions: 2, maxHeadlines: 15, maxDescriptions: 4 } as const
+
 export interface AdBuildInput {
   platform:        "facebook" | "instagram" | "google"
   objective:       AdObjective
@@ -141,7 +154,7 @@ export function validateAdReadiness(input: AdBuildInput): ValidationResult {
   if (!(input.dailyBudgetUsd > 0)) missing.push("dailyBudgetUsd")
   if (!input.creative.headline?.trim()) missing.push("creative.headline")
   if (!input.creative.primaryText?.trim()) missing.push("creative.primaryText")
-  if (!input.creative.mediaAssetUrl?.trim()) missing.push("creative.mediaAssetUrl")
+  if (input.platform !== "google" && !input.creative.mediaAssetUrl?.trim()) missing.push("creative.mediaAssetUrl") // a search ad carries no image
   if ((input.targeting.locations ?? []).length === 0) missing.push("targeting.locations")
 
   // AN UNGOVERNED SUPPRESSION LIST IS A VIOLATION ON EVERY PLATFORM, not only
@@ -218,6 +231,8 @@ export function validateAdReadiness(input: AdBuildInput): ValidationResult {
     if (!input.creative.destinationUrl?.trim()) missing.push("creative.destinationUrl")
     // WAVE 148 (148C): Google's housing personalized-advertising policy (US / Canada) restricts the same narrowing Meta's HOUSING
     // category does — age, gender, ZIP code (parental / marital status have no field here). The Google branch checked NONE of it.
+    if (!(input.targeting.keywordGroups ?? []).some((g) => g.keywords.length)) missing.push("search keywords (open the campaign's ad plan and approve it)")
+    if (!input.targeting.locations.some((l) => l.city || l.state)) missing.push("a city or state to show the ad in")
     violations.push(...housingTargetingViolations("google", { ageMin: input.targeting.ageMin, ageMax: input.targeting.ageMax, genders: input.targeting.genders, locations: input.targeting.locations }))
   }
 
@@ -249,7 +264,7 @@ export function housingTargetingViolations(
   return out
 }
 
-export interface MetaAdStructure { campaign: Record<string, unknown>; adSet: Record<string, unknown>; adCreative: Record<string, unknown>; ad: Record<string, unknown> }
+export interface MetaAdStructure { campaign: Record<string, unknown>; adSet: Record<string, unknown>; adCreative: Record<string, unknown>; ad: Record<string, unknown>; media: { url: string | null; logoUrl?: string | null } }
 
 /** Pure: build the Meta Marketing API objects (campaign → ad set → creative → ad). */
 export function buildMetaAdStructure(input: AdBuildInput): MetaAdStructure {
@@ -293,10 +308,11 @@ export function buildMetaAdStructure(input: AdBuildInput): MetaAdStructure {
     },
     adCreative: { name: `${input.campaignName} — Creative`, object_story_spec: { page_id: input.pageId, link_data: linkData } },
     ad: { name: `${input.campaignName} — Ad`, status: "PAUSED" },
+    media: { url: input.creative.mediaAssetUrl ?? null, logoUrl: input.creative.logoUrl ?? null },
   }
 }
 
-export interface GoogleAdStructure { budget: Record<string, unknown>; campaign: Record<string, unknown>; adGroup: Record<string, unknown>; ad: Record<string, unknown> }
+export interface GoogleAdStructure { budget: Record<string, unknown>; campaign: Record<string, unknown>; adGroup: Record<string, unknown>; ad: Record<string, unknown>; keywordGroups: GoogleKeywordGroup[]; negativeKeywords: string[]; locations: Array<{ city: string | null; state: string | null }> }
 
 /** Pure: build the Google Ads API objects (budget → campaign → ad group → responsive ad). */
 export function buildGoogleAdStructure(input: AdBuildInput): GoogleAdStructure {
@@ -312,12 +328,22 @@ export function buildGoogleAdStructure(input: AdBuildInput): GoogleAdStructure {
     ad: {
       final_urls: [input.creative.destinationUrl],
       responsive_search_ad: {
-        headlines: [input.creative.headline, "Local Real Estate Experts", "Your Move Starts Here"].filter(Boolean).map((t) => ({ text: t })),
-        descriptions: [input.creative.primaryText, input.creative.description].filter(Boolean).map((t) => ({ text: t })),
+        // Only lines inside Google's sizes are sent; the publisher refuses when too few remain (it never cuts words for us).
+        headlines: searchLines(input.creative.headlines ?? [input.creative.headline, "Local Real Estate Experts", "Your Move Starts Here"], RSA_LIMITS.headlineChars, RSA_LIMITS.maxHeadlines),
+        descriptions: searchLines(input.creative.descriptions ?? [input.creative.primaryText, input.creative.description], RSA_LIMITS.descriptionChars, RSA_LIMITS.maxDescriptions)
+          // Google rotates unpinned lines; the brokerage name must show in every ad served.
+          .map((d) => (d.text.startsWith("Presented by ") ? { ...d, pinned_field: "DESCRIPTION_1" } : d)),
       },
     },
+    keywordGroups: (input.targeting.keywordGroups ?? []).filter((g) => g.keywords.length > 0),
+    negativeKeywords: Array.from(new Set((input.targeting.negativeKeywords ?? []).map((k) => k.trim().toLowerCase()).filter(Boolean))),
+    // City and state only: a ZIP or a demographic never reaches the structure (Google's US housing policy).
+    locations: (input.targeting.locations ?? []).filter((l) => l.city || l.state).map((l) => ({ city: l.city?.trim() || null, state: l.state?.trim() || null })),
   }
 }
+
+const searchLines = (lines: ReadonlyArray<string | null | undefined>, max: number, count: number) =>
+  Array.from(new Set(lines.map((t) => (t ?? "").trim()).filter((t) => t && t.length <= max))).slice(0, count).map((text) => ({ text }))
 
 /** Build the right provider structure + its readiness in one call (used by both
  *  the Ads Manager and the user dashboard). */
@@ -325,4 +351,21 @@ export function assembleAd(input: AdBuildInput): { validation: ValidationResult;
   const validation = validateAdReadiness(input)
   if (input.platform === "google") return { validation, google: buildGoogleAdStructure(input) }
   return { validation, meta: buildMetaAdStructure(input) }
+}
+
+/**
+ * PURE. THE SWITCH-ON MONEY CHECK (wave 160 F5): the daily budget on the campaign row NOW against what the assembled structure
+ * SENT to the platform, plus a total budget or end date the row has and the platform was never told. [] = they match.
+ */
+export function spendControlDifferences(
+  platform: string, row: { daily_budget?: number | null; lifetime_budget?: number | null; end_date?: string | null }, sent: unknown,
+): string[] {
+  const s = (sent ?? {}) as { budget?: { amount_micros?: number }; adSet?: { daily_budget?: number; lifetime_budget?: number; end_time?: string }; campaign?: { end_date_time?: string } }
+  const out: string[] = []
+  const sentDaily = platform === "google" ? Number(s.budget?.amount_micros ?? 0) / 1_000_000 : Number(s.adSet?.daily_budget ?? 0) / 100
+  const daily = Number(row.daily_budget ?? 0)
+  if (Math.round(daily * 100) !== Math.round(sentDaily * 100)) out.push(`the card says $${daily}/day and the platform was sent $${sentDaily}/day`)
+  if (Number(row.lifetime_budget ?? 0) > 0 && !s.adSet?.lifetime_budget) out.push("the card has a total budget the platform was not sent")
+  if (row.end_date && !(platform === "google" ? s.campaign?.end_date_time : s.adSet?.end_time)) out.push("the card has an end date the platform was not sent")
+  return out
 }

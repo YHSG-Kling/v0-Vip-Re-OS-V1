@@ -311,6 +311,8 @@ export interface A2pState {
   // completed) AFTER the first attach never joined the campaign's sender pool;
   // the runner now attaches any active SID missing from this list on every run.
   attached_number_sids?: string[]
+  /** Wave 160 F6: the one-run-at-a-time claim taken before any carrier write (claimRegistration); expires after 10 minutes. */
+  campaign_claimed_at?: string | null
   /** Wave 83D: the last phase the hourly loop announced
    *  (lib/voice/carrier-registration-loop.ts carrierRegistrationPhase) — the
    *  loop rings the tenant only when this CHANGES. */
@@ -442,10 +444,10 @@ type Creds = { accountSid: string; authToken: string }
  *  production. Wave 83D: an INJECTABLE seam (CarrierRunDeps.transport) so the
  *  business-registration-loop proof walks the REAL step machine tick by tick
  *  against a simulated TrustHub / Messaging API instead of asserting source. */
-export type TwilioTransport = <T = any>(req: { creds: Creds; baseUrl: string; path: string; method: "GET" | "POST"; body?: Record<string, unknown> }) =>
+export type TwilioTransport = <T = any>(req: { creds: Creds; baseUrl: string; path: string; method: "GET" | "POST" | "DELETE"; body?: Record<string, unknown> }) =>
   Promise<{ ok: boolean; status?: number | null; data?: T | null; error?: string | null }>
 
-const connectorTransport: TwilioTransport = async <T = any>(req: { creds: Creds; baseUrl: string; path: string; method: "GET" | "POST"; body?: Record<string, unknown> }) => {
+const connectorTransport: TwilioTransport = async <T = any>(req: { creds: Creds; baseUrl: string; path: string; method: "GET" | "POST" | "DELETE"; body?: Record<string, unknown> }) => {
   const { callConnector } = await import("@/lib/agentic-os/connector-gateway")
   return callConnector<T>({
     connector: "twilio", baseUrl: req.baseUrl, path: req.path, method: req.method,
@@ -465,7 +467,7 @@ export interface CarrierRunDeps {
 
 function bindTwilio(deps?: CarrierRunDeps) {
   const transport = deps?.transport ?? connectorTransport
-  return async <T = any>(creds: Creds, baseUrl: string, path: string, method: "GET" | "POST", body?: Record<string, unknown>) =>
+  return async <T = any>(creds: Creds, baseUrl: string, path: string, method: "GET" | "POST" | "DELETE", body?: Record<string, unknown>) =>
     transport<T>({ creds, baseUrl, path, method, ...(body ? { body } : {}) })
 }
 
@@ -486,7 +488,10 @@ async function tenantCredsFor(svc: any, brokerageId: string, deps?: CarrierRunDe
 }
 
 /** Load the persisted A2P state row (platform_credentials 'twilio_a2p'). */
-export async function loadA2pState(svc: any, brokerageId: string): Promise<{ rowId: string | null; state: A2pState }> {
+/** The stored row a run read: `version` is its updated_at, so a save only lands on the row this run actually read. */
+type A2pRef = { rowId: string | null; version?: string | null; claimedElsewhere?: boolean; lastError?: string; /** the claim on the row AS READ */ readClaim?: string | null; /** this run took the claim */ holdsClaim?: boolean }
+
+export async function loadA2pState(svc: any, brokerageId: string): Promise<{ rowId: string | null; version: string | null; readClaim: string | null; state: A2pState }> {
   const { data, error } = await svc.from("platform_credentials")
     .select("id, config").eq("brokerage_id", brokerageId)
     .eq("platform", "twilio_a2p").eq("is_active", true).maybeSingle()
@@ -495,7 +500,9 @@ export async function loadA2pState(svc: any, brokerageId: string): Promise<{ row
   // machine re-filed from step one (a duplicate TrustHub profile + brand fee).
   // With the hourly loop driving it that would repeat every hour; throw instead.
   if (error) throw new Error(`carrier registration state could not be read (${error.message}) — nothing was filed`)
-  return { rowId: (data as any)?.id ?? null, state: ((data as any)?.config ?? {}) as A2pState }
+  // A DEEP COPY: a run mutates its state, and must never mutate what was read (or what a caller still holds).
+  const config = structuredClone(((data as any)?.config ?? {}) as A2pState)
+  return { rowId: (data as any)?.id ?? null, version: config.updated_at ?? null, readClaim: config.campaign_claimed_at ?? null, state: config }
 }
 
 /**
@@ -506,12 +513,30 @@ export async function loadA2pState(svc: any, brokerageId: string): Promise<{ row
  * earlier state and the operator would be told to redo a step that had already
  * been submitted. Returns whether it landed so callers can stop pretending.
  */
-async function saveA2pState(svc: any, brokerageId: string, ref: { rowId: string | null }, state: A2pState): Promise<boolean> {
-  const config = { ...state, updated_at: new Date().toISOString() }
+async function saveA2pState(svc: any, brokerageId: string, ref: A2pRef, state: A2pState): Promise<boolean> {
+  // Strictly after the version read, so two saves in one millisecond still differ.
+  const stamp = new Date(Math.max(Date.now(), (ref.version ? Date.parse(ref.version) : 0) + 1)).toISOString()
+  const config = { ...state, updated_at: stamp }
+  // A LIVE CLAIM BELONGS TO ITS RUN (wave 160 F6). A poll, a mock run or the loop's phase note that read the claimed row
+  // used to save it anyway; that moved the version, the claimant's save after a paid POST was lost, and the next run paid again.
+  if (!ref.holdsClaim && claimIsLive(ref.readClaim)) {
+    ref.claimedElsewhere = true
+    console.warn(`[a2p] state NOT saved for brokerage ${brokerageId}: another run holds the filing claim`)
+    return false
+  }
   if (ref.rowId) {
-    const { error } = await svc.from("platform_credentials").update({ config }).eq("id", ref.rowId)
+    // COMPARE-AND-SET (wave 160 F6): a run that read the row before another run wrote it cannot save over it — a stale
+    // save used to erase a just-filed campaign sid, and the next tick filed (and paid) again.
+    const q = svc.from("platform_credentials").update({ config }).eq("id", ref.rowId)
+    const { data, error } = await (ref.version ? q.eq("config->>updated_at", ref.version) : q.is("config->>updated_at", null)).select("id")
     if (error) {
+      ref.lastError = error.message
       console.error(`[a2p] state NOT saved for brokerage ${brokerageId}:`, error.message)
+      return false
+    }
+    if ((data?.length ?? 0) === 0) {
+      ref.claimedElsewhere = true
+      console.warn(`[a2p] state NOT saved for brokerage ${brokerageId}: the record changed since it was read`)
       return false
     }
   } else {
@@ -525,12 +550,66 @@ async function saveA2pState(svc: any, brokerageId: string, ref: { rowId: string 
       owner_type: "brokerage", owner_id: brokerageId, is_active: true, config,
     }).select("id").maybeSingle()
     if (error) {
+      ref.lastError = error.message
       console.error(`[a2p] state NOT created for brokerage ${brokerageId}:`, error.message)
       return false
     }
     ref.rowId = (data as any)?.id ?? null
   }
+  ref.version = stamp
   return true
+}
+
+const claimIsLive = (at: string | null | undefined): boolean => !!at && Date.now() - Date.parse(at) < 10 * 60_000
+
+/**
+ * ONE RUN AT A TIME creates, deletes or files at the carrier (wave 160 F6), 10DLC, toll-free and voice integrity alike. The
+ * claim is a save like any other, so it is a compare-and-set: of two runs that read the same row, one wins. While it is live,
+ * saveA2pState refuses every save by a run that does not hold it, and the compare-and-set refuses a run that read the row
+ * before the claim. It expires after ten minutes, so an interrupted run never wedges the tenant; a slower claimant's save is
+ * then judged by the compare-and-set alone (keepPaidResult records and escalates a loss). Returns null when this run now holds it, else why nothing may be filed.
+ */
+async function claimRegistration(svc: any, brokerageId: string, ref: A2pRef, state: A2pState): Promise<string | null> {
+  const held = "Another run is filing this now — nothing was changed. Check again in a few minutes."
+  if (ref.claimedElsewhere || claimIsLive(state.campaign_claimed_at)) return held
+  state.campaign_claimed_at = new Date().toISOString()
+  if (await saveA2pState(svc, brokerageId, ref, state)) { ref.holdsClaim = true; return null }
+  state.campaign_claimed_at = null
+  return ref.lastError ? `Nothing was filed — the registration record could not be claimed (${ref.lastError})` : held
+}
+
+const NOT_SAVED = "The registration record changed while this run was working, so this result was not saved."
+
+/**
+ * The carrier already has the object. A lost save here is how a second filing fee gets paid, so: put the id on the newest row
+ * (never over another id), record it for a person (self_heal_events 'escalated' → the exception center), and never say ok.
+ */
+async function keepPaidResult(svc: any, brokerageId: string, ref: A2pRef, state: A2pState, what: string, fields: Partial<A2pState>): Promise<string | null> {
+  if (await saveA2pState(svc, brokerageId, ref, state)) return null
+  let recovered = false
+  try {
+    const fresh = await loadA2pState(svc, brokerageId)
+    const missing = Object.fromEntries(Object.entries(fields).filter(([k]) => (fresh.state as Record<string, unknown>)[k] == null))
+    recovered = await saveA2pState(svc, brokerageId, { ...fresh, holdsClaim: true }, { ...fresh.state, ...missing })
+  } catch (e) { console.error("[a2p] recovery read failed:", e instanceof Error ? e.message : String(e)) }
+  const reason = `${what} was accepted by the carrier but the registration record could not be saved (${JSON.stringify(fields)}); ${recovered ? "the id was then written onto the newest record" : "the id is NOT on the record"}. Check the carrier console before filing again.`
+  const { recordSelfHeal } = await import("@/lib/kernel/self-heal-ledger")
+  await recordSelfHeal(svc, { brokerageId, domain: "connector", subject: "phone:twilio_a2p", action: "a2p_paid_result_not_saved", outcome: "escalated", detail: { flow: "a2p_paid_result_not_saved", reason, ...fields } })
+  return `${what} was filed with the carrier, but it could not be saved cleanly. It has been escalated; do not file it again.`
+}
+
+/** EVERY active number with a Twilio record, a page at a time (wave 160 F6: the runners read `.limit(10)`, so an eleventh
+ *  line never joined the sender pool while the card said the registration was approved). */
+async function activeTwilioNumbers(svc: any, brokerageId: string): Promise<{ ok: true; rows: Array<{ phone_number: string; twilio_number_sid: string }> } | { ok: false; error: string }> {
+  const rows: Array<{ phone_number: string; twilio_number_sid: string }> = []
+  for (let from = 0; ; from += 500) {
+    const { data, error } = await svc.from("tenant_phone_numbers")
+      .select("twilio_number_sid, phone_number").eq("brokerage_id", brokerageId).eq("is_active", true)
+      .not("twilio_number_sid", "is", null).order("twilio_number_sid").range(from, from + 499)
+    if (error) return { ok: false, error: error.message }
+    rows.push(...((data ?? []) as Array<{ phone_number: string; twilio_number_sid: string }>).filter((n) => !!n.twilio_number_sid))
+    if ((data?.length ?? 0) < 500) return { ok: true, rows }
+  }
 }
 
 export interface A2pRunResult {
@@ -538,6 +617,8 @@ export interface A2pRunResult {
   state: A2pState
   advancedTo: A2pStep | "done"
   error?: string
+  /** Another run holds the claim, or it could not be taken: nothing was filed or changed. */
+  refused?: boolean
 }
 
 /**
@@ -545,16 +626,16 @@ export interface A2pRunResult {
  * Idempotent + resumable: completed steps are skipped (their sids persist);
  * async carrier reviews (brand/campaign) are POLLED, never assumed. Any
  * Twilio validation error is persisted verbatim so the tenant sees exactly
- * what the carrier registry rejected. opts.mock uses Twilio's Mock-brand API
- * (BrandRegistrations Mock=true) — the documented way to exercise the WHOLE
- * ISV chain end-to-end without a real TCR filing (pre-production verification).
+ * what the carrier registry rejected. opts.mock makes NO provider write (wave
+ * 160 F6): the chain's create calls are real TrustHub objects whatever the
+ * brand flag says, so a mock reports the next step and stops.
  */
 export async function runA2pRegistration(svc: any, brokerageId: string, opts?: { mock?: boolean; deps?: CarrierRunDeps; resume?: boolean }): Promise<A2pRunResult> {
   // Wave 140G: remember the provider's LAST answer so a failure is classified
   // from what Twilio actually said (status + error), never from our prose alone.
   const bound = bindTwilio(opts?.deps)
   const last: { status: number | null; error: string | null } = { status: null, error: null }
-  const twilio = async <T = any>(creds: Creds, baseUrl: string, path: string, method: "GET" | "POST", body?: Record<string, unknown>) => {
+  const twilio = async <T = any>(creds: Creds, baseUrl: string, path: string, method: "GET" | "POST" | "DELETE", body?: Record<string, unknown>) => {
     const r = await bound<T>(creds, baseUrl, path, method, body)
     last.status = r.status ?? null
     last.error = r.error ?? null
@@ -563,9 +644,10 @@ export async function runA2pRegistration(svc: any, brokerageId: string, opts?: {
   const ref = await loadA2pState(svc, brokerageId)
   const state = ref.state
   let fingerprint: string | null = null
+  let claimed = false
   const fail = async (error: string): Promise<A2pRunResult> => {
     const cls = classifyCarrierFailure(last, error)
-    const s: A2pState = { ...state, last_error: error.slice(0, 400), last_error_class: cls }
+    const s: A2pState = { ...state, last_error: error.slice(0, 400), last_error_class: cls, ...(claimed ? { campaign_claimed_at: null } : {}) }
     // A credential / compliance refusal HALTS the automatic retry (haltVerdict).
     if (cls === "credential" || cls === "compliance") { s.halted_at = new Date().toISOString(); s.halted_profile_fingerprint = fingerprint }
     await saveA2pState(svc, brokerageId, ref, s)
@@ -592,10 +674,46 @@ export async function runA2pRegistration(svc: any, brokerageId: string, opts?: {
   const sub = await tenantCredsFor(svc, brokerageId, opts?.deps)
   if (!sub || sub.tier === "master") return fail("Tenant has no Twilio subaccount yet — provision a phone number first")
 
+  // Every provider write below is behind the claim (claimRegistration).
+  const claim = async (): Promise<A2pRunResult | null> => {
+    if (claimed) return null
+    const why = await claimRegistration(svc, brokerageId, ref, state)
+    if (why) return { ok: false, state, advancedTo: nextA2pStep(state), error: why, refused: true }
+    claimed = true
+    return null
+  }
+  const release = () => { if (claimed) state.campaign_claimed_at = null }
+  const lost = (error: string, refused = false): A2pRunResult => ({ ok: false, state, advancedTo: nextA2pStep(state), error, ...(refused ? { refused: true } : {}) })
+  const keep = async (what: string, fields: Partial<A2pState>): Promise<A2pRunResult | null> => {
+    const why = await keepPaidResult(svc, brokerageId, ref, state, what, fields)
+    return why ? lost(why) : null
+  }
+
+  // RE-SUBMIT A FAILED CAMPAIGN, only on a person's resume: the carrier keeps one campaign per messaging service, so the
+  // failed one is removed first. The hourly tick never deletes or re-files.
+  if (opts?.resume && !opts.mock && state.campaign_sid && state.messaging_service_sid && (state.campaign_status ?? "").toUpperCase() === "FAILED") {
+    const busy = await claim()
+    if (busy) return busy
+    const gone = await twilio({ accountSid: sub.accountSid, authToken: sub.authToken }, MESSAGING, `/v1/Services/${state.messaging_service_sid}/Compliance/Usa2p/${state.campaign_sid}`, "DELETE")
+    if (!gone.ok && gone.status !== 404) return fail(`Could not remove the failed campaign (${gone.error ?? gone.status}) — it was not re-filed`)
+    state.campaign_sid = undefined
+    state.campaign_status = undefined
+    state.last_error = null
+    if (!(await saveA2pState(svc, brokerageId, ref, state))) return lost(NOT_SAVED)
+  }
+
   // Walk as many steps as possible in one call.
   for (let guard = 0; guard < 8; guard++) {
     const step = nextA2pStep(state)
     if (step === "done") break
+    // A MOCK run makes NO provider write (wave 160 F6): every step here creates or files something real at Twilio, so it
+    // reports the next step and stops. Filing belongs to the real run.
+    if (opts?.mock) {
+      if (!(await saveA2pState(svc, brokerageId, ref, state))) return lost(NOT_SAVED, true)
+      return { ok: true, state, advancedTo: step }
+    }
+    const busy = await claim()
+    if (busy) return busy
 
     if (step === "customer_profile") {
       // Secondary customer profile: shell → business info + rep + address docs → evaluate → submit.
@@ -658,7 +776,7 @@ export async function runA2pRegistration(svc: any, brokerageId: string, opts?: {
       if (!submit.ok) return fail(`Customer profile submit failed: ${submit.error ?? submit.status}`)
       state.customer_profile_sid = cpSid
       state.last_error = null
-      await saveA2pState(svc, brokerageId, ref, state)
+      { const no = await keep("The customer profile", { customer_profile_sid: cpSid }); if (no) return no }
       continue
     }
 
@@ -691,7 +809,7 @@ export async function runA2pRegistration(svc: any, brokerageId: string, opts?: {
       const submit = await twilio(master, TRUSTHUB, `/v1/TrustProducts/${tpSid}`, "POST", { Status: "pending-review" })
       if (!submit.ok) return fail(`Trust product submit failed: ${submit.error ?? submit.status}`)
       state.trust_product_sid = tpSid
-      await saveA2pState(svc, brokerageId, ref, state)
+      { const no = await keep("The trust product", { trust_product_sid: tpSid }); if (no) return no }
       continue
     }
 
@@ -699,12 +817,11 @@ export async function runA2pRegistration(svc: any, brokerageId: string, opts?: {
       const brand = await twilio<{ sid?: string; status?: string }>(master, MESSAGING, "/v1/a2p/BrandRegistrations", "POST", {
         CustomerProfileBundleSid: state.customer_profile_sid!,
         A2PProfileBundleSid: state.trust_product_sid!,
-        ...(opts?.mock ? { Mock: true } : {}),
       })
       if (!brand.ok || !brand.data?.sid) return fail(`Brand registration failed: ${brand.error ?? brand.status}`)
       state.brand_sid = brand.data.sid
       state.brand_status = brand.data.status ?? "PENDING"
-      await saveA2pState(svc, brokerageId, ref, state)
+      { const no = await keep("The brand registration", { brand_sid: state.brand_sid, brand_status: state.brand_status }); if (no) return no }
       continue
     }
 
@@ -722,15 +839,14 @@ export async function runA2pRegistration(svc: any, brokerageId: string, opts?: {
       })
       if (!ms.ok || !ms.data?.sid) return fail(`Messaging service create failed: ${ms.error ?? ms.status}`)
       state.messaging_service_sid = ms.data.sid
-      await saveA2pState(svc, brokerageId, ref, state)
+      { const no = await keep("The messaging service", { messaging_service_sid: ms.data.sid }); if (no) return no }
       continue
     }
 
     if (step === "number_attached") {
-      const { data: numbers } = await svc.from("tenant_phone_numbers")
-        .select("twilio_number_sid").eq("brokerage_id", brokerageId).eq("is_active", true)
-        .not("twilio_number_sid", "is", null).limit(10)
-      const sids = ((numbers ?? []) as any[]).map((n) => n.twilio_number_sid).filter(Boolean)
+      const numbers = await activeTwilioNumbers(svc, brokerageId)
+      if (!numbers.ok) return fail(`Your phone numbers could not be read (${numbers.error}) — nothing was attached`)
+      const sids = numbers.rows.map((n) => n.twilio_number_sid)
       if (sids.length === 0) return fail("No active tenant numbers to attach — provision a number first")
       for (const phoneSid of sids) {
         const attach = await twilio({ accountSid: sub.accountSid, authToken: sub.authToken }, MESSAGING, `/v1/Services/${state.messaging_service_sid}/PhoneNumbers`, "POST", { PhoneNumberSid: phoneSid })
@@ -739,7 +855,7 @@ export async function runA2pRegistration(svc: any, brokerageId: string, opts?: {
       }
       state.number_attached = true
       state.attached_number_sids = sids
-      await saveA2pState(svc, brokerageId, ref, state)
+      if (!(await saveA2pState(svc, brokerageId, ref, state))) return lost(NOT_SAVED)
       continue
     }
 
@@ -764,7 +880,8 @@ export async function runA2pRegistration(svc: any, brokerageId: string, opts?: {
       if ((state.brand_status ?? "").toUpperCase() !== "APPROVED") {
         // Honest pause: the campaign can't be filed until the brand clears.
         state.last_error = null
-        await saveA2pState(svc, brokerageId, ref, state)
+        release()
+        if (!(await saveA2pState(svc, brokerageId, ref, state))) return lost(NOT_SAVED, !claimed)
         return { ok: true, state, advancedTo: "campaign" }
       }
       // CONTRACT-VERIFIED (Twilio Usa2p resource docs, July 2026):
@@ -798,7 +915,7 @@ export async function runA2pRegistration(svc: any, brokerageId: string, opts?: {
       state.campaign_sid = campaign.data.sid
       state.campaign_status = campaign.data.campaign_status ?? "PENDING"
       state.last_error = null
-      await saveA2pState(svc, brokerageId, ref, state)
+      { const no = await keep("The campaign", { campaign_sid: state.campaign_sid, campaign_status: state.campaign_status }); if (no) return no }
       continue
     }
   }
@@ -813,13 +930,15 @@ export async function runA2pRegistration(svc: any, brokerageId: string, opts?: {
   }
   // Wave 83D: numbers that arrived AFTER the first attach (a second purchase, a
   // completed port) join the messaging service's sender pool too.
-  if (state.messaging_service_sid && state.number_attached) {
-    const { data: live, error: liveErr } = await svc.from("tenant_phone_numbers")
-      .select("twilio_number_sid, phone_number").eq("brokerage_id", brokerageId).eq("is_active", true)
-      .not("twilio_number_sid", "is", null).limit(10)
-    if (!liveErr) {
+  if (!opts?.mock && state.messaging_service_sid && state.number_attached) {
+    const live = await activeTwilioNumbers(svc, brokerageId)
+    if (live.ok) {
       const have = new Set(state.attached_number_sids ?? [])
-      const fresh = ((live ?? []) as any[]).filter((n) => n.twilio_number_sid && !have.has(n.twilio_number_sid) && !isTollFreeNumber(n.phone_number)).map((n) => n.twilio_number_sid as string)
+      const fresh = live.rows.filter((n) => !have.has(n.twilio_number_sid) && !isTollFreeNumber(n.phone_number)).map((n) => n.twilio_number_sid)
+      if (fresh.length) {
+        const busy = await claim()
+        if (busy) return busy
+      }
       for (const phoneSid of fresh) {
         const attach = await twilio({ accountSid: sub.accountSid, authToken: sub.authToken }, MESSAGING, `/v1/Services/${state.messaging_service_sid}/PhoneNumbers`, "POST", { PhoneNumberSid: phoneSid })
         if (!attach.ok && attach.status !== 409) return fail(`Number attach failed: ${attach.error ?? attach.status}`)
@@ -834,7 +953,8 @@ export async function runA2pRegistration(svc: any, brokerageId: string, opts?: {
       `/v1/Services/${state.messaging_service_sid}/Compliance/Usa2p/${state.campaign_sid}`, "GET")
     if (c.ok && c.data?.campaign_status) state.campaign_status = c.data.campaign_status
   }
-  await saveA2pState(svc, brokerageId, ref, state)
+  release()
+  if (!(await saveA2pState(svc, brokerageId, ref, state))) return lost(NOT_SAVED, !claimed)
   return { ok: true, state, advancedTo: nextA2pStep(state) }
 }
 
@@ -852,9 +972,9 @@ export async function runA2pRegistration(svc: any, brokerageId: string, opts?: {
 // the CUSTOMER PROFILE before a trust product will accept them; bundles are
 // evaluated then submitted (Status pending-review) and reviewed async — status
 // is polled by bundle sid on every run, never fabricated. Unlike the brand,
-// TrustHub has NO Mock flag here, so opts.mock stops BEFORE submission and
-// leaves the bundle in Twilio's real 'draft' status — an honest mock state; a
-// later real run resumes by submitting the drafts. Without master creds the
+// TrustHub has NO Mock flag here, so opts.mock stops BEFORE ANY WRITE (wave 160
+// F6: it used to create real draft bundles); a draft already on file is
+// submitted by the next real run. Without master creds the
 // runner fails honestly ("not configured") — nothing is ever marked registered.
 
 const CNAM_TRUST_POLICY = "RNf3db3cd1fe25fcfd3c3ded065c8fea53"
@@ -912,14 +1032,15 @@ async function assignNumbersToBundle(master: Creds, bundlePath: string, phoneSid
 /**
  * Register CNAM + SHAKEN/STIR for a tenant whose A2P campaign is approved.
  * Resumable and idempotent exactly like runA2pRegistration: completed bundles
- * are skipped (sids persist in the SAME twilio_a2p jsonb), drafts left by a
- * mock run are submitted on the next real run, and async reviews are polled.
+ * are skipped (sids persist in the SAME twilio_a2p jsonb), drafts on file
+ * are submitted on the next real run, and async reviews are polled.
  */
 export async function runVoiceIntegrityRegistration(svc: any, brokerageId: string, opts?: { mock?: boolean }): Promise<VoiceIntegrityRunResult> {
   const ref = await loadA2pState(svc, brokerageId)
   const state = ref.state
+  let claimed = false
   const fail = async (error: string): Promise<VoiceIntegrityRunResult> => {
-    const s = { ...state, voice_integrity_error: error.slice(0, 400) }
+    const s = { ...state, voice_integrity_error: error.slice(0, 400), ...(claimed ? { campaign_claimed_at: null } : {}) }
     await saveA2pState(svc, brokerageId, ref, s)
     return { ok: false, state: s, advancedTo: nextVoiceIntegrityStep(s), error }
   }
@@ -936,11 +1057,16 @@ export async function runVoiceIntegrityRegistration(svc: any, brokerageId: strin
   if (!masterSid || !masterToken) return fail("Twilio master account not configured (TWILIO_ACCOUNT_SID/AUTH_TOKEN) — nothing was filed")
   const master: Creds = { accountSid: masterSid, authToken: masterToken }
 
-  const { data: numbers } = await svc.from("tenant_phone_numbers")
-    .select("twilio_number_sid").eq("brokerage_id", brokerageId).eq("is_active", true)
-    .not("twilio_number_sid", "is", null).limit(10)
-  const phoneSids = ((numbers ?? []) as any[]).map((n) => n.twilio_number_sid).filter(Boolean) as string[]
+  const numbers = await activeTwilioNumbers(svc, brokerageId)
+  if (!numbers.ok) return fail(`Your phone numbers could not be read (${numbers.error}) — nothing was filed`)
+  const phoneSids = numbers.rows.map((n) => n.twilio_number_sid)
   if (phoneSids.length === 0) return fail("No active tenant numbers to register — provision a number first")
+
+  // Every step below writes at Twilio: a mock stops here, and a real run takes the claim first (wave 160 F6).
+  if (opts?.mock) return { ok: true, state, advancedTo: nextVoiceIntegrityStep(state) }
+  const busy = await claimRegistration(svc, brokerageId, ref, state)
+  if (busy) return { ok: false, state, advancedTo: nextVoiceIntegrityStep(state), error: busy }
+  claimed = true
 
   // Prerequisite: numbers must belong to the CUSTOMER PROFILE before either
   // trust product will accept them (Twilio eligibility rule).
@@ -966,7 +1092,6 @@ export async function runVoiceIntegrityRegistration(svc: any, brokerageId: strin
     if (numErr) return { error: numErr }
     const evalR = await twilio<{ status?: string }>(master, TRUSTHUB, `/v1/TrustProducts/${tpSid}/Evaluations`, "POST", { PolicySid: policySid })
     if (!evalR.ok || evalR.data?.status !== "compliant") return { error: `${label} bundle not compliant (Twilio: ${evalR.error ?? evalR.data?.status ?? "noncompliant"})` }
-    if (opts?.mock) return { sid: tpSid, status: "draft" } // honest mock: real bundle, NOT submitted
     const submit = await twilio<{ status?: string }>(master, TRUSTHUB, `/v1/TrustProducts/${tpSid}`, "POST", { Status: "pending-review" })
     if (!submit.ok) return { error: `${label} submit failed: ${submit.error ?? submit.status}` }
     return { sid: tpSid, status: submit.data?.status ?? "pending-review" }
@@ -985,7 +1110,8 @@ export async function runVoiceIntegrityRegistration(svc: any, brokerageId: strin
     state.cnam_trust_product_sid = r.sid
     state.cnam_status = r.status
     state.voice_integrity_error = null
-    await saveA2pState(svc, brokerageId, ref, state)
+    const no = await keepPaidResult(svc, brokerageId, ref, state, "The caller-ID registration", { cnam_trust_product_sid: r.sid, cnam_status: r.status })
+    if (no) return { ok: false, state, advancedTo: nextVoiceIntegrityStep(state), error: no }
   }
 
   // ── SHAKEN/STIR ──
@@ -995,7 +1121,8 @@ export async function runVoiceIntegrityRegistration(svc: any, brokerageId: strin
     state.shaken_trust_product_sid = r.sid
     state.shaken_status = r.status
     state.voice_integrity_error = null
-    await saveA2pState(svc, brokerageId, ref, state)
+    const no = await keepPaidResult(svc, brokerageId, ref, state, "The call-signing registration", { shaken_trust_product_sid: r.sid, shaken_status: r.status })
+    if (no) return { ok: false, state, advancedTo: nextVoiceIntegrityStep(state), error: no }
   }
 
   // Drafts left by a mock run: submit on a real run; then poll async reviews
@@ -1005,7 +1132,7 @@ export async function runVoiceIntegrityRegistration(svc: any, brokerageId: strin
     ["shaken", state.shaken_trust_product_sid!, "shaken_status"],
   ]
   for (const [kind, sid, key] of bundles) {
-    if (!opts?.mock && (state[key] ?? "draft") === "draft") {
+    if ((state[key] ?? "draft") === "draft") {
       const submit = await twilio<{ status?: string }>(master, TRUSTHUB, `/v1/TrustProducts/${sid}`, "POST", { Status: "pending-review" })
       if (!submit.ok) return fail(`${kind === "cnam" ? "CNAM" : "SHAKEN/STIR"} submit failed: ${submit.error ?? submit.status}`)
       state[key] = submit.data?.status ?? "pending-review"
@@ -1015,7 +1142,8 @@ export async function runVoiceIntegrityRegistration(svc: any, brokerageId: strin
     }
   }
   state.voice_integrity_error = null
-  await saveA2pState(svc, brokerageId, ref, state)
+  state.campaign_claimed_at = null
+  if (!(await saveA2pState(svc, brokerageId, ref, state))) return { ok: false, state, advancedTo: nextVoiceIntegrityStep(state), error: NOT_SAVED }
   return { ok: true, state, advancedTo: nextVoiceIntegrityStep(state) }
 }
 
@@ -1069,7 +1197,7 @@ function helpContact(p: Pick<A2pBusinessProfile, "supportPhone" | "supportEmail"
   return via ? `for help contact ${via}; ` : "reply HELP for help or "
 }
 
-export interface TollfreeRunResult { ok: boolean; state: A2pState; status: string | null; error?: string }
+export interface TollfreeRunResult { ok: boolean; state: A2pState; status: string | null; error?: string; /** another run holds the claim, or it could not be taken: nothing was filed */ refused?: boolean }
 
 /**
  * Submit (once) and poll the toll-free verification for the tenant's toll-free
@@ -1081,7 +1209,7 @@ export async function runTollfreeVerification(svc: any, brokerageId: string, opt
   // one halt — a credential refusal stops both lanes until a human resumes).
   const bound = bindTwilio(opts?.deps)
   const last: { status: number | null; error: string | null } = { status: null, error: null }
-  const twilio = async <T = any>(creds: Creds, baseUrl: string, path: string, method: "GET" | "POST", body?: Record<string, unknown>) => {
+  const twilio = async <T = any>(creds: Creds, baseUrl: string, path: string, method: "GET" | "POST" | "DELETE", body?: Record<string, unknown>) => {
     const r = await bound<T>(creds, baseUrl, path, method, body)
     last.status = r.status ?? null
     last.error = r.error ?? null
@@ -1090,9 +1218,10 @@ export async function runTollfreeVerification(svc: any, brokerageId: string, opt
   const ref = await loadA2pState(svc, brokerageId)
   const state = ref.state
   let fingerprint: string | null = null
+  let claimed = false
   const fail = async (error: string): Promise<TollfreeRunResult> => {
     const cls = classifyCarrierFailure(last, error)
-    const s: A2pState = { ...state, tollfree_error: error.slice(0, 400), last_error_class: cls }
+    const s: A2pState = { ...state, tollfree_error: error.slice(0, 400), last_error_class: cls, ...(claimed ? { campaign_claimed_at: null } : {}) }
     if (cls === "credential" || cls === "compliance") { s.halted_at = new Date().toISOString(); s.halted_profile_fingerprint = fingerprint }
     await saveA2pState(svc, brokerageId, ref, s)
     return { ok: false, state: s, status: s.tollfree_status ?? null, error }
@@ -1119,21 +1248,20 @@ export async function runTollfreeVerification(svc: any, brokerageId: string, opt
         if (poll.data.status.toUpperCase() === "TWILIO_REJECTED") state.tollfree_error = (poll.data.rejection_reason ?? "rejected — see Twilio console").slice(0, 400)
       }
     }
-    await saveA2pState(svc, brokerageId, ref, state)
+    if (!(await saveA2pState(svc, brokerageId, ref, state))) return { ok: false, state, status: state.tollfree_status ?? null, error: NOT_SAVED, refused: true }
     return { ok: true, state, status: state.tollfree_status ?? null }
   }
 
-  const { data: numbers } = await svc.from("tenant_phone_numbers")
-    .select("phone_number, twilio_number_sid").eq("brokerage_id", brokerageId).eq("is_active", true)
-    .not("twilio_number_sid", "is", null).limit(10)
-  const tollFree = ((numbers ?? []) as Array<{ phone_number: string; twilio_number_sid: string }>).find((n) => isTollFreeNumber(n.phone_number))
+  const numbers = await activeTwilioNumbers(svc, brokerageId)
+  if (!numbers.ok) return fail(`Your phone numbers could not be read (${numbers.error}) — nothing was filed`)
+  const tollFree = numbers.rows.find((n) => isTollFreeNumber(n.phone_number))
   if (!tollFree) return fail("No active toll-free number to verify — provision one first")
 
   if (opts?.mock) {
     // Honest mock: the form is validated and nothing is filed; state records
     // the intent so a later real run submits.
     state.tollfree_error = null
-    await saveA2pState(svc, brokerageId, ref, state)
+    if (!(await saveA2pState(svc, brokerageId, ref, state))) return { ok: false, state, status: null, error: NOT_SAVED, refused: true }
     return { ok: true, state, status: null }
   }
 
@@ -1141,6 +1269,9 @@ export async function runTollfreeVerification(svc: any, brokerageId: string, opt
   // + contact + opt-in evidence + use case + samples + volume + the number's SID;
   // Privacy/Terms URLs and the EIN (BusinessRegistrationNumber/Authority) are
   // required for every business type but SOLE_PROPRIETOR.
+  const busy = await claimRegistration(svc, brokerageId, ref, state)
+  if (busy) return { ok: false, state, status: null, error: busy, refused: true }
+  claimed = true
   const created = await twilio<{ sid?: string; status?: string }>({ accountSid: creds.accountSid, authToken: creds.authToken }, MESSAGING, "/v1/Tollfree/Verifications", "POST", {
     BusinessName: profile.legalName,
     BusinessWebsite: profile.website,
@@ -1175,7 +1306,9 @@ export async function runTollfreeVerification(svc: any, brokerageId: string, opt
   state.tollfree_verification_sid = created.data.sid
   state.tollfree_status = created.data.status ?? "PENDING_REVIEW"
   state.tollfree_error = null
-  await saveA2pState(svc, brokerageId, ref, state)
+  state.campaign_claimed_at = null
+  const notKept = await keepPaidResult(svc, brokerageId, ref, state, "The toll-free verification", { tollfree_verification_sid: state.tollfree_verification_sid, tollfree_status: state.tollfree_status })
+  if (notKept) return { ok: false, state, status: state.tollfree_status, error: notKept }
   return { ok: true, state, status: state.tollfree_status }
 }
 
@@ -1211,7 +1344,10 @@ export async function kickCarrierRegistration(svc: any, args: { brokerageId: str
       result = { kicked: r.ok, lane, statusLine: describeTollfreeState(r.state), reason: r.error }
     } else {
       const r = await runA2pRegistration(svc, args.brokerageId, { deps: args.deps })
-      result = { kicked: r.ok, lane, statusLine: describeA2pState(r.state), reason: r.error }
+      // The purchase door says what the card says: an approved campaign that does not cover THIS number yet is still filing.
+      const { data: line, error: lineError } = await svc.from("tenant_phone_numbers").select("twilio_number_sid").eq("brokerage_id", args.brokerageId).eq("phone_number", args.phoneNumber).limit(1)
+      const sid = lineError ? null : ((line ?? [])[0]?.twilio_number_sid ?? null)
+      result = { kicked: r.ok, lane, statusLine: awaitingSenderPool(r.state, args.phoneNumber, sid) ? poolLine(sid) : describeA2pState(r.state), reason: r.error }
     }
   } catch (err) {
     result = { kicked: false, lane, statusLine: "Business registration could not start — it will resume from Phone settings.", reason: (err as Error)?.message ?? "unknown" }
@@ -1249,7 +1385,7 @@ export const PHONE_TEST_NEEDS_NUMBER = "A phone number — pick a local number o
  *  the registration approval the test then waits for — the approval of the lane a local number needs (10DLC, the default kind
  *  step 1 searches) or, when that one is approved already and toll-free is not, the toll-free one; nothing about registration
  *  when both are approved already. */
-export function assessPhoneTestReadiness(state: A2pState, numbers: ReadonlyArray<{ phone_number: string }>): PhoneTestReadiness {
+export function assessPhoneTestReadiness(state: A2pState, numbers: ReadonlyArray<{ phone_number: string; twilio_number_sid?: string | null }>): PhoneTestReadiness {
   if (!numbers.length) {
     const localOk = a2pCampaignApproved(state)
     const tollfreeOk = (state.tollfree_status ?? "").toUpperCase() === "TWILIO_APPROVED"
@@ -1263,10 +1399,15 @@ export function assessPhoneTestReadiness(state: A2pState, numbers: ReadonlyArray
   const needTollfree = numbers.some((n) => isTollFreeNumber(n.phone_number))
   const needLocal = numbers.some((n) => !isTollFreeNumber(n.phone_number))
   const lanes: PhoneTestReadiness["lanes"] = []
-  if (needLocal) lanes.push({ lane: "10dlc", registered: a2pCampaignApproved(state), statusLine: describeA2pState(state) })
+  const waiting = numbers.filter((n) => awaitingSenderPool(state, n.phone_number, n.twilio_number_sid))
+  const unpooled = waiting.length
+  const stuck = waiting.some((n) => !n.twilio_number_sid)
+  if (needLocal) lanes.push({ lane: "10dlc", registered: a2pCampaignApproved(state) && !unpooled, statusLine: unpooled ? `${unpooled} number${unpooled === 1 ? "" : "s"}: ${stuck ? NO_NUMBER_SID_LINE : AWAITING_POOL_LINE}` : describeA2pState(state) })
   if (needTollfree) lanes.push({ lane: "tollfree", registered: (state.tollfree_status ?? "").toUpperCase() === "TWILIO_APPROVED", statusLine: describeTollfreeState(state) })
   const blocked = lanes.filter((l) => !l.registered)
-  const outstanding = blocked.map((l) => `${l.lane === "10dlc" ? "Business texting registration for your local numbers" : "Texting verification for your toll-free numbers"}, approved by the carriers (step 2).`)
+  const outstanding = blocked.map((l) => l.lane === "10dlc" && unpooled && a2pCampaignApproved(state)
+    ? (stuck ? `A local number linked to its Twilio record — ${NO_NUMBER_SID_LINE}` : "Your local numbers added to your approved texting registration (step 2) — done for you within the hour.")
+    : `${l.lane === "10dlc" ? "Business texting registration for your local numbers" : "Texting verification for your toll-free numbers"}, approved by the carriers (step 2).`)
   return { ready: blocked.length === 0, lanes, reason: blocked.length ? `Registration not complete — ${blocked.map((l) => `${l.lane}: ${l.statusLine}`).join(" · ")}` : null, outstanding }
 }
 
@@ -1291,10 +1432,20 @@ export function registrationFromCampaignStatus(status: string | null | undefined
   return filed ? "registered" : "pending"
 }
 
+export const AWAITING_POOL_LINE = "Waiting to be added to your texting registration — texts wait until it is added."
+/** A line with no Twilio number record can never be attached by the hourly loop — say the true next step, not "within the hour". */
+export const NO_NUMBER_SID_LINE = "This line has no Twilio number record, so it cannot be added to your texting registration automatically — contact support to link it."
+export const poolLine = (numberSid: string | null | undefined): string => (numberSid ? AWAITING_POOL_LINE : NO_NUMBER_SID_LINE)
+
+/** PURE: an approved 10DLC campaign covers a local number only once that number is in its sender pool. */
+export function awaitingSenderPool(state: A2pState, phone: string, numberSid: string | null | undefined): boolean {
+  return !isTollFreeNumber(phone) && a2pCampaignApproved(state) && !(numberSid && (state.attached_number_sids ?? []).includes(numberSid))
+}
+
 /** PURE: the registration that governs texting FROM one number held by the brokerage's account (its 'twilio_a2p' state):
  *  a toll-free number by its toll-free verification, every other number by the 10DLC campaign. */
-export function registrationOfNumber(state: A2pState, phone: string): TelephoneRegistrationStatus {
+export function registrationOfNumber(state: A2pState, phone: string, numberSid: string | null | undefined): TelephoneRegistrationStatus {
   if (isTollFreeNumber(phone)) return registrationFromCampaignStatus(state.tollfree_status, !!state.tollfree_verification_sid)
-  if (a2pCampaignApproved(state)) return "approved"
+  if (a2pCampaignApproved(state)) return numberSid && (state.attached_number_sids ?? []).includes(numberSid) ? "approved" : "registered"
   return registrationFromCampaignStatus(state.campaign_status, !!state.campaign_sid)
 }

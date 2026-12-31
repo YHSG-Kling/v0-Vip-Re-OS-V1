@@ -1240,13 +1240,20 @@ export async function loadRoiOutcomeLedger(
       readByIds(svc, "marketing_campaign_touchpoints", "id, brokerage_id, campaign_id, contact_id, sent_at, status, channel", brokerageId, "campaign_id", campaignIds, (q) => q.gte("sent_at", sinceIso).lte("sent_at", untilIso)),
       readByIds(svc, "qr_codes", "id, brokerage_id, marketing_campaign_id, mint_context", brokerageId, "marketing_campaign_id", campaignIds),
       readByIds(svc, "direct_mail_campaigns", "id, brokerage_id, marketing_campaign_id, per_piece_cost, pieces_mailed, mailing_date", brokerageId, "marketing_campaign_id", campaignIds),
-      readByIds(svc, "ad_campaigns", "id, brokerage_id, marketing_campaign_id", brokerageId, "marketing_campaign_id", campaignIds),
+      readByIds(svc, "ad_campaigns", "id, brokerage_id, marketing_campaign_id, targeting_config", brokerageId, "marketing_campaign_id", campaignIds),
     ])
     for (const [label, r] of [["touchpoints", tpR], ["QR codes", qrR], ["direct mail", dmR], ["ad campaigns", adR]] as const) if (!r.ok) return refused(label)
     const touchpoints = mine((tpR as any).rows as Array<{ id: string; brokerage_id: string; campaign_id: string; contact_id: string | null; sent_at: string; status: string | null; channel?: string | null }>).filter((t) => t.status !== "failed" && t.status !== "queued")
     const qrCodes = mine((qrR as any).rows as Array<{ id: string; brokerage_id: string; marketing_campaign_id: string; mint_context?: { placement?: string | null } | null }>)
     const mailCampaigns = mine((dmR as any).rows as Array<{ id: string; brokerage_id: string; marketing_campaign_id: string; per_piece_cost: number | null; pieces_mailed: number | null; mailing_date: string | null }>)
-    const adCampaigns = mine((adR as any).rows as Array<{ id: string; brokerage_id: string; marketing_campaign_id: string }>)
+    // WHO PAID (OI-W160-12): a brokerage's totals leave out what an agent or a team paid for; the payer's own view keeps it.
+    // The viewer's own money and their led teams'; a team lead also their team's agents' (the commission-visibility rule).
+    const { resolvePlanTier } = await import("@/lib/billing/plan-tier")
+    const { adSpendCounts } = await import("@/lib/lead-assignment/paid-source-owner")
+    const planTier = await resolvePlanTier(svc as never, brokerageId)
+    const payerIds = v.kind === "tenant" ? null : new Set([...(v.kind === "teams" ? v.userIds ?? [] : []), v.userId, ...v.teamIds])
+    const allAdCampaigns = mine((adR as any).rows as Array<{ id: string; brokerage_id: string; marketing_campaign_id: string; targeting_config?: { payer?: { owner_type?: string } } | null }>)
+    const adCampaigns = allAdCampaigns.filter((a) => adSpendCounts(a.targeting_config, planTier, payerIds))
     const [scanR, respR, perfR] = await Promise.all([
       readByIds(svc, "qr_scan_events", "id, brokerage_id, qr_code_id, contact_id, is_first_scan, scanned_at, traffic_class", brokerageId, "qr_code_id", qrCodes.map((q) => q.id), (q) => q.gte("scanned_at", sinceIso).lte("scanned_at", untilIso)),
       readByIds(svc, "mail_response_tracking", "id, brokerage_id, campaign_id, contact_id, lead_id, created_at", brokerageId, "campaign_id", mailCampaigns.map((m) => m.id), (q) => q.gte("created_at", sinceIso).lte("created_at", untilIso)),
@@ -1313,10 +1320,16 @@ export async function loadRoiOutcomeLedger(
         }
         notes.push(`direct mail at per-piece cost × pieces mailed for ${mail.length} mailing(s)`)
       }
+      // Somebody else's money is SAID, never reported as "no spend source".
+      const othersPaid = allAdCampaigns.filter((a) => a.marketing_campaign_id === c.id && !adCampaigns.includes(a))
+      if (othersPaid.length) {
+        const who = [...new Set(othersPaid.map((a) => a.targeting_config?.payer?.owner_type).map((t) => (t === "agent" ? "an agent" : t === "team" ? "a team" : "a payer that cannot be read")))].join(" and ")
+        notes.push(`${othersPaid.length} ad campaign(s) here were paid by ${who}; that amount is excluded from ${v.kind === "tenant" ? "brokerage totals" : "your totals"}`)
+      }
       let status: RoiCostStatus
       if (ledgers > 0) status = uncosted > 0 ? (known > 0 ? "partial" : "unknown") : known > 0 ? "confirmed" : "none"
       else if ((cents(c.budget_spent) ?? 0) > 0) { status = "tenant_reported"; known = cents(c.budget_spent)!; refs.push(`marketing_campaigns:${c.id}`); notes.push("the amount your team entered on the campaign (a lifetime figure, not windowed)") }
-      else { status = "unknown"; notes.push("no spend source exists for this campaign and none was entered — unknown, not $0") }
+      else { status = "unknown"; if (!othersPaid.length) notes.push("no spend source exists for this campaign and none was entered — unknown, not $0") }
       if (uncosted > 0) notes.push(`${uncosted} cost row(s) carry no amount`)
       spend.set(c.id, { status, cents: status === "unknown" ? null : known, note: notes.join("; "), refs })
     }

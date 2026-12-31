@@ -305,6 +305,8 @@ export interface AdsWorkspaceData {
    * did, every campaign the bound left without its newest reading was read on its own (newest first), so the figures stay each
    * campaign's newest reading; `note` says so in words the screen prints.
    */
+  /** Who paid (OI-W160-12): headline exclusions, readings withheld from this viewer, and this viewer's own paid figures. */
+  paidBy: { seesBrokerageSpend: boolean; totalsReadingCount: number; excludedCampaignIds: string[]; privateCampaignIds: string[]; own: { campaigns: number; spend: number; leads: number; cpl: number | null } | null }
   performanceReadCut: { limit: number; rowsRead: number; campaignsReadAlone: number; note: string } | null
   accountConnections: Array<{
     platform: string
@@ -621,6 +623,19 @@ export const AD_READING_TIE_WINDOW = 5
 // Tables written: none
 // Returns: AdsWorkspaceData with campaigns, audiences, performance, account status
 
+const SERVER_OWNED_TARGETING_KEYS = ["payer", "pay_from_own", "pay_from_team", "launch_approved_by", "launched_at", "assembled_ad", "external_campaign_id", "provider_activation", "activation_step", "provider_status", "provider_pause_confirmed_at", "ad_plan"] as const
+
+/** An edit keeps the stored server-owned keys and cannot plant one. */
+function keepServerOwnedTargeting(incoming: Record<string, unknown> | null | undefined, stored: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (incoming == null) return incoming ?? null
+  const out: Record<string, unknown> = { ...incoming }
+  for (const k of SERVER_OWNED_TARGETING_KEYS) {
+    delete out[k]
+    if (stored && stored[k] !== undefined) out[k] = stored[k]
+  }
+  return out
+}
+
 export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<KernelAdsResult> {
   const { ctx } = input
 
@@ -690,6 +705,26 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
       .limit(50)
 
     if (campaignsError) throw campaignsError
+    // WHICH campaigns this seat sees: its reach, whatever it paid for, and a tenant-paid ad on its OWN listing (results only —
+    // integrator ruling under CLAUDE.md §5, 2026-12-30, "who sees ad spend"). WHETHER it sees the money is adSpendSight.
+    const { adCampaignReach, adSpendSight } = await import("@/lib/ads/connection-status")
+    const reach = await adCampaignReach(supabase, ctx.brokerageId, ctx.userId)
+    const sight = await adSpendSight(supabase, ctx.brokerageId, ctx.userId)
+    const listingIdOf = (c: any): string => String(c.targeting_config?.listing_id ?? "")
+    const promoted = [...new Set((campaigns ?? []).filter((c: any) => !reach(c) && sight.paidByTenant(c) && listingIdOf(c)).map(listingIdOf))]
+    const ownListings = new Set<string>()
+    if (promoted.length) {
+      const seat = await supabase.from("agents").select("id").eq("user_id", ctx.userId).eq("brokerage_id", ctx.brokerageId)
+      if (seat.error) throw seat.error
+      const agentIds = (seat.data ?? []).map((a: { id: string }) => a.id)
+      if (agentIds.length) {
+        const mine = await supabase.from("listings").select("id").eq("brokerage_id", ctx.brokerageId).in("agent_id", agentIds).in("id", promoted)
+        if (mine.error) throw mine.error
+        for (const l of (mine.data ?? []) as Array<{ id: string }>) ownListings.add(l.id)
+      }
+    }
+    // A team tenant's lead is the payer of the tenant's own money, so that money is theirs to see too.
+    const visible = (campaigns ?? []).filter((c: any) => reach(c) || sight.paidByViewer(c) || (sight.seesBrokerageSpend && sight.paidByTenant(c)) || (sight.paidByTenant(c) && ownListings.has(listingIdOf(c))))
 
     // Load audiences with their sync-run history. Business rule 2 — audience
     // sync failures must be VISIBLE — is only satisfiable if the runs come back
@@ -721,7 +756,7 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
     // all. When the bound cuts it, a campaign whose newest reading fell past the
     // bound is read ON ITS OWN, so a disconnected campaign's last reading is
     // never dropped for the live ones' fresher rows — and the cut is SAID.
-    const campaignIds = campaigns?.map((c) => c.id) || []
+    const campaignIds = visible.map((c) => c.id)
     let performanceData: any[] = []
     let performanceReadCut: AdsWorkspaceData["performanceReadCut"] = null
 
@@ -767,11 +802,48 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
       performanceData = newestAdReadingPerCampaign(read).readings
     }
 
+    // WHO PAID AND WHO SEES IT (OI-W160-12; integrator ruling under CLAUDE.md §5, 2026-12-30). Spend is shown to whoever paid
+    // it. A seat that sees the tenant's money gets the tenant's total (agent and team money left out); every other seat's
+    // headline covers only what it paid for. `own` is the viewer's own paid figures and nobody else's.
+    const { adSpendCounts } = await import("@/lib/lead-assignment/paid-source-owner")
+    const excluded = new Set<string>(), hidden = new Set<string>(), own = new Set<string>(), withheld = new Set<string>()
+    for (const c of visible as any[]) {
+      const id = String(c.id)
+      const chosenByAnother = !!c.targeting_config?.pay_from_own && c.targeting_config.pay_from_own !== ctx.userId
+      const tenantTotal = !chosenByAnother && adSpendCounts(c.targeting_config, sight.plan)
+      if (sight.seesBrokerageSpend ? !tenantTotal : !sight.paidByViewer(c)) excluded.add(id)
+      if (sight.paidByViewer(c) && excluded.has(id)) own.add(id)
+      else if (sight.paidByViewer(c) && !sight.seesBrokerageSpend) own.add(id)
+      if (sight.seesSpend(c)) continue
+      withheld.add(id)
+      // Results (impressions, clicks, reported leads) stay for a tenant-paid ad and for a lead over their member's ad.
+      if (!sight.paidByTenant(c) && !(sight.role === "team_lead" && reach(c))) hidden.add(id)
+    }
+    performanceData = performanceData.filter((r) => !hidden.has(String(r.ad_campaign_id))).map((r) => !withheld.has(String(r.ad_campaign_id)) ? r : {
+      id: r.id, brokerage_id: r.brokerage_id, ad_campaign_id: r.ad_campaign_id, creative_variation_id: r.creative_variation_id, captured_at: r.captured_at,
+      impressions: r.impressions, clicks: r.clicks, link_clicks: r.link_clicks, leads: r.leads,
+    })
+    // The tenant is named by what it is (lib/errors, the one payer wording): brokerage · team · account.
+    const { resolveTenantPayer, tenantPayerWords } = await import("@/lib/errors")
+    const paidByTenantWords = withheld.size ? `Paid by ${tenantPayerWords(await resolveTenantPayer(supabase, ctx.brokerageId)).payer.replace(/^your /, "the ")}` : ""
+    const shown = (visible as any[]).map((c) => {
+      if (!withheld.has(String(c.id))) return c
+      const paid = { ...c, amount_withheld: sight.paidByTenant(c) ? paidByTenantWords : "Paid by someone else" }
+      // A draft this seat wrote itself has spent nothing and carries the figure it typed.
+      if (c.status === "draft" && c.created_by === ctx.userId && !c.targeting_config?.auto_kind && !c.targeting_config?.play && sight.paidByTenant(c)) return c
+      const { bid: _bid, watch: _watch, ad_plan: _plan, ...targeting } = (c.targeting_config ?? {}) as Record<string, unknown>
+      return { ...paid, daily_budget: null, lifetime_budget: null, targeting_config: targeting }
+    })
+    const counted = performanceData.filter((r) => !excluded.has(String(r.ad_campaign_id)))
+
     // A CURRENT total (OI-P10-7): a campaign whose newest reading is older than AD_READING_STALE_AFTER_MS at the caller's `now`
     // is left out of the headline figures and listed in readingCurrency — `performanceData` keeps its reading for display.
     const currency: AdReadingCurrency = { now: nowMs, staleAfterMs: AD_READING_STALE_AFTER_MS }
-    const totals = totalNewestAdReadings(performanceData, undefined, currency)
-    const staleIds = new Set(totals.staleReadings.map((r) => String(r.ad_campaign_id)))
+    const totals = totalNewestAdReadings(counted, undefined, currency)
+    // Every reading still shown keeps its own staleness notice, counted in the headline or not.
+    const staleShown = totalNewestAdReadings(performanceData, undefined, currency).staleReadings
+    const staleIds = new Set(staleShown.map((r) => String(r.ad_campaign_id)))
+    const ownTotals = totalNewestAdReadings(performanceData.filter((r) => own.has(String(r.ad_campaign_id))), undefined, currency)
     const totalSpend = totals.spend
     const totalImpressions = totals.impressions
     const totalClicks = totals.clicks
@@ -816,7 +888,7 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
       (campaigns || []).map((c): [string, string] => [c.id as string, c.platform as string]),
     )
     const paidByPlatform = new Map<string, { impressions: number; clicks: number }>()
-    for (const row of performanceData) {
+    for (const row of counted) {
       // A stale reading is not today's paid click-through: it stays out of the comparison as it stays out of the totals.
       if (staleIds.has(String(row.ad_campaign_id))) continue
       const platform = platformByCampaign.get(row.ad_campaign_id)
@@ -867,9 +939,16 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
     })
 
     const workspaceData: AdsWorkspaceData = {
-      campaigns: campaigns || [],
+      campaigns: shown,
       audiences: audiences || [],
       performance: performanceData,
+      paidBy: {
+        seesBrokerageSpend: sight.seesBrokerageSpend,
+        totalsReadingCount: counted.length,
+        excludedCampaignIds: [...excluded],
+        privateCampaignIds: [...hidden],
+        own: own.size ? { campaigns: ownTotals.campaigns, spend: ownTotals.spend, leads: ownTotals.leads, cpl: ownTotals.leads > 0 ? ownTotals.spend / ownTotals.leads : null } : null,
+      },
       performanceSummary: {
         totalSpend,
         totalImpressions,
@@ -883,7 +962,7 @@ export async function loadAdsWorkspace(input: LoadAdsWorkspaceInput): Promise<Ke
       readingCurrency: {
         asOf: new Date(nowMs).toISOString(),
         staleAfterHours: AD_READING_STALE_AFTER_MS / 3_600_000,
-        staleCampaigns: totals.staleReadings.map((r) => ({ campaignId: String(r.ad_campaign_id), capturedAt: r.captured_at ? String(r.captured_at) : null })),
+        staleCampaigns: staleShown.map((r) => ({ campaignId: String(r.ad_campaign_id), capturedAt: r.captured_at ? String(r.captured_at) : null })),
       },
       performanceReadCut,
       accountConnections: accountConnections || [],
@@ -989,7 +1068,7 @@ export async function createAdCampaign(input: CreateAdCampaignInput): Promise<Ke
         lifetime_budget: lifetimeBudget || null,
         start_date: startDate || null,
         end_date: endDate || null,
-        targeting_config: targetingConfig as any,
+        targeting_config: keepServerOwnedTargeting(targetingConfig as Record<string, unknown>, null) as any,
         visibility_scope: "agent",
       })
       .select("id, campaign_name, platform, status, created_at")
@@ -1106,7 +1185,12 @@ export async function updateAdCampaign(input: UpdateAdCampaignInput): Promise<Ke
     if (updates.lifetimeBudget !== undefined) updateObj.lifetime_budget = updates.lifetimeBudget
     if (updates.startDate) updateObj.start_date = updates.startDate
     if (updates.endDate) updateObj.end_date = updates.endDate
-    if (updates.targetingConfig) updateObj.targeting_config = updates.targetingConfig
+    if (updates.targetingConfig) {
+      // Who pays, who approved and what the platform holds are written by the launch path only, never by an edit (wave 160).
+      const { data: stored, error: storedErr } = await supabase.from("ad_campaigns").select("targeting_config").eq("id", campaignId).eq("brokerage_id", ctx.brokerageId).maybeSingle()
+      if (storedErr) return { success: false, error: `Nothing was saved: the campaign could not be read (${storedErr.message})` }
+      updateObj.targeting_config = keepServerOwnedTargeting(updates.targetingConfig as Record<string, unknown>, (stored?.targeting_config ?? null) as Record<string, unknown> | null)
+    }
 
     const { data: campaign, error } = await supabase
       .from("ad_campaigns")
