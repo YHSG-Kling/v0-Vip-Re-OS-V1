@@ -216,7 +216,7 @@ async function main() {
       !/Soonest expected closing/.test(vFin) && /Jan 7 · (in \d+ days?|closes today|\d+ days? past that date)/.test(vFin) && occurrences(vFin, "Jan 7") === 1, vFin.slice(0, 400))
     check("A3 POSITIVE CONTROL with an expense, \"Net Pipeline Value\" is a different number and is drawn ($13,380 − $1,200 = $12,180), with the expense bar (wave159-sa D8)",
       /Net Pipeline Value/.test(vFinExp) && vFinExp.includes("$12,180") && /against this month's expenses/.test(vFinExp), vFinExp.slice(0, 400))
-    const RA = code("app/dashboard/agent/components/agent-operating-radar.tsx")
+    const RA = code("app/dashboard/agent/page.tsx")
     check("A3 POSITIVE the survivor holds both figures: the radar's \"Pending Commission\" and \"YTD Gross\" tiles, with their reason when nothing is recorded",
       /label: 'Pending Commission'/.test(RA) && /label: 'YTD Gross'/.test(RA) && /stats\.pendingGCINote/.test(RA) && /stats\.ytdGCINote/.test(RA))
 
@@ -230,7 +230,7 @@ async function main() {
       !!line && /nothing is waiting for your approval/.test(line({ draftsWaiting: 0, approvalsWaiting: 0 })) && !/nothing is|waiting for your approval above/.test(line({ draftsWaiting: 0, approvalsWaiting: null })))
 
     // A5 — the briefing link is Today's focus' last line; one refresh
-    const CS = await load("app/dashboard/agent/components/agent-command-strip.tsx")
+    const CS = await load("app/dashboard/agent/page.tsx")
     const Strip = fn(CS, "AgentCommandStrip")
     const stripIn = Strip ? render(h(Strip, { briefing: {}, onRefreshBriefing: () => {}, refreshing: false, bookSize: { contacts: 9, activeDeals: 1 }, inFocusCard: true })) : ""
     const stripOut = Strip ? render(h(Strip, { briefing: {}, onRefreshBriefing: () => {}, refreshing: false, bookSize: { contacts: 9, activeDeals: 1 } })) : ""

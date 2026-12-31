@@ -263,7 +263,7 @@ async function main() {
   // ═══ C. IDENTITY ══════════════════════════════════════════════════════════════════════════════════════════════════════
   section("C · no blank bands in the tiles, the time-saved card and the card headers; the banner is a quiet text link")
   {
-    const RA = await load("app/dashboard/agent/components/agent-operating-radar.tsx")
+    const RA = await load("app/dashboard/agent/page.tsx")
     const Radar = fn(RA, "AgentOperatingRadar")
     const stats = { activeTransactions: 1, pendingGCI: 13380, ytdGCI: 22572, contactCount: 9, newContactsToday: 0, pendingTasks: 2, upcomingShowings: 0 }
     const radar = Radar ? render(h(Radar, { stats, loading: false })) : ""
@@ -271,7 +271,7 @@ async function main() {
     check("[control] the KPI tiles render (six cards)", tiles.length === 6, tiles.length || RA.__err)
     check("C1 NEGATIVE (red at base) — a KPI tile has ONE padding (its content's p-4), not the card's py-6 on top of it (40 px of blank above the icon)",
       tiles.length === 6 && tiles.every((c) => /\bpy-0\b/.test(c) && /\bgap-0\b/.test(c) && !/\bpy-6\b/.test(c)), tiles[0])
-    const ttv = code("app/dashboard/agent/components/time-to-value-card.tsx")
+    const ttv = code("app/dashboard/agent/page.tsx")
     const ttvCard = /<Card className=\{((?:`[^`]*`)|[^}]*)\}>\s*<CardContent className="p-4">/.exec(ttv)?.[1] ?? ""
     check("C2 NEGATIVE (red at base) — the time-saved card is padded once (py-0 gap-0 on the card, p-4 inside)", /py-0/.test(ttvCard) && /gap-0/.test(ttvCard), ttvCard || "no Card tag found")
     const headerCards: Array<[string, string]> = [
@@ -286,7 +286,7 @@ async function main() {
       tight.every((t) => t.cls !== null && /\bgap-2\b/.test(t.cls) && /\bpy-4\b/.test(t.cls)), tight)
     check("C3 POSITIVE CONTROL the finder reads a bare <Card> over a header (the base shape) as untightened", (() => { const m = firstCard("<Card>\n  <CardHeader>"); return !!m && !/py-4/.test(m[1] ?? "") })())
 
-    const CS = await load("app/dashboard/agent/components/agent-command-strip.tsx")
+    const CS = await load("app/dashboard/agent/page.tsx")
     const Strip = fn(CS, "AgentCommandStrip")
     const strip = (bookSize: any, briefing: any = {}) => (Strip ? render(h(Strip, { briefing, onRefreshBriefing: () => {}, refreshing: false, bookSize })) : "")
     const full = strip({ contacts: 9, activeDeals: 1 }), empty = strip({ contacts: 0, activeDeals: 0 }), unknown = strip(undefined)

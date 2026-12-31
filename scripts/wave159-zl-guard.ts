@@ -121,7 +121,7 @@ const STUBS: Record<string, string> = {
 }
 /** Stubs matched on the RESOLVED file (relative imports): the lead-cost lookup the converter makes is not under test. */
 const SUFFIX_STUBS: Record<string, string> = {
-  "/lib/contact-promotion/acquisition-cost.ts": "export async function resolveLeadAcquisitionCost(){ return { acquisitionCost: null, warnings: [] } }",
+  "/lib/contact-promotion/contact-creator.ts": "export async function resolveLeadAcquisitionCost(){ return { acquisitionCost: null, warnings: [] } }",
 }
 const dataUrl = (code: string) => `data:text/javascript,${encodeURIComponent(code)}`
 registerHooks({

@@ -59,7 +59,7 @@ async function main() {
     ["a provider / database internal", "PGRST204 on the insert"],
     ["a database refusal", "new row violates row-level security policy for table \"x\""],
     ["a stack frame", "failed at Object.run (/var/task/index.js:10:5)"],
-    ["a source path", "see lib/providers/dormant-adapters.ts for details"],
+    ["a source path", "see lib/providers/provider-pilot.ts for details"],
     ["a provider HTTP status", "BatchData answered HTTP 401"],
     ["a raw response body", "{\"error\":\"bad request\"}"],
     ["an internal identifier (table, column, policy or field name)", "state pending_owner_licensing"],
@@ -157,7 +157,7 @@ async function main() {
     "lib/kernel/immediate-operations.ts",
     "lib/support/ticket-triage.ts",
     // 153D-8 (wave 153, lane 153Q): the issuer-correction and closing-review refusals now leave through the presenter.
-    "lib/documents/document-versions.ts",
+    "lib/documents/vendor-document-correction.ts",
     "lib/documents/vendor-document-correction.ts",
     "app/actions/vendor-document-corrections.ts",
     "app/actions/compliance/closing-review.ts",

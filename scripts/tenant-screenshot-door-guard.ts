@@ -394,7 +394,7 @@ console.log("\n[6b · the GENERAL public-page door (85A — owner: \"a public pa
   check("the general card's list holds the general still only; the Zestimate card's list holds the Zestimate only (subject narrows both ways)", listedGeneral.map((s) => s.id).join() === "gen-a" && listedZ.map((s) => s.id).join() === "zest-a")
   const zDoor = await approvedTenantStill(makeSvc([general]), TENANT, {}, "campaign_video")
   check("the Zestimate door never returns an approved GENERAL still as the campaign's Zestimate", zDoor === null)
-  const card = strippedKeepStrings("app/settings/campaign-bundles/public-page-stills-card.tsx")
+  const card = strippedKeepStrings("app/settings/campaign-bundles/client.tsx")
   check("the general card is mounted beside the Zestimate card and decides through marketing-studio's approveAsset / rejectAsset (no new approval writer)",
     /<PublicPageStillsCard \/>/.test(src("app/settings/campaign-bundles/client.tsx")) && /import \{ approveAsset, rejectAsset \} from "@\/app\/actions\/marketing-studio"/.test(card) && card.includes("captureTenantPublicPageStillAction(") && !/approval_status/.test(card))
   check("the Zestimate card now lists the Zestimate subject only", /listTenantScreenshotStillsAction\(\{ use: "marketing_campaign", subject: "zillow_zestimate" \}\)/.test(strippedKeepStrings(CARD)))

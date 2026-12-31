@@ -297,7 +297,7 @@ const MEDIA_SITE_CLASSES: Array<{ file: string; frag: string; cls: MediaClass; a
   { file: "app/dashboard/superadmin/growth/image-library-card.tsx", frag: "thumbnailUrl", cls: "PUBLIC", at: "lib/marketing/image-library.ts:40" },
   { file: "app/dashboard/transactions/[id]/cda/cda-template-fields-card.tsx", frag: "pdfUrl", cls: "UPSTREAM", at: "app/actions/cda-template-field-actions.ts:321" },
   { file: "app/dashboard/vendors/vendor-directory-client.tsx", frag: "result.status.certificateUrl", cls: "INPUT", at: "lib/vendors/insurance-posture.ts:118" },
-  { file: "app/portal/[contactId]/components/PortalWelcomeVideo.tsx", frag: "video.videoUrl", cls: "UPSTREAM", at: "lib/portal/welcome-video.ts:244" },
+  { file: "app/portal/[contactId]/page.tsx", frag: "video.videoUrl", cls: "UPSTREAM", at: "lib/portal/welcome-video.ts:244" },
   // Static generic guides (`/education/*.mp4`) chosen by persona and stage — the same file for every client of that persona.
   { file: "app/portal/[contactId]/transaction/[transactionId]/page.tsx", frag: "educationalContent.videoUrl", cls: "PUBLIC", at: "lib/application/transactions.ts:3406" },
   // The page reads remotion_composition_renders ONLY (never the contact-addressed chapter video in ai_video_projects); a composition

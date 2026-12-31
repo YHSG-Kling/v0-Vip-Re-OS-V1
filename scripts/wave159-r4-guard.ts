@@ -302,7 +302,7 @@ async function main() {
     const a2p = tokens("app/actions/a2p-registration.ts")
     const a2pCode = code("app/actions/a2p-registration.ts")
     const psl = tokens("app/actions/settings/public-site-links.ts")
-    const a2pCard = tokens("app/dashboard/admin/phone-settings/a2p-card.tsx")
+    const a2pCard = tokens("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
     check("D4 POSITIVE (RED AT BASE) — both screens that show texting registration take their blockers from that one rule (a2p-registration.ts and the website/telephone board), and the admin card will not run registration while any blocker stands",
       /registrationBlockers\(\s*\{\s*hasNumber:\s*sync\.phase\s*!==/.test(a2pCode) && /registrationBlockers\(/.test(psl)
         && /disabled=\{busy \|\| !profileSaved \|\| blockers\.length > 0\}/.test(a2pCard),

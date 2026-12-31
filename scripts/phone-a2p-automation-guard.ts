@@ -219,7 +219,7 @@ async function main() {
     const ALL: CarrierPhase[] = ["no_numbers", "needs_input", "filing", "carrier_review", "approved", "rejected", "halted"]
     check("every CarrierPhase was exercised and each landed in one of the four states (exhaustive)", ALL.every((p) => seenPhases.has(p)))
     check("the pure phase still answers the same for the halted state (one vocabulary, no second rule)", carrierRegistrationPhase({ last_error: "x", last_error_class: "credential", halted_at: "2026-10-11T00:00:00.000Z" }, [{ phone_number: "+15125551212" }], []).phase === "halted")
-    const card = stripped("app/dashboard/admin/phone-settings/a2p-card.tsx")
+    const card = stripped("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
     const action = stripped("app/actions/a2p-registration.ts")
     check("the tenant card renders uiState / uiLabel from the action, and the action reads them from syncA2pStatus (probeOnly)", /r\.status\.uiState/.test(card) && /UI_STATE_CLASS\[uiState\]/.test(card) && /syncA2pStatus\(svc, auth\.brokerageId, \{ probeOnly: true \}\)/.test(action) && /syncA2pStatus\(svc, auth\.brokerageId, \{ resume: true \}\)/.test(action))
     check("the cron summary reports ACTION_REQUIRED by the same derived state", /x\.uiState === "ACTION_REQUIRED"/.test(stripped("app/api/cron/carrier-registration-tick/route.ts")))

@@ -118,7 +118,7 @@ const P = {
   CC: "app/dashboard/admin/command-center/command-center-client.tsx",
   EF: "app/dashboard/admin/command-center/exceptions-first-panel.tsx",
   PAGE: "app/dashboard/admin/command-center/page.tsx",
-  TRUST: "app/dashboard/admin/command-center/trust-meter.tsx",
+  TRUST: "app/dashboard/admin/command-center/page.tsx",
   ACC: "app/dashboard/admin/command-center/autonomy-accuracy-card.tsx",
   EARN: "app/dashboard/admin/command-center/earned-autonomy-panel.tsx",
   METER: "app/components/onboarding/critical-setup-meter.tsx",

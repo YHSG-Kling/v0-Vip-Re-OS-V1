@@ -27,7 +27,7 @@ import {
   isFailingComponent, isWorseningToDanger, isRecoveringFromDanger, routeFailingComponents, huddlePlay,
   COMPONENT_OWNER, type HealthComponentLite,
 } from "../lib/kernel/deal-save-huddle"
-import { vendorTargets } from "../lib/transactions/deal-vendor-targets"
+import { vendorTargets } from "../lib/transactions/deal-vendor-notify"
 import { memSupabase, type Row } from "./in-memory-supabase"
 
 let pass = 0, fail = 0

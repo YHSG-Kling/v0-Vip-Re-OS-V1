@@ -121,7 +121,7 @@ const P = {
   EF: "app/dashboard/admin/command-center/exceptions-first-panel.tsx",
   PAGE: "app/dashboard/admin/command-center/page.tsx",
   BAR: "app/dashboard/admin/command-center/command-bar.tsx",
-  TRUST: "app/dashboard/admin/command-center/trust-meter.tsx",
+  TRUST: "app/dashboard/admin/command-center/page.tsx",
   POLICY: "app/dashboard/admin/command-center/policy-decisions-panel.tsx",
   QRC: "app/dashboard/admin/command-center/quarterly-review-card.tsx",
   METER: "app/components/onboarding/critical-setup-meter.tsx",

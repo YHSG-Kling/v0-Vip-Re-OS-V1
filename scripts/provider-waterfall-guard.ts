@@ -11,7 +11,7 @@
  *      skips it with the licensing reason, derived from the router itself — and the
  *      dormant modules carry no transport (no fetch / SDK / credential read / vendor host / client import) — read from
  *      STRIPPED source, with planted positive controls; the wave-149 R19 canary's own two regexes stay clean on them;
- *   C  documented-fields mapping (lib/providers/dormant-adapters.ts): a Tracerfy skip trace never yields a seller score
+ *   C  documented-fields mapping (lib/providers/provider-pilot.ts): a Tracerfy skip trace never yields a seller score
  *      (canary 9), DataZapp's 0x–4x label is labelled in its own unit and a "5x" refused, PropertyRadar's Purchase=0
  *      totalResultCount is a free preview, DistressScore outside 0–100 refused, Data Axle refused (no documented fields),
  *      undocumented keys land in unmappedKeys — never in a field;
@@ -47,7 +47,7 @@ const stripped = (p: string) => stripComments(readFileSync(join(ROOT, p), "utf8"
 async function main() {
   const sc = await import("../lib/providers/provider-scorecard")
   const { CONTACT_PROVIDER_ROUTES, routeCapability, PENDING_RIGHTS_SKIP_REASON } = await import("../lib/ai-isa/property-lookup-rail") as any
-  const { mapDormantProviderResponse } = await import("../lib/providers/dormant-adapters")
+  const { mapDormantProviderResponse } = await import("../lib/providers/provider-pilot")
 
   console.log("\nA — the capability-first waterfall rides the one router")
   const live = sc.planProviderWaterfall({ capability: "owner_contact", missingFields: ["owner_phone"], mode: "live" })
@@ -92,7 +92,7 @@ async function main() {
     pendingRouted({ ...(CONTACT_PROVIDER_ROUTES as any), owner_contact: [...CONTACT_PROVIDER_ROUTES.owner_contact, { provider: "tracerfy" }] }).includes("tracerfy" as any)
       && pendingRoutedLive({ datafiniti: { state: "active" } }).join() === "datafiniti")
   const TRANSPORT = /\bfetch\s*\(|process\.env\b|https?:\/\/|createServiceClient|from\s+["']@\/lib\/external\/|new\s+[A-Z][A-Za-z]*Client\s*\(/
-  const DORMANT_FILES = ["lib/providers/provider-scorecard.ts", "lib/providers/dormant-adapters.ts", "lib/providers/provider-pilot.ts"]
+  const DORMANT_FILES = ["lib/providers/provider-scorecard.ts", "lib/providers/provider-pilot.ts", "lib/providers/provider-pilot.ts"]
   for (const f of DORMANT_FILES) check(`${f}: no transport in stripped source`, !TRANSPORT.test(stripped(f)), (stripped(f).match(TRANSPORT) ?? [""])[0])
   check("positive control: a planted fetch / env read is seen", TRANSPORT.test(stripComments(`const r = await fetch(u, { headers: { a: process.env.X } })`)) && !TRANSPORT.test(stripComments(`// fetch( process.env.X https://x\nexport const y = 1`)))
   // The wave-149 R19 canary (scripts/wave149-canaries.ts) — its own two regexes, verbatim, over these files.

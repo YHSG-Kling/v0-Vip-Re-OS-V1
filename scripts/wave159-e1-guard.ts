@@ -1070,8 +1070,8 @@ async function main() {
     check("FU3 LEDGER the page and the CSV export render the third state in words (comment-stripped source)", PAGE_RE.test(pageSrc) && PAGE_RE.test(csvSrc), { page: PAGE_RE.test(pageSrc), csv: PAGE_RE.test(csvSrc) })
     check("FU3 LEDGER POSITIVE CONTROL the finder rejects a cell that knows only allowed / suppressed", !PAGE_RE.test(`e.channelAllowedNow === null ? "n/a" : e.channelAllowedNow ? "allowed" : "suppressed"`))
 
-    // ── 2. THE DRY-RUN COCKPIT (lib/intelligence/dry-run-cockpit-runner.ts getPlannedDay → the steer-my-day headline) ──
-    const runner = await tryLoad("lib/intelligence/dry-run-cockpit-runner.ts")
+    // ── 2. THE DRY-RUN COCKPIT (lib/intelligence/steer-my-day-runner.ts getPlannedDay → the steer-my-day headline) ──
+    const runner = await tryLoad("lib/intelligence/steer-my-day-runner.ts")
     const steer = await tryLoad("lib/intelligence/steer-my-day.ts")
     const SEQ = id()
     mem.tables.campaign_sequences = [{ id: SEQ, brokerage_id: B1, name: "Past-client check-in" }]

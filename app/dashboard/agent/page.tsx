@@ -33,9 +33,6 @@ import { Badge } from "@/components/ui/badge"
 import Link from "next/link"
 import ReactMarkdown from "react-markdown"
 // Components
-import { AgentCommandStrip } from "./components/agent-command-strip"
-import { AgentOperatingRadar } from "./components/agent-operating-radar"
-import { AgentHotLeadsPanel } from "./components/agent-hot-leads-panel"
 import { AgentNextBestActions } from "./components/agent-next-best-actions"
 import { AgentDealIntelligence } from "./components/agent-deal-intelligence"
 import { AgentLifetimeCustomersPanel } from "./components/agent-lifetime-customers-panel"
@@ -53,20 +50,15 @@ import { NewlyConvertedContactsPanel } from "@/app/dashboard/agent/components/co
 import { NewContactHandoffPanel } from "@/app/dashboard/agent/components/handoff/new-contact-handoff-panel"
 import { PredictiveListingCard } from "./components/predictive-listing-card"
 import { getTopPredictiveSellers, listQueuedAutoTouches, type PredictiveSellerRow } from "@/app/actions/predictive-listing"
-import { DealRiskWidget } from "./components/deal-risk-widget"
 import { getAgentAtRiskTransactions, type AgentDealRisk } from "@/app/actions/deal-risk-agent"
 import { ListingRiskWidget } from "./components/listing-risk-widget"
 import { getAgentAtRiskListings, type AgentListingRisk } from "@/app/actions/listing-risk-agent"
-import { ListingApptPrepWidget } from "./components/listing-appt-prep-widget"
 import { getAgentUpcomingListingApptPreps, type ListingApptPrepRow } from "@/app/actions/listing-appointment-copilot"
 import { RevenueProtectionHero } from "./components/revenue-protection-hero"
 import { getAgentRevenueProtection, type AgentRevenueProtection } from "@/app/actions/revenue-protection"
 import { IncomeForecastCard } from "./components/income-forecast-card"
 import { getAgentIncomeForecast, type AgentIncomeForecast } from "@/app/actions/lifetime-npv"
-import { OpenActionsCard } from "./components/open-actions-card"
-import { ResumeIntakeCard } from "./components/resume-intake-card"
 import { AgentActionQueueCard } from "./components/agent-action-queue-card"
-import { TimeToValueCard } from "./components/time-to-value-card"
 import { ConnectionHealthCard } from "./components/connection-health-card"
 import { BrokerSelfHealPanel } from "@/app/dashboard/brokerage/components/command-center/broker-self-heal-panel"; import { BrokerExceptionCenter } from "@/app/dashboard/brokerage/components/command-center/broker-exception-center"
 import { ApprovalsBanner } from "@/components/ApprovalsBanner"
@@ -82,6 +74,740 @@ import { LearnThisWeekCard } from "@/app/components/learning/learn-this-week-car
 import { NpsSurveyCard } from "./components/nps-survey-card"
 import { plainAiOffLine } from "@/lib/ai/ai-error"
 import { NegotiationCoPilotCard } from "@/app/components/negotiation/negotiation-copilot-card"
+import { getOpenAgentActions, type PortalStreamRow } from "@/app/actions/portal-stream"
+import { AgentActionDispositionQueue } from "@/app/components/agent/AgentActionDispositionQueue"
+import { formatDistanceToNow } from "date-fns"
+import { FileText, Mic } from "lucide-react"
+import { listResumableIntakeSessions, type DraftedIntakeSession, type ResumableIntakeSession } from "@/app/actions/voice-assistant/list-resumable-intake-sessions"
+import { CalendarClock, ArrowRight, AlertTriangle, CheckCircle2 } from "lucide-react"
+import { cn } from "@/lib/utils"
+import { ShieldAlert, AlertCircle, Clock } from "lucide-react"
+import { ChevronDown } from "lucide-react"
+import { getMyTimeToValue } from "@/app/actions/time-to-value"
+import type { TimeToValueRead } from "@/lib/intelligence/time-to-value-radar"
+import { CardDescription } from "@/components/ui/card"
+import { Zap } from "lucide-react"
+import { HotLeadCard } from "@/app/components/shared/HotLeadCard"
+import { RefreshCw, Loader2 } from "lucide-react"
+import { DollarSign, Users, Calendar, TrendingUp } from "lucide-react"
+import { compactDollarsMoney, usdOrDash } from "@/lib/format/money"
+
+// TOMBSTONE: app/dashboard/agent/components/agent-operating-radar.tsx merged here (its one importer); this file is the survivor.
+interface AgentOperatingRadarProps {
+  stats: {
+    activeTransactions: number
+    /** Null = no figure (no commission estimated on a deal in escrow) — the tile shows "—" and pendingGCINote, never $0. */
+    pendingGCI: number | null
+    pendingGCINote?: string | null
+    /** Null = no figure (this year's closed deals have no commission recorded) — "—" and ytdGCINote, never $0. */
+    ytdGCI: number | null
+    ytdGCINote?: string | null
+    contactCount: number
+    /** CONTACTS created for this agent today (a converted lead counts once, as its contact). Agents see no lead KPI. */
+    newContactsToday: number
+    pendingTasks: number
+    upcomingShowings: number
+    activeListings?: number
+  }
+  loading: boolean
+}
+
+/**
+ * WAVE 159 (lane FB): a money tile. Null is "no figure" — "—", and the tile's hint becomes the reason. Under $100K the exact
+ * dollars (the same figure Coaching prints, e.g. "$22,572"); above it, thousands.
+ */
+function moneyTile(value: number | null | undefined): string {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 100_000) return compactDollarsMoney(value)
+  return usdOrDash(value)
+}
+
+function AgentOperatingRadar({ stats, loading }: AgentOperatingRadarProps) {
+  const tiles = [
+    {
+      icon: FileText,
+      color: 'border-l-blue-500',
+      iconColor: 'text-blue-600',
+      href: '/dashboard/transactions',
+      value: stats.activeTransactions,
+      label: 'Active Deals',
+      hint: 'Across all stages',
+    },
+    {
+      icon: DollarSign,
+      color: 'border-l-green-500',
+      iconColor: 'text-green-700',
+      href: '/dashboard/financials/agent',
+      value: moneyTile(stats.pendingGCI),
+      label: 'Pending Commission',
+      hint: stats.pendingGCI == null ? (stats.pendingGCINote ?? 'No commission estimated yet') : 'Deals in escrow',
+    },
+    {
+      icon: Users,
+      color: 'border-l-purple-500',
+      iconColor: 'text-purple-600',
+      href: '/crm',
+      value: stats.contactCount,
+      label: 'Active Contacts',
+      hint: 'Assigned to you',
+    },
+    // WAVE 159 QZ09 (lane QM1): this tile read "New Leads Today" and linked to the lead desk, over a number that was already
+    // the agent's CONTACTS created today. Leads belong to the brokerage and an agent sees contacts only (CLAUDE.md §5), so
+    // the tile says what it counts and opens the agent's own book.
+    {
+      icon: Zap,
+      color: 'border-l-amber-500',
+      iconColor: 'text-amber-700',
+      href: '/crm',
+      value: stats.newContactsToday,
+      label: 'New Contacts Today',
+      hint: 'Reach out first',
+      showBadge: stats.newContactsToday > 0,
+    },
+    {
+      icon: Calendar,
+      color: 'border-l-teal-500',
+      iconColor: 'text-teal-700',
+      href: '/dashboard/listings',
+      value: stats.upcomingShowings,
+      label: 'Upcoming Showings',
+      hint: 'Next 48 hours',
+    },
+    {
+      icon: TrendingUp,
+      color: 'border-l-emerald-500',
+      iconColor: 'text-emerald-700',
+      href: '/dashboard/financials/agent',
+      value: moneyTile(stats.ytdGCI),
+      label: 'YTD Gross',
+      hint: stats.ytdGCI == null ? (stats.ytdGCINote ?? 'No commission recorded yet') : 'Recorded on deals closed this year',
+    },
+  ]
+
+  if (loading) {
+    return (
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+        {[...Array(6)].map((_, i) => (
+          <Card key={i} className="animate-pulse gap-0 py-0">
+            <CardContent className="p-4">
+              <div className="h-16 bg-muted rounded" />
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+    )
+  }
+
+  return (
+    <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+      {tiles.map((tile, idx) => (
+        <Link key={idx} href={tile.href}>
+          {/* Padded ONCE — the content's p-4. The card's own py-6 + gap-6 sat on top of it: 40 px of blank above the icon and
+              below the hint in every tile (wave 159 round QZ pass 8, lane VF — the review's "large blank bands"). */}
+          <Card className={`gap-0 py-0 border-l-4 ${tile.color} hover:shadow-md transition-shadow cursor-pointer h-full`}>
+            <CardContent className="p-4">
+              <div className="flex items-start justify-between">
+                <tile.icon className={`h-5 w-5 ${tile.iconColor}`} />
+                {tile.showBadge && (
+                  <Badge variant="destructive" className="text-[10px] px-1.5 py-0">
+                    New
+                  </Badge>
+                )}
+              </div>
+              <p className="text-2xl font-bold mt-2">{tile.value}</p>
+              <p className="text-sm font-medium text-foreground">{tile.label}</p>
+              <p className="text-xs text-muted-foreground">{tile.hint}</p>
+            </CardContent>
+          </Card>
+        </Link>
+      ))}
+    </div>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/agent/components/agent-command-strip.tsx merged here (its one importer); this file is the survivor.
+interface AgentCommandStripProps {
+  briefing: {
+    market_pulse?: string
+  } | null
+  onRefreshBriefing: () => void
+  refreshing: boolean
+  /** The agent's book (the same figures Next Best Actions reads), once known. With no contacts and no deals the strip does not
+   *  say the briefing "has your contacts and deals" (wave 159 round QZ, lane SA — the review, empty agent home). */
+  bookSize?: { contacts: number; activeDeals: number }
+  /** Drawn as Today's focus' last line (wave 159 round QZ pass 9, lane XA — the review: "View full briefing" and a SECOND refresh
+   *  icon floated between two cards). The line and the link only: Today's focus' own refresh button refreshes the briefing too
+   *  (app/dashboard/agent/page.tsx handleRefreshFocus), so this one is not drawn. */
+  inFocusCard?: boolean
+}
+
+/**
+ * The full-briefing strip: the market pulse line, a link to the whole briefing, and refresh.
+ *
+ * WAVE 159 (lane FB): it no longer REPEATS Today's focus. It used to print a second greeting under the page's own
+ * "Welcome back, …" heading, the briefing's top action again as a headline, the same counts Today's focus already shows
+ * ("1 contacts showing strong intent", "All active deals are healthy" — even with no deals at all — and "1 overdue actions"),
+ * and the same priorities again as chips. Today's focus (TodaysFocusCard, from the same briefing) is where those live now.
+ */
+function AgentCommandStrip({ briefing, onRefreshBriefing, refreshing, bookSize, inFocusCard = false }: AgentCommandStripProps) {
+  const emptyBook = !!bookSize && bookSize.contacts === 0 && bookSize.activeDeals === 0
+  if (!briefing) {
+    return (
+      <div className="flex flex-col gap-3 rounded-2xl bg-muted/60 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+        <p className="text-sm text-muted-foreground">Your full AI briefing is written when you ask for it.</p>
+        <Button onClick={onRefreshBriefing} disabled={refreshing} className="w-full sm:w-auto">
+          {refreshing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+          Generate today&apos;s briefing
+        </Button>
+      </div>
+    )
+  }
+
+  // A QUIET TEXT ROW, not a banner (wave 159 round QZ pass 8, lane VF — the review: a loud blue gradient bar reading "Today's
+  // briefing has your contacts and deals in one place" said nothing). TOMBSTONE: that sentence is gone; the link it framed
+  // survives right here as the "View full briefing →" text link (and the briefing's content is Today's focus,
+  // app/components/shell/todays-focus-card.tsx). A sentence is shown only when it says something: the market pulse, or —
+  // with no contacts and no deals — why the briefing is thin (lane SA).
+  const line = briefing.market_pulse
+    ? <><span className="font-medium text-foreground">Market pulse: </span>{briefing.market_pulse.slice(0, 140)}{briefing.market_pulse.length > 140 ? "…" : ""}</>
+    : emptyBook
+      ? "Your briefing fills in once you add your first contact."
+      : null
+  return (
+    <div className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm ${inFocusCard ? "" : "px-1"}`.trim()} data-briefing-link="" data-in-focus-card={inFocusCard ? "" : undefined}>
+      {line && <p className="min-w-0 text-muted-foreground">{line}</p>}
+      <div className={`${line ? "ml-auto " : ""}flex shrink-0 items-center gap-1`}>
+        <Link href="/dashboard/briefing" className="inline-flex min-h-touch items-center font-medium text-primary underline underline-offset-2 hover:no-underline">
+          View full briefing →
+        </Link>
+        {!inFocusCard && <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Refresh briefing"
+          onClick={onRefreshBriefing}
+          disabled={refreshing}
+          className="text-muted-foreground"
+        >
+          {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+        </Button>}
+      </div>
+    </div>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/agent/components/agent-hot-leads-panel.tsx merged here (its one importer); this file is the survivor.
+interface HotLead {
+  id: string
+  score: number
+  score_factors: Record<string, any>
+  contacts: {
+    id: string
+    first_name: string
+    last_name: string
+    phone?: string
+    email?: string
+    source?: string
+  } | null
+}
+
+interface AgentHotLeadsPanelProps {
+  hotLeads: HotLead[]
+  agentId: string
+  onWhisperBridge: (contactId: string, context: string) => Promise<void>
+  onAiVoiceCall: (contactId: string, triggerEvent: string) => Promise<void>
+  callingId: string | null
+  loading?: boolean
+}
+
+// WAVE 159 QZ09 (lane QM1): every row here is a CONTACT (a contact's score, app/actions/ai-auto-response.ts getHotLeads), and an
+// agent works contacts, never leads — so the panel says "Hot Contacts Now". Agents see no lead KPI.
+function AgentHotLeadsPanel({
+  hotLeads,
+  agentId,
+  onWhisperBridge,
+  onAiVoiceCall,
+  callingId,
+  loading
+}: AgentHotLeadsPanelProps) {
+  if (loading) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Zap className="h-5 w-5 text-amber-600" />
+            Hot Contacts Now
+          </CardTitle>
+          <CardDescription>These contacts are showing real buying signals right now.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {[...Array(3)].map((_, i) => (
+            <div key={i} className="h-24 bg-muted rounded animate-pulse" />
+          ))}
+        </CardContent>
+      </Card>
+    )
+  }
+
+  if (hotLeads.length === 0) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Zap className="h-5 w-5 text-amber-600" />
+            Hot Contacts Now
+          </CardTitle>
+          <CardDescription>These contacts are showing real buying signals right now.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="text-center py-6">
+            <CheckCircle2 className="h-10 w-10 text-green-600 mx-auto mb-2" />
+            <p className="text-sm text-muted-foreground">All high-intent contacts have been actioned — great work.</p>
+            {/* Agents work CONTACTS — /leads is the broker/admin desk. */}
+            <Link href="/crm" className="text-sm text-primary hover:underline mt-2 inline-block">
+              View your contacts →
+            </Link>
+          </div>
+        </CardContent>
+      </Card>
+    )
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Zap className="h-5 w-5 text-amber-600" />
+          Hot Contacts Now
+        </CardTitle>
+        <CardDescription>These contacts are showing real buying signals right now.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {hotLeads.map((lead) => (
+          <HotLeadCard
+            key={lead.id}
+            lead={lead}
+            compact={false}
+            onWhisperBridge={onWhisperBridge}
+            onAiVoiceCall={onAiVoiceCall}
+            callingId={callingId}
+          />
+        ))}
+      </CardContent>
+    </Card>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/agent/components/time-to-value-card.tsx merged here (its one importer); this file is the survivor.
+/**
+ * TIME-TO-VALUE CARD (shine #8) — the agent's own "hours your AI team saved
+ * you" tile. Adoption story, benchmarked, methodology one tap away. Renders
+ * always (a zero shows the fastest win), best-effort.
+ */
+
+const TONE: Record<string, string> = {
+  ahead: "border-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20",
+  on_track: "border-blue-200 bg-blue-50/60 dark:bg-blue-950/20",
+  behind: "border-amber-200 bg-amber-50/60 dark:bg-amber-950/20",
+}
+
+function TimeToValueCard() {
+  const [data, setData] = useState<{ read: TimeToValueRead; line: string } | null>(null)
+  const [open, setOpen] = useState(false)
+
+  useEffect(() => {
+    getMyTimeToValue().then((r) => { if (r.success) setData({ read: r.read, line: r.line }) }).catch(() => {})
+  }, [])
+
+  if (!data) return null
+  return (
+    // Padded once (p-4 inside): the card's py-6 + gap-6 left a blank band above and below the line (wave 159 round QZ pass 8, lane VF).
+    <Card className={`gap-0 py-0 ${TONE[data.read.standing] ?? ""}`}>
+      <CardContent className="p-4">
+        <div className="flex items-start gap-3">
+          <Clock className="h-5 w-5 text-primary mt-0.5 flex-shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm">{data.line}</p>
+            <button
+              onClick={() => setOpen((v) => !v)}
+              className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              How this is measured <ChevronDown className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`} />
+            </button>
+            {open && <p className="mt-2 text-xs text-muted-foreground">{data.read.methodology}</p>}
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/agent/components/deal-risk-widget.tsx merged here (its one importer); this file is the survivor.
+/**
+ * DealRiskWidget — agent dashboard surface for the deal-health-scan cron.
+ * Surfaces transactions where the agent's deals have crossed into watch /
+ * at_risk / critical risk levels with concise reasons + jump-to-detail.
+ */
+
+interface DealRiskWidgetProps {
+  atRisk: AgentDealRisk[]
+}
+
+// WAVE 159 (159K1, COPY-AUDIT): a deal-health concern's category (deal_health_scores.score_components[].category) in words.
+const RISK_CATEGORY_LABEL: Record<string, string> = {
+  general: "General", financing: "Financing", inspection: "Inspection", appraisal: "Appraisal", title: "Title", timeline: "Timeline",
+  deadline: "Deadline", deadlines: "Deadlines", documents: "Documents", communication: "Communication", contingency: "Contingency",
+  contingencies: "Contingencies", closing: "Closing", compliance: "Compliance", engagement: "Client engagement", activity: "Activity",
+}
+
+const RISK_STYLES = {
+  critical: {
+    label: "Critical",
+    badge: "bg-red-600 text-white",
+    icon: <AlertCircle className="h-4 w-4 text-red-600" />,
+  },
+  at_risk: {
+    label: "At Risk",
+    badge: "bg-orange-700 text-white",
+    icon: <AlertTriangle className="h-4 w-4 text-orange-600" />,
+  },
+  watch: {
+    label: "Watch",
+    badge: "bg-amber-700 text-white",
+    icon: <ShieldAlert className="h-4 w-4 text-amber-600" />,
+  },
+  healthy: {
+    label: "Healthy",
+    badge: "bg-green-700 text-white",
+    icon: <ShieldAlert className="h-4 w-4 text-green-600" />,
+  },
+} as const
+
+function DealRiskWidget({ atRisk }: DealRiskWidgetProps) {
+  if (atRisk.length === 0) return null
+
+  return (
+    <Card className="border-orange-200 dark:border-orange-900">
+      <CardHeader className="pb-3">
+        <div className="flex items-center justify-between">
+          <CardTitle className="text-base flex items-center gap-2">
+            <ShieldAlert className="h-4 w-4 text-orange-600" />
+            Transactions at Risk
+          </CardTitle>
+          <Badge variant="outline" className="text-[10px]">
+            {atRisk.length} open
+          </Badge>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Active transactions where deal-health monitoring detected issues.
+          Click through to see proactive interventions.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {atRisk.map((d) => {
+          const style = RISK_STYLES[d.riskLevel]
+          return (
+            <Link
+              key={d.transactionId}
+              href={`/dashboard/transactions/${d.transactionId}`}
+              className="block"
+            >
+              <div className="flex items-start justify-between gap-3 p-3 border rounded-lg bg-card hover:bg-muted/40 transition">
+                <div className="flex items-start gap-2 min-w-0 flex-1">
+                  {style.icon}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-medium text-sm truncate">
+                        {d.propertyAddress ?? d.contactName ?? "Transaction"}
+                      </span>
+                      <Badge className={`text-[10px] ${style.badge}`}>{style.label}</Badge>
+                      {d.scoreDelta != null && d.scoreDelta < 0 && (
+                        <Badge variant="outline" className="text-[10px] text-red-600">
+                          {d.scoreDelta} pts
+                        </Badge>
+                      )}
+                      {d.openInterventions > 0 && (
+                        <Badge variant="outline" className="text-[10px]">
+                          {d.openInterventions} action{d.openInterventions === 1 ? "" : "s"}
+                        </Badge>
+                      )}
+                    </div>
+                    {d.contactName && d.propertyAddress && (
+                      <p className="text-xs text-muted-foreground mt-0.5 truncate">
+                        {d.contactName}
+                      </p>
+                    )}
+                    {d.topConcerns.length > 0 && (
+                      <ul className="text-xs text-muted-foreground mt-1 space-y-0.5">
+                        {d.topConcerns.slice(0, 2).map((c, idx) => (
+                          <li key={idx} className="truncate">
+                            • <span className="font-medium">{plainLabel(RISK_CATEGORY_LABEL, c.category, "Risk")}:</span> {c.message}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="flex items-center gap-1 text-[11px] text-muted-foreground mt-1">
+                      <Clock className="h-3 w-3" />
+                      Score: {Math.round(d.healthScore)}/100
+                    </div>
+                  </div>
+                </div>
+                <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0 mt-1" />
+              </div>
+            </Link>
+          )
+        })}
+      </CardContent>
+    </Card>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/agent/components/listing-appt-prep-widget.tsx merged here (its one importer); this file is the survivor.
+/**
+ * ListingApptPrepWidget — surfaces upcoming listing-appointment-prep runs.
+ *
+ * Sits on the agent dashboard. Each row shows the prep readiness %, the
+ * appointment countdown, and a click-through to the full Co-Pilot panel.
+ */
+
+interface Props {
+  preps: ListingApptPrepRow[]
+}
+
+function ListingApptPrepWidget({ preps }: Props) {
+  if (preps.length === 0) return null
+
+  return (
+    <Card className="border-indigo-200 dark:border-indigo-900">
+      <CardHeader className="pb-3">
+        <div className="flex items-center justify-between">
+          <CardTitle className="text-base flex items-center gap-2">
+            <CalendarClock className="h-4 w-4 text-indigo-500" />
+            Upcoming Listing Appointments
+          </CardTitle>
+          <Badge variant="outline" className="text-[10px]">{preps.length}</Badge>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Auto-prep chain: CMA → presentation → chapter videos → drip. Review and mark ready before each appointment.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {preps.map((p) => {
+          const countdown =
+            p.daysUntil == null ? null :
+            p.daysUntil < 0     ? `${Math.abs(p.daysUntil)}d ago` :
+            p.daysUntil === 0   ? "today" :
+                                  `${p.daysUntil}d to go`
+          const countdownStyle =
+            p.daysUntil == null ? "bg-gray-100 text-gray-700" :
+            p.daysUntil <= 1    ? "bg-red-100 text-red-700" :
+            p.daysUntil <= 3    ? "bg-amber-100 text-amber-700" :
+                                  "bg-indigo-100 text-indigo-700"
+
+          return (
+            <Link
+              key={p.runId}
+              href={`/dashboard/listing-appointments/${p.runId}`}
+              className="block"
+            >
+              <div className="flex items-start justify-between gap-3 p-3 border rounded-lg bg-card hover:bg-muted/40 transition">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-medium text-sm truncate">
+                      {p.contactName ?? "Contact"}
+                    </span>
+                    {countdown && (
+                      <Badge className={cn("text-[10px]", countdownStyle)}>
+                        {countdown}
+                      </Badge>
+                    )}
+                    {p.status === "completed" ? (
+                      <Badge variant="outline" className="text-[10px] text-emerald-700 border-emerald-300 gap-0.5">
+                        <CheckCircle2 className="h-2.5 w-2.5" /> ready
+                      </Badge>
+                    ) : p.blockedOn ? (
+                      <Badge variant="outline" className="text-[10px] text-amber-700 border-amber-300 gap-0.5">
+                        <AlertTriangle className="h-2.5 w-2.5" /> {p.blockedOn}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  {p.propertyAddress && (
+                    <p className="text-xs text-muted-foreground mt-0.5 truncate">{p.propertyAddress}</p>
+                  )}
+                  {p.appointmentDate && (
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      {new Date(p.appointmentDate).toLocaleString(undefined, {
+                        weekday: "short", month: "short", day: "numeric",
+                        hour: "numeric", minute: "2-digit",
+                      })}
+                    </p>
+                  )}
+                  {/* Readiness bar */}
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden max-w-[160px]">
+                      <div
+                        className={cn(
+                          "h-full transition-all",
+                          p.readyPercent >= 100 ? "bg-emerald-500" :
+                          p.readyPercent >= 50  ? "bg-indigo-500" :
+                                                  "bg-amber-500",
+                        )}
+                        style={{ width: `${p.readyPercent}%` }}
+                      />
+                    </div>
+                    <span className="text-[11px] text-muted-foreground tabular-nums">{p.readyPercent}%</span>
+                  </div>
+                </div>
+                <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0 mt-1" />
+              </div>
+            </Link>
+          )
+        })}
+      </CardContent>
+    </Card>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/agent/components/resume-intake-card.tsx merged here (its one importer); this file is the survivor.
+/**
+ * <ResumeIntakeCard> — the "pick up where you left off" widget for voice
+ * intakes. Mirrors open-actions-card.tsx: client component, useEffect → server
+ * action, null while loading (no flash), null on empty (the card earns its
+ * space only when there is something to resume).
+ *
+ * Each row deep-links into /mobile/voice with ?resume=<id>&mode=<intake_type>;
+ * the page re-verifies ownership server-side before threading the session.
+ */
+function ResumeIntakeCard() {
+  const [sessions, setSessions] = useState<ResumableIntakeSession[] | null>(null)
+  /** Finished intakes and the packet each produced — workflow_intake_sessions.document_id. */
+  const [drafted, setDrafted] = useState<DraftedIntakeSession[]>([])
+
+  useEffect(() => {
+    let cancelled = false
+    listResumableIntakeSessions()
+      .then((r) => {
+        if (cancelled || !r.ok) return
+        setSessions(r.sessions ?? [])
+        setDrafted(r.drafted ?? [])
+      })
+      .catch(() => {
+        if (!cancelled) setSessions([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  if (sessions == null) return null                              // initial load — no flash
+  if (sessions.length === 0 && drafted.length === 0) return null // nothing to show — hide
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-sm font-medium flex items-center gap-2">
+          <Mic className="h-4 w-4" />
+          {sessions.length > 0 ? "Unfinished voice intakes" : "Recent voice intakes"}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2">
+        {sessions.map((s) => (
+          <Link
+            key={s.id}
+            href={`/mobile/voice?resume=${s.id}&mode=${s.intakeType}`}
+            className="flex items-center justify-between gap-3 rounded-lg border p-3 hover:bg-muted/40 transition-colors"
+          >
+            <div className="min-w-0">
+              <p className="text-sm font-medium">
+                Unfinished {s.intakeType} intake
+              </p>
+              <p className="text-xs text-muted-foreground truncate">
+                {s.contactName ?? s.propertyAddress ?? "No contact yet"}
+                {" · "}
+                {formatDistanceToNow(new Date(s.updatedAt), { addSuffix: true })}
+              </p>
+            </div>
+            {s.status === "ready_to_draft" ? (
+              <Badge className="shrink-0 bg-emerald-100 text-emerald-800">Ready to finalize</Badge>
+            ) : (
+              <Badge className="shrink-0 bg-amber-100 text-amber-800">Needs more info</Badge>
+            )}
+          </Link>
+        ))}
+
+        {/* THE FINISHED ONES. workflow_intake_sessions.document_id, read back at
+            last: the packet a completed voice intake produced. The spoken response
+            promised to open it; before this, navigating away lost the route to it
+            entirely. Only sessions that actually carry a document are listed. */}
+        {drafted.map((d) => (
+          <Link
+            key={d.id}
+            href={d.documentHref}
+            className="flex items-center justify-between gap-3 rounded-lg border p-3 hover:bg-muted/40 transition-colors"
+          >
+            <div className="min-w-0">
+              <p className="text-sm font-medium flex items-center gap-1.5">
+                <FileText className="h-3.5 w-3.5" /> {d.intakeType === "offer" ? "Offer" : "Listing"} packet ready
+              </p>
+              <p className="text-xs text-muted-foreground truncate">
+                {d.contactName ?? d.propertyAddress ?? "No contact"}
+                {" · "}
+                {formatDistanceToNow(new Date(d.updatedAt), { addSuffix: true })}
+              </p>
+            </div>
+            <Badge className="shrink-0 bg-blue-100 text-blue-800">Open packet</Badge>
+          </Link>
+        ))}
+      </CardContent>
+    </Card>
+  )
+}
+
+
+// TOMBSTONE: app/dashboard/agent/components/open-actions-card.tsx merged here (its one importer); this file is the survivor.
+/**
+ * <OpenActionsCard> — client component that hydrates open agent-action
+ * items via the brokerage-wide getOpenAgentActions reader.
+ *
+ * Mounted near the top of the agent dashboard so the first thing the
+ * agent sees on Monday morning is the list of actions the kernel decided
+ * need attention — each clearable with one keystroke (Done manually /
+ * Do now / Let AI / Dismiss).
+ *
+ * Hides entirely on inbox-zero.
+ */
+function OpenActionsCard() {
+  const [rows, setRows] = useState<PortalStreamRow[] | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    getOpenAgentActions({ limit: 10 })
+      .then((r) => {
+        if (!cancelled && r.success) setRows(r.rows ?? [])
+      })
+      .catch(() => {
+        if (!cancelled) setRows([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  if (rows == null) return null      // initial load — no flash
+  if (rows.length === 0) return null // inbox zero — hide
+
+  return (
+    <AgentActionDispositionQueue
+      rows={rows}
+      title="What needs your attention"
+    />
+  )
+}
+
 
 // WAVE 159 (159K1, COPY-AUDIT): a deal milestone in words — the stored key (transaction_milestones.milestone_name) is never
 // shown. A name the map does not know reads as a sentence; a missing one falls through to the description.

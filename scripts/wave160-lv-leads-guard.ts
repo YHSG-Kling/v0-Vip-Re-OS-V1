@@ -232,7 +232,7 @@ async function main() {
 
   console.log("\n§4 — cost, doors, the Page map")
   {
-    const { resolveLeadAcquisitionCost } = await import("../lib/contact-promotion/acquisition-cost")
+    const { resolveLeadAcquisitionCost } = await import("../lib/contact-promotion/contact-creator")
     const one = db({ leads: [{ id: U(500), brokerage_id: A, campaign_attribution_id: U(203) }], vendor_usage_tracking: [] })
     const cost = await resolveLeadAcquisitionCost(one, { leadId: U(500), brokerageId: A, costPerRecord: null, campaignAttributionId: U(203) })
     check("P1-3: a paid lead's tenant cost is the ad budget, joined on ad_campaigns.marketing_campaign_id", cost.campaignCostShare === 30 && cost.acquisitionCost === 30, cost)

@@ -1299,7 +1299,7 @@ async function layer11_portalWelcomeVideo() {
     JSON.stringify(passedOrigin) === JSON.stringify({ kind: "open_house" }) && order.includes(`origin:${JSON.stringify({ kind: "open_house" })}`))
 
   // ── E · THE WIRING (STRIPPED source; a positive control per matcher) ──
-  const comp = src("app/portal/[contactId]/components/PortalWelcomeVideo.tsx")
+  const comp = src("app/portal/[contactId]/page.tsx")
   check("W146 WIRED: the portal component GATES on the session (requireContactAccess) BEFORE the service read, and reads with the gate's brokerage — never a body / param tenant",
     comp.indexOf("requireContactAccess(contactId)") > -1 && comp.indexOf("requireContactAccess(contactId)") < comp.indexOf("portalWelcomeVideoFor(")
     && /portalWelcomeVideoFor\(svc,\s*access\.brokerageId,\s*contactId\)/.test(comp) && /if \(!access\.ok\) return null/.test(comp))

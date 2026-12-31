@@ -475,7 +475,7 @@ async function main() {
 
   section("G. LICENSE spelling")
   {
-    const FILES = [DOC, "lib/providers/provider-scorecard.ts", "lib/providers/provider-pilot.ts", "lib/providers/dormant-adapters.ts", "lib/market-reports/contract.ts", "lib/market-reports/research.ts", "lib/market-reports/market-twin.ts", "lib/market-reports/producer.ts", "lib/property/external-listings-search.ts", "lib/buyer-search/external-match.ts", "scripts/provider-gap-matrix-guard.ts", "scripts/provider-scorecard-guard.ts", "scripts/market-twin-guard.ts", "lib/providers/provider-capability-matrix.ts"]
+    const FILES = [DOC, "lib/providers/provider-scorecard.ts", "lib/providers/provider-pilot.ts", "lib/providers/provider-pilot.ts", "lib/market-reports/contract.ts", "lib/market-reports/research.ts", "lib/market-reports/market-twin.ts", "lib/market-reports/producer.ts", "lib/property/external-listings-search.ts", "lib/buyer-search/external-match.ts", "scripts/provider-gap-matrix-guard.ts", "scripts/provider-scorecard-guard.ts", "scripts/market-twin-guard.ts", "lib/providers/provider-capability-matrix.ts"]
     const BRITISH = /licen[c]e/i
     const hits = FILES.filter((f) => BRITISH.test(raw(f).replace(/licen\[c\]e/g, "")))
     check(`LICENSE, never the British spelling, in the doc and the lane's modules and proofs (${FILES.length} files)`, hits.length === 0, hits.join(", "))

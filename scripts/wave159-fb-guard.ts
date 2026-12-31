@@ -256,7 +256,7 @@ async function main() {
   check("A4 Coaching's production figure (generateAgentScorecards ytdGci) EQUALS the home's YTD Gross for the same agent — $22,572 both (Coaching summed status 'closed' only, so a funded deal was missing; the home said $0)",
     card?.ytdGci === 22572 && st.ytdGCI === card?.ytdGci && card?.closings === 2, { coaching: card?.ytdGci, home: st.ytdGCI, closings: card?.closings, threw: cards.threw })
 
-  const RADAR = await load("app/dashboard/agent/components/agent-operating-radar.tsx")
+  const RADAR = await load("app/dashboard/agent/page.tsx")
   const radarStats = { activeTransactions: 0, contactCount: 0, newContactsToday: 0, pendingTasks: 0, upcomingShowings: 0, activeListings: 0 }
   if (fn(RADAR, "AgentOperatingRadar")) {
     const vNull = visible(render(h(RADAR.AgentOperatingRadar, { loading: false, stats: { ...radarStats, pendingGCI: null, pendingGCINote: "No commission estimated on your deals in escrow yet.", ytdGCI: null, ytdGCINote: "1 closed deal has no commission recorded." } })))
@@ -518,7 +518,7 @@ async function main() {
   } else check("I1 Next Best Actions renders", false, NBA.__err)
   const nbaTag = /<AgentNextBestActions[\s\S]*?\/>/.exec(PAGE)?.[0] ?? ""
   check("I3 the page hands Next Best Actions the brief's titles (excludeTitles) and the book size (bookSize)", /excludeTitles=/.test(nbaTag) && /bookSize=/.test(nbaTag), nbaTag.slice(0, 200))
-  const STRIP = await load("app/dashboard/agent/components/agent-command-strip.tsx")
+  const STRIP = await load("app/dashboard/agent/page.tsx")
   if (fn(STRIP, "AgentCommandStrip")) {
     const vNone = visible(render((h as any)(STRIP.AgentCommandStrip, { agentName: "Dana", briefing: null, actionPlans: [], onRefreshBriefing() {}, refreshing: false })))
     const vSome = visible(render((h as any)(STRIP.AgentCommandStrip, { agentName: "Dana", actionPlans: [], onRefreshBriefing() {}, refreshing: false,

@@ -10,7 +10,7 @@
  * and keeps everything healthy (active, terminal, recent, in-window). Escalate-only — never
  * auto-fails a human-owned campaign. Pure: no I/O.
  */
-import { classifyStuckCampaign, stuckCampaignMessage, recoveryStrategyFor } from "../lib/marketing/stuck-campaign-policy"
+import { classifyStuckCampaign, stuckCampaignMessage, recoveryStrategyFor } from "../lib/marketing/stuck-campaign-reaper"
 
 let pass = 0, fail = 0
 const fails: string[] = []

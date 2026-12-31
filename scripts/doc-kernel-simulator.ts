@@ -2985,7 +2985,7 @@ async function main() {
         src("lib/intelligence/qbr-invitation.ts").includes("composeQbrInvitation")
         && src("app/api/cron/qbr-invitations/route.ts").includes("verifyCronAuth")
         && src("lib/kernel/cron-dispatch.ts").includes("qbr-invitations")
-        && src("app/dashboard/intelligence-report/trust-receipts-card.tsx").length > 0
+        && src("app/dashboard/intelligence-report/page.tsx").length > 0
         && src("app/dashboard/intelligence-report/page.tsx").includes("TrustReceiptsCard")
         && src("lib/kernel/events.ts").includes("APPRAISAL_GAP_DETECTED")
         && src("lib/kernel/event-fanout.ts").includes("APPRAISAL_GAP_DETECTED")

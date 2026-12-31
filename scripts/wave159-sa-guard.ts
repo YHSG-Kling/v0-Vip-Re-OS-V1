@@ -196,7 +196,7 @@ async function main() {
       check("D3 POSITIVE every zero-hours line keeps \"hasn't saved you measurable time\" (scripts/doc-kernel-simulator.ts reads it)", kept)
       check("D4 the waiting-drafts count reads its error (null on refusal, never 0)", typeof TV.countDraftsWaiting === "function" && /if \(error\)[\s\S]{0,120}return null/.test(code("lib/intelligence/time-to-value-radar.ts")), absent("countDraftsWaiting"))
     } else check("D1 composeTimeToValueLine loads", false, TV.__err)
-    const CS = await load("app/dashboard/agent/components/agent-command-strip.tsx")
+    const CS = await load("app/dashboard/agent/page.tsx")
     if (fn(CS, "AgentCommandStrip")) {
       const strip = (bookSize: any) => visible(render(h(CS.AgentCommandStrip, { briefing: {}, onRefreshBriefing: () => {}, refreshing: false, bookSize })))
       const empty = strip({ contacts: 0, activeDeals: 0 }), full = strip({ contacts: 12, activeDeals: 2 }), unknown = strip(undefined)

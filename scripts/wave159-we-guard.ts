@@ -442,7 +442,7 @@ async function main() {
   const checksText = visible(between(freePage, 'data-testid="ai-call-checks"', "</ul>"))
   const credLabels = /CRED_TIER_LABEL[^=]*=\s*\{([\s\S]*?)\}/.exec(adminPage)?.[1] ?? ""
   const byoDesc = visible(/<CardDescription[^>]*>([\s\S]*?)<\/CardDescription>/.exec(byo)?.[1] ?? "")
-  const AC = await load("app/dashboard/admin/phone-settings/a2p-card.tsx")
+  const AC = await load("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
   const a2pHtml = typeof AC.A2pRegistrationCard === "function" ? render(h(AC.A2pRegistrationCard)) : ""
   const jargonIn = { checks: JARGON.exec(checksText)?.[0] ?? null, creds: JARGON.exec(credLabels)?.[0] ?? null, page: JARGON.exec(adminPage.replace(/CRED_TIER_LABEL[^=]*=\s*\{[\s\S]*?\}/, ""))?.[0] ?? null, byo: /platform-managed/i.exec(byoDesc)?.[0] ?? null, a2p: JARGON.exec(visible(a2pHtml))?.[0] ?? null }
   check("V8 POSITIVE CONTROL — the checks list, the bring-your-own card's description and the registration card are all found (rendered or read)",

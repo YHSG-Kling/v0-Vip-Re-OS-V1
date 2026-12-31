@@ -365,9 +365,9 @@ async function main() {
     FREE_A.nextBilling === "included" && !visible(step1).includes(PLAN) && /Next number: included/.test(visible(step1)), visible(step1).slice(0, 300))
 
   // V5 — "Run / resume registration" only where a press changes something.
-  const AC = await load("app/dashboard/admin/phone-settings/a2p-card.tsx")
+  const AC = await load("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
   const a2pHtml = typeof AC.A2pRegistrationCard === "function" ? render(h(AC.A2pRegistrationCard)) : ""
-  const a2pSrc = code("app/dashboard/admin/phone-settings/a2p-card.tsx")
+  const a2pSrc = code("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
   const RUN = /<button\b[^>]*>(?:(?!<\/button>)[\s\S])*Run \/ resume registration(?:(?!<\/button>)[\s\S])*<\/button>/
   check("V5 POSITIVE CONTROL — the button finder sees a specimen's disabled \"Run / resume registration\", and the card still holds that label and its refusal while a blocker stands",
     RUN.test('<button data-slot="button" disabled="">Run / resume registration</button>') && /Run \/ resume registration/.test(a2pSrc) && /disabled=\{busy \|\| !profileSaved \|\| blockers\.length > 0\}/.test(a2pSrc) && /carriers/.test(visible(a2pHtml)))

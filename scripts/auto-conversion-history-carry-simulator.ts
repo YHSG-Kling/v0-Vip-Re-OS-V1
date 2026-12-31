@@ -341,7 +341,7 @@ async function main(): Promise<void> {
   console.log("\n[8 · acquisition_cost is carried in the one contactData bundle (m634 applied live)]")
   {
     const creator = code("lib/contact-promotion/contact-creator.ts")
-    const acqCostModule = code("lib/contact-promotion/acquisition-cost.ts")
+    const acqCostModule = code("lib/contact-promotion/contact-creator.ts")
 
     check("createContactFromLead resolves the acquisition cost before inserting the contact",
       /resolveLeadAcquisitionCost\(/.test(creator))

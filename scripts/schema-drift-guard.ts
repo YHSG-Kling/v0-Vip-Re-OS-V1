@@ -211,7 +211,7 @@ export function loopStringSets(src: string): Map<string, string[]> {
  *
  * Three of the remaining unresolvable keys are this shape, and it looks trivially
  * resolvable: lib/campaign-sequences/enrollment-engine.ts:43 picks `lead_id` vs
- * `contact_id` for sequence_enrollments, and app/crm/page.tsx:1171 picks one of four
+ * `contact_id` for sequence_enrollments, and app/crm/page.tsx:1476 picks one of four
  * opt-out columns on contacts. Both candidate sets are right there in the source.
  *
  * A resolver for it was written and REVERTED, because the obvious implementation is

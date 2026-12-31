@@ -337,7 +337,7 @@ async function main() {
   check("lib/voice/a2p-registration.ts no longer queries brokerage_settings itself (the profile read moved to the one reader)", !/from\(\s*["']brokerage_settings["']\s*\)/.test(code("lib/voice/a2p-registration.ts")))
   const a2pAction = code("app/actions/a2p-registration.ts")
   check("saveA2pBusinessProfileAction is GONE and its tombstone names the survivor", !/export\s+async\s+function\s+saveA2pBusinessProfileAction/.test(a2pAction) && /saveA2pBusinessProfileAction[\s\S]{0,400}business-registration\.ts:saveBusinessRegistrationAction/.test(src("app/actions/a2p-registration.ts")))
-  const phoneCard = code("app/dashboard/admin/phone-settings/a2p-card.tsx")
+  const phoneCard = code("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
   check("the phone-settings A2P card has no typed EIN / profile form any more and links to the Branding card", !einInput.test(phoneCard) && !/saveA2pBusinessProfileAction/.test(phoneCard) && /settingsPath/.test(phoneCard))
   const idWriter = code("app/actions/settings/brokerage-identity.ts")
   check("the brokerages row keeps ONE writer: website / phone / email joined updateBrokerageIdentity's allow-list", /BROKERAGE_IDENTITY_FIELDS\s*=\s*\[[\s\S]*'website',\s*'phone',\s*'email',[\s\S]*?\]\s*as const/.test(idWriter))
@@ -346,7 +346,7 @@ async function main() {
 
   // ── 5 · EIN never leaves unmasked, never logged ─────────────────────────────
   console.log("\n[5 · the EIN — masked to every browser, never logged]")
-  const einFiles = ["lib/branding/business-registration.ts", "lib/voice/a2p-registration.ts", "lib/voice/carrier-registration-loop.ts", "lib/voice/number-port-in.ts", "app/actions/a2p-registration.ts", "app/actions/phone-port-in.ts", "app/actions/settings/business-registration.ts", "app/actions/settings/brokerage-identity.ts", "app/components/settings/BusinessRegistrationCard.tsx", "app/dashboard/admin/phone-settings/a2p-card.tsx", "app/dashboard/admin/phone-settings/pick-or-port-card.tsx"]
+  const einFiles = ["lib/branding/business-registration.ts", "lib/voice/a2p-registration.ts", "lib/voice/carrier-registration-loop.ts", "lib/voice/number-port-in.ts", "app/actions/a2p-registration.ts", "app/actions/phone-port-in.ts", "app/actions/settings/business-registration.ts", "app/actions/settings/brokerage-identity.ts", "app/components/settings/BusinessRegistrationCard.tsx", "app/dashboard/admin/phone-settings/phone-settings-client.tsx", "app/dashboard/admin/phone-settings/pick-or-port-card.tsx"]
   const loggers = einFiles.filter((f) => einLog.test(code(f)))
   check(`no console call in the ${einFiles.length} registration files mentions an EIN`, loggers.length === 0, loggers.join(", "))
   const einUses = code("lib/voice/a2p-registration.ts").split("\n").filter((l) => /profile\.ein\b/.test(l))

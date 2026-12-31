@@ -184,7 +184,7 @@ async function main() {
 
   // ── E · acquisition cost through conversion ─────────────────────────────────────
   console.log("\n[E · resolveLeadAcquisitionCost carries raw + lead enrichment spend into the PLATFORM-paid cost (lane 88B)]")
-  const { resolveLeadAcquisitionCost } = await import("../lib/contact-promotion/acquisition-cost")
+  const { resolveLeadAcquisitionCost } = await import("../lib/contact-promotion/contact-creator")
   const svcE = memSupabase({
     leads: [{ id: LEAD, brokerage_id: BRK, raw_record_id: null, source_raw_ids: [RAW] }],
     raw_scraped_leads: [{ id: RAW, lead_id: LEAD, brokerage_id: BRK }],
