@@ -1,0 +1,216 @@
+
+> vip-smart-real-estate-os@0.0.0 test:os-coverage-ledger
+> tsx scripts/os-coverage-ledger.ts
+
+
+═══ A — the vocabularies are loaded from their owners, and each still sees its defect (positive controls) ═══
+  ✓ PLANE_RES (7 planes) evaluated out of scripts/manager-ownership-matrix-guard.ts
+  ✓ NEXT_RE / RECOVERY_RE / OUTCOME_RE / WRITE_RE / READ_RE still recognise their specimens
+  ✓ DOOR_TOKENS (10) evaluated out of scripts/action-evidence-census.ts
+  ✓ egress doors derived from lib/providers/dispatch.ts exports (redispatchSendIntent, dispatchEmail, dispatchPlatformEmail, dispatchSms, dispatchDirectMail, dispatchVideo, dispatchWebSearch)
+  ✓ POSITIVE CONTROL: the gate vocabulary recognises the payout release gate as a call, and not as a word in a comment (lane 154A3)
+  ✓ POSITIVE CONTROL (lane 155R16 / 155R17 request 5): the gate vocabulary reads the first-touch arbiter as a call, not as a word — and the function still exists
+  ✓ every outbound gate this file names is still called in lib/providers/dispatch.ts
+
+═══ B — the fact extractor reads code, not words (planted fixture; a tombstone and a string are not a call) ═══
+  ✓ the export extractor finds all four planted exports
+  ✓ POSITIVE CONTROL: a write whose ledger door is only in a comment and a string has NO evidence and NO gate
+  ✓ …and the same write inside withActionLedger( has evidence
+  ✓ a read-only export is not consequential (no write, no egress)
+  ✓ POSITIVE CONTROL (newly FOUND): a same-file helper called with explicit type arguments is followed to its receipt
+  ✓ …a plain call to the same helper is still followed
+  ✓ NEGATIVE CONTROL: a comparison (`a < b && b > (a)`) is not read as a call
+
+═══ C — the census (every population read from its registry) ═══
+  ✓ POSITIVE CONTROL: the planted unledgered write is a row missing evidence + decision, and its owner resolves from TABLE_MANAGER (transactions)
+  ✓ POSITIVE CONTROL: a write to a table that is not live is flagged `schema`
+  ✓ the planted read-only export is NOT a row
+  ✓ POSITIVE CONTROL: a consequential write to a table with no steward and no reader is missing owner AND readback (and schema)
+  ✓ …and the same write to a stewarded, read table behind a gate and a ledger is `working`
+  ✓ stateOf: no trigger → missing · gaps → partial · none → working
+  ✓ runtime corpus: a root declaration file (next-env.d.ts, written by `next dev`, git-ignored) is not runtime — NEGATIVE: proxy.ts and types.ts are, next.config.ts stays configuration
+  ✓ POSITIVE CONTROL: in a planted root, rootRuntimeFiles keeps proxy.ts and instrumentation.ts and drops next-env.d.ts and next.config.ts
+  ✓ population cron is non-empty (219 rows)
+  ✓ population kernel_event is non-empty (361 rows)
+  ✓ population orchestrator_event is non-empty (8 rows)
+  ✓ population manager_signal is non-empty (339 rows)
+  ✓ population capability is non-empty (11 rows)
+  ✓ population assistant_tool is non-empty (59 rows)
+  ✓ population provider_egress is non-empty (7 rows)
+  ✓ population webhook is non-empty (29 rows)
+  ✓ population http is non-empty (126 rows)
+  ✓ population server_action is non-empty (2101 rows)
+  ✓ no vercel.json cron drifts from CRON_REGISTRY
+  ✓ every row field is derived or `unresolved: <reason>` (never empty)
+  ✓ no row names a manager key that is not in MANAGERS (the census never invents an owner)
+  ✓ plane "P1 platform · billing · metering" maps to at least one real action
+  ✓ plane "P2 tenant provisioning · seats · offices · websites" maps to at least one real action
+  ✓ plane "P3 command center · NL / voice · tasks · approvals" maps to at least one real action
+  ✓ plane "P4 raw acquisition · RawData · Raw Lead · Lead" maps to at least one real action
+  ✓ plane "P5 prospects · contacts · portal · conversation" maps to at least one real action
+  ✓ plane "P6 marketing · content · channels · ads" maps to at least one real action
+  ✓ plane "P7 listings · shopping agent · MLS / IDX" maps to at least one real action
+  ✓ plane "P8 offers · transactions · documents · closing" maps to at least one real action
+  ✓ plane "P9 commission · settlement · brokerage finance" maps to at least one real action
+  ✓ plane "P10 recruiting · gamification · support · ops" maps to at least one real action
+
+═══ D — THE GUARD (A7.4): a registered path that lacks owner / decision / trigger / worker / evidence / readback fails ═══
+  ✓ POSITIVE CONTROL: a planted CRON_REGISTRY row with no owner and no route is a `missing` row and FAILS the guard
+  ✓ POSITIVE CONTROL: the planted unledgered server action FAILS the guard (not frozen)
+  ✓ …and a frozen gap that WIDENS fails too
+  ✓ …and an OWNER_HELD row with its reason does not fail
+  ✓ every OWNER_HELD entry is a real row with a reason
+  ✓ no registered executable path has an UNFROZEN gap (114 gapped rows, 59 frozen)
+  · 1 frozen gap(s) have closed or left the tree — run --write-baseline to tighten (informational, never red)
+
+═══ E — the human-versus-autonomy matrix (the real deciders) and the generated documents ═══
+  ✓ the matrix is derived: LEGAL / IRREVERSIBLE never run without a person; READ runs at rung 0
+  ✓ autonomyDecision: a halt or approval_required HOLDS; autonomous RUNS
+  ✓ approverFor: the owner approves their own asset; a tenant policy moves it to the brokerage
+  ✓ every component on the kernel-to-customer map resolves to live code (a function token in stripped source)
+  ✓ docs/architecture/OS-ARBITRATION-COVERAGE.md is the rendering of the code (line anchors excluded; the JSON twin is an on-demand artifact, not checked in)
+  ✓ docs/architecture/os-arbitration-gap-groups.json is the rendering of the code (line anchors excluded)
+  ✓ every root-cause group's leverage point resolves to live code (a token in stripped source)
+  ✓ the checked-in summary stays small (10651 bytes ≤ 64 KB; the per-row ledger is the on-demand JSON)
+
+═══ F — CLASSIFICATION + THE B4 RATCHET (wave 155, lane 155B1): every open row is classified by rule; each rule has a positive and a negative fixture ═══
+  ✓ classify: a working row is not classified; an OWNER_HELD row is OWNER_HELD
+  ✓ POSITIVE: an event whose every emission says auditOnly is DECLARATIVE_READ_ONLY — NEGATIVE: one fan-out emission, or an unprovable site, keeps it an EXECUTABLE_GAP
+  ✓ POSITIVE: a tool whose own path writes / sends / spends nothing is DECLARATIVE_READ_ONLY — NEGATIVE: one write, one send or one spend gate and it is an EXECUTABLE_GAP
+  ✓ POSITIVE: an event / export with no caller and no reference anywhere is LEGACY_ORPHAN — NEGATIVE: a reference elsewhere (or SQL) makes it UNKNOWN; an http / cron route is never an orphan (external callers)
+  ✓ a consumer waiting on an event nothing emits is an EXECUTABLE_GAP (reads with no writer), not an orphan
+  ✓ SIMULATED_ONLY: only a provider-callback route whose ONE absent link is its trigger — NEGATIVE: the same route also missing evidence is not
+  ✓ EXTERNAL CALLER — POSITIVE: every citation verified → the caller class is returned and a route missing ONLY its trigger is SIMULATED_ONLY
+  ✓ EXTERNAL CALLER — NEGATIVE: a cited file that is gone, a needle that is gone, an unlisted route, or an entry with no citation verifies NOTHING (fail closed)
+  ✓ EXTERNAL CALLER — NEGATIVE: the same route also missing its evidence, owner or decision is NOT accepted; a server action is never accepted; no evidence → UNKNOWN
+  ✓ EXTERNAL CALLER — LIVE: every listed route's evidence verifies in this tree (4/4), each is a route file that exists, and /api/errors/collect (no recorded external caller) is not listed
+  ✓ POSITIVE: auditOnlyAt reads `auditOnly: true` inside the door call, and a const the later audit-only call uses — NEGATIVE: a fan-out sibling → false; a non-literal auditOnly → null; a site in no door call and no const → not an emission
+  ✓ POSITIVE: an export only a sibling export calls has that sibling as its caller — NEGATIVE: an export nothing calls has none
+  ✓ POSITIVE: a reactor block that only publishes a resolvable signal links to it — NEGATIVE: a domain write, a send, a non-reactor consumer or an unresolvable signal keeps the gap
+  ✓ POSITIVE: a fall-through case label's span runs through the shared body — NEGATIVE: a label with its own code ends at the next label
+  ✓ POSITIVE: an http route that VERIFIES a provider signature has the provider of record as decision — NEGATIVE: verifyCronAuth (the platform's own secret) or a bare secret read does not
+  ✓ POSITIVE: the gate vocabulary reads the tenant's own opt-in and the usage cap — NEGATIVE: the origin check and a rate limit are not decisions (and both gates still exist)
+  ✓ POSITIVE CONTROL: an owner that is not in MANAGERS is never written onto a row (it reads unresolved and the row misses `owner`)
+  ✓ POSITIVE: a reactor block whose toManager is a per-call ternary / assignment over literals names exactly those managers (comparison literals are not candidates) — and a routeForEvent binding takes the router's literal `to:` results
+  ✓ NEGATIVE: a toManager assigned from a body field, a routeForEvent the router does not resolve, or a block with no toManager resolves nothing — and a literal toManager stays the addressed rule's
+  ✓ POSITIVE CONTROL: a per-call candidate that is not in MANAGERS is extracted but never credited (the census requires every candidate in MANAGERS)
+  ✓ POSITIVE: a per-call tool is owned when its handler calls voiceToolOwnerForCall, or reaches it through the dispatcher with its case supplying the fact — NEGATIVE: a handler that resolves nothing, a case that supplies nothing, or a resolver that does not fail closed is not
+  ✓ POSITIVE CONTROL: the registry's per-call resolver returns a registered manager for THAT call and fails closed on an invented manager, an unknown form mode and an unlisted tool
+  ✓ THE RATCHET holds on the real rows: no unclassified open row, no classified working row, no read-only row with an effect, no ungrouped executable gap, no invented manager, no NEW P0 executable gap (0 P0 executable gaps, 0 frozen)
+  ✓ POSITIVE CONTROL: the ratchet catches a read-only row whose path writes
+  ✓ POSITIVE CONTROL: the ratchet catches a read-only row whose path sends
+  ✓ POSITIVE CONTROL: the ratchet catches an UNKNOWN counted as working
+  ✓ POSITIVE CONTROL: the ratchet catches a new P0 executable gap
+  ✓ POSITIVE CONTROL: the ratchet catches an invented manager
+  ✓ POSITIVE CONTROL: the ratchet catches an ungrouped executable gap
+
+═══ G — THE ANALYZER TELLS THE TRUTH IN BOTH DIRECTIONS (wave 155, lane 155R16): each change has a positive and a negative control ═══
+  ✓ G0 POSITIVE (newly FOUND): a function whose return type closes an object type against `)` keeps its BODY — the insert is inside its span, and its facts name the table it writes
+  ✓ G0 CONTROL: a plain `Promise<{ … } | Fail>` return type is spanned exactly as before, and the two functions do not swallow each other
+  ✓ G0 NEGATIVE CONTROL: the follow-set as it was (no `)`) ends that span at the type literal — no write inside it, which is how the door read as read-only
+  ✓ G0 LIVE: the door that showed it is a ROW again — scheduleDelegatedMarketingPost (it queues a post) — and the door the same blindness had always hidden is a row too: generateWeeklyCoachingReport
+  ✓ G1 POSITIVE: a log by name is a log even when rewritten (agent_action_ledger); an append-only record-suffixed table is a log — NEGATIVE: a REWRITTEN record-suffixed table (calendar_events) and a plain domain table are not
+  ✓ G1 POSITIVE: rewrittenIn sees a real `.update(` / `.upsert(` — NEGATIVE: a tombstone, a string specimen and an insert are not rewrites
+  ✓ G1 POSITIVE CONTROL (the finder still sees its defect in the tree): some record-suffixed table that TABLE_MANAGER stewards is rewritten by runtime code
+  ✓ G1 POSITIVE: a planted write to a rewritten stewarded table (calendar_events) resolves its owner from TABLE_MANAGER and earns NO evidence — NEGATIVE: a planted append-only write (contact_consent_events) earns evidence and NO owner
+  ✓ G1 TRIPWIRE: no real row lands in G08b (the owner rule and the log rule agree)
+  ✓ G3 bindingKind: interface / type alias → type; a literal, an array, a frozen object, an enum → data — NEGATIVE: an arrow, a method object, a call result → unknown
+  ✓ G3 POSITIVE: an export that reads an imported CONSTANT and names an imported INTERFACE (no `type` keyword), or names an inline `import("x").T` type, writes NOTHING — NEGATIVE: an export that CALLS the module's writer writes its table
+  ✓ G3 POSITIVE (newly FOUND): a function reached through a BARREL re-export is followed to its module (it read as the barrel's empty file before)
+  ✓ G3 POSITIVE: a called member of a same-file deps object (d.ledger) carries its receipt — NEGATIVE: an export that calls only d.read() inherits no receipt
+  ✓ G3 inline type: `Promise<import("x").T>` and `typeof import("x")` are not edges — NEGATIVE: `await import("x")` and `(await import("x")).m` still are
+  ✓ G3b POSITIVE: `const [{ readsOnly }] = await Promise.all([import("m")])` that calls only the module's READER writes NOTHING — NEGATIVE: the same shape binding and calling the module's WRITER writes its table
+  ✓ G3b parse: each brace pattern is bound to the import at ITS position, and the bare fallback adds no whole-module edge for them
+  ✓ G3b NEGATIVE: an element that is not a plain import (a call, a spread) is left to the whole-module fallback — the over-report stays
+  ✓ G2 PRECONDITION (else the next control proves nothing): the reactor's own walk still carries a ledger receipt
+  ✓ G2 POSITIVE: a caller whose only receipt is beyond dispatchKernelEvent has NO evidence (its own write stays) — NEGATIVE: the same caller with its own withActionLedger keeps it
+  ✓ G2 (lane 155R17 request 2) PRECONDITION: the reactor's own walk carries a gate — POSITIVE: a caller borrows NO gate from beyond the emit door
+  ✓ G2b PRECONDITION (else the next controls prove nothing): the fan-out's own walk carries a gate AND a ledger receipt
+  ✓ G2b POSITIVE: a caller whose only gate and receipt are beyond processKernelEvent has NO decision and NO evidence (its own write stays) — directly and through the lib/kernel barrel
+  ✓ G2b NEGATIVE: the same caller with its OWN withActionLedger keeps its own receipt
+  ✓ G4 POSITIVE: a same-named DECLARATION and a re-export / import of the name from ANOTHER module are not references to the export — NEGATIVE: a bare use (no binding of its own) still is
+  ✓ G4 POSITIVE: a "use server" route file's POST is not a server-action row (it is the http row) — NEGATIVE: a non-method export of the same file still is
+  ✓ G5 POSITIVE: a fail-closed bearer comparison and `verifyCronAuth` + early return are internal-caller doors — NEGATIVE: a fail-OPEN check (the shape lane 86G removed), an equality test and a bare secret read are not
+  ✓ G5 POSITIVE: a signed purpose-token verification whose result is refused when absent is an internal-caller door — NEGATIVE: the same call with no refusal on its result, and a function merely named like a verifier, are not
+  ✓ G5 the purpose-token verifiers are DERIVED from the one signer: every derived name's defining lib/ body calls verifyPurposeToken, a session helper is not one, and the derivation is not empty beyond the root
+  ✓ G5 POSITIVE: an http route whose OWN file refuses without the secret is decided by the internal caller — NEGATIVE: the same route with the check only in another module, or with no check, stays red (missing decision)
+  ✓ G5 POSITIVE: a public form that looks up its grant by token, refuses when absent and compares the expiry has a decision — NEGATIVE: no expiry, no refusal, or no token lookup and it has none
+  ✓ G5 POSITIVE: a verifying call is the signature even when a bare secret read precedes it — NEGATIVE: a path with only the read keeps the read (never a decision on http)
+  ✓ G6 POSITIVE: a reactor array tested with .includes(params.event) and an award rule while the reactor calls awardLifecycleMilestones are consumers — NEGATIVE: an array never tested, or award rules with no reactor call, are not
+  ✓ G6 POSITIVE: a site riding a same-file wrapper that only INSERTS lifecycle_events is a record (audit-only) — NEGATIVE: a wrapper that emits without auditOnly fans out; a lifecycle_events insert written inside a STRING is no door
+  ✓ G6 (lane 155R17 request 3) POSITIVE: a block whose one imported helper only publishes a signal takes that helper's signalType / toManager — NEGATIVE: a helper that also writes a domain table, sends, or a block calling two helpers takes nothing
+  ✓ G7 POSITIVE: an embed in a `.select("…")` literal and in a same-file template constant passed to `.select(X)` (alias: and !fk forms) is a read of the child — NEGATIVE: an embed in a comment, inside a string that is not a select argument, or a plain column list is not
+  ✓ G7 POSITIVE CONTROL (the finder still sees its defect in the tree): some live table is read ONLY through an embed somewhere — the index now counts it
+  ✓ G6 POSITIVE CONTROL: where lib/events/lifecycle-event-core.ts recordLifecycleEvent hands events to emitKernelEvent, it is a derived kernel emit door (and so is its wrapper logEventAndTrigger)
+  ✓ G8 A1 POSITIVE: a path writing only telemetry is owned by the steward of what its OWN span reads (contacts); one writing a stewarded log (assignment_log) by that log's steward — NEGATIVE: a domain write, identity-only reads, compliance_events (generic: the gate's) and a tie resolve nothing here
+  ✓ G8 A2 POSITIVE: decidePublicDoor( is a decision — NEGATIVE: a door that calls only checkPublicRateLimit( stays undecided
+  ✓ G8 F1 POSITIVE: a door whose only session-shaped token is headers() (publicCallerIp) has NO session — NEGATIVE: auth.getUser still is one
+  ✓ G9 POSITIVE: a log-only action whose WORKER reads a stewarded table (contacts) is owned by that table's steward (data_steward) — the gate it also calls adds nothing
+  ✓ G9 NEGATIVE: the same action whose only stewarded read is inside its GATE helper (named requireSeat) is owned by NOBODY
+  ✓ G9 NEGATIVE (structural): a helper whose own body resolves the signed-in identity (getAgentContext) is a gate whatever its name (loadScope) — owned by NOBODY
+  ✓ G9 NEGATIVE: two workers reading two stewards' tables (contacts → data_steward, ai_identity_profiles → ai_isa) resolve NOTHING
+  ✓ G9 LOCATION: a helper that lives in an authorization module is a gate whatever it is named — portal-auth, lib/auth/**, lib/security/**, require-*.ts; NEGATIVE: a domain module, an OAuth client and a file that merely mentions auth are not
+  ✓ G9 LOCATION (the row that showed it): the external-portal completion route is NOT owned through the lane check it calls in lib/kernel/portal-auth.ts (unresolved, or the transaction's steward — never vendor_assignments' steward by that hop)
+  ✓ G9 PURE: the rule applies only where the own span read no stewarded table and every write is a carrier / generic log — NEGATIVE: an own-span stewarded read, a domain write, a stewarded log written, identity-only worker reads and a worker with two stewards resolve nothing
+  ✓ G9 PURE: gate / identity / ledger helpers are not workers (getFinancialActorContext, gateStaffAction, requireCallerTenant, withActionLedger, evaluateOutbound, auditStaffAction, emitKernelEvent, platformStaffCan) — NEGATIVE: real workers are (exportFinancialReport, loadOnboardingRoster, runGoLiveReadiness)
+  ✓ G9 PURE: a span that resolves the identity or asks an authority / policy gate acts as a gate — NEGATIVE: a span that only uses the cookie client does not
+  ✓ G10 POSITIVE: a fan-out event with no consumer that the ledger HOLDS is OWNER_HELD carrying the ledger's question VERBATIM — NEGATIVE: the same event in NEITHER list stays an EXECUTABLE_GAP in G01
+  ✓ G10 NEGATIVE: a held event that HAS a consumer, has no emitter, or is proven audit-only is NOT held (the ledger never hides a row of another shape)
+  ✓ G10 POSITIVE CONTROL: a ledger key whose event no longer exists is STALE (a stale list cannot hold a row)
+  ✓ G10 every EVENT_OWNER_HELD entry holds a real kernel_event row of the held shape (28/28)
+  ✓ G10 POSITIVE: a call through a local ALIAS of a door (`const emit = deps.emit ?? …emitKernelEvent`) is judged by its own arguments — auditOnly: true → a record; without it → fan-out
+  ✓ G10 NEGATIVE: a binding that does not name a door, or binds a door's RESULT, is not an alias (the site rides nothing)
+  ✓ G10 POSITIVE: a quoted event value inside a door call, or keyed `event:`, is an emission site — NEGATIVE: the same value as an `activity_type:` on another table's insert is not
+  ✓ G10 POSITIVE: a CONDITIONAL_AUDIT entry verifies against its named file's comment-stripped code — NEGATIVE: another file, or the code without the expression, does not
+  ✓ G10 POSITIVE CONTROL (the alias finder still sees its shape in the tree): some runtime file binds a local alias of a kernel emit door
+  ✓ G11 A PURE: a const whose type annotation spans lines and whose initializer is an object literal is DATA — NEGATIVE: a multi-line-annotated FUNCTION, and a multi-line-annotated call result, stay unknown (the whole-file fallback keeps them)
+  ✓ G11 A POSITIVE: importing the tester's data constant (PROVIDER_METADATA) carries NOTHING — NEGATIVE: CALLING its function (testIntegration) carries the connector send, and a namespace / unknown binding still over-reports the whole file
+  ✓ G11 B POSITIVE: a platform-gated (requirePlatformCapability) log-only action missing ONLY owner is OWNER_HELD with the staff-door question verbatim
+  ✓ G11 B NEGATIVE: the same action behind a TENANT gate (requireCallerTenant) stays an EXECUTABLE_GAP; a staff act with a derivable owner keeps that owner; a staff act that also misses evidence stays a gap
+  ✓ G11 B NEGATIVE: a platform check that only ADMITS as an alternative (`sameTenant || isPlatformStaffIdentity(…)`), and a platform gate whose result is never checked, are not staff-only doors
+  ✓ G11 B PURE: refusingGateCall sees `if (!gate(…)) return` and `const g = await gate(…); if (!g.ok) return` — NEGATIVE: `if (a || gate(…)) {` and an unchecked binding
+  ✓ G11 B DERIVED: the platform gates are derived from what their bodies read (71): gateStaffAction and requireProviders (which only calls requirePlatformCapability) are in — NEGATIVE: a non-gate-shaped function that reads platform_role is not
+  ✓ G11 C POSITIVE: an update pinned to the session-resolved user's id, touching nothing else, is held with the own-record question — NEGATIVE: an insert for ANOTHER user, and a pin to a PARAMETER's userId, are not
+  ✓ G11 E2 POSITIVE: a select of the table BEFORE the write whose value is RETURNED is a reader in the writer's own function (the persisted row is handed back on the next call)
+  ✓ G11 E2 NEGATIVE: select-then-write with the value never returned, a select of ANOTHER table that is returned, a select AFTER the write, and a returned binding of a different name are not cache-first readers
+  ✓ G11 E POSITIVE: a `.select(` that follows a 200-character comment is a read — NEGATIVE: a `.from(t)` with no select is not a reader (an update is a write, not a read)
+  ✓ G11 E NEGATIVE: a domain write whose only 'reader' is an agent_action_ledger read still MISSES readback — POSITIVE: a path that writes only the ledger keeps its ledger reader
+  ✓ G12 H PURE: a configuration read (brokerage_brand_settings, unique on brokerage_id alone) yields to a subject read (contacts) — NEGATIVE: alone it IS the subject; a subject table is not configuration
+  ✓ G12 H: the worker hop with a subject read + a configuration read resolves to the subject's steward (data_steward) — NEGATIVE: two SUBJECT stewards still resolve nothing; a configuration read alone keeps its own steward
+  ✓ G12 H POSITIVE CONTROL (the finder still sees its shape): the live unique-index cache names at least one one-row-per-tenant table
+  ✓ G12 I POSITIVE: a write through a literal map of two live stewarded tables is owned per call (steward ∈ {data_steward | ai_isa})
+  ✓ G12 I NEGATIVE: a map with a table that is not live, a map with a non-literal value, and a map only READ through resolve nothing
+  ✓ G11 F PURE: every call passing `markUsed: false` yields that flag — NEGATIVE: a variable argument, a call without it, or the function passed on yields nothing
+  ✓ G11 F POSITIVE: pickTopics with markUsed false carries no write (its update and logTopicUses sit under `if (args.markUsed && …)`) — NEGATIVE: without the flag the full callee still writes, and a flag no guard names proves nothing
+  ✓ G13 J POSITIVE: `.from(TABLE)` with a top-level `const TABLE = "contacts"` is a write of contacts; an exported, typed constant read through a split chain is a read of ai_identity_profiles
+  ✓ G13 J NEGATIVE: a storage bucket, a `let`, a re-declared name, a function-local constant, an interpolated template, a tombstone comment and a specimen string resolve NO table
+  ✓ G13 J LIVE: app/actions/vendor-portfolio.ts writes and reads vendor_portfolio_items through its TABLE constant, and its `.storage.from(BUCKET)` ("documents") is NOT read as the documents table
+  ✓ G14 K PURE: a read keyed `.eq("id", …)` on its own chain is ADDRESSED (k_alpha, and k_zeta after a `;`) — NEGATIVE: a read keyed by an owner column, one in a comment, one inside a string, and the read BEFORE the `;` are not
+  ✓ G14 K POSITIVE: workers reading two stewards (contacts → data_steward, ai_identity_profiles → ai_isa) resolve to the steward of the ONE table read by primary key
+  ✓ G14 K NEGATIVE: an action handed NO key of the row (the draftTeamAnnouncementAction shape), a key naming another table, no addressed read, two addressed stewards, an identity-only addressed read, a domain write, and an own-span stewarded read resolve NOTHING — and a single-steward worker answer is never overridden by K
+  ✓ G14 K PURE: the keys an action is handed are its `<stem>Id` / `<stem>_id` parameters (offerId → offer, contact_id → contact) — NEGATIVE: a bare `id`, `subject`, `body` name nothing
+  ✓ G14 L PURE: a bare argument is a passed reference (`f(b, getX)`, `f(getX)`) — NEGATIVE: a call `f(getX())`, a member `f(o.getX)`, an assignment and a string are not
+  ✓ G14 K LIVE NEGATIVE: draftTeamAnnouncementAction (handed { subject, body }) is NOT credited to the steward of the contact row its brand-voice loader may read by id — its worker reads stay unresolved (the action stays held with its own question)
+  ✓ G14 LIVE (the rows that showed them): calculateSellerNet is owned by the steward of the deal it is handed by id, whose executed agreement its worker prices from (rule K since wave 158F), exportMySponsorItemsAction by the steward of the offer its worker reads by id (rule K) — the owners scripts/owner-resolution-guard.ts §D names
+
+═══ H — WAVE 159 (lane Y11, gate N27): observation-only events, recovery by rule, the §5 staff-door rows — each with a positive and a negative control ═══
+  ✓ H1 POSITIVE: a function that emits an obligation-shaped event and only emits it attends nothing — the emit door does not count — NEGATIVE: one that notifies, or opens a task, attends it
+  ✓ H1 NEGATIVE CONTROL: a tombstone comment and a string that name notify / escalate / retry are not an attending call
+  ✓ H2 POSITIVE: an obligation-shaped name with no attending token is UNATTENDED — NEGATIVE: the same name attended is closed, and a fact (created / completed / approved) is a closed record
+  ✓ H2 POSITIVE: classify — an audit-only event that names an UNATTENDED obligation is an EXECUTABLE_GAP in G15 and never DECLARATIVE_READ_ONLY — NEGATIVE: attended or fact keeps the closed record
+  ✓ H3 LIVE: every audit-only event in the tree is a closed fact or an attended obligation — 0 UNATTENDED of 54 (48 facts · 6 attended); the finder still sees the defect (H1/H2 controls)
+  ✓ H4 POSITIVE CONTROL: a survivor with every link (function, policy call, reaper-net entry, a scheduled cron that runs it, the registry naming cron_manager) is returned — NEGATIVE: remove any ONE link, or the cron row, and nothing is bound
+  ✓ H4 POSITIVE: a consequential autonomous row with no recovery of its own is bound to the verified survivor of its kind — NEGATIVE: a kind with no survivor (kernel_event), a row with a recovery of its own, a read-only row and a server action are NOT bound
+  ✓ H5 LIVE: the survivor verifies on the real tree (manager_signal, kernel_event, orchestrator_event) and binds every one of the 123 consequential manager_signal rows without a recovery of their own
+  ✓ H4b POSITIVE CONTROL: the kernel-event survivor with every link (sweep → processKernelEvent + loop stop, the envelope + pre-claim record + loop-stop rule in the fan-out, the health-lane entry, the cron running that lane, cron_manager in the registry) is returned — NEGATIVE: remove any ONE link, put the entry on another lane, or name another manager, and nothing is bound
+  ✓ H4c POSITIVE CONTROL (Z18/RA13): the orchestrator-event survivor with every link (sweep → redrive + loop stop, the keyed receipt + redrive door in the dispatch, the health-lane entry, the cron running that lane, cron_manager in the registry) is returned — NEGATIVE: remove any ONE link, move the entry off the health lane, or leave the sweep only in a COMMENT, and nothing is bound
+  ✓ H5c LIVE (Z18/RA13): the orchestrator-event survivor verifies on the real tree and binds every one of the 3 consequential orchestrator_event rows without a recovery of their own
+  ✓ H5b LIVE: the kernel-event survivor verifies on the real tree and binds every one of the 198 consequential kernel_event rows without a recovery of their own
+  ✓ H6 POSITIVE: a staff door whose verb is a replay / retry / reap, or whose module says subscriber / onboarding, is owned by the §5 row verbatim; a door that records / co-signs / revokes a platform data licence is data_steward's by the owner's ruling OI-Y11-1 — NEGATIVE: any other staff door (a platform announcement, a licence LISTING) keeps its held question
+  ✓ H6 LIVE: replaySignalAction is cron_manager's, retrySubscriberInvite platform_sentinel's and recordRedditPlatformLicense data_steward's (none held); NEGATIVE CONTROL: postPlatformAnnouncementAction keeps its held staff-door question
+
+  rows 3239: working 3113 · partial 0 · missing 58 · owner-held 68 — cron 219 · kernel_event 361 · orchestrator_event 8 · manager_signal 339 · capability 11 · assistant_tool 59 · provider_egress 7 · http 126 · webhook 29 · server_action 2080 · server_action (read-only, not rows) 1214 · capability (catalog-only, not callable — not rows) 48 · use-server modules scanned 677 · runtime files scanned 5546
+  65.7s, rss 1200 MB
+
+RESULT: 189 passed, 0 failed
+✅ OS_COVERAGE_LEDGER_PASS — every registered executable path is derived, judged by rule and either covered, frozen with its exact gap, or owner-held
