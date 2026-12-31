@@ -1,0 +1,107 @@
+WAVE 160 F6 — tree: /tmp/claude-0/s/693151051605/scratchpad/lanes/f6
+
+[a] a home's value is a stored estimate or nothing
+  ✓ no stored estimate → no email and no value on any touchpoint (was purchase price × 1.04^years)
+  ✓ [control] with a stored estimate the report carries exactly that figure
+
+[b] a visitor's words are not forwarded to the seller
+  ✓ the seller's feedback read carries no free text
+  ✓ [control] ratings and fixed verdicts still travel
+  ✓ the weekly seller pulse is handed no snippet
+
+[c] a contingency deadline is never assumed
+  ✓ no deadline row is invented
+  ✓ one task names the deadlines NOT SET, once across two runs
+  ✓ a refused offer read is `unread`, never "nothing to set"
+
+[d] listing appointments: one agent, their own calendar, no double booking
+  ✓ [control] a readable calendar offers the request's agent's times
+  ✓ …and nothing returned names an email, a phone or a user id
+  ✓ a brokerage id with no request of its own lists nobody
+  ✓ calendar not connected: no times, no booking, the homeowner is told who will reach out
+  ✓ calendar not connected: the agent is told once that day, not per click
+  ✓ calendar a failed read: no times, no booking, the homeowner is told who will reach out
+  ✓ calendar a failed read: the agent is told once that day, not per click
+[home-value] external calendar read threw: credential read refused
+[home-value] external calendar read threw: credential read refused
+[home-value] external calendar read threw: credential read refused
+  ✓ calendar a thrown read: no times, no booking, the homeowner is told who will reach out
+  ✓ calendar a thrown read: the agent is told once that day, not per click
+  ✓ [control] an offered time books once
+  ✓ the same hour and a half-hour across it are both refused
+  ✓ the record's name and address are stamped, not the posted words
+  ✓ an external busy hour is neither offered nor bookable
+  ✓ an inactive agent: the lead desk is told once and the homeowner hears that
+
+[e] texting registration
+  ✓ eleven lines: all eleven join the sender pool (was ten)
+  ✓ 501 lines are read a page at a time and all join
+  ✓ a line outside the pool is "registered", not "approved"; [control] the pooled one is approved
+  ✓ an unpooled number is not test-ready and not "under carrier review"
+  ✓ a line with no Twilio record is told the true next step
+  ✓ mock on a fresh tenant: zero provider writes; [control] the real run writes
+  ✓ mock on a failed campaign: zero provider writes; [control] the real run writes
+  ✓ mock on an unpooled line: zero provider writes; [control] the real run writes
+  ✓ voice integrity mock: zero provider writes; [control] the real run writes
+  ✓ the hourly run never deletes or re-files a failed campaign
+  ✓ a person's resume removes it and files one campaign, also after a second press
+  ✓ a refused delete is named and nothing is re-filed
+[a2p] state NOT saved for brokerage brokerage-a: the record changed since it was read
+  ✓ two resumes at once file one campaign and the other is refused
+  ✓ a resume while another run holds the claim says so and writes nothing
+[a2p] state NOT saved for brokerage brokerage-a: disk full
+  ✓ a refused claim write is named and nothing is filed
+[a2p] state NOT saved for brokerage brokerage-a: the record changed since it was read
+  ✓ two toll-free runs file one verification
+  ✓ the fee-bearing resume is on the action ledger and its audit insert reads its error
+
+[f] private listing terms are never voiced
+  ✓ refused: "We suggest a list price of $525,000."
+  ✓ refused: "Your home is worth $512,000 today."
+  ✓ refused: "Our commission is 2.75% on this listing."
+  ✓ refused: "You will net about $80,000."
+  ✓ refused: "Because of the divorce we should move fast."
+  ✓ [control] relationship and market narration passes
+  ✓ the narration door drops the script when a term is found
+
+[g] an inferred life event says it is unconfirmed
+  ✓ the signal label says unconfirmed and names its source
+  ✓ the contact panel heads them "Possible life changes (unconfirmed)"
+
+[h] only an IDX activity that says saved is recorded as a save
+  ✓ the sync derives the kind from the activity's own type and skips an unknown one
+  ✓ [control] the finder sees the hard-coded save
+
+[i] a booking nobody confirms: remind, escalate, release, tell
+  ✓ remind: the agent is reminded once, also across a duplicate tick
+  ✓ escalate 2 h before: the team lead is told once; the hold stands and the homeowner is not yet written
+  ✓ 1 h before: hold released, homeowner told once with a new time, confirm card dismissed, staff told
+  ✓ every step is on the ledger as executed
+  ✓ a late confirm after release is refused and says why
+  ✓ no standing grant: the message is HELD for a person and the staff are told the homeowner has not been told
+  ✓ no email grant: the portal carries the notice and the staff are told to contact them now
+  ✓ AI off: nothing is released or sent; the people are told and a draft is filed once
+  ✓ unreadable bookings are "could not check", never nothing due
+  ✓ [control] a confirmed booking is left alone
+
+[j] a live home-value page whose calendar breaks
+  ✓ [control] a readable calendar raises nothing
+  ✓ broken: the agent gets one reconnect task, also across a duplicate tick; a page with no home value is ignored
+  ✓ before 24 h the supervisor is not told
+  ✓ after 24 h the supervisor is told once
+  ✓ reconnected mid-escalation: the loop closes once and the task is cleared
+  ✓ the default page (no magnet, a homeowner asked) is watched too
+  ✓ an unreadable ledger is "could not check" and alerts nothing
+  ✓ the REAL readiness read: a refused calendar counts as broken
+  ✓ both loops run on the hourly appointment-noshow cron
+
+[k] no home-value page without a readable calendar
+  ✓ home value: refused without a calendar, nothing written
+  ✓ [control] home value: created once the calendar reads
+  ✓ a custom form asking for an address: refused without a calendar, nothing written
+  ✓ [control] a custom form asking for an address: created once the calendar reads
+  ✓ [control] a form with no address needs no calendar
+  ✓ funnel, playbook and AI draft ask the gate before they spend
+  ✓ m1603 is written: one live listing appointment per entity and start
+
+76 passed, 0 failed · WAVE160_F6_PASS
