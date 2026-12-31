@@ -1064,7 +1064,8 @@ export function renderedCompositionSeconds(
   props: Record<string, unknown> | null | undefined,
 ): number {
   const plan = planDurationForProps(composition.composition_id, props, { geometry: composition })
-  return plan.durationInFrames / Math.max(1, plan.fps)
+  // The file's own length: an ad cut ends early, and the music fade is timed against this.
+  return (plan.durationInFrames - adTrimFrames(composition.composition_id, props)) / Math.max(1, plan.fps)
 }
 
 /**
