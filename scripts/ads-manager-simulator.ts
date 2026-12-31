@@ -116,7 +116,7 @@ async function testLive() {
     // ── Launch gate: refuses without an approved creative ──
     const campNoCreative = await seedCampaign("approved", 100, "NoCreative")
     const launchNoCreative = await propose("launch_ad_campaign", { campaign_id: campNoCreative })
-    const r1 = await executeAdManagerAction(launchNoCreative, userId)
+    const r1 = await executeAdManagerAction(launchNoCreative, userId, brokerageId)
     check("launch REFUSED with no approved creative", r1.status === "skipped")
 
     // ── Launch is REFUSED when the ad platform isn't connected ──
@@ -127,7 +127,7 @@ async function testLive() {
     const { data: existingFb } = await svc.from("platform_credentials").select("id").eq("brokerage_id", brokerageId).eq("platform", "facebook").eq("is_active", true).maybeSingle()
     if (!existingFb) {
       const launchUnconnected = await propose("launch_ad_campaign", { campaign_id: camp })
-      const r0 = await executeAdManagerAction(launchUnconnected, userId)
+      const r0 = await executeAdManagerAction(launchUnconnected, userId, brokerageId)
       check("launch REFUSED when ad account not connected", r0.status === "skipped")
     } else {
       check("launch REFUSED when ad account not connected (skipped — brokerage already connected)", true)
@@ -144,12 +144,12 @@ async function testLive() {
     const campNoForm = await seedCampaign("approved", 100, "NoForm", { locations: [{ city: "Maple Grove", state: "MN" }], page_id: "PAGE_1" })
     await seedCreative(campNoForm, "approved")
     const launchNoForm = await propose("launch_ad_campaign", { campaign_id: campNoForm })
-    const rNoForm = await executeAdManagerAction(launchNoForm, userId)
+    const rNoForm = await executeAdManagerAction(launchNoForm, userId, brokerageId)
     check("launch BLOCKED when a provider param is missing (lead form)", rNoForm.status === "skipped" && (rNoForm.result as any).missing?.includes("leadFormId"))
 
     // ── Fully assembled + valid → launch validates + queues (status launching) ──
     const launch = await propose("launch_ad_campaign", { campaign_id: camp })
-    const r2 = await executeAdManagerAction(launch, userId)
+    const r2 = await executeAdManagerAction(launch, userId, brokerageId)
     check("launch validates + queues when the ad is complete + compliant", r2.status === "succeeded" && (r2.result as any).validated === true, JSON.stringify(r2.result))
     const { data: launched } = await svc.from("ad_campaigns").select("status, targeting_config").eq("id", camp).single()
     check("campaign flipped to launching with the assembled provider payload stored", (launched as any).status === "launching" && !!(launched as any).targeting_config?.assembled_ad?.campaign)
@@ -162,7 +162,7 @@ async function testLive() {
       (pubd as any).status === "launching" && !!(pubd as any).targeting_config?.last_publish_error)
     // ── HARD CAP: an over-budget shift is clamped at execution ──
     const shift = await propose("shift_ad_budget", { campaign_id: camp, new_daily_budget: 99999 })
-    const r3 = await executeAdManagerAction(shift, userId)
+    const r3 = await executeAdManagerAction(shift, userId, brokerageId)
     check("over-budget shift is clamped (capped=true)", r3.status === "succeeded" && (r3.result as any).capped === true)
     const { data: c3 } = await svc.from("ad_campaigns").select("daily_budget").eq("id", camp).single()
     check("daily budget clamped to the ceiling", Number((c3 as { daily_budget: number }).daily_budget) === MAX_AD_DAILY_BUDGET_USD)
@@ -192,7 +192,7 @@ async function testLive() {
     check("Command Center surfaces ad-spend proposals in the 'ads' queue", !!cc.pendingActions.find((a) => a.id === scaleWin!.id && a.queue === "ads"))
 
     // Approve the scale → executor applies the (clamped) budget.
-    const r4 = await executeAdManagerAction(scaleWin!.id, userId)
+    const r4 = await executeAdManagerAction(scaleWin!.id, userId, brokerageId)
     check("approving the scale executes", r4.status === "succeeded")
     const { data: cw } = await svc.from("ad_campaigns").select("daily_budget").eq("id", winnerCamp).single()
     check("winner budget scaled within the cap", Number((cw as { daily_budget: number }).daily_budget) <= 100 * MAX_SCALE_MULTIPLE)
