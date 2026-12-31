@@ -9,7 +9,7 @@
  */
 import {
   buildSellerWeeklyReport, deriveSellerMomentum, buildFeedbackNote, weekStartMonday,
-} from "../lib/listings/seller-weekly-report"
+} from "../lib/listings/seller-weekly-report-runner"
 
 let pass = 0, fail = 0
 const fails: string[] = []

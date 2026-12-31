@@ -15,7 +15,7 @@
  *
  * Run: npx tsx scripts/offer-rejection-recovery-simulator.ts   (npm run test:offer-rejection)
  */
-import { planRejectionRecovery, ACUTE_WINDOW_HOURS } from "../lib/lead-pipeline/offer-rejection-recovery"
+import { planRejectionRecovery, ACUTE_WINDOW_HOURS } from "../lib/lead-pipeline/offer-rejection-recovery-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

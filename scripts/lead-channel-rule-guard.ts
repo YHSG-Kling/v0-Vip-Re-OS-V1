@@ -237,8 +237,8 @@ check("POSITIVE CONTROL: a raw Twilio Messages call is recognised by the finder"
 for (const [file, token] of [
   ["app/actions/ai-isa/initiate-engagement.ts", "channelRefusalForRecipient("],
   ["lib/campaign-sequences/step-executor.ts", "channelRefusalForRecipient("],
-  ["lib/workflow/adapters/sms.ts", "channelRefusalForRecipient("],
-  ["lib/workflow/adapters/voice-drop.ts", "channelRefusalForRecipient("],
+  ["lib/workflow/adapters/index.ts", "channelRefusalForRecipient("],
+  ["lib/workflow/adapters/index.ts", "channelRefusalForRecipient("],
   ["lib/workflow/adapters/index.ts", "channelRefusalForRecipient("],
   ["app/api/voice/initiate-call/route.ts", "channelRefusalForRecipient("],
 ] as const) {

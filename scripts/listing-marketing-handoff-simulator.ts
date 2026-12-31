@@ -13,7 +13,7 @@
  *
  * Run: npx tsx scripts/listing-marketing-handoff-simulator.ts   (npm run test:listing-marketing-handoff)
  */
-import { marketingHandoffForStage } from "../lib/intelligence/listing-marketing-handoff"
+import { marketingHandoffForStage } from "../lib/intelligence/listing-marketing-handoff-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

@@ -14,7 +14,7 @@
  *
  * Run: npx tsx scripts/geo-gap-simulator.ts   (npm run test:geo-gap)
  */
-import { assessGeoGap, geoGapRecommendation } from "../lib/intelligence/geo-gap"
+import { assessGeoGap, geoGapRecommendation } from "../lib/intelligence/geo-gap-runner"
 import { classifyCoordination } from "../lib/kernel/coordination-kind"
 import { signalSpec } from "../lib/kernel/signal-registry"
 

@@ -7,7 +7,7 @@
  * nothing usable survives; the prompt instructs seller-safe JSON; the week key is a stable Monday; the
  * fallback floor is honest + actionable. Pure: no I/O.
  */
-import { sanitizeMarketPulse, marketPulseWeek, buildMarketPulsePrompt, FALLBACK_MARKET_PULSE } from "../lib/listings/market-pulse"
+import { sanitizeMarketPulse, marketPulseWeek, buildMarketPulsePrompt, FALLBACK_MARKET_PULSE } from "../lib/listings/market-pulse-runner"
 
 let pass = 0, fail = 0
 const fails: string[] = []

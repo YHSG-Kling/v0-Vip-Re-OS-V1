@@ -13,7 +13,7 @@
  *
  * Run: npx tsx scripts/persona-drift-simulator.ts   (npm run test:persona-drift)
  */
-import { enrichmentNeedsRefresh, DEFAULT_MAX_AGE_DAYS } from "../lib/lead-pipeline/persona-drift"
+import { enrichmentNeedsRefresh, DEFAULT_MAX_AGE_DAYS } from "../lib/lead-pipeline/persona-drift-runner"
 
 let passed = 0, failed = 0
 const failures: string[] = []

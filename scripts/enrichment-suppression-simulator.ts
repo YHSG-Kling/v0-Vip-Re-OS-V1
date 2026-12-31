@@ -27,7 +27,7 @@
  * migration that adds a state fails this guard instead of silently landing in
  * whichever bucket a negation happened to put it.
  *
- * THE CONCRETE TRAP THIS GUARD EXISTS FOR. lib/transactions/closing-overdue-policy.ts
+ * THE CONCRETE TRAP THIS GUARD EXISTS FOR. lib/transactions/closing-overdue-reaper.ts
  * already exports TERMINAL_TXN_STATUSES = {closed, lost, cancelled, terminated,
  * withdrawn, dead}. Four of those six are literals transactions_status_check
  * cannot hold, and it OMITS 'funded' and 'archived', which are terminal. Reusing
@@ -66,7 +66,7 @@ import {
   leadEnrichmentIsFresh,
   leadHasEnrichmentEvidence,
 } from "../lib/enrichment/lead-freshness"
-import { TERMINAL_TXN_STATUSES } from "../lib/transactions/closing-overdue-policy"
+import { TERMINAL_TXN_STATUSES } from "../lib/transactions/closing-overdue-reaper"
 // ── free OSINT selection (wave 5) ────────────────────────────────────────────
 import { planEnrichmentLane } from "../lib/external/osint-free"
 import { VENDOR_PRICING, normalizeVendorCost } from "../lib/vendor-governance/cost-normalizer"

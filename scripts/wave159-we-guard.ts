@@ -414,7 +414,7 @@ async function main() {
   const local = [{ phone_number: "+15125550100", twilio_number_sid: "PN-we-local" }], toll = [{ phone_number: "+18885550100" }]
   const NONE = {}, LOCAL_OK = { campaign_sid: "CM1", campaign_status: "VERIFIED", attached_number_sids: ["PN-we-local"] }, BOTH_OK = { ...LOCAL_OK, tollfree_status: "TWILIO_APPROVED" }
   const r0 = assess ? assess(NONE, []) : null, rLocal = assess ? assess(LOCAL_OK, []) : null, rBoth = assess ? assess(BOTH_OK, []) : null
-  const PT = await load("app/dashboard/admin/phone-settings/phone-test-card.tsx")
+  const PT = await load("app/dashboard/admin/phone-settings/phone-settings-client.tsx")
   const Outstanding = PT.PhoneTestOutstanding
   const listed = (r: any) => (Outstanding && r ? [...render(h(Outstanding, { readiness: { ...r, numbers: [] } })).matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g)].map((m) => visible(m[1])) : [])
   check("V6 POSITIVE CONTROL — the readiness rule still refuses: no number is not ready, and a local number with nothing approved is not ready (the lane reason still names 10dlc)",

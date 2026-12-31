@@ -112,7 +112,7 @@ async function main() {
   console.log("\n[2 · migrated call sites no longer carry the raw REST host in stripped source]")
   const FULLY_MIGRATED: Array<{ file: string; host: string }> = [
     { file: "lib/external/lob-address-verify.ts", host: "api.lob.com" },
-    { file: "lib/crm/providers/hubspot.ts", host: "api.hubapi.com" },
+    { file: "lib/crm/sync.ts", host: "api.hubapi.com" },
     { file: "lib/providers/accounting/quickbooks.ts", host: "oauth.platform.intuit.com" },
     { file: "lib/connections/accounting-scopes.ts", host: "oauth.platform.intuit.com" },
     { file: "lib/social/dm-dispatch.ts", host: "graph.facebook.com" },
@@ -180,7 +180,7 @@ async function main() {
 
   check("peopledata-client.ts imports enrichPerson from the adapter", importsAdapter(strippedSrc("lib/external/peopledata-client.ts"), "@/lib/providers/peopledata/client") && callsFn(strippedSrc("lib/external/peopledata-client.ts"), "enrichPerson"))
   check("lob-address-verify.ts imports verifyUsAddress from the adapter", importsAdapter(strippedSrc("lib/external/lob-address-verify.ts"), "@/lib/providers/lob/client") && callsFn(strippedSrc("lib/external/lob-address-verify.ts"), "verifyUsAddress"))
-  check("hubspot.ts imports upsertContactByEmail + createContact from the adapter", importsAdapter(strippedSrc("lib/crm/providers/hubspot.ts"), "@/lib/providers/hubspot/client") && callsFn(strippedSrc("lib/crm/providers/hubspot.ts"), "upsertContactByEmail") && callsFn(strippedSrc("lib/crm/providers/hubspot.ts"), "createContact"))
+  check("hubspot.ts imports upsertContactByEmail + createContact from the adapter", importsAdapter(strippedSrc("lib/crm/sync.ts"), "@/lib/providers/hubspot/client") && callsFn(strippedSrc("lib/crm/sync.ts"), "upsertContactByEmail") && callsFn(strippedSrc("lib/crm/sync.ts"), "createContact"))
   // Re-pointed (wave 72A, owner: "hubspot is only sync out to hubspot."):
   // this used to assert pullHubSpot imports listContactsPage — that pull is
   // retired. Re-anchored on the outbound survivor: import-pull.ts must NOT

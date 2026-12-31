@@ -60,8 +60,8 @@ import {
   composeRightsRecord, KDP_ATTESTATIONS, buildEpub, validateEbookCover, type KdpBookInput,
 } from "../lib/lead-magnets/book-publishing"
 import { kdpInsideMarginInches, kdpTrimAllowed, estimateTrimPages } from "../lib/lead-magnets/kdp-print-math"
-import { zipEntries } from "../lib/lead-magnets/zip-writer"
-import { composeBookCover, coverArtPrompt, COVER_WIDTH, COVER_HEIGHT, COVER_LOGO_BOX } from "../lib/lead-magnets/book-cover"
+import { zipEntries } from "../lib/lead-magnets/book-publishing"
+import { composeBookCover, coverArtPrompt, COVER_WIDTH, COVER_HEIGHT, COVER_LOGO_BOX } from "../lib/lead-magnets/book-publishing-produce"
 import { buildKdpPackage, approveKdpPackage, kdpPackageOf } from "../lib/lead-magnets/book-publishing-produce"
 // Wave 144 (lane 144H, owner ruling 15/18): whose book, why this topic, the humanized review, the brand, the displayed notice.
 import { startBookProject, advanceBookProject, type BookDeps } from "../lib/lead-magnets/book-creator"
@@ -323,7 +323,7 @@ async function main() {
 
   // ═══════════════════ H · source rules ═══════════════════
   section("H · source rules — the platform never logs in to KDP, stores a credential or claims a publication")
-  const produce = code("lib/lead-magnets/book-publishing-produce.ts"), pubMod = code("lib/lead-magnets/book-publishing.ts"), coverMod = code("lib/lead-magnets/book-cover.ts")
+  const produce = code("lib/lead-magnets/book-publishing-produce.ts"), pubMod = code("lib/lead-magnets/book-publishing.ts"), coverMod = code("lib/lead-magnets/book-publishing-produce.ts")
   const actions = code("app/actions/lead-magnets-actions.ts")
   const kdpActions = ["getKdpPackageAction", "buildKdpPackageAction", "approveKdpPackageAction", "getKdpDownloadsAction"]
   check("the four KDP actions are async exports in the lead-magnet actions file, tenant + actor from getAgentContext (no tenant parameter)", kdpActions.every((a) => new RegExp(`export async function ${a}\\((magnetId: string|magnetId: string, attested: string\\[\\])\\)`).test(actions)) && kdpActions.every((a) => { const body = actions.slice(actions.indexOf(`export async function ${a}`)); return /getAgentContext\(\)|magnetWriteReach\(/.test(body.slice(0, 700)) })

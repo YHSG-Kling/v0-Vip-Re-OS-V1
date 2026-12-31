@@ -2,7 +2,7 @@
  * scripts/canaries/seller.ts — SELLER canary:
  *   contact → property → listing journey
  * through lib/kernel/listings.ts createListingRecord (the one listing writer) and
- * lib/kernel/seller-listing-timeline.ts computeSellerListingTimeline (the bucketed
+ * lib/kernel/listing-inventory-radar.ts computeSellerListingTimeline (the bucketed
  * seller timeline — CLAUDE.md §5: buckets, never 30/60/90).
  */
 import { CANARY_EMAIL_DOMAIN, CANARY_TAG, canary, canaryClient, cleanupCanary, setSvc, uuid } from "./_harness"
@@ -24,7 +24,7 @@ export async function run() {
   c.step("property: createListingRecord writes the listing against THIS tenant + seller", r.success && !!listing && listing.brokerage_id === B && listing.seller_contact_id === CT, r.success ? `listing ${String(listing?.id)} status ${String(listing?.status)}` : (r.error ?? "failed"))
   const bad = await createListingRecord({ agentId: AG, sellerContactId: "not-a-uuid", brokerageId: B, address: "x", city: "y", state: "TX", zip: "1" })
   c.step("POSITIVE CONTROL: an invalid seller id is refused before any write", !bad.success, (bad as { error?: string }).error ?? "written")
-  const { computeSellerListingTimeline } = await import("../../lib/kernel/seller-listing-timeline")
+  const { computeSellerListingTimeline } = await import("../../lib/kernel/listing-inventory-radar")
   // The seller's time-to-list reading from the signals the contact carries (quick lists, intent,
   // motivation, source) — a CLASS + a window with real reasons, never a fabricated date.
   const tl = computeSellerListingTimeline({ tags: ["relocation", "fsbo", "seller_intent"], tenureYears: 8, equityPct: 40 })

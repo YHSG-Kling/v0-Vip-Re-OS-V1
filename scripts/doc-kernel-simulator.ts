@@ -585,7 +585,7 @@ async function main() {
       && installer.includes("ringless voicemail in the agent's voice"))
     check("live tenants UPGRADE in place — an existing sequence gains missing rungs idempotently by step_number (no reinstall)",
       installer.includes("UPGRADE PATH") && installer.includes("!have.has(s.step_number)"))
-    const adapter = src("lib/workflow/adapters/voice-drop.ts")
+    const adapter = src("lib/workflow/adapters/index.ts")
     check("the sequence voice_drop adapter rides the CANONICAL voicedrop rail (provider-configurable, TCPA+compliance gated) — the raw decommissioned-Vapi drift is DEAD",
       adapter.includes("orchestrateVoicedropSend") && !adapter.includes("api.vapi.ai")
       && adapter.includes("scriptOverride: script")
@@ -1075,9 +1075,9 @@ async function main() {
     // button. Both now call the one real signOut() and report a failure
     // instead of redirecting on a lie.
     check("LOGOUT ACTUALLY SIGNS OUT (dashboard + portal) — both menus call the canonical signOut() server action, read its outcome, and only navigate on success; neither pretends by clearing a cookie that was never the session",
-      src("app/components/layout/user-menu.tsx").includes("await signOut()")
-      && src("app/components/layout/user-menu.tsx").includes("if (!res.success)")
-      && !/fetch\(\s*['"]\/api\/auth\/logout/.test(src("app/components/layout/user-menu.tsx"))
+      src("app/components/layout/header.tsx").includes("await signOut()")
+      && src("app/components/layout/header.tsx").includes("if (!res.success)")
+      && !/fetch\(\s*['"]\/api\/auth\/logout/.test(src("app/components/layout/header.tsx"))
       && src("app/components/features/portal/base/PortalUserMenu.tsx").includes("await signOut()")
       && src("app/components/features/portal/base/PortalUserMenu.tsx").includes("if (!res.success)")
       && src("app/actions/auth.ts").includes("supabase.auth.signOut()"))
@@ -1724,7 +1724,7 @@ async function main() {
       && csd.buyerWeeklyTag("C1", "2026-W29") === "[BUYER_WEEKLY] [C1] [2026-W29]"
       && src("lib/kernel/client-story-drafts.ts").includes("runBuyerSearchStories")
       && src("lib/kernel/client-story-drafts.ts").includes('activity_type", "buyer_search_match')
-      && src("lib/lead-pipeline/stale-preapproval-reengage.ts").length > 0
+      && src("lib/lead-pipeline/stale-preapproval-reengage-runner.ts").length > 0
       && src("app/actions/ai-review-automation.ts").length > 0
       && src("lib/open-house/instant-greeting.ts").length > 0)
     // ── POST-CLOSE MOVE-IN CONCIERGE (Journey #6's opening frontiers, owner's journey/frontier spec) ──

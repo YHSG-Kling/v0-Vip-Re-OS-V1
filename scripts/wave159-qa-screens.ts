@@ -194,7 +194,7 @@ async function main() {
   const { Sidebar } = await load("app/components/layout/sidebar.tsx")
   const { Header } = await load("app/components/layout/header.tsx")
   const { ShellProvider } = await load("app/components/layout/shell-context.tsx")
-  const { MobileBottomNav } = await load("app/components/layout/mobile-bottom-nav.tsx")
+  const { MobileBottomNav } = await load("app/components/layout/app-shell.tsx")
   const EF = await load("app/dashboard/admin/command-center/exceptions-first-panel.tsx")
   const CC = await load("app/dashboard/admin/command-center/command-center-client.tsx")
   const MA = await load("app/mobile/approvals/mobile-approvals-client.tsx")

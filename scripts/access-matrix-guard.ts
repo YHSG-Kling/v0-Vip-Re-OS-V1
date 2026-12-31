@@ -549,7 +549,7 @@ async function main() {
   check("an agent on the SELLER column sees that deal and no other", a2.ok && ids(a2.transactions) === "tx-a2")
   const a3 = await run(world(), "u-a3", A, "agent")
   check("an agent on the BUYER column sees that deal and no other — and only the lead assigned to them", a3.ok && ids(a3.transactions) === "tx-t1" && ids(a3.leads) === "l-t1")
-  check("the box renders the four kinds from the action's result — Transactions included, Leads last", (() => { const box = src("app/components/layout/global-search.tsx"); const i = box.indexOf("key: 'transactions'"), j = box.indexOf("key: 'leads'"); return i > 0 && j > i && /searchWorkspaceRecords\(/.test(box) })())
+  check("the box renders the four kinds from the action's result — Transactions included, Leads last", (() => { const box = src("app/components/layout/header.tsx"); const i = box.indexOf("key: 'transactions'"), j = box.indexOf("key: 'leads'"); return i > 0 && j > i && /searchWorkspaceRecords\(/.test(box) })())
   const mutant = await run(world(), "u-a1", A, "broker")
   check("MUTANT — an agent searched through the broker rule WOULD see the pool and every deal (the scoping is load-bearing)", mutant.ok && mutant.leads.some((l) => l.id === "l-pool") && mutant.transactions.length === 5)
 
