@@ -195,6 +195,7 @@ export interface PromoListingFacts {
   images:        string[]
   /** Saved focus points by photo URL (listings.photos, lib/video/reel-brand.ts listingPhotoFrames). */
   photoFocus?:   Record<string, { x: number; y: number }>
+  photoLabels?:  Record<string, string>
   /** USD-formatted sold price (listings.sold_price) — "" when not sold/known. */
   soldPrice?:    string
   /** Days on market (created_at → sold_date) — null when not computable. */
@@ -260,6 +261,8 @@ function buildJustListedProps(i: BuildPropsInput): Record<string, unknown> {
     sqft:          i.facts.sqft,
     imageUrls:     i.facts.images,
     photoFocus:    i.facts.photoFocus,
+    // What each photo shows: the reel cuts to a photo on the word that names it (PB r14 — it was dropped here).
+    photoLabels:   i.facts.photoLabels,
     brand:         i.brand,
     voiceoverUrl:  i.voiceoverUrl,
     qrCodeDataUrl: i.qrCodeDataUrl,
