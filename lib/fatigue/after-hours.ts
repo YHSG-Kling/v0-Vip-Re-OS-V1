@@ -21,6 +21,8 @@
  * boundary_support). Proof: scripts/agent-fatigue-guard.ts.
  */
 
+import { STATE_TO_IANA_TIMEZONE } from "@/lib/constants/us-states"
+
 /** Local hour at/after which a send is "after hours" (8pm) … */
 export const AFTER_HOURS_START_HOUR = 20
 /** … and before which it still is (7am). */
@@ -30,20 +32,10 @@ export const AFTER_HOURS_MIN_OUTBOUND = 10
 /** At this after-hours share (or more) the sub-score bottoms out at 0. */
 export const AFTER_HOURS_FULL_SHARE = 0.5
 
-/** US state / territory → IANA zone (the zone most of the state keeps; split states take their majority). */
-export const US_STATE_TIME_ZONE: Readonly<Record<string, string>> = {
-  AL: "America/Chicago", AK: "America/Anchorage", AZ: "America/Phoenix", AR: "America/Chicago", CA: "America/Los_Angeles",
-  CO: "America/Denver", CT: "America/New_York", DE: "America/New_York", DC: "America/New_York", FL: "America/New_York",
-  GA: "America/New_York", HI: "Pacific/Honolulu", ID: "America/Boise", IL: "America/Chicago", IN: "America/Indiana/Indianapolis",
-  IA: "America/Chicago", KS: "America/Chicago", KY: "America/New_York", LA: "America/Chicago", ME: "America/New_York",
-  MD: "America/New_York", MA: "America/New_York", MI: "America/Detroit", MN: "America/Chicago", MS: "America/Chicago",
-  MO: "America/Chicago", MT: "America/Denver", NE: "America/Chicago", NV: "America/Los_Angeles", NH: "America/New_York",
-  NJ: "America/New_York", NM: "America/Denver", NY: "America/New_York", NC: "America/New_York", ND: "America/Chicago",
-  OH: "America/New_York", OK: "America/Chicago", OR: "America/Los_Angeles", PA: "America/New_York", RI: "America/New_York",
-  SC: "America/New_York", SD: "America/Chicago", TN: "America/Chicago", TX: "America/Chicago", UT: "America/Denver",
-  VT: "America/New_York", VA: "America/New_York", WA: "America/Los_Angeles", WV: "America/New_York", WI: "America/Chicago",
-  WY: "America/Denver", PR: "America/Puerto_Rico",
-}
+// TOMBSTONE (wave 160 TZC): the US_STATE_TIME_ZONE table that stood here was a copy of the calling window's state→zone table.
+// Survivor: lib/constants/us-states.ts STATE_TO_IANA_TIMEZONE. Puerto Rico (the one row only this copy had) stays here, so the
+// CDA deadline zone and the fatigue zone answer for PR as before (the calling window has no Puerto Rico row).
+const US_STATE_TIME_ZONE: Readonly<Record<string, string>> = { ...STATE_TO_IANA_TIMEZONE, PR: "America/Puerto_Rico" }
 
 /** PURE: the IANA zone for a two-letter state, or null when unknown / absent. */
 export function timeZoneForState(state: string | null | undefined): string | null {

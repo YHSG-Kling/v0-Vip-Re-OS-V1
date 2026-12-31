@@ -136,10 +136,10 @@ function personAttribution(entityType: EntityType, entityId: string): { leadId?:
  * `entity` as missing and fail an otherwise-enrichable row.
  */
 const ENTITY_COLUMNS: Record<EntityType, string> = {
-  lead: 'id, first_name, last_name, email, phone, enrichment_profile, address, city, state, zip_code, property_zip_code, mailing_address, mailing_city, mailing_state, mailing_zip, lat, lng, source, source_channel',
+  lead: 'id, first_name, last_name, email, phone, enrichment_profile, address, city, state, zip_code, property_zip_code, mailing_address, mailing_city, mailing_state, mailing_zip, mailing_address_verified, mailing_address_source, lat, lng, source, source_channel',
   // Wave 144 (lane 144E): + the provider-written profile columns (provider-dedup.ts PROVIDER_WRITTEN_PROFILE_COLUMNS) so the
   // PeopleData write can tell a GAP from a value a human stated — protectStatedValues (no silent overwrite).
-  contact: 'id, first_name, last_name, email, phone, enrichment_profile, address, city, state, zip_code, mailing_address, mailing_city, mailing_state, mailing_zip, source, source_channel, property_records, age_range, gender, occupation, education_level, home_owner_status, home_value_estimate, marital_status, household_income, net_worth_range, linkedin_url, facebook_url, twitter_url',
+  contact: 'id, first_name, last_name, email, phone, enrichment_profile, address, city, state, zip_code, mailing_address, mailing_city, mailing_state, mailing_zip, mailing_address_verified, mailing_address_source, source, source_channel, property_records, age_range, gender, occupation, education_level, home_owner_status, home_value_estimate, marital_status, household_income, net_worth_range, linkedin_url, facebook_url, twitter_url',
 }
 
 /** PURE — does this row trace back to a BatchData source? Gates the property-enrichment
@@ -1055,7 +1055,7 @@ export async function processEnrichmentQueue(
         if (entityType === 'lead') {
           const { error: leadWriteError } = await supabase
             .from('leads')
-            .update({
+            .update((await import('@/lib/providers/mailing-cass-gate')).unverifyChangedMailing(entity, {
               // Wave 144 (lane 144E — no silent overwrite): a GAP is filled; an e-mail the lead already holds is never
               // replaced by PeopleData's first address (PDL's list order is its own; the extras stay in enrichment_profile.emails).
               ...(primaryEmail && !entity.email && { email: primaryEmail }),
@@ -1088,7 +1088,7 @@ export async function processEnrichmentQueue(
               }),
               // Mark eligible for ISA if email is now available
               ...(primaryEmail && { minimum_viable_for_isa: true }),
-            })
+            }))
             .eq('id', entityId)
           if (leadWriteError) {
             entityWriteRefusal = `leads write refused: ${leadWriteError.message}`
@@ -1183,7 +1183,8 @@ export async function processEnrichmentQueue(
           }
           const { error: enrichmentWriteError } = await supabase
             .from('contacts')
-            .update(guardedContact.patch)
+            // A provider's flag is not an address verification: a changed address is unverified (wave 160 TZC).
+            .update((await import('@/lib/providers/mailing-cass-gate')).unverifyChangedMailing(entity, guardedContact.patch))
             .eq('id', entityId)
           if (enrichmentWriteError) {
             entityWriteRefusal = `contacts write refused: ${enrichmentWriteError.message}`

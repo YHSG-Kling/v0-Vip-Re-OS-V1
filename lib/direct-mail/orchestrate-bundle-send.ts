@@ -131,6 +131,8 @@ type Svc = ReturnType<typeof createServiceClient>
 // ─── The recipient + sender a single item is dispatched with ─────────────────────────────────────────────────────
 
 interface ItemSender {
+  /** Wave 160 TZC: set on the click's own piece; a follow-on task retries itself. */
+  clickedBundleId?: string
   pressedByUserId?: string | null
   brokerageId: string
   bundleName: string
@@ -182,6 +184,7 @@ async function dispatchBundleItem(svc: Svc, item: Pick<BundleItem, "channel" | "
       teamId:         s.teamId,
       agentUserId:    s.agentUserId,
       systemSource:   source,
+      retryPrecondition: s.clickedBundleId ? { kind: "campaign_bundle", bundleId: s.clickedBundleId, presetId: item.preset_id } : { kind: "caller_retries" },
     }
     const res = await orchestratePresetSend(presetArgs)
     // Stamp bundle_dispatch_id on the campaign row the preset dispatcher just wrote (direct_mail_campaigns via
@@ -735,6 +738,7 @@ export async function orchestrateBundleSend(
     leadId: args.leadId, contactId: args.contactId, userId: args.userId, agentId: args.agentId,
     teamId: args.teamId, agentUserId: args.agentUserId, qrScanUrl: args.qrScanUrl ?? null, systemSource: args.systemSource,
     marketingCampaignId: args.marketingCampaignId ?? null,
+    clickedBundleId: args.bundleId,
     pressedByUserId: args.userId ?? null, // the click only; a follow-on has no presser (TR2b)
   }
   let outcome: BundleChannelOutcome
