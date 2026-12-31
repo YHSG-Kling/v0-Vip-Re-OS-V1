@@ -108,12 +108,12 @@ export function BackupOffersPanel(props: {
 }
 
 /** The held offer's send to the seller's spouse, through the one offer send (submitForSignature). */
-export function SendToSpouseButton({ offerId, name, email, what }: { offerId: string; name: string; email: string; what: string }) {
+export function SendToSpouseButton({ offerId, documentId, name, email, what }: { offerId: string; documentId: string; name: string; email: string; what: string }) {
   const router = useRouter()
   const [busy, setBusy] = useState(false)
   async function send() {
     setBusy(true)
-    const r = await submitForSignature({ offerId, signers: [{ name, email, role: "spouse" }] })
+    const r = await submitForSignature({ offerId, spouseDocumentId: documentId, signers: [{ name, email, role: "spouse" }] })
     setBusy(false)
     if (!r.success) { toast.error(r.error ?? "That did not send"); return }
     const link = "handoff" in r ? r.handoff?.urls[0]?.url : undefined

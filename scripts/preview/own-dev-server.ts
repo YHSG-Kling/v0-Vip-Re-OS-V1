@@ -13,7 +13,12 @@ export function ownDevServer(logDir: string, treeDir: string): { pid: number | n
   if (!Number.isInteger(pid) || pid <= 1) return { pid: null, reason: `no pidfile at ${join(logDir, "next-dev.pid")}: refusing to kill any process` }
   let cwd = ""
   try { cwd = readlinkSync(`/proc/${pid}/cwd`) } catch { return { pid: null, reason: `recorded next dev ${pid} is not running` } }
-  if (cwd !== realpathSync(treeDir)) return { pid: null, reason: `pid ${pid} is not running from ${treeDir}: refusing to kill it` }
+  const tree = realpathSync(treeDir)
+  if (cwd !== tree) return { pid: null, reason: `pid ${pid} is not running from ${treeDir}: refusing to kill it` }
+  // a reused pid can run from the tree too: its argv must be `…next dev <tree>` as start-dev.sh writes it
+  let argv: string[] = []
+  try { argv = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0") } catch { /* refused below */ }
+  if (!argv.some((a, i) => /(^|\/)next$/.test(a) && argv[i + 1] === "dev" && argv[i + 2] === tree)) return { pid: null, reason: `pid ${pid} is not this tree's next dev: refusing to kill it` }
   return { pid, reason: `own next dev ${pid}` }
 }
 

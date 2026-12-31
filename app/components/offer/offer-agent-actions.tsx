@@ -244,7 +244,7 @@ export function OfferAgentActions({ offerId, agentUserId, state, onResult }: Off
   const canAccept  = state.buyer_signed && !state.seller_response_type && !state.transaction_id
   const canCounter = state.buyer_signed && !state.transaction_id
   const canSubmit  = state.buyer_signed && state.fully_signed_contract_on_file
-                      && !state.compliance_passed && !state.transaction_id
+                      && !state.compliance_passed && !state.transaction_id && !state.blocked_by
 
   const needsCommissionDisclosure = !state.commission_acknowledged && !state.transaction_id
 
