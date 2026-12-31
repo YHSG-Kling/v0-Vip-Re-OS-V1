@@ -22,7 +22,6 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@/lib/supabase/server"
-import { decryptSecret } from "@/lib/security/secret-crypto"
 import { testIntegration, type ProviderName, PROVIDER_METADATA } from "@/lib/onboarding/integration-tester"
 import { processKernelEvent } from "@/lib/kernel/notification-engine"
 import { KernelEvent } from "@/lib/kernel/events"
@@ -90,15 +89,14 @@ export async function POST(
       )
     }
 
-    // Get credentials from database (server-side only)
-    const { data: credential } = await supabase
-      .from("platform_credentials")
-      .select("config")
-      .eq("brokerage_id", targetBrokerageId)
-      .eq("platform", provider)
-      .maybeSingle()
+    // Stored secrets are sealed (F7): opened by THE ONE credentials reader, pinned to the session's own brokerage.
+    const { readOwnerConfig } = await import("@/lib/connections/resolve-scoped")
+    const read = await readOwnerConfig({ ownerType: "brokerage", ownerId: targetBrokerageId }, provider, "*")
+    if (read.status === "unreadable") {
+      return NextResponse.json({ pass: false, detail: "The saved credentials could not be read - try again", provider }, { status: 503 })
+    }
 
-    if (!credential?.config) {
+    if (read.status === "absent" || Object.keys(read.config).length === 0) {
       return NextResponse.json({
         pass: false,
         detail: "No credentials found - please configure first",
@@ -106,8 +104,7 @@ export async function POST(
       })
     }
 
-    // Stored secrets are sealed (F7): opened here; a legacy plaintext value comes back as it is.
-    const credentials = Object.fromEntries(Object.entries(credential.config as Record<string, string>).map(([k, v]) => [k, typeof v === "string" && v ? decryptSecret(v) ?? "" : v]))
+    const credentials = read.config as Record<string, string>
 
     // Test the integration
     console.log(`[L11-IntegrationTest] Testing ${provider} for brokerage ${targetBrokerageId}`)

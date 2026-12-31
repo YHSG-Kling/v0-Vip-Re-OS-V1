@@ -1179,6 +1179,9 @@ function secretReads(src: string, census: SecretCensus): SecretRead[] {
     const bm = [...src.slice(Math.max(0, m.index! - 240), m.index!).matchAll(/\{\s*data:\s*([A-Za-z_$][\w$]*)/g)].pop()
     out.push({ table: t, line: src.slice(0, m.index!).split("\n").length, named, star: star && !!prov, config, bound: bm ? bm[1] : null })
   }
+  // THE ONE credentials reader's config door (wave 160) reads platform_credentials.config with its secrets opened: a door
+  // that calls it is read the same way as one that selects the column.
+  for (const m of src.matchAll(/\bawait\s+readOwnerConfig\s*\(/g)) out.push({ table: "platform_credentials", line: src.slice(0, m.index!).split("\n").length, named: [], star: false, config: true, bound: null })
   return out
 }
 /** The identifiers of every call still OPEN at `at` (innermost first) — the calls an expression is an argument of. */

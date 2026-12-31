@@ -259,11 +259,12 @@ async function recovered() {
   const { encryptSecret, decryptSecret } = await import("../lib/security/secret-crypto")
   const stack = src("app/actions/onboarding/tech-stack.ts")
   const seals = /config: Object\.fromEntries\([^\n]*type === "password"[^\n]*encryptSecret\(v\)/
-  ok("R1 password fields (SendGrid, dotloop, GoHighLevel, Lob) are sealed at the save and both readers open them", seals.test(stack) && /decryptSecret\(config\[field\.key\]\)/.test(stack) && /decryptSecret\(v\)/.test(src("app/api/integrations/test/[provider]/route.ts")))
+  // FIXTURE MOVED (wave 160, arbitration ruling): both readers open through THE ONE credentials reader, not their own decrypt.
+  ok("R1 password fields (SendGrid, dotloop, GoHighLevel, Lob) are sealed at the save and both readers open them", seals.test(stack) && /readOwnerConfig\([^\n]*credentialFields\.map/.test(stack) && /readOwnerConfig\([^\n]*"\*"\)/.test(src("app/api/integrations/test/[provider]/route.ts")) && /decryptSecret\(config\[k\]\)/.test(src("lib/connections/resolve-scoped.ts")))
   ok("R1 an older plaintext row still reads (control: a sealed one is not its plaintext)", decryptSecret("SG.plain") === "SG.plain" && encryptSecret("SG.plain") !== "SG.plain" && decryptSecret(encryptSecret("SG.plain")) === "SG.plain")
 
   const integ = src("app/actions/settings/integrations.ts")
-  ok("R1 the partner key is sealed at both writers and opened before it is masked", /f\.type === "password" \|\| k === "partner_key"/.test(stack) && /partner_key: encryptSecret\(/.test(integ) && /decryptSecret\(config\.partner_key\)/.test(integ))
+  ok("R1 the partner key is sealed at both writers and opened before it is masked", /f\.type === "password" \|\| k === "partner_key"/.test(stack) && /partner_key: encryptSecret\(/.test(integ) && /readOwnerConfig\([^\n]*\["partner_key"\]\)/.test(integ))
 
   // R2 — every link either resolver builds opens a page.
   const pages = (readdirSync("app", { recursive: true }) as string[]).filter((f) => /(^|\/)page\.tsx?$/.test(f)).map((f) => f.split("/").slice(0, -1).filter((x) => !/^\(.*\)$/.test(x)))

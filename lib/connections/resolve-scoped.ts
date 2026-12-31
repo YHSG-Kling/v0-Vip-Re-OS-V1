@@ -127,16 +127,18 @@ async function readOwnerCredential(
   ownerType: ConnectionScope,
   ownerId: string,
   provider: string,
+  opts: { client?: { from: (table: string) => any } | null; includeInactive?: boolean; openKeys?: readonly string[] | "*" } = {},
 ): Promise<OwnerCredentialRead> {
   try {
-    const svc = createServiceClient()
-    const { data, error } = await svc
+    const svc = opts.client ?? createServiceClient()
+    let q = svc
       .from("platform_credentials")
       .select("id, platform, api_key, access_token, refresh_token, account_id, account_name, api_url, config, is_active, token_expires_at")
       .eq("owner_type", ownerType)
       .eq("owner_id", ownerId)
       .in("platform", aliasesFor(provider))
-      .eq("is_active", true)
+    if (!opts.includeInactive) q = q.eq("is_active", true)
+    const { data, error } = await q
       .order("last_tested_at", { ascending: false, nullsFirst: false })
       .limit(1)
       .maybeSingle()
@@ -144,6 +146,12 @@ async function readOwnerCredential(
     // and on its own. Collapsing them into `error || !data` is the defect.
     if (error) return classifyReadError(error)
     if (!data) return { status: "absent" }
+    // A config secret (config.auth_token …) may be sealed too (wave 155, 155S1) — opened here like the columns below. A
+    // caller that names more sealed keys (a partner key, a Page token) has exactly those opened as well.
+    const config: Record<string, any> = openConfigSecrets(data.config, decryptSecret)
+    for (const k of opts.openKeys === "*" ? Object.keys(config) : opts.openKeys ?? []) {
+      if (typeof config[k] === "string" && config[k]) config[k] = decryptSecret(config[k]) ?? ""
+    }
     return {
       status: "found",
       connection: {
@@ -159,8 +167,7 @@ async function readOwnerCredential(
         accountId: data.account_id ?? null,
         accountName: data.account_name ?? null,
         apiUrl: data.api_url ?? null,
-        // A config secret (config.auth_token …) may be sealed too (wave 155, 155S1) — opened here like the columns above.
-        config: openConfigSecrets(data.config, decryptSecret),
+        config,
         isActive: true,
         // Carried so a caller can ask the connectivity agent whether this owner's
         // token is about to lapse — the owner-scoped cascade must not be the one
@@ -181,6 +188,25 @@ async function readOwnerCredential(
       detail: `credential read threw for ${ownerType}:${ownerId} — ${(err as Error)?.message ?? "unknown error"}`,
     }
   }
+}
+
+/**
+ * ONE OWNER'S STORED CONFIG, WITH THE NAMED SECRETS OPENED (wave 160) — for the four doors that show, test or use a stored
+ * config rather than resolve a connection (the masked settings views, the integration test, the lead-form Page token). Same
+ * reader, same owner pin; no cascade, so nothing is ever borrowed from a wider tier. The CALLER pins the owner from its
+ * session (or, for a webhook, from the credential row the event matched) and has passed its own gate first. An inactive row
+ * is read too: these doors are about what is stored.
+ */
+export async function readOwnerConfig(
+  owner: { ownerType: ConnectionScope; ownerId: string },
+  provider: string,
+  openKeys: readonly string[] | "*",
+  client?: { from: (table: string) => any } | null,
+): Promise<{ status: "found"; config: Record<string, any> } | { status: "absent" } | { status: "unreadable"; detail: string }> {
+  if (!owner.ownerId) return { status: "absent" }
+  const read = await readOwnerCredential(owner.ownerType, owner.ownerId, provider, { client, includeInactive: true, openKeys })
+  if (read.status === "found") return { status: "found", config: (read.connection.config ?? {}) as Record<string, any> }
+  return read.status === "unreadable" ? read : { status: "absent" }
 }
 
 /**
